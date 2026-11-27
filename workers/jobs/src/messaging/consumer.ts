@@ -145,7 +145,7 @@ export const handleMessage = async (
   };
   const dbError = (step: string, err: unknown): Settlement => {
     log.error('messaging.db_error', {
-      messageId: id,
+      outboundId: id,
       step,
       sqlstate: sqlStateOf(err) ?? 'none',
       attempt,
@@ -162,8 +162,8 @@ export const handleMessage = async (
       return dbError('record_failure', err);
     }
     log.warn('messaging.send_failed', {
-      messageId: id,
-      code,
+      outboundId: id,
+      errorCode: code,
       final,
       attempt,
       status: status ?? 'claim_lost',
@@ -179,7 +179,7 @@ export const handleMessage = async (
     return dbError('send_context', err);
   }
   if (ctx === null) {
-    log.info('messaging.claim_lost', { messageId: id, step: 'send_context' });
+    log.info('messaging.claim_lost', { outboundId: id, step: 'send_context' });
     return ack('claim_lost');
   }
 
@@ -190,15 +190,15 @@ export const handleMessage = async (
   // 3. Fail closed on configuration.
   const linked = ctx.purpose === 'invite' || ctx.purpose === 'reschedule';
   if (deps.messaging === null) {
-    log.warn('messaging.unavailable', { messageId: id, reason: 'provider' });
+    log.warn('messaging.unavailable', { outboundId: id, cause: 'provider' });
     return fail('provider_unavailable', false);
   }
   if (linked && deps.candidateOrigin === null) {
-    log.warn('messaging.unavailable', { messageId: id, reason: 'candidate_origin' });
+    log.warn('messaging.unavailable', { outboundId: id, cause: 'candidate_origin' });
     return fail('provider_unavailable', false);
   }
   if (deps.keys === null) {
-    log.warn('messaging.unavailable', { messageId: id, reason: 'key_manager' });
+    log.warn('messaging.unavailable', { outboundId: id, cause: 'key_manager' });
     return fail('crypto_unavailable', false);
   }
 
@@ -239,8 +239,8 @@ export const handleMessage = async (
       );
     } catch (err) {
       log.warn('messaging.key_unavailable', {
-        messageId: id,
-        code: err instanceof KeyManagerError ? err.code : 'unknown',
+        outboundId: id,
+        errorCode: err instanceof KeyManagerError ? err.code : 'unknown',
       });
       return fail('crypto_unavailable', !keyError(err));
     }
@@ -254,8 +254,8 @@ export const handleMessage = async (
     ]);
   } catch (err) {
     log.warn('messaging.decrypt_failed', {
-      messageId: id,
-      code: err instanceof PiiCryptoError ? err.code : 'unknown',
+      outboundId: id,
+      errorCode: err instanceof PiiCryptoError ? err.code : 'unknown',
     });
     return fail('crypto_unavailable', true);
   }
@@ -278,8 +278,9 @@ export const handleMessage = async (
     });
   } catch (err) {
     log.warn('messaging.render_failed', {
-      messageId: id,
-      code: err instanceof Error && err.message === RENDER_FAILED ? RENDER_FAILED : 'link_token',
+      outboundId: id,
+      errorCode:
+        err instanceof Error && err.message === RENDER_FAILED ? RENDER_FAILED : 'link_token',
     });
     return fail('render_failed', true);
   }
@@ -290,7 +291,7 @@ export const handleMessage = async (
     } catch (err) {
       const kind = rotateErrorKind(err);
       if (kind === 'claim_lost') {
-        log.info('messaging.claim_lost', { messageId: id, step: 'rotate' });
+        log.info('messaging.claim_lost', { outboundId: id, step: 'rotate' });
         return ack('claim_lost');
       }
       if (kind === 'invitation_closed') return fail('invitation_closed', true);
@@ -331,11 +332,22 @@ export const handleMessage = async (
     return dbError('record_send', err);
   }
   if (!recorded) {
-    log.warn('messaging.claim_lost', { messageId: id, step: 'record_send' });
+    log.warn('messaging.claim_lost', { outboundId: id, step: 'record_send' });
     return ack('claim_lost_after_send');
   }
-  log.info('messaging.sent', { messageId: id, purpose: ctx.purpose, attempt });
+  log.info('messaging.sent', { outboundId: id, purpose: ctx.purpose, attempt });
   return ack('sent');
+};
+
+/** The fixed batch-log bucket of an outcome (fixed keys: a dynamic key such as a code could be blanked by the redactor). */
+export const outcomeBucket = (outcome: string): string => {
+  if (outcome === 'sent') return 'sent';
+  if (outcome.startsWith('failed_')) return 'failed';
+  if (outcome.startsWith('retry_') || outcome === 'db_error') return 'retried';
+  if (outcome.startsWith('claim_lost')) return 'claimLost';
+  if (outcome === 'invalid') return 'invalid';
+  if (outcome === 'in_flight') return 'inFlight';
+  return 'unsettled';
 };
 
 const settleOne = async (raw: Message<unknown>, deps: MessagingDeps): Promise<string> => {
@@ -379,12 +391,13 @@ export const createMessagesConsumer =
           // ack()/retry() threw: the platform redelivers an unsettled message.
           outcome = 'unsettled';
         }
-        counts[outcome] = (counts[outcome] ?? 0) + 1;
+        const bucket = outcomeBucket(outcome);
+        counts[bucket] = (counts[bucket] ?? 0) + 1;
       }
     };
     await Promise.all(
       Array.from({ length: Math.min(BATCH_CONCURRENCY, batch.messages.length) }, worker),
     );
-    // DC-M2-3 inputs: per-batch outcome counts (ids never; counts only).
+    // DC-M2-3 inputs: per-batch outcome counts in fixed buckets (ids never; counts only).
     deps.log.info('messaging.batch', { size: batch.messages.length, ...counts });
   };

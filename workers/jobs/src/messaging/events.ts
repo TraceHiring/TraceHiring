@@ -26,11 +26,11 @@ export const recordLoadSimEvent = async (
 ): Promise<string> => {
   try {
     const outcome = await db.run(e.orgId, (s) => s.recordEvent(loadSimEventInput(e)));
-    log.info('messaging.event_recorded', { messageId: e.outboundMessageId, outcome });
+    log.info('messaging.event_recorded', { outboundId: e.outboundMessageId, outcome });
     return outcome;
   } catch (err) {
     log.error('messaging.event_failed', {
-      messageId: e.outboundMessageId,
+      outboundId: e.outboundMessageId,
       sqlstate: sqlStateOf(err) ?? 'none',
     });
     return 'error';

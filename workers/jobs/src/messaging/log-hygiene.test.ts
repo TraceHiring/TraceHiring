@@ -150,6 +150,35 @@ describe('log hygiene (AT-M2-19)', () => {
     },
   );
 
+  it('the ids, codes and counts a log carries survive the shared redactor (no key it would blank)', async () => {
+    const parse = (lines: string[]) =>
+      lines.map((l) => JSON.parse(l) as { event: string; data?: Record<string, unknown> });
+    const w = await world();
+    const sent = parse((await run(w, 'invite', () => ({}))).lines);
+    const ok = sent.find((l) => l.event === 'messaging.sent');
+    expect(ok?.data).toMatchObject({ purpose: 'invite', attempt: 1 });
+    expect(ok?.data?.outboundId).toMatch(/^[0-9a-f-]{36}$/);
+    const w2 = await world();
+    const failed = parse(
+      (
+        await run(w2, 'invite', () => ({
+          messaging: scriptedSender([new MessagingSendError('bad_recipient')]),
+        }))
+      ).lines,
+    );
+    const f = failed.find((l) => l.event === 'messaging.send_failed');
+    expect(f?.data).toMatchObject({ errorCode: 'bad_recipient', final: true, status: 'failed' });
+    expect(f?.data?.outboundId).toMatch(/^[0-9a-f-]{36}$/);
+    const w3 = await world();
+    const unavailable = parse((await run(w3, 'invite', () => ({ messaging: null }))).lines);
+    expect(unavailable.find((l) => l.event === 'messaging.unavailable')?.data).toMatchObject({
+      cause: 'provider',
+    });
+    for (const l of [...sent, ...failed, ...unavailable]) {
+      expect(JSON.stringify(l.data ?? {})).not.toContain('[REDACTED]');
+    }
+  });
+
   it('only the token’s SHA-256 reaches the database; the token is in the email only', async () => {
     const w = await world();
     const r = await run(w, 'invite', () => ({}));
