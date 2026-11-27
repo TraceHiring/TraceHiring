@@ -7,8 +7,11 @@ import {
   InviteResolveRes,
   NoticeRes,
   OtpRequestRes,
+  OtpVerifyAnyRes,
   OtpVerifyRes,
   PhotoRes,
+  PortalRescheduleRes,
+  PortalSlotsRes,
   Receipt,
   ServedItem,
   SessionAttachRes,
@@ -27,6 +30,8 @@ import {
   isOtpRequestRes,
   isOtpVerifyRes,
   isPhotoRes,
+  isPortalRescheduleRes,
+  isPortalSlotsRes,
   isReceipt,
   isServedItem,
   isSessionAttachRes,
@@ -57,6 +62,15 @@ import {
   writtenItemV2,
   writtenSection,
 } from './fixtures.test-helpers';
+import {
+  driveResolve,
+  openWindow,
+  PORTAL_TOKEN,
+  scheduled,
+  SLOT_A_STARTS,
+  SLOT_B,
+  SLOTS,
+} from './schedule/fixtures.test-helpers';
 
 const ORIGIN = 'https://trace-edge-staging.example-sub.workers.dev';
 const NOW = Date.parse('2026-10-19T10:00:00.000Z');
@@ -149,7 +163,7 @@ describe('requests', () => {
           });
     expect((await api.otpRequest(LINK_TOKEN)).ok).toBe(true);
     const verified = await api.otpVerify(LINK_TOKEN, '123456');
-    expect(verified.ok && verified.value.next).toBe('age');
+    expect(verified.ok && 'next' in verified.value && verified.value.next).toBe('age');
     expect(calls.map((c) => c.url)).toEqual([
       `${ORIGIN}/v1/otp/request`,
       `${ORIGIN}/v1/otp/verify`,
@@ -341,6 +355,118 @@ describe('failures', () => {
   });
 });
 
+describe('M2 schedule and portal (R5-19, R5-23, R5-24; E25, rule 5)', () => {
+  const api = createApi(ORIGIN);
+
+  it('resolve passes a drive schedule through; a D1 answer without one still parses', async () => {
+    const drive = driveResolve(scheduled('wait_lobby'));
+    answer = () => json(200, drive);
+    expect(await api.resolve(LINK_TOKEN)).toEqual({ ok: true, value: drive });
+    answer = () => json(200, { state: 'sent', schedule: null });
+    expect(await api.resolve(LINK_TOKEN)).toEqual({
+      ok: true,
+      value: { state: 'sent', schedule: null },
+    });
+  });
+
+  it('resolve refuses a schedule on a started row and a schedule carrying a count (R5-64 b, rule 5)', async () => {
+    const counted = { ...scheduled('lobby_open'), seatsLeft: 3 };
+    for (const body of [
+      driveResolve(scheduled('window_missed'), 'started'),
+      { ...driveResolve(scheduled('lobby_open')), schedule: counted },
+    ]) {
+      answer = () => json(200, body);
+      expect(await api.resolve(LINK_TOKEN)).toMatchObject({ ok: false, code: 'unexpected' });
+    }
+  });
+
+  it('OTP request sends purpose only for manage, so the D1 body is unchanged for the lobby', async () => {
+    answer = () => json(200, { resendAfterSeconds: 30, expiresInSeconds: 600, channel: 'email' });
+    expect((await api.otpRequest(LINK_TOKEN)).ok).toBe(true);
+    expect((await api.otpRequest(LINK_TOKEN, 'lobby')).ok).toBe(true);
+    expect((await api.otpRequest(LINK_TOKEN, 'manage')).ok).toBe(true);
+    expect(calls.map((c) => JSON.parse(String(c.init.body)) as unknown)).toEqual([
+      { token: LINK_TOKEN },
+      { token: LINK_TOKEN },
+      { token: LINK_TOKEN, purpose: 'manage' },
+    ]);
+  });
+
+  it('OTP verify accepts the portal shape (a manage code) and refuses a mix of both shapes', async () => {
+    const portal = { portalToken: PORTAL_TOKEN, expiresAt: '2026-10-19T10:30:00.000Z' };
+    answer = () => json(200, portal);
+    expect(await api.otpVerify(LINK_TOKEN, '123456')).toEqual({ ok: true, value: portal });
+    answer = () => json(200, { ...portal, lobbyToken: LOBBY_TOKEN, next: 'age' });
+    expect(await api.otpVerify(LINK_TOKEN, '123456')).toMatchObject({
+      ok: false,
+      code: 'unexpected',
+    });
+  });
+
+  it('portal slots: GET with the Bearer portal token, no body, no credentials', async () => {
+    answer = () => json(200, SLOTS);
+    expect(await api.portalSlots(PORTAL_TOKEN)).toEqual({ ok: true, value: SLOTS });
+    const call = calls[0];
+    expect(call?.url).toBe(`${ORIGIN}/v1/portal/slots`);
+    expect(call?.init.method).toBe('GET');
+    expect(call?.init.body).toBeUndefined();
+    expect(call?.init.credentials).toBe('omit');
+    expect(headersOf(call)).toEqual({ authorization: `Bearer ${PORTAL_TOKEN}` });
+  });
+
+  it('portal slots: an answer carrying a count fits no contract (rule 5)', async () => {
+    const slot = { slotId: SLOT_B, startsAt: SLOT_A_STARTS };
+    for (const extra of [{ booked: 3 }, { capacity: 10 }, { left: 1 }]) {
+      answer = () => json(200, { slots: [{ ...slot, available: true, ...extra }] });
+      expect(await api.portalSlots(PORTAL_TOKEN)).toMatchObject({ ok: false, code: 'unexpected' });
+    }
+    answer = () => json(200, { slots: [{ ...slot, available: 2 }] });
+    expect(await api.portalSlots(PORTAL_TOKEN)).toMatchObject({ ok: false, code: 'unexpected' });
+  });
+
+  it('portal reschedule: POST { toSlotId } with the Bearer portal token', async () => {
+    answer = () => json(200, { ok: true, slotStartsAt: SLOT_A_STARTS });
+    expect(await api.portalReschedule(PORTAL_TOKEN, SLOT_B)).toEqual({
+      ok: true,
+      value: { ok: true, slotStartsAt: SLOT_A_STARTS },
+    });
+    const call = calls[0];
+    expect(call?.url).toBe(`${ORIGIN}/v1/portal/reschedule`);
+    expect(call?.init.method).toBe('POST');
+    expect(headersOf(call)).toEqual({
+      authorization: `Bearer ${PORTAL_TOKEN}`,
+      'content-type': 'application/json',
+    });
+    expect(JSON.parse(String(call?.init.body))).toEqual({ toSlotId: SLOT_B });
+  });
+
+  it('portal reschedule: a malformed slot id sends nothing', async () => {
+    expect(await api.portalReschedule(PORTAL_TOKEN, 'not-a-uuid')).toEqual({
+      ok: false,
+      code: 'bad_request',
+      status: 0,
+    });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('maps the five M2 409 codes', async () => {
+    for (const code of [
+      'outside_start_window',
+      'lobby_closed',
+      'reschedule_used',
+      'too_late_to_reschedule',
+      'slot_full',
+    ]) {
+      answer = () => json(409, { error: code });
+      expect(await api.portalReschedule(PORTAL_TOKEN, SLOT_B), code).toEqual({
+        ok: false,
+        code,
+        status: 409,
+      });
+    }
+  });
+});
+
 describe('package v2 (AT-M1-32; R5-10, R5-20, R5-45, R5-59 d, R5-66 e)', () => {
   const api = createApi(ORIGIN);
   const HASH = 'b'.repeat(64);
@@ -459,13 +585,32 @@ describe('hand checks agree with the zod contracts', () => {
       'InviteResolveRes',
       isInviteResolveRes,
       InviteResolveRes,
-      [{ state: 'sent' }, { state: 'started', title: 'T', durationMinutes: 30 }],
+      [
+        { state: 'sent' },
+        { state: 'started', title: 'T', durationMinutes: 30 },
+        { state: 'started', schedule: null },
+        { state: 'expired', schedule: null },
+        driveResolve(scheduled('wait_lobby'), 'created'),
+        driveResolve(scheduled('reschedule_offer'), 'otp_verified'),
+        driveResolve(openWindow('lobby_open')),
+        driveResolve({ mode: 'scheduled', phase: 'closed' }),
+      ],
       [
         {},
         { state: 'nope' },
         { state: 'sent', durationMinutes: 1.5 },
         { state: 'sent', title: '' },
         null,
+        // M2 (R5-23, R5-64 b): a schedule only before the start, its own fields only, real times.
+        driveResolve(scheduled('lobby_open'), 'started'),
+        driveResolve(scheduled('closed'), 'submitted'),
+        driveResolve(scheduled('lobby_open'), 'blocked_age'),
+        { state: 'sent', schedule: { ...scheduled('lobby_open'), phase: 'open' } },
+        { state: 'sent', schedule: { ...scheduled('lobby_open'), mode: 'lab' } },
+        { state: 'sent', schedule: { ...scheduled('lobby_open'), seatsLeft: 2 } },
+        { state: 'sent', schedule: { ...scheduled('lobby_open'), slotStartsAt: 'soon' } },
+        { state: 'sent', schedule: { phase: 'lobby_open' } },
+        { state: 'sent', schedule: 'lobby_open' },
       ],
     ],
     [
@@ -484,6 +629,57 @@ describe('hand checks agree with the zod contracts', () => {
         { lobbyToken: 'x', expiresAt: '2026-10-19T10:30:00.000Z', next: 'photo' },
         { lobbyToken: LOBBY_TOKEN, expiresAt: 'soon', next: 'photo' },
         { lobbyToken: LOBBY_TOKEN, expiresAt: '2026-10-19T10:30:00.000Z', next: 'test' },
+      ],
+    ],
+    [
+      'OtpVerifyAnyRes (M2: the portal shape too)',
+      isOtpVerifyRes,
+      OtpVerifyAnyRes,
+      [
+        { lobbyToken: LOBBY_TOKEN, expiresAt: '2026-10-19T10:30:00.000Z', next: 'age' },
+        { portalToken: PORTAL_TOKEN, expiresAt: '2026-10-19T10:30:00.000Z' },
+      ],
+      [
+        { portalToken: 'x', expiresAt: '2026-10-19T10:30:00.000Z' },
+        { portalToken: PORTAL_TOKEN, expiresAt: 'soon' },
+        { portalToken: PORTAL_TOKEN },
+        { portalToken: PORTAL_TOKEN, expiresAt: '2026-10-19T10:30:00.000Z', next: 'age' },
+        {
+          portalToken: PORTAL_TOKEN,
+          lobbyToken: LOBBY_TOKEN,
+          expiresAt: '2026-10-19T10:30:00.000Z',
+          next: 'age',
+        },
+      ],
+    ],
+    [
+      'PortalSlotsRes',
+      isPortalSlotsRes,
+      PortalSlotsRes,
+      [SLOTS, { slots: [] }],
+      [
+        {},
+        { slots: null },
+        { slots: [{ ...SLOTS.slots[0], available: 'yes' }] },
+        { slots: [{ ...SLOTS.slots[0], booked: 1 }] },
+        { slots: [{ ...SLOTS.slots[0], capacity: 5 }] },
+        { slots: [{ ...SLOTS.slots[0], slotId: 'x' }] },
+        { slots: [{ ...SLOTS.slots[0], startsAt: 'tomorrow' }] },
+        { slots: [{ slotId: SLOT_B, available: true }] },
+        { slots: Array.from({ length: 501 }, () => SLOTS.slots[1]) },
+        { ...SLOTS, total: 3 },
+      ],
+    ],
+    [
+      'PortalRescheduleRes',
+      isPortalRescheduleRes,
+      PortalRescheduleRes,
+      [{ ok: true, slotStartsAt: SLOT_A_STARTS }],
+      [
+        { ok: true },
+        { ok: false, slotStartsAt: SLOT_A_STARTS },
+        { ok: true, slotStartsAt: 'later' },
+        { ok: true, slotStartsAt: SLOT_A_STARTS, slotId: SLOT_B },
       ],
     ],
     [

@@ -127,6 +127,59 @@ export const COPY = {
     mustAck: 'Tick the box to confirm you have read the rules.',
     wait: (retryAfterSeconds: number | undefined) =>
       `Please wait ${seconds(retryAfterSeconds ?? 10)} and try again.`,
+    /** M2 (R5-63): a drive invitation's start is accepted only inside its start time. */
+    startBetween: (from: string, until: string) =>
+      `You can start this test from ${from} until ${until}.`,
+    startUntil: (until: string) => `You can start this test until ${until}.`,
+    outsideWindow:
+      'This test cannot start right now. If its start time has not come yet, wait and press Start test again. If the start time is over, open your invitation link again to see what you can do.',
+  },
+
+  /** M2 drive invitations (§6.5): times are shown in India time; nothing here is about other candidates (rule 5). */
+  schedule: {
+    ist: (formatted: string) => `${formatted} IST`,
+    testTime: 'Test time',
+    enterFrom: 'Entry opens at',
+    startFrom: 'Opens at',
+    startBy: 'Start by',
+    waitTitle: 'Your test is not open yet',
+    wait: 'Open this link again when the test opens. You will confirm it is you with a code sent to your email. Nothing is sent before then.',
+    checkAgain: 'Check again',
+    missedTitle: 'The start time is over',
+    missed:
+      'The time to start this test has ended. If you need a new time, contact the person who invited you.',
+    offer: 'The time to start this test has ended. You can choose a new time once.',
+    chooseNew: 'Choose a new time',
+    otpWhen: (when: string) => `Your test starts at ${when}.`,
+  },
+
+  /** M2 self-reschedule (§6.6, lead decision g): one change, booleans only (rule 5), no outcome wording (rule 2). */
+  manage: {
+    entry: 'Can’t make this time?',
+    title: 'Change your test time',
+    intro:
+      'You can change the time of this test once. We will email a 6-digit code to the address your invitation was sent to.',
+    current: (when: string) => `Your current time: ${when}.`,
+    back: 'Back',
+    slotsTitle: 'Choose a new time',
+    slotsLegend: 'Times you can choose',
+    loadingSlots: 'Loading the times…',
+    currentSlot: '(your current time)',
+    notAvailable: '(not available)',
+    noSlots:
+      'There is no other time you can choose right now. If you need help, contact the person who invited you.',
+    confirm: 'Confirm new time',
+    mustChoose: 'Choose a new time before you confirm.',
+    saving: 'Changing your time…',
+    used: 'You have already changed the time of this test once, so it cannot be changed again. If you need help, contact the person who invited you.',
+    tooLate:
+      'It is too late to change the time of this test: times cannot be changed close to the start time or once the test has started. If you need help, contact the person who invited you.',
+    slotFull: 'That time is no longer available. Choose another time.',
+    portalExpired: 'Your time to choose has run out. Ask for a new code to continue.',
+    doneTitle: 'Your test time has changed',
+    done: (when: string) => `Your test now starts at ${when}.`,
+    newLink:
+      'We will email you a new invitation link for the new time. Once it arrives, the link you used here stops working: use the new one.',
   },
 
   test: {

@@ -1,7 +1,13 @@
 // The candidate step machine (specs/d1-demo-slice.md §4.1 step order, §4.7): a pure reducer, no router. Steps:
 // resolving, unavailable, otp, age, blocked, consent, photo, rules, test, submitted, error. The link and lobby tokens
 // live in this state (memory only). The order is a convenience: the edge and api re-check every step.
+// M2 (specs/m2-scheduling-invites.md §6.5, §6.6, R5-23, R5-64 b; lead decisions g, h): a drive invitation's
+// `schedule` is read only after the invitation `state` (blocked_age stays terminal, rule 9; a started row is never
+// shown a phase). `wait_lobby`, `window_missed` and `reschedule_offer` show the `schedule` step, `lobby_open` the OTP
+// step (D1's path), `closed` the "ended" screen; a null schedule is D1's path unchanged. `manage` is the
+// "Can't make this time?" self-reschedule (every phase but `closed`), `rescheduled` its final screen.
 import type {
+  CandidateSchedule,
   InviteResolveRes,
   LobbyNext,
   Receipt,
@@ -21,6 +27,12 @@ export type Step =
   | { name: 'resolving' }
   | { name: 'unavailable'; why: UnavailableWhy }
   | { name: 'otp'; title?: string; durationMinutes?: number }
+  /** M2: a drive invitation before the lobby opens, or after its start window without a start. */
+  | { name: 'schedule'; title?: string; durationMinutes?: number }
+  /** M2: the self-reschedule (manage OTP, portal token, slots). The portal token lives in that screen only. */
+  | { name: 'manage' }
+  /** M2: the reschedule went through; the new invitation email carries the new link. */
+  | { name: 'rescheduled'; slotStartsAt: string }
   | { name: 'age' }
   | { name: 'blocked' }
   | { name: 'consent' }
@@ -36,6 +48,8 @@ export type StepName = Step['name'];
 export interface FlowState {
   step: Step;
   lobbyToken: string | null;
+  /** M2: the drive invitation's schedule from resolve, kept through the lobby steps (absent for D1 rows). */
+  schedule?: CandidateSchedule;
 }
 
 export type Action =
@@ -48,6 +62,8 @@ export type Action =
   | { type: 'photo'; photo: PhotoChoice }
   | { type: 'session'; sessionToken: string; view: AnyView; offsetMs: number }
   | { type: 'receipt'; receipt: Receipt }
+  | { type: 'manage' }
+  | { type: 'rescheduled'; slotStartsAt: string }
   | { type: 'unavailable'; why: UnavailableWhy }
   | { type: 'error'; why: ErrorWhy; retry?: boolean; waitSeconds?: number };
 
@@ -65,17 +81,40 @@ export const initialState = (boot: Boot): FlowState => {
   return { step: { name: 'unavailable', why: boot.badLink ? 'invalid' : 'no_link' }, lobbyToken };
 };
 
+const intro = (res: InviteResolveRes) => ({
+  ...(res.title === undefined ? {} : { title: res.title }),
+  ...(res.durationMinutes === undefined ? {} : { durationMinutes: res.durationMinutes }),
+});
+
+/** The drive schedule that applies: only before the start (R5-64 b), so `state` always decides first. */
+export const scheduleOf = (res: InviteResolveRes): CandidateSchedule | undefined => {
+  const pending = res.state === 'created' || res.state === 'sent' || res.state === 'otp_verified';
+  return pending && res.schedule !== undefined && res.schedule !== null ? res.schedule : undefined;
+};
+
+const afterSchedule = (res: InviteResolveRes, schedule: CandidateSchedule): Step => {
+  switch (schedule.phase) {
+    case 'lobby_open':
+      return { name: 'otp', ...intro(res) };
+    case 'wait_lobby':
+    case 'window_missed':
+    case 'reschedule_offer':
+      return { name: 'schedule', ...intro(res) };
+    case 'closed':
+      return { name: 'unavailable', why: 'closed' };
+  }
+};
+
 const afterResolve = (res: InviteResolveRes): Step => {
   switch (res.state) {
     case 'created':
     case 'sent':
-    case 'otp_verified':
+    case 'otp_verified': {
+      const schedule = scheduleOf(res);
+      return schedule === undefined ? { name: 'otp', ...intro(res) } : afterSchedule(res, schedule);
+    }
     case 'started':
-      return {
-        name: 'otp',
-        ...(res.title === undefined ? {} : { title: res.title }),
-        ...(res.durationMinutes === undefined ? {} : { durationMinutes: res.durationMinutes }),
-      };
+      return { name: 'otp', ...intro(res) };
     case 'submitted':
       return { name: 'unavailable', why: 'submitted' };
     case 'expired':
@@ -106,10 +145,25 @@ export const reducer = (state: FlowState, action: Action): FlowState => {
   switch (action.type) {
     case 'resolving':
       return { ...state, step: { name: 'resolving' } };
-    case 'resolved':
-      return { ...state, step: afterResolve(action.res) };
+    case 'resolved': {
+      const schedule = scheduleOf(action.res);
+      return {
+        lobbyToken: state.lobbyToken,
+        step: afterResolve(action.res),
+        ...(schedule === undefined ? {} : { schedule }),
+      };
+    }
     case 'lobby':
-      return { lobbyToken: action.lobbyToken, step: afterLogin(action.next) };
+      return { ...state, lobbyToken: action.lobbyToken, step: afterLogin(action.next) };
+    case 'manage':
+      // Only a drive invitation with a schedule, never once its drive has closed (lead decision g), and only from
+      // the screens that offer it.
+      if (state.schedule === undefined || state.schedule.phase === 'closed') return state;
+      if (state.step.name !== 'schedule' && state.step.name !== 'otp') return state;
+      return { ...state, step: { name: 'manage' } };
+    case 'rescheduled':
+      // The old link stops working once the new invitation is sent: nothing of this one is kept.
+      return { lobbyToken: null, step: { name: 'rescheduled', slotStartsAt: action.slotStartsAt } };
     case 'adult':
       return { ...state, step: { name: 'consent' } };
     case 'blocked':
