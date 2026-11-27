@@ -51,6 +51,8 @@ export function RescheduleStep(props: Props) {
   const [otp, setOtp] = useState('');
   const [portalToken, setPortalToken] = useState<string | null>(null);
   const [slots, setSlots] = useState<Slot[] | null>(null);
+  /** The slot list did not load while the portal token may still work: "Try again" with the same token (B6-1). */
+  const [slotsFailed, setSlotsFailed] = useState(false);
   const [choice, setChoice] = useState<string | null>(null);
   const [stopped, setStopped] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -94,12 +96,24 @@ export function RescheduleStep(props: Props) {
 
   const loadSlots = async (token: string) => {
     setSlots(null);
+    setSlotsFailed(false);
     const res = await api.portalSlots(token);
     if (res.ok) {
       setSlots(res.value.slots);
       return;
     }
+    // An ended token leaves this screen (back to the code); anything else (429 from the per-invitation bucket, no
+    // answer, a 503) keeps the token, which lasts 30 minutes, so the list can be asked for again without a new code.
+    setSlotsFailed(true);
     setError(portalRefusal(res));
+  };
+
+  const retrySlots = async () => {
+    if (portalToken === null) return;
+    setBusy(true);
+    setError(null);
+    await loadSlots(portalToken);
+    setBusy(false);
   };
 
   const send = async () => {
@@ -194,7 +208,15 @@ export function RescheduleStep(props: Props) {
         <StepHeading>{COPY.manage.slotsTitle}</StepHeading>
         <ErrorSummary message={error} />
         <Status
-          message={slots === null ? COPY.manage.loadingSlots : busy ? COPY.manage.saving : ''}
+          message={
+            slots === null
+              ? slotsFailed
+                ? ''
+                : COPY.manage.loadingSlots
+              : busy
+                ? COPY.manage.saving
+                : ''
+          }
         />
         {slots === null ? null : any ? (
           <fieldset className={styles.slots}>
@@ -237,6 +259,16 @@ export function RescheduleStep(props: Props) {
               disabled={busy}
             >
               {COPY.manage.confirm}
+            </button>
+          ) : null}
+          {slots === null && slotsFailed ? (
+            <button
+              type="button"
+              className={ui.button}
+              onClick={() => void retrySlots()}
+              disabled={busy}
+            >
+              {COPY.manage.retrySlots}
             </button>
           ) : null}
           {back}

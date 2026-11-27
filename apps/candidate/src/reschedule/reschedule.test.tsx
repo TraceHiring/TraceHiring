@@ -305,6 +305,47 @@ describe('self-reschedule', () => {
     expect(buttonByText(container, COPY.otp.send)).toBeDefined();
   });
 
+  // B6-1: a slot list that fails to load (429 from the portal_slots bucket, R5-24; no answer; a 503) while the portal
+  // token still works offers "Try again" with the same token, never a second code (R5-19 shares the code budget).
+  for (const [name, fail] of [
+    ['429 rate_limited', () => json(429, { error: 'rate_limited' })],
+    [
+      'a network failure',
+      () => {
+        throw new TypeError('offline');
+      },
+    ],
+    ['503 unavailable', () => json(503, { error: 'unavailable' })],
+  ] as [string, Route][]) {
+    it(`a slot list that fails to load (${name}) can be loaded again with the same portal token`, async () => {
+      let failing = true;
+      const edge = edgeFor('reschedule_offer', {
+        'GET /v1/portal/slots': (req) => (failing ? fail(req) : json(200, SLOTS)),
+      });
+      app = await mount(<App boot={boot} />);
+      const { container } = app;
+      await toSlots(container, COPY.manage.entry);
+      await waitFor(() => container.querySelector('[role="alert"]')?.textContent, 'load error');
+      // Not stuck on "Loading": the status is cleared and a retry is offered, with Back.
+      expect(container.textContent).not.toContain(COPY.manage.loadingSlots);
+      expect(buttonByText(container, COPY.manage.confirm)).toBeUndefined();
+      expect(buttonByText(container, COPY.manage.back)).toBeDefined();
+
+      failing = false;
+      await click(await waitForButton(container, COPY.manage.retrySlots));
+      await waitFor(() => radioFor(container, SLOT_B), 'slot radios after retry');
+      expect(radioFor(container, SLOT_B)?.disabled).toBe(false);
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+      expect(buttonByText(container, COPY.manage.retrySlots)).toBeUndefined();
+      const slotCalls = edge.calls.filter((c) => c.path === '/v1/portal/slots');
+      expect(slotCalls).toHaveLength(2);
+      for (const call of slotCalls)
+        expect(call.headers['authorization']).toBe(`Bearer ${PORTAL_TOKEN}`);
+      expect(edge.calls.filter((c) => c.path === '/v1/otp/request')).toHaveLength(1);
+      expect(edge.calls.filter((c) => c.path === '/v1/otp/verify')).toHaveLength(1);
+    });
+  }
+
   it('a lobby answer to a manage code is refused; a wrong code and a dead link behave as in D1', async () => {
     let verify: Route = () =>
       json(200, { lobbyToken: LOBBY_TOKEN, expiresAt: '2026-11-30T10:30:00.000Z', next: 'age' });

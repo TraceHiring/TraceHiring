@@ -163,6 +163,7 @@ export const COPY = {
     slotsTitle: 'Choose a new time',
     slotsLegend: 'Times you can choose',
     loadingSlots: 'Loading the times…',
+    retrySlots: 'Try again',
     currentSlot: '(your current time)',
     notAvailable: '(not available)',
     noSlots:
