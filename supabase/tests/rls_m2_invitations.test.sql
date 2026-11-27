@@ -473,7 +473,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(80);
+select plan(84);
 -- Fixtures: ta = a 10x version (A1) and ta2 its newer version; drive ds (scheduled mode) with slots s1 (+48 h) and s2
 -- (+72 h), scheduled; drive dw (open window, scheduled); drive dd (draft). Candidates c1 and c2 share phone p1.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
@@ -648,6 +648,17 @@ select pg_temp.api(pg_temp.id('A'));
 select is((select mode::text || '|' || (nb = now() + interval '72 hours')::text || '|' || (na - nb = interval '15 minutes')::text || '|' || (nb - lobby_opens_at = interval '30 minutes')::text from private.invitation_window(pg_temp.id('i1'))), 'scheduled|true|true|true', 'R5-66 d: a scheduled row''s window is [starts_at, +15 min], lobby 30 min early');
 select is((select mode::text || '|' || (na = drive_end)::text || '|' || (nb = lobby_opens_at)::text from private.invitation_window(pg_temp.id('w1'))), 'open_window|true|true', 'R5-66 d: an open-window row''s window is [opens_at, drive end]');
 select is((select count(*)::int from private.invitation_window(pg_temp.id('d1b'))), 0, 'R5-66 d: a D1 row has no window');
+-- Wave 2 lead part (2026-11-28; R5-23, R5-64 b): widened with the drive's status, deadline and reschedule switch and
+-- the invitation's reschedule counter, so the api can tell window_missed, reschedule_offer and closed apart and fill
+-- schedule.deadlineAt.
+select pg_temp.op();
+create table pg_temp.w2_drives as select id, status, deadline_at, self_reschedule_allowed from public.drives where id in (pg_temp.id('ds'), pg_temp.id('dw'));
+grant select on pg_temp.w2_drives to public;
+select pg_temp.api(pg_temp.id('A'));
+select is((select proargnames::text || '|' || pg_catalog.pg_get_function_result(oid) from pg_proc where oid = 'private.invitation_window(uuid)'::regprocedure), '{p_invitation,mode,nb,na,lobby_opens_at,drive_end,drive_status,deadline_at,self_reschedule_allowed,self_reschedules_used}|TABLE(mode drive_mode, nb timestamp with time zone, na timestamp with time zone, lobby_opens_at timestamp with time zone, drive_end timestamp with time zone, drive_status drive_status, deadline_at timestamp with time zone, self_reschedule_allowed boolean, self_reschedules_used smallint)', 'Wave 2: invitation_window keeps its columns and adds drive_status, deadline_at, self_reschedule_allowed and self_reschedules_used');
+select is((select prosecdef::text || '|' || provolatile::text || '|' || coalesce(array_to_string(proconfig, ','), '') from pg_proc where oid = 'private.invitation_window(uuid)'::regprocedure), 'true|s|search_path=""', 'Wave 2: still a STABLE SECURITY DEFINER function with search_path pinned');
+select is((select w.drive_status::text || '|' || (w.deadline_at = d.deadline_at)::text || '|' || w.self_reschedule_allowed::text || '|' || w.self_reschedules_used from private.invitation_window(pg_temp.id('i1')) as w cross join pg_temp.w2_drives as d where d.id = pg_temp.id('ds')), 'scheduled|true|true|0', 'Wave 2: a scheduled row reads its drive''s status, deadline and reschedule switch and its own counter');
+select is((select w.drive_status::text || '|' || (w.deadline_at = d.deadline_at)::text || '|' || (w.self_reschedule_allowed = d.self_reschedule_allowed)::text from private.invitation_window(pg_temp.id('w1')) as w cross join pg_temp.w2_drives as d where d.id = pg_temp.id('dw')), 'scheduled|true|true', 'Wave 2: an open-window row reads the same drive columns');
 select is((select email_ct = pg_temp.ct('e-c1') from private.invitation_recipient_ct(pg_temp.id('i1'))), true, 'R5-47: trace_api reads a drive row''s recipient ciphertext');
 select is((select count(*)::int from private.invitation_recipient_ct(pg_temp.id('d1b'))), 0, 'R5-47: nothing for a D1 row');
 select pg_temp.api(pg_temp.id('B'));
