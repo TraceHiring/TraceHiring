@@ -4,12 +4,22 @@ resets 22:40 IST). Context ~61%. Start from `docs/progress/RESUME-PROMPT.md` §4
 `.claude/worktrees/m1-integration`); M2 work lives on **`m2/integration`** (worktree `.claude/worktrees/m2-integration`).
 The repo wins.
 
-## Paused: D1 (founder, 2026-10-22: paused, not closed)
-D1's remaining steps belong to a D1 chat on `d1/integration` (worktree `.claude/worktrees/d1-integration`). Nothing is committed to `d1/integration` or `main` from M1 or M2. Copied from the `d1/integration` HANDOFF (`3c2e42a`, tip `1547fd0`):
-- **Next step 1.** Workers Paid answered (2026-10-22 21:20): "not yet"; OPEN-8a stays a founder gate and D1 can close without it. Remaining founder item: **AT-D2 capture**. For it: dispatch staging from `d1/integration` with `run_e2e=true` on the final tip (re-checks AT-D1/AT-D17 after `1d36151`), then the founder runs `pnpm e2e:record` (spec 4p §7.3) with an OS-level screen capture; record file name, SHA-256, `recordedMs`, run id.
-- **Next step 2.** Then `docs/milestones/D1-summary.md`, tag the next free `cp/d1-*` number (after `cp/d1-11`, `cp/d1-10`) on the verified tip, and **D1 CLOSE by PR to `main`** only with the founder's go-ahead (AUTOPILOT §2, §6). At the merge the founder adds `e2e-local` back to ruleset 25633431's required checks.
-- **Staging re-run already done on the final tip (reuse it):** dispatch **39820502191** on `1547fd0` (run_e2e=true): all 7 jobs **success**; artifact `e2e-staging-results`: spec `d1-slice`, 55/55 steps ok, `durationMs` 304726, `recordedMs` 295068 (`record: false`), **AT-D17 `time_to_ready_ms`: A 46307, B 30833, C 69999, D 19441** (max 70.0 s, inside the 90 s gate; the 30 s target is the M5-owned deviation). If `d1/integration` is still `1547fd0`, only the AT-D2 capture (record mode) remains.
-- **D1 founder items:** AT-D2 screen capture (`pnpm e2e:record`); Workers Paid (OPEN-8a) "not yet", decide before any load test (M3a); Dependabot PRs #7-#12 not merged blind; after D1 merges, `e2e-local` back on the required checks.
+## Paused: D1 (founder, 2026-10-22 paused; 2026-11-27 stays paused, not closed)
+D1's remaining steps belong to a D1 chat on `d1/integration` (worktree `.claude/worktrees/d1-integration`). Nothing is
+committed to `d1/integration` or `main` from M1 or M2. State on 2026-11-27 (verified with `git fetch trace`):
+- **`trace/d1/integration` = `2055494`** (D1 close part 1: dependency port, gitleaks fixture fix `2cc6df5`,
+  `docs/milestones/D1-summary.md`). Tag **`cp/d1-12` = `2cc6df5`**. Staging dispatch **41370292621** on `2cc6df5`:
+  all green; staging serves `2cc6df5`. `trace/main` is still `da5380d`.
+- **D1 waits only for founder actions** (steps in `d1/integration` `docs/milestones/D1-summary.md` §6): finish the
+  staging test-user password reset, then the AT-D2 screen capture (`pnpm e2e:record` against staging serving
+  `2cc6df5`; send file name, SHA-256, `recordedMs`, run id). Then its approved **CLOSE merge to `main`** (no skip-ci
+  marker), in a D1 chat, with the founder's go-ahead. At the merge the founder adds `e2e-local` back to ruleset
+  25633431's required checks.
+- **No staging dispatch from M1/M2 without the founder's approval in chat:** a dispatch would redeploy staging away
+  from `2cc6df5`, which the AT-D2 capture needs.
+- M1 and M2 merge to `main` only after the D1 CLOSE and with the founder's go-ahead.
+- Other D1 founder items: Workers Paid (OPEN-8a) "not yet", decide before any load test (M3a); Dependabot PRs not
+  merged blind.
 
 ## Where we are (verified this chat)
 - **M1 · Test authoring:** FIX done → **CLOSE founder-gated** (D1 CLOSE + go-ahead). `m1/integration` = this handoff
