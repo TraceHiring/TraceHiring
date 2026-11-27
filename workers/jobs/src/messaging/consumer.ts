@@ -1,0 +1,390 @@
+// The consumer of the messaging queue `trace-messages-<env>` (specs/m2-scheduling-invites.md §6.3, §6.4, E17, E18,
+// R2-4, R3-5, R3-6, R4-7, R5-9; Wave 2 lead decisions b, c, f). The lead swaps messaging/stub.ts for it in index.ts:
+//   messages: createMessagesConsumer((env, ctx) => messagingDepsFor(env, ctx))
+// Per message (ids only on the queue: { orgId, id, claimId }), as trace_messaging_worker bound to the message's org:
+//   1. message_send_context under the claim; nothing → the claim no longer holds (sent, reclaimed): ack, no send.
+//   2. An invitation past otp_verified is closed: failed `invitation_closed` (no send, no rotation).
+//   3. No messaging adapter (MESSAGING_EMAIL_PROVIDER `outbox` in jobs, or a refused configuration) or, for a link, no
+//      candidate app origin: `provider_unavailable`, not final (lead decisions b, d); nothing is sent.
+//   4. The template (its id must be the planned one), the org's contacts key(s), unwrap (cached ≤ 300 s), decrypt the
+//      name and the email in memory.
+//   5. invite / reschedule only: a fresh 256-bit link token; render; rotate_link_for_send with its SHA-256 under the
+//      claim (only the latest link works, R2-4, R3-6). A refused rotation for a lost claim acks without a send.
+//   6. Wait for the (org, channel) send slot, send with idempotency key `${idempotency_key}:${claim_id}` and the message
+//      id as outboundMessageId, then record_send. false (claim lost) acks.
+// Failures go through record_send_failure with a code from its list: retry (Queue, with backoff) only when it returns
+// 'queued'; ack on 'failed' or null (lead decision f). A permanent error, or the queue's last delivery, is final. A
+// database error that left nothing recorded retries. Nothing decrypted, no token, subject, body or recipient is ever
+// logged or reported (AT-M2-19): logs carry ids, codes, counts and SQLSTATEs; reports carry one constant error.
+import { MessagesQueueMessage } from '@trace/shared/contracts/m2';
+import { reportError, type ErrorReporter, type Logger } from '@trace/shared/log';
+import { PiiCryptoError, ciphertextKeyVersion, decryptField } from '@trace/pii-crypto';
+import {
+  KeyManagerError,
+  MessagingSendError,
+  type DataKeyHandle,
+  type KeyManager,
+  type MessageChannel,
+  type MessagingSendErrorCode,
+  type OutboundMessageV2,
+  type SendResultV2,
+} from '@trace/vendors';
+import { inviteUrl, newLinkToken, type LinkToken } from './link-token.js';
+import { FINAL_ATTEMPT, retryDelaySeconds, type SendRateLimiter } from './rate-limit.js';
+import { RENDER_FAILED, renderMessage } from './render.js';
+import {
+  rotateErrorKind,
+  sqlStateOf,
+  type MessagingDb,
+  type OrgKeyRow,
+  type SendContext,
+  type SendErrorCode,
+  type TemplateRow,
+} from './store.js';
+
+/** The constant error a report carries. */
+export const MESSAGING_JOB_ERROR = 'messaging_job_error';
+
+/** Messages of one batch handled at once (a Worker invocation holds at most six open connections). */
+export const BATCH_CONCURRENCY = 4;
+
+/** The Queue delay for a message whose (id, claim) is already being handled in this isolate. */
+export const IN_FLIGHT_RETRY_SECONDS = 30;
+
+/** Invitation states a message may still be sent for (rotate_link_for_send's own list). */
+const OPEN_INVITATION_STATES: readonly string[] = ['created', 'sent', 'otp_verified'];
+
+/** The send surface the consumer needs (createMessagingV2's RoutedMessagingV2). */
+export interface MessagingSender {
+  send(msg: OutboundMessageV2): Promise<SendResultV2>;
+  sendRatePerSecond(channel: MessageChannel): number;
+}
+
+export interface MessagingDeps {
+  db: MessagingDb;
+  /** null: no adapter may send here (provider `outbox` in jobs, or a refused configuration). */
+  messaging: MessagingSender | null;
+  /** null: the key manager could not be built (crypto_unavailable, retried). */
+  keys: KeyManager | null;
+  /** The https candidate app origin, or null (invite and reschedule then fail closed, lead decision d). */
+  candidateOrigin: string | null;
+  limiter: SendRateLimiter;
+  sleep(ms: number): Promise<void>;
+  /** Default newLinkToken (crypto.getRandomValues). */
+  newLinkToken?: (() => Promise<LinkToken>) | undefined;
+  /** (id:claim) keys being handled in this isolate (a duplicate delivery waits). Default: none shared. */
+  inFlight?: Set<string> | undefined;
+  log: Logger;
+  reporter?: ErrorReporter | undefined;
+  release?: string | undefined;
+}
+
+export type Settlement =
+  { action: 'ack'; outcome: string } | { action: 'retry'; delaySeconds: number; outcome: string };
+
+/** A queue() consumer (batch, env, ctx), as queue/wiring.ts QueueConsumer. */
+export type MessagesConsumer = (
+  batch: MessageBatch<unknown>,
+  env: Env,
+  ctx: ExecutionContext,
+) => Promise<void>;
+
+const ack = (outcome: string): Settlement => ({ action: 'ack', outcome });
+const retry = (attempt: number, outcome: string): Settlement => ({
+  action: 'retry',
+  delaySeconds: retryDelaySeconds(attempt),
+  outcome,
+});
+
+/** A Messaging v2 error code → the outbound_messages code and whether it is permanent. */
+export const sendErrorOf = (err: unknown): { code: SendErrorCode; permanent: boolean } => {
+  if (!(err instanceof MessagingSendError)) return { code: 'unknown', permanent: false };
+  const code: MessagingSendErrorCode = err.code;
+  switch (code) {
+    case 'provider_throttled':
+      return { code: 'throttled', permanent: false };
+    case 'provider_unavailable':
+      return { code: 'provider_unavailable', permanent: false };
+    case 'bad_recipient':
+      return { code: 'bad_recipient', permanent: true };
+    case 'provider_rejected':
+      return { code: 'provider_rejected', permanent: true };
+    case 'channel_refused':
+    case 'channel_disabled':
+    case 'purpose_refused':
+      return { code: 'provider_unavailable', permanent: true };
+    case 'provider_bad_response':
+      // The provider may have sent it: never retried (a retry could send twice).
+      return { code: 'unknown', permanent: true };
+    default:
+      // Every other code is a message the adapter refused before sending (our rendering).
+      return { code: 'render_failed', permanent: true };
+  }
+};
+
+const keyError = (err: unknown): boolean => err instanceof KeyManagerError && err.retryable;
+
+/**
+ * Handles one queue message and says how to settle it. Never throws: every path ends in a settlement, and an error is
+ * logged with ids and a code or SQLSTATE only.
+ */
+export const handleMessage = async (
+  msg: MessagesQueueMessage,
+  attempt: number,
+  deps: MessagingDeps,
+): Promise<Settlement> => {
+  const { db, log } = deps;
+  const { orgId, id, claimId } = msg;
+  const report = (): void => {
+    if (deps.reporter === undefined) return;
+    reportError(
+      deps.reporter,
+      Object.assign(new Error(MESSAGING_JOB_ERROR), { code: MESSAGING_JOB_ERROR }),
+      deps.release === undefined ? undefined : { release: deps.release },
+    );
+  };
+  const dbError = (step: string, err: unknown): Settlement => {
+    log.error('messaging.db_error', {
+      messageId: id,
+      step,
+      sqlstate: sqlStateOf(err) ?? 'none',
+      attempt,
+    });
+    report();
+    return retry(attempt, 'db_error');
+  };
+  const fail = async (code: SendErrorCode, permanent: boolean): Promise<Settlement> => {
+    const final = permanent || attempt >= FINAL_ATTEMPT;
+    let status: 'queued' | 'failed' | null;
+    try {
+      status = await db.run(orgId, (s) => s.recordSendFailure(id, claimId, code, final));
+    } catch (err) {
+      return dbError('record_failure', err);
+    }
+    log.warn('messaging.send_failed', {
+      messageId: id,
+      code,
+      final,
+      attempt,
+      status: status ?? 'claim_lost',
+    });
+    return status === 'queued' ? retry(attempt, `retry_${code}`) : ack(`failed_${code}`);
+  };
+
+  // 1. The claimed message.
+  let ctx: SendContext | null;
+  try {
+    ctx = await db.run(orgId, (s) => s.sendContext(id, claimId));
+  } catch (err) {
+    return dbError('send_context', err);
+  }
+  if (ctx === null) {
+    log.info('messaging.claim_lost', { messageId: id, step: 'send_context' });
+    return ack('claim_lost');
+  }
+
+  // 2. A closed invitation gets nothing (a reminder after a start, a revoke or an expiry).
+  if (!OPEN_INVITATION_STATES.includes(ctx.invitationStatus))
+    return fail('invitation_closed', true);
+
+  // 3. Fail closed on configuration.
+  const linked = ctx.purpose === 'invite' || ctx.purpose === 'reschedule';
+  if (deps.messaging === null) {
+    log.warn('messaging.unavailable', { messageId: id, reason: 'provider' });
+    return fail('provider_unavailable', false);
+  }
+  if (linked && deps.candidateOrigin === null) {
+    log.warn('messaging.unavailable', { messageId: id, reason: 'candidate_origin' });
+    return fail('provider_unavailable', false);
+  }
+  if (deps.keys === null) {
+    log.warn('messaging.unavailable', { messageId: id, reason: 'key_manager' });
+    return fail('crypto_unavailable', false);
+  }
+
+  // 4. Template and keys; decrypt in memory.
+  let nameVersion: number;
+  let emailVersion: number;
+  try {
+    nameVersion = ciphertextKeyVersion(ctx.fullNameCt);
+    emailVersion = ciphertextKeyVersion(ctx.emailCt);
+  } catch {
+    return fail('crypto_unavailable', true);
+  }
+  const context = ctx;
+  let template: TemplateRow | null;
+  let keyRows: OrgKeyRow[];
+  try {
+    [template, keyRows] = await db.run(
+      orgId,
+      async (s) =>
+        [
+          await s.template(context.purpose, context.channel, context.language),
+          await s.contactKeys([nameVersion, emailVersion]),
+        ] as const,
+    );
+  } catch (err) {
+    return dbError('template_keys', err);
+  }
+  if (template === null || template.id !== ctx.templateId) return fail('render_failed', true);
+
+  const unwrapped = new Map<number, DataKeyHandle>();
+  for (const v of new Set([nameVersion, emailVersion])) {
+    const row = keyRows.find((k) => k.keyVersion === v);
+    if (row === undefined) return fail('crypto_unavailable', true);
+    try {
+      unwrapped.set(
+        v,
+        await deps.keys.unwrap(orgId, 'contacts', row.wrappedDek, row.kmsKeyRef, row.keyVersion),
+      );
+    } catch (err) {
+      log.warn('messaging.key_unavailable', {
+        messageId: id,
+        code: err instanceof KeyManagerError ? err.code : 'unknown',
+      });
+      return fail('crypto_unavailable', !keyError(err));
+    }
+  }
+  let fullName: string;
+  let email: string;
+  try {
+    [fullName, email] = await Promise.all([
+      decryptField(unwrapped.get(nameVersion)!, { orgId, field: 'full_name' }, ctx.fullNameCt),
+      decryptField(unwrapped.get(emailVersion)!, { orgId, field: 'email' }, ctx.emailCt),
+    ]);
+  } catch (err) {
+    log.warn('messaging.decrypt_failed', {
+      messageId: id,
+      code: err instanceof PiiCryptoError ? err.code : 'unknown',
+    });
+    return fail('crypto_unavailable', true);
+  }
+
+  // 5. Token, render, rotate.
+  let token: LinkToken | null = null;
+  let rendered: ReturnType<typeof renderMessage>;
+  try {
+    token = linked ? await (deps.newLinkToken ?? newLinkToken)() : null;
+    rendered = renderMessage(template, {
+      purpose: ctx.purpose,
+      fullName,
+      orgName: ctx.orgName,
+      testName: ctx.testName,
+      driveMode: ctx.driveMode,
+      startsAt: ctx.slotStartsAt,
+      deadlineAt: ctx.deadlineAt,
+      durationSeconds: ctx.durationSeconds,
+      inviteUrl: token === null ? null : inviteUrl(deps.candidateOrigin as string, token.token),
+    });
+  } catch (err) {
+    log.warn('messaging.render_failed', {
+      messageId: id,
+      code: err instanceof Error && err.message === RENDER_FAILED ? RENDER_FAILED : 'link_token',
+    });
+    return fail('render_failed', true);
+  }
+  if (token !== null) {
+    const hash = token.hash;
+    try {
+      await db.run(orgId, (s) => s.rotateLink(id, claimId, hash));
+    } catch (err) {
+      const kind = rotateErrorKind(err);
+      if (kind === 'claim_lost') {
+        log.info('messaging.claim_lost', { messageId: id, step: 'rotate' });
+        return ack('claim_lost');
+      }
+      if (kind === 'invitation_closed') return fail('invitation_closed', true);
+      return dbError('rotate', err);
+    }
+  }
+
+  // 6. Send at the (org, channel) rate, then record.
+  const wait = deps.limiter.reserve(
+    orgId,
+    ctx.channel,
+    deps.messaging.sendRatePerSecond(ctx.channel),
+  );
+  if (wait > 0) await deps.sleep(wait);
+  let result: SendResultV2;
+  try {
+    result = await deps.messaging.send({
+      orgId,
+      channel: ctx.channel,
+      purpose: ctx.purpose,
+      to: email,
+      subject: rendered.subject,
+      bodyText: rendered.bodyText,
+      bodyHtml: rendered.bodyHtml,
+      idempotencyKey: `${ctx.idempotencyKey}:${claimId}`,
+      outboundMessageId: id,
+    });
+  } catch (err) {
+    const { code, permanent } = sendErrorOf(err);
+    return fail(code, permanent);
+  }
+  let recorded: boolean;
+  try {
+    recorded = await db.run(orgId, (s) =>
+      s.recordSend(id, claimId, result.provider, result.providerMessageId),
+    );
+  } catch (err) {
+    return dbError('record_send', err);
+  }
+  if (!recorded) {
+    log.warn('messaging.claim_lost', { messageId: id, step: 'record_send' });
+    return ack('claim_lost_after_send');
+  }
+  log.info('messaging.sent', { messageId: id, purpose: ctx.purpose, attempt });
+  return ack('sent');
+};
+
+const settleOne = async (raw: Message<unknown>, deps: MessagingDeps): Promise<string> => {
+  const parsed = MessagesQueueMessage.safeParse(raw.body);
+  if (!parsed.success) {
+    deps.log.warn('messaging.message_invalid');
+    raw.ack();
+    return 'invalid';
+  }
+  const key = `${parsed.data.id}:${parsed.data.claimId}`;
+  if (deps.inFlight?.has(key) === true) {
+    raw.retry({ delaySeconds: IN_FLIGHT_RETRY_SECONDS });
+    return 'in_flight';
+  }
+  deps.inFlight?.add(key);
+  try {
+    const s = await handleMessage(parsed.data, raw.attempts, deps);
+    if (s.action === 'ack') raw.ack();
+    else raw.retry({ delaySeconds: s.delaySeconds });
+    return s.outcome;
+  } finally {
+    deps.inFlight?.delete(key);
+  }
+};
+
+/** The messaging consumer; `deps` is built per invocation from its env and ctx (the load-sim needs ctx.waitUntil). */
+export const createMessagesConsumer =
+  (
+    depsFor: MessagingDeps | ((env: Env, ctx: ExecutionContext) => MessagingDeps),
+  ): MessagesConsumer =>
+  async (batch, env, ctx) => {
+    const deps = typeof depsFor === 'function' ? depsFor(env, ctx) : depsFor;
+    const queue = [...batch.messages];
+    const counts: Record<string, number> = {};
+    const worker = async (): Promise<void> => {
+      for (let raw = queue.shift(); raw !== undefined; raw = queue.shift()) {
+        let outcome: string;
+        try {
+          outcome = await settleOne(raw, deps);
+        } catch {
+          // ack()/retry() threw: the platform redelivers an unsettled message.
+          outcome = 'unsettled';
+        }
+        counts[outcome] = (counts[outcome] ?? 0) + 1;
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(BATCH_CONCURRENCY, batch.messages.length) }, worker),
+    );
+    // DC-M2-3 inputs: per-batch outcome counts (ids never; counts only).
+    deps.log.info('messaging.batch', { size: batch.messages.length, ...counts });
+  };

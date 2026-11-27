@@ -1,0 +1,58 @@
+// Send rate per org and channel, and the retry backoff (specs/m2-scheduling-invites.md §6.3; AT-M2-30).
+// - The limiter spaces sends of one (org, channel) at the rate the channel's adapter declares (SES 1/s in the sandbox or
+//   the configured account rate, load-sim 50/s): `reserve` books the next free slot and returns how long to wait before
+//   sending. It lives per isolate (concurrent consumers in one isolate share it), bounded in size, oldest key first out.
+// - A transient failure retries through the Queue with an exponential delay; the sum of every delay stays well under the
+//   15-minute reclaim of private.claim_due_messages, so a retried message is not reclaimed while it waits.
+
+/** The queue's deliveries: the first try plus max_retries 7 (workers/jobs/wrangler.jsonc; spec §6.3, 8 attempts). */
+export const FINAL_ATTEMPT = 8;
+
+/** The first retry's delay, doubled per attempt and capped. */
+export const RETRY_BASE_SECONDS = 5;
+export const RETRY_MAX_SECONDS = 300;
+
+/** The Queue retry delay after the given (1-based) delivery failed: 5, 10, 20, 40, 80, 160, 300 s. */
+export const retryDelaySeconds = (attempt: number): number => {
+  const n = Number.isInteger(attempt) && attempt >= 1 ? attempt : 1;
+  return Math.min(RETRY_MAX_SECONDS, RETRY_BASE_SECONDS * 2 ** Math.min(n - 1, 16));
+};
+
+export interface SendRateLimiter {
+  /**
+   * Books the next send of (org, channel) at `ratePerSecond` and returns the milliseconds to wait before it (0 when the
+   * slot is free now). A rate that is not a positive number books nothing (the send then fails on its own).
+   */
+  reserve(orgId: string, channel: string, ratePerSecond: number): number;
+}
+
+export const RATE_LIMIT_MAX_KEYS = 10_000;
+
+export const createSendRateLimiter = (
+  now: () => number = Date.now,
+  maxKeys: number = RATE_LIMIT_MAX_KEYS,
+): SendRateLimiter => {
+  const next = new Map<string, number>();
+  return {
+    reserve: (orgId, channel, ratePerSecond) => {
+      if (
+        typeof ratePerSecond !== 'number' ||
+        !Number.isFinite(ratePerSecond) ||
+        ratePerSecond <= 0
+      ) {
+        return 0;
+      }
+      const key = `${orgId}:${channel}`;
+      const t = now();
+      const slot = Math.max(t, next.get(key) ?? t);
+      next.delete(key);
+      while (next.size >= maxKeys) {
+        const oldest = next.keys().next();
+        if (oldest.done === true) break;
+        next.delete(oldest.value);
+      }
+      next.set(key, slot + 1000 / ratePerSecond);
+      return slot - t;
+    },
+  };
+};
