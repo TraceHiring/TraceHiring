@@ -277,13 +277,17 @@ export type RescheduleRequest = z.infer<typeof RescheduleRequest>;
 //   POST /drives/:driveId/revoke-not-started                                 → RevokeNotStartedResponse (R5-59, R5-64 f)
 // The phone-shared confirmation is the body flag `confirmPhoneDuplicate` on …/rows, never a route (R2-12, R5-37).
 
-/** An opaque keyset cursor (R5-31, R5-44): url-safe text, at most 256 characters. Pages hold at most 200 rows. */
-const cursor = () =>
+/**
+ * An opaque keyset cursor (R5-31, R5-44): url-safe text, at most 256 characters. Pages hold at most 200 rows. A
+ * factory, so each list gets its own schema node; the D1 results list and review queue reuse it (Wave 2).
+ */
+export const pageCursor = () =>
   z
     .string()
     .min(1)
     .max(256)
     .regex(/^[A-Za-z0-9_-]+$/);
+const cursor = pageCursor;
 const PAGE = 200;
 
 /** The query of every paged list: an optional cursor from the previous page's `nextCursor`. */

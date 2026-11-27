@@ -17,6 +17,7 @@ import {
   MESSAGE_STATUSES,
   MessagesQueueMessage,
   PageQuery,
+  pageCursor,
   RescheduleRequest,
   RevokeNotStartedResponse,
   ROW_REFUSAL_REASONS,
@@ -311,6 +312,14 @@ describe('drive API surface: lists with a cursor (R5-31, R5-44: keyset pages, ne
       expect(PageQuery.safeParse({ cursor }).success, cursor).toBe(false);
     }
     expect(PageQuery.safeParse({ cursor: 'a', limit: '10' }).success).toBe(false);
+  });
+  it('pageCursor() is the same cursor rule as a fresh schema each call (reused by the D1 lists, Wave 2)', () => {
+    expect(pageCursor()).not.toBe(pageCursor());
+    expect(pageCursor().parse('abc_-09')).toBe('abc_-09');
+    for (const cursor of ['', 'a b', 'a/b', 'x'.repeat(257)]) {
+      expect(pageCursor().safeParse(cursor).success, cursor).toBe(false);
+    }
+    expect(pageCursor().safeParse('x'.repeat(256)).success).toBe(true);
   });
   it('lists slots in pages and answers a slot creation with the new slots', () => {
     const slot = {

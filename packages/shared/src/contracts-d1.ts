@@ -3,6 +3,7 @@
 // number, and no schema object is shared between QualityCard, IntegrityCard, the rows and the quality-only list rows.
 // Every object schema is strict: an unknown key fails.
 import { z } from 'zod';
+import { pageCursor } from './contracts-m2.js';
 import { OrgRole } from './contracts-tenancy.js';
 
 // Small factories, so each schema gets its own node and the two result sides never share one.
@@ -262,7 +263,17 @@ const resultRowShape = () => ({
 
 /** One result: quality only. `belowCutoff` is a boolean, never null. There is no integrity field. */
 export const ResultRow = z.strictObject(resultRowShape());
-export const ResultsListResponse = z.strictObject({ cutoff: percent(), rows: z.array(ResultRow) });
+/**
+ * M2 pages (R5-31, R5-44, R5-64 g): `nextCursor` is the opaque keyset cursor of the next page (null on the last). It is
+ * optional so a D1 response without it stays valid until the api fills it (stream B2, Wave 2). The results list is
+ * ordered score first (score desc, pending last, then newest submit, then report id; rule 6), the queue by newest
+ * submit then report id; neither order is chosen by the caller.
+ */
+export const ResultsListResponse = z.strictObject({
+  cutoff: percent(),
+  rows: z.array(ResultRow),
+  nextCursor: pageCursor().nullable().optional(),
+});
 /** Same row shape plus the test it belongs to. */
 export const ReviewQueueResponse = z.strictObject({
   reports: z.array(
@@ -272,7 +283,11 @@ export const ReviewQueueResponse = z.strictObject({
       testName: z.string().min(1).max(200),
     }),
   ),
+  nextCursor: pageCursor().nullable().optional(),
 });
+/** The queries of the two lists: the M2 PageQuery shape (an optional cursor; no page size, sort or filter). */
+export const ResultsListQuery = z.strictObject({ cursor: pageCursor().optional() });
+export const ReviewQueueQuery = z.strictObject({ cursor: pageCursor().optional() });
 
 // ---- Report metadata (no card, no band, no score) ---------------------------------------------------------------
 
@@ -433,7 +448,8 @@ export const OutboxListResponse = z.strictObject({
     z.strictObject({
       id: uuid(),
       createdAt: time(),
-      kind: z.enum(['invite', 'otp']),
+      // Messaging v2 purposes (M2 R5-22; build-notes 2026-10-31, B1 first reviews, decision a).
+      kind: z.enum(['invite', 'otp', 'reminder', 'reschedule']),
       candidateLabel: z.string().regex(/^Candidate [1-9][0-9]{0,8}$/),
       bodyText: z.string().max(5000),
     }),
@@ -558,6 +574,8 @@ export type InvitationListResponse = z.infer<typeof InvitationListResponse>;
 export type ResultRow = z.infer<typeof ResultRow>;
 export type ResultsListResponse = z.infer<typeof ResultsListResponse>;
 export type ReviewQueueResponse = z.infer<typeof ReviewQueueResponse>;
+export type ResultsListQuery = z.infer<typeof ResultsListQuery>;
+export type ReviewQueueQuery = z.infer<typeof ReviewQueueQuery>;
 export type ReportMetaResponse = z.infer<typeof ReportMetaResponse>;
 export type MediaLinkResponse = z.infer<typeof MediaLinkResponse>;
 export type OutboxListResponse = z.infer<typeof OutboxListResponse>;
