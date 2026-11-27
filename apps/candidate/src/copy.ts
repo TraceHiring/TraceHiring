@@ -149,7 +149,6 @@ export const COPY = {
     missed:
       'The time to start this test has ended. If you need a new time, contact the person who invited you.',
     offer: 'The time to start this test has ended. You can choose a new time once.',
-    chooseNew: 'Choose a new time',
     otpWhen: (when: string) => `Your test starts at ${when}.`,
   },
 

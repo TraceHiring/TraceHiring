@@ -94,7 +94,7 @@ describe('self-reschedule', () => {
     app = await mount(<App boot={boot} />);
     const { container } = app;
     await waitFor(() => h1Text(container) === COPY.schedule.missedTitle, 'offer screen');
-    await click(await waitForButton(container, COPY.schedule.chooseNew));
+    await click(await waitForButton(container, COPY.manage.entry));
     await waitFor(() => h1Text(container) === COPY.manage.title, 'manage screen');
     expect(document.activeElement).toBe(container.querySelector('h1'));
     expect(container.textContent).toContain(COPY.manage.current(istTime(SLOTS.slots[0]!.startsAt)));
@@ -237,7 +237,7 @@ describe('self-reschedule', () => {
     });
     app = await mount(<App boot={boot} />);
     const { container } = app;
-    await toSlots(container, COPY.schedule.chooseNew);
+    await toSlots(container, COPY.manage.entry);
     await click(radioFor(container, SLOT_B) as HTMLElement);
     await click(await waitForButton(container, COPY.manage.confirm));
     await waitFor(
@@ -271,7 +271,7 @@ describe('self-reschedule', () => {
     });
     app = await mount(<App boot={boot} />);
     const { container } = app;
-    await toSlots(container, COPY.schedule.chooseNew);
+    await toSlots(container, COPY.manage.entry);
     await click(radioFor(container, SLOT_B) as HTMLElement);
     expect(radioFor(container, SLOT_B)?.checked).toBe(true);
     await click(await waitForButton(container, COPY.manage.confirm));
@@ -288,7 +288,7 @@ describe('self-reschedule', () => {
     });
     app = await mount(<App boot={boot} />);
     const { container } = app;
-    await click(await waitForButton(container, COPY.schedule.chooseNew));
+    await click(await waitForButton(container, COPY.manage.entry));
     await click(await waitForButton(container, COPY.otp.send));
     const input = await waitFor(
       () => container.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]'),
@@ -313,7 +313,7 @@ describe('self-reschedule', () => {
     });
     app = await mount(<App boot={boot} />);
     const { container } = app;
-    await click(await waitForButton(container, COPY.schedule.chooseNew));
+    await click(await waitForButton(container, COPY.manage.entry));
     await click(await waitForButton(container, COPY.otp.send));
     const input = await waitFor(
       () => container.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]'),

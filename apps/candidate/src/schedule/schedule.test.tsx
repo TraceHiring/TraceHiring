@@ -193,7 +193,7 @@ describe('schedule screens against a fake edge', () => {
     expect(text).not.toContain(COPY.schedule.testTime);
   });
 
-  it('window_missed: its screen with the manage entry; reschedule_offer: "Choose a new time"', async () => {
+  it('window_missed and reschedule_offer: each screen offers the manage entry (lead decision g)', async () => {
     mockFetch({
       'POST /v1/invite/resolve': () => json(200, driveResolve(scheduled('window_missed'))),
     });
@@ -212,7 +212,8 @@ describe('schedule screens against a fake edge', () => {
     container = app.container;
     await waitFor(() => h1Text(container) === COPY.schedule.missedTitle, 'offer screen');
     expect(container.textContent).toContain(COPY.schedule.offer);
-    expect(buttonByText(container, COPY.schedule.chooseNew)).toBeDefined();
+    expect(buttonByText(container, COPY.manage.entry)).toBeDefined();
+    expect(container.querySelectorAll('button')).toHaveLength(1);
   });
 
   it('closed: the ended screen, no manage entry and no code', async () => {

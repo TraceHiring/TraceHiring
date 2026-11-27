@@ -79,13 +79,7 @@ export function ScheduleStep({ schedule, title, durationMinutes, onCheckAgain, o
       <p className={ui.text}>{offer ? COPY.schedule.offer : COPY.schedule.missed}</p>
       <Times schedule={schedule} missed />
       <div className={ui.actions}>
-        {offer ? (
-          <button type="button" className={ui.button} onClick={onManage}>
-            {COPY.schedule.chooseNew}
-          </button>
-        ) : (
-          <ManageEntry onManage={onManage} />
-        )}
+        <ManageEntry onManage={onManage} />
       </div>
     </section>
   );
