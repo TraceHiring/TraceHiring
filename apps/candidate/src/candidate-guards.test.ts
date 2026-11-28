@@ -80,6 +80,10 @@ const AUDIO_TRUE = /\baudio\s*:\s*(?:true|!0|1\b)/;
 const REPORTING_OR_ANALYTICS =
   /sentry|bugsnag|rollbar|datadog|logrocket|fullstory|hotjar|posthog|mixpanel|amplitude|gtag|googletagmanager|analytics|ErrorReporter|error-reporter|reportError|captureException/i;
 
+/** M2 (rules 2, 5): a seat count or another candidate's booking, or rejection wording. */
+const SEAT_OR_REJECT =
+  /\b(?:seats?|capacity|booked|bookings?|reject(?:s|ed|ion)?|\d+\s*(?:left|remaining))\b|\b(?:places?|spots?)\s+left\b/i;
+
 /** A network call. Only the API client may make one. */
 const FETCH = /\bfetch\s*\(|XMLHttpRequest|sendBeacon|new\s+WebSocket|EventSource/;
 
@@ -170,6 +174,36 @@ describe('candidate sources', () => {
     expect(all['./test/media.ts']).not.toMatch(/sessionStorage/);
   });
 
+  it('M2: keep the portal token in memory: only the session store writes storage, never a portal token (R5-19)', () => {
+    expect(all['./reschedule/RescheduleStep.tsx']).toBeDefined();
+    expect(where(/\.setItem\s*\(/)).toEqual(['./session-store.ts']);
+    expect(all['./session-store.ts']).not.toMatch(/portal/i);
+    // The OTP step only checks that a lobby answer carries no portal token; it never holds one.
+    expect(where(/portalToken/).sort()).toEqual([
+      './api.ts',
+      './reschedule/RescheduleStep.tsx',
+      './steps/OtpStep.tsx',
+    ]);
+  });
+
+  it('M2: name no seat count and no rejection on the schedule screens or in the copy (rules 2, 5; E25)', () => {
+    const m2 = sources.filter(
+      ([file]) =>
+        file.startsWith('./schedule/') || file.startsWith('./reschedule/') || file === './copy.ts',
+    );
+    expect(m2.map(([file]) => file)).toEqual(
+      expect.arrayContaining([
+        './copy.ts',
+        './schedule/ScheduleStep.tsx',
+        './reschedule/RescheduleStep.tsx',
+      ]),
+    );
+    const bad = m2
+      .filter(([, text]) => SEAT_OR_REJECT.test(text))
+      .map(([file, text]) => `${file}: ${SEAT_OR_REJECT.exec(text)?.[0] ?? ''}`);
+    expect(bad).toEqual([]);
+  });
+
   it('carry no "Pasting and dropping text are blocked" line: each section shows its rule (R5-24)', () => {
     expect(where(/Pasting and dropping text are blocked/)).toEqual([]);
   });
@@ -221,6 +255,13 @@ describe('candidate sources', () => {
 });
 
 describe('guard patterns (negative controls)', () => {
+  it('flag a seat count or rejection wording, and let the schedule copy through (M2)', () => {
+    for (const bad of ['3 seats left', 'capacity: 10', '2 left', 'places left', 'rejected'])
+      expect(SEAT_OR_REJECT.test(bad), bad).toBe(true);
+    for (const ok of ['(not available)', 'Choose a new time', 'Start by', 'Can’t make this time?'])
+      expect(SEAT_OR_REJECT.test(ok), ok).toBe(false);
+  });
+
   it('flag an import of a test or test helper, with or without an extension (SEC-4)', () => {
     for (const bad of [
       './x.test',

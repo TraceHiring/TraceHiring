@@ -1,11 +1,15 @@
 // Step 6 (specs/d1-demo-slice.md §4.1): the rules, then "Start test", which asks for fullscreen (inside the click,
 // tolerated silently if refused, RT-14) and calls `session/start` with the photo choice. The DO stamps the start time;
 // the session token, stream id and a view snapshot go to sessionStorage for a reload.
-import type { Receipt } from '@trace/shared/contracts/candidate';
+// M2 (specs/m2-scheduling-invites.md §6.5, R5-63): a drive invitation's first start is accepted only inside its start
+// time, which this step shows; a 409 `outside_start_window` says so and keeps the candidate here (the lobby token
+// stays valid until the end of the window, so pressing Start test again at the start time works).
+import type { CandidateSchedule, Receipt } from '@trace/shared/contracts/candidate';
 import { useId, useState } from 'react';
 import { isOffline, type AnyView, type CandidateApi } from '../api';
 import { COPY } from '../copy';
 import { offsetOf, type PhotoChoice, type UnavailableWhy } from '../flow';
+import { startWindowText } from '../schedule/time';
 import { saveSession } from '../session-store';
 import { ErrorSummary, StepHeading, ui } from '../ui';
 
@@ -18,6 +22,8 @@ interface Props {
   onBlocked(): void;
   onUnavailable(why: UnavailableWhy): void;
   onStepError(): void;
+  /** M2: a drive invitation's schedule (absent for D1 rows). */
+  schedule?: CandidateSchedule | undefined;
 }
 
 /** Fullscreen is asked for, never required (RT-14): a refusal or a missing API changes nothing. */
@@ -38,6 +44,7 @@ export function RulesStep(props: Props) {
   const [ack, setAck] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const startWindow = props.schedule === undefined ? null : startWindowText(props.schedule);
 
   const start = async () => {
     if (!ack) {
@@ -66,6 +73,7 @@ export function RulesStep(props: Props) {
       );
     }
     if (res.code === 'not_eligible') return props.onBlocked();
+    if (res.code === 'outside_start_window') return setError(COPY.rules.outsideWindow);
     if (res.code === 'closed') return props.onUnavailable('closed');
     if (res.code === 'link_expired') return props.onUnavailable('expired');
     if (res.code === 'link_revoked') return props.onUnavailable('revoked');
@@ -84,6 +92,7 @@ export function RulesStep(props: Props) {
     <section>
       <StepHeading>{COPY.rules.title}</StepHeading>
       <p className={ui.text}>{COPY.rules.intro}</p>
+      {startWindow === null ? null : <p className={ui.text}>{startWindow}</p>}
       <ErrorSummary message={error} />
       <ul className={ui.list}>
         {COPY.rules.items.map((rule) => (

@@ -1,10 +1,15 @@
 // Step 2 (specs/d1-demo-slice.md §4.1): the candidate asks for a code (nothing is sent before), then enters it. The
 // code goes to the address on the invitation, which this app never sees. The code is never logged or stored.
-import type { LobbyNext } from '@trace/shared/contracts/candidate';
+// M2 (specs/m2-scheduling-invites.md §6.5, R5-19; lead decision g): for a drive invitation in its lobby the screen
+// also shows the test time and "Can’t make this time?"; a 409 `lobby_closed` (the lobby window moved on) resolves
+// the link again so the screen for the current phase appears. The lobby code keeps D1's request body (no purpose).
+import type { CandidateSchedule, LobbyNext } from '@trace/shared/contracts/candidate';
 import { useId, useState, type FormEvent } from 'react';
 import { isOffline, type ApiFailure, type CandidateApi } from '../api';
 import { COPY } from '../copy';
 import type { UnavailableWhy } from '../flow';
+import { ManageEntry } from '../schedule/ScheduleStep';
+import { istTime } from '../schedule/time';
 import { ErrorSummary, Status, StepHeading, ui } from '../ui';
 
 interface Props {
@@ -15,6 +20,12 @@ interface Props {
   onVerified(lobbyToken: string, next: LobbyNext): void;
   onBlocked(): void;
   onUnavailable(why: UnavailableWhy): void;
+  /** M2: a drive invitation's schedule (phase `lobby_open`); absent for D1 rows and started ones. */
+  schedule?: CandidateSchedule | undefined;
+  /** M2: "Can’t make this time?"; absent when the entry is not offered. */
+  onManage?: (() => void) | undefined;
+  /** M2: the lobby window is closed (409 `lobby_closed`): resolve the link again. */
+  onLobbyClosed?: (() => void) | undefined;
 }
 
 const LINK_DEAD: Partial<Record<ApiFailure['code'], UnavailableWhy>> = {
@@ -41,6 +52,10 @@ export function OtpStep(props: Props) {
     }
     if (f.code === 'not_eligible') {
       props.onBlocked();
+      return null;
+    }
+    if (f.code === 'lobby_closed' && props.onLobbyClosed !== undefined) {
+      props.onLobbyClosed();
       return null;
     }
     if (f.code === 'otp_locked') return COPY.otp.locked(f.retryAfterSeconds);
@@ -74,6 +89,11 @@ export function OtpStep(props: Props) {
     const res = await api.otpVerify(linkToken, code);
     setBusy(false);
     if (res.ok) {
+      // The lobby code mints a lobby token (R5-19); a portal answer here fits nothing this step expects.
+      if ('portalToken' in res.value) {
+        setError(COPY.error.generic);
+        return;
+      }
       props.onVerified(res.value.lobbyToken, res.value.next);
       return;
     }
@@ -92,6 +112,9 @@ export function OtpStep(props: Props) {
     <section>
       <StepHeading>{COPY.otp.title}</StepHeading>
       <p className={ui.text}>{COPY.otp.intro(props.title, props.durationMinutes)}</p>
+      {props.schedule?.slotStartsAt === undefined ? null : (
+        <p className={ui.text}>{COPY.schedule.otpWhen(istTime(props.schedule.slotStartsAt))}</p>
+      )}
       <ErrorSummary message={error} />
       <p className={ui.text}>{COPY.otp.explain}</p>
       <Status message={sent === null ? '' : COPY.otp.sent(sent)} />
@@ -100,6 +123,9 @@ export function OtpStep(props: Props) {
           <button type="button" className={ui.button} onClick={() => void send()} disabled={busy}>
             {COPY.otp.send}
           </button>
+          {props.onManage === undefined ? null : (
+            <ManageEntry onManage={props.onManage} disabled={busy} />
+          )}
         </div>
       ) : (
         <form onSubmit={(e) => void verify(e)} noValidate>
@@ -134,6 +160,9 @@ export function OtpStep(props: Props) {
             >
               {COPY.otp.resend}
             </button>
+            {props.onManage === undefined ? null : (
+              <ManageEntry onManage={props.onManage} disabled={busy} />
+            )}
           </div>
         </form>
       )}

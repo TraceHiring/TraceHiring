@@ -6,15 +6,19 @@
 import type {
   AgeDeclareReq,
   CandidateErrorCode,
+  CandidateSchedule,
   ConsentReq,
   EventBatchAck,
   EventBatchReq,
   InviteResolveRes,
   NoticeRes,
   OkRes,
+  OtpPurpose,
   OtpRequestRes,
-  OtpVerifyRes,
+  OtpVerifyAnyRes,
   PhotoRes,
+  PortalRescheduleRes,
+  PortalSlotsRes,
   Receipt,
   ServedItem,
   ServedItemV2,
@@ -61,7 +65,7 @@ export const ERROR_STATUS: Record<CandidateErrorCode, number> = {
   closed: 410,
   section_closed: 410,
   out_of_order: 409,
-  // M2 (R5-23); the screens for them come with B6.
+  // M2 (R5-23): the start window, the lobby window, and the three self-reschedule refusals (each has its own copy).
   outside_start_window: 409,
   lobby_closed: 409,
   reschedule_used: 409,
@@ -163,11 +167,50 @@ const isItemKind = oneOf('mcq', 'written');
 
 export const isOk = (v: unknown): v is OkRes => isObj(v) && v['ok'] === true;
 
+/** Every own key of `v` is one of `keys` (the contract's strict objects: an unknown key, such as a count, fails). */
+const onlyKeys = (v: Obj, keys: readonly string[]): boolean =>
+  Object.keys(v).every((k) => keys.includes(k));
+
+const isScheduleMode = oneOf('open_window', 'scheduled');
+const isSchedulePhase = oneOf(
+  'wait_lobby',
+  'lobby_open',
+  'window_missed',
+  'reschedule_offer',
+  'closed',
+);
+const optionalTime = (v: unknown): boolean => v === undefined || isTime(v);
+const SCHEDULE_KEYS = [
+  'mode',
+  'phase',
+  'slotStartsAt',
+  'lobbyOpensAt',
+  'startWindowEndsAt',
+  'deadlineAt',
+] as const;
+
+/** M2 (R5-23): where a drive invitation stands against its slot or window. Times only, never a count (rule 5). */
+const isSchedule = (v: unknown): v is CandidateSchedule =>
+  isObj(v) &&
+  onlyKeys(v, SCHEDULE_KEYS) &&
+  isScheduleMode(v['mode']) &&
+  isSchedulePhase(v['phase']) &&
+  optionalTime(v['slotStartsAt']) &&
+  optionalTime(v['lobbyOpensAt']) &&
+  optionalTime(v['startWindowEndsAt']) &&
+  optionalTime(v['deadlineAt']);
+
+/** R5-64 b: a schedule only for `created`, `sent` or `otp_verified`; a started or finished row never has one. */
+const SCHEDULED_STATES: readonly string[] = ['created', 'sent', 'otp_verified'];
+
 export const isInviteResolveRes = (v: unknown): v is InviteResolveRes =>
   isObj(v) &&
   isInvitationState(v['state']) &&
   (v['title'] === undefined || isText(v['title'], 200)) &&
-  (v['durationMinutes'] === undefined || isInt(v['durationMinutes'], 1, 120));
+  (v['durationMinutes'] === undefined || isInt(v['durationMinutes'], 1, 120)) &&
+  (v['schedule'] === undefined ||
+    v['schedule'] === null ||
+    (isSchedule(v['schedule']) && SCHEDULED_STATES.includes(v['state'])));
 
 export const isOtpRequestRes = (v: unknown): v is OtpRequestRes =>
   isObj(v) &&
@@ -175,8 +218,39 @@ export const isOtpRequestRes = (v: unknown): v is OtpRequestRes =>
   isInt(v['expiresInSeconds'], 1, 3600) &&
   v['channel'] === 'email';
 
-export const isOtpVerifyRes = (v: unknown): v is OtpVerifyRes =>
-  isObj(v) && isJws(v['lobbyToken']) && isTime(v['expiresAt']) && isLobbyNext(v['next']);
+/**
+ * POST /v1/otp/verify (R5-19): D1's lobby shape, or (a code issued for purpose `manage`) the portal shape with the
+ * portal token only. Never a mix: an answer with a portal token has exactly the portal shape's keys.
+ */
+export const isOtpVerifyRes = (v: unknown): v is OtpVerifyAnyRes => {
+  if (!isObj(v)) return false;
+  if ('portalToken' in v)
+    return (
+      onlyKeys(v, ['portalToken', 'expiresAt']) && isJws(v['portalToken']) && isTime(v['expiresAt'])
+    );
+  return isJws(v['lobbyToken']) && isTime(v['expiresAt']) && isLobbyNext(v['next']);
+};
+
+const SLOT_KEYS = ['slotId', 'startsAt', 'available'] as const;
+
+/** GET /v1/portal/slots (E25, rule 5): each slot is an id, a time and a boolean; any other key (a count) fails. */
+export const isPortalSlotsRes = (v: unknown): v is PortalSlotsRes =>
+  isObj(v) &&
+  onlyKeys(v, ['slots']) &&
+  Array.isArray(v['slots']) &&
+  v['slots'].length <= 500 &&
+  v['slots'].every(
+    (s) =>
+      isObj(s) &&
+      onlyKeys(s, SLOT_KEYS) &&
+      isUuid(s['slotId']) &&
+      isTime(s['startsAt']) &&
+      typeof s['available'] === 'boolean',
+  );
+
+/** POST /v1/portal/reschedule: the new slot's start, nothing else. */
+export const isPortalRescheduleRes = (v: unknown): v is PortalRescheduleRes =>
+  isObj(v) && onlyKeys(v, ['ok', 'slotStartsAt']) && v['ok'] === true && isTime(v['slotStartsAt']);
 
 export const isNoticeRes = (v: unknown): v is NoticeRes =>
   isObj(v) &&
@@ -412,8 +486,10 @@ const timeoutSignal = (): AbortSignal | undefined =>
 
 export interface CandidateApi {
   resolve(linkToken: string): Promise<ApiResult<InviteResolveRes>>;
-  otpRequest(linkToken: string): Promise<ApiResult<OtpRequestRes>>;
-  otpVerify(linkToken: string, otp: string): Promise<ApiResult<OtpVerifyRes>>;
+  /** `purpose` (R5-19): absent or `lobby` sends D1's body; `manage` asks for a code that mints a portal token. */
+  otpRequest(linkToken: string, purpose?: OtpPurpose): Promise<ApiResult<OtpRequestRes>>;
+  /** The lobby shape, or the portal shape for a code issued with purpose `manage` (`portalToken` tells them apart). */
+  otpVerify(linkToken: string, otp: string): Promise<ApiResult<OtpVerifyAnyRes>>;
   age(lobbyToken: string, adult: AgeDeclareReq['adult']): Promise<ApiResult<OkRes>>;
   notice(lobbyToken: string): Promise<ApiResult<NoticeRes>>;
   consent(lobbyToken: string, body: ConsentReq): Promise<ApiResult<OkRes>>;
@@ -432,6 +508,14 @@ export interface CandidateApi {
   submit(sessionToken: string, body: SubmitReq): Promise<ApiResult<Receipt>>;
   /** An item image's bytes (R5-10): png, jpeg or webp up to 1 MiB, else a failure. */
   media(sessionToken: string, hash: string): Promise<ApiResult<ItemImage>>;
+}
+
+/** M2 (R5-24): the two portal routes, kept apart so the D1/M1 client shape (and its test doubles) is unchanged. */
+export interface PortalApi {
+  /** M2 (R5-24): the drive's future slots, each with an `available` boolean only (rule 5). Bearer portal token. */
+  portalSlots(portalToken: string): Promise<ApiResult<PortalSlotsRes>>;
+  /** M2 (R5-24): the one self-reschedule to `toSlotId`. Bearer portal token. */
+  portalReschedule(portalToken: string, toSlotId: string): Promise<ApiResult<PortalRescheduleRes>>;
 }
 
 /** The media type of a response, without parameters, if it is an allowed item image type. */
@@ -474,7 +558,7 @@ const readCapped = async (res: Response, max: number): Promise<Uint8Array | null
 const HASH = /^[0-9a-f]{64}$/;
 
 /** The client for one edge origin (from `resolveEdgeOrigin`). */
-export const createApi = (origin: string): CandidateApi => {
+export const createApi = (origin: string): CandidateApi & PortalApi => {
   /** The one network call: a Response, or null when nothing reached us. */
   const request = async (req: Send): Promise<Response | null> => {
     const headers: Record<string, string> = {};
@@ -538,8 +622,15 @@ export const createApi = (origin: string): CandidateApi => {
   return {
     resolve: (token) =>
       send({ method: 'POST', path: '/v1/invite/resolve', json: { token } }, isInviteResolveRes),
-    otpRequest: (token) =>
-      send({ method: 'POST', path: '/v1/otp/request', json: { token } }, isOtpRequestRes),
+    otpRequest: (token, purpose) =>
+      send(
+        {
+          method: 'POST',
+          path: '/v1/otp/request',
+          json: purpose === 'manage' ? { token, purpose } : { token },
+        },
+        isOtpRequestRes,
+      ),
     otpVerify: (token, otp) =>
       send({ method: 'POST', path: '/v1/otp/verify', json: { token, code: otp } }, isOtpVerifyRes),
     age: (bearer, adult) =>
@@ -592,6 +683,15 @@ export const createApi = (origin: string): CandidateApi => {
       }
       if (type === null || bytes === null) return { ok: false, code: 'bad_media', status: 200 };
       return { ok: true, value: { type, bytes } };
+    },
+    portalSlots: (bearer) =>
+      send({ method: 'GET', path: '/v1/portal/slots', bearer }, isPortalSlotsRes),
+    portalReschedule: async (bearer, toSlotId) => {
+      if (!isUuid(toSlotId)) return { ok: false, code: 'bad_request', status: 0 };
+      return send(
+        { method: 'POST', path: '/v1/portal/reschedule', bearer, json: { toSlotId } },
+        isPortalRescheduleRes,
+      );
     },
   };
 };

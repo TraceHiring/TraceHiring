@@ -67,15 +67,18 @@ describe('candidate App shell', () => {
 describe('step machine', () => {
   const start = initialState(boot({ linkToken: 'A'.repeat(43) }));
   const run = (...actions: Action[]): FlowState => actions.reduce(reducer, start);
+  /** The OTP step: a lobby token is taken only there (B6-3). */
+  const OTP: Action = { type: 'resolved', res: { state: 'sent', title: 'T', durationMinutes: 30 } };
 
   it('walks link → otp → age → consent → photo → rules → test → submitted', () => {
     const view = viewAt(Date.now());
     const states = [
-      run({ type: 'resolved', res: { state: 'sent', title: 'T', durationMinutes: 30 } }),
-      run({ type: 'lobby', lobbyToken: 'a.b.c', next: 'age' }),
-      run({ type: 'lobby', lobbyToken: 'a.b.c', next: 'age' }, { type: 'adult' }),
-      run({ type: 'lobby', lobbyToken: 'a.b.c', next: 'consent' }, { type: 'consented' }),
+      run(OTP),
+      run(OTP, { type: 'lobby', lobbyToken: 'a.b.c', next: 'age' }),
+      run(OTP, { type: 'lobby', lobbyToken: 'a.b.c', next: 'age' }, { type: 'adult' }),
+      run(OTP, { type: 'lobby', lobbyToken: 'a.b.c', next: 'consent' }, { type: 'consented' }),
       run(
+        OTP,
         { type: 'lobby', lobbyToken: 'a.b.c', next: 'photo' },
         { type: 'photo', photo: { skippedReason: 'declined' } },
       ),
@@ -106,12 +109,22 @@ describe('step machine', () => {
   });
 
   it('a resume login (next: start) goes to the rules', () => {
-    const s = run({ type: 'lobby', lobbyToken: 'a.b.c', next: 'start' });
+    const s = run(OTP, { type: 'lobby', lobbyToken: 'a.b.c', next: 'start' });
     expect(s.step.name).toBe('rules');
   });
 
+  it('a lobby answer is taken only on the OTP step (B6-3)', () => {
+    expect(run({ type: 'lobby', lobbyToken: 'a.b.c', next: 'age' })).toBe(start);
+    const age = run(OTP, { type: 'lobby', lobbyToken: 'a.b.c', next: 'age' });
+    expect(reducer(age, { type: 'lobby', lobbyToken: 'd.e.f', next: 'start' })).toBe(age);
+  });
+
   it('blocked is final (rule 9): no action moves past it, and the lobby token is gone', () => {
-    const blocked = run({ type: 'lobby', lobbyToken: 'a.b.c', next: 'age' }, { type: 'blocked' });
+    const blocked = run(
+      OTP,
+      { type: 'lobby', lobbyToken: 'a.b.c', next: 'age' },
+      { type: 'blocked' },
+    );
     expect(blocked).toEqual({ step: { name: 'blocked' }, lobbyToken: null });
     for (const action of [
       { type: 'adult' },
