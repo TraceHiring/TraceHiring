@@ -57,7 +57,10 @@ revoke execute on function private.invitation_window(uuid) from public, anon, au
 grant execute on function private.invitation_window(uuid) to trace_api;
 
 -- ===== 2. results_page =====
--- Order (D1 byScoreDesc): score desc with pending rows last, then the newest submit, then report id ascending. A row
+-- Order (D1 byScoreDesc): score desc with pending rows last, then the newest submit, then report id ascending. The
+-- submit time is compared at millisecond precision, as D1 compares Date.parse values (fix round 1, DB-5; rule 6): two
+-- submits in the same millisecond are a tie broken by report id, and the cursor's submittedAt is cut to the millisecond
+-- too, so a cursor built from the function's own value or from the contract row (milliseconds) skips no row. A row
 -- is pending when the report has no quality card (D1 also treats a card for another session as pending; the reports
 -- foreign key (org_id, quality_card_id, session_id) already rules that out, and the join keeps the check anyway).
 -- p_after null is the first page; otherwise {"score": int 0..100 | null, "submittedAt": ISO with offset, "reportId":
@@ -114,7 +117,8 @@ as $$
         else p_limit
       end as lim,
       case when a.after_ok and p_after is not null then (p_after ->> 'score')::int end as after_score,
-      case when a.after_ok and p_after is not null then (p_after ->> 'submittedAt')::timestamptz end as after_at,
+      case when a.after_ok and p_after is not null
+        then pg_catalog.date_trunc('milliseconds', (p_after ->> 'submittedAt')::timestamptz) end as after_at,
       case when a.after_ok and p_after is not null then (p_after ->> 'reportId')::uuid end as after_id
     from arg as a
   )
@@ -126,6 +130,7 @@ as $$
   join public.invitations as i on i.org_id = s.org_id and i.id = s.invitation_id
   left join public.quality_cards as q
     on q.org_id = r.org_id and q.id = r.quality_card_id and q.session_id = r.session_id
+  cross join lateral (select pg_catalog.date_trunc('milliseconds', s.submitted_at) as ms) as t
   where r.test_id = p_test
     and (
       c.after_at is null
@@ -133,11 +138,11 @@ as $$
         q.score is null
         or q.score < c.after_score
         or (q.score = c.after_score and (
-          s.submitted_at < c.after_at or (s.submitted_at = c.after_at and r.id > c.after_id)))))
+          t.ms < c.after_at or (t.ms = c.after_at and r.id > c.after_id)))))
       or (c.after_score is null and q.score is null and (
-        s.submitted_at < c.after_at or (s.submitted_at = c.after_at and r.id > c.after_id)))
+        t.ms < c.after_at or (t.ms = c.after_at and r.id > c.after_id)))
     )
-  order by q.score desc nulls last, s.submitted_at desc, r.id asc
+  order by q.score desc nulls last, t.ms desc, r.id asc
   limit (select c2.lim from cur as c2)
 $$;
 revoke execute on function public.results_page(uuid, jsonb, int) from public, anon, service_role;

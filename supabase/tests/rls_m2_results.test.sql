@@ -473,7 +473,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(53);
+select plan(57);
 -- public.results_page(p_test, p_after, p_limit): SECURITY INVOKER (staff RLS applies), quality only (rule 1), in D1's
 -- score-first order (services/api/src/modules/reports/results.ts: score desc, pending last, then newest submit, then
 -- report id asc), keyset pages strictly after {score, submittedAt, reportId}.
@@ -548,6 +548,12 @@ select pg_temp.rs('p4', 'rp', '2026-10-20 10:00:06.002+00', null);
 select pg_temp.rs('x', 'rp', null, null);
 select pg_temp.rs('y', 'rq', '2026-10-20 10:00:10.000+00', 99);
 select pg_temp.rs('z', 'rb', '2026-10-20 10:00:11.000+00', 98);
+-- Fix round 1 (DB-5; rule 6): test rm of org A holds m1 and m2 in the same millisecond (different microseconds) and m3
+-- one millisecond earlier, all score 60. D1 orders by Date.parse (milliseconds), so m1/m2 are a tie broken by report id.
+select pg_temp.pooltv('rm', pg_temp.id('A'), pg_temp.id('A1'));
+select pg_temp.rs('m1', 'rm', '2026-10-20 10:00:00.001200+00', 60);
+select pg_temp.rs('m2', 'rm', '2026-10-20 10:00:00.001700+00', 60);
+select pg_temp.rs('m3', 'rm', '2026-10-20 10:00:00.000900+00', 60);
 insert into public.assignments (org_id, membership_id, scope, test_id, as_role)
   select m.org_id, m.id, 'test', pg_temp.id('rp_test'), 'reviewer'
   from public.memberships as m where m.org_id = pg_temp.id('A') and m.user_id = pg_temp.id('reviewer');
@@ -592,6 +598,26 @@ begin
   return query select v_ids, v_pages, v_big;
 end
 $f$;
+-- walk_ms(test, limit): as walk, but each cursor's submittedAt is cut to the millisecond and written as the api's
+-- Date.toISOString() would write it (a cursor built from the contract row, DB-5).
+create function pg_temp.walk_ms(p_test uuid, p_limit int) returns uuid[]
+language plpgsql as $f$
+declare v_after jsonb; v_page record; v_n int; v_ids uuid[] := '{}'; v_pages int := 0;
+begin
+  loop
+    v_n := 0;
+    for v_page in select * from public.results_page(p_test, v_after, p_limit) loop
+      v_n := v_n + 1;
+      v_ids := v_ids || v_page.report_id;
+      v_after := jsonb_build_object('score', v_page.score, 'submittedAt',
+        to_char(v_page.submitted_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'reportId', v_page.report_id);
+    end loop;
+    v_pages := v_pages + 1;
+    exit when v_n < p_limit or v_pages > 100;
+  end loop;
+  return v_ids;
+end
+$f$;
 -- page(test, after, limit): one page's report ids in the order the function returns them.
 create function pg_temp.page(p_test uuid, p_after jsonb, p_limit int) returns uuid[] language sql as $f$
   select coalesce(array_agg(t.report_id order by t.n), '{}')
@@ -599,7 +625,7 @@ create function pg_temp.page(p_test uuid, p_after jsonb, p_limit int) returns uu
     as t(report_id, candidate_label, submitted_at, score, meets_cutoff, n)
 $f$;
 grant execute on function pg_temp.tie(text, text), pg_temp.expected(), pg_temp.cur(text), pg_temp.walk(uuid, int),
-  pg_temp.page(uuid, jsonb, int) to public;
+  pg_temp.walk_ms(uuid, int), pg_temp.page(uuid, jsonb, int) to public;
 
 -- ===== The function as built (R5-65 b) =====
 select is((select p.prosecdef::text || '|' || p.provolatile::text || '|' || l.lanname::text || '|' || coalesce(array_to_string(p.proconfig, ','), '') from pg_catalog.pg_proc as p join pg_catalog.pg_language as l on l.oid = p.prolang where p.oid = 'public.results_page(uuid, jsonb, int)'::regprocedure), 'false|s|sql|search_path=""', 'R5-65 b: results_page is a SECURITY INVOKER SQL function (staff RLS applies) with search_path pinned');
@@ -627,6 +653,10 @@ select is(pg_temp.page(pg_temp.id('rp_test'), pg_temp.cur('h'), 200), (pg_temp.e
 select is(pg_temp.page(pg_temp.id('rp_test'), jsonb_build_object('score', null, 'submittedAt', (select submitted_at from public.sessions where id = pg_temp.id('p2')), 'reportId', (pg_temp.tie('p2', 'p3'))[1]), 200), array[(pg_temp.tie('p2', 'p3'))[2], pg_temp.id('p4_rep')], 'R5-44: inside the pending segment the cursor continues by submit time, then report id');
 select is(pg_temp.page(pg_temp.id('rp_test'), jsonb_build_object('score', 75, 'submittedAt', (select submitted_at from public.sessions where id = pg_temp.id('d')), 'reportId', (pg_temp.tie('d', 'e'))[1]), 2), array[(pg_temp.tie('d', 'e'))[2], pg_temp.id('c_rep')], 'R5-44: inside a score tie the cursor continues by submit time, then report id');
 select is((select count(*)::int from public.results_page(pg_temp.id('rp_test'), pg_temp.cur('p4'), 200)), 0, 'R5-44: after the last row the page is empty');
+select is(pg_temp.page(pg_temp.id('rm_test'), null, 200), pg_temp.tie('m1', 'm2') || pg_temp.id('m3_rep'), 'DB-5: rows in the same millisecond tie as in D1 (Date.parse) and are ordered by report id, whatever their microseconds');
+select is(pg_temp.walk_ms(pg_temp.id('rm_test'), 1), pg_temp.tie('m1', 'm2') || pg_temp.id('m3_rep'), 'DB-5, rule 6: pages of 1 with a cursor cut to the millisecond return every row once in order (none skipped)');
+select is((select ids from pg_temp.walk(pg_temp.id('rm_test'), 1)), pg_temp.tie('m1', 'm2') || pg_temp.id('m3_rep'), 'DB-5: pages of 1 with the function''s full-precision cursor return the same rows in the same order');
+select is(pg_temp.walk_ms(pg_temp.id('rp_test'), 2), pg_temp.expected(), 'DB-5: the millisecond cursor walks the main fixture the same way');
 
 -- ===== p_limit and cursor bounds (R5-31: pages of at most 200) =====
 select matches(pg_temp.try(format($$select * from public.results_page(%L, null, 0)$$, pg_temp.id('rp_test'))), '^22P02 .*TRACE_BAD_INPUT: p_limit', 'p_limit 0 is refused');
