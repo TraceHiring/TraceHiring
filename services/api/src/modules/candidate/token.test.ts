@@ -1,7 +1,24 @@
 // Candidate token mint and re-verify in services/api (spec §4.3, ADR-030 D1 acceptance, security review wave0-rest
 // S4). Keys are generated at run time with Web Crypto; no key material is committed (gitleaks).
+//
+// AT-M2-25 (specs/m2-scheduling-invites.md §12, R5-61, R5-63, R5-66 a, b, f): the verifier caps here, and the mint
+// side through the candidate service on the fake store (schedule.test-helpers.ts): a drive row's lobby exp
+// = min(iat + 5,460, na + 60) at the schema maxima, 1,800 s for D1 rows and resumes, session_grant_exp at consent and
+// at each grant, never moved for `submitted`, and the start window of sessionGrant. Synthetic data only.
 import { describe, expect, it } from 'vitest';
 import { base64UrlDecode, base64UrlEncode, utf8 } from './encoding.js';
+import {
+  MIN,
+  NONCE,
+  T0,
+  at,
+  claimsOf,
+  code,
+  grant,
+  m2Setup,
+  scheduledInvite,
+  toConsented,
+} from './schedule.test-helpers.js';
 import {
   LOBBY_TTL_SECONDS,
   LOBBY_VERIFY_CAP_SECONDS,
@@ -290,5 +307,170 @@ describe('verifyCandidateToken (api re-verify, §4.2)', () => {
     await expect(verifyCandidateToken(extra, keys, 'lobby', NOW)).rejects.toThrow(
       /^token_invalid$/,
     );
+  });
+});
+
+describe('lobbyMint lifetime (AT-M2-25 mint side, R5-63, R5-66 f)', () => {
+  it('a not-started drive row: exp = min(iat + 5,460 s, na + 60 s); at the schema maxima both are equal', async () => {
+    const ctx = await m2Setup();
+    const { inv } = await scheduledInvite(ctx, 60, {
+      startWindowMinutes: 30,
+      lobbyOpensMinutes: 60,
+    });
+    const minted = await ctx.svc.lobbyMint({ invitationId: inv.id, orgId: ORG, nonce: NONCE });
+    const c = claimsOf(minted.lobbyToken);
+    expect(Number(c.iat)).toBe(T0 / 1000);
+    expect(Number(c.exp)).toBe(T0 / 1000 + 5460);
+    expect(Number(c.exp)).toBe((T0 + 90 * MIN) / 1000 + 60);
+    expect(minted.expiresAt).toBe(at(T0 + 5460 * 1000));
+  });
+
+  it('later in the lobby the na + 60 s limit wins', async () => {
+    const ctx = await m2Setup();
+    const { inv } = await scheduledInvite(ctx, 20);
+    const minted = await ctx.svc.lobbyMint({ invitationId: inv.id, orgId: ORG, nonce: NONCE });
+    const c = claimsOf(minted.lobbyToken);
+    expect(Number(c.exp)).toBe((T0 + 35 * MIN) / 1000 + 60);
+    expect(c.typ).toBe('lobby');
+  });
+
+  it('open window far from its end: iat + 5,460 s', async () => {
+    const ctx = await m2Setup();
+    ctx.fake.addDrive({
+      mode: 'open_window',
+      opensAt: at(T0 - MIN),
+      deadlineAt: at(T0 + 600 * MIN),
+    });
+    const inv = ctx.fake.addDriveInvitation(null);
+    const minted = await ctx.svc.lobbyMint({ invitationId: inv.id, orgId: ORG, nonce: NONCE });
+    const c = claimsOf(minted.lobbyToken);
+    expect(Number(c.exp) - Number(c.iat)).toBe(5460);
+  });
+
+  it('D1 rows keep 1,800 s', async () => {
+    const ctx = await m2Setup();
+    const inv = ctx.fake.addInvitation();
+    const c = claimsOf(
+      (await ctx.svc.lobbyMint({ invitationId: inv.id, orgId: ORG, nonce: NONCE })).lobbyToken,
+    );
+    expect(Number(c.exp) - Number(c.iat)).toBe(1800);
+  });
+});
+
+describe('session_grant_exp and the start window (R5-63, R5-66 a, b; AT-M2-09, AT-M2-25)', () => {
+  it('consent writes min(consent + 5,460 s, na + 60 s) with the session id (scheduled)', async () => {
+    const ctx = await m2Setup();
+    const { inv } = await scheduledInvite(ctx, 20);
+    await toConsented(ctx, inv.id);
+    expect(inv.sessionId).not.toBeNull();
+    expect(inv.sessionGrantExp).toBe(at(T0 + 35 * MIN + 60_000));
+    expect(ctx.fake.writes).toContain('session_grant_exp');
+  });
+
+  it('consent on an open window far from its end writes consent + 5,460 s (never past the guard cap)', async () => {
+    const ctx = await m2Setup();
+    ctx.fake.addDrive({
+      mode: 'open_window',
+      opensAt: at(T0 - MIN),
+      deadlineAt: at(T0 + 600 * MIN),
+    });
+    const inv = ctx.fake.addDriveInvitation(null);
+    await toConsented(ctx, inv.id);
+    expect(inv.sessionGrantExp).toBe(at(T0 + 5460 * 1000));
+    expect(Date.parse(inv.sessionGrantExp ?? '')).toBeLessThanOrEqual(T0 + 16_200_000);
+  });
+
+  it('a D1 row leaves session_grant_exp to the guard default (no explicit write)', async () => {
+    const ctx = await m2Setup();
+    const inv = ctx.fake.addInvitation();
+    await toConsented(ctx, inv.id);
+    expect(ctx.fake.writes).not.toContain('session_grant_exp');
+    const out = await grant(
+      ctx,
+      (await ctx.svc.lobbyMint({ invitationId: inv.id, orgId: ORG, nonce: NONCE })).lobbyToken,
+    );
+    expect(out).not.toHaveProperty('sw');
+    expect(ctx.fake.writes).not.toContain('move_grant_exp');
+  });
+
+  it('a first start before nb or after na is outside_start_window; inside it returns sw and moves the grant', async () => {
+    const ctx = await m2Setup();
+    const { inv } = await scheduledInvite(ctx, 20);
+    const lobby = await toConsented(ctx, inv.id);
+    expect(await code(grant(ctx, lobby.lobbyToken))).toBe('outside_start_window');
+    ctx.setNow(T0 + 20 * MIN);
+    const out = await grant(ctx, lobby.lobbyToken);
+    expect(out.sw).toEqual({ nb: at(T0 + 20 * MIN), na: at(T0 + 35 * MIN) });
+    expect(out.resume).toBe(false);
+    const exp = Number(claimsOf(out.sessionToken).exp);
+    expect(inv.sessionGrantExp).toBe(at(exp * 1000));
+    expect(exp - (T0 + 20 * MIN) / 1000).toBe(1800 + 3600);
+    ctx.setNow(T0 + 35 * MIN + 1);
+    expect(await code(grant(ctx, lobby.lobbyToken))).toBe('outside_start_window');
+  });
+
+  it('the lobby token minted at the lobby’s first minute is still valid at na (AT-M2-10 api part)', async () => {
+    const ctx = await m2Setup();
+    const { inv } = await scheduledInvite(ctx, 30);
+    const lobby = await toConsented(ctx, inv.id);
+    ctx.setNow(T0 + 45 * MIN);
+    expect((await grant(ctx, lobby.lobbyToken)).sw?.na).toBe(at(T0 + 45 * MIN));
+  });
+
+  it('open window: start anywhere in [opens_at, drive end], sw = that window', async () => {
+    const ctx = await m2Setup();
+    ctx.fake.addDrive({
+      mode: 'open_window',
+      opensAt: at(T0 - MIN),
+      deadlineAt: at(T0 + 600 * MIN),
+    });
+    const inv = ctx.fake.addDriveInvitation(null);
+    const lobby = await toConsented(ctx, inv.id);
+    const out = await grant(ctx, lobby.lobbyToken);
+    expect(out.sw).toEqual({ nb: at(T0 - MIN), na: at(T0 + 600 * MIN) });
+  });
+
+  it('a cancelled drive refuses a first start', async () => {
+    const ctx = await m2Setup();
+    const { inv } = await scheduledInvite(ctx, 20);
+    const lobby = await toConsented(ctx, inv.id);
+    ctx.setNow(T0 + 20 * MIN);
+    const drive = ctx.fake.drives.get(inv.driveId ?? '');
+    if (drive !== undefined) drive.status = 'cancelled';
+    expect(await code(grant(ctx, lobby.lobbyToken))).toBe('outside_start_window');
+  });
+
+  it('a resume (started) or a live DO session skips the window and returns no sw', async () => {
+    const ctx = await m2Setup();
+    const { inv } = await scheduledInvite(ctx, 20);
+    await toConsented(ctx, inv.id);
+    ctx.setNow(T0 + 50 * MIN);
+    const fresh = await ctx.svc.lobbyMint({
+      invitationId: inv.id,
+      orgId: ORG,
+      nonce: NONCE,
+      sessionLive: true,
+    });
+    const live = await grant(ctx, fresh.lobbyToken, true);
+    expect(live.sw).toBeUndefined();
+    inv.status = 'started';
+    inv.startedAt = at(T0 + 21 * MIN);
+    const resumed = await grant(ctx, fresh.lobbyToken);
+    expect(resumed.resume).toBe(true);
+    expect(resumed.sw).toBeUndefined();
+  });
+
+  it('a submitted drive row re-entering start gets its grant with no session_grant_exp UPDATE (R5-66 b)', async () => {
+    const ctx = await m2Setup();
+    const { inv } = await scheduledInvite(ctx, 20);
+    await toConsented(ctx, inv.id);
+    const before = inv.sessionGrantExp;
+    inv.status = 'submitted';
+    inv.startedAt = at(T0 + 21 * MIN);
+    ctx.setNow(T0 + 80 * MIN);
+    const fresh = await ctx.svc.lobbyMint({ invitationId: inv.id, orgId: ORG, nonce: NONCE });
+    const out = await grant(ctx, fresh.lobbyToken);
+    expect(out.resume).toBe(true);
+    expect(inv.sessionGrantExp).toBe(before);
   });
 });

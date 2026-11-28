@@ -6,6 +6,7 @@ import { createDemoOutbox } from '../outbox/outbox-writer.js';
 import { fakeOutboxNamespace } from '../outbox/outbox.test-helpers.js';
 import { runCandidateMethod, type CandidateMethod } from './candidate-rpc.js';
 import { ORG, fakeStore, makeTestKeys } from './candidate.test-helpers.js';
+import { sha256Hex } from './encoding.js';
 import type { OtpMail } from './otp-mail.js';
 import { createCandidateService, type CandidateDeps } from './service.js';
 
@@ -99,3 +100,19 @@ export const grant = (ctx: M2Ctx, lobbyToken: string, sessionLive?: boolean) =>
     photo: { skippedReason: 'declined' },
     ...(sessionLive === undefined ? {} : { sessionLive }),
   });
+
+/** The synthetic invite link of the drive invitations below (its sha256 is the stored hash). */
+export const LINK = 'S'.repeat(43);
+
+/** A scheduled drive invitation whose slot starts `startsInMin` after T0 (15-min window, lobby 30 min early). */
+export const scheduledInvite = async (
+  ctx: M2Ctx,
+  startsInMin: number,
+  slot: { startWindowMinutes?: number; lobbyOpensMinutes?: number } = {},
+  inv: Parameters<M2Ctx['fake']['addDriveInvitation']>[1] = {},
+) => {
+  ctx.fake.addDrive();
+  const s = ctx.fake.addSlot({ startsAt: at(T0 + startsInMin * MIN), ...slot });
+  const i = ctx.fake.addDriveInvitation(s, { linkHash: await sha256Hex(LINK), ...inv });
+  return { slot: s, inv: i };
+};
