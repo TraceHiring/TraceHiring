@@ -61,7 +61,13 @@ committed to `d1/integration` or `main` from M1 or M2. State on 2026-11-27 (veri
 
 ## In flight at handoff
 - **No agent or workflow is running.** No uncommitted work in `m1-integration` or `m2-integration`. No `.claude/allow-red`.
-- Not pushed: `m2/integration` and `m2/w2-merge` at `e139b64`, and this m1 handoff commit (blocked on gh auth).
+- **Update 2026-11-29:** gh auth refreshed (TraceHiring); everything is pushed: `m1/integration` `45bf54a`,
+  `m2/integration` `9d5dcc0` (empty `ci: retrigger` commits on `e10381b` / `e139b64`), `m2/w2-merge` `e139b64`, tags.
+  **GitHub Actions starts NO run for any push after `b322147`** (last runs: m2 `b322147` success 2026-11-28 12:32 UTC,
+  m1 `9116d5c` success). PRs #14/#16 are MERGEABLE (BLOCKED only by the missing required checks), the `ci` workflow
+  is active, Actions is enabled, githubstatus.com shows no incident. Likely cause: the account's Actions minutes or
+  billing (not readable without the `user` scope). Founder: check GitHub → Settings → Billing (Actions usage /
+  spending limit) and the repo's Actions tab; then push or re-run, and read CI on #14/#16 before any merge.
 - Workflow worktrees `.claude/worktrees/wf_*` hold the stream branches (clean); leave them.
 
 ## Next step (one precise action list)
