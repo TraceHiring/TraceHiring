@@ -276,6 +276,7 @@ export const fakeStore = () => {
               s.id !== inv.slotId,
           )
           .sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt))
+          .slice(0, 500)
           .map((s) => ({ slotId: s.id, startsAt: s.startsAt, available: s.booked < s.capacity }));
       },
       async selfReschedule(id, toSlotId) {

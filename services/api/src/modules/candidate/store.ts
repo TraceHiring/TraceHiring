@@ -164,7 +164,7 @@ export interface OrgStore {
   recipient(id: string): Promise<RecipientCiphertext | null>;
   /** M2: one org key by purpose and version (null when absent). */
   orgKey(purpose: 'contacts' | 'bidx', keyVersion: number): Promise<StoredOrgKey | null>;
-  /** M2: private.portal_slots (future open slots of the drive, other than the current one). */
+  /** M2: private.portal_slots (future open slots of the drive, other than the current one), at most 500. */
   portalSlots(id: string): Promise<PortalSlotRow[]>;
   /** M2: private.self_reschedule; throws GuardRefusal for a guard text, rethrows anything else (40P01 included). */
   selfReschedule(id: string, toSlotId: string): Promise<void>;
@@ -175,6 +175,9 @@ export interface CandidateStore {
   resolveByHash(hash: string): Promise<ResolvedInvitation | null>;
   withOrg<T>(orgId: string, fn: (store: OrgStore) => Promise<T>): Promise<T>;
 }
+
+/** The most slots one portal page lists (PortalSlotsRes `.max(500)`). */
+export const PORTAL_SLOT_LIMIT = 500;
 
 // Timestamps leave Postgres as UTC ISO strings with milliseconds and `Z` (the candidate contracts' z.iso.datetime()).
 const iso = (col: string) => `to_char(${col} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
@@ -208,7 +211,9 @@ export const SQL = {
   recipient: 'select email_ct, key_version from private.invitation_recipient_ct($1::uuid)',
   orgKey:
     'select purpose, key_version, kms_key_ref, wrapped_dek from public.org_keys where org_id = $1 and purpose = $2 and key_version = $3',
-  portalSlots: `select slot_id, ${iso('starts_at')} as starts_at, available from private.portal_slots($1::uuid, $2::uuid)`,
+  // DB-B2-7: the cap is in the statement (the function already orders by starts_at, id), so a drive with many future
+  // slots is never read whole.
+  portalSlots: `select slot_id, ${iso('starts_at')} as starts_at, available from private.portal_slots($1::uuid, $2::uuid) limit ${String(PORTAL_SLOT_LIMIT)}`,
   selfReschedule: 'select private.self_reschedule($1::uuid, $2::uuid, $3::uuid) as slot_id',
 } as const;
 

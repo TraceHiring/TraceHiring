@@ -585,7 +585,7 @@ export const createCandidateService = (deps: CandidateDeps) => {
       return withToken(input.portalToken, 'portal', async (s, inv) => {
         await refuseDeadLink(s, inv);
         requireReschedulable(inv, await windowOf(s, inv), false);
-        const slots = (await s.portalSlots(inv.id)).slice(0, 500);
+        const slots = await s.portalSlots(inv.id);
         return {
           slots: slots.map((slot) => ({
             slotId: slot.slotId,

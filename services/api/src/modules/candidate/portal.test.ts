@@ -6,7 +6,8 @@
 import { PortalSlotsRes } from '@trace/shared/contracts/candidate';
 import { describe, expect, it } from 'vitest';
 import { ORG } from './candidate.test-helpers.js';
-import { GuardRefusal } from './store.js';
+import type { ApiDb } from './api-db.js';
+import { PORTAL_SLOT_LIMIT, GuardRefusal, SQL, createSqlCandidateStore } from './store.js';
 import { signCandidateToken, verifyCandidateToken } from './token.js';
 import {
   MIN,
@@ -135,6 +136,35 @@ describe('portalSlots (AT-M2-21, E25, rule 5)', () => {
     const token = (await mint(ctx, inv.id)).portalToken;
     ctx.setNow(T0 + 1800 * 1000);
     expect(await code(ctx.run('portalSlots', { portalToken: token }))).toBe('token_expired');
+  });
+});
+
+describe('portalSlots statement (DB-B2-7)', () => {
+  it('caps the list in SQL (limit 500 after the function’s starts_at, id order), not in memory', async () => {
+    const texts: string[] = [];
+    const rows = Array.from({ length: 3 }, (_, i) => ({
+      slot_id: `aaaaaaaa-aaaa-4aaa-8aaa-${String(i + 1).padStart(12, '0')}`,
+      starts_at: at(T0 + (i + 1) * 60 * MIN),
+      available: true,
+    }));
+    const db: ApiDb = {
+      withOrg: async (_org, fn) =>
+        fn({
+          query: async <R extends object>(text: string): Promise<R[]> => {
+            texts.push(text);
+            return rows as unknown as R[];
+          },
+        }),
+    };
+    const out = await createSqlCandidateStore(db).withOrg(ORG, (s) =>
+      s.portalSlots('66666666-6666-4666-8666-000000000001'),
+    );
+    expect(out).toHaveLength(3);
+    expect(texts).toEqual([SQL.portalSlots]);
+    expect(SQL.portalSlots).toMatch(
+      /from private\.portal_slots\(\$1::uuid, \$2::uuid\) limit 500$/,
+    );
+    expect(PORTAL_SLOT_LIMIT).toBe(500);
   });
 });
 
