@@ -6,6 +6,7 @@
 import { PortalSlotsRes } from '@trace/shared/contracts/candidate';
 import { describe, expect, it } from 'vitest';
 import { ORG } from './candidate.test-helpers.js';
+import { GuardRefusal } from './store.js';
 import { signCandidateToken, verifyCandidateToken } from './token.js';
 import {
   MIN,
@@ -297,6 +298,16 @@ describe('a live session grant blocks every portal step (DB-B2-3, R4-4)', () => 
     expect(inv.slotId).toBe(a.id);
     expect(inv.selfReschedulesUsed).toBe(0);
     expect(ctx.fake.writes).not.toContain('self_reschedule');
+  });
+
+  it('the database refusal of a live grant (lead ask, guard text) maps to too_late_to_reschedule', async () => {
+    const { ctx, inv, b } = await world();
+    const token = (await mint(ctx, inv.id)).portalToken;
+    ctx.fake.rescheduleFaults.push(new GuardRefusal('a live session grant blocks this change'));
+    expect(await code(ctx.run('portalReschedule', { portalToken: token, toSlotId: b.id }))).toBe(
+      'too_late_to_reschedule',
+    );
+    expect(inv.selfReschedulesUsed).toBe(0);
   });
 
   it('a consented row whose grant has expired (window missed) may still reschedule', async () => {

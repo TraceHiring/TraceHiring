@@ -120,6 +120,8 @@ const RESCHEDULE_GUARDS: Readonly<Record<string, CandidateErrorCode>> = {
   too_late_to_reschedule: 'too_late_to_reschedule',
   'self-reschedule is off for this drive': 'too_late_to_reschedule',
   'invitation not found': 'too_late_to_reschedule',
+  // DB-B2-3 lead ask: the guard's trace_api slot branch refuses a live session grant (R4-4) with this text.
+  'a live session grant blocks this change': 'too_late_to_reschedule',
   'slot full': 'slot_full',
   'slot not open': 'bad_request',
   'slot not in drive': 'bad_request',
