@@ -473,7 +473,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(49);
+select plan(53);
 -- public.results_page(p_test, p_after, p_limit): SECURITY INVOKER (staff RLS applies), quality only (rule 1), in D1's
 -- score-first order (services/api/src/modules/reports/results.ts: score desc, pending last, then newest submit, then
 -- report id asc), keyset pages strictly after {score, submittedAt, reportId}.
@@ -637,10 +637,16 @@ select is((select count(*)::int from public.results_page(pg_temp.id('rp_test'), 
 select matches(pg_temp.try(format($$select * from public.results_page(%L, '[]', 10)$$, pg_temp.id('rp_test'))), '^22P02 .*TRACE_BAD_INPUT: p_after', 'a cursor that is not an object is refused');
 select matches(pg_temp.try(format($$select * from public.results_page(%L, '{"score": 1}', 10)$$, pg_temp.id('rp_test'))), '^22P02 .*TRACE_BAD_INPUT: p_after', 'a cursor missing keys is refused');
 select matches(pg_temp.try(format($$select * from public.results_page(%L, %L, 10)$$, pg_temp.id('rp_test'), pg_temp.cur('a') || '{"band": "clear"}')), '^22P02 .*TRACE_BAD_INPUT: p_after', 'a cursor with an extra key is refused');
-select matches(pg_temp.try(format($$select * from public.results_page(%L, %L, 10)$$, pg_temp.id('rp_test'), pg_temp.cur('a') || '{"score": "90"}')), '^22', 'a string score is refused');
+select matches(pg_temp.try(format($$select * from public.results_page(%L, %L, 10)$$, pg_temp.id('rp_test'), pg_temp.cur('a') || '{"score": "90"}')), '^22P02 .*TRACE_BAD_INPUT: p_after', 'a string score is refused');
 select matches(pg_temp.try(format($$select * from public.results_page(%L, %L, 10)$$, pg_temp.id('rp_test'), pg_temp.cur('a') || '{"score": 72.5}')), '^22P02 .*TRACE_BAD_INPUT: p_after', 'a fractional score is refused');
 select matches(pg_temp.try(format($$select * from public.results_page(%L, %L, 10)$$, pg_temp.id('rp_test'), pg_temp.cur('a') || '{"score": 101}')), '^22P02 .*TRACE_BAD_INPUT: p_after', 'a score above 100 is refused');
 select matches(pg_temp.try(format($$select * from public.results_page(%L, %L, 10)$$, pg_temp.id('rp_test'), pg_temp.cur('a') || '{"submittedAt": "now"}')), '^22P02 .*TRACE_BAD_INPUT: p_after', 'a submit time that is not an ISO timestamp with offset is refused');
+-- Fix round 1 (DB-4, SEC-W2L-3, W2L-2): a shape-valid submit time that is not a real timestamp is refused as a bad cursor
+-- (22P02 TRACE_BAD_INPUT), never as the cast's 22007/22008.
+select matches(pg_temp.try(format($$select * from public.results_page(%L, %L, 10)$$, pg_temp.id('rp_test'), pg_temp.cur('a') || '{"submittedAt": "2026-13-45T25:00:00Z"}')), '^22P02 .*TRACE_BAD_INPUT: p_after', 'DB-4: an impossible month, day and hour is refused as a bad cursor');
+select matches(pg_temp.try(format($$select * from public.results_page(%L, %L, 10)$$, pg_temp.id('rp_test'), pg_temp.cur('a') || '{"submittedAt": "2026-13-01T00:00:00Z"}')), '^22P02 .*TRACE_BAD_INPUT: p_after', 'SEC-W2L-3: month 13 is refused as a bad cursor');
+select matches(pg_temp.try(format($$select * from public.results_page(%L, %L, 10)$$, pg_temp.id('rp_test'), pg_temp.cur('a') || '{"submittedAt": "2026-01-01T00:00:00+99:99"}')), '^22P02 .*TRACE_BAD_INPUT: p_after', 'SEC-W2L-3: an offset of +99:99 is refused as a bad cursor');
+select matches(pg_temp.try(format($$select * from public.results_page(%L, %L, 10)$$, pg_temp.id('rp_test'), pg_temp.cur('a') || '{"submittedAt": "2026-02-30T00:00:00Z"}')), '^22P02 .*TRACE_BAD_INPUT: p_after', 'W2L-2: 30 February is refused as a bad cursor');
 select matches(pg_temp.try(format($$select * from public.results_page(%L, %L, 10)$$, pg_temp.id('rp_test'), pg_temp.cur('a') || '{"submittedAt": null}')), '^22P02 .*TRACE_BAD_INPUT: p_after', 'a null submit time is refused');
 select matches(pg_temp.try(format($$select * from public.results_page(%L, %L, 10)$$, pg_temp.id('rp_test'), pg_temp.cur('a') || '{"reportId": "x"}')), '^22P02 .*TRACE_BAD_INPUT: p_after', 'a report id that is not a uuid is refused');
 select matches(pg_temp.try(format($$select * from public.results_page(%L, %L, 10)$$, pg_temp.id('rq_test'), pg_temp.cur('a') || '{"reportId": "x"}')), '^22P02 .*TRACE_BAD_INPUT: p_after', 'a bad cursor is refused even when the page would be empty');

@@ -91,8 +91,13 @@ as $$
           and pg_catalog.jsonb_typeof(p_after -> 'submittedAt') = 'string'
           and (p_after ->> 'submittedAt')
             ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$'
+          -- The shape alone lets an impossible date, hour or offset through (2026-02-30, 25:00, +99:99), and the cast in
+          -- cur would then fail as 22007/22008/22009; a soft input check keeps every bad cursor a TRACE_BAD_INPUT
+          -- (fix round 1, DB-4, SEC-W2L-3, W2L-2; pg_input_is_valid never raises for these types).
+          and pg_catalog.pg_input_is_valid(p_after ->> 'submittedAt', 'timestamptz')
           and pg_catalog.jsonb_typeof(p_after -> 'reportId') = 'string'
-          and (p_after ->> 'reportId') ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+          and (p_after ->> 'reportId') ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+          and pg_catalog.pg_input_is_valid(p_after ->> 'reportId', 'uuid'),
           false)
       end as after_ok
   ),
