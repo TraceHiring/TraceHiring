@@ -380,7 +380,7 @@ export const fakeLimiter = (apiCalls: () => number) => {
 };
 
 /** The api methods the fake binding serves: the edge client's, plus the SEC-B6-1 manage pre-check (routes-invite.ts). */
-export type FakeApiMethod = EdgeMethod | 'portalCheck';
+export type FakeApiMethod = EdgeMethod;
 export type ApiCall = { method: FakeApiMethod; input: Record<string, unknown> };
 export type ApiImpl = Partial<
   Record<FakeApiMethod, (input: Record<string, unknown>) => Promise<unknown>>

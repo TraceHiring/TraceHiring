@@ -30,7 +30,6 @@
 import {
   InviteResolveReq,
   InviteResolveRes,
-  OkRes,
   OtpRequestReq,
   OtpRequestRes,
   OtpVerifyPortalRes,
@@ -93,7 +92,7 @@ const portalCheck = async (
     }
     return fail(code);
   }
-  if (!OkRes.safeParse(answer).success) return fail('unavailable');
+  if (!PortalRpcSchemas.portalCheck.out.safeParse(answer).success) return fail('unavailable');
 };
 
 /** States in which no code may be sent or verified: the link is dead or the candidate is not eligible. */

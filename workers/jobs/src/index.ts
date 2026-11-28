@@ -31,7 +31,7 @@ const { queue: mirrorQueue, scheduled } = createQueueHandlers({
   stages: (env) => stagesFor(env),
   pendingStages: (limit, env) => pendingStagesFor(limit, env),
   draftSweep: (env) => draftSweepFor(env),
-  messagesClaim: (env) => messagesClaimFor(env),
+  messagesClaim: async (env) => messagesClaimFor(env),
 });
 
 const queue = dispatchQueue({

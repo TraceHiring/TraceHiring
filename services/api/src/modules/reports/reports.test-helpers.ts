@@ -308,18 +308,25 @@ export const fakeResultsPage = (tables: Tables, args: Readonly<Record<string, un
     if (typeof after.reportId !== 'string' || !/^[0-9a-f-]{36}$/.test(after.reportId)) badInput();
   }
   const testOrg = see('tests').find((t) => t.id === args.p_test)?.org_id;
+  // Each table is filtered for visibility once and indexed by its join key (the 2,001-row case was quadratic).
+  const key = (...parts: unknown[]) => parts.map(String).join('|');
+  const sessionsBy = new Map(
+    see('sessions')
+      .filter((x) => x.submitted_at !== null)
+      .map((x) => [key(x.org_id, x.id), x] as const),
+  );
+  const invitationsBy = new Map(see('invitations').map((x) => [key(x.org_id, x.id), x] as const));
+  const cardsBy = new Map(
+    see('quality_cards').map((x) => [key(x.org_id, x.id, x.session_id), x] as const),
+  );
   const rows = see('reports')
     .filter((r) => r.test_id === args.p_test && r.org_id === testOrg)
     .flatMap((r) => {
-      const s = see('sessions').find(
-        (x) => x.org_id === r.org_id && x.id === r.session_id && x.submitted_at !== null,
-      );
+      const s = sessionsBy.get(key(r.org_id, r.session_id));
       if (s === undefined) return [];
-      const i = see('invitations').find((x) => x.org_id === s.org_id && x.id === s.invitation_id);
+      const i = invitationsBy.get(key(s.org_id, s.invitation_id));
       if (i === undefined) return [];
-      const q = see('quality_cards').find(
-        (x) => x.org_id === r.org_id && x.id === r.quality_card_id && x.session_id === r.session_id,
-      );
+      const q = cardsBy.get(key(r.org_id, r.quality_card_id, r.session_id));
       return [
         {
           report_id: r.id as string,

@@ -1,7 +1,9 @@
 -- rls_m2_api_statements (DB-B2-8; spec specs/m2-scheduling-invites.md §3.3 trace_api column, R5-47, R5-63, R5-66 a, b, d):
--- the exact trace_api statements services/api exports (candidate/store.ts SQL, candidates/org-keys.ts ORG_KEY_SQL,
--- webhooks/ses.ts RECORD_SQL, drives/backend.ts DRIVE_INVITATIONS_SQL) run as trace_api with trace.api_org_id set:
--- allowed cases and a denied case per statement for another org's invitation. Generated from those exports; synthetic data.
+-- trace_api statements services/api exports, copied verbatim on 2026-11-28 (candidate/store.ts SQL: invitation, window,
+-- recipient, orgKey, setSessionId, moveGrantExp, portalSlots, selfReschedule; candidates/org-keys.ts ORG_KEY_SQL;
+-- webhooks/ses.ts RECORD_SQL; drives/backend.ts DRIVE_INVITATIONS_SQL), run as trace_api with trace.api_org_id set:
+-- allowed cases and a denied case per statement for another org's invitation. Synthetic data. Not generated: a drift
+-- check against the TS exports and the other store.ts statements are owed (W2M-2, build-notes 2026-11-28).
 begin;
 
 -- Helpers live in pg_temp (rolled back with the transaction). try() runs one statement as the current role and returns

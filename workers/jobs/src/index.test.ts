@@ -258,6 +258,24 @@ describe('queue and scheduled wiring', () => {
     expect(message.retried()).toBe(1);
   });
 
+  // W2M-3 (Wave 2 merge review): every cron tick runs B3's claim stage beside the sweeps. Only the claim stage reads
+  // MESSAGES_QUEUE, so a read of it proves the stage ran; unbound, the tick fails closed (nothing claimed).
+  it('a cron tick runs the messaging claim stage and fails closed without MESSAGES_QUEUE', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    let reads = 0;
+    const tickEnv = Object.assign(Object.create(null) as object, env) as Env;
+    Object.defineProperty(tickEnv, 'MESSAGES_QUEUE', {
+      get: () => {
+        reads += 1;
+        return undefined;
+      },
+    });
+
+    await expect(worker.scheduled?.(controller, tickEnv, ctx)).rejects.toThrow();
+
+    expect(reads).toBeGreaterThan(0);
+  });
+
   it('fails closed on a cron tick when MIRROR_QUEUE or EVIDENCE is not bound', async () => {
     await expect(
       worker.scheduled?.(
