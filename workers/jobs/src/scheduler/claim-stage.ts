@@ -9,7 +9,8 @@
 //      private.purge_unmatched_events(): unmatched provider events older than 24 hours are deleted.
 // The two parts run independently; the tick fails (and is reported) when either did, after both ended. `p_now` is null:
 // the functions use now() for the worker (only the operator path time-travels). Logs carry counts only (R4-7's reclaim
-// counter among them: DC-M2-3 inputs). A missing queue binding fails the claim closed before anything is claimed.
+// counter among them: DC-M2-3 inputs). A missing queue binding fails the claim closed before anything is claimed. A
+// claimed row of an unexpected shape is skipped and counted; the valid rows are enqueued and the tick then fails.
 import { resolveVersion } from '@trace/shared';
 import { MessagesQueueMessage } from '@trace/shared/contracts/m2';
 import type { SqlTx } from '@trace/shared/jobs';
@@ -66,6 +67,9 @@ const claimAndEnqueue = async (
   const rows = await deps.run((tx) => tx.query(CLAIM_SQL, [deps.limit ?? CLAIM_LIMIT]));
   const messages: MessagesQueueMessage[] = [];
   let reclaimed = 0;
+  // The claim has committed: a row of an unexpected shape is skipped and counted, never allowed to strand the valid
+  // rows until the reclaim (DB-B3-7); the tick fails after the enqueue.
+  let badRows = 0;
   for (const row of rows as readonly Record<string, unknown>[]) {
     const parsed = MessagesQueueMessage.safeParse({
       orgId: row.org_id,
@@ -73,11 +77,13 @@ const claimAndEnqueue = async (
       claimId: row.claim_id,
     });
     if (!parsed.success || typeof row.reclaimed !== 'boolean') {
-      throw new Error(MESSAGES_CLAIM_BAD_RESULT);
+      badRows += 1;
+      continue;
     }
     if (row.reclaimed) reclaimed += 1;
     messages.push(parsed.data);
   }
+  if (badRows > 0) deps.log.error('messaging.claim_bad_rows', { count: badRows });
   let enqueued = 0;
   let batches = 0;
   let firstError: unknown = null;
@@ -103,6 +109,7 @@ const claimAndEnqueue = async (
     deps.log.error('messaging.enqueue_failed', { unsent: messages.length - enqueued });
     throw firstError instanceof Error ? firstError : new Error(BINDING_UNAVAILABLE);
   }
+  if (badRows > 0) throw new Error(MESSAGES_CLAIM_BAD_RESULT);
   return { claimed: messages.length, reclaimed, enqueued, batches };
 };
 

@@ -245,15 +245,31 @@ describe('runMessagesClaim', () => {
     [{ org_id: ORG_A, id: uuid(2), claim_id: uuid(3), reclaimed: 'no' }],
     [{ org_id: null, id: uuid(2), claim_id: uuid(3), reclaimed: false }],
   ])(
-    'a claim row of an unexpected shape fails with a constant code and sends nothing (%#)',
+    'DB-B3-7: a claim row of an unexpected shape is skipped and counted; the valid rows are still enqueued, then the tick fails with a constant code (%#)',
     async (row) => {
-      const db = fakeDb({ claimRows: [row] });
-      const sent: number[] = [];
-      const { deps } = depsOf(db, async (b) => void sent.push(b.length));
+      const valid = claimRows(3);
+      const db = fakeDb({ claimRows: [valid[0]!, row, valid[1]!, valid[2]!] });
+      const sent: MessagesQueueMessage[][] = [];
+      const { deps, lines } = depsOf(
+        db,
+        async (b) => void sent.push([...(b as readonly MessagesQueueMessage[])]),
+      );
       await expect(runMessagesClaim(deps)).rejects.toThrow(MESSAGES_CLAIM_BAD_RESULT);
-      expect(sent).toEqual([]);
+      expect(sent.flat().map((m) => m.id)).toEqual(valid.map((r) => r.id));
+      const out = parsedLines(lines);
+      expect(out.find((l) => l.event === 'messaging.claim_bad_rows')?.data).toEqual({ count: 1 });
+      // Counts only: the bad row's values never reach a log line.
+      expect(lines.join('\n')).not.toContain('not-a-uuid');
     },
   );
+
+  it('DB-B3-7: only bad rows: nothing is sent and the tick fails with the constant code', async () => {
+    const db = fakeDb({ claimRows: [{ org_id: ORG_A, id: 'x', claim_id: 'y', reclaimed: false }] });
+    const sent: number[] = [];
+    const { deps } = depsOf(db, async (b) => void sent.push(b.length));
+    await expect(runMessagesClaim(deps)).rejects.toThrow(MESSAGES_CLAIM_BAD_RESULT);
+    expect(sent).toEqual([]);
+  });
 
   it.each([[-1], [1.5], ['2'], [null]])(
     'a close count of %s fails with a constant code',
