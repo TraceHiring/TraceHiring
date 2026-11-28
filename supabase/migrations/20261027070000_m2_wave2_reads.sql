@@ -136,7 +136,7 @@ as $$
   join public.invitations as i on i.org_id = s.org_id and i.id = s.invitation_id
   left join public.quality_cards as q
     on q.org_id = r.org_id and q.id = r.quality_card_id and q.session_id = r.session_id
-  cross join lateral (select pg_catalog.date_trunc('milliseconds', s.submitted_at) as ms) as t
+  cross join lateral (select pg_catalog.date_trunc('milliseconds', s.submitted_at) as ms) as sm
   where r.test_id = p_test
     and r.org_id = (select t.org_id from public.tests as t where t.id = p_test)
     and (
@@ -145,11 +145,11 @@ as $$
         q.score is null
         or q.score < c.after_score
         or (q.score = c.after_score and (
-          t.ms < c.after_at or (t.ms = c.after_at and r.id > c.after_id)))))
+          sm.ms < c.after_at or (sm.ms = c.after_at and r.id > c.after_id)))))
       or (c.after_score is null and q.score is null and (
-        t.ms < c.after_at or (t.ms = c.after_at and r.id > c.after_id)))
+        sm.ms < c.after_at or (sm.ms = c.after_at and r.id > c.after_id)))
     )
-  order by q.score desc nulls last, t.ms desc, r.id asc
+  order by q.score desc nulls last, sm.ms desc, r.id asc
   limit (select c2.lim from cur as c2)
 $$;
 revoke execute on function public.results_page(uuid, jsonb, int) from public, anon, service_role;
