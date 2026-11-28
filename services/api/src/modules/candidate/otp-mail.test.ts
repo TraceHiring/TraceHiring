@@ -10,6 +10,7 @@ import { messagingFromEnv } from '../messages/messaging-env.js';
 import { fakeOutboxNamespace } from '../outbox/outbox.test-helpers.js';
 import { ORG } from './candidate.test-helpers.js';
 import { createOtpMailer, type OtpMail } from './otp-mail.js';
+import { MIN, T0, at, m2Setup } from './schedule.test-helpers.js';
 
 const ADDRESS = 'cand07@example.test';
 const OUTBOX_ENV = { TRACE_ENV: 'dev', DEMO_OUTBOX: '1', MESSAGING_EMAIL_PROVIDER: 'outbox' };
@@ -181,5 +182,98 @@ describe('keyManagerFromEnv (AT-M2-33 api half)', () => {
     } finally {
       unwrap.mockRestore();
     }
+  });
+});
+
+describe('no address or code in a log line or a thrown message (AT-M2-19, B2-SR-4)', () => {
+  const CODE = '482916';
+  /** A drive row in its lobby whose recipient is a real ciphertext of ADDRESS under a DevKeyManager key. */
+  const lobbyRow = async () => {
+    const ctx = await m2Setup();
+    const km = new DevKeyManager('dev', { kek: crypto.getRandomValues(new Uint8Array(32)) });
+    const dk = await km.generateDataKey(ORG, 'contacts', { keyVersion: 1 });
+    ctx.fake.addDrive();
+    const slot = ctx.fake.addSlot({ startsAt: at(T0 + 20 * MIN) });
+    const inv = ctx.fake.addDriveInvitation(slot, { status: 'created' });
+    ctx.fake.recipients.set(inv.id, {
+      emailCt: await encryptField(
+        dk.plaintext,
+        { orgId: ORG, field: 'email', keyVersion: 1 },
+        ADDRESS,
+      ),
+      keyVersion: 1,
+    });
+    ctx.fake.orgKeys.set(`${ORG}:contacts:1`, {
+      orgId: ORG,
+      purpose: 'contacts',
+      keyVersion: 1,
+      kmsKeyRef: dk.kmsKeyRef,
+      wrappedDek: dk.wrapped,
+    });
+    const send = () =>
+      ctx.run('messagingSend', {
+        invitationId: inv.id,
+        orgId: ORG,
+        code: CODE,
+        idempotencyKey: 'challenge-hygiene',
+      });
+    return { ctx, km, inv, send };
+  };
+  const leaks = (texts: readonly string[]) =>
+    [ADDRESS, CODE].filter((v) => texts.some((t) => t.includes(v)));
+
+  it('a sent OTP logs nothing; the address only reaches the messaging adapter', async () => {
+    const { ctx, km, inv, send } = await lobbyRow();
+    const sent: string[] = [];
+    ctx.deps.mailer = createOtpMailer({
+      keyManager: () => km,
+      messaging: () => ({
+        send: async (m) => {
+          sent.push(m.to);
+          return { provider: 'outbox', providerMessageId: 'synthetic-1', status: 'accepted' };
+        },
+      }),
+    });
+    expect(await send()).toEqual({ ok: true });
+    expect(sent).toEqual([ADDRESS]);
+    expect(ctx.lines).toEqual([]);
+    expect(inv.status).toBe('sent');
+  });
+
+  it('a send failure carrying the address and code in its message is the constant unavailable', async () => {
+    const { ctx, km, inv, send } = await lobbyRow();
+    ctx.deps.mailer = createOtpMailer({
+      keyManager: () => km,
+      messaging: () => ({
+        send: async (m) => {
+          throw new Error(`refused ${m.to}: ${m.bodyText}`);
+        },
+      }),
+    });
+    const thrown = await send().then(
+      () => 'ok',
+      (err: unknown) => (err instanceof Error ? err.message : 'non-error'),
+    );
+    expect(thrown).toBe('unavailable');
+    expect(leaks([thrown, ...ctx.lines])).toEqual([]);
+    expect(inv.status).toBe('created');
+  });
+
+  it('a key manager or adapter that throws outside the mailer’s guard logs only the constant event', async () => {
+    const { ctx, send } = await lobbyRow();
+    ctx.deps.mailer = createOtpMailer({
+      keyManager: () => {
+        throw new Error(`kms down while sending ${CODE} to ${ADDRESS}`);
+      },
+      messaging: () => null,
+    });
+    const thrown = await send().then(
+      () => 'ok',
+      (err: unknown) => (err instanceof Error ? err.message : 'non-error'),
+    );
+    expect(thrown).toBe('unavailable');
+    expect(ctx.lines).toHaveLength(1);
+    expect(ctx.lines[0]).toContain('candidate_rpc.failed');
+    expect(leaks([thrown, ...ctx.lines])).toEqual([]);
   });
 });

@@ -5,11 +5,14 @@
 // refuses the batch. Ciphertexts only reach the database (M2-3). Synthetic data only.
 import { ROW_REFUSAL_REASONS, InviteBatchResponse } from '@trace/shared/contracts/m2';
 import { describe, expect, it } from 'vitest';
+import { CryptoUnavailable } from '../candidates/org-keys.js';
 import {
   DRIVE,
   driveHarness,
+  expectNoPii,
   inviteRow,
   ORG,
+  plantedPii,
   type DriveHarness,
 } from '../drives/drives.test-helpers.js';
 import { checkRows } from './rows.js';
@@ -214,5 +217,48 @@ describe('under-18 from the file (AT-M2-16, rule 9)', () => {
   it('blank 18_or_older stores no inviter answer (the candidate declares at the age step, R2-5)', () => {
     const [c] = checkRows([inviteRow(1, { adult18: null })]);
     expect(c && 'row' in c ? c.row.adult : 'refused').toBeNull();
+  });
+});
+
+describe('no cell value in a log line, an error report or an answer (AT-M2-19, B2-SR-4)', () => {
+  const planted = plantedPii(3);
+  const row = () =>
+    inviteRow(1, { fullName: planted.name, email: planted.email, phone: planted.phone });
+
+  it('a stored batch logs nothing and answers no cell value', async () => {
+    const { h, upload } = await ready();
+    const res = await send(h, upload, [row()]);
+    expect(res.status).toBe(200);
+    expect(results(res.json).get(1)).toHaveProperty('invitationId');
+    // The leak check itself catches a planted value (guard self-test).
+    expect(() => expectNoPii(planted.all, [`x ${planted.phone} y`])).toThrow();
+    expect(h.lines).toEqual([]);
+    expect(h.reports).toEqual([]);
+    expectNoPii(planted.all, [res.text, h.db.tables]);
+  });
+
+  it('the key manager down (crypto_unavailable) logs nothing and answers a constant code', async () => {
+    const h = await driveHarness({
+      backend: { contactKeys: () => Promise.reject(new CryptoUnavailable()) },
+    });
+    h.seedDrive();
+    const upload = await h.openUpload();
+    const res = await send(h, upload, [row()]);
+    expect(res.status).toBe(503);
+    expect(res.json).toEqual({ error: { code: 'crypto_unavailable' } });
+    expect(h.lines).toEqual([]);
+    expectNoPii(planted.all, [res.text, h.reports]);
+  });
+
+  it('a failure carrying the cells in its message is a redacted 500: one log line, no value anywhere', async () => {
+    const { h, upload } = await ready();
+    h.db.functions.ingest_invite_batch = () => {
+      throw new Error(`ingest failed for ${planted.all.join(' ')}`);
+    };
+    const res = await send(h, upload, [row()]);
+    expect(res.status).toBe(500);
+    expect(h.lines).toHaveLength(1);
+    expect(h.reports).toHaveLength(1);
+    expectNoPii(planted.all, [res.text, h.lines, h.reports]);
   });
 });

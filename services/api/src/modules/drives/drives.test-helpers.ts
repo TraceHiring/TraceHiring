@@ -7,7 +7,8 @@
 // tables (private.drive_invitations' keyset and its viewer rule, names decrypted with a real AES-GCM key). The real
 // rules are pgTAP's (supabase/tests/rls_m2_*). Synthetic data only: names are invented, contacts `@example.test`.
 import { decryptField, type ContactKeys } from '@trace/pii-crypto';
-import { Hono } from 'hono';
+import type { SerializedError } from '@trace/shared/log';
+import { createHttpApp } from '@trace/workers-http';
 import { CryptoUnavailable } from '../candidates/org-keys.js';
 import { createSlotsRoutes } from '../slots/routes.js';
 import { RestError, type OrgCaller, type OrgDeps } from '../tests/org-context.js';
@@ -341,7 +342,14 @@ export const driveHarness = async (opts: HarnessOptions = {}) => {
         };
   const backendOf = () => backend;
 
-  const app = new Hono<{ Bindings: Env }>();
+  // Behind the api's shared error handler with a captured log sink and error reporter, so a test can assert that no
+  // synthetic name, address, phone or code reaches a log line or a report (AT-M2-19, B2-SR-4).
+  const lines: string[] = [];
+  const reports: SerializedError[] = [];
+  const app = createHttpApp<{ Bindings: Env }>('api', {
+    reporter: { capture: (err) => void reports.push(err) },
+    sink: (line) => void lines.push(line),
+  });
   app.route('/', createDrivesRoutes({ org }));
   app.route('/', createSlotsRoutes({ org }));
   app.route('/', createUploadsRoutes({ org, backend: backendOf }));
@@ -355,7 +363,7 @@ export const driveHarness = async (opts: HarnessOptions = {}) => {
         headers: { authorization: 'Bearer h.p.s', 'content-type': 'application/json' },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       },
-      {} as Env,
+      { VERSION: 'dev' } as unknown as Env,
     );
     const text = await res.text();
     let json: unknown = null;
@@ -412,7 +420,7 @@ export const driveHarness = async (opts: HarnessOptions = {}) => {
     return (res.json as { uploadId: string }).uploadId;
   };
 
-  return { db, keys, caller, call, seedDrive, openUpload, viewers, closes, newId };
+  return { db, keys, caller, call, seedDrive, openUpload, viewers, closes, newId, lines, reports };
 };
 
 export type DriveHarness = Awaited<ReturnType<typeof driveHarness>>;
@@ -425,3 +433,30 @@ export const inviteRow = (rowNo: number, patch: Record<string, unknown> = {}) =>
   adult18: 'yes',
   ...patch,
 });
+
+/**
+ * Synthetic PII built at run time (AT-M2-19, B2-SR-4): an invented name, an `@example.test` address, a phone shaped like
+ * an Indian mobile and a 6-digit code. None may appear in a log line, an error report or a thrown message.
+ */
+export const plantedPii = (seed = 1) => {
+  const letters = (n: number, k: number) =>
+    Array.from({ length: n }, (_, i) =>
+      String.fromCharCode(97 + ((seed * 11 + k * 7 + i * 5) % 26)),
+    ).join('');
+  const digits = (n: number, k: number) =>
+    Array.from({ length: n }, (_, i) => String((seed * 3 + k * 5 + i * 7) % 10)).join('');
+  const name = `Meera ${letters(1, 1).toUpperCase()}${letters(7, 2)}`;
+  const email = `${letters(9, 3)}@example.test`;
+  const phone = `98${digits(8, 4)}`;
+  const code = digits(6, 5);
+  return { name, email, phone, code, all: [name, email, phone, code] as const };
+};
+
+/** Fails when any planted value appears in any of the texts (log lines, reports, answers, thrown messages). */
+export const expectNoPii = (planted: readonly string[], texts: readonly unknown[]) => {
+  const all = texts.map((t) => (typeof t === 'string' ? t : JSON.stringify(t))).join(' | ');
+  for (const value of planted) {
+    if (all.includes(value))
+      throw new Error(`planted value leaked (${String(planted.indexOf(value))})`);
+  }
+};

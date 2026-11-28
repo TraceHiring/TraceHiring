@@ -10,7 +10,18 @@ import {
 } from '@trace/shared/contracts/m2';
 import { describe, expect, it } from 'vitest';
 import { RestError, type Query } from '../tests/org-context.js';
-import { DRIVE, driveHarness, NOW, ORG, type DriveHarness } from './drives.test-helpers.js';
+import { CryptoUnavailable } from '../candidates/org-keys.js';
+import {
+  DRIVE,
+  driveHarness,
+  expectNoPii,
+  inviteRow,
+  NOW,
+  ORG,
+  plantedPii,
+  type DriveHarness,
+  type HarnessOptions,
+} from './drives.test-helpers.js';
 import { INVITATION_PAGE } from './invitations.js';
 
 const listPath = (cursor?: string) =>
@@ -257,5 +268,53 @@ describe('drive invitation actions', () => {
     const [id] = seedInvitations(h, 1);
     expect((await h.call('GET', listPath())).status).toBe(404);
     expect((await h.call('POST', actionPath(String(id), 'revoke'))).status).toBe(404);
+  });
+});
+
+describe('drive invitation names never reach a log line or an error report (AT-M2-19, B2-SR-4)', () => {
+  const planted = plantedPii(5);
+  /** A drive with one invitation ingested from a row carrying the planted name, address and phone. */
+  const withNamedInvitation = async (opts: HarnessOptions = {}) => {
+    const h = await driveHarness(opts);
+    h.seedDrive();
+    const upload = await h.openUpload();
+    const res = await h.call('POST', `/v1/orgs/${ORG}/drives/${DRIVE}/uploads/${upload}/rows`, {
+      uploadId: upload,
+      rows: [inviteRow(1, { fullName: planted.name, email: planted.email, phone: planted.phone })],
+    });
+    expect(res.status).toBe(200);
+    return h;
+  };
+
+  it('staff read the decrypted name in the answer; nothing is logged', async () => {
+    const h = await withNamedInvitation();
+    const res = await h.call('GET', listPath());
+    expect(res.status).toBe(200);
+    expect(DriveInvitationPage.parse(res.json).invitations[0]?.nameDisplay).toBe(planted.name);
+    expect(h.lines).toEqual([]);
+    expect(h.reports).toEqual([]);
+  });
+
+  it('revealNames failing with CryptoUnavailable is a constant 503 and logs nothing', async () => {
+    const h = await withNamedInvitation({
+      backend: { revealNames: () => Promise.reject(new CryptoUnavailable()) },
+    });
+    const res = await h.call('GET', listPath());
+    expect(res.status).toBe(503);
+    expect(res.json).toEqual({ error: { code: 'crypto_unavailable' } });
+    expect(h.lines).toEqual([]);
+    expectNoPii(planted.all, [res.text, h.reports]);
+  });
+
+  it('revealNames failing with the plaintext in its message is a redacted 500', async () => {
+    const h = await withNamedInvitation({
+      backend: {
+        revealNames: () => Promise.reject(new Error(`decrypt failed for ${planted.all.join(' ')}`)),
+      },
+    });
+    const res = await h.call('GET', listPath());
+    expect(res.status).toBe(500);
+    expect(h.lines).toHaveLength(1);
+    expectNoPii(planted.all, [res.text, h.lines, h.reports]);
   });
 });

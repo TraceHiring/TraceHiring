@@ -4,6 +4,8 @@
 // certificate or SubscribeURL on another host, a version-1 signature or another topic is 403 and writes nothing; a
 // subscription is confirmed only for the allow-listed topic; the SPKI comes from the DER walker. Keys are generated at
 // run time; the certificate is a synthetic DER shell around the test key. Synthetic data only.
+import type { SerializedError } from '@trace/shared/log';
+import { createHttpApp } from '@trace/workers-http';
 import { describe, expect, it } from 'vitest';
 import { BadCertificate, pemToDer, readTlv, spkiFromDer, spkiFromPem } from './der.js';
 import {
@@ -309,6 +311,73 @@ describe('POST /webhooks/ses (AT-M2-13)', () => {
       { SES_SNS_TOPIC_ARN: TOPIC } as unknown as Env,
     );
     expect(res.status).toBe(503);
+  });
+});
+
+describe('no recipient address in a log line or an error report (AT-M2-19, B2-SR-4)', () => {
+  const ADDRESS = 'cand9@example.test';
+  /** The webhook behind the api's shared error handler, with a captured log sink and reporter. */
+  const behindHandler = async (sink: SesEventSink) => {
+    const w = await world();
+    const lines: string[] = [];
+    const reports: SerializedError[] = [];
+    const app = createHttpApp<{ Bindings: Env }>('api', {
+      reporter: { capture: (err) => void reports.push(err) },
+      sink: (line) => void lines.push(line),
+    });
+    app.route(
+      '/',
+      createSesWebhookRoutes({
+        sns: { fetch: async () => new Response(w.s.pem) },
+        sink: () => sink,
+      }),
+    );
+    const res = await app.request(
+      'http://api.test/webhooks/ses',
+      { method: 'POST', body: JSON.stringify(await signed(w.s, notification())) },
+      { VERSION: 'dev', SES_SNS_TOPIC_ARN: TOPIC } as unknown as Env,
+    );
+    return { status: res.status, text: await res.text(), lines, reports };
+  };
+
+  it('the payload carries the address; a recorded event logs nothing and the record holds no address', async () => {
+    expect(sesEvent()).toContain(ADDRESS);
+    const seen: SesEventRecord[] = [];
+    const out = await behindHandler({
+      record: async (e) => {
+        seen.push(e);
+        return 'applied';
+      },
+      close: async () => {},
+    });
+    expect(out.status).toBe(200);
+    expect(out.lines).toEqual([]);
+    expect(JSON.stringify(seen)).not.toContain(ADDRESS);
+  });
+
+  it('a sink failure carrying the address in its message is a constant 503 and logs nothing', async () => {
+    const out = await behindHandler({
+      record: async () => {
+        throw new Error(`record failed for ${ADDRESS}`);
+      },
+      close: async () => {},
+    });
+    expect(out.status).toBe(503);
+    expect(out.text).toBe(JSON.stringify({ error: { code: 'unavailable' } }));
+    expect(out.lines).toEqual([]);
+    expect(out.reports).toEqual([]);
+  });
+
+  it('a failing close with the address in its message is a redacted 500 (SNS retries)', async () => {
+    const out = await behindHandler({
+      record: async () => 'applied',
+      close: async () => {
+        throw new Error(`close failed after ${ADDRESS}`);
+      },
+    });
+    expect(out.status).toBe(500);
+    expect(out.lines).toHaveLength(1);
+    expect([out.text, ...out.lines, JSON.stringify(out.reports)].join(' ')).not.toContain(ADDRESS);
   });
 });
 
