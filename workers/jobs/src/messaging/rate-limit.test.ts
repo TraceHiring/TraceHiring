@@ -207,7 +207,35 @@ describe('retry with backoff (AT-M2-30)', () => {
     expect(m.lastErrorCode).toBe('provider_unavailable');
   });
 
-  it('the queue’s last delivery is final even when the row has fewer attempts', async () => {
+  it('NEW-B3-1: seven rate deferrals then a throttled send leave the row queued, not failed', async () => {
+    const w = await world();
+    const m = plan(w);
+    const body = claim(w, m);
+    let over = true;
+    const consumer = createMessagesConsumer(() =>
+      depsOf(w, {
+        messaging: scriptedSender([new MessagingSendError('provider_throttled')]),
+        limiter: { reserve: () => (over ? MAX_SEND_WAIT_MS + 1 : 0) },
+      }),
+    );
+    for (let attempt = 1; attempt < FINAL_ATTEMPT; attempt += 1) {
+      const raw = fakeMessage(body, attempt);
+      await consumer(batchOf([raw]), ENV, CTX);
+      expect(raw.retries).toBe(1);
+    }
+    expect(m.attempts).toBe(0);
+    over = false;
+    const last = fakeMessage(body, FINAL_ATTEMPT);
+    await consumer(batchOf([last]), ENV, CTX);
+    // One real send, throttled: the Queue has no deliveries left, so the row keeps its claim for the 15-minute reclaim.
+    expect(last.acks).toBe(1);
+    expect(last.retries).toBe(0);
+    expect(m.status).toBe('queued');
+    expect(m.attempts).toBe(1);
+    expect(m.lastErrorCode).toBe('throttled');
+  });
+
+  it('NEW-B3-1: the queue’s last delivery records a non-final failure and acks to the reclaim', async () => {
     const w = await world();
     const m = plan(w);
     const s = await handleMessage(
@@ -215,8 +243,34 @@ describe('retry with backoff (AT-M2-30)', () => {
       FINAL_ATTEMPT,
       depsOf(w, { messaging: scriptedSender([new MessagingSendError('provider_throttled')]) }),
     );
+    expect(s).toEqual({ action: 'ack', outcome: 'deferred_to_reclaim' });
+    expect(m.status).toBe('queued');
+    expect(m.attempts).toBe(1);
+  });
+
+  it('NEW-B3-1: the 8th recorded attempt is final even on an early delivery', async () => {
+    const w = await world();
+    const m = plan(w);
+    m.attempts = 7;
+    const s = await handleMessage(
+      claim(w, m),
+      1,
+      depsOf(w, { messaging: scriptedSender([new MessagingSendError('provider_throttled')]) }),
+    );
     expect(s).toEqual({ action: 'ack', outcome: 'failed_throttled' });
     expect(m.status).toBe('failed');
-    expect(m.attempts).toBe(1);
+    expect(m.attempts).toBe(8);
+  });
+
+  it('NEW-B3-1: a permanent error is final on the first attempt', async () => {
+    const w = await world();
+    const m = plan(w);
+    const s = await handleMessage(
+      claim(w, m),
+      1,
+      depsOf(w, { messaging: scriptedSender([new MessagingSendError('bad_recipient')]) }),
+    );
+    expect(s).toEqual({ action: 'ack', outcome: 'failed_bad_recipient' });
+    expect(m.status).toBe('failed');
   });
 });

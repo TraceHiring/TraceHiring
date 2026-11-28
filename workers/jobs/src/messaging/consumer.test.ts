@@ -177,9 +177,10 @@ describe('handleMessage: no send', () => {
     expect(m.lastErrorCode).toBe('render_failed');
     expect(w.calls).not.toContain('rotate');
     expect(sender.attempts).toHaveLength(0);
-    // The queue's last delivery still ends it (the planned version cannot be read until the lead's claim-bound read).
+    // The queue's last delivery acks to the reclaim (NEW-B3-1); the DB's 8th attempt ends it.
     const last = await handleMessage(body, FINAL_ATTEMPT, depsOf(w, { db, messaging: sender }));
-    expect(last).toEqual({ action: 'ack', outcome: 'failed_render_failed' });
+    expect(last).toEqual({ action: 'ack', outcome: 'deferred_to_reclaim' });
+    expect(m.status).toBe('queued');
   });
 
   it('E18: no key manager or KMS unavailable retries as crypto_unavailable; a missing key is final', async () => {
