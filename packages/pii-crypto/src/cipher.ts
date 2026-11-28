@@ -149,7 +149,7 @@ export async function decryptField(
       key,
       payload.slice(IV_BYTES),
     );
-    return new TextDecoder('utf-8', { fatal: true }).decode(plain);
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(plain);
   } catch {
     throw new PiiCryptoError('decrypt_failed');
   }
