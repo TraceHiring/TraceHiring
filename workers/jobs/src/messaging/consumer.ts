@@ -10,7 +10,8 @@
 //      name and the email in memory.
 //   5. invite / reschedule only: a fresh 256-bit link token; render (in memory).
 //   6. Wait for the (org, channel) send slot (≤ MAX_SEND_WAIT_MS; a longer wait books nothing and defers through the
-//      Queue, SEC-B3-2).
+//      Queue, SEC-B3-2). A delivery enqueued longer than LEASE_BUDGET_MS ago acks as `claim_expiring` and rotates and
+//      sends nothing (checked here and again right before the send): the 15-minute reclaim owns it (DB-B3-3).
 //   7. invite / reschedule only: rotate_link_for_send with the token's SHA-256 under the claim, after the wait (only
 //      the latest link works, R2-4, R3-6). A refused rotation for a lost claim acks without a send.
 //   8. Send with idempotency key `${idempotency_key}:${claim_id}` and the message id as outboundMessageId, then
@@ -66,6 +67,13 @@ export const RECORD_SEND_RETRY_MS: readonly number[] = [250, 500, 1000];
  */
 export const MAX_SEND_WAIT_MS = 30_000;
 
+/**
+ * The claim lease budget (DB-B3-3): a delivery enqueued longer ago than this rotates and sends nothing. The claim stage
+ * enqueues right after the claim commits, and private.claim_due_messages reclaims a queued row 15 minutes after its
+ * claim, so the 3-minute margin keeps a consumer from sending under a claim the reclaim may already have replaced.
+ */
+export const LEASE_BUDGET_MS = 12 * 60_000;
+
 /** Cloudflare Queues' longest retry delay (12 hours). */
 export const QUEUE_MAX_DELAY_SECONDS = 43_200;
 
@@ -91,6 +99,8 @@ export interface MessagingDeps {
   candidateOrigin: string | null;
   limiter: SendRateLimiter;
   sleep(ms: number): Promise<void>;
+  /** The clock for the claim lease budget (epoch ms). Default Date.now. */
+  now?: (() => number) | undefined;
   /** Default newLinkToken (crypto.getRandomValues). */
   newLinkToken?: (() => Promise<LinkToken>) | undefined;
   /** (id:claim) keys being handled in this isolate (a duplicate delivery waits). Default: none shared. */
@@ -153,9 +163,19 @@ export const handleMessage = async (
   msg: MessagesQueueMessage,
   attempt: number,
   deps: MessagingDeps,
+  /** When the claim stage enqueued this delivery (epoch ms; the Queue message's timestamp), for the lease budget. */
+  claimedAt?: number,
 ): Promise<Settlement> => {
   const { db, log } = deps;
   const { orgId, id, claimId } = msg;
+  /** DB-B3-3: true when the lease budget is spent; the 15-minute reclaim then owns the message. */
+  const leaseSpent = (step: string): boolean => {
+    if (claimedAt === undefined || !Number.isFinite(claimedAt)) return false;
+    const held = (deps.now ?? Date.now)() - claimedAt;
+    if (held <= LEASE_BUDGET_MS) return false;
+    log.warn('messaging.claim_expiring', { outboundId: id, step, heldMs: Math.round(held) });
+    return true;
+  };
   const report = (): void => {
     if (deps.reporter === undefined) return;
     reportError(
@@ -360,6 +380,7 @@ export const handleMessage = async (
     };
   }
   if (wait > 0) await deps.sleep(wait);
+  if (leaseSpent('before_rotate')) return ack('claim_expiring');
 
   // 7. invite / reschedule: rotate under the claim, so only the link about to be sent works.
   if (token !== null) {
@@ -377,7 +398,8 @@ export const handleMessage = async (
     }
   }
 
-  // 8. Send, then record.
+  // 8. Send, then record. The lease is checked once more right before the send (a slow rotation).
+  if (leaseSpent('before_send')) return ack('claim_expiring');
   let result: SendResultV2;
   try {
     result = await deps.messaging.send({
@@ -433,6 +455,7 @@ export const outcomeBucket = (outcome: string): string => {
   if (outcome.startsWith('failed_')) return 'failed';
   if (outcome.startsWith('retry_') || outcome === 'db_error') return 'retried';
   if (outcome.startsWith('claim_lost')) return 'claimLost';
+  if (outcome === 'claim_expiring') return 'claimExpiring';
   if (outcome === 'invalid') return 'invalid';
   if (outcome === 'in_flight') return 'inFlight';
   if (outcome === 'failure_unrecorded') return 'unrecorded';
@@ -456,7 +479,8 @@ const settleOne = async (raw: Message<unknown>, deps: MessagingDeps): Promise<st
   }
   deps.inFlight?.add(key);
   try {
-    const s = await handleMessage(parsed.data, raw.attempts, deps);
+    const enqueuedAt = raw.timestamp instanceof Date ? raw.timestamp.getTime() : Number.NaN;
+    const s = await handleMessage(parsed.data, raw.attempts, deps, enqueuedAt);
     if (s.action === 'ack') raw.ack();
     else raw.retry({ delaySeconds: s.delaySeconds });
     return s.outcome;

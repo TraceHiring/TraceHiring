@@ -61,7 +61,9 @@ const harness = (w: FakeWorld) => {
     } as unknown as Queue;
     const before = sender.sent.length;
     await messagesClaimFor({ ...ENV, MESSAGES_QUEUE: queue } as Env, open, { sink: () => {} });
-    if (enqueued.length > 0) await consumer(batchOf(enqueued.map((b) => fakeMessage(b))), ENV, CTX);
+    // Each queue message carries this tick's enqueue time (the consumer's claim lease budget, DB-B3-3).
+    const raws = enqueued.map((b) => fakeMessage(b, 1, new Date(at)));
+    if (raws.length > 0) await consumer(batchOf(raws), ENV, CTX);
     return sender.sent.slice(before);
   };
   return { tick, sender };

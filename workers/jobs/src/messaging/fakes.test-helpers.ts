@@ -138,6 +138,9 @@ const TEMPLATE_OF: Record<FakeMessage['purpose'], string> = {
   reschedule: TEMPLATE_RESCHEDULE,
 };
 
+/** The world clock's start (epoch ms). */
+export const WORLD_START = Date.parse('2026-11-02T04:30:00Z');
+
 /** A world with one org, its contacts key (version 1) and one scheduled-drive invitation with real ciphertexts. */
 export const world = async (
   patch: { fullName?: string; email?: string; driveMode?: 'scheduled' | 'open_window' } = {},
@@ -150,7 +153,7 @@ export const world = async (
     encryptField(dk.plaintext, { ...ctx, field: 'full_name' }, patch.fullName ?? SYNTH.fullName),
     encryptField(dk.plaintext, { ...ctx, field: 'email' }, patch.email ?? SYNTH.email),
   ]);
-  const now = Date.parse('2026-11-02T04:30:00Z');
+  const now = WORLD_START;
   const mode = patch.driveMode ?? 'scheduled';
   return {
     now,
@@ -449,6 +452,7 @@ export const depsOf = (
     candidateOrigin: ORIGIN,
     limiter: createSendRateLimiter(() => w.now),
     sleep: async () => {},
+    now: () => w.now,
     inFlight: new Set(),
     log,
     lines,
@@ -462,10 +466,15 @@ export interface Settled {
   delays: (number | undefined)[];
 }
 
-export const fakeMessage = (body: unknown, attempts = 1): Message<unknown> & Settled => {
+/** A queue message; its enqueue time defaults to the world's start (inside the claim lease budget). */
+export const fakeMessage = (
+  body: unknown,
+  attempts = 1,
+  timestamp: Date = new Date(WORLD_START),
+): Message<unknown> & Settled => {
   const m = {
     id: `q-${nextId()}`,
-    timestamp: new Date(0),
+    timestamp,
     body,
     attempts,
     acks: 0,
