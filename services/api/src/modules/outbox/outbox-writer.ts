@@ -4,24 +4,37 @@
 // On top of that, DEMO_OUTBOX must be '1' and the OUTBOX binding must exist; otherwise there is no writer and the
 // caller answers 503 `unavailable` (fail closed). The recipient is checked against the D1-1 pattern (here and again
 // in the vendors mock) and then dropped: the outbox stores no address and no subject.
+//
+// M2 (build-notes "B1 first reviews" a, lead-part review DB-8): the same per-org object is also the store of the v2
+// demo outbox (`OutboxMessagingV2`, MESSAGING_EMAIL_PROVIDER=outbox), which carries all four purposes; `outboxV2Store`
+// builds it under the same environment rules. The kind is mapped exhaustively (outboxKindOf); D1's own writer keeps
+// `invite` and `otp` (the D1 mock's validation).
 import {
   createMessaging,
   type MessagingEnv,
   type OutboundMessage,
   type OutboxStore as VendorOutboxStore,
 } from '@trace/vendors';
-import type { AppendResult, OutboxEntry, OutboxEntryInput, OutboxKind } from './outbox-store.js';
+import {
+  outboxKindOf,
+  type AppendResult,
+  type OutboxEntry,
+  type OutboxEntryInput,
+} from './outbox-store.js';
 
 export const DEMO_CONTACT = /^[a-z0-9._+-]{1,64}@example\.test$/;
 
-/** Fixed subjects per kind (the vendors contract needs one; the outbox does not store it). */
-export const OUTBOX_SUBJECTS: Readonly<Record<OutboxKind, string>> = {
+/** The kinds D1's own writer sends (the D1 Messaging mock validates exactly these). */
+export type D1OutboxKind = 'invite' | 'otp';
+
+/** Fixed subjects per D1 kind (the vendors contract needs one; the outbox does not store it). */
+export const OUTBOX_SUBJECTS: Readonly<Record<D1OutboxKind, string>> = {
   invite: 'Your Trace assessment invitation',
   otp: 'Your Trace sign-in code',
 };
 
 export interface OutboxMessage {
-  kind: OutboxKind;
+  kind: D1OutboxKind;
   /** Checked against DEMO_CONTACT, never stored. */
   to: string;
   candidateLabel: string;
@@ -64,11 +77,8 @@ export const demoOutboxEnabled = (env: OutboxEnv): boolean =>
  */
 const doStore = (stub: OutboxStub, candidateLabel: string): VendorOutboxStore => ({
   async append(e) {
-    // The vendors entry kind now names the four M2 purposes (B1); this D1 store and its list contract hold `invite`
-    // and `otp` only until stream B2 widens both (build-notes "B1 first reviews" a). Anything else fails closed.
-    if (e.kind !== 'invite' && e.kind !== 'otp') throw new Error('outbox_kind_unsupported');
     const out = await stub.append({
-      kind: e.kind,
+      kind: outboxKindOf(e.kind),
       candidateLabel,
       bodyText: e.bodyText,
       idempotencyKey: e.idempotencyKey,
@@ -104,6 +114,20 @@ export const createDemoOutbox = (
       return await stub(orgId).list();
     },
   };
+};
+
+/**
+ * The v2 demo outbox store for one message of one org (M2): the store `createMessagingV2({ emailProvider: 'outbox' })`
+ * takes, or null wherever the demo outbox does not exist (not dev/staging, DEMO_OUTBOX off, no binding; §6.4).
+ */
+export const outboxV2Store = (
+  env: OutboxEnv,
+  namespace: OutboxNamespace | undefined,
+  orgId: string,
+  candidateLabel: string,
+): VendorOutboxStore | null => {
+  if (!demoOutboxEnabled(env) || namespace === undefined) return null;
+  return doStore(namespace.get(namespace.idFromName(orgId)), candidateLabel);
 };
 
 /**
