@@ -4,7 +4,7 @@
 // Synthetic data only.
 import { encryptField } from '@trace/pii-crypto';
 import { DevKeyManager } from '@trace/vendors';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { keyManagerFromEnv } from '../candidates/org-keys.js';
 import { messagingFromEnv } from '../messages/messaging-env.js';
 import { fakeOutboxNamespace } from '../outbox/outbox.test-helpers.js';
@@ -128,5 +128,58 @@ describe('keyManagerFromEnv (AT-M2-33 api half)', () => {
     ).toBeNull();
     expect(keyManagerFromEnv({ TRACE_ENV: 'dev', KEY_MANAGER_PROVIDER: 'dev' })).toBeNull();
     expect(keyManagerFromEnv({})).toBeNull();
+  });
+
+  it('one KeyManager per isolate and env, so its 300 s unwrap cache lasts across sends (DB-B2-5)', async () => {
+    const kekBytes = crypto.getRandomValues(new Uint8Array(32));
+    const env = {
+      TRACE_ENV: 'dev',
+      KEY_MANAGER_PROVIDER: 'dev',
+      KEY_MANAGER_DEV_KEK: btoa(String.fromCharCode(...kekBytes)),
+    };
+    const first = keyManagerFromEnv(env);
+    expect(first).not.toBeNull();
+    expect(keyManagerFromEnv({ ...env })).toBe(first);
+    // A different env value builds a different manager.
+    const otherKek = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
+    expect(keyManagerFromEnv({ ...env, KEY_MANAGER_DEV_KEK: otherKek })).not.toBe(first);
+
+    // Two OTP sends through the candidate wiring (`keyManager: () => keyManagerFromEnv(env)`) unwrap once.
+    const dk = await new DevKeyManager('dev', { kek: kekBytes }).generateDataKey(ORG, 'contacts', {
+      keyVersion: 1,
+    });
+    const emailCt = await encryptField(
+      dk.plaintext,
+      { orgId: ORG, field: 'email', keyVersion: 1 },
+      ADDRESS,
+    );
+    const unwrap = vi.spyOn(DevKeyManager.prototype, 'unwrap');
+    try {
+      const ns = fakeOutboxNamespace();
+      const mailer = createOtpMailer({
+        keyManager: () => keyManagerFromEnv(env),
+        messaging: messagingFromEnv(OUTBOX_ENV, fetch, ns),
+      });
+      const mail: OtpMail = {
+        orgId: ORG,
+        candidateLabel: 'Candidate 8',
+        purpose: 'lobby',
+        code: '135790',
+        idempotencyKey: 'challenge-8',
+        recipient: { emailCt, keyVersion: 1 },
+        contactsKey: {
+          purpose: 'contacts',
+          keyVersion: 1,
+          kmsKeyRef: dk.kmsKeyRef,
+          wrappedDek: dk.wrapped,
+        },
+      };
+      await mailer.send(mail);
+      await mailer.send({ ...mail, idempotencyKey: 'challenge-9' });
+      expect(ns.stores.get(ORG)?.list() ?? []).toHaveLength(2);
+      expect(unwrap).toHaveBeenCalledTimes(1);
+    } finally {
+      unwrap.mockRestore();
+    }
   });
 });

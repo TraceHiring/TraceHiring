@@ -158,14 +158,7 @@ export interface KeyManagerEnv {
 
 const set = (v: string | undefined): v is string => typeof v === 'string' && v !== '';
 
-/**
- * The KeyManager for this env (cached ≤ 300 s, §6.3), or null when it cannot be built: production refuses `dev`, and
- * `kms` without its ARN and F-2 credentials (staging today) fails closed (AT-M2-33).
- */
-export const keyManagerFromEnv = (
-  env: KeyManagerEnv,
-  fetcher: typeof fetch = (input, init) => fetch(input, init),
-): KeyManager | null => {
+const buildKeyManager = (env: KeyManagerEnv, fetcher: typeof fetch): KeyManager | null => {
   try {
     const kek = devKekFromBase64(env.KEY_MANAGER_DEV_KEK);
     return createKeyManager({
@@ -189,4 +182,34 @@ export const keyManagerFromEnv = (
   } catch {
     return null;
   }
+};
+
+const envValues = (env: KeyManagerEnv): readonly (string | undefined)[] => [
+  env.TRACE_ENV,
+  env.KEY_MANAGER_PROVIDER,
+  env.KEY_MANAGER_DEV_KEK,
+  env.KMS_KEY_ARN,
+  env.AWS_WORKERS_ACCESS_KEY_ID,
+  env.AWS_WORKERS_SECRET_ACCESS_KEY,
+];
+
+/** One manager per isolate (DB-B2-5), rebuilt only when an env value it reads changes. Memory only, never logged. */
+let memo: { values: readonly (string | undefined)[]; km: KeyManager | null } | null = null;
+
+/**
+ * The KeyManager for this env (cached ≤ 300 s, §6.3), or null when it cannot be built: production refuses `dev`, and
+ * `kms` without its ARN and F-2 credentials (staging today) fails closed (AT-M2-33). Without an explicit `fetcher` the
+ * manager is memoised per isolate (DB-B2-5), so its unwrap cache lasts across requests and OTP sends instead of costing
+ * one KMS Decrypt each; an explicit `fetcher` (tests) always builds a fresh one.
+ */
+export const keyManagerFromEnv = (
+  env: KeyManagerEnv,
+  fetcher?: typeof fetch,
+): KeyManager | null => {
+  if (fetcher !== undefined) return buildKeyManager(env, fetcher);
+  const values = envValues(env);
+  if (memo !== null && memo.values.every((v, i) => v === values[i])) return memo.km;
+  const km = buildKeyManager(env, (input, init) => fetch(input, init));
+  memo = { values, km };
+  return km;
 };
