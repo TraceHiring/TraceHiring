@@ -2134,6 +2134,11 @@ isOneToOne: false
 "reschedule_invitation":
 { Args: { "p_invitation": string,"p_to_slot": string }; Returns: string
                            },
+"results_page":
+{ Args: { "p_after": Json,"p_limit": number,"p_test": string }; Returns: {
+              "candidate_label": string,"meets_cutoff": boolean,"report_id": string,"score": number,"submitted_at": string
+            }[]
+                           },
 "save_bank_draft":
 { Args: { "p_org": string,"p_payload": Json }; Returns: string
                            },

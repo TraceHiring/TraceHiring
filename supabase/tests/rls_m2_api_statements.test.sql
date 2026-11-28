@@ -500,12 +500,17 @@ select pg_temp.consent('i9');
 select pg_temp.api(pg_temp.id('A'));
 update public.invitations set session_id = gen_random_uuid() where id = pg_temp.id('i9');
 update public.invitations set status = 'started', started_at = now() where id = pg_temp.id('i9');
+-- The ruleset version is read on the operator path (trace_worker has no grant on test_versions), then the mirror's
+-- sessions row is written as trace_worker.
+select pg_temp.op();
+select set_config('trace_test.i9_ruleset', (select v.ruleset_version_id::text from public.invitations as i
+  join public.test_versions as v on v.id = i.test_version_id where i.id = pg_temp.id('i9')), true);
 select pg_temp.w('trace_worker', pg_temp.id('A'));
 insert into public.sessions (id, org_id, test_version_id, ruleset_version_id, invitation_id, consent_id, state,
     submit_kind, adult_confirmed_at_start, started_at, server_deadline_at, submitted_at, mirror_seq, receipt_ref)
-  select i.session_id, i.org_id, i.test_version_id, v.ruleset_version_id, i.id, pg_temp.id('i9_consent'), 'submitted',
-    'candidate', true, now(), now() + interval '31 minutes', now(), 1, 'RCPTAPI01'
-  from public.invitations as i join public.test_versions as v on v.id = i.test_version_id where i.id = pg_temp.id('i9');
+  select i.session_id, i.org_id, i.test_version_id, current_setting('trace_test.i9_ruleset')::uuid, i.id,
+    pg_temp.id('i9_consent'), 'submitted', 'candidate', true, now(), now() + interval '31 minutes', now(), 1, 'RCPTAPI01'
+  from public.invitations as i where i.id = pg_temp.id('i9');
 update public.invitations set status = 'submitted' where id = pg_temp.id('i9');
 select pg_temp.op();
 select pg_temp.pooltv('tb', pg_temp.id('B'), pg_temp.id('BW'));

@@ -120,6 +120,8 @@ describe('@trace/db-types', () => {
       // M2-b: the bulk invite batch and the recruiter's reschedule, both INVOKER (§3.3).
       | 'ingest_invite_batch'
       | 'reschedule_invitation'
+      // M2 Wave 2 reads (20261027070000): the score-first results page, INVOKER (R5-65 b).
+      | 'results_page'
     >();
   });
 
