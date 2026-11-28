@@ -238,6 +238,26 @@ describe('queue and scheduled wiring', () => {
     expect(bad.retried()).toBe(0);
   });
 
+  // M2 BUILD 3 merge (decision c): trace-messages reaches stream B3's real consumer, not the stub. Without the
+  // messaging database secret nothing is sent and nothing is acked as sent: every message stays for redelivery.
+  it('a trace-messages batch reaches the real consumer and fails closed without its secrets', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const message = fakeMessage(
+      {
+        orgId: '00000000-0000-4000-8000-0000000000a1',
+        id: '00000000-0000-4000-8000-0000000000b1',
+        claimId: '00000000-0000-4000-8000-0000000000c1',
+      },
+      'm',
+    );
+    const batch = { ...fakeBatch([message]), queue: 'trace-messages-test' };
+
+    await expect(worker.queue?.(batch, withEnv({}), ctx)).resolves.not.toThrow();
+
+    expect(message.acked() + message.retried()).toBe(1);
+    expect(message.retried()).toBe(1);
+  });
+
   it('fails closed on a cron tick when MIRROR_QUEUE or EVIDENCE is not bound', async () => {
     await expect(
       worker.scheduled?.(
