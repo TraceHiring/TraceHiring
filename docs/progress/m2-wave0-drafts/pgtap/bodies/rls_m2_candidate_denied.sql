@@ -5,7 +5,7 @@ create function pg_temp.m2_tables() returns text[] language sql as $f$
     'reschedule_events', 'message_templates', 'outbound_messages', 'message_events', 'message_events_unmatched']
 $f$;
 grant execute on function pg_temp.m2_tables() to public;
--- m2_functions(): every function M2 adds in private or public (M2-a, M2-b, M2-c).
+-- m2_functions(): every function M2 adds in private or public (M2-a, M2-b, M2-c, Wave 2 reads).
 create function pg_temp.m2_functions() returns text[] language sql as $f$
   select array['reminder_offsets_valid', 'm2_insert_once', 'drives_guard', 'drives_audit', 'drives_follow_end',
     'slots_guard', 'slots_follow_end', 'drive_end', 'invite_uploads_guard', 'invite_upload_errors_guard',
@@ -15,7 +15,7 @@ create function pg_temp.m2_functions() returns text[] language sql as $f$
     'outbound_messages_audit', 'message_events_label', 'message_events_append_only', 'plan_reminders', 'plan_one',
     'plan_messages', 'drives_cancel_messages', 'claim_due_messages', 'close_due_drives', 'purge_unmatched_events',
     'messaging_worker_check', 'message_send_context', 'rotate_link_for_send', 'apply_message_event', 'record_send',
-    'record_send_failure', 'record_message_event', 'drive_invitations']
+    'record_send_failure', 'record_message_event', 'drive_invitations', 'results_page']
 $f$;
 grant execute on function pg_temp.m2_functions() to public;
 

@@ -126,7 +126,14 @@ const EXPECTED = {
       },
     ],
     services: [],
-    vars: ['VERSION', 'TRACE_ENV', 'SENTRY_DSN_WORKERS', ...M2_MESSAGING_VARS],
+    // M2 Wave 2 (lead decision d, 2026-11-28): CANDIDATE_APP_ORIGIN builds the invite link `${origin}/i#<token>`.
+    vars: [
+      'VERSION',
+      'TRACE_ENV',
+      'SENTRY_DSN_WORKERS',
+      ...M2_MESSAGING_VARS,
+      'CANDIDATE_APP_ORIGIN',
+    ],
     crons: ['* * * * *'],
     ratelimits: [],
   },
@@ -373,13 +380,24 @@ describe('cross-Worker wiring', () => {
 
   it('staging origins live on the abhayraj.workers.dev or pages.dev hosts only', () => {
     const origin = /^https:\/\/trace-[a-z-]+-staging\.(abhayraj\.workers\.dev|pages\.dev)$/;
-    for (const worker of ['edge', 'api']) {
+    for (const worker of ['edge', 'api', 'jobs']) {
       expect(block(worker, 'staging').vars.CANDIDATE_APP_ORIGIN).toMatch(origin);
     }
     for (const origin_ of block('api', 'staging').vars.ALLOWED_ORIGINS.split(',')) {
       expect(origin_).toMatch(origin);
     }
     expect(STAGING_SUBDOMAIN).toBe('abhayraj.workers.dev');
+  });
+
+  // M2 Wave 2 (lead decision d, 2026-11-28): the messaging consumer writes the same invite link the api returns
+  // (services/api/src/modules/invitations/routes.ts), so jobs carries the api's candidate origin in every env.
+  it('jobs carries the same CANDIDATE_APP_ORIGIN as the api in each env', () => {
+    for (const env of ENVS) {
+      const origin = block('jobs', env).vars.CANDIDATE_APP_ORIGIN;
+      expect(origin, env).toBe(block('api', env).vars.CANDIDATE_APP_ORIGIN);
+      expect(origin, env).toMatch(/^https?:\/\/[a-z0-9.-]+(:[0-9]{1,5})?$/);
+    }
+    expect(CONFIGS.jobs.vars?.CANDIDATE_APP_ORIGIN).toBeUndefined();
   });
 
   it('api keeps DEMO_OUTBOX off the production value and sets TRACE_ENV per env', () => {
