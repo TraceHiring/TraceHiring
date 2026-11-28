@@ -244,6 +244,73 @@ describe('portalCheck (SEC-B6-1 server half)', () => {
   });
 });
 
+describe('a live session grant blocks every portal step (DB-B2-3, R4-4)', () => {
+  // A grant minted at na − 10 s moved session_grant_exp to the session token's exp (≤ 3 h later). The SessionDO is not
+  // created yet (peek: not live) and the window counts as missed right after na, yet the candidate still holds a valid
+  // session token for the old slot. No portal step may answer until that grant has expired.
+  const SESSION = '88888888-8888-4888-8888-0000000000bb';
+  const grantExp = T0 + 195 * MIN - 10_000 + (1800 + 3600) * 1000;
+  const granted = () =>
+    world({
+      status: 'otp_verified',
+      adultSelfDeclared: true,
+      sessionId: SESSION,
+      sessionGrantExp: at(grantExp),
+    });
+
+  it('portalCheck, portalMint and the manage email refuse until the grant expires', async () => {
+    const { ctx, inv } = await granted();
+    ctx.setNow(T0 + 196 * MIN);
+    expect(await code(check(ctx, inv.id))).toBe('too_late_to_reschedule');
+    expect(await code(mint(ctx, inv.id))).toBe('too_late_to_reschedule');
+    expect(
+      await code(
+        ctx.run('messagingSend', {
+          invitationId: inv.id,
+          orgId: ORG,
+          code: '654321',
+          idempotencyKey: 'challenge-11',
+          purpose: 'manage',
+        }),
+      ),
+    ).toBe('too_late_to_reschedule');
+    expect(ctx.mails).toEqual([]);
+    ctx.setNow(grantExp);
+    expect(await code(check(ctx, inv.id))).toBe('too_late_to_reschedule');
+    ctx.setNow(grantExp + 1);
+    expect(await check(ctx, inv.id)).toEqual({ ok: true });
+    expect(await code(mint(ctx, inv.id))).toBe('ok');
+  });
+
+  it('portalSlots and portalReschedule refuse a portal token minted before the grant, and nothing moves', async () => {
+    const { ctx, inv, a, b } = await world();
+    const token = (await mint(ctx, inv.id)).portalToken;
+    inv.status = 'otp_verified';
+    inv.sessionId = SESSION;
+    inv.sessionGrantExp = at(T0 + 1000 * MIN);
+    expect(await code(ctx.run('portalSlots', { portalToken: token }))).toBe(
+      'too_late_to_reschedule',
+    );
+    expect(await code(ctx.run('portalReschedule', { portalToken: token, toSlotId: b.id }))).toBe(
+      'too_late_to_reschedule',
+    );
+    expect(inv.slotId).toBe(a.id);
+    expect(inv.selfReschedulesUsed).toBe(0);
+    expect(ctx.fake.writes).not.toContain('self_reschedule');
+  });
+
+  it('a consented row whose grant has expired (window missed) may still reschedule', async () => {
+    const { ctx, inv } = await world({
+      status: 'otp_verified',
+      adultSelfDeclared: true,
+      sessionId: SESSION,
+      sessionGrantExp: at(T0 + 196 * MIN),
+    });
+    ctx.setNow(T0 + 196 * MIN + 1);
+    expect(await check(ctx, inv.id)).toEqual({ ok: true });
+  });
+});
+
 describe('the manage OTP email (messagingSend purpose manage)', () => {
   it('sends the manage copy only while a reschedule is possible', async () => {
     const { ctx, inv } = await world();

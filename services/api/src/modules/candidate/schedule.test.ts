@@ -7,7 +7,7 @@ import { CandidateSchedule, InviteResolveRpcOut } from '@trace/shared/contracts/
 import { describe, expect, it } from 'vitest';
 import { ORG } from './candidate.test-helpers.js';
 import { sha256Hex } from './encoding.js';
-import { phaseAt, scheduleFor } from './schedule.js';
+import { phaseAt, rescheduleRefusal, scheduleFor } from './schedule.js';
 import {
   MIN,
   NONCE,
@@ -149,6 +149,35 @@ describe('inviteResolve schedule (R5-23, R5-64 b, decision h)', () => {
     expect(phaseAt(w, T0 + 15 * MIN + 1)).toBe('closed');
     expect(scheduleFor(w, 'submitted', T0, false)).toBeNull();
     expect(scheduleFor(w, 'otp_verified', T0, false)?.phase).toBe('lobby_open');
+  });
+
+  it('rescheduleRefusal: a live session grant (session id and now ≤ session_grant_exp) refuses (DB-B2-3)', () => {
+    const w = {
+      mode: 'scheduled' as const,
+      nb: at(T0 + 180 * MIN),
+      na: at(T0 + 195 * MIN),
+      lobbyOpensAt: at(T0 + 150 * MIN),
+      driveEnd: at(T0 + 600 * MIN),
+      driveStatus: 'scheduled' as const,
+      deadlineAt: at(T0 + 600 * MIN),
+      selfRescheduleAllowed: true,
+      selfReschedulesUsed: 0,
+    };
+    const now = T0 + 196 * MIN;
+    const row = (sessionId: string | null, sessionGrantExp: string | null) => ({
+      status: 'otp_verified' as const,
+      sessionId,
+      sessionGrantExp,
+    });
+    const sid = '88888888-8888-4888-8888-0000000000cc';
+    expect(rescheduleRefusal(w, row(null, null), now, false)).toBeNull();
+    expect(rescheduleRefusal(w, row(sid, at(now)), now, false)).toBe('too_late_to_reschedule');
+    expect(rescheduleRefusal(w, row(sid, at(now + 3 * 3600_000)), now, false)).toBe(
+      'too_late_to_reschedule',
+    );
+    // The guard's v_live_grant counts a session id with no expiry as live.
+    expect(rescheduleRefusal(w, row(sid, null), now, false)).toBe('too_late_to_reschedule');
+    expect(rescheduleRefusal(w, row(sid, at(now - 1)), now, false)).toBeNull();
   });
 });
 

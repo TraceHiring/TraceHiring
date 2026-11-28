@@ -16,7 +16,8 @@
 // - sessionGrant refuses a first start outside [nb, na] (`outside_start_window`), returns `sw` on a first start only,
 //   and moves `session_grant_exp` to the session token's exp in the same transaction (never for `submitted`).
 // - The portal (portalMint, portalSlots, portalReschedule) and the manage pre-check (portalCheck) answer only while a
-//   self-reschedule is possible: never after a start, a revoke, a used reschedule, or while a DO session is live.
+//   self-reschedule is possible: never after a start, a revoke, a used reschedule, while a DO session is live, or
+//   while a session grant is live (session id and now ≤ session_grant_exp, R4-4, DB-B2-3).
 // No method can reject a candidate (rule 2); availability is a boolean, never a count (E25, rule 5).
 import { canonicalNoticeText, noticeSha256 } from '@trace/shared/canonical-notice';
 import type {
@@ -224,7 +225,7 @@ export const createCandidateService = (deps: CandidateDeps) => {
     w: InvitationWindow | null,
     live: boolean,
   ): void => {
-    const code = rescheduleRefusal(w, inv.status, deps.now(), live);
+    const code = rescheduleRefusal(w, inv, deps.now(), live);
     if (code !== null) fail(code);
   };
 

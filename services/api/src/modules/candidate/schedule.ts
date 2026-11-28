@@ -8,7 +8,8 @@
 //   past the drive end, is `closed`.
 // - Start window [nb, na] (inclusive), checked by sessionGrant on a first start.
 // - A schedule exists only before the start (created | sent | otp_verified) and only when no DO session is live.
-// - Self-reschedule (M2-11, E10, E11): drive allows it, unused, and now ≤ slot start − 2 h or the window has passed.
+// - Self-reschedule (M2-11, E10, E11): drive allows it, unused, no live session grant (R4-4, DB-B2-3), and now ≤ slot
+//   start − 2 h or the window has passed.
 import type { CandidateErrorCode, CandidateSchedule } from '@trace/shared/contracts/candidate';
 import type { InvitationStatus, InvitationWindow } from './store.js';
 
@@ -76,19 +77,36 @@ export const consentGrantExp = (w: InvitationWindow, nowMs: number): string =>
     Math.min(nowMs + DRIVE_LOBBY_CAP_SECONDS * 1000, at(w.na) + NA_GRACE_SECONDS * 1000),
   ).toISOString();
 
+/** The invitation facts the reschedule rule reads (InvitationRow's subset). */
+export interface RescheduleRow {
+  status: InvitationStatus;
+  sessionId: string | null;
+  sessionGrantExp: string | null;
+}
+
 /**
- * Why a self-reschedule is not possible now, or null when it is (M2-11, E10, E11; SEC-B6-1). The order follows
- * private.self_reschedule: a live session or a start first, then the drive switch, then the one use, then the 2 h rule.
- * A drive that does not offer self-reschedule (switched off, open window, closed or cancelled) answers
- * `too_late_to_reschedule`, the contract's only other reschedule code.
+ * Whether a session grant of this row is still live (R4-4, DB-B2-3): a session id and `now ≤ session_grant_exp`; a
+ * session id with no expiry counts as live, as the guard's `v_live_grant` does. A grant minted just before `na` holds a
+ * valid session token for the current slot for up to 3 h, even before the SessionDO exists (peek: not live).
+ */
+export const liveGrant = (inv: RescheduleRow, now: number): boolean =>
+  inv.sessionId !== null && (inv.sessionGrantExp === null || now <= at(inv.sessionGrantExp));
+
+/**
+ * Why a self-reschedule is not possible now, or null when it is (M2-11, E10, E11; SEC-B6-1; DB-B2-3). The order follows
+ * private.self_reschedule: a live session, a live session grant or a start first, then the drive switch, then the one
+ * use, then the 2 h rule. A drive that does not offer self-reschedule (switched off, open window, closed or cancelled)
+ * answers `too_late_to_reschedule`, the contract's only other reschedule code.
  */
 export const rescheduleRefusal = (
   w: InvitationWindow | null,
-  status: InvitationStatus,
+  inv: RescheduleRow,
   now: number,
   sessionLive: boolean,
 ): CandidateErrorCode | null => {
-  if (sessionLive || !BEFORE_START.includes(status)) return 'too_late_to_reschedule';
+  if (sessionLive || !BEFORE_START.includes(inv.status) || liveGrant(inv, now)) {
+    return 'too_late_to_reschedule';
+  }
   if (w === null || w.mode !== 'scheduled' || w.driveStatus !== 'scheduled') {
     return 'too_late_to_reschedule';
   }
