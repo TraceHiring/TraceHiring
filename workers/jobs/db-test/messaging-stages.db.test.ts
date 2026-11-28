@@ -3,8 +3,9 @@
 // login that holds only trace_messaging_worker, SET LOCAL ROLE and trace.job_org_id, and every transaction is rolled
 // back (messaging-fixtures.ts): the claim functions are cross-org, so nothing here may commit a claim, a close or a
 // purge in the shared database. What this proves: the constant SQL of claim-stage.ts and store.ts resolves against the
-// functions as built, the messaging role may EXECUTE them with no org (claim) or its own org (store), the result rows
-// parse into the shapes the code expects, a foreign org is refused, and a stale queue message is acked without a send.
+// functions as built, the messaging role may EXECUTE them with no org (claim) or its own org (store), the claim and
+// template rows parse into the shapes the code expects, a foreign org is refused, and a stale queue message is acked
+// without a send. The store and the consumer on a real CLAIMED row are messaging-claimed.db.test.ts (DB-B3-5).
 // Fixture: one bare synthetic org (the unmatched-event row needs its FK), removed in afterAll.
 import { MessagesQueueMessage } from '@trace/shared/contracts/m2';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
