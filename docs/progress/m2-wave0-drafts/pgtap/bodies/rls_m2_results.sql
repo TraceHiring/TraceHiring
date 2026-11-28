@@ -82,6 +82,11 @@ select pg_temp.rs('m3', 'rm', '2026-10-20 10:00:00.000900+00', 60);
 insert into public.assignments (org_id, membership_id, scope, test_id, as_role)
   select m.org_id, m.id, 'test', pg_temp.id('rp_test'), 'reviewer'
   from public.memberships as m where m.org_id = pg_temp.id('A') and m.user_id = pg_temp.id('reviewer');
+-- pure_owner (…030): org A owner only, no admin role (the rls_m1_members persona; synthetic).
+insert into auth.users (id, aud, role, email) values
+  ('00000000-0000-4000-8000-000000000030', 'authenticated', 'authenticated', 'p-pure-owner@example.test');
+insert into public.memberships (org_id, user_id, roles, display_name, status) values
+  (pg_temp.id('A'), '00000000-0000-4000-8000-000000000030', '{org_owner}', 'Persona Pure Owner', 'active');
 -- tie(k1, k2): the two reports of an exact tie in report id order (uuid order = its text order, as D1 compares).
 create function pg_temp.tie(p_a text, p_b text) returns uuid[] language sql stable as $f$
   select case when pg_temp.id(p_a || '_rep') < pg_temp.id(p_b || '_rep')
@@ -227,6 +232,20 @@ select is((select count(*)::int from public.results_page(pg_temp.id('rp_test'), 
 -- member of another org with every staff role there still reads none of the test's rows.
 select pg_temp.u('lib_author');
 select is((select count(*)::int from public.results_page(pg_temp.id('rp_test'), null, 200)), 0, 'DB-2: a non-member of the test''s org (owner, admin and recruiter of the library org, aal2) sees nothing');
+-- Fix round 1 (DB-6): the aal/amr gate of private.membership_counts_for applies through the INVOKER function (owner,
+-- admin and reviewer need aal2; a recruiter at aal1 needs OTP or magic link and no password), the library org's
+-- reviewer is not a member of org A, and an owner with no admin role reads the rows like the owner.
+select pg_temp.u('admin_aal1');
+select is((select count(*)::int from public.results_page(pg_temp.id('rp_test'), null, 200)), 0, 'DB-6: an org-wide admin at aal1 (OTP, no second factor) sees nothing');
+select pg_temp.u('recruiter_pw');
+select is((select count(*)::int from public.results_page(pg_temp.id('rp_test'), null, 200)), 0, 'DB-6: an org-wide recruiter signed in with a password (aal1) sees nothing');
+select pg_temp.u('reviewer_aal1');
+select is((select count(*)::int from public.results_page(pg_temp.id('rp_test'), null, 200)), 0, 'DB-6: the reviewer assigned to the test sees nothing at aal1');
+select pg_temp.u('lib_expert');
+select is((select count(*)::int from public.results_page(pg_temp.id('rp_test'), null, 200)), 0, 'DB-6: a reviewer of the library org sees nothing of org A''s test');
+select pg_temp.u('pure_owner');
+select is(pg_temp.page(pg_temp.id('rp_test'), null, 200), pg_temp.expected(), 'DB-6: an owner with no admin role (org_owner only, aal2) sees the rows in the same order');
+select is((select count(*)::int from public.results_page(pg_temp.id('rb_test'), null, 200)), 0, 'DB-6: that owner sees nothing of org B''s test');
 select pg_temp.u('b_admin');
 select is((select count(*)::int from public.results_page(pg_temp.id('rp_test'), null, 200)), 0, 'cross-org: org B''s admin sees nothing of org A''s test');
 select is((select array_agg(report_id) from public.results_page(pg_temp.id('rb_test'), null, 200)), array[pg_temp.id('z_rep')], 'org B''s admin sees its own test''s row');
