@@ -52,12 +52,13 @@ describe('the report routers mounted on the api app', () => {
         return (await res.json()) as Record<string, unknown>;
       }),
     );
-    expect(Object.keys(bodies[0] ?? {})).toEqual(['cutoff', 'rows']);
+    // M2 (R5-31, DB-9): both lists always answer nextCursor.
+    expect(Object.keys(bodies[0] ?? {})).toEqual(['cutoff', 'rows', 'nextCursor']);
     expect(Object.keys(bodies[1] ?? {})).toEqual(['report', 'versions']);
     expect(bodies[2]?.state).toBe('ready');
     expect(bodies[2]).toHaveProperty('score');
     expect(bodies[3]).toHaveProperty('band');
-    expect(Object.keys(bodies[4] ?? {})).toEqual(['reports']);
+    expect(Object.keys(bodies[4] ?? {})).toEqual(['reports', 'nextCursor']);
   });
 
   it('an unauthenticated caller gets 401 everywhere; a PostgREST denial is 404', async () => {
