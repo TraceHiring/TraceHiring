@@ -6,7 +6,8 @@
 //   2. An invitation past otp_verified is closed: failed `invitation_closed` (no send, no rotation).
 //   3. No messaging adapter (MESSAGING_EMAIL_PROVIDER `outbox` in jobs, or a refused configuration) or, for a link, no
 //      candidate app origin: `provider_unavailable`, not final (lead decisions b, d); nothing is sent.
-//   4. The template (its id must be the planned one), the org's contacts key(s), unwrap (cached ≤ 300 s), decrypt the
+//   4. The stored key versions must be the ciphertexts' (DB-B3-8). The template (its id must be the planned one; a
+//      newer release retries, not final, B3-SR-4), the org's contacts key(s), unwrap (cached ≤ 300 s), decrypt the
 //      name and the email in memory.
 //   5. invite / reschedule only: a fresh 256-bit link token; render (in memory).
 //   6. Wait for the (org, channel) send slot (≤ MAX_SEND_WAIT_MS; a longer wait books nothing and defers through the
@@ -302,7 +303,15 @@ export const handleMessage = async (
   } catch (err) {
     return dbError('template_keys', err);
   }
-  if (template === null || template.id !== ctx.templateId) return fail('render_failed', true);
+  if (template === null) return fail('render_failed', true);
+  // A message renders only the template version it was planned with (everything is versioned). Until the lead adds a
+  // claim-bound read of the planned version (B3-SR-4, DB-B3-4), private.message_template gives the newest one only, so
+  // a newer release is refused without rendering, and not final: one template release does not end every message
+  // already planned at once (the Queue's last delivery still ends it).
+  if (template.id !== ctx.templateId) {
+    log.warn('messaging.template_superseded', { outboundId: id, version: template.version });
+    return fail('render_failed', false);
+  }
 
   const unwrapped = new Map<number, DataKeyHandle>();
   for (const v of new Set([nameVersion, emailVersion])) {

@@ -157,13 +157,29 @@ describe('handleMessage: no send', () => {
     expect(w.invitations.get(INVITATION)!.tokenVersion).toBe(1);
   });
 
-  it('a template other than the planned one is never rendered (render_failed, final)', async () => {
+  it('B3-SR-4, DB-B3-4 (interim): a newer template than the planned one is never rendered, and is not final', async () => {
     const w = await world();
-    w.templates[0] = { ...w.templates[0]!, id: '5d0c6a52-41f3-4b8e-9c27-1e6f0a3b7d99' };
+    // A later migration released invite v2; the message was planned with v1, and message_template returns the newest.
+    const v2 = { ...w.templates[0]!, id: '5d0c6a52-41f3-4b8e-9c27-1e6f0a3b7d99', version: 2 };
+    const inner = fakeDb(w);
+    const db: MessagingDb = {
+      run: (orgId, fn) =>
+        inner.run(orgId, (s) =>
+          fn({ ...s, template: async (...a) => (await s.template(...a), v2) }),
+        ),
+    };
     const m = plan(w);
-    const s = await handleMessage(claim(w, m), 1, depsOf(w));
-    expect(s.outcome).toBe('failed_render_failed');
+    const sender = scriptedSender();
+    const body = claim(w, m);
+    const s = await handleMessage(body, 1, depsOf(w, { db, messaging: sender }));
+    expect(s).toMatchObject({ action: 'retry', outcome: 'retry_render_failed' });
+    expect(m.status).toBe('queued');
+    expect(m.lastErrorCode).toBe('render_failed');
     expect(w.calls).not.toContain('rotate');
+    expect(sender.attempts).toHaveLength(0);
+    // The queue's last delivery still ends it (the planned version cannot be read until the lead's claim-bound read).
+    const last = await handleMessage(body, FINAL_ATTEMPT, depsOf(w, { db, messaging: sender }));
+    expect(last).toEqual({ action: 'ack', outcome: 'failed_render_failed' });
   });
 
   it('E18: no key manager or KMS unavailable retries as crypto_unavailable; a missing key is final', async () => {
