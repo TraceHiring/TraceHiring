@@ -1,8 +1,9 @@
-# HANDOFF — 2026-10-31 22:05 IST (M2 BUILD 2 = Wave 1 DONE and merged on m2/integration; next: BUILD 3 = Wave 2)
-Reason for stopping: the chat's task is done (HANDOFF Next step 2 = Wave 1) and the 5-hour window is at ~88% (Max;
-resets 22:40 IST). Context ~61%. Start from `docs/progress/RESUME-PROMPT.md` §4 on **`m1/integration`** (worktree
-`.claude/worktrees/m1-integration`); M2 work lives on **`m2/integration`** (worktree `.claude/worktrees/m2-integration`).
-The repo wins.
+# HANDOFF — 2026-11-28 23:05 IST (M2 BUILD 3 = Wave 2 DONE and merged locally; push + CI blocked on gh auth)
+Reason for stopping: the chat's task is done (HANDOFF Next step 1-3 of 2026-10-31: CI bumps, DC-M2-5, Wave 2) and
+the wrap-up is due. **The `gh` token in the keyring is invalid** (`gh auth status`: "The token in keyring is
+invalid"), so the last push failed ("Invalid username or token") and CI could not be read. Start from
+`docs/progress/RESUME-PROMPT.md` §4 on **`m1/integration`** (worktree `.claude/worktrees/m1-integration`); M2 work is
+on **`m2/integration`** (worktree `.claude/worktrees/m2-integration`). The repo wins.
 
 ## Paused: D1 (founder, 2026-10-22 paused; 2026-11-27 stays paused, not closed)
 D1's remaining steps belong to a D1 chat on `d1/integration` (worktree `.claude/worktrees/d1-integration`). Nothing is
@@ -21,87 +22,86 @@ committed to `d1/integration` or `main` from M1 or M2. State on 2026-11-27 (veri
 - Other D1 founder items: Workers Paid (OPEN-8a) "not yet", decide before any load test (M3a); Dependabot PRs not
   merged blind.
 
+
 ## Where we are (verified this chat)
 - **M1 · Test authoring:** FIX done → **CLOSE founder-gated** (D1 CLOSE + go-ahead). `m1/integration` = this handoff
-  commit on `ef6455e` (no code change on m1 this chat). CI on draft PR TraceHiring/TraceHiring#14 head `208e5ae`: green.
-- **M2 · Scheduling & invites: BUILD 2 = Wave 1 DONE.** `m2/integration` tip **`5977902`** on trace (fast-forward of
-  `m2/w1-merge`). Full serial gate on `5977902`'s tree (B1+B4 run, then B5 merged and recruiter re-run): typecheck 0,
-  lint 0, unit tests 16/16 packages green (`@trace/config` never-build scan timed out once under load, 547/547 alone),
-  recruiter 1270/1270 after the B5 merge, scripts 2877 pass + 2 skipped, `pnpm test:rls` OK (62 files, rls 4401,
-  catalog 153, db-types current), build 0. **CI on #16 for `5977902`: pushed 22:01 IST, result not yet read.**
-- Verify-first at chat start matched (m1 `ef6455e`, m2 `fa0e7cf`, d1 `1547fd0`, main `da5380d`, clean, verify:fast 0).
+  commit on `9116d5c` (dependency bumps). CI on draft PR TraceHiring/TraceHiring#14 for `9116d5c`: static, rls,
+  security, migrations **pass** (run 46047870437).
+- **M2 · Scheduling & invites: BUILD 3 = Wave 2 DONE, merged LOCALLY.** Local `m2/integration` = **`e139b64`**
+  (fast-forward of `m2/w2-merge`). **`trace/m2/integration` is still `b322147`**: push `m2/integration` and
+  `m2/w2-merge` (`e139b64`) first, then read CI on #16. #16 for `5a023c7`: security + migrations pass, static/rls
+  were pending when last read; not read since.
+- Full serial gate on `e139b64`'s tree: typecheck 0, `pnpm lint` 0, unit tests every package green (two serial runs:
+  api 875, edge 592, recruiter 1270, candidate 360, jobs 736, vendors 399, shared 2232+, …), scripts 2880 + 2 skipped,
+  `pnpm test:rls` OK (64 files, catalog 153, rls **4517**, db-types current), build 0.
+- **M3a SPEC done** in a parallel chat: `m3a/spec` @ `62bac6b` on trace (spec revision 3 approved by autopilot
+  reviewers; `docs/progress/HANDOFF-M3A.md`; FOUNDER-QUEUE rows F-M3a-1..6 on that branch only; F-M3a-3 staging load
+  test is an M3a exit-gate item). M3a BUILD starts after M2 Wave 2 is on trace and CI-green.
 
-## Done this chat (all on m2 unless noted)
+## Done this chat
 | Commit | What |
 | --- | --- |
-| `40e5635` | pii-crypto skeleton + tsconfig ref + api/jobs deps; `aws4fetch` 1.0.20 (catalog, vendors); `hmacSha256HexKey` (shared, tests first); build-notes decisions a–g |
-| `1d58963` | edge `mountPortalRoutes` stub + mount; `OtpVerifyPortalRes`, `OtpVerifyAnyRes`, `PortalRescheduleRes` (tests first) |
-| `7553f8f` | recruiter drive API surface: contracts (`PageQuery`, `DriveListResponse`, uploads, `DriveInvitationPage`, …), 17 endpoint calls, routes `drives*`, nav "Drives", pins, `tests/m2-routes.test.tsx` |
-| `970436c` | M2 vars (api, jobs; staging `KEY_MANAGER_PROVIDER=kms`) + Env secret types; worker types regenerated; bindings test first |
-| `15bcdbe`, `bb155fd`, `afa94f5`, `ba0d030` | review decision rows (B1, B4, B5); `bb155fd` adds `sessionLive` to `InviteResolveRpcIn`, `portalMint`, `portalReschedule` |
-| `19f930a`, `a708f07`, `5977902` on `m2/w1-merge` | merges of B1, B4, B5 fix branches; lead mounts `e0c1c98` after B1 (vendors index exports; api D1 outbox store narrows kind) |
+| `cc22ab0` (m1) | "Paused: D1" updated to d1 `2055494`, `cp/d1-12` = `2cc6df5`, staging 41370292621 |
+| `9116d5c` (m1) | hono 4.13.18 (5 advisories of 2026-11-12), happy-dom 21.0.4, fast-uri override 3.1.9; osv ignores deleted; minimatch ignore → 2026-12-14 |
+| `2961b63` (m2) | merge m1 (lockfile rebuilt, frozen install clean) |
+| `5a023c7` (m2) | DC-M2-5 measured: protect ~22 ms wall / 33-42 ms CPU per 200 rows; reveal ~14 / 22-24 ms (spec §8) |
+| `c2cd9d0`, `b322147` (m2) | Wave 2 pre-flight decisions (a)-(i), amended (d); pii-crypto TextDecoder `ignoreBOM` |
+| `m2/w2-merge` → `e139b64` | lead part, B6, B3, B2 merged; lead merge work `8a443fb`, `ab8f50e`, `b7838fb`, `7b67453`, `6231ccc`, `e139b64` |
 
-## Stream branches (M2; all on trace, merged into m2/integration; do not delete)
-- `m2/b1-crypto-vendors` `7dd9e4b` → `m2/b1-fix-1` `2207566` (reviews: spec + security PASS WITH FINDINGS; re-review PASS WITH FINDINGS, all 8 CONFIRMED)
-- `m2/b4-edge` `b32bb69` → `m2/b4-fix-1` `b4fb901` (reviews PASS WITH FINDINGS, 1 High spec gap; re-review **PASS**)
-- `m2/b5-recruiter-drives` `01f74de` → `m2/b5-fix-1` `0ebcc96` (reviews PASS WITH FINDINGS, 4 Medium; re-review **PASS**)
-- `m2/w1-merge` `5977902` = `m2/integration` (merge staging branch; keep).
-M1 stream branches unchanged (see git history of this file at `ef6455e`). Unmerged CI-only: `m1/e2e-specs-2/-3/-4`.
+## Stream branches (M2 Wave 2; all merged into m2/integration locally; do not delete)
+- Lead part: `m2/w2-lead` `9f0ed3e` → `-fix-1` `3795b92` → `-fix-2` `6e85e01` → `-fix-3` `dae82bf` (database first
+  review BLOCK; every finding CONFIRMED or DEFERRED in re-reviews; leftovers PASS).
+- B6 candidate: `m2/b6-candidate` `089be16` → `-fix-1` `e665cdf` (re-review: 3 CONFIRMED, SEC-B6-1 server half → B2, done).
+- B3 jobs: `m2/b3-jobs` `17e80fa` → `-fix-1` `5cd1644` → `-fix-2` `d4f4050` (re-review PASS).
+- B2 api: `m2/b2-api` `f2bbc18` → `-fix-1` `3a7e3ba` (re-review BLOCK only on NEW-B2-1, closed by the lead in
+  `ab8f50e`); confirming review of the lead merge commits: PASS WITH FINDINGS, W2M-1/3/4 fixed, W2M-2 noted.
+- `m2/w2-merge` `e139b64` (merge staging branch; keep). On trace already: all stream branches above; `m2/w2-merge`
+  on trace is `7b67453` (push it again).
+- Wave 1 and M1 stream branches unchanged.
 
 ## In flight at handoff
-- **No agent is running.** No uncommitted work in `m1-integration` or `m2-integration`. No `.claude/allow-red`.
-- CI run on #16 for `5977902` (started by the 22:01 push): read it first; fix Linux CI failures before other work.
+- **No agent or workflow is running.** No uncommitted work in `m1-integration` or `m2-integration`. No `.claude/allow-red`.
+- Not pushed: `m2/integration` and `m2/w2-merge` at `e139b64`, and this m1 handoff commit (blocked on gh auth).
+- Workflow worktrees `.claude/worktrees/wf_*` hold the stream branches (clean); leave them.
 
 ## Next step (one precise action list)
-1. `gh pr checks 16 --repo TraceHiring/TraceHiring` for head `5977902`: static, rls, security, migrations must pass.
-2. **DC-M2-5** (lead, local; spec §8): measure WebCrypto AES-GCM + HMAC cost for a 200-row batch with the real
-   `packages/pii-crypto` (`protectContact`), record in spec §8 and build-notes.
-3. **M2 BUILD 3 = Wave 2** (spec §11.3–§11.4): a read-only Sonnet pre-flight for B2 (api), B3 (jobs), B6 (candidate
-   app). Known owed items (build-notes 2026-10-31 rows): api `DemoOutboxDO` + D1 outbox list contract widened to four
-   purposes (`outbox_kind_unsupported` narrow in `services/api/src/modules/outbox/outbox-writer.ts` until then);
-   shared `MessageProvider` enum; published version id for a test with an open draft (recruiter); drive-route error
-   codes + words in `apps/recruiter/src/drives/messages.ts`; `PortalRpcSchemas` merged into `CandidateRpcSchemas`
-   (drop the spread in `workers/edge/src/rpc.ts`); B2 must implement the api behaviour B4's fakes assume (build-notes
-   "B4 first reviews" e and the B4 writer list: `inviteResolve` with `sessionLive` → `schedule: null`, lobby window
-   refusals, `lobbyMint` caps, `sessionGrant` window/`sw`, portal RPCs incl. `too_late_to_reschedule` while live, a
-   portal token refused after start/revoke/used reschedule); B3 passes a `ctx.waitUntil` scheduler to loadsim and
-   `org_keys.key_version` to `unwrap`; `KEY_MANAGER_DEV_KEK` wiring (+ staging secret row at the staging go-ahead);
-   DC-M2-3 with B3's real code. Then the lead part (tests first), then writers B2, B3, B6 (Opus) with reviews per §11.3.
-4. **M1 CLOSE is founder-gated** (D1 CLOSE + go-ahead), unchanged from the previous handoff.
-5. Dependency bumps still owed: fast-uri override 3.1.9 on/after 2026-11-02 (osv ignores expire 11-09); happy-dom
-   21.0.4 from 2026-11-03 (GHSA-834v, GHSA-c8p4 expire 11-23); minimatch GHSA-g3hv re-check by 11-30. Lead commits on
-   `m1/integration`, then `chore: merge m1/integration` into `m2/integration`.
-6. Staging-only checks still need a founder-approved staging dispatch (M1 and M2 lists unchanged).
+1. Founder: `gh auth refresh -h github.com` (or `gh auth login`). Then `git push trace m1/integration m2/integration
+   m2/w2-merge` and `git push trace --tags`; read `gh pr checks 16 --repo TraceHiring/TraceHiring` for `e139b64`
+   (static, rls, security, migrations must pass); fix Linux CI failures before other work.
+2. **M2 BUILD 4 = E2E and measurement** (spec §11.4): `e2e/tests/m2-*.spec.ts`, AT-M2-01 on Linux CI
+   (`e2e-m2-bulk`), AT-M2-28 D1 + M1 E2E, DC-M2-3 with B3's real claim stage and consumer, local
+   `KEY_MANAGER_DEV_KEK`, `MESSAGING_EMAIL_PROVIDER=loadsim` in `scripts/e2e-local.mjs`, e2e helpers for the new
+   candidate COPY keys, `docs/milestones/M2-summary.md` draft. Owed small items (build-notes 2026-11-28 merge row):
+   W2M-2 drift check for `rls_m2_api_statements`; recruiter results/queue paging UI (B5 scope).
+3. **M3a BUILD 1** (in parallel only where directories don't overlap; `m3a/spec` HANDOFF-M3A.md) after step 1.
+4. M1 and M2 CLOSE stay founder-gated (D1 CLOSE first).
 
-## Decisions made this chat (lead, AUTOPILOT §4; build-notes rows 2026-10-31 "Wave 1 lead part", "B1/B4/B5 first reviews", "B5 writer report")
-- Blind-index key = HMAC `CryptoKey`; pii-crypto takes keys as parameters; Messaging v2 beside D1; email hint first
-  char = first `[a-z0-9]` (no migration; M2-4 narrowed by the hint CHECK); env names (g).
-- v2 outbox takes all four purposes; OTP over SES has no `msg` tag; key version bound into wrapping.
-- A live DO session counts as started on resolve and on the portal (R5-66 c); photos close after the DO window check.
-- The browser refuses known minors (never posted); one "Mark as different people" per held row; age columns refused
-  like DOB (rule 9 safe default); reminder plan per slot computed in the page.
+## Decisions made this chat (lead, AUTOPILOT §4; build-notes rows 2026-11-27 and 2026-11-28)
+- Release-age rule kept: hono 4.13.18 (newest past 14 days); minimatch fix waits for typescript-eslint 8.73.0
+  (passes the rule 2026-11-30).
+- Wave 2 decisions (a)-(i); (d) amended: jobs accepts an http loopback candidate origin only when TRACE_ENV = dev.
+- M2 migrations are not on main (R5-3), so `20261027050000` was edited in place (NEW-B2-1 grant, DB-B2-3 guard).
+- `PortalRpcSchemas` (+ `portalCheck`) merged into `CandidateRpcSchemas`; `nextCursor` required.
 
 ## Founder items
-- No new blocking item. Unchanged M1 and M2 items (FOUNDER-QUEUE on each branch): Q-M2-1…Q-M2-4, F-2…F-5, the
-  `jobs_messaging_login` Hyperdrive config, M1 staging items, OPEN-8a.
+- **gh auth refresh** (blocks push and CI). Open product questions (not rules 1-9, build-notes 2026-11-28 item 4):
+  hide the manage entry on `lobby_open`; hide the reschedule offer while a session grant is live.
+- Unchanged: Q-M2-1…Q-M2-4, F-2…F-5, the `jobs_messaging_login` Hyperdrive config, M1 staging items, OPEN-8a; M3a
+  rows F-M3a-1..6 on `m3a/spec`.
 
 ## Gotchas
-- Writers: launch each with Agent isolation "worktree"; **never resume a writer with SendMessage after an API error**
-  (the resumed agent is pinned to the lead's worktree and loses its own; relaunch fresh — happened to B1 this chat).
-- Merge streams on a staging branch (`m2/w1-merge` pattern), run the full serial gate, then fast-forward
-  `m2/integration`; a fix branch based on an older tip may need `git merge --no-ff <lead commit>` first.
-- `check-boundaries` rule 1 rejects the text `HMAC_KEY` (any case) under `packages/` and `workers/edge/`; the
-  bindings test rejects var names with `HMAC` except the exempted `SES_ALLOWED_TEST_RECIPIENT_HMAC`.
-- Worktree guard: no heredocs, `cd …&&`, `git -C`, `$(...)`, compound or piped git commands; commit messages via
-  `git commit -F <unique file>`. Network to github can reset: retry the push.
-- **Slow machine:** long serial runs can time out a single test ("Test timed out in 5000ms" in the never-build scan, or
-  "Timeout starting pool runner"); re-run that package alone, then `--resume-from <pkg>`. `pnpm lint` > 10 min: run it
-  in the background. `node scripts/db-types.mjs` and `pnpm test:rls` RESET the local database.
-- **RAM:** gate serially: `pnpm -r --workspace-concurrency=1 typecheck`, `pnpm lint`, `pnpm -r
-  --workspace-concurrency=1 test`, `pnpm exec vitest run --root scripts --maxWorkers=1`, `pnpm test:rls`,
-  `pnpm -r --workspace-concurrency=1 build`.
+- Writers: Agent/Workflow isolation "worktree"; a writer stopped by a usage limit or app restart leaves commits (and
+  sometimes uncommitted files) in its `wf_*` worktree: enter it (EnterWorktree path), commit or verify, then relaunch
+  fresh from that SHA on a new branch name.
+- Worktree guard: no `-c credential.helper`, `git -C`, `$(...)`, compound git commands; one plain git per call.
+- In `node -e` edits, `$$` in a String.replace replacement becomes `$`; write a script file for SQL with `$$`.
+- pgTAP bodies live in `docs/progress/m2-wave0-drafts/pgtap/bodies/` → `node .../gen.mjs . <name>`; quick check:
+  prepend `create extension if not exists pgtap;` after `begin;` and pipe into `docker exec -i supabase_db_trace psql`.
+- Slow machine: serial gate only; `test:rls` and `db-types.mjs` RESET the local database; heavy fakes must not be
+  quadratic (the results_page fake was 6.4 s).
 
 ## Verify first
-`git fetch trace` · `git log --oneline -3 m1/integration` · `git rev-parse --short trace/m2/integration` (`5977902`) ·
-`git status` (both worktrees) · `git rev-parse --short trace/d1/integration` (`1547fd0`) · `git rev-parse --short
-trace/main` (`da5380d`) · `pnpm -s verify:fast` · `docker port supabase_db_trace` (54322) · CI on #16 (`5977902`) and #14 (`208e5ae`)
+`git fetch trace` · `git log --oneline -3 m1/integration` · `git rev-parse --short m2/integration` (`e139b64`) ·
+`git rev-parse --short trace/m2/integration` (`b322147` until pushed) · `git status` (both worktrees) ·
+`git rev-parse --short trace/d1/integration` (`2055494`) · `git rev-parse --short trace/main` (`da5380d`) ·
+`gh auth status` · `pnpm -s verify:fast` · CI on #16 (`e139b64`) and #14 (`9116d5c`)
