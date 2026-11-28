@@ -45,7 +45,11 @@ export interface SendContext {
   testName: string;
   orgName: string;
   fullNameCt: string;
+  /** candidates.key_version as stored (must be the full-name ciphertext's own version, DB-B3-8). */
+  nameKeyVersion: number;
   emailCt: string;
+  /** candidate_contacts.key_version as stored (must be the email ciphertext's own version, DB-B3-8). */
+  contactKeyVersion: number;
 }
 
 export interface TemplateRow {
@@ -112,7 +116,8 @@ export const SEND_CONTEXT_SQL =
   'c.invitation_status::text as invitation_status, c.drive_mode::text as drive_mode, ' +
   '(extract(epoch from c.slot_starts_at) * 1000)::float8 as slot_starts_ms, ' +
   '(extract(epoch from c.deadline_at) * 1000)::float8 as deadline_ms, c.duration_seconds::int as duration_seconds, ' +
-  'c.test_name, c.org_name, c.full_name_ct, c.email_ct ' +
+  'c.test_name, c.org_name, c.full_name_ct, c.name_key_version::int as name_key_version, c.email_ct, ' +
+  'c.contact_key_version::int as contact_key_version ' +
   'from private.message_send_context($1::uuid, $2::uuid, $3::uuid) as c';
 export const TEMPLATE_SQL =
   'select t.id::text as id, t.version::int as version, t.language, t.subject_template, t.body_template ' +
@@ -147,7 +152,9 @@ const ContextRow = z.object({
   test_name: z.string().min(1).max(500),
   org_name: z.string().min(1).max(500),
   full_name_ct: z.string().min(1).max(2048),
+  name_key_version: z.number().int().min(1),
   email_ct: z.string().min(1).max(2048),
+  contact_key_version: z.number().int().min(1),
 });
 const TemplateRowSchema = z.object({
   id: uuid,
@@ -195,7 +202,9 @@ export const sqlMessagingStore = (tx: SqlTx, orgId: string): MessagingStore => (
       testName: r.test_name,
       orgName: r.org_name,
       fullNameCt: r.full_name_ct,
+      nameKeyVersion: r.name_key_version,
       emailCt: r.email_ct,
+      contactKeyVersion: r.contact_key_version,
     };
   },
   template: async (purpose, channel, language) => {

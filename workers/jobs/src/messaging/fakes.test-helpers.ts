@@ -73,6 +73,9 @@ export interface FakeInvitation {
   deadlineAt: number;
   fullNameCt: string;
   emailCt: string;
+  /** candidates.key_version and candidate_contacts.key_version as stored (1 unless a test changes them). */
+  nameKeyVersion: number;
+  contactKeyVersion: number;
 }
 
 export interface FakeWorld {
@@ -167,6 +170,8 @@ export const world = async (
           deadlineAt: Date.parse('2026-11-30T12:30:00Z'),
           fullNameCt,
           emailCt,
+          nameKeyVersion: 1,
+          contactKeyVersion: 1,
         },
       ],
     ]),
@@ -306,7 +311,9 @@ export const fakeStore = (w: FakeWorld, orgId: string): MessagingStore => ({
       testName: 'Synthetic Aptitude',
       orgName: 'Synthetic Org',
       fullNameCt: inv.fullNameCt,
+      nameKeyVersion: inv.nameKeyVersion,
       emailCt: inv.emailCt,
+      contactKeyVersion: inv.contactKeyVersion,
     };
   },
   template: async (purpose) => {

@@ -49,7 +49,9 @@ const CONTEXT_ROW = {
   test_name: 'Synthetic Aptitude',
   org_name: 'Synthetic Org',
   full_name_ct: 'v1.1.AAAA',
+  name_key_version: 1,
   email_ct: 'v1.1.BBBB',
+  contact_key_version: 1,
 };
 
 describe('sqlMessagingStore', () => {
@@ -58,6 +60,22 @@ describe('sqlMessagingStore', () => {
     const c = await sqlMessagingStore(tx, ORG).sendContext(MSG, CLAIM);
     expect(calls).toEqual([{ text: SEND_CONTEXT_SQL, params: [ORG, MSG, CLAIM] }]);
     expect(c).toMatchObject({ messageId: MSG, purpose: 'invite', slotStartsAt: 1_793_000_000_000 });
+  });
+
+  it('DB-B3-8: reads both stored key versions with the ciphertexts', async () => {
+    expect(SEND_CONTEXT_SQL).toContain('c.name_key_version::int as name_key_version');
+    expect(SEND_CONTEXT_SQL).toContain('c.contact_key_version::int as contact_key_version');
+    const { tx } = txOf([{ ...CONTEXT_ROW, name_key_version: 3, contact_key_version: 2 }]);
+    expect(await sqlMessagingStore(tx, ORG).sendContext(MSG, CLAIM)).toMatchObject({
+      nameKeyVersion: 3,
+      contactKeyVersion: 2,
+    });
+    for (const bad of [0, null, 1.5, '1']) {
+      const t = txOf([{ ...CONTEXT_ROW, contact_key_version: bad }]);
+      await expect(sqlMessagingStore(t.tx, ORG).sendContext(MSG, CLAIM)).rejects.toThrow(
+        MESSAGING_BAD_ROW,
+      );
+    }
   });
 
   it('no row means the claim no longer holds', async () => {

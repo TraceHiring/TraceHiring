@@ -211,6 +211,11 @@ export const handleMessage = async (
   } catch {
     return fail('crypto_unavailable', true);
   }
+  // DB-B3-8: the stored key versions must be the ciphertexts' own (a mismatch is never decrypted with a guessed key).
+  if (nameVersion !== ctx.nameKeyVersion || emailVersion !== ctx.contactKeyVersion) {
+    log.warn('messaging.key_version_mismatch', { outboundId: id });
+    return fail('crypto_unavailable', true);
+  }
   const context = ctx;
   let template: TemplateRow | null;
   let keyRows: OrgKeyRow[];

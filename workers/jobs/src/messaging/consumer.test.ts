@@ -195,6 +195,25 @@ describe('handleMessage: no send', () => {
     expect([a, b, c, d].map((m) => m.attempts)).toEqual([1, 1, 1, 1]);
   });
 
+  it.each([
+    ['name', { nameKeyVersion: 2 }],
+    ['contact', { contactKeyVersion: 2 }],
+  ])(
+    'DB-B3-8: a stored %s key version that is not the ciphertext’s is final crypto_unavailable, no send',
+    async (_label, patch) => {
+      const w = await world();
+      Object.assign(w.invitations.get(INVITATION)!, patch);
+      const m = plan(w);
+      const sender = scriptedSender();
+      const s = await handleMessage(claim(w, m), 1, depsOf(w, { messaging: sender }));
+      expect(s).toEqual({ action: 'ack', outcome: 'failed_crypto_unavailable' });
+      expect(m.status).toBe('failed');
+      expect(sender.attempts).toHaveLength(0);
+      expect(w.calls).not.toContain('contact_keys');
+      expect(w.invitations.get(INVITATION)!.tokenVersion).toBe(1);
+    },
+  );
+
   it('a ciphertext that does not decrypt is final crypto_unavailable', async () => {
     const w = await world();
     const inv = w.invitations.get(INVITATION)!;
