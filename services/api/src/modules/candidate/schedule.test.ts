@@ -217,6 +217,55 @@ describe('OTP purpose lobby on a drive row (R5-19, R5-53, R5-64 a, R5-66 c)', ()
     expect(inv.status).toBe('sent');
   });
 
+  it('sends outside any transaction: read and gate, commit, send, then a second short created->sent (DB-B2-4)', async () => {
+    const ctx = await m2Setup();
+    const { inv } = await scheduledInvite(ctx, 20, {}, { status: 'created' });
+    let open = 0;
+    const events: string[] = [];
+    const withOrg = ctx.fake.store.withOrg.bind(ctx.fake.store);
+    ctx.deps.store.withOrg = async (orgId, fn) => {
+      open += 1;
+      events.push('begin');
+      try {
+        return await withOrg(orgId, fn);
+      } finally {
+        open -= 1;
+        events.push('end');
+      }
+    };
+    ctx.deps.mailer = {
+      send: async () => {
+        events.push(`send(open=${String(open)})`);
+      },
+    };
+    await send(ctx, inv.id);
+    expect(events).toEqual(['begin', 'end', 'send(open=0)', 'begin', 'end']);
+    expect(inv.status).toBe('sent');
+    // A row already `sent` needs no second transaction.
+    events.length = 0;
+    await send(ctx, inv.id, { idempotencyKey: 'challenge-2' });
+    expect(events).toEqual(['begin', 'end', 'send(open=0)']);
+  });
+
+  it('a failed send leaves the row created; a revoke between send and the move is not undone', async () => {
+    const ctx = await m2Setup();
+    const { inv } = await scheduledInvite(ctx, 20, {}, { status: 'created' });
+    ctx.deps.mailer = {
+      send: async () => {
+        throw new Error('unavailable');
+      },
+    };
+    expect(await code(send(ctx, inv.id))).toBe('unavailable');
+    expect(inv.status).toBe('created');
+    ctx.deps.mailer = {
+      send: async () => {
+        inv.status = 'revoked';
+      },
+    };
+    expect(await code(send(ctx, inv.id))).toBe('ok');
+    expect(inv.status).toBe('revoked');
+  });
+
   it('a live DO session (sessionStarted lost) logs in outside the window', async () => {
     const ctx = await m2Setup();
     const { inv } = await scheduledInvite(ctx, 0, {}, { status: 'otp_verified' });

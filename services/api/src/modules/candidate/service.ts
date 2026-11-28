@@ -10,7 +10,8 @@
 // - inviteResolve answers `schedule` (null once started or while the edge reports a live DO session, `sessionLive`).
 // - messagingSend and lobbyMint refuse purpose `lobby` outside the lobby window (`lobby_closed`) for a row not yet
 //   started; a started row may log in until `session_grant_exp`; a live DO session skips the window (a resume).
-//   messagingSend decrypts the recipient in memory and sends the OTP through Messaging v2 (otp-mail.ts).
+//   messagingSend decrypts the recipient in memory and sends the OTP through Messaging v2 (otp-mail.ts), outside any
+//   transaction (DB-B2-4).
 // - lobbyMint caps a not-started row's lobby token at min(iat + 5,460 s, na + 60 s); D1 rows and resumes keep 1,800 s.
 // - consentRecord writes `session_grant_exp` = min(consent + 5,460 s, na + 60 s) with the session id.
 // - sessionGrant refuses a first start outside [nb, na] (`outside_start_window`), returns `sw` on a first start only,
@@ -307,7 +308,11 @@ export const createCandidateService = (deps: CandidateDeps) => {
     async messagingSend(input: MessagingSendRpcIn): Promise<MessagingSendRpcOut> {
       const purpose = input.purpose ?? 'lobby';
       const live = input.sessionLive === true;
-      await inOrg(input.orgId, async (s) => {
+      // DB-B2-4: a drive row's send runs in three steps so no pooled connection or open transaction is held across the
+      // KMS unwrap and the send. (1) One short transaction reads the row, applies the gates and reads the recipient
+      // ciphertext and the org key, then commits. (2) The send, outside any transaction (idempotent on the challenge
+      // id, so L-1 "send first" stays safe). (3) A second short transaction moves created -> sent, a compare-and-set.
+      const drive = await inOrg(input.orgId, async (s) => {
         const inv = await s.invitation(input.invitationId);
         if (inv === null) return fail('invalid_link');
         await refuseDeadLink(s, inv);
@@ -323,25 +328,30 @@ export const createCandidateService = (deps: CandidateDeps) => {
             bodyText: `Your Trace sign-in code is ${input.code}. It expires in 10 minutes. If you did not ask for it, ignore this message.`,
             idempotencyKey: `otp:${input.idempotencyKey}`,
           });
-        } else {
-          if (purpose === 'lobby') lobbyGate(inv, w, live);
-          else requireReschedulable(inv, w, live);
-          const recipient = (await s.recipient(inv.id)) ?? fail('unavailable');
-          const contactsKey =
-            (await s.orgKey('contacts', recipient.keyVersion)) ?? fail('unavailable');
-          const mailer = deps.mailer ?? fail('unavailable');
-          await mailer.send({
-            orgId: input.orgId,
-            candidateLabel: inv.candidateLabel,
-            purpose,
-            code: input.code,
-            idempotencyKey: input.idempotencyKey,
-            recipient,
-            contactsKey,
-          });
+          if (inv.status === 'created') await s.moveStatus(inv.id, ['created'], 'sent');
+          return null;
         }
-        if (inv.status === 'created') await s.moveStatus(inv.id, ['created'], 'sent');
+        if (purpose === 'lobby') lobbyGate(inv, w, live);
+        else requireReschedulable(inv, w, live);
+        const mailer = deps.mailer ?? fail('unavailable');
+        const recipient = (await s.recipient(inv.id)) ?? fail('unavailable');
+        const contactsKey =
+          (await s.orgKey('contacts', recipient.keyVersion)) ?? fail('unavailable');
+        return { inv, mailer, recipient, contactsKey };
       });
+      if (drive === null) return { ok: true };
+      await drive.mailer.send({
+        orgId: input.orgId,
+        candidateLabel: drive.inv.candidateLabel,
+        purpose,
+        code: input.code,
+        idempotencyKey: input.idempotencyKey,
+        recipient: drive.recipient,
+        contactsKey: drive.contactsKey,
+      });
+      if (drive.inv.status === 'created') {
+        await inOrg(input.orgId, (s) => s.moveStatus(drive.inv.id, ['created'], 'sent'));
+      }
       return { ok: true };
     },
 
