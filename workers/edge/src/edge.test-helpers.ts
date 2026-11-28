@@ -379,9 +379,11 @@ export const fakeLimiter = (apiCalls: () => number) => {
   return { limiter, calls, state, keys };
 };
 
-export type ApiCall = { method: EdgeMethod; input: Record<string, unknown> };
+/** The api methods the fake binding serves: the edge client's, plus the SEC-B6-1 manage pre-check (routes-invite.ts). */
+export type FakeApiMethod = EdgeMethod | 'portalCheck';
+export type ApiCall = { method: FakeApiMethod; input: Record<string, unknown> };
 export type ApiImpl = Partial<
-  Record<EdgeMethod, (input: Record<string, unknown>) => Promise<unknown>>
+  Record<FakeApiMethod, (input: Record<string, unknown>) => Promise<unknown>>
 >;
 
 /** Two synthetic slots of the test drive (M2 portal); B has no seat left. */
@@ -442,7 +444,7 @@ export const createHarness = async (overrides: ApiImpl = {}): Promise<Harness> =
   const nowSec = () => Math.floor(clock.ms / 1000);
   const limiter = fakeLimiter(() => calls.length);
 
-  const defaults: Record<EdgeMethod, (input: Record<string, unknown>) => Promise<unknown>> = {
+  const defaults: Record<FakeApiMethod, (input: Record<string, unknown>) => Promise<unknown>> = {
     inviteResolve: async () => ({
       invitationId: INVITATION,
       orgId: ORG,
@@ -506,9 +508,11 @@ export const createHarness = async (overrides: ApiImpl = {}): Promise<Harness> =
       ok: true,
       slotStartsAt: new Date(NOW_MS + 86_400_000).toISOString(),
     }),
+    // SEC-B6-1 (stream B2): a self-reschedule is still possible unless a test says otherwise.
+    portalCheck: async () => ({ ok: true }),
   };
   const api = Object.fromEntries(
-    (Object.keys(defaults) as EdgeMethod[]).map((method) => [
+    (Object.keys(defaults) as FakeApiMethod[]).map((method) => [
       method,
       async (input: Record<string, unknown>) => {
         calls.push({ method, input });
