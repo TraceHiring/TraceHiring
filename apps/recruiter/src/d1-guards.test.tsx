@@ -126,6 +126,7 @@ const RESULTS: ResultsListResponse = {
       quality: { state: 'pending' },
     },
   ],
+  nextCursor: null,
 };
 const ORG_INFO = (roles: string[]): OrgInfo => ({
   orgId: ORG_ID,
@@ -401,6 +402,7 @@ async function screens(): Promise<Record<string, string>> {
             testId: ID(3),
             testName: 'Synthetic test',
           })),
+          nextCursor: null,
         }}
       />,
     ),

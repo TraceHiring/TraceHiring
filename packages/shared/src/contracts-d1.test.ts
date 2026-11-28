@@ -434,7 +434,7 @@ describe('results list and review queue: Answer Quality only', () => {
     ]);
   });
   it('ResultsListResponse: the pinned cutoff plus rows', () => {
-    const list = { cutoff: 40, rows: [row] };
+    const list = { cutoff: 40, rows: [row], nextCursor: null };
     expect(ResultsListResponse.parse(list)).toEqual(list);
     expect(ok(ResultsListResponse, { ...list, cutoff: null })).toBe(false);
     expect(ok(ResultsListResponse, { ...list, cutoff: 101 })).toBe(false);
@@ -443,9 +443,12 @@ describe('results list and review queue: Answer Quality only', () => {
   it('ReviewQueueResponse rows are quality only', () => {
     const queue = {
       reports: [{ ...row, testId: id(1), testName: 'Sample test' }],
+      nextCursor: null,
     };
     expect(ReviewQueueResponse.parse(queue)).toEqual(queue);
-    expect(ok(ReviewQueueResponse, { reports: [{ ...row, band: 'review' }] })).toBe(false);
+    expect(
+      ok(ReviewQueueResponse, { reports: [{ ...row, band: 'review' }], nextCursor: null }),
+    ).toBe(false);
     expect(
       keysMatching(
         ReviewQueueResponse,
@@ -457,9 +460,11 @@ describe('results list and review queue: Answer Quality only', () => {
 
 describe('results list and review queue pages (M2 R5-31, R5-44, R5-64 g; Wave 2 lead part)', () => {
   const queueRow = { ...row, testId: id(1), testName: 'Sample test' };
-  it('both lists take an optional nextCursor, so a D1 response without one stays valid', () => {
+  // DB-9 (Wave 2 merge): nextCursor is required (null on the last page), so a response that leaves it out can never be
+  // read as 'last page' and hide lower-ranked candidates (rule 6).
+  it('both lists require nextCursor (null on the last page)', () => {
     const list = { cutoff: 40, rows: [row] };
-    expect(ResultsListResponse.parse(list)).toEqual(list);
+    expect(ok(ResultsListResponse, list)).toBe(false);
     expect(ResultsListResponse.parse({ ...list, nextCursor: null })).toEqual({
       ...list,
       nextCursor: null,
@@ -468,7 +473,7 @@ describe('results list and review queue pages (M2 R5-31, R5-44, R5-64 g; Wave 2 
       'eyJzIjo3Mn0',
     );
     const queue = { reports: [queueRow] };
-    expect(ReviewQueueResponse.parse(queue)).toEqual(queue);
+    expect(ok(ReviewQueueResponse, queue)).toBe(false);
     expect(ReviewQueueResponse.parse({ ...queue, nextCursor: null }).nextCursor).toBeNull();
     expect(ReviewQueueResponse.parse({ ...queue, nextCursor: 'abc_-09' }).nextCursor).toBe(
       'abc_-09',

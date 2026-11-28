@@ -22,6 +22,7 @@ const RESULTS: ResultsListResponse = {
     row(3, { state: 'ready', score: 90, belowCutoff: false }),
     row(4, { state: 'ready', score: 60, belowCutoff: false }),
   ],
+  nextCursor: null,
 };
 
 const html = (node: React.ReactNode) => renderToString(<MemoryRouter>{node}</MemoryRouter>);
@@ -75,6 +76,7 @@ describe('ReviewQueueView', () => {
         testName: 'Test B',
       },
     ],
+    nextCursor: null,
   };
 
   it('lists newest first with the test name and the same quality-only shape', () => {

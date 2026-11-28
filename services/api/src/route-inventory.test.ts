@@ -72,6 +72,25 @@ const ALLOWED = [
   'POST /v1/orgs/:p/imports/:p/cancel',
   'POST /v1/orgs/:p/bank/ai-drafts',
   'GET /v1/orgs/:p/bank/ai-drafts/:p',
+  // M2 B2 (spec m2 §6.1-§6.2, R5-37; route table in packages/shared/src/contracts-m2.ts), mounted at the Wave 2 merge.
+  'GET /v1/orgs/:p/drives',
+  'POST /v1/orgs/:p/drives',
+  'GET /v1/orgs/:p/drives/:p',
+  'POST /v1/orgs/:p/drives/:p/publish',
+  'POST /v1/orgs/:p/drives/:p/close',
+  'POST /v1/orgs/:p/drives/:p/cancel',
+  'GET /v1/orgs/:p/drives/:p/slots',
+  'POST /v1/orgs/:p/drives/:p/slots',
+  'POST /v1/orgs/:p/drives/:p/uploads',
+  'POST /v1/orgs/:p/drives/:p/uploads/:p/rows',
+  'POST /v1/orgs/:p/drives/:p/uploads/:p/complete',
+  'POST /v1/orgs/:p/drives/:p/uploads/:p/cancel',
+  'GET /v1/orgs/:p/drives/:p/invitations',
+  'POST /v1/orgs/:p/drives/:p/invitations/:p/move',
+  'POST /v1/orgs/:p/drives/:p/invitations/:p/resend',
+  'POST /v1/orgs/:p/drives/:p/invitations/:p/revoke',
+  'POST /v1/orgs/:p/drives/:p/revoke-not-started',
+  'POST /webhooks/ses',
 ].sort();
 
 const FORBIDDEN = /reject|decision|decide|confirm|overturn|appeal|notice|shortlist/i;
@@ -116,7 +135,7 @@ describe('api route inventory (AT-D13)', () => {
 
   // M2 R5-37: the SES event webhook may join ALLOWED (it carries no decision word), while the phone-shared
   // confirmation stays a body flag (`confirmPhoneDuplicate`, R2-12): a `…/confirm` route would trip the guard. The drive
-  // routes join ALLOWED with stream B2's merge (as M1 A2a/A2b did).
+  // routes joined ALLOWED with stream B2's merge (as M1 A2a/A2b did).
   it('passes the M2 SES webhook and refuses a confirm route for the phone-shared flag (M2 R5-37)', () => {
     expect('POST /webhooks/ses').not.toMatch(FORBIDDEN);
     expect('POST /v1/orgs/:p/drives/:p/uploads/:p/confirm').toMatch(FORBIDDEN);

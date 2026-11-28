@@ -66,13 +66,8 @@ import {
 } from './route-support.js';
 import { codeOf, type RpcOut } from './rpc.js';
 
-const MINT_IN = PortalRpcSchemas.portalMint.in.shape;
-/** SEC-B6-1: the manage pre-check input, the portalMint input without its nonce (no code is verified yet). */
-const PortalCheckIn = z.strictObject({
-  invitationId: MINT_IN.invitationId,
-  orgId: MINT_IN.orgId,
-  sessionLive: MINT_IN.sessionLive,
-});
+/** SEC-B6-1: the manage pre-check input, the portalMint input without its nonce (shared PortalRpcSchemas.portalCheck). */
+const PortalCheckIn = PortalRpcSchemas.portalCheck.in;
 
 /**
  * Calls api `portalCheck` over the `API` binding, zod-checked both ways as the RPC client does (rpc.ts): a missing

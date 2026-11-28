@@ -173,6 +173,24 @@ const ORG_ROUTES: [string, string][] = [
   ['POST', `/v1/orgs/${ORG}/imports/${TEST}/cancel`],
   ['POST', `/v1/orgs/${ORG}/bank/ai-drafts`],
   ['GET', `/v1/orgs/${ORG}/bank/ai-drafts/${TEST}`],
+  // M2 B2 (Wave 2 merge): drives, slots, uploads and the drive invitation list.
+  ['GET', `/v1/orgs/${ORG}/drives`],
+  ['POST', `/v1/orgs/${ORG}/drives`],
+  ['GET', `/v1/orgs/${ORG}/drives/${TEST}`],
+  ['POST', `/v1/orgs/${ORG}/drives/${TEST}/publish`],
+  ['POST', `/v1/orgs/${ORG}/drives/${TEST}/close`],
+  ['POST', `/v1/orgs/${ORG}/drives/${TEST}/cancel`],
+  ['GET', `/v1/orgs/${ORG}/drives/${TEST}/slots`],
+  ['POST', `/v1/orgs/${ORG}/drives/${TEST}/slots`],
+  ['POST', `/v1/orgs/${ORG}/drives/${TEST}/uploads`],
+  ['POST', `/v1/orgs/${ORG}/drives/${TEST}/uploads/${REPORT}/rows`],
+  ['POST', `/v1/orgs/${ORG}/drives/${TEST}/uploads/${REPORT}/complete`],
+  ['POST', `/v1/orgs/${ORG}/drives/${TEST}/uploads/${REPORT}/cancel`],
+  ['GET', `/v1/orgs/${ORG}/drives/${TEST}/invitations`],
+  ['POST', `/v1/orgs/${ORG}/drives/${TEST}/invitations/${REPORT}/move`],
+  ['POST', `/v1/orgs/${ORG}/drives/${TEST}/invitations/${REPORT}/resend`],
+  ['POST', `/v1/orgs/${ORG}/drives/${TEST}/invitations/${REPORT}/revoke`],
+  ['POST', `/v1/orgs/${ORG}/drives/${TEST}/revoke-not-started`],
 ];
 
 /** A bare api app (the shared error handler and logger) around one sub-router, for the deeper failure paths. */
@@ -240,9 +258,9 @@ describe('api log hygiene, static (AT-D32)', () => {
 
 describe('api log hygiene, org routes (AT-D32)', () => {
   it('covers every org route of the inventory', () => {
-    // 18 D1 org routes + 13 M1 A2b routes + 26 M1 A2a routes (route-inventory.test.ts ALLOWED minus /health and
-    // /media/:jti).
-    expect(ORG_ROUTES).toHaveLength(57);
+    // 18 D1 org routes + 13 M1 A2b routes + 26 M1 A2a routes + 17 M2 B2 routes (route-inventory.test.ts ALLOWED
+    // minus /health, /media/:jti and the non-org POST /webhooks/ses).
+    expect(ORG_ROUTES).toHaveLength(74);
   });
 
   it('a bug inside an org route logs and reports none of the request or error contents', async () => {

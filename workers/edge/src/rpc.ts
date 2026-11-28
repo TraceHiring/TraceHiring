@@ -4,9 +4,8 @@
 // failure that is not one of the constant candidate codes becomes `unavailable`. Nothing here logs the input or the
 // answer; a failure is returned as a code only.
 //
-// M2 (build-notes "M2 BUILD 2, Wave 1 lead part" decision f): the three portal methods (`portalMint`, `portalSlots`,
-// `portalReschedule`) are typed from `PortalRpcSchemas`, kept apart from `CandidateRpcSchemas` until stream B2
-// implements them; the edge client checks both registries the same way.
+// M2 (R5-23): since the Wave 2 merge CandidateRpcSchemas holds the portal methods too (`portalCheck`, `portalMint`,
+// `portalSlots`, `portalReschedule`); the stub types keep D1's methods and the portal methods apart for the fakes.
 import {
   CANDIDATE_ERROR_STATUS,
   CandidateRpcSchemas,
@@ -16,10 +15,10 @@ import {
 import type { z } from 'zod';
 
 /** Every method the edge calls on the `API` binding: D1's CandidateRpc methods plus the M2 portal methods. */
-const EdgeRpcSchemas = { ...CandidateRpcSchemas, ...PortalRpcSchemas } as const;
+const EdgeRpcSchemas = CandidateRpcSchemas;
 type Schemas = typeof EdgeRpcSchemas;
-export type CandidateMethod = keyof typeof CandidateRpcSchemas;
 export type PortalMethod = keyof typeof PortalRpcSchemas;
+export type CandidateMethod = Exclude<keyof typeof CandidateRpcSchemas, PortalMethod>;
 export type EdgeMethod = keyof Schemas;
 export type RpcIn<M extends EdgeMethod> = z.input<Schemas[M]['in']>;
 export type RpcOut<M extends EdgeMethod> = z.infer<Schemas[M]['out']>;

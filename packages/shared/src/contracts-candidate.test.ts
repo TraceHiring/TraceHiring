@@ -805,7 +805,9 @@ describe('CandidateRpc method schemas (§4.2)', () => {
     expect(ok(SessionStartedRpcIn, { ...input, startedAt: 'yesterday' })).toBe(false);
     expect(SessionStartedRpcOut.parse({ startedAt: T0 })).toEqual({ startedAt: T0 });
   });
-  it('the registry names the nine methods and every entry is an in/out pair', () => {
+  // M2 Wave 2 merge (R5-23): the four portal methods joined the registry, so the api and the edge type every method
+  // from this one object.
+  it('the registry names the thirteen methods and every entry is an in/out pair', () => {
     expect(Object.keys(CandidateRpcSchemas).sort()).toEqual([
       'ageDeclare',
       'consentRecord',
@@ -814,9 +816,16 @@ describe('CandidateRpc method schemas (§4.2)', () => {
       'messagingSend',
       'noticeGet',
       'photoPermit',
+      'portalCheck',
+      'portalMint',
+      'portalReschedule',
+      'portalSlots',
       'sessionGrant',
       'sessionStarted',
     ]);
+    for (const [name, pair] of Object.entries(Candidate.PortalRpcSchemas)) {
+      expect(CandidateRpcSchemas[name as keyof typeof CandidateRpcSchemas]).toBe(pair);
+    }
     for (const pair of Object.values(CandidateRpcSchemas)) {
       expect(Object.keys(pair).sort()).toEqual(['in', 'out']);
     }
@@ -2027,9 +2036,22 @@ describe('M2: the portal (R5-21, R5-24, E25, rule 5)', () => {
     expect(Candidate.PortalRescheduleReq.parse({ toSlotId: id(6) })).toEqual({ toSlotId: id(6) });
     expect(ok(Candidate.PortalRescheduleReq, { toSlotId: id(6), invitationId: id(7) })).toBe(false);
   });
-  it('the portal RPCs are in/out pairs for B2 and B4 to add to CandidateRpcSchemas', () => {
+  it('the portal RPCs are in/out pairs, merged into CandidateRpcSchemas (SEC-B6-1 adds the portalCheck pre-check)', () => {
     const portal = Candidate.PortalRpcSchemas;
-    expect(Object.keys(portal).sort()).toEqual(['portalMint', 'portalReschedule', 'portalSlots']);
+    expect(Object.keys(portal).sort()).toEqual([
+      'portalCheck',
+      'portalMint',
+      'portalReschedule',
+      'portalSlots',
+    ]);
+    // portalCheck: the portalMint input without its nonce (no code verified yet), answered { ok: true } or a refusal.
+    expect(
+      ok(portal.portalCheck.in, { invitationId: id(1), orgId: id(2), sessionLive: true }),
+    ).toBe(true);
+    expect(ok(portal.portalCheck.in, { invitationId: id(1), orgId: id(2), nonce: NONCE })).toBe(
+      false,
+    );
+    expect(ok(portal.portalCheck.out, { ok: true })).toBe(true);
     expect(ok(portal.portalMint.in, { invitationId: id(1), orgId: id(2), nonce: NONCE })).toBe(
       true,
     );

@@ -13,6 +13,9 @@ import type { Hono } from 'hono';
 import { generateVariants, validateParamSpec } from '@trace/item-variants';
 import { authoringQueueFromEnv, createAiDraftsRoutes } from './modules/ai-drafts/routes.js';
 import { createAssignmentsRoutes } from './modules/assignments/routes.js';
+import { driveBackendFromEnv } from './modules/drives/backend.js';
+import { createDriveInvitationsRoutes } from './modules/drives/invitations.js';
+import { createDrivesRoutes } from './modules/drives/routes.js';
 import type { VariantEngine } from './modules/bank/content.js';
 import { createBankRoutes } from './modules/bank/routes.js';
 import { itemMediaFromEnv } from './modules/imports/media.js';
@@ -28,11 +31,14 @@ import { createOutboxRoutes, outboxReaderFromEnv } from './modules/outbox/routes
 import { createReportIntegrityRoutes } from './modules/report-integrity/routes.js';
 import { createReportQualityRoutes } from './modules/report-quality/routes.js';
 import { createReportsRoutes } from './modules/reports/routes.js';
+import { createSlotsRoutes } from './modules/slots/routes.js';
 import { referenceFromEnv } from './modules/templates/reference.js';
 import { createTemplatesRoutes, type LibraryLimiter } from './modules/templates/routes.js';
 import { createTestDraftRoutes } from './modules/tests/draft-routes.js';
 import { cardSource, createOrgDeps, type OrgDeps } from './modules/tests/org-context.js';
 import { createTestsRoutes, packagesFromEnv } from './modules/tests/routes.js';
+import { createUploadsRoutes } from './modules/uploads/routes.js';
+import { createSesWebhookRoutes, sesSinkFromEnv } from './modules/webhooks/ses.js';
 import { ORG_CORS_PATH, orgCors } from './org-cors.js';
 
 const SERVICE = 'api';
@@ -104,6 +110,20 @@ export const createApp = (deps: AppDeps): Hono<{ Bindings: Env }> => {
   app.route('/', createReportsRoutes(org));
   app.route('/', createReportQualityRoutes(cardSource(org)));
   app.route('/', createReportIntegrityRoutes(cardSource(org)));
+  // M2 B2 (spec m2 §6.1-§6.2, R5-37): drives, slots, CSV uploads and the drive invitation list (staff, as the caller;
+  // contact crypto through the trace_api backend), and the SES event webhook (SNS-signed, not an org route).
+  app.route('/', createDrivesRoutes({ org }));
+  app.route('/', createSlotsRoutes({ org }));
+  app.route('/', createUploadsRoutes({ org, backend: driveBackendFromEnv }));
+  app.route('/', createDriveInvitationsRoutes({ org, backend: driveBackendFromEnv }));
+  // fetch is passed as a plain function, never called as a method of another object (7734f06).
+  app.route(
+    '/',
+    createSesWebhookRoutes({
+      sns: { fetch: (input, init) => fetch(input, init) },
+      sink: sesSinkFromEnv,
+    }),
+  );
 
   return app;
 };

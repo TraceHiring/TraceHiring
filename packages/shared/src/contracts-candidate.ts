@@ -1100,7 +1100,8 @@ export const SessionStartedRpcIn = z.strictObject({
 });
 export const SessionStartedRpcOut = z.strictObject({ startedAt: Time });
 
-export const CandidateRpcSchemas = {
+/** D1's nine CandidateRpc methods; CandidateRpcSchemas below adds the M2 portal methods. */
+const D1CandidateRpcSchemas = {
   inviteResolve: { in: InviteResolveRpcIn, out: InviteResolveRpcOut },
   messagingSend: { in: MessagingSendRpcIn, out: MessagingSendRpcOut },
   lobbyMint: { in: LobbyMintRpcIn, out: LobbyMintRpcOut },
@@ -1141,10 +1142,16 @@ export const SessionPeekRes = z.strictObject({ live: z.boolean() });
 export type SessionPeekRes = z.infer<typeof SessionPeekRes>;
 
 /**
- * The three portal CandidateRpc methods (R5-23). Kept apart until B2 (services/api) and B4 (workers/edge) implement
- * them, then merged into CandidateRpcSchemas in the same change (both sides type every method of that registry).
+ * The portal CandidateRpc methods (R5-23), merged into CandidateRpcSchemas at the M2 Wave 2 merge (B2 api, B4 edge).
+ * `portalCheck` (SEC-B6-1) is the edge's pre-check before it issues a `manage` code: the portalMint input without its
+ * nonce (no code is verified yet), answered { ok: true } or a reschedule refusal, so a refused manage request issues
+ * no challenge and sends no email.
  */
 export const PortalRpcSchemas = {
+  portalCheck: {
+    in: z.strictObject({ invitationId: Uuid, orgId: Uuid, sessionLive: z.boolean().optional() }),
+    out: OkRes,
+  },
   // `sessionLive` (R5-66 c): a live DO session counts as started; the api refuses a self-reschedule while it is true.
   portalMint: {
     in: z.strictObject({
@@ -1161,6 +1168,9 @@ export const PortalRpcSchemas = {
     out: PortalRescheduleRes,
   },
 } as const;
+
+/** Every CandidateRpc method (D1's nine and the four M2 portal methods); the api and the edge type every method from it. */
+export const CandidateRpcSchemas = { ...D1CandidateRpcSchemas, ...PortalRpcSchemas } as const;
 
 // ---- Inferred types for every exported wire schema (the edge, the api and the candidate app import types only) -------
 

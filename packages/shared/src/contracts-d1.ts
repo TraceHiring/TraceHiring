@@ -264,15 +264,15 @@ const resultRowShape = () => ({
 /** One result: quality only. `belowCutoff` is a boolean, never null. There is no integrity field. */
 export const ResultRow = z.strictObject(resultRowShape());
 /**
- * M2 pages (R5-31, R5-44, R5-64 g): `nextCursor` is the opaque keyset cursor of the next page (null on the last). It is
- * optional so a D1 response without it stays valid until the api fills it (stream B2, Wave 2). The results list is
+ * M2 pages (R5-31, R5-44, R5-64 g): `nextCursor` is the opaque keyset cursor of the next page, null on the last. It is
+ * required (DB-9, Wave 2 merge): a response without it is invalid, never a silent last page (rule 6). The results list is
  * ordered score first (score desc, pending last, then newest submit, then report id; rule 6), the queue by newest
  * submit then report id; neither order is chosen by the caller.
  */
 export const ResultsListResponse = z.strictObject({
   cutoff: percent(),
   rows: z.array(ResultRow),
-  nextCursor: pageCursor().nullable().optional(),
+  nextCursor: pageCursor().nullable(),
 });
 /** Same row shape plus the test it belongs to. */
 export const ReviewQueueResponse = z.strictObject({
@@ -283,7 +283,7 @@ export const ReviewQueueResponse = z.strictObject({
       testName: z.string().min(1).max(200),
     }),
   ),
-  nextCursor: pageCursor().nullable().optional(),
+  nextCursor: pageCursor().nullable(),
 });
 /** The queries of the two lists: the M2 PageQuery shape (an optional cursor; no page size, sort or filter). */
 export const ResultsListQuery = z.strictObject({ cursor: pageCursor().optional() });

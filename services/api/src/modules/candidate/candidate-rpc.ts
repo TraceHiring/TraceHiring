@@ -4,13 +4,11 @@
 // output against the contract (so no extra key such as a contact address can leave), and turns any failure into one
 // constant candidate error code (security review bindings F6, F7). Helpers are #private.
 //
-// M2 (R5-23; build-notes "Wave 1 lead part" f, 2026-11-28): the three portal methods are typed from PortalRpcSchemas
-// (the lead folds them into CandidateRpcSchemas at the B2 merge), and the SEC-B6-1 manage pre-check `portalCheck` is
-// typed from the portalMint input without its nonce (PortalCheckSchemas below; a lead ask moves it into
-// PortalRpcSchemas). A drive row's OTP email decrypts its recipient with KeyManager (KEY_MANAGER_PROVIDER; staging fails
+// M2 (R5-23): the portal methods and the SEC-B6-1 manage pre-check `portalCheck` come from CandidateRpcSchemas (merged
+// at the Wave 2 merge; portalCheck takes the portalMint input without its nonce). A drive row's OTP email decrypts its recipient with KeyManager (KEY_MANAGER_PROVIDER; staging fails
 // closed with `kms` and no ARN) and sends through Messaging v2 (MESSAGING_EMAIL_PROVIDER).
 import { resolveVersion } from '@trace/shared';
-import { CandidateRpcSchemas, OkRes, PortalRpcSchemas } from '@trace/shared/contracts/candidate';
+import { CandidateRpcSchemas } from '@trace/shared/contracts/candidate';
 import { createLogger, type Logger } from '@trace/shared/log';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { z } from 'zod';
@@ -24,29 +22,11 @@ import { createCandidateService, DEFAULT_NONCE, type CandidateDeps } from './ser
 import { createSqlCandidateStore } from './store.js';
 import { importSigningKey, parsePublicJwks } from './token.js';
 
-const MINT_IN = PortalRpcSchemas.portalMint.in.shape;
-
 /**
- * SEC-B6-1: the manage pre-check the edge calls before it issues a `manage` code. Its input is the portalMint input
- * without the nonce (no code has been verified yet); its answer is `{ ok: true }` or a reschedule refusal.
+ * Every method this entrypoint serves: D1's, the M2 portal methods and the SEC-B6-1 pre-check, all from the one shared
+ * registry since the Wave 2 merge (CandidateRpcSchemas includes PortalRpcSchemas and portalCheck).
  */
-export const PortalCheckSchemas = {
-  portalCheck: {
-    in: z.strictObject({
-      invitationId: MINT_IN.invitationId,
-      orgId: MINT_IN.orgId,
-      sessionLive: MINT_IN.sessionLive,
-    }),
-    out: OkRes,
-  },
-} as const;
-
-/** Every method this entrypoint serves: D1's, the M2 portal methods and the SEC-B6-1 pre-check. */
-export const ApiRpcSchemas = {
-  ...CandidateRpcSchemas,
-  ...PortalRpcSchemas,
-  ...PortalCheckSchemas,
-} as const;
+export const ApiRpcSchemas = CandidateRpcSchemas;
 
 type Schemas = typeof ApiRpcSchemas;
 export type CandidateMethod = keyof Schemas;
