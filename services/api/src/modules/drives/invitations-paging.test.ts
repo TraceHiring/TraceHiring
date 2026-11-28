@@ -9,7 +9,7 @@ import {
   RevokeNotStartedResponse,
 } from '@trace/shared/contracts/m2';
 import { describe, expect, it } from 'vitest';
-import type { Query } from '../tests/org-context.js';
+import { RestError, type Query } from '../tests/org-context.js';
 import { DRIVE, driveHarness, NOW, ORG, type DriveHarness } from './drives.test-helpers.js';
 import { INVITATION_PAGE } from './invitations.js';
 
@@ -123,6 +123,44 @@ describe('drive invitation actions', () => {
     expect(
       (await h.call('POST', actionPath(String(sent), 'move'), { toSlotId: slotA })).status,
     ).toBe(409);
+  });
+
+  it('Move to slot: a deadlock the database broke (40P01) is retried once (DB-B2-2, R5-65 e)', async () => {
+    const h = await driveHarness();
+    const [, slotB] = h.seedDrive();
+    const [id] = seedInvitations(h, 1);
+    h.db.failNext('rpc', 'reschedule_invitation', new RestError(500, '40P01'));
+    const res = await h.call('POST', actionPath(String(id), 'move'), { toSlotId: slotB });
+    expect(res.status).toBe(200);
+    expect(InvitationRow.parse(res.json).invitationId).toBe(id);
+    expect(h.db.calls.filter((c) => c.method === 'rpc').map((c) => c.table)).toEqual([
+      'reschedule_invitation',
+      'reschedule_invitation',
+    ]);
+    expect(h.db.tables.invitations?.find((i) => i.id === id)?.slot_id).toBe(slotB);
+  });
+
+  it('Move to slot: a second 40P01 is surfaced (409), with no third attempt and no move', async () => {
+    const h = await driveHarness();
+    const [, slotB] = h.seedDrive();
+    const [id] = seedInvitations(h, 1);
+    h.db.failNext('rpc', 'reschedule_invitation', new RestError(500, '40P01'));
+    h.db.failNext('rpc', 'reschedule_invitation', new RestError(500, '40P01'));
+    const res = await h.call('POST', actionPath(String(id), 'move'), { toSlotId: slotB });
+    expect(res.status).toBe(409);
+    expect(h.db.calls.filter((c) => c.method === 'rpc')).toHaveLength(2);
+    expect(h.db.tables.invitations?.find((i) => i.id === id)?.slot_id).toBeNull();
+  });
+
+  it('Move to slot: any other failure is not retried', async () => {
+    const h = await driveHarness();
+    const [, slotB] = h.seedDrive();
+    const [id] = seedInvitations(h, 1);
+    h.db.failNext('rpc', 'reschedule_invitation', new RestError(503, null));
+    expect((await h.call('POST', actionPath(String(id), 'move'), { toSlotId: slotB })).status).toBe(
+      503,
+    );
+    expect(h.db.calls.filter((c) => c.method === 'rpc')).toHaveLength(1);
   });
 
   it('revoke: an explicit staff action from created|sent|otp_verified; a live session grant is 409', async () => {

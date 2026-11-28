@@ -190,6 +190,7 @@ const withBackend = async <T>(
 };
 
 const isLiveGrant = (err: unknown) => err instanceof RestError && err.guard === 'live_grant';
+const isDeadlock = (err: unknown) => err instanceof RestError && err.sqlstate === '40P01';
 
 /**
  * The sub-router the lead mounts with
@@ -250,11 +251,20 @@ export const createDriveInvitationsRoutes = (
       });
       if (slot.length !== 1) return orgFail('not_found');
       // public.reschedule_invitation (INVOKER): the guard, the booking trigger (an open future slot with a seat,
-      // R5-52 d), the reschedule event and the message planner apply; unlimited for staff, audited (M2-11).
-      await rpcOf(ctx.rest)('reschedule_invitation', {
-        p_invitation: invitationId,
-        p_to_slot: toSlotId.toLowerCase(),
-      });
+      // R5-52 d), the reschedule event and the message planner apply; unlimited for staff, audited (M2-11). The
+      // statement-level slots trigger takes invitation locks in id order; a deadlock the database still breaks is
+      // retried once (R5-65 e, DB-B2-2), as the candidate's portalReschedule does.
+      const move = () =>
+        rpcOf(ctx.rest)('reschedule_invitation', {
+          p_invitation: invitationId,
+          p_to_slot: toSlotId.toLowerCase(),
+        });
+      try {
+        await move();
+      } catch (err) {
+        if (!isDeadlock(err)) throw err;
+        await move();
+      }
       return withBackend(deps, c.env, async (backend) =>
         answer(InvitationRow, await oneRow(backend, orgId, ctx.caller, ref)),
       );
