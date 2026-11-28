@@ -149,6 +149,25 @@ create function pg_temp.page(p_test uuid, p_after jsonb, p_limit int) returns uu
   from public.results_page(p_test, p_after, p_limit) with ordinality
     as t(report_id, candidate_label, submitted_at, score, meets_cutoff, n)
 $f$;
+-- results_plan(test): the plan the owner gets for results_page's body (prepared from prosrc, sequential scans off because
+-- the fixture is tiny), to see which index reaches reports (DB-2).
+create function pg_temp.results_plan(p_test uuid) returns text language plpgsql as $f$
+declare v_src text; v_plan text := ''; v_row record;
+begin
+  select prosrc into v_src from pg_catalog.pg_proc where oid = 'public.results_page(uuid, jsonb, int)'::regprocedure;
+  v_src := regexp_replace(regexp_replace(regexp_replace(v_src, '\mp_test\M', '$1', 'g'), '\mp_after\M', '$2', 'g'),
+    '\mp_limit\M', '$3', 'g');
+  analyze public.reports;
+  execute 'prepare w2_results_plan(uuid, jsonb, int) as ' || v_src;
+  perform set_config('enable_seqscan', 'off', true);
+  for v_row in execute format('explain (costs off) execute w2_results_plan(%L, null, 200)', p_test) loop
+    v_plan := v_plan || v_row."QUERY PLAN" || E'\n';
+  end loop;
+  perform set_config('enable_seqscan', 'on', true);
+  deallocate w2_results_plan;
+  return v_plan;
+end
+$f$;
 grant execute on function pg_temp.tie(text, text), pg_temp.expected(), pg_temp.cur(text), pg_temp.walk(uuid, int),
   pg_temp.walk_ms(uuid, int), pg_temp.page(uuid, jsonb, int) to public;
 
@@ -159,6 +178,8 @@ select is((select count(*)::int from unnest(array['anon', 'service_role', 'trace
 select is(has_function_privilege('authenticated', 'public.results_page(uuid, jsonb, int)', 'EXECUTE'), true, 'R5-65 b: authenticated may execute it');
 select is((select prosrc ~* 'integrity|band|flag|signal' from pg_catalog.pg_proc where oid = 'public.results_page(uuid, jsonb, int)'::regprocedure), false, 'rule 1: the body names no integrity table, band, flag or signal (quality only)');
 select is((select prosrc ~* 'public\.quality_cards' and prosrc !~* 'quality\.' from pg_catalog.pg_proc where oid = 'public.results_page(uuid, jsonb, int)'::regprocedure), true, 'rule 1: the score comes from the public quality card, never the quality schema');
+select matches(pg_temp.results_plan(pg_temp.id('rp_test')), 'reports_test_idx on reports r\s+Index Cond: \(\(org_id = [^\n]*\) AND \(test_id = ', 'DB-2: reports is reached through reports_test_idx on both columns (the test''s org pins org_id), never a scan of every org''s reports');
+select is((select prosrc ~ 'r\.org_id = \(select t\.org_id from public\.tests as t where t\.id = p_test\)' from pg_catalog.pg_proc where oid = 'public.results_page(uuid, jsonb, int)'::regprocedure), true, 'DB-2: the body pins reports to the test''s own org');
 
 -- ===== Score-first order, quality only (R5-44, R5-64 g; rule 6) =====
 select pg_temp.u('owner');
