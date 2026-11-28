@@ -17,10 +17,19 @@ interface Props {
   onManage(): void;
 }
 
-/** The "Can't make this time?" entry (lead decision g): shown on every phase but `closed`. */
-export function ManageEntry({ onManage }: { onManage(): void }) {
+/**
+ * The "Can't make this time?" entry (lead decision g): shown on every phase but `closed`. Disabled while the screen
+ * waits on a call (a lobby code being checked, B6-3), so that answer cannot land after the candidate moved on.
+ */
+export function ManageEntry({
+  onManage,
+  disabled = false,
+}: {
+  onManage(): void;
+  disabled?: boolean;
+}) {
   return (
-    <button type="button" className={ui.secondary} onClick={onManage}>
+    <button type="button" className={ui.secondary} onClick={onManage} disabled={disabled}>
       {COPY.manage.entry}
     </button>
   );

@@ -13,6 +13,7 @@ import { COPY } from '../copy';
 import {
   buttonByText,
   click,
+  deferred,
   h1Text,
   mockFetch,
   mount,
@@ -135,6 +136,27 @@ describe('step machine: state first, then the schedule phase (R5-64 b)', () => {
       { type: 'lobby', lobbyToken: 'a.b.c', next: 'age' },
     );
     expect(reducer(inLobby, { type: 'manage' })).toBe(inLobby);
+  });
+
+  // B6-3: a lobby code verified after the candidate chose "Can't make this time?" must not pull them out of the
+  // self-reschedule into the lobby; a lobby token is taken only on the OTP step.
+  it('a late lobby answer does not move the candidate off the manage screen', () => {
+    const manage = run(
+      { type: 'resolved', res: driveResolve(scheduled('lobby_open')) },
+      { type: 'manage' },
+    );
+    expect(manage.step).toEqual({ name: 'manage' });
+    const after = reducer(manage, { type: 'lobby', lobbyToken: 'a.b.c', next: 'age' });
+    expect(after).toBe(manage);
+    expect(after.lobbyToken).toBeNull();
+    // Nor from a schedule screen, which never asked for a lobby code.
+    const waiting = run({ type: 'resolved', res: driveResolve(scheduled('wait_lobby')) });
+    expect(reducer(waiting, { type: 'lobby', lobbyToken: 'a.b.c', next: 'age' })).toBe(waiting);
+    // The OTP step still takes it (D1's path and the drive lobby).
+    const otp = run({ type: 'resolved', res: driveResolve(scheduled('lobby_open')) });
+    expect(reducer(otp, { type: 'lobby', lobbyToken: 'a.b.c', next: 'age' }).step).toEqual({
+      name: 'age',
+    });
   });
 
   it('a done reschedule forgets the link state', () => {
@@ -272,6 +294,37 @@ describe('schedule screens against a fake edge', () => {
     ]);
     // The lobby code keeps D1's body: no purpose.
     expect(edge.calls[1]?.body).toEqual({ token: LINK_TOKEN });
+  });
+
+  // B6-3: while a lobby code is being checked, "Can't make this time?" cannot be pressed, so the answer cannot land
+  // after the candidate has moved to the self-reschedule.
+  it('the manage entry is disabled while a lobby code is being checked', async () => {
+    const held = deferred<Response>();
+    mockFetch({
+      'POST /v1/invite/resolve': () => json(200, driveResolve(scheduled('lobby_open'))),
+      'POST /v1/otp/request': () => json(200, OTP_SENT),
+      'POST /v1/otp/verify': () => held.promise,
+    });
+    app = await mount(<App boot={boot} />);
+    const { container } = app;
+    await click(await waitForButton(container, COPY.otp.send));
+    const input = await waitFor(
+      () => container.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]'),
+      'code input',
+    );
+    expect(buttonByText(container, COPY.manage.entry)?.disabled).toBe(false);
+    await typeInto(input, '123456');
+    await click(await waitForButton(container, COPY.otp.verify));
+    await waitFor(() => buttonByText(container, COPY.otp.verify)?.disabled, 'verify in flight');
+    const entry = buttonByText(container, COPY.manage.entry);
+    expect(entry?.disabled).toBe(true);
+    await click(entry as HTMLElement);
+    expect(h1Text(container)).toBe(COPY.otp.title);
+
+    held.resolve(
+      json(200, { lobbyToken: LOBBY_TOKEN, expiresAt: '2026-12-01T04:46:00.000Z', next: 'age' }),
+    );
+    await waitFor(() => h1Text(container) === COPY.age.title, 'age step');
   });
 
   it('409 outside_start_window keeps the candidate on the rules and says when the test can start', async () => {

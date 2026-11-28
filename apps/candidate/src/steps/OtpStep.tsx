@@ -123,7 +123,9 @@ export function OtpStep(props: Props) {
           <button type="button" className={ui.button} onClick={() => void send()} disabled={busy}>
             {COPY.otp.send}
           </button>
-          {props.onManage === undefined ? null : <ManageEntry onManage={props.onManage} />}
+          {props.onManage === undefined ? null : (
+            <ManageEntry onManage={props.onManage} disabled={busy} />
+          )}
         </div>
       ) : (
         <form onSubmit={(e) => void verify(e)} noValidate>
@@ -158,7 +160,9 @@ export function OtpStep(props: Props) {
             >
               {COPY.otp.resend}
             </button>
-            {props.onManage === undefined ? null : <ManageEntry onManage={props.onManage} />}
+            {props.onManage === undefined ? null : (
+              <ManageEntry onManage={props.onManage} disabled={busy} />
+            )}
           </div>
         </form>
       )}

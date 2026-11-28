@@ -154,6 +154,9 @@ export const reducer = (state: FlowState, action: Action): FlowState => {
       };
     }
     case 'lobby':
+      // A lobby token is taken only on the OTP step that asked for it: a late answer must not pull the candidate
+      // off the self-reschedule they chose meanwhile (B6-3).
+      if (state.step.name !== 'otp') return state;
       return { ...state, lobbyToken: action.lobbyToken, step: afterLogin(action.next) };
     case 'manage':
       // Only a drive invitation with a schedule, never once its drive has closed (lead decision g), and only from
