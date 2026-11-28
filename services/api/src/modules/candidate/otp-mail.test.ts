@@ -1,0 +1,132 @@
+// A drive row's OTP email (R5-22, R5-47; §6.3): the recipient ciphertext is decrypted in memory with the org's
+// contacts key (DevKeyManager here), sent through Messaging v2 (the demo outbox here) and dropped; the outbox keeps
+// the kind, label and body, never the address. Production and an unbuildable key manager fail closed (E18, AT-M2-33).
+// Synthetic data only.
+import { encryptField } from '@trace/pii-crypto';
+import { DevKeyManager } from '@trace/vendors';
+import { describe, expect, it } from 'vitest';
+import { keyManagerFromEnv } from '../candidates/org-keys.js';
+import { messagingFromEnv } from '../messages/messaging-env.js';
+import { fakeOutboxNamespace } from '../outbox/outbox.test-helpers.js';
+import { ORG } from './candidate.test-helpers.js';
+import { createOtpMailer, type OtpMail } from './otp-mail.js';
+
+const ADDRESS = 'cand07@example.test';
+const OUTBOX_ENV = { TRACE_ENV: 'dev', DEMO_OUTBOX: '1', MESSAGING_EMAIL_PROVIDER: 'outbox' };
+
+const world = async () => {
+  const km = new DevKeyManager('dev', { kek: crypto.getRandomValues(new Uint8Array(32)) });
+  const dk = await km.generateDataKey(ORG, 'contacts', { keyVersion: 1 });
+  const emailCt = await encryptField(
+    dk.plaintext,
+    { orgId: ORG, field: 'email', keyVersion: 1 },
+    ADDRESS,
+  );
+  const mail: OtpMail = {
+    orgId: ORG,
+    candidateLabel: 'Candidate 7',
+    purpose: 'lobby',
+    code: '246810',
+    idempotencyKey: 'challenge-7',
+    recipient: { emailCt, keyVersion: 1 },
+    contactsKey: {
+      purpose: 'contacts',
+      keyVersion: 1,
+      kmsKeyRef: dk.kmsKeyRef,
+      wrappedDek: dk.wrapped,
+    },
+  };
+  const ns = fakeOutboxNamespace();
+  return { km, mail, ns };
+};
+
+const code = async (p: Promise<unknown>) => {
+  try {
+    await p;
+    return 'ok';
+  } catch (err) {
+    return err instanceof Error ? err.message : 'non-error';
+  }
+};
+
+describe('createOtpMailer', () => {
+  it.each(['lobby', 'manage'] as const)(
+    'sends the %s copy to the decrypted address; the outbox keeps no address',
+    async (purpose) => {
+      const { km, mail, ns } = await world();
+      const mailer = createOtpMailer({
+        keyManager: () => km,
+        messaging: messagingFromEnv(OUTBOX_ENV, fetch, ns),
+      });
+      await mailer.send({ ...mail, purpose });
+      const entries = ns.stores.get(ORG)?.list() ?? [];
+      expect(entries).toHaveLength(1);
+      expect(entries[0]).toMatchObject({ kind: 'otp', candidateLabel: 'Candidate 7' });
+      expect(entries[0]?.bodyText).toContain('246810');
+      expect(entries[0]?.bodyText).toContain(
+        purpose === 'manage' ? 'change your test time' : 'sign-in code',
+      );
+      expect(JSON.stringify(entries)).not.toContain(ADDRESS);
+    },
+  );
+
+  it('a key of another org, a broken ciphertext or no key manager is unavailable (no plaintext fallback)', async () => {
+    const { km, mail, ns } = await world();
+    const messaging = messagingFromEnv(OUTBOX_ENV, fetch, ns);
+    const mailer = createOtpMailer({ keyManager: () => km, messaging });
+    expect(
+      await code(mailer.send({ ...mail, orgId: '22222222-2222-4222-8222-222222222222' })),
+    ).toBe('unavailable');
+    expect(
+      await code(mailer.send({ ...mail, recipient: { emailCt: 'v1.1.AAAA', keyVersion: 1 } })),
+    ).toBe('unavailable');
+    expect(await code(createOtpMailer({ keyManager: () => null, messaging }).send(mail))).toBe(
+      'unavailable',
+    );
+    expect(ns.stores.get(ORG)?.list() ?? []).toEqual([]);
+  });
+
+  it('production, the switch off, or an unknown provider has no messaging (fail closed)', async () => {
+    const { km, mail, ns } = await world();
+    for (const env of [
+      { ...OUTBOX_ENV, TRACE_ENV: 'production' },
+      { ...OUTBOX_ENV, DEMO_OUTBOX: '0' },
+      { ...OUTBOX_ENV, MESSAGING_EMAIL_PROVIDER: 'carrier' },
+      { ...OUTBOX_ENV, MESSAGING_EMAIL_PROVIDER: 'ses' },
+    ]) {
+      const mailer = createOtpMailer({
+        keyManager: () => km,
+        messaging: messagingFromEnv(env, fetch, ns),
+      });
+      expect(await code(mailer.send(mail))).toBe('unavailable');
+    }
+    expect(ns.stores.size).toBe(0);
+  });
+});
+
+describe('keyManagerFromEnv (AT-M2-33 api half)', () => {
+  const kek = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
+  it('builds the dev key manager in dev', () => {
+    expect(
+      keyManagerFromEnv({
+        TRACE_ENV: 'dev',
+        KEY_MANAGER_PROVIDER: 'dev',
+        KEY_MANAGER_DEV_KEK: kek,
+      }),
+    ).not.toBeNull();
+  });
+  it('production refuses dev; staging with kms and no ARN or credentials fails closed', () => {
+    expect(
+      keyManagerFromEnv({
+        TRACE_ENV: 'production',
+        KEY_MANAGER_PROVIDER: 'dev',
+        KEY_MANAGER_DEV_KEK: kek,
+      }),
+    ).toBeNull();
+    expect(
+      keyManagerFromEnv({ TRACE_ENV: 'staging', KEY_MANAGER_PROVIDER: 'kms', KMS_KEY_ARN: '' }),
+    ).toBeNull();
+    expect(keyManagerFromEnv({ TRACE_ENV: 'dev', KEY_MANAGER_PROVIDER: 'dev' })).toBeNull();
+    expect(keyManagerFromEnv({})).toBeNull();
+  });
+});

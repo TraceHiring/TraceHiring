@@ -4,6 +4,12 @@
 // unset binding returns no title; M1-l).
 // Status moves are conditional updates, so a lost race changes nothing; the invitations guard trigger is the
 // database's own check of every move (L-1, L-12, L-17, L-31, L-32).
+//
+// M2 (specs/m2-scheduling-invites.md R5-47, R5-63, R5-66 a, b, d; §3.3): the window, recipient, portal-slot and
+// self-reschedule reads go through the trace_api DEFINER functions, each bound to private.api_org_id(), so every one
+// of them runs inside `withOrg` only. A drive row has no contact_email (null, R5-17); its recipient is the ciphertext
+// of private.invitation_recipient_ct, decrypted in api memory only. A guard refusal of private.self_reschedule leaves
+// this file as a GuardRefusal carrying the constant guard text (never logged or returned; service.ts maps it).
 import type { ApiDb, SqlTx } from './api-db.js';
 
 export type InvitationStatus =
@@ -24,6 +30,8 @@ export interface ResolvedInvitation {
   sessionId: string | null;
   testVersionId: string;
   expiresAt: string;
+  /** M2: the drive, or null for a D1 row. */
+  driveId: string | null;
 }
 
 export interface InvitationRow {
@@ -35,10 +43,61 @@ export interface InvitationRow {
   startedAt: string | null;
   testVersionId: string;
   candidateLabel: string;
-  contactEmail: string;
+  /** D1 rows only (`@example.test`); null for a drive row (R5-17). */
+  contactEmail: string | null;
   adultConfirmedByInviter: boolean | null;
   adultSelfDeclared: boolean | null;
   expiresAt: string;
+  /** M2: the drive, or null for a D1 row. */
+  driveId: string | null;
+  /** M2 (R5-5, R5-66 a): the longest a grant of this row can live; null until the session id is set. */
+  sessionGrantExp: string | null;
+}
+
+/** private.invitation_window (R5-66 d, Wave 2 lead part): a drive row's window and reschedule facts, ISO strings. */
+export interface InvitationWindow {
+  mode: 'open_window' | 'scheduled';
+  /** Start window from (scheduled: slot start; open window: opens_at). */
+  nb: string;
+  /** Start window until (scheduled: slot start + window; open window: drive end). */
+  na: string;
+  lobbyOpensAt: string;
+  driveEnd: string;
+  driveStatus: 'draft' | 'scheduled' | 'closed' | 'cancelled';
+  deadlineAt: string;
+  selfRescheduleAllowed: boolean;
+  selfReschedulesUsed: number;
+}
+
+/** A drive row's recipient ciphertext (private.invitation_recipient_ct, R5-47). */
+export interface RecipientCiphertext {
+  emailCt: string;
+  keyVersion: number;
+}
+
+/** One stored org key (public.org_keys). */
+export interface StoredOrgKey {
+  purpose: 'contacts' | 'bidx';
+  keyVersion: number;
+  kmsKeyRef: string;
+  wrappedDek: string;
+}
+
+/** One slot the portal may offer (private.portal_slots): availability only, never a count (E25, rule 5). */
+export interface PortalSlotRow {
+  slotId: string;
+  startsAt: string;
+  available: boolean;
+}
+
+/** A `TRACE_GUARD:` refusal of a trace_api DEFINER function: the guard text after the prefix, never shown. */
+export class GuardRefusal extends Error {
+  readonly guard: string;
+  constructor(guard: string) {
+    super('guard_refusal');
+    this.name = 'GuardRefusal';
+    this.guard = guard;
+  }
 }
 
 export interface TestVersionRow {
@@ -85,12 +144,30 @@ export interface OrgStore {
   ): Promise<boolean>;
   /** Sets the set-once self-declared answer; returns the status after the guard ran, or null if already set. */
   declareAdult(id: string, adult: boolean): Promise<InvitationStatus | null>;
-  /** Sets the set-once session id if none; returns whether a row changed. */
-  setSessionId(id: string, sessionId: string): Promise<boolean>;
+  /**
+   * Sets the set-once session id if none; returns whether a row changed. M2 (R5-66 a): a drive row writes its
+   * `session_grant_exp` in the same UPDATE; null (a D1 row) leaves it to the guard's default (R5-41).
+   */
+  setSessionId(id: string, sessionId: string, grantExp?: string | null): Promise<boolean>;
   /** otp_verified -> started with the DO's start time; returns the stored start time, or null if nothing moved. */
   markStarted(id: string, sessionId: string, startedAt: string): Promise<string | null>;
   /** Lazy expiry, only while no session id exists (L-32); returns whether a row changed. */
   markExpired(id: string): Promise<boolean>;
+  /**
+   * M2 (R5-66 a, b): moves a drive row's `session_grant_exp` forward to `exp` in the grant's transaction, only for
+   * `otp_verified|started` with a session id (never for `submitted`); returns whether a row changed.
+   */
+  moveGrantExp(id: string, exp: string): Promise<boolean>;
+  /** M2: private.invitation_window, or null for a D1 row (or a row of another org). */
+  window(id: string): Promise<InvitationWindow | null>;
+  /** M2: private.invitation_recipient_ct, or null for a D1 row. */
+  recipient(id: string): Promise<RecipientCiphertext | null>;
+  /** M2: one org key by purpose and version (null when absent). */
+  orgKey(purpose: 'contacts' | 'bidx', keyVersion: number): Promise<StoredOrgKey | null>;
+  /** M2: private.portal_slots (future open slots of the drive, other than the current one). */
+  portalSlots(id: string): Promise<PortalSlotRow[]>;
+  /** M2: private.self_reschedule; throws GuardRefusal for a guard text, rethrows anything else (40P01 included). */
+  selfReschedule(id: string, toSlotId: string): Promise<void>;
 }
 
 export interface CandidateStore {
@@ -103,8 +180,8 @@ export interface CandidateStore {
 const iso = (col: string) => `to_char(${col} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
 
 export const SQL = {
-  resolve: `select org_id, id, status::text as status, candidate_id, session_id, test_version_id, ${iso('expires_at')} as expires_at from private.resolve_invitation_by_hash($1)`,
-  invitation: `select id, org_id, status::text as status, candidate_id, session_id, ${iso('started_at')} as started_at, test_version_id, candidate_label, contact_email, adult_confirmed_by_inviter, adult_self_declared, ${iso('expires_at')} as expires_at from public.invitations where org_id = $1 and id = $2`,
+  resolve: `select org_id, id, status::text as status, candidate_id, session_id, test_version_id, ${iso('expires_at')} as expires_at, drive_id from private.resolve_invitation_by_hash($1)`,
+  invitation: `select id, org_id, status::text as status, candidate_id, session_id, ${iso('started_at')} as started_at, test_version_id, candidate_label, contact_email, adult_confirmed_by_inviter, adult_self_declared, ${iso('expires_at')} as expires_at, drive_id, ${iso('session_grant_exp')} as session_grant_exp from public.invitations where org_id = $1 and id = $2`,
   testVersion:
     'select id, status::text as status, total_time_seconds, ruleset_version_id, notice_version_id, content_sha256 from public.test_versions where org_id = $1 and id = $2',
   // Fix round 1 #8: the invite page title is the test's name, never read from the package. trace_api holds no SELECT
@@ -119,11 +196,20 @@ export const SQL = {
     'update public.invitations set status = $3::public.invitation_status where org_id = $1 and id = $2 and status::text = any ($4::text[]) returning id',
   declareAdult:
     'update public.invitations set adult_self_declared = $3::boolean where org_id = $1 and id = $2 and adult_self_declared is null returning status::text as status',
+  // A null $4 (a D1 row) leaves session_grant_exp null, so the guard defaults it (R5-41).
   setSessionId:
-    'update public.invitations set session_id = $3::uuid where org_id = $1 and id = $2 and session_id is null returning id',
+    'update public.invitations set session_id = $3::uuid, session_grant_exp = $4::timestamptz where org_id = $1 and id = $2 and session_id is null returning id',
   markStarted: `update public.invitations set status = 'started', started_at = $4::timestamptz where org_id = $1 and id = $2 and session_id = $3::uuid and status = 'otp_verified' returning ${iso('started_at')} as started_at`,
   markExpired:
     "update public.invitations set status = 'expired' where org_id = $1 and id = $2 and session_id is null and status in ('created', 'sent', 'otp_verified') returning id",
+  moveGrantExp:
+    "update public.invitations set session_grant_exp = $3::timestamptz where org_id = $1 and id = $2 and drive_id is not null and session_id is not null and status in ('otp_verified', 'started') and (session_grant_exp is null or session_grant_exp < $3::timestamptz) returning id",
+  window: `select mode::text as mode, ${iso('nb')} as nb, ${iso('na')} as na, ${iso('lobby_opens_at')} as lobby_opens_at, ${iso('drive_end')} as drive_end, drive_status::text as drive_status, ${iso('deadline_at')} as deadline_at, self_reschedule_allowed, self_reschedules_used from private.invitation_window($1::uuid)`,
+  recipient: 'select email_ct, key_version from private.invitation_recipient_ct($1::uuid)',
+  orgKey:
+    'select purpose, key_version, kms_key_ref, wrapped_dek from public.org_keys where org_id = $1 and purpose = $2 and key_version = $3',
+  portalSlots: `select slot_id, ${iso('starts_at')} as starts_at, available from private.portal_slots($1::uuid, $2::uuid)`,
+  selfReschedule: 'select private.self_reschedule($1::uuid, $2::uuid, $3::uuid) as slot_id',
 } as const;
 
 interface RawInvitation {
@@ -135,11 +221,36 @@ interface RawInvitation {
   started_at: string | null;
   test_version_id: string;
   candidate_label: string;
-  contact_email: string;
+  contact_email: string | null;
   adult_confirmed_by_inviter: boolean | null;
   adult_self_declared: boolean | null;
   expires_at: string;
+  drive_id: string | null;
+  session_grant_exp: string | null;
 }
+
+interface RawWindow {
+  mode: InvitationWindow['mode'];
+  nb: string | null;
+  na: string | null;
+  lobby_opens_at: string | null;
+  drive_end: string | null;
+  drive_status: InvitationWindow['driveStatus'];
+  deadline_at: string;
+  self_reschedule_allowed: boolean;
+  self_reschedules_used: number;
+}
+
+const GUARD_PREFIX = 'TRACE_GUARD: ';
+
+/** A postgres.js error's SQLSTATE and message, read structurally (never logged). */
+export const pgError = (err: unknown): { code: string | null; message: string } => {
+  const e = err as { code?: unknown; message?: unknown } | null;
+  return {
+    code: typeof e?.code === 'string' ? e.code : null,
+    message: typeof e?.message === 'string' ? e.message : '',
+  };
+};
 
 /** A text[] literal for ids and enum labels only (each matches [a-z_]+); never user text. */
 const textArray = (values: readonly string[]): string => {
@@ -164,6 +275,8 @@ const orgStore = (tx: SqlTx, orgId: string): OrgStore => ({
       adultConfirmedByInviter: r.adult_confirmed_by_inviter,
       adultSelfDeclared: r.adult_self_declared,
       expiresAt: r.expires_at,
+      driveId: r.drive_id,
+      sessionGrantExp: r.session_grant_exp,
     };
   },
   async testVersion(id) {
@@ -216,8 +329,8 @@ const orgStore = (tx: SqlTx, orgId: string): OrgStore => ({
     const [r] = await tx.query<{ status: InvitationStatus }>(SQL.declareAdult, [orgId, id, adult]);
     return r === undefined ? null : r.status;
   },
-  async setSessionId(id, sessionId) {
-    const rows = await tx.query(SQL.setSessionId, [orgId, id, sessionId]);
+  async setSessionId(id, sessionId, grantExp = null) {
+    const rows = await tx.query(SQL.setSessionId, [orgId, id, sessionId, grantExp]);
     return rows.length === 1;
   },
   async markStarted(id, sessionId, startedAt) {
@@ -233,6 +346,64 @@ const orgStore = (tx: SqlTx, orgId: string): OrgStore => ({
     const rows = await tx.query(SQL.markExpired, [orgId, id]);
     return rows.length === 1;
   },
+  async moveGrantExp(id, exp) {
+    const rows = await tx.query(SQL.moveGrantExp, [orgId, id, exp]);
+    return rows.length === 1;
+  },
+  async window(id) {
+    const [r] = await tx.query<RawWindow>(SQL.window, [id]);
+    if (r === undefined || r.nb === null || r.na === null || r.lobby_opens_at === null) return null;
+    if (r.drive_end === null) return null;
+    return {
+      mode: r.mode,
+      nb: r.nb,
+      na: r.na,
+      lobbyOpensAt: r.lobby_opens_at,
+      driveEnd: r.drive_end,
+      driveStatus: r.drive_status,
+      deadlineAt: r.deadline_at,
+      selfRescheduleAllowed: r.self_reschedule_allowed,
+      selfReschedulesUsed: Number(r.self_reschedules_used),
+    };
+  },
+  async recipient(id) {
+    const [r] = await tx.query<{ email_ct: string; key_version: number }>(SQL.recipient, [id]);
+    return r === undefined ? null : { emailCt: r.email_ct, keyVersion: Number(r.key_version) };
+  },
+  async orgKey(purpose, keyVersion) {
+    const [r] = await tx.query<{
+      purpose: StoredOrgKey['purpose'];
+      key_version: number;
+      kms_key_ref: string;
+      wrapped_dek: string;
+    }>(SQL.orgKey, [orgId, purpose, keyVersion]);
+    return r === undefined
+      ? null
+      : {
+          purpose: r.purpose,
+          keyVersion: Number(r.key_version),
+          kmsKeyRef: r.kms_key_ref,
+          wrappedDek: r.wrapped_dek,
+        };
+  },
+  async portalSlots(id) {
+    const rows = await tx.query<{ slot_id: string; starts_at: string; available: boolean }>(
+      SQL.portalSlots,
+      [orgId, id],
+    );
+    return rows.map((r) => ({ slotId: r.slot_id, startsAt: r.starts_at, available: r.available }));
+  },
+  async selfReschedule(id, toSlotId) {
+    try {
+      await tx.query(SQL.selfReschedule, [orgId, id, toSlotId]);
+    } catch (err) {
+      const { code, message } = pgError(err);
+      if (code === '42501' && message.startsWith(GUARD_PREFIX)) {
+        throw new GuardRefusal(message.slice(GUARD_PREFIX.length));
+      }
+      throw err;
+    }
+  },
 });
 
 export const createSqlCandidateStore = (db: ApiDb): CandidateStore => ({
@@ -246,6 +417,7 @@ export const createSqlCandidateStore = (db: ApiDb): CandidateStore => ({
         session_id: string | null;
         test_version_id: string;
         expires_at: string;
+        drive_id: string | null;
       }>(SQL.resolve, [hash]);
       if (r === undefined) return null;
       return {
@@ -256,6 +428,7 @@ export const createSqlCandidateStore = (db: ApiDb): CandidateStore => ({
         sessionId: r.session_id,
         testVersionId: r.test_version_id,
         expiresAt: r.expires_at,
+        driveId: r.drive_id,
       };
     });
   },
