@@ -2,6 +2,12 @@
 // - The limiter spaces sends of one (org, channel) at the rate the channel's adapter declares (SES 1/s in the sandbox or
 //   the configured account rate, load-sim 50/s): `reserve` books the next free slot and returns how long to wait before
 //   sending. It lives per isolate (concurrent consumers in one isolate share it), bounded in size, oldest key first out.
+//   ASSUMPTION (B3-SR-5, DB-B3-9): the declared rate is the real per-org rate only while one consumer invocation runs at
+//   a time. Cloudflare Queues may scale a consumer across isolates, and with N of them the combined rate is N times the
+//   declared one (the excess comes back as `throttled`, which costs one of the 8 attempts). The lead pins
+//   "max_concurrency": 1 on every trace-messages-<env> consumer in workers/jobs/wrangler.jsonc (asserted in
+//   scripts/test/wrangler-bindings.test.mjs), which makes this limiter the global one; a Durable Object keyed by
+//   (org, channel) replaces it if one invocation ever cannot carry the load (DC-M2-3 measures it).
 // - A transient failure retries through the Queue with an exponential delay; the sum of every delay stays well under the
 //   15-minute reclaim of private.claim_due_messages, so a retried message is not reclaimed while it waits.
 
