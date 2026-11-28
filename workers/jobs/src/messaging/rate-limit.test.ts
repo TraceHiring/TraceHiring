@@ -3,7 +3,7 @@
 // whose total stays under the 15-minute reclaim; the eighth failure ends the message `failed`.
 import { MessagingSendError } from '@trace/vendors';
 import { describe, expect, it } from 'vitest';
-import { createMessagesConsumer, handleMessage } from './consumer.js';
+import { MAX_SEND_WAIT_MS, createMessagesConsumer, handleMessage } from './consumer.js';
 import {
   CTX,
   ENV,
@@ -68,7 +68,87 @@ describe('createSendRateLimiter', () => {
   });
 });
 
+describe('a capped reservation (SEC-B3-2)', () => {
+  it('books only within the cap; a longer wait is returned and books nothing', () => {
+    const t = 1_000_000;
+    const l = createSendRateLimiter(() => t);
+    expect(l.reserve(ORG, 'email', 1, 1500)).toBe(0);
+    expect(l.reserve(ORG, 'email', 1, 1500)).toBe(1000);
+    expect(l.reserve(ORG, 'email', 1, 1500)).toBe(2000);
+    // The refused one booked nothing: the next free slot is still 2 s out.
+    expect(l.reserve(ORG, 'email', 1)).toBe(2000);
+    expect(l.reserve(ORG, 'email', 1)).toBe(3000);
+  });
+});
+
 describe('the consumer waits for its send slot', () => {
+  it('SEC-B3-2: waits before the rotation, so a claim lost in the wait rotates and sends nothing', async () => {
+    const w = await world();
+    const sender = scriptedSender([], 1);
+    const rotationsAtSleep: number[] = [];
+    const deps = depsOf(w, {
+      messaging: sender,
+      sleep: async () => {
+        rotationsAtSleep.push(w.calls.filter((c) => c === 'rotate').length);
+        // The cron reclaims the second message while it waits.
+        b.claimId = '5d0c6a52-41f3-4b8e-9c27-1e6f0a3b7d96';
+      },
+    });
+    const a = plan(w, { idempotencyKey: `${INVITATION}:invite:a` });
+    const b = plan(w, { idempotencyKey: `${INVITATION}:invite:b` });
+    expect((await handleMessage(claim(w, a), 1, deps)).outcome).toBe('sent');
+    const bodyB = claim(w, b);
+    expect((await handleMessage(bodyB, 1, deps)).outcome).toBe('claim_lost');
+    // The second message slept with only the first message's rotation done, then rotated nothing.
+    expect(rotationsAtSleep).toEqual([1]);
+    expect(w.calls.filter((c) => c === 'rotate')).toHaveLength(2);
+    expect(w.invitations.get(INVITATION)!.tokenVersion).toBe(2);
+    expect(sender.attempts).toHaveLength(1);
+  });
+
+  it('SEC-B3-2: a wait over the cap retries after it, with no rotation, send or recorded failure', async () => {
+    const w = await world();
+    const m = plan(w);
+    const caps: (number | undefined)[] = [];
+    const sender = scriptedSender();
+    const deps = depsOf(w, {
+      messaging: sender,
+      limiter: {
+        reserve: (_org, _channel, _rate, maxWaitMs) => {
+          caps.push(maxWaitMs);
+          return MAX_SEND_WAIT_MS + 14_500;
+        },
+      },
+      sleep: async () => {
+        throw new Error('no sleep over the cap');
+      },
+    });
+    expect(await handleMessage(claim(w, m), 1, deps)).toEqual({
+      action: 'retry',
+      delaySeconds: Math.ceil((MAX_SEND_WAIT_MS + 14_500) / 1000),
+      outcome: 'rate_deferred',
+    });
+    expect(caps).toEqual([MAX_SEND_WAIT_MS]);
+    expect(w.calls).not.toContain('rotate');
+    expect(w.calls).not.toContain('record_failure');
+    expect(sender.attempts).toHaveLength(0);
+    expect(m.attempts).toBe(0);
+    expect(m.status).toBe('queued');
+  });
+
+  it('SEC-B3-2: on the queue’s last delivery a wait over the cap acks and leaves the row to the reclaim', async () => {
+    const w = await world();
+    const m = plan(w);
+    const deps = depsOf(w, { limiter: { reserve: () => MAX_SEND_WAIT_MS + 1 } });
+    expect(await handleMessage(claim(w, m), FINAL_ATTEMPT, deps)).toEqual({
+      action: 'ack',
+      outcome: 'deferred_to_reclaim',
+    });
+    expect(m.status).toBe('queued');
+    expect(m.attempts).toBe(0);
+    expect(w.calls).not.toContain('rotate');
+  });
+
   it('sleeps for the reserved slot before each send at 1 per second', async () => {
     const w = await world();
     const slept: number[] = [];

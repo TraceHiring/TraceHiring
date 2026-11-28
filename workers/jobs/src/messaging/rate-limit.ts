@@ -21,9 +21,10 @@ export const retryDelaySeconds = (attempt: number): number => {
 export interface SendRateLimiter {
   /**
    * Books the next send of (org, channel) at `ratePerSecond` and returns the milliseconds to wait before it (0 when the
-   * slot is free now). A rate that is not a positive number books nothing (the send then fails on its own).
+   * slot is free now). A rate that is not a positive number books nothing (the send then fails on its own). With
+   * `maxWaitMs`, a wait longer than it books nothing and is returned as is, so the caller can defer (SEC-B3-2).
    */
-  reserve(orgId: string, channel: string, ratePerSecond: number): number;
+  reserve(orgId: string, channel: string, ratePerSecond: number, maxWaitMs?: number): number;
 }
 
 export const RATE_LIMIT_MAX_KEYS = 10_000;
@@ -34,7 +35,7 @@ export const createSendRateLimiter = (
 ): SendRateLimiter => {
   const next = new Map<string, number>();
   return {
-    reserve: (orgId, channel, ratePerSecond) => {
+    reserve: (orgId, channel, ratePerSecond, maxWaitMs = Infinity) => {
       if (
         typeof ratePerSecond !== 'number' ||
         !Number.isFinite(ratePerSecond) ||
@@ -45,6 +46,7 @@ export const createSendRateLimiter = (
       const key = `${orgId}:${channel}`;
       const t = now();
       const slot = Math.max(t, next.get(key) ?? t);
+      if (slot - t > maxWaitMs) return slot - t;
       next.delete(key);
       while (next.size >= maxKeys) {
         const oldest = next.keys().next();

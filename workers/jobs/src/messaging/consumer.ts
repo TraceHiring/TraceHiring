@@ -8,10 +8,13 @@
 //      candidate app origin: `provider_unavailable`, not final (lead decisions b, d); nothing is sent.
 //   4. The template (its id must be the planned one), the org's contacts key(s), unwrap (cached ≤ 300 s), decrypt the
 //      name and the email in memory.
-//   5. invite / reschedule only: a fresh 256-bit link token; render; rotate_link_for_send with its SHA-256 under the
-//      claim (only the latest link works, R2-4, R3-6). A refused rotation for a lost claim acks without a send.
-//   6. Wait for the (org, channel) send slot, send with idempotency key `${idempotency_key}:${claim_id}` and the message
-//      id as outboundMessageId, then record_send. false (claim lost) acks. Once the provider accepted, nothing rotates
+//   5. invite / reschedule only: a fresh 256-bit link token; render (in memory).
+//   6. Wait for the (org, channel) send slot (≤ MAX_SEND_WAIT_MS; a longer wait books nothing and defers through the
+//      Queue, SEC-B3-2).
+//   7. invite / reschedule only: rotate_link_for_send with the token's SHA-256 under the claim, after the wait (only
+//      the latest link works, R2-4, R3-6). A refused rotation for a lost claim acks without a send.
+//   8. Send with idempotency key `${idempotency_key}:${claim_id}` and the message id as outboundMessageId, then
+//      record_send. false (claim lost) acks. Once the provider accepted, nothing rotates
 //      or sends again for this claim: a record_send error is retried in process (RECORD_SEND_RETRY_MS), then acked as
 //      `record_send_lost` (B3-SR-3, DB-B3-2, SEC-B3-3).
 // Failures go through record_send_failure with a code from its list: retry (Queue, with backoff) only when it returns
@@ -56,6 +59,15 @@ export const BATCH_CONCURRENCY = 4;
 
 /** The in-process waits before each retry of record_send after an accepted send (B3-SR-3): four tries at most. */
 export const RECORD_SEND_RETRY_MS: readonly number[] = [250, 500, 1000];
+
+/**
+ * The longest in-process wait for a send slot (SEC-B3-2); a longer one defers through the Queue. Far under the
+ * 15-minute reclaim, and short next to a Worker invocation.
+ */
+export const MAX_SEND_WAIT_MS = 30_000;
+
+/** Cloudflare Queues' longest retry delay (12 hours). */
+export const QUEUE_MAX_DELAY_SECONDS = 43_200;
 
 /** The Queue delay for a message whose (id, claim) is already being handled in this isolate. */
 export const IN_FLIGHT_RETRY_SECONDS = 30;
@@ -304,7 +316,7 @@ export const handleMessage = async (
     return fail('crypto_unavailable', true);
   }
 
-  // 5. Token, render, rotate.
+  // 5. Token and render, in memory.
   let token: LinkToken | null = null;
   let rendered: ReturnType<typeof renderMessage>;
   try {
@@ -328,6 +340,28 @@ export const handleMessage = async (
     });
     return fail('render_failed', true);
   }
+
+  // 6. The (org, channel) send slot comes before the rotation (SEC-B3-2): the rotation's claim compare-and-set then
+  //    runs after the wait, so a claim lost while waiting rotates and sends nothing. A wait over the cap books nothing
+  //    and defers through the Queue (no failure recorded); on the last delivery the 15-minute reclaim takes it.
+  const wait = deps.limiter.reserve(
+    orgId,
+    ctx.channel,
+    deps.messaging.sendRatePerSecond(ctx.channel),
+    MAX_SEND_WAIT_MS,
+  );
+  if (wait > MAX_SEND_WAIT_MS) {
+    log.info('messaging.rate_deferred', { outboundId: id, waitMs: Math.ceil(wait), attempt });
+    if (attempt >= FINAL_ATTEMPT) return ack('deferred_to_reclaim');
+    return {
+      action: 'retry',
+      delaySeconds: Math.min(Math.ceil(wait / 1000), QUEUE_MAX_DELAY_SECONDS),
+      outcome: 'rate_deferred',
+    };
+  }
+  if (wait > 0) await deps.sleep(wait);
+
+  // 7. invite / reschedule: rotate under the claim, so only the link about to be sent works.
   if (token !== null) {
     const hash = token.hash;
     try {
@@ -343,13 +377,7 @@ export const handleMessage = async (
     }
   }
 
-  // 6. Send at the (org, channel) rate, then record.
-  const wait = deps.limiter.reserve(
-    orgId,
-    ctx.channel,
-    deps.messaging.sendRatePerSecond(ctx.channel),
-  );
-  if (wait > 0) await deps.sleep(wait);
+  // 8. Send, then record.
   let result: SendResultV2;
   try {
     result = await deps.messaging.send({
@@ -408,6 +436,7 @@ export const outcomeBucket = (outcome: string): string => {
   if (outcome === 'invalid') return 'invalid';
   if (outcome === 'in_flight') return 'inFlight';
   if (outcome === 'failure_unrecorded') return 'unrecorded';
+  if (outcome === 'rate_deferred' || outcome === 'deferred_to_reclaim') return 'deferred';
   // R4-7's duplicate-send input: a send the provider accepted that could not be recorded.
   if (outcome === 'record_send_lost') return 'recordSendLost';
   return 'unsettled';
