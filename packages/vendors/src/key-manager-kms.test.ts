@@ -222,11 +222,13 @@ describe('AwsKmsKeyManager: failure modes (E18, AT-M2-33)', () => {
     const km = new AwsKmsKeyManager(options());
     const dk = await km.generateDataKey(ORG_A, 'contacts');
     kms.down = true;
-    for (const p of [
-      km.generateDataKey(ORG_A, 'contacts'),
-      km.unwrap(ORG_A, 'contacts', dk.wrapped, KEY_ARN, 1),
+    // Thunks, not promises: each call starts only when awaited, so no rejection waits unhandled (a flaky
+    // PromiseRejectionHandledWarning in the serial gate, 2026-11-28).
+    for (const call of [
+      () => km.generateDataKey(ORG_A, 'contacts'),
+      () => km.unwrap(ORG_A, 'contacts', dk.wrapped, KEY_ARN, 1),
     ]) {
-      const e = await keyError(p);
+      const e = await keyError(call());
       expect(e.code).toBe('kms_unavailable');
       expect(e.retryable).toBe(true);
       expect(e.message).toBe('key manager: kms_unavailable');
