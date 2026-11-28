@@ -11,7 +11,9 @@
 //   5. invite / reschedule only: a fresh 256-bit link token; render; rotate_link_for_send with its SHA-256 under the
 //      claim (only the latest link works, R2-4, R3-6). A refused rotation for a lost claim acks without a send.
 //   6. Wait for the (org, channel) send slot, send with idempotency key `${idempotency_key}:${claim_id}` and the message
-//      id as outboundMessageId, then record_send. false (claim lost) acks.
+//      id as outboundMessageId, then record_send. false (claim lost) acks. Once the provider accepted, nothing rotates
+//      or sends again for this claim: a record_send error is retried in process (RECORD_SEND_RETRY_MS), then acked as
+//      `record_send_lost` (B3-SR-3, DB-B3-2, SEC-B3-3).
 // Failures go through record_send_failure with a code from its list: retry (Queue, with backoff) only when it returns
 // 'queued'; ack on 'failed' or null (lead decision f). A permanent error, or the queue's last delivery, is final. A
 // transient database error before the send retries while the Queue has deliveries left; a deterministic one (a row of
@@ -51,6 +53,9 @@ export const MESSAGING_JOB_ERROR = 'messaging_job_error';
 
 /** Messages of one batch handled at once (a Worker invocation holds at most six open connections). */
 export const BATCH_CONCURRENCY = 4;
+
+/** The in-process waits before each retry of record_send after an accepted send (B3-SR-3): four tries at most. */
+export const RECORD_SEND_RETRY_MS: readonly number[] = [250, 500, 1000];
 
 /** The Queue delay for a message whose (id, claim) is already being handled in this isolate. */
 export const IN_FLIGHT_RETRY_SECONDS = 30;
@@ -362,15 +367,29 @@ export const handleMessage = async (
     const { code, permanent } = sendErrorOf(err);
     return fail(code, permanent);
   }
-  let recorded: boolean;
-  try {
-    recorded = await db.run(orgId, (s) =>
-      s.recordSend(id, claimId, result.provider, result.providerMessageId),
-    );
-  } catch (err) {
-    // Never through dbError: the provider accepted the message, so it is not recorded as failed.
-    logDbError('record_send', err);
-    return retry(attempt, 'db_error');
+  // The provider accepted the message: from here nothing goes back through rotate and send for this claim (a second
+  // rotation would kill the link just emailed, and a second send would duplicate it; B3-SR-3, DB-B3-2, SEC-B3-3).
+  // record_send is retried in process with the result in hand; if it still fails the message is acked as lost.
+  let recorded: boolean | null = null;
+  for (let i = 0; recorded === null; i += 1) {
+    try {
+      recorded = await db.run(orgId, (s) =>
+        s.recordSend(id, claimId, result.provider, result.providerMessageId),
+      );
+    } catch (err) {
+      const delay = RECORD_SEND_RETRY_MS[i];
+      if (deterministicDbError(err) || delay === undefined) {
+        log.error('messaging.record_send_lost', {
+          outboundId: id,
+          sqlstate: sqlStateOf(err) ?? 'none',
+          tries: i + 1,
+          attempt,
+        });
+        report();
+        return ack('record_send_lost');
+      }
+      await deps.sleep(delay);
+    }
   }
   if (!recorded) {
     log.warn('messaging.claim_lost', { outboundId: id, step: 'record_send' });
@@ -389,6 +408,8 @@ export const outcomeBucket = (outcome: string): string => {
   if (outcome === 'invalid') return 'invalid';
   if (outcome === 'in_flight') return 'inFlight';
   if (outcome === 'failure_unrecorded') return 'unrecorded';
+  // R4-7's duplicate-send input: a send the provider accepted that could not be recorded.
+  if (outcome === 'record_send_lost') return 'recordSendLost';
   return 'unsettled';
 };
 

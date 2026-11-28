@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import {
   BATCH_CONCURRENCY,
   IN_FLIGHT_RETRY_SECONDS,
+  RECORD_SEND_RETRY_MS,
   createMessagesConsumer,
   handleMessage,
 } from './consumer.js';
@@ -21,14 +22,16 @@ import {
   claim,
   claimDue,
   depsOf,
+  fakeDb,
   fakeMessage,
   plan,
   scriptedSender,
   world,
+  type FakeWorld,
 } from './fakes.test-helpers.js';
 import { sha256Hex } from './link-token.js';
 import { FINAL_ATTEMPT } from './rate-limit.js';
-import { MESSAGING_BAD_ROW } from './store.js';
+import { MESSAGING_BAD_ROW, type MessagingDb } from './store.js';
 
 describe('handleMessage: the happy paths', () => {
   it('sends an invite: rotated link under the claim, idempotency key with the claim, message id, then sent', async () => {
@@ -320,6 +323,89 @@ describe('handleMessage: database errors and lost claims', () => {
       depsOf(w, { messaging: scriptedSender([new MessagingSendError('provider_unavailable')]) }),
     );
     expect(permanent).toEqual({ action: 'ack', outcome: 'failure_unrecorded' });
+  });
+
+  /** A db whose record_send throws `err` the first `times` calls. */
+  const recordSendFailing = (w: FakeWorld, times: number, err: Error): MessagingDb => {
+    const db = fakeDb(w);
+    let n = 0;
+    return {
+      run: (orgId, fn) =>
+        db.run(orgId, (s) =>
+          fn({
+            ...s,
+            recordSend: async (...args) => {
+              if (n < times) {
+                n += 1;
+                w.calls.push('record_send');
+                throw err;
+              }
+              return s.recordSend(...args);
+            },
+          }),
+        ),
+    };
+  };
+
+  it('B3-SR-3, DB-B3-2, SEC-B3-3: a transient record_send error after an accepted send is retried in process: one send, one rotation, the emailed link works', async () => {
+    const w = await world();
+    const m = plan(w);
+    const sender = scriptedSender();
+    const slept: number[] = [];
+    const deps = depsOf(w, {
+      db: recordSendFailing(w, 1, sqlError('08006')),
+      messaging: sender,
+      sleep: async (ms) => void slept.push(ms),
+    });
+    expect(await handleMessage(claim(w, m), 1, deps)).toEqual({ action: 'ack', outcome: 'sent' });
+    expect(sender.attempts).toHaveLength(1);
+    expect(w.calls.filter((c) => c === 'rotate')).toHaveLength(1);
+    expect(w.calls.filter((c) => c === 'record_send')).toHaveLength(2);
+    expect(slept).toEqual([RECORD_SEND_RETRY_MS[0]]);
+    const token = /\/i#([A-Za-z0-9_-]{43})/.exec(sender.sent[0]!.bodyText)?.[1];
+    expect(w.invitations.get(INVITATION)!.linkTokenHash).toBe(await sha256Hex(token!));
+    expect(m.status).toBe('sent');
+  });
+
+  it('B3-SR-3, DB-B3-2: a record_send that keeps failing acks as record_send_lost; never a second send or rotation', async () => {
+    const w = await world();
+    const m = plan(w);
+    const sender = scriptedSender();
+    const slept: number[] = [];
+    const reports: unknown[] = [];
+    const deps = depsOf(w, {
+      db: recordSendFailing(w, 99, sqlError('08006')),
+      messaging: sender,
+      sleep: async (ms) => void slept.push(ms),
+      reporter: { capture: (e) => reports.push(e) },
+    });
+    expect(await handleMessage(claim(w, m), 1, deps)).toEqual({
+      action: 'ack',
+      outcome: 'record_send_lost',
+    });
+    expect(sender.attempts).toHaveLength(1);
+    expect(w.calls.filter((c) => c === 'rotate')).toHaveLength(1);
+    expect(w.calls.filter((c) => c === 'record_send')).toHaveLength(
+      RECORD_SEND_RETRY_MS.length + 1,
+    );
+    expect(slept).toEqual([...RECORD_SEND_RETRY_MS]);
+    expect(deps.lines.join('\n')).toMatch(
+      /"event":"messaging.record_send_lost".*"sqlstate":"08006"/,
+    );
+    expect(reports.length).toBeGreaterThan(0);
+    // Never recorded as failed: the provider accepted it.
+    expect(m.status).toBe('queued');
+    expect(w.calls).not.toContain('record_failure');
+  });
+
+  it('B3-SR-3: a deterministic record_send error is not retried in process and never resends', async () => {
+    const w = await world();
+    const m = plan(w);
+    const sender = scriptedSender();
+    const deps = depsOf(w, { db: recordSendFailing(w, 99, sqlError('22023')), messaging: sender });
+    expect((await handleMessage(claim(w, m), 1, deps)).outcome).toBe('record_send_lost');
+    expect(w.calls.filter((c) => c === 'record_send')).toHaveLength(1);
+    expect(sender.attempts).toHaveLength(1);
   });
 
   it('a rotation refused for a lost claim acks without a send', async () => {
