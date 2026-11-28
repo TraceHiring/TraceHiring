@@ -19,6 +19,7 @@ import {
   merge,
   ORG,
   ORG_B,
+  sessionId,
   TEST,
   TEST_2,
   uuidOf,
@@ -247,6 +248,39 @@ describe('reviewer queue pages (submitted_at desc, report_id asc; R5-64 g)', () 
     expect(ids).toHaveLength(150);
     expect(ids).toEqual([...ids].sort());
     expect(pages[0]).toHaveLength(QUEUE_PAGE);
+  });
+
+  it('sessions with no report visible to the caller never shorten a page or end the queue early (DB-B2-6)', async () => {
+    // The 200 newest sessions have no visible report (a reports-vs-sessions RLS difference), then every other one.
+    const t = merge(baseTables(), ...many(1, 600));
+    const hidden = (n: number) => n > 400 || (n > 100 && n % 2 === 0);
+    const hiddenSessions = new Set(
+      Array.from({ length: 600 }, (_, i) => i + 1)
+        .filter(hidden)
+        .map(sessionId),
+    );
+    t.reports = (t.reports ?? []).filter((r) => !hiddenSessions.has(String(r.session_id)));
+    const visible = t.reports.length;
+    expect(visible).toBe(250);
+    const { deps } = fakeDeps(t);
+    const { pages, nexts } = await walk(deps, queueUrl, queue);
+    const all = pages.flat();
+    expect(all).toHaveLength(visible);
+    expect(new Set(all.map((r) => r.reportId)).size).toBe(visible);
+    const expected = [...all].sort(
+      (a, b) =>
+        Date.parse(b.submittedAt) - Date.parse(a.submittedAt) || (a.reportId < b.reportId ? -1 : 1),
+    );
+    expect(all.map((r) => r.reportId)).toEqual(expected.map((r) => r.reportId));
+    expect(pages.slice(0, -1).every((p) => p.length === QUEUE_PAGE)).toBe(true);
+    expect(nexts.at(-1)).toBeNull();
+
+    // No visible report at all: an empty last page, not a 503 and not a dangling cursor.
+    const none = merge(baseTables(), ...many(1, 300));
+    none.reports = [];
+    const empty = await walk(fakeDeps(none).deps, queueUrl, queue);
+    expect(empty.pages).toEqual([[]]);
+    expect(empty.nexts).toEqual([null]);
   });
 
   it('a malformed queue cursor is 400', async () => {
