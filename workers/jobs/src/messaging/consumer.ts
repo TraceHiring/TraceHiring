@@ -20,7 +20,9 @@
 //      or sends again for this claim: a record_send error is retried in process (RECORD_SEND_RETRY_MS), then acked as
 //      `record_send_lost` (B3-SR-3, DB-B3-2, SEC-B3-3).
 // Failures go through record_send_failure with a code from its list: retry (Queue, with backoff) only when it returns
-// 'queued'; ack on 'failed' or null (lead decision f). A permanent error, or the queue's last delivery, is final. A
+// 'queued'; ack on 'failed' or null (lead decision f). A permanent error, or the row's own 8th recorded attempt, is final
+// (NEW-B3-1: rate deferrals use Queue deliveries but no attempt); a non-final failure on the Queue's last delivery is
+// recorded and acked, and the 15-minute reclaim owns the row. A
 // transient database error before the send retries while the Queue has deliveries left; a deterministic one (a row of
 // an unexpected shape, 22023, 42501) or the last delivery records final `unknown`, and when even that fails the message
 // is acked with a constant `failure_unrecorded` log (B3-SR-2, DB-B3-6). Nothing decrypted, no token, subject, body or
@@ -207,12 +209,16 @@ export const handleMessage = async (
     });
     return ack('failure_unrecorded');
   };
+  /** The row's recorded attempts (known once send_context has read it). */
+  let dbAttempts = 0;
   const fail = async (
     code: SendErrorCode,
     permanent: boolean,
     afterDbError = false,
   ): Promise<Settlement> => {
-    const final = permanent || attempt >= FINAL_ATTEMPT;
+    // NEW-B3-1: final on a permanent error or the row's own 8th recorded attempt. The Queue's delivery count also
+    // includes rate deferrals, so it never ends a message by itself.
+    const final = permanent || dbAttempts + 1 >= FINAL_ATTEMPT;
     let status: 'queued' | 'failed' | null;
     try {
       status = await db.run(orgId, (s) => s.recordSendFailure(id, claimId, code, final));
@@ -230,7 +236,10 @@ export const handleMessage = async (
       attempt,
       status: status ?? 'claim_lost',
     });
-    return status === 'queued' ? retry(attempt, `retry_${code}`) : ack(`failed_${code}`);
+    if (status !== 'queued') return ack(`failed_${code}`);
+    // The Queue's last delivery cannot retry: the failure is recorded and the 15-minute reclaim owns the row.
+    if (attempt >= FINAL_ATTEMPT) return ack('deferred_to_reclaim');
+    return retry(attempt, `retry_${code}`);
   };
   /**
    * A database error before anything was sent (B3-SR-2, DB-B3-6). A transient one retries through the Queue while it has
@@ -254,6 +263,7 @@ export const handleMessage = async (
     log.info('messaging.claim_lost', { outboundId: id, step: 'send_context' });
     return ack('claim_lost');
   }
+  dbAttempts = ctx.attempts;
 
   // 2. A closed invitation gets nothing (a reminder after a start, a revoke or an expiry).
   if (!OPEN_INVITATION_STATES.includes(ctx.invitationStatus))
