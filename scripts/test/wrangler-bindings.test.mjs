@@ -139,6 +139,15 @@ const EXPECTED = {
   },
 };
 
+/**
+ * Amended decision (d) (build-notes 2026-11-28): the jobs candidate origin per env. An https origin everywhere;
+ * dev also accepts http://localhost:<port> and http://127.0.0.1:<port> (loopback only) for the local loadsim run.
+ */
+const JOBS_CANDIDATE_ORIGIN = {
+  dev: /^(https:\/\/[a-z0-9.-]+(:[0-9]{1,5})?|http:\/\/(localhost|127\.0\.0\.1):[0-9]{1,5})$/,
+  staging: /^https:\/\/[a-z0-9.-]+(:[0-9]{1,5})?$/,
+};
+
 /** ADR-032: the LINK_LIMITER namespace id per env (unique, so dev and staging never share counters). */
 const NAMESPACE = { dev: '1101', staging: '1102' };
 /** M1 R5-56 g: the LIBRARY_LIMITER namespace id per env (unique across Workers and envs). */
@@ -395,9 +404,48 @@ describe('cross-Worker wiring', () => {
     for (const env of ENVS) {
       const origin = block('jobs', env).vars.CANDIDATE_APP_ORIGIN;
       expect(origin, env).toBe(block('api', env).vars.CANDIDATE_APP_ORIGIN);
-      expect(origin, env).toMatch(/^https?:\/\/[a-z0-9.-]+(:[0-9]{1,5})?$/);
+      expect(origin, env).toMatch(JOBS_CANDIDATE_ORIGIN[env]);
     }
     expect(CONFIGS.jobs.vars?.CANDIDATE_APP_ORIGIN).toBeUndefined();
+  });
+
+  // Amended decision (d) (build-notes 2026-11-28; SEC-W2L-1, W2L-1, DB-3): https everywhere; loopback http with a
+  // port only in dev, so a staging invite link is never plain http.
+  it('jobs CANDIDATE_APP_ORIGIN is https in staging and https or loopback http in dev (amended decision d)', () => {
+    expect(block('jobs', 'staging').vars.CANDIDATE_APP_ORIGIN).toMatch(/^https:\/\//);
+    for (const env of ENVS) {
+      expect(block('jobs', env).vars.CANDIDATE_APP_ORIGIN, env).toMatch(JOBS_CANDIDATE_ORIGIN[env]);
+    }
+  });
+
+  it('the jobs origin rule refuses http outside dev loopback (amended decision d)', () => {
+    for (const ok of [
+      'http://localhost:5173',
+      'http://127.0.0.1:8788',
+      'https://trace-candidate-dev.pages.dev',
+    ]) {
+      expect(ok).toMatch(JOBS_CANDIDATE_ORIGIN.dev);
+    }
+    expect('https://trace-candidate-staging.pages.dev').toMatch(JOBS_CANDIDATE_ORIGIN.staging);
+    for (const bad of [
+      'http://localhost:5173',
+      'http://127.0.0.1:5173',
+      'http://trace-candidate-staging.pages.dev',
+    ]) {
+      expect(bad).not.toMatch(JOBS_CANDIDATE_ORIGIN.staging);
+    }
+    for (const bad of [
+      'http://localhost',
+      'http://127.0.0.1',
+      'http://example.test:5173',
+      'http://127.0.0.2:5173',
+      'http://localhost.example.test:5173',
+      'http://[::1]:5173',
+      'http://localhost:5173/i',
+      'https://localhost:5173/',
+    ]) {
+      expect(bad).not.toMatch(JOBS_CANDIDATE_ORIGIN.dev);
+    }
   });
 
   it('api keeps DEMO_OUTBOX off the production value and sets TRACE_ENV per env', () => {

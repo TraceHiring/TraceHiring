@@ -184,6 +184,28 @@ select is((select proargnames::text || '|' || pg_catalog.pg_get_function_result(
 select is((select prosecdef::text || '|' || provolatile::text || '|' || coalesce(array_to_string(proconfig, ','), '') from pg_proc where oid = 'private.invitation_window(uuid)'::regprocedure), 'true|s|search_path=""', 'Wave 2: still a STABLE SECURITY DEFINER function with search_path pinned');
 select is((select w.drive_status::text || '|' || (w.deadline_at = d.deadline_at)::text || '|' || w.self_reschedule_allowed::text || '|' || w.self_reschedules_used from private.invitation_window(pg_temp.id('i1')) as w cross join pg_temp.w2_drives as d where d.id = pg_temp.id('ds')), 'scheduled|true|true|0', 'Wave 2: a scheduled row reads its drive''s status, deadline and reschedule switch and its own counter');
 select is((select w.drive_status::text || '|' || (w.deadline_at = d.deadline_at)::text || '|' || (w.self_reschedule_allowed = d.self_reschedule_allowed)::text from private.invitation_window(pg_temp.id('w1')) as w cross join pg_temp.w2_drives as d where d.id = pg_temp.id('dw')), 'scheduled|true|true', 'Wave 2: an open-window row reads the same drive columns');
+-- Fix round 1 (DB-7, W2L-3): every new column with a non-default value. Drive dx (scheduled mode, deadline +45 days)
+-- has its self-reschedule switch turned off and is then closed by the recruiter (the drives guard allows the switch
+-- while scheduled and scheduled -> closed); iy on drive dr has used its one self-reschedule through
+-- private.self_reschedule as trace_api (the guard's only path to self_reschedules_used = 1), from r1 to r2.
+select pg_temp.drive('dx', 'ta', 'scheduled');
+select pg_temp.slot('x1', 'dx', 50, 5);
+update public.drives set status = 'scheduled', deadline_at = now() + interval '45 days' where id = pg_temp.id('dx');
+select pg_temp.cand('c11', pg_temp.id('A'), pg_temp.id('A1'));
+select pg_temp.dinv('ix', 'dx', 'x1', 'c11');
+select pg_temp.drive('dr', 'ta', 'scheduled');
+select pg_temp.slot('r1', 'dr', 50, 5);
+select pg_temp.slot('r2', 'dr', 98, 5);
+update public.drives set status = 'scheduled' where id = pg_temp.id('dr');
+select pg_temp.cand('c12', pg_temp.id('A'), pg_temp.id('A1'));
+select pg_temp.dinv('iy', 'dr', 'r1', 'c12');
+select pg_temp.u('recruiter');
+select is(pg_temp.try(format($$update public.drives set self_reschedule_allowed = false where id = %L$$, pg_temp.id('dx'))), 'OK 1', 'DB-7 fixture: the recruiter turns self-reschedule off on a scheduled drive');
+select is(pg_temp.try(format($$update public.drives set status = 'closed' where id = %L$$, pg_temp.id('dx'))), 'OK 1', 'DB-7 fixture: the recruiter closes that drive');
+select pg_temp.api(pg_temp.id('A'));
+select is((select private.self_reschedule(pg_temp.id('A'), pg_temp.id('iy'), pg_temp.id('r2'))), pg_temp.id('r2'), 'W2L-3 fixture: trace_api self-reschedules iy from r1 to r2');
+select is((select w.drive_status::text || '|' || (w.deadline_at = now() + interval '45 days')::text || '|' || w.self_reschedule_allowed::text || '|' || w.self_reschedules_used from private.invitation_window(pg_temp.id('ix')) as w), 'closed|true|false|0', 'DB-7: a closed drive with self-reschedule off reads closed, its own deadline and false');
+select is((select w.drive_status::text || '|' || w.self_reschedule_allowed::text || '|' || w.self_reschedules_used || '|' || (w.nb = now() + interval '98 hours')::text from private.invitation_window(pg_temp.id('iy')) as w), 'scheduled|true|1|true', 'W2L-3: an invitation that used its self-reschedule reads 1, with the window of its new slot');
 select is((select email_ct = pg_temp.ct('e-c1') from private.invitation_recipient_ct(pg_temp.id('i1'))), true, 'R5-47: trace_api reads a drive row''s recipient ciphertext');
 select is((select count(*)::int from private.invitation_recipient_ct(pg_temp.id('d1b'))), 0, 'R5-47: nothing for a D1 row');
 select pg_temp.api(pg_temp.id('B'));

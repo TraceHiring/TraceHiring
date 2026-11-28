@@ -473,7 +473,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(59);
+select plan(65);
 -- public.results_page(p_test, p_after, p_limit): SECURITY INVOKER (staff RLS applies), quality only (rule 1), in D1's
 -- score-first order (services/api/src/modules/reports/results.ts: score desc, pending last, then newest submit, then
 -- report id asc), keyset pages strictly after {score, submittedAt, reportId}.
@@ -557,6 +557,11 @@ select pg_temp.rs('m3', 'rm', '2026-10-20 10:00:00.000900+00', 60);
 insert into public.assignments (org_id, membership_id, scope, test_id, as_role)
   select m.org_id, m.id, 'test', pg_temp.id('rp_test'), 'reviewer'
   from public.memberships as m where m.org_id = pg_temp.id('A') and m.user_id = pg_temp.id('reviewer');
+-- pure_owner (…030): org A owner only, no admin role (the rls_m1_members persona; synthetic).
+insert into auth.users (id, aud, role, email) values
+  ('00000000-0000-4000-8000-000000000030', 'authenticated', 'authenticated', 'p-pure-owner@example.test');
+insert into public.memberships (org_id, user_id, roles, display_name, status) values
+  (pg_temp.id('A'), '00000000-0000-4000-8000-000000000030', '{org_owner}', 'Persona Pure Owner', 'active');
 -- tie(k1, k2): the two reports of an exact tie in report id order (uuid order = its text order, as D1 compares).
 create function pg_temp.tie(p_a text, p_b text) returns uuid[] language sql stable as $f$
   select case when pg_temp.id(p_a || '_rep') < pg_temp.id(p_b || '_rep')
@@ -624,25 +629,6 @@ create function pg_temp.page(p_test uuid, p_after jsonb, p_limit int) returns uu
   from public.results_page(p_test, p_after, p_limit) with ordinality
     as t(report_id, candidate_label, submitted_at, score, meets_cutoff, n)
 $f$;
--- results_plan(test): the plan the owner gets for results_page's body (prepared from prosrc, sequential scans off because
--- the fixture is tiny), to see which index reaches reports (DB-2).
-create function pg_temp.results_plan(p_test uuid) returns text language plpgsql as $f$
-declare v_src text; v_plan text := ''; v_row record;
-begin
-  select prosrc into v_src from pg_catalog.pg_proc where oid = 'public.results_page(uuid, jsonb, int)'::regprocedure;
-  v_src := regexp_replace(regexp_replace(regexp_replace(v_src, '\mp_test\M', '$1', 'g'), '\mp_after\M', '$2', 'g'),
-    '\mp_limit\M', '$3', 'g');
-  analyze public.reports;
-  execute 'prepare w2_results_plan(uuid, jsonb, int) as ' || v_src;
-  perform set_config('enable_seqscan', 'off', true);
-  for v_row in execute format('explain (costs off) execute w2_results_plan(%L, null, 200)', p_test) loop
-    v_plan := v_plan || v_row."QUERY PLAN" || E'\n';
-  end loop;
-  perform set_config('enable_seqscan', 'on', true);
-  deallocate w2_results_plan;
-  return v_plan;
-end
-$f$;
 grant execute on function pg_temp.tie(text, text), pg_temp.expected(), pg_temp.cur(text), pg_temp.walk(uuid, int),
   pg_temp.walk_ms(uuid, int), pg_temp.page(uuid, jsonb, int) to public;
 
@@ -653,7 +639,6 @@ select is((select count(*)::int from unnest(array['anon', 'service_role', 'trace
 select is(has_function_privilege('authenticated', 'public.results_page(uuid, jsonb, int)', 'EXECUTE'), true, 'R5-65 b: authenticated may execute it');
 select is((select prosrc ~* 'integrity|band|flag|signal' from pg_catalog.pg_proc where oid = 'public.results_page(uuid, jsonb, int)'::regprocedure), false, 'rule 1: the body names no integrity table, band, flag or signal (quality only)');
 select is((select prosrc ~* 'public\.quality_cards' and prosrc !~* 'quality\.' from pg_catalog.pg_proc where oid = 'public.results_page(uuid, jsonb, int)'::regprocedure), true, 'rule 1: the score comes from the public quality card, never the quality schema');
-select matches(pg_temp.results_plan(pg_temp.id('rp_test')), 'reports_test_idx on reports r\s+Index Cond: \(\(org_id = [^\n]*\) AND \(test_id = ', 'DB-2: reports is reached through reports_test_idx on both columns (the test''s org pins org_id), never a scan of every org''s reports');
 select is((select prosrc ~ 'r\.org_id = \(select t\.org_id from public\.tests as t where t\.id = p_test\)' from pg_catalog.pg_proc where oid = 'public.results_page(uuid, jsonb, int)'::regprocedure), true, 'DB-2: the body pins reports to the test''s own org');
 
 -- ===== Score-first order, quality only (R5-44, R5-64 g; rule 6) =====
@@ -718,6 +703,24 @@ select pg_temp.u('hm');
 select is((select count(*)::int from public.results_page(pg_temp.id('rp_test'), null, 200)), 0, 'a hiring manager sees nothing (no report policy)');
 select pg_temp.u('outsider');
 select is((select count(*)::int from public.results_page(pg_temp.id('rp_test'), null, 200)), 0, 'a user with no membership sees nothing');
+-- DB-2 (fix round 1): the org pin is checked in the body above, not through a plan (plans move with statistics); a
+-- member of another org with every staff role there still reads none of the test's rows.
+select pg_temp.u('lib_author');
+select is((select count(*)::int from public.results_page(pg_temp.id('rp_test'), null, 200)), 0, 'DB-2: a non-member of the test''s org (owner, admin and recruiter of the library org, aal2) sees nothing');
+-- Fix round 1 (DB-6): the aal/amr gate of private.membership_counts_for applies through the INVOKER function (owner,
+-- admin and reviewer need aal2; a recruiter at aal1 needs OTP or magic link and no password), the library org's
+-- reviewer is not a member of org A, and an owner with no admin role reads the rows like the owner.
+select pg_temp.u('admin_aal1');
+select is((select count(*)::int from public.results_page(pg_temp.id('rp_test'), null, 200)), 0, 'DB-6: an org-wide admin at aal1 (OTP, no second factor) sees nothing');
+select pg_temp.u('recruiter_pw');
+select is((select count(*)::int from public.results_page(pg_temp.id('rp_test'), null, 200)), 0, 'DB-6: an org-wide recruiter signed in with a password (aal1) sees nothing');
+select pg_temp.u('reviewer_aal1');
+select is((select count(*)::int from public.results_page(pg_temp.id('rp_test'), null, 200)), 0, 'DB-6: the reviewer assigned to the test sees nothing at aal1');
+select pg_temp.u('lib_expert');
+select is((select count(*)::int from public.results_page(pg_temp.id('rp_test'), null, 200)), 0, 'DB-6: a reviewer of the library org sees nothing of org A''s test');
+select pg_temp.u('pure_owner');
+select is(pg_temp.page(pg_temp.id('rp_test'), null, 200), pg_temp.expected(), 'DB-6: an owner with no admin role (org_owner only, aal2) sees the rows in the same order');
+select is((select count(*)::int from public.results_page(pg_temp.id('rb_test'), null, 200)), 0, 'DB-6: that owner sees nothing of org B''s test');
 select pg_temp.u('b_admin');
 select is((select count(*)::int from public.results_page(pg_temp.id('rp_test'), null, 200)), 0, 'cross-org: org B''s admin sees nothing of org A''s test');
 select is((select array_agg(report_id) from public.results_page(pg_temp.id('rb_test'), null, 200)), array[pg_temp.id('z_rep')], 'org B''s admin sees its own test''s row');
