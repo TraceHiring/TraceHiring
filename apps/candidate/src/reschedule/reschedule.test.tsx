@@ -182,6 +182,24 @@ describe('self-reschedule', () => {
     expect(radioFor(container, SLOT_B)?.disabled).toBe(false);
   });
 
+  // SEC-B6-1: the edge keeps one code per invitation and one shared budget (R5-19), so a change code replaces a code
+  // already sent to start the test. The manage screen says so before the candidate asks for one.
+  it('the manage screen warns that a change code replaces a code sent to start the test', async () => {
+    edgeFor('lobby_open');
+    app = await mount(<App boot={boot} />);
+    const { container } = app;
+    await click(await waitForButton(container, COPY.otp.send));
+    await click(await waitForButton(container, COPY.manage.entry));
+    await waitFor(() => h1Text(container) === COPY.manage.title, 'manage screen');
+    const intro = [...container.querySelectorAll('p')].find((p) =>
+      p.textContent?.includes('change the time of this test once'),
+    );
+    expect(intro?.textContent).toMatch(/code to start the test/);
+    expect(intro?.textContent).toMatch(/stop(?:s)? working/);
+    // Shown before any change code is asked for.
+    expect(buttonByText(container, COPY.otp.send)).toBeDefined();
+  });
+
   it('409 reschedule_used: its own copy, no slot list (E10)', async () => {
     edgeFor('window_missed', {
       'POST /v1/portal/reschedule': () => json(409, { error: 'reschedule_used' }),

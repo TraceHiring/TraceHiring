@@ -157,7 +157,7 @@ export const COPY = {
     entry: 'Can’t make this time?',
     title: 'Change your test time',
     intro:
-      'You can change the time of this test once. We will email a 6-digit code to the address your invitation was sent to.',
+      'You can change the time of this test once. We will email a 6-digit code to the address your invitation was sent to. If we already sent you a code to start the test, that code stops working when you ask for this one.',
     current: (when: string) => `Your current time: ${when}.`,
     back: 'Back',
     slotsTitle: 'Choose a new time',
