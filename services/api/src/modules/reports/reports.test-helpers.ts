@@ -2,7 +2,7 @@
 // order, limit) that applies the visibility RLS gives the fake caller (§3.3: integrity cards and timeline entries only
 // while `reviewed`; the caller is in two orgs, so a missing `org_id` filter shows up as a leak) and records every
 // table and query. Synthetic data only: labels are `Candidate N`, contacts `@example.test`.
-import type { OrgCaller, OrgDeps, Rest } from '../tests/org-context.js';
+import { RestError, type OrgCaller, type OrgDeps, type Rest } from '../tests/org-context.js';
 
 export const ORG = '11111111-1111-4111-8111-111111111111';
 export const ORG_B = '22222222-2222-4222-8222-222222222222';
@@ -197,13 +197,39 @@ const matches = (row: Row, key: string, filter: string): boolean => {
   if (filter.startsWith('in.(') && filter.endsWith(')')) {
     return filter.slice(4, -1).split(',').includes(text);
   }
+  // M2 paging (AT-M2-29): time comparisons as PostgREST makes them, on instants (Date.parse).
+  if (filter === 'not.is.null') return value !== null && value !== undefined;
+  const cmp = /^(lt|lte|gt|gte)\.(.+)$/.exec(filter);
+  if (cmp !== null) {
+    if (value === null || value === undefined) return false;
+    const x = Date.parse(String(value));
+    const y = Date.parse(cmp[2] ?? '');
+    if (Number.isNaN(x) || Number.isNaN(y)) throw new Error(`fake: not a time ${key}`);
+    return cmp[1] === 'lt' ? x < y : cmp[1] === 'lte' ? x <= y : cmp[1] === 'gt' ? x > y : x >= y;
+  }
   throw new Error(`fake: unsupported filter ${key}`);
+};
+
+/** `and=(col.op.value,col.op.value)` (values never contain a comma here). */
+const matchesAnd = (row: Row, filter: string): boolean => {
+  if (!filter.startsWith('(') || !filter.endsWith(')')) throw new Error('fake: bad and');
+  return filter
+    .slice(1, -1)
+    .split(',')
+    .every((term) => {
+      const dot = term.indexOf('.');
+      return matches(row, term.slice(0, dot), term.slice(dot + 1));
+    });
 };
 
 const runSelect = (rows: readonly Row[], query: Readonly<Record<string, string>>): Row[] => {
   let out = [...rows];
   for (const [key, value] of Object.entries(query)) {
     if (key === 'select' || key === 'order' || key === 'limit') continue;
+    if (key === 'and') {
+      out = out.filter((row) => matchesAnd(row, value));
+      continue;
+    }
     out = out.filter((row) => matches(row, key, value));
   }
   if (query.order !== undefined) {
@@ -245,8 +271,98 @@ const visible = (tables: Tables, table: string, row: Row): boolean => {
   return true;
 };
 
+const badInput = (): never => {
+  throw new RestError(400, '22P02');
+};
+
+/**
+ * public.results_page (migration 20261027070000_m2_wave2_reads.sql) as the caller sees it: reports of the test pinned
+ * to the TEST's org, joined to submitted sessions and invitations, the quality card left-joined (rule 1: no
+ * integrity table), ordered score desc nulls last, submit desc at millisecond precision, report id asc; the cursor
+ * keys exactly score/submittedAt/reportId; a bad limit or cursor is 22P02.
+ */
+export const fakeResultsPage = (tables: Tables, args: Readonly<Record<string, unknown>>): Row[] => {
+  const see = (table: string) => (tables[table] ?? []).filter((r) => visible(tables, table, r));
+  const limit = args.p_limit;
+  if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 200) badInput();
+  const after = args.p_after as Record<string, unknown> | null;
+  if (after !== null) {
+    if (
+      typeof after !== 'object' ||
+      Object.keys(after).sort().join(',') !== 'reportId,score,submittedAt'
+    ) {
+      badInput();
+    }
+    const okScore =
+      after.score === null ||
+      (typeof after.score === 'number' &&
+        Number.isInteger(after.score) &&
+        after.score >= 0 &&
+        after.score <= 100);
+    if (
+      !okScore ||
+      typeof after.submittedAt !== 'string' ||
+      Number.isNaN(Date.parse(after.submittedAt))
+    )
+      badInput();
+    if (typeof after.reportId !== 'string' || !/^[0-9a-f-]{36}$/.test(after.reportId)) badInput();
+  }
+  const testOrg = see('tests').find((t) => t.id === args.p_test)?.org_id;
+  const rows = see('reports')
+    .filter((r) => r.test_id === args.p_test && r.org_id === testOrg)
+    .flatMap((r) => {
+      const s = see('sessions').find(
+        (x) => x.org_id === r.org_id && x.id === r.session_id && x.submitted_at !== null,
+      );
+      if (s === undefined) return [];
+      const i = see('invitations').find((x) => x.org_id === s.org_id && x.id === s.invitation_id);
+      if (i === undefined) return [];
+      const q = see('quality_cards').find(
+        (x) => x.org_id === r.org_id && x.id === r.quality_card_id && x.session_id === r.session_id,
+      );
+      return [
+        {
+          report_id: r.id as string,
+          candidate_label: i.candidate_label,
+          submitted_at: s.submitted_at as string,
+          score: q === undefined ? null : (q.score as number),
+          meets_cutoff: q === undefined ? null : q.meets_cutoff,
+          ms: Math.floor(Date.parse(s.submitted_at as string)),
+        },
+      ];
+    });
+  type Key = { score: number | null; ms: number; report_id: string };
+  const before = (a: Key, b: Key): number => {
+    const sa = a.score ?? -1;
+    const sb = b.score ?? -1;
+    return (
+      sb - sa || b.ms - a.ms || (a.report_id < b.report_id ? -1 : a.report_id > b.report_id ? 1 : 0)
+    );
+  };
+  const cursor: Key | null =
+    after === null
+      ? null
+      : {
+          score: after.score as number | null,
+          ms: Math.floor(Date.parse(after.submittedAt as string)),
+          report_id: after.reportId as string,
+        };
+  return rows
+    .filter((r) => cursor === null || before(cursor, r) < 0)
+    .sort(before)
+    .slice(0, limit as number)
+    .map((r) => ({
+      report_id: r.report_id,
+      candidate_label: r.candidate_label,
+      submitted_at: r.submitted_at,
+      score: r.score,
+      meets_cutoff: r.meets_cutoff,
+    }));
+};
+
 export const fakeRest = (tables: Tables) => {
   const seen: Seen[] = [];
+  const rpcs: { fn: string; args: Readonly<Record<string, unknown>> }[] = [];
   const refuse = (): never => {
     throw new Error('fake: the reports module never writes');
   };
@@ -259,8 +375,13 @@ export const fakeRest = (tables: Tables) => {
     insert: refuse,
     update: refuse,
     remove: refuse,
+    async rpc<T>(fn: string, args: Readonly<Record<string, unknown>>): Promise<T> {
+      rpcs.push({ fn, args });
+      if (fn !== 'results_page') throw new Error(`fake: unexpected rpc ${fn}`);
+      return Promise.resolve(fakeResultsPage(tables, args) as T);
+    },
   };
-  return { rest, seen };
+  return { rest, seen, rpcs };
 };
 
 export const callerOf = (aal: 'aal1' | 'aal2' = 'aal2'): OrgCaller => ({
@@ -271,9 +392,9 @@ export const callerOf = (aal: 'aal1' | 'aal2' = 'aal2'): OrgCaller => ({
 });
 
 export const fakeDeps = (tables: Tables, caller: OrgCaller = callerOf()) => {
-  const { rest, seen } = fakeRest(tables);
+  const { rest, seen, rpcs } = fakeRest(tables);
   const deps: OrgDeps = { context: () => Promise.resolve({ caller, rest }) };
-  return { deps, seen };
+  return { deps, seen, rpcs };
 };
 
 /** Every key of a JSON value, at any depth. */

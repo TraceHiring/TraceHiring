@@ -22,19 +22,27 @@
 //   code is `otp_wrong` and counted as always, so the answer is no pending-code oracle; "B4 first reviews" c); api
 //   applies the same refusal at send and at mint, and its answer wins. A started row has no `schedule` (R5-64 b): api
 //   alone decides it (`session_grant_exp`, R5-53). D1 rows keep the D1 path exactly.
+// - SEC-B6-1 (stream B2, server half): before a `manage` code is issued, api `portalCheck` answers whether a
+//   self-reschedule is still possible (allowed, unused, more than 2 h before the slot or after a missed window, not
+//   started, no live DO session); a refusal (409 `reschedule_used` / `too_late_to_reschedule`, or a dead-link code) is
+//   answered before `otp.issue`, so no challenge exists, no send budget is used and nothing is sent. The pre-check is
+//   typed from PortalRpcSchemas (the portalMint input without its nonce) and checked in and out like every RPC.
 import {
   InviteResolveReq,
   InviteResolveRes,
+  OkRes,
   OtpRequestReq,
   OtpRequestRes,
   OtpVerifyPortalRes,
   OtpVerifyReq,
   OtpVerifyRes,
+  PortalRpcSchemas,
   type CandidateSchedule,
   type InvitationState,
   type OtpPurpose,
 } from '@trace/shared/contracts/candidate';
 import type { Hono } from 'hono';
+import { z } from 'zod';
 import {
   capBody,
   fail,
@@ -56,7 +64,42 @@ import {
   sessionLive,
   type RouteDeps,
 } from './route-support.js';
-import type { RpcOut } from './rpc.js';
+import { codeOf, type RpcOut } from './rpc.js';
+
+const MINT_IN = PortalRpcSchemas.portalMint.in.shape;
+/** SEC-B6-1: the manage pre-check input, the portalMint input without its nonce (no code is verified yet). */
+const PortalCheckIn = z.strictObject({
+  invitationId: MINT_IN.invitationId,
+  orgId: MINT_IN.orgId,
+  sessionLive: MINT_IN.sessionLive,
+});
+
+/**
+ * Calls api `portalCheck` over the `API` binding, zod-checked both ways as the RPC client does (rpc.ts): a missing
+ * binding or method, or an answer that does not fit, is `unavailable`; a thrown constant code is answered as is.
+ */
+const portalCheck = async (
+  c: EdgeContext,
+  deps: RouteDeps,
+  input: z.input<typeof PortalCheckIn>,
+): Promise<void> => {
+  const parsed = PortalCheckIn.safeParse(input);
+  if (!parsed.success) return fail('bad_request');
+  const api = c.env.API as unknown as { portalCheck?: unknown } | undefined | null;
+  const method = api?.portalCheck;
+  if (typeof method !== 'function') return fail('unavailable');
+  let answer: unknown;
+  try {
+    answer = await (method as (i: unknown) => Promise<unknown>).call(api, parsed.data);
+  } catch (err) {
+    const code = codeOf(err);
+    if (code === 'unavailable') {
+      loggerFor(c, deps).warn('candidate_rpc.unavailable', { method: 'portalCheck' });
+    }
+    return fail(code);
+  }
+  if (!OkRes.safeParse(answer).success) return fail('unavailable');
+};
 
 /** States in which no code may be sent or verified: the link is dead or the candidate is not eligible. */
 const refuseState = (state: InvitationState): void => {
@@ -156,6 +199,14 @@ export const mountInviteRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void => 
       const lookup = await resolveLink(c, deps, body.token);
       const found = lookup.found;
       if (purpose === 'lobby' && lobbyClosed(lookup)) return fail('lobby_closed');
+      // SEC-B6-1: a manage code only while a self-reschedule is still possible, decided by api before any issue.
+      if (purpose === 'manage') {
+        await portalCheck(c, deps, {
+          invitationId: found.invitationId,
+          orgId: found.orgId,
+          ...liveField(lookup),
+        });
+      }
       const otp = otpFor(c, found.invitationId);
       const issued = await otpCall(() => otp.issue(purpose));
       if (!issued.ok) return refuse(issued);

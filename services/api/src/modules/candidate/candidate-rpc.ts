@@ -3,19 +3,52 @@
 // built from this Worker's env (each binding guarded: a missing one is `unavailable`, never `!`), validates its own
 // output against the contract (so no extra key such as a contact address can leave), and turns any failure into one
 // constant candidate error code (security review bindings F6, F7). Helpers are #private.
+//
+// M2 (R5-23; build-notes "Wave 1 lead part" f, 2026-11-28): the three portal methods are typed from PortalRpcSchemas
+// (the lead folds them into CandidateRpcSchemas at the B2 merge), and the SEC-B6-1 manage pre-check `portalCheck` is
+// typed from the portalMint input without its nonce (PortalCheckSchemas below; a lead ask moves it into
+// PortalRpcSchemas). A drive row's OTP email decrypts its recipient with KeyManager (KEY_MANAGER_PROVIDER; staging fails
+// closed with `kms` and no ARN) and sends through Messaging v2 (MESSAGING_EMAIL_PROVIDER).
 import { resolveVersion } from '@trace/shared';
-import { CandidateRpcSchemas } from '@trace/shared/contracts/candidate';
+import { CandidateRpcSchemas, OkRes, PortalRpcSchemas } from '@trace/shared/contracts/candidate';
 import { createLogger, type Logger } from '@trace/shared/log';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { z } from 'zod';
+import { keyManagerFromEnv } from '../candidates/org-keys.js';
+import { messagingFromEnv } from '../messages/messaging-env.js';
 import { createDemoOutbox, outboxNamespace } from '../outbox/outbox-writer.js';
 import { openApiDb } from './api-db.js';
 import { CandidateRpcError, fail } from './errors.js';
+import { createOtpMailer } from './otp-mail.js';
 import { createCandidateService, DEFAULT_NONCE, type CandidateDeps } from './service.js';
 import { createSqlCandidateStore } from './store.js';
 import { importSigningKey, parsePublicJwks } from './token.js';
 
-type Schemas = typeof CandidateRpcSchemas;
+const MINT_IN = PortalRpcSchemas.portalMint.in.shape;
+
+/**
+ * SEC-B6-1: the manage pre-check the edge calls before it issues a `manage` code. Its input is the portalMint input
+ * without the nonce (no code has been verified yet); its answer is `{ ok: true }` or a reschedule refusal.
+ */
+export const PortalCheckSchemas = {
+  portalCheck: {
+    in: z.strictObject({
+      invitationId: MINT_IN.invitationId,
+      orgId: MINT_IN.orgId,
+      sessionLive: MINT_IN.sessionLive,
+    }),
+    out: OkRes,
+  },
+} as const;
+
+/** Every method this entrypoint serves: D1's, the M2 portal methods and the SEC-B6-1 pre-check. */
+export const ApiRpcSchemas = {
+  ...CandidateRpcSchemas,
+  ...PortalRpcSchemas,
+  ...PortalCheckSchemas,
+} as const;
+
+type Schemas = typeof ApiRpcSchemas;
 export type CandidateMethod = keyof Schemas;
 type In<M extends CandidateMethod> = z.infer<Schemas[M]['in']>;
 type Out<M extends CandidateMethod> = z.infer<Schemas[M]['out']>;
@@ -35,7 +68,7 @@ export const runCandidateMethod = async <M extends CandidateMethod>(
   open: () => CandidateCall,
   log: Logger,
 ): Promise<Out<M>> => {
-  const parsed = CandidateRpcSchemas[method].in.safeParse(input);
+  const parsed = ApiRpcSchemas[method].in.safeParse(input);
   if (!parsed.success) throw new Error('bad_request');
   let call: CandidateCall | undefined;
   try {
@@ -44,9 +77,7 @@ export const runCandidateMethod = async <M extends CandidateMethod>(
       CandidateMethod,
       (i: In<M>) => Promise<unknown>
     >;
-    const out = CandidateRpcSchemas[method].out.safeParse(
-      await service[method](parsed.data as In<M>),
-    );
+    const out = ApiRpcSchemas[method].out.safeParse(await service[method](parsed.data as In<M>));
     if (!out.success) return fail('unavailable');
     return out.data as Out<M>;
   } catch (err) {
@@ -83,6 +114,10 @@ export const depsFromEnv = (env: Env): CandidateCall => {
       write: async (orgId, message) =>
         outbox === null ? fail('unavailable') : outbox.write(orgId, message),
     },
+    mailer: createOtpMailer({
+      keyManager: () => keyManagerFromEnv(env),
+      messaging: messagingFromEnv(env),
+    }),
     now: () => Date.now(),
     newId: () => crypto.randomUUID(),
     newNonce: DEFAULT_NONCE,
@@ -131,5 +166,17 @@ export class CandidateRpc extends WorkerEntrypoint<Env> {
   }
   sessionStarted(input: unknown) {
     return this.#run('sessionStarted', input);
+  }
+  portalMint(input: unknown) {
+    return this.#run('portalMint', input);
+  }
+  portalSlots(input: unknown) {
+    return this.#run('portalSlots', input);
+  }
+  portalReschedule(input: unknown) {
+    return this.#run('portalReschedule', input);
+  }
+  portalCheck(input: unknown) {
+    return this.#run('portalCheck', input);
   }
 }

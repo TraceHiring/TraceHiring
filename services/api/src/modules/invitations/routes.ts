@@ -8,6 +8,9 @@
 // does the api set `sent` as trace_api (L-1). `inviteUrl` = `${CANDIDATE_APP_ORIGIN}/i#<token>` is returned in this
 // response only and is never stored or logged. A `blocked_age` invitation gets no URL and no message (rule 9).
 // The list carries no contact field. Revoke is a caller write from `created` or `sent` only (R-14).
+// M2 (R5-56, R5-64 d): the per-test list and its revoke cover D1 rows only (`drive_id is null`); drive invitations are
+// listed, moved and revoked on the drive page (modules/drives), so a 2,000-invite drive never pushes this list past
+// MAX_LIST_ROWS.
 import {
   CreateInvitationRequest,
   CreateInvitationResponse,
@@ -109,6 +112,7 @@ const listOf = async (ctx: OrgContext, orgId: string, testId: string) => ({
         select: LIST_COLS,
         org_id: eq(orgId),
         test_id: eq(testId),
+        drive_id: 'is.null',
         order: 'created_at.asc,id.asc',
         limit: LIST_LIMIT,
       }),
@@ -265,6 +269,7 @@ export const createInvitationsRoutes = (deps: InvitationRouteDeps): Hono<{ Bindi
           id: eq(invitationId),
           org_id: eq(orgId),
           test_id: eq(testId),
+          drive_id: 'is.null',
         }),
       );
       if (current === undefined) return orgFail('not_found');
@@ -276,6 +281,7 @@ export const createInvitationsRoutes = (deps: InvitationRouteDeps): Hono<{ Bindi
           id: eq(invitationId),
           org_id: eq(orgId),
           test_id: eq(testId),
+          drive_id: 'is.null',
           status: 'in.(created,sent)',
           select: 'id',
         },

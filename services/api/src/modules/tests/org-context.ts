@@ -36,7 +36,8 @@ export type OrgErrorCode =
   | 'rate_limited'
   | 'library_cap'
   | 'internal'
-  | 'unavailable';
+  | 'unavailable'
+  | 'crypto_unavailable';
 
 export const ORG_ERROR_STATUS: Record<
   OrgErrorCode,
@@ -67,6 +68,9 @@ export const ORG_ERROR_STATUS: Record<
   // retired).
   internal: 500,
   unavailable: 503,
+  // M2 E18 (AT-M2-33): KMS (or the dev key manager) could not wrap or unwrap a contact key; nothing was stored and
+  // there is no plaintext fallback.
+  crypto_unavailable: 503,
 };
 
 export class OrgError extends Error {
@@ -324,6 +328,32 @@ const GUARD_TEXTS = {
   'the key reviewer records their own review': 'key_reviewer_self',
   // R5-71 (R5-70 re-review Low 1): D1's PUT re-checks the stored draft's shape inside save_test_draft.
   'the draft has sections the D1 editor cannot save': 'd1_shape',
+  // M2 (stream B2; migrations M2-b, M1-b assert_drive_pool_ratio): drives, slots, uploads and drive invitations.
+  'pool must be at least 10x the draw for drives': 'drive_pool_ratio',
+  'published test version not found': 'version_not_published',
+  'a drive starts as draft or scheduled': 'drive_bad_state',
+  'a closed or cancelled drive cannot change': 'drive_state',
+  'drive status moves forward only': 'drive_state',
+  'a scheduled drive keeps its opening time': 'drive_state',
+  'a drive deadline can only be extended': 'drive_state',
+  'the default version moves forward only': 'drive_state',
+  'a scheduled drive needs a slot': 'drive_needs_slot',
+  'slots belong to scheduled-mode drives': 'drive_state',
+  'a cancelled slot cannot change': 'drive_state',
+  "move the slot's invitations first": 'slot_booked',
+  'a booked slot keeps its times': 'slot_booked',
+  'a slot starts inside the drive window': 'slot_outside_window',
+  'invitations need a scheduled drive': 'drive_state',
+  'the upload is not open': 'upload_closed',
+  'an upload moves from open only': 'upload_closed',
+  'invitation not found or not movable': 'invitation_state',
+  'only a created or sent invitation can be moved': 'invitation_state',
+  'org users may revoke only a created or sent invitation': 'invitation_state',
+  'a resend bumps the counter by one for a created or sent invitation': 'invitation_state',
+  'a live session grant blocks this change': 'live_grant',
+  'slot full': 'slot_full',
+  'slot not open': 'slot_state',
+  'slot not in drive': 'slot_not_in_drive',
 } as const;
 export type GuardKey = (typeof GUARD_TEXTS)[keyof typeof GUARD_TEXTS] | 'other';
 
@@ -493,6 +523,26 @@ export const restErrorCode = (err: unknown): OrgErrorCode => {
       case 'key_reviewer_member':
       case 'key_reviewer_self':
         return 'forbidden';
+      // M2 (stream B2): a scheduled drive below the 10x pool ratio (M2-17) is the M1 pool refusal; drive, slot,
+      // upload and invitation state refusals are 409; a bad request shape the guard catches is 400. Never a 404:
+      // the caller may see the drive.
+      case 'drive_pool_ratio':
+        return 'pool_too_small';
+      case 'version_not_published':
+      case 'drive_state':
+      case 'drive_needs_slot':
+      case 'slot_booked':
+      case 'upload_closed':
+      case 'invitation_state':
+      case 'live_grant':
+      case 'slot_full':
+      case 'slot_state':
+        return 'conflict';
+      case 'drive_bad_state':
+      case 'slot_outside_window':
+        return 'bad_request';
+      case 'slot_not_in_drive':
+        return 'not_found';
       default:
         break;
     }

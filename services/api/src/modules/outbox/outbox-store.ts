@@ -11,7 +11,32 @@ export interface SqlStorageLike {
   exec(query: string, ...bindings: SqlStorageValue[]): SqlCursorLike;
 }
 
-export type OutboxKind = 'invite' | 'otp';
+/**
+ * M2 (build-notes "B1 first reviews" a, lead-part review DB-8): the four purposes the v2 demo outbox carries (a drive's
+ * invite, reminder and reschedule, and an OTP). The D1 Messaging mock still sends `invite` and `otp` only.
+ */
+export const OUTBOX_KINDS = ['invite', 'reminder', 'reschedule', 'otp'] as const;
+export type OutboxKind = (typeof OUTBOX_KINDS)[number];
+
+/**
+ * Maps a stored or received kind to itself, exhaustively (a new kind fails to compile here); anything outside the
+ * four throws `outbox_kind_unknown` instead of being read as another kind.
+ */
+export const outboxKindOf = (value: unknown): OutboxKind => {
+  const kind = value as OutboxKind;
+  switch (kind) {
+    case 'invite':
+    case 'reminder':
+    case 'reschedule':
+    case 'otp':
+      return kind;
+    default: {
+      const unknownKind: never = kind;
+      void unknownKind;
+      throw new Error('outbox_kind_unknown');
+    }
+  }
+};
 
 export interface OutboxEntryInput {
   kind: OutboxKind;
@@ -83,7 +108,7 @@ export class OutboxStore {
       .map((r) => ({
         id: String(r.id),
         createdAt: String(r.created_at),
-        kind: r.kind === 'invite' ? 'invite' : 'otp',
+        kind: outboxKindOf(r.kind),
         candidateLabel: String(r.candidate_label),
         bodyText: String(r.body_text),
       }));
