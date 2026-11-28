@@ -85,7 +85,7 @@ const unb64url = (text: string): string | null => {
 };
 
 /** An opaque cursor for a page key (url-safe, ≤ 256 characters, the contract's `pageCursor`). */
-export const encodeCursor = (key: ResultsCursor | QueueCursor): string =>
+export const encodeCursor = (key: Readonly<Record<string, unknown>>): string =>
   b64url(JSON.stringify(key));
 
 /** Decodes and validates a cursor; anything else is 400 `bad_request` (nothing is read with it). */
