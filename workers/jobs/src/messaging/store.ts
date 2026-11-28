@@ -287,6 +287,17 @@ export const sqlStateOf = (err: unknown): string | null => {
   return typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code) ? code : null;
 };
 
+/** SQLSTATEs a retry cannot change: a refused input (22023) or a refused caller (42501). */
+export const DETERMINISTIC_SQLSTATES: readonly string[] = ['22023', '42501'];
+
+/**
+ * A database error that repeats on every retry (B3-SR-2, DB-B3-6): a result row of an unexpected shape, or a SQLSTATE
+ * of DETERMINISTIC_SQLSTATES. Anything else (a lost connection, a timeout) may pass on a later delivery.
+ */
+export const deterministicDbError = (err: unknown): boolean =>
+  (err instanceof Error && err.message === MESSAGING_BAD_ROW) ||
+  DETERMINISTIC_SQLSTATES.includes(sqlStateOf(err) ?? '');
+
 /**
  * What a rotate_link_for_send refusal means: `claim_lost` (TRACE_GUARD: message not claimed), `invitation_closed`
  * (TRACE_GUARD: invitation_closed), or `other` (any other error: the database). Reads only the function's own constant

@@ -14,8 +14,11 @@
 //      id as outboundMessageId, then record_send. false (claim lost) acks.
 // Failures go through record_send_failure with a code from its list: retry (Queue, with backoff) only when it returns
 // 'queued'; ack on 'failed' or null (lead decision f). A permanent error, or the queue's last delivery, is final. A
-// database error that left nothing recorded retries. Nothing decrypted, no token, subject, body or recipient is ever
-// logged or reported (AT-M2-19): logs carry ids, codes, counts and SQLSTATEs; reports carry one constant error.
+// transient database error before the send retries while the Queue has deliveries left; a deterministic one (a row of
+// an unexpected shape, 22023, 42501) or the last delivery records final `unknown`, and when even that fails the message
+// is acked with a constant `failure_unrecorded` log (B3-SR-2, DB-B3-6). Nothing decrypted, no token, subject, body or
+// recipient is ever logged or reported (AT-M2-19): logs carry ids, codes, counts and SQLSTATEs; reports carry one
+// constant error.
 import { MessagesQueueMessage } from '@trace/shared/contracts/m2';
 import { reportError, type ErrorReporter, type Logger } from '@trace/shared/log';
 import { PiiCryptoError, ciphertextKeyVersion, decryptField } from '@trace/pii-crypto';
@@ -33,6 +36,7 @@ import { inviteUrl, newLinkToken, type LinkToken } from './link-token.js';
 import { FINAL_ATTEMPT, retryDelaySeconds, type SendRateLimiter } from './rate-limit.js';
 import { RENDER_FAILED, renderMessage } from './render.js';
 import {
+  deterministicDbError,
   rotateErrorKind,
   sqlStateOf,
   type MessagingDb,
@@ -143,23 +147,43 @@ export const handleMessage = async (
       deps.release === undefined ? undefined : { release: deps.release },
     );
   };
-  const dbError = (step: string, err: unknown): Settlement => {
+  const logDbError = (step: string, err: unknown): boolean => {
+    const permanent = deterministicDbError(err);
     log.error('messaging.db_error', {
+      outboundId: id,
+      step,
+      sqlstate: sqlStateOf(err) ?? 'none',
+      permanent,
+      attempt,
+    });
+    report();
+    return permanent;
+  };
+  /** Nothing could be recorded for this delivery: ack (no retry loop); the row stays as it was for the reclaim. */
+  const unrecorded = (step: string, err: unknown): Settlement => {
+    log.error('messaging.failure_unrecorded', {
       outboundId: id,
       step,
       sqlstate: sqlStateOf(err) ?? 'none',
       attempt,
     });
-    report();
-    return retry(attempt, 'db_error');
+    return ack('failure_unrecorded');
   };
-  const fail = async (code: SendErrorCode, permanent: boolean): Promise<Settlement> => {
+  const fail = async (
+    code: SendErrorCode,
+    permanent: boolean,
+    afterDbError = false,
+  ): Promise<Settlement> => {
     const final = permanent || attempt >= FINAL_ATTEMPT;
     let status: 'queued' | 'failed' | null;
     try {
       status = await db.run(orgId, (s) => s.recordSendFailure(id, claimId, code, final));
     } catch (err) {
-      return dbError('record_failure', err);
+      if (afterDbError) return unrecorded('record_failure', err);
+      const deterministic = logDbError('record_failure', err);
+      // Retried only while the Queue has deliveries left and the error may pass (B3-SR-2).
+      if (!deterministic && attempt < FINAL_ATTEMPT) return retry(attempt, 'db_error');
+      return unrecorded('record_failure', err);
     }
     log.warn('messaging.send_failed', {
       outboundId: id,
@@ -169,6 +193,16 @@ export const handleMessage = async (
       status: status ?? 'claim_lost',
     });
     return status === 'queued' ? retry(attempt, `retry_${code}`) : ack(`failed_${code}`);
+  };
+  /**
+   * A database error before anything was sent (B3-SR-2, DB-B3-6). A transient one retries through the Queue while it has
+   * deliveries left; a deterministic one (a row of an unexpected shape, 22023, 42501) or the Queue's last delivery ends
+   * the message failed `unknown`, so the 15-minute reclaim does not loop it forever.
+   */
+  const dbError = async (step: string, err: unknown): Promise<Settlement> => {
+    const deterministic = logDbError(step, err);
+    if (!deterministic && attempt < FINAL_ATTEMPT) return retry(attempt, 'db_error');
+    return fail('unknown', true, true);
   };
 
   // 1. The claimed message.
@@ -334,7 +368,9 @@ export const handleMessage = async (
       s.recordSend(id, claimId, result.provider, result.providerMessageId),
     );
   } catch (err) {
-    return dbError('record_send', err);
+    // Never through dbError: the provider accepted the message, so it is not recorded as failed.
+    logDbError('record_send', err);
+    return retry(attempt, 'db_error');
   }
   if (!recorded) {
     log.warn('messaging.claim_lost', { outboundId: id, step: 'record_send' });
@@ -352,6 +388,7 @@ export const outcomeBucket = (outcome: string): string => {
   if (outcome.startsWith('claim_lost')) return 'claimLost';
   if (outcome === 'invalid') return 'invalid';
   if (outcome === 'in_flight') return 'inFlight';
+  if (outcome === 'failure_unrecorded') return 'unrecorded';
   return 'unsettled';
 };
 

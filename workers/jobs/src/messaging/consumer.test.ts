@@ -19,6 +19,7 @@ import {
   SYNTH,
   batchOf,
   claim,
+  claimDue,
   depsOf,
   fakeMessage,
   plan,
@@ -26,6 +27,8 @@ import {
   world,
 } from './fakes.test-helpers.js';
 import { sha256Hex } from './link-token.js';
+import { FINAL_ATTEMPT } from './rate-limit.js';
+import { MESSAGING_BAD_ROW } from './store.js';
 
 describe('handleMessage: the happy paths', () => {
   it('sends an invite: rotated link under the claim, idempotency key with the claim, message id, then sent', async () => {
@@ -237,6 +240,86 @@ describe('handleMessage: database errors and lost claims', () => {
     expect(reports).toHaveLength(1);
     expect(JSON.stringify(reports)).not.toContain('boom detail');
     expect(deps.lines.join('\n')).toContain('"sqlstate":"08006"');
+  });
+
+  const badRow = (): Error => new Error(MESSAGING_BAD_ROW);
+  const sqlError = (code: string): Error => Object.assign(new Error('detail'), { code });
+
+  it.each([
+    ['send_context', 'a context row of an unexpected shape', badRow],
+    ['template', 'a template row of an unexpected shape', badRow],
+    ['send_context', 'a 22023 refusal', () => sqlError('22023')],
+    ['contact_keys', 'a 42501 refusal', () => sqlError('42501')],
+    ['rotate', 'a 22023 rotation refusal', () => sqlError('22023')],
+  ])(
+    'B3-SR-2, DB-B3-6: %s with %s is permanent: failed unknown, attempts advanced, acked, never sent',
+    async (step, _label, err) => {
+      const w = await world();
+      const m = plan(w);
+      w.failNext.set(step, err());
+      const sender = scriptedSender();
+      const s = await handleMessage(claim(w, m), 1, depsOf(w, { messaging: sender }));
+      expect(s).toEqual({ action: 'ack', outcome: 'failed_unknown' });
+      expect(m.status).toBe('failed');
+      expect(m.lastErrorCode).toBe('unknown');
+      expect(m.attempts).toBe(1);
+      expect(sender.attempts).toHaveLength(0);
+      // The 15-minute reclaim no longer picks it up.
+      w.now += 16 * 60_000;
+      expect(claimDue(w, 10)).toEqual([]);
+    },
+  );
+
+  it('B3-SR-2: a transient database error on the queue’s last delivery ends the message failed', async () => {
+    const w = await world();
+    const m = plan(w);
+    w.failNext.set('send_context', sqlError('08006'));
+    const s = await handleMessage(claim(w, m), FINAL_ATTEMPT, depsOf(w));
+    expect(s).toEqual({ action: 'ack', outcome: 'failed_unknown' });
+    expect(m.status).toBe('failed');
+    expect(m.lastErrorCode).toBe('unknown');
+  });
+
+  it('B3-SR-2: when the failure cannot be recorded either, it acks with a constant counter (no retry)', async () => {
+    const w = await world();
+    const m = plan(w);
+    w.failNext.set('send_context', badRow());
+    w.failNext.set('record_failure', sqlError('08006'));
+    const deps = depsOf(w);
+    const s = await handleMessage(claim(w, m), 1, deps);
+    expect(s).toEqual({ action: 'ack', outcome: 'failure_unrecorded' });
+    expect(m.status).toBe('queued');
+    expect(deps.lines.join('\n')).toContain('"event":"messaging.failure_unrecorded"');
+  });
+
+  it('a transient error recording a send failure retries before the last delivery, acks on it', async () => {
+    const w = await world();
+    const a = plan(w);
+    w.failNext.set('record_failure', sqlError('08006'));
+    const early = await handleMessage(
+      claim(w, a),
+      2,
+      depsOf(w, { messaging: scriptedSender([new MessagingSendError('provider_unavailable')]) }),
+    );
+    expect(early).toMatchObject({ action: 'retry', outcome: 'db_error' });
+
+    const b = plan(w);
+    w.failNext.set('record_failure', sqlError('08006'));
+    const last = await handleMessage(
+      claim(w, b),
+      FINAL_ATTEMPT,
+      depsOf(w, { messaging: scriptedSender([new MessagingSendError('provider_unavailable')]) }),
+    );
+    expect(last).toEqual({ action: 'ack', outcome: 'failure_unrecorded' });
+
+    const c = plan(w);
+    w.failNext.set('record_failure', sqlError('22023'));
+    const permanent = await handleMessage(
+      claim(w, c),
+      1,
+      depsOf(w, { messaging: scriptedSender([new MessagingSendError('provider_unavailable')]) }),
+    );
+    expect(permanent).toEqual({ action: 'ack', outcome: 'failure_unrecorded' });
   });
 
   it('a rotation refused for a lost claim acks without a send', async () => {
