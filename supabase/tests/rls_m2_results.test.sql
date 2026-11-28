@@ -473,7 +473,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(65);
+select plan(66);
 -- public.results_page(p_test, p_after, p_limit): SECURITY INVOKER (staff RLS applies), quality only (rule 1), in D1's
 -- score-first order (services/api/src/modules/reports/results.ts: score desc, pending last, then newest submit, then
 -- report id asc), keyset pages strictly after {score, submittedAt, reportId}.
@@ -486,8 +486,8 @@ select pg_temp.pooltv('rb', pg_temp.id('B'), pg_temp.id('BW'));
 -- rs(key, version key, submitted at or null (in progress), score or null (no card), attach the card to the report):
 -- one session through the real roles (D1 order, as pg_temp.session), its report row as trace_worker and, with a score,
 -- the quality score and card as trace_quality_worker. Records <key> (session) and <key>_rep (report).
-create function pg_temp.rs(p_key text, p_tv text, p_at timestamptz, p_score int, p_attach boolean default true)
-returns uuid language plpgsql as $f$
+create function pg_temp.rs(p_key text, p_tv text, p_at timestamptz, p_score int, p_attach boolean default true,
+  p_rep uuid default null) returns uuid language plpgsql as $f$
 declare v_org uuid; v_ws uuid; v_test uuid; v_rs uuid; v_nv uuid; v_rep uuid; v_score uuid := gen_random_uuid();
   v_card uuid; v_inv uuid := gen_random_uuid(); v_cons uuid := gen_random_uuid(); v_sid uuid := gen_random_uuid();
   v_start timestamptz := coalesce(p_at, '2026-10-20 10:00:00+00'::timestamptz) - interval '10 minutes';
@@ -513,7 +513,9 @@ begin
     values (v_sid, v_org, pg_temp.id(p_tv), v_rs, v_inv, v_cons, case when p_at is null then 'in_progress' else 'submitted' end,
       case when p_at is not null then 'candidate' end, true, v_start, v_start + interval '31 minutes', p_at, 1,
       'RCPTW2' || upper(substr(md5(p_key), 1, 8)));
-  insert into public.reports (org_id, session_id) values (v_org, v_sid) returning id into v_rep;
+  perform pg_temp.op();
+  insert into public.reports (id, org_id, session_id) values (coalesce(p_rep, gen_random_uuid()), v_org, v_sid)
+    returning id into v_rep;
   if p_score is not null then
     perform pg_temp.w('trace_quality_worker', v_org);
     insert into quality.scores (id, org_id, session_id, test_version_id, score, section_scores, quality_cutoff,
@@ -551,8 +553,10 @@ select pg_temp.rs('z', 'rb', '2026-10-20 10:00:11.000+00', 98);
 -- Fix round 1 (DB-5; rule 6): test rm of org A holds m1 and m2 in the same millisecond (different microseconds) and m3
 -- one millisecond earlier, all score 60. D1 orders by Date.parse (milliseconds), so m1/m2 are a tie broken by report id.
 select pg_temp.pooltv('rm', pg_temp.id('A'), pg_temp.id('A1'));
-select pg_temp.rs('m1', 'rm', '2026-10-20 10:00:00.001200+00', 60);
-select pg_temp.rs('m2', 'rm', '2026-10-20 10:00:00.001700+00', 60);
+-- DB-5a: report ids are fixed here so the lower report id (m2) has the EARLIER microsecond; a mutant that orders by the
+-- full-precision time (later first) then puts m1 first and fails the tie assertions every run, not by coincidence.
+select pg_temp.rs('m1', 'rm', '2026-10-20 10:00:00.001700+00', 60, true, '00000000-0000-4000-8000-0000000000b2');
+select pg_temp.rs('m2', 'rm', '2026-10-20 10:00:00.001200+00', 60, true, '00000000-0000-4000-8000-0000000000b1');
 select pg_temp.rs('m3', 'rm', '2026-10-20 10:00:00.000900+00', 60);
 insert into public.assignments (org_id, membership_id, scope, test_id, as_role)
   select m.org_id, m.id, 'test', pg_temp.id('rp_test'), 'reviewer'
@@ -640,6 +644,7 @@ select is(has_function_privilege('authenticated', 'public.results_page(uuid, jso
 select is((select prosrc ~* 'integrity|band|flag|signal' from pg_catalog.pg_proc where oid = 'public.results_page(uuid, jsonb, int)'::regprocedure), false, 'rule 1: the body names no integrity table, band, flag or signal (quality only)');
 select is((select prosrc ~* 'public\.quality_cards' and prosrc !~* 'quality\.' from pg_catalog.pg_proc where oid = 'public.results_page(uuid, jsonb, int)'::regprocedure), true, 'rule 1: the score comes from the public quality card, never the quality schema');
 select is((select prosrc ~ 'r\.org_id = \(select t\.org_id from public\.tests as t where t\.id = p_test\)' from pg_catalog.pg_proc where oid = 'public.results_page(uuid, jsonb, int)'::regprocedure), true, 'DB-2: the body pins reports to the test''s own org');
+select is((select count(*)::int from pg_catalog.pg_proc as p, regexp_matches(p.prosrc, '\mas t\M', 'g') where p.oid = 'public.results_page(uuid, jsonb, int)'::regprocedure), 1, 'DB-2a: the alias t names only public.tests (the millisecond column has its own alias)');
 
 -- ===== Score-first order, quality only (R5-44, R5-64 g; rule 6) =====
 select pg_temp.u('owner');
