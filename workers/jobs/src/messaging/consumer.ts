@@ -66,7 +66,7 @@ export interface MessagingDeps {
   messaging: MessagingSender | null;
   /** null: the key manager could not be built (crypto_unavailable, retried). */
   keys: KeyManager | null;
-  /** The https candidate app origin, or null (invite and reschedule then fail closed, lead decision d). */
+  /** The candidate app origin (wiring candidateOriginOf), or null: invite and reschedule then fail closed (decision d). */
   candidateOrigin: string | null;
   limiter: SendRateLimiter;
   sleep(ms: number): Promise<void>;

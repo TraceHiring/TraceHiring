@@ -10,8 +10,8 @@
 //   function as the SES webhook (record_message_event, M2-1).
 // - keys: createKeyManager from KEY_MANAGER_PROVIDER (DevKeyManager in dev/staging with KEY_MANAGER_DEV_KEK, or KMS),
 //   cached per isolate (CachingKeyManager, 300 s); null when refused (crypto_unavailable, retried).
-// - candidateOrigin: CANDIDATE_APP_ORIGIN through a narrow accessor that accepts its absence until the lead adds the var
-//   (decision d): only an https origin; anything else is null and invites fail closed.
+// - candidateOrigin: CANDIDATE_APP_ORIGIN through a narrow accessor (decision d, amended 2026-11-28): an https origin,
+//   or in TRACE_ENV dev also an http loopback origin with a port; anything else is null and invites fail closed.
 // Nothing here logs a value; a refused construction is a null, never an error with its input.
 import { resolveVersion } from '@trace/shared';
 import { createLogger, type ErrorReporter, type Logger } from '@trace/shared/log';
@@ -45,15 +45,25 @@ export type OpenStage = <T>(
 const HTTPS_ORIGIN =
   /^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*(?::[0-9]{1,5})?$/;
 
+/** Dev only (amended decision d): plain http on the loopback name or address, a port, nothing after it. */
+const DEV_LOOPBACK_ORIGIN = /^http:\/\/(?:localhost|127\.0\.0\.1):[0-9]{1,5}$/;
+
 /**
- * CANDIDATE_APP_ORIGIN (decision d), read without the Env type naming it yet: an https origin, or null for a missing,
- * non-string, non-https or non-origin value (a path, a query, credentials, upper case, a trailing slash).
+ * CANDIDATE_APP_ORIGIN (decision d as amended on 2026-11-28), read without the Env type naming it yet: an https origin
+ * in every TRACE_ENV; when TRACE_ENV is exactly `dev`, also `http://localhost:<port>` or `http://127.0.0.1:<port>`
+ * (dev and the local load-sim run). Anything else is null and invites fail closed: a missing, non-string or non-origin
+ * value (a path, a query, credentials, upper case, a trailing slash), http on any other host, and loopback http in
+ * staging, production or a missing or unknown TRACE_ENV.
  */
 export const candidateOriginOf = (env: Env): string | null => {
   const value = (env as unknown as { CANDIDATE_APP_ORIGIN?: unknown }).CANDIDATE_APP_ORIGIN;
-  return typeof value === 'string' && value.length <= 253 && HTTPS_ORIGIN.test(value)
-    ? value
-    : null;
+  if (typeof value !== 'string' || value.length > 253) return null;
+  if (HTTPS_ORIGIN.test(value)) return value;
+  if (env.TRACE_ENV === 'dev' && DEV_LOOPBACK_ORIGIN.test(value)) {
+    const port = Number(value.slice(value.lastIndexOf(':') + 1));
+    return port >= 1 && port <= 65535 ? value : null;
+  }
+  return null;
 };
 
 const nonEmpty = (v: string | undefined): string | undefined =>

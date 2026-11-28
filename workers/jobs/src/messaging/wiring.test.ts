@@ -1,7 +1,7 @@
 // The messaging consumer's production dependencies (spec m2 §6.3, §6.4, R5-9; Wave 2 lead decisions b, c, d): the
 // messaging stage bound to the message's org; `outbox` (and any refused configuration) gives no adapter, so nothing is
 // sent; the load-sim runs its timers and events under ctx.waitUntil and records events as the worker of their org;
-// DevKeyManager only in dev and staging; the candidate app origin only as an https origin.
+// DevKeyManager only in dev and staging; the candidate app origin as an https origin (and http loopback in dev only).
 import type { SqlTx } from '@trace/shared/jobs';
 import { describe, expect, it } from 'vitest';
 import {
@@ -37,7 +37,7 @@ const ctxOf = () => {
 
 const noDb: MessagingDb = { run: () => Promise.reject(new Error('no db in this test')) };
 
-describe('candidateOriginOf (decision d)', () => {
+describe('candidateOriginOf (decision d, amended 2026-11-28; B3-SR-1, SEC-B3-1, DB-B3-1)', () => {
   it.each([
     'https://candidate.example.test',
     'https://app.tracehiring.tech',
@@ -47,11 +47,54 @@ describe('candidateOriginOf (decision d)', () => {
   });
 
   it.each([
+    ['dev', 'https://candidate.example.test'],
+    ['staging', 'https://candidate.example.test'],
+    ['production', 'https://candidate.example.test'],
+    [undefined, 'https://candidate.example.test'],
+    ['dev', 'http://localhost:5173'],
+    ['dev', 'http://127.0.0.1:8787'],
+    ['dev', 'http://localhost:1'],
+    ['dev', 'http://127.0.0.1:65535'],
+  ])('TRACE_ENV %s accepts %s', (traceEnv, origin) => {
+    const env = envOf({ TRACE_ENV: traceEnv, CANDIDATE_APP_ORIGIN: origin });
+    expect(candidateOriginOf(env)).toBe(origin);
+  });
+
+  it.each([
+    ['dev', 'http://example.test'],
+    ['dev', 'http://candidate.example.test:5173'],
+    ['dev', 'http://localhost'],
+    ['dev', 'http://127.0.0.1'],
+    ['dev', 'http://localhost:5173/'],
+    ['dev', 'http://localhost:5173/path'],
+    ['dev', 'http://localhost:123456'],
+    ['dev', 'http://localhost:0'],
+    ['dev', 'http://localhost:99999'],
+    ['dev', 'http://[::1]:5173'],
+    ['dev', 'http://0.0.0.0:5173'],
+    ['dev', 'http://LOCALHOST:5173'],
+    ['dev', 'http://user@localhost:5173'],
+    ['dev', 'http://localhost.example.test:5173'],
+    ['dev', 'http://127.0.0.2:5173'],
+    ['staging', 'http://localhost:5173'],
+    ['staging', 'http://127.0.0.1:5173'],
+    ['production', 'http://localhost:5173'],
+    ['production', 'http://127.0.0.1:5173'],
+    [undefined, 'http://localhost:5173'],
+    [undefined, 'http://127.0.0.1:5173'],
+    ['', 'http://localhost:5173'],
+    ['Dev', 'http://localhost:5173'],
+    ['local', 'http://localhost:5173'],
+  ])('TRACE_ENV %s refuses %s (fails closed)', (traceEnv, origin) => {
+    const env = envOf({ TRACE_ENV: traceEnv, CANDIDATE_APP_ORIGIN: origin });
+    expect(candidateOriginOf(env)).toBeNull();
+  });
+
+  it.each([
     undefined,
     '',
     42,
     'http://candidate.example.test',
-    'http://localhost:5173',
     'https://candidate.example.test/',
     'https://candidate.example.test/path',
     'https://candidate.example.test?x=1',
