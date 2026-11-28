@@ -66,8 +66,9 @@ grant execute on function private.invitation_window(uuid) to trace_api;
 -- p_after null is the first page; otherwise {"score": int 0..100 | null, "submittedAt": ISO with offset, "reportId":
 -- uuid}, exactly those keys, built by the api from the last row of the previous page, and the page holds the rows
 -- strictly after it in that order. p_limit is 1..200 (R5-31).
--- Reports are pinned to the test's own org (fix round 1, DB-2) so the planner reaches them through reports_test_idx
--- (org_id, test_id) instead of reading every org's reports; tests has the same staff/reviewer RLS arms as reports, so
+-- Reports are pinned to the test's own org (fix round 1, DB-2) so the planner reaches them through an org-leading
+-- index (reports_test_idx (org_id, test_id) or another, as statistics decide) instead of reading every org's reports;
+-- tests has the same staff/reviewer RLS arms as reports, so
 -- what a caller sees does not change. That org is the TEST's, not the caller's path org: RLS shows a member of two orgs
 -- both orgs' rows, so the api must confirm the test belongs to the path org before calling (SEC-W2L-2; D1 read.ts
 -- R3-8 pattern), and the binding signature (R5-65 b) carries no org argument.
