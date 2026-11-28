@@ -473,7 +473,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(37);
+select plan(38);
 -- Fixtures: ta = a 10x version; drive ds with slots s1 (+48 h), s2 (+72 h, capacity 2), s3 (+1 h), s4 (moved 2 h into the
 -- past on the operator path, so its window was missed) and sx (full, capacity 1); drive do (self-reschedule off) with t1;
 -- drive dz (another drive) with z1.
@@ -573,5 +573,9 @@ select pg_temp.op();
 select matches(pg_temp.try('update public.reschedule_events set reason_code = ''recruiter'''), '^(P0001 TRACE_APPEND_ONLY|42501)', 'U operator: append-only even for the owner');
 select matches(pg_temp.try('truncate public.reschedule_events'), '^(P0001 TRACE_APPEND_ONLY|42501)', 'TRUNCATE operator: append-only');
 select is((select relrowsecurity from pg_catalog.pg_class where oid = 'public.reschedule_events'::regclass), true, 'RLS: enabled on reschedule_events');
+-- R4-4, DB-B2-3 (Wave 2 B2 review; last, because it gives i8 a live grant): a live session grant blocks the api's self-reschedule in the guard as well.
+select pg_temp.api(pg_temp.id('A'));
+update public.invitations set session_id = gen_random_uuid(), session_grant_exp = now() + interval '1 hour' where id = pg_temp.id('i8');
+select matches(pg_temp.self('i8', 's2'), '^42501 TRACE_GUARD: a live session grant blocks this change', 'R4-4, DB-B2-3: a live session grant blocks the self-reschedule');
 select * from finish();
 rollback;

@@ -971,6 +971,10 @@ begin
         or old.status not in ('created', 'sent', 'otp_verified') then
         raise exception 'TRACE_GUARD: the api moves a slot only through the one self-reschedule' using errcode = '42501';
       end if;
+      -- R4-4 (Wave 2 B2 review DB-B2-3): a live session grant blocks the self-reschedule here too, not only in the api.
+      if v_live_grant then
+        raise exception 'TRACE_GUARD: a live session grant blocks this change' using errcode = '42501';
+      end if;
       return new;
     end if;
     -- Rule 9: a self-declared minor always blocks, whatever status the caller sent.
@@ -1250,7 +1254,8 @@ alter table public.invitations enable always trigger invitations_reschedule_even
 -- invitation grants and the staff UPDATE policy (R3-9, R5-12 (6), R5-64 d, R5-66 d). The blind indexes, the person link
 -- and the confirmation stay outside every SELECT grant; staff see people only through the api. upload_id and
 -- upload_row_no let ingest_invite_batch (INVOKER) replay an invited row.
-grant select (drive_id, upload_id, upload_row_no) on public.invitations to authenticated;
+-- invite_resend_no (Wave 2 B2 review NEW-B2-1): the staff resend reads it and filters on it in a compare-and-set update.
+grant select (drive_id, upload_id, upload_row_no, invite_resend_no) on public.invitations to authenticated;
 grant insert (drive_id, slot_id, upload_id, upload_row_no, candidate_ref_id, shared_contact_confirmed_by, language,
   channels) on public.invitations to authenticated;
 grant update (slot_id, invite_resend_no) on public.invitations to authenticated;

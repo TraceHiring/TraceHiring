@@ -98,3 +98,7 @@ select pg_temp.op();
 select matches(pg_temp.try('update public.reschedule_events set reason_code = ''recruiter'''), '^(P0001 TRACE_APPEND_ONLY|42501)', 'U operator: append-only even for the owner');
 select matches(pg_temp.try('truncate public.reschedule_events'), '^(P0001 TRACE_APPEND_ONLY|42501)', 'TRUNCATE operator: append-only');
 select is((select relrowsecurity from pg_catalog.pg_class where oid = 'public.reschedule_events'::regclass), true, 'RLS: enabled on reschedule_events');
+-- R4-4, DB-B2-3 (Wave 2 B2 review; last, because it gives i8 a live grant): a live session grant blocks the api's self-reschedule in the guard as well.
+select pg_temp.api(pg_temp.id('A'));
+update public.invitations set session_id = gen_random_uuid(), session_grant_exp = now() + interval '1 hour' where id = pg_temp.id('i8');
+select matches(pg_temp.self('i8', 's2'), '^42501 TRACE_GUARD: a live session grant blocks this change', 'R4-4, DB-B2-3: a live session grant blocks the self-reschedule');

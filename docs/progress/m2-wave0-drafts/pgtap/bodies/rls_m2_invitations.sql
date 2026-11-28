@@ -164,6 +164,8 @@ select is((select session_grant_exp = (select c.occurred_at + interval '10800 se
 select is((select tgenabled::text from pg_catalog.pg_trigger where tgrelid = 'public.invitations'::regclass and tgname = 'invitations_guard'), 'A', 'R5-65 a: the guard is ENABLE ALWAYS again');
 alter table public.invitations add constraint invitations_session_grant_exp_check check (session_id is null or session_grant_exp is not null);
 select is((select count(*)::int from unnest(array['authenticated', 'trace_api', 'trace_worker', 'trace_messaging_worker']) as r where has_function_privilege(r, 'private.backfill_session_grant_exp()', 'EXECUTE')), 0, 'R5-58 b: no app role may run the backfill');
+select is(has_column_privilege('authenticated', 'public.invitations', 'invite_resend_no', 'SELECT'), true, 'NEW-B2-1: staff may read invite_resend_no (the resend compare-and-set reads and filters it; RLS still scopes rows)');
+select is(has_column_privilege('anon', 'public.invitations', 'invite_resend_no', 'SELECT'), false, 'NEW-B2-1: anon may not read invite_resend_no');
 
 -- ===== private functions for trace_api (R2-19, R5-47, R5-66 d) =====
 select is((select proargnames::text from pg_proc where oid = 'private.resolve_invitation_by_hash(text)'::regprocedure), '{p_hash,org_id,id,status,candidate_id,session_id,started_at,test_id,test_version_id,expires_at,drive_id,slot_id,slot_starts_at,start_window_minutes,lobby_opens_minutes,self_reschedules_used}', 'R2-19: resolve is widened with the drive, the slot times and the reschedule counter (never contacts)');

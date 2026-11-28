@@ -484,8 +484,9 @@ select pg_temp.pooltv('rp', pg_temp.id('A'), pg_temp.id('A1'));
 select pg_temp.pooltv('rq', pg_temp.id('A'), pg_temp.id('A1'));
 select pg_temp.pooltv('rb', pg_temp.id('B'), pg_temp.id('BW'));
 -- rs(key, version key, submitted at or null (in progress), score or null (no card), attach the card to the report):
--- one session through the real roles (D1 order, as pg_temp.session), its report row as trace_worker and, with a score,
--- the quality score and card as trace_quality_worker. Records <key> (session) and <key>_rep (report).
+-- one session through the real roles (D1 order, as pg_temp.session), its report row on the operator path (so a fixed
+-- report id can order same-millisecond ties, DB-5a; the worker insert grant and RLS are covered by the D1 report tests)
+-- and, with a score, the quality score and card as trace_quality_worker. Records <key> (session) and <key>_rep (report).
 create function pg_temp.rs(p_key text, p_tv text, p_at timestamptz, p_score int, p_attach boolean default true,
   p_rep uuid default null) returns uuid language plpgsql as $f$
 declare v_org uuid; v_ws uuid; v_test uuid; v_rs uuid; v_nv uuid; v_rep uuid; v_score uuid := gen_random_uuid();
