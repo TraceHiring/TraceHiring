@@ -9,7 +9,7 @@ import {
   RevokeNotStartedResponse,
 } from '@trace/shared/contracts/m2';
 import { describe, expect, it } from 'vitest';
-import { RestError } from '../tests/org-context.js';
+import type { Query } from '../tests/org-context.js';
 import { DRIVE, driveHarness, NOW, ORG, type DriveHarness } from './drives.test-helpers.js';
 import { INVITATION_PAGE } from './invitations.js';
 
@@ -34,10 +34,22 @@ const seedInvitations = (
       status: 'sent',
       created_at: new Date(NOW + Math.floor(i / 200) * 1000).toISOString(),
       slot_id: null,
+      invite_resend_no: 0,
       ...patch,
     });
     return id;
   });
+
+/** Records every PATCH (table, filters, body) the routes send, then lets it through. */
+const spyUpdates = (h: DriveHarness) => {
+  const seen: { table: string; query: Query; patch: unknown }[] = [];
+  const update = h.db.rest.update.bind(h.db.rest);
+  h.db.rest.update = async <T>(table: string, query: Query, patch: unknown): Promise<T[]> => {
+    seen.push({ table, query, patch });
+    return update<T>(table, query, patch);
+  };
+  return seen;
+};
 
 describe('drive invitation list pages (AT-M2-29)', () => {
   it('2,000 invitations: every one once across pages, never a 503, nextCursor null at the end', async () => {
@@ -147,19 +159,58 @@ describe('drive invitation actions', () => {
     expect(h.db.tables.invitations?.filter((i) => i.status === 'started')).toHaveLength(2);
   });
 
-  it('Resend invite calls public.resend_invitation as the caller; a missing function is 503', async () => {
+  it('Resend invite: a compare-and-set PATCH of invite_resend_no as the caller, up by one (B2-SR-1)', async () => {
     const h = await driveHarness();
     h.seedDrive();
-    const [id] = seedInvitations(h, 1);
-    const missing = await h.call('POST', actionPath(String(id), 'resend'));
-    expect(missing.status).toBe(503);
-    h.db.functions.resend_invitation = (args) => {
-      if (args.p_invitation !== id) throw new RestError(403, '42501', 'invitation_state');
-      return 1;
-    };
+    const [id] = seedInvitations(h, 1, { invite_resend_no: 2 });
+    const patches = spyUpdates(h);
     const res = await h.call('POST', actionPath(String(id), 'resend'));
     expect(res.status).toBe(200);
     expect(InvitationRow.parse(res.json).invitationId).toBe(id);
+    expect(patches).toEqual([
+      {
+        table: 'invitations',
+        query: {
+          org_id: `eq.${ORG}`,
+          drive_id: `eq.${DRIVE}`,
+          id: `eq.${String(id)}`,
+          status: 'in.(created,sent)',
+          invite_resend_no: 'eq.2',
+          select: 'id',
+        },
+        patch: { invite_resend_no: 3 },
+      },
+    ]);
+    expect(h.db.tables.invitations?.find((i) => i.id === id)?.invite_resend_no).toBe(3);
+    // No database function is asked for (none exists; the column grant and the guard's +1 rule carry it).
+    expect(h.db.calls.filter((c) => c.method === 'rpc')).toEqual([]);
+  });
+
+  it('Resend invite: a resend that lost a race (counter moved) is 409 and bumps nothing more', async () => {
+    const h = await driveHarness();
+    h.seedDrive();
+    const [id] = seedInvitations(h, 1);
+    const row = h.db.tables.invitations?.find((i) => i.id === id);
+    const update = h.db.rest.update.bind(h.db.rest);
+    h.db.rest.update = async <T>(table: string, query: Query, patch: unknown): Promise<T[]> => {
+      // Another recruiter's resend commits between this request's read and its write.
+      if (row !== undefined) row.invite_resend_no = Number(row.invite_resend_no) + 1;
+      return update<T>(table, query, patch);
+    };
+    expect((await h.call('POST', actionPath(String(id), 'resend'))).status).toBe(409);
+    expect(row?.invite_resend_no).toBe(1);
+  });
+
+  it('Resend invite: otp_verified, started or revoked is 409 before any write', async () => {
+    const h = await driveHarness();
+    h.seedDrive();
+    const patches = spyUpdates(h);
+    for (const status of ['otp_verified', 'started', 'revoked']) {
+      const [id] = seedInvitations(h, 1, { status });
+      expect((await h.call('POST', actionPath(String(id), 'resend'))).status).toBe(409);
+      expect(h.db.tables.invitations?.find((i) => i.id === id)?.invite_resend_no).toBe(0);
+    }
+    expect(patches).toEqual([]);
   });
 
   it('a reviewer cannot list or act (404)', async () => {

@@ -347,8 +347,6 @@ const GUARD_TEXTS = {
   'the upload is not open': 'upload_closed',
   'an upload moves from open only': 'upload_closed',
   'invitation not found or not movable': 'invitation_state',
-  // public.resend_invitation (lead ask of stream B2: "Resend invite", R2-4, R3-1).
-  'invitation not found or not resendable': 'invitation_state',
   'only a created or sent invitation can be moved': 'invitation_state',
   'org users may revoke only a created or sent invitation': 'invitation_state',
   'a resend bumps the counter by one for a created or sent invitation': 'invitation_state',

@@ -80,6 +80,7 @@ const InvitationRef = z.object({
   status: z.string(),
   created_at: z.string(),
   drive_id: z.uuid(),
+  invite_resend_no: z.number().int().nonnegative(),
 });
 type InvitationRef = z.infer<typeof InvitationRef>;
 
@@ -142,7 +143,7 @@ const loadInvitation = async (
   const [row] = parseRows(
     InvitationRef,
     await rest.select('invitations', {
-      select: 'id,status,created_at,drive_id',
+      select: 'id,status,created_at,drive_id,invite_resend_no',
       org_id: eq(orgId),
       drive_id: eq(driveId),
       id: eq(invitationId),
@@ -270,14 +271,23 @@ export const createDriveInvitationsRoutes = (
       await loadDrive(ctx.rest, orgId, driveId);
       const ref = await loadInvitation(ctx.rest, orgId, driveId, invitationId);
       if (ref.status !== 'created' && ref.status !== 'sent') return orgFail('conflict');
-      // "Resend invite" (R2-4, R3-1): one more invite message with a new link; public.resend_invitation bumps
-      // invite_resend_no as the caller (lead migration, see the B2 report), and the planner queues the invite.
-      try {
-        await rpcOf(ctx.rest)('resend_invitation', { p_invitation: invitationId });
-      } catch (err) {
-        if (err instanceof RestError && err.sqlstate === 'PGRST202') return orgFail('unavailable');
-        throw err;
-      }
+      // "Resend invite" (R2-4, R3-1; fix B2-SR-1, DB-B2-1): one more invite message with a new link. A compare-and-set
+      // PATCH of invite_resend_no as the caller: authenticated holds UPDATE (invite_resend_no), the guard allows exactly
+      // +1 from created|sent, and invitations_schedule_messages plans the invite when the counter changes. RLS, the
+      // guard and the audit trigger apply. Zero rows (a concurrent resend or a state change since the read) is 409.
+      const bumped = await ctx.rest.update(
+        'invitations',
+        {
+          org_id: eq(orgId),
+          drive_id: eq(driveId),
+          id: eq(invitationId),
+          status: 'in.(created,sent)',
+          invite_resend_no: eq(ref.invite_resend_no),
+          select: 'id',
+        },
+        { invite_resend_no: ref.invite_resend_no + 1 },
+      );
+      if (bumped.length !== 1) return orgFail('conflict');
       return withBackend(deps, c.env, async (backend) =>
         answer(InvitationRow, await oneRow(backend, orgId, ctx.caller, ref)),
       );

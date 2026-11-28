@@ -2,7 +2,8 @@
 // tests/rest.test-helpers.ts with hooks standing in for the M2-b defaults and guards that matter to the api (ids and
 // times, the upload counters, the staff UPDATE policy on invitations, the live-grant refusal), a fake of
 // public.ingest_invite_batch (email dedupe per drive, the phone rule with its confirmation, idempotency on
-// (upload, rowNo), held rows replaced) and of public.reschedule_invitation, plus a fake DriveBackend over the same
+// (upload, rowNo), held rows replaced) and of public.reschedule_invitation, the guard's "Resend invite" counter rule
+// (+1 from created|sent), plus a fake DriveBackend over the same
 // tables (private.drive_invitations' keyset and its viewer rule, names decrypted with a real AES-GCM key). The real
 // rules are pgTAP's (supabase/tests/rls_m2_*). Synthetic data only: names are invented, contacts `@example.test`.
 import { decryptField, type ContactKeys } from '@trace/pii-crypto';
@@ -136,6 +137,14 @@ export const driveHarness = async (opts: HarnessOptions = {}) => {
           if (old.live_grant === true) {
             throw new RestError(403, '42501', 'live_grant');
           }
+          // The guard's "Resend invite" rule (m2_drives.sql): the counter moves by exactly one, created|sent only.
+          if (
+            row.invite_resend_no !== old.invite_resend_no &&
+            (Number(row.invite_resend_no) !== Number(old.invite_resend_no) + 1 ||
+              !['created', 'sent'].includes(String(old.status)))
+          ) {
+            throw new RestError(403, '42501', 'invitation_state');
+          }
           return row;
         },
       },
@@ -224,6 +233,7 @@ export const driveHarness = async (opts: HarnessOptions = {}) => {
         slot_id: null,
         shared_contact_confirmed: r.confirmPhoneDuplicate === true,
         link_token_hash: r.linkTokenHash,
+        invite_resend_no: 0,
       });
       out.push({ rowNo, invitationId: id });
     }
