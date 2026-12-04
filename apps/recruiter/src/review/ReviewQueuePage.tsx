@@ -10,6 +10,7 @@ import { errorText } from '../common/messages';
 import { PagerControls } from '../drives/PagerControls';
 import { usePager } from '../drives/use-pager';
 import ui from '../common/Ui.module.css';
+import { usePageFocus } from './page-focus';
 import { EMPTY_LATER_PAGE, QualityCell } from './ResultsPage';
 
 export type QueueRow = ReviewQueueResponse['reports'][number];
@@ -98,22 +99,34 @@ export function ReviewQueueRoute() {
   );
   const pager = usePager<QueueRow>(load);
   const { state } = pager;
+  const { headingRef, next, previous } = usePageFocus(pager);
   return (
     <section className={ui.stack}>
-      <h2 className={ui.title}>Review queue</h2>
+      <h2 className={ui.title} ref={headingRef} tabIndex={-1}>
+        Review queue
+      </h2>
       {state.kind === 'loading' && <p role="status">Loading...</p>}
       {state.kind === 'error' && (
-        <p role="alert" className={ui.alert}>
-          {errorText(state.code)}
-        </p>
+        <>
+          <p role="alert" className={ui.alert}>
+            {errorText(state.code)}
+          </p>
+          {/* A later page that failed keeps "Previous page", the way back to rows that loaded. */}
+          <PagerControls
+            hasPrevious={pager.hasPrevious}
+            hasNext={false}
+            onPrevious={previous}
+            onNext={next}
+          />
+        </>
       )}
       {state.kind === 'ready' && (
         <ReviewQueueView
           data={{ reports: state.rows as QueueRow[] }}
           hasPrevious={pager.hasPrevious}
           hasNext={pager.hasNext}
-          onPrevious={pager.previous}
-          onNext={pager.next}
+          onPrevious={previous}
+          onNext={next}
         />
       )}
     </section>

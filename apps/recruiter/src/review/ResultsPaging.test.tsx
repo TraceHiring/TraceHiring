@@ -7,7 +7,7 @@ import { useNavigate } from 'react-router';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ApiClient, type FetchLike } from '../api/client';
 import { ORG_ID, failure, fakeApi, info } from '../bank/testing/api.test-helpers';
-import { mountScreen, type Mounted } from '../bank/testing/dom.test-helpers';
+import { mountScreen, pick, type Mounted } from '../bank/testing/dom.test-helpers';
 import { cursorFor, uid } from '../drives/testing/fixtures.test-helpers';
 import { ResultsRoute } from './ResultsPage';
 import { ReviewQueueRoute } from './ReviewQueuePage';
@@ -96,6 +96,35 @@ describe('the results list in pages', () => {
     expect(mounted.maybeButton('Previous page')).not.toBeNull();
     expect(mounted.text()).toContain('No more rows on this page.');
     expect(mounted.text()).not.toContain('No submitted answers yet.');
+  });
+
+  it('a failed later page keeps "Previous page", which loads the first page again', async () => {
+    const { api, calls } = fakeApi((call) =>
+      call.query['cursor'] === cursorFor(1)
+        ? failure(400, 'boom_internal_detail')
+        : { body: RESULTS_ONE },
+    );
+    mounted = await mountResults(api);
+    await mounted.click(mounted.button('Next page'));
+    expect(mounted.text()).toContain('Something went wrong. Try again.');
+    expect(mounted.text()).not.toContain('boom_internal_detail');
+    await mounted.click(mounted.button('Previous page'));
+    expect(calls).toHaveLength(3);
+    expect(calls[2]?.query).toEqual({});
+    expect(mounted.text()).toContain('Candidate 1');
+    expect(mounted.text()).not.toContain('Something went wrong');
+  });
+
+  it('moves focus to the page heading after "Next page" and "Previous page"', async () => {
+    const { api } = resultsApi();
+    mounted = await mountResults(api);
+    const heading = pick(mounted.container, 'h2');
+    expect(document.activeElement).not.toBe(heading);
+    await mounted.click(mounted.button('Next page'));
+    expect(document.activeElement).toBe(pick(mounted.container, 'h2'));
+    (document.activeElement as HTMLElement).blur();
+    await mounted.click(mounted.button('Previous page'));
+    expect(document.activeElement).toBe(pick(mounted.container, 'h2'));
   });
 
   it('shows no integrity value, band or bulk control on any page', async () => {
@@ -253,6 +282,33 @@ describe('the review queue in pages', () => {
     expect(mounted.maybeButton('Previous page')).not.toBeNull();
     expect(mounted.text()).toContain('No more rows on this page.');
     expect(mounted.text()).not.toContain('No reports are assigned to you yet.');
+  });
+
+  it('a failed later page keeps "Previous page", which loads the first page again', async () => {
+    const { api, calls } = fakeApi((call) =>
+      call.query['cursor'] === cursorFor(2)
+        ? failure(400, 'boom_internal_detail')
+        : { body: QUEUE_ONE },
+    );
+    mounted = await mountQueue(api);
+    await mounted.click(mounted.button('Next page'));
+    expect(mounted.text()).toContain('Something went wrong. Try again.');
+    await mounted.click(mounted.button('Previous page'));
+    expect(calls).toHaveLength(3);
+    expect(calls[2]?.query).toEqual({});
+    expect(mounted.text()).toContain('Candidate 1');
+    expect(mounted.text()).not.toContain('Something went wrong');
+  });
+
+  it('moves focus to the page heading after "Next page" and "Previous page"', async () => {
+    const { api } = queueApi();
+    mounted = await mountQueue(api);
+    expect(document.activeElement).not.toBe(pick(mounted.container, 'h2'));
+    await mounted.click(mounted.button('Next page'));
+    expect(document.activeElement).toBe(pick(mounted.container, 'h2'));
+    (document.activeElement as HTMLElement).blur();
+    await mounted.click(mounted.button('Previous page'));
+    expect(document.activeElement).toBe(pick(mounted.container, 'h2'));
   });
 
   it('shows a failure as fixed text, never the server’s words', async () => {

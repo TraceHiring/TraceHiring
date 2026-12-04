@@ -11,6 +11,7 @@ import { errorText } from '../common/messages';
 import { formatTime } from '../common/format';
 import { PagerControls } from '../drives/PagerControls';
 import { usePager } from '../drives/use-pager';
+import { usePageFocus } from './page-focus';
 import ui from '../common/Ui.module.css';
 
 const noop = (): void => undefined;
@@ -118,23 +119,35 @@ function ResultsScreen({ testId }: { testId: string | undefined }) {
   );
   const pager = usePager<ResultsPageData>(load);
   const { state } = pager;
+  const { headingRef, next, previous } = usePageFocus(pager);
   const page = state.kind === 'ready' ? state.rows[0] : undefined;
   return (
     <section className={ui.stack}>
-      <h2 className={ui.title}>Results</h2>
+      <h2 className={ui.title} ref={headingRef} tabIndex={-1}>
+        Results
+      </h2>
       {state.kind === 'loading' && <p role="status">Loading...</p>}
       {state.kind === 'error' && (
-        <p role="alert" className={ui.alert}>
-          {errorText(state.code)}
-        </p>
+        <>
+          <p role="alert" className={ui.alert}>
+            {errorText(state.code)}
+          </p>
+          {/* A later page that failed keeps "Previous page", the way back to rows that loaded. */}
+          <PagerControls
+            hasPrevious={pager.hasPrevious}
+            hasNext={false}
+            onPrevious={previous}
+            onNext={next}
+          />
+        </>
       )}
       {page !== undefined && (
         <ResultsView
           data={page}
           hasPrevious={pager.hasPrevious}
           hasNext={pager.hasNext}
-          onPrevious={pager.previous}
-          onNext={pager.next}
+          onPrevious={previous}
+          onNext={next}
         />
       )}
     </section>
