@@ -1,4 +1,7 @@
 # HANDOFF — 2026-11-28 23:05 IST (M2 BUILD 3 = Wave 2 DONE and merged locally; push + CI blocked on gh auth)
+> **M2 update 2026-12-05 01:00 IST (M2 BUILD 4 session, stopped at 95% of the 5-hour window):** BUILD 4 is
+> **in progress**, not done. See "Where we are" M2 line, "In flight" and "Next step" 2. Open findings and decisions:
+> side-session notes `build4-lead-decisions.md` and `build4-open-findings.md` (also summarised below).
 Reason for stopping: the chat's task is done (HANDOFF Next step 1-3 of 2026-10-31: CI bumps, DC-M2-5, Wave 2) and
 the wrap-up is due. **The `gh` token in the keyring is invalid** (`gh auth status`: "The token in keyring is
 invalid"), so the last push failed ("Invalid username or token") and CI could not be read. Start from
@@ -27,10 +30,14 @@ committed to `d1/integration` or `main` from M1 or M2. State on 2026-11-27 (veri
 - **M1 · Test authoring:** FIX done → **CLOSE founder-gated** (D1 CLOSE + go-ahead). `m1/integration` = this handoff
   commit on `9116d5c` (dependency bumps). CI on draft PR TraceHiring/TraceHiring#14 for `9116d5c`: static, rls,
   security, migrations **pass** (run 46047870437).
-- **M2 · Scheduling & invites: BUILD 3 = Wave 2 DONE, merged LOCALLY.** Local `m2/integration` = **`e139b64`**
-  (fast-forward of `m2/w2-merge`). **`trace/m2/integration` is still `b322147`**: push `m2/integration` and
-  `m2/w2-merge` (`e139b64`) first, then read CI on #16. #16 for `5a023c7`: security + migrations pass, static/rls
-  were pending when last read; not read since.
+- **M2 · Scheduling & invites: BUILD 4 = E2E and measurement IN PROGRESS (2026-12-05).** `m2/integration` =
+  **`fa78ab2`** on trace. Linux CI green on `b57672b` (run 47400902792: static, rls, security, migrations) after
+  the BUILD 4 CI fixes: `a1b960f` (react-router 8.5.2, typescript-eslint 8.73.0 + `minimatch@^11` 11.0.9,
+  cross-spawn ignores until 2026-12-13), `30ed5d6` (ws 8.23.0), `b57672b` (scan-dist false positive in the outbox
+  adapter). CI run 47406895934 on `fa78ab2` was pending at the stop: read it first. Merged since: `m2/b4-summary`
+  (summary draft, placeholders `TBD-LEAD`), m1 `5cc9f5a`, `m2/b5-paging-fix-1` (recruiter results/queue paging,
+  Opus first review PASS WITH FINDINGS → fixed → re-review PASS; recruiter 1289). **Full serial `pnpm verify` and
+  `test:rls` not run in BUILD 4 yet** (only verify:fast green on `a1b960f`, 328 s).
 - Full serial gate on `e139b64`'s tree: typecheck 0, `pnpm lint` 0, unit tests every package green (two serial runs:
   api 875, edge 592, recruiter 1270, candidate 360, jobs 736, vendors 399, shared 2232+, …), scripts 2880 + 2 skipped,
   `pnpm test:rls` OK (64 files, catalog 153, rls **4517**, db-types current), build 0.
@@ -65,20 +72,37 @@ committed to `d1/integration` or `main` from M1 or M2. State on 2026-11-27 (veri
   `queued` (a ghost: the runs list showed it, GET by id answered 404). `POST .../actions/runs/46145169472/cancel`
   cleared it; the next push (`m2/integration` `0a2f055`) started run 47397804638 at once. If runs stop again:
   `gh api "repos/TraceHiring/TraceHiring/actions/runs?status=queued"`, cancel the stuck one, push again.
-- **M2 BUILD 4 runs in its own session** ("M2 BUILD 4: E2E and measurement", started 2026-12-04): it OWNS
-  `m2/integration` (worktree `.claude/worktrees/m2-integration`), the local Supabase stack, test:rls and the full
-  gate until it hands back. The launching chat does no database work and does not commit to m2/integration.
+- **M2 BUILD 4 session stopped at 95% (2026-12-05 ~01:00 IST)** with one writer still running: **writer A**
+  (Opus, `m2/b4-harness` in worktree `.claude/worktrees/agent-a00fd58913b0eeece`): lead decisions L1-L9 (local
+  `KEY_MANAGER_DEV_KEK` per run, loadsim in the harness, `MESSAGING_LOADSIM_PROFILE=transient_only` dev-only,
+  `max_concurrency: 1` on the jobs messages consumer, spec filter + `E2E_TEST_SCHEDULED`, `M2_BULK` user,
+  `e2e/tests/m2-bulk-2000.spec.ts`, candidate COPY helpers). Enter its worktree, check commits and uncommitted files.
+- **W2M-2** (`m2/w2m2-drift` `616dcc0`, pushed, NOT merged): Opus database first review PASS WITH FINDINGS
+  (W2D-1..3 Medium, W2D-4/5 Low, W2D-6 Nit), fix round owed (Opus writer, tests first) + re-review, then merge:
+  W2D-1 `notCopied` in `sql-statements.snapshot.json` is an open escape hatch (freeze its keys, store and compare its
+  text, correct the reasons, log owed cases for markStarted/moveStatus/declareAdult/insertConsent); W2D-2
+  `scripts/test/api-sql-drift.test.mjs` links cases only by label (fail on unparsable labels and on a statement head
+  without its label); W2D-3 cross-org "denied" cases (pgTAP :549, :556, :575) never reach RLS (bind org B + bi1
+  under api(A), expect 0 rows, prove red by altering the UPDATE policy in the transaction); W2D-4 parameter order
+  unchecked (fake-tx tests); W2D-5 thin resolve/markExpired cases; W2D-6 pgTAP header names the wrong file.
+- The local Supabase stack (docker) is up; m2-integration worktree is clean.
 - Workflow worktrees `.claude/worktrees/wf_*` hold the stream branches (clean); leave them.
 
 ## Next step (one precise action list)
 1. Founder: `gh auth refresh -h github.com` (or `gh auth login`). Then `git push trace m1/integration m2/integration
    m2/w2-merge` and `git push trace --tags`; read `gh pr checks 16 --repo TraceHiring/TraceHiring` for `e139b64`
    (static, rls, security, migrations must pass); fix Linux CI failures before other work.
-2. **M2 BUILD 4 = E2E and measurement** (spec §11.4): `e2e/tests/m2-*.spec.ts`, AT-M2-01 on Linux CI
-   (`e2e-m2-bulk`), AT-M2-28 D1 + M1 E2E, DC-M2-3 with B3's real claim stage and consumer, local
-   `KEY_MANAGER_DEV_KEK`, `MESSAGING_EMAIL_PROVIDER=loadsim` in `scripts/e2e-local.mjs`, e2e helpers for the new
-   candidate COPY keys, `docs/milestones/M2-summary.md` draft. Owed small items (build-notes 2026-11-28 merge row):
-   W2M-2 drift check for `rls_m2_api_statements`; recruiter results/queue paging UI (B5 scope).
+2. **M2 BUILD 4 (continue, in `.claude/worktrees/m2-integration`; lead decisions L1-L10 in build-notes 2026-12-05):**
+   (a) read CI on #16 for `fa78ab2`; (b) writer A's `m2/b4-harness`: finish/verify, Opus first reviews (spec,
+   security, database for jobs/wrangler), fixes test first, re-review, merge; (c) W2M-2 fix round W2D-1..6 on
+   `m2/w2m2-drift`, re-review, merge (lead runs `test:rls`; plan(38), raise the rls floor); (d) lead runs
+   `node scripts/e2e-local.mjs` (AT-M2-28: D1 + M1 specs green) and `node scripts/e2e-local.mjs --test-scheduled`
+   (AT-M2-01 + DC-M2-3: `e2e/test-results/m2-at01.json`), then a `workflow_dispatch` of `ci` with
+   `run_m2_bulk=true` on m2/integration for the Linux run (local stack in CI; NOT a staging dispatch); record the
+   numbers in spec §8, build-notes and `docs/milestones/M2-summary.md` (replace `TBD-LEAD`, close its §0 gaps);
+   (e) full serial `pnpm verify` (root `pnpm build` incl. scan-dist) and Linux CI green on #16. Open REVIEW question:
+   `store.ts:206` `markExpired` requires `session_id is null`, so the api never uses the R4-4/R5-48 drive-row
+   relaxation that R5-6 seems to expect (check the spec before any change).
 3. **M3a BUILD 1** (in parallel only where directories don't overlap; `m3a/spec` HANDOFF-M3A.md) after step 1.
 4. M1 and M2 CLOSE stay founder-gated (D1 CLOSE first).
 
