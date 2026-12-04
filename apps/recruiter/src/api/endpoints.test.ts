@@ -448,6 +448,30 @@ const CASES: Case[] = [
     path: `/tests/${uid(3)}?version=${HEX_VERSION.toLowerCase()}`,
     body: D1_BODY,
   },
+  {
+    name: 'testResults',
+    run: (api) => m1.testResults(api, uid(3)),
+    method: 'GET',
+    path: `/tests/${uid(3)}/results`,
+  },
+  {
+    name: 'testResults with a cursor',
+    run: (api) => m1.testResults(api, uid(3), CURSOR),
+    method: 'GET',
+    path: `/tests/${uid(3)}/results?cursor=${encodeURIComponent(CURSOR)}`,
+  },
+  {
+    name: 'reviewQueue',
+    run: (api) => m1.reviewQueue(api),
+    method: 'GET',
+    path: '/review/reports',
+  },
+  {
+    name: 'reviewQueue with a cursor',
+    run: (api) => m1.reviewQueue(api, CURSOR),
+    method: 'GET',
+    path: `/review/reports?cursor=${encodeURIComponent(CURSOR)}`,
+  },
   // ---- M2 drive API surface (specs/m2-scheduling-invites.md; the route list in contracts-m2.ts) -------------------
   { name: 'listDrives', run: (api) => m1.listDrives(api), method: 'GET', path: '/drives' },
   {
@@ -627,6 +651,8 @@ describe('M1 endpoints: a bad request is refused before it is sent', () => {
       (api) => m1.listBankItems(api, { difficultyMin: ' ' }),
     ],
     ['a cursor that is not a page cursor', (api) => m1.listPools(api, { cursor: 'abc' })],
+    ['a results cursor that is not a page cursor', (api) => m1.testResults(api, uid(3), 'a b')],
+    ['a queue cursor that is not a page cursor', (api) => m1.reviewQueue(api, 'a b')],
     ['an unknown query key', (api) => m1.browseLibrary(api, { poolId: uid(1) } as never)],
     [
       'an image hash that is not 64 hex characters',

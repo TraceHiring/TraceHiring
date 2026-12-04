@@ -1,11 +1,11 @@
-// Results and review queue (specs/d1-demo-slice.md §6.1, §6.3): Answer Quality only, sorted by score descending,
+// Results and review queue (specs/d1-demo-slice.md §6.1, §6.3): Answer Quality only, in the server order,
 // "Scoring..." while pending, a plain "Below cutoff" mark, a read-only cutoff, no band, no selection, no export.
 import type { ResultsListResponse, ReviewQueueResponse } from '@trace/shared/contracts/d1';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { ResultsView, sortByScoreDesc } from './ResultsPage';
-import { ReviewQueueView, sortNewestFirst } from './ReviewQueuePage';
+import { ResultsView } from './ResultsPage';
+import { ReviewQueueView } from './ReviewQueuePage';
 
 const ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const row = (
@@ -28,24 +28,15 @@ const RESULTS: ResultsListResponse = {
 const html = (node: React.ReactNode) => renderToString(<MemoryRouter>{node}</MemoryRouter>);
 const text = (h: string) => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 
-describe('sortByScoreDesc', () => {
-  it('orders scores high to low and puts unscored rows last', () => {
-    expect(sortByScoreDesc(RESULTS.rows).map((r) => r.label)).toEqual([
-      'Candidate 3',
-      'Candidate 4',
-      'Candidate 1',
-      'Candidate 2',
-    ]);
-  });
-});
-
 describe('ResultsView', () => {
   const out = html(<ResultsView data={RESULTS} />);
 
-  it('shows scores in descending order, "Scoring..." and "Below cutoff" as plain text', () => {
+  it('renders a page in the order received (no client re-sort), "Scoring..." and "Below cutoff" as plain text', () => {
     const t = text(out);
+    // The fixture is deliberately not score-sorted: the server's order is the only order.
+    expect(t.indexOf('Candidate 1')).toBeLessThan(t.indexOf('Candidate 2'));
+    expect(t.indexOf('Candidate 2')).toBeLessThan(t.indexOf('Candidate 3'));
     expect(t.indexOf('Candidate 3')).toBeLessThan(t.indexOf('Candidate 4'));
-    expect(t.indexOf('Candidate 4')).toBeLessThan(t.indexOf('Candidate 1'));
     expect(t).toContain('Scoring...');
     expect(t.match(/Below cutoff/g)).toHaveLength(1);
     expect(out).not.toMatch(/<(button|input|select)\b/);
@@ -79,14 +70,11 @@ describe('ReviewQueueView', () => {
     nextCursor: null,
   };
 
-  it('lists newest first with the test name and the same quality-only shape', () => {
-    expect(sortNewestFirst(queue.reports).map((r) => r.label)).toEqual([
-      'Candidate 2',
-      'Candidate 1',
-    ]);
+  it('renders a page in the order received with the test name and the same quality-only shape', () => {
     const out = html(<ReviewQueueView data={queue} />);
     const t = text(out);
-    expect(t.indexOf('Candidate 2')).toBeLessThan(t.indexOf('Candidate 1'));
+    // Candidate 1 is the older row and stays first: the server's order is kept.
+    expect(t.indexOf('Candidate 1')).toBeLessThan(t.indexOf('Candidate 2'));
     expect(t).toContain('Test B');
     expect(t).toContain('Scoring...');
     expect(out).not.toMatch(/type="checkbox"/);
