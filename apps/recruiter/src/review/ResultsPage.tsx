@@ -15,6 +15,9 @@ import ui from '../common/Ui.module.css';
 
 const noop = (): void => undefined;
 
+/** An empty page after the first (rows moved since the cursor was issued): the pager stays so the user can go back. */
+export const EMPTY_LATER_PAGE = 'No more rows on this page.';
+
 export type Row = ResultsListResponse['rows'][number];
 
 export function QualityCell({ quality }: { quality: Row['quality'] }) {
@@ -49,7 +52,7 @@ export function ResultsView({
         Answer Quality cutoff: {data.cutoff} (set when the test was published; it cannot change)
       </p>
       {rows.length === 0 ? (
-        <p>No submitted answers yet.</p>
+        <p>{hasPrevious ? EMPTY_LATER_PAGE : 'No submitted answers yet.'}</p>
       ) : (
         <table className={ui.table}>
           <caption className={ui.note}>Sorted by Answer Quality, highest first (this page)</caption>

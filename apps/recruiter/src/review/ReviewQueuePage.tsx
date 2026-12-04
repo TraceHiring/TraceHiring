@@ -10,7 +10,7 @@ import { errorText } from '../common/messages';
 import { PagerControls } from '../drives/PagerControls';
 import { usePager } from '../drives/use-pager';
 import ui from '../common/Ui.module.css';
-import { QualityCell } from './ResultsPage';
+import { EMPTY_LATER_PAGE, QualityCell } from './ResultsPage';
 
 export type QueueRow = ReviewQueueResponse['reports'][number];
 
@@ -32,36 +32,13 @@ export function ReviewQueueView({
   onNext = noop,
 }: ReviewQueueViewProps) {
   const rows = data.reports;
-  if (rows.length === 0) return <p>No reports are assigned to you yet.</p>;
   return (
     <div className={ui.stack}>
-      <table className={ui.table}>
-        <caption className={ui.note}>Newest first</caption>
-        <thead>
-          <tr>
-            <th scope="col">Candidate</th>
-            <th scope="col">Test</th>
-            <th scope="col">Answer Quality</th>
-            <th scope="col">Submitted</th>
-            <th scope="col">Report</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <tr key={row.reportId}>
-              <th scope="row">{row.label}</th>
-              <td>{row.testName}</td>
-              <td>
-                <QualityCell quality={row.quality} />
-              </td>
-              <td>{formatTime(row.submittedAt)}</td>
-              <td>
-                <Link to={`/reports/${row.reportId}`}>Open report</Link>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      {rows.length === 0 ? (
+        <p>{hasPrevious ? EMPTY_LATER_PAGE : 'No reports are assigned to you yet.'}</p>
+      ) : (
+        <QueueTable rows={rows} />
+      )}
       <PagerControls
         hasPrevious={hasPrevious}
         hasNext={hasNext}
@@ -69,6 +46,38 @@ export function ReviewQueueView({
         onNext={onNext}
       />
     </div>
+  );
+}
+
+function QueueTable({ rows }: { rows: readonly QueueRow[] }) {
+  return (
+    <table className={ui.table}>
+      <caption className={ui.note}>Newest first</caption>
+      <thead>
+        <tr>
+          <th scope="col">Candidate</th>
+          <th scope="col">Test</th>
+          <th scope="col">Answer Quality</th>
+          <th scope="col">Submitted</th>
+          <th scope="col">Report</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row) => (
+          <tr key={row.reportId}>
+            <th scope="row">{row.label}</th>
+            <td>{row.testName}</td>
+            <td>
+              <QualityCell quality={row.quality} />
+            </td>
+            <td>{formatTime(row.submittedAt)}</td>
+            <td>
+              <Link to={`/reports/${row.reportId}`}>Open report</Link>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 

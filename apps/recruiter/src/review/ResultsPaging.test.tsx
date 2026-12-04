@@ -84,6 +84,20 @@ describe('the results list in pages', () => {
     expect(mounted.maybeButton('Next page')).not.toBeNull();
   });
 
+  it('an empty later page keeps "Previous page" and says the page is empty, not that nothing was submitted', async () => {
+    const { api } = fakeApi((call) => ({
+      body:
+        call.query['cursor'] === cursorFor(1)
+          ? { cutoff: 40, rows: [], nextCursor: null }
+          : RESULTS_ONE,
+    }));
+    mounted = await mountResults(api);
+    await mounted.click(mounted.button('Next page'));
+    expect(mounted.maybeButton('Previous page')).not.toBeNull();
+    expect(mounted.text()).toContain('No more rows on this page.');
+    expect(mounted.text()).not.toContain('No submitted answers yet.');
+  });
+
   it('shows no integrity value, band or bulk control on any page', async () => {
     const { api } = resultsApi();
     mounted = await mountResults(api);
@@ -228,6 +242,17 @@ describe('the review queue in pages', () => {
 
     await mounted.click(mounted.button('Previous page'));
     expect(mounted.text()).toContain('Candidate 1');
+  });
+
+  it('an empty later page keeps "Previous page" and says the page is empty', async () => {
+    const { api } = fakeApi((call) => ({
+      body: call.query['cursor'] === cursorFor(2) ? { reports: [], nextCursor: null } : QUEUE_ONE,
+    }));
+    mounted = await mountQueue(api);
+    await mounted.click(mounted.button('Next page'));
+    expect(mounted.maybeButton('Previous page')).not.toBeNull();
+    expect(mounted.text()).toContain('No more rows on this page.');
+    expect(mounted.text()).not.toContain('No reports are assigned to you yet.');
   });
 
   it('shows a failure as fixed text, never the server’s words', async () => {
