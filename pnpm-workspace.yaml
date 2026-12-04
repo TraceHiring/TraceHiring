@@ -104,6 +104,10 @@ overrides:
   # days old; 11.0.9 (2026-11-16) is past the two-week rule and fixes GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4.
   # Remove once a newer release is two weeks old.
   'minimatch@^11': 11.0.9
+  # ws 8.21.0 (GHSA-37g9-w4hg-h9qr, high, published 2026-12-01: memory exhaustion from unbounded pong replies) via
+  # happy-dom 21.0.4 (dev tooling only, never shipped). 8.23.0 (published 2026-11-12) is past the two-week rule.
+  # Remove once happy-dom's range resolves to 8.23.0 or later on its own.
+  ws: 8.23.0
 
 # braces <= 3.0.3 (GHSA-vfj7-8cjw-p6xm, high: stack exhaustion on deeply nested brace patterns) has no
 # fixed release. It is reached only through eslint-plugin-boundaries > micromatch at lint time, with
