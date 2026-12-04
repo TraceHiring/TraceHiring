@@ -7,7 +7,9 @@ import {
   CreateInvitationResponse,
   InvitationListResponse,
   PublishTestResponse,
+  ResultsListQuery,
   ResultsListResponse,
+  ReviewQueueQuery,
   ReviewQueueResponse,
   TestListResponse,
   type CreateAssignmentRequest,
@@ -193,14 +195,32 @@ export const createInvitation = (
     body,
   });
 
+/** One page of a test's results (R5-31, R5-44): `cursor` is the opaque `nextCursor` of the page before; sent only when given. */
 export const testResults = (
   api: ApiClient,
   testId: string,
+  cursor?: string,
 ): Promise<ApiResult<ResultsListResponse>> =>
-  api.call({ method: 'GET', path: `/tests/${id(testId)}/results`, schema: ResultsListResponse });
+  list(
+    api,
+    `/tests/${id(testId)}/results`,
+    ResultsListQuery,
+    cursor === undefined ? undefined : { cursor },
+    ResultsListResponse,
+  );
 
-export const reviewQueue = (api: ApiClient): Promise<ApiResult<ReviewQueueResponse>> =>
-  api.call({ method: 'GET', path: '/review/reports', schema: ReviewQueueResponse });
+/** One page of the reviewer queue (R5-64 g): same cursor rule as `testResults`. */
+export const reviewQueue = (
+  api: ApiClient,
+  cursor?: string,
+): Promise<ApiResult<ReviewQueueResponse>> =>
+  list(
+    api,
+    '/review/reports',
+    ReviewQueueQuery,
+    cursor === undefined ? undefined : { cursor },
+    ReviewQueueResponse,
+  );
 
 // ---- M1 (specs/m1-test-authoring.md §6.11; answer shapes fixed by R5-53 c and R5-54 a) ---------------------------
 // Every request is checked against its contract before it is sent (a failure is `bad_request`, no request is made);

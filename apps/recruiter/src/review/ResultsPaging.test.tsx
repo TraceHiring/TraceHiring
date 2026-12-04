@@ -1,0 +1,157 @@
+// @vitest-environment happy-dom
+// Paging the results list and the reviewer queue (specs/m2-scheduling-invites.md R5-31, R5-44, R5-64 g, AT-M2-29 UI
+// half): each page is asked for with the cursor the page before returned, rows stay in the server's order, the cutoff
+// stays on every page, and a failure is fixed text. A fake fetch stands in for the api. Synthetic data only.
+import type { ResultsListResponse, ReviewQueueResponse } from '@trace/shared/contracts/d1';
+import { afterEach, describe, expect, it } from 'vitest';
+import { failure, fakeApi, info } from '../bank/testing/api.test-helpers';
+import { mountScreen, type Mounted } from '../bank/testing/dom.test-helpers';
+import { cursorFor, uid } from '../drives/testing/fixtures.test-helpers';
+import { ResultsRoute } from './ResultsPage';
+import { ReviewQueueRoute } from './ReviewQueuePage';
+
+let mounted: Mounted | null = null;
+afterEach(() => {
+  mounted?.unmount();
+  mounted = null;
+});
+
+const TEST_ID = uid(3);
+const row = (n: number, quality: ResultsListResponse['rows'][number]['quality']) => ({
+  reportId: uid(500 + n),
+  label: `Candidate ${n}`,
+  submittedAt: '2026-10-19T10:00:00.000Z',
+  quality,
+});
+const ready = (score: number) => ({ state: 'ready' as const, score, belowCutoff: score < 40 });
+
+// Page one is deliberately not score-sorted, to show that the screen does not re-sort it.
+const RESULTS_ONE: ResultsListResponse = {
+  cutoff: 40,
+  rows: [row(1, ready(35)), row(2, { state: 'pending' }), row(3, ready(90))],
+  nextCursor: cursorFor(1),
+};
+const RESULTS_TWO: ResultsListResponse = {
+  cutoff: 40,
+  rows: [row(4, ready(20)), row(5, ready(10))],
+  nextCursor: null,
+};
+
+function resultsApi() {
+  return fakeApi((call) => {
+    if (call.method !== 'GET' || call.path !== `/tests/${TEST_ID}/results`) return undefined;
+    return { body: call.query['cursor'] === cursorFor(1) ? RESULTS_TWO : RESULTS_ONE };
+  });
+}
+const mountResults = (api: ReturnType<typeof resultsApi>['api'] | null, testId = TEST_ID) =>
+  mountScreen(<ResultsRoute />, {
+    api,
+    info: info('recruiter'),
+    at: `/tests/${testId}/results`,
+    path: '/tests/:testId/results',
+  });
+
+describe('the results list in pages', () => {
+  it('asks for the first page without a cursor and renders it in the order received', async () => {
+    const { api, calls } = resultsApi();
+    mounted = await mountResults(api);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.query).toEqual({});
+    const t = mounted.text();
+    expect(t).toContain('Answer Quality cutoff: 40');
+    expect(t.indexOf('Candidate 1')).toBeLessThan(t.indexOf('Candidate 2'));
+    expect(t.indexOf('Candidate 2')).toBeLessThan(t.indexOf('Candidate 3'));
+    expect(mounted.maybeButton('Previous page')).toBeNull();
+  });
+
+  it('"Next page" sends the returned cursor and keeps the cutoff; "Previous page" goes back', async () => {
+    const { api, calls } = resultsApi();
+    mounted = await mountResults(api);
+    await mounted.click(mounted.button('Next page'));
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.query).toEqual({ cursor: cursorFor(1) });
+    const t = mounted.text();
+    expect(t).toContain('Candidate 4');
+    expect(t).toContain('Candidate 5');
+    expect(t).not.toContain('Candidate 1');
+    expect(t).toContain('Answer Quality cutoff: 40');
+    expect(mounted.maybeButton('Next page')).toBeNull();
+
+    await mounted.click(mounted.button('Previous page'));
+    expect(mounted.text()).toContain('Candidate 1');
+    expect(mounted.maybeButton('Next page')).not.toBeNull();
+  });
+
+  it('shows no integrity value, band or bulk control on any page', async () => {
+    const { api } = resultsApi();
+    mounted = await mountResults(api);
+    expect(mounted.text()).not.toMatch(/band|integrity|export|bulk|select all/i);
+    expect(mounted.container.querySelector('input[type="checkbox"]')).toBeNull();
+  });
+
+  it('shows a failure as fixed text, never the server’s words', async () => {
+    const { api } = fakeApi(() => failure(500, 'boom_internal_detail'));
+    mounted = await mountResults(api);
+    expect(mounted.text()).toContain('Something went wrong. Try again.');
+    expect(mounted.text()).not.toContain('boom_internal_detail');
+  });
+
+  it('makes no request for a test id that is not a uuid', async () => {
+    const { api, calls } = resultsApi();
+    mounted = await mountResults(api, 'not-a-uuid');
+    expect(calls).toHaveLength(0);
+    expect(mounted.text()).toContain('Not found');
+  });
+});
+
+const queueRow = (n: number, submittedAt: string) => ({
+  ...row(n, ready(50)),
+  submittedAt,
+  testId: uid(90),
+  testName: 'Test A',
+});
+// Page one is deliberately oldest-first to show that the screen keeps the server's order.
+const QUEUE_ONE: ReviewQueueResponse = {
+  reports: [queueRow(1, '2026-10-19T10:00:00.000Z'), queueRow(2, '2026-10-20T10:00:00.000Z')],
+  nextCursor: cursorFor(2),
+};
+const QUEUE_TWO: ReviewQueueResponse = {
+  reports: [queueRow(3, '2026-10-18T10:00:00.000Z')],
+  nextCursor: null,
+};
+
+function queueApi() {
+  return fakeApi((call) => {
+    if (call.method !== 'GET' || call.path !== '/review/reports') return undefined;
+    return { body: call.query['cursor'] === cursorFor(2) ? QUEUE_TWO : QUEUE_ONE };
+  });
+}
+const mountQueue = (api: ReturnType<typeof queueApi>['api'] | null) =>
+  mountScreen(<ReviewQueueRoute />, { api, info: info('reviewer'), at: '/review' });
+
+describe('the review queue in pages', () => {
+  it('renders the first page in the order received, then pages with the returned cursor', async () => {
+    const { api, calls } = queueApi();
+    mounted = await mountQueue(api);
+    expect(calls[0]?.query).toEqual({});
+    const t = mounted.text();
+    expect(t.indexOf('Candidate 1')).toBeLessThan(t.indexOf('Candidate 2'));
+    expect(mounted.maybeButton('Previous page')).toBeNull();
+
+    await mounted.click(mounted.button('Next page'));
+    expect(calls[1]?.query).toEqual({ cursor: cursorFor(2) });
+    expect(mounted.text()).toContain('Candidate 3');
+    expect(mounted.text()).not.toContain('Candidate 1');
+    expect(mounted.maybeButton('Next page')).toBeNull();
+
+    await mounted.click(mounted.button('Previous page'));
+    expect(mounted.text()).toContain('Candidate 1');
+  });
+
+  it('shows a failure as fixed text, never the server’s words', async () => {
+    const { api } = fakeApi(() => failure(500, 'boom_internal_detail'));
+    mounted = await mountQueue(api);
+    expect(mounted.text()).toContain('Something went wrong. Try again.');
+    expect(mounted.text()).not.toContain('boom_internal_detail');
+  });
+});

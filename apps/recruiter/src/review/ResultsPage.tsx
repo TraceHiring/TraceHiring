@@ -1,25 +1,21 @@
 // Results of one test (specs/d1-demo-slice.md §6.1, §6.3): Answer Quality only. The cutoff is shown read-only;
 // "Below cutoff" is plain text, not a control. There is no band column, no row selection, no bulk bar, no export.
+// The list is paged (R5-31, R5-44): the api returns score-first pages and this screen renders each page in the order
+// received; there is no client re-sort, so no page is reordered against another.
 import type { ResultsListResponse } from '@trace/shared/contracts/d1';
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { testResults } from '../api/endpoints';
 import { useApi } from '../api/runtime';
 import { errorText } from '../common/messages';
 import { formatTime } from '../common/format';
-import { useResource } from '../common/useResource';
+import { PagerControls } from '../drives/PagerControls';
+import { usePager } from '../drives/use-pager';
 import ui from '../common/Ui.module.css';
 
-export type Row = ResultsListResponse['rows'][number];
+const noop = (): void => undefined;
 
-/** Score high to low; rows without a score yet come last. Ties keep the api order. */
-export function sortByScoreDesc<T extends Row>(rows: readonly T[]): T[] {
-  const score = (row: Row): number => (row.quality.state === 'ready' ? row.quality.score : -1);
-  return rows
-    .map((row, index) => ({ row, index }))
-    .sort((a, b) => score(b.row) - score(a.row) || a.index - b.index)
-    .map((entry) => entry.row);
-}
+export type Row = ResultsListResponse['rows'][number];
 
 export function QualityCell({ quality }: { quality: Row['quality'] }) {
   if (quality.state === 'pending') return <span>Scoring...</span>;
@@ -31,8 +27,22 @@ export function QualityCell({ quality }: { quality: Row['quality'] }) {
   );
 }
 
-export function ResultsView({ data }: { data: ResultsListResponse }) {
-  const rows = sortByScoreDesc(data.rows);
+export interface ResultsViewProps {
+  data: Pick<ResultsListResponse, 'cutoff' | 'rows'>;
+  hasPrevious?: boolean;
+  hasNext?: boolean;
+  onPrevious?(): void;
+  onNext?(): void;
+}
+
+export function ResultsView({
+  data,
+  hasPrevious = false,
+  hasNext = false,
+  onPrevious = noop,
+  onNext = noop,
+}: ResultsViewProps) {
+  const rows = data.rows;
   return (
     <div className={ui.stack}>
       <p className={ui.note}>
@@ -42,7 +52,7 @@ export function ResultsView({ data }: { data: ResultsListResponse }) {
         <p>No submitted answers yet.</p>
       ) : (
         <table className={ui.table}>
-          <caption className={ui.note}>Sorted by Answer Quality, highest first</caption>
+          <caption className={ui.note}>Sorted by Answer Quality, highest first (this page)</caption>
           <thead>
             <tr>
               <th scope="col">Candidate</th>
@@ -67,6 +77,12 @@ export function ResultsView({ data }: { data: ResultsListResponse }) {
           </tbody>
         </table>
       )}
+      <PagerControls
+        hasPrevious={hasPrevious}
+        hasNext={hasNext}
+        onPrevious={onPrevious}
+        onNext={onNext}
+      />
     </div>
   );
 }
@@ -77,14 +93,23 @@ export function ResultsRoute() {
   const { testId } = useParams();
   const api = useApi();
   const valid = testId !== undefined && UUID.test(testId);
+  // The cutoff is fixed when the test is published, so every page carries the same value.
+  const [cutoff, setCutoff] = useState<number | null>(null);
   const load = useCallback(
-    () =>
-      api !== null && valid
-        ? testResults(api, testId)
-        : Promise.resolve({ ok: false as const, code: 'not_found' }),
+    async (cursor: string | undefined) => {
+      if (api === null || !valid) return { ok: false as const, code: 'not_found' };
+      const result = await testResults(api, testId, cursor);
+      if (!result.ok) return result;
+      setCutoff(result.data.cutoff);
+      return {
+        ok: true as const,
+        data: { rows: result.data.rows, nextCursor: result.data.nextCursor },
+      };
+    },
     [api, testId, valid],
   );
-  const [state] = useResource(load);
+  const pager = usePager<Row>(load);
+  const { state } = pager;
   return (
     <section className={ui.stack}>
       <h2 className={ui.title}>Results</h2>
@@ -94,7 +119,15 @@ export function ResultsRoute() {
           {errorText(state.code)}
         </p>
       )}
-      {state.kind === 'ready' && <ResultsView data={state.data} />}
+      {state.kind === 'ready' && cutoff !== null && (
+        <ResultsView
+          data={{ cutoff, rows: state.rows as Row[] }}
+          hasPrevious={pager.hasPrevious}
+          hasNext={pager.hasNext}
+          onPrevious={pager.previous}
+          onNext={pager.next}
+        />
+      )}
     </section>
   );
 }
