@@ -61,13 +61,13 @@ committed to `d1/integration` or `main` from M1 or M2. State on 2026-11-27 (veri
 
 ## In flight at handoff
 - **No agent or workflow is running.** No uncommitted work in `m1-integration` or `m2-integration`. No `.claude/allow-red`.
-- **Update 2026-11-29:** gh auth refreshed (TraceHiring); everything is pushed: `m1/integration` `45bf54a`,
-  `m2/integration` `9d5dcc0` (empty `ci: retrigger` commits on `e10381b` / `e139b64`), `m2/w2-merge` `e139b64`, tags.
-  **GitHub Actions starts NO run for any push after `b322147`** (last runs: m2 `b322147` success 2026-11-28 12:32 UTC,
-  m1 `9116d5c` success). PRs #14/#16 are MERGEABLE (BLOCKED only by the missing required checks), the `ci` workflow
-  is active, Actions is enabled, githubstatus.com shows no incident. Likely cause: the account's Actions minutes or
-  billing (not readable without the `user` scope). Founder: check GitHub → Settings → Billing (Actions usage /
-  spending limit) and the repo's Actions tab; then push or re-run, and read CI on #14/#16 before any merge.
+- **Update 2026-12-04 (CI fixed):** GitHub Actions created no `ci` run after `b322147` because that run was stuck
+  `queued` (a ghost: the runs list showed it, GET by id answered 404). `POST .../actions/runs/46145169472/cancel`
+  cleared it; the next push (`m2/integration` `0a2f055`) started run 47397804638 at once. If runs stop again:
+  `gh api "repos/TraceHiring/TraceHiring/actions/runs?status=queued"`, cancel the stuck one, push again.
+- **M2 BUILD 4 runs in its own session** ("M2 BUILD 4: E2E and measurement", started 2026-12-04): it OWNS
+  `m2/integration` (worktree `.claude/worktrees/m2-integration`), the local Supabase stack, test:rls and the full
+  gate until it hands back. The launching chat does no database work and does not commit to m2/integration.
 - Workflow worktrees `.claude/worktrees/wf_*` hold the stream branches (clean); leave them.
 
 ## Next step (one precise action list)
