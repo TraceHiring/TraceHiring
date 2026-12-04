@@ -7,12 +7,15 @@
 // temporary state folder, and creates the synthetic users and org the real-flow spec signs in with.
 import { randomBytes, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { headersTemplatePlugin } from '../../packages/config/vite/headers-template.js';
 import { runCheck } from '../check-no-demo-outbox.mjs';
 import {
   BUILD_ARGS,
+  BULK_SPEC,
   E2E_ENV,
   BULK_LIMIT_MS,
   JOBS_SCHEDULED_PATH,
@@ -25,13 +28,16 @@ import {
   buildEnv,
   configPaths,
   main,
+  playwrightRun,
   readStack,
   stackProcesses,
 } from '../e2e-local.mjs';
-import { LOGIN_ROLES, dropLoginRolesSql } from '../lib/e2e-local-secrets.mjs';
+import { JOBS_LOCAL_VARS, LOGIN_ROLES, dropLoginRolesSql } from '../lib/e2e-local-secrets.mjs';
 import { cleanupTempDirs, makeTempDir, writeFiles } from './fixtures/checks/temp-repo.mjs';
 
 afterEach(cleanupTempDirs);
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 const ok = { status: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), error: null };
 const STATE = '/tmp/trace-e2e-state';
@@ -48,7 +54,8 @@ const fakeStack = () => {
     PUBLISHABLE_KEY: `sb_publishable_${hex(8)}`,
   };
 };
-const JOBS_CONFIG = '{\n  "name": "trace-jobs",\n  "main": "src/index.ts",\n}\n';
+const JOBS_CONFIG =
+  '{\n  "name": "trace-jobs",\n  "main": "src/index.ts",\n  "env": { "dev": { "vars": { "MESSAGING_EMAIL_PROVIDER": "outbox" } } },\n}\n';
 /** Parses one env file written by the run (NAME='value' lines). */
 const envFile = (text) =>
   Object.fromEntries(
@@ -171,7 +178,12 @@ function harness({
       const code = exitEarly[spec.name] ?? null;
       return {
         name: spec.name,
-        output: () => outputs[spec.name] ?? `${spec.names.join('\n')}\nReady`,
+        // An output may be a function of the run's state (to print a value generated during the run).
+        output: () => {
+          const o = outputs[spec.name];
+          if (typeof o === 'function') return o(h);
+          return o ?? `${spec.names.join('\n')}\nReady`;
+        },
         exitCode: () => code,
         exited: Promise.resolve(code),
         stop: async () => {
@@ -530,6 +542,7 @@ describe('main', () => {
       'CANDIDATE_TOKEN_KID',
       'CANDIDATE_TOKEN_PRIVATE_JWK',
       'CANDIDATE_TOKEN_PUBLIC_JWK',
+      'KEY_MANAGER_DEV_KEK',
       'MEDIA_LINK_HMAC_KEY',
       'SUPABASE_PUBLISHABLE_KEY',
       'SUPABASE_URL',
@@ -547,6 +560,9 @@ describe('main', () => {
       'JOBS_MESSAGING_DB_URL',
       'JOBS_MIRROR_DB_URL',
       'JOBS_QUALITY_DB_URL',
+      'KEY_MANAGER_DEV_KEK',
+      'MESSAGING_EMAIL_PROVIDER',
+      'MESSAGING_LOADSIM_PROFILE',
     ]);
     // Each login's password is the one the SQL set.
     for (const [file, name, login] of [
@@ -570,6 +586,72 @@ describe('main', () => {
     expect(h.events).toContain('read workers/jobs/wrangler.jsonc');
   });
 
+  // M2 BUILD 4 lead decision L1: the api encrypts invite contacts and the jobs consumer decrypts them under the org
+  // DEK, so both get the same DevKeyManager KEK; a new one every run, 32 random bytes as standard base64.
+  it('gives api and jobs the same fresh KEY_MANAGER_DEV_KEK, and the edge none (L1)', async () => {
+    const h = harness();
+    await main(h.deps);
+    const api = envFile(secretOf(h, CONFIG.apiEnvFile));
+    const jobs = envFile(secretOf(h, CONFIG.jobsDevVars));
+    const edge = envFile(secretOf(h, CONFIG.edgeEnvFile));
+    expect(api.KEY_MANAGER_DEV_KEK).toMatch(/^[A-Za-z0-9+/]{43}=$/);
+    expect(Buffer.from(api.KEY_MANAGER_DEV_KEK, 'base64')).toHaveLength(32);
+    expect(jobs.KEY_MANAGER_DEV_KEK).toBe(api.KEY_MANAGER_DEV_KEK);
+    expect(edge).not.toHaveProperty('KEY_MANAGER_DEV_KEK');
+    const again = harness();
+    await main(again.deps);
+    expect(envFile(secretOf(again, CONFIG.apiEnvFile)).KEY_MANAGER_DEV_KEK).not.toBe(
+      api.KEY_MANAGER_DEV_KEK,
+    );
+    // Only inside the state folder: never in a written file, a log line or the Playwright env.
+    const printed = [...h.lines, ...Object.values(h.written), JSON.stringify(h.pw.opts.env)].join(
+      '\n',
+    );
+    expect(printed).not.toContain(api.KEY_MANAGER_DEV_KEK);
+  });
+
+  // L2, L3: the jobs Worker sends through the load-sim, transient failures only, through its .dev.vars; the copy of
+  // its config keeps the repository's `outbox`, so the .dev.vars entry must win.
+  it('switches jobs to the transient-only load-sim through its .dev.vars, not its config (L2, L3)', async () => {
+    const h = harness();
+    await main(h.deps);
+    const jobs = envFile(secretOf(h, CONFIG.jobsDevVars));
+    expect(jobs).toMatchObject(JOBS_LOCAL_VARS);
+    expect(jobs.MESSAGING_EMAIL_PROVIDER).toBe('loadsim');
+    expect(jobs.MESSAGING_LOADSIM_PROFILE).toBe('transient_only');
+    expect(secretOf(h, CONFIG.jobsConfig)).toContain('"MESSAGING_EMAIL_PROVIDER": "outbox"');
+    // The api's values are untouched (its own outbox stays for D1).
+    const api = envFile(secretOf(h, CONFIG.apiEnvFile));
+    expect(api).not.toHaveProperty('MESSAGING_EMAIL_PROVIDER');
+    expect(api).not.toHaveProperty('MESSAGING_LOADSIM_PROFILE');
+  });
+
+  // L2 "prove which one wins": wrangler (the installed 4.149) builds a dev Worker's bindings in getVarsForDev: first
+  // every config var, then, with no `secrets` block in the config, every .dev.vars entry overwrites the binding of the
+  // same name. This pins that source, so a wrangler upgrade that changes it fails here instead of in the e2e run.
+  it('wrangler lets a .dev.vars entry override the config var of the same name (L2 proof)', () => {
+    const pkg = JSON.parse(
+      readFileSync(path.join(REPO, 'node_modules/wrangler/package.json'), 'utf8'),
+    );
+    expect(pkg.version).toBe('4.149.0');
+    const cli = readFileSync(path.join(REPO, 'node_modules/wrangler/wrangler-dist/cli.js'), 'utf8');
+    const start = cli.indexOf('function getVarsForDev(');
+    expect(start).toBeGreaterThan(-1);
+    const end = cli.indexOf('\nfunction ', start + 1);
+    const body = cli.slice(start, end);
+    const configVars = body.indexOf('result[key] = toVarBinding(value);');
+    const devVars = body.indexOf('".dev.vars"');
+    const noSecretsBlock = body.indexOf('} else if (loadedSecrets !== void 0) {');
+    const override = body.indexOf('result[key] = { type: "secret_text", value };', noSecretsBlock);
+    expect(configVars).toBeGreaterThan(-1);
+    expect(devVars).toBeGreaterThan(configVars);
+    expect(noSecretsBlock).toBeGreaterThan(devVars);
+    expect(override).toBeGreaterThan(noSecretsBlock);
+    // The jobs config has no `secrets` block (that branch would override only declared names).
+    const jobsConfig = readFileSync(path.join(REPO, 'workers/jobs/wrangler.jsonc'), 'utf8');
+    expect(jobsConfig).not.toMatch(/"secrets"\s*:/);
+  });
+
   it('creates the synthetic users, the org and the members through the operator scripts', async () => {
     const h = harness();
     await main(h.deps);
@@ -591,6 +673,7 @@ describe('main', () => {
       'UI_RECRUITER',
       'M1_TEMPLATE',
       'M1_IMPORT',
+      'M2_BULK',
     ]);
     const org = h.operators.find((o) => o.name === 'createOrg');
     expect(org.argv).toEqual(expect.arrayContaining(['--slug', 'e2e-local', '--kind', 'customer']));
@@ -603,7 +686,28 @@ describe('main', () => {
       'recruiter',
       'recruiter',
       'recruiter',
+      'recruiter',
     ]);
+  });
+
+  // M2 BUILD 4 lead decision L6: AT-M2-01's own recruiter (e2e/tests/m2-bulk-2000.spec.ts enrols its TOTP factor).
+  it('creates the M2 bulk recruiter, a member of the e2e org with its own TOTP factor (L6)', async () => {
+    const h = harness();
+    await main(h.deps);
+    expect(USERS.find((u) => u.key === 'M2_BULK')).toEqual({
+      key: 'M2_BULK',
+      email: 'e2e-bulk-recruiter@example.test',
+      roles: 'recruiter',
+      name: 'E2E bulk recruiter',
+    });
+    expect(h.pw.opts.env.E2E_M2_BULK_EMAIL).toBe('e2e-bulk-recruiter@example.test');
+    const enrolled = h.operators.find(
+      (o) => o.name === 'enrolSmokeUser' && o.argv.includes('e2e-bulk-recruiter@example.test'),
+    );
+    expect(enrolled.password).toBe(h.pw.opts.env.E2E_USER_PASSWORD);
+    const member = h.operators.filter((o) => o.name === 'addMember').at(-1);
+    expect(member.argv[member.argv.indexOf('--display-name') + 1]).toBe('E2E bulk recruiter');
+    expect(member.argv[member.argv.indexOf('--org-id') + 1]).toBe(h.pw.opts.env.E2E_ORG_ID);
   });
 
   it('creates one recruiter per M1 spec (AT-M1-01/30 and AT-M1-10), each with its own TOTP factor', async () => {
@@ -717,8 +821,11 @@ describe('main', () => {
     const values = [
       h.operators[0].password,
       api.MEDIA_LINK_HMAC_KEY,
+      api.KEY_MANAGER_DEV_KEK,
       JSON.parse(api.CANDIDATE_TOKEN_PRIVATE_JWK).d,
-      ...[api.API_DB_URL, ...Object.values(jobs)].map((u) => new URL(u).password),
+      ...[api.API_DB_URL, ...Object.values(jobs).filter((v) => v.includes('://'))].map(
+        (u) => new URL(u).password,
+      ),
     ];
     for (const v of values) expect(printed).not.toContain(v);
   });
@@ -754,6 +861,30 @@ describe('main', () => {
     expect(log).toContain('trace-api-dev');
     expect(log).not.toMatch(/sb_secret_[0-9a-f]{16}/);
     expect(Object.keys(h.written).filter((k) => k.startsWith(LOG_DIR))).toHaveLength(4);
+  });
+
+  // L1: the KEK is base64, which the pattern redaction does not catch; the run redacts every generated value by value
+  // in each process log and in the failure tail it prints.
+  it('redacts the generated values (the KEK, a login password) from the process logs and the printed tail', async () => {
+    const leak = (state) => {
+      const api = envFile(state.secrets[CONFIG.apiEnvFile]);
+      const pw = new URL(api.API_DB_URL).password;
+      return `kek ${api.KEY_MANAGER_DEV_KEK}\nlogin ${pw}\nReady`;
+    };
+    const good = harness({ outputs: { api: leak } });
+    expect(await main(good.deps)).toBe(0);
+    const api = envFile(secretOf(good, CONFIG.apiEnvFile));
+    const log = good.written[`${LOG_DIR}/api.log`];
+    expect(log).toContain('kek [REDACTED]');
+    expect(log).not.toContain(api.KEY_MANAGER_DEV_KEK);
+    expect(log).not.toContain(new URL(api.API_DB_URL).password);
+    // A failing start prints the tail of that process's output: redacted the same way.
+    const bad = harness({ outputs: { api: leak }, ready: (url) => !url.includes(':8788') });
+    expect(await main(bad.deps)).toBe(1);
+    const badApi = envFile(secretOf(bad, CONFIG.apiEnvFile));
+    const printed = bad.lines.join('\n');
+    expect(printed).toContain('kek [REDACTED]');
+    expect(printed).not.toContain(badApi.KEY_MANAGER_DEV_KEK);
   });
 
   it('runs supabase stop at the end with --stop', async () => {
@@ -989,5 +1120,46 @@ describe('main', () => {
     });
     expect(await main(over.deps)).toBe(1);
     expect(over.lines.join('\n')).toMatch(/over the 40-minute CI job limit \(e2e-m2-bulk\)/);
+  });
+
+  // M2 BUILD 4 lead decision L5: with --test-scheduled Playwright runs ONLY the AT-M2-01 spec and gets the scheduled
+  // route; without it every D1/M1 spec runs as before (AT-M2-28) and the bulk spec skips itself.
+  it('without --test-scheduled runs every spec and passes no scheduled-route variable (L5)', async () => {
+    const h = harness();
+    expect(await main(h.deps)).toBe(0);
+    expect(h.pw.args.slice(1)).toEqual(['test']);
+    expect(h.pw.opts.env).not.toHaveProperty('E2E_TEST_SCHEDULED');
+    expect(h.pw.opts.env).not.toHaveProperty('E2E_JOBS_SCHEDULED_URL');
+  });
+
+  it('with --test-scheduled runs only the bulk spec and gives it the jobs scheduled route (L5)', async () => {
+    expect(BULK_SPEC).toBe('tests/m2-bulk-2000.spec.ts');
+    const h = harness({ argv: ['--ci', '--test-scheduled'] });
+    expect(await main(h.deps)).toBe(0);
+    expect(h.pw.args.slice(1)).toEqual(['test', BULK_SPEC]);
+    expect(h.calls).toContain(`playwright test ${BULK_SPEC}`);
+    expect(h.pw.opts.env).toMatchObject({
+      E2E_TEST_SCHEDULED: '1',
+      E2E_JOBS_SCHEDULED_URL:
+        'http://127.0.0.1:8787/cdn-cgi/local/explorer/api/local/scheduled?worker=trace-jobs-dev',
+    });
+    // Only those two over the default run's variables (no Worker secret, no other route).
+    const plain = harness();
+    await main(plain.deps);
+    expect(Object.keys(h.pw.opts.env).sort()).toEqual(
+      [...Object.keys(plain.pw.opts.env), 'E2E_TEST_SCHEDULED', 'E2E_JOBS_SCHEDULED_URL'].sort(),
+    );
+    expect(new URL(h.pw.opts.env.E2E_JOBS_SCHEDULED_URL).hostname).toBe('127.0.0.1');
+  });
+
+  it('playwrightRun is the pure form of that choice (L5)', () => {
+    expect(playwrightRun(false)).toEqual({ args: ['test'], env: {} });
+    expect(playwrightRun(true)).toEqual({
+      args: ['test', BULK_SPEC],
+      env: {
+        E2E_TEST_SCHEDULED: '1',
+        E2E_JOBS_SCHEDULED_URL: `${E2E_ENV.E2E_EDGE_URL}${JOBS_SCHEDULED_PATH}`,
+      },
+    });
   });
 });
