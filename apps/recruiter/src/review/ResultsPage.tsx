@@ -3,7 +3,7 @@
 // The list is paged (R5-31, R5-44): the api returns score-first pages and this screen renders each page in the order
 // received; there is no client re-sort, so no page is reordered against another.
 import type { ResultsListResponse } from '@trace/shared/contracts/d1';
-import { useCallback, useState } from 'react';
+import { useCallback } from 'react';
 import { Link, useParams } from 'react-router';
 import { testResults } from '../api/endpoints';
 import { useApi } from '../api/runtime';
@@ -89,27 +89,33 @@ export function ResultsView({
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** One page as the pager holds it: the cutoff travels with its rows, so a dropped (stale) answer drops both. */
+type ResultsPageData = Pick<ResultsListResponse, 'cutoff' | 'rows'>;
+
+/** Remounts the screen when :testId changes, so no cursor, page or cutoff of one test reaches another. */
 export function ResultsRoute() {
   const { testId } = useParams();
+  return <ResultsScreen key={testId ?? ''} testId={testId} />;
+}
+
+function ResultsScreen({ testId }: { testId: string | undefined }) {
   const api = useApi();
   const valid = testId !== undefined && UUID.test(testId);
-  // The cutoff is fixed when the test is published, so every page carries the same value.
-  const [cutoff, setCutoff] = useState<number | null>(null);
+  // The pager keeps one entry per page: the page itself (the cutoff is fixed when the test is published, so every
+  // page carries the same value; it is read only from the page the pager accepted as current).
   const load = useCallback(
     async (cursor: string | undefined) => {
       if (api === null || !valid) return { ok: false as const, code: 'not_found' };
       const result = await testResults(api, testId, cursor);
       if (!result.ok) return result;
-      setCutoff(result.data.cutoff);
-      return {
-        ok: true as const,
-        data: { rows: result.data.rows, nextCursor: result.data.nextCursor },
-      };
+      const page: ResultsPageData = { cutoff: result.data.cutoff, rows: result.data.rows };
+      return { ok: true as const, data: { rows: [page], nextCursor: result.data.nextCursor } };
     },
     [api, testId, valid],
   );
-  const pager = usePager<Row>(load);
+  const pager = usePager<ResultsPageData>(load);
   const { state } = pager;
+  const page = state.kind === 'ready' ? state.rows[0] : undefined;
   return (
     <section className={ui.stack}>
       <h2 className={ui.title}>Results</h2>
@@ -119,9 +125,9 @@ export function ResultsRoute() {
           {errorText(state.code)}
         </p>
       )}
-      {state.kind === 'ready' && cutoff !== null && (
+      {page !== undefined && (
         <ResultsView
-          data={{ cutoff, rows: state.rows as Row[] }}
+          data={page}
           hasPrevious={pager.hasPrevious}
           hasNext={pager.hasNext}
           onPrevious={pager.previous}

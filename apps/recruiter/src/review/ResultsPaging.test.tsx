@@ -3,8 +3,10 @@
 // half): each page is asked for with the cursor the page before returned, rows stay in the server's order, the cutoff
 // stays on every page, and a failure is fixed text. A fake fetch stands in for the api. Synthetic data only.
 import type { ResultsListResponse, ReviewQueueResponse } from '@trace/shared/contracts/d1';
+import { useNavigate } from 'react-router';
 import { afterEach, describe, expect, it } from 'vitest';
-import { failure, fakeApi, info } from '../bank/testing/api.test-helpers';
+import { ApiClient, type FetchLike } from '../api/client';
+import { ORG_ID, failure, fakeApi, info } from '../bank/testing/api.test-helpers';
 import { mountScreen, type Mounted } from '../bank/testing/dom.test-helpers';
 import { cursorFor, uid } from '../drives/testing/fixtures.test-helpers';
 import { ResultsRoute } from './ResultsPage';
@@ -101,6 +103,86 @@ describe('the results list in pages', () => {
     mounted = await mountResults(api, 'not-a-uuid');
     expect(calls).toHaveLength(0);
     expect(mounted.text()).toContain('Not found');
+  });
+});
+
+// A fetch whose answers the test releases one by one, to make a late answer arrive after a newer one.
+function heldApi() {
+  const calls: { path: string; query: Record<string, string>; answer(body: unknown): void }[] = [];
+  const fetchImpl: FetchLike = (url) =>
+    new Promise<Response>((resolve) => {
+      const parsed = new URL(url);
+      calls.push({
+        path: parsed.pathname.replace(`/v1/orgs/${ORG_ID}`, ''),
+        query: Object.fromEntries(parsed.searchParams.entries()),
+        answer: (body) => {
+          resolve(
+            new Response(JSON.stringify(body), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            }),
+          );
+        },
+      });
+    });
+  const api = new ApiClient({
+    origin: 'https://trace-api-staging.example-sub.workers.dev',
+    orgId: ORG_ID,
+    getAccessToken: () => Promise.resolve('tok'),
+    fetch: fetchImpl,
+  });
+  return { api, calls };
+}
+
+const OTHER_TEST_ID = uid(4);
+function GoToOtherTest() {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => void navigate(`/tests/${OTHER_TEST_ID}/results`)}>
+      Other test
+    </button>
+  );
+}
+
+describe('the results list when the test changes', () => {
+  it('drops a late answer for the old test: the new test’s cutoff and rows show, its first call has no cursor', async () => {
+    const { api, calls } = heldApi();
+    mounted = await mountScreen(
+      <>
+        <ResultsRoute />
+        <GoToOtherTest />
+      </>,
+      {
+        api,
+        info: info('recruiter'),
+        at: `/tests/${TEST_ID}/results`,
+        path: '/tests/:testId/results',
+      },
+    );
+    expect(calls).toHaveLength(1);
+    calls[0]?.answer(RESULTS_ONE);
+    await mounted.settle();
+    await mounted.click(mounted.button('Next page'));
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.query).toEqual({ cursor: cursorFor(1) });
+
+    // Test A's page two is still on its way when the recruiter opens test B.
+    await mounted.click(mounted.button('Other test'));
+    expect(calls).toHaveLength(3);
+    expect(calls[2]?.path).toBe(`/tests/${OTHER_TEST_ID}/results`);
+    expect(calls[2]?.query).toEqual({});
+
+    calls[2]?.answer({ cutoff: 70, rows: [row(9, ready(80))], nextCursor: null });
+    await mounted.settle();
+    calls[1]?.answer(RESULTS_TWO);
+    await mounted.settle();
+
+    const t = mounted.text();
+    expect(t).toContain('Answer Quality cutoff: 70');
+    expect(t).not.toContain('Answer Quality cutoff: 40');
+    expect(t).toContain('Candidate 9');
+    expect(t).not.toContain('Candidate 4');
+    expect(mounted.maybeButton('Previous page')).toBeNull();
   });
 });
 
