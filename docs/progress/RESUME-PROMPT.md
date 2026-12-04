@@ -8,7 +8,12 @@ earlier chats is available or needed. Updated 2026-10-12 12:35 IST: M0b spec app
   the 9 non-negotiable product rules (a violation is a blocking bug) and the engineering rules.
 - Build: milestones M0a → M13 in `docs/build-order.md`. Each milestone goes SPEC → BUILD → REVIEW → FIX → CLOSE
   (`docs/AUTOPILOT.md` §2, exactly ONE phase per session).
-- **Update 2026-10-31 22:05 IST (newest), M2 BUILD 2 = Wave 1 DONE:** `m2/integration` tip `5977902` on trace
+- **Update 2026-11-28 23:05 IST (newest), M2 BUILD 3 = Wave 2 DONE (merged locally):** local `m2/integration` `e139b64`
+  (fast-forward of `m2/w2-merge`: lead part, B6, B3, B2, lead merge work); full serial gate green (rls 4517). NOT yet on
+  trace (`trace/m2/integration` `b322147`): the gh token is invalid; founder refreshes it, then push and read CI on #16.
+  m1 `9116d5c` (dependency bumps, #14 green). M3a SPEC approved on `m3a/spec` `62bac6b`. Next: push + CI, then M2
+  BUILD 4 (E2E and measurement), M3a BUILD 1 (HANDOFF "Next step").
+- **Update 2026-10-31 22:05 IST, M2 BUILD 2 = Wave 1 DONE:** `m2/integration` tip `5977902` on trace
   (fast-forward of `m2/w1-merge`): lead part `40e5635` (pii-crypto skeleton, aws4fetch, decisions), `1d58963` (portal
   stub, manage-OTP and reschedule wire shapes), `7553f8f` (recruiter drive API surface, routes, nav), `970436c` (M2
   vars and Env types), decision rows `15bcdbe`, `bb155fd` (sessionLive contract), `afa94f5`, `ba0d030`; streams
