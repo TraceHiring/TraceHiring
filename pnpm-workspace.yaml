@@ -9,7 +9,9 @@ packages:
 # Shared versions (spec §4). Dependabot groups updates by catalog entry.
 catalog:
   typescript: 6.0.3
-  typescript-eslint: 8.71.1
+  # 8.73.0 (published 2026-11-16, past the two-week rule) moves @typescript-eslint/typescript-estree to
+  # minimatch ^11.0.1: fixes GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4 (2026-12-05).
+  typescript-eslint: 8.73.0
   eslint: 9.39.5
   '@eslint/js': 9.39.5
   eslint-plugin-jsx-a11y: 6.10.2
@@ -26,7 +28,9 @@ catalog:
   react-dom: 19.3.0
   '@types/react': 19.3.0
   '@types/react-dom': 19.3.0
-  react-router: 8.4.0
+  # Security bump (2026-12-05): GHSA-2rq8-3rm6-2w8f and GHSA-qhgm-jj2j-75wj (high, < 8.5.1). 8.5.2 (published
+  # 2026-11-18) is the newest release past the two-week rule.
+  react-router: 8.5.2
   # Security bump (2026-11-27): GHSA-4m76-xfj5-7975, GHSA-h7mg-cq63-vhpq, GHSA-46wx-v44x-9hh2, GHSA-4h7h-rv7c-7m2v
   # (medium) and GHSA-3gg2-335m-rxc6 (low), all published 2026-11-12, fixed in 4.13.16. 4.13.18 (published
   # 2026-11-11) is the newest release past the two-week rule.
@@ -93,11 +97,22 @@ overrides:
   # only ajv inside @commitlint/config-validator uses it. 3.1.9 (published 2026-10-19) is past the two-week rule.
   # Remove once ajv's range resolves to 3.1.9 or later on its own.
   fast-uri: 3.1.9
+  # Release-age pin (2026-12-05): typescript-eslint 8.73.0 asks for minimatch ^11.0.1, whose newest, 11.0.10, was 5
+  # days old; 11.0.9 (2026-11-16) is past the two-week rule and fixes GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4.
+  # Remove once a newer release is two weeks old.
+  'minimatch@^11': 11.0.9
 
 # braces <= 3.0.3 (GHSA-vfj7-8cjw-p6xm, high: stack exhaustion on deeply nested brace patterns) has no
 # fixed release. It is reached only through eslint-plugin-boundaries > micromatch at lint time, with
 # patterns from this repository's own eslint config: never untrusted input, never shipped. Ignored until a
 # fix exists, then removed (docs/build-notes.md "Autopilot changes", 2026-10-11).
+# cross-spawn 7.0.6 (GHSA-ghv9-86vm-4v8m critical, published 2026-12-01; GHSA-m6qr-m48x-3xhh high, published
+# 2026-12-04): command and argument injection on Windows when spawning batch files. Reached only through eslint
+# (packages/config) at lint time, which spawns nothing from untrusted input and is never shipped. The fix 7.1.0
+# was published 2026-11-28 and passes the two-week rule on 2026-12-12: then add an override cross-spawn: 7.1.0 (or
+# bump eslint), delete these two lines and the osv-scanner.toml entries (expiry 2026-12-13).
 auditConfig:
   ignoreGhsas:
     - GHSA-vfj7-8cjw-p6xm
+    - GHSA-ghv9-86vm-4v8m
+    - GHSA-m6qr-m48x-3xhh
