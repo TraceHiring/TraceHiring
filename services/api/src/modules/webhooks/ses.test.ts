@@ -1,0 +1,428 @@
+// AT-M2-13 (specs/m2-scheduling-invites.md M2-15, R5-26, E15, E16): the SES webhook accepts only SNS messages signed
+// (version 2, RSA-SHA256) by a certificate fetched from https://sns.ap-south-1.amazonaws.com/, for an allow-listed
+// topic. A valid notification is recorded once (a replay is the same provider event id); a tampered message, a
+// certificate or SubscribeURL on another host, a version-1 signature or another topic is 403 and writes nothing; a
+// subscription is confirmed only for the allow-listed topic; the SPKI comes from the DER walker. Keys are generated at
+// run time; the certificate is a synthetic DER shell around the test key. Synthetic data only.
+import type { SerializedError } from '@trace/shared/log';
+import { createHttpApp } from '@trace/workers-http';
+import { describe, expect, it } from 'vitest';
+import { BadCertificate, pemToDer, readTlv, spkiFromDer, spkiFromPem } from './der.js';
+import {
+  createSesWebhookRoutes,
+  toRecord,
+  type RecordOutcome,
+  type SesEventRecord,
+  type SesEventSink,
+} from './ses.js';
+import { onSnsHost, stringToSign, type SnsEnvelope } from './sns.js';
+
+const TOPIC = 'arn:aws:sns:ap-south-1:123456789012:trace-ses-events-dev';
+const CERT_URL =
+  'https://sns.ap-south-1.amazonaws.com/SimpleNotificationService-0000000000000000000000.pem';
+const ORG = 'a3000000-0000-4000-8000-000000000001';
+
+// ---- a synthetic certificate around a run-time RSA key ------------------------------------------------------------
+
+const lenBytes = (n: number): number[] =>
+  n < 128 ? [n] : n < 256 ? [0x81, n] : [0x82, n >> 8, n & 0xff];
+const tlv = (tag: number, content: Uint8Array): Uint8Array =>
+  new Uint8Array([tag, ...lenBytes(content.length), ...content]);
+const cat = (...parts: Uint8Array[]): Uint8Array => {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
+};
+const bytes = (...b: number[]) => new Uint8Array(b);
+const ALG = tlv(
+  0x30,
+  cat(tlv(0x06, bytes(0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b)), bytes(0x05, 0x00)),
+);
+const certificateOf = (spki: Uint8Array): Uint8Array => {
+  const tbs = tlv(
+    0x30,
+    cat(
+      tlv(0xa0, tlv(0x02, bytes(0x02))),
+      tlv(0x02, bytes(0x01)),
+      ALG,
+      tlv(0x30, new Uint8Array()),
+      tlv(
+        0x30,
+        cat(
+          tlv(0x17, new TextEncoder().encode('260101000000Z')),
+          tlv(0x17, new TextEncoder().encode('270101000000Z')),
+        ),
+      ),
+      tlv(0x30, new Uint8Array()),
+      spki,
+    ),
+  );
+  return tlv(0x30, cat(tbs, ALG, tlv(0x03, bytes(0x00, 0x01))));
+};
+const pemOf = (der: Uint8Array) =>
+  `-----BEGIN CERTIFICATE-----\n${btoa(String.fromCharCode(...der)).replace(/(.{64})/g, '$1\n')}\n-----END CERTIFICATE-----\n`;
+
+const signer = async () => {
+  const pair = (await crypto.subtle.generateKey(
+    {
+      name: 'RSASSA-PKCS1-v1_5',
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: 'SHA-256',
+    },
+    true,
+    ['sign', 'verify'],
+  )) as CryptoKeyPair;
+  const spki = new Uint8Array(
+    (await crypto.subtle.exportKey('spki', pair.publicKey)) as ArrayBuffer,
+  );
+  return { pair, spki, pem: pemOf(certificateOf(spki)) };
+};
+
+type Signer = Awaited<ReturnType<typeof signer>>;
+
+const sesEvent = (patch: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    eventType: 'Delivery',
+    mail: {
+      messageId: '0109018a-synthetic-ses-message-id',
+      timestamp: '2026-10-17T08:00:00.000Z',
+      destination: ['cand9@example.test'],
+      tags: { org: [ORG], msg: ['a3000000-0000-4000-8000-0000000000ff'] },
+    },
+    delivery: { timestamp: '2026-10-17T08:00:02.000Z', recipients: ['cand9@example.test'] },
+    ...patch,
+  });
+
+const signed = async (
+  s: Signer,
+  m: Omit<SnsEnvelope, 'Signature' | 'SignatureVersion'>,
+  version = '2',
+) => {
+  const env = { ...m, SignatureVersion: '2' as const, Signature: '' };
+  const text = stringToSign(env) ?? '';
+  const sig = new Uint8Array(
+    await crypto.subtle.sign(
+      'RSASSA-PKCS1-v1_5',
+      s.pair.privateKey,
+      new TextEncoder().encode(text),
+    ),
+  );
+  return { ...m, SignatureVersion: version, Signature: btoa(String.fromCharCode(...sig)) };
+};
+
+const notification = (patch: Partial<SnsEnvelope> = {}) => ({
+  Type: 'Notification' as const,
+  MessageId: 'a3000000-sns-message-0001',
+  TopicArn: TOPIC,
+  Message: sesEvent(),
+  Timestamp: '2026-10-17T08:00:03.000Z',
+  SigningCertURL: CERT_URL,
+  ...patch,
+});
+
+const world = async (opts: { topic?: string } = {}) => {
+  const s = await signer();
+  const fetched: string[] = [];
+  const records: SesEventRecord[] = [];
+  const seenIds = new Set<string>();
+  const fetchFake: typeof fetch = async (input) => {
+    const url = String(input);
+    fetched.push(url);
+    if (url === CERT_URL) return new Response(s.pem, { status: 200 });
+    if (url.startsWith('https://sns.ap-south-1.amazonaws.com/?Action=ConfirmSubscription')) {
+      return new Response('<ConfirmSubscriptionResponse/>', { status: 200 });
+    }
+    return new Response('no', { status: 404 });
+  };
+  const sink: SesEventSink = {
+    record: async (e) => {
+      const outcome: RecordOutcome = seenIds.has(e.providerEventId) ? 'duplicate' : 'applied';
+      seenIds.add(e.providerEventId);
+      if (outcome === 'applied') records.push(e);
+      return outcome;
+    },
+    close: async () => {},
+  };
+  const app = createSesWebhookRoutes({ sns: { fetch: fetchFake }, sink: () => sink });
+  const env = { SES_SNS_TOPIC_ARN: opts.topic ?? TOPIC } as unknown as Env;
+  const post = async (body: unknown, headers: Record<string, string> = {}) => {
+    const res = await app.request(
+      'http://api.test/webhooks/ses',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'text/plain; charset=UTF-8', ...headers },
+        body: JSON.stringify(body),
+      },
+      env,
+    );
+    return { status: res.status, text: await res.text() };
+  };
+  return { s, fetched, records, post };
+};
+
+describe('POST /webhooks/ses (AT-M2-13)', () => {
+  it('a valid signed delivery is recorded with ids, the event and the time only; a replay is a no-op (E15)', async () => {
+    const w = await world();
+    const body = await signed(w.s, notification());
+    const res = await w.post(body, { 'x-amz-sns-message-type': 'Notification' });
+    expect(res.status).toBe(200);
+    expect(res.text).toBe('{"ok":true}');
+    expect(w.records).toEqual([
+      {
+        providerEventId: 'a3000000-sns-message-0001',
+        providerMessageId: '0109018a-synthetic-ses-message-id',
+        event: 'delivery',
+        bounceKind: null,
+        occurredAt: '2026-10-17T08:00:02.000Z',
+        orgTag: ORG,
+      },
+    ]);
+    expect(JSON.stringify(w.records)).not.toContain('example.test');
+    expect((await w.post(body)).status).toBe(200);
+    expect(w.records).toHaveLength(1);
+    // The certificate was fetched once and cached.
+    expect(w.fetched.filter((u) => u === CERT_URL)).toHaveLength(1);
+  });
+
+  it('a permanent bounce keeps its kind; open and click events are acknowledged and not stored', async () => {
+    const w = await world();
+    const bounce = sesEvent({
+      eventType: 'Bounce',
+      bounce: { bounceType: 'Permanent', timestamp: '2026-10-17T08:01:00.000Z' },
+    });
+    await w.post(await signed(w.s, notification({ Message: bounce })));
+    expect(w.records[0]).toMatchObject({ event: 'bounce', bounceKind: 'permanent' });
+    const open = sesEvent({ eventType: 'Open' });
+    expect(
+      (await w.post(await signed(w.s, notification({ MessageId: 'sns-2', Message: open })))).status,
+    ).toBe(200);
+    expect(w.records).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      'a tampered message',
+      async (w: Awaited<ReturnType<typeof world>>) => ({
+        ...(await signed(w.s, notification())),
+        Message: sesEvent({ eventType: 'Complaint' }),
+      }),
+    ],
+    [
+      'a certificate on another host',
+      async (w: Awaited<ReturnType<typeof world>>) =>
+        signed(
+          w.s,
+          notification({
+            SigningCertURL: 'https://sns.ap-south-1.amazonaws.com.evil.test/cert.pem',
+          }),
+        ),
+    ],
+    [
+      'a certificate over http',
+      async (w: Awaited<ReturnType<typeof world>>) =>
+        signed(w.s, notification({ SigningCertURL: CERT_URL.replace('https', 'http') })),
+    ],
+    [
+      'a certificate URL with a query',
+      async (w: Awaited<ReturnType<typeof world>>) =>
+        signed(w.s, notification({ SigningCertURL: `${CERT_URL}?x=1` })),
+    ],
+    [
+      'another topic',
+      async (w: Awaited<ReturnType<typeof world>>) =>
+        signed(w.s, notification({ TopicArn: 'arn:aws:sns:ap-south-1:123456789012:someone-else' })),
+    ],
+    [
+      'a signature by another key',
+      async () => {
+        const other = await signer();
+        return signed(other, notification());
+      },
+    ],
+  ])('%s is 403 and writes nothing (E16)', async (_name, build) => {
+    const w = await world();
+    const res = await w.post(await build(w));
+    expect(res.status).toBe(403);
+    expect(res.text).toBe('{"error":{"code":"forbidden"}}');
+    expect(w.records).toEqual([]);
+  });
+
+  it('a version-1 signature and a missing field are refused before any certificate fetch', async () => {
+    const w = await world();
+    expect((await w.post(await signed(w.s, notification(), '1'))).status).toBe(400);
+    expect((await w.post({ Type: 'Notification' })).status).toBe(400);
+    expect(
+      (
+        await w.post(await signed(w.s, notification()), {
+          'x-amz-sns-message-type': 'SubscriptionConfirmation',
+        })
+      ).status,
+    ).toBe(400);
+    expect(w.fetched).toEqual([]);
+  });
+
+  it('no allow-listed topic (unset) refuses everything', async () => {
+    const w = await world({ topic: '' });
+    expect((await w.post(await signed(w.s, notification()))).status).toBe(403);
+  });
+
+  it('confirms a subscription only for the allow-listed topic and only on the SNS host (R5-26)', async () => {
+    const w = await world();
+    const confirm = {
+      Type: 'SubscriptionConfirmation' as const,
+      MessageId: 'sns-sub-1',
+      TopicArn: TOPIC,
+      Message: 'You have chosen to subscribe to the topic.',
+      Timestamp: '2026-10-17T08:00:00.000Z',
+      SigningCertURL: CERT_URL,
+      Token: 't'.repeat(64),
+      SubscribeURL: `https://sns.ap-south-1.amazonaws.com/?Action=ConfirmSubscription&TopicArn=${TOPIC}&Token=${'t'.repeat(64)}`,
+    };
+    expect((await w.post(await signed(w.s, confirm))).status).toBe(200);
+    expect(w.fetched.filter((u) => u.includes('ConfirmSubscription'))).toHaveLength(1);
+
+    const elsewhere = await world();
+    const evil = {
+      ...confirm,
+      SubscribeURL: 'https://attacker.example.test/?Action=ConfirmSubscription',
+    };
+    expect((await elsewhere.post(await signed(elsewhere.s, evil))).status).toBe(403);
+    expect(elsewhere.fetched.some((u) => u.includes('attacker'))).toBe(false);
+
+    const otherTopic = await world({ topic: 'arn:aws:sns:ap-south-1:123456789012:another-topic' });
+    expect((await otherTopic.post(await signed(otherTopic.s, confirm))).status).toBe(403);
+    expect(otherTopic.fetched.some((u) => u.includes('ConfirmSubscription'))).toBe(false);
+  });
+
+  it('a sink failure is 503 (SNS retries); no sink is 503', async () => {
+    const w = await world();
+    const app = createSesWebhookRoutes({
+      sns: { fetch: async () => new Response(w.s.pem) },
+      sink: () => null,
+    });
+    const res = await app.request(
+      'http://api.test/webhooks/ses',
+      { method: 'POST', body: JSON.stringify(await signed(w.s, notification())) },
+      { SES_SNS_TOPIC_ARN: TOPIC } as unknown as Env,
+    );
+    expect(res.status).toBe(503);
+  });
+});
+
+describe('no recipient address in a log line or an error report (AT-M2-19, B2-SR-4)', () => {
+  const ADDRESS = 'cand9@example.test';
+  /** The webhook behind the api's shared error handler, with a captured log sink and reporter. */
+  const behindHandler = async (sink: SesEventSink) => {
+    const w = await world();
+    const lines: string[] = [];
+    const reports: SerializedError[] = [];
+    const app = createHttpApp<{ Bindings: Env }>('api', {
+      reporter: { capture: (err) => void reports.push(err) },
+      sink: (line) => void lines.push(line),
+    });
+    app.route(
+      '/',
+      createSesWebhookRoutes({
+        sns: { fetch: async () => new Response(w.s.pem) },
+        sink: () => sink,
+      }),
+    );
+    const res = await app.request(
+      'http://api.test/webhooks/ses',
+      { method: 'POST', body: JSON.stringify(await signed(w.s, notification())) },
+      { VERSION: 'dev', SES_SNS_TOPIC_ARN: TOPIC } as unknown as Env,
+    );
+    return { status: res.status, text: await res.text(), lines, reports };
+  };
+
+  it('the payload carries the address; a recorded event logs nothing and the record holds no address', async () => {
+    expect(sesEvent()).toContain(ADDRESS);
+    const seen: SesEventRecord[] = [];
+    const out = await behindHandler({
+      record: async (e) => {
+        seen.push(e);
+        return 'applied';
+      },
+      close: async () => {},
+    });
+    expect(out.status).toBe(200);
+    expect(out.lines).toEqual([]);
+    expect(JSON.stringify(seen)).not.toContain(ADDRESS);
+  });
+
+  it('a sink failure carrying the address in its message is a constant 503 and logs nothing', async () => {
+    const out = await behindHandler({
+      record: async () => {
+        throw new Error(`record failed for ${ADDRESS}`);
+      },
+      close: async () => {},
+    });
+    expect(out.status).toBe(503);
+    expect(out.text).toBe(JSON.stringify({ error: { code: 'unavailable' } }));
+    expect(out.lines).toEqual([]);
+    expect(out.reports).toEqual([]);
+  });
+
+  it('a failing close with the address in its message is a redacted 500 (SNS retries)', async () => {
+    const out = await behindHandler({
+      record: async () => 'applied',
+      close: async () => {
+        throw new Error(`close failed after ${ADDRESS}`);
+      },
+    });
+    expect(out.status).toBe(500);
+    expect(out.lines).toHaveLength(1);
+    expect([out.text, ...out.lines, JSON.stringify(out.reports)].join(' ')).not.toContain(ADDRESS);
+  });
+});
+
+describe('the DER walker and the SNS helpers (R5-26)', () => {
+  it('extracts exactly the SPKI from a certificate', async () => {
+    const s = await signer();
+    expect(spkiFromPem(s.pem)).toEqual(s.spki);
+    expect(spkiFromDer(certificateOf(s.spki))).toEqual(s.spki);
+  });
+
+  it('refuses truncated, trailing or malformed input', async () => {
+    const s = await signer();
+    const der = pemToDer(s.pem);
+    expect(() => spkiFromDer(der.slice(0, der.length - 5))).toThrow(BadCertificate);
+    expect(() => spkiFromDer(cat(der, bytes(0)))).toThrow(BadCertificate);
+    expect(() => spkiFromPem('not a certificate')).toThrow(BadCertificate);
+    expect(() => readTlv(bytes(0x30, 0x85, 1, 1, 1, 1, 1), 0)).toThrow(BadCertificate);
+    expect(() => readTlv(bytes(0x30, 0x05, 1), 0)).toThrow(BadCertificate);
+  });
+
+  it('onSnsHost accepts only https on the SNS host of ap-south-1', () => {
+    expect(onSnsHost(CERT_URL, true)).toBe(true);
+    for (const url of [
+      'https://sns.us-east-1.amazonaws.com/x.pem',
+      'https://sns.ap-south-1.amazonaws.com:8443/x.pem',
+      'https://user@sns.ap-south-1.amazonaws.com/x.pem',
+      'https://sns.ap-south-1.amazonaws.com/x.pem#frag',
+      'https://sns.ap-south-1.amazonaws.com/x.txt',
+      undefined,
+    ]) {
+      expect(onSnsHost(url, true)).toBe(false);
+    }
+  });
+
+  it('toRecord takes no address and drops an untagged org', () => {
+    const r = toRecord(
+      'sns-9',
+      '2026-10-17T08:00:00.000Z',
+      sesEvent({ mail: { messageId: 'm-1' } }),
+    );
+    expect(r).toMatchObject({
+      providerMessageId: 'm-1',
+      orgTag: null,
+      occurredAt: '2026-10-17T08:00:02.000Z',
+    });
+    expect(toRecord('sns-9', '2026-10-17T08:00:00.000Z', 'not json')).toBeNull();
+  });
+});
