@@ -1,0 +1,29 @@
+{
+  "statements": {
+    "SQL.invitation": "select id, org_id, status::text as status, candidate_id, session_id, to_char(started_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') as started_at, test_version_id, candidate_label, contact_email, adult_confirmed_by_inviter, adult_self_declared, to_char(expires_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') as expires_at, drive_id, to_char(session_grant_exp at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') as session_grant_exp from public.invitations where org_id = $1 and id = $2",
+    "SQL.window": "select mode::text as mode, to_char(nb at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') as nb, to_char(na at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') as na, to_char(lobby_opens_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') as lobby_opens_at, to_char(drive_end at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') as drive_end, drive_status::text as drive_status, to_char(deadline_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') as deadline_at, self_reschedule_allowed, self_reschedules_used from private.invitation_window($1::uuid)",
+    "SQL.recipient": "select email_ct, key_version from private.invitation_recipient_ct($1::uuid)",
+    "SQL.orgKey": "select purpose, key_version, kms_key_ref, wrapped_dek from public.org_keys where org_id = $1 and purpose = $2 and key_version = $3",
+    "SQL.setSessionId": "update public.invitations set session_id = $3::uuid, session_grant_exp = $4::timestamptz where org_id = $1 and id = $2 and session_id is null returning id",
+    "SQL.moveGrantExp": "update public.invitations set session_grant_exp = $3::timestamptz where org_id = $1 and id = $2 and drive_id is not null and session_id is not null and status in ('otp_verified', 'started') and (session_grant_exp is null or session_grant_exp < $3::timestamptz) returning id",
+    "SQL.portalSlots": "select slot_id, to_char(starts_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') as starts_at, available from private.portal_slots($1::uuid, $2::uuid) limit 500",
+    "SQL.selfReschedule": "select private.self_reschedule($1::uuid, $2::uuid, $3::uuid) as slot_id",
+    "SQL.resolve": "select org_id, id, status::text as status, candidate_id, session_id, test_version_id, to_char(expires_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') as expires_at, drive_id from private.resolve_invitation_by_hash($1)",
+    "SQL.markExpired": "update public.invitations set status = 'expired' where org_id = $1 and id = $2 and session_id is null and status in ('created', 'sent', 'otp_verified') returning id",
+    "ORG_KEY_SQL.byVersion": "select purpose, key_version, kms_key_ref, wrapped_dek from public.org_keys where org_id = $1 and purpose = $2 and key_version = $3",
+    "ORG_KEY_SQL.latest": "select purpose, key_version, kms_key_ref, wrapped_dek from public.org_keys where org_id = $1 and purpose = $2 and retired_at is null order by key_version desc limit 1",
+    "ORG_KEY_SQL.insert": "insert into public.org_keys (org_id, purpose, key_version, kms_key_ref, wrapped_dek) values ($1, $2, $3, $4, $5) on conflict do nothing",
+    "DRIVE_INVITATIONS_SQL": "select invitation_id, candidate_label, status::text as status, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') as created_at, to_char(slot_starts_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') as slot_starts_at, full_name_ct, name_key_version, email_hint, phone_hint, invite_status, reminder_status, reschedule_status from private.drive_invitations($1::uuid, $2::text, $3::text[], $4::uuid, $5::timestamptz, $6::uuid, $7::int)",
+    "RECORD_SQL": "select private.record_message_event('ses', $1, $2, $3, $4, $5::timestamptz, $6::uuid) as outcome"
+  },
+  "notCopied": {
+    "SQL.testVersion": "reads test_versions by org and id; no drive-specific column",
+    "SQL.testTitle": "private.api_test_title definer call; no drive-specific column",
+    "SQL.notice": "reads notice_versions by org and id; no drive-specific column",
+    "SQL.consent": "reads consents by org and invitation; no drive-specific column",
+    "SQL.insertConsent": "inserts the consent row in the D1 order; the fixtures write it through pg_temp.consent",
+    "SQL.moveStatus": "status moves of an invitation; the fixtures walk the D1 order through it",
+    "SQL.declareAdult": "sets adult_self_declared; the fixtures write it inside pg_temp.consent",
+    "SQL.markStarted": "otp_verified to started; the fixtures write the same update for i9"
+  }
+}
