@@ -117,11 +117,13 @@ const EXPECTED = {
         max_retries: 5,
         dead_letter_queue: 'trace-admin-dlq-<env>',
       },
-      // M2 R5-9: max_retries 7 = 8 attempts (spec §6.3), then the DLQ.
+      // M2 R5-9: max_retries 7 = 8 attempts (spec §6.3), then the DLQ. BUILD 4 lead decision L4: one consumer
+      // invocation at a time, the premise of the per-isolate send limiter (workers/jobs/src/messaging/rate-limit.ts).
       {
         queue: 'trace-messages-<env>',
         max_batch_size: 10,
         max_retries: 7,
+        max_concurrency: 1,
         dead_letter_queue: 'trace-messages-dlq-<env>',
       },
     ],
@@ -352,10 +354,18 @@ describe('cross-Worker wiring', () => {
   );
 
   // M2 R5-9: jobs alone produces (the cron claim) and consumes trace-messages-<env>; 8 attempts, then the DLQ.
+  // BUILD 4 lead decision L4: max_concurrency 1 in every env, so the per-isolate send limiter is the global one
+  // (rate-limit.ts ASSUMPTION B3-SR-5, DB-B3-9).
   it.each(ENVS)('env %s: only jobs produces and consumes the messages queue', (env) => {
     const queue = `trace-messages-${env}`;
     expect(block('jobs', env).queues.consumers.filter((c) => c.queue === queue)).toEqual([
-      { queue, max_batch_size: 10, max_retries: 7, dead_letter_queue: `trace-messages-dlq-${env}` },
+      {
+        queue,
+        max_batch_size: 10,
+        max_retries: 7,
+        max_concurrency: 1,
+        dead_letter_queue: `trace-messages-dlq-${env}`,
+      },
     ]);
     for (const worker of ['edge', 'api']) {
       expect(names(block(worker, env).queues?.producers, 'queue')).not.toContain(queue);
@@ -381,6 +391,19 @@ describe('cross-Worker wiring', () => {
     expect(block('jobs', env).r2_buckets).toEqual([
       { binding: 'EVIDENCE', bucket_name: `trace-evidence-${env}` },
     ]);
+  });
+
+  // L4: the messages consumer is the only one pinned to one invocation at a time; L3: the load-sim profile is never
+  // a repo var (only the local harness sets it, in the jobs .dev.vars).
+  it('pins max_concurrency 1 on the messages consumer only, and no MESSAGING_LOADSIM_PROFILE var (L3, L4)', () => {
+    for (const env of ENVS) {
+      const pinned = block('jobs', env)
+        .queues.consumers.filter((c) => c.max_concurrency !== undefined)
+        .map((c) => [c.queue, c.max_concurrency]);
+      expect(pinned).toEqual([[`trace-messages-${env}`, 1]]);
+      expect(block('jobs', env).vars).not.toHaveProperty('MESSAGING_LOADSIM_PROFILE');
+    }
+    expect(CONFIGS.jobs.vars ?? {}).not.toHaveProperty('MESSAGING_LOADSIM_PROFILE');
   });
 
   it('runs the jobs cron every minute in both envs (L-18)', () => {

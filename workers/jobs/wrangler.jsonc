@@ -7,7 +7,7 @@
 // (scripts/e2e-local.mjs). Deploy order: services/api, then workers/jobs, then workers/edge.
 // M1 R5-13: consumer of trace-authoring-<env> and trace-admin-<env> too (5 tries, then their DLQs); src/index.ts
 // dispatches each batch on its queue name. M2 R5-9: producer (the cron claim stage) and consumer of
-// trace-messages-<env> (max_retries 7 = 8 attempts, then trace-messages-dlq-<env>).
+// trace-messages-<env> (max_retries 7 = 8 attempts, then trace-messages-dlq-<env>; max_concurrency 1, BUILD 4 L4).
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "trace-jobs",
@@ -93,6 +93,8 @@
             "queue": "trace-messages-dev",
             "max_batch_size": 10,
             "max_retries": 7,
+            // BUILD 4 lead decision L4: one invocation at a time, so the per-isolate send limiter is the global one.
+            "max_concurrency": 1,
             "dead_letter_queue": "trace-messages-dlq-dev",
           },
         ],
@@ -147,6 +149,8 @@
             "queue": "trace-messages-staging",
             "max_batch_size": 10,
             "max_retries": 7,
+            // BUILD 4 lead decision L4: one invocation at a time, so the per-isolate send limiter is the global one.
+            "max_concurrency": 1,
             "dead_letter_queue": "trace-messages-dlq-staging",
           },
         ],
