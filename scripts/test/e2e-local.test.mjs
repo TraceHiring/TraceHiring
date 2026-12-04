@@ -1162,4 +1162,12 @@ describe('main', () => {
       },
     });
   });
+
+  it('the filtered spec exists, skips without the flag and reads the scheduled URL (L5, AT-M2-28)', () => {
+    const spec = readFileSync(path.join(REPO, 'e2e', BULK_SPEC), 'utf8');
+    expect(spec).toContain("process.env['E2E_TEST_SCHEDULED'] !== '1'");
+    expect(spec).toContain("env('E2E_JOBS_SCHEDULED_URL')");
+    expect(spec).toContain("'E2E_M2_BULK_EMAIL'");
+    expect(spec).toContain("recordMeasurement(testInfo, 'm2-at01'");
+  });
 });
