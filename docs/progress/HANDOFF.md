@@ -72,11 +72,19 @@ committed to `d1/integration` or `main` from M1 or M2. State on 2026-11-27 (veri
   `queued` (a ghost: the runs list showed it, GET by id answered 404). `POST .../actions/runs/46145169472/cancel`
   cleared it; the next push (`m2/integration` `0a2f055`) started run 47397804638 at once. If runs stop again:
   `gh api "repos/TraceHiring/TraceHiring/actions/runs?status=queued"`, cancel the stuck one, push again.
-- **M2 BUILD 4 session stopped at 95% (2026-12-05 ~01:00 IST)** with one writer still running: **writer A**
+- **M2 BUILD 4 session stopped at 95% (2026-12-05 ~01:00 IST).** No agent is running now. **Writer A**
   (Opus, `m2/b4-harness` in worktree `.claude/worktrees/agent-a00fd58913b0eeece`): lead decisions L1-L9 (local
   `KEY_MANAGER_DEV_KEK` per run, loadsim in the harness, `MESSAGING_LOADSIM_PROFILE=transient_only` dev-only,
   `max_concurrency: 1` on the jobs messages consumer, spec filter + `E2E_TEST_SCHEDULED`, `M2_BULK` user,
-  `e2e/tests/m2-bulk-2000.spec.ts`, candidate COPY helpers). Enter its worktree, check commits and uncommitted files.
+  `e2e/tests/m2-bulk-2000.spec.ts`, candidate COPY helpers). **It finished after the stop: `m2/b4-harness` =
+  `bf9d256` (pushed; 711543c L3/L4, 46303a6 L1/L2/L5/L6, 248c533 AT-M2-01 spec + `e2e/support/m2-bulk.ts`, bf9d256
+  L9); typecheck, lint, jobs 753, scripts tests green; NOT reviewed, NOT run against the stack.** Its risks for the
+  first real run: explorer-route response parsing, pool-drawn test publish path, drive create → slots → publish
+  order, throughput with `max_concurrency: 1` (batch 10, 500 claims/tick) inside 600 s, CSV slot-time matching,
+  DB-vs-host clock skew, upload reaching "Invited: 2000" within 300 s. Reclaim count = invite messages with more
+  than one `message.queued` audit row (or queued_at ≠ first one); duplicate-send count = extra delivery events per
+  message + loadsim `message_events_unmatched` rows; Queue ops = claimed + reclaims + sum(attempts) + delivered
+  (lower bound).
 - **W2M-2** (`m2/w2m2-drift` `616dcc0`, pushed, NOT merged): Opus database first review PASS WITH FINDINGS
   (W2D-1..3 Medium, W2D-4/5 Low, W2D-6 Nit), fix round owed (Opus writer, tests first) + re-review, then merge:
   W2D-1 `notCopied` in `sql-statements.snapshot.json` is an open escape hatch (freeze its keys, store and compare its
