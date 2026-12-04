@@ -39,19 +39,21 @@ export class OutboxMessagingV2 implements ChannelMessaging {
 
   async send(msg: OutboundMessageV2): Promise<SendResultV2> {
     assertNonProductionMessagingEnv(this.#env);
-    const m = parseMessageV2(msg);
-    if (m.channel !== 'email') throw new MessagingSendError('channel_refused');
-    if (!DEMO_RECIPIENT_RE.test(m.to)) throw new MessagingSendError('bad_recipient');
-    if (m.subject === undefined) throw new MessagingSendError('bad_subject');
+    // Named `parsed`, not `m`: the bundler renamed `m` to `m2`, and the idempotency key property read from
+    // `m2` in the Worker dist matched gitleaks generic-api-key (CI static scan-dist, 2026-12-05).
+    const parsed = parseMessageV2(msg);
+    if (parsed.channel !== 'email') throw new MessagingSendError('channel_refused');
+    if (!DEMO_RECIPIENT_RE.test(parsed.to)) throw new MessagingSendError('bad_recipient');
+    if (parsed.subject === undefined) throw new MessagingSendError('bad_subject');
     let id: string;
     try {
       ({ id } = await this.#store.append({
-        orgId: m.orgId,
-        kind: m.purpose,
-        to: m.to,
-        subject: m.subject,
-        bodyText: m.bodyText,
-        idempotencyKey: m.idempotencyKey,
+        orgId: parsed.orgId,
+        kind: parsed.purpose,
+        to: parsed.to,
+        subject: parsed.subject,
+        bodyText: parsed.bodyText,
+        idempotencyKey: parsed.idempotencyKey,
       }));
     } catch {
       // A store failure (the Durable Object unreachable) is worth a retry.
