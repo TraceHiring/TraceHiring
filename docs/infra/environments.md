@@ -13,9 +13,9 @@ Status key: **live**: exists and verified · **pending**: approved, not created 
 
 | Provider | Account | Plan | Notes |
 | --- | --- | --- | --- |
-| GitHub | repo **`TraceHiring/TraceHiring`** (private), `gh` logged in as `TraceHiring` | Personal account | Moved from `AbhayRajGit/Tracehiring` (founder, 2026-10-11). The founder repointed the local `trace` remote to `https://github.com/TraceHiring/TraceHiring.git` and pushed `main`, `milestone/m0a` and the tags. Visibility `PRIVATE` (checked with `gh repo view`). |
-| Supabase | org **"rajabhay.work@gmail.com's Org"** (slug `vfrqfcytlcbylylqqtdl`) | Free | Free plan allows **2 active projects** across every org you own or administer; paused projects don't count. |
-| Cloudflare | **"Rajabhay.work@gmail.com's Account"**, account ID `94fef930c2ecd2e37fbd5dc3151d99ba` | Workers Free | Account ID is not a secret (it appears in every `workers.dev`/API URL). R2 is **enabled** (free tier, founder 2026-10-15; no bucket yet: the CI deploy creates them). The registered `*.workers.dev` subdomain is **not yet known**: the founder's answer of 2026-10-11 contained the template placeholder `<your-subdomain>.workers.dev`, not a real name (H4, FOUNDER-QUEUE). |
+| GitHub | repo **`TraceHiring/TraceHiring`** (**public**, founder-confirmed 2026-11-29), `gh` logged in as `TraceHiring` | Personal account | Moved from `AbhayRajGit/Tracehiring` (founder, 2026-10-11). The founder repointed the local `trace` remote to `https://github.com/TraceHiring/TraceHiring.git` and pushed `main`, `milestone/m0a` and the tags. It was private when this file was first written and is public now (build-notes 2026-10-22; founder 2026-11-29): this file holds no personal data and no account numbers beyond their last 4 characters. |
+| Supabase | org **"<founder account>'s Org"** (the founder's personal account name, not recorded here) (slug `vfrqfcytlcbylylqqtdl`) | Free | Free plan allows **2 active projects** across every org you own or administer; paused projects don't count. |
+| Cloudflare | **"<founder account>'s Account"**, account ID `94fef930c2ecd2e37fbd5dc3151d99ba` | Workers Free | Account ID is not a secret (it appears in every `workers.dev`/API URL). R2 is **enabled** (free tier, founder 2026-10-15; no bucket yet: the CI deploy creates them). The registered `*.workers.dev` subdomain is **not yet known**: the founder's answer of 2026-10-11 contained the template placeholder `<your-subdomain>.workers.dev`, not a real name (H4, FOUNDER-QUEUE). |
 
 ## Resources
 
@@ -23,7 +23,7 @@ Status key: **live**: exists and verified · **pending**: approved, not created 
 | --- | --- | --- | --- | --- | --- | --- |
 | `trace-dev` | Supabase project | dev | Mumbai (founder) | Free, $0 | **created** (founder, 2026-10-11); ref, region and URL not yet read | Founder, in the dashboard (the Supabase connector can't create projects) |
 | `trace-staging` | Supabase project | staging | Mumbai (founder) | Free, $0 | **created** (founder, 2026-10-11); ref, region and URL not yet read | Founder, in the dashboard |
-| "rajabhay.work@gmail.com's Project" (ref `giuisatnjoagzlbcbktu`) | Supabase project | none | `ap-south-1` | Free | **paused** (founder, 2026-10-11; paused projects don't use a free slot) | Supabase default project; empty `public` schema; uses one of the 2 free slots |
+| "<founder account>'s Project" (ref `giuisatnjoagzlbcbktu`) | Supabase project | none | `ap-south-1` | Free | **paused** (founder, 2026-10-11; paused projects don't use a free slot) | Supabase default project; empty `public` schema; uses one of the 2 free slots |
 | `trace-candidate-staging` | Cloudflare Pages | staging | global | Free, $0 | CI | `wrangler pages deploy` in `deploy-staging` (spec §7.2 step 7). URL `https://trace-candidate-staging.pages.dev` |
 | `trace-recruiter-staging` | Cloudflare Pages | staging | global | Free, $0 | CI | Same. URL `https://trace-recruiter-staging.pages.dev` |
 | `trace-edge-staging` | Cloudflare Worker | staging | global | Workers Free, $0 | CI | `wrangler deploy --env staging` (spec §7.2 step 5). URL `https://trace-edge-staging.abhayraj.workers.dev` |
@@ -57,12 +57,12 @@ Identifiers only; no keys are recorded here. Plan: AWS is used only for Bedrock,
 
 | Item | Value |
 | --- | --- |
-| Account | `423741523885` |
+| Account | `…3885` (full number with the founder; not needed in the repo) |
 | Region | `ap-south-1` (Mumbai) |
 | Bedrock inference profile (as set) | `apac.anthropic.claude-3-haiku-20240307-v1:0`. **Cross-region:** it routes to ap-northeast-1, ap-northeast-2, ap-southeast-1, ap-southeast-2 and ap-south-1, so prompts can be processed outside India. This conflicts with "Claude via Bedrock India" and needs a founder decision (FOUNDER-QUEUE). Not used by any code yet. |
-| KMS key | `arn:aws:kms:ap-south-1:423741523885:key/931c62c9-07c6-4aa3-85a8-67c5e2466e21` |
-| IAM policy | `arn:aws:iam::423741523885:policy/trace-staging-app` |
-| IAM user | `arn:aws:iam::423741523885:user/trace-staging-app` |
+| KMS key | `arn:aws:kms:ap-south-1:…3885:key/…6e21` (the staging `KMS_KEY_ARN` var holds the full ARN at the staging go-ahead) |
+| IAM policy | `trace-staging-app` (account `…3885`) |
+| IAM user | `trace-staging-app` (account `…3885`) |
 | SES identity | `tracehiring.tech`, with DKIM and MAIL FROM `mail.tracehiring.tech`. Sandbox mode. Verification status: **unknown**; the founder's note still had the `<SUCCESS/PENDING>` placeholder. One founder-owned test recipient is verified; its address is not recorded here (no PII in the repo). |
 
 GitHub `staging` secrets (names only, per the founder): `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`. **No workflow reads any AWS secret yet** (.github/workflows/ci.yml has no deploy job; spec §7.3 lists no AWS names), so nothing mismatches today. These are the standard names `aws-actions/configure-aws-credentials` and the AWS SDK use; the deploy job (S3) must read exactly these, or the names get fixed then.
@@ -70,7 +70,7 @@ GitHub `staging` secrets (names only, per the founder): `AWS_ACCESS_KEY_ID`, `AW
 ## Verified 2026-10-11 (read-only, names only)
 
 - `git remote -v`: `trace` → `https://github.com/TraceHiring/TraceHiring.git` (fetch and push).
-- `gh repo view TraceHiring/TraceHiring --json visibility`: `PRIVATE`.
+- `gh repo view TraceHiring/TraceHiring --json visibility`: `PRIVATE` on 2026-10-11 (public since 2026-10-22; see Accounts).
 - `gh api repos/TraceHiring/TraceHiring/environments`: one environment, `staging`; `protection_rules` empty; `deployment_branch_policy` `null`.
 - `gh variable list --env staging`: `CLOUDFLARE_ACCOUNT_ID` only.
 - `gh secret list --env staging` (names only): `SUPABASE_DB_URL`, and **one secret whose name begins `CFAT_` and looks like a Cloudflare API token value pasted into the name field**. Secret names are not encrypted and are shown to anyone who can list secrets, so that token must be treated as exposed: revoke it and set a new one under the right name (FOUNDER-QUEUE). The name is deliberately not copied here.
