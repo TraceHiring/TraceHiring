@@ -80,7 +80,13 @@ describe('the results list in pages', () => {
     expect(mounted.maybeButton('Next page')).toBeNull();
 
     await mounted.click(mounted.button('Previous page'));
+    // "Previous page" asks for the first page again, without a cursor, exactly once.
+    expect(calls).toHaveLength(3);
+    expect(calls[2]?.query).toEqual({});
     expect(mounted.text()).toContain('Candidate 1');
+    expect(mounted.text()).not.toContain('Candidate 4');
+    expect(mounted.text()).toContain('Answer Quality cutoff: 40');
+    expect(mounted.maybeButton('Previous page')).toBeNull();
     expect(mounted.maybeButton('Next page')).not.toBeNull();
   });
 
@@ -258,19 +264,27 @@ describe('the review queue in pages', () => {
   it('renders the first page in the order received, then pages with the returned cursor', async () => {
     const { api, calls } = queueApi();
     mounted = await mountQueue(api);
+    expect(calls).toHaveLength(1);
     expect(calls[0]?.query).toEqual({});
     const t = mounted.text();
     expect(t.indexOf('Candidate 1')).toBeLessThan(t.indexOf('Candidate 2'));
     expect(mounted.maybeButton('Previous page')).toBeNull();
 
     await mounted.click(mounted.button('Next page'));
+    expect(calls).toHaveLength(2);
     expect(calls[1]?.query).toEqual({ cursor: cursorFor(2) });
     expect(mounted.text()).toContain('Candidate 3');
     expect(mounted.text()).not.toContain('Candidate 1');
     expect(mounted.maybeButton('Next page')).toBeNull();
 
     await mounted.click(mounted.button('Previous page'));
+    // "Previous page" asks for the first page again, without a cursor, exactly once.
+    expect(calls).toHaveLength(3);
+    expect(calls[2]?.query).toEqual({});
     expect(mounted.text()).toContain('Candidate 1');
+    expect(mounted.text()).not.toContain('Candidate 3');
+    expect(mounted.maybeButton('Previous page')).toBeNull();
+    expect(mounted.maybeButton('Next page')).not.toBeNull();
   });
 
   it('an empty later page keeps "Previous page" and says the page is empty', async () => {
