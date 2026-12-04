@@ -2,21 +2,25 @@
 # `auditConfig.ignoreGhsas` in pnpm-workspace.yaml (docs/build-notes.md "Autopilot changes", 2026-10-11).
 # Every entry needs a reason and an expiry, so it is re-checked instead of forgotten.
 
-[[IgnoredVulns]]
-id = "GHSA-vfj7-8cjw-p6xm"
-ignoreUntil = 2027-01-11T00:00:00Z
-reason = "braces <= 3.0.3 has no fixed release. Reached only via eslint-plugin-boundaries > micromatch at lint time, with patterns from this repository's own eslint config; never untrusted input, never shipped."
+# The vitest 4.1.11 (@vitest/mocker) and undici 7.29.1 entries were deleted on 2026-10-31: the vitest catalog is on
+# 4.1.12, the undici override on 7.30.1, and docs/spikes/d1-day-one's lockfile carries the same two versions.
 
-# @vitest/mocker 4.1.11 (published 2026-10-21, medium). The fix is vitest 4.1.12 (released 2026-10-15), which passes
-# the two-week release-age rule on 2026-10-29; bump the vitest catalog then and delete both entries. Dev and test
-# tooling only, never shipped. No vitest browser mode, @vitest/browser* or @vitest/ui is installed, so neither the mock
-# registration endpoint nor the browser redirect allow-list is served; runs are local CLI and CI only.
+# The fast-uri 3.1.8 (four advisories) and happy-dom 20.14.6 (GHSA-834v-8h66-3h79, GHSA-c8p4-j97h-3vg8) entries were
+# deleted on 2026-11-27: pnpm-workspace.yaml overrides fast-uri to 3.1.9 and the happy-dom catalog is on 21.0.4.
+
+# The minimatch GHSA-g3hv-75wg-m249 entry was deleted on 2026-12-05: the typescript-eslint catalog is on 8.73.0 and
+# pnpm-workspace.yaml pins minimatch@^11 to 11.0.9 (also fixes GHSA-c859-jr93-m5j4); minimatch 3.1.5 is outside both ranges.
+
+# - cross-spawn 7.0.6 (GHSA-ghv9-86vm-4v8m critical, 2026-12-01; GHSA-m6qr-m48x-3xhh high, 2026-12-04): command and
+#   argument injection on Windows when spawning batch files. Only eslint uses it, at lint time, spawning nothing from
+#   untrusted input; never shipped. The fix 7.1.0 (published 2026-11-28) passes the two-week rule on 2026-12-12: then
+#   override cross-spawn to 7.1.0 (or bump eslint) and delete both entries and the pnpm-workspace.yaml ignores.
 [[IgnoredVulns]]
-id = "GHSA-qxg6-89mg-rqv8"
-ignoreUntil = 2026-11-05T00:00:00Z
-reason = "@vitest/mocker 4.1.11 dev only, no browser mode or UI server; fix vitest 4.1.12 passes the release-age rule on 2026-10-29, bump then."
+id = "GHSA-ghv9-86vm-4v8m"
+ignoreUntil = 2026-12-13T00:00:00Z
+reason = "cross-spawn 7.0.6 via eslint at lint time only, Windows batch-file spawning, never untrusted input, never shipped; 7.1.0 passes the release-age rule on 2026-12-12."
 
 [[IgnoredVulns]]
-id = "GHSA-xp26-3454-mjgp"
-ignoreUntil = 2026-11-05T00:00:00Z
-reason = "@vitest/mocker 4.1.11 dev only, no browser mode or UI server; fix vitest 4.1.12 passes the release-age rule on 2026-10-29, bump then."
+id = "GHSA-m6qr-m48x-3xhh"
+ignoreUntil = 2026-12-13T00:00:00Z
+reason = "cross-spawn 7.0.6 via eslint at lint time only, Windows batch-file spawning, never untrusted input, never shipped; 7.1.0 passes the release-age rule on 2026-12-12."
