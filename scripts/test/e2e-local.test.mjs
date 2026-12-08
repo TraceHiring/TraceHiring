@@ -15,6 +15,7 @@ import { headersTemplatePlugin } from '../../packages/config/vite/headers-templa
 import { runCheck } from '../check-no-demo-outbox.mjs';
 import {
   BUILD_ARGS,
+  BULK_MEASUREMENT,
   BULK_SPEC,
   E2E_ENV,
   BULK_LIMIT_MS,
@@ -85,6 +86,11 @@ function harness({
   parentEnv = {},
   writeFileFails = () => false,
   removeDirFails = false,
+  // What scripts/e2e-local.mjs finds at e2e/test-results/m2-at01.json after Playwright (null: no file).
+  measurement = (state) => ({
+    mtimeMs: state.clock + 1,
+    text: JSON.stringify({ spec: 'm2-at01', finished: true }),
+  }),
 } = {}) {
   const root = makeTempDir('trace-e2e-root-');
   writeFiles(root, {
@@ -148,6 +154,10 @@ function harness({
     readText: (file) => {
       h.events.push(`read ${path.relative(root, file).split(path.sep).join('/')}`);
       return JOBS_CONFIG;
+    },
+    readMeasurement: (file) => {
+      h.events.push(`measurement ${path.relative(root, file).split(path.sep).join('/')}`);
+      return measurement(h);
     },
     writeSecret: (file, text) => {
       h.secrets[file.split(path.sep).join('/')] = text;
@@ -1151,6 +1161,54 @@ describe('main', () => {
     );
     expect(new URL(h.pw.opts.env.E2E_JOBS_SCHEDULED_URL).hostname).toBe('127.0.0.1');
   });
+
+  // SPEC-H-4: a green Playwright exit is not enough for the e2e-m2-bulk job; the AT-M2-01 record of THIS run must exist
+  // and say the run finished (a skipped spec writes none).
+  it('with --test-scheduled reads e2e/test-results/m2-at01.json after Playwright and passes when it finished', async () => {
+    expect(BULK_MEASUREMENT).toBe('e2e/test-results/m2-at01.json');
+    const h = harness({ argv: ['--ci', '--test-scheduled'] });
+    expect(await main(h.deps)).toBe(0);
+    const at = h.events.indexOf(`measurement ${BULK_MEASUREMENT}`);
+    expect(at).toBeGreaterThan(h.events.indexOf('playwright'));
+  });
+
+  it('without --test-scheduled does not look for the AT-M2-01 record', async () => {
+    const h = harness({ measurement: () => null });
+    expect(await main(h.deps)).toBe(0);
+    expect(h.events.some((e) => e.startsWith('measurement '))).toBe(false);
+  });
+
+  it.each([
+    ['there is none', () => null, /wrote no e2e\/test-results\/m2-at01\.json/],
+    [
+      'it is older than the run',
+      () => ({ mtimeMs: -1, text: JSON.stringify({ finished: true }) }),
+      /m2-at01\.json is older than this run/,
+    ],
+    [
+      'it says finished: false',
+      (s) => ({ mtimeMs: s.clock + 1, text: JSON.stringify({ finished: false }) }),
+      /m2-at01\.json does not say finished: true/,
+    ],
+    [
+      'it has no finished field',
+      (s) => ({ mtimeMs: s.clock + 1, text: JSON.stringify({ spec: 'm2-at01' }) }),
+      /m2-at01\.json does not say finished: true/,
+    ],
+    [
+      'it is not JSON',
+      (s) => ({ mtimeMs: s.clock + 1, text: '{' }),
+      /m2-at01\.json does not say finished: true/,
+    ],
+  ])(
+    'with --test-scheduled fails when %s, even after a green Playwright',
+    async (_, m, message) => {
+      const h = harness({ argv: ['--ci', '--test-scheduled'], measurement: m });
+      expect(await main(h.deps)).toBe(1);
+      expect(h.lines.join('\n')).toMatch(message);
+      expect(manifestOf(h).result).toBe('fail');
+    },
+  );
 
   it('playwrightRun is the pure form of that choice (L5)', () => {
     expect(playwrightRun(false)).toEqual({ args: ['test'], env: {} });

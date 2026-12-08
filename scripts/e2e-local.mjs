@@ -45,9 +45,11 @@
 // the load-sim with transient failures only (JOBS_LOCAL_VARS); L5 with --test-scheduled Playwright runs ONLY
 // e2e/tests/m2-bulk-2000.spec.ts (AT-M2-01) and gets E2E_TEST_SCHEDULED=1 and E2E_JOBS_SCHEDULED_URL, without it every
 // spec runs as before and the bulk spec skips itself (AT-M2-28); L6 the bulk spec's own recruiter (USERS M2_BULK).
+// SPEC-H-4: with --test-scheduled the run also fails unless e2e/test-results/m2-at01.json exists, is newer than the
+// run's start and says `finished: true` (a skipped or cut-off spec can exit Playwright green).
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -88,6 +90,8 @@ export const JOBS_SCHEDULED_PATH =
   '/cdn-cgi/local/explorer/api/local/scheduled?worker=trace-jobs-dev';
 /** L5: the one spec Playwright runs with --test-scheduled (AT-M2-01), relative to e2e/. */
 export const BULK_SPEC = 'tests/m2-bulk-2000.spec.ts';
+/** SPEC-H-4: the AT-M2-01 record (support/m1-pace.ts recordMeasurement into the project output dir). */
+export const BULK_MEASUREMENT = 'e2e/test-results/m2-at01.json';
 /** L1: bytes of the DevKeyManager key-encryption key generated per run (DEV_KEK_MIN_BYTES). */
 export const DEV_KEK_BYTES = 32;
 export const READY_TIMEOUT_MS = 3 * 60 * 1000;
@@ -343,6 +347,34 @@ export function startProcess(spec, root) {
     killNow,
     exitCode: () => exitedWith,
   };
+}
+
+/**
+ * SPEC-H-4: why the AT-M2-01 record does not show a finished run of THIS invocation, or null when it does. `found` is
+ * `{ mtimeMs, text }` of BULK_MEASUREMENT (null: no file); `runStartMs` is when main() started. A skipped or
+ * interrupted spec writes no record or `finished: false`, so a green Playwright exit alone does not pass the job.
+ */
+export function bulkMeasurementProblem(found, runStartMs) {
+  if (found === null) return `AT-M2-01 wrote no ${BULK_MEASUREMENT}`;
+  if (!(found.mtimeMs > runStartMs)) return `${BULK_MEASUREMENT} is older than this run`;
+  let record = null;
+  try {
+    record = JSON.parse(found.text);
+  } catch {
+    // reported below
+  }
+  if (record?.finished !== true) return `${BULK_MEASUREMENT} does not say finished: true`;
+  return null;
+}
+
+/** The record's modification time and text, or null when there is no file. */
+export function readMeasurement(file) {
+  try {
+    return { mtimeMs: statSync(file).mtimeMs, text: readFileSync(file, 'utf8') };
+  } catch (e) {
+    if (e?.code === 'ENOENT') return null;
+    throw e;
+  }
 }
 
 /** Runs a command with inherited output (Playwright's progress shows in the CI log). */
@@ -626,6 +658,7 @@ export function defaultDeps(overrides) {
     randomHex: (bytes) => randomBytes(bytes).toString('hex'),
     randomBase64: (bytes) => randomBytes(bytes).toString('base64'),
     readText: (file) => readFileSync(file, 'utf8'),
+    readMeasurement,
     // Owner-only on POSIX; never overwrites (the state folder is new for every run).
     writeSecret: (file, text) => {
       mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -767,6 +800,16 @@ export async function main(options) {
       );
       phases.playwright_ms = now() - tp;
       if (playwright !== 0) problems.push(`Playwright exited ${playwright}`);
+      // SPEC-H-4: the e2e-m2-bulk job passes only on a finished AT-M2-01 record written by this run.
+      if (testScheduled) {
+        try {
+          const file = path.join(root, ...BULK_MEASUREMENT.split('/'));
+          const problem = bulkMeasurementProblem(deps.readMeasurement(file), t0);
+          if (problem !== null) problems.push(problem);
+        } catch (e) {
+          problems.push(`could not read ${BULK_MEASUREMENT} (${codeOf(e)})`);
+        }
+      }
       return problems;
     } finally {
       await Promise.all(handles.map((h) => h.stop()));
