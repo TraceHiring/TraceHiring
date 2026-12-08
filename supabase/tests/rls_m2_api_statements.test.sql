@@ -3,8 +3,11 @@
 -- recipient, orgKey, setSessionId, moveGrantExp, portalSlots, selfReschedule, resolve, markExpired; candidates/org-keys.ts ORG_KEY_SQL;
 -- webhooks/ses.ts RECORD_SQL; drives/backend.ts DRIVE_INVITATIONS_SQL), run as trace_api with trace.api_org_id set:
 -- allowed cases and a denied case per statement for another org's invitation (SQL.resolve, SQL.markExpired added in
--- W2M-2). Synthetic data. Not generated: services/api/src/modules/candidate/sql-drift.test.ts fails when a copied
--- statement differs from its TS export; the store.ts statements still without a case are listed there (NOT_COPIED).
+-- W2M-2). Synthetic data. Not generated. Drift is checked in two halves:
+-- services/api/src/modules/candidate/sql-drift.test.ts keeps the snapshot
+-- services/api/src/modules/candidate/sql-statements.snapshot.json equal to the TS exports, and
+-- scripts/test/api-sql-drift.test.mjs keeps every case here equal to that snapshot (labels, heads, plan count). The
+-- exported statements still without a case are listed in the snapshot's `notCopied`, each with its text and a reason.
 begin;
 
 -- Helpers live in pg_temp (rolled back with the transaction). try() runs one statement as the current role and returns

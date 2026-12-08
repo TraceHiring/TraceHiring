@@ -73,6 +73,14 @@ describe('rls_m2_api_statements.test.sql copies of the trace_api statements', ()
     expect(statementCases.length).toBeGreaterThan(0);
   });
 
+  it('the file header names the two drift tests and the snapshot (W2D-6)', () => {
+    const header = sqlText.slice(0, sqlText.indexOf('\nbegin;'));
+    expect(header).toContain('scripts/test/api-sql-drift.test.mjs');
+    expect(header).toContain('services/api/src/modules/candidate/sql-drift.test.ts');
+    expect(header).toContain('sql-statements.snapshot.json');
+    expect(header).not.toContain('NOT_COPIED');
+  });
+
   it('plan(N) equals the number of assertions in the file', () => {
     const plan = /select plan\((\d+)\);/.exec(sqlText);
     expect(Number(plan?.[1])).toBe(caseLines.length);
