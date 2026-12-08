@@ -710,7 +710,9 @@ test.describe('candidate store on the real database (spec review r3a #1)', () =>
               200,
               'reading the results',
             );
-            expect(keysOf(list)).toEqual(['cutoff', 'rows']);
+            // M2 R5-61: the page carries nextCursor (required); one small page here, so it is null.
+            expect(keysOf(list)).toEqual(['cutoff', 'nextCursor', 'rows']);
+            expect((list as Record<string, unknown>)['nextCursor']).toBeNull();
             expect(list.cutoff).toBe(CUTOFF);
             const mine = list.rows.find((r) => r['label'] === a.label);
             const quality = mine?.['quality'] as { state?: string } | undefined;
