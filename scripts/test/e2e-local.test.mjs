@@ -1168,6 +1168,6 @@ describe('main', () => {
     expect(spec).toContain("process.env['E2E_TEST_SCHEDULED'] !== '1'");
     expect(spec).toContain("env('E2E_JOBS_SCHEDULED_URL')");
     expect(spec).toContain("'E2E_M2_BULK_EMAIL'");
-    expect(spec).toContain("recordMeasurement(testInfo, 'm2-at01'");
+    expect(spec).toMatch(/recordMeasurement\(\s*testInfo,\s*'m2-at01',/);
   });
 });

@@ -7,7 +7,7 @@
 // HTTP status and the constant error code only). Database reads go through support/db.ts `readDb` (docker psql as
 // postgres inside a read-only transaction that is rolled back; uuids only as variables; SQLSTATE only on failure), so
 // no row value reaches a log: the reads below return counts and epoch milliseconds only.
-import type { APIRequestContext } from '@playwright/test';
+import type { APIRequestContext, Page } from '@playwright/test';
 import { jsonOf } from './http.js';
 import { addPoolItems, bankKey, seedBank, type M1Api } from './m1-api.js';
 import { readDb } from './db.js';
@@ -23,6 +23,28 @@ export const POOL_ITEMS = 12;
 export const POOL_DRAW = 1;
 const SKILL = 'verbal';
 
+/**
+ * The Open book preset (integrity_presets v1 of m1-settings-v1, seeded in supabase/migrations/
+ * 20261023020000_m1_tests.sql; the same table as apps/recruiter/src/settings/integrity-model.ts). e2e imports nothing
+ * from @trace/shared and packages/shared exports no preset table, so scripts/test/e2e-m2-bulk.test.mjs pins this to the
+ * seed; the api compares it with the catalog (sameValues) and answers 400 bad_request on a drift.
+ */
+export const OPEN_BOOK_SETTINGS: Readonly<Record<string, string>> = Object.freeze({
+  calibration_warmup: 'on',
+  typing_provenance: 'on',
+  burst_after_tab: 'off',
+  fullscreen_tab_focus: 'off',
+  single_screen: 'off',
+  camera_face_presence: 'off',
+  mic_speech_presence: 'off',
+  explain_probe: 'off',
+  question_copy: 'off',
+  paste_written: 'allowed_logged',
+  integrity_review_scope: 'shortlist_only',
+  accommodations: 'on',
+  id_verification: 'off',
+});
+
 export interface PublishedPoolTest {
   testId: string;
   versionId: string;
@@ -31,8 +53,10 @@ export interface PublishedPoolTest {
 
 /**
  * Seeds POOL_ITEMS approved synthetic MCQ items (support/m1-api.ts `seedBank`), puts them in a new pool, creates a test
- * whose one section draws POOL_DRAW from that pool (`PUT …/tests/:id/draft`, SaveTestDraftRequest) and publishes it
- * (`POST …/tests/:id/publish`). The publish freezes the pool snapshot the drive's pool check counts.
+ * whose one section draws POOL_DRAW from that pool (`PUT …/tests/:id/draft`, SaveTestDraftRequest), saves the Open book
+ * integrity preset (`PUT …/tests/:id/integrity`, IntegritySettingsRequest: a draft without settings is refused at
+ * publish as draft_incomplete) and publishes it (`POST …/tests/:id/publish`). The publish freezes the pool snapshot the
+ * drive's pool check counts.
  */
 export const publishPoolTest = async (
   c: M1Api,
@@ -90,6 +114,14 @@ export const publishPoolTest = async (
     }),
     200,
     'saving the pool-drawn draft',
+  );
+  await jsonOf<unknown>(
+    await c.request.put(orgUrl(c, `/tests/${created.test.id}/integrity`), {
+      headers: await bearer(c),
+      data: { presetKey: 'open_book', values: OPEN_BOOK_SETTINGS },
+    }),
+    200,
+    'saving the integrity settings',
   );
   await jsonOf<unknown>(
     await c.request.post(orgUrl(c, `/tests/${created.test.id}/publish`), {
@@ -224,7 +256,10 @@ export const inviteCsv = (runTag: string, rows: number, slotTimes: readonly stri
 export interface TickResult {
   /** Wall-clock time the POST was sent. */
   atMs: number;
-  /** True when the explorer answered 2xx; false otherwise (the status alone is kept). */
+  /**
+   * True only when the explorer answered 2xx AND the scheduled handler reported outcome `ok` (SPEC-H-1: the explorer
+   * answers 200 for a handler that threw, with outcome `exception`); a missing outcome is not ok.
+   */
   ok: boolean;
   status: number;
   /** The handler outcome when the explorer reports one (`ok`, `exception`, ...); null when it does not. */
@@ -236,8 +271,12 @@ const OUTCOME = /^[a-z_]{1,32}$/;
 /**
  * One cron tick: POST E2E_JOBS_SCHEDULED_URL with `{"cron":"* * * * *"}` (DC-M2-6: wrangler's local explorer runs the
  * jobs Worker's scheduled handler inside the multi-config session). The body is read only for a short `outcome` word.
+ * Only `post` of the request context is used (scripts/test/e2e-m2-bulk.test.mjs drives it over a loopback server).
  */
-export const tick = async (request: APIRequestContext, url: string): Promise<TickResult> => {
+export const tick = async (
+  request: Pick<APIRequestContext, 'post'>,
+  url: string,
+): Promise<TickResult> => {
   const atMs = Date.now();
   const res = await request.post(url, { data: { cron: '* * * * *' }, timeout: 55_000 });
   let outcome: string | null = null;
@@ -248,7 +287,39 @@ export const tick = async (request: APIRequestContext, url: string): Promise<Tic
   } catch {
     // not JSON: the status decides
   }
-  return { atMs, ok: res.ok(), status: res.status(), outcome };
+  return { atMs, ok: res.ok() && outcome === 'ok', status: res.status(), outcome };
+};
+
+// ---- the end of the upload (apps/recruiter/src/drives/upload/UploadView.tsx) --------------------------------------
+
+/**
+ * Waits for the upload to end. With no held rows the screen completes by itself and shows status "Upload finished."
+ * (UploadView.tsx:302); "Finish upload" (:326, phase `ready`) appears only when rows are held, and is clicked only
+ * then. A screen alert (:310) or no "Upload finished." within `timeoutMs` after that fails. Locator calls only, so
+ * scripts/test/e2e-m2-bulk.test.mjs drives it with a fake page.
+ */
+export const finishUpload = async (
+  page: Pick<Page, 'getByText' | 'getByRole'>,
+  timeoutMs: number,
+): Promise<{ clickedFinish: boolean }> => {
+  const done = page.getByText('Upload finished.', { exact: true });
+  const finish = page.getByRole('button', { name: 'Finish upload', exact: true });
+  const failure = page.getByRole('alert');
+  const noFailure = async (): Promise<void> => {
+    if (await failure.isVisible()) throw new Error('the upload screen shows a failure');
+  };
+  await done.or(finish).or(failure).first().waitFor({ state: 'visible', timeout: timeoutMs });
+  await noFailure();
+  let clickedFinish = false;
+  if (!(await done.isVisible()) && (await finish.isVisible())) {
+    await finish.click();
+    clickedFinish = true;
+    await done.or(failure).first().waitFor({ state: 'visible', timeout: timeoutMs });
+    await noFailure();
+  }
+  if (!(await done.isVisible()))
+    throw new Error('the upload screen did not say "Upload finished."');
+  return { clickedFinish };
 };
 
 // ---- the invitation list (paged, R5-31) ---------------------------------------------------------------------------
@@ -412,20 +483,208 @@ export const runFacts = (orgId: string, driveId: string): RunFacts => {
 };
 
 /**
- * Claimed rows per tick: each claim transaction belongs to the last tick sent at or before it (2 s of slack for the
- * container clock). Returns one count per tick, in tick order.
+ * Claimed rows per tick: each claim transaction, moved from the database clock onto the host clock (`dbOffsetMs`,
+ * clockOffset), belongs to the last tick sent at or before it (2 s of slack for the offset's own error). Returns one
+ * count per tick, in tick order.
  */
 export const claimsPerTick = (
   ticks: readonly { atMs: number }[],
   claims: readonly { atMs: number; count: number }[],
+  dbOffsetMs = 0,
 ): number[] => {
   const out = ticks.map(() => 0);
   for (const claim of claims) {
+    const atMs = claim.atMs - dbOffsetMs;
     let owner = -1;
     ticks.forEach((t, i) => {
-      if (t.atMs - 2_000 <= claim.atMs) owner = i;
+      if (t.atMs - 2_000 <= atMs) owner = i;
     });
     if (owner >= 0) out[owner] = (out[owner] ?? 0) + claim.count;
   }
   return out;
+};
+
+// ---- the database clock (DB-H-4, SPEC-H-5) -------------------------------------------------------------------------
+
+/**
+ * The database clock minus the host clock: `dbMs` read between the host times `hostBeforeMs` and `hostAfterMs`, taken
+ * at their midpoint (the error is at most half the round trip of the docker psql call).
+ */
+export const clockOffset = (hostBeforeMs: number, dbMs: number, hostAfterMs: number): number =>
+  Math.round(dbMs - (hostBeforeMs + hostAfterMs) / 2);
+
+/** Reads the database's clock_timestamp() (epoch ms) and returns its offset from the host clock. */
+export const readDbClockOffset = (): number => {
+  const before = Date.now();
+  const lines = readDb(
+    'select floor(extract(epoch from clock_timestamp()) * 1000)::bigint;',
+    {},
+    'reading the database clock',
+  );
+  const after = Date.now();
+  const [db] = cells(lines, 1, 'reading the database clock');
+  return clockOffset(before, int(db, 'database clock'), after);
+};
+
+// ---- what is left at the end (diagnostics: a lost retry shows in m2-at01.json) ------------------------------------
+
+/** The consumer's claim lease budget (workers/jobs/src/messaging/consumer.ts LEASE_BUDGET_MS, 12 min). */
+export const LEASE_BUDGET_MS = 12 * 60_000;
+
+export interface EndState {
+  /** The drive's outbound messages still `queued`. */
+  stillQueued: number;
+  /** Of them, those with at least one recorded attempt (a failure that was to be retried). */
+  stillQueuedAfterFailure: number;
+  /**
+   * Of them, those claimed longer than LEASE_BUDGET_MS ago (database clock): a delivery of one now acks as
+   * `messaging.claim_expiring` without a send, and the 15-minute reclaim owns it.
+   */
+  stillQueuedPastLease: number;
+  /** `<last_error_code>:<count>` of the still-queued rows, comma-separated (constant codes only). */
+  stillQueuedCodes: string;
+}
+
+const END_SQL = `
+select
+  count(*) filter (where m.status = 'queued'),
+  count(*) filter (where m.status = 'queued' and m.attempts > 0),
+  count(*) filter (where m.status = 'queued'
+    and m.queued_at < clock_timestamp() - make_interval(secs => ${String(LEASE_BUDGET_MS / 1000)}))
+from public.outbound_messages as m
+where m.org_id = :'org' and m.drive_id = :'drive';
+`;
+
+const END_CODES_SQL = `
+select coalesce(m.last_error_code, 'none'), count(*)
+from public.outbound_messages as m
+where m.org_id = :'org' and m.drive_id = :'drive' and m.status = 'queued'
+group by 1
+order by 1;
+`;
+
+const ERROR_CODE = /^[a-z_]{1,40}$/;
+
+/** The drive's still-queued messages at the end of the run (counts and constant error codes only). */
+export const endState = (orgId: string, driveId: string): EndState => {
+  const vars = { org: orgId, drive: driveId };
+  const [q, f, l] = cells(
+    readDb(END_SQL, vars, 'reading the end state'),
+    3,
+    'reading the end state',
+  );
+  const codes = readDb(END_CODES_SQL, vars, 'reading the still-queued codes').map((line) => {
+    const [code, count] = line.split('|');
+    if (code === undefined || !ERROR_CODE.test(code)) {
+      throw new Error('reading the still-queued codes: unexpected code');
+    }
+    return `${code}:${String(int(count, 'still-queued count'))}`;
+  });
+  return {
+    stillQueued: int(q, 'still queued'),
+    stillQueuedAfterFailure: int(f, 'still queued after a failure'),
+    stillQueuedPastLease: int(l, 'still queued past the lease'),
+    stillQueuedCodes: codes.join(','),
+  };
+};
+
+// ---- the m2-at01.json record ----------------------------------------------------------------------------------------
+
+/** DC-M2-3's estimate (spec §8: about 2,000 x 3 Queue operations per run): write, read and delete per message. */
+export const QUEUE_OPS_PER_MESSAGE_EXPECTED = 3;
+
+export interface RunMeasurementInput {
+  rows: number;
+  limitMs: number;
+  /** Host time of the browser's first rows POST; 0 when it was never seen. */
+  t0: number;
+  uploadMs: number;
+  observedMs: number;
+  /** Host time the record is made. */
+  nowMs: number;
+  progress: DriveProgress;
+  facts: RunFacts | null;
+  ticks: readonly TickResult[];
+  /**
+   * The database clock minus the host clock (mean of the reads at t0 and at the end), the end read minus the t0 read,
+   * and whether any read succeeded (offset 0 when none did).
+   */
+  dbClock: { offsetMs: number; driftMs: number; read: boolean };
+  end: EndState | null;
+  finished: boolean;
+}
+
+/**
+ * The figures of m2-at01.json (definitions in e2e/tests/m2-bulk-2000.spec.ts). Clocks: elapsed_ms (the gate) is host
+ * against host (delivered_at is the load-sim event's own time, made by the jobs Worker on the host; t0 is the
+ * browser's request on the host). Claim and send times are the database's now() (the container clock); they are moved
+ * onto the host clock with the measured offset before anything is computed from them. -1 marks a figure that could not
+ * be read.
+ */
+export const runMeasurement = (
+  input: RunMeasurementInput,
+): Record<string, number | string | boolean> => {
+  const { rows, t0, facts: f, ticks, dbClock, end } = input;
+  const offset = dbClock.offsetMs;
+  /** A host time as ms since t0; -1 when either is missing. */
+  const sinceT0 = (hostMs: number): number => (hostMs > 0 && t0 > 0 ? hostMs - t0 : -1);
+  /** A database time as ms since t0, on the host clock. */
+  const dbSinceT0 = (dbMs: number): number => (dbMs > 0 ? sinceT0(dbMs - offset) : -1);
+  const writes = f === null ? 0 : f.claimed + f.reclaimCount;
+  const reads = f?.attempts ?? 0;
+  const deletes = f?.delivered ?? 0;
+  const spanMs =
+    f === null || f.firstClaimMs <= 0 ? 0 : f.lastDeliveredMs - (f.firstClaimMs - offset);
+  let elapsed = -1;
+  if (t0 > 0) {
+    elapsed = f !== null && f.delivered === rows ? f.lastDeliveredMs - t0 : input.nowMs - t0;
+  }
+  return {
+    elapsed_ms: elapsed,
+    observed_ms: input.observedMs,
+    upload_ms: input.uploadMs,
+    limit_ms: input.limitMs,
+    rows,
+    invitations: input.progress.invitations,
+    delivered: f?.delivered ?? input.progress.delivered,
+    lost: input.progress.lost,
+    ticks: ticks.length,
+    tick_errors: ticks.filter((t) => !t.ok).length,
+    tick_outcomes: ticks.map((t) => t.outcome ?? String(t.status)).join(','),
+    claims_per_tick: claimsPerTick(ticks, f?.claimTransactions ?? [], offset).join(','),
+    claim_transactions: f?.claimTransactions.length ?? 0,
+    first_claim_ms: dbSinceT0(f?.firstClaimMs ?? 0),
+    last_sent_ms: dbSinceT0(f?.lastSentMs ?? 0),
+    delivered_per_s:
+      f !== null && spanMs > 0 ? Math.round((f.delivered / spanMs) * 100_000) / 100 : 0,
+    db_clock_offset_ms: offset,
+    db_clock_drift_ms: dbClock.driftMs,
+    db_clock_read: dbClock.read,
+    reclaim_count: f?.reclaimCount ?? -1,
+    reclaim_count_note:
+      'structural: a reclaim needs a queued row 15 min after its claim; the run is shorter, so 0 is expected',
+    duplicate_send_count: f === null ? -1 : f.duplicateDeliveryEvents + f.unmatchedEvents,
+    duplicate_delivery_events: f?.duplicateDeliveryEvents ?? -1,
+    unmatched_events: f?.unmatchedEvents ?? -1,
+    unaudited_claims: f?.unaudited ?? -1,
+    retries: f?.retries ?? -1,
+    attempts: reads,
+    still_queued: end?.stillQueued ?? -1,
+    still_queued_after_failure: end?.stillQueuedAfterFailure ?? -1,
+    still_queued_past_lease: end?.stillQueuedPastLease ?? -1,
+    still_queued_codes: end?.stillQueuedCodes ?? '',
+    queue_writes: writes,
+    queue_reads: reads,
+    queue_deletes: deletes,
+    queue_ops_estimate: writes + reads + deletes,
+    queue_ops_per_message: Math.round(((writes + reads + deletes) / rows) * 100) / 100,
+    queue_ops_expected: rows * QUEUE_OPS_PER_MESSAGE_EXPECTED,
+    queue_ops_note:
+      'lower bound: queue_reads = sum(attempts); db_error retries, in-flight retries and rate deferrals use ' +
+      'Queue deliveries without an attempt; queue_ops_expected is the spec estimate, not the plan allowance',
+    local_max_concurrency_enforced: false,
+    local_max_concurrency_note:
+      "miniflare's local Queue broker has no max_concurrency option; only Cloudflare enforces it (DB-H-3)",
+    finished: input.finished,
+  };
 };

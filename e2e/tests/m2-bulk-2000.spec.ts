@@ -15,15 +15,22 @@
 //                   the load-sim delivery event's time (record_message_event). The gate: elapsed_ms <= 600000.
 //   observed_ms     when this spec's polling (every 5 s) first saw 2,000 delivered, minus t0 (an upper bound).
 //   upload_ms       t0 until the upload screen says "Upload finished." (all batches sent and the upload completed).
-//   ticks           cron POSTs sent; tick_errors those not answered 2xx; tick_outcomes the handler outcome (or HTTP
-//                   status) of each, comma-separated.
+//   ticks           cron POSTs sent; tick_errors those not answered 2xx with handler outcome `ok` (a missing outcome
+//                   is an error, SPEC-H-1); tick_outcomes the handler outcome (or HTTP status) of each, comma-separated.
+//   Clocks          elapsed_ms is host against host: t0 is the browser's request and delivered_at the load-sim event's
+//                   own time, both on the host. Claim (audit occurred_at) and send (sent_at) times are the database's
+//                   now(), the container's clock: db_clock_offset_ms (database minus host, mean of a clock_timestamp()
+//                   read just before the upload starts and one at the end; db_clock_drift_ms the end read minus the
+//                   first) moves them onto the host clock before first_claim_ms, last_sent_ms, delivered_per_s
+//                   (delivered / (last delivery - first claim)) and claims_per_tick are computed (DB-H-4, SPEC-H-5).
 //   claims_per_tick rows claimed per tick: audit_log `message.queued` rows of the drive's invite messages (written by
 //                   the outbound_messages_audit trigger inside the claim transaction, so they share its now()), grouped
 //                   by occurred_at (= one claim transaction) and given to the last tick sent at or before it.
 //   reclaim_count   invite messages claimed more than once (R4-7): more than one `message.queued` audit row, or a
 //                   queued_at that differs from the first one's occurred_at. claim_due_messages sets queued_at = now()
 //                   on every claim, but a reclaim (queued -> queued) changes no status and so writes no audit row; the
-//                   moved queued_at is what shows it. Expected 0.
+//                   moved queued_at is what shows it. Expected 0, and structurally so (reclaim_count_note): a reclaim
+//                   needs a row still queued 15 min after its claim, longer than the run.
 //   duplicate_send_count  sends beyond one per message (R4-7): for each invite message, delivery rows in
 //                   message_events beyond the first, plus message_events_unmatched rows of provider `loadsim` for this
 //                   org received since the drive was created. record_send applies and deletes an early event of the
@@ -32,10 +39,18 @@
 //   retries         sum(attempts - 1) over the delivered invite messages (record_send and record_send_failure each add
 //                   one attempt; transient load-sim failures only, so every retry is transient).
 //   queue_ops_estimate  DC-M2-3: writes (one enqueue per claim: claimed messages + reclaim_count) + reads (one consumer
-//                   delivery per attempt: sum(attempts)) + deletes (one ack per delivered message). A lower bound: a
-//                   send deferred by the per-isolate rate limiter is retried through the Queue without an attempt, so
-//                   it is not in the database. queue_ops_plan is the plan allowance, 3 per message.
+//                   delivery per attempt: queue_reads = sum(attempts)) + deletes (one ack per delivered message). A
+//                   lower bound (queue_ops_note): a db_error retry before the send, an in-flight retry (the same
+//                   claim already being handled) and a rate deferral each use a Queue delivery without an attempt, so
+//                   none is in the database. queue_ops_expected is the spec's estimate (about 2,000 x 3, §8 DC-M2-3),
+//                   not Cloudflare's plan allowance.
 //   unaudited_claims  invite messages with no `message.queued` audit row (expected 0).
+//   still_queued    the drive's outbound messages still `queued` at the end; still_queued_after_failure those with an
+//                   attempt recorded (a retry that never landed), still_queued_past_lease those claimed more than 12 min
+//                   ago (a delivery now acks `messaging.claim_expiring` without a send; the jobs log in
+//                   e2e/test-results/stack-logs has the line), still_queued_codes their last_error_code counts.
+//   local_max_concurrency_enforced  false: miniflare's Queue broker has no max_concurrency option (DB-H-3), so the
+//                   local run does not prove the "max_concurrency": 1 of workers/jobs/wrangler.jsonc.
 //
 // Set-up (not timed): the M2_BULK recruiter signs in through the app's own screens (L6; support/recruiter-ui.ts), then
 // the api builds a published test whose one section draws 1 item from a 12-item pool (support/m2-bulk.ts) and a
@@ -47,8 +62,10 @@
 //   DriveDetails.tsx:138          link "Invite candidates"
 //   upload/UploadView.tsx:373     heading (2) "Invite candidates";  :193 field "Invite file (CSV)"
 //   upload/UploadView.tsx:234-237 "Rows in file: n", "Ready to send: n";  :252 button "Start upload"
-//   upload/UploadView.tsx:269     "Invited: n";  :326 button "Finish upload";  :302 status "Upload finished."
-//   upload/UploadView.tsx:306     alert (a failure)
+//   upload/UploadView.tsx:269     "Invited: n";  :302 status "Upload finished." (no held rows: the screen completes by
+//                                 itself);  :326 button "Finish upload" (phase `ready`, held rows only; support/m2-bulk.ts
+//                                 finishUpload clicks it only if it appears)
+//   upload/UploadView.tsx:310     alert (a failure)
 //
 // Skipped unless E2E_TEST_SCHEDULED=1 (only `scripts/e2e-local.mjs --test-scheduled` sets it, with
 // E2E_JOBS_SCHEDULED_URL; L5). Synthetic data only; nothing printed holds a secret, an address or a name.
@@ -58,15 +75,19 @@ import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { env, requireLocalHosts, sleep } from '../support/http.js';
 import {
-  claimsPerTick,
   createScheduledDrive,
   driveProgress,
+  endState,
+  finishUpload,
   inviteCsv,
   listInvitations,
   publishPoolTest,
+  readDbClockOffset,
   runFacts,
+  runMeasurement,
   tick,
   type DriveProgress,
+  type EndState,
   type RunFacts,
   type TickResult,
 } from '../support/m2-bulk.js';
@@ -88,8 +109,6 @@ const POLL_MS = 5_000;
 const GRACE_MS = 120_000;
 const SLOTS = 4;
 const CAPACITY = 600;
-/** Plan allowance for DC-M2-3: write, read and delete per message. */
-const QUEUE_OPS_PER_MESSAGE_PLAN = 3;
 /** Lower-case hex: it goes into the addresses and names of the run's objects. */
 const RUN = randomBytes(4).toString('hex');
 const ROWS_PATH = /^\/v1\/orgs\/[^/]+\/drives\/[^/]+\/uploads\/[^/]+\/rows$/;
@@ -131,6 +150,16 @@ test('AT-M2-01: 2,000 CSV invites are delivered within 600 s of the first batch'
   let driverError: unknown = null;
   let progress: DriveProgress = { invitations: 0, invites: 0, delivered: 0, lost: 0 };
   let facts: RunFacts | null = null;
+  let end: EndState | null = null;
+  /** clock_timestamp() offsets from the host clock (DB-H-4): one just before the upload starts, one at the end. */
+  const offsets: number[] = [];
+  const readOffset = (): void => {
+    try {
+      offsets.push(readDbClockOffset());
+    } catch {
+      // diagnostics only: the record says db_clock_read false
+    }
+  };
   let finished = false;
   try {
     // ---- open the upload screen and check the file (not timed) ----------------------------------------------------
@@ -147,6 +176,7 @@ test('AT-M2-01: 2,000 CSV invites are delivered within 600 s of the first batch'
     await expect(page.getByText(`Rows in file: ${String(ROWS)}`, { exact: true })).toBeVisible();
 
     // ---- the run (timed from the first rows POST) -----------------------------------------------------------------
+    readOffset();
     page.on('request', (r) => {
       if (clock.t0 !== 0 || r.method() !== 'POST') return;
       if (ROWS_PATH.test(new URL(r.url()).pathname)) clock.t0 = Date.now();
@@ -177,10 +207,8 @@ test('AT-M2-01: 2,000 CSV invites are delivered within 600 s of the first batch'
       const invited = page.getByText(`Invited: ${String(ROWS)}`, { exact: true });
       await expect(invited.or(failure)).toBeVisible({ timeout: 300_000 });
       await expect(invited).toBeVisible({ timeout: 1_000 });
-      await page.getByRole('button', { name: 'Finish upload', exact: true }).click();
-      const done = page.getByText('Upload finished.', { exact: true });
-      await expect(done.or(failure)).toBeVisible({ timeout: 120_000 });
-      await expect(done).toBeVisible({ timeout: 1_000 });
+      // Run 2: with no held rows the screen completes by itself ("Finish upload" never appears).
+      await finishUpload(page, 120_000);
       clock.uploadMs = Date.now() - clock.t0;
 
       // Poll the database until every invite is delivered, one can no longer be, or the limit plus grace has passed.
@@ -200,51 +228,44 @@ test('AT-M2-01: 2,000 CSV invites are delivered within 600 s of the first batch'
       await driver;
     }
   } finally {
+    readOffset();
     try {
       facts = runFacts(values.orgId, drive.driveId);
     } catch {
       facts = null; // the measurement below still records what the spec saw
     }
-    const f = facts;
-    const at = (ms: number): number => (ms > 0 && clock.t0 > 0 ? ms - clock.t0 : 0);
-    const writes = f === null ? 0 : f.claimed + f.reclaimCount;
-    const reads = f?.attempts ?? 0;
-    const deletes = f?.delivered ?? 0;
-    const spanMs = f === null ? 0 : f.lastDeliveredMs - f.firstClaimMs;
-    recordMeasurement(testInfo, 'm2-at01', {
-      elapsed_ms:
-        f !== null && f.delivered === ROWS ? at(f.lastDeliveredMs) : Date.now() - clock.t0,
-      observed_ms: clock.observedMs,
-      upload_ms: clock.uploadMs,
-      limit_ms: LIMIT_MS,
-      rows: ROWS,
-      invitations: progress.invitations,
-      delivered: f?.delivered ?? progress.delivered,
-      lost: progress.lost,
-      ticks: ticks.length,
-      tick_errors: ticks.filter((t) => !t.ok).length,
-      tick_outcomes: ticks.map((t) => t.outcome ?? String(t.status)).join(','),
-      claims_per_tick: claimsPerTick(ticks, f?.claimTransactions ?? []).join(','),
-      claim_transactions: f?.claimTransactions.length ?? 0,
-      first_claim_ms: at(f?.firstClaimMs ?? 0),
-      last_sent_ms: at(f?.lastSentMs ?? 0),
-      delivered_per_s:
-        f !== null && spanMs > 0 ? Math.round((f.delivered / spanMs) * 100_000) / 100 : 0,
-      reclaim_count: f?.reclaimCount ?? -1,
-      duplicate_send_count: f === null ? -1 : f.duplicateDeliveryEvents + f.unmatchedEvents,
-      duplicate_delivery_events: f?.duplicateDeliveryEvents ?? -1,
-      unmatched_events: f?.unmatchedEvents ?? -1,
-      unaudited_claims: f?.unaudited ?? -1,
-      retries: f?.retries ?? -1,
-      attempts: reads,
-      queue_writes: writes,
-      queue_reads: reads,
-      queue_deletes: deletes,
-      queue_ops_estimate: writes + reads + deletes,
-      queue_ops_per_message: Math.round(((writes + reads + deletes) / ROWS) * 100) / 100,
-      queue_ops_plan: ROWS * QUEUE_OPS_PER_MESSAGE_PLAN,
-      finished,
-    });
+    try {
+      end = endState(values.orgId, drive.driveId);
+    } catch {
+      end = null;
+    }
+    const first = offsets[0] ?? 0;
+    const last = offsets[offsets.length - 1] ?? first;
+    recordMeasurement(
+      testInfo,
+      'm2-at01',
+      runMeasurement({
+        rows: ROWS,
+        limitMs: LIMIT_MS,
+        t0: clock.t0,
+        uploadMs: clock.uploadMs,
+        observedMs: clock.observedMs,
+        nowMs: Date.now(),
+        progress,
+        facts,
+        ticks,
+        dbClock: {
+          offsetMs:
+            offsets.length === 0
+              ? 0
+              : Math.round(offsets.reduce((a, b) => a + b, 0) / offsets.length),
+          driftMs: last - first,
+          read: offsets.length > 0,
+        },
+        end,
+        finished,
+      }),
+    );
     rmSync(csvPath, { force: true });
   }
 
