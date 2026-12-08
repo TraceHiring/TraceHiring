@@ -14,11 +14,12 @@
 // use of one `$n`), directly after `(` or `'` and directly before `)` or `'`. A try() case is also read with `''`
 // undone. Any other difference (a changed column, clause, cast or cap) fails the test.
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
-const root = fileURLToPath(new URL('../..', import.meta.url));
-const read = (rel) => readFileSync(`${root}${rel}`, 'utf8');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const read = (rel) => readFileSync(path.join(root, rel), 'utf8');
 
 const { statements, notCopied } = JSON.parse(
   read('services/api/src/modules/candidate/sql-statements.snapshot.json'),
