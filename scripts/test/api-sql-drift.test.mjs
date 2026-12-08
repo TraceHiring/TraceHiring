@@ -57,14 +57,72 @@ const copies = (line, statement) => {
 };
 
 const bodyStart = sqlText.indexOf('select plan(');
-const caseLines = sqlText
-  .slice(Math.max(bodyStart, 0))
-  .split('\n')
-  .filter((l) => /^select (?:is|isnt|matches|ok)\(/.test(l));
-const LABEL = /, '([A-Za-z_]+(?:\.[A-Za-z]+)?): [^']*'\);$/;
+const bodyLines = sqlText.slice(Math.max(bodyStart, 0)).split('\n');
+
+// W2D-2: the case-to-statement link is checked both ways, not only by label.
+// - Every assertion line ends with `, '<name>: <text>');` (a label on one line). <name> is a copied statement, or one
+//   of OTHER_LABELS (frozen: a case that runs no exported statement). Anything else is unparsable and fails.
+// - A statement's head (its first five words, or less: the text before its first `$n`) found on a body line means the
+//   line copies that statement: it must be an assertion labelled with that statement (or another whose head is on the
+//   line, e.g. the three org_keys reads), never with a notCopied name, and never outside an assertion.
+// - A label naming a statement whose head is not on the line fails (the full copy rule below fails it too).
+const ASSERTION =
+  /^select (?:is|isnt|matches|doesnt_match|imatches|ok|cmp_ok|throws_ok|lives_ok|results_eq|set_eq|bag_eq|pass|fail)\(/;
+const LABEL_TAIL = /, '((?:[^']|'')*)'\);$/;
+const OTHER_LABELS = ['readback of setSessionId', 'RLS proof', 'guard'];
+const headOf = (statement) => {
+  const c = collapse(statement);
+  const beforeParam = c.split(/\$\d/)[0].trim();
+  const fiveWords = c.split(' ').slice(0, 5).join(' ');
+  return beforeParam.length < fiveWords.length ? beforeParam : fiveWords;
+};
+const heads = Object.entries({
+  ...statements,
+  ...Object.fromEntries(Object.entries(notCopied).map(([k, v]) => [k, v.text])),
+}).map(([name, text]) => ({ name, head: headOf(text) }));
+
+/** The label name of an assertion line, or null when the label cannot be read. */
+const labelName = (line) => {
+  const m = LABEL_TAIL.exec(line);
+  if (m === null) return null;
+  const i = m[1].indexOf(': ');
+  return i > 0 && m[1].length > i + 2 ? m[1].slice(0, i) : null;
+};
+
+/** Every rule break of the given body lines, as readable strings (empty when the lines pass). */
+const bodyProblems = (lines) =>
+  lines
+    .flatMap((l) => l.split('\n'))
+    .flatMap((line) => {
+      const raw = collapse(line);
+      const undone = raw.replaceAll("''", "'");
+      const found = heads
+        .filter(({ head }) => raw.includes(head) || undone.includes(head))
+        .map(({ name }) => name);
+      const at = line.slice(0, 120);
+      if (!ASSERTION.test(line)) {
+        return found.length > 0 ? [`head of ${found.join('|')} outside an assertion: ${at}`] : [];
+      }
+      const name = labelName(line);
+      if (name === null) return [`unparsable label: ${at}`];
+      const out = [];
+      if (name in notCopied) out.push(`${name} is listed in notCopied but has a case: ${at}`);
+      else if (!(name in statements) && !OTHER_LABELS.includes(name)) {
+        out.push(`unknown label name ${name}: ${at}`);
+      }
+      if (found.length > 0 && !found.includes(name)) {
+        out.push(`copies ${found.join('|')} but is labelled ${name}: ${at}`);
+      }
+      if (name in statements && !found.includes(name)) {
+        out.push(`labelled ${name} without its head: ${at}`);
+      }
+      return out;
+    });
+
+const caseLines = bodyLines.filter((l) => ASSERTION.test(l));
 const statementCases = caseLines.flatMap((line) => {
-  const m = LABEL.exec(line);
-  return m !== null && /^(?:SQL\.|ORG_KEY_SQL\.|\w+_SQL$)/.test(m[1]) ? [{ name: m[1], line }] : [];
+  const name = labelName(line);
+  return name !== null && name in statements ? [{ name, line }] : [];
 });
 
 describe('rls_m2_api_statements.test.sql copies of the trace_api statements', () => {
@@ -147,5 +205,43 @@ describe('rls_m2_api_statements.test.sql copies of the trace_api statements', ()
       .replace('$1', '(1)')
       .replace('$2', '(2)');
     expect(copies(`(${twoValues})`, twice)).toBe(false);
+  });
+
+  it('every line of the body passes the label and head rules (W2D-2)', () => {
+    expect(bodyProblems(bodyLines)).toEqual([]);
+  });
+
+  it('the label and head rules catch a mislabelled, unlabelled or stray copy (W2D-2)', () => {
+    const expire = statements['SQL.markExpired'];
+    const bind = (s, ...v) => v.reduce((acc, x, i) => acc.replaceAll(`$${i + 1}`, x), s);
+    const tryOf = (s) => `pg_temp.try('${s.replaceAll("'", "''")}')`;
+    const exp = bind(expire, "(pg_temp.id('A'))", "(pg_temp.id('i6'))");
+    const ok = `select is(${tryOf(exp)}, 'OK 1', 'SQL.markExpired: allowed');`;
+    expect(bodyProblems([ok])).toEqual([]);
+    // A copy labelled as something else (or as a non-statement label) is caught by its head.
+    expect(
+      bodyProblems([`select is(${tryOf(exp)}, 'OK 1', 'readback of setSessionId: x');`]),
+    ).toHaveLength(1);
+    expect(
+      bodyProblems([`select is(${tryOf(exp)}, 'OK 1', 'SQL.setSessionId: x');`]).length,
+    ).toBeGreaterThan(0);
+    // No label, a label without `name: text`, an unknown or lowercase name: unparsable or unknown.
+    expect(bodyProblems([`select is(${tryOf(exp)}, 'OK 1');`])).toHaveLength(1);
+    expect(bodyProblems([`select is(${tryOf(exp)}, 'OK 1', 'SQL.markExpired');`])).toHaveLength(1);
+    // (a copy under an unknown name breaks two rules: the name, and the head without its label)
+    expect(bodyProblems([`select is(${tryOf(exp)}, 'OK 1', 'sql.markExpired: x');`])).toHaveLength(
+      2,
+    );
+    expect(bodyProblems([`select is(1, 1, 'sql.markExpired: x');`])).toHaveLength(1);
+    expect(bodyProblems([`select is(1, 1,\n  'SQL.markExpired: x');`])).toHaveLength(1);
+    // A label naming a statement whose head is not on the line (vice versa).
+    expect(bodyProblems([`select is(1, 1, 'SQL.markExpired: x');`])).toHaveLength(1);
+    // A copy outside an assertion.
+    expect(bodyProblems([`select ${tryOf(exp)};`])).toHaveLength(1);
+    // A copy of an uncopied (notCopied) statement under its own name.
+    const started = bind(notCopied['SQL.markStarted'].text, '(1)', '(2)', '(3)', '(now())');
+    expect(
+      bodyProblems([`select is(${tryOf(started)}, 'OK 1', 'SQL.markStarted: x');`]).length,
+    ).toBeGreaterThan(0);
   });
 });
