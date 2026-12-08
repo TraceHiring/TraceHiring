@@ -119,9 +119,10 @@ const EXPECTED = {
       },
       // M2 R5-9: max_retries 7 = 8 attempts (spec §6.3), then the DLQ. BUILD 4 lead decision L4: one consumer
       // invocation at a time, the premise of the per-isolate send limiter (workers/jobs/src/messaging/rate-limit.ts).
+      // L11: batches of 50 (the claim stage's ENQUEUE_BATCH), so the per-invocation cost is spread over 50 messages.
       {
         queue: 'trace-messages-<env>',
-        max_batch_size: 10,
+        max_batch_size: 50,
         max_retries: 7,
         max_concurrency: 1,
         dead_letter_queue: 'trace-messages-dlq-<env>',
@@ -355,13 +356,14 @@ describe('cross-Worker wiring', () => {
 
   // M2 R5-9: jobs alone produces (the cron claim) and consumes trace-messages-<env>; 8 attempts, then the DLQ.
   // BUILD 4 lead decision L4: max_concurrency 1 in every env, so the per-isolate send limiter is the global one
-  // (rate-limit.ts ASSUMPTION B3-SR-5, DB-B3-9).
+  // (rate-limit.ts ASSUMPTION B3-SR-5, DB-B3-9). L11 (AT-M2-01 run 2: batches of 10 left a retry 9.5 min behind the
+  // backlog): batches of 50 in every env.
   it.each(ENVS)('env %s: only jobs produces and consumes the messages queue', (env) => {
     const queue = `trace-messages-${env}`;
     expect(block('jobs', env).queues.consumers.filter((c) => c.queue === queue)).toEqual([
       {
         queue,
-        max_batch_size: 10,
+        max_batch_size: 50,
         max_retries: 7,
         max_concurrency: 1,
         dead_letter_queue: `trace-messages-dlq-${env}`,
