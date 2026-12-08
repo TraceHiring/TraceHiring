@@ -99,6 +99,22 @@ describe('rls_m2_api_statements.test.sql copies of the trace_api statements', ()
     expect(Object.keys(notCopied).filter((n) => covered.has(n))).toEqual([]);
   });
 
+  // W2D-1: an owed case is a visible test title (`--reporter=verbose`), not a silent list entry.
+  it.each(
+    Object.entries(notCopied)
+      .filter(([, v]) => v.status === 'owed')
+      .map(([name, v]) => [name, v.reason]),
+  )('owed pgTAP case for %s: %s', (name) => {
+    expect(statementCases.filter((c) => c.name === name)).toEqual([]);
+  });
+
+  it('every notCopied entry is owed or excluded, with a reason and its text', () => {
+    for (const [name, v] of Object.entries(notCopied)) {
+      expect(['owed', 'excluded'], name).toContain(v.status);
+      expect(typeof v.reason === 'string' && typeof v.text === 'string', name).toBe(true);
+    }
+  });
+
   describe.each(Object.entries(statements))('%s', (name, statement) => {
     it('every case copies the statement (whitespace-normalised)', () => {
       const mine = statementCases.filter((c) => c.name === name);
