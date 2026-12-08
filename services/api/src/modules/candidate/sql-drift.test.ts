@@ -10,11 +10,12 @@
 // pgTAP file's copy of the statement, or the second test fails. An export without a case sits in `notCopied` with its
 // status (excluded | owed), a reason and its text (compared here too); that list is frozen in EXPECTED_NOT_COPIED.
 import { describe, expect, it } from 'vitest';
-import { ORG_KEY_SQL } from '../candidates/org-keys.js';
-import { DRIVE_INVITATIONS_SQL } from '../drives/backend.js';
+import { ORG_KEY_SQL, sqlOrgKeys } from '../candidates/org-keys.js';
+import { createDriveBackend, DRIVE_INVITATIONS_SQL } from '../drives/backend.js';
 import { RECORD_SQL } from '../webhooks/ses.js';
+import type { ApiDb, SqlParam } from './api-db.js';
 import snapshotText from './sql-statements.snapshot.json?raw';
-import { SQL } from './store.js';
+import { createSqlCandidateStore, SQL, type OrgStore } from './store.js';
 
 /**
  * An export without a pgTAP case. `excluded`: a D1 statement whose table or function is tested elsewhere (the reason
@@ -94,5 +95,317 @@ describe('trace_api statement snapshot (copied into rls_m2_api_statements.test.s
   const owed = Object.entries(snapshot.notCopied).filter(([, v]) => v.status === 'owed');
   it.each(owed.map(([name, v]) => [name, v.reason]))('owed pgTAP case for %s: %s', (name) => {
     expect(Object.keys(received)).toContain(name);
+  });
+});
+
+// W2D-4: each exported statement receives its parameters in the order its text documents. A fake transaction records
+// (text, params) per call; the statement text is parsed into "what each $n stands for" (`col = $n`, `col < $n`,
+// `col = any ($n)`, insert column <- value, `fn` argument k), and every binding below must find its value at that $n.
+// A swapped pair in store.ts (or in the SQL text) fails here even when the pgTAP copy still matches.
+type Recorded = { orgId: string | null; text: string; params: readonly SqlParam[] };
+const recordingDb = () => {
+  const calls: Recorded[] = [];
+  const db: ApiDb = {
+    withOrg: async (orgId, fn) =>
+      fn({
+        query: async <R extends object>(text: string, params: readonly SqlParam[] = []) => {
+          calls.push({ orgId, text, params });
+          return [] as R[];
+        },
+      }),
+  };
+  return { db, calls };
+};
+
+/** What each `$n` of a statement stands for, by name (`org_id`, `status any`, `insert:id`, `private.fn#2`). */
+const bindingsOf = (text: string): Map<string, number> => {
+  const out = new Map<string, number>();
+  const put = (k: string, n: number) => {
+    const had = out.get(k);
+    if (had !== undefined && had !== n)
+      throw new Error(`${k} bound to $${String(had)} and $${String(n)}`);
+    out.set(k, n);
+  };
+  for (const m of text.matchAll(/(\w+)(?:::\w+)? = any \(\$(\d+)/g))
+    put(`${m[1]} any`, Number(m[2]));
+  for (const m of text.matchAll(/(\w+) (?:=|<) \$(\d+)(?!\d)/g)) put(m[1] ?? '', Number(m[2]));
+  const ins = /insert into \S+ \(([^)]*)\) values \(([^)]*)\)/.exec(text);
+  if (ins !== null) {
+    const cols = (ins[1] ?? '').split(', ');
+    (ins[2] ?? '').split(', ').forEach((v, i) => {
+      const m = /^\$(\d+)$/.exec(v);
+      if (m !== null) put(`insert:${cols[i] ?? ''}`, Number(m[1]));
+    });
+  }
+  for (const m of text.matchAll(/(private\.\w+)\(([^()]*)\)/g)) {
+    (m[2] ?? '').split(', ').forEach((a, i) => {
+      const p = /^\$(\d+)(?:::[\w[\]]+)?$/.exec(a);
+      if (p !== null) put(`${m[1] ?? ''}#${String(i + 1)}`, Number(p[1]));
+    });
+  }
+  return out;
+};
+
+const ORG = 'a1000000-0000-4000-8000-000000000001';
+const INV = 'f1000000-0000-4000-8000-000000000001';
+const SID = 'f1000000-0000-4000-8000-000000000002';
+const SLOT = 'f1000000-0000-4000-8000-000000000003';
+const TV = 'f1000000-0000-4000-8000-000000000004';
+const NV = 'f1000000-0000-4000-8000-000000000005';
+const RS = 'f1000000-0000-4000-8000-000000000006';
+const CONS = 'f1000000-0000-4000-8000-000000000007';
+const USER = 'f1000000-0000-4000-8000-000000000008';
+const DRIVE = 'f1000000-0000-4000-8000-000000000009';
+const AFTER_ID = 'f1000000-0000-4000-8000-00000000000a';
+const HASH = 'a'.repeat(64);
+const SHA = 'd'.repeat(64);
+const T1 = '2026-12-08T10:00:00.000Z';
+const T2 = '2026-12-08T11:00:00.000Z';
+
+interface ParamCase {
+  name: string;
+  /** The org the transaction is bound to (null: the cross-org lookup). */
+  org: string | null;
+  run: (db: ApiDb) => Promise<unknown>;
+  /** binding name -> the value that must sit at its $n (every $n of the text is named here). */
+  binds: Record<string, SqlParam>;
+}
+const inOrg = (db: ApiDb, fn: (s: OrgStore) => Promise<unknown>) =>
+  createSqlCandidateStore(db).withOrg(ORG, fn);
+const PARAM_CASES: ParamCase[] = [
+  {
+    name: 'SQL.resolve',
+    org: null,
+    run: (db) => createSqlCandidateStore(db).resolveByHash(HASH),
+    binds: { 'private.resolve_invitation_by_hash#1': HASH },
+  },
+  {
+    name: 'SQL.invitation',
+    org: ORG,
+    run: (db) => inOrg(db, (s) => s.invitation(INV)),
+    binds: { org_id: ORG, id: INV },
+  },
+  {
+    name: 'SQL.testVersion',
+    org: ORG,
+    run: (db) => inOrg(db, (s) => s.testVersion(TV)),
+    binds: { org_id: ORG, id: TV },
+  },
+  {
+    name: 'SQL.testTitle',
+    org: ORG,
+    run: (db) => inOrg(db, (s) => s.testTitle(TV)),
+    binds: { 'private.api_test_title#1': TV },
+  },
+  {
+    name: 'SQL.notice',
+    org: ORG,
+    run: (db) => inOrg(db, (s) => s.notice(NV)),
+    binds: { org_id: ORG, id: NV },
+  },
+  {
+    name: 'SQL.consent',
+    org: ORG,
+    run: (db) => inOrg(db, (s) => s.consent(INV)),
+    binds: { org_id: ORG, invitation_id: INV },
+  },
+  {
+    name: 'SQL.insertConsent',
+    org: ORG,
+    run: (db) =>
+      inOrg(db, (s) =>
+        s.insertConsent({
+          id: CONS,
+          invitationId: INV,
+          testVersionId: TV,
+          rulesetVersionId: RS,
+          noticeVersionId: NV,
+          renderedSha256: SHA,
+        }),
+      ),
+    binds: {
+      'insert:org_id': ORG,
+      'insert:id': CONS,
+      'insert:invitation_id': INV,
+      'insert:test_version_id': TV,
+      'insert:ruleset_version_id': RS,
+      'insert:notice_version_id': NV,
+      'insert:rendered_sha256': SHA,
+    },
+  },
+  {
+    name: 'SQL.moveStatus',
+    org: ORG,
+    run: (db) => inOrg(db, (s) => s.moveStatus(INV, ['created', 'sent'], 'sent')),
+    binds: { org_id: ORG, id: INV, status: 'sent', 'status any': '{created,sent}' },
+  },
+  {
+    name: 'SQL.declareAdult',
+    org: ORG,
+    run: (db) => inOrg(db, (s) => s.declareAdult(INV, true)),
+    binds: { org_id: ORG, id: INV, adult_self_declared: true },
+  },
+  {
+    name: 'SQL.setSessionId',
+    org: ORG,
+    run: (db) => inOrg(db, (s) => s.setSessionId(INV, SID, T2)),
+    binds: { org_id: ORG, id: INV, session_id: SID, session_grant_exp: T2 },
+  },
+  {
+    name: 'SQL.markStarted',
+    org: ORG,
+    run: (db) => inOrg(db, (s) => s.markStarted(INV, SID, T1)),
+    binds: { org_id: ORG, id: INV, session_id: SID, started_at: T1 },
+  },
+  {
+    name: 'SQL.markExpired',
+    org: ORG,
+    run: (db) => inOrg(db, (s) => s.markExpired(INV)),
+    binds: { org_id: ORG, id: INV },
+  },
+  {
+    name: 'SQL.moveGrantExp',
+    org: ORG,
+    run: (db) => inOrg(db, (s) => s.moveGrantExp(INV, T2)),
+    binds: { org_id: ORG, id: INV, session_grant_exp: T2 },
+  },
+  {
+    name: 'SQL.window',
+    org: ORG,
+    run: (db) => inOrg(db, (s) => s.window(INV)),
+    binds: { 'private.invitation_window#1': INV },
+  },
+  {
+    name: 'SQL.recipient',
+    org: ORG,
+    run: (db) => inOrg(db, (s) => s.recipient(INV)),
+    binds: { 'private.invitation_recipient_ct#1': INV },
+  },
+  {
+    name: 'SQL.orgKey',
+    org: ORG,
+    run: (db) => inOrg(db, (s) => s.orgKey('contacts', 2)),
+    binds: { org_id: ORG, purpose: 'contacts', key_version: 2 },
+  },
+  {
+    name: 'SQL.portalSlots',
+    org: ORG,
+    run: (db) => inOrg(db, (s) => s.portalSlots(INV)),
+    binds: { 'private.portal_slots#1': ORG, 'private.portal_slots#2': INV },
+  },
+  {
+    name: 'SQL.selfReschedule',
+    org: ORG,
+    run: (db) => inOrg(db, (s) => s.selfReschedule(INV, SLOT)),
+    binds: {
+      'private.self_reschedule#1': ORG,
+      'private.self_reschedule#2': INV,
+      'private.self_reschedule#3': SLOT,
+    },
+  },
+  {
+    name: 'ORG_KEY_SQL.byVersion',
+    org: ORG,
+    run: (db) => db.withOrg(ORG, (tx) => sqlOrgKeys(tx, ORG).orgKey('bidx', 3)),
+    binds: { org_id: ORG, purpose: 'bidx', key_version: 3 },
+  },
+  {
+    name: 'ORG_KEY_SQL.latest',
+    org: ORG,
+    run: (db) => db.withOrg(ORG, (tx) => sqlOrgKeys(tx, ORG).latestOrgKey('contacts')),
+    binds: { org_id: ORG, purpose: 'contacts' },
+  },
+  {
+    name: 'ORG_KEY_SQL.insert',
+    org: ORG,
+    run: (db) =>
+      db.withOrg(ORG, (tx) =>
+        sqlOrgKeys(tx, ORG).insertOrgKey({
+          purpose: 'contacts',
+          keyVersion: 4,
+          kmsKeyRef: 'dev:4',
+          wrappedDek: 'AAAA',
+        }),
+      ),
+    binds: {
+      'insert:org_id': ORG,
+      'insert:purpose': 'contacts',
+      'insert:key_version': 4,
+      'insert:kms_key_ref': 'dev:4',
+      'insert:wrapped_dek': 'AAAA',
+    },
+  },
+  {
+    name: 'DRIVE_INVITATIONS_SQL',
+    org: ORG,
+    run: (db) =>
+      createDriveBackend(db, null).invitations(
+        ORG,
+        { userId: USER, aal: 'aal2', amr: ['otp', 'totp'] },
+        DRIVE,
+        { createdAt: T1, id: AFTER_ID },
+        51,
+      ),
+    binds: {
+      'private.drive_invitations#1': USER,
+      'private.drive_invitations#2': 'aal2',
+      'private.drive_invitations#3': '{otp,totp}',
+      'private.drive_invitations#4': DRIVE,
+      'private.drive_invitations#5': T1,
+      'private.drive_invitations#6': AFTER_ID,
+      'private.drive_invitations#7': 51,
+    },
+  },
+];
+/**
+ * RECORD_SQL has no fake-tx case: its only caller, sesSinkFromEnv, opens the database from the env itself (no ApiDb
+ * to inject). Its parameter order is covered only by the pgTAP RECORD_SQL cases.
+ */
+const NO_PARAM_CASE = ['RECORD_SQL'];
+
+describe('trace_api statements receive their parameters in the documented order (W2D-4)', () => {
+  it('every export has a parameter case, except the frozen NO_PARAM_CASE list', () => {
+    const named = PARAM_CASES.map((c) => c.name);
+    expect([...named, ...NO_PARAM_CASE].sort()).toEqual(Object.keys(received).sort());
+  });
+
+  it.each(PARAM_CASES.map((c) => [c.name, c] as const))('%s', async (name, c) => {
+    const { db, calls } = recordingDb();
+    await c.run(db);
+    expect(calls.map((k) => k.text)).toEqual([received[name]]);
+    const [call] = calls;
+    if (call === undefined) throw new Error('no call');
+    expect(call.orgId).toBe(c.org);
+    const map = bindingsOf(call.text);
+    // Every $n of the text is named by one binding, and the call sends exactly that many values.
+    const used = new Set([...call.text.matchAll(/\$(\d+)/g)].map((m) => Number(m[1])));
+    expect(new Set(Object.keys(c.binds).map((k) => map.get(k)))).toEqual(used);
+    expect(call.params.length).toBe(used.size);
+    const got = Object.fromEntries(
+      Object.keys(c.binds).map((k) => {
+        const n = map.get(k);
+        return [k, n === undefined ? `<no $n for ${k}>` : call.params[n - 1]];
+      }),
+    );
+    expect(got).toEqual(c.binds);
+  });
+
+  it('the binding parser reads each form, and refuses one name bound to two placeholders', () => {
+    const map = bindingsOf(
+      "update t set a = $3, b = $1 where org_id = $1 and s::text = any ($4::text[]) and c < $3 and x = private.f('k', $2::uuid)",
+    );
+    expect(Object.fromEntries(map)).toEqual({
+      a: 3,
+      b: 1,
+      org_id: 1,
+      's any': 4,
+      c: 3,
+      'private.f#2': 2,
+    });
+    expect(Object.fromEntries(bindingsOf('insert into t (a, b) values ($2, $1)'))).toEqual({
+      'insert:a': 2,
+      'insert:b': 1,
+    });
+    expect(() => bindingsOf('select 1 where a = $1 and a = $2')).toThrow('a bound to $1 and $2');
   });
 });
