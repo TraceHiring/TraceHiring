@@ -40,14 +40,22 @@
 // --test-scheduled and allows that job's 40-minute limit. DC-M2-6 (2026-10-31, wrangler 4.149.0): in the
 // multi-config session the plain /__scheduled route reaches only edge, the session's first Worker; the jobs
 // Worker's scheduled handler is invoked by name through JOBS_SCHEDULED_PATH, so jobs needs no process of its own.
+// M2 BUILD 4 lead decisions (docs/build-notes.md): L1 a fresh DevKeyManager KEK per run, the same value for api and
+// jobs (KEY_MANAGER_DEV_KEK; redacted by value from every log); L2/L3 the jobs .dev.vars switches the jobs Worker to
+// the load-sim with transient failures only (JOBS_LOCAL_VARS); L5 with --test-scheduled Playwright runs ONLY
+// e2e/tests/m2-bulk-2000.spec.ts (AT-M2-01) and gets E2E_TEST_SCHEDULED=1 and E2E_JOBS_SCHEDULED_URL, without it every
+// spec runs as before and the bulk spec skips itself (AT-M2-28); L6 the bulk spec's own recruiter (USERS M2_BULK).
+// SPEC-H-4: with --test-scheduled the run also fails unless e2e/test-results/m2-at01.json exists, is newer than the
+// run's start and says `finished: true` (a skipped or cut-off spec can exit Playwright green).
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isEntryPoint } from './lib/cli.mjs';
 import {
+  JOBS_LOCAL_VARS,
   LOGIN_ROLES,
   candidateTokenKeys,
   dotenvText,
@@ -55,6 +63,7 @@ import {
   jobsDevConfig,
   kidFor,
   loginRolesSql,
+  redactValues,
   workerSecrets,
 } from './lib/e2e-local-secrets.mjs';
 import { main as addMember } from './ops/add-member.mjs';
@@ -79,6 +88,12 @@ export const BULK_LIMIT_MS = 40 * 60 * 1000;
  */
 export const JOBS_SCHEDULED_PATH =
   '/cdn-cgi/local/explorer/api/local/scheduled?worker=trace-jobs-dev';
+/** L5: the one spec Playwright runs with --test-scheduled (AT-M2-01), relative to e2e/. */
+export const BULK_SPEC = 'tests/m2-bulk-2000.spec.ts';
+/** SPEC-H-4: the AT-M2-01 record (support/m1-pace.ts recordMeasurement into the project output dir). */
+export const BULK_MEASUREMENT = 'e2e/test-results/m2-at01.json';
+/** L1: bytes of the DevKeyManager key-encryption key generated per run (DEV_KEK_MIN_BYTES). */
+export const DEV_KEK_BYTES = 32;
 export const READY_TIMEOUT_MS = 3 * 60 * 1000;
 export const POLL_MS = 500;
 export const STOP_GRACE_MS = 10 * 1000;
@@ -146,6 +161,13 @@ export const USERS = Object.freeze(
       email: 'e2e-import-recruiter@example.test',
       roles: 'recruiter',
       name: 'E2E import recruiter',
+    },
+    // M2 BUILD 4 lead decision L6: AT-M2-01's own recruiter (e2e/tests/m2-bulk-2000.spec.ts enrols its TOTP).
+    {
+      key: 'M2_BULK',
+      email: 'e2e-bulk-recruiter@example.test',
+      roles: 'recruiter',
+      name: 'E2E bulk recruiter',
     },
   ].map((u) => Object.freeze(u)),
 );
@@ -234,13 +256,31 @@ export function stackProcesses(persistDir, config, { testScheduled = false } = {
   ];
 }
 
-const tail = (text) =>
+/** Pattern redaction (test-rls.mjs) and then, L1, every generated value of the run by value (the KEK is base64). */
+const scrub = (text, values = []) => redactValues(redact(String(text)), values);
+
+const tail = (text, values = []) =>
   String(text)
     .split(/\r?\n/)
     .map((l) => l.trimEnd())
     .filter(Boolean)
     .slice(-TAIL_LINES)
-    .map((l) => `  | ${redact(l)}`);
+    .map((l) => `  | ${scrub(l, values)}`);
+
+/**
+ * L5: what Playwright runs. With --test-scheduled only the AT-M2-01 spec, with the flag and the jobs scheduled route
+ * (E2E_EDGE_URL + JOBS_SCHEDULED_PATH, a local origin); otherwise every spec and neither variable.
+ */
+export function playwrightRun(testScheduled) {
+  if (!testScheduled) return { args: ['test'], env: {} };
+  return {
+    args: ['test', BULK_SPEC],
+    env: {
+      E2E_TEST_SCHEDULED: '1',
+      E2E_JOBS_SCHEDULED_URL: `${E2E_ENV.E2E_EDGE_URL}${JOBS_SCHEDULED_PATH}`,
+    },
+  };
+}
 
 /**
  * Starts one process; returns a handle: `output()` (all output so far), `exited` (resolves to the
@@ -307,6 +347,34 @@ export function startProcess(spec, root) {
     killNow,
     exitCode: () => exitedWith,
   };
+}
+
+/**
+ * SPEC-H-4: why the AT-M2-01 record does not show a finished run of THIS invocation, or null when it does. `found` is
+ * `{ mtimeMs, text }` of BULK_MEASUREMENT (null: no file); `runStartMs` is when main() started. A skipped or
+ * interrupted spec writes no record or `finished: false`, so a green Playwright exit alone does not pass the job.
+ */
+export function bulkMeasurementProblem(found, runStartMs) {
+  if (found === null) return `AT-M2-01 wrote no ${BULK_MEASUREMENT}`;
+  if (!(found.mtimeMs > runStartMs)) return `${BULK_MEASUREMENT} is older than this run`;
+  let record = null;
+  try {
+    record = JSON.parse(found.text);
+  } catch {
+    // reported below
+  }
+  if (record?.finished !== true) return `${BULK_MEASUREMENT} does not say finished: true`;
+  return null;
+}
+
+/** The record's modification time and text, or null when there is no file. */
+export function readMeasurement(file) {
+  try {
+    return { mtimeMs: statSync(file).mtimeMs, text: readFileSync(file, 'utf8') };
+  } catch (e) {
+    if (e?.code === 'ENOENT') return null;
+    throw e;
+  }
 }
 
 /** Runs a command with inherited output (Playwright's progress shows in the CI log). */
@@ -472,14 +540,16 @@ async function operator(deps, step, run, argv, extraEnv = {}) {
 
 /**
  * Step 2b: the login-role passwords, the keys, the Worker files and the synthetic users and org.
- * Writes only into the state folder (`config`, configPaths()). Returns the extra Playwright env.
+ * Writes only into the state folder (`config`, configPaths()). Returns the extra Playwright env. Every generated
+ * value goes into `generated` (when given) as soon as it exists, so the caller can redact it from logs (L1).
  * @returns {Promise<{ ok: true, playwrightEnv: Record<string, string> } | { ok: false, problems: string[] }>}
  */
-export async function prepareLocal(deps, { stack, config, root }) {
+export async function prepareLocal(deps, { stack, config, root, generated = [] }) {
   try {
     const passwords = Object.fromEntries(
       LOGIN_ROLES.map(({ login }) => [login, deps.randomHex(24)]),
     );
+    generated.push(...Object.values(passwords));
     const roles = deps.runSql({ url: stack.dbUrl, sql: loginRolesSql(passwords), vars: {} });
     if (!roles.ok) {
       throw new StepFailure(
@@ -487,7 +557,11 @@ export async function prepareLocal(deps, { stack, config, root }) {
       );
     }
     const keys = await candidateTokenKeys(deps.subtle, kidFor(deps.now()));
-    const secrets = workerSecrets({ stack, passwords, keys, hmacKey: deps.randomHex(32) });
+    const hmacKey = deps.randomHex(32);
+    // L1: one KEK per run for both the api and jobs; it lives only in the two files of the state folder.
+    const devKek = deps.randomBase64(DEV_KEK_BYTES);
+    generated.push(hmacKey, devKek, keys.privateJwk, JSON.parse(keys.privateJwk).d);
+    const secrets = workerSecrets({ stack, passwords, keys, hmacKey, devKek });
     const jobsDir = path.join(root, 'workers', 'jobs');
     const jobsConfig = jobsDevConfig(
       deps.readText(path.join(jobsDir, 'wrangler.jsonc')),
@@ -496,10 +570,13 @@ export async function prepareLocal(deps, { stack, config, root }) {
     deps.writeSecret(config.apiEnvFile, dotenvText(secrets.api));
     deps.writeSecret(config.edgeEnvFile, dotenvText(secrets.edge));
     deps.writeSecret(config.jobsConfig, jobsConfig);
-    deps.writeSecret(config.jobsDevVars, dotenvText(secrets.jobs));
+    // L2, L3: the load-sim provider and the transient-only profile override the config's vars (wrangler 4.149
+    // getVarsForDev: a .dev.vars entry replaces the config var of the same name).
+    deps.writeSecret(config.jobsDevVars, dotenvText({ ...secrets.jobs, ...JOBS_LOCAL_VARS }));
 
     // The synthetic users, the org and its members (prior art: scripts/test-auth-local.mjs).
     const password = `E2e${deps.randomHex(12)}9`;
+    generated.push(password);
     const { enrolSmokeUser: enrol, createOrg: create, addMember: add } = deps.operators;
     const ids = {};
     for (const u of USERS) {
@@ -579,7 +656,9 @@ export function defaultDeps(overrides) {
     opsDeps: realDeps(),
     subtle: globalThis.crypto.subtle,
     randomHex: (bytes) => randomBytes(bytes).toString('hex'),
+    randomBase64: (bytes) => randomBytes(bytes).toString('base64'),
     readText: (file) => readFileSync(file, 'utf8'),
+    readMeasurement,
     // Owner-only on POSIX; never overwrites (the state folder is new for every run).
     writeSecret: (file, text) => {
       mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -615,6 +694,8 @@ export async function main(options) {
   // registered first, so it runs first: it kills every process tree, removes the state folder and
   // (security review SEC-E2) drops the login roles once they were set, best effort and synchronous.
   const live = { handles: [], stateDir: null, rolesDbUrl: null };
+  /** L1: every value generated in this run, redacted by value from each printed tail and process log. */
+  const generated = [];
   const onSignal = () => {
     for (const h of live.handles) h.killNow();
     if (live.stateDir !== null) deps.removeDir(live.stateDir);
@@ -668,7 +749,7 @@ export async function main(options) {
       const tl = now();
       rolesTouched = true;
       live.rolesDbUrl = stack.dbUrl;
-      const local = await prepareLocal(deps, { stack, config, root });
+      const local = await prepareLocal(deps, { stack, config, root, generated });
       phases.setup_ms = now() - tl;
       if (!local.ok) return local.problems;
 
@@ -693,26 +774,42 @@ export async function main(options) {
       specs.slice(0, handles.length).forEach((spec, i) => {
         const out = handles[i].output();
         const missing = spec.names.filter((n) => !out.includes(n));
-        if (waits[i] !== '') problems.push(waits[i], ...tail(out));
+        if (waits[i] !== '') problems.push(waits[i], ...tail(out, generated));
         else if (missing.length > 0) {
-          problems.push(`${spec.name} did not report starting ${missing.join(', ')}`, ...tail(out));
+          problems.push(
+            `${spec.name} did not report starting ${missing.join(', ')}`,
+            ...tail(out, generated),
+          );
         }
       });
       phases.stack_ms = now() - ts;
       if (problems.length > 0) return problems;
 
-      log(`${TOOL}: the stack is up; running Playwright`);
+      const run_ = playwrightRun(testScheduled);
+      log(
+        `${TOOL}: the stack is up; running Playwright${testScheduled ? ` (${BULK_SPEC} only)` : ''}`,
+      );
       const tp = now();
       playwright = await deps.runInherit(
         process.execPath,
-        [path.join(root, PLAYWRIGHT_CLI), 'test'],
+        [path.join(root, PLAYWRIGHT_CLI), ...run_.args],
         {
           cwd: path.join(root, 'e2e'),
-          env: { ...E2E_ENV, ...local.playwrightEnv },
+          env: { ...E2E_ENV, ...local.playwrightEnv, ...run_.env },
         },
       );
       phases.playwright_ms = now() - tp;
       if (playwright !== 0) problems.push(`Playwright exited ${playwright}`);
+      // SPEC-H-4: the e2e-m2-bulk job passes only on a finished AT-M2-01 record written by this run.
+      if (testScheduled) {
+        try {
+          const file = path.join(root, ...BULK_MEASUREMENT.split('/'));
+          const problem = bulkMeasurementProblem(deps.readMeasurement(file), t0);
+          if (problem !== null) problems.push(problem);
+        } catch (e) {
+          problems.push(`could not read ${BULK_MEASUREMENT} (${codeOf(e)})`);
+        }
+      }
       return problems;
     } finally {
       await Promise.all(handles.map((h) => h.stop()));
@@ -745,7 +842,7 @@ export async function main(options) {
       for (const h of handles) {
         const file = path.join(root, ...LOG_DIR.split('/'), `${h.name.replace(/\W/g, '-')}.log`);
         try {
-          deps.writeFile(file, redact(h.output()));
+          deps.writeFile(file, scrub(h.output(), generated));
         } catch (e) {
           deps.warn(`${TOOL}: warning: could not write the ${h.name} process log (${codeOf(e)})`);
         }

@@ -7,7 +7,8 @@
 //   jobs, so it is null and the consumer fails closed (decision b); so is any configuration the factory refuses
 //   (production, ses outside staging, a missing option). The load-sim's timers and delivery events run under
 //   ctx.waitUntil (a Worker cancels plain timers when the handler returns), and its events go to the same ingestion
-//   function as the SES webhook (record_message_event, M2-1).
+//   function as the SES webhook (record_message_event, M2-1). MESSAGING_LOADSIM_PROFILE=transient_only (dev only,
+//   BUILD 4 lead decision L3) turns its permanent failures off for AT-M2-01.
 // - keys: createKeyManager from KEY_MANAGER_PROVIDER (DevKeyManager in dev/staging with KEY_MANAGER_DEV_KEK, or KMS),
 //   cached per isolate (CachingKeyManager, 300 s); null when refused (crypto_unavailable, retried).
 // - candidateOrigin: CANDIDATE_APP_ORIGIN through a narrow accessor (decision d, amended 2026-11-28): an https origin,
@@ -24,6 +25,7 @@ import {
   type CreateKeyManagerOptions,
   type CreateMessagingV2Options,
   type KeyManager,
+  type LoadSimOptions,
   type LoadSimScheduler,
   type RoutedMessagingV2,
 } from '@trace/vendors';
@@ -93,6 +95,38 @@ export const waitUntilScheduler = (ctx: ExecutionContext): LoadSimScheduler => (
   },
 });
 
+/** The load-sim's failure profile (M2 BUILD 4 lead decision L3). */
+export type LoadSimProfile = 'default' | 'transient_only';
+
+/**
+ * MESSAGING_LOADSIM_PROFILE (L3): `transient_only` turns the load-sim's permanent failures off and keeps its transient
+ * ones (AT-M2-01 runs with transient failures only, R2-6; permanent failures are AT-M2-24's). Honoured only when
+ * TRACE_ENV is exactly `dev` (the local stack, whose harness sets it in the jobs .dev.vars); any other env, a missing
+ * value or any other value is `default`, so staging cannot switch it. The repo's wrangler.jsonc never sets it.
+ */
+export const loadSimProfileOf = (env: Env): LoadSimProfile =>
+  env.TRACE_ENV === 'dev' && env.MESSAGING_LOADSIM_PROFILE === 'transient_only'
+    ? 'transient_only'
+    : 'default';
+
+/** The load-sim's options: timers and events under ctx.waitUntil, events into record_message_event, the L3 profile. */
+export const loadSimOptionsFor = (
+  env: Env,
+  ctx: ExecutionContext,
+  db: MessagingDb,
+  log: Logger,
+): LoadSimOptions => ({
+  scheduler: waitUntilScheduler(ctx),
+  sink: {
+    emit: (event) => {
+      const recorded = recordLoadSimEvent(db, log, event).then(() => undefined);
+      ctx.waitUntil(recorded);
+      return recorded;
+    },
+  },
+  ...(loadSimProfileOf(env) === 'transient_only' ? { permanentFailureRate: 0 } : {}),
+});
+
 /** The Messaging v2 router for this env, or null when no adapter may send from jobs (decision b) or it is refused. */
 export const messagingFor = (
   env: Env,
@@ -109,18 +143,7 @@ export const messagingFor = (
       smsEnabled: parseMessagingFlag(env.MESSAGING_SMS_ENABLED),
       whatsappEnabled: parseMessagingFlag(env.MESSAGING_WHATSAPP_ENABLED),
     };
-    if (provider === 'loadsim') {
-      options.loadSim = {
-        scheduler: waitUntilScheduler(ctx),
-        sink: {
-          emit: (event) => {
-            const recorded = recordLoadSimEvent(db, log, event).then(() => undefined);
-            ctx.waitUntil(recorded);
-            return recorded;
-          },
-        },
-      };
-    }
+    if (provider === 'loadsim') options.loadSim = loadSimOptionsFor(env, ctx, db, log);
     if (provider === 'ses') {
       const configurationSetName = nonEmpty(env.SES_CONFIGURATION_SET);
       const testRecipientHmacKey = nonEmpty(env.SES_TEST_RECIPIENT_HMAC_KEY);

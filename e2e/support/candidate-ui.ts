@@ -454,6 +454,169 @@ export class CandidateUi {
   }
 }
 
+// ---- M2 drive invitations: schedule, self-reschedule and start window (M2 BUILD 4 lead decision L9) -------------
+// Role + exact text from apps/candidate/src/copy.ts `schedule`, `manage`, `rules` (startBetween, startUntil,
+// outsideWindow) and the screens that render them: schedule/ScheduleStep.tsx, reschedule/RescheduleStep.tsx,
+// steps/OtpStep.tsx, steps/RulesStep.tsx. A change to that copy is a change here. Not yet exercised by an M2 E2E: the
+// local stack has no seam that hands a spec a drive invitation's link (the link token is only in the sent message),
+// so these wait for that seam (deferred, BUILD 4 summary).
+
+/** The candidate copy of M2 drive invitations, verbatim (apps/candidate/src/copy.ts). */
+export const DRIVE_COPY = {
+  waitTitle: 'Your test is not open yet',
+  checkAgain: 'Check again',
+  missedTitle: 'The start time is over',
+  missed:
+    'The time to start this test has ended. If you need a new time, contact the person who invited you.',
+  offer: 'The time to start this test has ended. You can choose a new time once.',
+  testTime: 'Test time',
+  enterFrom: 'Entry opens at',
+  startFrom: 'Opens at',
+  startBy: 'Start by',
+  otpWhen: (when: string) => `Your test starts at ${when}.`,
+  manageEntry: 'Can’t make this time?',
+  manageTitle: 'Change your test time',
+  current: (when: string) => `Your current time: ${when}.`,
+  back: 'Back',
+  slotsTitle: 'Choose a new time',
+  slotsLegend: 'Times you can choose',
+  currentSlot: '(your current time)',
+  notAvailable: '(not available)',
+  noSlots:
+    'There is no other time you can choose right now. If you need help, contact the person who invited you.',
+  confirm: 'Confirm new time',
+  used: 'You have already changed the time of this test once, so it cannot be changed again. If you need help, contact the person who invited you.',
+  tooLate:
+    'It is too late to change the time of this test: times cannot be changed close to the start time or once the test has started. If you need help, contact the person who invited you.',
+  slotFull: 'That time is no longer available. Choose another time.',
+  doneTitle: 'Your test time has changed',
+  done: (when: string) => `Your test now starts at ${when}.`,
+  newLink:
+    'We will email you a new invitation link for the new time. Once it arrives, the link you used here stops working: use the new one.',
+  startBetween: (from: string, until: string) =>
+    `You can start this test from ${from} until ${until}.`,
+  startUntil: (until: string) => `You can start this test until ${until}.`,
+  outsideWindow:
+    'This test cannot start right now. If its start time has not come yet, wait and press Start test again. If the start time is over, open your invitation link again to see what you can do.',
+} as const;
+
+/**
+ * An instant as the candidate app prints it (schedule/time.tsx istTime: en-IN, Asia/Kolkata, medium date, short time,
+ * then " IST"), formatted inside the page so the browser's own ICU decides the spacing and the am/pm form.
+ */
+export const istTimeOn = (page: Page, iso: string): Promise<string> =>
+  page.evaluate((value) => {
+    const format = new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    });
+    return `${format.format(new Date(value))} IST`;
+  }, iso);
+
+/** The schedule and self-reschedule screens of a drive invitation (headings are level 1, StepHeading). */
+export class DriveScheduleUi {
+  constructor(readonly page: Page) {}
+
+  heading = (name: string) => this.page.getByRole('heading', { level: 1, name, exact: true });
+  button = (name: string) => this.page.getByRole('button', { name, exact: true });
+  text = (value: string) => this.page.getByText(value, { exact: true });
+
+  /** The "not open yet" screen: Check again, the reschedule entry and, when given, the slot's "Test time". */
+  async expectWaiting(slotStartsAt?: string): Promise<void> {
+    await expect(this.heading(DRIVE_COPY.waitTitle)).toBeVisible();
+    await expect(this.button(DRIVE_COPY.checkAgain)).toBeVisible();
+    await expect(this.button(DRIVE_COPY.manageEntry)).toBeVisible();
+    if (slotStartsAt !== undefined) await this.expectTime(DRIVE_COPY.testTime, slotStartsAt);
+  }
+
+  /** One row of the times list: the term and its IST time (`<dt>` / `<dd><time>`). */
+  async expectTime(term: string, iso: string): Promise<void> {
+    await expect(this.text(term)).toBeVisible();
+    await expect(this.text(await istTimeOn(this.page, iso))).toBeVisible();
+  }
+
+  async checkAgain(): Promise<void> {
+    await this.button(DRIVE_COPY.checkAgain).click();
+  }
+
+  /** The "start time is over" screen; `offer` when a self-reschedule is still possible. */
+  async expectMissed(offer: boolean): Promise<void> {
+    await expect(this.heading(DRIVE_COPY.missedTitle)).toBeVisible();
+    await expect(this.text(offer ? DRIVE_COPY.offer : DRIVE_COPY.missed)).toBeVisible();
+  }
+
+  /** The code step of a scheduled invitation names the slot. */
+  async expectOtpWhen(slotStartsAt: string): Promise<void> {
+    await expect(
+      this.text(DRIVE_COPY.otpWhen(await istTimeOn(this.page, slotStartsAt))),
+    ).toBeVisible();
+  }
+
+  /** "Can’t make this time?": the reschedule screen with the current time. */
+  async openManage(currentSlotStartsAt?: string): Promise<void> {
+    await this.button(DRIVE_COPY.manageEntry).click();
+    await expect(this.heading(DRIVE_COPY.manageTitle)).toBeVisible();
+    if (currentSlotStartsAt !== undefined) {
+      const when = await istTimeOn(this.page, currentSlotStartsAt);
+      await expect(this.text(DRIVE_COPY.current(when))).toBeVisible();
+    }
+  }
+
+  /** After the portal code: the slot list (a fieldset, so a group named by its legend). */
+  async expectSlots(): Promise<void> {
+    await expect(this.heading(DRIVE_COPY.slotsTitle)).toBeVisible();
+    await expect(
+      this.page.getByRole('group', { name: DRIVE_COPY.slotsLegend, exact: true }),
+    ).toBeVisible();
+  }
+
+  /** A slot's radio; its name is the IST time plus " (your current time)" or " (not available)" when so. */
+  async slot(iso: string, mark: 'none' | 'current' | 'not_available' = 'none') {
+    const when = await istTimeOn(this.page, iso);
+    const suffix =
+      mark === 'current'
+        ? ` ${DRIVE_COPY.currentSlot}`
+        : mark === 'not_available'
+          ? ` ${DRIVE_COPY.notAvailable}`
+          : '';
+    return this.page
+      .getByRole('group', { name: DRIVE_COPY.slotsLegend, exact: true })
+      .getByRole('radio', { name: `${when}${suffix}`, exact: true });
+  }
+
+  /** Picks a new slot and confirms: the done screen names the new time and the new-link note. */
+  async chooseAndConfirm(newSlotStartsAt: string): Promise<void> {
+    const radio = await this.slot(newSlotStartsAt);
+    await radio.check();
+    await expect(radio).toBeChecked();
+    await this.button(DRIVE_COPY.confirm).click();
+    await expect(this.heading(DRIVE_COPY.doneTitle)).toBeVisible();
+    const when = await istTimeOn(this.page, newSlotStartsAt);
+    await expect(this.text(DRIVE_COPY.done(when))).toBeVisible();
+    await expect(this.text(DRIVE_COPY.newLink)).toBeVisible();
+  }
+
+  async back(): Promise<void> {
+    await this.button(DRIVE_COPY.back).click();
+  }
+
+  /** The rules screen's start window: from the slot (or opening) until the end of the start window. */
+  async expectStartWindow(fromIso: string | null, untilIso: string): Promise<void> {
+    const until = await istTimeOn(this.page, untilIso);
+    const line =
+      fromIso === null
+        ? DRIVE_COPY.startUntil(until)
+        : DRIVE_COPY.startBetween(await istTimeOn(this.page, fromIso), until);
+    await expect(this.text(line)).toBeVisible();
+  }
+
+  /** A start refused outside the window (RulesStep `outside_start_window`). */
+  async expectOutsideWindow(): Promise<void> {
+    await expect(this.text(DRIVE_COPY.outsideWindow)).toBeVisible();
+  }
+}
+
 /** The page's visible text without the E2E caption banner (support/caption.ts). */
 export const visibleText = (page: Page): Promise<string> =>
   page.evaluate(() => {

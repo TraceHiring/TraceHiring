@@ -1,8 +1,9 @@
 // The local-only values scripts/e2e-local.mjs hands the three Workers (specs/d1-demo-slice.md §4.2 bindings, §4.3
 // candidate-token keys, §7.2 "Local stack"; spec review r3a #1). Everything is generated at run time for one run of
-// the local stack, never written into the repository and never printed: the login-role passwords, the ES256 key pair
-// and the media-link HMAC key. Pure functions; the caller runs the SQL, writes the files and removes them.
-// No function puts a value into an error message.
+// the local stack, never written into the repository and never printed: the login-role passwords, the ES256 key pair,
+// the media-link HMAC key and (M2 BUILD 4 lead decision L1) the DevKeyManager key-encryption key the api and jobs
+// share. Pure functions; the caller runs the SQL, writes the files and removes them. No function puts a value into an
+// error message.
 
 /** The operator-created login roles and the one trace_* role each may SET (spec §3, L-29, MT-14). */
 export const LOGIN_ROLES = Object.freeze([
@@ -25,6 +26,47 @@ const PASSWORD = /^[0-9a-f]{32,128}$/;
 /** A login-role password as both operator steps generate it: 32-128 lower-case hex characters (shared with ops). */
 export const isLoginPassword = (pw) => typeof pw === 'string' && PASSWORD.test(pw);
 const KID = /^d1-\d{4}-(?:0[1-9]|1[0-2])$/;
+/** Standard (not url-safe) padded base64, the alphabet devKekFromBase64 (packages/vendors key-manager.ts) reads. */
+const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+/** DEV_KEK_MIN_BYTES of packages/vendors key-manager-dev.ts. */
+const DEV_KEK_MIN_BYTES = 32;
+
+/**
+ * L1: a DevKeyManager key-encryption key as KEY_MANAGER_DEV_KEK takes it: standard padded base64 of at least 32 bytes.
+ * The harness makes 32 random bytes per run (crypto.randomBytes); nothing here generates or prints one.
+ */
+export const isDevKek = (value) =>
+  typeof value === 'string' &&
+  value !== '' &&
+  BASE64.test(value) &&
+  Buffer.from(value, 'base64').length >= DEV_KEK_MIN_BYTES;
+
+/**
+ * M2 BUILD 4 lead decisions L2 and L3: what the local jobs Worker's .dev.vars adds over its config, so drive invites go
+ * through the load-sim (never sends; @example.test / @loadsim.test only) with transient failures only. wrangler 4.149
+ * lets a .dev.vars entry override the config var of the same name (getVarsForDev; scripts/test/e2e-local.test.mjs
+ * pins that), so the repository's wrangler.jsonc keeps `outbox` and never names the profile.
+ */
+export const JOBS_LOCAL_VARS = Object.freeze({
+  MESSAGING_EMAIL_PROVIDER: 'loadsim',
+  MESSAGING_LOADSIM_PROFILE: 'transient_only',
+});
+
+/** Values shorter than this are not redacted by value (they would blank ordinary words). */
+const REDACT_MIN_LENGTH = 12;
+
+/**
+ * Replaces every occurrence of each generated value in `text` with [REDACTED] (L1: the KEK is base64, which the
+ * pattern-based redact of scripts/test-rls.mjs does not recognise). Literal matching, longest value first.
+ */
+export function redactValues(text, values) {
+  const list = (values ?? [])
+    .filter((v) => typeof v === 'string' && v.length >= REDACT_MIN_LENGTH)
+    .sort((a, b) => b.length - a.length);
+  let out = String(text);
+  for (const v of list) out = out.split(v).join('[REDACTED]');
+  return out;
+}
 const ENV_NAME = /^[A-Z][A-Z0-9_]*$/;
 
 /**
@@ -116,13 +158,19 @@ export async function candidateTokenKeys(subtle, kid) {
 
 /**
  * The values per Worker (spec §4.2 bindings table; each Worker's Env): api gets its database login, the signing key,
- * the verify list, the media-link key and the local Supabase URL and publishable key; edge gets only the public key
- * list (it holds no secret and no database credential); jobs gets its five logins (the three D1 stages, then the
- * M1 drafting and member provisioning jobs, R5-11).
+ * the verify list, the media-link key, the local Supabase URL and publishable key and the DevKeyManager KEK; edge gets
+ * only the public key list (it holds no secret and no database credential); jobs gets its six logins (the three D1
+ * stages, the M1 drafting and member provisioning jobs, R5-11, and the M2 messaging worker, R5-9) and the same KEK as
+ * the api (L1: the api encrypts invite contacts under the org DEK, the jobs consumer decrypts them).
  */
-export function workerSecrets({ stack, passwords, keys, hmacKey }) {
+export function workerSecrets({ stack, passwords, keys, hmacKey, devKek }) {
   if (typeof hmacKey !== 'string' || hmacKey.length < 32) {
     throw new Error('e2e-local: MEDIA_LINK_HMAC_KEY must be at least 32 characters');
+  }
+  if (!isDevKek(devKek)) {
+    throw new Error(
+      'e2e-local: KEY_MANAGER_DEV_KEK must be standard base64 of at least 32 random bytes',
+    );
   }
   const url = (login) => loginUrl(stack.dbUrl, login, passwords[login]);
   return {
@@ -134,6 +182,7 @@ export function workerSecrets({ stack, passwords, keys, hmacKey }) {
       MEDIA_LINK_HMAC_KEY: hmacKey,
       SUPABASE_URL: stack.apiUrl,
       SUPABASE_PUBLISHABLE_KEY: stack.publishableKey,
+      KEY_MANAGER_DEV_KEK: devKek,
     },
     edge: { CANDIDATE_TOKEN_PUBLIC_JWK: keys.publicJwkList },
     jobs: {
@@ -143,6 +192,7 @@ export function workerSecrets({ stack, passwords, keys, hmacKey }) {
       JOBS_AUTHORING_DB_URL: url('jobs_authoring_login'),
       JOBS_ADMIN_DB_URL: url('jobs_admin_login'),
       JOBS_MESSAGING_DB_URL: url('jobs_messaging_login'),
+      KEY_MANAGER_DEV_KEK: devKek,
     },
   };
 }

@@ -7,6 +7,8 @@ import { describe, expect, it } from 'vitest';
 import {
   candidateOriginOf,
   keyManagerFor,
+  loadSimOptionsFor,
+  loadSimProfileOf,
   messagingDepsFor,
   messagingFor,
   waitUntilScheduler,
@@ -198,6 +200,90 @@ describe('messagingFor (decision b)', () => {
     expect(new Set(opened)).toEqual(new Set([ORG]));
     expect(events.length).toBeGreaterThanOrEqual(1);
   }, 40_000);
+});
+
+// M2 BUILD 4 lead decision L3: MESSAGING_LOADSIM_PROFILE=transient_only turns the load-sim's permanent failures off
+// (AT-M2-01 runs with transient failures only, R2-6), honoured only when TRACE_ENV is exactly `dev`; any other env or
+// value keeps the default rates, so staging cannot switch it.
+describe('loadSimProfileOf and loadSimOptionsFor (L3)', () => {
+  const { log } = capturedLog();
+
+  it('is transient_only only for TRACE_ENV dev with the exact value', () => {
+    expect(
+      loadSimProfileOf(envOf({ TRACE_ENV: 'dev', MESSAGING_LOADSIM_PROFILE: 'transient_only' })),
+    ).toBe('transient_only');
+  });
+
+  it.each([
+    ['staging', 'transient_only'],
+    ['production', 'transient_only'],
+    [undefined, 'transient_only'],
+    ['', 'transient_only'],
+    ['Dev', 'transient_only'],
+    ['dev', undefined],
+    ['dev', ''],
+    ['dev', 'default'],
+    ['dev', 'TRANSIENT_ONLY'],
+    ['dev', ' transient_only'],
+    ['dev', 'transient-only'],
+    ['dev', 42],
+  ])('TRACE_ENV %s with profile %s keeps the default rates', (traceEnv, profile) => {
+    const env = envOf({ TRACE_ENV: traceEnv, MESSAGING_LOADSIM_PROFILE: profile });
+    expect(loadSimProfileOf(env)).toBe('default');
+    expect(loadSimOptionsFor(env, ctxOf().ctx, noDb, log)).not.toHaveProperty(
+      'permanentFailureRate',
+    );
+  });
+
+  it('dev transient_only sets permanentFailureRate 0 and keeps the transient failures (default rate)', () => {
+    const options = loadSimOptionsFor(
+      envOf({ TRACE_ENV: 'dev', MESSAGING_LOADSIM_PROFILE: 'transient_only' }),
+      ctxOf().ctx,
+      noDb,
+      log,
+    );
+    expect(options.permanentFailureRate).toBe(0);
+    expect(options).not.toHaveProperty('transientFailureRate');
+    expect(typeof options.scheduler?.schedule).toBe('function');
+    expect(typeof options.sink.emit).toBe('function');
+  });
+
+  it('staging ignores transient_only: the default options, and the adapter still builds', () => {
+    const env = envOf({
+      TRACE_ENV: 'staging',
+      MESSAGING_EMAIL_PROVIDER: 'loadsim',
+      MESSAGING_LOADSIM_PROFILE: 'transient_only',
+    });
+    const options = loadSimOptionsFor(env, ctxOf().ctx, noDb, log);
+    expect(Object.keys(options).sort()).toEqual(['scheduler', 'sink']);
+    expect(messagingFor(env, ctxOf().ctx, noDb, log)?.emailProvider).toBe('loadsim');
+  });
+
+  it('builds the load-sim in dev with transient_only', () => {
+    const m = messagingFor(
+      envOf({
+        TRACE_ENV: 'dev',
+        MESSAGING_EMAIL_PROVIDER: 'loadsim',
+        MESSAGING_LOADSIM_PROFILE: 'transient_only',
+      }),
+      ctxOf().ctx,
+      noDb,
+      log,
+    );
+    expect(m?.emailProvider).toBe('loadsim');
+    expect(m?.sendRatePerSecond('email')).toBe(50);
+  });
+
+  it('the profile never makes another provider send (outbox stays null)', () => {
+    expect(
+      messagingFor(
+        envOf({ MESSAGING_EMAIL_PROVIDER: 'outbox', MESSAGING_LOADSIM_PROFILE: 'transient_only' }),
+        ctxOf().ctx,
+        noDb,
+        log,
+      ),
+    ).toBeNull();
+  });
 });
 
 describe('waitUntilScheduler', () => {

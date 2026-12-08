@@ -12,11 +12,16 @@ import {
   jobsDevConfig,
   kidFor,
   loginRolesSql,
+  JOBS_LOCAL_VARS,
+  isDevKek,
   loginUrl,
+  redactValues,
   workerSecrets,
 } from '../lib/e2e-local-secrets.mjs';
 
 const hex = (n) => randomBytes(n).toString('hex');
+/** A DevKeyManager key-encryption key as the harness makes it (L1): standard base64 of 32 random bytes. */
+const kek = () => randomBytes(32).toString('base64');
 const B64URL_43 = /^[A-Za-z0-9_-]{43}$/;
 /** The local stack's operator URL, assembled at run time (no credential literal in the repo). */
 const stackDbUrl = () => {
@@ -195,6 +200,7 @@ describe('workerSecrets', () => {
     passwords: passwordsOf(),
     keys: await candidateTokenKeys(globalThis.crypto.subtle, 'd1-2026-10'),
     hmacKey: hex(32),
+    devKek: kek(),
   });
 
   it('gives each Worker exactly the names its Env reads (spec §4.2 bindings table)', async () => {
@@ -205,6 +211,7 @@ describe('workerSecrets', () => {
       'CANDIDATE_TOKEN_KID',
       'CANDIDATE_TOKEN_PRIVATE_JWK',
       'CANDIDATE_TOKEN_PUBLIC_JWK',
+      'KEY_MANAGER_DEV_KEK',
       'MEDIA_LINK_HMAC_KEY',
       'SUPABASE_PUBLISHABLE_KEY',
       'SUPABASE_URL',
@@ -218,6 +225,7 @@ describe('workerSecrets', () => {
       'JOBS_MESSAGING_DB_URL',
       'JOBS_MIRROR_DB_URL',
       'JOBS_QUALITY_DB_URL',
+      'KEY_MANAGER_DEV_KEK',
     ]);
     expect(s.api).toMatchObject({
       CANDIDATE_TOKEN_KID: 'd1-2026-10',
@@ -252,6 +260,96 @@ describe('workerSecrets', () => {
   it('refuses a short media-link key (the api needs at least 32 characters)', async () => {
     const i = await input();
     expect(() => workerSecrets({ ...i, hmacKey: hex(8) })).toThrow(/MEDIA_LINK_HMAC_KEY/);
+  });
+
+  // M2 BUILD 4 lead decision L1: the api encrypts invite contacts with the org DEK and the jobs consumer decrypts
+  // them, so both hold the SAME DevKeyManager key-encryption key (org-keys.ts keyManagerFromEnv, wiring.ts
+  // keyManagerFor); without it the api answers 503 crypto_unavailable on the first accepted row.
+  it('gives api and jobs the same KEY_MANAGER_DEV_KEK, and the edge none (L1)', async () => {
+    const i = await input();
+    const s = workerSecrets(i);
+    expect(s.api.KEY_MANAGER_DEV_KEK).toBe(i.devKek);
+    expect(s.jobs.KEY_MANAGER_DEV_KEK).toBe(i.devKek);
+    expect(s.edge).not.toHaveProperty('KEY_MANAGER_DEV_KEK');
+    // Standard base64 of at least 32 bytes: what devKekFromBase64 (packages/vendors key-manager-dev.ts) accepts.
+    expect(Buffer.from(s.api.KEY_MANAGER_DEV_KEK, 'base64').length).toBe(32);
+    expect(s.api.KEY_MANAGER_DEV_KEK).toMatch(/^[A-Za-z0-9+/]{43}=$/);
+    // dotenvText writes it back verbatim (no quote, $, backslash or line break in base64).
+    expect(dotenvText({ KEY_MANAGER_DEV_KEK: i.devKek })).toBe(
+      `KEY_MANAGER_DEV_KEK='${i.devKek}'\n`,
+    );
+  });
+
+  it('refuses a missing, short or non-base64 KEK and never names its value (L1)', async () => {
+    const i = await input();
+    const short = randomBytes(16).toString('base64');
+    for (const bad of [
+      undefined,
+      '',
+      short,
+      `${i.devKek}!`,
+      randomBytes(32).toString('base64url'),
+      i.devKek.slice(0, -1),
+    ]) {
+      let message = '';
+      try {
+        workerSecrets({ ...i, devKek: bad });
+      } catch (e) {
+        message = e.message;
+      }
+      expect(message, String(bad)).toMatch(/KEY_MANAGER_DEV_KEK/);
+      if (typeof bad === 'string' && bad !== '') expect(message).not.toContain(bad);
+    }
+  });
+});
+
+describe('isDevKek (L1)', () => {
+  it('accepts standard base64 of 32 or more bytes only', () => {
+    expect(isDevKek(kek())).toBe(true);
+    expect(isDevKek(randomBytes(48).toString('base64'))).toBe(true);
+    expect(isDevKek(randomBytes(31).toString('base64'))).toBe(false);
+    // url-safe base64 is not what atob-based devKekFromBase64 reads
+    expect(isDevKek(randomBytes(32).toString('base64url'))).toBe(false);
+    expect(isDevKek(42)).toBe(false);
+    expect(isDevKek(` ${kek()}`)).toBe(false);
+  });
+});
+
+// M2 BUILD 4 lead decisions L2 and L3: the local jobs Worker sends drive invites through the load-sim with transient
+// failures only. These go into the jobs .dev.vars of the run (scripts/e2e-local.mjs); the repo's wrangler.jsonc keeps
+// `outbox` and never names the profile.
+describe('JOBS_LOCAL_VARS (L2, L3)', () => {
+  it('is exactly the load-sim provider and the transient-only profile', () => {
+    expect(JOBS_LOCAL_VARS).toEqual({
+      MESSAGING_EMAIL_PROVIDER: 'loadsim',
+      MESSAGING_LOADSIM_PROFILE: 'transient_only',
+    });
+    expect(Object.isFrozen(JOBS_LOCAL_VARS)).toBe(true);
+    // Not secrets, but written with the same checked format.
+    expect(dotenvText(JOBS_LOCAL_VARS)).toBe(
+      "MESSAGING_EMAIL_PROVIDER='loadsim'\nMESSAGING_LOADSIM_PROFILE='transient_only'\n",
+    );
+  });
+});
+
+describe('redactValues (L1: the KEK never reaches a log)', () => {
+  it('replaces every occurrence of each generated value, longest first', () => {
+    const a = kek();
+    const b = hex(24);
+    const text = `x ${a} y ${b} z ${a}`;
+    const out = redactValues(text, [b, a]);
+    expect(out).toBe('x [REDACTED] y [REDACTED] z [REDACTED]');
+    expect(out).not.toContain(a);
+  });
+
+  it('ignores short or non-string values (it would blank ordinary words)', () => {
+    expect(redactValues('dev dev', ['dev', undefined, 7])).toBe('dev dev');
+  });
+
+  it('takes base64 characters literally (no regular-expression meaning)', () => {
+    const v = 'ab+/cd+/ef==ab+/cd+/';
+    expect(redactValues(`(${v})`, [v])).toBe('([REDACTED])');
+    expect(redactValues('abbbcd', [v])).toBe('abbbcd');
   });
 });
 
