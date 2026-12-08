@@ -3,7 +3,9 @@
 -- recipient, orgKey, setSessionId, moveGrantExp, portalSlots, selfReschedule, resolve, markExpired; candidates/org-keys.ts ORG_KEY_SQL;
 -- webhooks/ses.ts RECORD_SQL; drives/backend.ts DRIVE_INVITATIONS_SQL), run as trace_api with trace.api_org_id set:
 -- allowed cases and a denied case per statement for another org's invitation (SQL.resolve, SQL.markExpired added in
--- W2M-2). Synthetic data. Not generated. Drift is checked in two halves:
+-- W2M-2). A cross-org denied case on invitations binds org B's own row under the org A binding, so only RLS stops it,
+-- and an "RLS proof" case runs the same statement through pg_temp.unpoliced to show it reaches the row once the
+-- trace_api policies are opened (W2D-3). Synthetic data. Not generated. Drift is checked in two halves:
 -- services/api/src/modules/candidate/sql-drift.test.ts keeps the snapshot
 -- services/api/src/modules/candidate/sql-statements.snapshot.json equal to the TS exports, and
 -- scripts/test/api-sql-drift.test.mjs keeps every case here equal to that snapshot (labels, heads, plan count). The
@@ -480,6 +482,29 @@ begin
   insert into pg_temp.ids values (p_inv || '_consent', v_c);
 end
 $f$;
+-- unpoliced(org, sql) (W2D-3): what one statement does as trace_api bound to <org> when the two trace_api policies on
+-- invitations (invitations_select_api, invitations_update_api) are opened to every row. It runs in a subtransaction
+-- that is always rolled back (the TT001 raise), so the policies come back and nothing the statement wrote survives;
+-- it returns try()'s result. A cross-org "denied" case is real only if its statement, run here, reaches the row.
+-- Opening only the UPDATE policy is not enough: Postgres also applies the SELECT policy to the rows an UPDATE's WHERE
+-- reads (tried on 2026-12-08: every proof then stays 'OK 0').
+create function pg_temp.unpoliced(p_org uuid, p_sql text) returns text language plpgsql as $f$
+declare v_r text;
+begin
+  begin
+    perform pg_temp.op();
+    alter policy invitations_select_api on public.invitations using (true);
+    alter policy invitations_update_api on public.invitations using (true) with check (true);
+    perform pg_temp.api(p_org);
+    v_r := pg_temp.try(p_sql);
+    raise exception using errcode = 'TT001', message = 'trace_test: undo the opened policies';
+  exception when sqlstate 'TT001' then
+    null;
+  end;
+  return v_r;
+end
+$f$;
+grant execute on function pg_temp.unpoliced(uuid, text) to public;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
@@ -525,16 +550,28 @@ select pg_temp.slot('b1', 'db', 48, 10);
 update public.drives set status = 'scheduled' where id = pg_temp.id('db');
 select pg_temp.cand('cb1', pg_temp.id('B'), pg_temp.id('BW'));
 select pg_temp.dinv('bi1', 'db', 'b1', 'cb1');
+-- bi2: org B, consented, no session id (the cross-org setSessionId target); bi3: org B, consented, session id set with
+-- a grant one hour ahead (the cross-org moveGrantExp target). Both written by trace_api bound to org B (D1 order).
+select pg_temp.cand('cb2', pg_temp.id('B'), pg_temp.id('BW'));
+select pg_temp.cand('cb3', pg_temp.id('B'), pg_temp.id('BW'));
+select pg_temp.dinv('bi2', 'db', 'b1', 'cb2');
+select pg_temp.dinv('bi3', 'db', 'b1', 'cb3');
+select pg_temp.consent('bi2');
+select pg_temp.consent('bi3');
+select pg_temp.api(pg_temp.id('B'));
+update public.invitations set session_id = gen_random_uuid(), session_grant_exp = now() + interval '1 hour'
+  where id = pg_temp.id('bi3');
 select pg_temp.op();
 insert into public.org_keys (org_id, purpose, key_version, kms_key_ref, wrapped_dek) values
   (pg_temp.id('A'), 'contacts', 1, 'dev:1', 'AAAAAAAAAAAAAAAAAAAAAA=='),
   (pg_temp.id('A'), 'bidx', 1, 'dev:1', 'AAAAAAAAAAAAAAAAAAAAAA=='),
   (pg_temp.id('B'), 'contacts', 1, 'dev:1', 'AAAAAAAAAAAAAAAAAAAAAA==');
 
-select plan(38);
+select plan(43);
 select pg_temp.api(pg_temp.id('A'));
 select is((select count(*)::int from (select id, org_id, status::text as status, candidate_id, session_id, to_char(started_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as started_at, test_version_id, candidate_label, contact_email, adult_confirmed_by_inviter, adult_self_declared, to_char(expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as expires_at, drive_id, to_char(session_grant_exp at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as session_grant_exp from public.invitations where org_id = (pg_temp.id('A')) and id = (pg_temp.id('i1'))) as x), 1, 'SQL.invitation: reads its own org drive row with drive_id and session_grant_exp');
-select is((select count(*)::int from (select id, org_id, status::text as status, candidate_id, session_id, to_char(started_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as started_at, test_version_id, candidate_label, contact_email, adult_confirmed_by_inviter, adult_self_declared, to_char(expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as expires_at, drive_id, to_char(session_grant_exp at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as session_grant_exp from public.invitations where org_id = (pg_temp.id('A')) and id = (pg_temp.id('bi1'))) as x), 0, 'SQL.invitation: denied: another org invitation id under org A');
+select is((select count(*)::int from (select id, org_id, status::text as status, candidate_id, session_id, to_char(started_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as started_at, test_version_id, candidate_label, contact_email, adult_confirmed_by_inviter, adult_self_declared, to_char(expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as expires_at, drive_id, to_char(session_grant_exp at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as session_grant_exp from public.invitations where org_id = (pg_temp.id('B')) and id = (pg_temp.id('bi1'))) as x), 0, 'SQL.invitation: denied: org B''s own row under the org A binding (RLS)');
+select is(pg_temp.unpoliced(pg_temp.id('A'), 'select id, org_id, status::text as status, candidate_id, session_id, to_char(started_at at time zone ''UTC'', ''YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'') as started_at, test_version_id, candidate_label, contact_email, adult_confirmed_by_inviter, adult_self_declared, to_char(expires_at at time zone ''UTC'', ''YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'') as expires_at, drive_id, to_char(session_grant_exp at time zone ''UTC'', ''YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'') as session_grant_exp from public.invitations where org_id = (pg_temp.id(''B'')) and id = (pg_temp.id(''bi1''))'), 'OK 1', 'SQL.invitation: RLS proof: the denied read reaches the org B row once the trace_api policies are opened (rolled back)');
 select is((select count(*)::int from (select mode::text as mode, to_char(nb at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as nb, to_char(na at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as na, to_char(lobby_opens_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as lobby_opens_at, to_char(drive_end at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as drive_end, drive_status::text as drive_status, to_char(deadline_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as deadline_at, self_reschedule_allowed, self_reschedules_used from private.invitation_window((pg_temp.id('i1'))::uuid)) as x), 1, 'SQL.window: the widened window of a scheduled drive row');
 select is((select self_reschedule_allowed::text || '|' || self_reschedules_used || '|' || drive_status from (select mode::text as mode, to_char(nb at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as nb, to_char(na at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as na, to_char(lobby_opens_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as lobby_opens_at, to_char(drive_end at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as drive_end, drive_status::text as drive_status, to_char(deadline_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as deadline_at, self_reschedule_allowed, self_reschedules_used from private.invitation_window((pg_temp.id('i1'))::uuid)) as x), 'true|0|scheduled', 'SQL.window: the Wave 2 columns by name');
 select is((select count(*)::int from (select mode::text as mode, to_char(nb at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as nb, to_char(na at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as na, to_char(lobby_opens_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as lobby_opens_at, to_char(drive_end at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as drive_end, drive_status::text as drive_status, to_char(deadline_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as deadline_at, self_reschedule_allowed, self_reschedules_used from private.invitation_window((pg_temp.id('bi1'))::uuid)) as x), 0, 'SQL.window: denied: another org invitation');
@@ -549,14 +586,16 @@ select matches(pg_temp.try('insert into public.org_keys (org_id, purpose, key_ve
 select is((select count(*)::int from (select slot_id, to_char(starts_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as starts_at, available from private.portal_slots((pg_temp.id('A'))::uuid, (pg_temp.id('i4'))::uuid) limit 500) as x), 3, 'SQL.portalSlots: the future open slots other than the current one');
 select is((select count(*)::int from (select slot_id, to_char(starts_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as starts_at, available from private.portal_slots((pg_temp.id('A'))::uuid, (pg_temp.id('bi1'))::uuid) limit 500) as x), 0, 'SQL.portalSlots: denied: another org invitation');
 select is(pg_temp.try('update public.invitations set session_id = (gen_random_uuid())::uuid, session_grant_exp = (now() + interval ''1 hour'')::timestamptz where org_id = (pg_temp.id(''A'')) and id = (pg_temp.id(''i8'')) and session_id is null returning id'), 'OK 1', 'SQL.setSessionId: sets the session id and session_grant_exp in one UPDATE');
-select is(pg_temp.try('update public.invitations set session_id = (gen_random_uuid())::uuid, session_grant_exp = (now() + interval ''1 hour'')::timestamptz where org_id = (pg_temp.id(''A'')) and id = (pg_temp.id(''bi1'')) and session_id is null returning id'), 'OK 0', 'SQL.setSessionId: denied: another org invitation');
+select is(pg_temp.try('update public.invitations set session_id = (gen_random_uuid())::uuid, session_grant_exp = (now() + interval ''1 hour'')::timestamptz where org_id = (pg_temp.id(''B'')) and id = (pg_temp.id(''bi2'')) and session_id is null returning id'), 'OK 0', 'SQL.setSessionId: denied: org B''s own row under the org A binding (RLS)');
+select is(pg_temp.unpoliced(pg_temp.id('A'), 'update public.invitations set session_id = (gen_random_uuid())::uuid, session_grant_exp = (now() + interval ''1 hour'')::timestamptz where org_id = (pg_temp.id(''B'')) and id = (pg_temp.id(''bi2'')) and session_id is null returning id'), 'OK 1', 'SQL.setSessionId: RLS proof: the denied case reaches the org B row once the trace_api policies are opened (rolled back)');
 select pg_temp.op();
 select is((select (session_id is not null and session_grant_exp between now() + interval '59 minutes' and now() + interval '61 minutes')::text from public.invitations where id = pg_temp.id('i8')), 'true', 'readback of setSessionId: the explicit session_grant_exp was stored');
 select pg_temp.api(pg_temp.id('A'));
 select is(pg_temp.try('update public.invitations set session_grant_exp = (now() + interval ''2 hours'')::timestamptz where org_id = (pg_temp.id(''A'')) and id = (pg_temp.id(''i8'')) and drive_id is not null and session_id is not null and status in (''otp_verified'', ''started'') and (session_grant_exp is null or session_grant_exp < (now() + interval ''2 hours'')::timestamptz) returning id'), 'OK 1', 'SQL.moveGrantExp: moves an otp_verified row forward');
 select is(pg_temp.try('update public.invitations set session_grant_exp = (now() + interval ''90 minutes'')::timestamptz where org_id = (pg_temp.id(''A'')) and id = (pg_temp.id(''i8'')) and drive_id is not null and session_id is not null and status in (''otp_verified'', ''started'') and (session_grant_exp is null or session_grant_exp < (now() + interval ''90 minutes'')::timestamptz) returning id'), 'OK 0', 'SQL.moveGrantExp: never backwards');
 select is(pg_temp.try('update public.invitations set session_grant_exp = (now() + interval ''2 hours'')::timestamptz where org_id = (pg_temp.id(''A'')) and id = (pg_temp.id(''i9'')) and drive_id is not null and session_id is not null and status in (''otp_verified'', ''started'') and (session_grant_exp is null or session_grant_exp < (now() + interval ''2 hours'')::timestamptz) returning id'), 'OK 0', 'SQL.moveGrantExp: no UPDATE for a submitted row (R5-66 b)');
-select is(pg_temp.try('update public.invitations set session_grant_exp = (now() + interval ''2 hours'')::timestamptz where org_id = (pg_temp.id(''A'')) and id = (pg_temp.id(''bi1'')) and drive_id is not null and session_id is not null and status in (''otp_verified'', ''started'') and (session_grant_exp is null or session_grant_exp < (now() + interval ''2 hours'')::timestamptz) returning id'), 'OK 0', 'SQL.moveGrantExp: denied: another org invitation');
+select is(pg_temp.try('update public.invitations set session_grant_exp = (now() + interval ''2 hours'')::timestamptz where org_id = (pg_temp.id(''B'')) and id = (pg_temp.id(''bi3'')) and drive_id is not null and session_id is not null and status in (''otp_verified'', ''started'') and (session_grant_exp is null or session_grant_exp < (now() + interval ''2 hours'')::timestamptz) returning id'), 'OK 0', 'SQL.moveGrantExp: denied: org B''s own row under the org A binding (RLS)');
+select is(pg_temp.unpoliced(pg_temp.id('A'), 'update public.invitations set session_grant_exp = (now() + interval ''2 hours'')::timestamptz where org_id = (pg_temp.id(''B'')) and id = (pg_temp.id(''bi3'')) and drive_id is not null and session_id is not null and status in (''otp_verified'', ''started'') and (session_grant_exp is null or session_grant_exp < (now() + interval ''2 hours'')::timestamptz) returning id'), 'OK 1', 'SQL.moveGrantExp: RLS proof: the denied case reaches the org B row once the trace_api policies are opened (rolled back)');
 select is(pg_temp.try('select private.self_reschedule((pg_temp.id(''A''))::uuid, (pg_temp.id(''i1''))::uuid, (pg_temp.id(''s2''))::uuid) as slot_id'), 'OK 1', 'SQL.selfReschedule: moves once');
 select matches(pg_temp.try('select private.self_reschedule((pg_temp.id(''A''))::uuid, (pg_temp.id(''bi1''))::uuid, (pg_temp.id(''s2''))::uuid) as slot_id'), '^42501 TRACE_GUARD: invitation not found', 'SQL.selfReschedule: denied: another org invitation');
 select is((select count(*)::int from (select invitation_id, candidate_label, status::text as status, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as created_at, to_char(slot_starts_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as slot_starts_at, full_name_ct, name_key_version, email_hint, phone_hint, invite_status, reminder_status, reschedule_status from private.drive_invitations((pg_temp.id('recruiter'))::uuid, ('aal1')::text, ('{otp}')::text[], (pg_temp.id('ds'))::uuid, (null)::timestamptz, (null)::uuid, (101)::int)) as x), 6, 'DRIVE_INVITATIONS_SQL: a recruiter of the org lists the drive');
@@ -575,7 +614,9 @@ select is(pg_temp.try('update public.invitations set status = ''expired'' where 
 select is(pg_temp.try('update public.invitations set status = ''expired'' where org_id = (pg_temp.id(''A'')) and id = (pg_temp.id(''i6'')) and session_id is null and status in (''created'', ''sent'', ''otp_verified'') returning id'), 'OK 0', 'SQL.markExpired: replay changes nothing (already expired)');
 select is(pg_temp.try('update public.invitations set status = ''expired'' where org_id = (pg_temp.id(''A'')) and id = (pg_temp.id(''i8'')) and session_id is null and status in (''created'', ''sent'', ''otp_verified'') returning id'), 'OK 0', 'SQL.markExpired: denied: a row that already has a session id');
 select is(pg_temp.try('update public.invitations set status = ''expired'' where org_id = (pg_temp.id(''A'')) and id = (pg_temp.id(''i9'')) and session_id is null and status in (''created'', ''sent'', ''otp_verified'') returning id'), 'OK 0', 'SQL.markExpired: denied: a submitted row');
-select is(pg_temp.try('update public.invitations set status = ''expired'' where org_id = (pg_temp.id(''A'')) and id = (pg_temp.id(''bi1'')) and session_id is null and status in (''created'', ''sent'', ''otp_verified'') returning id'), 'OK 0', 'SQL.markExpired: denied: another org invitation');
+select is(pg_temp.try('update public.invitations set status = ''expired'' where org_id = (pg_temp.id(''B'')) and id = (pg_temp.id(''bi1'')) and session_id is null and status in (''created'', ''sent'', ''otp_verified'') returning id'), 'OK 0', 'SQL.markExpired: denied: org B''s own row under the org A binding (RLS)');
+select is(pg_temp.unpoliced(pg_temp.id('A'), 'update public.invitations set status = ''expired'' where org_id = (pg_temp.id(''B'')) and id = (pg_temp.id(''bi1'')) and session_id is null and status in (''created'', ''sent'', ''otp_verified'') returning id'), 'OK 1', 'SQL.markExpired: RLS proof: the denied case reaches the org B row once the trace_api policies are opened (rolled back)');
+select is((select string_agg(policyname || ':' || (position('api_org_id' in qual) > 0)::text || ':' || coalesce((position('api_org_id' in with_check) > 0)::text, '-'), ',' order by policyname) from pg_policies where schemaname = 'public' and tablename = 'invitations' and policyname in ('invitations_select_api', 'invitations_update_api')), 'invitations_select_api:true:-,invitations_update_api:true:true', 'RLS proof: both trace_api policies on invitations are back after the proofs');
 select pg_temp.op();
 select * from finish();
 rollback;
