@@ -8,7 +8,10 @@ earlier chats is available or needed. Updated 2026-10-12 12:35 IST: M0b spec app
   the 9 non-negotiable product rules (a violation is a blocking bug) and the engineering rules.
 - Build: milestones M0a → M13 in `docs/build-order.md`. Each milestone goes SPEC → BUILD → REVIEW → FIX → CLOSE
   (`docs/AUTOPILOT.md` §2, exactly ONE phase per session).
-- **Update 2026-11-28 23:05 IST (newest), M2 BUILD 3 = Wave 2 DONE (merged locally):** local `m2/integration` `e139b64`
+- **Update 2026-12-08 19:00 IST (newest), M2 BUILD 4 part 2 stopped on request:** both streams reviewed and fixed,
+  staged on `m2/b4-merge` `e1c7087` (pushed); `m2/integration` still `fa78ab2`. AT-M2-01 local gate met (442 s) but
+  the spec is red on a 100-page list cap; CI security red on GHSA-w3gc-668g-rf8f. Next: HANDOFF "Next step" 1-5.
+- **Update 2026-11-28 23:05 IST, M2 BUILD 3 = Wave 2 DONE (merged locally):** local `m2/integration` `e139b64`
   (fast-forward of `m2/w2-merge`: lead part, B6, B3, B2, lead merge work); full serial gate green (rls 4517). NOT yet on
   trace (`trace/m2/integration` `b322147`): the gh token is invalid; founder refreshes it, then push and read CI on #16.
   m1 `9116d5c` (dependency bumps, #14 green). M3a SPEC approved on `m3a/spec` `62bac6b`. Next: push + CI, then M2
