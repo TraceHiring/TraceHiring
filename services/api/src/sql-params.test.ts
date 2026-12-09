@@ -53,11 +53,23 @@ describe('SQL parameters (postgres.js double JSON encoding)', () => {
  * which cuts a microsecond cursor to milliseconds: a keyset `(created_at, id) > ($5, $6)` re-admits every row of a
  * microsecond tie group, and the drive invitation list repeated page 1 for 100 pages (AT-M2-01). The pattern is
  * `$n::text::timestamptz`: a text parameter reaches Postgres exactly as the code bound it.
+ *
+ * TIME_TYPE is a date/time type as a cast target: `timestamptz`, `pg_catalog.timestamptz`, `"timestamptz"`,
+ * `_timestamptz`, `timestamptz[]`, `timestamp with time zone`, `date`, `time`, `timetz` (any case).
  */
-const DIRECT_TIME_CAST = /\$\d+\s*::\s*(?:timestamptz|timestamp|date|timetz|time)\b/i;
+const TIME_TYPE = String.raw`(?:pg_catalog\s*\.\s*)?"?_?(?:timestamptz|timestamp|date|timetz|time)\b`;
+/**
+ * The forms that make Postgres describe `$n` as a date/time type: `$n::t`; `($n)::t` (a parenthesis that is not a
+ * function call's); `cast($n as t)`. `$n::text::t`, `($n::text)::t` and `f($n)::t` type the parameter otherwise.
+ */
+const TIME_CASTS: readonly RegExp[] = [
+  new RegExp(String.raw`\$\d+\s*::\s*${TIME_TYPE}`, 'i'),
+  new RegExp(String.raw`(?<![\w"$])\((?:\s*\()*\s*\$\d+(?:\s*\))+\s*::\s*${TIME_TYPE}`, 'i'),
+  new RegExp(String.raw`\bcast\s*\((?:\s*\()*\s*\$\d+(?:\s*\))*\s+as\s+${TIME_TYPE}`, 'i'),
+];
 
 /** True when `line` casts a bound parameter straight to a date or time type (the guard below). */
-const castsParamToTime = (line: string): boolean => DIRECT_TIME_CAST.test(line);
+const castsParamToTime = (line: string): boolean => TIME_CASTS.some((re) => re.test(line));
 
 describe('SQL parameters (postgres.js date serialiser truncates microseconds)', () => {
   it('no production SQL casts a bound parameter straight to a date or time type', () => {

@@ -20,11 +20,23 @@ const production = Object.entries(sources).filter(
   ([path]) => !/\.test(-helpers)?\.ts$/.test(path) && !path.endsWith('.d.ts'),
 );
 
-/** `$5::timestamptz`, `$1 :: date` and the like: a parameter cast straight to a date or time type. */
-const DIRECT_TIME_CAST = /\$\d+\s*::\s*(?:timestamptz|timestamp|date|timetz|time)\b/i;
+/**
+ * A date/time type as a cast target: `timestamptz`, `pg_catalog.timestamptz`, `"timestamptz"`, `_timestamptz`,
+ * `timestamptz[]`, `timestamp with time zone`, `date`, `time`, `timetz` (any case).
+ */
+const TIME_TYPE = String.raw`(?:pg_catalog\s*\.\s*)?"?_?(?:timestamptz|timestamp|date|timetz|time)\b`;
+/**
+ * The forms that make Postgres describe `$n` as a date/time type: `$n::t`; `($n)::t` (a parenthesis that is not a
+ * function call's); `cast($n as t)`. `$n::text::t`, `($n::text)::t` and `f($n)::t` type the parameter otherwise.
+ */
+const TIME_CASTS: readonly RegExp[] = [
+  new RegExp(String.raw`\$\d+\s*::\s*${TIME_TYPE}`, 'i'),
+  new RegExp(String.raw`(?<![\w"$])\((?:\s*\()*\s*\$\d+(?:\s*\))+\s*::\s*${TIME_TYPE}`, 'i'),
+  new RegExp(String.raw`\bcast\s*\((?:\s*\()*\s*\$\d+(?:\s*\))*\s+as\s+${TIME_TYPE}`, 'i'),
+];
 
 /** True when `line` casts a bound parameter straight to a date or time type (the guard below). */
-const castsParamToTime = (line: string): boolean => DIRECT_TIME_CAST.test(line);
+const castsParamToTime = (line: string): boolean => TIME_CASTS.some((re) => re.test(line));
 
 describe('SQL parameters (postgres.js date serialiser truncates microseconds)', () => {
   it('scans the jobs sources', () => {
