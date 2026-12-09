@@ -23,6 +23,7 @@ import {
   type HarnessOptions,
 } from './drives.test-helpers.js';
 import { INVITATION_PAGE } from './invitations.js';
+import { encodeCursor } from '../reports/results.js';
 
 const listPath = (cursor?: string) =>
   `/v1/orgs/${ORG}/drives/${DRIVE}/invitations${cursor === undefined ? '' : `?cursor=${cursor}`}`;
@@ -94,6 +95,42 @@ describe('drive invitation list pages (AT-M2-29)', () => {
       expect((await h.call('GET', listPath(bad))).status).toBe(400);
     }
     expect(h.viewers).toEqual([]);
+  });
+
+  // CF-SEC-1 / CF-DB-1: the cursor time reaches Postgres as text ($5::text::timestamptz). zod's ISO datetime takes
+  // offsets up to ±23:59 and year 0000, which Postgres refuses (22009, 22008): that must be 400, not a 500.
+  it('a cursor time the server never prints, or Postgres would refuse, is 400 before drive_invitations is asked', async () => {
+    const h = await driveHarness();
+    h.seedDrive();
+    const id = 'f2000000-0000-4000-8000-000000000000';
+    for (const createdAt of [
+      '2026-10-17T08:00:00.123456+16:00',
+      '2026-10-17T08:00:00.123456-23:59',
+      '0000-01-01T00:00:00.000000Z',
+      '2026-10-17T08:00:00.123456+00:00',
+      '2026-10-17T08:00:00.123Z',
+      '2026-10-17T08:00:00Z',
+    ]) {
+      const res = await h.call('GET', listPath(encodeCursor({ createdAt, id })));
+      expect(res.status, createdAt).toBe(400);
+      expect(res.json).toEqual({ error: { code: 'bad_request' } });
+    }
+    expect(h.viewers).toEqual([]);
+  });
+
+  it('a microsecond cursor as the server prints it still pages', async () => {
+    const h = await driveHarness();
+    h.seedDrive();
+    seedInvitations(h, INVITATION_PAGE + 1);
+    const first = DriveInvitationPage.parse((await h.call('GET', listPath())).json);
+    expect(first.nextCursor).not.toBeNull();
+    const key = JSON.parse(
+      atob(String(first.nextCursor).replace(/-/g, '+').replace(/_/g, '/')),
+    ) as { createdAt: string };
+    expect(key.createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/);
+    const res = await h.call('GET', listPath(String(first.nextCursor)));
+    expect(res.status).toBe(200);
+    expect(DriveInvitationPage.parse(res.json).invitations).toHaveLength(1);
   });
 
   it('a drive of another org, or one the caller cannot see, is 404', async () => {

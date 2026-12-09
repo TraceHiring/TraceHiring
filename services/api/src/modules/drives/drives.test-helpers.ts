@@ -263,6 +263,11 @@ export const driveHarness = async (opts: HarnessOptions = {}) => {
   const org: OrgDeps = { context: () => Promise.resolve({ caller, rest: db.rest }) };
 
   const viewers: Viewer[] = [];
+  /** created_at as DRIVE_INVITATIONS_SQL prints it (to_char … 'US"Z"'): UTC, six fractional digits, `Z`. */
+  const usZ = (v: unknown): string => {
+    const m = /^(.*T\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?Z$/.exec(String(v));
+    return m === null ? String(v) : `${m[1] ?? ''}.${(m[2] ?? '').padEnd(6, '0')}Z`;
+  };
   const closes = { n: 0 };
   /** private.drive_invitations over the fake tables: staff of the org only (R5-7), keyset on (created_at, id). */
   const invitationsFake: DriveBackend['invitations'] = async (
@@ -280,15 +285,15 @@ export const driveHarness = async (opts: HarnessOptions = {}) => {
       .filter(
         (i) =>
           after === null ||
-          String(i.created_at) > after.createdAt ||
-          (String(i.created_at) === after.createdAt && String(i.id) > after.id),
+          usZ(i.created_at) > usZ(after.createdAt) ||
+          (usZ(i.created_at) === usZ(after.createdAt) && String(i.id) > after.id),
       )
       .sort((a, b) =>
-        String(a.created_at) === String(b.created_at)
+        usZ(a.created_at) === usZ(b.created_at)
           ? String(a.id) < String(b.id)
             ? -1
             : 1
-          : String(a.created_at) < String(b.created_at)
+          : usZ(a.created_at) < usZ(b.created_at)
             ? -1
             : 1,
       )
@@ -303,7 +308,7 @@ export const driveHarness = async (opts: HarnessOptions = {}) => {
           invitationId: String(i.id),
           label: String(i.candidate_label),
           status: String(i.status),
-          createdAt: String(i.created_at),
+          createdAt: usZ(i.created_at),
           slotStartsAt: slot === undefined ? null : String(slot.starts_at),
           fullNameCt: cand === undefined ? null : String(cand.full_name_ct),
           nameKeyVersion: cand === undefined ? null : Number(cand.key_version),

@@ -5,6 +5,7 @@
 // carries no key. Copy is the guarded `library_copy_requests` insert and answers the local ids. Synthetic data only.
 import {
   decodePageCursor,
+  encodePageCursor,
   LibraryBrowseResponse,
   LibraryCopyResponse,
   LibraryItemCard,
@@ -126,6 +127,28 @@ describe('GET …/library/items', () => {
     );
     expect(second.items).toHaveLength(1);
     expect(calls[1]?.after).toEqual(cursor);
+  });
+
+  // CF-SEC-1 / CF-DB-1: the cursor time reaches Postgres as text ($8::text::timestamptz). The shared PageCursor takes
+  // offsets up to ±23:59 and year 0000, which Postgres refuses (22009, 22008): that must be 400, never a 503.
+  it('a cursor time Postgres would refuse is 400 before the source is read', async () => {
+    const { call, calls } = setup({ total: 51 });
+    const id = card(50).card.libraryItemVersionId;
+    for (const createdAt of [
+      '2026-10-23T08:00:00.000050+16:00',
+      '2026-10-23T08:00:00.000050-23:59',
+      '0000-01-01T00:00:00.000000Z',
+    ]) {
+      const res = await call('GET', `/library/items?cursor=${encodePageCursor({ createdAt, id })}`);
+      expect(res.status, createdAt).toBe(400);
+      expect(await codeOf(res)).toBe('bad_request');
+    }
+    expect(calls).toEqual([]);
+    // The edge of what Postgres takes still pages.
+    const edge = encodePageCursor({ createdAt: '2026-10-23T08:00:00.000050-15:59', id });
+    const res = await call('GET', `/library/items?cursor=${edge}`);
+    expect(res.status).toBe(200);
+    expect(calls[0]?.after).toEqual({ createdAt: '2026-10-23T08:00:00.000050-15:59', id });
   });
 
   it('answers 503 before any read when no limiter is bound, and 429 when the budget is spent', async () => {
