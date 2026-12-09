@@ -6,15 +6,15 @@ Drafted 2026-12-05 at the end of M2 BUILD 4 from `m2/integration` @ `ee5a362` (a
 
 | # | Item | Finding |
 | --- | --- | --- |
-| G1 | AT-M2-01 (exit gate, 2,000 invites in under 10 minutes) | **No evidence yet.** `e2e/tests/m2-bulk-2000.spec.ts` does not exist on `m2/integration` (`ls e2e/tests` shows only D1 and M1 specs). The CI job `e2e-m2-bulk` exists (`.github/workflows/ci.yml`, dispatch only, input `run_m2_bulk`) and `scripts/e2e-local.mjs --test-scheduled` exists (DC-M2-6). The BUILD 4 pre-flight decisions L1-L10 (build-notes 2026-12-05) are decisions only: `grep` finds no `loadsim`, `M2_BULK` or `KEY_MANAGER_DEV_KEK` in `scripts/e2e-local.mjs`, and no `m2-at01.json` writer. Numbers: `TBD-LEAD (BUILD 4 local run)`. |
-| G2 | DC-M2-3 (cron plus Queue throughput for 2,000 messages) | **Not measured.** Spec §8 has results for DC-M2-4, DC-M2-5 and DC-M2-6 only. L8 says DC-M2-3 is measured from the same local run as AT-M2-01. Numbers: `TBD-LEAD (BUILD 4 local run)`. Staging half waits for OPEN-8a. |
-| G3 | AT-M2-28 E2E half (D1 and M1 specs green in the same e2e run) | **No M2-era run recorded.** The pgTAP half is covered by the unchanged `rls_d1_*` and `rls_m1_*` files plus the named list. The Playwright half needs one `e2e-local` run on the BUILD 4 tip. L5 says the D1 and M1 specs run only without `--test-scheduled`, so two runs are needed. |
-| G4 | Recruiter paging UI for results and the review queue (R5-61, B5 scope; build-notes 2026-11-28 owed item 2; L10) | **Not built.** `apps/recruiter/src/review/ResultsPage.tsx` and `ReviewQueuePage.tsx` hold no cursor code; only `Results.test.tsx` sets `nextCursor: null`. The api side is covered by AT-M2-29. Decision L10 says the pages follow `nextCursor` in server order; no commit for it exists. A 2,000-candidate drive therefore pages in the api but the recruiter list shows only the first page. |
-| G5 | W2M-2 (build-notes 2026-11-28 owed item 1) | **Open.** `supabase/tests/rls_m2_api_statements.test.sql` still says in its header that a drift check against the TS exports and cases for the other `store.ts` statements (`resolve`, `markExpired` on drive rows) are owed. |
+| G1 | AT-M2-01 (exit gate, 2,000 invites in under 10 minutes) | **Closed (BUILD 4) locally; final and Linux numbers pending.** The spec and harness now exist: `e2e/tests/m2-bulk-2000.spec.ts` (writes `m2-at01.json`), `e2e/support/m2-bulk.ts`, `scripts/e2e-local.mjs --test-scheduled` (fails the run without a finished `m2-at01.json`; `BULK_MEASUREMENT`), CI job `e2e-m2-bulk` (`.github/workflows/ci.yml`, dispatch only). Merged in `e1c7087` (`m2/b4-harness-fix-1`, L1-L11). Numbers: run 3 (2026-12-08, local, Windows, on `m2/b4-merge` `e1c7087`, `e2e/test-results/m2-at01.json`): elapsed_ms 442294 (limit 600000), 2000 invitations, 2000 delivered, 0 lost, finished true, 7 cron ticks all ok, claims 500 x 4, 5.23 msg/s, 49 retries, reclaim 0 (structural), duplicates 0, unmatched 0, still_queued 0, db clock offset 20 ms. Final run on the tip: `TBD-LEAD-RUN4 (Windows, after the cursor fix)`; Linux CI: `TBD-LEAD-CI (Linux run id)`. Local miniflare does not enforce `max_concurrency` (DB-H-3), so Linux CI is the reference. |
+| G2 | DC-M2-3 (cron plus Queue throughput for 2,000 messages) | **Closed (BUILD 4) locally.** Recorded in spec §8 (`specs/m2-scheduling-invites.md`, "Result DC-M2-3"): same run 3 as G1; Queue operations about 6,049 (3.02 per message, a lower bound; spec estimate 2,000 x 3); run 2 at batch 10 delivered 1,998 of 2,000 at 2.57 msg/s (L11 raised the batch to 50). Final run `TBD-LEAD-RUN4 (Windows, after the cursor fix)`; Linux `TBD-LEAD-CI (Linux run id)`. Staging half waits for OPEN-8a. |
+| G3 | AT-M2-28 E2E half (D1 and M1 specs green in the same e2e run) | **Partly closed.** Local `e2e-local` run on `1ace22e` (without `--test-scheduled`): PASS, 30 passed, 1 skipped (smoke), 162 s (lead's record, BUILD 4; the log is not in the repo). Re-run on the final tip: `TBD-LEAD-RUN4 (Windows, after the cursor fix)`. The pgTAP half is covered by the unchanged `rls_d1_*` and `rls_m1_*` files plus the named list. |
+| G4 | Recruiter paging UI for results and the review queue (R5-61, B5 scope; build-notes 2026-11-28 owed item 2; L10) | **Closed (BUILD 4), checked in the repo.** `apps/recruiter/src/review/ResultsPage.tsx` now follows the cursor (grep finds `cursor` there and in `ReviewQueuePage.tsx`), and `apps/recruiter/src/review/ResultsPaging.test.tsx` exists. Commits `2bc6d7b` (feat: page the results list and review queue), then fixes `bedee38` (b5p-1), `4e37e88` (b5p-2), `3880f8c` (b5p-3), `08288a1` (b5p-4); merged by `fa78ab2` (`m2/b5-paging-fix-1`, which contains `m2/b5-paging`). The api side stays covered by AT-M2-29. The cursor bug of build-notes 2026-12-09 (microsecond truncation) also breaks "Next page" for more than 100 invites from one ingest; fix on `m2/b4-cursor-fix` `d363941`, review `TBD-LEAD`. I did not run the paging tests. |
+| G5 | W2M-2 (build-notes 2026-11-28 owed item 1) | **Closed (BUILD 4); the confirming re-review PASS is the lead's report, not a file in the repo (lead to verify).** `m2/w2m2-drift` `616dcc0` (drift test) and `m2/w2m2-fix-1` `21efee0` merged in `ca1a164`. The header of `supabase/tests/rls_m2_api_statements.test.sql` now names the drift tests `services/api/src/modules/candidate/sql-drift.test.ts`, `scripts/test/api-sql-drift.test.mjs` and the snapshot `sql-statements.snapshot.json` (all three exist), and mentions the `resolve` and `markExpired` cases (W2M-2, W2D-5). Remaining Nit and owed pgTAP cases: build-notes 2026-12-09. |
 | G6 | Drive-candidate UI E2E (L9) | **No local seam, so none exists.** Candidate schedule, manage and reschedule helpers are added, but no M2 E2E exercises them: the invite link is stored as a token hash only, and the load-sim adapter drops mail. The candidate screens are covered by unit tests only (`apps/candidate/src/schedule/schedule.test.tsx`, `apps/candidate/src/reschedule/reschedule.test.tsx`). See §5 gate 9. |
 | G7 | No `docs/reviews/M2.md` and no per-stream review files | Stream reviews (spec, security, database; Opus) are recorded only as build-notes rows 2026-10-31 to 2026-11-28. There is no M2 REVIEW yet; the review is the next phase. Review verdicts quoted here are the build-notes wording, not a file the REVIEW can open. |
-| G8 | `docs/progress/HANDOFF.md` is stale for M2 | It still reads "M2 BUILD 2 = Wave 1 DONE" (2026-10-31). The repo wins (AUTOPILOT §1); the lead rewrites it at the BUILD 4 hand-off. |
-| G9 | Full serial verify and CI on the BUILD 4 tip | **Not run for this draft.** Last recorded CI: run 47397804638 on `0a2f055` failed `security` and `static`; fixes `a1b960f`, `30ed5d6`, `b57672b` (build-notes 2026-12-05) are newer than that run. Status of the later run is checked by the lead. The rls floor after Wave 2 is 4517 (`e139b64`). |
+| G8 | `docs/progress/HANDOFF.md` is stale for M2 | **Closed per the lead:** the handoff now lives on `m1/integration` (the SessionStart hook reads the newest `*/integration` branch). The copy on this branch is not authoritative; lead to verify its content. |
+| G9 | Full serial verify and CI on the BUILD 4 tip | **Partly closed; `TBD-LEAD (full serial verify + CI run ids)`.** CI run 47406895934 on `fa78ab2` green (static, rls, security, migrations); dispatch 48066261783 on `1ace22e`: e2e-local, rls, migrations pass, security failed on GHSA-w3gc-668g-rf8f (fixed by the dated ignore `2c8bb94`). Draft-time status: Last recorded CI: run 47397804638 on `0a2f055` failed `security` and `static`; fixes `a1b960f`, `30ed5d6`, `b57672b` (build-notes 2026-12-05) are newer than that run. Status of the later run is checked by the lead. The rls floor after Wave 2 is 4517 (`e139b64`). |
 | G10 | Provisional migration timestamps (R5-3) | The four M2 migrations are provisional until the D1 CLOSE, the M1 CLOSE and the merge of `main` into `m2/integration`; they are then re-timestamped and the replaced guards re-derived. No `staging-applied-*` tag for M2. |
 | G11 | Open questions not decided (build-notes 2026-11-28 item 4) | Two product questions are open (see §5 gate 10). Safe defaults are built. Not rules 1-9. |
 
@@ -27,7 +27,7 @@ Drafted 2026-12-05 at the end of M2 BUILD 4 from `m2/integration` @ `ee5a362` (a
 | Dates | SPEC refresh 2026-10-27; Wave 0a 2026-10-27; Wave 0b 2026-10-30 and 2026-10-31; Wave 1 2026-10-31; Wave 2 2026-11-28; BUILD 4 2026-12-05 |
 | Pull request | TraceHiring/TraceHiring#16 (`m2/integration` to `main`, CI only, never merged before CLOSE; build-notes 2026-10-27 item 1) |
 | Review | None yet. Stream reviews are in build-notes rows (see G7). REVIEW runs next in a fresh session with `trace-milestone-review`, explicit BASE |
-| CI evidence | PR #16 run 41159721836 on `e9df567` (failed `security`, fixed 2026-10-31); run 47397804638 on `0a2f055` (failed `security` and `static`, fixed 2026-12-05). Green runs on the tip: to be added by the lead (G9) |
+| CI evidence | PR #16 run 41159721836 on `e9df567` (failed `security`, fixed 2026-10-31); run 47397804638 on `0a2f055` (failed `security` and `static`, fixed 2026-12-05); run 47406895934 on `fa78ab2` green (static, rls, security, migrations); dispatch 48066261783 on `1ace22e`: e2e-local, rls, migrations pass, security failed on GHSA-w3gc-668g-rf8f (fixed by the dated ignore `2c8bb94`). Green run on the final tip: `TBD-LEAD (full serial verify + CI run ids)` |
 | Migrations | 4 files: `supabase/migrations/20261027040000_m2_contacts.sql` (M2-a), `20261027050000_m2_drives.sql` (M2-b), `20261027060000_m2_messaging.sql` (M2-c), `20261027070000_m2_wave2_reads.sql` (Wave 2 lead part). Provisional timestamps (G10) |
 | pgTAP | 12 files `supabase/tests/rls_m2_*.test.sql`: `api_statements`, `candidate_denied`, `candidates`, `contacts`, `drives`, `invitations`, `keys`, `messages`, `reschedule`, `results`, `slots`, `uploads`. rls floor 4517 (`e139b64`) |
 | Full verify | `pnpm verify` is the gate; status checked by the lead at the BUILD 4 gate (G9) |
@@ -53,15 +53,15 @@ Streams per `specs/m2-scheduling-invites.md` §11.3. Each stream was reviewed by
 
 | Line | Evidence | Status |
 | --- | --- | --- |
-| Exit: 2,000 invites queued and delivered (sandbox) in under 10 min with per-candidate status | AT-M2-01 (load-sim, MEASURE) and AT-M2-02 | **Open (G1).** AT-M2-02 in verify |
+| Exit: 2,000 invites queued and delivered (sandbox) in under 10 min with per-candidate status | AT-M2-01 (load-sim, MEASURE) and AT-M2-02 | **Local PASS (G1, run 3: 2,000 delivered in 442 s); final and Linux CI numbers pending.** AT-M2-02 in verify |
 | Exit: duplicate rows rejected with reasons | AT-M2-03, AT-M2-04 | In verify (status checked by the lead at the BUILD 4 gate) |
 | Exit: reminders fire at the right times in a time-travel test | AT-M2-05 (`workers/jobs/src/scheduler/time-travel.test.ts`, `rls_m2_messages`) | In verify |
-| ABH-13: 2,000 in under 10 min, status per candidate, duplicates removed | AT-M2-01, 02, 03, 04 | AT-M2-01 open (G1); staging half and real SES deferred (§5) |
+| ABH-13: 2,000 in under 10 min, status per candidate, duplicates removed | AT-M2-01, 02, 03, 04 | AT-M2-01 local PASS, final run pending (G1); staging half and real SES deferred (§5) |
 | ABH-14: 20k start within 60 s, no OTP load in the start minute | Mechanism at small scale: AT-M2-09, AT-M2-10, AT-M2-36 | Mechanism in verify; 20k measurement deferred to M8 (§5 gate 1) |
 | ABH-15: configurable per drive | AT-M2-05, 06, 07 | In verify |
 | Messaging: email via SES first; SMS and WhatsApp behind flags | AT-M2-11, 13, 23 (local); AT-M2-12 (STAGING) | Local in verify; staging deferred |
 | ABH-10 with M1: pool at least 10x at scheduling | AT-M2-14 (`rls_m2_drives`) | In verify |
-| D1 lists past 500 rows | AT-M2-29 (api and database) | API in verify; recruiter UI not built (G4) |
+| D1 lists past 500 rows | AT-M2-29 (api and database) | API in verify; recruiter paging UI built and merged (G4, `fa78ab2`) |
 
 ## 4. AT evidence (spec §12)
 
@@ -69,7 +69,7 @@ Kinds: **verify** = runs in `pnpm verify` (unit, `pnpm test:rls` or build). **E2
 
 | AT | Evidence (file) | Kind | Status |
 | --- | --- | --- | --- |
-| 01 | Planned `e2e/tests/m2-bulk-2000.spec.ts` (not present); job `e2e-m2-bulk` in `.github/workflows/ci.yml`; `scripts/e2e-local.mjs --test-scheduled`; times to `e2e/test-results/m2-at01.json`. `elapsed_ms` `TBD-LEAD (BUILD 4 local run)`; reclaim count `TBD-LEAD (BUILD 4 local run)`; duplicate-send count `TBD-LEAD (BUILD 4 local run)` | MEASURE + E2E | **Open (G1)** |
+| 01 | `e2e/tests/m2-bulk-2000.spec.ts`; `e2e/support/m2-bulk.ts`; job `e2e-m2-bulk` in `.github/workflows/ci.yml`; `scripts/e2e-local.mjs --test-scheduled`; times to `e2e/test-results/m2-at01.json`. Local run 3 (2026-12-08, `e1c7087`): `elapsed_ms` 442294 of 600000; reclaim count 0 (structural); duplicate-send count 0; 2000 delivered, 0 lost; final run `TBD-LEAD-RUN4 (Windows, after the cursor fix)`; Linux CI `TBD-LEAD-CI (Linux run id)` | MEASURE + E2E | **Local PASS (G1); final and CI numbers pending** |
 | 02 | `services/api/src/modules/messages/status.test.ts`; `rls_m2_messages` | verify | In verify |
 | 03 | `services/api/src/modules/uploads/rows.test.ts`; `rls_m2_invitations`; `rls_m2_uploads` | verify | In verify |
 | 04 | `rls_m2_invitations`; `rls_m2_uploads`; `services/api/src/modules/uploads/confirm.test.ts` | verify | In verify |
@@ -112,14 +112,14 @@ Day-one checks (spec §8):
 | --- | --- | --- |
 | DC-M2-1 SigV4 to SES and KMS from a Worker | Local half: AT-M2-11 | STAGING half deferred |
 | DC-M2-2 SNS subscription and event round trip | Local half: AT-M2-13 | STAGING half deferred |
-| DC-M2-3 cron plus Queue throughput for 2,000 messages | `TBD-LEAD (BUILD 4 local run)`: elapsed, Queue operations per run, reclaim count | **Open (G2)** |
+| DC-M2-3 cron plus Queue throughput for 2,000 messages | Run 3 (2026-12-08): 442,294 ms; about 6,049 Queue operations (3.02 per message, lower bound); reclaim 0; 5.23 msg/s (spec §8). Final `TBD-LEAD-RUN4 (Windows, after the cursor fix)`; Linux `TBD-LEAD-CI (Linux run id)` | **Local recorded (G2); staging half deferred** |
 | DC-M2-4 claim race (`SKIP LOCKED`) | Passing scenario recorded 2026-10-31 (spec §8); `scripts/test-concurrency-local.mjs` "two messaging claims at once" | Recorded |
 | DC-M2-5 crypto cost for a 200-row batch | 2026-11-27: protect 21.7-22.3 ms wall, 33.5-42.3 ms process CPU; reveal 13.7-14.6 ms wall (spec §8; `packages/pii-crypto/src/dc-m2-5.measure.test.ts`) | Recorded; staging half deferred |
 | DC-M2-6 scheduled route reaches jobs in the multi-config session | 2026-10-31, wrangler 4.149.0: `POST /cdn-cgi/local/explorer/api/local/scheduled?worker=trace-jobs-dev`; Linux CI confirmation comes with AT-M2-01 | Recorded; CI half open (G1) |
 
 ## 5. Deferred and why; Deferred gates table
 
-M2 stays inside the build-order exit gate except G1 to G4. Nothing deferred touches rules 1-9. Rows 1-6 are spec §13, copied; rows 7-12 are added.
+M2 stays inside the build-order exit gate except the numbers still pending in G1 to G3. Nothing deferred touches rules 1-9. Rows 1-6 are spec §13, copied; rows 7-12 are added.
 
 | # | Gate | Proxy that closes M2 | Why deferred | Owner |
 | --- | --- | --- | --- | --- |
@@ -129,12 +129,12 @@ M2 stays inside the build-order exit gate except G1 to G4. Nothing deferred touc
 | 4 | AT-M2-12, DC-M2-1, DC-M2-2 staging halves | AT-M2-11, AT-M2-13 | Need F-2 to F-4, the `jobs_messaging_login` Hyperdrive config and a staging go-ahead after the M1 CLOSE | M2 staging dispatch; at the latest M8 |
 | 5 | SMS (DLT) and WhatsApp real adapters | Mocks behind flags (AT-M2-11) | Needs ABH-83 and a provider ADR | M8 by default (Q-M2-3) |
 | 6 | XLSX invite files | CSV only (R5-20, AT-M2-32) | Founder Q-M2-4; the M1 zip-reader residual risk was accepted only for bank files | Founder; else M8 with the zip-reader hardening |
-| 7 | AT-M2-01 numbers and DC-M2-3 | The BUILD 4 local run | Not run when this draft was written (G1, G2) | Lead, BUILD 4 |
-| 8 | AT-M2-28 E2E half | One `e2e-local` run on the tip | Not recorded (G3) | Lead, BUILD 4 |
+| 7 | AT-M2-01 numbers and DC-M2-3 | The BUILD 4 local run | Run 3 recorded locally (G1, G2); final run and Linux CI pending (`TBD-LEAD-RUN4`, `TBD-LEAD-CI`) | Lead, BUILD 4 |
+| 8 | AT-M2-28 E2E half | One `e2e-local` run on the tip | Local PASS on `1ace22e` (G3); tip re-run `TBD-LEAD-RUN4` | Lead, BUILD 4 |
 | 9 | **Drive-candidate UI E2E** (schedule, manage and reschedule screens through a real browser) | Unit tests of the screens plus AT-M2-09, 10, 20, 34, 36 | No local link seam. The invite link is stored as a token hash only and the load-sim adapter drops mail, so a test cannot learn the link. Adding a seam would add an api write or read surface for a test | **M3a (candidate runtime) or a REVIEW decision** |
 | 10 | Two open product questions (build-notes 2026-11-28 item 4): (a) hide the manage entry while the lobby is open, because the self-reschedule can never succeed there (SEC-B6-1); (b) show no reschedule offer while a session grant is live (DB-B2-3 user experience) | Server refuses both cases already (409 `too_late_to_reschedule`, grant guard) | Copy and flow decision, not a rule 1-9 matter | Founder or REVIEW decision; else M3b (status page) |
 | 11 | DB-B2-6: the reviewer queue fails closed after about 5,050 hidden sessions per chunk (`QUEUE_ROUNDS` = 50) | AT-M2-29 reviewer-queue paging on 2,001 rows | Accepted for M2; revisit with a SECURITY INVOKER queue function if seen | M6 (review queue) or when seen |
-| 12 | W2M-2 drift check and recruiter results paging UI (G4, G5) | AT-M2-29 api half | Owed, not closed | Lead in BUILD 4, or REVIEW decision |
+| 12 | W2M-2 drift check and recruiter results paging UI (G4, G5) | AT-M2-29 api half | Closed in BUILD 4 (G4, G5); Nit and owed pgTAP cases in build-notes 2026-12-09 | Lead in BUILD 4, or REVIEW decision |
 | 13 | M2 CLOSE order (R5-1, R5-3, R5-30) | D1 CLOSE, M1 CLOSE, `main` merged into `m2/integration`, re-timestamp and re-derive, full verify, REVIEW with explicit BASE, FIX, CLOSE PR | M2 merges only after D1 and M1 | Founder and lead |
 | 14 | Founder-default questions Q-M2-1 to Q-M2-4 | Safe defaults built: refuse a DOB column, reminders carry no link, SMS and WhatsApp owner M8, CSV only | Answers pending; a different answer is a FIX item | Founder, before M2 CLOSE |
 | 15 | Staging prerequisites F-2 to F-5 and the staging Hyperdrive config | Not needed for BUILD or CLOSE | Founder actions; F-5 (SES production access) can be requested any time | Founder |
@@ -170,6 +170,11 @@ Grouped. Dates are `docs/build-notes.md` "Autopilot changes" rows unless marked.
 - CI fixes: react-router 8.5.2, typescript-eslint 8.73.0 with a `minimatch@^11` pin, cross-spawn advisories ignored until 2026-12-13, `ws` override 8.23.0, outbox adapter local renamed so scan-dist stays clean. The local gate must run the root `pnpm build`.
 - L1: the harness generates `KEY_MANAGER_DEV_KEK` per run (never a literal). L2: the local harness runs jobs with `MESSAGING_EMAIL_PROVIDER=loadsim`; repo config keeps `outbox`. L3: `MESSAGING_LOADSIM_PROFILE=transient_only`, honoured only in `TRACE_ENV = dev`. L4: `max_concurrency: 1` on the messages consumer. L5: with `--test-scheduled` only `m2-bulk-2000.spec.ts` runs; otherwise it skips and the D1 and M1 specs run. L6: an `M2_BULK` e2e user. L7: the AT-M2-01 clock starts at the UI upload; reclaim and duplicate-send counts come from read-only DB columns. L8: DC-M2-3 is measured from the same run. L9: candidate helpers added, no M2 E2E exercises them. L10: results and review-queue pages follow `nextCursor` in server order (not yet built, G4).
 
+**BUILD 4 parts 2-4 (2026-12-08/09, build-notes 2026-12-09)**
+- L11: the messages consumer `max_batch_size` goes 10 to 50 in dev and staging (at 10, 2.57 msg/s and 2 messages lost to the lease; at 50, 5.23 msg/s); `BATCH_CONCURRENCY` stays 4; no compatibility flag; needs Workers Paid for real sends (OPEN-8a; re-review N-1, `workers/jobs/wrangler.jsonc`). L10 is built (G4).
+- Cursor bug: postgres.js 3.4.9 truncates timestamptz cursors to milliseconds, so ties re-admit page 1; fix branch `m2/b4-cursor-fix` `d363941` (`$N::text::timestamptz`, guard test `services/api/src/sql-params.test.ts`). Review: `TBD-LEAD`.
+- GHSA-w3gc-668g-rf8f (cross-spawn) ignored until 2026-12-13 (`2c8bb94`); from 2026-12-12 override to 7.1.1 and delete the ignores.
+
 ## 7. How to demo
 
 Commands below are read from `package.json`, `scripts/e2e-local.mjs` and `apps/*/package.json`. Docker must be running. Windows may reserve the local stack's ports after a reboot (build-notes 2026-10-30 (g)).
@@ -177,7 +182,7 @@ Commands below are read from `package.json`, `scripts/e2e-local.mjs` and `apps/*
 1. **Full gate:** `pnpm verify` (typecheck, lint, tests, `pnpm test:rls`, root `pnpm build`).
 2. **Database tests only:** `pnpm test:rls` (all `rls_m2_*` files and the DC-M2-4 claim scenario).
 3. **Local end-to-end stack:** `node scripts/e2e-local.mjs` (D1 and M1 specs; AT-M2-28 E2E half). Add `--ci` for the CI manifest, `--stop` to stop Supabase at the end.
-4. **The 2,000-invite run (AT-M2-01), once the spec lands (G1):** `node scripts/e2e-local.mjs --test-scheduled` (CI: dispatch with `run_m2_bulk`, job `e2e-m2-bulk`). Read `e2e/test-results/m2-at01.json`. Do not demo it before G1 closes.
+4. **The 2,000-invite run (AT-M2-01), (spec landed, G1):** `node scripts/e2e-local.mjs --test-scheduled` (CI: dispatch with `run_m2_bulk`, job `e2e-m2-bulk`). Read `e2e/test-results/m2-at01.json`. Final and Linux numbers: see G1.
 5. **Recruiter drive pages:** run the stack, then open the recruiter app (Vite preview on port 5174 in the harness; `pnpm --filter @trace/recruiter dev` for a dev server). Routes (`apps/recruiter/src/routes.tsx`): `/drives`, `/drives/new`, `/drives/:driveId` (slots and reminder plan, invitation list), `/drives/:driveId/upload` (CSV upload and row errors). Sign in as a staff member.
 6. **Candidate schedule and manage screens:** `pnpm --filter @trace/candidate dev` (port 5173 in the harness). No local link seam exists for drive invitations (G6, §5 gate 9), so demo these through the unit tests: `pnpm --filter @trace/candidate test` (`src/schedule/schedule.test.tsx`, `src/reschedule/reschedule.test.tsx`).
 7. **Time travel for reminders:** `pnpm --filter @trace/jobs test` (check the package name in `workers/jobs/package.json`), file `src/scheduler/time-travel.test.ts`.
