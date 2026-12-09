@@ -201,12 +201,12 @@ export const SQL = {
     'update public.invitations set adult_self_declared = $3::boolean where org_id = $1 and id = $2 and adult_self_declared is null returning status::text as status',
   // A null $4 (a D1 row) leaves session_grant_exp null, so the guard defaults it (R5-41).
   setSessionId:
-    'update public.invitations set session_id = $3::uuid, session_grant_exp = $4::timestamptz where org_id = $1 and id = $2 and session_id is null returning id',
-  markStarted: `update public.invitations set status = 'started', started_at = $4::timestamptz where org_id = $1 and id = $2 and session_id = $3::uuid and status = 'otp_verified' returning ${iso('started_at')} as started_at`,
+    'update public.invitations set session_id = $3::uuid, session_grant_exp = $4::text::timestamptz where org_id = $1 and id = $2 and session_id is null returning id',
+  markStarted: `update public.invitations set status = 'started', started_at = $4::text::timestamptz where org_id = $1 and id = $2 and session_id = $3::uuid and status = 'otp_verified' returning ${iso('started_at')} as started_at`,
   markExpired:
     "update public.invitations set status = 'expired' where org_id = $1 and id = $2 and session_id is null and status in ('created', 'sent', 'otp_verified') returning id",
   moveGrantExp:
-    "update public.invitations set session_grant_exp = $3::timestamptz where org_id = $1 and id = $2 and drive_id is not null and session_id is not null and status in ('otp_verified', 'started') and (session_grant_exp is null or session_grant_exp < $3::timestamptz) returning id",
+    "update public.invitations set session_grant_exp = $3::text::timestamptz where org_id = $1 and id = $2 and drive_id is not null and session_id is not null and status in ('otp_verified', 'started') and (session_grant_exp is null or session_grant_exp < $3::text::timestamptz) returning id",
   window: `select mode::text as mode, ${iso('nb')} as nb, ${iso('na')} as na, ${iso('lobby_opens_at')} as lobby_opens_at, ${iso('drive_end')} as drive_end, drive_status::text as drive_status, ${iso('deadline_at')} as deadline_at, self_reschedule_allowed, self_reschedules_used from private.invitation_window($1::uuid)`,
   recipient: 'select email_ct, key_version from private.invitation_recipient_ct($1::uuid)',
   orgKey:

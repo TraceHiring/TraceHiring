@@ -117,7 +117,7 @@ export const toRecord = (
 };
 
 export const RECORD_SQL =
-  "select private.record_message_event('ses', $1, $2, $3, $4, $5::timestamptz, $6::uuid) as outcome";
+  "select private.record_message_event('ses', $1, $2, $3, $4, $5::text::timestamptz, $6::uuid) as outcome";
 
 /** The production sink: trace_api with no org bound (record_message_event derives it, R2-18). */
 export const sesSinkFromEnv = (env: Env): SesEventSink | null => {

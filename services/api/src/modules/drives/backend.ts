@@ -62,7 +62,7 @@ export interface DriveBackend {
 
 const us = (col: string) => `to_char(${col} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 
-export const DRIVE_INVITATIONS_SQL = `select invitation_id, candidate_label, status::text as status, ${us('created_at')} as created_at, ${us('slot_starts_at')} as slot_starts_at, full_name_ct, name_key_version, email_hint, phone_hint, invite_status, reminder_status, reschedule_status from private.drive_invitations($1::uuid, $2::text, $3::text[], $4::uuid, $5::timestamptz, $6::uuid, $7::int)`;
+export const DRIVE_INVITATIONS_SQL = `select invitation_id, candidate_label, status::text as status, ${us('created_at')} as created_at, ${us('slot_starts_at')} as slot_starts_at, full_name_ct, name_key_version, email_hint, phone_hint, invite_status, reminder_status, reschedule_status from private.drive_invitations($1::uuid, $2::text, $3::text[], $4::uuid, $5::text::timestamptz, $6::uuid, $7::int)`;
 
 /** A text[] literal of the token's `amr` methods; anything not a plain method name is dropped (never user text). */
 export const amrLiteral = (amr: readonly string[]): string =>
