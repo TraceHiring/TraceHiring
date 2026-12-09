@@ -1,7 +1,7 @@
 // Test doubles for the candidate path: an in-memory CandidateStore that applies the invitations and consents guard
 // rules the database enforces (migration 2: forward-only status, set-once columns, age forces blocked_age, consent
 // needs otp_verified and both adult answers, started needs a consent and the session id, expiry only without a
-// session id), and run-time ES256 keys. Synthetic data only.
+// session id, or for a drive row after its grant passed while no sessions row exists), and run-time ES256 keys. Synthetic data only.
 //
 // M2: drives and slots, private.invitation_window (scheduled [starts_at, +window], lobby `lobby_opens_minutes` early;
 // open window [opens_at, drive end]), invitation_recipient_ct, org_keys, portal_slots and self_reschedule (its guard
@@ -80,6 +80,8 @@ export const fakeStore = () => {
   const clock = { now: Date.parse('2026-10-17T08:00:00.000Z') };
   /** Errors the next self_reschedule calls throw first (e.g. a 40P01), consumed in order. */
   const rescheduleFaults: unknown[] = [];
+  /** Invitations whose sessions row exists (the mirror wrote it); trace_api cannot read it, the guard can (R4-4). */
+  const sessionRows = new Set<string>();
   /** The org bound for each transaction, in order (null = the token-hash lookup). */
   const orgsSeen: (string | null)[] = [];
   const writes: string[] = [];
@@ -228,9 +230,21 @@ export const fakeStore = () => {
       async markExpired(id) {
         writes.push('expired');
         const inv = own(id);
-        if (inv === undefined || inv.sessionId !== null) return false;
+        if (inv === undefined) return false;
+        // SQL.markExpired's filter (R3-3, R4-4, R5-48): no session id, or a drive row whose grant passed (now()).
+        const grantPassed =
+          inv.driveId !== null &&
+          inv.sessionGrantExp !== null &&
+          Date.parse(inv.sessionGrantExp) < clock.now;
+        if (inv.sessionId !== null && !grantPassed) return false;
         if (!['created', 'sent', 'otp_verified'].includes(inv.status)) return false;
+        // The guard refuses a drive row whose sessions row exists (42501); the store maps it to "not expired".
+        if (inv.sessionId !== null && sessionRows.has(id)) return false;
         inv.status = 'expired';
+        // The booking trigger (R2-16) releases the seat of a row that leaves the live statuses.
+        const seat =
+          inv.slotId === undefined || inv.slotId === null ? undefined : slots.get(inv.slotId);
+        if (seat !== undefined) seat.booked -= 1;
         return true;
       },
       async moveGrantExp(id, exp) {
@@ -487,6 +501,7 @@ export const fakeStore = () => {
     orgKeys,
     clock,
     rescheduleFaults,
+    sessionRows,
     orgsSeen,
     writes,
     addInvitation,

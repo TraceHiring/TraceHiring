@@ -22,6 +22,12 @@ export interface SqlTx {
     text: string,
     params?: readonly SqlParam[],
   ): Promise<R[]>;
+  /**
+   * Runs `fn` inside a SAVEPOINT of this transaction (postgres.js `savepoint`): a throw rolls back to the savepoint
+   * only and is rethrown, so the caller may handle it and the transaction goes on (M2-REV-10). Present on the
+   * transaction createApiDb opens; absent inside a savepoint (no nesting) and on test doubles that never need it.
+   */
+  savepoint?: <U>(fn: (tx: SqlTx) => Promise<U>) => Promise<U>;
 }
 
 /** The only way module code reaches Postgres as trace_api. */
@@ -30,12 +36,14 @@ export interface ApiDb {
   withOrg<T>(orgId: string | null, fn: (tx: SqlTx) => Promise<T>): Promise<T>;
 }
 
+/** One statement on the open transaction (or savepoint): constant text, bound values. */
+export type RunSql = (text: string, params: readonly SqlParam[]) => Promise<readonly object[]>;
+
+/** Runs `fn` inside SAVEPOINT … RELEASE; a throw rolls back to the savepoint and is rethrown. */
+export type SavepointRun = <U>(fn: (run: RunSql) => Promise<U>) => Promise<U>;
+
 /** The driver surface ApiDb needs: run `cb` inside BEGIN … COMMIT, rolling back if it throws. */
-export type BeginTx = <T>(
-  cb: (
-    run: (text: string, params: readonly SqlParam[]) => Promise<readonly object[]>,
-  ) => Promise<T>,
-) => Promise<T>;
+export type BeginTx = <T>(cb: (run: RunSql, savepoint: SavepointRun) => Promise<T>) => Promise<T>;
 
 export const SET_ROLE_SQL = 'set local role trace_api';
 export const SET_CONTEXT_SQL =
@@ -49,12 +57,16 @@ export const createApiDb = (
 ): ApiDb => ({
   withOrg: (orgId, fn) => {
     if (orgId !== null && !UUID.test(orgId)) return Promise.reject(new Error('bad_org'));
-    return begin(async (run) => {
+    return begin(async (run, savepoint) => {
       await run(SET_ROLE_SQL, []);
       await run(SET_CONTEXT_SQL, [orgId ?? '', newRequestId()]);
+      const queryOn =
+        (r: RunSql) =>
+        async <R extends object>(text: string, params: readonly SqlParam[] = []) =>
+          (await r(text, params)) as R[];
       return fn({
-        query: async <R extends object>(text: string, params: readonly SqlParam[] = []) =>
-          (await run(text, params)) as R[],
+        query: queryOn(run),
+        savepoint: (inner) => savepoint((r) => inner({ query: queryOn(r) })),
       });
     });
   },
@@ -98,9 +110,18 @@ export const openApiDb = (env: ApiDbEnv, connect: ConnectFn = cfConnect): ApiDbH
     onnotice: () => {},
     ...cappedSocketOption(connect),
   });
+  const runOn =
+    (t: postgres.TransactionSql): RunSql =>
+    async (text, params) =>
+      (await t.unsafe(text, params as SqlParam[])) as readonly object[];
+  // A savepoint is opened through postgres.js itself (not a `savepoint` statement): postgres.js records every failed
+  // query of a transaction scope and rethrows it at the end, so only its own nested scope makes a handled error safe.
   const begin: BeginTx = async (cb) =>
     (await sql.begin((t) =>
-      cb(async (text, params) => (await t.unsafe(text, params as SqlParam[])) as readonly object[]),
+      cb(
+        runOn(t),
+        async (fn) => (await t.savepoint((sp) => fn(runOn(sp)))) as Awaited<ReturnType<typeof fn>>,
+      ),
     )) as Awaited<ReturnType<typeof cb>>;
   return {
     db: createApiDb(begin),
