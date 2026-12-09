@@ -168,6 +168,28 @@ const DB_REASONS: readonly RowRefusalReason[] = [
   'bad_slot',
 ];
 
+/**
+ * M2-6, I-M2-9, rule 9 (M2-REV-14): a date-of-birth or age column, read on a column name made of lower-case words
+ * joined by `_` (see isDobOrAgeColumn). `dob` and `birth` anywhere; `age` as a word (or `age` and digits); age in
+ * years and years old with or without separators. `language`, `manager` or `stage` hold the letters but not the word.
+ */
+export const DOB_OR_AGE_COLUMN =
+  /dob|d_o_b|do_b|birth|(^|_)age(_|\d|$)|age_?(in_?)?years|years?_?old/;
+
+/**
+ * Whether a CSV header (browser) or a row key (api) names a date of birth or an age: the file or batch is then refused
+ * whole and the value is never read. One rule for both sides. The name is split into lower-case words first (camelCase,
+ * spaces, hyphens, dots and brackets all become `_`), so "Age in years", "ageInYears" and "D.O.B" are caught alike.
+ */
+export const isDobOrAgeColumn = (name: string): boolean =>
+  DOB_OR_AGE_COLUMN.test(
+    name
+      .trim()
+      .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_'),
+  );
+
 /** Unicode letters and marks, spaces and . ' - (§5); a leading letter, so no formula character (E23). */
 const FULL_NAME = /^\p{L}[\p{L}\p{M} .'-]*$/u;
 
