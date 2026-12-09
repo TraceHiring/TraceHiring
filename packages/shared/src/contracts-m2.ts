@@ -12,10 +12,19 @@ const uuid = () => z.uuid();
  * (22008) and offsets beyond ±15:59 (22009). The same rule as services/api tests/pg-time.ts. Used by every contract
  * file's `time()` and by the upload row check.
  */
+/** 0001-01-01T00:00:00.000Z and 9999-12-31T23:59:59.999Z: the UTC instants a stored time may take. */
+const PG_TIME_MIN_MS = Date.parse('0001-01-01T00:00:00.000Z');
+const PG_TIME_MAX_MS = Date.parse('9999-12-31T23:59:59.999Z');
 export const pgTimeInRange = (iso: string): boolean => {
   if (iso.startsWith('0000')) return false;
   const offset = /[+-](\d{2}):\d{2}$/.exec(iso);
-  return offset === null || Number(offset[1]) <= 15;
+  if (offset !== null && Number(offset[1]) > 15) return false;
+  // db review F1: the stored UTC instant must also be a four-digit year AD, or it is stored as year 10000 or 1 BC and
+  // read back as a different (or unparsable) time. Date.parse keeps milliseconds; more than six fraction digits at the
+  // last millisecond may round up into the year 10000 in Postgres, so that edge is refused too.
+  const ms = Date.parse(iso);
+  if (!(ms >= PG_TIME_MIN_MS && ms <= PG_TIME_MAX_MS)) return false;
+  return !(ms === PG_TIME_MAX_MS && /\.\d{7,}/.test(iso));
 };
 const time = () =>
   z.iso.datetime({ offset: true }).refine(pgTimeInRange, { message: 'time_out_of_range' });

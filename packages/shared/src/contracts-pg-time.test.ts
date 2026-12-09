@@ -14,6 +14,10 @@ const OK = [
   '2026-10-17T08:00:00-15:59',
   '2026-10-17T08:00:00-00:00',
   '0001-01-01T00:00:00Z',
+  // db review F1: the UTC instant is what is stored; these stay within 0001-01-01Z .. 9999-12-31T23:59:59.999Z.
+  '0001-01-01T00:00:00-01:00',
+  '9999-12-31T23:59:59.999Z',
+  '9999-12-31T08:00:00+15:59',
 ];
 const REFUSED_BY_POSTGRES = [
   '2026-10-17T08:00:00+16:00',
@@ -22,6 +26,13 @@ const REFUSED_BY_POSTGRES = [
   '2026-10-17T08:00:00-23:00',
   '0000-01-01T00:00:00Z',
   '0000-12-31T23:59:59-01:00',
+  // db review F1: the literal's year is in range but the UTC instant is not (stored as year 10000, or as 1 BC).
+  '9999-12-31T23:59:59-15:59',
+  '9999-12-31T23:00:00-01:00',
+  '0001-01-01T00:00:00+15:59',
+  '0001-01-01T00:59:59+01:00',
+  // more than six fraction digits that Postgres rounds up into the year 10000
+  '9999-12-31T23:59:59.9999999Z',
 ];
 
 describe('pgTimeInRange (M2-REV-12)', () => {

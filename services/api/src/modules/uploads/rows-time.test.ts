@@ -10,6 +10,8 @@ const OUT_OF_RANGE = [
   '2026-12-20T10:00:00+16:00',
   '2026-12-20T10:00:00-23:59',
   '0000-12-20T10:00:00Z',
+  // db review F1: stored as the year 10000
+  '9999-12-31T23:59:59-15:59',
 ];
 
 describe('a slot time Postgres refuses is a per-row bad_slot (M2-REV-12)', () => {
