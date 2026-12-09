@@ -415,6 +415,14 @@ set search_path = ''
 as $$
 begin
   if new.status = 'cancelled' and old.status is distinct from 'cancelled' then
+    -- A-review db F3: lock the drive's live invitations in id order first (the invitations_follow_end pattern). A staff
+    -- move or resend that read the drive as scheduled holds its invitation row until it commits; waiting for it here
+    -- means the update below (a new snapshot) sees and cancels the messages it planned. Moves lock an invitation and
+    -- then slots, never the drive, so this adds no lock cycle.
+    perform 1 from public.invitations as i
+    where i.org_id = new.org_id and i.drive_id = new.id and i.status in ('created', 'sent', 'otp_verified', 'started')
+    order by i.id
+    for update;
     update public.outbound_messages as m set status = 'cancelled'
     where m.org_id = new.org_id and m.drive_id = new.id and m.status = 'planned';
   end if;

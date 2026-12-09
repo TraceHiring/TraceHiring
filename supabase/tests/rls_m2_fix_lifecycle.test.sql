@@ -473,7 +473,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(65);
+select plan(66);
 -- Fixtures: ta = a 10x version (A1); drive ds (scheduled mode; slots s1 at +48 h and s2 at +72 h with 5 seats, s3 at
 -- +50 h with 1 seat; reminders 24 h and 1 h). Candidates c1 to c20 in A1.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
@@ -625,6 +625,10 @@ update public.invitations set invite_resend_no = 1, slot_id = pg_temp.id('cs2') 
 select pg_temp.op();
 alter table public.invitations enable always trigger invitations_guard;
 select is(pg_temp.plan('k1'), 'invite:cancelled,reminder:cancelled,reminder:cancelled', 'M2-REV-1: plan_messages plans no invite, reminder or reschedule message for a cancelled drive');
+-- A-review db F3: the cancel locks the drive's live invitations in id order before it cancels, so a staff move or resend
+-- that read the drive as scheduled commits first and its new planned rows are cancelled too (the race needs committed
+-- rows in two sessions; pinned here, the behaviour above and in rls_m2_messages E24).
+select ok(pg_get_functiondef('private.drives_cancel_messages()'::regprocedure) ~ 'perform 1 from public\.invitations as i\s+where i\.org_id = new\.org_id and i\.drive_id = new\.id and i\.status in \(''created'', ''sent'', ''otp_verified'', ''started''\)\s+order by i\.id\s+for update;\s+update public\.outbound_messages', 'M2-REV-1 (db F3): drives_cancel_messages locks the live invitations in id order before cancelling');
 
 -- ===== M2-REV-17: a draft scheduled-mode drive with slots can be deleted (§3.4 drives D; the slots cascade) =====
 -- One draft drive with one slot per deleting persona (drives_delete_staff: owner, admin, recruiter of the workspace; the
