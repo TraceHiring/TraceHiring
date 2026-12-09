@@ -205,24 +205,28 @@ describe('the claim lease budget (DB-B3-3)', () => {
     return { orgId: r!.org_id, id: r!.id, claimId: r!.claim_id };
   };
 
-  it('a reclaim after the rotation: the old consumer sends nothing, the new one sends once with the working link', async () => {
+  it('a reclaim after the rotation (M2-REV-4): the row ends failed timeout, no second claim; the old consumer sends once with the working link', async () => {
     const w = await world();
     const m = plan(w);
     const claimedAt = w.now;
     const first = claim(w, m);
     const sender = scriptedSender();
-    let second: { orgId: string; id: string; claimId: string } | null = null;
+    let reclaimed: unknown[] | null = null;
     const racing = depsOf(w, {
       messaging: sender,
       db: afterCall(w, 'rotate', () => {
-        second = reclaim(w);
+        w.now += 16 * 60_000;
+        reclaimed = claimDue(w, 10);
       }),
     });
-    expect((await handleMessage(first, 1, racing, claimedAt)).outcome).toBe('claim_expiring');
-    expect(sender.attempts).toHaveLength(0);
-    expect((await handleMessage(second!, 1, depsOf(w, { messaging: sender }))).outcome).toBe(
-      'sent',
+    // The rotation marked the provider call, so the reclaim hands the row to no one; the old consumer's send is the only
+    // email (it is not recorded: the row is no longer queued) and its link is the one that works.
+    expect((await handleMessage(first, 1, racing, claimedAt)).outcome).toBe(
+      'claim_lost_after_send',
     );
+    expect(reclaimed).toEqual([]);
+    expect(m.status).toBe('failed');
+    expect(m.lastErrorCode).toBe('timeout');
     expect(sender.sent).toHaveLength(1);
     const token = /\/i#([A-Za-z0-9_-]{43})/.exec(sender.sent[0]!.bodyText)?.[1];
     expect(w.invitations.get(INVITATION)!.linkTokenHash).toBe(await sha256Hex(token!));

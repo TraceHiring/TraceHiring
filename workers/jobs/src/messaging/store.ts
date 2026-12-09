@@ -1,8 +1,8 @@
 // The messaging worker's SQL (specs/m2-scheduling-invites.md §3.3, §6.3, R2-4, R3-5, R3-6, R5-9, R5-45; migration M2-c
 // lead decisions a-c). Every call runs on the `messaging` stage (trace_messaging_worker bound to the message's org) and
 // goes through the DEFINER functions as built, never a table write: message_send_context (the render facts and the
-// recipient ciphertext, only while the claim holds), message_template, rotate_link_for_send, record_send,
-// record_send_failure and record_message_event; plus the org's own org_keys rows (SELECT policy on job_org_id). SQL
+// recipient ciphertext, only while the claim holds), message_template, rotate_link_for_send, mark_send_started,
+// record_send, record_send_failure and record_message_event; plus the org's own org_keys rows (SELECT policy on job_org_id). SQL
 // text is constant; values are bound parameters. A row that does not have the expected shape is a constant error.
 import type { SqlTx } from '@trace/shared/jobs';
 import { z } from 'zod';
@@ -85,8 +85,16 @@ export interface MessagingStore {
   template(purpose: string, channel: string, language: string): Promise<TemplateRow | null>;
   /** The org's `contacts` keys of the given versions. */
   contactKeys(versions: readonly number[]): Promise<OrgKeyRow[]>;
-  /** rotate_link_for_send: the new token version. Throws the database error (see rotateErrorKind). */
+  /**
+   * rotate_link_for_send: the new token version; it also marks the provider call that follows (M2-REV-4). Throws the
+   * database error (see rotateErrorKind).
+   */
   rotateLink(messageId: string, claimId: string, hash: string): Promise<number>;
+  /**
+   * mark_send_started: marks the provider call of a message with no link (a reminder) under the claim, right before it
+   * (M2-REV-4). Throws the database error (see rotateErrorKind).
+   */
+  markSendStarted(messageId: string, claimId: string): Promise<void>;
   /** record_send: false when the claim no longer holds. */
   recordSend(
     messageId: string,
@@ -127,6 +135,8 @@ export const CONTACT_KEYS_SQL =
   "where k.org_id = $1::uuid and k.purpose = 'contacts' and k.key_version in ($2::int, $3::int)";
 export const ROTATE_SQL =
   'select private.rotate_link_for_send($1::uuid, $2::uuid, $3::uuid, $4)::int as token_version';
+export const MARK_SEND_SQL =
+  'select private.mark_send_started($1::uuid, $2::uuid, $3::uuid)::text as marked';
 export const RECORD_SEND_SQL =
   'select private.record_send($1::uuid, $2::uuid, $3::uuid, $4, $5) as recorded';
 export const RECORD_FAILURE_SQL =
@@ -237,6 +247,9 @@ export const sqlMessagingStore = (tx: SqlTx, orgId: string): MessagingStore => (
     }
     return r.token_version;
   },
+  markSendStarted: async (messageId, claimId) => {
+    one(await tx.query(MARK_SEND_SQL, [orgId, messageId, claimId]));
+  },
   recordSend: async (messageId, claimId, provider, providerMessageId) => {
     const r = one(
       await tx.query<{ recorded: unknown }>(RECORD_SEND_SQL, [
@@ -299,9 +312,9 @@ export const deterministicDbError = (err: unknown): boolean =>
   DETERMINISTIC_SQLSTATES.includes(sqlStateOf(err) ?? '');
 
 /**
- * What a rotate_link_for_send refusal means: `claim_lost` (TRACE_GUARD: message not claimed), `invitation_closed`
- * (TRACE_GUARD: invitation_closed), or `other` (any other error: the database). Reads only the function's own constant
- * guard texts; the error is never logged.
+ * What a rotate_link_for_send or mark_send_started refusal means: `claim_lost` (TRACE_GUARD: message not claimed),
+ * `invitation_closed` (TRACE_GUARD: invitation_closed), or `other` (any other error: the database). Reads only the
+ * functions' own constant guard texts; the error is never logged.
  */
 export const rotateErrorKind = (err: unknown): 'claim_lost' | 'invitation_closed' | 'other' => {
   if (sqlStateOf(err) !== '42501') return 'other';

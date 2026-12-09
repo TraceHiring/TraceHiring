@@ -20,6 +20,11 @@
 --     key); it still never fires on token_version or link_token_hash (R3-1).
 -- (e) A cancelled drive cancels its planned messages (§4); closing plans and cancels nothing (R5-6).
 -- (f) message_events_unmatched keeps the bounce kind, so a reconciled bounce is applied exactly as a matched one.
+-- (g) M2 FIX M2-REV-4 (docs/reviews/M2.md): the 15-minute reclaim is bounded. `reclaims` counts the times a stale queued
+--     row was found; the 8th ends it failed `unknown`. `send_claim_id` is the claim under which a provider call may
+--     have started (set by rotate_link_for_send or mark_send_started right before the call; cleared by
+--     record_send_failure, which records that call's outcome): a stale claim that carries it ends failed `timeout`
+--     (the provider may have accepted it; the recruiter resends) instead of a second link and email.
 
 -- ---------------------------------------------------------------------------------------------
 -- message_templates (R2-14, R5-32): library org, migration only, immutable. No app-role grant: the worker and the api read
@@ -110,6 +115,8 @@ create table public.outbound_messages (
   provider text null check (provider is null or provider ~ '^[a-z][a-z0-9_]{1,31}$'),
   provider_message_id text null check (provider_message_id is null or provider_message_id ~ '^[!-~]{1,255}$'),
   attempts smallint not null default 0 check (attempts between 0 and 8),
+  reclaims smallint not null default 0 check (reclaims between 0 and 8),
+  send_claim_id uuid null,
   last_error_code text null check (last_error_code is null or last_error_code in ('bad_recipient', 'provider_rejected',
     'provider_unavailable', 'throttled', 'render_failed', 'crypto_unavailable', 'invitation_closed', 'timeout', 'unknown')),
   queued_at timestamptz null,
@@ -143,7 +150,8 @@ as $$
 $$;
 revoke execute on function private.message_status_rank(text) from public, anon, authenticated, service_role;
 
--- Guard (I-M2-6): identity frozen; status forward only by rank; cancelled only from planned; a reclaim keeps queued.
+-- Guard (I-M2-6): identity frozen; status forward only by rank; cancelled only from planned; a reclaim keeps queued;
+-- attempts and reclaims only grow.
 create function private.outbound_messages_guard()
 returns trigger
 language plpgsql
@@ -174,6 +182,9 @@ begin
   end if;
   if new.attempts < old.attempts then
     raise exception 'TRACE_GUARD: attempts only grow' using errcode = '42501';
+  end if;
+  if new.reclaims < old.reclaims then
+    raise exception 'TRACE_GUARD: reclaims only grow' using errcode = '42501';
   end if;
   return new;
 end
@@ -434,9 +445,14 @@ begin
   if p_limit is null or p_limit not between 1 and 1000 then
     raise exception 'TRACE_BAD_INPUT: the claim limit is 1 to 1000' using errcode = '22023';
   end if;
+  -- A stale queued row (lead decision g, M2-REV-4): its claim's provider call may have been accepted (send_claim_id is
+  -- that claim) → failed `timeout`, never a second link or email; its 8th stale find → failed `unknown`; otherwise a
+  -- new claim and reclaims + 1. Only the rows left queued are returned (and enqueued).
   return query
   with due as (
-    select m.org_id, m.id, m.status
+    select m.org_id, m.id, m.status,
+      m.status = 'queued' and m.send_claim_id is not null and m.send_claim_id = m.claim_id as maybe_sent,
+      m.status = 'queued' and m.reclaims + 1 >= 8 as exhausted
     from public.outbound_messages as m
     where ((m.status = 'planned' and m.scheduled_for <= v_now)
            or (m.status = 'queued' and m.queued_at < v_now - interval '15 minutes'))
@@ -444,12 +460,19 @@ begin
     order by m.scheduled_for, m.id
     limit p_limit
     for update skip locked
+  ), moved as (
+    update public.outbound_messages as m
+    set status = case when due.maybe_sent or due.exhausted then 'failed' else 'queued' end,
+      last_error_code = case when due.maybe_sent then 'timeout' when due.exhausted then 'unknown'
+                             else m.last_error_code end,
+      reclaims = case when due.status = 'queued' then least(m.reclaims + 1, 8) else m.reclaims end,
+      queued_at = case when due.maybe_sent or due.exhausted then m.queued_at else v_now end,
+      claim_id = case when due.maybe_sent or due.exhausted then m.claim_id else gen_random_uuid() end
+    from due
+    where m.org_id = due.org_id and m.id = due.id
+    returning m.org_id, m.id, m.claim_id, m.status, due.status as was
   )
-  update public.outbound_messages as m
-  set status = 'queued', queued_at = v_now, claim_id = gen_random_uuid()
-  from due
-  where m.org_id = due.org_id and m.id = due.id
-  returning m.org_id, m.id, m.claim_id, due.status = 'queued';
+  select moved.org_id, moved.id, moved.claim_id, moved.was = 'queued' from moved where moved.status = 'queued';
 end
 $$;
 revoke execute on function private.claim_due_messages(timestamptz, int) from public, anon, authenticated, service_role;
@@ -572,7 +595,8 @@ revoke execute on function private.message_send_context(uuid, uuid, uuid) from p
 grant execute on function private.message_send_context(uuid, uuid, uuid) to trace_messaging_worker;
 
 -- rotate_link_for_send (R2-4, R3-6): the consumer's fresh token hash for a claimed invite or reschedule message; the
--- invitation's token_version + 1 (the guard's messaging-worker branch, R5-12 (1)). Returns the new token version.
+-- invitation's token_version + 1 (the guard's messaging-worker branch, R5-12 (1)). Returns the new token version. The
+-- consumer calls it right before the provider call, so it also marks that call (send_claim_id, lead decision g).
 create function private.rotate_link_for_send(p_org uuid, p_message uuid, p_claim uuid, p_new_hash text)
 returns int
 language plpgsql
@@ -603,6 +627,8 @@ begin
   update public.invitations as i set link_token_hash = p_new_hash, token_version = i.token_version + 1
   where i.org_id = p_org and i.id = v_inv
   returning i.token_version into v_version;
+  -- Lead decision (g): the provider call follows; a reclaim of this claim before its outcome is recorded fails the row.
+  update public.outbound_messages as m set send_claim_id = p_claim where m.org_id = p_org and m.id = p_message;
   perform private.audit(p_org, 'invitation.link_rotated', 'invitations', v_inv,
     jsonb_build_object('message_id', p_message, 'token_version', v_version), null, 'system');
   return v_version;
@@ -611,6 +637,29 @@ $$;
 revoke execute on function private.rotate_link_for_send(uuid, uuid, uuid, text) from public, anon, authenticated,
   service_role;
 grant execute on function private.rotate_link_for_send(uuid, uuid, uuid, text) to trace_messaging_worker;
+
+-- mark_send_started (lead decision g, M2-REV-4): a message with no link (a reminder) marks its provider call under the
+-- claim right before it, as rotate_link_for_send does for a link. Refuses a claim that no longer holds.
+create function private.mark_send_started(p_org uuid, p_message uuid, p_claim uuid)
+returns void
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+begin
+  perform private.messaging_worker_check(p_org);
+  perform 1 from public.outbound_messages as m
+  where m.org_id = p_org and m.id = p_message and m.status = 'queued' and m.claim_id = p_claim
+  for update;
+  if not found then
+    raise exception 'TRACE_GUARD: message not claimed' using errcode = '42501';
+  end if;
+  update public.outbound_messages as m set send_claim_id = p_claim where m.org_id = p_org and m.id = p_message;
+end
+$$;
+revoke execute on function private.mark_send_started(uuid, uuid, uuid) from public, anon, authenticated, service_role;
+grant execute on function private.mark_send_started(uuid, uuid, uuid) to trace_messaging_worker;
 
 -- apply_message_event: one provider event on a known message (R2-15 ranks): stored once (unique provider event id), then
 -- the status moves forward only. A transient bounce or a delay is stored and moves nothing. No grant.
@@ -708,7 +757,7 @@ grant execute on function private.record_send(uuid, uuid, uuid, text, text) to t
 
 -- Lead decision (a): a failed attempt under the claim. Transient: attempts + 1, the row stays queued for the Queue's
 -- retry; final (a permanent error, or the 8th attempt): failed with the code. Returns the resulting status, or null when
--- the claim no longer holds.
+-- the claim no longer holds. The outcome is known, so the provider-call mark is cleared (lead decision g).
 create function private.record_send_failure(p_org uuid, p_message uuid, p_claim uuid, p_error_code text,
   p_final boolean)
 returns text
@@ -727,7 +776,7 @@ begin
     raise exception 'TRACE_BAD_INPUT: an error code from the list and a final flag' using errcode = '22023';
   end if;
   update public.outbound_messages as m
-  set attempts = least(m.attempts + 1, 8), last_error_code = p_error_code,
+  set attempts = least(m.attempts + 1, 8), last_error_code = p_error_code, send_claim_id = null,
     status = case when p_final or m.attempts + 1 >= 8 then 'failed' else 'queued' end
   where m.org_id = p_org and m.id = p_message and m.status = 'queued' and m.claim_id = p_claim
   returning m.status into v_status;
