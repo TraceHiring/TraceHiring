@@ -294,7 +294,7 @@ alter table public.message_events_unmatched enable row level security;
 
 -- ---------------------------------------------------------------------------------------------
 -- The planner (R3-1, R4-2, M2-13; lead decisions d and e). AFTER INSERT and AFTER UPDATE OF slot_id, status,
--- invite_resend_no on invitations; a no-op for D1 rows (drive_id null, R2-16). Keys:
+-- invite_resend_no, adult_self_declared on invitations; a no-op for D1 rows (drive_id null, R2-16). Keys:
 --   invite      `${invitation_id}:invite:${invite_resend_no}`
 --   reminder    `${invitation_id}:reminder:${plan_no}:${scheduled_for epoch}`
 --   reschedule  `${invitation_id}:reschedule:${reschedule_event_id}`
@@ -390,8 +390,11 @@ begin
 end
 $$;
 revoke execute on function private.plan_messages() from public, anon, authenticated, service_role;
--- The name sorts after invitations_reschedule_event, so the event row exists when the planner runs.
-create trigger invitations_schedule_messages after insert or update of slot_id, status, invite_resend_no
+-- The name sorts after invitations_reschedule_event, so the event row exists when the planner runs. M2-REV-2:
+-- adult_self_declared is listed because the guard sets status := 'blocked_age' from it (rule 9) and a column trigger
+-- fires only for columns named in the SET list; a declareAdult naming only the answer still cancels the plan.
+create trigger invitations_schedule_messages
+  after insert or update of slot_id, status, invite_resend_no, adult_self_declared
   on public.invitations for each row execute function private.plan_messages();
 alter table public.invitations enable always trigger invitations_schedule_messages;
 

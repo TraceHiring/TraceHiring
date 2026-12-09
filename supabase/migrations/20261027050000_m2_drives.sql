@@ -1242,7 +1242,10 @@ end
 $$;
 revoke execute on function private.invitations_reschedule_event() from public, anon, authenticated, service_role;
 
-create trigger invitations_book after insert or update of slot_id, status on public.invitations
+-- M2-REV-2: adult_self_declared is in the column list because the guard sets status := 'blocked_age' from it (rule 9),
+-- and a column trigger fires only for columns named in the SET list: a declareAdult that names only the answer must
+-- still release the minor's seat.
+create trigger invitations_book after insert or update of slot_id, status, adult_self_declared on public.invitations
   for each row execute function private.invitations_book();
 create trigger invitations_reschedule_event after update of slot_id on public.invitations
   for each row execute function private.invitations_reschedule_event();
