@@ -139,7 +139,7 @@ const bindingsOf = (text: string): Map<string, number> => {
   }
   for (const m of text.matchAll(/(private\.\w+)\(([^()]*)\)/g)) {
     (m[2] ?? '').split(', ').forEach((a, i) => {
-      const p = /^\$(\d+)(?:::[\w[\]]+)?$/.exec(a);
+      const p = /^\$(\d+)(?:::[\w[\]]+)*$/.exec(a);
       if (p !== null) put(`${m[1] ?? ''}#${String(i + 1)}`, Number(p[1]));
     });
   }
@@ -392,7 +392,7 @@ describe('trace_api statements receive their parameters in the documented order 
 
   it('the binding parser reads each form, and refuses one name bound to two placeholders', () => {
     const map = bindingsOf(
-      "update t set a = $3, b = $1 where org_id = $1 and s::text = any ($4::text[]) and c < $3 and x = private.f('k', $2::uuid)",
+      "update t set a = $3, b = $1 where org_id = $1 and s::text = any ($4::text[]) and c < $3 and x = private.f('k', $2::uuid, $5::text::timestamptz)",
     );
     expect(Object.fromEntries(map)).toEqual({
       a: 3,
@@ -401,6 +401,7 @@ describe('trace_api statements receive their parameters in the documented order 
       's any': 4,
       c: 3,
       'private.f#2': 2,
+      'private.f#3': 5,
     });
     expect(Object.fromEntries(bindingsOf('insert into t (a, b) values ($2, $1)'))).toEqual({
       'insert:a': 2,

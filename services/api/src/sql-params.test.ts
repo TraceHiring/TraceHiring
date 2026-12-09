@@ -1,4 +1,5 @@
-// A bound parameter is never cast straight to json/jsonb in the api's SQL (static, on the real production sources).
+// A bound parameter is never cast straight to json/jsonb, nor to a date/time type, in the api's SQL (static, on the
+// real production sources).
 // postgres.js describes a statement first and serialises a parameter the server reports as json/jsonb with
 // JSON.stringify, even with `fetch_types: false`: a value the code already JSON-encoded is then encoded twice and
 // reaches Postgres as a JSON string (`cannot extract elements from a scalar`). That broke every library reference read
@@ -43,5 +44,40 @@ describe('SQL parameters (postgres.js double JSON encoding)', () => {
     expect(DIRECT_JSON_CAST.test('jsonb_array_elements_text($3::jsonb)')).toBe(true);
     expect(DIRECT_JSON_CAST.test('select $1 :: json')).toBe(true);
     expect(DIRECT_JSON_CAST.test('jsonb_array_elements_text($3::text::jsonb)')).toBe(false);
+  });
+});
+
+/**
+ * `$5::timestamptz`, `$1 :: date`, `$2::timestamp with time zone` and the like: a parameter cast straight to a date or
+ * time type. postgres.js then serialises the bound text with `new Date(x).toISOString()` (types 1082, 1114, 1184),
+ * which cuts a microsecond cursor to milliseconds: a keyset `(created_at, id) > ($5, $6)` re-admits every row of a
+ * microsecond tie group, and the drive invitation list repeated page 1 for 100 pages (AT-M2-01). The pattern is
+ * `$n::text::timestamptz`: a text parameter reaches Postgres exactly as the code bound it.
+ */
+const DIRECT_TIME_CAST = /\$\d+\s*::\s*(?:timestamptz|timestamp|date|timetz|time)\b/i;
+
+describe('SQL parameters (postgres.js date serialiser truncates microseconds)', () => {
+  it('no production SQL casts a bound parameter straight to a date or time type', () => {
+    const hits = production.flatMap(([path, text]) =>
+      text
+        .split(/\r?\n/)
+        .map((line, i) => ({ line, i }))
+        .filter(({ line }) => DIRECT_TIME_CAST.test(line))
+        .map(({ i }) => `${path}:${String(i + 1)}`),
+    );
+    expect(hits).toEqual([]);
+  });
+
+  it('the guard catches the broken forms and lets the text form through', () => {
+    expect(DIRECT_TIME_CAST.test('drive_invitations($4::uuid, $5::timestamptz, $6::uuid)')).toBe(
+      true,
+    );
+    expect(DIRECT_TIME_CAST.test('set started_at = $4 :: TIMESTAMPTZ')).toBe(true);
+    expect(DIRECT_TIME_CAST.test('where day = $2::date')).toBe(true);
+    expect(DIRECT_TIME_CAST.test('$3::timestamp with time zone')).toBe(true);
+    expect(DIRECT_TIME_CAST.test('$1::time')).toBe(true);
+    expect(DIRECT_TIME_CAST.test('drive_invitations($5::text::timestamptz, $6::uuid)')).toBe(false);
+    expect(DIRECT_TIME_CAST.test('claim_due_messages(null::timestamptz, $1::int)')).toBe(false);
+    expect(DIRECT_TIME_CAST.test('$1::text, $2::uuid')).toBe(false);
   });
 });

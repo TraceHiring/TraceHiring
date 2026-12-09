@@ -4,6 +4,7 @@
 // for the trace_api connection (the SQL itself runs against the local stack in the lead's E2E).
 import { describe, expect, it } from 'vitest';
 import type { ApiDb, SqlParam } from '../candidate/api-db.js';
+import { wireValue } from '../candidate/postgres-bind.test-helpers.js';
 import { OrgError } from '../tests/org-context.js';
 import { STANDARD, STRICT, callerOf } from '../tests/tests.test-helpers.js';
 import { referenceFromApiDb } from './reference.js';
@@ -109,5 +110,7 @@ describe('referenceFromApiDb', () => {
     });
     expect(seen[1]?.params.slice(5)).toEqual([row.created_at, row.library_item_version_id, 20]);
     expect(seen[1]?.text).toContain('private.library_browse(');
+    // postgres.js serialises by the described type: the microsecond cursor must reach Postgres whole (AT-M2-01).
+    expect(wireValue(seen[1]?.text ?? '', 6, row.created_at)).toBe(row.created_at);
   });
 });

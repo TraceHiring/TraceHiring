@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { callerOf, ORG } from '../bank/a2a.test-helpers.js';
 import type { ApiDb } from '../candidate/api-db.js';
+import { wireValue } from '../candidate/postgres-bind.test-helpers.js';
 import { OrgError } from '../tests/org-context.js';
 import { cardsOf, libraryFromApiDb } from './source.js';
 
@@ -43,6 +44,8 @@ describe('libraryFromApiDb', () => {
       limit: 51,
     });
     expect(seen[0]?.text).toContain('private.library_browse(');
+    // postgres.js serialises by the described type: the microsecond cursor must reach Postgres whole (AT-M2-01).
+    expect(wireValue(seen[0]?.text ?? '', 8, after.createdAt)).toBe(after.createdAt);
     expect(seen[0]?.params).toEqual([
       caller.userId,
       'aal1',
