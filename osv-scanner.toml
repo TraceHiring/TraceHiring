@@ -24,3 +24,11 @@ reason = "cross-spawn 7.0.6 via eslint at lint time only, Windows batch-file spa
 id = "GHSA-m6qr-m48x-3xhh"
 ignoreUntil = 2026-12-13T00:00:00Z
 reason = "cross-spawn 7.0.6 via eslint at lint time only, Windows batch-file spawning, never untrusted input, never shipped; 7.1.0 passes the release-age rule on 2026-12-12."
+
+# - cross-spawn 7.0.6 (GHSA-w3gc-668g-rf8f high, seen 2026-12-08): command injection on Windows when the command is
+#   not a plain program name or path; same reach as above (eslint at lint time only). Patched in 7.1.1 (published
+#   2026-11-28 23:09 UTC), which also passes the two-week rule on 2026-12-12: the override must then be 7.1.1.
+[[IgnoredVulns]]
+id = "GHSA-w3gc-668g-rf8f"
+ignoreUntil = 2026-12-13T00:00:00Z
+reason = "cross-spawn 7.0.6 via eslint at lint time only, never untrusted input, never shipped; the fix 7.1.1 passes the release-age rule on 2026-12-12."
