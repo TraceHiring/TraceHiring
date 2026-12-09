@@ -473,7 +473,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(66);
+select plan(75);
 -- public.results_page(p_test, p_after, p_limit): SECURITY INVOKER (staff RLS applies), quality only (rule 1), in D1's
 -- score-first order (services/api/src/modules/reports/results.ts: score desc, pending last, then newest submit, then
 -- report id asc), keyset pages strictly after {score, submittedAt, reportId}.
@@ -741,6 +741,48 @@ select matches(pg_temp.try(format($$select * from public.results_page(%L, null, 
 reset role;
 select pg_temp.api(pg_temp.id('A'));
 select matches(pg_temp.try(format($$select * from public.results_page(%L, null, 10)$$, pg_temp.id('rp_test'))), '^42501 permission denied', 'trace_api cannot call results_page (the api reads it as the signed-in staff user)');
+-- ===== M2-REV-11: R5-44's equality on a 500-row fixture =====
+-- Test rv (org A, workspace A1): 500 submitted sessions through the real roles. Row n has score (m * 37) mod 101 and is
+-- pending (no card) when m is a multiple of 25, where m = n except n = 71, 141, ... (n mod 70 = 1, 7 rows): those take
+-- the previous row's m, so they tie it exactly (score, submit time; scored ties and one pending tie). Every other submit
+-- time is distinct at the millisecond (m * 1013 ms). The reference order is computed from the raw tables with a plain
+-- ORDER BY (score desc, pending last, submit time at the millisecond desc, report id asc), not from results_page.
+select pg_temp.pooltv('rv', pg_temp.id('A'), pg_temp.id('A1'));
+select pg_temp.rs('v' || g.n, 'rv', '2026-10-20 12:00:00+00'::timestamptz + interval '1 millisecond' * (g.m * 1013),
+  case when g.m % 25 = 0 then null else (g.m * 37) % 101 end)
+from (select n, n - case when n % 70 = 1 and n > 1 then 1 else 0 end as m from generate_series(1, 500) as n) as g
+order by g.n;
+select pg_temp.op();
+create table pg_temp.rv_ref as
+  select array_agg(r.id order by q.score desc nulls last, date_trunc('milliseconds', s.submitted_at) desc, r.id) as ids
+  from public.reports as r
+  join public.sessions as s on s.org_id = r.org_id and s.id = r.session_id
+  left join public.quality_cards as q on q.org_id = r.org_id and q.id = r.quality_card_id
+  where s.test_id = pg_temp.id('rv_test') and s.state = 'submitted';
+grant select on pg_temp.rv_ref to public;
+select is((select count(*)::int || '|' || count(distinct date_trunc('milliseconds', s.submitted_at))::int || '|' || count(*) filter (where q.id is null)::int
+  from public.reports as r join public.sessions as s on s.id = r.session_id left join public.quality_cards as q on q.id = r.quality_card_id
+  where s.test_id = pg_temp.id('rv_test')), '500|493|21', 'M2-REV-11: the fixture holds 500 reports, 493 distinct milliseconds (7 exact ties) and 21 pending');
+select is((select cardinality(ids) from pg_temp.rv_ref), 500, 'M2-REV-11: the reference order covers every report');
+select pg_temp.u('owner');
+select is(pg_temp.page(pg_temp.id('rv_test'), null, 200), (select ids[1:200] from pg_temp.rv_ref), 'M2-REV-11: the first page of 200 is the top 200 of the reference order');
+select is((select ids from pg_temp.walk(pg_temp.id('rv_test'), 200)), (select ids from pg_temp.rv_ref), 'M2-REV-11, R5-44: pages of 200 concatenate to the reference ORDER BY');
+select is((select ids from pg_temp.walk(pg_temp.id('rv_test'), 73)), (select ids from pg_temp.rv_ref), 'M2-REV-11, R5-44: pages of 73 concatenate to the reference ORDER BY');
+select is((select pages || '|' || biggest from pg_temp.walk(pg_temp.id('rv_test'), 200)), '3|200', 'M2-REV-11: 500 rows in pages of 200 are 3 pages, none larger than the limit');
+select is((select ids from pg_temp.walk(pg_temp.id('rv_test'), 41)), (select ids from pg_temp.rv_ref), 'M2-REV-11, R5-44: pages of 41 (13 pages) concatenate to the reference ORDER BY');
+select is(pg_temp.walk_ms(pg_temp.id('rv_test'), 50), (select ids from pg_temp.rv_ref), 'M2-REV-11, DB-5: pages of 50 with a cursor cut to the millisecond concatenate to the reference ORDER BY');
+-- A page boundary inside each exact tie: the cursor at the first member returns the next three reference rows.
+select is((
+  with ref as (select u.id, u.n from pg_temp.rv_ref as v, unnest(v.ids) with ordinality as u(id, n)),
+  rw as (select ref.n, ref.id, q.score, s.submitted_at from ref
+    join public.reports as r on r.id = ref.id join public.sessions as s on s.id = r.session_id
+    left join public.quality_cards as q on q.id = r.quality_card_id),
+  ties as (select a.n from rw as a join rw as b on b.n = a.n + 1 and b.score is not distinct from a.score
+    and date_trunc('milliseconds', b.submitted_at) = date_trunc('milliseconds', a.submitted_at))
+  select (count(*) filter (where pg_temp.page(pg_temp.id('rv_test'),
+      jsonb_build_object('score', a.score, 'submittedAt', a.submitted_at, 'reportId', a.id), 3)
+      = (select v.ids[a.n + 1:a.n + 3] from pg_temp.rv_ref as v)))::text || '|' || count(*)::text
+  from rw as a join ties as t on t.n = a.n), '7|7', 'M2-REV-11, R5-44: with the page boundary inside each of the 7 exact ties, the next page is the next reference rows');
 select pg_temp.op();
 select * from finish();
 rollback;
