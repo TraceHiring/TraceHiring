@@ -36,8 +36,8 @@ export const SQL = {
   insertSession:
     'insert into public.sessions (id, org_id, test_version_id, ruleset_version_id, invitation_id, consent_id, state, ' +
     'submit_kind, adult_confirmed_at_start, started_at, server_deadline_at, submitted_at, mirror_seq, receipt_ref) ' +
-    'values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, $7, $8, true, $9::timestamptz, ' +
-    '$10::timestamptz, $11::timestamptz, $12::int, $13) on conflict do nothing',
+    'values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, $7, $8, true, $9::text::timestamptz, ' +
+    '$10::text::timestamptz, $11::text::timestamptz, $12::int, $13) on conflict do nothing',
   session:
     'select id::text as id, invitation_id::text as invitation_id, mirror_seq::int as mirror_seq ' +
     'from public.sessions where org_id = $1::uuid and id = $2::uuid',
@@ -65,7 +65,7 @@ export const SQL = {
   insertResponses:
     'insert into public.responses (org_id, session_id, session_item_id, answer_kind, final_text, final_choice, ' +
     'answer_sha256, final_seq, submitted_at) select $1::uuid, $2::uuid, x.session_item_id, x.answer_kind, ' +
-    'x.final_text, x.final_choice, x.answer_sha256, x.final_seq, $3::timestamptz from jsonb_to_recordset($4::text::jsonb) ' +
+    'x.final_text, x.final_choice, x.answer_sha256, x.final_seq, $3::text::timestamptz from jsonb_to_recordset($4::text::jsonb) ' +
     'as x(session_item_id uuid, answer_kind text, final_text text, final_choice text, answer_sha256 text, ' +
     'final_seq int) on conflict do nothing',
   insertMedia:
@@ -78,7 +78,7 @@ export const SQL = {
     "and status <> 'submitted'",
   insertKey:
     'insert into public.idempotency_keys (org_id, scope, key, result_ref, expires_at) ' +
-    "values ($1::uuid, 'session_mirror', $2, $3, $4::timestamptz + interval '90 days') on conflict do nothing",
+    "values ($1::uuid, 'session_mirror', $2, $3, $4::text::timestamptz + interval '90 days') on conflict do nothing",
 } as const;
 
 export interface InvitationLock {
