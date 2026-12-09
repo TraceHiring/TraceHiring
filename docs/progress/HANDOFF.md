@@ -1,4 +1,28 @@
-# HANDOFF — 2026-12-08 19:00 IST (M2 BUILD 4 part 2: both streams reviewed and staged on `m2/b4-merge`; stopped on request)
+# HANDOFF — 2026-12-09 21:30 IST (M2 BUILD 4 part 3: paging root cause fixed on `m2/b4-cursor-fix`, NOT reviewed)
+> **Update 2026-12-09 (newest; supersedes "Next step" below where they differ):** handoff a509757 pushed.
+> (1) **GHSA-w3gc-668g-rf8f** (cross-spawn, high): dated ignore until 2026-12-13 in `pnpm-workspace.yaml` +
+> `osv-scanner.toml` on m1 `62726be` (pushed) and cherry-picked to `m2/b4-merge` = **`2c8bb94`** (pushed); `pnpm audit
+> --audit-level high` exit 0. On/after 2026-12-12 override `cross-spawn: 7.1.1` (not 7.1.0) and delete all three ignores.
+> CI dispatch 48066261783 on `1ace22e`: everything else green (static, rls, migrations, e2e-local on Linux).
+> (2) **The 100-page failure is a PRODUCT bug, not the harness:** postgres.js (`openApiDb`, `prepare: false`) describes
+> params, gets type 1184 for `$N::timestamptz` and serialises the bound string with `new Date(x).toISOString()`
+> (postgres@3.4.9 `src/types.js:29-31`), cutting µs to ms; bulk-upload invitations share one `created_at = now()`, so the
+> keyset `(created_at, id) > (cursor)` re-admits the tie group and page 1 repeats (the recruiter "Next page" on any drive
+> with > 100 invitations from one ingest is broken the same way). **Fix: `m2/b4-cursor-fix` = `d363941`** (pushed;
+> worktree `agent-a97ce1fe9886ac5ad`; base `2c8bb94`): `c7f5f33` red tests (guard in `services/api/src/sql-params.test.ts`
+> against bare `$N::timestamptz|date|time…`; behavioural tests via the real postgres.js serializer in drives/backend,
+> library/source, templates/reference), `d363941` `$N::text::timestamptz` at drives/backend.ts:65, library/source.ts:39,
+> templates/reference.ts:76, candidate/store.ts:204,205,209, webhooks/ses.ts:120; snapshot + pgTAP copies updated (plan
+> stays 56; pgTAP NOT run: docker was down); api 911, drift 28 green. workers/jobs bindings left (ms values, not cursors).
+> **Founder answers 2026-12-09:** fix this paging bug in BUILD 4 (tests first, Opus review, re-review) — done up to the
+> review; and when BUILD 4 is done (m2/integration fast-forwarded, #16 green) the lead **starts the M2 REVIEW chat itself**.
+> (3) Docker: the `docker-desktop` WSL distro stayed Stopped after Docker Desktop started; `wsl -d docker-desktop -e true`
+> started it; then `supabase start -x …` (RESUME-PROMPT §3) was launched (result not read at the stop: check `docker ps`).
+> **Next (in order):** (a) Opus first review of `2c8bb94..d363941` (database + security focus: every binding, the guard's
+> coverage, jobs left as is), fix round if needed, confirming re-review; (b) in m2-integration `git switch m2/b4-merge`,
+> `git merge --no-ff m2/b4-cursor-fix`; (c) `pnpm test:rls` (pgTAP copies changed); (d) `node scripts/e2e-local.mjs
+> --test-scheduled` (expect 20 list pages, green, `finished: true`) and `node scripts/e2e-local.mjs` (AT-M2-28);
+> (e) then old "Next step" 3 (N-1 Workers Paid note only; the page-cap item is solved by the fix), 4, 5.
 Reason for stopping: the founder asked to finish the current step and stop (5-hour window ~35%). BUILD 4 is **in
 progress, not done**. Everything is committed and pushed; `m2/integration` has **not** moved (still `fa78ab2`).
 Start from `docs/progress/RESUME-PROMPT.md` §4 on **`m1/integration`** (worktree `.claude/worktrees/m1-integration`);

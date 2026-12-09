@@ -8,7 +8,10 @@ earlier chats is available or needed. Updated 2026-10-12 12:35 IST: M0b spec app
   the 9 non-negotiable product rules (a violation is a blocking bug) and the engineering rules.
 - Build: milestones M0a → M13 in `docs/build-order.md`. Each milestone goes SPEC → BUILD → REVIEW → FIX → CLOSE
   (`docs/AUTOPILOT.md` §2, exactly ONE phase per session).
-- **Update 2026-12-08 19:00 IST (newest), M2 BUILD 4 part 2 stopped on request:** both streams reviewed and fixed,
+- **Update 2026-12-09 21:30 IST (newest), M2 BUILD 4 part 3:** the list failure was a product bug (postgres.js cuts µs
+  cursor timestamps to ms); fix `m2/b4-cursor-fix` `d363941` awaits its Opus review; `m2/b4-merge` `2c8bb94` (with the
+  GHSA-w3gc ignore). Next: HANDOFF top block "Next (in order)" (a)-(e); the lead starts M2 REVIEW after BUILD 4.
+- **Update 2026-12-08 19:00 IST, M2 BUILD 4 part 2 stopped on request:** both streams reviewed and fixed,
   staged on `m2/b4-merge` `e1c7087` (pushed); `m2/integration` still `fa78ab2`. AT-M2-01 local gate met (442 s) but
   the spec is red on a 100-page list cap; CI security red on GHSA-w3gc-668g-rf8f. Next: HANDOFF "Next step" 1-5.
 - **Update 2026-11-28 23:05 IST, M2 BUILD 3 = Wave 2 DONE (merged locally):** local `m2/integration` `e139b64`
