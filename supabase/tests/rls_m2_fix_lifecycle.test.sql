@@ -705,7 +705,7 @@ select is((select count(*)::int from unnest(array['authenticated', 'trace_api', 
 -- The deadlock of two concurrent opposite moves needs two sessions on committed rows; it is proven by a rolled-back
 -- two-session probe (see the stream A report) and by the lead's scripts/test-concurrency-local.mjs R2-22 race. Here: the
 -- guard takes the lock (pinned), and opposite moves, staff and self-reschedule, still book exactly one seat each.
-select ok(pg_get_functiondef('private.invitations_guard()'::regprocedure) ~ 'new\.plan_no := old\.plan_no \+ 1;\s+(--[^\n]*\s+)*perform 1 from public\.slots as s\s+where s\.org_id = new\.org_id and s\.id in \(old\.slot_id, new\.slot_id\)\s+order by s\.id\s+for update;', 'M2-FIX-N1: the guard locks the old and new slot in id order (FOR UPDATE) when the slot changes');
+select ok(pg_get_functiondef('private.invitations_guard()'::regprocedure) ~ 'new\.plan_no := old\.plan_no \+ 1;\s+(--[^\n]*\s+)*perform 1 from public\.slots as s\s+where s\.org_id = new\.org_id and s\.drive_id = new\.drive_id\s+and s\.id in \(old\.slot_id, new\.slot_id\)\s+order by s\.id\s+for update;', 'M2-FIX-N1: the guard locks the old and new slot of the invitation''s own drive in id order (FOR UPDATE) when the slot changes (A-review sec F2: no lock on another drive''s slot before authorization)');
 select pg_temp.dinv('n1', 'ds', 's1', 'c18');
 select pg_temp.dinv('n2', 'ds', 's2', 'c19');
 create table pg_temp.n1_before as select pg_temp.booked('s1') as b1, pg_temp.booked('s2') as b2;

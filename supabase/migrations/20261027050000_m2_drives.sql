@@ -940,8 +940,11 @@ begin
     -- the target slot; without this, two opposite moves (s1 -> s2 and s2 -> s1) each key-share their own target and
     -- then deadlock on invitations_book's id-ordered FOR UPDATE. FOR UPDATE (not NO KEY UPDATE) so that a concurrent
     -- FK check waits here instead of slipping in. Covers the staff move, reschedule_invitation and self_reschedule.
+    -- Only the invitation's own drive's slots (A-review sec F2): this runs before the role checks, so a slot of another
+    -- drive or workspace is never locked on behalf of a caller who is refused below (the FK refuses that move anyway).
     perform 1 from public.slots as s
-    where s.org_id = new.org_id and s.id in (old.slot_id, new.slot_id)
+    where s.org_id = new.org_id and s.drive_id = new.drive_id
+      and s.id in (old.slot_id, new.slot_id)
     order by s.id
     for update;
   end if;
