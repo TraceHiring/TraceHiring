@@ -56,28 +56,64 @@ describe('SQL parameters (postgres.js double JSON encoding)', () => {
  */
 const DIRECT_TIME_CAST = /\$\d+\s*::\s*(?:timestamptz|timestamp|date|timetz|time)\b/i;
 
+/** True when `line` casts a bound parameter straight to a date or time type (the guard below). */
+const castsParamToTime = (line: string): boolean => DIRECT_TIME_CAST.test(line);
+
 describe('SQL parameters (postgres.js date serialiser truncates microseconds)', () => {
   it('no production SQL casts a bound parameter straight to a date or time type', () => {
     const hits = production.flatMap(([path, text]) =>
       text
         .split(/\r?\n/)
         .map((line, i) => ({ line, i }))
-        .filter(({ line }) => DIRECT_TIME_CAST.test(line))
+        .filter(({ line }) => castsParamToTime(line))
         .map(({ i }) => `${path}:${String(i + 1)}`),
     );
     expect(hits).toEqual([]);
   });
 
-  it('the guard catches the broken forms and lets the text form through', () => {
-    expect(DIRECT_TIME_CAST.test('drive_invitations($4::uuid, $5::timestamptz, $6::uuid)')).toBe(
-      true,
-    );
-    expect(DIRECT_TIME_CAST.test('set started_at = $4 :: TIMESTAMPTZ')).toBe(true);
-    expect(DIRECT_TIME_CAST.test('where day = $2::date')).toBe(true);
-    expect(DIRECT_TIME_CAST.test('$3::timestamp with time zone')).toBe(true);
-    expect(DIRECT_TIME_CAST.test('$1::time')).toBe(true);
-    expect(DIRECT_TIME_CAST.test('drive_invitations($5::text::timestamptz, $6::uuid)')).toBe(false);
-    expect(DIRECT_TIME_CAST.test('claim_due_messages(null::timestamptz, $1::int)')).toBe(false);
-    expect(DIRECT_TIME_CAST.test('$1::text, $2::uuid')).toBe(false);
+  it('the guard catches every form that types the parameter as a date or time (CF-DB-3)', () => {
+    for (const broken of [
+      'drive_invitations($4::uuid, $5::timestamptz, $6::uuid)',
+      'set started_at = $4 :: TIMESTAMPTZ',
+      'where day = $2::date',
+      '$3::timestamp with time zone',
+      '$3::timestamp(6) without time zone',
+      '$1::time',
+      '$1::time with time zone',
+      '$1::timetz',
+      'cast($5 as timestamptz)',
+      'CAST ( $5 AS timestamp with time zone )',
+      'cast($5 as date)',
+      'cast($5 as time)',
+      'cast(($5) as timestamptz)',
+      'values (($5)::timestamptz)',
+      'values ( ( $5 ) ) :: timestamptz',
+      '$5::pg_catalog.timestamptz',
+      '$5 :: pg_catalog . timestamptz',
+      '$5::"timestamptz"',
+      '$5::pg_catalog."timestamptz"',
+      '$5::timestamptz[]',
+      '$5::_timestamptz',
+      'cast($5 as timestamptz[])',
+    ]) {
+      expect(castsParamToTime(broken), broken).toBe(true);
+    }
+  });
+
+  it('the guard lets the text form and casts on other values through', () => {
+    for (const fine of [
+      'drive_invitations($5::text::timestamptz, $6::uuid)',
+      '$5 :: text :: timestamptz',
+      '($5::text)::timestamptz',
+      'cast($5 as text)::timestamptz',
+      'cast(cast($5 as text) as timestamptz)',
+      'claim_due_messages(null::timestamptz, $1::int)',
+      'lower($1)::date',
+      '$1::text, $2::uuid',
+      '$1::daterange',
+      "$4::text::timestamptz + interval '90 days'",
+    ]) {
+      expect(castsParamToTime(fine), fine).toBe(false);
+    }
   });
 });
