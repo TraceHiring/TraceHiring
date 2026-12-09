@@ -1,91 +1,85 @@
-# HANDOFF — 2026-12-10 00:15 IST (M2 REVIEW DONE: PASS WITH CONDITIONS; next: M2 FIX in a fresh chat)
-Reason for stopping: phase done (M2 REVIEW, one AUTOPILOT §2 phase per session). Max plan, 5-hour window ~57%,
-context ~65%. Session: side session started by the M2 BUILD 4 chat (founder ask 2026-12-09).
+# HANDOFF — 2026-12-10 01:45 IST (M2 FIX part 1: all streams built + first-reviewed; fix rounds running)
+Reason for stopping: lead context ~75% (hand off before auto-compaction). Max plan, 5-hour window ~20-25% (reset
+05:50 IST). Session: side session started by the M2 REVIEW chat. Phase **M2 FIX** continues in the next chat.
 
 ## Where we are (verified this chat)
-- **M2 · REVIEW = DONE.** `docs/reviews/M2.md` committed on `m2/integration` = **`f9010f3`** (on `784054a`; pushed).
-  Verdict **PASS WITH CONDITIONS**: no Critical/High; **9 Mediums M2-REV-1..9, all owner M2 FIX**; 16 Lows
-  M2-REV-10..25 with owners. BASE `5cc9f5a` (merge-base with `trace/m1/integration`), 212 commits, 338 files.
-- Gates on `784054a`: full serial `pnpm verify` **exit 0** (7 m 5 s; 7,806 package tests; scripts 2,952 passed / 2
-  platform skips; test:rls 64 files, catalog 153, rls 4544; build + checks OK); audit 1 low (3 dated ignores);
-  gitleaks clean; G10/G11 clean. CI #16 run 48369812704 (`784054a`) green; run **48376484242** (`f9010f3`, docs only)
-  was in progress at handoff: read it first. AT-M2-01 evidence: Linux CI 48360182918 on code-identical `69edceb`.
-- **M1:** FIX done → CLOSE founder-gated. `m1/integration` = this handoff commit (on `44ca504`).
-- **Next phase: M2 FIX** — fresh session; fix M2-REV-1..9, one commit per finding, each with a regression test
-  (AUTOPILOT §2 FIX); Opus fix writers for M2-REV-1, -2, -4, -5 (candidate data, sends); then a confirming Opus
-  re-review. Lows marked "M2 FIX" in the review may ride along. **M3a BUILD 1 still must not run alongside it**
-  (same local DB).
+- Verify-first OK at 00:15: m1 `f11f477`, m2 `f9010f3`, d1 `2055494`, main `da5380d`; clean; CI 48376484242 (#16,
+  `f9010f3`) green; docker `supabase_db_trace` healthy; `pnpm -s verify:fast` exit 0 (380 s) on `f9010f3`.
+- **Staging branch `m2/fix-merge`** (checked out in worktree `.claude/worktrees/m2-integration`; `m2/integration`
+  itself is NOT checked out anywhere now and still = `f9010f3`). Lead commits on it: `a96dca1` (M2-REV-15, spec rev 6
+  §1.9 row R6-1), `7793dbc` (spec R6-2 + §3.4 cell: `invite_upload_errors` held-only delete). Nothing merged yet.
+- **Four writer streams**, each in its own agent worktree, cut from `f9010f3`, one commit per finding, test first:
+| Stream | Branch (tip at handoff) | Worktree `.claude/worktrees/…` | Findings | State |
+| --- | --- | --- | --- | --- |
+| A lifecycle (Opus) | `m2/fix-lifecycle` `4c07df0` | `agent-a3e878c2183caf330` | REV-2, -9, -1, -17, -20, **M2-FIX-N1** (new: opposite-reschedule deadlock) | 3 first reviews PASS WITH FINDINGS; **fix round 1 running** |
+| B send (Opus) | `m2/fix-send` `74fd25f`+ | `agent-af9bdb7debd9cbaec` | REV-4, -19, -5, -22 | 2 first reviews PASS WITH FINDINGS; **fix round 1 running** (items 1-7) |
+| C tests (Sonnet) | `m2/fix-tests` `db1bd44` | `agent-ab5149741af4d01ce` | REV-3, -6, -7, -8, -11, -16, -25 | 2 first reviews + **fix round 1 DONE**; needs confirming re-review |
+| D edge (Opus) | `m2/fix-edge` `d06c5e9` | `agent-af710de2cc2187338` | REV-10, -12, -13, -14 | 3 first reviews PASS WITH FINDINGS; **fix round 1 running** |
+- All plans, briefs, pre-flight facts, writer reports, every review and the lead's running log are in the side-session
+  notes folder (outside the repo, this machine only):
+  `C:\Users\artra\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_07e40742-d51c-4805-b191-bba22d2344d8\`
+  — `m2-fix-plan.md` (ownership, lead decisions), `m2-fix-preflight.md`, `m2-fix-writer-protocol.md`,
+  `m2-fix-{A,B,C,D}-report.md` (each gets a "Fix round 1" section), `m2-fix-{A,B,C,D}-review-*.md`,
+  `m2-fix-lead-status.md`, `m2-fix-D-library-test.patch`.
 
-## Paused: D1 (founder, 2026-10-22 paused; 2026-11-27 stays paused, not closed)
-- `trace/d1/integration` = `2055494`; tag `cp/d1-12` = `2cc6df5`; `trace/main` = `da5380d`. Nothing from M1/M2 is
-  committed to `d1/integration` or `main`. D1 waits only for founder actions (`d1/integration`
-  `docs/milestones/D1-summary.md` §6): staging test-user password reset, then the AT-D2 capture; then its CLOSE merge.
-- **No staging dispatch from M1/M2 without the founder's approval in chat.** A `ci` dispatch on an `m2/**` ref skips
-  `deploy-staging` and `e2e-staging` (`.github/workflows/ci.yml:211`, `:398`).
-- M1 and M2 merge to `main` only after the D1 CLOSE and with the founder's go-ahead. Workers Paid (OPEN-8a) "not yet".
+## Lead decisions this chat
+- Migrations are provisional (spec R5-3): FIX edits `20261027050000_m2_drives.sql` / `..060000_m2_messaging.sql`
+  **in place**, at the newest definition, per-function ownership (A vs B). No new migration files.
+- REV-2 fixed in the DB (both AFTER triggers also fire on `adult_self_declared`). REV-20 fixed (re-plan), not accepted.
+- REV-5 conservative: `timeout` = may-have-sent, no auto retry, no second rotate; staff see "may have been delivered".
+- REV-10: align api with binding spec (savepoint maps only the guard's live-grant 42501 to "not expired").
+- Specs/docs/floors/db-types are lead-only; writers propose spec text in their reports.
 
-## Done this chat (verified)
-| Ref | What |
-| --- | --- |
-| verify-first | `git fetch trace` OK; m1 `44ca504`, m2 `784054a`, d1 `2055494`, main `da5380d` matched; docker `supabase_db_trace` healthy; CI 48369812704 green |
-| gates | `pnpm install --frozen-lockfile` OK; full serial `pnpm verify` on `784054a` exit 0 (numbers above) |
-| reviewers | 5 Opus first reviewers, read-only (A server security, B edge/apps/CI, C database, D spec + rules + H1 table, E reliability + test health); 1 Opus adversarial verifier with rolled-back DB probes (`begin … rollback` only) |
-| `f9010f3` (m2) | `docs/reviews/M2.md`: gates, exit gate (all MET), 25 findings, deferred-item opinions, R1–R15, founder section |
-
-## M2 FIX list (from `docs/reviews/M2.md`; read the file, it has file:line, proof and fix for each)
-- **M2-REV-1** cancelled drive still plans/sends on staff resend or move; DB `self_reschedule` lacks the drive check.
-- **M2-REV-2** self-declared minor (api declareAdult sets only `adult_self_declared`) keeps the slot seat and planned
-  messages: `invitations_book` / `invitations_schedule_messages` are `AFTER UPDATE OF slot_id, status` and do not see
-  the guard's `status := 'blocked_age'` (probe-proven). Rule 9 holds (no entry, no email).
-- **M2-REV-3** pgTAP: lagging-mirror sessions row blocks revoke/expire (guard clause never reached by any test).
-- **M2-REV-4** reclaim never counts attempts (cap it; fake-clock test). **M2-REV-5** SES timeout after send retried as
-  `provider_unavailable` → duplicate email + dead first link; fix spec E17 text.
-- **M2-REV-6** `candidate_contacts` RLS cells (I reviewer/hm/b_admin denied, S/I admin allowed). **M2-REV-7** other
-  §3.4 matrix cells (candidates, reschedule_events, invite_uploads/errors, drives/slots). **M2-REV-8** R2-22
-  two-connection races (phone duplicate, opposite reschedules). **M2-REV-9** blocked_age/expired release seat and
-  cancel planned messages (pgTAP).
-- Lows owned by M2 FIX: -10 markExpired (lead's call: align with spec + map 42501), -11 results_page 500-row db-test,
-  -12 contracts `time()` pgTimeInRange (+CF-R-2), -13 SNS cert path pin + topic check before verify, -14 shared DOB/age
-  pattern, -15, -16, -17, -19, -20 (decision), -22, -25 optional. M3a: -18. M8: -21, -23. CLOSE: -24 summary refresh.
-
-## Deferred (opinions in `docs/reviews/M2.md`)
-DB-H-2 → M8 (before real SES); DB-H-3 → M8; **DB-H-6 Medium → M8** before the SES webhook goes live; W2M-2 N-1 Nit;
-owed pgTAP: only declareAdult had a gap (= M2-REV-2); CF-DB-4 → M3a; CF-R-1 → M3a; CF-R-2 → M2-REV-12.
-
-## In flight at handoff
-- No agent, workflow or local run active. No uncommitted work in `m1-integration` or `m2-integration`.
-  No `.claude/allow-red`. CI run 48376484242 (#16, `f9010f3`) may still be running.
+## Review findings sent to fix rounds (details in the review files)
+- **A:** db F1 Medium REV-20 re-plan times out on big drives (5.7 s/2,000 inv under 8 s timeout) → move off request
+  path; db F2 reminder lost on key collision; db F3 lock invitations in `drives_cancel_messages`; sec F1 GUARD_TEXTS
+  409; sec F2 slot-lock drive filter; tests for blocked_age re-plan and closed-drive refusals.
+- **B:** same-claim redelivery still rotates+sends (both reviewers, Medium) → `send already started` guard; staff UI
+  `deliveryUncertain` + resend confirmation (sec Medium; touches `contracts-m2` status hunk + recruiter drives UI);
+  `provider_bad_response`→`timeout`, distinct exhausted code; late `record_send` on failed/timeout; missing pgTAP;
+  item 7: `rotate_link_for_send` requires a scheduled drive (from A sec F3).
+- **D:** library test patch + comment (api suite red until applied); SNS cache keyed on normalized href + capped
+  (Medium); 503 on transient cert fetch; UTC-instant bounds in `pgTimeInRange`; refine other time schemas
+  (results/drives cursors, contracts-tenancy expires_at); more markExpired pgTAP; db-test of real savepoint (or owed);
+  `ages?` pattern.
 
 ## Next step (in order)
-1. **M2 FIX** (fresh chat, lead): read `docs/reviews/M2.md` in full; pre-flight (AUTOPILOT §2 efficiency rules);
-   fix M2-REV-1..9 test first (migrations are lead-only: M2-REV-1/2 touch `20261027050000_m2_drives.sql` /
-   `..060000_m2_messaging.sql` — provisional timestamps, edit in place per R5-3 or add a new provisional migration;
-   decide and record); confirming Opus re-review; full serial verify; CI on #16.
-2. **On/after 2026-12-12:** override `cross-spawn: 7.1.1` and delete the three cross-spawn ignores
-   (`pnpm-workspace.yaml` auditConfig + `osv-scanner.toml`), on m1 and m2 alike. **On/after 2026-12-14:** move the
-   `minimatch@^11` pin to 11.0.10 and delete the GHSA-3924 entry. Both expire in CI on 2026-12-13 / 2026-12-15.
-3. After FIX → CLOSE (founder-gated, after D1 CLOSE and M1 CLOSE): M3a BUILD 1 in its own chat.
+1. Wait for / check the A, B, D "Fix round 1" sections (branch tips via `git branch --list "m2/fix-*" -v`). If a
+   writer died mid-round, start a fresh Opus fix writer in that same worktree with the review files as its brief.
+2. **Confirming Opus re-reviews** (one agent may cover two streams, separate verdicts): C fix round (`578543b..db1bd44`),
+   then A, B, D fix rounds. Fix anything Blocking/Medium test first; Lows may be recorded with an owner.
+3. Lead merges into `m2/fix-merge` with `--no-ff`, order **A, B, D, C** (A+B both edit 060000/consumer/store/fakes in
+   separate hunks; `git merge-tree` showed A∪B clean before the fix rounds). Then lead items:
+   - `supabase/tests/rls-min-count`: raise by the reported deltas (C 96, A 65+, B 26+, D +1+; recount from the run).
+   - `rls_roles.test.sql:198` add `trace_messaging_worker` → `mark_send_started`; `rls_m2_candidate_denied`
+     `m2_functions()` add `private.mark_send_started` (+ any new fn from fix rounds).
+   - db-types regen (B's new `outbound_messages` columns `reclaims`, `send_claim_id`; any contract column).
+   - Spec rows R6-3… (E17 from B report; REV-10 markExpired row from D/spec review; REV-20 + Q2/Q3; §4/E24 closed and
+     draft drives; R2-22 "not every slot deadlock is gone" + org_keys race owed; REV-8 phone race serialized by the
+     tests-row lock, not `:834`).
+   - `docs/reviews/M2.md`: append a "FIX addendum" (each REV → commit, new M2-FIX-N1, deferred items with owners:
+     REV-18 M3a, REV-21/23 M8, sec F4 claim throttling → M2-REV-21, REV-24 CLOSE).
+4. Lead runs `pnpm test:rls` (resets DB; includes `scripts/test-concurrency-local.mjs`: the new opposite-reschedule
+   race must be green with A's N1 and was expected red without it), the jobs db-test, then full serial `pnpm verify`.
+5. Push `m2/fix-merge`, open nothing new: fast-forward `m2/integration` to it only after verify green, push, CI green
+   on TraceHiring/TraceHiring#16. Do not tag `m2-reviewed`, do not merge into `main`, do not start M3a BUILD 1.
 
-## Decisions made this chat
-- BASE for the M2 REVIEW = `5cc9f5a` (merge-base with `trace/m1/integration`), recorded in the review header.
-- C-1 (High from the database reviewer) lowered to Medium M2-REV-6 after the probe showed a correct policy.
-- markExpired: align the api with the binding spec rows (M2-REV-10), FIX may instead add a spec row.
-
-## Founder items
-- Unchanged: D1 actions above, OPEN-8a (Workers Paid; also needed for batch 50 in real sends), Q-M2-1…4, F-2…F-5,
-  `jobs_messaging_login` Hyperdrive config, M3a rows F-M3a-1..6 on `m3a/spec`. No new founder item from the REVIEW.
-- Speed-up options (founder asked 2026-12-09; not discussed yet): see the previous handoff `44ca504` "Founder items"
-  (verify-fast diffs against `main`; vitest worker count; `claude-stop-gate.sh` hash bug).
+## Unchanged
+- D1 paused (`trace/d1/integration` `2055494`); M1 FIX done → CLOSE founder-gated; M2 CLOSE after D1 and M1 CLOSEs.
+- **On/after 2026-12-12:** override `cross-spawn: 7.1.1`, delete the three cross-spawn ignores (m1 and m2). **On/after
+  2026-12-14:** `minimatch@^11` → 11.0.10, delete GHSA-3924 entry. They expire in CI 2026-12-13 / 2026-12-15.
+- Founder items unchanged (D1 actions, OPEN-8a, Q-M2-1…4, F-2…F-5, Hyperdrive config, F-M3a-1..6). No new one.
 
 ## Gotchas
-- Worktree guard: one plain git command per call; no `git -C`, `$(...)`, loops or chained git in one command.
-  `gitleaks git ...` with a redirect is refused by the guard; run it plain.
-- `e2e-local.mjs` and `test:rls` RESET the local database; only the lead runs them; no agent psql during them.
-- AT-M2-01 local timing needs an idle machine; Linux CI is the reference.
-- Docker Desktop stale-socket crash: move `%LOCALAPPDATA%\Docker\run` and `docker-secrets-engine` aside (timestamped).
-- `gh api` paths: no leading slash in Git Bash.
+- Writers' pgTAP runs created the `pgtap` extension inside each rolled-back transaction (the shared DB has none
+  installed outside `supabase test db`).
+- `scripts/test-concurrency-local.mjs` COMMITS `org-conc-*` data and claims every due message: lead only, quiet DB.
+- A's jobs db-test `messaging-stages.db.test.ts` is red (`c.drive_status does not exist`) until the edited 060000 is
+  applied by the lead's reset.
+- Worktree guard: one plain git command per call; `cd` into a notes folder moves the session cwd out of git.
+- `e2e-local.mjs` / `test:rls` reset the DB: no agent psql during them.
 
 ## Verify first
-`git fetch trace` · `git log --oneline -3 m1/integration` · `git rev-parse --short trace/m2/integration` (`f9010f3`) ·
-`git rev-parse --short trace/d1/integration` (`2055494`) · `git rev-parse --short trace/main` (`da5380d`) ·
-`gh run view 48376484242 --repo TraceHiring/TraceHiring` · `git status` (both worktrees) · `docker ps` · `pnpm -s verify:fast`
+`git fetch trace` · `git branch --list "m2/fix-*" -v` · `git log --oneline -3 m2/fix-merge` (`7793dbc`) ·
+`git rev-parse --short m2/integration` (`f9010f3`) · `git status` (m1-integration, m2-integration) · `docker ps` ·
+read `m2-fix-lead-status.md` and the four reports' "Fix round 1" sections in the notes folder.

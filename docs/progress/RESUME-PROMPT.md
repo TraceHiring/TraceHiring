@@ -8,7 +8,11 @@ earlier chats is available or needed. Updated 2026-10-12 12:35 IST: M0b spec app
   the 9 non-negotiable product rules (a violation is a blocking bug) and the engineering rules.
 - Build: milestones M0a → M13 in `docs/build-order.md`. Each milestone goes SPEC → BUILD → REVIEW → FIX → CLOSE
   (`docs/AUTOPILOT.md` §2, exactly ONE phase per session).
-- **Update 2026-12-10 00:15 IST (newest), M2 REVIEW DONE:** `docs/reviews/M2.md` on `m2/integration` `f9010f3`,
+- **Update 2026-12-10 01:45 IST (newest), M2 FIX part 1:** four fix streams built from `f9010f3` (A `m2/fix-lifecycle`, B
+  `m2/fix-send`, C `m2/fix-tests`, D `m2/fix-edge`), all first-reviewed (PASS WITH FINDINGS); fix rounds 1 for A/B/D running
+  at handoff; lead spec rows on staging `m2/fix-merge` `7793dbc`. Next: **M2 FIX part 2** in a fresh chat (HANDOFF "Next step":
+  confirming re-reviews, merge A,B,D,C into `m2/fix-merge`, lead items, test:rls + full verify, ff `m2/integration`, CI #16).
+- **Update 2026-12-10 00:15 IST, M2 REVIEW DONE:** `docs/reviews/M2.md` on `m2/integration` `f9010f3`,
   **PASS WITH CONDITIONS** (0 Critical/High; 9 Mediums M2-REV-1..9 owned by M2 FIX; 16 Lows). Next: **M2 FIX** in a
   fresh chat (fix each Medium test first, confirming Opus re-review); HANDOFF "Next step". M3a BUILD 1 not alongside it.
 - **Update 2026-12-09 23:45 IST, M2 BUILD 4 DONE:** `m2/integration` `784054a` (cursor fix + fix round
