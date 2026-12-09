@@ -4,6 +4,7 @@
 // `Date`, which would drop the microseconds and skip or repeat rows. PostgREST compares the quoted text as timestamptz.
 import { decodePageCursor, encodePageCursor, PageCursor } from '@trace/shared/contracts/m1';
 import { orgFail, type Query } from './org-context.js';
+import { pgTimeInRange } from './pg-time.js';
 
 /** One page of every M1 list (the contracts' PAGE_SIZE). */
 export const PAGE_SIZE = 50;
@@ -48,8 +49,12 @@ export const pageOf = <R extends { id: string; created_at: string }>(
   return { rows: kept, nextCursor: encodePageCursor(keyset.data) };
 };
 
-/** The keyset of a `cursor` query value; absent is the first page, anything decodePageCursor refuses is 400. */
+/**
+ * The keyset of a `cursor` query value; absent is the first page, anything decodePageCursor refuses is 400, and so is
+ * a time Postgres would refuse (year 0000, an offset beyond ±15:59), which the library browse binds as text (CF-SEC-1).
+ */
 export const cursorOf = (text: string | undefined): PageCursor | null => {
   if (text === undefined) return null;
-  return decodePageCursor(text) ?? orgFail('bad_request');
+  const cursor = decodePageCursor(text);
+  return cursor !== null && pgTimeInRange(cursor.createdAt) ? cursor : orgFail('bad_request');
 };
