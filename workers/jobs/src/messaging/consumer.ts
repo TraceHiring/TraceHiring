@@ -533,7 +533,11 @@ export const createMessagesConsumer =
         try {
           outcome = await settleOne(raw, deps);
         } catch {
-          // ack()/retry() threw: the platform redelivers an unsettled message.
+          // ack()/retry() threw (M2-REV-22). This is not rethrown: Cloudflare Queues acknowledges every message not
+          // settled explicitly once queue() resolves, so this one is not redelivered. Nothing is lost: the row is
+          // still `queued` (or already recorded), and the 15-minute reclaim retries it (up to about 15 minutes late,
+          // bounded by the reclaim cap, M2-REV-4). Rethrowing would only trade that delay for a failed invocation and a
+          // redelivery that, after an ack() that threw, finds the claim settled and acks as claim_lost.
           outcome = 'unsettled';
         }
         const bucket = outcomeBucket(outcome);
