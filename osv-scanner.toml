@@ -32,3 +32,13 @@ reason = "cross-spawn 7.0.6 via eslint at lint time only, Windows batch-file spa
 id = "GHSA-w3gc-668g-rf8f"
 ignoreUntil = 2026-12-13T00:00:00Z
 reason = "cross-spawn 7.0.6 via eslint at lint time only, never untrusted input, never shipped; the fix 7.1.1 passes the release-age rule on 2026-12-12."
+
+# - minimatch 11.0.9 (GHSA-3924-r96c-gp9w low, published 2026-12-04, seen in CI 2026-12-09): a proto key bypasses the
+#   cache-key weighting of minimatch's shared matcher cache. Only @typescript-eslint/typescript-estree uses it, at lint
+#   time, on repository paths; never shipped. pnpm audit --audit-level high does not report it. The fix 11.0.10
+#   (published 2026-11-30) passes the two-week rule on 2026-12-14: then move the `minimatch@^11` pin in
+#   pnpm-workspace.yaml to 11.0.10 and delete this entry.
+[[IgnoredVulns]]
+id = "GHSA-3924-r96c-gp9w"
+ignoreUntil = 2026-12-15T00:00:00Z
+reason = "minimatch 11.0.9 via typescript-eslint at lint time only, repository paths, never shipped; the fix 11.0.10 passes the release-age rule on 2026-12-14."
