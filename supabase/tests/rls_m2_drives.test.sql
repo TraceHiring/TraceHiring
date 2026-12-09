@@ -473,7 +473,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(72);
+select plan(80);
 -- Fixtures: ta = a published 10x pool version (workspace A1); t9 = 9x; tin = a D1-style inline version; tdr = a draft;
 -- ta2 = a newer published version of ta's test; tb = org B; tw = a 10x version in workspace A2.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
@@ -592,6 +592,22 @@ select is(pg_temp.try(format($$delete from public.drives where id = %L$$, pg_tem
 select is(pg_temp.try($$delete from public.drives where name = 'D0'$$), 'OK 1', 'D recruiter: a draft drive is deleted');
 select pg_temp.u('reviewer');
 select is(pg_temp.try('delete from public.drives'), 'OK 0', 'D reviewer: nothing');
+-- M2-REV-7: the remaining §3.4 cells. The admin owns a draft drive (da); everyone else tries to change or delete it.
+select pg_temp.u('admin');
+select is(pg_temp.ins('ta', 'open_window', 'draft'), 'OK 1', 'M2-REV-7 I admin: a draft drive');
+select pg_temp.op();
+insert into pg_temp.ids select 'da', id from public.drives where created_by = pg_temp.id('admin');
+select pg_temp.u('hm');
+select is(pg_temp.try(format($$update public.drives set name = 'HM' where id = %L$$, pg_temp.id('da'))), 'OK 0', 'M2-REV-7 U hiring manager: nothing');
+select is(pg_temp.try(format($$delete from public.drives where id = %L$$, pg_temp.id('da'))), 'OK 0', 'M2-REV-7 D hiring manager: nothing');
+select pg_temp.u('b_admin');
+select is(pg_temp.try(format($$update public.drives set name = 'B' where id = %L$$, pg_temp.id('da'))), 'OK 0', 'M2-REV-7 U org B admin: nothing of org A');
+select is(pg_temp.try(format($$delete from public.drives where id = %L$$, pg_temp.id('da'))), 'OK 0', 'M2-REV-7 D org B admin: nothing of org A');
+select pg_temp.u('ws_recruiter');
+select is(pg_temp.try(format($$delete from public.drives where id = %L$$, pg_temp.id('da'))), 'OK 0', 'M2-REV-7 D ws_recruiter: another workspace''s draft drive is not deleted (fence)');
+select pg_temp.u('admin');
+select is(pg_temp.try(format($$update public.drives set name = 'Admin' where id = %L$$, pg_temp.id('da'))), 'OK 1', 'M2-REV-7 U admin: its own draft drive');
+select is(pg_temp.try(format($$delete from public.drives where id = %L$$, pg_temp.id('da'))), 'OK 1', 'M2-REV-7 D admin: a draft drive is deleted');
 
 -- ===== Audit and other roles =====
 select pg_temp.op();

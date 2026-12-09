@@ -473,7 +473,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(36);
+select plan(59);
 -- Fixtures: ta = a 10x version (A1); drive ds (scheduled mode) with s1 (+48 h, capacity 2) and s2 (+72 h, capacity 5);
 -- drive dd (draft); drive dw (open window, workspace A2 test).
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
@@ -551,6 +551,52 @@ select pg_temp.u('reviewer');
 select matches(pg_temp.ingest('u1', jsonb_build_array(pg_temp.r(9, 'p9'))), '^42501', 'ingest reviewer: refused');
 select pg_temp.u('b_admin');
 select matches(pg_temp.ingest('u1', jsonb_build_array(pg_temp.r(9, 'p9'))), '^42501', 'ingest org B: refused');
+
+-- ===== M2-REV-7: the remaining §3.4 cells of invite_uploads and invite_upload_errors =====
+-- invite_uploads: S, I (admin allowed; hiring manager and org B denied), U (cancel).
+select pg_temp.u('admin');
+select is((select count(*)::int from public.invite_uploads), 1, 'M2-REV-7 S admin: the org''s upload');
+select pg_temp.u('hm');
+select is((select count(*)::int from public.invite_uploads), 0, 'M2-REV-7 S hiring manager: nothing');
+select pg_temp.u('b_admin');
+select is((select count(*)::int from public.invite_uploads), 0, 'M2-REV-7 S org B admin: nothing of org A''s');
+select matches(pg_temp.try(format($$insert into public.invite_uploads (org_id, drive_id, file_sha256, rows_total) values (%L, %L, %L, 9)$$, pg_temp.id('A'), pg_temp.id('ds'), repeat('b', 64))), '^42501', 'M2-REV-7 I org B admin: refused for org A''s drive');
+select pg_temp.u('hm');
+select matches(pg_temp.try(format($$insert into public.invite_uploads (org_id, drive_id, file_sha256, rows_total) values (%L, %L, %L, 9)$$, pg_temp.id('A'), pg_temp.id('ds'), repeat('b', 64))), '^42501', 'M2-REV-7 I hiring manager: refused');
+select matches(pg_temp.try(format($$update public.invite_uploads set status = 'cancelled' where id = %L$$, pg_temp.id('u1'))), '^OK 0', 'M2-REV-7 U hiring manager: cannot cancel (the row is invisible)');
+select pg_temp.u('admin');
+select is(pg_temp.try(format($$insert into public.invite_uploads (org_id, drive_id, file_sha256, rows_total) values (%L, %L, %L, 9)$$, pg_temp.id('A'), pg_temp.id('ds'), repeat('b', 64))), 'OK 1', 'M2-REV-7 I admin: an upload for a scheduled drive');
+select pg_temp.op();
+insert into pg_temp.ids select 'u2', id from public.invite_uploads where file_sha256 = repeat('b', 64);
+select pg_temp.u('admin');
+select is(pg_temp.try(format($$update public.invite_uploads set status = 'cancelled' where id = %L$$, pg_temp.id('u2'))), 'OK 1', 'M2-REV-7 U admin: open -> cancelled');
+-- invite_upload_errors on the open upload u1: S, direct I (allowed for staff, denied for the rest), direct D (held rows only).
+select is((select count(*)::int from public.invite_upload_errors), 4, 'M2-REV-7 S admin: the four error rows of u1');
+select pg_temp.u('hm');
+select is((select count(*)::int from public.invite_upload_errors), 0, 'M2-REV-7 S hiring manager: no error rows');
+select pg_temp.u('b_admin');
+select is((select count(*)::int from public.invite_upload_errors), 0, 'M2-REV-7 S org B admin: none of org A''s error rows');
+select pg_temp.u('recruiter');
+select is(pg_temp.try(format($$insert into public.invite_upload_errors (org_id, upload_id, row_no, reason) values (%L, %L, 60, 'invalid_phone')$$, pg_temp.id('A'), pg_temp.id('u1'))), 'OK 1', 'M2-REV-7 I recruiter: a direct error row on an open upload');
+select pg_temp.u('admin');
+select is(pg_temp.try(format($$insert into public.invite_upload_errors (org_id, upload_id, row_no, reason, held) values (%L, %L, 61, 'phone_shared', true)$$, pg_temp.id('A'), pg_temp.id('u1'))), 'OK 1', 'M2-REV-7 I admin: a direct held row on an open upload');
+select pg_temp.u('reviewer');
+select matches(pg_temp.try(format($$insert into public.invite_upload_errors (org_id, upload_id, row_no, reason) values (%L, %L, 62, 'invalid_phone')$$, pg_temp.id('A'), pg_temp.id('u1'))), '^42501', 'M2-REV-7 I reviewer: refused');
+select pg_temp.u('hm');
+select matches(pg_temp.try(format($$insert into public.invite_upload_errors (org_id, upload_id, row_no, reason) values (%L, %L, 62, 'invalid_phone')$$, pg_temp.id('A'), pg_temp.id('u1'))), '^42501', 'M2-REV-7 I hiring manager: refused');
+select pg_temp.u('ws_recruiter');
+select matches(pg_temp.try(format($$insert into public.invite_upload_errors (org_id, upload_id, row_no, reason) values (%L, %L, 62, 'invalid_phone')$$, pg_temp.id('A'), pg_temp.id('u1'))), '^42501', 'M2-REV-7 I ws_recruiter: refused outside its workspace');
+select pg_temp.u('b_admin');
+select matches(pg_temp.try(format($$insert into public.invite_upload_errors (org_id, upload_id, row_no, reason) values (%L, %L, 62, 'invalid_phone')$$, pg_temp.id('A'), pg_temp.id('u1'))), '^42501', 'M2-REV-7 I org B admin: refused for org A''s upload');
+select is(pg_temp.try(format($$delete from public.invite_upload_errors where upload_id = %L and row_no = 61$$, pg_temp.id('u1'))), 'OK 0', 'M2-REV-7 D org B admin: the held row is out of reach');
+select pg_temp.u('hm');
+select is(pg_temp.try(format($$delete from public.invite_upload_errors where upload_id = %L and row_no = 61$$, pg_temp.id('u1'))), 'OK 0', 'M2-REV-7 D hiring manager: the held row is out of reach');
+select pg_temp.u('ws_recruiter');
+select is(pg_temp.try(format($$delete from public.invite_upload_errors where upload_id = %L and row_no = 61$$, pg_temp.id('u1'))), 'OK 0', 'M2-REV-7 D ws_recruiter: the held row is outside its workspace');
+select pg_temp.u('recruiter');
+select is(pg_temp.try(format($$delete from public.invite_upload_errors where upload_id = %L and row_no = 60$$, pg_temp.id('u1'))), 'OK 0', 'M2-REV-7 D recruiter: a final (not held) error row is never deleted');
+select matches(pg_temp.try(format($$update public.invite_upload_errors set reason = 'minor' where upload_id = %L and row_no = 60$$, pg_temp.id('u1'))), '^42501', 'M2-REV-7 U recruiter: error rows are frozen');
+select is(pg_temp.try(format($$delete from public.invite_upload_errors where upload_id = %L and row_no = 61$$, pg_temp.id('u1'))), 'OK 1', 'M2-REV-7 D recruiter: a held row is deleted (R3-4)');
 
 -- ===== Close an upload =====
 select pg_temp.u('recruiter');

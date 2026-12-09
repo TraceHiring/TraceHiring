@@ -473,7 +473,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(27);
+select plan(30);
 -- Fixtures: candidate c1 in workspace A1, c2 in A2 (org A), cb in org B.
 select pg_temp.cand('c1', pg_temp.id('A'), pg_temp.id('A1'));
 select pg_temp.cand('c2', pg_temp.id('A'), pg_temp.id('A2'));
@@ -495,6 +495,8 @@ select pg_temp.u('recruiter');
 select is((select count(*)::int from public.candidates), 3, 'S recruiter (org-wide): org A''s candidates');
 select pg_temp.u('ws_recruiter');
 select is((select count(*)::int from public.candidates), 2, 'S ws_recruiter: only workspace A2''s candidates (fence)');
+select pg_temp.u('admin');
+select is((select count(*)::int from public.candidates), 3, 'M2-REV-7 S admin: org A''s candidates');
 select pg_temp.u('reviewer');
 select is((select count(*)::int from public.candidates), 0, 'S reviewer: nothing (R2-11)');
 select pg_temp.u('hm');
@@ -513,6 +515,10 @@ select pg_temp.u('ws_recruiter');
 select matches(pg_temp.try(format($$insert into public.candidates (org_id, workspace_id, full_name_ct, key_version, contact_fingerprint) values (%L, %L, %L, 1, %L)$$, pg_temp.id('A'), pg_temp.id('A1'), pg_temp.ct('n-w1'), pg_temp.h('e-w1'))), '^42501', 'I ws_recruiter: refused outside its workspace (fence)');
 select pg_temp.u('reviewer');
 select matches(pg_temp.try(format($$insert into public.candidates (org_id, workspace_id, full_name_ct, key_version, contact_fingerprint) values (%L, %L, %L, 1, %L)$$, pg_temp.id('A'), pg_temp.id('A1'), pg_temp.ct('n-v1'), pg_temp.h('e-v1'))), '^42501', 'I reviewer: refused');
+select pg_temp.u('hm');
+select matches(pg_temp.try(format($$insert into public.candidates (org_id, workspace_id, full_name_ct, key_version, contact_fingerprint) values (%L, %L, %L, 1, %L)$$, pg_temp.id('A'), pg_temp.id('A1'), pg_temp.ct('n-h1'), pg_temp.h('e-h1'))), '^42501', 'M2-REV-7 I hiring manager: refused');
+select pg_temp.u('admin');
+select is(pg_temp.try(format($$insert into public.candidates (org_id, workspace_id, full_name_ct, key_version, contact_fingerprint) values (%L, %L, %L, 1, %L)$$, pg_temp.id('A'), pg_temp.id('A1'), pg_temp.ct('n-a1'), pg_temp.h('e-a1'))), 'OK 1', 'M2-REV-7 I admin: may insert a candidate in the org');
 select pg_temp.u('b_admin');
 select matches(pg_temp.try(format($$insert into public.candidates (org_id, workspace_id, full_name_ct, key_version, contact_fingerprint) values (%L, %L, %L, 1, %L)$$, pg_temp.id('A'), pg_temp.id('A1'), pg_temp.ct('n-b1'), pg_temp.h('e-b1'))), '^42501', 'I org B admin: refused in org A');
 
