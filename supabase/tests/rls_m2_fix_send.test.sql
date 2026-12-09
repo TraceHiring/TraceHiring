@@ -473,7 +473,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(51);
+select plan(54);
 -- Fixtures: ta = a 10x version (A1); drive ds (scheduled mode, slot s1 at +48 h with room for 40). Invitations i1 to i4
 -- (candidates c1 to c4); their invites are claimed at now(), their reminders are not due during the test.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
@@ -674,5 +674,22 @@ select pg_temp.op();
 select matches(pg_temp.rot('i16'), '^42501 TRACE_GUARD: invitation_closed', 'M2-REV-1: a claimed invite of a cancelled drive is not rotated (the consumer fails it invitation_closed, no send)');
 select is((select token_version from public.invitations where id = pg_temp.id('i16')), 1, 'M2-REV-1: the link is unchanged');
 select matches(pg_temp.mark('i17'), '^42501 TRACE_GUARD: invitation_closed', 'M2-REV-1: mark_send_started refuses the same way');
+
+-- ===== sec F2 (M2 fix review): drive_invitations says when the last link may have been delivered =====
+-- unsure(invitation): delivery_uncertain of its row in the drive list of ds, read by the owner at aal2 through trace_api.
+create function pg_temp.unsure(p_inv text) returns boolean language sql as $f$
+  select x.delivery_uncertain from private.drive_invitations(pg_temp.id('owner'), 'aal2', array['otp', 'totp'],
+    pg_temp.id('ds'), null, null, 200) as x where x.invitation_id = pg_temp.id(p_inv)
+$f$;
+grant execute on function pg_temp.unsure(text) to public;
+select pg_temp.api(pg_temp.id('A'));
+select is(pg_temp.unsure('i12')::text || '|' || pg_temp.unsure('i14') || '|' || pg_temp.unsure('i13') || '|' || pg_temp.unsure('i11') || '|' || pg_temp.unsure('i1'), 'true|true|false|false|false', 'sec F2: delivery_uncertain is true only while the latest invite or reschedule is failed timeout (reclaim or consumer), not for another code, a corrected send or a planned invite');
+-- A resend one minute later (the operator inserts its planned invite with that created_at: inside this one test
+-- transaction now() never moves, so a real resend would tie with the failed invite on created_at).
+select pg_temp.op();
+select is(pg_temp.try(format($$insert into public.outbound_messages (org_id, workspace_id, drive_id, invitation_id, template_id, channel, purpose, idempotency_key, scheduled_for, created_at) select org_id, workspace_id, drive_id, invitation_id, template_id, channel, purpose, invitation_id || ':invite:1', now(), created_at + interval '1 minute' from public.outbound_messages where id = %L$$, pg_temp.msg('i12'))), 'OK 1', 'sec F2 setup: a later resend plans a new invite for i12');
+select pg_temp.api(pg_temp.id('A'));
+select is(pg_temp.unsure('i12'), false, 'sec F2: after the resend the new planned invite is the latest; the row is no longer uncertain');
+select pg_temp.op();
 select * from finish();
 rollback;

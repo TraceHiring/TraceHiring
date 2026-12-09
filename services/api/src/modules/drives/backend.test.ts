@@ -39,6 +39,7 @@ describe('createDriveBackend', () => {
         invite_status: 'delivered',
         reminder_status: null,
         reschedule_status: null,
+        delivery_uncertain: true,
       },
     ]);
     const backend = createDriveBackend(db, null);
@@ -67,8 +68,10 @@ describe('createDriveBackend', () => {
     expect(out[0]).toMatchObject({
       createdAt: '2026-10-17T08:00:00.123456Z',
       inviteStatus: 'delivered',
+      deliveryUncertain: true,
     });
     expect(DRIVE_INVITATIONS_SQL).toContain('HH24:MI:SS.US');
+    expect(DRIVE_INVITATIONS_SQL).toContain(', delivery_uncertain from private.drive_invitations(');
   });
 
   it('a microsecond cursor reaches Postgres unchanged through postgres.js (AT-M2-01)', async () => {

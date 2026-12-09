@@ -74,6 +74,7 @@ export function invitation(n: number, patch: Partial<InvitationRow> = {}): Invit
     slotStartsAt: '2026-11-03T04:30:00.000Z',
     status: 'sent',
     delivery: { invite: 'delivered', reminder: 'planned', reschedule: null },
+    deliveryUncertain: false,
     ...patch,
   };
 }

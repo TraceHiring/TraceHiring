@@ -898,7 +898,9 @@ grant execute on function private.record_message_event(text, text, text, text, t
 -- drive_invitations (R4-5, R5-7, R5-44, R5-52 a): the drive's invitation list for the api, one page of a keyset on
 -- (created_at, id). Rows only for a viewer whose membership counts in the api org (owner, admin or recruiter of a
 -- customer org) and whose workspace fence covers the drive. Per invitation: label, status, slot, the name ciphertext for
--- the api to decrypt, hints, the person link and the latest delivery status per purpose.
+-- the api to decrypt, hints, the person link and the latest delivery status per purpose, and delivery_uncertain: the
+-- latest link-carrying message (invite or reschedule, not cancelled) is failed `timeout`, so it may have been delivered
+-- and a resend replaces a link that may work (sec F2 of the M2 fix review; staff are shown it as uncertain).
 -- ---------------------------------------------------------------------------------------------
 create function private.drive_invitations(p_viewer uuid, p_aal text, p_amr text[], p_drive uuid,
   p_after_created_at timestamptz, p_after_id uuid, p_limit int)
@@ -916,7 +918,8 @@ returns table (
   phone_hint text,
   invite_status text,
   reminder_status text,
-  reschedule_status text
+  reschedule_status text,
+  delivery_uncertain boolean
 )
 language plpgsql
 stable
@@ -941,7 +944,12 @@ begin
      order by m.scheduled_for desc, m.id desc limit 1),
     (select m.status from public.outbound_messages as m
      where m.org_id = i.org_id and m.invitation_id = i.id and m.purpose = 'reschedule' and m.status <> 'cancelled'
-     order by m.created_at desc, m.id desc limit 1)
+     order by m.created_at desc, m.id desc limit 1),
+    coalesce((select m.status = 'failed' and m.last_error_code is not distinct from 'timeout'
+     from public.outbound_messages as m
+     where m.org_id = i.org_id and m.invitation_id = i.id and m.purpose in ('invite', 'reschedule')
+       and m.status <> 'cancelled'
+     order by m.created_at desc, m.id desc limit 1), false)
   from public.drives as d
   join public.invitations as i on i.org_id = d.org_id and i.drive_id = d.id
   left join public.slots as s on s.org_id = i.org_id and s.id = i.slot_id

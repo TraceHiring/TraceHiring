@@ -135,6 +135,7 @@ const toRows = async (
         reminder: statusOf(r.reminderStatus),
         reschedule: statusOf(r.rescheduleStatus),
       },
+      deliveryUncertain: r.deliveryUncertain,
     };
   });
 };

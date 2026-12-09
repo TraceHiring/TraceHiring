@@ -241,6 +241,20 @@ describe('IngestInviteDbRow (the ingest_invite_batch row contract, M2-b header)'
 });
 
 describe('InvitationRow, reschedule and messages (§5, M2-14, R5-9)', () => {
+  it('says whether the last link-carrying message may have been delivered (sec F2 of the M2 fix review)', () => {
+    const inv = {
+      invitationId: '11111111-1111-4111-8111-111111111111',
+      label: 'Candidate 1',
+      status: 'created',
+      delivery: { invite: 'failed', reminder: null, reschedule: null },
+      deliveryUncertain: true,
+    };
+    expect(InvitationRow.parse(inv)).toEqual(inv);
+    expect(InvitationRow.safeParse({ ...inv, deliveryUncertain: undefined }).success).toBe(false);
+    expect(InvitationRow.safeParse({ ...inv, deliveryUncertain: 'yes' }).success).toBe(false);
+    expect(InvitationRow.safeParse({ ...inv, deliveryUncertain: null }).success).toBe(false);
+  });
+
   it('shows delivery status per purpose', () => {
     const inv = {
       invitationId: id(7),
@@ -250,6 +264,7 @@ describe('InvitationRow, reschedule and messages (§5, M2-14, R5-9)', () => {
       slotStartsAt: '2026-11-02T10:00:00Z',
       status: 'sent',
       delivery: { invite: 'delivered', reminder: null, reschedule: null },
+      deliveryUncertain: false,
     };
     expect(InvitationRow.parse(inv)).toEqual(inv);
     expect(InvitationRow.safeParse({ ...inv, status: 'rejected' }).success).toBe(false);
@@ -343,6 +358,7 @@ describe('drive API surface: lists with a cursor (R5-31, R5-44: keyset pages, ne
       label: 'Candidate 12',
       status: 'created',
       delivery: { invite: 'planned', reminder: null, reschedule: null },
+      deliveryUncertain: false,
     };
     const page = DriveInvitationPage.parse({ invitations: [inv], nextCursor: 'c1' });
     expect(page.invitations).toHaveLength(1);
