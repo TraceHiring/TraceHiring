@@ -9,7 +9,7 @@ import {
   RevokeNotStartedResponse,
 } from '@trace/shared/contracts/m2';
 import { describe, expect, it } from 'vitest';
-import { RestError, type Query } from '../tests/org-context.js';
+import { guardKeyOf, RestError, type Query } from '../tests/org-context.js';
 import { CryptoUnavailable } from '../candidates/org-keys.js';
 import {
   DRIVE,
@@ -327,6 +327,25 @@ describe('drive invitation actions', () => {
       expect(h.db.calls.filter((c) => c.method === 'rpc')).toEqual([]);
     },
   );
+
+  // A-review sec F1: a drive cancelled between the api's read and the write is refused by the guard; that race answers
+  // the same 409 as the pre-check, never a 404.
+  it('M2-REV-1 race: the guard text "the drive is not scheduled" on resend or move is 409 conflict', async () => {
+    const guard = () =>
+      new RestError(403, '42501', guardKeyOf('TRACE_GUARD: the drive is not scheduled'));
+    expect(guardKeyOf('TRACE_GUARD: the drive is not scheduled')).toBe('drive_state');
+    const h = await driveHarness();
+    const [, slotB] = h.seedDrive();
+    const [id] = seedInvitations(h, 1);
+    h.db.failNext('update', 'invitations', guard());
+    const resend = await h.call('POST', actionPath(String(id), 'resend'));
+    expect(resend.status).toBe(409);
+    expect(resend.json).toEqual({ error: { code: 'conflict' } });
+    h.db.failNext('rpc', 'reschedule_invitation', guard());
+    const move = await h.call('POST', actionPath(String(id), 'move'), { toSlotId: slotB });
+    expect(move.status).toBe(409);
+    expect(move.json).toEqual({ error: { code: 'conflict' } });
+  });
 
   it('M2-REV-1: revoke on a cancelled drive still works (one explicit staff action)', async () => {
     const h = await driveHarness();

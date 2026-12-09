@@ -344,6 +344,8 @@ const GUARD_TEXTS = {
   'a booked slot keeps its times': 'slot_booked',
   'a slot starts inside the drive window': 'slot_outside_window',
   'invitations need a scheduled drive': 'drive_state',
+  // M2-REV-1 (A-review sec F1): a resend or move on a drive cancelled or closed since the api read it.
+  'the drive is not scheduled': 'drive_state',
   'the upload is not open': 'upload_closed',
   'an upload moves from open only': 'upload_closed',
   'invitation not found or not movable': 'invitation_state',
