@@ -4,6 +4,7 @@
 // name paths are CryptoUnavailable. Synthetic data only.
 import { describe, expect, it } from 'vitest';
 import type { ApiDb, SqlParam } from '../candidate/api-db.js';
+import { wireValue } from '../candidate/postgres-bind.test-helpers.js';
 import { CryptoUnavailable } from '../candidates/org-keys.js';
 import { amrLiteral, createDriveBackend, DRIVE_INVITATIONS_SQL } from './backend.js';
 import { DRIVE, ORG, USER } from './drives.test-helpers.js';
@@ -68,6 +69,24 @@ describe('createDriveBackend', () => {
       inviteStatus: 'delivered',
     });
     expect(DRIVE_INVITATIONS_SQL).toContain('HH24:MI:SS.US');
+  });
+
+  it('a microsecond cursor reaches Postgres unchanged through postgres.js (AT-M2-01)', async () => {
+    // One bulk upload shares one microsecond created_at; a cursor cut to milliseconds re-admits the whole tie group
+    // (`.123456 > .123`) and the list repeats page 1. The driver serialises by the placeholder's described type.
+    const cursor = '2026-12-08T13:05:10.123456Z';
+    const { db, calls } = recordingDb();
+    await createDriveBackend(db, null).invitations(
+      ORG,
+      { userId: USER, aal: 'aal1', amr: ['otp'] },
+      DRIVE,
+      { createdAt: cursor, id: 'f2000000-0000-4000-8000-000000000000' },
+      101,
+    );
+    const call = calls[0];
+    if (call === undefined) throw new Error('expected one call');
+    expect(call.params[4]).toBe(cursor);
+    expect(wireValue(call.text, 5, cursor)).toBe(cursor);
   });
 
   it('without a key manager, keys and names are CryptoUnavailable (no plaintext path)', async () => {
