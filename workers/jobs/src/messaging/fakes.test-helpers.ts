@@ -85,6 +85,11 @@ export interface FakeInvitation {
 
 export interface FakeWorld {
   now: number;
+  /**
+   * The drive's status as rotate_link_for_send / mark_send_started read it (M2-REV-1; default scheduled). Stream B's
+   * field for those two functions only; the send context's drive status is stream A's.
+   */
+  driveStatus: 'draft' | 'scheduled' | 'closed' | 'cancelled';
   messages: Map<string, FakeMessage>;
   invitations: Map<string, FakeInvitation>;
   templates: TemplateRow[];
@@ -162,6 +167,7 @@ export const world = async (
   const mode = patch.driveMode ?? 'scheduled';
   return {
     now,
+    driveStatus: 'scheduled',
     messages: new Map(),
     invitations: new Map([
       [
@@ -372,6 +378,7 @@ export const fakeStore = (w: FakeWorld, orgId: string): MessagingStore => ({
     const inv = w.invitations.get(m.invitationId)!;
     if (!['created', 'sent', 'otp_verified'].includes(inv.status))
       throw guardError('invitation_closed');
+    if (w.driveStatus !== 'scheduled') throw guardError('invitation_closed');
     if (m.sendClaimId === claimId) throw guardError('send already started');
     if (!/^[0-9a-f]{64}$/.test(hash))
       throw Object.assign(new Error('TRACE_BAD_INPUT'), { code: '22023' });
@@ -387,6 +394,7 @@ export const fakeStore = (w: FakeWorld, orgId: string): MessagingStore => ({
       throw guardError('message not claimed');
     }
     if (leaseExpired(w, m)) throw guardError('claim lease expired');
+    if (w.driveStatus !== 'scheduled') throw guardError('invitation_closed');
     if (m.sendClaimId === claimId) throw guardError('send already started');
     m.sendClaimId = claimId;
   },

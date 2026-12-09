@@ -17,7 +17,7 @@
 //      latest link works, R2-4, R3-6); a reminder: mark_send_started. Both mark the provider call under the claim, so a
 //      reclaim of a claim whose outcome was never recorded ends it failed `timeout` instead of sending it again
 //      (M2-REV-4). A refusal for a lost claim, or for a claim whose provider call already started (a redelivery),
-//      acks without a send.
+//      acks without a send; a closed invitation or a drive no longer scheduled (M2-REV-1) fails `invitation_closed`.
 //   8. Send with idempotency key `${idempotency_key}:${claim_id}` and the message id as outboundMessageId, then
 //      record_send. false (claim lost) acks. Once the provider accepted, nothing rotates
 //      or sends again for this claim: a record_send error is retried in process (RECORD_SEND_RETRY_MS), then acked as

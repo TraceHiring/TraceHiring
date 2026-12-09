@@ -473,7 +473,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(47);
+select plan(51);
 -- Fixtures: ta = a 10x version (A1); drive ds (scheduled mode, slot s1 at +48 h with room for 40). Invitations i1 to i4
 -- (candidates c1 to c4); their invites are claimed at now(), their reminders are not due during the test.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
@@ -660,5 +660,19 @@ update public.outbound_messages set queued_at = now() - interval '16 minutes' wh
 select pg_temp.wclaim();
 select is(pg_temp.st('i15'), 'failed|timeout|8|0', 'M2-REV-4: a stale claim that is both marked and at the cap ends timeout (may have been delivered wins over never sent)');
 select is((select count(*)::int from public.audit_log where action = 'message.failed' and object_id = pg_temp.msg('i15') and actor_kind = 'system' and details ->> 'error_code' = 'timeout'), 1, 'R2-21, M2-REV-4: the worker path''s timeout failure is audited as the system with its code');
+
+-- ===== M2-REV-1 (stream A review-sec F3): no rotation or mark once the invitation's drive is not scheduled =====
+-- Drive dc (scheduled, slot dcs at +48 h): i16's invite and i17's invite are claimed, then the recruiter cancels dc.
+select pg_temp.drive('dc', 'ta', 'scheduled');
+select pg_temp.slot('dcs', 'dc', 48, 5);
+update public.drives set status = 'scheduled' where id = pg_temp.id('dc');
+select pg_temp.dinv('i' || n, 'dc', 'dcs', 'c' || n) from generate_series(16, 17) as n;
+select pg_temp.claim(now());
+select pg_temp.u('recruiter');
+select is(pg_temp.try(format($$update public.drives set status = 'cancelled' where id = %L$$, pg_temp.id('dc'))), 'OK 1', 'M2-REV-1 setup: the recruiter cancels drive dc after the claim');
+select pg_temp.op();
+select matches(pg_temp.rot('i16'), '^42501 TRACE_GUARD: invitation_closed', 'M2-REV-1: a claimed invite of a cancelled drive is not rotated (the consumer fails it invitation_closed, no send)');
+select is((select token_version from public.invitations where id = pg_temp.id('i16')), 1, 'M2-REV-1: the link is unchanged');
+select matches(pg_temp.mark('i17'), '^42501 TRACE_GUARD: invitation_closed', 'M2-REV-1: mark_send_started refuses the same way');
 select * from finish();
 rollback;
