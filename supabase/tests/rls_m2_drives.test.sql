@@ -473,7 +473,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(80);
+select plan(81);
 -- Fixtures: ta = a published 10x pool version (workspace A1); t9 = 9x; tin = a D1-style inline version; tdr = a draft;
 -- ta2 = a newer published version of ta's test; tb = org B; tw = a 10x version in workspace A2.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
@@ -643,10 +643,16 @@ select is((select status::text from public.drives where id = pg_temp.id('dc3')),
 insert into public.drives (org_id, test_id, default_test_version_id, name, mode, status, opens_at, deadline_at)
   values (pg_temp.id('A'), pg_temp.id('ta_test'), pg_temp.id('ta'), 'Drive dc4', 'open_window', 'scheduled', now() - interval '2 days', now() - interval '1 day');
 insert into pg_temp.ids select 'dc4', id from public.drives where name = 'Drive dc4';
+-- M2-REV-16: dc5 was scheduled, is past its end and was cancelled; the sweep must leave it cancelled.
+insert into public.drives (org_id, test_id, default_test_version_id, name, mode, status, opens_at, deadline_at)
+  values (pg_temp.id('A'), pg_temp.id('ta_test'), pg_temp.id('ta'), 'Drive dc5', 'open_window', 'scheduled', now() - interval '2 days', now() - interval '1 day');
+insert into pg_temp.ids select 'dc5', id from public.drives where name = 'Drive dc5';
+update public.drives set status = 'cancelled' where id = pg_temp.id('dc5');
 select pg_temp.w('trace_messaging_worker', null);
 select lives_ok($$select private.close_due_drives(null)$$, 'AT-M2-35: the worker sweeps with the real clock');
 select pg_temp.op();
 select is((select status::text from public.drives where id = pg_temp.id('dc4')) || '|' || (select status::text from public.drives where id = pg_temp.id('dc3')), 'closed|scheduled', 'AT-M2-35: only the due drive');
+select is((select status::text from public.drives where id = pg_temp.id('dc5')), 'cancelled', 'M2-REV-16, AT-M2-35: a cancelled drive past its end is untouched');
 select is((select count(*)::int from public.audit_log where action = 'drive.close' and object_id = pg_temp.id('dc4') and actor_kind = 'system'), 1, 'R2-21, R5-46: the worker''s close is audited as the system');
 select pg_temp.w('trace_messaging_worker', pg_temp.id('A'));
 select matches(pg_temp.try(format($$update public.drives set name = 'x' where id = %L$$, pg_temp.id('dc3'))), '^42501 permission denied', 'R5-46: the worker changes drives only through close_due_drives');
