@@ -473,7 +473,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(59);
+select plan(65);
 -- Fixtures: ta = a 10x version (A1); drive ds (scheduled mode; slots s1 at +48 h and s2 at +72 h with 5 seats, s3 at
 -- +50 h with 1 seat; reminders 24 h and 1 h). Candidates c1 to c20 in A1.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
@@ -700,5 +700,24 @@ select is(pg_temp.reminders('y1'), (select array[b.ts - interval '24 hours', b.t
 select is((select m.status from public.outbound_messages as m join pg_temp.before as b on b.id = m.id where b.k = 'y1_r24'), 'planned', 'M2-REV-20: the kept row is the original one, still planned');
 select is(pg_temp.plan('m2'), (select v from pg_temp.before where k = 'm2'), 'M2-REV-20: a scheduled-mode drive''s reminders (anchored to the slot) are unaffected');
 select is((select count(*)::int from unnest(array['authenticated', 'trace_api', 'trace_messaging_worker', 'trace_worker', 'trace_candidate', 'anon', 'service_role']) as r where has_function_privilege(r, 'private.drives_replan_reminders()', 'EXECUTE')) || '|' || (select (prosecdef and array_to_string(proconfig, ',') like '%search_path=%')::text from pg_catalog.pg_proc where oid = 'private.drives_replan_reminders()'::regprocedure), '0|true', 'M2-REV-20: the re-plan trigger function is a DEFINER with a pinned search_path that no app role executes');
+
+-- ===== M2-FIX-N1: slot moves lock both slots in id order before the row is written (R2-22) =====
+-- The deadlock of two concurrent opposite moves needs two sessions on committed rows; it is proven by a rolled-back
+-- two-session probe (see the stream A report) and by the lead's scripts/test-concurrency-local.mjs R2-22 race. Here: the
+-- guard takes the lock (pinned), and opposite moves, staff and self-reschedule, still book exactly one seat each.
+select ok(pg_get_functiondef('private.invitations_guard()'::regprocedure) ~ 'new\.plan_no := old\.plan_no \+ 1;\s+(--[^\n]*\s+)*perform 1 from public\.slots as s\s+where s\.org_id = new\.org_id and s\.id in \(old\.slot_id, new\.slot_id\)\s+order by s\.id\s+for update;', 'M2-FIX-N1: the guard locks the old and new slot in id order (FOR UPDATE) when the slot changes');
+select pg_temp.dinv('n1', 'ds', 's1', 'c18');
+select pg_temp.dinv('n2', 'ds', 's2', 'c19');
+create table pg_temp.n1_before as select pg_temp.booked('s1') as b1, pg_temp.booked('s2') as b2;
+grant select on pg_temp.n1_before to public;
+select pg_temp.u('recruiter');
+select is(pg_temp.try(format($$select public.reschedule_invitation(%L, %L)$$, pg_temp.id('n1'), pg_temp.id('s2'))) || '|' || pg_temp.try(format($$select public.reschedule_invitation(%L, %L)$$, pg_temp.id('n2'), pg_temp.id('s1'))), 'OK 1|OK 1', 'M2-FIX-N1: opposite staff moves s1 -> s2 and s2 -> s1 both go through');
+select pg_temp.op();
+select is((select pg_temp.booked('s1') = b1 and pg_temp.booked('s2') = b2 from pg_temp.n1_before), true, 'M2-FIX-N1: each slot keeps its seat count (one released, one booked)');
+select is((select count(*)::int from public.reschedule_events where invitation_id in (pg_temp.id('n1'), pg_temp.id('n2'))), 2, 'M2-FIX-N1: one reschedule event per move');
+select pg_temp.api(pg_temp.id('A'));
+select is(pg_temp.try(format($$select private.self_reschedule(%L, %L, %L)$$, pg_temp.id('A'), pg_temp.id('n1'), pg_temp.id('s1'))), 'OK 1', 'M2-FIX-N1: the candidate''s self-reschedule back to s1 goes through the guard lock');
+select pg_temp.op();
+select is((select pg_temp.booked('s1') = b1 + 1 and pg_temp.booked('s2') = b2 - 1 from pg_temp.n1_before), true, 'M2-FIX-N1: and moves exactly one seat');
 select * from finish();
 rollback;

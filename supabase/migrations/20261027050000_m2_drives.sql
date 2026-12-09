@@ -935,6 +935,15 @@ begin
   -- R4-2: every slot move bumps plan_no, so reminders planned for an earlier visit to a slot never collide.
   if new.slot_id is distinct from old.slot_id then
     new.plan_no := old.plan_no + 1;
+    -- M2-FIX-N1 (R2-22): lock the old and the new slot in id order here, BEFORE the row is written. The immediate FK
+    -- invitations_slot_fk check (an AFTER RI trigger that fires before invitations_book by name) takes FOR KEY SHARE on
+    -- the target slot; without this, two opposite moves (s1 -> s2 and s2 -> s1) each key-share their own target and
+    -- then deadlock on invitations_book's id-ordered FOR UPDATE. FOR UPDATE (not NO KEY UPDATE) so that a concurrent
+    -- FK check waits here instead of slipping in. Covers the staff move, reschedule_invitation and self_reschedule.
+    perform 1 from public.slots as s
+    where s.org_id = new.org_id and s.id in (old.slot_id, new.slot_id)
+    order by s.id
+    for update;
   end if;
 
   if v_role = 'authenticated' then
