@@ -37,6 +37,7 @@ import {
   type OrgDeps,
   type Rest,
 } from '../tests/org-context.js';
+import { pgTimeInRange } from '../tests/pg-time.js';
 import type { DriveBackend, DriveInvitationDbRow } from './backend.js';
 import { loadDrive, requireStaff } from './common.js';
 
@@ -57,8 +58,12 @@ const LIST_CHUNK = 500;
 const NOT_STARTED = 'in.(created,sent,otp_verified)';
 const ZERO_UUID = '00000000-0000-0000-0000-000000000000';
 
+/**
+ * The keyset of the next page, exactly as DRIVE_INVITATIONS_SQL prints `created_at` (UTC, six fractional digits, `Z`)
+ * and only what Postgres takes back (no year 0000): any other cursor is 400 before anything is read (CF-SEC-1).
+ */
 const InvitationCursor = z.strictObject({
-  createdAt: z.iso.datetime({ offset: true }),
+  createdAt: z.iso.datetime({ precision: 6 }).refine(pgTimeInRange),
   id: z.uuid(),
 });
 

@@ -132,7 +132,7 @@ export const RECORD_SEND_SQL =
 export const RECORD_FAILURE_SQL =
   'select private.record_send_failure($1::uuid, $2::uuid, $3::uuid, $4, $5::boolean) as status';
 export const RECORD_EVENT_SQL =
-  'select private.record_message_event($1, $2, $3, $4, $5, $6::timestamptz, $7::uuid) as outcome';
+  'select private.record_message_event($1, $2, $3, $4, $5, $6::text::timestamptz, $7::uuid) as outcome';
 
 const uuid = z.uuid();
 const ContextRow = z.object({

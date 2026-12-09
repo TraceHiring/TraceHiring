@@ -15,6 +15,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { openApiDb } from '../candidate/api-db.js';
 import { readJson } from '../tests/http.js';
+import { pgTimeInRange } from '../tests/pg-time.js';
 import { allowedTopics, createSnsVerifier, SnsEnvelope, type SnsVerifierDeps } from './sns.js';
 
 export const SES_WEBHOOK_PATH = '/webhooks/ses';
@@ -57,7 +58,8 @@ const BOUNCE: Readonly<Record<string, SesEventRecord['bounceKind']>> = {
 };
 const UUID = z.uuid();
 const ID = z.string().regex(/^[!-~]{1,255}$/);
-const Time = z.iso.datetime({ offset: true });
+/** An event time Postgres takes as `$5::text::timestamptz` (no year 0000, offset within ±15:59; CF-SEC-2). */
+const Time = z.iso.datetime({ offset: true }).refine(pgTimeInRange);
 
 /** The few SES event fields read; everything else (destinations, headers, diagnostics) is ignored. */
 const SesEvent = z.object({

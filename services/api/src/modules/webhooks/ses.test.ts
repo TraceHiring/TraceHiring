@@ -425,4 +425,35 @@ describe('the DER walker and the SNS helpers (R5-26)', () => {
     });
     expect(toRecord('sns-9', '2026-10-17T08:00:00.000Z', 'not json')).toBeNull();
   });
+
+  // CF-SEC-2: occurredAt reaches Postgres as text ($5::text::timestamptz); an offset beyond ±15:59 or year 0000 would
+  // be a database error and a 503 SNS retries, so such a time is skipped like a malformed one.
+  it('toRecord skips an event time Postgres would refuse and falls back to the SNS Timestamp', () => {
+    const snsTime = '2026-10-17T08:00:05.000Z';
+    for (const bad of ['2026-10-17T08:00:02.000+16:00', '2026-10-17T08:00:02-23:59']) {
+      const r = toRecord(
+        'sns-9',
+        snsTime,
+        sesEvent({ mail: { messageId: 'm-1' }, delivery: { timestamp: bad } }),
+      );
+      expect(r?.occurredAt, bad).toBe(snsTime);
+    }
+    const r = toRecord(
+      'sns-9',
+      snsTime,
+      sesEvent({
+        mail: { messageId: 'm-1', timestamp: '0000-01-01T00:00:00.000Z' },
+        delivery: { timestamp: '2026-10-17T08:00:02.000+16:00' },
+      }),
+    );
+    expect(r?.occurredAt).toBe(snsTime);
+    // An SNS Timestamp Postgres would refuse leaves no time: the notification is not recorded.
+    expect(
+      toRecord(
+        'sns-9',
+        '2026-10-17T08:00:05.000+16:00',
+        sesEvent({ mail: { messageId: 'm-1' }, delivery: {} }),
+      ),
+    ).toBeNull();
+  });
 });
