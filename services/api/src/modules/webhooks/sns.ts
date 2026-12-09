@@ -1,15 +1,24 @@
 // SNS message verification (specs/m2-scheduling-invites.md M2-15, R5-26, E15, E16, §9): signature version 2
 // (RSA-SHA256) checked with WebCrypto against the signing certificate, which is fetched only from
-// `https://sns.ap-south-1.amazonaws.com/` (an SSRF guard: no other host, scheme, port, user info or query) and cached
-// per isolate; the SPKI comes from the DER walker (der.ts). `SubscribeURL` must be on the same host. The topic must be
-// on the allow-list (SES_SNS_TOPIC_ARN; unset means nothing is allowed). Any failure is `false`: the route answers 403
-// and writes nothing. Nothing here logs or returns the message.
+// `https://sns.ap-south-1.amazonaws.com/SimpleNotificationService-<32 hex>.pem` (an SSRF guard: no other host, scheme,
+// port, user info, query or path; M2-REV-13) and cached per isolate; the SPKI comes from the DER walker (der.ts). A
+// certificate URL whose fetch or import failed is not fetched again for CERT_FAIL_TTL_MS (a bounded negative cache,
+// M2-REV-13), so a stream of forged messages cannot turn into a stream of subrequests. `SubscribeURL` must be on the
+// same host. The topic must be on the allow-list (SES_SNS_TOPIC_ARN; unset means nothing is allowed); the route checks
+// it before verifying (TopicArn is a signed field, so the verify still covers it). Any failure is `false`: the route
+// answers 403 and writes nothing. Nothing here logs or returns the message.
 import { z } from 'zod';
 import { spkiFromPem } from './der.js';
 
 export const SNS_HOST = 'sns.ap-south-1.amazonaws.com';
 /** How long a fetched certificate's key is reused in this isolate. */
 export const CERT_TTL_MS = 60 * 60 * 1000;
+/** How long a certificate URL whose fetch or import failed is not fetched again (M2-REV-13). */
+export const CERT_FAIL_TTL_MS = 60 * 1000;
+/** At most this many failed URLs are remembered; the oldest is forgotten first. */
+export const CERT_FAIL_MAX = 64;
+/** The path of an SNS signing certificate (AWS names them SimpleNotificationService-<32 lower-case hex>.pem). */
+const CERT_PATH = /^\/SimpleNotificationService-[0-9a-f]{32}\.pem$/;
 
 const text = (max: number) => z.string().min(1).max(max);
 
@@ -40,7 +49,7 @@ export const onSnsHost = (raw: string | undefined, pemOnly = false): boolean => 
   }
   if (url.protocol !== 'https:' || url.hostname !== SNS_HOST || url.port !== '') return false;
   if (url.username !== '' || url.password !== '' || url.hash !== '') return false;
-  if (pemOnly) return url.search === '' && /^\/[A-Za-z0-9._-]+\.pem$/.test(url.pathname);
+  if (pemOnly) return url.search === '' && CERT_PATH.test(url.pathname);
   return true;
 };
 
@@ -87,28 +96,48 @@ export const createSnsVerifier = (deps: SnsVerifierDeps) => {
   const now = deps.now ?? (() => Date.now());
   const doFetch: typeof fetch = (input, init) => deps.fetch(input, init);
   const cache = new Map<string, { at: number; key: CryptoKey }>();
+  /** Certificate URLs whose fetch or import failed, with the time; insertion order is age order. */
+  const failed = new Map<string, number>();
+  const remember = (certUrl: string): null => {
+    failed.delete(certUrl);
+    if (failed.size >= CERT_FAIL_MAX) {
+      const oldest = failed.keys().next();
+      if (oldest.done !== true) failed.delete(oldest.value);
+    }
+    failed.set(certUrl, now());
+    return null;
+  };
 
-  const keyFor = async (certUrl: string): Promise<CryptoKey | null> => {
-    const hit = cache.get(certUrl);
-    if (hit !== undefined && now() - hit.at < CERT_TTL_MS) return hit.key;
+  /** The certificate's public key, or null for any failure (status, size, parse, import). */
+  const fetchKey = async (certUrl: string): Promise<CryptoKey | null> => {
     try {
       // A redirect is never followed (it could leave the SNS host); only a direct 200 counts.
       const res = await doFetch(certUrl, { redirect: 'manual' });
       if (!res.ok) return null;
       const pem = await res.text();
       if (pem.length > 16_384) return null;
-      const key = await crypto.subtle.importKey(
+      return await crypto.subtle.importKey(
         'spki',
         spkiFromPem(pem),
         { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
         false,
         ['verify'],
       );
-      cache.set(certUrl, { at: now(), key });
-      return key;
     } catch {
       return null;
     }
+  };
+
+  const keyFor = async (certUrl: string): Promise<CryptoKey | null> => {
+    const hit = cache.get(certUrl);
+    if (hit !== undefined && now() - hit.at < CERT_TTL_MS) return hit.key;
+    const failedAt = failed.get(certUrl);
+    if (failedAt !== undefined && now() - failedAt < CERT_FAIL_TTL_MS) return null;
+    const key = await fetchKey(certUrl);
+    if (key === null) return remember(certUrl);
+    failed.delete(certUrl);
+    cache.set(certUrl, { at: now(), key });
+    return key;
   };
 
   /** True only for a version-2 signature over the canonical string, by a certificate from the SNS host. */
