@@ -1,5 +1,5 @@
 # HANDOFF — 2026-12-10 01:45 IST (M2 FIX part 1: all streams built + first-reviewed; fix rounds running)
-Reason for stopping: lead context ~75% (hand off before auto-compaction). Max plan, 5-hour window ~20-25% (reset
+Reason for stopping: founder asked to pause (all writers stopped cleanly at a green commit; nothing running); lead context ~78% (hand off before auto-compaction). Max plan, 5-hour window ~20-25% (reset
 05:50 IST). Session: side session started by the M2 REVIEW chat. Phase **M2 FIX** continues in the next chat.
 
 ## Where we are (verified this chat)
@@ -11,10 +11,10 @@ Reason for stopping: lead context ~75% (hand off before auto-compaction). Max pl
 - **Four writer streams**, each in its own agent worktree, cut from `f9010f3`, one commit per finding, test first:
 | Stream | Branch (tip at handoff) | Worktree `.claude/worktrees/…` | Findings | State |
 | --- | --- | --- | --- | --- |
-| A lifecycle (Opus) | `m2/fix-lifecycle` `4c07df0` | `agent-a3e878c2183caf330` | REV-2, -9, -1, -17, -20, **M2-FIX-N1** (new: opposite-reschedule deadlock) | 3 first reviews PASS WITH FINDINGS; **fix round 1 running** |
-| B send (Opus) | `m2/fix-send` `74fd25f`+ | `agent-af9bdb7debd9cbaec` | REV-4, -19, -5, -22 | 2 first reviews PASS WITH FINDINGS; **fix round 1 running** (items 1-7) |
+| A lifecycle (Opus) | `m2/fix-lifecycle` `5830f43` | `agent-a3e878c2183caf330` | REV-2, -9, -1, -17, -20, **M2-FIX-N1** (new: opposite-reschedule deadlock) | fix round 1 **PAUSED**: done sec F1 `8bca60a`, sec F2 `50aad1e`, db F3 `5830f43`; db F2 red test only in `m2-fix-A-wip.patch`; NOT started: db F1 (re-plan off request path; 5,000 inv = 22.3 s), F2 fix, item 6 tests |
+| B send (Opus) | `m2/fix-send` `74fd25f` | `agent-af9bdb7debd9cbaec` | REV-4, -19, -5, -22 | fix round 1 **DONE** (items 1-5, 7; E17 text in report); B also edited D's drift snapshot + `rls_m2_api_statements` copies (resolve at merge) |
 | C tests (Sonnet) | `m2/fix-tests` `db1bd44` | `agent-ab5149741af4d01ce` | REV-3, -6, -7, -8, -11, -16, -25 | 2 first reviews + **fix round 1 DONE**; needs confirming re-review |
-| D edge (Opus) | `m2/fix-edge` `d06c5e9` | `agent-af710de2cc2187338` | REV-10, -12, -13, -14 | 3 first reviews PASS WITH FINDINGS; **fix round 1 running** |
+| D edge (Opus) | `m2/fix-edge` `6be9bec` | `agent-af710de2cc2187338` | REV-10, -12, -13, -14 | fix round 1 **PAUSED**: items 1-5 done (`2301f41` `92c9b79` `25c93e2` `004bdcc` `6be9bec`, api 971/971); NOT started: items 6 (pgTAP), 7 (real-savepoint db-test or owed), 8 (`ages?`) |
 - All plans, briefs, pre-flight facts, writer reports, every review and the lead's running log are in the side-session
   notes folder (outside the repo, this machine only):
   `C:\Users\artra\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_07e40742-d51c-4805-b191-bba22d2344d8\`
@@ -44,8 +44,10 @@ Reason for stopping: lead context ~75% (hand off before auto-compaction). Max pl
   `ages?` pattern.
 
 ## Next step (in order)
-1. Wait for / check the A, B, D "Fix round 1" sections (branch tips via `git branch --list "m2/fix-*" -v`). If a
-   writer died mid-round, start a fresh Opus fix writer in that same worktree with the review files as its brief.
+1. Finish the paused fix rounds: a fresh **Opus** fix writer in worktree `agent-a3e878c2183caf330` (branch
+   `m2/fix-lifecycle` @ `5830f43`; apply `m2-fix-A-wip.patch` first) for A db F1, db F2, item 6; a fresh Opus fix writer in
+   `agent-af710de2cc2187338` (`m2/fix-edge` @ `6be9bec`) for D items 6-8. Briefs: `m2-fix-writer-protocol.md`, the
+   "Fix round 1" item lists in the lead log/messages = the A/D review files, and each report's "(paused)" section.
 2. **Confirming Opus re-reviews** (one agent may cover two streams, separate verdicts): C fix round (`578543b..db1bd44`),
    then A, B, D fix rounds. Fix anything Blocking/Medium test first; Lows may be recorded with an owner.
 3. Lead merges into `m2/fix-merge` with `--no-ff`, order **A, B, D, C** (A+B both edit 060000/consumer/store/fakes in
