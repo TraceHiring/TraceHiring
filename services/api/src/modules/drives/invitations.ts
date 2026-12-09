@@ -245,7 +245,8 @@ export const createDriveInvitationsRoutes = (
       const { toSlotId } = parseBody(RescheduleRequest, await readJson(c.req.raw));
       await requireStaff(ctx, orgId);
       const drive = await loadDrive(ctx.rest, orgId, driveId);
-      if (drive.mode !== 'scheduled') return orgFail('conflict');
+      // M2-REV-1: a move plans a reschedule message with a link; only a scheduled drive sends (the guard agrees).
+      if (drive.mode !== 'scheduled' || drive.status !== 'scheduled') return orgFail('conflict');
       const ref = await loadInvitation(ctx.rest, orgId, driveId, invitationId);
       if (ref.status !== 'created' && ref.status !== 'sent') return orgFail('conflict');
       const slot = await ctx.rest.select('slots', {
@@ -283,7 +284,9 @@ export const createDriveInvitationsRoutes = (
       const invitationId = pathId(c.req.param('invitationId'));
       const ctx = await deps.org.context(c.req.raw, c.env);
       await requireStaff(ctx, orgId);
-      await loadDrive(ctx.rest, orgId, driveId);
+      const drive = await loadDrive(ctx.rest, orgId, driveId);
+      // M2-REV-1: a resend plans an invite with a new link; only a scheduled drive sends (the guard agrees).
+      if (drive.status !== 'scheduled') return orgFail('conflict');
       const ref = await loadInvitation(ctx.rest, orgId, driveId, invitationId);
       if (ref.status !== 'created' && ref.status !== 'sent') return orgFail('conflict');
       // "Resend invite" (R2-4, R3-1; fix B2-SR-1, DB-B2-1): one more invite message with a new link. A compare-and-set

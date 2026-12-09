@@ -473,7 +473,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(22);
+select plan(33);
 -- Fixtures: ta = a 10x version (A1); drive ds (scheduled mode; slots s1 at +48 h and s2 at +72 h with 5 seats, s3 at
 -- +50 h with 1 seat; reminders 24 h and 1 h). Candidates c1 to c20 in A1.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
@@ -571,5 +571,59 @@ select pg_temp.consent('e2');
 select is((select status::text || '|' || pg_temp.booked('s2') from public.invitations where id = pg_temp.id('e2')), 'otp_verified|2', 'setup: e2 consented (no session) and holds a seat on s2');
 select is(pg_temp.mark_expired('e2'), 'expired', 'M2-REV-9: the api expires the consented, never-started row');
 select is(pg_temp.booked('s2') || '|' || pg_temp.plan('e2'), '1|invite:cancelled,reminder:cancelled,reminder:cancelled', 'M2-REV-9: its seat is released and its plan cancelled');
+
+-- ===== M2-REV-1: a cancelled drive plans and sends nothing more (§4, E24, R5-13, R5-59, M2-11) =====
+-- Drive dc (scheduled mode; slots cs1 at +48 h, cs2 at +72 h) with k1 to k4 on cs1. k3's invite is claimed before the
+-- cancel (a message already queued when the recruiter cancels), as is m2's invite on the scheduled drive ds.
+select pg_temp.drive('dc', 'ta', 'scheduled');
+select pg_temp.slot('cs1', 'dc', 48, 5);
+select pg_temp.slot('cs2', 'dc', 72, 5);
+update public.drives set status = 'scheduled' where id = pg_temp.id('dc');
+select pg_temp.dinv('k' || n, 'dc', 'cs1', 'c' || (7 + n)) from generate_series(1, 4) as n;
+-- queue(invitation, purpose): claim the invitation's first planned message of that purpose on the operator path (as
+-- the claim stage would). Records <invitation>_<purpose>_msg and <invitation>_<purpose>_claim.
+create function pg_temp.queue(p_inv text, p_purpose text) returns void language plpgsql as $f$
+declare v_id uuid := pg_temp.msg(p_inv, p_purpose); v_claim uuid := gen_random_uuid();
+begin
+  perform pg_temp.op();
+  update public.outbound_messages set status = 'queued', queued_at = now(), claim_id = v_claim where id = v_id;
+  insert into pg_temp.ids values (p_inv || '_' || p_purpose || '_msg', v_id), (p_inv || '_' || p_purpose || '_claim', v_claim);
+end
+$f$;
+-- msg(invitation, purpose): the invitation's first planned message of that purpose.
+create function pg_temp.msg(p_inv text, p_purpose text) returns uuid language sql as $f$
+  select m.id from public.outbound_messages as m
+  where m.invitation_id = pg_temp.id(p_inv) and m.purpose = p_purpose and m.status = 'planned'
+  order by m.scheduled_for, m.id limit 1
+$f$;
+grant execute on function pg_temp.queue(text, text), pg_temp.msg(text, text) to public;
+select pg_temp.queue('k3', 'invite');
+select pg_temp.queue('m2', 'invite');
+select pg_temp.u('recruiter');
+select is(pg_temp.try(format($$update public.drives set status = 'cancelled' where id = %L$$, pg_temp.id('dc'))), 'OK 1', 'setup: the recruiter cancels drive dc');
+select matches(pg_temp.try(format($$update public.invitations set invite_resend_no = 1 where id = %L$$, pg_temp.id('k1'))), '^42501 TRACE_GUARD: the drive is not scheduled', 'M2-REV-1: "Resend invite" on a cancelled drive is refused');
+select matches(pg_temp.try(format($$select public.reschedule_invitation(%L, %L)$$, pg_temp.id('k1'), pg_temp.id('cs2'))), '^42501 TRACE_GUARD: the drive is not scheduled', 'M2-REV-1: "Move to slot" on a cancelled drive is refused');
+select pg_temp.op();
+select is(pg_temp.plan('k1') || '|' || pg_temp.booked('cs1') || '|' || pg_temp.booked('cs2'), 'invite:cancelled,reminder:cancelled,reminder:cancelled|4|0', 'M2-REV-1: nothing was planned and no seat moved');
+select pg_temp.u('recruiter');
+select is(pg_temp.try(format($$update public.invitations set status = 'revoked' where id = %L$$, pg_temp.id('k2'))), 'OK 1', 'R5-59: a revoke on a cancelled drive still works (revoke-not-started)');
+select pg_temp.op();
+select is(pg_temp.booked('cs1'), 3, 'R5-59: and releases the seat');
+select pg_temp.api(pg_temp.id('A'));
+select matches(pg_temp.try(format($$select private.self_reschedule(%L, %L, %L)$$, pg_temp.id('A'), pg_temp.id('k4'), pg_temp.id('cs2'))), '^42501 TRACE_GUARD: self-reschedule is off for this drive', 'M2-REV-1: the candidate''s self-reschedule on a cancelled drive is refused (the api check, schedule.ts)');
+select pg_temp.op();
+select is(pg_temp.plan('k4') || '|' || pg_temp.booked('cs2'), 'invite:cancelled,reminder:cancelled,reminder:cancelled|0', 'M2-REV-1: nothing planned, no seat taken');
+select pg_temp.w('trace_messaging_worker', pg_temp.id('A'));
+select is((select drive_status::text from private.message_send_context(pg_temp.id('A'), pg_temp.id('k3_invite_msg'), pg_temp.id('k3_invite_claim'))), 'cancelled', 'M2-REV-1: the send context of a message queued before the cancel names the drive status');
+select is((select drive_status::text from private.message_send_context(pg_temp.id('A'), pg_temp.id('m2_invite_msg'), pg_temp.id('m2_invite_claim'))), 'scheduled', 'M2-REV-1: and a scheduled drive''s');
+select pg_temp.op();
+-- The planner itself plans nothing for a non-scheduled drive, whoever moves the row (defence in depth under the guard):
+-- the guard is switched off inside this rolled-back transaction only, as the D1 backfill in migration M2-a does.
+alter table public.invitations disable trigger invitations_guard;
+select pg_temp.u('recruiter');
+update public.invitations set invite_resend_no = 1, slot_id = pg_temp.id('cs2') where id = pg_temp.id('k1');
+select pg_temp.op();
+alter table public.invitations enable always trigger invitations_guard;
+select is(pg_temp.plan('k1'), 'invite:cancelled,reminder:cancelled,reminder:cancelled', 'M2-REV-1: plan_messages plans no invite, reminder or reschedule message for a cancelled drive');
 select * from finish();
 rollback;

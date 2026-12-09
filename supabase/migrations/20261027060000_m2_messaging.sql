@@ -351,39 +351,47 @@ set search_path = ''
 as $$
 declare
   v_event uuid;
+  v_scheduled boolean;
 begin
   if new.drive_id is null then
     return null;
   end if;
-  if tg_op = 'INSERT' then
-    if new.status = 'created' then
-      perform private.plan_one(new, 'invite', new.invite_resend_no::text);
-      perform private.plan_reminders(new);
-    end if;
-    return null;
-  end if;
-  if new.status in ('revoked', 'expired', 'blocked_age') then
+  if tg_op = 'UPDATE' and new.status in ('revoked', 'expired', 'blocked_age') then
     if old.status is distinct from new.status then
       update public.outbound_messages as m set status = 'cancelled'
       where m.org_id = new.org_id and m.invitation_id = new.id and m.status = 'planned';
     end if;
     return null;
   end if;
+  -- M2-REV-1: only a scheduled drive gets new messages (a closed or cancelled one plans nothing, whoever moved the row);
+  -- cancelling planned messages, above and on a slot move below, always runs.
+  select d.status = 'scheduled' into v_scheduled
+  from public.drives as d where d.org_id = new.org_id and d.id = new.drive_id;
+  v_scheduled := coalesce(v_scheduled, false);
+  if tg_op = 'INSERT' then
+    if new.status = 'created' and v_scheduled then
+      perform private.plan_one(new, 'invite', new.invite_resend_no::text);
+      perform private.plan_reminders(new);
+    end if;
+    return null;
+  end if;
   if new.slot_id is distinct from old.slot_id then
     update public.outbound_messages as m set status = 'cancelled'
     where m.org_id = new.org_id and m.invitation_id = new.id and m.purpose = 'reminder' and m.status = 'planned';
-    perform private.plan_reminders(new);
-    -- The reschedule event of this move (written by the invitations_reschedule_event trigger, which fires first:
-    -- triggers of one event fire in name order). R3-12: one event per move.
-    select e.id into v_event from public.reschedule_events as e
-    where e.org_id = new.org_id and e.invitation_id = new.id and e.from_slot_id = old.slot_id
-      and e.to_slot_id = new.slot_id
-    order by e.occurred_at desc, e.id desc limit 1;
-    if v_event is not null then
-      perform private.plan_one(new, 'reschedule', v_event::text);
+    if v_scheduled then
+      perform private.plan_reminders(new);
+      -- The reschedule event of this move (written by the invitations_reschedule_event trigger, which fires first:
+      -- triggers of one event fire in name order). R3-12: one event per move.
+      select e.id into v_event from public.reschedule_events as e
+      where e.org_id = new.org_id and e.invitation_id = new.id and e.from_slot_id = old.slot_id
+        and e.to_slot_id = new.slot_id
+      order by e.occurred_at desc, e.id desc limit 1;
+      if v_event is not null then
+        perform private.plan_one(new, 'reschedule', v_event::text);
+      end if;
     end if;
   end if;
-  if new.invite_resend_no is distinct from old.invite_resend_no then
+  if new.invite_resend_no is distinct from old.invite_resend_no and v_scheduled then
     perform private.plan_one(new, 'invite', new.invite_resend_no::text);
   end if;
   return null;
@@ -526,6 +534,7 @@ revoke execute on function private.messaging_worker_check(uuid) from public, ano
 
 -- Lead decision (a): the render facts and the recipient ciphertext of one claimed message; nothing when the claim no
 -- longer holds (another consumer or a reclaim owns it). The name and contact ciphertexts are decrypted in memory only.
+-- drive_status (M2-REV-1): the consumer fails a message of a drive that is no longer scheduled as invitation_closed.
 create function private.message_send_context(p_org uuid, p_message uuid, p_claim uuid)
 returns table (
   message_id uuid,
@@ -538,6 +547,7 @@ returns table (
   attempts smallint,
   invitation_status public.invitation_status,
   drive_mode public.drive_mode,
+  drive_status public.drive_status,
   slot_starts_at timestamptz,
   deadline_at timestamptz,
   duration_seconds int,
@@ -557,7 +567,7 @@ begin
   perform private.messaging_worker_check(p_org);
   return query
   select m.id, m.invitation_id, m.purpose, m.channel, m.template_id, i.language, m.idempotency_key, m.attempts,
-    i.status, d.mode, s.starts_at, d.deadline_at, v.total_time_seconds, t.name, o.name, c.full_name_ct, c.key_version,
+    i.status, d.mode, d.status, s.starts_at, d.deadline_at, v.total_time_seconds, t.name, o.name, c.full_name_ct, c.key_version,
     cc.email_ct, cc.key_version
   from public.outbound_messages as m
   join public.invitations as i on i.org_id = m.org_id and i.id = m.invitation_id

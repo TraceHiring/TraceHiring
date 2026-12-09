@@ -62,6 +62,7 @@ describe('the messaging store on a claimed row (DB-B3-5)', () => {
         attempts: 0,
         invitationStatus: 'created',
         driveMode: 'scheduled',
+        driveStatus: 'scheduled',
         durationSeconds: 1800,
         testName: 'Synthetic Aptitude',
         nameKeyVersion: 1,
@@ -189,6 +190,54 @@ describe('the messaging consumer on a claimed row (DB-B3-5)', () => {
         [fx.org, fx.invitation],
       );
       expect(inv).toEqual({ hash: await sha256Hex(token!), status: 'sent' });
+      return null;
+    });
+  });
+  it('M2-REV-1: a drive cancelled after the claim: the context names it; the row fails invitation_closed, no send', async () => {
+    await withClaimedFixture(admin, async (fx) => {
+      const claimId = await fx.claim(fx.inviteId);
+      await operatorRead(
+        fx,
+        "update public.drives set status = 'cancelled' where org_id = $1 returning id",
+        [fx.org],
+      );
+      await fx.asWorker();
+      const store = sqlMessagingStore(fx.tx, fx.org);
+      expect(await store.sendContext(fx.inviteId, claimId)).toMatchObject({
+        invitationStatus: 'created',
+        driveStatus: 'cancelled',
+      });
+      const sent: OutboundMessageV2[] = [];
+      const db: MessagingDb = { run: (orgId, fn) => fn(sqlMessagingStore(fx.tx, orgId)) };
+      const settlement = await handleMessage({ orgId: fx.org, id: fx.inviteId, claimId }, 1, {
+        db,
+        messaging: {
+          sendRatePerSecond: () => 50,
+          send: async (msg): Promise<SendResultV2> => {
+            sent.push(msg);
+            return {
+              provider: 'loadsim',
+              providerMessageId: 'loadsim-dbtest-c2',
+              status: 'accepted',
+            };
+          },
+        },
+        keys: fx.keyManager,
+        candidateOrigin: 'https://candidate.example.test',
+        limiter: createSendRateLimiter(),
+        sleep: async () => {},
+        log: createLogger({ service: 'jobs', version: 'dev', sink: () => {} }),
+      });
+      expect(settlement).toEqual({ action: 'ack', outcome: 'failed_invitation_closed' });
+      expect(sent).toHaveLength(0);
+      const [row] = await operatorRead<{ status: string; code: string; tv: number }>(
+        fx,
+        'select m.status, m.last_error_code as code, i.token_version as tv from public.outbound_messages as m ' +
+          'join public.invitations as i on i.org_id = m.org_id and i.id = m.invitation_id ' +
+          'where m.org_id = $1 and m.id = $2',
+        [fx.org, fx.inviteId],
+      );
+      expect(row).toEqual({ status: 'failed', code: 'invitation_closed', tv: 1 });
       return null;
     });
   });

@@ -69,6 +69,8 @@ export interface FakeInvitation {
   linkTokenHash: string;
   language: string;
   driveMode: 'scheduled' | 'open_window';
+  /** drives.status (M2-REV-1); scheduled unless a test changes it. */
+  driveStatus: 'draft' | 'scheduled' | 'closed' | 'cancelled';
   slotStartsAt: number | null;
   deadlineAt: number;
   fullNameCt: string;
@@ -169,6 +171,7 @@ export const world = async (
           linkTokenHash: '0'.repeat(64),
           language: 'en',
           driveMode: mode,
+          driveStatus: 'scheduled',
           slotStartsAt: mode === 'scheduled' ? Date.parse('2026-11-04T04:30:00Z') : null,
           deadlineAt: Date.parse('2026-11-30T12:30:00Z'),
           fullNameCt,
@@ -308,6 +311,7 @@ export const fakeStore = (w: FakeWorld, orgId: string): MessagingStore => ({
       attempts: m.attempts,
       invitationStatus: inv.status,
       driveMode: inv.driveMode,
+      driveStatus: inv.driveStatus,
       slotStartsAt: inv.slotStartsAt,
       deadlineAt: inv.deadlineAt,
       durationSeconds: 1800,

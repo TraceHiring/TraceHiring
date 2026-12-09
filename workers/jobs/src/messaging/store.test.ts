@@ -43,6 +43,7 @@ const CONTEXT_ROW = {
   attempts: 0,
   invitation_status: 'created',
   drive_mode: 'scheduled',
+  drive_status: 'scheduled',
   slot_starts_ms: 1_793_000_000_000,
   deadline_ms: 1_794_000_000_000,
   duration_seconds: 1800,
@@ -60,6 +61,22 @@ describe('sqlMessagingStore', () => {
     const c = await sqlMessagingStore(tx, ORG).sendContext(MSG, CLAIM);
     expect(calls).toEqual([{ text: SEND_CONTEXT_SQL, params: [ORG, MSG, CLAIM] }]);
     expect(c).toMatchObject({ messageId: MSG, purpose: 'invite', slotStartsAt: 1_793_000_000_000 });
+  });
+
+  it('M2-REV-1: reads the drive status with the context; a status outside the enum is a bad row', async () => {
+    expect(SEND_CONTEXT_SQL).toContain('c.drive_status::text as drive_status');
+    for (const status of ['draft', 'scheduled', 'closed', 'cancelled']) {
+      const { tx } = txOf([{ ...CONTEXT_ROW, drive_status: status }]);
+      expect(await sqlMessagingStore(tx, ORG).sendContext(MSG, CLAIM)).toMatchObject({
+        driveStatus: status,
+      });
+    }
+    for (const bad of [undefined, null, 'open', '']) {
+      const t = txOf([{ ...CONTEXT_ROW, drive_status: bad }]);
+      await expect(sqlMessagingStore(t.tx, ORG).sendContext(MSG, CLAIM)).rejects.toThrow(
+        MESSAGING_BAD_ROW,
+      );
+    }
   });
 
   it('DB-B3-8: reads both stored key versions with the ciphertexts', async () => {

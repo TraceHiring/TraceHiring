@@ -947,6 +947,13 @@ begin
       end if;
       return new;
     end if;
+    -- M2-REV-1: a slot move or a resend plans and sends a message, so it needs a scheduled drive; a revoke (above) does
+    -- not (R5-59 "Revoke all invitations not yet started" runs on a cancelled drive).
+    if not exists (
+      select 1 from public.drives as d where d.org_id = new.org_id and d.id = new.drive_id and d.status = 'scheduled'
+    ) then
+      raise exception 'TRACE_GUARD: the drive is not scheduled' using errcode = '42501';
+    end if;
     if 'slot_id' = any (v_changed) then
       if old.status not in ('created', 'sent') then
         raise exception 'TRACE_GUARD: only a created or sent invitation can be moved' using errcode = '42501';
@@ -1493,6 +1500,7 @@ declare
   v_status public.invitation_status;
   v_used smallint;
   v_allowed boolean;
+  v_drive_status public.drive_status;
   v_starts timestamptz;
   v_window int;
 begin
@@ -1505,8 +1513,10 @@ begin
   if not found or v_drive is null or v_slot is null or v_status not in ('created', 'sent', 'otp_verified') then
     raise exception 'TRACE_GUARD: invitation not found' using errcode = '42501';
   end if;
-  select d.self_reschedule_allowed into v_allowed from public.drives as d where d.org_id = p_org and d.id = v_drive;
-  if not v_allowed then
+  select d.self_reschedule_allowed, d.status into v_allowed, v_drive_status
+  from public.drives as d where d.org_id = p_org and d.id = v_drive;
+  -- M2-REV-1: as the api's rescheduleRefusal (schedule.ts), a closed or cancelled drive offers no self-reschedule.
+  if not v_allowed or v_drive_status <> 'scheduled' then
     raise exception 'TRACE_GUARD: self-reschedule is off for this drive' using errcode = '42501';
   end if;
   if v_used >= 1 then
