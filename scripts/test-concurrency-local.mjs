@@ -12,15 +12,18 @@
 // failed step; never SQL text, server output, a URL or an id.
 // M2 (AT-M2-08): two bookings on the last seat of a one-seat slot; the second waits and is refused as full.
 // M2 (DC-M2-4): two messaging-worker claims at once; the second skips the rows the first holds, without waiting.
-// M2 (R2-22, M2-REV-8): a phone duplicate across two concurrent uploads (the second waits on the advisory lock and is
-// held as phone_shared) and opposite reschedules A->B and B->A at once (id-order slot locks: no deadlock).
+// M2 (R2-22, M2-REV-8): a phone duplicate across two concurrent uploads (the second waits on the drive's tests row
+// lock, invitation_seq, which serializes before the phone advisory lock, and is held as phone_shared) and opposite
+// reschedules A->B and B->A released from an advisory-lock barrier at the same moment, repeated (no deadlock).
 // Rows are committed and left behind until the next db reset: per run a running count-1 drafting job with
 // one in_review AI draft, a cancelled import job, and a seat drive with one invitation and its planned messages,
-// each in its own org-conc-* org. Nothing later in
+// each in its own org-conc-* org; the two R2-22 scenarios add two more orgs (seat drives with open uploads, one held
+// error row, two candidates with invitations) and every run leaves due invite messages that the global
+// claim_due_messages(now(), 1000) of a later run takes. Nothing later in
 // scripts/test-rls.mjs reads them; a future sweep over running drafting jobs across orgs must skip
 // org-conc-* orgs (database review Info 5).
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { isEntryPoint } from './lib/cli.mjs';
 import { LOCAL_DB_CONTAINER, isUuid } from './ops/lib.mjs';
 
@@ -465,10 +468,14 @@ export function seatVerdict({ waited, firstErrored, secondRefusedFull, seats }) 
 
 // M2 R2-22 (specs/m2-scheduling-invites.md R2-22, AT-M2-03; M2-REV-8): two more two-connection scenarios.
 // (1) A phone duplicate across two concurrent uploads: both rows carry the same phone and different emails. The first
-// ingest holds the drive+phone advisory lock (invitations_label) until it commits; the second waits on it, then sees
-// the first's invitation and is held as phone_shared (no confirmation), so exactly one of the two is invited.
-// (2) Opposite reschedules A->B and B->A at once: every move locks both slots in id order (invitations_book), so the
-// second waits and neither deadlocks; both end on the other slot and the seat counts are unchanged.
+// ingest holds the drive's tests row (invitations_label bumps invitation_seq, m2_drives.sql:771-774, before the
+// drive+phone advisory lock at :834) until it commits; the second waits on that row, then sees the first's invitation
+// and is held as phone_shared (no confirmation), so exactly one of the two is invited (the R2-22 outcome). The wait is
+// on the tests row, not on the advisory lock; either serializes the pair.
+// (2) Opposite reschedules A->B and B->A: both sessions queue behind an advisory-lock barrier that a third session
+// releases, so the two moves start at the same moment; repeated BARRIER_ROUNDS times (A and B swap back each round).
+// invitations_book locks both slots in id order, but the immediate FK check on slot_id takes FOR KEY SHARE on the
+// target slot first, so a deadlock (40P01) is possible; any deadlock fails the scenario.
 
 /** The api-side blind index and fingerprint: a stable synthetic sha256 hex per key and run. */
 const blind = (k, suffix) =>
@@ -536,7 +543,7 @@ export const dupStateSql = (driveId) =>
   ].join('\n');
 
 /**
- * R2-22 verdict (phone): the second ingest waited for the first's advisory lock, neither errored, the first was
+ * R2-22 verdict (phone): the second ingest waited for the first's lock on the drive's tests row, neither errored, the first was
  * invited, the second was held as phone_shared, and the drive holds one live invitation for the phone and one held row.
  */
 export function dupVerdict({ waited, firstErrored, secondErrored, first, second, state }) {
@@ -577,12 +584,28 @@ export function swapSetupSql({ owner, suffix }) {
   ].join('\n');
 }
 
-/** One staff move (reschedule_invitation) by the org owner, left open after the marker. */
-export function rescheduleSql({ owner, invitationId, toSlotId, marker: m }) {
+export const BARRIER_ROUNDS = 25;
+const lockKey = (v) => {
+  if (!Number.isInteger(v) || v < 1 || v > 2_147_483_647) throw new Error('bad lock key');
+  return v;
+};
+
+/** The barrier: a third session holds the exclusive advisory lock until both moves are queued behind it. */
+export const barrierHoldSql = (key, m) =>
+  `select pg_advisory_lock(${lockKey(key)}) is not null;\n\\echo ${marker(m)}`;
+export const barrierReleaseSql = (key) => `select pg_advisory_unlock(${lockKey(key)});`;
+/** How many sessions wait on the barrier; both moves must be queued before it is released. */
+export const barrierWaitingSql = (key) =>
+  `select count(*) from pg_stat_activity where wait_event_type = 'Lock' and wait_event = 'advisory' and query like '%pg_advisory_xact_lock_shared(${lockKey(key)})%';`;
+
+/** One staff move (reschedule_invitation) by the org owner, started when the barrier is released, then committed. */
+export function raceMoveSql({ owner, invitationId, toSlotId, key, marker: m }) {
   return [
     'begin isolation level read committed;',
+    `select pg_advisory_xact_lock_shared(${lockKey(key)});`,
     asOwnerSql(owner),
     `select public.reschedule_invitation(${uuid(invitationId)}, ${uuid(toSlotId)}) is not null;`,
+    'commit;',
     `\\echo ${marker(m)}`,
   ].join('\n');
 }
@@ -598,20 +621,23 @@ export const swapStateSql = ({ slot1, slot2, invA, invB }) =>
   ].join('\n');
 
 /**
- * R2-22 verdict (opposite reschedules): no deadlock, the second move waited on the first's slot locks, neither failed,
- * each invitation is on the other slot, each slot still holds one seat, and two reschedule events were written.
+ * R2-22 verdict (opposite reschedules, released together, BARRIER_ROUNDS times): no round deadlocked (40P01), no other
+ * error, every round ran, each invitation ended on the other slot (an odd number of swaps), each slot still holds one
+ * seat, and two reschedule events were written per round.
  */
-export function swapVerdict({ waited, deadlock, firstErrored, secondErrored, state }) {
-  if (deadlock) return 'the opposite reschedules deadlocked';
-  if (firstErrored) return 'the first reschedule failed';
-  if (!waited) return 'the second reschedule did not wait for the first';
-  if (secondErrored) return 'the second reschedule failed';
+export function swapVerdict({ rounds, deadlocks, errored, state }) {
+  if (deadlocks > 0)
+    return `${deadlocks} deadlock(s) in ${rounds} round(s) of opposite reschedules (40P01)`;
+  if (errored) return `a reschedule failed in round ${rounds}`;
+  if (rounds !== BARRIER_ROUNDS) return `only ${rounds} of ${BARRIER_ROUNDS} rounds ran`;
   const [booked1, booked2, aMoved, bMoved, events] = String(state).split('|');
-  if (aMoved !== '1' || bMoved !== '1')
-    return `the invitations did not swap (${aMoved}, ${bMoved})`;
+  const swapped = rounds % 2 === 1 ? '1' : '0';
+  if (aMoved !== swapped || bMoved !== swapped)
+    return `the invitations are not where ${rounds} swaps leave them (${aMoved}, ${bMoved})`;
   if (booked1 !== '1' || booked2 !== '1')
     return `the slots hold ${booked1} and ${booked2} seats, not 1 and 1`;
-  if (events !== '2') return `${events} reschedule events were written, not 2`;
+  if (events !== String(2 * rounds))
+    return `${events} reschedule events were written, not ${2 * rounds}`;
   return null;
 }
 
@@ -919,19 +945,40 @@ async function oppositeRescheduleScenario() {
   const pick = (k) => (setup.out.match(new RegExp(`^${k} (\\S+)$`, 'm')) || [])[1] ?? '';
   const [slot1, slot2, invA, invB] = ['SLOT1', 'SLOT2', 'INVA', 'INVB'].map(pick);
   if (setup.status !== 0 || ![slot1, slot2, invA, invB].every(isUuid)) return 'setup failed';
-  // A moves slot 1 -> 2, B moves slot 2 -> 1; each move locks both slots in id order, so B waits and nobody deadlocks.
-  const r = await race({
-    aSql: rescheduleSql({ owner, invitationId: invA, toSlotId: slot2, marker: 'A_MOVED' }),
-    aMarker: 'A_MOVED',
-    bSql: rescheduleSql({ owner, invitationId: invB, toSlotId: slot1, marker: 'B_MOVED' }),
-    waitKey: invB,
-  });
-  if (r.problem) return r.problem;
+  // Each round: C takes the barrier, A (slot 1 -> 2) and B (slot 2 -> 1) queue behind it, C releases both at once;
+  // the next round swaps them back. A and B stay open between rounds.
+  const a = openSession();
+  const b = openSession();
+  const c = openSession();
+  const count = (s, m) => (s.out.match(new RegExp(`^${m}$`, 'gm')) || []).length;
+  const base = 1_000_000_000 + randomInt(1_000_000);
+  let rounds = 0;
+  let deadlocks = 0;
+  let errored = false;
+  try {
+    for (let i = 0; i < BARRIER_ROUNDS && !errored; i += 1) {
+      const key = base + i;
+      c.send(barrierHoldSql(key, 'C_HELD'));
+      if (!(await until(() => count(c, 'C_HELD') === i + 1))) return 'the barrier was not taken';
+      const [toA, toB] = i % 2 === 0 ? [slot2, slot1] : [slot1, slot2];
+      a.send(raceMoveSql({ owner, invitationId: invA, toSlotId: toA, key, marker: 'A_DONE' }));
+      b.send(raceMoveSql({ owner, invitationId: invB, toSlotId: toB, key, marker: 'B_DONE' }));
+      if (!(await until(() => runOnce(barrierWaitingSql(key)).out === '2')))
+        return 'both moves did not reach the barrier';
+      c.send(barrierReleaseSql(key));
+      if (!(await until(() => count(a, 'A_DONE') === i + 1 && count(b, 'B_DONE') === i + 1)))
+        return 'a move did not finish';
+      rounds = i + 1;
+      deadlocks = (`${a.err}${b.err}`.match(/deadlock detected/g) || []).length;
+      errored = /ERROR/.test(`${a.err}${b.err}`);
+    }
+  } finally {
+    await Promise.all([a.close(), b.close(), c.close()]);
+  }
   return swapVerdict({
-    waited: r.waited,
-    deadlock: /deadlock detected/.test(`${r.aErr}${r.bErr}`),
-    firstErrored: /ERROR/.test(r.aErr),
-    secondErrored: /ERROR/.test(r.bErr),
+    rounds,
+    deadlocks,
+    errored: errored && deadlocks === 0,
     state: runOnce(swapStateSql({ slot1, slot2, invA, invB })).out,
   });
 }
@@ -955,7 +1002,7 @@ export const M2_SCENARIOS = Object.freeze([
   {
     name: 'opposite reschedules at once',
     run: oppositeRescheduleScenario,
-    ok: 'the second move waited, no deadlock, both slots swapped',
+    ok: 'the moves started together, no deadlock, both slots swapped each round',
   },
 ]);
 

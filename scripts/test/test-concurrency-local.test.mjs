@@ -33,7 +33,11 @@ import {
   dupVerdict,
   ingestRowJson,
   ingestSql,
-  rescheduleSql,
+  raceMoveSql,
+  barrierHoldSql,
+  barrierReleaseSql,
+  barrierWaitingSql,
+  BARRIER_ROUNDS,
   swapSetupSql,
   swapStateSql,
   swapVerdict,
@@ -311,7 +315,7 @@ describe('test-concurrency-local: two messaging claims at once (M2 DC-M2-4)', ()
 });
 
 // R2-22, AT-M2-03 (M2-REV-8): a phone duplicate across two concurrent uploads. The first ingest holds the drive+phone
-// advisory lock until it commits; the second waits, then is held as phone_shared, so exactly one row is invited.
+// tests-row lock (invitation_seq, before the phone advisory lock) until it commits; the second waits, then is held as phone_shared, so exactly one row is invited.
 describe('test-concurrency-local: a phone duplicate across two uploads (M2 R2-22)', () => {
   const owner = randomUUID();
   const suffix = '0a1b2c3d';
@@ -387,8 +391,8 @@ describe('test-concurrency-local: a phone duplicate across two uploads (M2 R2-22
   });
 });
 
-// R2-22 (M2-REV-8): opposite reschedules A->B and B->A at once. Every move locks both slots in id order
-// (invitations_book), so the second waits and the pair never deadlocks.
+// R2-22 (M2-REV-8): opposite reschedules A->B and B->A released from a barrier together, repeated. The slots lock in id order
+// (invitations_book) but the FK check locks the target first: any deadlock fails the scenario.
 describe('test-concurrency-local: opposite reschedules at once (M2 R2-22)', () => {
   const ids = () => ({ owner: randomUUID(), invitationId: randomUUID(), toSlotId: randomUUID() });
 
@@ -402,16 +406,28 @@ describe('test-concurrency-local: opposite reschedules at once (M2 R2-22)', () =
     expect(() => swapSetupSql({ owner: 'x', suffix: '0a1b2c3d' })).toThrow();
   });
 
-  it('moves one invitation as the org owner in one transaction, left open after the marker', () => {
+  it('queues each move behind a shared advisory-lock barrier that a third session holds, then commits it', () => {
     const a = ids();
-    const sql = rescheduleSql({ ...a, marker: 'A_MOVED' });
+    const key = 1_234_567_890;
+    const sql = raceMoveSql({ ...a, key, marker: 'A_DONE' });
+    const barrier = sql.indexOf(`pg_advisory_xact_lock_shared(${key})`);
     expect(sql).toContain('begin isolation level read committed;');
+    expect(barrier).toBeGreaterThan(-1);
+    expect(sql.indexOf('reschedule_invitation')).toBeGreaterThan(barrier);
     expect(sql).toContain("set_config('role', 'authenticated', true)");
     expect(sql).toContain(`public.reschedule_invitation('${a.invitationId}', '${a.toSlotId}')`);
-    expect(sql).toContain('\\echo A_MOVED');
-    expect(sql).not.toMatch(/^\s*(commit|rollback|end)\s*;/im);
-    expect(() => rescheduleSql({ ...a, toSlotId: 'nope', marker: 'A_MOVED' })).toThrow();
-    expect(() => rescheduleSql({ ...a, marker: 'a;b' })).toThrow();
+    expect(sql).toMatch(/^commit;$/m);
+    expect(sql).toContain('\\echo A_DONE');
+    expect(() => raceMoveSql({ ...a, key, toSlotId: 'nope', marker: 'A_DONE' })).toThrow();
+    expect(() => raceMoveSql({ ...a, key, marker: 'a;b' })).toThrow();
+    expect(() => raceMoveSql({ ...a, key: -1, marker: 'A_DONE' })).toThrow();
+    expect(() => raceMoveSql({ ...a, key: '1;x', marker: 'A_DONE' })).toThrow();
+    expect(barrierHoldSql(key, 'C_HELD')).toContain(`pg_advisory_lock(${key})`);
+    expect(barrierReleaseSql(key)).toBe(`select pg_advisory_unlock(${key});`);
+    expect(barrierWaitingSql(key)).toContain(`pg_advisory_xact_lock_shared(${key})`);
+    expect(barrierWaitingSql(key)).toContain("wait_event = 'advisory'");
+    expect(() => barrierWaitingSql(0)).toThrow();
+    expect(BARRIER_ROUNDS % 2).toBe(1);
     const all = {
       slot1: randomUUID(),
       slot2: randomUUID(),
@@ -422,21 +438,15 @@ describe('test-concurrency-local: opposite reschedules at once (M2 R2-22)', () =
     expect(() => swapStateSql({ ...all, slot1: 'x' })).toThrow();
   });
 
-  it('passes only without a deadlock, with the second move waiting, both invitations swapped and the seats unchanged', () => {
-    const ok = {
-      waited: true,
-      deadlock: false,
-      firstErrored: false,
-      secondErrored: false,
-      state: '1|1|1|1|2',
-    };
+  it('passes only when every round ran without a deadlock or error and the slots end swapped with the seats unchanged', () => {
+    const n = BARRIER_ROUNDS;
+    const ok = { rounds: n, deadlocks: 0, errored: false, state: `1|1|1|1|${2 * n}` };
     expect(swapVerdict(ok)).toBeNull();
-    expect(swapVerdict({ ...ok, deadlock: true, secondErrored: true })).toMatch(/deadlocked/);
-    expect(swapVerdict({ ...ok, firstErrored: true })).toMatch(/first reschedule failed/);
-    expect(swapVerdict({ ...ok, waited: false })).toMatch(/did not wait/);
-    expect(swapVerdict({ ...ok, secondErrored: true })).toMatch(/second reschedule failed/);
-    expect(swapVerdict({ ...ok, state: '1|1|0|1|1' })).toMatch(/did not swap/);
-    expect(swapVerdict({ ...ok, state: '2|0|1|1|2' })).toMatch(/hold 2 and 0 seats/);
-    expect(swapVerdict({ ...ok, state: '1|1|1|1|1' })).toMatch(/1 reschedule events/);
+    expect(swapVerdict({ ...ok, rounds: 3, deadlocks: 1 })).toMatch(/1 deadlock\(s\) in 3 round/);
+    expect(swapVerdict({ ...ok, errored: true })).toMatch(/a reschedule failed/);
+    expect(swapVerdict({ ...ok, rounds: n - 1 })).toMatch(/only 24 of 25 rounds/);
+    expect(swapVerdict({ ...ok, state: `1|1|0|1|${2 * n}` })).toMatch(/not where 25 swaps leave/);
+    expect(swapVerdict({ ...ok, state: `2|0|1|1|${2 * n}` })).toMatch(/hold 2 and 0 seats/);
+    expect(swapVerdict({ ...ok, state: '1|1|1|1|2' })).toMatch(/2 reschedule events/);
   });
 });
