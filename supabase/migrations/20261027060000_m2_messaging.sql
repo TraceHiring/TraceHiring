@@ -425,6 +425,46 @@ revoke execute on function private.drives_cancel_messages() from public, anon, a
 create trigger drives_cancel_messages after update of status on public.drives
   for each row execute function private.drives_cancel_messages();
 
+-- M2-REV-20: open-window reminders anchor to the deadline, so extending a scheduled open-window drive's deadline (R3-10,
+-- forward only) re-plans the unsent reminders of its live invitations (created, sent, otp_verified) from the new anchor.
+-- A planned reminder whose key the new plan would write again (a new time that falls on an old one, e.g. offsets 48 h
+-- and 24 h with a one-day extension) is kept; the other planned reminders are cancelled; plan_reminders then inserts the
+-- new ones (the key embeds the epoch, so they are new rows; a kept key is skipped by its on conflict). Sent, queued and
+-- failed reminders are history and stay. Scheduled-mode reminders anchor to the slot and are left alone.
+create function private.drives_replan_reminders()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_inv public.invitations;
+begin
+  if new.mode <> 'open_window' or new.status <> 'scheduled' or new.deadline_at is not distinct from old.deadline_at then
+    return null;
+  end if;
+  update public.outbound_messages as m set status = 'cancelled'
+  from public.invitations as i
+  where m.org_id = new.org_id and m.drive_id = new.id and m.purpose = 'reminder' and m.status = 'planned'
+    and i.org_id = m.org_id and i.id = m.invitation_id and i.status in ('created', 'sent', 'otp_verified')
+    and m.idempotency_key not in (
+      select i.id::text || ':reminder:' || i.plan_no || ':' || floor(extract(epoch from new.deadline_at - o.o))::bigint
+      from unnest(new.reminder_offsets) as o(o)
+    );
+  for v_inv in
+    select * from public.invitations as i
+    where i.org_id = new.org_id and i.drive_id = new.id and i.status in ('created', 'sent', 'otp_verified')
+    order by i.id
+  loop
+    perform private.plan_reminders(v_inv);
+  end loop;
+  return null;
+end
+$$;
+revoke execute on function private.drives_replan_reminders() from public, anon, authenticated, service_role;
+create trigger drives_replan_reminders after update of deadline_at on public.drives
+  for each row execute function private.drives_replan_reminders();
+
 -- ---------------------------------------------------------------------------------------------
 -- Cross-org worker functions (R5-45; the private.fail_stranded_ai_draft_jobs pattern): the messaging_claim stage calls
 -- them with no job org. p_now is honoured only on the operator path (time-travel tests, R2-8).
