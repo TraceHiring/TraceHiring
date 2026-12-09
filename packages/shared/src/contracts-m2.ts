@@ -5,7 +5,20 @@
 import { z } from 'zod';
 
 const uuid = () => z.uuid();
-const time = () => z.iso.datetime({ offset: true });
+
+/**
+ * True when an ISO datetime zod already accepted is also one Postgres stores as timestamptz (M2-REV-12, CF-R-2):
+ * zod's `z.iso.datetime({ offset: true })` also takes year 0000 and offsets up to ±23:59; Postgres refuses year 0
+ * (22008) and offsets beyond ±15:59 (22009). The same rule as services/api tests/pg-time.ts. Used by every contract
+ * file's `time()` and by the upload row check.
+ */
+export const pgTimeInRange = (iso: string): boolean => {
+  if (iso.startsWith('0000')) return false;
+  const offset = /[+-](\d{2}):\d{2}$/.exec(iso);
+  return offset === null || Number(offset[1]) <= 15;
+};
+const time = () =>
+  z.iso.datetime({ offset: true }).refine(pgTimeInRange, { message: 'time_out_of_range' });
 const sha256 = () => z.string().regex(/^[0-9a-f]{64}$/);
 
 /** Text Postgres can store: no U+0000 and no lone UTF-16 surrogate. */

@@ -5,13 +5,16 @@
 import { z } from 'zod';
 import { canonicalJson } from './canonical-json.js';
 import { TestDetailResponse, UpdateTestDraftRequest } from './contracts-d1.js';
+import { pgTimeInRange } from './contracts-m2.js';
 import { AiDraftErrorCode, ImportJobErrorCode, OrgRole } from './contracts-tenancy.js';
 
 export { AiDraftErrorCode, ImportJobErrorCode } from './contracts-tenancy.js';
 
 // Small factories, so each schema gets its own node.
 const uuid = () => z.uuid();
-const time = () => z.iso.datetime({ offset: true });
+// M2-REV-12: only datetimes Postgres stores as timestamptz.
+const time = () =>
+  z.iso.datetime({ offset: true }).refine(pgTimeInRange, { message: 'time_out_of_range' });
 const sha256 = () => z.string().regex(/^[0-9a-f]{64}$/);
 const posInt = () => z.int().min(1);
 const count = () => z.int().min(0);

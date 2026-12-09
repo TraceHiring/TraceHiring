@@ -15,7 +15,11 @@ import {
   protectContact,
   type ContactKeys,
 } from '@trace/pii-crypto';
-import { IngestInviteDbRow, type RowRefusalReason } from '@trace/shared/contracts/m2';
+import {
+  IngestInviteDbRow,
+  pgTimeInRange,
+  type RowRefusalReason,
+} from '@trace/shared/contracts/m2';
 import { z } from 'zod';
 import { randomBase64Url, sha256Hex } from '../candidate/encoding.js';
 
@@ -33,7 +37,8 @@ const ROW_KEYS = new Set([
 export const AGE_COLUMN = /dob|birth|(^|_)age(_|$)|age_?years|years_?old|^age/i;
 /** §5: Unicode letters, marks, spaces and . ' - with a leading letter (so never a formula character, E23). */
 const FULL_NAME = /^\p{L}[\p{L}\p{M} .'-]*$/u;
-const Iso = z.iso.datetime({ offset: true });
+/** A slot time Postgres stores (M2-REV-12): any other is the row's `bad_slot`, never a whole-batch 400. */
+const Iso = z.iso.datetime({ offset: true }).refine(pgTimeInRange);
 
 /** A row the api accepted, before encryption (plaintext lives only in this request). */
 export interface AcceptedRow {
