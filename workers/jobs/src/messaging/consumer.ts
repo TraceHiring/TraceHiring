@@ -489,6 +489,8 @@ export const outcomeBucket = (outcome: string): string => {
   if (outcome === 'sent') return 'sent';
   if (outcome.startsWith('failed_')) return 'failed';
   if (outcome.startsWith('retry_') || outcome === 'db_error') return 'retried';
+  // An email went out that the row could not record (fix round 1): with the R4-7 inputs, not with the lost claims.
+  if (outcome === 'claim_lost_after_send') return 'sentUnrecorded';
   if (outcome.startsWith('claim_lost')) return 'claimLost';
   if (outcome === 'claim_expiring') return 'claimExpiring';
   if (outcome === 'invalid') return 'invalid';

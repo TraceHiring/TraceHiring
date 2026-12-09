@@ -152,8 +152,8 @@ as $$
 $$;
 revoke execute on function private.message_status_rank(text) from public, anon, authenticated, service_role;
 
--- Guard (I-M2-6): identity frozen; status forward only by rank; cancelled only from planned; a reclaim keeps queued;
--- attempts and reclaims only grow.
+-- Guard (I-M2-6): identity frozen; status forward only by rank (one exception: failed `timeout` -> sent under the
+-- marked claim, lead decision g); cancelled only from planned; a reclaim keeps queued; attempts and reclaims only grow.
 create function private.outbound_messages_guard()
 returns trigger
 language plpgsql
@@ -177,8 +177,12 @@ begin
     if old.status = 'cancelled' or (new.status = 'cancelled' and old.status <> 'planned') then
       raise exception 'TRACE_GUARD: only a planned message is cancelled' using errcode = '42501';
     end if;
+    -- Fix round 1 (M2-REV-4): the one move back, failed -> sent, for a row the reclaim failed `timeout` while its
+    -- marked provider call was still running (record_send under that same claim).
     if new.status <> 'cancelled'
-      and private.message_status_rank(new.status) <= private.message_status_rank(old.status) then
+      and private.message_status_rank(new.status) <= private.message_status_rank(old.status)
+      and not (old.status = 'failed' and old.last_error_code = 'timeout' and old.send_claim_id = old.claim_id
+               and new.status = 'sent' and new.claim_id = old.claim_id and new.provider_message_id is not null) then
       raise exception 'TRACE_GUARD: message status moves forward only' using errcode = '42501';
     end if;
   end if;
@@ -737,7 +741,7 @@ revoke execute on function private.apply_message_event(uuid, uuid, text, text, t
 
 -- record_send (R2-16, R3-5, R3-6): compare-and-set on the claim; queued -> sent with the provider's id; a drive invitation
 -- created -> sent (a no-op past sent, R3-12); events that arrived first are applied and dropped. False when the claim
--- no longer holds.
+-- no longer holds. Also records a send the reclaim failed `timeout` while this claim's marked call ran (lead decision g).
 create function private.record_send(p_org uuid, p_message uuid, p_claim uuid, p_provider text,
   p_provider_message_id text)
 returns boolean
@@ -759,7 +763,10 @@ begin
   update public.outbound_messages as m
   set status = 'sent', provider = p_provider, provider_message_id = p_provider_message_id, sent_at = now(),
     attempts = least(m.attempts + 1, 8), last_error_code = null
-  where m.org_id = p_org and m.id = p_message and m.status = 'queued' and m.claim_id = p_claim
+  where m.org_id = p_org and m.id = p_message and m.claim_id = p_claim
+    and (m.status = 'queued'
+         -- Fix round 1 (M2-REV-4): a reclaim failed it `timeout` while this claim's marked provider call ran.
+         or (m.status = 'failed' and m.last_error_code = 'timeout' and m.send_claim_id = p_claim))
   returning m.invitation_id, m.purpose into v_inv, v_purpose;
   if not found then
     return false;

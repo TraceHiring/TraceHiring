@@ -473,7 +473,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(35);
+select plan(45);
 -- Fixtures: ta = a 10x version (A1); drive ds (scheduled mode, slot s1 at +48 h with room for 40). Invitations i1 to i4
 -- (candidates c1 to c4); their invites are claimed at now(), their reminders are not due during the test.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
@@ -618,5 +618,37 @@ select matches(pg_temp.rot('i9'), '^42501 TRACE_GUARD: send already started', 'M
 select is(pg_temp.rot('i10'), 'OK 1', 'fix round 1 setup: i10 rotated');
 select is(pg_temp.fail('i10', 'provider_unavailable', false), 'queued', 'fix round 1 setup: its provider call failed, recorded as transient');
 select is(pg_temp.rot('i10'), 'OK 1', 'M2-REV-4: after a recorded transient failure the retry under the same claim rotates again');
+
+-- ===== M2-REV-4 fix round 1 (db F3, sec F3): a late record_send corrects a reclaim's `timeout` =====
+-- rsend(invitation, provider message id, claim): record_send as the worker, with the message's claim unless one is given.
+create function pg_temp.rsend(p_inv text, p_pmid text, p_claim uuid default null) returns text language plpgsql as $f$
+declare v_org uuid; v_id uuid; v_claim uuid; v_r text;
+begin
+  perform pg_temp.op();
+  select m.org_id, m.id, coalesce(p_claim, m.claim_id) into v_org, v_id, v_claim from public.outbound_messages as m
+  where m.id = pg_temp.msg(p_inv);
+  perform pg_temp.w('trace_messaging_worker', v_org);
+  v_r := private.record_send(v_org, v_id, v_claim, 'loadsim', p_pmid)::text;
+  perform pg_temp.op();
+  return v_r;
+end
+$f$;
+grant execute on function pg_temp.rsend(text, text, uuid) to public;
+select pg_temp.dinv('i' || n, 'ds', 's1', 'c' || n) from generate_series(11, 14) as n;
+select pg_temp.claim(now());
+select pg_temp.rot('i' || n) from generate_series(11, 14) as n;
+select pg_temp.fail('i13', 'bad_recipient', true);
+select pg_temp.fail('i14', 'timeout', true);
+select pg_temp.claim(now() + interval '16 minutes');
+select is(pg_temp.st('i11') || '|' || pg_temp.st('i12'), 'failed|timeout|1|0|failed|timeout|1|0', 'fix round 1 setup: the reclaim failed i11 and i12 timeout (their provider calls were marked)');
+select is(pg_temp.rsend('i11', 'pm-late-11'), 'true', 'M2-REV-4: the late consumer of the marked claim records its send after the reclaim failed it timeout');
+select is((select status || '|' || provider_message_id || '|' || coalesce(last_error_code, '-') || '|' || attempts from public.outbound_messages where id = pg_temp.msg('i11')), 'sent|pm-late-11|-|1', 'M2-REV-4: failed timeout -> sent with the provider id; the code is cleared');
+select is((select status::text from public.invitations where id = pg_temp.id('i11')), 'sent', 'M2-REV-4: the invitation moves created -> sent');
+select is((select count(*)::int from public.audit_log where action = 'message.sent' and object_id = pg_temp.msg('i11') and details ->> 'old_status' = 'failed'), 1, 'R2-21: the correction is audited as the system');
+select is(pg_temp.rsend('i12', 'pm-late-12', gen_random_uuid()), 'false', 'M2-REV-4: not under another claim');
+select is(pg_temp.rsend('i13', 'pm-late-13'), 'false', 'M2-REV-4: not for a row failed with another code');
+select is(pg_temp.rsend('i14', 'pm-late-14'), 'false', 'M2-REV-4: not for a timeout the consumer recorded itself (no mark left)');
+select matches(pg_temp.try(format($$update public.outbound_messages set status = 'sent', provider = 'loadsim', provider_message_id = 'pm-x13' where id = %L$$, pg_temp.msg('i13'))), '^42501 TRACE_GUARD: message status moves forward only', 'M2-REV-4: the guard allows failed -> sent only for a marked timeout');
+select is(pg_temp.st('i12') || '|' || pg_temp.st('i13'), 'failed|timeout|1|0|failed|bad_recipient|0|1', 'M2-REV-4: the refused rows are unchanged');
 select * from finish();
 rollback;

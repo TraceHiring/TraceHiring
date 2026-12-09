@@ -393,7 +393,15 @@ export const fakeStore = (w: FakeWorld, orgId: string): MessagingStore => ({
   recordSend: async (messageId, claimId, provider, providerMessageId) => {
     take(w, 'record_send');
     const m = w.messages.get(messageId);
-    if (m === undefined || m.orgId !== orgId || m.status !== 'queued' || m.claimId !== claimId)
+    // Fix round 1 (M2-REV-4): also a row the reclaim failed `timeout` while this claim's marked call ran.
+    const lateTimeout =
+      m?.status === 'failed' && m.lastErrorCode === 'timeout' && m.sendClaimId === claimId;
+    if (
+      m === undefined ||
+      m.orgId !== orgId ||
+      (m.status !== 'queued' && !lateTimeout) ||
+      m.claimId !== claimId
+    )
       return false;
     m.status = 'sent';
     m.provider = provider;

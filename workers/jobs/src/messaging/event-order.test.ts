@@ -205,7 +205,7 @@ describe('the claim lease budget (DB-B3-3)', () => {
     return { orgId: r!.org_id, id: r!.id, claimId: r!.claim_id };
   };
 
-  it('a reclaim after the rotation (M2-REV-4): the row ends failed timeout, no second claim; the old consumer sends once with the working link', async () => {
+  it('a reclaim after the rotation (M2-REV-4): no second claim; the old consumer sends once with the working link and its record corrects the timeout', async () => {
     const w = await world();
     const m = plan(w);
     const claimedAt = w.now;
@@ -219,14 +219,14 @@ describe('the claim lease budget (DB-B3-3)', () => {
         reclaimed = claimDue(w, 10);
       }),
     });
-    // The rotation marked the provider call, so the reclaim hands the row to no one; the old consumer's send is the only
-    // email (it is not recorded: the row is no longer queued) and its link is the one that works.
-    expect((await handleMessage(first, 1, racing, claimedAt)).outcome).toBe(
-      'claim_lost_after_send',
-    );
+    // The rotation marked the provider call, so the reclaim hands the row to no one (failed `timeout`); the old
+    // consumer's send is the only email, its link is the one that works, and record_send under the marked claim moves the
+    // row failed -> sent (fix round 1, db F3 / sec F3).
+    expect((await handleMessage(first, 1, racing, claimedAt)).outcome).toBe('sent');
     expect(reclaimed).toEqual([]);
-    expect(m.status).toBe('failed');
-    expect(m.lastErrorCode).toBe('timeout');
+    expect(m.status).toBe('sent');
+    expect(m.lastErrorCode).toBeNull();
+    expect(w.invitations.get(INVITATION)!.status).toBe('sent');
     expect(sender.sent).toHaveLength(1);
     const token = /\/i#([A-Za-z0-9_-]{43})/.exec(sender.sent[0]!.bodyText)?.[1];
     expect(w.invitations.get(INVITATION)!.linkTokenHash).toBe(await sha256Hex(token!));

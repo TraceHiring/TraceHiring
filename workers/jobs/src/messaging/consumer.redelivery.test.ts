@@ -122,3 +122,10 @@ describe('M2-REV-4 fix round 1: a redelivery of a marked claim sends nothing', (
     expect(m.status).toBe('sent');
   });
 });
+
+describe('M2-REV-4 fix round 1: a send that could not be recorded has its own bucket', () => {
+  it('claim_lost_after_send is counted as sentUnrecorded, not claimLost', () => {
+    expect(outcomeBucket('claim_lost_after_send')).toBe('sentUnrecorded');
+    expect(outcomeBucket('claim_lost')).toBe('claimLost');
+  });
+});
