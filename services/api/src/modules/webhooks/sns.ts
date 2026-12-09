@@ -1,10 +1,13 @@
 // SNS message verification (specs/m2-scheduling-invites.md M2-15, R5-26, E15, E16, §9): signature version 2
 // (RSA-SHA256) checked with WebCrypto against the signing certificate, which is fetched only from
 // `https://sns.ap-south-1.amazonaws.com/SimpleNotificationService-<32 hex>.pem` (an SSRF guard: no other host, scheme,
-// port, user info, query or path; M2-REV-13) and cached per isolate; the SPKI comes from the DER walker (der.ts). A
-// certificate URL whose fetch or import failed is not fetched again for CERT_FAIL_TTL_MS (a bounded negative cache,
-// M2-REV-13), so a stream of forged messages cannot turn into a stream of subrequests. `SubscribeURL` must be on the
-// same host. The topic must be on the allow-list (SES_SNS_TOPIC_ARN; unset means nothing is allowed); the route checks
+// port, user info, query or path; M2-REV-13) and cached per isolate; the SPKI comes from the DER walker (der.ts). Both
+// caches are keyed on the parsed URL's `href`, which is also what is fetched, so case, `:443`, dot-segment or
+// stripped-whitespace variants of one URL are one entry and one fetch (M2-REV-13 fix round 1). The key cache holds at
+// most CERT_CACHE_MAX certificates. A certificate URL whose fetch or import failed is not fetched again for
+// CERT_FAIL_TTL_MS (a bounded negative cache), so repeating a forged message costs no subrequest; each new
+// valid-pattern certificate name can still cost one fetch, and only for a caller that names an allow-listed topic.
+// `SubscribeURL` must be on the same host. The topic must be on the allow-list (SES_SNS_TOPIC_ARN; unset means nothing is allowed); the route checks
 // it before verifying (TopicArn is a signed field, so the verify still covers it). Any failure is `false`: the route
 // answers 403 and writes nothing. Nothing here logs or returns the message.
 import { z } from 'zod';
@@ -17,6 +20,8 @@ export const CERT_TTL_MS = 60 * 60 * 1000;
 export const CERT_FAIL_TTL_MS = 60 * 1000;
 /** At most this many failed URLs are remembered; the oldest is forgotten first. */
 export const CERT_FAIL_MAX = 64;
+/** At most this many certificate keys are kept (SNS signs with one or two at a time); the oldest is dropped first. */
+export const CERT_CACHE_MAX = 8;
 /** The path of an SNS signing certificate (AWS names them SimpleNotificationService-<32 lower-case hex>.pem). */
 const CERT_PATH = /^\/SimpleNotificationService-[0-9a-f]{32}\.pem$/;
 
@@ -128,14 +133,20 @@ export const createSnsVerifier = (deps: SnsVerifierDeps) => {
     }
   };
 
+  /** `certUrl` is the parsed URL's href (one spelling per certificate). */
   const keyFor = async (certUrl: string): Promise<CryptoKey | null> => {
     const hit = cache.get(certUrl);
     if (hit !== undefined && now() - hit.at < CERT_TTL_MS) return hit.key;
+    cache.delete(certUrl);
     const failedAt = failed.get(certUrl);
     if (failedAt !== undefined && now() - failedAt < CERT_FAIL_TTL_MS) return null;
     const key = await fetchKey(certUrl);
     if (key === null) return remember(certUrl);
     failed.delete(certUrl);
+    if (cache.size >= CERT_CACHE_MAX) {
+      const oldest = cache.keys().next();
+      if (oldest.done !== true) cache.delete(oldest.value);
+    }
     cache.set(certUrl, { at: now(), key });
     return key;
   };
@@ -147,7 +158,8 @@ export const createSnsVerifier = (deps: SnsVerifierDeps) => {
     const signed = stringToSign(m);
     const signature = b64(m.Signature);
     if (signed === null || signature === null) return false;
-    const key = await keyFor(m.SigningCertURL);
+    // onSnsHost parsed it already; the href is the one spelling that is cached and fetched.
+    const key = await keyFor(new URL(m.SigningCertURL).href);
     if (key === null) return false;
     try {
       return await crypto.subtle.verify(

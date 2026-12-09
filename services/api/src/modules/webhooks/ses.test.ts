@@ -16,6 +16,7 @@ import {
   type SesEventSink,
 } from './ses.js';
 import {
+  CERT_CACHE_MAX,
   CERT_FAIL_MAX,
   CERT_FAIL_TTL_MS,
   onSnsHost,
@@ -131,7 +132,14 @@ const notification = (patch: Partial<SnsEnvelope> = {}) => ({
   ...patch,
 });
 
-const world = async (opts: { topic?: string; now?: () => number } = {}) => {
+const world = async (
+  opts: {
+    topic?: string;
+    now?: () => number;
+    /** Answers a fetch before the defaults (throw to simulate a network failure); undefined falls through. */
+    serve?: (url: string, pem: string) => Response | undefined;
+  } = {},
+) => {
   const s = await signer();
   const fetched: string[] = [];
   const records: SesEventRecord[] = [];
@@ -139,6 +147,8 @@ const world = async (opts: { topic?: string; now?: () => number } = {}) => {
   const fetchFake: typeof fetch = async (input) => {
     const url = String(input);
     fetched.push(url);
+    const served = opts.serve?.(url, s.pem);
+    if (served !== undefined) return served;
     if (url === CERT_URL) return new Response(s.pem, { status: 200 });
     if (url.startsWith('https://sns.ap-south-1.amazonaws.com/?Action=ConfirmSubscription')) {
       return new Response('<ConfirmSubscriptionResponse/>', { status: 200 });
@@ -372,6 +382,60 @@ describe('SNS hardening: no fetch for an unknown topic or path, failed fetches c
     expect(w.fetched).toEqual([missing(1), missing(1)]);
     // A good certificate is still fetched and verified (the negative cache is per URL).
     expect((await w.post(await signed(w.s, notification()))).status).toBe(200);
+  });
+
+  it.each([
+    ['an explicit :443', CERT_URL.replace('.com/', '.com:443/')],
+    [
+      'an upper-case scheme and host',
+      CERT_URL.replace('https://sns.ap-south-1', 'HTTPS://SNS.AP-SOUTH-1'),
+    ],
+    ['a dot segment', CERT_URL.replace('.com/', '.com/a/../')],
+    ['a tab the URL parser strips', CERT_URL.replace('Simple', 'Sim	ple')],
+  ])(
+    '%s is the same certificate: verified, and no second fetch (sec F1)',
+    async (_name, variant) => {
+      const w = await world();
+      expect((await w.post(await signed(w.s, notification()))).status).toBe(200);
+      const res = await w.post(
+        await signed(w.s, notification({ MessageId: 'sns-variant', SigningCertURL: variant })),
+      );
+      expect(res.status).toBe(200);
+      expect(w.fetched).toEqual([CERT_URL]);
+    },
+  );
+
+  it('a failing variant of a URL shares its negative-cache entry (one fetch)', async () => {
+    const w = await world({ now: () => Date.parse('2026-10-17T08:00:00.000Z') });
+    const url = missing(7);
+    await w.post(await signed(w.s, notification({ SigningCertURL: url })));
+    await w.post(
+      await signed(w.s, notification({ SigningCertURL: url.replace('.com/', '.com:443/') })),
+    );
+    expect(w.fetched).toEqual([url]);
+  });
+
+  it('the certificate cache holds at most CERT_CACHE_MAX keys; the oldest is fetched again', async () => {
+    const w = await world({
+      now: () => Date.parse('2026-10-17T08:00:00.000Z'),
+      serve: (url, pem) => (url === CERT_URL ? undefined : new Response(pem, { status: 200 })),
+    });
+    const post = async (n: number) =>
+      w.post(
+        await signed(
+          w.s,
+          notification({ MessageId: `sns-c${String(n)}`, SigningCertURL: missing(n) }),
+        ),
+      );
+    for (let n = 1; n <= CERT_CACHE_MAX + 1; n += 1) {
+      expect((await post(n)).status).toBe(200);
+    }
+    expect(w.fetched).toHaveLength(CERT_CACHE_MAX + 1);
+    expect((await post(CERT_CACHE_MAX + 1)).status).toBe(200);
+    expect(w.fetched).toHaveLength(CERT_CACHE_MAX + 1);
+    expect((await post(1)).status).toBe(200);
+    expect(w.fetched).toHaveLength(CERT_CACHE_MAX + 2);
+    expect(CERT_CACHE_MAX).toBeLessThanOrEqual(8);
   });
 
   it('the negative cache is bounded: the oldest failed URL is forgotten first', async () => {
