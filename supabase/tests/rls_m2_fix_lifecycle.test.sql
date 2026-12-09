@@ -473,7 +473,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(12);
+select plan(22);
 -- Fixtures: ta = a 10x version (A1); drive ds (scheduled mode; slots s1 at +48 h and s2 at +72 h with 5 seats, s3 at
 -- +50 h with 1 seat; reminders 24 h and 1 h). Candidates c1 to c20 in A1.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
@@ -510,7 +510,25 @@ exception when others then
   return sqlstate || ' ' || sqlerrm;
 end
 $f$;
-grant execute on function pg_temp.plan(text), pg_temp.booked(text), pg_temp.declare_adult(text, boolean) to public;
+-- mark_expired(invitation): the api's markExpired statement verbatim (store.ts SQL.markExpired as of f9010f3), as
+-- trace_api bound to the invitation's org. Returns 'expired' for the row it moved, 'none' for no row, or the error.
+create function pg_temp.mark_expired(p_inv text) returns text language plpgsql as $f$
+declare v_org uuid; v_id uuid;
+begin
+  perform pg_temp.op();
+  select i.org_id into v_org from public.invitations as i where i.id = pg_temp.id(p_inv);
+  perform pg_temp.api(v_org);
+  execute 'update public.invitations set status = ''expired'' where org_id = $1 and id = $2 and session_id is null and status in (''created'', ''sent'', ''otp_verified'') returning id'
+    into v_id using v_org, pg_temp.id(p_inv);
+  perform pg_temp.op();
+  return case when v_id is null then 'none' else 'expired' end;
+exception when others then
+  perform pg_temp.op();
+  return sqlstate || ' ' || sqlerrm;
+end
+$f$;
+grant execute on function pg_temp.plan(text), pg_temp.booked(text), pg_temp.declare_adult(text, boolean),
+  pg_temp.mark_expired(text) to public;
 
 -- ===== M2-REV-2: a self-declared minor releases the seat and its planned messages (rule 9 side effects) =====
 select pg_temp.dinv('m1', 'ds', 's1', 'c1');
@@ -530,5 +548,28 @@ select is(pg_temp.declare_adult('m1', true), 'none', 'rule 9: the answer is set 
 select pg_temp.dinv('m2', 'ds', 's2', 'c2');
 select is(pg_temp.declare_adult('m2', true), 'created', 'control: an adult answer keeps the status');
 select is(pg_temp.booked('s2') || '|' || pg_temp.plan('m2'), '1|invite:planned,reminder:planned,reminder:planned', 'control: the adult keeps the seat and the plan');
+
+-- ===== M2-REV-9: blocked_age and expired release the seat and cancel the plan (as trace_api, the api's shapes) =====
+-- blocked_age from the inviter: the row never takes a seat and plans nothing. blocked_age from the candidate's own
+-- answer (declareAdult false) is the M2-REV-2 section above.
+select pg_temp.op();
+insert into public.invitations (org_id, test_id, test_version_id, drive_id, slot_id, candidate_ref_id, link_token_hash, adult_confirmed_by_inviter, expires_at)
+  select d.org_id, d.test_id, d.default_test_version_id, d.id, pg_temp.id('s2'), pg_temp.id('c5'), pg_temp.h('l-b1'), false, now() + interval '1 day'
+  from public.drives as d where d.id = pg_temp.id('ds');
+insert into pg_temp.ids select 'b1', id from public.invitations where link_token_hash = pg_temp.h('l-b1');
+select is((select status || '|' || age_block_source from public.invitations where id = pg_temp.id('b1')), 'blocked_age|inviter', 'rule 9: an inviter "not 18+" row is blocked_age from the start');
+select is(pg_temp.booked('s2'), 1, 'M2-REV-9: an inviter-blocked row holds no seat (s2 keeps only m2''s)');
+select is(pg_temp.plan('b1'), '', 'M2-REV-9: and plans no message');
+-- expired through the api's markExpired statement: a created row, then a consented row that never started.
+select pg_temp.dinv('e1', 'ds', 's1', 'c6');
+select is(pg_temp.booked('s1') || '|' || pg_temp.plan('e1'), '1|invite:planned,reminder:planned,reminder:planned', 'setup: e1 holds a seat on s1 and three planned messages');
+select is(pg_temp.mark_expired('e1'), 'expired', 'M2-REV-9: the api expires the created row');
+select is(pg_temp.booked('s1'), 0, 'M2-REV-9: expiry releases the seat');
+select is(pg_temp.plan('e1'), 'invite:cancelled,reminder:cancelled,reminder:cancelled', 'M2-REV-9: and cancels every planned message');
+select pg_temp.dinv('e2', 'ds', 's2', 'c7');
+select pg_temp.consent('e2');
+select is((select status::text || '|' || pg_temp.booked('s2') from public.invitations where id = pg_temp.id('e2')), 'otp_verified|2', 'setup: e2 consented (no session) and holds a seat on s2');
+select is(pg_temp.mark_expired('e2'), 'expired', 'M2-REV-9: the api expires the consented, never-started row');
+select is(pg_temp.booked('s2') || '|' || pg_temp.plan('e2'), '1|invite:cancelled,reminder:cancelled,reminder:cancelled', 'M2-REV-9: its seat is released and its plan cancelled');
 select * from finish();
 rollback;
