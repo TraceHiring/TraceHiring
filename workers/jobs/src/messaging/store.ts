@@ -312,9 +312,10 @@ export const deterministicDbError = (err: unknown): boolean =>
   DETERMINISTIC_SQLSTATES.includes(sqlStateOf(err) ?? '');
 
 /**
- * What a rotate_link_for_send or mark_send_started refusal means: `claim_lost` (TRACE_GUARD: message not claimed),
- * `invitation_closed` (TRACE_GUARD: invitation_closed), or `other` (any other error: the database). Reads only the
- * functions' own constant guard texts; the error is never logged.
+ * What a rotate_link_for_send or mark_send_started refusal means: `claim_lost` (TRACE_GUARD: message not claimed, or
+ * TRACE_GUARD: claim lease expired, the 12-minute database-clock fence of M2-REV-19), `invitation_closed`
+ * (TRACE_GUARD: invitation_closed), or `other` (any other error: the database). Reads only the functions' own constant
+ * guard texts; the error is never logged.
  */
 export const rotateErrorKind = (err: unknown): 'claim_lost' | 'invitation_closed' | 'other' => {
   if (sqlStateOf(err) !== '42501') return 'other';
@@ -323,5 +324,6 @@ export const rotateErrorKind = (err: unknown): 'claim_lost' | 'invitation_closed
   if (typeof message !== 'string') return 'other';
   if (message.includes('TRACE_GUARD: invitation_closed')) return 'invitation_closed';
   if (message.includes('TRACE_GUARD: message not claimed')) return 'claim_lost';
+  if (message.includes('TRACE_GUARD: claim lease expired')) return 'claim_lost';
   return 'other';
 };

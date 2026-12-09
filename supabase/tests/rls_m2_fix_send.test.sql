@@ -473,7 +473,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(20);
+select plan(26);
 -- Fixtures: ta = a 10x version (A1); drive ds (scheduled mode, slot s1 at +48 h with room for 10). Invitations i1 to i4
 -- (candidates c1 to c4); their invites are claimed at now(), their reminders are not due during the test.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
@@ -591,5 +591,19 @@ select pg_temp.claim(now() + interval '128 minutes');
 select is(pg_temp.st('i3'), 'failed|unknown|8|1', 'M2-REV-4: the operator path caps the same way (the last transient code gives way to unknown)');
 select pg_temp.claim(now() + interval '1 day');
 select is(pg_temp.claims('i1') + pg_temp.claims('i2') + pg_temp.claims('i3') + pg_temp.claims('i4'), 18, 'M2-REV-4: a failed row is never claimed again');
+
+-- ===== M2-REV-19: the claim lease is fenced on the database clock (12 minutes, under the 15-minute reclaim) =====
+-- i5 and i7 are claimed 13 minutes ago, i6 11 minutes ago (queued_at set on the operator path).
+select pg_temp.dinv('i' || n, 'ds', 's1', 'c' || n) from generate_series(5, 7) as n;
+select pg_temp.claim(now());
+update public.outbound_messages set queued_at = now() - interval '13 minutes' where id in (pg_temp.msg('i5'), pg_temp.msg('i7'));
+update public.outbound_messages set queued_at = now() - interval '11 minutes' where id = pg_temp.msg('i6');
+select matches(pg_temp.rot('i5'), '^42501 TRACE_GUARD: claim lease expired', 'M2-REV-19: a claim older than 12 minutes on the database clock rotates nothing');
+select is((select token_version from public.invitations where id = pg_temp.id('i5')), 1, 'M2-REV-19: the link is unchanged');
+select is((select to_jsonb(m) ->> 'send_claim_id' from public.outbound_messages as m where m.id = pg_temp.msg('i5')), null, 'M2-REV-19: and no provider call is marked');
+select matches(pg_temp.mark('i7'), '^42501 TRACE_GUARD: claim lease expired', 'M2-REV-19: mark_send_started has the same fence');
+select is(pg_temp.rot('i6'), 'OK 1', 'M2-REV-19: an 11-minute-old claim still rotates');
+select pg_temp.claim(now() + interval '16 minutes');
+select is(pg_temp.st('i5'), 'queued|-|1|0', 'M2-REV-19: the fenced claim is left to the reclaim, which retries it');
 select * from finish();
 rollback;

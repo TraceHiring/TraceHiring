@@ -304,6 +304,10 @@ const applyEvent = (w: FakeWorld, m: FakeMessage, e: MessageEventInput): string 
 const guardError = (text: string): Error =>
   Object.assign(new Error(`TRACE_GUARD: ${text}`), { code: '42501' });
 
+/** M2-REV-19: the 12-minute database-clock lease of rotate_link_for_send and mark_send_started. */
+const leaseExpired = (w: FakeWorld, m: FakeMessage): boolean =>
+  m.queuedAt !== null && m.queuedAt < w.now - 12 * 60_000;
+
 const take = (w: FakeWorld, name: string): void => {
   w.calls.push(name);
   const e = w.failNext.get(name);
@@ -363,6 +367,7 @@ export const fakeStore = (w: FakeWorld, orgId: string): MessagingStore => ({
     ) {
       throw guardError('message not claimed');
     }
+    if (leaseExpired(w, m)) throw guardError('claim lease expired');
     const inv = w.invitations.get(m.invitationId)!;
     if (!['created', 'sent', 'otp_verified'].includes(inv.status))
       throw guardError('invitation_closed');
@@ -379,6 +384,7 @@ export const fakeStore = (w: FakeWorld, orgId: string): MessagingStore => ({
     if (m === undefined || m.orgId !== orgId || m.status !== 'queued' || m.claimId !== claimId) {
       throw guardError('message not claimed');
     }
+    if (leaseExpired(w, m)) throw guardError('claim lease expired');
     m.sendClaimId = claimId;
   },
   recordSend: async (messageId, claimId, provider, providerMessageId) => {
