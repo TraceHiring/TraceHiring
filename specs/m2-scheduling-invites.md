@@ -197,6 +197,7 @@ From three read-only Opus audits of revision 4 against `m2/integration` @ `7c33f
 | # | Finding | Resolution |
 | --- | --- | --- |
 | R6-1 | M2-REV-15 | **`duplicate_phone_in_file` is kept in the `invite_upload_errors.reason` check and in `contracts-m2.ts` but is unreachable by design:** M2-5 holds every phone-only match (in the file or already invited) as `phone_shared` for a recruiter to confirm (R2-12, E5), so no row is ever rejected for a phone duplicate. The value stays so a later milestone can reject without a migration. AT-M2-03 asserts `phone_shared`, not this reason. `row_limit` is enforced in the browser (`apps/recruiter/src/drives/upload/file.test.ts:35`); `services/api/src/modules/uploads/rows.test.ts:112` does not assert it (kept as browser-owned). |
+| R6-2 | M2 FIX stream C reviews (spec F-spec, db F6) | **`invite_upload_errors` DELETE = OW AD RC on `held` rows only** (`invite_upload_errors_delete_staff`, `supabase/migrations/20261027050000_m2_drives.sql:630-631`). R3-4 needs it: a re-sent held row replaces its held error row through `ingest_invite_batch`, which is INVOKER, so the signed-in caller needs the DELETE grant and a held-only policy. A direct staff delete of a held row is therefore also allowed. Final (non-held) error rows: ✗ for everyone; `invite_uploads` DELETE: ✗. §3.4 is amended to match; pgTAP for the held-only delete is in `rls_m2_uploads.test.sql` (M2-REV-7). |
 
 ## 2. Users and permissions
 Owner, admin, recruiter (workspace fence): drives, slots, uploads, invitations, reschedule, revoke, phone-duplicate confirmation, read decrypted names (api) and hints. Reviewer: read drives and invitations of assigned tests (status only; no names or hints). Hiring manager, client viewer: nothing. Candidate: own schedule and reschedule via the portal token; never another candidate's data (rule 5: slot availability is shown as available / full only).
@@ -252,7 +253,7 @@ Conventions as D1 §3 and M1 §3.1. No column named `dob`, `birth`, `phone`/`ema
 | `candidates` | OW AD RC | via `ingest_invite_batch` (OW AD RC) | ✗ | ✗ |
 | `candidate_contacts` | OW AD RC; messaging worker (claimed rows) | via `ingest_invite_batch` | ✗ | ✗ |
 | `drives`, `slots` | OW AD RC; RV (assigned tests) | OW AD RC | OW AD RC (guard) | OW AD RC (`draft` drives / unbooked slots only) |
-| `invite_uploads`, `invite_upload_errors` | OW AD RC | OW AD RC | OW AD RC (cancel) | ✗ |
+| `invite_uploads`, `invite_upload_errors` | OW AD RC | OW AD RC | OW AD RC (cancel) | ✗ (`invite_uploads`); `held` rows only, OW AD RC (`invite_upload_errors`, R6-2) |
 | `invitations` | D1 + messaging worker (pins, status) | D1 + `ingest_invite_batch` | D1 + slot / phone confirm (staff), self-reschedule (`trace_api`); messaging worker only through `rotate_link_for_send` / `record_send` (no UPDATE grant, R5-42) | ✗ |
 | `reschedule_events` | OW AD RC (R2-11: reviewers ✗) | reschedule paths | ✗ | ✗ |
 | `message_templates` | no app-role grant; read via `private.message_template` (R2-14) | ✗ | ✗ | ✗ |
