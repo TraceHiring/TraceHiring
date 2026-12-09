@@ -17,7 +17,9 @@
 > **Founder answers 2026-12-09:** fix this paging bug in BUILD 4 (tests first, Opus review, re-review) — done up to the
 > review; and when BUILD 4 is done (m2/integration fast-forwarded, #16 green) the lead **starts the M2 REVIEW chat itself**.
 > (3) Docker: the `docker-desktop` WSL distro stayed Stopped after Docker Desktop started; `wsl -d docker-desktop -e true`
-> started it; then `supabase start -x …` (RESUME-PROMPT §3) was launched (result not read at the stop: check `docker ps`).
+> started it; then `supabase start -x …` (RESUME-PROMPT §3) **FAILED** (`DockerLifecycleInspectError`: the
+> `dockerDesktopLinuxEngine` pipe vanished again). Docker Desktop is unstable on this machine: quit and restart Docker
+> Desktop (or reboot), wait until `docker ps` answers, then run `supabase start -x …` again. No container is running.
 > **Next (in order):** (a) Opus first review of `2c8bb94..d363941` (database + security focus: every binding, the guard's
 > coverage, jobs left as is), fix round if needed, confirming re-review; (b) in m2-integration `git switch m2/b4-merge`,
 > `git merge --no-ff m2/b4-cursor-fix`; (c) `pnpm test:rls` (pgTAP copies changed); (d) `node scripts/e2e-local.mjs
