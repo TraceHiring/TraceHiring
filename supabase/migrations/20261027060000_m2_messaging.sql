@@ -597,7 +597,8 @@ grant execute on function private.message_send_context(uuid, uuid, uuid) to trac
 -- rotate_link_for_send (R2-4, R3-6): the consumer's fresh token hash for a claimed invite or reschedule message; the
 -- invitation's token_version + 1 (the guard's messaging-worker branch, R5-12 (1)). Returns the new token version. The
 -- consumer calls it right before the provider call, so it also marks that call (send_claim_id, lead decision g). A claim
--- older than 12 minutes on the database clock is refused (M2-REV-19).
+-- older than 12 minutes on the database clock is refused (M2-REV-19), and so is a second call under a claim whose
+-- provider call is already marked (`send already started`, fix round 1 of M2-REV-4).
 create function private.rotate_link_for_send(p_org uuid, p_message uuid, p_claim uuid, p_new_hash text)
 returns int
 language plpgsql
@@ -608,6 +609,7 @@ as $$
 declare
   v_inv uuid;
   v_queued_at timestamptz;
+  v_send_claim uuid;
   v_status public.invitation_status;
   v_version int;
 begin
@@ -615,7 +617,8 @@ begin
   if p_new_hash is null or p_new_hash !~ '^[0-9a-f]{64}$' then
     raise exception 'TRACE_BAD_INPUT: the link hash is 64 hex characters' using errcode = '22023';
   end if;
-  select m.invitation_id, m.queued_at into v_inv, v_queued_at from public.outbound_messages as m
+  select m.invitation_id, m.queued_at, m.send_claim_id into v_inv, v_queued_at, v_send_claim
+  from public.outbound_messages as m
   where m.org_id = p_org and m.id = p_message and m.status = 'queued' and m.claim_id = p_claim
     and m.purpose in ('invite', 'reschedule')
   for update;
@@ -630,6 +633,11 @@ begin
   select i.status into v_status from public.invitations as i where i.org_id = p_org and i.id = v_inv for update;
   if v_status not in ('created', 'sent', 'otp_verified') then
     raise exception 'TRACE_GUARD: invitation_closed' using errcode = '42501';
+  end if;
+  -- Fix round 1 (M2-REV-4): this claim's provider call already started and its outcome is not recorded (a redelivery of
+  -- the same queue message): no second call; the reclaim ends the row failed `timeout`. A closed invitation wins.
+  if v_send_claim = p_claim then
+    raise exception 'TRACE_GUARD: send already started' using errcode = '42501';
   end if;
   update public.invitations as i set link_token_hash = p_new_hash, token_version = i.token_version + 1
   where i.org_id = p_org and i.id = v_inv
@@ -646,8 +654,8 @@ revoke execute on function private.rotate_link_for_send(uuid, uuid, uuid, text) 
 grant execute on function private.rotate_link_for_send(uuid, uuid, uuid, text) to trace_messaging_worker;
 
 -- mark_send_started (lead decision g, M2-REV-4): a message with no link (a reminder) marks its provider call under the
--- claim right before it, as rotate_link_for_send does for a link. Refuses a claim that no longer holds, and one older
--- than the 12-minute database-clock lease (M2-REV-19).
+-- claim right before it, as rotate_link_for_send does for a link. Refuses a claim that no longer holds, one older than
+-- the 12-minute database-clock lease (M2-REV-19), and a claim already marked (`send already started`).
 create function private.mark_send_started(p_org uuid, p_message uuid, p_claim uuid)
 returns void
 language plpgsql
@@ -657,9 +665,10 @@ set search_path = ''
 as $$
 declare
   v_queued_at timestamptz;
+  v_send_claim uuid;
 begin
   perform private.messaging_worker_check(p_org);
-  select m.queued_at into v_queued_at from public.outbound_messages as m
+  select m.queued_at, m.send_claim_id into v_queued_at, v_send_claim from public.outbound_messages as m
   where m.org_id = p_org and m.id = p_message and m.status = 'queued' and m.claim_id = p_claim
   for update;
   if not found then
@@ -667,6 +676,11 @@ begin
   end if;
   if v_queued_at < now() - interval '12 minutes' then
     raise exception 'TRACE_GUARD: claim lease expired' using errcode = '42501';
+  end if;
+  -- Fix round 1 (M2-REV-4): this claim's provider call already started and its outcome is not recorded (a redelivery of
+  -- the same queue message): no second call; the reclaim ends the row failed `timeout`.
+  if v_send_claim = p_claim then
+    raise exception 'TRACE_GUARD: send already started' using errcode = '42501';
   end if;
   update public.outbound_messages as m set send_claim_id = p_claim where m.org_id = p_org and m.id = p_message;
 end

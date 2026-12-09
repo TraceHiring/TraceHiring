@@ -371,6 +371,7 @@ export const fakeStore = (w: FakeWorld, orgId: string): MessagingStore => ({
     const inv = w.invitations.get(m.invitationId)!;
     if (!['created', 'sent', 'otp_verified'].includes(inv.status))
       throw guardError('invitation_closed');
+    if (m.sendClaimId === claimId) throw guardError('send already started');
     if (!/^[0-9a-f]{64}$/.test(hash))
       throw Object.assign(new Error('TRACE_BAD_INPUT'), { code: '22023' });
     inv.linkTokenHash = hash;
@@ -385,6 +386,7 @@ export const fakeStore = (w: FakeWorld, orgId: string): MessagingStore => ({
       throw guardError('message not claimed');
     }
     if (leaseExpired(w, m)) throw guardError('claim lease expired');
+    if (m.sendClaimId === claimId) throw guardError('send already started');
     m.sendClaimId = claimId;
   },
   recordSend: async (messageId, claimId, provider, providerMessageId) => {

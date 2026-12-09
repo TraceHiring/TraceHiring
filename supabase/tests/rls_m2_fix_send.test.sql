@@ -473,14 +473,14 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(26);
--- Fixtures: ta = a 10x version (A1); drive ds (scheduled mode, slot s1 at +48 h with room for 10). Invitations i1 to i4
+select plan(35);
+-- Fixtures: ta = a 10x version (A1); drive ds (scheduled mode, slot s1 at +48 h with room for 40). Invitations i1 to i4
 -- (candidates c1 to c4); their invites are claimed at now(), their reminders are not due during the test.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
 select pg_temp.drive('ds', 'ta', 'scheduled');
-select pg_temp.slot('s1', 'ds', 48, 10);
+select pg_temp.slot('s1', 'ds', 48, 40);
 update public.drives set status = 'scheduled' where id = pg_temp.id('ds');
-select pg_temp.cand('c' || n, pg_temp.id('A'), pg_temp.id('A1')) from generate_series(1, 8) as n;
+select pg_temp.cand('c' || n, pg_temp.id('A'), pg_temp.id('A1')) from generate_series(1, 30) as n;
 select pg_temp.dinv('i' || n, 'ds', 's1', 'c' || n) from generate_series(1, 4) as n;
 -- claimed: what each claim returned. claim(p_now): the operator's claim (time travel, R2-8); wclaim(): the worker's.
 create table pg_temp.claimed (org_id uuid, id uuid, claim_id uuid, reclaimed boolean, at timestamptz default clock_timestamp());
@@ -605,5 +605,18 @@ select matches(pg_temp.mark('i7'), '^42501 TRACE_GUARD: claim lease expired', 'M
 select is(pg_temp.rot('i6'), 'OK 1', 'M2-REV-19: an 11-minute-old claim still rotates');
 select pg_temp.claim(now() + interval '16 minutes');
 select is(pg_temp.st('i5'), 'queued|-|1|0', 'M2-REV-19: the fenced claim is left to the reclaim, which retries it');
+
+-- ===== M2-REV-4 fix round 1 (db F1, sec F1): a second delivery of a marked claim starts no second provider call =====
+select pg_temp.dinv('i' || n, 'ds', 's1', 'c' || n) from generate_series(8, 10) as n;
+select pg_temp.claim(now());
+select is(pg_temp.rot('i8'), 'OK 1', 'fix round 1 setup: the first rotation under i8''s claim');
+select matches(pg_temp.rot('i8'), '^42501 TRACE_GUARD: send already started', 'M2-REV-4: a second rotation under a marked claim is refused (a redelivery after the provider call)');
+select is((select token_version from public.invitations where id = pg_temp.id('i8')), 2, 'M2-REV-4: so the emailed link stays the working one');
+select is(pg_temp.mark('i9'), 'OK 1', 'fix round 1 setup: i9''s provider call is marked');
+select matches(pg_temp.mark('i9'), '^42501 TRACE_GUARD: send already started', 'M2-REV-4: a second mark under a marked claim is refused');
+select matches(pg_temp.rot('i9'), '^42501 TRACE_GUARD: send already started', 'M2-REV-4: and so is a rotation after the mark');
+select is(pg_temp.rot('i10'), 'OK 1', 'fix round 1 setup: i10 rotated');
+select is(pg_temp.fail('i10', 'provider_unavailable', false), 'queued', 'fix round 1 setup: its provider call failed, recorded as transient');
+select is(pg_temp.rot('i10'), 'OK 1', 'M2-REV-4: after a recorded transient failure the retry under the same claim rotates again');
 select * from finish();
 rollback;

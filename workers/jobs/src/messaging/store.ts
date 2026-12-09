@@ -314,10 +314,13 @@ export const deterministicDbError = (err: unknown): boolean =>
 /**
  * What a rotate_link_for_send or mark_send_started refusal means: `claim_lost` (TRACE_GUARD: message not claimed, or
  * TRACE_GUARD: claim lease expired, the 12-minute database-clock fence of M2-REV-19), `invitation_closed`
- * (TRACE_GUARD: invitation_closed), or `other` (any other error: the database). Reads only the functions' own constant
+ * (TRACE_GUARD: invitation_closed), `send_started` (TRACE_GUARD: send already started: this claim's provider call
+ * was already marked, M2-REV-4 fix round 1), or `other` (any other error: the database). Reads only the functions' own constant
  * guard texts; the error is never logged.
  */
-export const rotateErrorKind = (err: unknown): 'claim_lost' | 'invitation_closed' | 'other' => {
+export const rotateErrorKind = (
+  err: unknown,
+): 'claim_lost' | 'invitation_closed' | 'send_started' | 'other' => {
   if (sqlStateOf(err) !== '42501') return 'other';
   const message =
     typeof err === 'object' && err !== null ? (err as { message?: unknown }).message : null;
@@ -325,5 +328,6 @@ export const rotateErrorKind = (err: unknown): 'claim_lost' | 'invitation_closed
   if (message.includes('TRACE_GUARD: invitation_closed')) return 'invitation_closed';
   if (message.includes('TRACE_GUARD: message not claimed')) return 'claim_lost';
   if (message.includes('TRACE_GUARD: claim lease expired')) return 'claim_lost';
+  if (message.includes('TRACE_GUARD: send already started')) return 'send_started';
   return 'other';
 };

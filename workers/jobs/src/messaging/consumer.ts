@@ -16,7 +16,8 @@
 //   7. invite / reschedule: rotate_link_for_send with the token's SHA-256 under the claim, after the wait (only the
 //      latest link works, R2-4, R3-6); a reminder: mark_send_started. Both mark the provider call under the claim, so a
 //      reclaim of a claim whose outcome was never recorded ends it failed `timeout` instead of sending it again
-//      (M2-REV-4). A refusal for a lost claim acks without a send.
+//      (M2-REV-4). A refusal for a lost claim, or for a claim whose provider call already started (a redelivery),
+//      acks without a send.
 //   8. Send with idempotency key `${idempotency_key}:${claim_id}` and the message id as outboundMessageId, then
 //      record_send. false (claim lost) acks. Once the provider accepted, nothing rotates
 //      or sends again for this claim: a record_send error is retried in process (RECORD_SEND_RETRY_MS), then acked as
@@ -425,6 +426,12 @@ export const handleMessage = async (
       return ack('claim_lost');
     }
     if (kind === 'invitation_closed') return fail('invitation_closed', true);
+    if (kind === 'send_started') {
+      // A redelivery of a claim whose provider call already started (fix round 1 of M2-REV-4): no second call and
+      // nothing recorded; the reclaim ends the row failed `timeout`.
+      log.warn('messaging.send_already_started', { outboundId: id, step, attempt });
+      return ack('send_already_started');
+    }
     return dbError(step, err);
   }
 
@@ -488,6 +495,7 @@ export const outcomeBucket = (outcome: string): string => {
   if (outcome === 'invalid') return 'invalid';
   if (outcome === 'in_flight') return 'inFlight';
   if (outcome === 'failure_unrecorded') return 'unrecorded';
+  if (outcome === 'send_already_started') return 'sendStarted';
   if (outcome === 'rate_deferred' || outcome === 'deferred_to_reclaim') return 'deferred';
   // R4-7's duplicate-send input: a send the provider accepted that could not be recorded.
   if (outcome === 'record_send_lost') return 'recordSendLost';
