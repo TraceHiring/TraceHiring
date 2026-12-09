@@ -10,6 +10,8 @@
 // trace-messages-<env> (max_retries 7 = 8 attempts, then trace-messages-dlq-<env>; max_concurrency 1, BUILD 4 L4;
 // max_batch_size 50, BUILD 4 L11: the claim stage's ENQUEUE_BATCH, so each invocation's fixed cost is spread over 50
 // messages; the consumer still handles BATCH_CONCURRENCY 4 at a time, so its open connections do not grow).
+// Review N-1: batch 50 assumes Workers Paid for real sends (Free plan: 50 subrequests and 10 ms CPU per invocation;
+// OPEN-8a "not yet"); local miniflare does not enforce it.
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "trace-jobs",
@@ -94,6 +96,7 @@
           {
             "queue": "trace-messages-dev",
             // BUILD 4 lead decision L11: batches of 50 (AT-M2-01 run 2: at 10, a retry waited 9.5 min in the backlog).
+            // N-1: needs Workers Paid for real sends (Free: 50 subrequests, 10 ms CPU; OPEN-8a); miniflare does not enforce it.
             "max_batch_size": 50,
             "max_retries": 7,
             // BUILD 4 lead decision L4: one invocation at a time, so the per-isolate send limiter is the global one.
@@ -151,6 +154,7 @@
           {
             "queue": "trace-messages-staging",
             // BUILD 4 lead decision L11: batches of 50 (AT-M2-01 run 2: at 10, a retry waited 9.5 min in the backlog).
+            // N-1: needs Workers Paid for real sends (Free: 50 subrequests, 10 ms CPU; OPEN-8a); miniflare does not enforce it.
             "max_batch_size": 50,
             "max_retries": 7,
             // BUILD 4 lead decision L4: one invocation at a time, so the per-isolate send limiter is the global one.
