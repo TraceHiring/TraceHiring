@@ -8,8 +8,9 @@
 // CERT_FAIL_TTL_MS (a bounded negative cache), so repeating a forged message costs no subrequest; each new
 // valid-pattern certificate name can still cost one fetch, and only for a caller that names an allow-listed topic.
 // `SubscribeURL` must be on the same host. The topic must be on the allow-list (SES_SNS_TOPIC_ARN; unset means nothing is allowed); the route checks
-// it before verifying (TopicArn is a signed field, so the verify still covers it). Any failure is `false`: the route
-// answers 403 and writes nothing. Nothing here logs or returns the message.
+// it before verifying (TopicArn is a signed field, so the verify still covers it). A certificate host that cannot
+// answer (thrown fetch, 5xx, 429) is `unavailable`, not cached, and the route answers 503 so SNS retries (sec F2); any
+// other failure is `forbidden`: the route answers 403 and writes nothing. Nothing here logs or returns the message.
 import { z } from 'zod';
 import { spkiFromPem } from './der.js';
 
@@ -83,6 +84,9 @@ export const stringToSign = (m: SnsEnvelope): string | null => {
   return pairs.map(([k, v]) => `${k}\n${v as string}\n`).join('');
 };
 
+/** What the verifier decides: the route answers 200 path, 503 (SNS retries) or 403. */
+export type SnsVerdict = 'ok' | 'unavailable' | 'forbidden';
+
 export interface SnsVerifierDeps {
   fetch: typeof fetch;
   now?: () => number;
@@ -113,14 +117,24 @@ export const createSnsVerifier = (deps: SnsVerifierDeps) => {
     return null;
   };
 
-  /** The certificate's public key, or null for any failure (status, size, parse, import). */
-  const fetchKey = async (certUrl: string): Promise<CryptoKey | null> => {
+  /**
+   * The certificate's public key; `null` for a refusal (another status, size, PEM or import failure), which is cached;
+   * `'transient'` when the host could not answer (a thrown fetch or body read, a 5xx or a 429), which is not cached:
+   * the route answers 503 and SNS retries (sec F2).
+   */
+  const fetchKey = async (certUrl: string): Promise<CryptoKey | null | 'transient'> => {
+    let pem: string;
     try {
       // A redirect is never followed (it could leave the SNS host); only a direct 200 counts.
       const res = await doFetch(certUrl, { redirect: 'manual' });
+      if (res.status >= 500 || res.status === 429) return 'transient';
       if (!res.ok) return null;
-      const pem = await res.text();
-      if (pem.length > 16_384) return null;
+      pem = await res.text();
+    } catch {
+      return 'transient';
+    }
+    if (pem.length > 16_384) return null;
+    try {
       return await crypto.subtle.importKey(
         'spki',
         spkiFromPem(pem),
@@ -134,13 +148,14 @@ export const createSnsVerifier = (deps: SnsVerifierDeps) => {
   };
 
   /** `certUrl` is the parsed URL's href (one spelling per certificate). */
-  const keyFor = async (certUrl: string): Promise<CryptoKey | null> => {
+  const keyFor = async (certUrl: string): Promise<CryptoKey | null | 'transient'> => {
     const hit = cache.get(certUrl);
     if (hit !== undefined && now() - hit.at < CERT_TTL_MS) return hit.key;
     cache.delete(certUrl);
     const failedAt = failed.get(certUrl);
     if (failedAt !== undefined && now() - failedAt < CERT_FAIL_TTL_MS) return null;
     const key = await fetchKey(certUrl);
+    if (key === 'transient') return key;
     if (key === null) return remember(certUrl);
     failed.delete(certUrl);
     if (cache.size >= CERT_CACHE_MAX) {
@@ -151,25 +166,30 @@ export const createSnsVerifier = (deps: SnsVerifierDeps) => {
     return key;
   };
 
-  /** True only for a version-2 signature over the canonical string, by a certificate from the SNS host. */
-  return async (m: SnsEnvelope): Promise<boolean> => {
-    if (!onSnsHost(m.SigningCertURL, true)) return false;
-    if (m.Type !== 'Notification' && !onSnsHost(m.SubscribeURL)) return false;
+  /**
+   * `ok` only for a version-2 signature over the canonical string, by a certificate from the SNS host; `unavailable`
+   * when the certificate host could not answer (retryable); `forbidden` for everything else.
+   */
+  return async (m: SnsEnvelope): Promise<SnsVerdict> => {
+    if (!onSnsHost(m.SigningCertURL, true)) return 'forbidden';
+    if (m.Type !== 'Notification' && !onSnsHost(m.SubscribeURL)) return 'forbidden';
     const signed = stringToSign(m);
     const signature = b64(m.Signature);
-    if (signed === null || signature === null) return false;
+    if (signed === null || signature === null) return 'forbidden';
     // onSnsHost parsed it already; the href is the one spelling that is cached and fetched.
     const key = await keyFor(new URL(m.SigningCertURL).href);
-    if (key === null) return false;
+    if (key === 'transient') return 'unavailable';
+    if (key === null) return 'forbidden';
     try {
-      return await crypto.subtle.verify(
+      const good = await crypto.subtle.verify(
         'RSASSA-PKCS1-v1_5',
         key,
         signature,
         new TextEncoder().encode(signed),
       );
+      return good ? 'ok' : 'forbidden';
     } catch {
-      return false;
+      return 'forbidden';
     }
   };
 };

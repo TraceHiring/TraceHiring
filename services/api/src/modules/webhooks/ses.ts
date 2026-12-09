@@ -8,7 +8,7 @@
 //   private.record_message_event as trace_api with no org bound (the function derives the org from the provider
 //   message id; an unknown id is kept as unmatched under the `org` message tag, or dropped without one, R4-6). The
 //   SNS MessageId is the provider event id, so a replay is a no-op (E15).
-// A forged or unverifiable request is 403 and writes nothing (E16). The SES payload carries recipient addresses; none
+// A forged or unverifiable request is 403 and writes nothing (E16); a certificate host that cannot answer is 503. The SES payload carries recipient addresses; none
 // is read, stored, logged or answered. Delivery status changes only the message row; nothing acts on a candidate (E14,
 // rule 2). Answers are constant (`{ ok: true }` or `{ error: { code } }`).
 import { Hono } from 'hono';
@@ -176,7 +176,10 @@ export const createSesWebhookRoutes = (deps: SesWebhookDeps): Hono<{ Bindings: E
     // M2-REV-13: the topic first, so a message for any other topic costs no certificate fetch; TopicArn is a signed
     // field, so the verify below still proves it.
     if (!allowedTopics(c.env.SES_SNS_TOPIC_ARN).has(m.TopicArn)) return refuse(403, 'forbidden');
-    if (!(await verify(m))) return refuse(403, 'forbidden');
+    const verdict = await verify(m);
+    // The certificate host could not answer: 503, so SNS retries (sec F2); a refusal is 403 and writes nothing.
+    if (verdict === 'unavailable') return refuse(503, 'unavailable');
+    if (verdict !== 'ok') return refuse(403, 'forbidden');
 
     if (m.Type === 'SubscriptionConfirmation') {
       try {

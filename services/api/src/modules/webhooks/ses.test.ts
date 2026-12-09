@@ -438,6 +438,52 @@ describe('SNS hardening: no fetch for an unknown topic or path, failed fetches c
     expect(CERT_CACHE_MAX).toBeLessThanOrEqual(8);
   });
 
+  it.each([
+    [
+      'a thrown fetch (network)',
+      () => {
+        throw new TypeError('network down');
+      },
+    ],
+    ['a 500', () => new Response('x', { status: 500 })],
+    ['a 503', () => new Response('x', { status: 503 })],
+    ['a 429', () => new Response('x', { status: 429 })],
+  ])(
+    '%s from the certificate host is 503 (SNS retries) and is not cached (sec F2)',
+    async (_name, fail) => {
+      let down = true;
+      const w = await world({
+        now: () => Date.parse('2026-10-17T08:00:00.000Z'),
+        serve: (url) => (down && url === CERT_URL ? fail() : undefined),
+      });
+      const body = await signed(w.s, notification());
+      const res = await w.post(body);
+      expect(res.status).toBe(503);
+      expect(res.text).toBe('{"error":{"code":"unavailable"}}');
+      expect(w.records).toEqual([]);
+      expect((await w.post(body)).status).toBe(503);
+      down = false;
+      expect((await w.post(body)).status).toBe(200);
+      expect(w.fetched).toEqual([CERT_URL, CERT_URL, CERT_URL]);
+    },
+  );
+
+  it('a 404, a bad PEM and a bad signature stay 403; the first two are cached (no refetch)', async () => {
+    const w = await world({
+      now: () => Date.parse('2026-10-17T08:00:00.000Z'),
+      serve: (url) =>
+        url === missing(9) ? new Response('not a certificate', { status: 200 }) : undefined,
+    });
+    for (const url of [missing(8), missing(9)]) {
+      const body = await signed(w.s, notification({ SigningCertURL: url }));
+      expect((await w.post(body)).status).toBe(403);
+      expect((await w.post(body)).status).toBe(403);
+    }
+    expect(w.fetched).toEqual([missing(8), missing(9)]);
+    const other = await signer();
+    expect((await w.post(await signed(other, notification()))).status).toBe(403);
+  });
+
   it('the negative cache is bounded: the oldest failed URL is forgotten first', async () => {
     const w = await world({ now: () => Date.parse('2026-10-17T08:00:00.000Z') });
     for (let n = 1; n <= CERT_FAIL_MAX + 1; n += 1) {
