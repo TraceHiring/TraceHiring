@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { TestListResponse } from './contracts-d1.js';
 import { PageCursor } from './contracts-m1.js';
 import { InviteRow, pgTimeInRange, SlotsCreateRequest } from './contracts-m2.js';
+import { AuditDetails } from './contracts-tenancy.js';
 
 const OK = [
   '2026-10-17T08:00:00Z',
@@ -47,6 +48,12 @@ describe('pgTimeInRange (M2-REV-12)', () => {
 const ID = '11111111-1111-4111-8111-111111111111';
 /** One schema per contract file whose field is that file's `time()`, and how to wrap a value in it. */
 const CASES: [string, (t: string) => boolean][] = [
+  [
+    'contracts-tenancy AuditDetails staff_grant.create expires_at (sec F3)',
+    (t) =>
+      AuditDetails['staff_grant.create'].safeParse({ scope: 'support_read', expires_at: t })
+        .success,
+  ],
   [
     'contracts-m2 SlotsCreateRequest.slots[].startsAt',
     (t) => SlotsCreateRequest.safeParse({ slots: [{ startsAt: t, capacity: 10 }] }).success,

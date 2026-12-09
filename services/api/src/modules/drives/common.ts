@@ -2,7 +2,7 @@
 // §6.1; contracts-m2.ts route table). Staff only (owner, admin, recruiter; §2). Every read is made as the caller
 // through PostgREST and filtered by the path org on top of RLS (a member of two orgs sees both through RLS); a drive
 // the caller cannot see is 404. Rows are parsed strictly; a shape the contract does not expect is `unavailable`.
-import { DriveDetail } from '@trace/shared/contracts/m2';
+import { DriveDetail, pgTimeInRange } from '@trace/shared/contracts/m2';
 import { z } from 'zod';
 import { parseRows } from '../tests/authoring.js';
 import { requireRole } from '../tests/membership.js';
@@ -119,5 +119,9 @@ export const loadDrive = async (rest: Rest, orgId: string, driveId: string): Pro
 export const keysetAfter = (col: string, dir: 'asc' | 'desc', value: string, id: string): string =>
   `(${col}.${dir === 'asc' ? 'gt' : 'lt'}."${value}",and(${col}.eq."${value}",id.gt.${id}))`;
 
+/** A keyset cursor; its time is one Postgres stores (sec F3, M2-REV-12), so a crafted cursor is a 400, never a 5xx. */
 export const TimeIdCursor = (timeKey: string) =>
-  z.strictObject({ [timeKey]: z.iso.datetime({ offset: true }), id: z.uuid() });
+  z.strictObject({
+    [timeKey]: z.iso.datetime({ offset: true }).refine(pgTimeInRange),
+    id: z.uuid(),
+  });
