@@ -3,7 +3,7 @@
 // world, whose claimDue mirrors private.claim_due_messages: a stale claim whose provider call may have been accepted
 // (the send_claim_id mark of rotate_link_for_send / mark_send_started, not cleared by record_send_failure) ends failed
 // `timeout` with no second link or email; any other stale claim is reclaimed at most seven times and the eighth stale
-// find ends it failed `unknown`. The harness drops Queue retries on purpose: every delivery that is not settled for good
+// find ends it failed `reclaim_exhausted` (never sent). The harness drops Queue retries on purpose: every delivery that is not settled for good
 // leaves the row to the reclaim, the path the finding is about. Synthetic data only.
 import type { SqlTx } from '@trace/shared/jobs';
 import { MessagingSendError } from '@trace/vendors';
@@ -150,7 +150,7 @@ describe('M2-REV-4: a provider call whose outcome was not recorded is never repe
 });
 
 describe('M2-REV-4: exits that record nothing are reclaimed at most seven times', () => {
-  it('a delivery that never gets past send_context: eight claims, then failed unknown; nothing is sent', async () => {
+  it('a delivery that never gets past send_context: eight claims, then failed reclaim_exhausted; nothing is sent', async () => {
     const w = await world();
     const m = plan(w);
     const start = w.now;
@@ -163,7 +163,7 @@ describe('M2-REV-4: exits that record nothing are reclaimed at most seven times'
     }
     expect(await h.tick(start + 16 * 8 * MIN)).toBe(0);
     expect(m.status).toBe('failed');
-    expect(m.lastErrorCode).toBe('unknown');
+    expect(m.lastErrorCode).toBe('reclaim_exhausted');
     expect(m.reclaims).toBe(8);
     for (let k = 9; k <= 12; k += 1) expect(await h.tick(start + 16 * k * MIN)).toBe(0);
     expect(w.calls.filter((c) => c === 'send_context')).toHaveLength(8);
@@ -190,7 +190,7 @@ describe('M2-REV-4: exits that record nothing are reclaimed at most seven times'
     expect(deliveries).toBe(8);
     expect(deps.lines.join('\n')).toContain('"event":"messaging.claim_expiring"');
     expect(m.status).toBe('failed');
-    expect(m.lastErrorCode).toBe('unknown');
+    expect(m.lastErrorCode).toBe('reclaim_exhausted');
     expect(sender.attempts).toHaveLength(0);
   });
 });

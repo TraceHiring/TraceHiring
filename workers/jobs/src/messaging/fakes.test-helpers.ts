@@ -60,7 +60,8 @@ export interface FakeMessage {
   reclaims: number;
   /** The claim whose provider call may have started (rotate / mark_send_started), until record_send_failure clears it. */
   sendClaimId: string | null;
-  lastErrorCode: SendErrorCode | null;
+  /** record_send_failure's codes, plus `reclaim_exhausted`, which only the claim sets. */
+  lastErrorCode: SendErrorCode | 'reclaim_exhausted' | null;
   provider: string | null;
   providerMessageId: string | null;
 }
@@ -225,7 +226,7 @@ export const plan = (
 /**
  * claim_due_messages as M2-c: planned rows due, plus queued rows older than 15 min, attempts < 8; a new claim each. A
  * stale queued row (lead decision g, M2-REV-4) whose claim may have reached the provider (sendClaimId) ends failed
- * `timeout`, its 8th stale find ends it failed `unknown`, any other gets a new claim and reclaims + 1. Only the rows left
+ * `timeout`, its 8th stale find ends it failed `reclaim_exhausted`, any other gets a new claim and reclaims + 1. Only the rows left
  * queued are returned.
  */
 export const claimDue = (
@@ -250,7 +251,7 @@ export const claimDue = (
       m.reclaims = Math.min(m.reclaims + 1, 8);
       if (maybeSent || exhausted) {
         m.status = 'failed';
-        m.lastErrorCode = maybeSent ? 'timeout' : 'unknown';
+        m.lastErrorCode = maybeSent ? 'timeout' : 'reclaim_exhausted';
         continue;
       }
     }

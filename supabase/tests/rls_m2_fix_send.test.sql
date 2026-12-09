@@ -1,4 +1,4 @@
--- rls_m2_fix_send (M2 FIX stream B; docs/reviews/M2.md M2-REV-4, M2-REV-19; spec specs/m2-scheduling-invites.md §3.3, §6.3, R2-15, R3-6, E17): the 15-minute reclaim of private.claim_due_messages is bounded (reclaims column, 8 at most, then failed `unknown`), a stale claim whose provider call may have been accepted (the send_claim_id mark set by rotate_link_for_send or mark_send_started and not cleared by record_send_failure) ends failed `timeout` instead of a second link and email, and rotate_link_for_send / mark_send_started refuse a claim older than 12 minutes on the database clock. Fixture preamble copied from rls_m2_messages.test.sql. RED first. Synthetic data.
+-- rls_m2_fix_send (M2 FIX stream B; docs/reviews/M2.md M2-REV-4, M2-REV-19; spec specs/m2-scheduling-invites.md §3.3, §6.3, R2-15, R3-6, E17): the 15-minute reclaim of private.claim_due_messages is bounded (reclaims column, 8 at most, then failed `reclaim_exhausted`), a stale claim whose provider call may have been accepted (the send_claim_id mark set by rotate_link_for_send or mark_send_started and not cleared by record_send_failure) ends failed `timeout` instead of a second link and email, and rotate_link_for_send / mark_send_started refuse a claim older than 12 minutes on the database clock. Fixture preamble copied from rls_m2_messages.test.sql. RED first. Synthetic data.
 begin;
 -- Helpers live in pg_temp (rolled back with the transaction). try() runs one statement as the current role and returns
 -- 'OK <rows>' or '<sqlstate> <message>', so a denial is an assertion, not an abort.
@@ -584,11 +584,11 @@ select is(pg_temp.claims('i1'), 8, 'M2-REV-4: handed out eight times in all (the
 select matches(pg_temp.try(format($$update public.outbound_messages set reclaims = 0 where id = %L$$, pg_temp.msg('i1'))), '^42501 TRACE_GUARD: reclaims only grow', 'M2-REV-4: the reclaim count never goes down');
 update public.outbound_messages set queued_at = now() - interval '16 minutes' where id = pg_temp.msg('i1');
 select pg_temp.wclaim();
-select is(pg_temp.st('i1'), 'failed|unknown|8|0', 'M2-REV-4: the eighth stale claim (the worker''s) ends the row failed unknown, a code staff can see');
-select is((select count(*)::int from public.audit_log where action = 'message.failed' and object_id = pg_temp.msg('i1') and actor_kind = 'system' and details ->> 'error_code' = 'unknown'), 1, 'R2-21, M2-REV-4: the capped failure is audited as the system with its code');
+select is(pg_temp.st('i1'), 'failed|reclaim_exhausted|8|0', 'M2-REV-4: the eighth stale claim (the worker''s) ends the row failed reclaim_exhausted (never sent), a code staff can see');
+select is((select count(*)::int from public.audit_log where action = 'message.failed' and object_id = pg_temp.msg('i1') and actor_kind = 'system' and details ->> 'error_code' = 'reclaim_exhausted'), 1, 'R2-21, M2-REV-4: the capped failure is audited as the system with its code');
 select is(pg_temp.claims('i1'), 8, 'M2-REV-4: and it is not handed out a ninth time');
 select pg_temp.claim(now() + interval '128 minutes');
-select is(pg_temp.st('i3'), 'failed|unknown|8|1', 'M2-REV-4: the operator path caps the same way (the last transient code gives way to unknown)');
+select is(pg_temp.st('i3'), 'failed|reclaim_exhausted|8|1', 'M2-REV-4: the operator path caps the same way (the last transient code gives way to reclaim_exhausted)');
 select pg_temp.claim(now() + interval '1 day');
 select is(pg_temp.claims('i1') + pg_temp.claims('i2') + pg_temp.claims('i3') + pg_temp.claims('i4'), 18, 'M2-REV-4: a failed row is never claimed again');
 

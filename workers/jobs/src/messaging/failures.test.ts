@@ -11,7 +11,8 @@ describe('permanent failures (AT-M2-24)', () => {
   it.each<[MessagingSendErrorCode, string]>([
     ['bad_recipient', 'bad_recipient'],
     ['provider_rejected', 'provider_rejected'],
-    ['provider_bad_response', 'unknown'],
+    // Fix round 1 (sec F5): a 2xx without a usable MessageId may have been sent, as `timeout`.
+    ['provider_bad_response', 'timeout'],
     // M2-REV-5: the request may have reached SES (a network error, an abort or the timeout): never retried.
     ['timeout', 'timeout'],
     ['channel_disabled', 'provider_unavailable'],

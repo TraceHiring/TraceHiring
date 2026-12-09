@@ -151,11 +151,10 @@ export const sendErrorOf = (err: unknown): { code: SendErrorCode; permanent: boo
     case 'purpose_refused':
       return { code: 'provider_unavailable', permanent: true };
     case 'provider_bad_response':
-      // The provider may have sent it: never retried (a retry could send twice).
-      return { code: 'unknown', permanent: true };
     case 'timeout':
-      // M2-REV-5: the request may have reached the provider (a network error, an abort or the timeout after dispatch).
-      // As provider_bad_response: failed at once, no Queue retry and no second rotation; the recruiter resends.
+      // The provider may have sent it (a 2xx without a usable MessageId, or a network error, an abort or the timeout
+      // after dispatch; M2-REV-5): failed `timeout` ("may have been delivered") at once, no Queue retry and no second
+      // rotation; the recruiter resends. `unknown` stays for our own errors before any send.
       return { code: 'timeout', permanent: true };
     default:
       // Every other code is a message the adapter refused before sending (our rendering).

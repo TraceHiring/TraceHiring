@@ -21,7 +21,8 @@
 -- (e) A cancelled drive cancels its planned messages (§4); closing plans and cancels nothing (R5-6).
 -- (f) message_events_unmatched keeps the bounce kind, so a reconciled bounce is applied exactly as a matched one.
 -- (g) M2 FIX M2-REV-4 (docs/reviews/M2.md): the 15-minute reclaim is bounded. `reclaims` counts the times a stale queued
---     row was found; the 8th ends it failed `unknown`. `send_claim_id` is the claim under which a provider call may
+--     row was found; the 8th ends it failed `reclaim_exhausted` (set only here: no provider call of the row has an
+--     unrecorded outcome, so it was never sent; record_send_failure does not accept it). `send_claim_id` is the claim under which a provider call may
 --     have started (set by rotate_link_for_send or mark_send_started right before the call; cleared by
 --     record_send_failure, which records that call's outcome): a stale claim that carries it ends failed `timeout`
 --     (the provider may have accepted it; the recruiter resends) instead of a second link and email.
@@ -118,7 +119,8 @@ create table public.outbound_messages (
   reclaims smallint not null default 0 check (reclaims between 0 and 8),
   send_claim_id uuid null,
   last_error_code text null check (last_error_code is null or last_error_code in ('bad_recipient', 'provider_rejected',
-    'provider_unavailable', 'throttled', 'render_failed', 'crypto_unavailable', 'invitation_closed', 'timeout', 'unknown')),
+    'provider_unavailable', 'throttled', 'render_failed', 'crypto_unavailable', 'invitation_closed', 'timeout', 'unknown',
+    'reclaim_exhausted')),
   queued_at timestamptz null,
   sent_at timestamptz null,
   delivered_at timestamptz null,
@@ -446,7 +448,8 @@ begin
     raise exception 'TRACE_BAD_INPUT: the claim limit is 1 to 1000' using errcode = '22023';
   end if;
   -- A stale queued row (lead decision g, M2-REV-4): its claim's provider call may have been accepted (send_claim_id is
-  -- that claim) → failed `timeout`, never a second link or email; its 8th stale find → failed `unknown`; otherwise a
+  -- that claim) → failed `timeout`, never a second link or email; its 8th stale find → failed `reclaim_exhausted`
+  -- (never sent; `timeout` wins when both hold); otherwise a
   -- new claim and reclaims + 1. Only the rows left queued are returned (and enqueued).
   return query
   with due as (
@@ -463,7 +466,7 @@ begin
   ), moved as (
     update public.outbound_messages as m
     set status = case when due.maybe_sent or due.exhausted then 'failed' else 'queued' end,
-      last_error_code = case when due.maybe_sent then 'timeout' when due.exhausted then 'unknown'
+      last_error_code = case when due.maybe_sent then 'timeout' when due.exhausted then 'reclaim_exhausted'
                              else m.last_error_code end,
       reclaims = case when due.status = 'queued' then least(m.reclaims + 1, 8) else m.reclaims end,
       queued_at = case when due.maybe_sent or due.exhausted then m.queued_at else v_now end,
