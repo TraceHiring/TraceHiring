@@ -473,7 +473,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(33);
+select plan(45);
 -- Fixtures: ta = a 10x version (A1); drive ds (scheduled mode; slots s1 at +48 h and s2 at +72 h with 5 seats, s3 at
 -- +50 h with 1 seat; reminders 24 h and 1 h). Candidates c1 to c20 in A1.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
@@ -625,5 +625,35 @@ update public.invitations set invite_resend_no = 1, slot_id = pg_temp.id('cs2') 
 select pg_temp.op();
 alter table public.invitations enable always trigger invitations_guard;
 select is(pg_temp.plan('k1'), 'invite:cancelled,reminder:cancelled,reminder:cancelled', 'M2-REV-1: plan_messages plans no invite, reminder or reschedule message for a cancelled drive');
+
+-- ===== M2-REV-17: a draft scheduled-mode drive with slots can be deleted (§3.4 drives D; the slots cascade) =====
+-- One draft drive with one slot per deleting persona (drives_delete_staff: owner, admin, recruiter of the workspace; the
+-- operator path), and one, dd_x, that the denied personas try.
+select pg_temp.drive('dd_' || p, 'ta', 'scheduled') from unnest(array['owner', 'admin', 'recruiter', 'op', 'x']) as p;
+select pg_temp.slot('dds_' || p, 'dd_' || p, 48, 5) from unnest(array['owner', 'admin', 'recruiter', 'op', 'x']) as p;
+select pg_temp.u('owner');
+select is(pg_temp.try(format('delete from public.drives where id = %L', pg_temp.id('dd_owner'))), 'OK 1', 'M2-REV-17: D owner deletes a draft drive with a slot');
+select pg_temp.u('admin');
+select is(pg_temp.try(format('delete from public.drives where id = %L', pg_temp.id('dd_admin'))), 'OK 1', 'M2-REV-17: D admin deletes a draft drive with a slot');
+select pg_temp.u('recruiter');
+select is(pg_temp.try(format('delete from public.drives where id = %L', pg_temp.id('dd_recruiter'))), 'OK 1', 'M2-REV-17: D recruiter deletes a draft drive with a slot');
+select pg_temp.op();
+select is(pg_temp.try(format('delete from public.drives where id = %L', pg_temp.id('dd_op'))), 'OK 1', 'M2-REV-17: D the operator path deletes a draft drive with a slot');
+select is((select count(*)::int from public.slots where id in (pg_temp.id('dds_owner'), pg_temp.id('dds_admin'), pg_temp.id('dds_recruiter'), pg_temp.id('dds_op'))), 0, 'M2-REV-17: the slots go with their drives');
+select pg_temp.u('reviewer');
+select is(pg_temp.try(format('delete from public.drives where id = %L', pg_temp.id('dd_x'))), 'OK 0', 'M2-REV-17: D reviewer deletes nothing');
+select pg_temp.u('hm');
+select is(pg_temp.try(format('delete from public.drives where id = %L', pg_temp.id('dd_x'))), 'OK 0', 'M2-REV-17: D hiring manager deletes nothing');
+select pg_temp.u('ws_recruiter');
+select is(pg_temp.try(format('delete from public.drives where id = %L', pg_temp.id('dd_x'))), 'OK 0', 'M2-REV-17: D a recruiter of another workspace deletes nothing');
+select pg_temp.u('b_admin');
+select is(pg_temp.try(format('delete from public.drives where id = %L', pg_temp.id('dd_x'))), 'OK 0', 'M2-REV-17: D an admin of another org deletes nothing');
+select pg_temp.u('owner');
+select is(pg_temp.try(format('delete from public.drives where id = %L', pg_temp.id('ds'))), 'OK 0', 'M2-REV-17: D a scheduled drive is not deleted, even by the owner');
+select pg_temp.op();
+select is((select count(*)::int from public.drives where id in (pg_temp.id('dd_x'), pg_temp.id('ds'))) || '|' || (select count(*)::int from public.slots where drive_id in (pg_temp.id('dd_x'), pg_temp.id('ds'))), '2|4', 'M2-REV-17: the denied drives and their slots are all still there');
+select pg_temp.u('reviewer');
+select is(pg_temp.try(format('delete from public.slots where id = %L', pg_temp.id('dds_x'))), 'OK 0', 'M2-REV-17: a direct slot delete by a denied persona still deletes nothing');
+select pg_temp.op();
 select * from finish();
 rollback;

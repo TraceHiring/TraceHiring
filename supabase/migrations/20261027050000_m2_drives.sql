@@ -347,6 +347,14 @@ begin
   from public.drives as d
   where d.org_id = case when tg_op = 'DELETE' then old.org_id else new.org_id end
     and d.id = case when tg_op = 'DELETE' then old.drive_id else new.drive_id end;
+  -- M2-REV-17: a slot is deleted while its drive row is already gone only in the cascade of that drive's delete, which
+  -- drives_delete_staff (draft drives of the caller's workspace) or the operator path has already allowed.
+  if tg_op = 'DELETE' and not found then
+    if old.booked > 0 then
+      raise exception 'TRACE_GUARD: move the slot''s invitations first' using errcode = '42501';
+    end if;
+    return old;
+  end if;
   if not found or (not v_op and not (v_ws = any (private.my_workspace_ids('{org_owner,admin,recruiter}')))) then
     raise exception 'TRACE_GUARD: drive not found' using errcode = '42501';
   end if;
