@@ -473,7 +473,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(75);
+select plan(76);
 -- public.results_page(p_test, p_after, p_limit): SECURITY INVOKER (staff RLS applies), quality only (rule 1), in D1's
 -- score-first order (services/api/src/modules/reports/results.ts: score desc, pending last, then newest submit, then
 -- report id asc), keyset pages strictly after {score, submittedAt, reportId}.
@@ -748,9 +748,19 @@ select matches(pg_temp.try(format($$select * from public.results_page(%L, null, 
 -- time is distinct at the millisecond (m * 1013 ms). The reference order is computed from the raw tables with a plain
 -- ORDER BY (score desc, pending last, submit time at the millisecond desc, report id asc), not from results_page.
 select pg_temp.pooltv('rv', pg_temp.id('A'), pg_temp.id('A1'));
-select pg_temp.rs('v' || g.n, 'rv', '2026-10-20 12:00:00+00'::timestamptz + interval '1 millisecond' * (g.m * 1013),
+-- Fix round 1 (db F5): every row also carries sub-millisecond jitter (50..949 microseconds), so a regression to full
+-- precision reorders the exact ties; and every row with n mod 10 = 3 copies the previous row's score and lands 137 ms
+-- from it inside the same second, so a regression to second precision reorders those same-score neighbours.
+select pg_temp.rs('v' || g.n, 'rv', '2026-10-20 12:00:00+00'::timestamptz + interval '1 millisecond' * g.ms
+    + interval '1 microsecond' * g.us,
   case when g.m % 25 = 0 then null else (g.m * 37) % 101 end)
-from (select n, n - case when n % 70 = 1 and n > 1 then 1 else 0 end as m from generate_series(1, 500) as n) as g
+from (select h.n, h.m,
+    case when h.n % 10 = 3 then (h.n - 1) * 1013 + case when ((h.n - 1) * 1013) % 1000 < 800 then 137 else -137 end
+      else h.m * 1013 end as ms,
+    (h.n * 131) % 900 + 50 as us
+  from (select n, case when n % 10 = 3 then n - 1
+      else n - case when n % 70 = 1 and n > 1 then 1 else 0 end end as m
+    from generate_series(1, 500) as n) as h) as g
 order by g.n;
 select pg_temp.op();
 create table pg_temp.rv_ref as
@@ -763,7 +773,13 @@ grant select on pg_temp.rv_ref to public;
 select is((select count(*)::int || '|' || count(distinct date_trunc('milliseconds', s.submitted_at))::int || '|' || count(*) filter (where q.id is null)::int
   from public.reports as r join public.sessions as s on s.id = r.session_id left join public.quality_cards as q on q.id = r.quality_card_id
   where s.test_id = pg_temp.id('rv_test')), '500|493|21', 'M2-REV-11: the fixture holds 500 reports, 493 distinct milliseconds (7 exact ties) and 21 pending');
-select is((select cardinality(ids) from pg_temp.rv_ref), 500, 'M2-REV-11: the reference order covers every report');
+select is((select (select count(*) from public.sessions as s where s.test_id = pg_temp.id('rv_test') and s.submitted_at <> date_trunc('milliseconds', s.submitted_at))::text || '|' ||
+  (select count(*) from public.reports as r1 join public.sessions as s1 on s1.id = r1.session_id join public.quality_cards as q1 on q1.id = r1.quality_card_id
+   join public.reports as r2 on r2.id > r1.id join public.sessions as s2 on s2.id = r2.session_id join public.quality_cards as q2 on q2.id = r2.quality_card_id
+   where s1.test_id = pg_temp.id('rv_test') and s2.test_id = pg_temp.id('rv_test') and q1.score = q2.score
+     and date_trunc('second', s1.submitted_at) = date_trunc('second', s2.submitted_at)
+     and date_trunc('milliseconds', s1.submitted_at) <> date_trunc('milliseconds', s2.submitted_at))::text), '500|50', 'M2-REV-11: all 500 submit times carry microseconds and 50 same-score pairs share a second but not a millisecond');
+select is((select cardinality(ids) from pg_temp.rv_ref), 500,'M2-REV-11: the reference order covers every report');
 select pg_temp.u('owner');
 select is(pg_temp.page(pg_temp.id('rv_test'), null, 200), (select ids[1:200] from pg_temp.rv_ref), 'M2-REV-11: the first page of 200 is the top 200 of the reference order');
 select is((select ids from pg_temp.walk(pg_temp.id('rv_test'), 200)), (select ids from pg_temp.rv_ref), 'M2-REV-11, R5-44: pages of 200 concatenate to the reference ORDER BY');
