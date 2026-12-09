@@ -12,6 +12,8 @@ describe('permanent failures (AT-M2-24)', () => {
     ['bad_recipient', 'bad_recipient'],
     ['provider_rejected', 'provider_rejected'],
     ['provider_bad_response', 'unknown'],
+    // M2-REV-5: the request may have reached SES (a network error, an abort or the timeout): never retried.
+    ['timeout', 'timeout'],
     ['channel_disabled', 'provider_unavailable'],
     ['bad_subject', 'render_failed'],
   ])(

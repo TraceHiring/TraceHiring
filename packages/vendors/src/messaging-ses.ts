@@ -9,12 +9,14 @@
 //   address) equals allowedTestRecipientHmac (hexEqual) are sent; anything else throws bad_recipient BEFORE any
 //   network call. The repo is public, so the inbox is never in config as an address or a bare hash (R5-27).
 // - Production is refused until M8 (staging only).
-// - HTTP 429 → provider_throttled, 5xx and network errors → provider_unavailable (both retryable); any other 4xx →
-//   provider_rejected (permanent); a 2xx without a MessageId → provider_bad_response (permanent: the message may have
-//   been sent, so no retry). Errors carry codes only.
+// - HTTP 429 → provider_throttled, 5xx → provider_unavailable (both retryable); any other 4xx → provider_rejected
+//   (permanent); a 2xx without a MessageId → provider_bad_response (permanent: the message may have been sent, so no
+//   retry). A network error, an abort or the timeout once the request may have left → timeout (permanent for the same
+//   reason: SES v2 SendEmail takes no client token, so a retry could send twice; M2-REV-5). A failure provably before
+//   dispatch (signing) → provider_unavailable (retryable). Errors carry codes only.
 import { hexEqual, hmacSha256Hex } from '@trace/shared/invite-email';
-import { AWS_REGION, signedAwsPost, validCredentials } from './messaging-aws.js';
-import type { AwsCredentials, AwsFetch } from './messaging-aws.js';
+import { AWS_REGION, dispatchAwsPost, signAwsPost, validCredentials } from './messaging-aws.js';
+import type { AwsCredentials, AwsFetch, SignedAwsRequest } from './messaging-aws.js';
 import {
   MessagingConfigError,
   MessagingSendError,
@@ -183,20 +185,27 @@ export class SesEmailMessaging implements ChannelMessaging {
     };
     if (this.#configurationSet !== undefined) request.ConfigurationSetName = this.#configurationSet;
 
-    let res: Response;
+    const body = JSON.stringify(request);
+    let signed: SignedAwsRequest;
     try {
-      res = await signedAwsPost({
+      signed = await signAwsPost({
         url: SES_ENDPOINT,
         service: 'ses',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(request),
+        body,
         credentials: this.#credentials,
         now: this.#now,
-        fetch: this.#fetch,
-        timeoutMs: this.#timeoutMs,
       });
     } catch {
+      // Nothing has left the Worker: safe to retry.
       throw new MessagingSendError('provider_unavailable');
+    }
+    let res: Response;
+    try {
+      res = await dispatchAwsPost(signed, { body, fetch: this.#fetch, timeoutMs: this.#timeoutMs });
+    } catch {
+      // The request may have reached SES and been accepted (SendEmail takes no client token): never retried (M2-REV-5).
+      throw new MessagingSendError('timeout');
     }
     if (res.status === 429) throw new MessagingSendError('provider_throttled');
     if (res.status >= 500) throw new MessagingSendError('provider_unavailable');

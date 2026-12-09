@@ -73,7 +73,10 @@ export type MessagingSendErrorCode =
   | 'provider_throttled'
   | 'provider_unavailable'
   | 'provider_rejected'
-  | 'provider_bad_response';
+  | 'provider_bad_response'
+  // a network error, an abort or the timeout once the request may have reached the provider: it may have accepted the
+  // message, so never retryable (M2-REV-5; an error provably before dispatch keeps provider_unavailable)
+  | 'timeout';
 
 const RETRYABLE: ReadonlySet<MessagingSendErrorCode> = new Set([
   'provider_throttled',
