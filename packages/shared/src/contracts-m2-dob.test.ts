@@ -34,6 +34,10 @@ const REFUSED = [
   'candidateAge',
   'age_group',
   'age18',
+  // review spec F3: the plural is the same word (the api's old /^age/ refused it)
+  'ages',
+  'candidate_ages',
+  'candidateAges',
 ];
 
 /** The columns the screen knows (snake and the api's camel keys) and near misses that are not age data. */
@@ -53,7 +57,15 @@ const NOT_AGE = [
   'manager',
   'page',
   'stage',
+  'stages',
   'college',
+  'agent',
+  'agents',
+  'agency',
+  'agenda',
+  'percentage',
+  'languages',
+  'pages',
 ];
 
 describe('isDobOrAgeColumn (M2-REV-14)', () => {

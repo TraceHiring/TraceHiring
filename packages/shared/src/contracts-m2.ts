@@ -179,11 +179,11 @@ const DB_REASONS: readonly RowRefusalReason[] = [
 
 /**
  * M2-6, I-M2-9, rule 9 (M2-REV-14): a date-of-birth or age column, read on a column name made of lower-case words
- * joined by `_` (see isDobOrAgeColumn). `dob` and `birth` anywhere; `age` as a word (or `age` and digits); age in
+ * joined by `_` (see isDobOrAgeColumn). `dob` and `birth` anywhere; `age` or `ages` as a word (or with digits); age in
  * years and years old with or without separators. `language`, `manager` or `stage` hold the letters but not the word.
  */
 export const DOB_OR_AGE_COLUMN =
-  /dob|d_o_b|do_b|birth|(^|_)age(_|\d|$)|age_?(in_?)?years|years?_?old/;
+  /dob|d_o_b|do_b|birth|(^|_)ages?(_|\d|$)|age_?(in_?)?years|years?_?old/;
 
 /**
  * Whether a CSV header (browser) or a row key (api) names a date of birth or an age: the file or batch is then refused
