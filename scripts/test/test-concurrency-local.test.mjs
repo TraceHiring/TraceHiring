@@ -28,6 +28,19 @@ import {
   claimProbeSql,
   claimStateSql,
   claimVerdict,
+  dupSetupSql,
+  dupStateSql,
+  dupVerdict,
+  ingestRowJson,
+  ingestSql,
+  raceMoveSql,
+  holdSlotsSql,
+  releaseHoldSql,
+  movesWaitingSql,
+  RACE_ROUNDS,
+  swapSetupSql,
+  swapStateSql,
+  swapVerdict,
   seatSetupSql,
   seatVerdict,
   seatsSql,
@@ -200,6 +213,8 @@ describe('test-concurrency-local: two bookings on the last seat (M2 AT-M2-08, I-
     expect(M2_SCENARIOS.map((s) => s.name)).toEqual([
       'last seat of a slot',
       'two messaging claims at once',
+      'phone duplicate across two uploads',
+      'opposite reschedules at once',
     ]);
   });
 
@@ -296,5 +311,158 @@ describe('test-concurrency-local: two messaging claims at once (M2 DC-M2-4)', ()
     expect(claimVerdict({ ...ok, held: '0' })).toMatch(/first claim took 0 of 1/);
     expect(claimVerdict({ ...ok, probe: '1' })).toMatch(/second claim took 1/);
     expect(claimVerdict({ ...ok, state: '0|1|0' })).toMatch(/claim ids 0/);
+  });
+});
+
+// R2-22, AT-M2-03 (M2-REV-8): a phone duplicate across two concurrent uploads. The first ingest holds the drive+phone
+// tests-row lock (invitation_seq, before the phone advisory lock) until it commits; the second waits, then is held as phone_shared, so exactly one row is invited.
+describe('test-concurrency-local: a phone duplicate across two uploads (M2 R2-22)', () => {
+  const owner = randomUUID();
+  const suffix = '0a1b2c3d';
+
+  it('builds synthetic pre-encrypted rows that share a phone and differ in email', () => {
+    const a = JSON.parse(ingestRowJson({ suffix, person: 'p1', phone: 'ph1' }));
+    const b = JSON.parse(ingestRowJson({ suffix, person: 'p2', phone: 'ph1' }));
+    expect(a.phoneBidx).toBe(b.phoneBidx);
+    expect(a.emailBidx).not.toBe(b.emailBidx);
+    expect(a.linkTokenHash).not.toBe(b.linkTokenHash);
+    for (const h of [a.emailBidx, a.phoneBidx, a.fingerprint, a.linkTokenHash])
+      expect(h).toMatch(/^[0-9a-f]{64}$/);
+    for (const c of [a.fullNameCt, a.emailCt, a.phoneCt])
+      expect(c).toMatch(/^v1\.1\.[A-Za-z0-9_-]+$/);
+    expect(a.emailHint).toMatch(/^[a-z0-9]•••@[a-z0-9.-]+$/);
+    expect(a.phoneHint).toMatch(/^••••[0-9]{4}$/);
+    expect(a.confirmPhoneDuplicate).toBe(false);
+    expect(JSON.stringify(a)).not.toMatch(/@(?!example\.test)/);
+    expect(() => ingestRowJson({ suffix, person: "p1'", phone: 'ph1' })).toThrow();
+    expect(() => ingestRowJson({ suffix: 'zz', person: 'p1', phone: 'ph1' })).toThrow();
+    expect(() => ingestRowJson({ suffix, person: 'p1', phone: 'ph1', rowNo: 0 })).toThrow();
+  });
+
+  it('sets up room for both rows and two open uploads on the seat drive', () => {
+    const setup = dupSetupSql({ owner, suffix });
+    expect(setup).toContain("update public.slots set capacity = 5 where id = :'slot_id';");
+    expect(setup.match(/insert into public\.invite_uploads/g)).toHaveLength(2);
+    for (const k of ['ORG', 'DRIVE', 'UPA', 'UPB']) expect(setup).toContain(`'${k} ' ||`);
+    expect(() => dupSetupSql({ owner: 'x', suffix })).toThrow();
+  });
+
+  it('ingests as the org owner in one transaction under READ COMMITTED, left open after the marker', () => {
+    const uploadId = randomUUID();
+    const rowJson = ingestRowJson({ suffix, person: 'p1', phone: 'ph1' });
+    const sql = ingestSql({ owner, uploadId, rowJson, tag: 'A', marker: 'A_INGESTED' });
+    expect(sql).toContain('begin isolation level read committed;');
+    expect(sql).toContain("set_config('role', 'authenticated', true)");
+    expect(sql).toContain(`public.ingest_invite_batch('${uploadId}', '[${rowJson}]'::jsonb)`);
+    expect(sql).toContain("'RESA '");
+    expect(sql).toContain('\\echo A_INGESTED');
+    expect(sql).not.toMatch(/^\s*(commit|rollback|end)\s*;/im);
+    expect(() => ingestSql({ owner, uploadId, rowJson, tag: 'C', marker: 'A_INGESTED' })).toThrow();
+    expect(() =>
+      ingestSql({ owner, uploadId, rowJson: "x'", tag: 'A', marker: 'A_INGESTED' }),
+    ).toThrow();
+    expect(() =>
+      ingestSql({ owner, uploadId: 'nope', rowJson, tag: 'A', marker: 'A_INGESTED' }),
+    ).toThrow();
+    expect(() => ingestSql({ owner, uploadId, rowJson, tag: 'A', marker: 'a;b' })).toThrow();
+    expect(dupStateSql(uploadId)).toContain('from public.invite_upload_errors as e');
+    expect(() => dupStateSql('x')).toThrow();
+  });
+
+  it('passes only when the second waited, neither failed, one row was invited and the other held, one of each stored', () => {
+    const ok = {
+      waited: true,
+      firstErrored: false,
+      secondErrored: false,
+      first: 'invited|false',
+      second: 'phone_shared|true',
+      state: '1|1',
+    };
+    expect(dupVerdict(ok)).toBeNull();
+    expect(dupVerdict({ ...ok, firstErrored: true })).toMatch(/first upload failed/);
+    expect(dupVerdict({ ...ok, waited: false })).toMatch(/did not wait/);
+    expect(dupVerdict({ ...ok, secondErrored: true })).toMatch(/second upload failed/);
+    expect(dupVerdict({ ...ok, first: 'none' })).toMatch(/first upload row was none/);
+    expect(dupVerdict({ ...ok, second: 'invited|false', state: '2|0' })).toMatch(
+      /not held as phone_shared/,
+    );
+    expect(dupVerdict({ ...ok, state: '2|1' })).toMatch(/2 live phone invitations and 1 held/);
+    expect(dupVerdict({ ...ok, state: '1|0' })).toMatch(/1 live phone invitations and 0 held/);
+  });
+});
+
+// R2-22 (M2-REV-8): opposite reschedules A->B and B->A, both blocked behind a holder's FOR NO KEY UPDATE on both slots,
+// then released together, repeated. The slots lock in id order (invitations_book) but the FK check key-shares the target
+// first: on the old guard the release deadlocks every round; any deadlock fails the scenario.
+describe('test-concurrency-local: opposite reschedules at once (M2 R2-22)', () => {
+  const ids = () => ({ owner: randomUUID(), invitationId: randomUUID(), toSlotId: randomUUID() });
+
+  it('sets up two slots of two seats with one invitation on each', () => {
+    const setup = swapSetupSql({ owner: randomUUID(), suffix: '0a1b2c3d' });
+    expect(setup).toContain("update public.slots set capacity = 2 where id = :'slot_id';");
+    expect(setup).toMatch(/values \(:'org_id', :'drive_id', now\(\) \+ interval '3 days', 2\)/);
+    expect(setup.match(/insert into public\.invitations/g)).toHaveLength(2);
+    for (const k of ['ORG', 'SLOT1', 'SLOT2', 'INVA', 'INVB'])
+      expect(setup).toContain(`'${k} ' ||`);
+    expect(() => swapSetupSql({ owner: 'x', suffix: '0a1b2c3d' })).toThrow();
+  });
+
+  it('holds both slots FOR NO KEY UPDATE in one open transaction, and releases by committing it', () => {
+    const slots = { slot1: randomUUID(), slot2: randomUUID() };
+    const hold = holdSlotsSql({ ...slots, marker: 'C_HELD' });
+    expect(hold).toMatch(/^begin;$/m);
+    expect(hold).toContain(`id in ('${slots.slot1}', '${slots.slot2}')`);
+    expect(hold).toContain('order by id for no key update;');
+    expect(hold).not.toMatch(/advisory/);
+    expect(hold.indexOf('for no key update')).toBeLessThan(hold.indexOf('\\echo C_HELD'));
+    expect(hold).not.toMatch(/^commit;$/m);
+    expect(releaseHoldSql()).toBe('commit;');
+    expect(() => holdSlotsSql({ ...slots, slot1: 'x', marker: 'C_HELD' })).toThrow();
+    expect(() => holdSlotsSql({ ...slots, marker: 'a;b' })).toThrow();
+  });
+
+  it('starts each move as a plain owner transaction with no barrier of its own, then commits it', () => {
+    const a = ids();
+    const sql = raceMoveSql({ ...a, marker: 'A_DONE' });
+    expect(sql).toContain('begin isolation level read committed;');
+    expect(sql).not.toMatch(/advisory/);
+    expect(sql).toContain("set_config('role', 'authenticated', true)");
+    expect(sql).toContain(`public.reschedule_invitation('${a.invitationId}', '${a.toSlotId}')`);
+    expect(sql).toMatch(/^commit;$/m);
+    expect(sql).toContain('\\echo A_DONE');
+    expect(() => raceMoveSql({ ...a, toSlotId: 'nope', marker: 'A_DONE' })).toThrow();
+    expect(() => raceMoveSql({ ...a, marker: 'a;b' })).toThrow();
+  });
+
+  it('counts a move as waiting when it is blocked on a row lock inside reschedule_invitation', () => {
+    const q = movesWaitingSql();
+    expect(q).toContain("wait_event_type = 'Lock'");
+    expect(q).toContain("wait_event in ('transactionid', 'tuple')");
+    expect(q).toContain("query like 'select public.reschedule_invitation(%'");
+    expect(q).not.toMatch(/advisory/);
+  });
+
+  it('reads the final state', () => {
+    expect(RACE_ROUNDS % 2).toBe(1);
+    const all = {
+      slot1: randomUUID(),
+      slot2: randomUUID(),
+      invA: randomUUID(),
+      invB: randomUUID(),
+    };
+    expect(swapStateSql(all)).toContain('from public.reschedule_events');
+    expect(() => swapStateSql({ ...all, slot1: 'x' })).toThrow();
+  });
+
+  it('passes only when every round ran without a deadlock or error and the slots end swapped with the seats unchanged', () => {
+    const n = RACE_ROUNDS;
+    const ok = { rounds: n, deadlocks: 0, errored: false, state: `1|1|1|1|${2 * n}` };
+    expect(swapVerdict(ok)).toBeNull();
+    expect(swapVerdict({ ...ok, rounds: 3, deadlocks: 1 })).toMatch(/1 deadlock\(s\) in 3 round/);
+    expect(swapVerdict({ ...ok, errored: true })).toMatch(/a reschedule failed/);
+    expect(swapVerdict({ ...ok, rounds: n - 1 })).toMatch(/only 4 of 5 rounds/);
+    expect(swapVerdict({ ...ok, state: `1|1|0|1|${2 * n}` })).toMatch(/not where 5 swaps leave/);
+    expect(swapVerdict({ ...ok, state: `2|0|1|1|${2 * n}` })).toMatch(/hold 2 and 0 seats/);
+    expect(swapVerdict({ ...ok, state: '1|1|1|1|2' })).toMatch(/2 reschedule events/);
   });
 });

@@ -473,7 +473,24 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(43);
+select plan(63);
+create function pg_temp.rb(p_sql text) returns text language plpgsql as $f$
+declare n bigint; d text;
+begin
+  begin
+    execute p_sql;
+    get diagnostics n = row_count;
+    raise exception 'rolled back' using errcode = 'P0777', detail = n::text;
+  exception when others then
+    if sqlstate = 'P0777' then
+      get stacked diagnostics d = pg_exception_detail;
+      return 'OK ' || d;
+    end if;
+    return sqlstate || ' ' || sqlerrm;
+  end;
+end
+$f$;
+grant execute on function pg_temp.rb(text) to public;
 -- Fixtures: ta = a 10x version (A1); ds = a scheduled-mode drive; dw = an open-window drive; dz = a drive of org B.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
 select pg_temp.pooltv('tb', pg_temp.id('B'), pg_temp.id('BW'));
@@ -516,6 +533,8 @@ select matches(pg_temp.ins('ds', 72, 5), '^42501', 'I reviewer: refused');
 -- ===== S =====
 select pg_temp.u('owner');
 select is((select count(*)::int from public.slots), 2, 'S owner: both slots');
+select pg_temp.u('admin');
+select is((select count(*)::int from public.slots), 2, 'M2-REV-7 S admin: both slots');
 select pg_temp.u('reviewer');
 select is((select count(*)::int from public.slots), 2, 'S reviewer: the slots of its assigned test');
 select pg_temp.u('ws_recruiter');
@@ -559,6 +578,40 @@ select is(pg_temp.try(format($$delete from public.slots where id = %L$$, pg_temp
 select pg_temp.u('reviewer');
 select is(pg_temp.try('delete from public.slots'), 'OK 0', 'D reviewer: nothing');
 select is(pg_temp.try('update public.slots set capacity = 9'), 'OK 0', 'U reviewer: nothing');
+-- M2-REV-7: the remaining §3.4 cells on an unbooked slot s3, so only the policy (not the booked-slot guard) decides.
+select pg_temp.u('recruiter');
+select pg_temp.ins('ds', 96, 5);
+select pg_temp.op();
+insert into pg_temp.ids select 's3', id from public.slots where drive_id = pg_temp.id('ds') and starts_at > now() + interval '95 hours' and starts_at < now() + interval '97 hours';
+select pg_temp.u('hm');
+select is(pg_temp.try(format($$update public.slots set capacity = 9 where id = %L$$, pg_temp.id('s3'))), 'OK 0', 'M2-REV-7 U hiring manager: nothing');
+select is(pg_temp.try(format($$delete from public.slots where id = %L$$, pg_temp.id('s3'))), 'OK 0', 'M2-REV-7 D hiring manager: nothing');
+select matches(pg_temp.ins('ds', 100, 5), '^42501 TRACE_GUARD: drive not found', 'M2-REV-7 I hiring manager: refused (the guard finds no drive)');
+select pg_temp.u('ws_recruiter');
+select is(pg_temp.try(format($$update public.slots set capacity = 9 where id = %L$$, pg_temp.id('s3'))), 'OK 0', 'M2-REV-7 U ws_recruiter: another workspace''s slot is invisible to the update (fence)');
+select is(pg_temp.try(format($$delete from public.slots where id = %L$$, pg_temp.id('s3'))), 'OK 0', 'M2-REV-7 D ws_recruiter: another workspace''s unbooked slot is not deleted (fence)');
+select pg_temp.u('b_admin');
+select is(pg_temp.try(format($$update public.slots set capacity = 9 where id = %L$$, pg_temp.id('s3'))), 'OK 0', 'M2-REV-7 U org B admin: nothing');
+select is(pg_temp.try(format($$delete from public.slots where id = %L$$, pg_temp.id('s3'))), 'OK 0', 'M2-REV-7 D org B admin: nothing');
+-- Fix round 1 (db F2): WHERE-less statements reach the U/D policy itself (no column reference, so SELECT cannot hide
+-- the row); each is counted in a rolled-back subtransaction, then run for real to show org A's slots are untouched.
+select pg_temp.u('hm');
+select is(pg_temp.rb('update public.slots set capacity = 9'), 'OK 0', 'M2-REV-7 U hiring manager: a WHERE-less update changes nothing');
+select is(pg_temp.rb('delete from public.slots'), 'OK 0', 'M2-REV-7 D hiring manager: a WHERE-less delete removes nothing');
+select pg_temp.u('ws_recruiter');
+select is(pg_temp.rb('update public.slots set capacity = 9'), 'OK 0', 'M2-REV-7 U ws_recruiter: a WHERE-less update changes nothing (fence)');
+select is(pg_temp.rb('delete from public.slots'), 'OK 0', 'M2-REV-7 D ws_recruiter: a WHERE-less delete removes nothing (fence)');
+select is(pg_temp.try('delete from public.slots') || '|' || pg_temp.try('update public.slots set capacity = 9'), 'OK 0|OK 0', 'M2-REV-7 ws_recruiter: the real WHERE-less statements change nothing');
+select pg_temp.u('b_admin');
+select is(pg_temp.rb('update public.slots set capacity = 9'), 'OK 0', 'M2-REV-7 U org B admin: a WHERE-less update changes nothing');
+select is(pg_temp.rb('delete from public.slots'), 'OK 0', 'M2-REV-7 D org B admin: a WHERE-less delete removes nothing');
+select is(pg_temp.try('delete from public.slots') || '|' || pg_temp.try('update public.slots set capacity = 9'), 'OK 0|OK 0', 'M2-REV-7 org B admin: the real WHERE-less statements change nothing');
+select pg_temp.op();
+select is((select count(*)::int || '|' || min(capacity) || '|' || max(capacity) from public.slots where org_id = pg_temp.id('A')), '2|3|5', 'M2-REV-7: org A''s slots are untouched');
+select pg_temp.u('admin');
+select is(pg_temp.ins('ds', 120, 5), 'OK 1', 'M2-REV-7 I admin: a slot of a scheduled-mode drive');
+select is(pg_temp.try(format($$update public.slots set capacity = 9 where id = %L$$, pg_temp.id('s3'))), 'OK 1', 'M2-REV-7 U admin: capacity may grow');
+select is(pg_temp.try(format($$delete from public.slots where id = %L$$, pg_temp.id('s3'))), 'OK 1', 'M2-REV-7 D admin: an unbooked slot is deleted');
 
 -- ===== Other roles =====
 select pg_temp.api(pg_temp.id('A'));

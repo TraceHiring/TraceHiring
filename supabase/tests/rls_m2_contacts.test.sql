@@ -473,7 +473,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(22);
+select plan(27);
 -- Fixtures: candidates c1 (A1, with a phone), c2 (A2, no phone) and cb (org B).
 select pg_temp.cand('c1', pg_temp.id('A'), pg_temp.id('A1'), 'p1');
 select pg_temp.cand('c2', pg_temp.id('A'), pg_temp.id('A2'));
@@ -481,6 +481,9 @@ select pg_temp.cand('cb', pg_temp.id('B'), pg_temp.id('BW'));
 insert into public.candidates (org_id, workspace_id, full_name_ct, key_version, contact_fingerprint)
   values (pg_temp.id('A'), pg_temp.id('A1'), pg_temp.ct('n-c3'), 1, pg_temp.h('e-c3'));
 insert into pg_temp.ids select 'c3', id from public.candidates where contact_fingerprint = pg_temp.h('e-c3');
+insert into public.candidates (org_id, workspace_id, full_name_ct, key_version, contact_fingerprint)
+  values (pg_temp.id('A'), pg_temp.id('A1'), pg_temp.ct('n-c4'), 1, pg_temp.h('e-c4'));
+insert into pg_temp.ids select 'c4', id from public.candidates where contact_fingerprint = pg_temp.h('e-c4');
 
 -- ===== Columns and shapes (I-M2-1) =====
 select is((select array_agg(a.attname::text order by a.attnum) from pg_catalog.pg_attribute as a where a.attrelid = 'public.candidate_contacts'::regclass and a.attnum > 0 and not a.attisdropped), array['org_id', 'candidate_id', 'workspace_id', 'email_ct', 'phone_ct', 'email_bidx', 'phone_bidx', 'email_hint', 'phone_hint', 'key_version', 'created_at'], 'columns: contacts are ciphertext, blind indexes and display hints only');
@@ -495,6 +498,8 @@ select matches(pg_temp.try(format($$insert into public.candidate_contacts (org_i
 -- ===== S: staff of the workspace =====
 select pg_temp.u('owner');
 select is((select count(*)::int from public.candidate_contacts), 2, 'S owner: both org A contacts');
+select pg_temp.u('admin');
+select is((select count(*)::int from public.candidate_contacts), 2, 'M2-REV-6 S admin: both org A contacts');
 select pg_temp.u('ws_recruiter');
 select is((select count(*)::int from public.candidate_contacts), 1, 'S ws_recruiter: only workspace A2''s contact (fence)');
 select pg_temp.u('reviewer');
@@ -510,6 +515,16 @@ select matches(pg_temp.try(format($$insert into public.candidate_contacts (org_i
 select pg_temp.u('recruiter');
 select is(pg_temp.try(format($$insert into public.candidate_contacts (org_id, candidate_id, workspace_id, email_ct, email_bidx, email_hint, key_version) values (%L, %L, %L, %L, %L, 'c•••@example.test', 1)$$, pg_temp.id('A'), pg_temp.id('c3'), pg_temp.id('A1'), pg_temp.ct('e-c3'), pg_temp.h('e-c3'))), 'OK 1', 'I recruiter: may add the contact of a candidate in its workspace');
 select is(pg_temp.try(format($$insert into public.candidate_contacts (org_id, candidate_id, workspace_id, email_ct, email_bidx, email_hint, key_version) values (%L, %L, %L, %L, %L, 'c•••@example.test', 1) on conflict (org_id, candidate_id) do nothing$$, pg_temp.id('A'), pg_temp.id('c3'), pg_temp.id('A1'), pg_temp.ct('e-c3-new'), pg_temp.h('e-c3'))), 'OK 0', 'I recruiter (R5-52 c): a later upload keeps the stored contact');
+-- M2-REV-6: the remaining insert cells, all on candidate c4 (no contact yet). Denials first, then the admin's insert.
+select pg_temp.u('reviewer');
+select matches(pg_temp.try(format($$insert into public.candidate_contacts (org_id, candidate_id, workspace_id, email_ct, email_bidx, email_hint, key_version) values (%L, %L, %L, %L, %L, 'c•••@example.test', 1)$$, pg_temp.id('A'), pg_temp.id('c4'), pg_temp.id('A1'), pg_temp.ct('e-c4'), pg_temp.h('e-c4'))), '^42501.*row-level security', 'M2-REV-6 I reviewer: refused (R2-11)');
+select pg_temp.u('hm');
+select matches(pg_temp.try(format($$insert into public.candidate_contacts (org_id, candidate_id, workspace_id, email_ct, email_bidx, email_hint, key_version) values (%L, %L, %L, %L, %L, 'c•••@example.test', 1)$$, pg_temp.id('A'), pg_temp.id('c4'), pg_temp.id('A1'), pg_temp.ct('e-c4'), pg_temp.h('e-c4'))), '^42501.*row-level security', 'M2-REV-6 I hiring manager: refused');
+select pg_temp.u('b_admin');
+select matches(pg_temp.try(format($$insert into public.candidate_contacts (org_id, candidate_id, workspace_id, email_ct, email_bidx, email_hint, key_version) values (%L, %L, %L, %L, %L, 'c•••@example.test', 1)$$, pg_temp.id('A'), pg_temp.id('c4'), pg_temp.id('A1'), pg_temp.ct('e-c4'), pg_temp.h('e-c4'))), '^42501.*row-level security', 'M2-REV-6 I org B admin: refused for org A''s candidate');
+select pg_temp.u('admin');
+select is(pg_temp.try(format($$insert into public.candidate_contacts (org_id, candidate_id, workspace_id, email_ct, email_bidx, email_hint, key_version) values (%L, %L, %L, %L, %L, 'c•••@example.test', 1)$$, pg_temp.id('A'), pg_temp.id('c4'), pg_temp.id('A1'), pg_temp.ct('e-c4'), pg_temp.h('e-c4'))), 'OK 1', 'M2-REV-6 I admin: may add the contact of a candidate in the org');
+select pg_temp.u('recruiter');
 select matches(pg_temp.try('update public.candidate_contacts set key_version = 2'), '^42501', 'U recruiter: no UPDATE grant');
 select matches(pg_temp.try('delete from public.candidate_contacts'), '^42501', 'D recruiter: no DELETE grant');
 select pg_temp.op();

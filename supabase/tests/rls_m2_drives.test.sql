@@ -473,7 +473,26 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(72);
+select plan(89);
+-- rb(sql): runs one statement in its own subtransaction, returns 'OK <rows>' (or '<sqlstate> <message>'), and rolls the
+-- statement back, so a WHERE-less UPDATE or DELETE can be counted without changing the fixture.
+create function pg_temp.rb(p_sql text) returns text language plpgsql as $f$
+declare n bigint; d text;
+begin
+  begin
+    execute p_sql;
+    get diagnostics n = row_count;
+    raise exception 'rolled back' using errcode = 'P0777', detail = n::text;
+  exception when others then
+    if sqlstate = 'P0777' then
+      get stacked diagnostics d = pg_exception_detail;
+      return 'OK ' || d;
+    end if;
+    return sqlstate || ' ' || sqlerrm;
+  end;
+end
+$f$;
+grant execute on function pg_temp.rb(text) to public;
 -- Fixtures: ta = a published 10x pool version (workspace A1); t9 = 9x; tin = a D1-style inline version; tdr = a draft;
 -- ta2 = a newer published version of ta's test; tb = org B; tw = a 10x version in workspace A2.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
@@ -547,6 +566,8 @@ select matches(pg_temp.ins('ta', 'open_window', 'draft'), '^42501', 'I hiring ma
 -- ===== S =====
 select pg_temp.u('owner');
 select is((select count(*)::int from public.drives), 4, 'S owner: all four org A drives');
+select pg_temp.u('admin');
+select is((select count(*)::int from public.drives), 4, 'M2-REV-7 S admin: all four org A drives');
 select pg_temp.u('ws_recruiter');
 select is((select count(*)::int from public.drives), 1, 'S ws_recruiter: only the A2 drive');
 select pg_temp.u('reviewer');
@@ -592,6 +613,36 @@ select is(pg_temp.try(format($$delete from public.drives where id = %L$$, pg_tem
 select is(pg_temp.try($$delete from public.drives where name = 'D0'$$), 'OK 1', 'D recruiter: a draft drive is deleted');
 select pg_temp.u('reviewer');
 select is(pg_temp.try('delete from public.drives'), 'OK 0', 'D reviewer: nothing');
+-- M2-REV-7: the remaining §3.4 cells. The admin owns a draft drive (da); everyone else tries to change or delete it.
+select pg_temp.u('admin');
+select is(pg_temp.ins('ta', 'open_window', 'draft'), 'OK 1', 'M2-REV-7 I admin: a draft drive');
+select pg_temp.op();
+insert into pg_temp.ids select 'da', id from public.drives where created_by = pg_temp.id('admin');
+select pg_temp.u('hm');
+select is(pg_temp.try(format($$update public.drives set name = 'HM' where id = %L$$, pg_temp.id('da'))), 'OK 0', 'M2-REV-7 U hiring manager: nothing');
+select is(pg_temp.try(format($$delete from public.drives where id = %L$$, pg_temp.id('da'))), 'OK 0', 'M2-REV-7 D hiring manager: nothing');
+select pg_temp.u('b_admin');
+select is(pg_temp.try(format($$update public.drives set name = 'B' where id = %L$$, pg_temp.id('da'))), 'OK 0', 'M2-REV-7 U org B admin: nothing of org A');
+select is(pg_temp.try(format($$delete from public.drives where id = %L$$, pg_temp.id('da'))), 'OK 0', 'M2-REV-7 D org B admin: nothing of org A');
+select pg_temp.u('ws_recruiter');
+select is(pg_temp.try(format($$delete from public.drives where id = %L$$, pg_temp.id('da'))), 'OK 0', 'M2-REV-7 D ws_recruiter: another workspace''s draft drive is not deleted (fence)');
+-- Fix round 1 (db F2): WHERE-less statements reference no column, so SELECT visibility cannot hide the row and the
+-- U/D policy itself decides. Each runs in its own rolled-back subtransaction and must change exactly the rows the
+-- caller may see (hm, org B: none; ws_recruiter: its own workspace only).
+select pg_temp.u('hm');
+select is(pg_temp.rb('update public.drives set name = ''X'''), 'OK 0', 'M2-REV-7 U hiring manager: a WHERE-less update changes nothing');
+select is(pg_temp.rb('delete from public.drives'), 'OK 0', 'M2-REV-7 D hiring manager: a WHERE-less delete removes nothing');
+select pg_temp.u('b_admin');
+select is(pg_temp.rb('update public.drives set name = ''X'''), 'OK 0', 'M2-REV-7 U org B admin: a WHERE-less update changes nothing');
+select is(pg_temp.try('delete from public.drives'), 'OK 0', 'M2-REV-7 D org B admin: a WHERE-less delete removes nothing');
+select pg_temp.op();
+select is((select count(*)::int from public.drives where org_id = pg_temp.id('A')), 4, 'M2-REV-7: org A''s drives are all still there');
+select pg_temp.u('ws_recruiter');
+select is(pg_temp.rb('update public.drives set name = ''X'''), 'OK ' || (select count(*) from public.drives), 'M2-REV-7 U ws_recruiter: a WHERE-less update reaches only its own workspace''s drives');
+select is(pg_temp.rb('delete from public.drives'), 'OK ' || (select count(*) from public.drives where status = 'draft'), 'M2-REV-7 D ws_recruiter: a WHERE-less delete reaches only its own workspace''s draft drives');
+select pg_temp.u('admin');
+select is(pg_temp.try(format($$update public.drives set name = 'Admin' where id = %L$$, pg_temp.id('da'))), 'OK 1', 'M2-REV-7 U admin: its own draft drive');
+select is(pg_temp.try(format($$delete from public.drives where id = %L$$, pg_temp.id('da'))), 'OK 1', 'M2-REV-7 D admin: a draft drive is deleted');
 
 -- ===== Audit and other roles =====
 select pg_temp.op();
@@ -627,10 +678,16 @@ select is((select status::text from public.drives where id = pg_temp.id('dc3')),
 insert into public.drives (org_id, test_id, default_test_version_id, name, mode, status, opens_at, deadline_at)
   values (pg_temp.id('A'), pg_temp.id('ta_test'), pg_temp.id('ta'), 'Drive dc4', 'open_window', 'scheduled', now() - interval '2 days', now() - interval '1 day');
 insert into pg_temp.ids select 'dc4', id from public.drives where name = 'Drive dc4';
+-- M2-REV-16: dc5 was scheduled, is past its end and was cancelled; the sweep must leave it cancelled.
+insert into public.drives (org_id, test_id, default_test_version_id, name, mode, status, opens_at, deadline_at)
+  values (pg_temp.id('A'), pg_temp.id('ta_test'), pg_temp.id('ta'), 'Drive dc5', 'open_window', 'scheduled', now() - interval '2 days', now() - interval '1 day');
+insert into pg_temp.ids select 'dc5', id from public.drives where name = 'Drive dc5';
+update public.drives set status = 'cancelled' where id = pg_temp.id('dc5');
 select pg_temp.w('trace_messaging_worker', null);
 select lives_ok($$select private.close_due_drives(null)$$, 'AT-M2-35: the worker sweeps with the real clock');
 select pg_temp.op();
 select is((select status::text from public.drives where id = pg_temp.id('dc4')) || '|' || (select status::text from public.drives where id = pg_temp.id('dc3')), 'closed|scheduled', 'AT-M2-35: only the due drive');
+select is((select status::text from public.drives where id = pg_temp.id('dc5')), 'cancelled', 'M2-REV-16, AT-M2-35: a cancelled drive past its end is untouched');
 select is((select count(*)::int from public.audit_log where action = 'drive.close' and object_id = pg_temp.id('dc4') and actor_kind = 'system'), 1, 'R2-21, R5-46: the worker''s close is audited as the system');
 select pg_temp.w('trace_messaging_worker', pg_temp.id('A'));
 select matches(pg_temp.try(format($$update public.drives set name = 'x' where id = %L$$, pg_temp.id('dc3'))), '^42501 permission denied', 'R5-46: the worker changes drives only through close_due_drives');

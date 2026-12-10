@@ -473,7 +473,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(97);
+select plan(100);
 -- Fixtures: ta = a 10x version (A1) and ta2 its newer version; drive ds (scheduled mode) with slots s1 (+48 h) and s2
 -- (+72 h), scheduled; drive dw (open window, scheduled); drive dd (draft). Candidates c1 and c2 share phone p1.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
@@ -610,6 +610,27 @@ select pg_temp.u('recruiter');
 select matches(pg_temp.try(format($$update public.invitations set status = 'revoked' where id = %L$$, pg_temp.id('i4'))), '^(42501|OK 0)', 'AT-M2-27: a started invitation is never revoked');
 select pg_temp.api(pg_temp.id('A'));
 select matches(pg_temp.try(format($$update public.invitations set status = 'expired' where id = %L$$, pg_temp.id('i4'))), '^42501', 'AT-M2-27: nor expired');
+-- M2-REV-3: the lagging mirror. i8 is otp_verified (the started update was lost), its grant passed a minute ago, and
+-- the worker has mirrored the sessions row. Only the `exists (... public.sessions ...)` clause keeps the grant live.
+select pg_temp.dinv('i8', 'ds', 's1', 'c7');
+select pg_temp.consent('i8');
+select pg_temp.op();
+insert into pg_temp.ids select 'i8_rs', ruleset_version_id from public.test_versions where id = pg_temp.id('ta');
+insert into pg_temp.ids values ('i8_sid', gen_random_uuid());
+select pg_temp.api(pg_temp.id('A'));
+update public.invitations set session_id = pg_temp.id('i8_sid'), session_grant_exp = now() - interval '1 minute' where id = pg_temp.id('i8');
+select pg_temp.w('trace_worker', pg_temp.id('A'));
+insert into public.sessions (id, org_id, test_version_id, ruleset_version_id, invitation_id, consent_id, state,
+    adult_confirmed_at_start, started_at, server_deadline_at, mirror_seq, receipt_ref)
+  values (pg_temp.id('i8_sid'), pg_temp.id('A'), pg_temp.id('ta'), pg_temp.id('i8_rs'), pg_temp.id('i8'),
+    pg_temp.id('i8_consent'), 'in_progress', true, now() - interval '30 minutes', now() + interval '30 minutes', 1,
+    'RCPTLAG01');
+select pg_temp.op();
+select is((select i.status = 'otp_verified' and i.session_grant_exp < now() and exists (select 1 from public.sessions as s where s.invitation_id = i.id) from public.invitations as i where i.id = pg_temp.id('i8')), true, 'M2-REV-3: the lagging-mirror state holds (otp_verified, grant past, sessions row present)');
+select pg_temp.u('recruiter');
+select matches(pg_temp.try(format($$update public.invitations set status = 'revoked' where id = %L$$, pg_temp.id('i8'))), '^42501 TRACE_GUARD: a live session grant blocks this change', 'M2-REV-3, AT-M2-27: a sessions row keeps the grant live after session_grant_exp, so staff cannot revoke');
+select pg_temp.api(pg_temp.id('A'));
+select matches(pg_temp.try(format($$update public.invitations set status = 'expired' where id = %L$$, pg_temp.id('i8'))), '^42501 TRACE_GUARD: a live session grant blocks this change', 'M2-REV-3, AT-M2-27: nor can trace_api expire it');
 
 -- ===== D1 rows keep D1's rules (R5-48, AT-M2-28) =====
 select pg_temp.session('d1s', 'ta', 1);

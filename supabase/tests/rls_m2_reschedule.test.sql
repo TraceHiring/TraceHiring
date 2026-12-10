@@ -473,7 +473,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(38);
+select plan(41);
 -- Fixtures: ta = a 10x version; drive ds with slots s1 (+48 h), s2 (+72 h, capacity 2), s3 (+1 h), s4 (moved 2 h into the
 -- past on the operator path, so its window was missed) and sx (full, capacity 1); drive do (self-reschedule off) with t1;
 -- drive dz (another drive) with z1.
@@ -567,6 +567,12 @@ select pg_temp.u('ws_recruiter');
 select is((select count(*)::int from public.reschedule_events), 0, 'S ws_recruiter: none (fence)');
 select pg_temp.u('reviewer');
 select is((select count(*)::int from public.reschedule_events), 0, 'S reviewer: none (R2-11)');
+select pg_temp.u('admin');
+select is((select count(*)::int from public.reschedule_events), 4, 'M2-REV-7 S admin: every event of the org');
+select pg_temp.u('hm');
+select is((select count(*)::int from public.reschedule_events), 0, 'M2-REV-7 S hiring manager: none');
+select pg_temp.u('b_admin');
+select is((select count(*)::int from public.reschedule_events), 0, 'M2-REV-7 S org B admin: none of org A''s events');
 select pg_temp.api(pg_temp.id('A'));
 select matches(pg_temp.try('select * from public.reschedule_events'), '^42501 permission denied', 'S api: no grant');
 select pg_temp.op();

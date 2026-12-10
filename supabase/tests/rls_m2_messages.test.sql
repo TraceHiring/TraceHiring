@@ -473,7 +473,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(127);
+select plan(128);
 -- Fixtures: ta = a 10x version (A1); drive ds (scheduled mode, slots s1 at +48 h, s2 at +72 h, s3 at +2 h; reminders
 -- 24 h and 1 h); drive dw (open window, deadline +30 days); drive dx (scheduled mode, slot x1s at +48 h) for the cancel
 -- case. Candidates c1 to c12 in A1. The reviewer persona is assigned to ta's test.
@@ -780,6 +780,7 @@ select is(pg_temp.di('ws_recruiter', 'aal1', array['otp']), 0, 'R4-5: a recruite
 select is(pg_temp.di('reviewer', 'aal2', array['otp', 'totp']), 0, 'R2-11: an assigned reviewer gets nothing');
 select is(pg_temp.di('b_admin', 'aal2', array['otp', 'totp']), 0, 'R4-5: a member of another org gets nothing');
 select is((select invite_status || '|' || coalesce(reminder_status, 'none') || '|' || coalesce(reschedule_status, 'none') || '|' || (full_name_ct = pg_temp.ct('n-c1'))::text || '|' || email_hint from private.drive_invitations(pg_temp.id('owner'), 'aal2', array['otp', 'totp'], pg_temp.id('ds'), null, null, 200) where invitation_id = pg_temp.id('i1')), 'complained|queued|none|true|c•••@example.test', 'AT-M2-02: the latest delivery status per purpose, the name ciphertext and the hint');
+select is((select invite_status from private.drive_invitations(pg_temp.id('owner'), 'aal2', array['otp', 'totp'], pg_temp.id('ds'), null, null, 200) where invitation_id = pg_temp.id('i4')), 'failed', 'M2-REV-25, AT-M2-24: a permanently failed invite reads back as failed through drive_invitations');
 select is((select array_agg(x.invitation_id order by x.created_at, x.invitation_id) from (select * from private.drive_invitations(pg_temp.id('owner'), 'aal2', array['otp', 'totp'], pg_temp.id('ds'), null, null, 3) union all select * from private.drive_invitations(pg_temp.id('owner'), 'aal2', array['otp', 'totp'], pg_temp.id('ds'), (select max(created_at) from private.drive_invitations(pg_temp.id('owner'), 'aal2', array['otp', 'totp'], pg_temp.id('ds'), null, null, 3)), (select invitation_id from private.drive_invitations(pg_temp.id('owner'), 'aal2', array['otp', 'totp'], pg_temp.id('ds'), null, null, 3) order by created_at desc, invitation_id desc limit 1), 200)) as x), (select array_agg(invitation_id order by created_at, invitation_id) from private.drive_invitations(pg_temp.id('owner'), 'aal2', array['otp', 'totp'], pg_temp.id('ds'), null, null, 200)), 'AT-M2-29: a keyset page on (created_at, id) returns every row once across pages');
 select matches(pg_temp.try(format($$select * from private.drive_invitations(%L, 'aal2', array['otp', 'totp'], %L, now(), null, 10)$$, pg_temp.id('owner'), pg_temp.id('ds'))), '^22023', 'R5-44: the cursor has both parts');
 select matches(pg_temp.try(format($$select * from private.drive_invitations(%L, 'aal2', array['otp', 'totp'], %L, null, null, 500)$$, pg_temp.id('owner'), pg_temp.id('ds'))), '^22023', 'R5-31: a page holds at most 200 rows');
