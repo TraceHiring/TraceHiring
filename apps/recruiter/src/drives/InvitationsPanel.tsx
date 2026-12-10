@@ -53,9 +53,11 @@ const MESSAGE_PARTS = [
 function Delivery({ row }: { row: InvitationRow }) {
   const parts = MESSAGE_PARTS.flatMap(([title, key]) => {
     const status = row.delivery[key];
+    // The uncertain invite or reschedule is stored as failed: the note below says so instead of "Could not be sent".
+    if (row.deliveryUncertain && key !== 'reminder' && status === 'failed') return [];
     return status === null ? [] : [{ title, text: DELIVERY_LABEL[status] }];
   });
-  if (parts.length === 0) return <span>No messages yet</span>;
+  if (parts.length === 0 && !row.deliveryUncertain) return <span>No messages yet</span>;
   return (
     <>
       {parts.map((part) => (

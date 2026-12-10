@@ -635,6 +635,8 @@ describe('per-invitation actions (one row at a time)', () => {
     expect(rowOf(mounted, 'Candidate 2').textContent).toContain(
       'May have been delivered: a resend replaces the earlier link',
     );
+    // One text for that message: not "Could not be sent" next to it (fix round 2).
+    expect(rowOf(mounted, 'Candidate 2').textContent).not.toContain(DELIVERY_LABEL.failed);
     expect(rowOf(mounted, 'Candidate 1').textContent).not.toContain('May have been delivered');
     await press(mounted, 'Candidate 2', 'Resend invite');
     expect(posts(calls)).toEqual([]);
@@ -649,6 +651,35 @@ describe('per-invitation actions (one row at a time)', () => {
     );
     expect(mounted.text()).toContain('A new invite is queued.');
     expect(rowOf(mounted, 'Candidate 2').textContent).not.toContain('May have been delivered');
+  });
+
+  it('an uncertain reschedule hides only its own failure: the invite sent before and a failed reminder stay', async () => {
+    const { api } = driveApi({
+      drive: D({ status: 'scheduled' }),
+      invitations: {
+        invitations: [
+          invitation(1, {
+            delivery: { invite: 'delivered', reminder: 'failed', reschedule: 'failed' },
+            deliveryUncertain: true,
+          }),
+          invitation(2, {
+            delivery: { invite: 'failed', reminder: null, reschedule: 'failed' },
+            deliveryUncertain: false,
+          }),
+        ],
+        nextCursor: null,
+      },
+    });
+    mounted = await mountDrive(api);
+    const uncertain = rowOf(mounted, 'Candidate 1').textContent;
+    expect(uncertain).toContain(`Invite: ${DELIVERY_LABEL.delivered}`);
+    expect(uncertain).toContain(`Reminder: ${DELIVERY_LABEL.failed}`);
+    expect(uncertain).not.toContain('Reschedule:');
+    expect(uncertain).toContain('May have been delivered: a resend replaces the earlier link');
+    const failed = rowOf(mounted, 'Candidate 2').textContent;
+    expect(failed).toContain(`Invite: ${DELIVERY_LABEL.failed}`);
+    expect(failed).toContain(`Reschedule: ${DELIVERY_LABEL.failed}`);
+    expect(failed).not.toContain('May have been delivered');
   });
 
   it('Revoke asks again for that one row, then revokes only it', async () => {
