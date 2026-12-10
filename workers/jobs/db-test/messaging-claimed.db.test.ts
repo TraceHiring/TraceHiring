@@ -135,10 +135,10 @@ describe('the messaging store on a claimed row (DB-B3-5)', () => {
       const claimId = await fx.claim(reminder, 6);
       await fx.asWorker();
       const s = sqlMessagingStore(fx.tx, fx.org);
-      expect(await s.recordSendFailure(reminder, claimId, 'throttled', false)).toBe('queued');
-      expect(await s.recordSendFailure(reminder, claimId, 'throttled', false)).toBe('failed');
+      expect(await s.recordSendFailure(reminder, claimId, 'throttled', false, true)).toBe('queued');
+      expect(await s.recordSendFailure(reminder, claimId, 'throttled', false, true)).toBe('failed');
       // The claim no longer holds a queued row: null.
-      expect(await s.recordSendFailure(reminder, claimId, 'throttled', false)).toBeNull();
+      expect(await s.recordSendFailure(reminder, claimId, 'throttled', false, true)).toBeNull();
       const [msg] = await operatorRead<{ status: string; attempts: number; code: string }>(
         fx,
         'select status, attempts::int as attempts, last_error_code as code from public.outbound_messages ' +

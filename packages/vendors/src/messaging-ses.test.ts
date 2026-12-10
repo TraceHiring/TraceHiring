@@ -219,7 +219,10 @@ describe('SesEmailMessaging: provider errors carry codes only', () => {
   it.each([
     [429, 'provider_throttled', true],
     [500, 'provider_unavailable', true],
+    [502, 'provider_unavailable', true],
     [503, 'provider_unavailable', true],
+    // A gateway timeout says nothing about whether SES took the message: as a timeout of our own (M2-REV-5).
+    [504, 'timeout', false],
     [400, 'provider_rejected', false],
     [403, 'provider_rejected', false],
   ] as const)('HTTP %i → %s (retryable %s)', async (status, code, retryable) => {
@@ -232,16 +235,60 @@ describe('SesEmailMessaging: provider errors carry codes only', () => {
     expect(e.message).toBe(`messaging: ${code}`);
   });
 
-  it('a network error is retryable provider_unavailable', async () => {
+  // M2-REV-5 (lead decision: conservative): once the request may have left, SES may have accepted it (SES v2 SendEmail
+  // takes no client token), so a network error, an abort or the timeout is the permanent `timeout`: never retried.
+  it('a network error once the request may have been dispatched is the permanent timeout', async () => {
     const ses = new SesEmailMessaging(
       options({
         fetch: () => Promise.reject(new TypeError('network down success@simulator.amazonses.com')),
       }),
     );
     const e = await sendError(ses.send(message()));
+    expect(e.code).toBe('timeout');
+    expect(e.retryable).toBe(false);
+    expect(e.message).not.toContain('simulator');
+  });
+
+  it.each([
+    ['the timeout signal', () => new DOMException('The operation timed out.', 'TimeoutError')],
+    ['an abort', () => new DOMException('This operation was aborted', 'AbortError')],
+    ['a fetch that throws synchronously', () => new Error('connect failed')],
+  ] as const)('%s is the permanent timeout', async (label, make) => {
+    const fetch =
+      label === 'a fetch that throws synchronously'
+        ? () => {
+            throw make();
+          }
+        : () => Promise.reject(make());
+    const e = await sendError(new SesEmailMessaging(options({ fetch })).send(message()));
+    expect(e.code).toBe('timeout');
+    expect(e.retryable).toBe(false);
+  });
+
+  it('the request carries the timeout signal', async () => {
+    const signals: (AbortSignal | undefined)[] = [];
+    const fetch: SesEmailOptions['fetch'] = async (_url, init) => {
+      signals.push(init.signal);
+      return jsonResponse(200, { MessageId: 'ses-message-0002' });
+    };
+    await new SesEmailMessaging(options({ fetch, timeoutMs: 1500 })).send(message());
+    expect(signals[0]).toBeInstanceOf(AbortSignal);
+  });
+
+  it('an error provably before dispatch (signing) keeps the retryable provider_unavailable; fetch is never called', async () => {
+    const rec = okFetch();
+    const ses = new SesEmailMessaging(
+      options({
+        fetch: rec.fetch,
+        now: () => {
+          throw new Error('clock unavailable');
+        },
+      }),
+    );
+    const e = await sendError(ses.send(message()));
     expect(e.code).toBe('provider_unavailable');
     expect(e.retryable).toBe(true);
-    expect(e.message).not.toContain('simulator');
+    expect(rec.calls).toHaveLength(0);
   });
 
   it('a 200 without a usable MessageId is a permanent provider_bad_response (no double send on retry)', async () => {

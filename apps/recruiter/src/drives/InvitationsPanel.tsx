@@ -1,17 +1,25 @@
 // The invitations of a drive (specs/m2-scheduling-invites.md §3.2, §4, M2-11, M2-14, R2-4, R5-13, R5-52 d, R5-59):
 // label, name and contact hints (staff only), slot in IST, status and the latest message status per purpose in plain
-// words, in cursor pages. Each row has its own Move to slot, Resend invite and Revoke; Revoke asks again; nothing acts
+// words, in cursor pages. Each row has its own Move to slot, Resend invite and Revoke; Revoke asks again, and so does
+// Resend when the last invite may have been delivered (a `timeout` failure, sec F2 of the M2 fix review); nothing acts
 // on several rows at once, and there is no row selection.
 import type { DriveDetail, InvitationRow, SlotView } from '@trace/shared/contracts/m2';
 import { Fragment } from 'react';
 import ui from '../common/Ui.module.css';
 import { driveErrorText } from './messages';
 import { PagerControls } from './PagerControls';
-import { CAN_MOVE, CAN_RESEND, CAN_REVOKE, DELIVERY_LABEL, INVITATION_STATUS_LABEL } from './texts';
+import {
+  CAN_MOVE,
+  CAN_RESEND,
+  CAN_REVOKE,
+  DELIVERY_LABEL,
+  INVITATION_STATUS_LABEL,
+  UNCERTAIN_NOTE,
+} from './texts';
 import { formatIst } from './time';
 import type { PagerState } from './use-pager';
 
-export type RowAsk = { kind: 'revoke' | 'move'; invitationId: string };
+export type RowAsk = { kind: 'revoke' | 'move' | 'resend'; invitationId: string };
 
 export interface InvitationsPanelProps {
   drive: DriveDetail;
@@ -45,14 +53,17 @@ const MESSAGE_PARTS = [
 function Delivery({ row }: { row: InvitationRow }) {
   const parts = MESSAGE_PARTS.flatMap(([title, key]) => {
     const status = row.delivery[key];
+    // The uncertain invite or reschedule is stored as failed: the note below says so instead of "Could not be sent".
+    if (row.deliveryUncertain && key !== 'reminder' && status === 'failed') return [];
     return status === null ? [] : [{ title, text: DELIVERY_LABEL[status] }];
   });
-  if (parts.length === 0) return <span>No messages yet</span>;
+  if (parts.length === 0 && !row.deliveryUncertain) return <span>No messages yet</span>;
   return (
     <>
       {parts.map((part) => (
         <div key={part.title}>{`${part.title}: ${part.text}`}</div>
       ))}
+      {row.deliveryUncertain && <div>{UNCERTAIN_NOTE}</div>}
     </>
   );
 }
@@ -144,7 +155,9 @@ export function InvitationsPanel(props: InvitationsPanelProps) {
                               disabled={props.busy}
                               aria-label={`Resend invite, ${row.label}`}
                               onClick={() => {
-                                props.onResend(row);
+                                // A link that may have been delivered is replaced only after a second yes (sec F2).
+                                if (row.deliveryUncertain) props.onAsk('resend', row);
+                                else props.onResend(row);
                               }}
                             >
                               Resend invite
@@ -183,6 +196,34 @@ export function InvitationsPanel(props: InvitationsPanelProps) {
                                 </button>
                                 <button type="button" className={ui.button} onClick={props.onKeep}>
                                   Keep the invitation
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                    {asked?.kind === 'resend' && (
+                      <tr>
+                        <td colSpan={8}>
+                          <div className={ui.dialog} role="group" aria-label="Resend anyway?">
+                            <div className={ui.stack}>
+                              <p>
+                                {`The last invite to ${row.label} may have been delivered. A resend sends a new link and the earlier one stops working.`}
+                              </p>
+                              <div className={ui.row}>
+                                <button
+                                  type="button"
+                                  className={ui.button}
+                                  disabled={props.busy}
+                                  onClick={() => {
+                                    props.onResend(row);
+                                  }}
+                                >
+                                  Yes, resend
+                                </button>
+                                <button type="button" className={ui.button} onClick={props.onKeep}>
+                                  Keep the earlier link
                                 </button>
                               </div>
                             </div>

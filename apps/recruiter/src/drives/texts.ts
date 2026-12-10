@@ -50,6 +50,12 @@ export const DELIVERY_LABEL: Readonly<Record<MessageStatus, string>> = {
   cancelled: 'Cancelled',
 };
 
+/**
+ * Shown under the messages when the latest invite or reschedule failed `timeout`: the provider may have accepted it, so
+ * the candidate may hold a working link (sec F2 of the M2 fix review).
+ */
+export const UNCERTAIN_NOTE = 'May have been delivered: a resend replaces the earlier link';
+
 /** The statuses from which a recruiter may still act on an invitation (§4; R4-4 allows a revoke from otp_verified). */
 export const CAN_RESEND: readonly InvitationRow['status'][] = ['created', 'sent', 'otp_verified'];
 export const CAN_REVOKE: readonly InvitationRow['status'][] = ['created', 'sent', 'otp_verified'];

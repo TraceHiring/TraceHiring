@@ -13,7 +13,7 @@
     "ORG_KEY_SQL.byVersion": "select purpose, key_version, kms_key_ref, wrapped_dek from public.org_keys where org_id = $1 and purpose = $2 and key_version = $3",
     "ORG_KEY_SQL.latest": "select purpose, key_version, kms_key_ref, wrapped_dek from public.org_keys where org_id = $1 and purpose = $2 and retired_at is null order by key_version desc limit 1",
     "ORG_KEY_SQL.insert": "insert into public.org_keys (org_id, purpose, key_version, kms_key_ref, wrapped_dek) values ($1, $2, $3, $4, $5) on conflict do nothing",
-    "DRIVE_INVITATIONS_SQL": "select invitation_id, candidate_label, status::text as status, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') as created_at, to_char(slot_starts_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') as slot_starts_at, full_name_ct, name_key_version, email_hint, phone_hint, invite_status, reminder_status, reschedule_status from private.drive_invitations($1::uuid, $2::text, $3::text[], $4::uuid, $5::text::timestamptz, $6::uuid, $7::int)",
+    "DRIVE_INVITATIONS_SQL": "select invitation_id, candidate_label, status::text as status, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') as created_at, to_char(slot_starts_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') as slot_starts_at, full_name_ct, name_key_version, email_hint, phone_hint, invite_status, reminder_status, reschedule_status, delivery_uncertain from private.drive_invitations($1::uuid, $2::text, $3::text[], $4::uuid, $5::text::timestamptz, $6::uuid, $7::int)",
     "RECORD_SQL": "select private.record_message_event('ses', $1, $2, $3, $4, $5::text::timestamptz, $6::uuid) as outcome"
   },
   "notCopied": {

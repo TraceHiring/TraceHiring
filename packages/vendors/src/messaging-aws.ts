@@ -34,7 +34,7 @@ export function validCredentials(c: Partial<AwsCredentials>): boolean {
   );
 }
 
-export async function signedAwsPost(args: {
+export interface AwsPostArgs {
   url: string;
   service: 'ses' | 'kms';
   headers: Record<string, string>;
@@ -43,7 +43,18 @@ export async function signedAwsPost(args: {
   now: () => Date;
   fetch: AwsFetch;
   timeoutMs: number;
-}): Promise<Response> {
+}
+
+/** A signed request, ready to send (nothing has left the Worker yet). */
+export interface SignedAwsRequest {
+  url: string;
+  headers: Headers;
+}
+
+/** Signs the POST; no network. An error here is provably before dispatch (M2-REV-5). */
+export async function signAwsPost(
+  args: Omit<AwsPostArgs, 'fetch' | 'timeoutMs'>,
+): Promise<SignedAwsRequest> {
   const { credentials } = args;
   const signer = new AwsV4Signer({
     method: 'POST',
@@ -58,10 +69,23 @@ export async function signedAwsPost(args: {
     datetime: amzDate(args.now()),
   });
   const signed = await signer.sign();
-  return args.fetch(signed.url.toString(), {
+  return { url: signed.url.toString(), headers: signed.headers };
+}
+
+/** Sends a signed POST with the timeout signal. Once called, the request may have reached AWS. */
+export function dispatchAwsPost(
+  signed: SignedAwsRequest,
+  args: Pick<AwsPostArgs, 'body' | 'fetch' | 'timeoutMs'>,
+): Promise<Response> {
+  return args.fetch(signed.url, {
     method: 'POST',
     headers: signed.headers,
     body: args.body,
     signal: AbortSignal.timeout(args.timeoutMs),
   });
+}
+
+/** signAwsPost then dispatchAwsPost (the KMS adapter; SES tells the two steps apart, M2-REV-5). */
+export async function signedAwsPost(args: AwsPostArgs): Promise<Response> {
+  return dispatchAwsPost(await signAwsPost(args), args);
 }
