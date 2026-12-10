@@ -312,7 +312,7 @@ alter table public.message_events_unmatched enable row level security;
 
 -- ---------------------------------------------------------------------------------------------
 -- The planner (R3-1, R4-2, M2-13; lead decisions d and e). AFTER INSERT and AFTER UPDATE OF slot_id, status,
--- invite_resend_no on invitations; a no-op for D1 rows (drive_id null, R2-16). Keys:
+-- invite_resend_no, adult_self_declared on invitations; a no-op for D1 rows (drive_id null, R2-16). Keys:
 --   invite      `${invitation_id}:invite:${invite_resend_no}`
 --   reminder    `${invitation_id}:reminder:${plan_no}:${scheduled_for epoch}`
 --   reschedule  `${invitation_id}:reschedule:${reschedule_event_id}`
@@ -369,47 +369,58 @@ set search_path = ''
 as $$
 declare
   v_event uuid;
+  v_scheduled boolean;
 begin
   if new.drive_id is null then
     return null;
   end if;
-  if tg_op = 'INSERT' then
-    if new.status = 'created' then
-      perform private.plan_one(new, 'invite', new.invite_resend_no::text);
-      perform private.plan_reminders(new);
-    end if;
-    return null;
-  end if;
-  if new.status in ('revoked', 'expired', 'blocked_age') then
+  if tg_op = 'UPDATE' and new.status in ('revoked', 'expired', 'blocked_age') then
     if old.status is distinct from new.status then
       update public.outbound_messages as m set status = 'cancelled'
       where m.org_id = new.org_id and m.invitation_id = new.id and m.status = 'planned';
     end if;
     return null;
   end if;
+  -- M2-REV-1: only a scheduled drive gets new messages (a closed or cancelled one plans nothing, whoever moved the row);
+  -- cancelling planned messages, above and on a slot move below, always runs.
+  select d.status = 'scheduled' into v_scheduled
+  from public.drives as d where d.org_id = new.org_id and d.id = new.drive_id;
+  v_scheduled := coalesce(v_scheduled, false);
+  if tg_op = 'INSERT' then
+    if new.status = 'created' and v_scheduled then
+      perform private.plan_one(new, 'invite', new.invite_resend_no::text);
+      perform private.plan_reminders(new);
+    end if;
+    return null;
+  end if;
   if new.slot_id is distinct from old.slot_id then
     update public.outbound_messages as m set status = 'cancelled'
     where m.org_id = new.org_id and m.invitation_id = new.id and m.purpose = 'reminder' and m.status = 'planned';
-    perform private.plan_reminders(new);
-    -- The reschedule event of this move (written by the invitations_reschedule_event trigger, which fires first:
-    -- triggers of one event fire in name order). R3-12: one event per move.
-    select e.id into v_event from public.reschedule_events as e
-    where e.org_id = new.org_id and e.invitation_id = new.id and e.from_slot_id = old.slot_id
-      and e.to_slot_id = new.slot_id
-    order by e.occurred_at desc, e.id desc limit 1;
-    if v_event is not null then
-      perform private.plan_one(new, 'reschedule', v_event::text);
+    if v_scheduled then
+      perform private.plan_reminders(new);
+      -- The reschedule event of this move (written by the invitations_reschedule_event trigger, which fires first:
+      -- triggers of one event fire in name order). R3-12: one event per move.
+      select e.id into v_event from public.reschedule_events as e
+      where e.org_id = new.org_id and e.invitation_id = new.id and e.from_slot_id = old.slot_id
+        and e.to_slot_id = new.slot_id
+      order by e.occurred_at desc, e.id desc limit 1;
+      if v_event is not null then
+        perform private.plan_one(new, 'reschedule', v_event::text);
+      end if;
     end if;
   end if;
-  if new.invite_resend_no is distinct from old.invite_resend_no then
+  if new.invite_resend_no is distinct from old.invite_resend_no and v_scheduled then
     perform private.plan_one(new, 'invite', new.invite_resend_no::text);
   end if;
   return null;
 end
 $$;
 revoke execute on function private.plan_messages() from public, anon, authenticated, service_role;
--- The name sorts after invitations_reschedule_event, so the event row exists when the planner runs.
-create trigger invitations_schedule_messages after insert or update of slot_id, status, invite_resend_no
+-- The name sorts after invitations_reschedule_event, so the event row exists when the planner runs. M2-REV-2:
+-- adult_self_declared is listed because the guard sets status := 'blocked_age' from it (rule 9) and a column trigger
+-- fires only for columns named in the SET list; a declareAdult naming only the answer still cancels the plan.
+create trigger invitations_schedule_messages
+  after insert or update of slot_id, status, invite_resend_no, adult_self_declared
   on public.invitations for each row execute function private.plan_messages();
 alter table public.invitations enable always trigger invitations_schedule_messages;
 
@@ -422,6 +433,14 @@ set search_path = ''
 as $$
 begin
   if new.status = 'cancelled' and old.status is distinct from 'cancelled' then
+    -- A-review db F3: lock the drive's live invitations in id order first (the invitations_follow_end pattern). A staff
+    -- move or resend that read the drive as scheduled holds its invitation row until it commits; waiting for it here
+    -- means the update below (a new snapshot) sees and cancels the messages it planned. Moves lock an invitation and
+    -- then slots, never the drive, so this adds no lock cycle.
+    perform 1 from public.invitations as i
+    where i.org_id = new.org_id and i.drive_id = new.id and i.status in ('created', 'sent', 'otp_verified', 'started')
+    order by i.id
+    for update;
     update public.outbound_messages as m set status = 'cancelled'
     where m.org_id = new.org_id and m.drive_id = new.id and m.status = 'planned';
   end if;
@@ -452,6 +471,8 @@ begin
   if p_limit is null or p_limit not between 1 and 1000 then
     raise exception 'TRACE_BAD_INPUT: the claim limit is 1 to 1000' using errcode = '22023';
   end if;
+  -- A planned reminder of a live invitation that waits for replan_stale_reminders (M2-REV-20) is left alone: its time
+  -- comes from the old deadline. (One that started meanwhile does not wait: the consumer refuses its reminders.)
   -- A stale queued row (lead decision g, M2-REV-4): its claim's provider call may have been accepted (send_claim_id is
   -- that claim) → failed `timeout`, never a second link or email; its 8th stale find → failed `reclaim_exhausted`
   -- (never sent; `timeout` wins when both hold); otherwise a
@@ -465,6 +486,11 @@ begin
     where ((m.status = 'planned' and m.scheduled_for <= v_now)
            or (m.status = 'queued' and m.queued_at < v_now - interval '15 minutes'))
       and m.attempts < 8
+      and not (m.status = 'planned' and m.purpose = 'reminder' and exists (
+        select 1 from public.invitations as i
+        where i.id = m.invitation_id and i.org_id = m.org_id and i.reminders_stale
+          and i.status in ('created', 'sent', 'otp_verified')
+      ))
     order by m.scheduled_for, m.id
     limit p_limit
     for update skip locked
@@ -485,6 +511,60 @@ end
 $$;
 revoke execute on function private.claim_due_messages(timestamptz, int) from public, anon, authenticated, service_role;
 grant execute on function private.claim_due_messages(timestamptz, int) to trace_messaging_worker;
+
+-- replan_stale_reminders (M2-REV-20, R3-10): open-window reminders anchor to the deadline, so extending a scheduled
+-- open-window drive marks its live invitations (private.invitations_follow_end: plan_no + 1, reminders_stale). This takes
+-- up to p_limit of them, cancels their planned reminders, plans new ones from the drive's current deadline (only while
+-- the drive is scheduled; under the new plan_no, so a key never meets a cancelled row's) and clears the mark. The claim
+-- stage runs it before the claim, so the recruiter's request never pays for it (A-review db F1). The invitation row lock
+-- orders it against an extension: one that commits later marks the row again. Reminders already queued or sent are left
+-- as they are (accepted: they go out at the time that was planned when they were claimed).
+create function private.replan_stale_reminders(p_limit int)
+returns int
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_ids uuid[];
+  v_inv public.invitations;
+begin
+  if current_setting('role') is distinct from 'trace_messaging_worker' and not private.is_operator() then
+    raise exception 'TRACE_GUARD: the re-plan runs as the messaging worker' using errcode = '42501';
+  end if;
+  if p_limit is null or p_limit not between 1 and 1000 then
+    raise exception 'TRACE_BAD_INPUT: the re-plan limit is 1 to 1000' using errcode = '22023';
+  end if;
+  select array_agg(s.id) into v_ids
+  from (
+    select i.id from public.invitations as i
+    where i.reminders_stale and i.status in ('created', 'sent', 'otp_verified')
+    order by i.id
+    limit p_limit
+    for update skip locked
+  ) as s;
+  if v_ids is null then
+    return 0;
+  end if;
+  update public.outbound_messages as m set status = 'cancelled'
+  from public.invitations as i
+  where i.id = any (v_ids) and m.org_id = i.org_id and m.invitation_id = i.id
+    and m.purpose = 'reminder' and m.status = 'planned';
+  for v_inv in
+    select i.* from public.invitations as i
+    join public.drives as d on d.org_id = i.org_id and d.id = i.drive_id
+    where i.id = any (v_ids) and d.status = 'scheduled'
+    order by i.id
+  loop
+    perform private.plan_reminders(v_inv);
+  end loop;
+  update public.invitations as i set reminders_stale = false where i.id = any (v_ids);
+  return cardinality(v_ids);
+end
+$$;
+revoke execute on function private.replan_stale_reminders(int) from public, anon, authenticated, service_role;
+grant execute on function private.replan_stale_reminders(int) to trace_messaging_worker;
 
 -- close_due_drives (R5-6, R5-51): scheduled -> closed once the drive end has passed; touches no invitation or message.
 create function private.close_due_drives(p_now timestamptz)
@@ -554,6 +634,7 @@ revoke execute on function private.messaging_worker_check(uuid) from public, ano
 
 -- Lead decision (a): the render facts and the recipient ciphertext of one claimed message; nothing when the claim no
 -- longer holds (another consumer or a reclaim owns it). The name and contact ciphertexts are decrypted in memory only.
+-- drive_status (M2-REV-1): the consumer fails a message of a drive that is no longer scheduled as invitation_closed.
 create function private.message_send_context(p_org uuid, p_message uuid, p_claim uuid)
 returns table (
   message_id uuid,
@@ -566,6 +647,7 @@ returns table (
   attempts smallint,
   invitation_status public.invitation_status,
   drive_mode public.drive_mode,
+  drive_status public.drive_status,
   slot_starts_at timestamptz,
   deadline_at timestamptz,
   duration_seconds int,
@@ -585,7 +667,7 @@ begin
   perform private.messaging_worker_check(p_org);
   return query
   select m.id, m.invitation_id, m.purpose, m.channel, m.template_id, i.language, m.idempotency_key, m.attempts,
-    i.status, d.mode, s.starts_at, d.deadline_at, v.total_time_seconds, t.name, o.name, c.full_name_ct, c.key_version,
+    i.status, d.mode, d.status, s.starts_at, d.deadline_at, v.total_time_seconds, t.name, o.name, c.full_name_ct, c.key_version,
     cc.email_ct, cc.key_version
   from public.outbound_messages as m
   join public.invitations as i on i.org_id = m.org_id and i.id = m.invitation_id

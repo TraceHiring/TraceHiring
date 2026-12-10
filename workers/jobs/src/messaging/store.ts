@@ -37,6 +37,8 @@ export interface SendContext {
   attempts: number;
   invitationStatus: string;
   driveMode: 'scheduled' | 'open_window';
+  /** drives.status (M2-REV-1): a message of a drive that is not scheduled is never sent. */
+  driveStatus: 'draft' | 'scheduled' | 'closed' | 'cancelled';
   /** epoch ms; null for an open-window drive. */
   slotStartsAt: number | null;
   /** epoch ms. */
@@ -127,6 +129,7 @@ export const SEND_CONTEXT_SQL =
   'select c.message_id::text as message_id, c.invitation_id::text as invitation_id, c.purpose, c.channel, ' +
   'c.template_id::text as template_id, c.language, c.idempotency_key, c.attempts::int as attempts, ' +
   'c.invitation_status::text as invitation_status, c.drive_mode::text as drive_mode, ' +
+  'c.drive_status::text as drive_status, ' +
   '(extract(epoch from c.slot_starts_at) * 1000)::float8 as slot_starts_ms, ' +
   '(extract(epoch from c.deadline_at) * 1000)::float8 as deadline_ms, c.duration_seconds::int as duration_seconds, ' +
   'c.test_name, c.org_name, c.full_name_ct, c.name_key_version::int as name_key_version, c.email_ct, ' +
@@ -161,6 +164,7 @@ const ContextRow = z.object({
   attempts: z.number().int().min(0).max(8),
   invitation_status: z.string().min(1).max(32),
   drive_mode: z.enum(['scheduled', 'open_window']),
+  drive_status: z.enum(['draft', 'scheduled', 'closed', 'cancelled']),
   slot_starts_ms: z.number().finite().nullable(),
   deadline_ms: z.number().finite(),
   duration_seconds: z.number().int().positive(),
@@ -211,6 +215,7 @@ export const sqlMessagingStore = (tx: SqlTx, orgId: string): MessagingStore => (
       attempts: r.attempts,
       invitationStatus: r.invitation_status,
       driveMode: r.drive_mode,
+      driveStatus: r.drive_status,
       slotStartsAt: r.slot_starts_ms,
       deadlineAt: r.deadline_ms,
       durationSeconds: r.duration_seconds,

@@ -286,8 +286,9 @@ export const handleMessage = async (
   }
   dbAttempts = ctx.attempts;
 
-  // 2. A closed invitation gets nothing (a reminder after a start, a revoke or an expiry).
-  if (!OPEN_INVITATION_STATES.includes(ctx.invitationStatus))
+  // 2. A closed invitation gets nothing (a reminder after a start, a revoke or an expiry), nor does any invitation of a
+  // drive that is no longer scheduled (M2-REV-1: a message claimed before the drive was cancelled or closed).
+  if (!OPEN_INVITATION_STATES.includes(ctx.invitationStatus) || ctx.driveStatus !== 'scheduled')
     return fail('invitation_closed', true);
 
   // 3. Fail closed on configuration.

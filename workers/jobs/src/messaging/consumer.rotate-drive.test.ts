@@ -21,7 +21,8 @@ const cancelAfterContext = (w: FakeWorld): MessagingDb => {
   return {
     run: async (orgId, fn) => {
       const out = await db.run(orgId, fn);
-      if (w.calls.at(-1) === 'send_context') w.driveStatus = 'cancelled';
+      if (w.calls.at(-1) === 'send_context')
+        w.invitations.get(INVITATION)!.driveStatus = 'cancelled';
       return out;
     },
   };

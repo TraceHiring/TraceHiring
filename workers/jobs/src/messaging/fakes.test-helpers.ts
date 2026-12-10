@@ -74,6 +74,8 @@ export interface FakeInvitation {
   linkTokenHash: string;
   language: string;
   driveMode: 'scheduled' | 'open_window';
+  /** drives.status as the send context, rotate and mark read it (M2-REV-1); scheduled unless a test changes it. */
+  driveStatus: 'draft' | 'scheduled' | 'closed' | 'cancelled';
   slotStartsAt: number | null;
   deadlineAt: number;
   fullNameCt: string;
@@ -85,11 +87,6 @@ export interface FakeInvitation {
 
 export interface FakeWorld {
   now: number;
-  /**
-   * The drive's status as rotate_link_for_send / mark_send_started read it (M2-REV-1; default scheduled). Stream B's
-   * field for those two functions only; the send context's drive status is stream A's.
-   */
-  driveStatus: 'draft' | 'scheduled' | 'closed' | 'cancelled';
   messages: Map<string, FakeMessage>;
   invitations: Map<string, FakeInvitation>;
   templates: TemplateRow[];
@@ -167,7 +164,6 @@ export const world = async (
   const mode = patch.driveMode ?? 'scheduled';
   return {
     now,
-    driveStatus: 'scheduled',
     messages: new Map(),
     invitations: new Map([
       [
@@ -180,6 +176,7 @@ export const world = async (
           linkTokenHash: '0'.repeat(64),
           language: 'en',
           driveMode: mode,
+          driveStatus: 'scheduled',
           slotStartsAt: mode === 'scheduled' ? Date.parse('2026-11-04T04:30:00Z') : null,
           deadlineAt: Date.parse('2026-11-30T12:30:00Z'),
           fullNameCt,
@@ -342,6 +339,7 @@ export const fakeStore = (w: FakeWorld, orgId: string): MessagingStore => ({
       attempts: m.attempts,
       invitationStatus: inv.status,
       driveMode: inv.driveMode,
+      driveStatus: inv.driveStatus,
       slotStartsAt: inv.slotStartsAt,
       deadlineAt: inv.deadlineAt,
       durationSeconds: 1800,
@@ -379,7 +377,7 @@ export const fakeStore = (w: FakeWorld, orgId: string): MessagingStore => ({
     const inv = w.invitations.get(m.invitationId)!;
     if (!['created', 'sent', 'otp_verified'].includes(inv.status))
       throw guardError('invitation_closed');
-    if (w.driveStatus !== 'scheduled') throw guardError('invitation_closed');
+    if (inv.driveStatus !== 'scheduled') throw guardError('invitation_closed');
     if (!/^[0-9a-f]{64}$/.test(hash))
       throw Object.assign(new Error('TRACE_BAD_INPUT'), { code: '22023' });
     inv.linkTokenHash = hash;
@@ -395,7 +393,8 @@ export const fakeStore = (w: FakeWorld, orgId: string): MessagingStore => ({
     }
     if (m.sendClaimId === claimId) throw guardError('send already started');
     if (leaseExpired(w, m)) throw guardError('claim lease expired');
-    if (w.driveStatus !== 'scheduled') throw guardError('invitation_closed');
+    if (w.invitations.get(m.invitationId)!.driveStatus !== 'scheduled')
+      throw guardError('invitation_closed');
     m.sendClaimId = claimId;
   },
   recordSend: async (messageId, claimId, provider, providerMessageId) => {

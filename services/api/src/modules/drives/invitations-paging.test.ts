@@ -9,7 +9,7 @@ import {
   RevokeNotStartedResponse,
 } from '@trace/shared/contracts/m2';
 import { describe, expect, it } from 'vitest';
-import { RestError, type Query } from '../tests/org-context.js';
+import { guardKeyOf, RestError, type Query } from '../tests/org-context.js';
 import { CryptoUnavailable } from '../candidates/org-keys.js';
 import {
   DRIVE,
@@ -311,6 +311,63 @@ describe('drive invitation actions', () => {
       expect(h.db.tables.invitations?.find((i) => i.id === id)?.invite_resend_no).toBe(0);
     }
     expect(patches).toEqual([]);
+  });
+
+  // M2-REV-1: a resend or a move plans a message with a link; a cancelled or closed drive gets neither, with the same
+  // answer "Revoke all invitations not yet started" gives on a drive in the wrong state. The guard refuses it too.
+  it.each(['cancelled', 'closed'])(
+    'M2-REV-1: Resend invite and Move to slot on a %s drive are 409 before any write',
+    async (status) => {
+      const h = await driveHarness();
+      const [, slotB] = h.seedDrive(status);
+      const [id] = seedInvitations(h, 1);
+      const patches = spyUpdates(h);
+      const resend = await h.call('POST', actionPath(String(id), 'resend'));
+      const move = await h.call('POST', actionPath(String(id), 'move'), { toSlotId: slotB });
+      const wrongState = await (async () => {
+        const s = await driveHarness();
+        s.seedDrive('scheduled');
+        return s.call('POST', `/v1/orgs/${ORG}/drives/${DRIVE}/revoke-not-started`);
+      })();
+      expect(wrongState.status).toBe(409);
+      for (const res of [resend, move]) {
+        expect(res.status).toBe(409);
+        expect(res.json).toEqual(wrongState.json);
+      }
+      const row = h.db.tables.invitations?.find((i) => i.id === id);
+      expect(row?.invite_resend_no).toBe(0);
+      expect(row?.slot_id).toBeNull();
+      expect(patches).toEqual([]);
+      expect(h.db.calls.filter((c) => c.method === 'rpc')).toEqual([]);
+    },
+  );
+
+  // A-review sec F1: a drive cancelled between the api's read and the write is refused by the guard; that race answers
+  // the same 409 as the pre-check, never a 404.
+  it('M2-REV-1 race: the guard text "the drive is not scheduled" on resend or move is 409 conflict', async () => {
+    const guard = () =>
+      new RestError(403, '42501', guardKeyOf('TRACE_GUARD: the drive is not scheduled'));
+    expect(guardKeyOf('TRACE_GUARD: the drive is not scheduled')).toBe('drive_state');
+    const h = await driveHarness();
+    const [, slotB] = h.seedDrive();
+    const [id] = seedInvitations(h, 1);
+    h.db.failNext('update', 'invitations', guard());
+    const resend = await h.call('POST', actionPath(String(id), 'resend'));
+    expect(resend.status).toBe(409);
+    expect(resend.json).toEqual({ error: { code: 'conflict' } });
+    h.db.failNext('rpc', 'reschedule_invitation', guard());
+    const move = await h.call('POST', actionPath(String(id), 'move'), { toSlotId: slotB });
+    expect(move.status).toBe(409);
+    expect(move.json).toEqual({ error: { code: 'conflict' } });
+  });
+
+  it('M2-REV-1: revoke on a cancelled drive still works (one explicit staff action)', async () => {
+    const h = await driveHarness();
+    h.seedDrive('cancelled');
+    const [id] = seedInvitations(h, 1);
+    const res = await h.call('POST', actionPath(String(id), 'revoke'));
+    expect(res.status).toBe(200);
+    expect(InvitationRow.parse(res.json).status).toBe('revoked');
   });
 
   it('a reviewer cannot list or act (404)', async () => {

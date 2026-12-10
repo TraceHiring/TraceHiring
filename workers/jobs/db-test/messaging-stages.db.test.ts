@@ -53,14 +53,21 @@ afterAll(async () => {
 });
 
 describe('messaging claim stage on the real database (R5-45, AT-M2-35)', () => {
-  it('claims, closes and purges as trace_messaging_worker with no org; rows parse; batches of at most 50', async () => {
+  it('re-plans, claims, closes and purges as trace_messaging_worker with no org; rows parse; batches of at most 50', async () => {
     login.opened.length = 0;
     const { queue, batches } = recordingQueue();
     const result = await messagesClaimFor(envOf(queue), login.open, { sink: () => {} });
-    // Both parts ran on the cross-org stage, never bound to an org.
-    expect(login.opened.length).toBe(2);
+    // Every part ran on the cross-org stage, never bound to an org: one re-plan batch or more (M2-REV-20), the claim,
+    // the close and purge.
+    expect(login.opened.length).toBeGreaterThanOrEqual(3);
     expect(login.opened.every((o) => o.stage === 'messaging_claim' && o.org === null)).toBe(true);
-    for (const n of [result.claimed, result.reclaimed, result.closedDrives, result.purged]) {
+    for (const n of [
+      result.replanned,
+      result.claimed,
+      result.reclaimed,
+      result.closedDrives,
+      result.purged,
+    ]) {
       expect(Number.isInteger(n) && n >= 0).toBe(true);
     }
     expect(result.enqueued).toBe(result.claimed);
@@ -69,12 +76,12 @@ describe('messaging claim stage on the real database (R5-45, AT-M2-35)', () => {
       expect(MessagesQueueMessage.safeParse(m.body).success).toBe(true);
   });
 
-  it('without the queue binding nothing is claimed; the close and purge still run', async () => {
+  it('without the queue binding nothing is claimed; the re-plan, the close and the purge still run', async () => {
     login.opened.length = 0;
     await expect(
       messagesClaimFor(envOf(undefined), login.open, { sink: () => {} }),
     ).rejects.toThrow('binding_unavailable');
-    expect(login.opened.length).toBe(1);
+    expect(login.opened.length).toBeGreaterThanOrEqual(2);
   });
 });
 
