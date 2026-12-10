@@ -219,7 +219,10 @@ describe('SesEmailMessaging: provider errors carry codes only', () => {
   it.each([
     [429, 'provider_throttled', true],
     [500, 'provider_unavailable', true],
+    [502, 'provider_unavailable', true],
     [503, 'provider_unavailable', true],
+    // A gateway timeout says nothing about whether SES took the message: as a timeout of our own (M2-REV-5).
+    [504, 'timeout', false],
     [400, 'provider_rejected', false],
     [403, 'provider_rejected', false],
   ] as const)('HTTP %i → %s (retryable %s)', async (status, code, retryable) => {

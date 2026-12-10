@@ -9,11 +9,12 @@
 //   address) equals allowedTestRecipientHmac (hexEqual) are sent; anything else throws bad_recipient BEFORE any
 //   network call. The repo is public, so the inbox is never in config as an address or a bare hash (R5-27).
 // - Production is refused until M8 (staging only).
-// - HTTP 429 → provider_throttled, 5xx → provider_unavailable (both retryable); any other 4xx → provider_rejected
-//   (permanent); a 2xx without a MessageId → provider_bad_response (permanent: the message may have been sent, so no
-//   retry). A network error, an abort or the timeout once the request may have left → timeout (permanent for the same
-//   reason: SES v2 SendEmail takes no client token, so a retry could send twice; M2-REV-5). A failure provably before
-//   dispatch (signing) → provider_unavailable (retryable). Errors carry codes only.
+// - HTTP 429 → provider_throttled, 5xx other than 504 → provider_unavailable (both retryable); any other 4xx →
+//   provider_rejected (permanent); a 2xx without a MessageId → provider_bad_response (permanent: the message may have
+//   been sent, so no retry). A network error, an abort, the timeout or HTTP 504 (a gateway timeout) once the request
+//   may have left → timeout (permanent for the same reason: SES v2 SendEmail takes no client token, so a retry could
+//   send twice; M2-REV-5). A failure provably before dispatch (signing) → provider_unavailable (retryable). Errors
+//   carry codes only.
 import { hexEqual, hmacSha256Hex } from '@trace/shared/invite-email';
 import { AWS_REGION, dispatchAwsPost, signAwsPost, validCredentials } from './messaging-aws.js';
 import type { AwsCredentials, AwsFetch, SignedAwsRequest } from './messaging-aws.js';
@@ -208,6 +209,8 @@ export class SesEmailMessaging implements ChannelMessaging {
       throw new MessagingSendError('timeout');
     }
     if (res.status === 429) throw new MessagingSendError('provider_throttled');
+    // A gateway timeout: SES may have accepted the message behind it, as for a timeout of our own (M2-REV-5).
+    if (res.status === 504) throw new MessagingSendError('timeout');
     if (res.status >= 500) throw new MessagingSendError('provider_unavailable');
     if (res.status < 200 || res.status >= 300) throw new MessagingSendError('provider_rejected');
     let parsed: unknown;
