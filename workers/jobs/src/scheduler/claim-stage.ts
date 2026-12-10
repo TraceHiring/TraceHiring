@@ -1,13 +1,17 @@
 // The messaging claim stage of the every-minute cron (specs/m2-scheduling-invites.md §6.3, M2-13, R2-16, R4-7, R5-6,
 // R5-9, R5-45, R5-51; AT-M2-05, AT-M2-35; Wave 2 lead decision c). The lead wires it as createQueueHandlers'
 // `messagesClaim: (env) => messagesClaimFor(env)`. Each tick, on the `messaging_claim` stage (the messaging login as
-// trace_messaging_worker, no job org: the three cross-org DEFINER functions of R5-45):
+// trace_messaging_worker, no job org: the cross-org DEFINER functions of R5-45 and M2-REV-20):
+//   0. private.replan_stale_reminders(500), one transaction per batch until one is not full, at most 10 a tick
+//      (M2-REV-20): the reminders of invitations whose open-window drive was extended are planned again from the new
+//      deadline. Before the claim, which leaves those invitations' planned reminders alone until then.
 //   1. private.claim_due_messages(now, 500): planned rows that are due plus queued rows older than 15 minutes, each with
 //      a new claim id. After that transaction commits, the ids go to env.MESSAGES_QUEUE in batches of at most 50
 //      (`{ orgId, id, claimId }`, ids only). A row whose enqueue failed stays queued and is reclaimed 15 minutes later.
 //   2. private.close_due_drives(now): scheduled drives past their end become closed (no invitation, no message changes).
 //      private.purge_unmatched_events(): unmatched provider events older than 24 hours are deleted.
-// The two parts run independently; the tick fails (and is reported) when either did, after both ended. `p_now` is null:
+// The parts run independently (the claim after the re-plan, whether or not that failed); the tick fails (and is
+// reported) when any did, after all ended. `p_now` is null:
 // the functions use now() for the worker (only the operator path time-travels). Logs carry counts only (R4-7's reclaim
 // counter among them: DC-M2-3 inputs). A missing queue binding fails the claim closed before anything is claimed. A
 // claimed row of an unexpected shape is skipped and counted; the valid rows are enqueued and the tick then fails.
@@ -20,9 +24,17 @@ import { withStageConnection, type StageDbName } from '../queue/stage-db.js';
 
 /** Rows claimed per tick (spec §6.3: claim_due_messages(now, 500)). */
 export const CLAIM_LIMIT = 500;
+/** Invitations re-planned per transaction (M2-REV-20). */
+export const REPLAN_BATCH = 500;
+/**
+ * Re-plan batches per tick: 5,000 invitations. Measured at 1 to 4 ms each, so 5 to 20 s of the one-minute tick before
+ * the claim starts; a bigger drive's extension is finished by the next ticks.
+ */
+export const REPLAN_MAX_BATCHES = 10;
 /** Queue messages per sendBatch (spec §6.3: batches of 50). */
 export const ENQUEUE_BATCH = 50;
 
+export const REPLAN_SQL = 'select private.replan_stale_reminders($1::int)::int as replanned';
 export const CLAIM_SQL =
   'select c.org_id::text as org_id, c.id::text as id, c.claim_id::text as claim_id, c.reclaimed ' +
   'from private.claim_due_messages(null::timestamptz, $1::int) as c';
@@ -42,6 +54,7 @@ export interface MessagesClaimDeps {
 }
 
 export interface MessagesClaimResult {
+  replanned: number;
   claimed: number;
   reclaimed: number;
   enqueued: number;
@@ -56,6 +69,23 @@ const count = (rows: readonly object[], key: string): number => {
     throw new Error(MESSAGES_CLAIM_BAD_RESULT);
   }
   return v;
+};
+
+const replanStaleReminders = async (
+  deps: MessagesClaimDeps,
+): Promise<Pick<MessagesClaimResult, 'replanned'>> => {
+  let replanned = 0;
+  let last = REPLAN_BATCH;
+  for (let i = 0; i < REPLAN_MAX_BATCHES && last === REPLAN_BATCH; i += 1) {
+    last = await deps.run(async (tx) =>
+      count(await tx.query(REPLAN_SQL, [REPLAN_BATCH]), 'replanned'),
+    );
+    replanned += last;
+  }
+  if (replanned > 0) {
+    deps.log.info('messaging.reminders_replanned', { replanned, capped: last === REPLAN_BATCH });
+  }
+  return { replanned };
 };
 
 const claimAndEnqueue = async (
@@ -125,12 +155,19 @@ const closeAndPurge = async (
   return { closedDrives, purged };
 };
 
-/** One tick: claim and enqueue, and close and purge; throws the first failure after both ended. */
+/** One tick: re-plan, then claim and enqueue; and close and purge. Throws the first failure after all ended. */
 export const runMessagesClaim = async (deps: MessagesClaimDeps): Promise<MessagesClaimResult> => {
-  const [a, b] = await Promise.allSettled([claimAndEnqueue(deps), closeAndPurge(deps)]);
+  const replan = replanStaleReminders(deps);
+  const claim = () => claimAndEnqueue(deps);
+  const [r, a, b] = await Promise.allSettled([
+    replan,
+    replan.then(claim, claim),
+    closeAndPurge(deps),
+  ]);
+  if (r.status === 'rejected') throw r.reason;
   if (a.status === 'rejected') throw a.reason;
   if (b.status === 'rejected') throw b.reason;
-  return { ...a.value, ...b.value };
+  return { ...r.value, ...a.value, ...b.value };
 };
 
 /** How a stage gets its transaction (queue/wiring.ts OpenStage). */

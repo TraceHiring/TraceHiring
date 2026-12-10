@@ -473,7 +473,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(66);
+select plan(109);
 -- Fixtures: ta = a 10x version (A1); drive ds (scheduled mode; slots s1 at +48 h and s2 at +72 h with 5 seats, s3 at
 -- +50 h with 1 seat; reminders 24 h and 1 h). Candidates c1 to c20 in A1.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
@@ -661,49 +661,172 @@ select is(pg_temp.try(format('delete from public.slots where id = %L', pg_temp.i
 select pg_temp.op();
 
 -- ===== M2-REV-20: extending an open-window drive's deadline re-plans its unsent reminders (R3-10, M2-13, R4-2) =====
--- Drive dw (open window, reminders 24 h and 1 h): w1 (its 24 h reminder already sent), w2, w3 (revoked), w4
--- (consented). Drive dw2 (open window, reminders 48 h and 24 h): y1, extended by exactly one day, so its new 48 h
--- reminder falls on the old 24 h one (the same key). The scheduled-mode drive ds is extended too (m2 on s2).
-select pg_temp.drive('dw', 'ta', 'open_window', 'scheduled');
-select pg_temp.drive('dw2', 'ta', 'open_window', 'scheduled');
-update public.drives set reminder_offsets = '{48 hours, 24 hours}' where id = pg_temp.id('dw2');
+-- The recruiter's UPDATE only marks the live invitations (plan_no + 1, reminders_stale); the messaging worker's
+-- private.replan_stale_reminders does the message writes (A-review db F1). Open-window drives: dw (reminders 24 h and
+-- 1 h) with w1 (its 24 h reminder already sent), w2, w3 (revoked), w4 (consented), w5 (a self-declared minor, rule 9)
+-- and w6 (consented, starts between the extension and the worker's pass); dw2 and dw3 (48 h and 24 h) with y1 and y2;
+-- dw4 with q1 (cancelled before the pass); dw5 with q2 (closed before the pass). The scheduled-mode drive ds is
+-- extended too (m2 on s2).
+select pg_temp.drive(k, 'ta', 'open_window', 'scheduled') from unnest(array['dw', 'dw2', 'dw3', 'dw4', 'dw5']) as k;
+update public.drives set reminder_offsets = '{48 hours, 24 hours}' where id in (pg_temp.id('dw2'), pg_temp.id('dw3'));
+select pg_temp.cand('c' || n, pg_temp.id('A'), pg_temp.id('A1')) from generate_series(21, 23) as n;
 select pg_temp.dinv('w' || n, 'dw', null, 'c' || (12 + n)) from generate_series(1, 4) as n;
+select pg_temp.dinv('w5', 'dw', null, 'c12');
+select pg_temp.dinv('w6', 'dw', null, 'c20');
 select pg_temp.dinv('y1', 'dw2', null, 'c17');
+select pg_temp.dinv('y2', 'dw3', null, 'c21');
+select pg_temp.dinv('q1', 'dw4', null, 'c22');
+select pg_temp.dinv('q2', 'dw5', null, 'c23');
 select pg_temp.consent('w4');
+select pg_temp.consent('w6');
 select pg_temp.queue('w1', 'reminder');
 select pg_temp.w('trace_messaging_worker', pg_temp.id('A'));
 select private.record_send(pg_temp.id('A'), pg_temp.id('w1_reminder_msg'), pg_temp.id('w1_reminder_claim'), 'loadsim', 'pm-w1-r24');
 select pg_temp.op();
--- before: the deadlines, w1's planned 1 h reminder, y1's 24 h reminder and m2's plan, read before the extension.
-create table pg_temp.before (k text primary key, ts timestamptz, id uuid, v text);
-insert into pg_temp.before (k, ts) select 'dw', deadline_at from public.drives where id = pg_temp.id('dw');
-insert into pg_temp.before (k, ts) select 'dw2', deadline_at from public.drives where id = pg_temp.id('dw2');
-insert into pg_temp.before (k, id) select 'w1_r1', pg_temp.msg('w1', 'reminder');
-insert into pg_temp.before (k, id) select 'y1_r24', m.id from public.outbound_messages as m, pg_temp.before as b where b.k = 'dw2' and m.invitation_id = pg_temp.id('y1') and m.purpose = 'reminder' and m.scheduled_for = b.ts - interval '24 hours';
-insert into pg_temp.before (k, v) select 'm2', pg_temp.plan('m2');
-grant select on pg_temp.before to public;
+-- messages(): a fingerprint of every message row of org A that changes on any write to one of them, even a write of the
+-- same values (the row moves).
+create function pg_temp.messages() returns text language sql as $f$
+  select count(*) || ':' || md5(string_agg(m.ctid::text || m::text, ',' order by m.id))
+  from public.outbound_messages as m where m.org_id = pg_temp.id('A')
+$f$;
+-- marks(invitations): "key:plan_no:reminders_stale" for each, in the given order.
+create function pg_temp.marks(p_invs text[]) returns text language sql as $f$
+  select string_agg(k || ':' || i.plan_no || ':' || i.reminders_stale, ' ' order by o)
+  from unnest(p_invs) with ordinality as x(k, o) join public.invitations as i on i.id = pg_temp.id(k)
+$f$;
 -- reminders(invitation): its planned reminders' times, in order.
 create function pg_temp.reminders(p_inv text) returns timestamptz[] language sql as $f$
   select array_agg(m.scheduled_for order by m.scheduled_for) from public.outbound_messages as m
   where m.invitation_id = pg_temp.id(p_inv) and m.purpose = 'reminder' and m.status = 'planned'
 $f$;
-grant execute on function pg_temp.reminders(text) to public;
+-- claimed(purpose): whose messages of that purpose on the drives dw to dw5 and ds the claim would take 40 days from now
+-- (operator path time travel); the claim itself is undone.
+create function pg_temp.claimed(p_purpose text) returns text language plpgsql as $f$
+declare v text;
+begin
+  select string_agg(k.k, ',' order by k.k) into v
+  from private.claim_due_messages(now() + interval '40 days', 1000) as c
+  join public.outbound_messages as m on m.id = c.id
+  join pg_temp.ids as k on k.v = m.invitation_id
+  where m.purpose = p_purpose
+    and m.drive_id in (select pg_temp.id(d) from unnest(array['dw', 'dw2', 'dw3', 'dw4', 'dw5', 'ds']) as d);
+  raise exception using errcode = 'ZZ001', message = coalesce(v, '');
+exception when sqlstate 'ZZ001' then
+  return sqlerrm;
+end
+$f$;
+-- before: the deadlines, w1's planned 1 h reminder and m2's plan, read before the extension.
+create table pg_temp.before (k text primary key, ts timestamptz, id uuid, v text);
+insert into pg_temp.before (k, ts) select k, d.deadline_at from unnest(array['dw', 'dw2']) as k join public.drives as d on d.id = pg_temp.id(k);
+insert into pg_temp.before (k, id) select 'w1_r1', pg_temp.msg('w1', 'reminder');
+insert into pg_temp.before (k, v) select 'm2', pg_temp.plan('m2');
+grant select on pg_temp.before to public;
 select pg_temp.u('recruiter');
 select is(pg_temp.try(format($$update public.invitations set status = 'revoked' where id = %L$$, pg_temp.id('w3'))), 'OK 1', 'setup: the recruiter revokes w3');
-select is(pg_temp.try(format($$update public.drives set deadline_at = deadline_at + interval '2 days' where id = %L$$, pg_temp.id('dw'))) || '|' || pg_temp.try(format($$update public.drives set deadline_at = deadline_at + interval '1 day' where id in (%L, %L)$$, pg_temp.id('dw2'), pg_temp.id('ds'))), 'OK 1|OK 2', 'setup: the recruiter extends dw by two days, dw2 and ds by one');
+select is(pg_temp.declare_adult('w5', false), 'blocked_age', 'setup: w5 declares being under 18');
+insert into pg_temp.before (k, v) select 'messages', pg_temp.messages();
+select pg_temp.u('recruiter');
+select is(pg_temp.try(format($$update public.drives set deadline_at = deadline_at + interval '2 days' where id = %L$$, pg_temp.id('dw'))) || '|' || pg_temp.try(format($$update public.drives set deadline_at = deadline_at + interval '1 day' where id in (%L, %L, %L)$$, pg_temp.id('dw4'), pg_temp.id('dw5'), pg_temp.id('ds'))), 'OK 1|OK 3', 'setup: the recruiter extends dw by two days, dw4, dw5 and ds by one');
+select is((select string_agg(pg_temp.try(format($$update public.drives set deadline_at = deadline_at + interval '12 hours' where id = %L$$, pg_temp.id(k))), '|') from unnest(array['dw2', 'dw2', 'dw3']) as k), 'OK 1|OK 1|OK 1', 'setup: and dw2 twice by 12 hours before the worker runs, dw3 once');
 select pg_temp.op();
+select is(pg_temp.messages(), (select v from pg_temp.before where k = 'messages'), 'M2-REV-20 (db F1): the extension itself writes no message row, however many invitations the drive has');
+select is(pg_temp.marks(array['w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'y1', 'y2', 'q1', 'q2', 'm2']), 'w1:1:true w2:1:true w3:0:false w4:1:true w5:0:false w6:1:true y1:2:true y2:1:true q1:1:true q2:1:true m2:0:false', 'M2-REV-20: each extension gives a live open-window invitation a new plan number and marks its reminders stale; a revoked, a blocked_age and a scheduled-mode one keep theirs');
+select is((select count(*)::int from public.invitations as i join public.drives as d on d.id = i.drive_id where i.id in (pg_temp.id('w1'), pg_temp.id('y1'), pg_temp.id('m2')) and i.expires_at = d.deadline_at + interval '7 days'), 3, 'R3-10: the same write still moves the expiry, scheduled mode included');
+select pg_temp.api(pg_temp.id('A'));
+select is(pg_temp.try(format($$update public.invitations set session_id = gen_random_uuid() where id = %L$$, pg_temp.id('w6'))) || '|' || pg_temp.try(format($$update public.invitations set status = 'started', started_at = now() where id = %L$$, pg_temp.id('w6'))), 'OK 1|OK 1', 'setup: w6 starts before the worker runs');
+select pg_temp.op();
+select is(pg_temp.claimed('reminder'), 'm2,m2,m4,m4,w6,w6', 'M2-REV-20: a due reminder of a stale live invitation is not claimed (its time is the old deadline''s); other drives'' reminders and a started invitation''s are, as before');
+select is(pg_temp.claimed('invite') like '%w2%', true, 'M2-REV-20: only reminders wait for the re-plan: the stale invitation''s invite is still claimed');
+select pg_temp.u('recruiter');
+select is(pg_temp.try(format($$update public.drives set status = 'cancelled' where id = %L$$, pg_temp.id('dw4'))) || '|' || pg_temp.try(format($$update public.drives set status = 'closed' where id = %L$$, pg_temp.id('dw5'))), 'OK 1|OK 1', 'setup: dw4 is cancelled and dw5 closed before the worker runs');
+select pg_temp.w('trace_messaging_worker', null);
+select is(private.replan_stale_reminders(2), 2, 'M2-REV-20: the worker (no job org) re-plans at most p_limit invitations');
+select is(private.replan_stale_reminders(500), 5, 'M2-REV-20: the next batch takes the rest: every live stale invitation, not the started one');
+select pg_temp.op();
+select is(pg_temp.marks(array['w1', 'w2', 'w4', 'w6', 'y1', 'y2', 'q1', 'q2']), 'w1:1:false w2:1:false w4:1:false w6:1:true y1:2:false y2:1:false q1:1:false q2:1:false', 'M2-REV-20: the mark is cleared, on a cancelled and a closed drive too');
 select is((select m.status || '|' || (m.scheduled_for = b.ts - interval '24 hours')::text from public.outbound_messages as m, pg_temp.before as b where m.id = pg_temp.id('w1_reminder_msg') and b.k = 'dw'), 'sent|true', 'M2-REV-20: a reminder already sent is untouched');
 select is((select m.status from public.outbound_messages as m join pg_temp.before as b on b.id = m.id where b.k = 'w1_r1'), 'cancelled', 'M2-REV-20: the unsent reminder planned from the old deadline is cancelled');
 select is(pg_temp.reminders('w1'), (select array[d.deadline_at - interval '24 hours', d.deadline_at - interval '1 hour'] from public.drives as d where d.id = pg_temp.id('dw')), 'M2-REV-20: new reminders at 24 h and 1 h before the new deadline');
-select is((select count(*)::int from public.outbound_messages as m where m.invitation_id = pg_temp.id('w1') and m.status = 'planned' and m.purpose = 'reminder' and m.idempotency_key = m.invitation_id::text || ':reminder:0:' || floor(extract(epoch from m.scheduled_for))::bigint), 2, 'R4-2: the new reminders carry invitation:reminder:plan_no:epoch keys');
+select is((select count(*)::int from public.outbound_messages as m where m.invitation_id = pg_temp.id('w1') and m.status = 'planned' and m.purpose = 'reminder' and m.idempotency_key = m.invitation_id::text || ':reminder:1:' || floor(extract(epoch from m.scheduled_for))::bigint), 2, 'R4-2: the new reminders carry invitation:reminder:plan_no:epoch keys with the new plan number');
 select is(pg_temp.plan('w2'), 'invite:planned,reminder:cancelled,reminder:cancelled,reminder:planned,reminder:planned', 'M2-REV-20: an invitation with nothing sent: both old reminders cancelled, two new ones planned');
 select is((select count(*)::int from public.outbound_messages where invitation_id = pg_temp.id('w3') and status = 'planned'), 0, 'M2-REV-20: a revoked invitation gets nothing re-planned');
+select is((select count(*)::int from public.outbound_messages where invitation_id = pg_temp.id('w5') and status = 'planned'), 0, 'rule 9 (sec F4): a blocked_age invitation has nothing planned after an extension and the worker''s pass');
 select is(pg_temp.reminders('w4'), pg_temp.reminders('w2'), 'M2-REV-20: a consented invitation is re-planned too');
-select is(pg_temp.plan('y1'), 'invite:planned,reminder:cancelled,reminder:planned,reminder:planned', 'M2-REV-20: a new reminder that falls on an unsent old one keeps that row (same key), the other is cancelled');
-select is(pg_temp.reminders('y1'), (select array[b.ts - interval '24 hours', b.ts] from pg_temp.before as b where b.k = 'dw2'), 'M2-REV-20: y1''s reminders are 48 h and 24 h before its new deadline');
-select is((select m.status from public.outbound_messages as m join pg_temp.before as b on b.id = m.id where b.k = 'y1_r24'), 'planned', 'M2-REV-20: the kept row is the original one, still planned');
+select is(pg_temp.plan('y1'), 'invite:planned,reminder:cancelled,reminder:cancelled,reminder:planned,reminder:planned', 'M2-REV-20: two extensions before one pass: the original reminders are cancelled and one new set is planned');
+select is(pg_temp.reminders('y1'), (select array[b.ts - interval '24 hours', b.ts] from pg_temp.before as b where b.k = 'dw2'), 'M2-REV-20: y1''s reminders are 48 h and 24 h before its final deadline');
+select is(pg_temp.plan('q1') || ' ' || pg_temp.plan('q2'), 'invite:cancelled,reminder:cancelled,reminder:cancelled invite:planned,reminder:cancelled,reminder:cancelled', 'M2-REV-20: a drive cancelled or closed since the extension gets no new reminder');
 select is(pg_temp.plan('m2'), (select v from pg_temp.before where k = 'm2'), 'M2-REV-20: a scheduled-mode drive''s reminders (anchored to the slot) are unaffected');
-select is((select count(*)::int from unnest(array['authenticated', 'trace_api', 'trace_messaging_worker', 'trace_worker', 'trace_candidate', 'anon', 'service_role']) as r where has_function_privilege(r, 'private.drives_replan_reminders()', 'EXECUTE')) || '|' || (select (prosecdef and array_to_string(proconfig, ',') like '%search_path=%')::text from pg_catalog.pg_proc where oid = 'private.drives_replan_reminders()'::regprocedure), '0|true', 'M2-REV-20: the re-plan trigger function is a DEFINER with a pinned search_path that no app role executes');
+select is((select count(*)::int from public.audit_log as a join public.outbound_messages as m on m.id = a.object_id where m.invitation_id = pg_temp.id('w2') and a.action = 'message.cancelled' and a.actor_kind = 'system'), 2, 'R2-21: the worker''s two cancellations of w2''s reminders are audited as the system');
+update pg_temp.before set v = pg_temp.messages() where k = 'messages';
+select pg_temp.w('trace_messaging_worker', null);
+select is(private.replan_stale_reminders(500), 0, 'M2-REV-20: a second pass finds nothing to do');
+select pg_temp.op();
+select is(pg_temp.messages(), (select v from pg_temp.before where k = 'messages'), 'M2-REV-20: and writes nothing');
+-- A-review db F2: y2 (offsets 48 h and 24 h) was extended by 12 hours and re-planned; a second 12-hour extension and
+-- pass put its 48 h reminder on the original plan's 24 h time, whose cancelled row a key without the new plan number
+-- would have repeated (the reminder was lost for good).
+select pg_temp.u('recruiter');
+select is(pg_temp.try(format($$update public.drives set deadline_at = deadline_at + interval '12 hours' where id = %L$$, pg_temp.id('dw3'))), 'OK 1', 'setup: the recruiter extends dw3 by another 12 hours after the pass');
+select pg_temp.op();
+select is(pg_temp.marks(array['y2']), 'y2:2:true', 'M2-REV-20: an extension after the pass marks the invitation stale again');
+select pg_temp.w('trace_messaging_worker', null);
+select is(private.replan_stale_reminders(1), 1, 'M2-REV-20: and the next pass takes it');
+select pg_temp.op();
+select is(pg_temp.reminders('y2'), (select array[d.deadline_at - interval '48 hours', d.deadline_at - interval '24 hours'] from public.drives as d where d.id = pg_temp.id('dw3')), 'M2-REV-20 (db F2): after two 12-hour extensions both reminders are planned (no key collision with a cancelled row)');
+-- Who may run the pass.
+select is((select string_agg(r, ',') from unnest(array['authenticated', 'trace_api', 'trace_messaging_worker', 'trace_worker', 'trace_quality_worker', 'trace_integrity_worker', 'trace_authoring_worker', 'trace_admin_worker', 'trace_candidate', 'trace_candidate_gateway', 'anon', 'service_role']) as r where has_function_privilege(r, 'private.replan_stale_reminders(int)', 'EXECUTE')) || '|' || (select (prosecdef and array_to_string(proconfig, ',') like '%search_path=%')::text from pg_catalog.pg_proc where oid = 'private.replan_stale_reminders(int)'::regprocedure), 'trace_messaging_worker|true', 'M2-REV-20: only the messaging worker executes the re-plan, a DEFINER with a pinned search_path');
+select is((select count(*)::int from pg_catalog.pg_proc where proname = 'drives_replan_reminders') + (select count(*)::int from pg_catalog.pg_trigger where tgname = 'drives_replan_reminders'), 0, 'M2-REV-20 (db F1): no re-plan trigger is left on drives');
+select pg_temp.w('trace_messaging_worker', null);
+select is((select string_agg(left(pg_temp.try(format('select private.replan_stale_reminders(%s)', n)), 5), ',') from unnest(array['0', '1001', 'null']) as n), '22023,22023,22023', 'M2-REV-20: the batch is 1 to 1000');
+select pg_temp.u('recruiter');
+select matches(pg_temp.try('select private.replan_stale_reminders(1)'), '^42501 permission denied', 'M2-REV-20: staff cannot run the re-plan');
+select pg_temp.op();
+-- The guard's rule for reminders_stale, per role: inv_set_as(role, invitation, set list) runs the update inside a DEFINER
+-- as that role (what a function running on its behalf could do), so the guard answers, not a missing grant. w1, w2 and
+-- w4 are stale again after another extension; y1 is not, and dw2's deadline moves with the follow trigger off.
+create function pg_temp.inv_set(p_inv text, p_set text) returns text language plpgsql security definer as $f$
+begin
+  return pg_temp.try(format('update public.invitations set %s where id = %L', p_set, pg_temp.id(p_inv)));
+end
+$f$;
+create function pg_temp.inv_set_as(p_role text, p_inv text, p_set text) returns text language plpgsql as $f$
+declare v text;
+begin
+  case p_role
+    when 'operator' then perform pg_temp.op();
+    when 'authenticated' then perform pg_temp.u('recruiter');
+    when 'trace_api' then perform pg_temp.api(pg_temp.id('A'));
+    else perform pg_temp.w(p_role, pg_temp.id('A'));
+  end case;
+  v := pg_temp.inv_set(p_inv, p_set);
+  perform pg_temp.op();
+  return v;
+end
+$f$;
+grant execute on function pg_temp.inv_set(text, text) to public;
+update public.drives set deadline_at = deadline_at + interval '1 day' where id = pg_temp.id('dw');
+select is(pg_temp.marks(array['w1', 'w2', 'w4', 'w6', 'y1']), 'w1:2:true w2:2:true w4:2:true w6:1:true y1:2:false', 'M2-REV-20: another extension marks w1, w2 and w4 again; w6, started, keeps its plan number; y1''s drive did not move');
+select matches(pg_temp.inv_set_as(r, 'w1', 'reminders_stale = false'), '^42501 TRACE_GUARD: invitation identity', 'M2-REV-20: ' || r || ' cannot clear reminders_stale')
+from unnest(array['authenticated', 'trace_api', 'trace_worker']) as r;
+select matches(pg_temp.inv_set_as(r, 'y1', 'reminders_stale = true'), '^42501 TRACE_GUARD: invitation identity', 'M2-REV-20: ' || r || ' cannot set reminders_stale on its own')
+from unnest(array['authenticated', 'trace_api', 'trace_worker', 'trace_messaging_worker', 'operator']) as r;
+select matches(pg_temp.inv_set_as('trace_messaging_worker', 'w1', 'reminders_stale = false, plan_no = plan_no + 1'), '^42501 TRACE_GUARD: invitation identity', 'M2-REV-20: the messaging worker clears the mark alone, never with the plan number');
+select is(pg_temp.inv_set_as('trace_messaging_worker', 'w1', 'reminders_stale = false'), 'OK 1', 'M2-REV-20: the messaging worker clears the mark');
+select is(pg_temp.inv_set_as('operator', 'w2', 'reminders_stale = false'), 'OK 1', 'M2-REV-20: so does the operator path');
+alter table public.drives disable trigger drives_follow_end;
+update public.drives set deadline_at = deadline_at + interval '1 day' where id = pg_temp.id('dw2');
+alter table public.drives enable trigger drives_follow_end;
+select matches(pg_temp.inv_set_as('operator', 'y1', s), '^42501 TRACE_GUARD: invitation identity', 'R5-42: refused: ' || s)
+from unnest(array[
+  'plan_no = plan_no + 1, reminders_stale = true',
+  'expires_at = expires_at + interval ''1 day'', plan_no = plan_no + 1',
+  'expires_at = expires_at + interval ''1 day'', reminders_stale = true',
+  'expires_at = expires_at + interval ''1 day'', plan_no = plan_no + 2, reminders_stale = true',
+  'expires_at = expires_at + interval ''2 days'', plan_no = plan_no + 1, reminders_stale = true',
+  'expires_at = expires_at + interval ''1 day'', plan_no = plan_no + 1, reminders_stale = true, language = ''hi'''
+]) as s;
+select is(pg_temp.inv_set_as('operator', 'y1', 'expires_at = expires_at + interval ''1 day'', plan_no = plan_no + 1, reminders_stale = true'), 'OK 1', 'R5-42: accepted: exactly the follow-end write (expires_at to the drive end + 7 days, plan_no + 1, reminders_stale)');
+select is((select count(*)::int from unnest(array['authenticated', 'trace_api', 'trace_worker', 'trace_messaging_worker', 'trace_quality_worker', 'trace_integrity_worker', 'trace_authoring_worker', 'trace_admin_worker', 'trace_candidate', 'trace_candidate_gateway', 'anon', 'service_role']) as r where has_column_privilege(r, 'public.invitations', 'reminders_stale', 'SELECT, INSERT, UPDATE, REFERENCES')), 0, 'rule 5: no app role reads or writes reminders_stale directly');
 
 -- ===== M2-FIX-N1: slot moves lock both slots in id order before the row is written (R2-22) =====
 -- The deadlock of two concurrent opposite moves needs two sessions on committed rows; it is proven by a rolled-back

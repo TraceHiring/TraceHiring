@@ -257,6 +257,10 @@ revoke execute on function private.drives_audit() from public, anon, authenticat
 
 -- Live drive invitations follow the drive end, forward only (R3-10, R5-42, R5-51, R5-65 c, e): locks in id order, and only
 -- rows whose expires_at is behind the new end are touched, so the guard's value rule only ever sees a forward move.
+-- M2-REV-20: an open-window drive's reminders anchor to the deadline, so on a scheduled open-window drive the same write
+-- gives every invitation that has not started a new plan number and marks its reminders stale. This runs inside the
+-- recruiter's own UPDATE (8 s statement timeout), so it writes no message: the messaging worker's
+-- private.replan_stale_reminders re-plans them.
 create function private.invitations_follow_end(p_org uuid, p_drive uuid)
 returns void
 language plpgsql
@@ -265,13 +269,20 @@ set search_path = ''
 as $$
 declare
   v_exp timestamptz := private.drive_end(p_org, p_drive) + interval '7 days';
+  v_replan boolean := exists (
+    select 1 from public.drives as d
+    where d.org_id = p_org and d.id = p_drive and d.mode = 'open_window' and d.status = 'scheduled'
+  );
 begin
   perform 1 from public.invitations as i
   where i.org_id = p_org and i.drive_id = p_drive and i.status in ('created', 'sent', 'otp_verified', 'started')
     and i.expires_at < v_exp
   order by i.id
   for update;
-  update public.invitations as i set expires_at = v_exp
+  update public.invitations as i
+  set expires_at = v_exp,
+    plan_no = case when v_replan and i.status <> 'started' then i.plan_no + 1 else i.plan_no end,
+    reminders_stale = i.reminders_stale or (v_replan and i.status <> 'started')
   where i.org_id = p_org and i.drive_id = p_drive and i.status in ('created', 'sent', 'otp_verified', 'started')
     and i.expires_at < v_exp;
 end
@@ -652,6 +663,9 @@ alter table public.invitations
   add column token_version int not null default 1 check (token_version >= 1),
   add column invite_resend_no smallint not null default 0 check (invite_resend_no >= 0),
   add column plan_no int not null default 0 check (plan_no >= 0),
+  -- M2-REV-20: the drive's deadline moved and the messaging worker has not re-planned this invitation's reminders yet.
+  -- Worker bookkeeping: no app role reads or writes it (no grant).
+  add column reminders_stale boolean not null default false,
   add column session_grant_exp timestamptz null,
   add column shared_contact_confirmed_by uuid null,
   add column self_reschedules_used smallint not null default 0 check (self_reschedules_used between 0 and 1),
@@ -683,6 +697,9 @@ create index invitations_drive_list_idx on public.invitations (org_id, drive_id,
 create index invitations_slot_idx on public.invitations (org_id, slot_id);
 create index invitations_candidate_ref_idx on public.invitations (org_id, candidate_ref_id);
 create index invitations_drive_phone_idx on public.invitations (org_id, drive_id, phone_bidx) where phone_bidx is not null;
+-- The re-plan worker's lookup, in id order (private.replan_stale_reminders); almost always empty.
+create index invitations_reminders_stale_idx on public.invitations (id)
+  where reminders_stale and status in ('created', 'sent', 'otp_verified');
 
 -- session_grant_exp (R5-5, R5-41, R5-58 b, R5-65 a): the backfill runs as the table owner with the guard off (the live
 -- guard refuses any change to a terminal row and any change by the operator), then the guard is ENABLE ALWAYS again.
@@ -800,6 +817,7 @@ begin
   new.token_version := 1;
   new.invite_resend_no := 0;
   new.plan_no := 0;
+  new.reminders_stale := false;
   new.self_reschedules_used := 0;
   if new.drive_id is null then
     new.email_bidx := null;
@@ -876,16 +894,28 @@ begin
   select coalesce(array_agg(n.key), '{}') into v_changed
   from jsonb_each(to_jsonb(new)) as n join jsonb_each(to_jsonb(old)) as o on o.key = n.key
   where n.value is distinct from o.value;
-  -- R5-42: callers cannot be identified inside a DEFINER, so the rule is value-based: expires_at alone may move forward
-  -- to exactly the drive end + 7 days (what the drives/slots trigger writes), for a drive row.
-  if v_changed = array['expires_at'] and new.drive_id is not null and new.expires_at > old.expires_at
-    and new.expires_at = private.drive_end(new.org_id, new.drive_id) + interval '7 days' then
+  -- R5-42: callers cannot be identified inside a DEFINER, so the rule is value-based: expires_at may move forward to
+  -- exactly the drive end + 7 days (what the drives/slots trigger writes), for a drive row: alone, or (M2-REV-20) in one
+  -- write with the next plan_no that leaves reminders_stale set (already set, and so not a change, when a second
+  -- extension comes before the messaging worker's pass).
+  if v_changed @> array['expires_at'] and new.drive_id is not null and new.expires_at > old.expires_at
+    and new.expires_at = private.drive_end(new.org_id, new.drive_id) + interval '7 days'
+    and (
+      v_changed = array['expires_at']
+      or (v_changed <@ array['expires_at', 'plan_no', 'reminders_stale']
+          and new.plan_no = old.plan_no + 1 and new.reminders_stale)
+    ) then
+    return new;
+  end if;
+  -- M2-REV-20: private.replan_stale_reminders clears the mark, alone, once it has re-planned the reminders.
+  if v_changed = array['reminders_stale'] and old.reminders_stale
+    and (v_role = 'trace_messaging_worker' or private.is_operator()) then
     return new;
   end if;
   if v_changed && array['id', 'org_id', 'workspace_id', 'test_id', 'test_version_id', 'candidate_id', 'candidate_label',
       'contact_email', 'adult_confirmed_by_inviter', 'expires_at', 'created_by', 'created_at', 'drive_id', 'upload_id',
       'upload_row_no', 'candidate_ref_id', 'email_bidx', 'phone_bidx', 'language', 'channels',
-      'shared_contact_confirmed_by', 'plan_no']
+      'shared_contact_confirmed_by', 'plan_no', 'reminders_stale']
     or (v_role is distinct from 'trace_messaging_worker' and v_changed && array['link_token_hash', 'token_version']) then
     raise exception 'TRACE_GUARD: invitation identity, pin, contact and inviter answer are immutable'
       using errcode = '42501';

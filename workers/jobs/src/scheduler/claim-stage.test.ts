@@ -14,6 +14,9 @@ import {
   ENQUEUE_BATCH,
   MESSAGES_CLAIM_BAD_RESULT,
   PURGE_SQL,
+  REPLAN_BATCH,
+  REPLAN_MAX_BATCHES,
+  REPLAN_SQL,
   messagesClaimFor,
   runMessagesClaim,
   type OpenStage,
@@ -32,7 +35,10 @@ interface Call {
   params: readonly unknown[] | undefined;
 }
 
-/** A fake database: the claim returns `claimRows`; close and purge return their counts (or throw). */
+/**
+ * A fake database: the claim returns `claimRows`; close and purge return their counts (or throw). The re-plan returns
+ * the `replanned` values in turn, then 0 (an Error among them is thrown).
+ */
 const fakeDb = (
   opts: {
     claimRows?: Row[];
@@ -40,13 +46,20 @@ const fakeDb = (
     purged?: unknown;
     claimError?: Error;
     closeError?: Error;
+    replanned?: unknown[];
   } = {},
 ) => {
   const calls: Call[] = [];
+  const replanned = [...(opts.replanned ?? [])];
   const open: OpenStage = async (_env, stage, orgId, fn) => {
     const tx: SqlTx = {
       query: async (sql: string, params?: readonly (string | number | boolean | null)[]) => {
         calls.push({ stage, orgId, sql, params });
+        if (sql === REPLAN_SQL) {
+          const n = replanned.length > 0 ? replanned.shift() : 0;
+          if (n instanceof Error) throw n;
+          return [{ replanned: n }];
+        }
         if (sql === CLAIM_SQL) {
           if (opts.claimError) throw opts.claimError;
           return opts.claimRows ?? [];
@@ -132,6 +145,7 @@ describe('messagesClaimFor (decision c)', () => {
     const result = await messagesClaimFor(envOf(queue), db.open, { sink: () => {} });
     expect(sent).toEqual([]);
     expect(result).toEqual({
+      replanned: 0,
       claimed: 0,
       reclaimed: 0,
       enqueued: 0,
@@ -147,7 +161,9 @@ describe('messagesClaimFor (decision c)', () => {
       BINDING_UNAVAILABLE,
     );
     expect(db.calls.some((c) => c.sql === CLAIM_SQL)).toBe(false);
-    expect(db.calls.map((c) => c.sql)).toEqual([CLOSE_DRIVES_SQL, PURGE_SQL]);
+    expect(db.calls.map((c) => c.sql).sort()).toEqual(
+      [REPLAN_SQL, CLOSE_DRIVES_SQL, PURGE_SQL].sort(),
+    );
   });
 });
 
@@ -173,7 +189,7 @@ describe('runMessagesClaim', () => {
     const { deps, lines } = depsOf(db);
     const result = await runMessagesClaim(deps);
     expect(db.calls.map((c) => c.sql).sort()).toEqual(
-      [CLAIM_SQL, CLOSE_DRIVES_SQL, PURGE_SQL].sort(),
+      [REPLAN_SQL, CLAIM_SQL, CLOSE_DRIVES_SQL, PURGE_SQL].sort(),
     );
     expect(CLOSE_DRIVES_SQL).toContain('private.close_due_drives(null::timestamptz)');
     expect(PURGE_SQL).toContain('private.purge_unmatched_events()');
@@ -279,4 +295,84 @@ describe('runMessagesClaim', () => {
       await expect(runMessagesClaim(deps)).rejects.toThrow(MESSAGES_CLAIM_BAD_RESULT);
     },
   );
+
+  // M2-REV-20: the re-plan of the reminders of invitations whose open-window drive was extended.
+  const order = (db: ReturnType<typeof fakeDb>) =>
+    db.calls.map((c) => c.sql).filter((s) => s === REPLAN_SQL || s === CLAIM_SQL);
+
+  it('M2-REV-20: re-plans stale reminders before the claim, in batches of 500, until one is not full', async () => {
+    const db = fakeDb({ replanned: [500, 500, 120], claimRows: claimRows(1) });
+    const { deps, lines } = depsOf(db);
+    const result = await runMessagesClaim(deps);
+    expect(REPLAN_SQL).toContain('private.replan_stale_reminders($1::int)');
+    expect(order(db)).toEqual([REPLAN_SQL, REPLAN_SQL, REPLAN_SQL, CLAIM_SQL]);
+    expect(
+      db.calls.filter((c) => c.sql === REPLAN_SQL).every((c) => c.params?.[0] === REPLAN_BATCH),
+    ).toBe(true);
+    expect(REPLAN_BATCH).toBe(500);
+    expect(result).toMatchObject({ replanned: 1120, claimed: 1 });
+    const log = parsedLines(lines).find((l) => l.event === 'messaging.reminders_replanned');
+    expect(log?.data).toEqual({ replanned: 1120, capped: false });
+  });
+
+  it('M2-REV-20: at most 10 batches a tick; the rest waits for the next tick and the claim still runs', async () => {
+    const db = fakeDb({ replanned: Array.from({ length: 30 }, () => 500) });
+    const { deps, lines } = depsOf(db);
+    const result = await runMessagesClaim(deps);
+    expect(REPLAN_MAX_BATCHES).toBe(10);
+    expect(order(db)).toEqual([...Array.from({ length: 10 }, () => REPLAN_SQL), CLAIM_SQL]);
+    expect(result.replanned).toBe(5000);
+    const log = parsedLines(lines).find((l) => l.event === 'messaging.reminders_replanned');
+    expect(log?.data).toEqual({ replanned: 5000, capped: true });
+  });
+
+  it('M2-REV-20: nothing stale: one call, no log line', async () => {
+    const db = fakeDb();
+    const { deps, lines } = depsOf(db);
+    await runMessagesClaim(deps);
+    expect(order(db)).toEqual([REPLAN_SQL, CLAIM_SQL]);
+    expect(lines.join('\n')).not.toContain('messaging.reminders_replanned');
+  });
+
+  it.each([
+    ['throws', new Error('replan_failed'), 'replan_failed'],
+    ['returns a bad count', 'many', MESSAGES_CLAIM_BAD_RESULT],
+  ])(
+    'M2-REV-20: a re-plan that %s still lets the claim, the close and the purge run, then fails the tick',
+    async (_what, value, error) => {
+      const db = fakeDb({ replanned: [500, value], claimRows: claimRows(2) });
+      const sent: number[] = [];
+      const { deps } = depsOf(db, async (b) => void sent.push(b.length));
+      await expect(runMessagesClaim(deps)).rejects.toThrow(error);
+      expect(order(db)).toEqual([REPLAN_SQL, REPLAN_SQL, CLAIM_SQL]);
+      expect(sent).toEqual([2]);
+      expect(db.calls.map((c) => c.sql)).toEqual(
+        expect.arrayContaining([CLOSE_DRIVES_SQL, PURGE_SQL]),
+      );
+    },
+  );
+
+  it('M2-REV-20: each batch is its own transaction (a failed batch keeps the earlier ones)', async () => {
+    const db = fakeDb({ replanned: [500, 500, 3] });
+    const { deps } = depsOf(db);
+    const txs: string[][] = [];
+    const run = <T>(fn: (tx: SqlTx) => Promise<T>) => {
+      const mine: string[] = [];
+      txs.push(mine);
+      return deps.run((tx) =>
+        fn({
+          query: (sql: string, params?: readonly (string | number | boolean | null)[]) => {
+            mine.push(sql);
+            return tx.query(sql, params);
+          },
+        } as unknown as SqlTx),
+      );
+    };
+    await runMessagesClaim({ ...deps, run });
+    expect(txs.filter((t) => t.includes(REPLAN_SQL))).toEqual([
+      [REPLAN_SQL],
+      [REPLAN_SQL],
+      [REPLAN_SQL],
+    ]);
+  });
 });

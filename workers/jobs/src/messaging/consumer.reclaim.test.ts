@@ -12,6 +12,7 @@ import {
   CLAIM_SQL,
   CLOSE_DRIVES_SQL,
   PURGE_SQL,
+  REPLAN_SQL,
   messagesClaimFor,
   type OpenStage,
 } from '../scheduler/claim-stage.js';
@@ -66,6 +67,7 @@ const harness = (w: FakeWorld, db: MessagingDb, sender = scriptedSender([], 50, 
   const open: OpenStage = async (_env, _stage, _org, fn) =>
     fn({
       query: async (sql: string, params?: readonly unknown[]) => {
+        if (sql === REPLAN_SQL) return [{ replanned: 0 }];
         if (sql === CLAIM_SQL) return claimDue(w, Number(params?.[0]));
         if (sql === CLOSE_DRIVES_SQL) return [{ closed: 0 }];
         if (sql === PURGE_SQL) return [{ purged: 0 }];
