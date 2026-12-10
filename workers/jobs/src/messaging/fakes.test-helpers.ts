@@ -58,7 +58,7 @@ export interface FakeMessage {
   attempts: number;
   /** Stale finds of the 15-minute reclaim (M2-REV-4, capped at 8). */
   reclaims: number;
-  /** The claim whose provider call may have started (rotate / mark_send_started), until record_send_failure clears it. */
+  /** The claim whose provider call may have started (rotate / mark_send_started), until that call's failure is recorded. */
   sendClaimId: string | null;
   /** record_send_failure's codes, plus `reclaim_exhausted`, which only the claim sets. */
   lastErrorCode: SendErrorCode | 'reclaim_exhausted' | null;
@@ -374,12 +374,12 @@ export const fakeStore = (w: FakeWorld, orgId: string): MessagingStore => ({
     ) {
       throw guardError('message not claimed');
     }
+    if (m.sendClaimId === claimId) throw guardError('send already started');
     if (leaseExpired(w, m)) throw guardError('claim lease expired');
     const inv = w.invitations.get(m.invitationId)!;
     if (!['created', 'sent', 'otp_verified'].includes(inv.status))
       throw guardError('invitation_closed');
     if (w.driveStatus !== 'scheduled') throw guardError('invitation_closed');
-    if (m.sendClaimId === claimId) throw guardError('send already started');
     if (!/^[0-9a-f]{64}$/.test(hash))
       throw Object.assign(new Error('TRACE_BAD_INPUT'), { code: '22023' });
     inv.linkTokenHash = hash;
@@ -393,9 +393,9 @@ export const fakeStore = (w: FakeWorld, orgId: string): MessagingStore => ({
     if (m === undefined || m.orgId !== orgId || m.status !== 'queued' || m.claimId !== claimId) {
       throw guardError('message not claimed');
     }
+    if (m.sendClaimId === claimId) throw guardError('send already started');
     if (leaseExpired(w, m)) throw guardError('claim lease expired');
     if (w.driveStatus !== 'scheduled') throw guardError('invitation_closed');
-    if (m.sendClaimId === claimId) throw guardError('send already started');
     m.sendClaimId = claimId;
   },
   recordSend: async (messageId, claimId, provider, providerMessageId) => {
@@ -428,11 +428,12 @@ export const fakeStore = (w: FakeWorld, orgId: string): MessagingStore => ({
     }
     return true;
   },
-  recordSendFailure: async (messageId, claimId, code, final) => {
+  recordSendFailure: async (messageId, claimId, code, final, sendStarted) => {
     take(w, 'record_failure');
     const m = w.messages.get(messageId);
     if (m === undefined || m.orgId !== orgId || m.status !== 'queued' || m.claimId !== claimId)
       return null;
+    if (m.sendClaimId === claimId && !sendStarted) return 'send_started';
     m.status = final || m.attempts + 1 >= 8 ? 'failed' : 'queued';
     m.attempts = Math.min(m.attempts + 1, 8);
     m.lastErrorCode = code;

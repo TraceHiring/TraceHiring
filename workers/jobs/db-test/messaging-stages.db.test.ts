@@ -86,7 +86,7 @@ describe('messaging store on the real database (§6.3)', () => {
       const s = sqlMessagingStore(tx, ORG);
       expect(await s.sendContext(msg, claim)).toBeNull();
       expect(await s.recordSend(msg, claim, 'loadsim', `loadsim-${newId()}`)).toBe(false);
-      expect(await s.recordSendFailure(msg, claim, 'provider_unavailable', false)).toBeNull();
+      expect(await s.recordSendFailure(msg, claim, 'provider_unavailable', false, true)).toBeNull();
       return null;
     });
     // A rotation for an unclaimed message raises; the consumer reads it as a lost claim (ack, no send).

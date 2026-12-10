@@ -23,7 +23,8 @@
 //      or sends again for this claim: a record_send error is retried in process (RECORD_SEND_RETRY_MS), then acked as
 //      `record_send_lost` (B3-SR-3, DB-B3-2, SEC-B3-3), and the reclaim later ends the row failed `timeout`.
 // Failures go through record_send_failure with a code from its list: retry (Queue, with backoff) only when it returns
-// 'queued'; ack on 'failed' or null (lead decision f). A permanent error, or the row's own 8th recorded attempt, is final
+// 'queued'; ack on 'failed' or null (lead decision f), and on 'send_started': the failure came before this delivery's
+// own provider call, but an earlier delivery of the claim started one, so the row is left to the reclaim (M2-REV-4). A permanent error, or the row's own 8th recorded attempt, is final
 // (NEW-B3-1: rate deferrals use Queue deliveries but no attempt); a non-final failure on the Queue's last delivery is
 // recorded and acked, and the 15-minute reclaim owns the row. A
 // transient database error before the send retries while the Queue has deliveries left; a deterministic one (a row of
@@ -221,19 +222,33 @@ export const handleMessage = async (
     code: SendErrorCode,
     permanent: boolean,
     afterDbError = false,
+    /** True only when this delivery's own provider call failed: its outcome is then known (M2-REV-4 fix round 2). */
+    sendStarted = false,
   ): Promise<Settlement> => {
     // NEW-B3-1: final on a permanent error or the row's own 8th recorded attempt. The Queue's delivery count also
     // includes rate deferrals, so it never ends a message by itself.
     const final = permanent || dbAttempts + 1 >= FINAL_ATTEMPT;
-    let status: 'queued' | 'failed' | null;
+    let status: 'queued' | 'failed' | 'send_started' | null;
     try {
-      status = await db.run(orgId, (s) => s.recordSendFailure(id, claimId, code, final));
+      status = await db.run(orgId, (s) =>
+        s.recordSendFailure(id, claimId, code, final, sendStarted),
+      );
     } catch (err) {
       if (afterDbError) return unrecorded('record_failure', err);
       const deterministic = logDbError('record_failure', err);
       // Retried only while the Queue has deliveries left and the error may pass (B3-SR-2).
       if (!deterministic && attempt < FINAL_ATTEMPT) return retry(attempt, 'db_error');
       return unrecorded('record_failure', err);
+    }
+    if (status === 'send_started') {
+      // An earlier delivery of this claim started the provider call and recorded no outcome: nothing is recorded or
+      // sent again; the reclaim ends the row failed `timeout`.
+      log.warn('messaging.send_already_started', {
+        outboundId: id,
+        step: 'record_failure',
+        attempt,
+      });
+      return ack('send_already_started');
     }
     log.warn('messaging.send_failed', {
       outboundId: id,
@@ -450,7 +465,7 @@ export const handleMessage = async (
     });
   } catch (err) {
     const { code, permanent } = sendErrorOf(err);
-    return fail(code, permanent);
+    return fail(code, permanent, false, true);
   }
   // The provider accepted the message: from here nothing goes back through rotate and send for this claim (a second
   // rotation would kill the link just emailed, and a second send would duplicate it; B3-SR-3, DB-B3-2, SEC-B3-3).

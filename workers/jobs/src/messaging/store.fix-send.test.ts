@@ -2,7 +2,13 @@
 // parameters, org first, and calls a private function only; a refusal for a lost claim reads as claim_lost.
 import type { SqlParam, SqlTx } from '@trace/shared/jobs';
 import { describe, expect, it } from 'vitest';
-import { MARK_SEND_SQL, MESSAGING_BAD_ROW, rotateErrorKind, sqlMessagingStore } from './store.js';
+import {
+  MARK_SEND_SQL,
+  MESSAGING_BAD_ROW,
+  RECORD_FAILURE_SQL,
+  rotateErrorKind,
+  sqlMessagingStore,
+} from './store.js';
 
 const ORG = '6b1d2e3f-4a5b-4c6d-8e7f-901a2b3c4e01';
 const MSG = '6b1d2e3f-4a5b-4c6d-8e7f-901a2b3c4e02';
@@ -18,6 +24,24 @@ const txOf = (rows: object[]) => {
   };
   return { tx, calls };
 };
+
+describe('sqlMessagingStore.recordSendFailure (M2-REV-4 fix round 2)', () => {
+  it.each([true, false])(
+    'passes whether this delivery started the provider call (%s)',
+    async (b) => {
+      const { tx, calls } = txOf([{ status: b ? 'queued' : 'send_started' }]);
+      expect(
+        await sqlMessagingStore(tx, ORG).recordSendFailure(MSG, CLAIM, 'unknown', false, b),
+      ).toBe(b ? 'queued' : 'send_started');
+      expect(calls).toEqual([
+        { text: RECORD_FAILURE_SQL, params: [ORG, MSG, CLAIM, 'unknown', false, b] },
+      ]);
+      expect(RECORD_FAILURE_SQL).toBe(
+        'select private.record_send_failure($1::uuid, $2::uuid, $3::uuid, $4, $5::boolean, $6::boolean) as status',
+      );
+    },
+  );
+});
 
 describe('sqlMessagingStore.markSendStarted (M2-REV-4)', () => {
   it('calls private.mark_send_started with the org, the message and the claim', async () => {

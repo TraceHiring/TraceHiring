@@ -122,11 +122,11 @@ describe('sqlMessagingStore', () => {
 
     const f = txOf([{ status: null }]);
     expect(
-      await sqlMessagingStore(f.tx, ORG).recordSendFailure(MSG, CLAIM, 'timeout', true),
+      await sqlMessagingStore(f.tx, ORG).recordSendFailure(MSG, CLAIM, 'timeout', true, false),
     ).toBeNull();
     expect(f.calls[0]).toEqual({
       text: RECORD_FAILURE_SQL,
-      params: [ORG, MSG, CLAIM, 'timeout', true],
+      params: [ORG, MSG, CLAIM, 'timeout', true, false],
     });
 
     const e = txOf([{ outcome: 'unmatched' }]);
@@ -157,6 +157,7 @@ describe('sqlMessagingStore', () => {
         CLAIM,
         'unknown',
         false,
+        true,
       ),
     ).rejects.toThrow(MESSAGING_BAD_ROW);
     await expect(

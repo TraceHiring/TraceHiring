@@ -22,10 +22,11 @@
 -- (f) message_events_unmatched keeps the bounce kind, so a reconciled bounce is applied exactly as a matched one.
 -- (g) M2 FIX M2-REV-4 (docs/reviews/M2.md): the 15-minute reclaim is bounded. `reclaims` counts the times a stale queued
 --     row was found; the 8th ends it failed `reclaim_exhausted` (set only here: no provider call of the row has an
---     unrecorded outcome, so it was never sent; record_send_failure does not accept it). `send_claim_id` is the claim under which a provider call may
---     have started (set by rotate_link_for_send or mark_send_started right before the call; cleared by
---     record_send_failure, which records that call's outcome): a stale claim that carries it ends failed `timeout`
---     (the provider may have accepted it; the recruiter resends) instead of a second link and email.
+--     unrecorded outcome, so it was never sent; record_send_failure does not accept it). `send_claim_id` is the claim
+--     under which a provider call may have started (set by rotate_link_for_send or mark_send_started right before the
+--     call; cleared only by record_send_failure from the delivery that made the call, which knows its outcome): while
+--     it is set, every other delivery of the claim changes nothing, and once stale the row ends failed `timeout` (the
+--     provider may have accepted it; the recruiter resends) instead of a second link and email.
 
 -- ---------------------------------------------------------------------------------------------
 -- message_templates (R2-14, R5-32): library org, migration only, immutable. No app-role grant: the worker and the api read
@@ -603,10 +604,11 @@ grant execute on function private.message_send_context(uuid, uuid, uuid) to trac
 
 -- rotate_link_for_send (R2-4, R3-6): the consumer's fresh token hash for a claimed invite or reschedule message; the
 -- invitation's token_version + 1 (the guard's messaging-worker branch, R5-12 (1)). Returns the new token version. The
--- consumer calls it right before the provider call, so it also marks that call (send_claim_id, lead decision g). A claim
--- older than 12 minutes on the database clock is refused (M2-REV-19), so is an invitation whose drive is no longer
--- scheduled (`invitation_closed`, M2-REV-1), and so is a second call under a claim whose
--- provider call is already marked (`send already started`, fix round 1 of M2-REV-4).
+-- consumer calls it right before the provider call, so it also marks that call (send_claim_id, lead decision g). Refused,
+-- in this order: a claim that no longer holds; a claim whose provider call is already marked (`send already started`,
+-- M2-REV-4; first, so an email that may be out is never read as `invitation_closed`); a claim older than 12 minutes on
+-- the database clock (M2-REV-19); a closed invitation or a drive that is no longer scheduled (`invitation_closed`,
+-- M2-REV-1).
 create function private.rotate_link_for_send(p_org uuid, p_message uuid, p_claim uuid, p_new_hash text)
 returns int
 language plpgsql
@@ -634,6 +636,11 @@ begin
   if not found then
     raise exception 'TRACE_GUARD: message not claimed' using errcode = '42501';
   end if;
+  -- M2-REV-4: this claim's provider call already started and its outcome is not recorded (a redelivery of the same queue
+  -- message): no second call; the reclaim ends the row failed `timeout`. Before the closed checks (fix round 2, B3).
+  if v_send_claim = p_claim then
+    raise exception 'TRACE_GUARD: send already started' using errcode = '42501';
+  end if;
   -- M2-REV-19: the claim lease on the database clock, 3 minutes under the 15-minute reclaim (the consumer reads the
   -- refusal as a lost claim; nothing is rotated, marked or sent, and the reclaim retries the row).
   if v_queued_at < now() - interval '12 minutes' then
@@ -647,11 +654,6 @@ begin
   -- narrows the cancel-vs-send window to the provider call itself).
   if exists (select 1 from public.drives as d where d.org_id = p_org and d.id = v_drive and d.status <> 'scheduled') then
     raise exception 'TRACE_GUARD: invitation_closed' using errcode = '42501';
-  end if;
-  -- Fix round 1 (M2-REV-4): this claim's provider call already started and its outcome is not recorded (a redelivery of
-  -- the same queue message): no second call; the reclaim ends the row failed `timeout`. A closed invitation wins.
-  if v_send_claim = p_claim then
-    raise exception 'TRACE_GUARD: send already started' using errcode = '42501';
   end if;
   update public.invitations as i set link_token_hash = p_new_hash, token_version = i.token_version + 1
   where i.org_id = p_org and i.id = v_inv
@@ -668,9 +670,9 @@ revoke execute on function private.rotate_link_for_send(uuid, uuid, uuid, text) 
 grant execute on function private.rotate_link_for_send(uuid, uuid, uuid, text) to trace_messaging_worker;
 
 -- mark_send_started (lead decision g, M2-REV-4): a message with no link (a reminder) marks its provider call under the
--- claim right before it, as rotate_link_for_send does for a link. Refuses a claim that no longer holds, one older than
--- the 12-minute database-clock lease (M2-REV-19), a message whose drive is no longer scheduled (`invitation_closed`,
--- M2-REV-1) and a claim already marked (`send already started`).
+-- claim right before it, as rotate_link_for_send does for a link. Refuses, in this order, a claim that no longer holds, a
+-- claim already marked (`send already started`), one older than the 12-minute database-clock lease (M2-REV-19) and a
+-- message whose drive is no longer scheduled (`invitation_closed`, M2-REV-1).
 create function private.mark_send_started(p_org uuid, p_message uuid, p_claim uuid)
 returns void
 language plpgsql
@@ -691,17 +693,16 @@ begin
   if not found then
     raise exception 'TRACE_GUARD: message not claimed' using errcode = '42501';
   end if;
+  -- M2-REV-4: already marked and its outcome not recorded (a redelivery of the same queue message): no second call.
+  if v_send_claim = p_claim then
+    raise exception 'TRACE_GUARD: send already started' using errcode = '42501';
+  end if;
   if v_queued_at < now() - interval '12 minutes' then
     raise exception 'TRACE_GUARD: claim lease expired' using errcode = '42501';
   end if;
   -- M2-REV-1: only while the message's drive is scheduled, as rotate_link_for_send.
   if exists (select 1 from public.drives as d where d.org_id = p_org and d.id = v_drive and d.status <> 'scheduled') then
     raise exception 'TRACE_GUARD: invitation_closed' using errcode = '42501';
-  end if;
-  -- Fix round 1 (M2-REV-4): this claim's provider call already started and its outcome is not recorded (a redelivery of
-  -- the same queue message): no second call; the reclaim ends the row failed `timeout`.
-  if v_send_claim = p_claim then
-    raise exception 'TRACE_GUARD: send already started' using errcode = '42501';
   end if;
   update public.outbound_messages as m set send_claim_id = p_claim where m.org_id = p_org and m.id = p_message;
 end
@@ -808,9 +809,12 @@ grant execute on function private.record_send(uuid, uuid, uuid, text, text) to t
 
 -- Lead decision (a): a failed attempt under the claim. Transient: attempts + 1, the row stays queued for the Queue's
 -- retry; final (a permanent error, or the 8th attempt): failed with the code. Returns the resulting status, or null when
--- the claim no longer holds. The outcome is known, so the provider-call mark is cleared (lead decision g).
+-- the claim no longer holds. p_send_started: this delivery made the provider call that failed, so the call's outcome is
+-- known and the provider-call mark is cleared (lead decision g). Any other delivery (false or null) of a claim that
+-- carries the mark knows nothing about that call: nothing changes and `send_started` is returned (M2-REV-4 fix round 2),
+-- so the email is neither repeated nor stored as never sent; the reclaim ends the row failed `timeout`.
 create function private.record_send_failure(p_org uuid, p_message uuid, p_claim uuid, p_error_code text,
-  p_final boolean)
+  p_final boolean, p_send_started boolean)
 returns text
 language plpgsql
 volatile
@@ -818,6 +822,7 @@ security definer
 set search_path = ''
 as $$
 declare
+  v_send_claim uuid;
   v_status text;
 begin
   perform private.messaging_worker_check(p_org);
@@ -826,17 +831,27 @@ begin
     or p_final is null then
     raise exception 'TRACE_BAD_INPUT: an error code from the list and a final flag' using errcode = '22023';
   end if;
+  select m.send_claim_id into v_send_claim from public.outbound_messages as m
+  where m.org_id = p_org and m.id = p_message and m.status = 'queued' and m.claim_id = p_claim
+  for update;
+  if not found then
+    return null;
+  end if;
+  if v_send_claim = p_claim and p_send_started is not true then
+    return 'send_started';
+  end if;
   update public.outbound_messages as m
   set attempts = least(m.attempts + 1, 8), last_error_code = p_error_code, send_claim_id = null,
     status = case when p_final or m.attempts + 1 >= 8 then 'failed' else 'queued' end
-  where m.org_id = p_org and m.id = p_message and m.status = 'queued' and m.claim_id = p_claim
+  where m.org_id = p_org and m.id = p_message
   returning m.status into v_status;
   return v_status;
 end
 $$;
-revoke execute on function private.record_send_failure(uuid, uuid, uuid, text, boolean) from public, anon, authenticated,
-  service_role;
-grant execute on function private.record_send_failure(uuid, uuid, uuid, text, boolean) to trace_messaging_worker;
+revoke execute on function private.record_send_failure(uuid, uuid, uuid, text, boolean, boolean) from public, anon,
+  authenticated, service_role;
+grant execute on function private.record_send_failure(uuid, uuid, uuid, text, boolean, boolean) to
+  trace_messaging_worker;
 
 -- record_message_event (R2-18, R3-5, R4-6): the org comes from the (provider, provider_message_id) lookup, never from the
 -- caller; an unknown id is kept as unmatched under the org of the SES message tag (p_org) until record_send reconciles

@@ -546,7 +546,7 @@ begin
   select m.org_id, m.id, m.claim_id into v_org, v_id, v_claim
   from public.outbound_messages as m where m.id = pg_temp.msg(p_inv, p_purpose);
   perform pg_temp.w('trace_messaging_worker', v_org);
-  v_r := private.record_send_failure(v_org, v_id, v_claim, p_code, p_final);
+  v_r := private.record_send_failure(v_org, v_id, v_claim, p_code, p_final, true);
   perform pg_temp.op();
   return coalesce(v_r, 'null');
 end
@@ -693,9 +693,9 @@ select is((select count(*)::int from public.audit_log where action = 'message.fa
 select is(pg_temp.fail('i4', 'invite', 'throttled', false), 'null', 'R3-6: a failed message holds no claim any more');
 select is((select string_agg(x.r, ',' order by x.n) from (select n, pg_temp.fail('i5', 'invite', 'provider_unavailable', false) as r from generate_series(1, 8) as n) as x),'queued,queued,queued,queued,queued,queued,queued,failed', 'AT-M2-30: the 8th failed attempt fails the message');
 insert into pg_temp.ids select 'i5_msg', pg_temp.msg('i5', 'invite');
-select matches(pg_temp.try(format($$select private.record_send_failure(%L, %L, %L, 'oops', false)$$, pg_temp.id('A'), pg_temp.id('i5_msg'), gen_random_uuid())), '^42501', 'the failure path runs as the messaging worker only');
+select matches(pg_temp.try(format($$select private.record_send_failure(%L, %L, %L, 'oops', false, false)$$, pg_temp.id('A'), pg_temp.id('i5_msg'), gen_random_uuid())), '^42501', 'the failure path runs as the messaging worker only');
 select pg_temp.w('trace_messaging_worker', pg_temp.id('A'));
-select matches(pg_temp.try(format($$select private.record_send_failure(%L, %L, %L, 'oops', false)$$, pg_temp.id('A'), pg_temp.id('i5_msg'), gen_random_uuid())), '^22023', 'error codes come from the list');
+select matches(pg_temp.try(format($$select private.record_send_failure(%L, %L, %L, 'oops', false, false)$$, pg_temp.id('A'), pg_temp.id('i5_msg'), gen_random_uuid())), '^22023', 'error codes come from the list');
 select pg_temp.op();
 
 -- ===== Slot moves, revoke, resend and drive cancel (R3-1, R4-2, §4, E9, E24) =====

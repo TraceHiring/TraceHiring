@@ -102,13 +102,18 @@ export interface MessagingStore {
     provider: string,
     providerMessageId: string,
   ): Promise<boolean>;
-  /** record_send_failure: 'queued' (retry), 'failed', or null when the claim no longer holds. */
+  /**
+   * record_send_failure: 'queued' (retry), 'failed', or null when the claim no longer holds. `sendStarted`: this
+   * delivery made the provider call that failed. Without it a claim whose provider call is marked stays as it is:
+   * 'send_started' (M2-REV-4 fix round 2).
+   */
   recordSendFailure(
     messageId: string,
     claimId: string,
     code: SendErrorCode,
     final: boolean,
-  ): Promise<'queued' | 'failed' | null>;
+    sendStarted: boolean,
+  ): Promise<'queued' | 'failed' | 'send_started' | null>;
   /** record_message_event: applied | duplicate | unmatched | dropped. */
   recordEvent(event: MessageEventInput): Promise<string>;
 }
@@ -140,7 +145,7 @@ export const MARK_SEND_SQL =
 export const RECORD_SEND_SQL =
   'select private.record_send($1::uuid, $2::uuid, $3::uuid, $4, $5) as recorded';
 export const RECORD_FAILURE_SQL =
-  'select private.record_send_failure($1::uuid, $2::uuid, $3::uuid, $4, $5::boolean) as status';
+  'select private.record_send_failure($1::uuid, $2::uuid, $3::uuid, $4, $5::boolean, $6::boolean) as status';
 export const RECORD_EVENT_SQL =
   'select private.record_message_event($1, $2, $3, $4, $5, $6::text::timestamptz, $7::uuid) as outcome';
 
@@ -263,7 +268,7 @@ export const sqlMessagingStore = (tx: SqlTx, orgId: string): MessagingStore => (
     if (typeof r.recorded !== 'boolean') throw new Error(MESSAGING_BAD_ROW);
     return r.recorded;
   },
-  recordSendFailure: async (messageId, claimId, code, final) => {
+  recordSendFailure: async (messageId, claimId, code, final, sendStarted) => {
     const r = one(
       await tx.query<{ status: unknown }>(RECORD_FAILURE_SQL, [
         orgId,
@@ -271,10 +276,13 @@ export const sqlMessagingStore = (tx: SqlTx, orgId: string): MessagingStore => (
         claimId,
         code,
         final,
+        sendStarted,
       ]),
     );
     if (r.status === null) return null;
-    if (r.status !== 'queued' && r.status !== 'failed') throw new Error(MESSAGING_BAD_ROW);
+    if (r.status !== 'queued' && r.status !== 'failed' && r.status !== 'send_started') {
+      throw new Error(MESSAGING_BAD_ROW);
+    }
     return r.status;
   },
   recordEvent: async (e) => {

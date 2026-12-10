@@ -473,7 +473,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(54);
+select plan(78);
 -- Fixtures: ta = a 10x version (A1); drive ds (scheduled mode, slot s1 at +48 h with room for 40). Invitations i1 to i4
 -- (candidates c1 to c4); their invites are claimed at now(), their reminders are not due during the test.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
@@ -538,7 +538,7 @@ begin
 end
 $f$;
 -- rot(invitation): rotate_link_for_send under the current claim; mark(...): mark_send_started; fail(...):
--- record_send_failure. Each returns try()'s text.
+-- record_send_failure, by default from the delivery that made the provider call (p_started). Each returns try()'s text.
 create function pg_temp.rot(p_inv text) returns text language sql as $f$
   select pg_temp.as_worker(p_inv, 'select private.rotate_link_for_send(%L, %L, %L, '
     || quote_literal(pg_temp.h('rot-' || p_inv || clock_timestamp()::text)) || ')')
@@ -547,21 +547,22 @@ create function pg_temp.mark(p_inv text, p_role text default 'trace_messaging_wo
   p_claim uuid default null) returns text language sql as $f$
   select pg_temp.as_worker(p_inv, 'select private.mark_send_started(%L, %L, %L)', p_role, p_org, p_claim)
 $f$;
-create function pg_temp.fail(p_inv text, p_code text, p_final boolean) returns text language plpgsql as $f$
+create function pg_temp.fail(p_inv text, p_code text, p_final boolean, p_started boolean default true) returns text
+language plpgsql as $f$
 declare v_org uuid; v_id uuid; v_claim uuid; v_r text;
 begin
   perform pg_temp.op();
   select m.org_id, m.id, m.claim_id into v_org, v_id, v_claim from public.outbound_messages as m
   where m.id = pg_temp.msg(p_inv);
   perform pg_temp.w('trace_messaging_worker', v_org);
-  v_r := private.record_send_failure(v_org, v_id, v_claim, p_code, p_final);
+  v_r := private.record_send_failure(v_org, v_id, v_claim, p_code, p_final, p_started);
   perform pg_temp.op();
   return coalesce(v_r, 'null');
 end
 $f$;
 grant execute on function pg_temp.claim(timestamptz), pg_temp.wclaim(), pg_temp.msg(text), pg_temp.st(text),
   pg_temp.claims(text), pg_temp.as_worker(text, text, text, uuid, uuid), pg_temp.rot(text),
-  pg_temp.mark(text, text, uuid, uuid), pg_temp.fail(text, text, boolean) to public;
+  pg_temp.mark(text, text, uuid, uuid), pg_temp.fail(text, text, boolean, boolean) to public;
 
 -- ===== M2-REV-4: the 15-minute reclaim is bounded, and a provider call under a lost claim is never repeated =====
 select pg_temp.claim(now());
@@ -690,6 +691,52 @@ select pg_temp.op();
 select is(pg_temp.try(format($$insert into public.outbound_messages (org_id, workspace_id, drive_id, invitation_id, template_id, channel, purpose, idempotency_key, scheduled_for, created_at) select org_id, workspace_id, drive_id, invitation_id, template_id, channel, purpose, invitation_id || ':invite:1', now(), created_at + interval '1 minute' from public.outbound_messages where id = %L$$, pg_temp.msg('i12'))), 'OK 1', 'sec F2 setup: a later resend plans a new invite for i12');
 select pg_temp.api(pg_temp.id('A'));
 select is(pg_temp.unsure('i12'), false, 'sec F2: after the resend the new planned invite is the latest; the row is no longer uncertain');
+select pg_temp.op();
+
+-- ===== M2-REV-4 fix round 2 (sec 1, db B1, db B3): only the delivery that made the provider call may record a failure =====
+-- mk(invitation): status|last_error_code|reclaims|attempts|the mark is this claim's, of its invite message.
+create function pg_temp.mk(p_inv text) returns text language sql as $f$
+  select pg_temp.st(p_inv) || '|' || coalesce(m.send_claim_id = m.claim_id, false)
+  from public.outbound_messages as m where m.id = pg_temp.msg(p_inv)
+$f$;
+-- i18: delivery 1 rotates and sends and its outcome is lost; delivery 2 fails before its provider call; delivery 3
+-- rotates. i19: the same for a reminder's mark. i20: nothing was marked.
+select pg_temp.dinv('i' || n, 'ds', 's1', 'c' || n) from generate_series(18, 20) as n;
+select pg_temp.claim(now());
+select is(pg_temp.rot('i18'), 'OK 1', 'fix round 2 setup: delivery 1 rotates i18 (its provider call starts, its outcome is lost)');
+select is(pg_temp.fail('i18', 'crypto_unavailable', false, false), 'send_started', 'M2-REV-4: delivery 2 fails before its own provider call: the marked claim is left to the reclaim (no retry)');
+select is(pg_temp.mk('i18'), 'queued|-|0|0|true', 'M2-REV-4: and the row is unchanged: status, code, attempts and the mark');
+select is(pg_temp.fail('i18', 'invitation_closed', true, false), 'send_started', 'M2-REV-4: a final failure before the provider call is refused the same way');
+select is(pg_temp.fail('i18', 'unknown', true, null), 'send_started', 'M2-REV-4: an unknown p_send_started counts as not started');
+select is(pg_temp.mk('i18'), 'queued|-|0|0|true', 'M2-REV-4: the row is still unchanged');
+select matches(pg_temp.rot('i18'), '^42501 TRACE_GUARD: send already started', 'M2-REV-4: so delivery 3 rotates nothing');
+select is((select token_version from public.invitations where id = pg_temp.id('i18')), 2, 'M2-REV-4: one rotation in all');
+select is(pg_temp.mark('i19'), 'OK 1', 'fix round 2 setup: i19''s provider call is marked');
+select is(pg_temp.fail('i19', 'provider_unavailable', false, false), 'send_started', 'M2-REV-4: the same for a mark_send_started mark');
+select is(pg_temp.fail('i20', 'crypto_unavailable', false, false), 'queued', 'M2-REV-4: with no mark, a failure before the provider call is recorded as before');
+select is(pg_temp.st('i20'), 'queued|crypto_unavailable|0|1', 'M2-REV-4: code and attempt counted');
+select is(pg_temp.rot('i20'), 'OK 1', 'M2-REV-4: and its retry rotates');
+select is(pg_temp.fail('i20', 'provider_unavailable', false, true), 'queued', 'M2-REV-4: the delivery that made the provider call records its transient failure');
+select is(pg_temp.mk('i20'), 'queued|provider_unavailable|0|2|false', 'M2-REV-4: which clears the mark');
+select is(pg_temp.rot('i20'), 'OK 1', 'M2-REV-4: so a real retry sends again');
+-- A drive cancelled while the marked provider call runs (drive dd): the mark wins over invitation_closed.
+select pg_temp.drive('dd', 'ta', 'scheduled');
+select pg_temp.slot('dds', 'dd', 48, 5);
+update public.drives set status = 'scheduled' where id = pg_temp.id('dd');
+select pg_temp.dinv('i' || n, 'dd', 'dds', 'c' || n) from generate_series(21, 22) as n;
+select pg_temp.claim(now());
+select is(pg_temp.rot('i21') || '|' || pg_temp.mark('i22'), 'OK 1|OK 1', 'fix round 2 setup: i21 rotated and i22 marked');
+select pg_temp.u('recruiter');
+select is(pg_temp.try(format($$update public.drives set status = 'cancelled' where id = %L$$, pg_temp.id('dd'))), 'OK 1', 'fix round 2 setup: the recruiter cancels drive dd while both provider calls run');
+select pg_temp.op();
+select matches(pg_temp.rot('i21'), '^42501 TRACE_GUARD: send already started', 'M2-REV-4: a marked claim of a cancelled drive reads as send already started, never invitation_closed (the email may be out)');
+select matches(pg_temp.mark('i22'), '^42501 TRACE_GUARD: send already started', 'M2-REV-4: mark_send_started the same way');
+select is(pg_temp.rsend('i22', 'pm-cancel-22'), 'true', 'M2-REV-4: and the running call still records its send');
+select pg_temp.claim(now() + interval '16 minutes');
+select is(pg_temp.st('i18') || '|' || pg_temp.st('i19') || '|' || pg_temp.st('i21'), 'failed|timeout|1|0|failed|timeout|1|0|failed|timeout|1|0', 'M2-REV-4: the reclaim ends every marked row failed timeout');
+select is(pg_temp.fail('i18', 'crypto_unavailable', true, false), 'null', 'M2-REV-4: after which a late failure records nothing (the claim no longer holds a queued row)');
+select pg_temp.api(pg_temp.id('A'));
+select is(pg_temp.unsure('i18'), true, 'M2-REV-4, sec F2: staff see that i18 may have been delivered');
 select pg_temp.op();
 select * from finish();
 rollback;
