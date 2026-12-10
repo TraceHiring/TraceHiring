@@ -473,7 +473,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(109);
+select plan(113);
 -- Fixtures: ta = a 10x version (A1); drive ds (scheduled mode; slots s1 at +48 h and s2 at +72 h with 5 seats, s3 at
 -- +50 h with 1 seat; reminders 24 h and 1 h). Candidates c1 to c20 in A1.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
@@ -629,6 +629,23 @@ select is(pg_temp.plan('k1'), 'invite:cancelled,reminder:cancelled,reminder:canc
 -- that read the drive as scheduled commits first and its new planned rows are cancelled too (the race needs committed
 -- rows in two sessions; pinned here, the behaviour above and in rls_m2_messages E24).
 select ok(pg_get_functiondef('private.drives_cancel_messages()'::regprocedure) ~ 'perform 1 from public\.invitations as i\s+where i\.org_id = new\.org_id and i\.drive_id = new\.id and i\.status in \(''created'', ''sent'', ''otp_verified'', ''started''\)\s+order by i\.id\s+for update;\s+update public\.outbound_messages', 'M2-REV-1 (db F3): drives_cancel_messages locks the live invitations in id order before cancelling');
+
+-- A-review spec F2: the same three refusals on a closed drive, dl (the cancelled one is above).
+select pg_temp.drive('dl', 'ta', 'scheduled');
+select pg_temp.slot('ls1', 'dl', 48, 5);
+select pg_temp.slot('ls2', 'dl', 72, 5);
+update public.drives set status = 'scheduled' where id = pg_temp.id('dl');
+select pg_temp.cand('c' || n, pg_temp.id('A'), pg_temp.id('A1')) from generate_series(24, 25) as n;
+select pg_temp.dinv('l1', 'dl', 'ls1', 'c24');
+select pg_temp.dinv('l2', 'dl', 'ls1', 'c25');
+update public.drives set status = 'closed' where id = pg_temp.id('dl');
+select pg_temp.u('recruiter');
+select matches(pg_temp.try(format($$update public.invitations set invite_resend_no = 1 where id = %L$$, pg_temp.id('l1'))), '^42501 TRACE_GUARD: the drive is not scheduled', 'M2-REV-1 (spec F2): "Resend invite" on a closed drive is refused');
+select matches(pg_temp.try(format($$select public.reschedule_invitation(%L, %L)$$, pg_temp.id('l1'), pg_temp.id('ls2'))), '^42501 TRACE_GUARD: the drive is not scheduled', 'M2-REV-1 (spec F2): "Move to slot" on a closed drive is refused');
+select pg_temp.api(pg_temp.id('A'));
+select matches(pg_temp.try(format($$select private.self_reschedule(%L, %L, %L)$$, pg_temp.id('A'), pg_temp.id('l2'), pg_temp.id('ls2'))), '^42501 TRACE_GUARD: self-reschedule is off for this drive', 'M2-REV-1 (spec F2): the candidate''s self-reschedule on a closed drive is refused');
+select pg_temp.op();
+select is(pg_temp.plan('l1') || '|' || pg_temp.plan('l2') || '|' || pg_temp.booked('ls1') || '|' || pg_temp.booked('ls2'), 'invite:planned,reminder:planned,reminder:planned|invite:planned,reminder:planned,reminder:planned|2|0', 'M2-REV-1 (spec F2): nothing new was planned and no seat moved');
 
 -- ===== M2-REV-17: a draft scheduled-mode drive with slots can be deleted (§3.4 drives D; the slots cascade) =====
 -- One draft drive with one slot per deleting persona (drives_delete_staff: owner, admin, recruiter of the workspace; the
