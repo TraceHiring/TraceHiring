@@ -14,7 +14,8 @@
 // M2 (DC-M2-4): two messaging-worker claims at once; the second skips the rows the first holds, without waiting.
 // M2 (R2-22, M2-REV-8): a phone duplicate across two concurrent uploads (the second waits on the drive's tests row
 // lock, invitation_seq, which serializes before the phone advisory lock, and is held as phone_shared) and opposite
-// reschedules A->B and B->A released from an advisory-lock barrier at the same moment, repeated (no deadlock).
+// reschedules A->B and B->A, both blocked behind a holder's row locks on the slots and released together, repeated
+// (no deadlock).
 // Rows are committed and left behind until the next db reset: per run a running count-1 drafting job with
 // one in_review AI draft, a cancelled import job, and a seat drive with one invitation and its planned messages,
 // each in its own org-conc-* org; the two R2-22 scenarios add two more orgs (seat drives with open uploads, one held
@@ -23,7 +24,7 @@
 // scripts/test-rls.mjs reads them; a future sweep over running drafting jobs across orgs must skip
 // org-conc-* orgs (database review Info 5).
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { isEntryPoint } from './lib/cli.mjs';
 import { LOCAL_DB_CONTAINER, isUuid } from './ops/lib.mjs';
 
@@ -472,10 +473,13 @@ export function seatVerdict({ waited, firstErrored, secondRefusedFull, seats }) 
 // drive+phone advisory lock at :834) until it commits; the second waits on that row, then sees the first's invitation
 // and is held as phone_shared (no confirmation), so exactly one of the two is invited (the R2-22 outcome). The wait is
 // on the tests row, not on the advisory lock; either serializes the pair.
-// (2) Opposite reschedules A->B and B->A: both sessions queue behind an advisory-lock barrier that a third session
-// releases, so the two moves start at the same moment; repeated BARRIER_ROUNDS times (A and B swap back each round).
-// invitations_book locks both slots in id order, but the immediate FK check on slot_id takes FOR KEY SHARE on the
-// target slot first, so a deadlock (40P01) is possible; any deadlock fails the scenario.
+// (2) Opposite reschedules A->B and B->A: a third session holds FOR NO KEY UPDATE on both slots, the two moves start
+// and both block on a slot lock (waiting is checked in pg_stat_activity), then the holder commits; repeated
+// RACE_ROUNDS times (A and B swap back each round). On the old guard each move gets the FK's FOR KEY SHARE on its
+// own target slot (compatible with NO KEY UPDATE) and then blocks on the id-ordered FOR UPDATE of invitations_book,
+// so the release deadlocks (40P01) every round; with the slots locked in id order before the FK check both wait on
+// the first slot and run in turn. Any deadlock or error fails the scenario. The moves are raw SQL: no retry on 40P01
+// (an app-level retry would sit in the API client) can hide a deadlock here.
 
 /** The api-side blind index and fingerprint: a stable synthetic sha256 hex per key and run. */
 const blind = (k, suffix) =>
@@ -584,25 +588,28 @@ export function swapSetupSql({ owner, suffix }) {
   ].join('\n');
 }
 
-export const BARRIER_ROUNDS = 25;
-const lockKey = (v) => {
-  if (!Number.isInteger(v) || v < 1 || v > 2_147_483_647) throw new Error('bad lock key');
-  return v;
-};
+export const RACE_ROUNDS = 5;
 
-/** The barrier: a third session holds the exclusive advisory lock until both moves are queued behind it. */
-export const barrierHoldSql = (key, m) =>
-  `select pg_advisory_lock(${lockKey(key)}) is not null;\n\\echo ${marker(m)}`;
-export const barrierReleaseSql = (key) => `select pg_advisory_unlock(${lockKey(key)});`;
-/** How many sessions wait on the barrier; both moves must be queued before it is released. */
-export const barrierWaitingSql = (key) =>
-  `select count(*) from pg_stat_activity where wait_event_type = 'Lock' and wait_event = 'advisory' and query like '%pg_advisory_xact_lock_shared(${lockKey(key)})%';`;
+/** The holder: a third session takes FOR NO KEY UPDATE on both slots (id order) and keeps the transaction open. */
+export const holdSlotsSql = ({ slot1, slot2, marker: m }) =>
+  [
+    'begin;',
+    `select id from public.slots where id in (${uuid(slot1)}, ${uuid(slot2)}) order by id for no key update;`,
+    `\\echo ${marker(m)}`,
+  ].join('\n');
+export const releaseHoldSql = () => 'commit;';
+/**
+ * How many moves are blocked on a row lock inside reschedule_invitation (both must be, before the holder releases).
+ * Old guard: blocked on the id-ordered FOR UPDATE after the FK key-share; fixed guard: blocked on the first slot's
+ * FOR UPDATE before the FK check. Either way the wait is a tuple or transactionid lock.
+ */
+export const movesWaitingSql = () =>
+  "select count(*) from pg_stat_activity where wait_event_type = 'Lock' and wait_event in ('transactionid', 'tuple') and query like 'select public.reschedule_invitation(%';";
 
-/** One staff move (reschedule_invitation) by the org owner, started when the barrier is released, then committed. */
-export function raceMoveSql({ owner, invitationId, toSlotId, key, marker: m }) {
+/** One staff move (reschedule_invitation) by the org owner, then committed. */
+export function raceMoveSql({ owner, invitationId, toSlotId, marker: m }) {
   return [
     'begin isolation level read committed;',
-    `select pg_advisory_xact_lock_shared(${lockKey(key)});`,
     asOwnerSql(owner),
     `select public.reschedule_invitation(${uuid(invitationId)}, ${uuid(toSlotId)}) is not null;`,
     'commit;',
@@ -621,7 +628,7 @@ export const swapStateSql = ({ slot1, slot2, invA, invB }) =>
   ].join('\n');
 
 /**
- * R2-22 verdict (opposite reschedules, released together, BARRIER_ROUNDS times): no round deadlocked (40P01), no other
+ * R2-22 verdict (opposite reschedules, blocked then released together, RACE_ROUNDS times): no round deadlocked (40P01), no other
  * error, every round ran, each invitation ended on the other slot (an odd number of swaps), each slot still holds one
  * seat, and two reschedule events were written per round.
  */
@@ -629,7 +636,7 @@ export function swapVerdict({ rounds, deadlocks, errored, state }) {
   if (deadlocks > 0)
     return `${deadlocks} deadlock(s) in ${rounds} round(s) of opposite reschedules (40P01)`;
   if (errored) return `a reschedule failed in round ${rounds}`;
-  if (rounds !== BARRIER_ROUNDS) return `only ${rounds} of ${BARRIER_ROUNDS} rounds ran`;
+  if (rounds !== RACE_ROUNDS) return `only ${rounds} of ${RACE_ROUNDS} rounds ran`;
   const [booked1, booked2, aMoved, bMoved, events] = String(state).split('|');
   const swapped = rounds % 2 === 1 ? '1' : '0';
   if (aMoved !== swapped || bMoved !== swapped)
@@ -945,27 +952,26 @@ async function oppositeRescheduleScenario() {
   const pick = (k) => (setup.out.match(new RegExp(`^${k} (\\S+)$`, 'm')) || [])[1] ?? '';
   const [slot1, slot2, invA, invB] = ['SLOT1', 'SLOT2', 'INVA', 'INVB'].map(pick);
   if (setup.status !== 0 || ![slot1, slot2, invA, invB].every(isUuid)) return 'setup failed';
-  // Each round: C takes the barrier, A (slot 1 -> 2) and B (slot 2 -> 1) queue behind it, C releases both at once;
-  // the next round swaps them back. A and B stay open between rounds.
+  // Each round: C locks both slots FOR NO KEY UPDATE, A (slot 1 -> 2) and B (slot 2 -> 1) start and both block,
+  // C commits; the next round swaps them back. A and B stay open between rounds.
   const a = openSession();
   const b = openSession();
   const c = openSession();
   const count = (s, m) => (s.out.match(new RegExp(`^${m}$`, 'gm')) || []).length;
-  const base = 1_000_000_000 + randomInt(1_000_000);
   let rounds = 0;
   let deadlocks = 0;
   let errored = false;
   try {
-    for (let i = 0; i < BARRIER_ROUNDS && !errored; i += 1) {
-      const key = base + i;
-      c.send(barrierHoldSql(key, 'C_HELD'));
-      if (!(await until(() => count(c, 'C_HELD') === i + 1))) return 'the barrier was not taken';
+    for (let i = 0; i < RACE_ROUNDS && !errored; i += 1) {
+      c.send(holdSlotsSql({ slot1, slot2, marker: 'C_HELD' }));
+      if (!(await until(() => count(c, 'C_HELD') === i + 1)))
+        return 'the slot locks were not taken';
       const [toA, toB] = i % 2 === 0 ? [slot2, slot1] : [slot1, slot2];
-      a.send(raceMoveSql({ owner, invitationId: invA, toSlotId: toA, key, marker: 'A_DONE' }));
-      b.send(raceMoveSql({ owner, invitationId: invB, toSlotId: toB, key, marker: 'B_DONE' }));
-      if (!(await until(() => runOnce(barrierWaitingSql(key)).out === '2')))
-        return 'both moves did not reach the barrier';
-      c.send(barrierReleaseSql(key));
+      a.send(raceMoveSql({ owner, invitationId: invA, toSlotId: toA, marker: 'A_DONE' }));
+      b.send(raceMoveSql({ owner, invitationId: invB, toSlotId: toB, marker: 'B_DONE' }));
+      if (!(await until(() => runOnce(movesWaitingSql()).out === '2')))
+        return 'both moves did not block on the held slots';
+      c.send(releaseHoldSql());
       if (!(await until(() => count(a, 'A_DONE') === i + 1 && count(b, 'B_DONE') === i + 1)))
         return 'a move did not finish';
       rounds = i + 1;
