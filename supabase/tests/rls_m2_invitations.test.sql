@@ -731,6 +731,9 @@ select matches(pg_temp.try(format($$select private.rotate_link_for_send(%L, %L, 
 select pg_temp.u('recruiter');
 select is(pg_temp.try(format($$update public.invitations set status = 'revoked' where id = %L$$, pg_temp.id('i7'))), 'OK 1', 'AT-M2-20: the recruiter revokes i7 while its invite is queued');
 select pg_temp.w('trace_messaging_worker', pg_temp.id('A'));
+-- The provider call of the first rotation failed (recorded by its delivery), so the claim is retried: the refusal below is
+-- the closed invitation's, not M2-REV-4's "send already started".
+select private.record_send_failure(pg_temp.id('A'), pg_temp.id('i7_msg'), pg_temp.id('i7_claim'), 'provider_unavailable', false, true);
 select matches(pg_temp.try(format($$select private.rotate_link_for_send(%L, %L, %L, %L)$$, pg_temp.id('A'), pg_temp.id('i7_msg'), pg_temp.id('i7_claim'), pg_temp.h('y-i7'))), '^42501 TRACE_GUARD: invitation_closed', 'AT-M2-20: a revoked invitation''s link is never rotated again');
 select pg_temp.op();
 select * from finish();
