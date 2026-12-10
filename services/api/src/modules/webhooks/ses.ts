@@ -1,14 +1,14 @@
 // POST /webhooks/ses (specs/m2-scheduling-invites.md M2-14, M2-15, R2-18, R3-5, R4-6, R5-26, R5-37, E14, E15, E16;
 // AT-M2-13): SES event notifications through an SNS HTTPS subscription. No org route and no caller token: the SNS
-// signature (sns.ts) is the authentication. Order: strict parse → signature and certificate host → topic allow-list →
-// then, by type:
+// signature (sns.ts) is the authentication. Order: strict parse → topic allow-list (before any certificate fetch,
+// M2-REV-13) → signature and certificate host and path → then, by type:
 // - SubscriptionConfirmation: confirmed by a GET of `SubscribeURL` (already checked to be on the SNS host);
 // - UnsubscribeConfirmation: acknowledged, nothing else;
 // - Notification: the SES event is reduced to ids, an event name, a bounce kind and a time, and handed to
 //   private.record_message_event as trace_api with no org bound (the function derives the org from the provider
 //   message id; an unknown id is kept as unmatched under the `org` message tag, or dropped without one, R4-6). The
 //   SNS MessageId is the provider event id, so a replay is a no-op (E15).
-// A forged or unverifiable request is 403 and writes nothing (E16). The SES payload carries recipient addresses; none
+// A forged or unverifiable request is 403 and writes nothing (E16); a certificate host that cannot answer is 503. The SES payload carries recipient addresses; none
 // is read, stored, logged or answered. Delivery status changes only the message row; nothing acts on a candidate (E14,
 // rule 2). Answers are constant (`{ ok: true }` or `{ error: { code } }`).
 import { Hono } from 'hono';
@@ -173,8 +173,13 @@ export const createSesWebhookRoutes = (deps: SesWebhookDeps): Hono<{ Bindings: E
     const m = parsed.data;
     const declared = c.req.header('x-amz-sns-message-type');
     if (declared !== undefined && declared !== m.Type) return refuse(400, 'bad_request');
-    if (!(await verify(m))) return refuse(403, 'forbidden');
+    // M2-REV-13: the topic first, so a message for any other topic costs no certificate fetch; TopicArn is a signed
+    // field, so the verify below still proves it.
     if (!allowedTopics(c.env.SES_SNS_TOPIC_ARN).has(m.TopicArn)) return refuse(403, 'forbidden');
+    const verdict = await verify(m);
+    // The certificate host could not answer: 503, so SNS retries (sec F2); a refusal is 403 and writes nothing.
+    if (verdict === 'unavailable') return refuse(503, 'unavailable');
+    if (verdict !== 'ok') return refuse(403, 'forbidden');
 
     if (m.Type === 'SubscriptionConfirmation') {
       try {

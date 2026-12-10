@@ -1,15 +1,30 @@
 // SNS message verification (specs/m2-scheduling-invites.md M2-15, R5-26, E15, E16, §9): signature version 2
 // (RSA-SHA256) checked with WebCrypto against the signing certificate, which is fetched only from
-// `https://sns.ap-south-1.amazonaws.com/` (an SSRF guard: no other host, scheme, port, user info or query) and cached
-// per isolate; the SPKI comes from the DER walker (der.ts). `SubscribeURL` must be on the same host. The topic must be
-// on the allow-list (SES_SNS_TOPIC_ARN; unset means nothing is allowed). Any failure is `false`: the route answers 403
-// and writes nothing. Nothing here logs or returns the message.
+// `https://sns.ap-south-1.amazonaws.com/SimpleNotificationService-<32 hex>.pem` (an SSRF guard: no other host, scheme,
+// port, user info, query or path; M2-REV-13) and cached per isolate; the SPKI comes from the DER walker (der.ts). Both
+// caches are keyed on the parsed URL's `href`, which is also what is fetched, so case, `:443`, dot-segment or
+// stripped-whitespace variants of one URL are one entry and one fetch (M2-REV-13 fix round 1). The key cache holds at
+// most CERT_CACHE_MAX certificates. A certificate URL whose fetch or import failed is not fetched again for
+// CERT_FAIL_TTL_MS (a bounded negative cache), so repeating a forged message costs no subrequest; each new
+// valid-pattern certificate name can still cost one fetch, and only for a caller that names an allow-listed topic.
+// `SubscribeURL` must be on the same host. The topic must be on the allow-list (SES_SNS_TOPIC_ARN; unset means nothing is allowed); the route checks
+// it before verifying (TopicArn is a signed field, so the verify still covers it). A certificate host that cannot
+// answer (thrown fetch, 5xx, 429) is `unavailable`, not cached, and the route answers 503 so SNS retries (sec F2); any
+// other failure is `forbidden`: the route answers 403 and writes nothing. Nothing here logs or returns the message.
 import { z } from 'zod';
 import { spkiFromPem } from './der.js';
 
 export const SNS_HOST = 'sns.ap-south-1.amazonaws.com';
 /** How long a fetched certificate's key is reused in this isolate. */
 export const CERT_TTL_MS = 60 * 60 * 1000;
+/** How long a certificate URL whose fetch or import failed is not fetched again (M2-REV-13). */
+export const CERT_FAIL_TTL_MS = 60 * 1000;
+/** At most this many failed URLs are remembered; the oldest is forgotten first. */
+export const CERT_FAIL_MAX = 64;
+/** At most this many certificate keys are kept (SNS signs with one or two at a time); the oldest is dropped first. */
+export const CERT_CACHE_MAX = 8;
+/** The path of an SNS signing certificate (AWS names them SimpleNotificationService-<32 lower-case hex>.pem). */
+const CERT_PATH = /^\/SimpleNotificationService-[0-9a-f]{32}\.pem$/;
 
 const text = (max: number) => z.string().min(1).max(max);
 
@@ -40,7 +55,7 @@ export const onSnsHost = (raw: string | undefined, pemOnly = false): boolean => 
   }
   if (url.protocol !== 'https:' || url.hostname !== SNS_HOST || url.port !== '') return false;
   if (url.username !== '' || url.password !== '' || url.hash !== '') return false;
-  if (pemOnly) return url.search === '' && /^\/[A-Za-z0-9._-]+\.pem$/.test(url.pathname);
+  if (pemOnly) return url.search === '' && CERT_PATH.test(url.pathname);
   return true;
 };
 
@@ -69,6 +84,9 @@ export const stringToSign = (m: SnsEnvelope): string | null => {
   return pairs.map(([k, v]) => `${k}\n${v as string}\n`).join('');
 };
 
+/** What the verifier decides: the route answers 200 path, 503 (SNS retries) or 403. */
+export type SnsVerdict = 'ok' | 'unavailable' | 'forbidden';
+
 export interface SnsVerifierDeps {
   fetch: typeof fetch;
   now?: () => number;
@@ -87,48 +105,91 @@ export const createSnsVerifier = (deps: SnsVerifierDeps) => {
   const now = deps.now ?? (() => Date.now());
   const doFetch: typeof fetch = (input, init) => deps.fetch(input, init);
   const cache = new Map<string, { at: number; key: CryptoKey }>();
+  /** Certificate URLs whose fetch or import failed, with the time; insertion order is age order. */
+  const failed = new Map<string, number>();
+  const remember = (certUrl: string): null => {
+    failed.delete(certUrl);
+    if (failed.size >= CERT_FAIL_MAX) {
+      const oldest = failed.keys().next();
+      if (oldest.done !== true) failed.delete(oldest.value);
+    }
+    failed.set(certUrl, now());
+    return null;
+  };
 
-  const keyFor = async (certUrl: string): Promise<CryptoKey | null> => {
-    const hit = cache.get(certUrl);
-    if (hit !== undefined && now() - hit.at < CERT_TTL_MS) return hit.key;
+  /**
+   * The certificate's public key; `null` for a refusal (another status, size, PEM or import failure), which is cached;
+   * `'transient'` when the host could not answer (a thrown fetch or body read, a 5xx or a 429), which is not cached:
+   * the route answers 503 and SNS retries (sec F2).
+   */
+  const fetchKey = async (certUrl: string): Promise<CryptoKey | null | 'transient'> => {
+    let pem: string;
     try {
       // A redirect is never followed (it could leave the SNS host); only a direct 200 counts.
       const res = await doFetch(certUrl, { redirect: 'manual' });
+      if (res.status >= 500 || res.status === 429) return 'transient';
       if (!res.ok) return null;
-      const pem = await res.text();
-      if (pem.length > 16_384) return null;
-      const key = await crypto.subtle.importKey(
+      pem = await res.text();
+    } catch {
+      return 'transient';
+    }
+    if (pem.length > 16_384) return null;
+    try {
+      return await crypto.subtle.importKey(
         'spki',
         spkiFromPem(pem),
         { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
         false,
         ['verify'],
       );
-      cache.set(certUrl, { at: now(), key });
-      return key;
     } catch {
       return null;
     }
   };
 
-  /** True only for a version-2 signature over the canonical string, by a certificate from the SNS host. */
-  return async (m: SnsEnvelope): Promise<boolean> => {
-    if (!onSnsHost(m.SigningCertURL, true)) return false;
-    if (m.Type !== 'Notification' && !onSnsHost(m.SubscribeURL)) return false;
+  /** `certUrl` is the parsed URL's href (one spelling per certificate). */
+  const keyFor = async (certUrl: string): Promise<CryptoKey | null | 'transient'> => {
+    const hit = cache.get(certUrl);
+    if (hit !== undefined && now() - hit.at < CERT_TTL_MS) return hit.key;
+    cache.delete(certUrl);
+    const failedAt = failed.get(certUrl);
+    if (failedAt !== undefined && now() - failedAt < CERT_FAIL_TTL_MS) return null;
+    const key = await fetchKey(certUrl);
+    if (key === 'transient') return key;
+    if (key === null) return remember(certUrl);
+    failed.delete(certUrl);
+    if (cache.size >= CERT_CACHE_MAX) {
+      const oldest = cache.keys().next();
+      if (oldest.done !== true) cache.delete(oldest.value);
+    }
+    cache.set(certUrl, { at: now(), key });
+    return key;
+  };
+
+  /**
+   * `ok` only for a version-2 signature over the canonical string, by a certificate from the SNS host; `unavailable`
+   * when the certificate host could not answer (retryable); `forbidden` for everything else.
+   */
+  return async (m: SnsEnvelope): Promise<SnsVerdict> => {
+    if (!onSnsHost(m.SigningCertURL, true)) return 'forbidden';
+    if (m.Type !== 'Notification' && !onSnsHost(m.SubscribeURL)) return 'forbidden';
     const signed = stringToSign(m);
     const signature = b64(m.Signature);
-    if (signed === null || signature === null) return false;
-    const key = await keyFor(m.SigningCertURL);
-    if (key === null) return false;
+    if (signed === null || signature === null) return 'forbidden';
+    // onSnsHost parsed it already; the href is the one spelling that is cached and fetched.
+    const key = await keyFor(new URL(m.SigningCertURL).href);
+    if (key === 'transient') return 'unavailable';
+    if (key === null) return 'forbidden';
     try {
-      return await crypto.subtle.verify(
+      const good = await crypto.subtle.verify(
         'RSASSA-PKCS1-v1_5',
         key,
         signature,
         new TextEncoder().encode(signed),
       );
+      return good ? 'ok' : 'forbidden';
     } catch {
-      return false;
+      return 'forbidden';
     }
   };
 };

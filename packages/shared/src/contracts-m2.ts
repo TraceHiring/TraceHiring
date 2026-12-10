@@ -5,7 +5,29 @@
 import { z } from 'zod';
 
 const uuid = () => z.uuid();
-const time = () => z.iso.datetime({ offset: true });
+
+/**
+ * True when an ISO datetime zod already accepted is also one Postgres stores as timestamptz (M2-REV-12, CF-R-2):
+ * zod's `z.iso.datetime({ offset: true })` also takes year 0000 and offsets up to ±23:59; Postgres refuses year 0
+ * (22008) and offsets beyond ±15:59 (22009). The same rule as services/api tests/pg-time.ts. Used by every contract
+ * file's `time()` and by the upload row check.
+ */
+/** 0001-01-01T00:00:00.000Z and 9999-12-31T23:59:59.999Z: the UTC instants a stored time may take. */
+const PG_TIME_MIN_MS = Date.parse('0001-01-01T00:00:00.000Z');
+const PG_TIME_MAX_MS = Date.parse('9999-12-31T23:59:59.999Z');
+export const pgTimeInRange = (iso: string): boolean => {
+  if (iso.startsWith('0000')) return false;
+  const offset = /[+-](\d{2}):\d{2}$/.exec(iso);
+  if (offset !== null && Number(offset[1]) > 15) return false;
+  // db review F1: the stored UTC instant must also be a four-digit year AD, or it is stored as year 10000 or 1 BC and
+  // read back as a different (or unparsable) time. Date.parse keeps milliseconds; more than six fraction digits at the
+  // last millisecond may round up into the year 10000 in Postgres, so that edge is refused too.
+  const ms = Date.parse(iso);
+  if (!(ms >= PG_TIME_MIN_MS && ms <= PG_TIME_MAX_MS)) return false;
+  return !(ms === PG_TIME_MAX_MS && /\.\d{7,}/.test(iso));
+};
+const time = () =>
+  z.iso.datetime({ offset: true }).refine(pgTimeInRange, { message: 'time_out_of_range' });
 const sha256 = () => z.string().regex(/^[0-9a-f]{64}$/);
 
 /** Text Postgres can store: no U+0000 and no lone UTF-16 surrogate. */
@@ -154,6 +176,28 @@ const DB_REASONS: readonly RowRefusalReason[] = [
   'slot_full',
   'bad_slot',
 ];
+
+/**
+ * M2-6, I-M2-9, rule 9 (M2-REV-14): a date-of-birth or age column, read on a column name made of lower-case words
+ * joined by `_` (see isDobOrAgeColumn). `dob` and `birth` anywhere; `age` or `ages` as a word (or with digits); age in
+ * years and years old with or without separators. `language`, `manager` or `stage` hold the letters but not the word.
+ */
+export const DOB_OR_AGE_COLUMN =
+  /dob|d_o_b|do_b|birth|(^|_)ages?(_|\d|$)|age_?(in_?)?years|years?_?old/;
+
+/**
+ * Whether a CSV header (browser) or a row key (api) names a date of birth or an age: the file or batch is then refused
+ * whole and the value is never read. One rule for both sides. The name is split into lower-case words first (camelCase,
+ * spaces, hyphens, dots and brackets all become `_`), so "Age in years", "ageInYears" and "D.O.B" are caught alike.
+ */
+export const isDobOrAgeColumn = (name: string): boolean =>
+  DOB_OR_AGE_COLUMN.test(
+    name
+      .trim()
+      .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_'),
+  );
 
 /** Unicode letters and marks, spaces and . ' - (§5); a leading letter, so no formula character (E23). */
 const FULL_NAME = /^\p{L}[\p{L}\p{M} .'-]*$/u;

@@ -22,6 +22,7 @@ import type {
   ResultsListResponse,
   ReviewQueueResponse,
 } from '@trace/shared/contracts/d1';
+import { pgTimeInRange } from '@trace/shared/contracts/m2';
 import { z } from 'zod';
 import {
   eq,
@@ -58,7 +59,8 @@ const TEST_CHUNK = 50;
  */
 export const QUEUE_ROUNDS = 50;
 
-const Iso = z.iso.datetime({ offset: true });
+/** A time Postgres stores (sec F3, M2-REV-12): a crafted cursor time is refused at decode, never a 5xx. */
+const Iso = z.iso.datetime({ offset: true }).refine(pgTimeInRange);
 
 /** The results cursor: the last row's key, exactly the keys public.results_page takes as p_after. */
 export const ResultsCursor = z.strictObject({

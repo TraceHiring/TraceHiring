@@ -3,12 +3,14 @@
 // number, and no schema object is shared between QualityCard, IntegrityCard, the rows and the quality-only list rows.
 // Every object schema is strict: an unknown key fails.
 import { z } from 'zod';
-import { pageCursor } from './contracts-m2.js';
+import { pageCursor, pgTimeInRange } from './contracts-m2.js';
 import { OrgRole } from './contracts-tenancy.js';
 
 // Small factories, so each schema gets its own node and the two result sides never share one.
 const uuid = () => z.uuid();
-const time = () => z.iso.datetime({ offset: true });
+// M2-REV-12 (CF-R-2): only datetimes Postgres stores as timestamptz.
+const time = () =>
+  z.iso.datetime({ offset: true }).refine(pgTimeInRange, { message: 'time_out_of_range' });
 const sha256 = () => z.string().regex(/^[0-9a-f]{64}$/);
 const posInt = () => z.int().min(1);
 const percent = () => z.int().min(0).max(100);

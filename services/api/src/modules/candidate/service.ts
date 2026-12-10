@@ -133,17 +133,22 @@ const DEADLOCK = '40P01';
 export const createCandidateService = (deps: CandidateDeps) => {
   const nowSec = () => sec(deps.now());
   const pastExpiry = (inv: { expiresAt: string }) => deps.now() > Date.parse(inv.expiresAt);
+  /** Whether SQL.markExpired is worth running: no session id, or a drive row (its grant is checked in SQL). */
+  const mayExpire = (inv: { sessionId: string | null; driveId: string | null }) =>
+    inv.sessionId === null || inv.driveId !== null;
 
   /**
    * Refuses a dead link for a new login, grant or lobby step (spec §4.1 `expired` row): a past `expires_at` before
-   * the session started is `link_expired`, and is written as `expired` only while no session id exists (L-32). A
-   * started or submitted invitation is never cut short (resume and receipt). The refusal is a FailAfterCommit, so
-   * the `expired` write commits (DB review r3 m-1); a plain throw would roll it back with the transaction.
+   * the session started is `link_expired`. It is written as `expired` while no session id exists (L-32), and for a
+   * drive row also with one once its grant passed and no sessions row exists (M2-REV-10: R3-3, R4-4, R5-48; the
+   * statement and the guard decide, a refusal is "not expired"). A started or submitted invitation is never cut short
+   * (resume and receipt). The refusal is a FailAfterCommit, so the `expired` write commits (DB review r3 m-1); a plain
+   * throw would roll it back with the transaction.
    */
   const refuseDeadLink = async (s: OrgStore, inv: InvitationRow): Promise<void> => {
     refuseTerminal(inv);
     if (!isStarted(inv.status) && pastExpiry(inv)) {
-      if (inv.sessionId === null) await s.markExpired(inv.id);
+      if (mayExpire(inv)) await s.markExpired(inv.id);
       throw new FailAfterCommit('link_expired');
     }
   };
@@ -275,8 +280,8 @@ export const createCandidateService = (deps: CandidateDeps) => {
       await inOrg(found.orgId, async (s) => {
         if (
           BEFORE_START.includes(found.status) &&
-          found.sessionId === null &&
-          deps.now() > Date.parse(found.expiresAt) &&
+          mayExpire(found) &&
+          pastExpiry(found) &&
           (await s.markExpired(found.id))
         ) {
           state = 'expired';

@@ -151,7 +151,10 @@ export interface OrgStore {
   setSessionId(id: string, sessionId: string, grantExp?: string | null): Promise<boolean>;
   /** otp_verified -> started with the DO's start time; returns the stored start time, or null if nothing moved. */
   markStarted(id: string, sessionId: string, startedAt: string): Promise<string | null>;
-  /** Lazy expiry, only while no session id exists (L-32); returns whether a row changed. */
+  /**
+   * Lazy expiry before start: a row without a session id, or a drive row whose grant passed and that has no sessions
+   * row (R3-3, R4-4, R5-48; D1 rows keep L-32); returns whether a row changed.
+   */
   markExpired(id: string): Promise<boolean>;
   /**
    * M2 (R5-66 a, b): moves a drive row's `session_grant_exp` forward to `exp` in the grant's transaction, only for
@@ -203,8 +206,10 @@ export const SQL = {
   setSessionId:
     'update public.invitations set session_id = $3::uuid, session_grant_exp = $4::text::timestamptz where org_id = $1 and id = $2 and session_id is null returning id',
   markStarted: `update public.invitations set status = 'started', started_at = $4::text::timestamptz where org_id = $1 and id = $2 and session_id = $3::uuid and status = 'otp_verified' returning ${iso('started_at')} as started_at`,
+  // M2-REV-10 (R3-3, R4-4, R5-48): a drive row with a session id expires once its grant passed; the guard still refuses
+  // it while a sessions row exists (42501, mapped to "not expired" by markExpired below). D1 rows keep L-32.
   markExpired:
-    "update public.invitations set status = 'expired' where org_id = $1 and id = $2 and session_id is null and status in ('created', 'sent', 'otp_verified') returning id",
+    "update public.invitations set status = 'expired' where org_id = $1 and id = $2 and (session_id is null or (drive_id is not null and session_grant_exp < now())) and status in ('created', 'sent', 'otp_verified') returning id",
   moveGrantExp:
     "update public.invitations set session_grant_exp = $3::text::timestamptz where org_id = $1 and id = $2 and drive_id is not null and session_id is not null and status in ('otp_verified', 'started') and (session_grant_exp is null or session_grant_exp < $3::text::timestamptz) returning id",
   window: `select mode::text as mode, ${iso('nb')} as nb, ${iso('na')} as na, ${iso('lobby_opens_at')} as lobby_opens_at, ${iso('drive_end')} as drive_end, drive_status::text as drive_status, ${iso('deadline_at')} as deadline_at, self_reschedule_allowed, self_reschedules_used from private.invitation_window($1::uuid)`,
@@ -247,6 +252,8 @@ interface RawWindow {
 }
 
 const GUARD_PREFIX = 'TRACE_GUARD: ';
+/** invitations_guard's refusal while a session grant is live (R4-4): unexpired grant or an existing sessions row. */
+const LIVE_GRANT_GUARD = `${GUARD_PREFIX}a live session grant blocks this change`;
 
 /** A postgres.js error's SQLSTATE and message, read structurally (never logged). */
 export const pgError = (err: unknown): { code: string | null; message: string } => {
@@ -348,8 +355,18 @@ const orgStore = (tx: SqlTx, orgId: string): OrgStore => ({
     return r === undefined ? null : r.started_at;
   },
   async markExpired(id) {
-    const rows = await tx.query(SQL.markExpired, [orgId, id]);
-    return rows.length === 1;
+    // The guard refuses a drive row whose sessions row exists, which trace_api cannot read; that refusal means "not
+    // expired". It runs in a savepoint so the refusal neither aborts the request's transaction nor becomes a 500.
+    if (tx.savepoint === undefined) throw new Error('savepoint_required');
+    try {
+      return await tx.savepoint(
+        async (sp) => (await sp.query(SQL.markExpired, [orgId, id])).length === 1,
+      );
+    } catch (err) {
+      const { code, message } = pgError(err);
+      if (code === '42501' && message === LIVE_GRANT_GUARD) return false;
+      throw err;
+    }
   },
   async moveGrantExp(id, exp) {
     const rows = await tx.query(SQL.moveGrantExp, [orgId, id, exp]);

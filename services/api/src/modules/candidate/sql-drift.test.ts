@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest';
 import { ORG_KEY_SQL, sqlOrgKeys } from '../candidates/org-keys.js';
 import { createDriveBackend, DRIVE_INVITATIONS_SQL } from '../drives/backend.js';
 import { RECORD_SQL } from '../webhooks/ses.js';
-import type { ApiDb, SqlParam } from './api-db.js';
+import type { ApiDb, SqlParam, SqlTx } from './api-db.js';
 import snapshotText from './sql-statements.snapshot.json?raw';
 import { createSqlCandidateStore, SQL, type OrgStore } from './store.js';
 
@@ -106,13 +106,16 @@ type Recorded = { orgId: string | null; text: string; params: readonly SqlParam[
 const recordingDb = () => {
   const calls: Recorded[] = [];
   const db: ApiDb = {
-    withOrg: async (orgId, fn) =>
-      fn({
+    withOrg: async (orgId, fn) => {
+      const tx: SqlTx = {
         query: async <R extends object>(text: string, params: readonly SqlParam[] = []) => {
           calls.push({ orgId, text, params });
           return [] as R[];
         },
-      }),
+      };
+      // SQL.markExpired runs inside a savepoint (M2-REV-10); its statement is recorded like any other.
+      return fn({ ...tx, savepoint: (inner) => inner(tx) });
+    },
   };
   return { db, calls };
 };

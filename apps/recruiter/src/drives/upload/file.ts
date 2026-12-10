@@ -3,7 +3,7 @@
 // column (rule 9: ask the 18-or-older column instead) and a file over 5 MB or 5,000 rows. A row marked under 18 is
 // refused here as `minor` and never sent (rule 9, minimisation). What is left becomes rows in
 // the api's shape; a row the browser cannot use gets a reason and no value. The api checks everything again.
-import { InviteRow } from '@trace/shared/contracts/m2';
+import { InviteRow, isDobOrAgeColumn } from '@trace/shared/contracts/m2';
 import { parseCsv } from '../csv';
 import { parseSlotValue } from '../time';
 import { MAX_FILE_BYTES, MAX_ROWS } from './limits';
@@ -25,8 +25,6 @@ const COLUMNS = [
 ] as const;
 type Column = (typeof COLUMNS)[number];
 const ALIASES: Readonly<Record<string, Column>> = { e_mail: 'email' };
-
-const DOB_LIKE = /^(?:dob|d_o_b|age|age_years|years_old)$|birth/;
 
 const isSpreadsheetName = (name: string): boolean => /\.(?:xlsx|xlsm|xlsb|xls)$/i.test(name.trim());
 
@@ -87,7 +85,8 @@ function readRecords(all: string[][]): FileCheck {
   let width = header.length;
   while (width > 0 && (header[width - 1] ?? '').trim() === '') width -= 1;
   const names = header.slice(0, width).map(normalise);
-  if (names.some((name) => DOB_LIKE.test(name)))
+  // M2-REV-14: the api's rule (contracts-m2), read on the header as written, so "Age in years" gets this copy too.
+  if (header.slice(0, width).some((name) => isDobOrAgeColumn(name)))
     return { ok: false, refusal: 'date_of_birth_column' };
   const columns: Column[] = [];
   for (const name of names) {

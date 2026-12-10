@@ -15,11 +15,18 @@ import {
   type SesEventRecord,
   type SesEventSink,
 } from './ses.js';
-import { onSnsHost, stringToSign, type SnsEnvelope } from './sns.js';
+import {
+  CERT_CACHE_MAX,
+  CERT_FAIL_MAX,
+  CERT_FAIL_TTL_MS,
+  onSnsHost,
+  stringToSign,
+  type SnsEnvelope,
+} from './sns.js';
 
 const TOPIC = 'arn:aws:sns:ap-south-1:123456789012:trace-ses-events-dev';
 const CERT_URL =
-  'https://sns.ap-south-1.amazonaws.com/SimpleNotificationService-0000000000000000000000.pem';
+  'https://sns.ap-south-1.amazonaws.com/SimpleNotificationService-0123456789abcdef0123456789abcdef.pem';
 const ORG = 'a3000000-0000-4000-8000-000000000001';
 
 // ---- a synthetic certificate around a run-time RSA key ------------------------------------------------------------
@@ -125,7 +132,14 @@ const notification = (patch: Partial<SnsEnvelope> = {}) => ({
   ...patch,
 });
 
-const world = async (opts: { topic?: string } = {}) => {
+const world = async (
+  opts: {
+    topic?: string;
+    now?: () => number;
+    /** Answers a fetch before the defaults (throw to simulate a network failure); undefined falls through. */
+    serve?: (url: string, pem: string) => Response | undefined;
+  } = {},
+) => {
   const s = await signer();
   const fetched: string[] = [];
   const records: SesEventRecord[] = [];
@@ -133,6 +147,8 @@ const world = async (opts: { topic?: string } = {}) => {
   const fetchFake: typeof fetch = async (input) => {
     const url = String(input);
     fetched.push(url);
+    const served = opts.serve?.(url, s.pem);
+    if (served !== undefined) return served;
     if (url === CERT_URL) return new Response(s.pem, { status: 200 });
     if (url.startsWith('https://sns.ap-south-1.amazonaws.com/?Action=ConfirmSubscription')) {
       return new Response('<ConfirmSubscriptionResponse/>', { status: 200 });
@@ -148,7 +164,10 @@ const world = async (opts: { topic?: string } = {}) => {
     },
     close: async () => {},
   };
-  const app = createSesWebhookRoutes({ sns: { fetch: fetchFake }, sink: () => sink });
+  const app = createSesWebhookRoutes({
+    sns: { fetch: fetchFake, ...(opts.now === undefined ? {} : { now: opts.now }) },
+    sink: () => sink,
+  });
   const env = { SES_SNS_TOPIC_ARN: opts.topic ?? TOPIC } as unknown as Env;
   const post = async (body: unknown, headers: Record<string, string> = {}) => {
     const res = await app.request(
@@ -311,6 +330,172 @@ describe('POST /webhooks/ses (AT-M2-13)', () => {
       { SES_SNS_TOPIC_ARN: TOPIC } as unknown as Env,
     );
     expect(res.status).toBe(503);
+  });
+});
+
+describe('SNS hardening: no fetch for an unknown topic or path, failed fetches cached (M2-REV-13)', () => {
+  const certAt = (hex: string) =>
+    `https://sns.ap-south-1.amazonaws.com/SimpleNotificationService-${hex}.pem`;
+  /** A pinned-path certificate URL the SNS host answers 404 for (the fake serves only CERT_URL). */
+  const missing = (n: number) => certAt(n.toString(16).padStart(32, '0'));
+
+  it('an unknown topic is 403 before any certificate fetch (the topic is checked before verify)', async () => {
+    const w = await world();
+    const other = 'arn:aws:sns:ap-south-1:123456789012:someone-else';
+    const res = await w.post(await signed(w.s, notification({ TopicArn: other })));
+    expect(res.status).toBe(403);
+    expect(res.text).toBe('{"error":{"code":"forbidden"}}');
+    const unset = await world({ topic: '' });
+    expect((await unset.post(await signed(unset.s, notification()))).status).toBe(403);
+    expect([...w.fetched, ...unset.fetched]).toEqual([]);
+  });
+
+  it.each([
+    'https://sns.ap-south-1.amazonaws.com/x.pem',
+    'https://sns.ap-south-1.amazonaws.com/SimpleNotificationService-0123.pem',
+    certAt('0123456789ABCDEF0123456789ABCDEF'),
+    certAt(`${'0'.repeat(32)}0`),
+    `https://sns.ap-south-1.amazonaws.com/a${new URL(CERT_URL).pathname}`,
+    'https://sns.ap-south-1.amazonaws.com/SimpleNotificationService-0123456789abcdef0123456789abcdef.pem.pem',
+  ])(
+    'a certificate path other than SimpleNotificationService-<32 hex>.pem is 403 with no fetch: %s',
+    async (url) => {
+      const w = await world();
+      const res = await w.post(await signed(w.s, notification({ SigningCertURL: url })));
+      expect(res.status).toBe(403);
+      expect(w.fetched).toEqual([]);
+      expect(onSnsHost(url, true)).toBe(false);
+    },
+  );
+
+  it('a certificate URL that failed is fetched once within the negative-cache TTL, then again', async () => {
+    let t = Date.parse('2026-10-17T08:00:00.000Z');
+    const w = await world({ now: () => t });
+    const body = await signed(w.s, notification({ SigningCertURL: missing(1) }));
+    expect((await w.post(body)).status).toBe(403);
+    expect((await w.post(body)).status).toBe(403);
+    t += CERT_FAIL_TTL_MS - 1;
+    expect((await w.post(body)).status).toBe(403);
+    expect(w.fetched).toEqual([missing(1)]);
+    t += 2;
+    expect((await w.post(body)).status).toBe(403);
+    expect(w.fetched).toEqual([missing(1), missing(1)]);
+    // A good certificate is still fetched and verified (the negative cache is per URL).
+    expect((await w.post(await signed(w.s, notification()))).status).toBe(200);
+  });
+
+  it.each([
+    ['an explicit :443', CERT_URL.replace('.com/', '.com:443/')],
+    [
+      'an upper-case scheme and host',
+      CERT_URL.replace('https://sns.ap-south-1', 'HTTPS://SNS.AP-SOUTH-1'),
+    ],
+    ['a dot segment', CERT_URL.replace('.com/', '.com/a/../')],
+    ['a tab the URL parser strips', CERT_URL.replace('Simple', 'Sim	ple')],
+  ])(
+    '%s is the same certificate: verified, and no second fetch (sec F1)',
+    async (_name, variant) => {
+      const w = await world();
+      expect((await w.post(await signed(w.s, notification()))).status).toBe(200);
+      const res = await w.post(
+        await signed(w.s, notification({ MessageId: 'sns-variant', SigningCertURL: variant })),
+      );
+      expect(res.status).toBe(200);
+      expect(w.fetched).toEqual([CERT_URL]);
+    },
+  );
+
+  it('a failing variant of a URL shares its negative-cache entry (one fetch)', async () => {
+    const w = await world({ now: () => Date.parse('2026-10-17T08:00:00.000Z') });
+    const url = missing(7);
+    await w.post(await signed(w.s, notification({ SigningCertURL: url })));
+    await w.post(
+      await signed(w.s, notification({ SigningCertURL: url.replace('.com/', '.com:443/') })),
+    );
+    expect(w.fetched).toEqual([url]);
+  });
+
+  it('the certificate cache holds at most CERT_CACHE_MAX keys; the oldest is fetched again', async () => {
+    const w = await world({
+      now: () => Date.parse('2026-10-17T08:00:00.000Z'),
+      serve: (url, pem) => (url === CERT_URL ? undefined : new Response(pem, { status: 200 })),
+    });
+    const post = async (n: number) =>
+      w.post(
+        await signed(
+          w.s,
+          notification({ MessageId: `sns-c${String(n)}`, SigningCertURL: missing(n) }),
+        ),
+      );
+    for (let n = 1; n <= CERT_CACHE_MAX + 1; n += 1) {
+      expect((await post(n)).status).toBe(200);
+    }
+    expect(w.fetched).toHaveLength(CERT_CACHE_MAX + 1);
+    expect((await post(CERT_CACHE_MAX + 1)).status).toBe(200);
+    expect(w.fetched).toHaveLength(CERT_CACHE_MAX + 1);
+    expect((await post(1)).status).toBe(200);
+    expect(w.fetched).toHaveLength(CERT_CACHE_MAX + 2);
+    expect(CERT_CACHE_MAX).toBeLessThanOrEqual(8);
+  });
+
+  it.each([
+    [
+      'a thrown fetch (network)',
+      () => {
+        throw new TypeError('network down');
+      },
+    ],
+    ['a 500', () => new Response('x', { status: 500 })],
+    ['a 503', () => new Response('x', { status: 503 })],
+    ['a 429', () => new Response('x', { status: 429 })],
+  ])(
+    '%s from the certificate host is 503 (SNS retries) and is not cached (sec F2)',
+    async (_name, fail) => {
+      let down = true;
+      const w = await world({
+        now: () => Date.parse('2026-10-17T08:00:00.000Z'),
+        serve: (url) => (down && url === CERT_URL ? fail() : undefined),
+      });
+      const body = await signed(w.s, notification());
+      const res = await w.post(body);
+      expect(res.status).toBe(503);
+      expect(res.text).toBe('{"error":{"code":"unavailable"}}');
+      expect(w.records).toEqual([]);
+      expect((await w.post(body)).status).toBe(503);
+      down = false;
+      expect((await w.post(body)).status).toBe(200);
+      expect(w.fetched).toEqual([CERT_URL, CERT_URL, CERT_URL]);
+    },
+  );
+
+  it('a 404, a bad PEM and a bad signature stay 403; the first two are cached (no refetch)', async () => {
+    const w = await world({
+      now: () => Date.parse('2026-10-17T08:00:00.000Z'),
+      serve: (url) =>
+        url === missing(9) ? new Response('not a certificate', { status: 200 }) : undefined,
+    });
+    for (const url of [missing(8), missing(9)]) {
+      const body = await signed(w.s, notification({ SigningCertURL: url }));
+      expect((await w.post(body)).status).toBe(403);
+      expect((await w.post(body)).status).toBe(403);
+    }
+    expect(w.fetched).toEqual([missing(8), missing(9)]);
+    const other = await signer();
+    expect((await w.post(await signed(other, notification()))).status).toBe(403);
+  });
+
+  it('the negative cache is bounded: the oldest failed URL is forgotten first', async () => {
+    const w = await world({ now: () => Date.parse('2026-10-17T08:00:00.000Z') });
+    for (let n = 1; n <= CERT_FAIL_MAX + 1; n += 1) {
+      await w.post(await signed(w.s, notification({ SigningCertURL: missing(n) })));
+    }
+    expect(w.fetched).toHaveLength(CERT_FAIL_MAX + 1);
+    // missing(1) was evicted when the cache was full; missing(CERT_FAIL_MAX + 1) is still cached.
+    await w.post(await signed(w.s, notification({ SigningCertURL: missing(CERT_FAIL_MAX + 1) })));
+    expect(w.fetched).toHaveLength(CERT_FAIL_MAX + 1);
+    await w.post(await signed(w.s, notification({ SigningCertURL: missing(1) })));
+    expect(w.fetched).toHaveLength(CERT_FAIL_MAX + 2);
+    expect(CERT_FAIL_TTL_MS).toBeLessThanOrEqual(5 * 60 * 1000);
   });
 });
 

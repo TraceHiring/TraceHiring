@@ -1,6 +1,7 @@
 // M0b contracts (specs/m0b-tenancy.md §4.5): operator script arguments, sign-in inputs, the rows the recruiter
 // shell reads, and the exact audit `details` keys per action. Every object schema is strict: an unknown key fails.
 import { z } from 'zod';
+import { pgTimeInRange } from './contracts-m2.js';
 
 export const OrgRole = z.enum(['org_owner', 'admin', 'recruiter', 'reviewer', 'hiring_manager']);
 export type OrgRole = z.infer<typeof OrgRole>;
@@ -235,7 +236,11 @@ export const AuditDetails = {
     .strict(),
   'membership.remove': z.object({ old_status: MembershipStatus }).strict(),
   'staff_grant.create': z
-    .object({ scope: z.enum(['support_read']), expires_at: z.iso.datetime({ offset: true }) })
+    .object({
+      scope: z.enum(['support_read']),
+      // sec F3 (M2-REV-12): only a time Postgres stores.
+      expires_at: z.iso.datetime({ offset: true }).refine(pgTimeInRange),
+    })
     .strict(),
   'staff_grant.revoke': empty,
   'auth.sign_in': z.object({ aal: Aal }).strict(),

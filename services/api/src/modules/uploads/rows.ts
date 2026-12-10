@@ -15,7 +15,12 @@ import {
   protectContact,
   type ContactKeys,
 } from '@trace/pii-crypto';
-import { IngestInviteDbRow, type RowRefusalReason } from '@trace/shared/contracts/m2';
+import {
+  IngestInviteDbRow,
+  isDobOrAgeColumn,
+  pgTimeInRange,
+  type RowRefusalReason,
+} from '@trace/shared/contracts/m2';
 import { z } from 'zod';
 import { randomBase64Url, sha256Hex } from '../candidate/encoding.js';
 
@@ -29,11 +34,10 @@ const ROW_KEYS = new Set([
   'slotStartsAt',
   'language',
 ]);
-/** M2-6, I-M2-9: a date-of-birth or age column is refused for the whole file, never read. */
-export const AGE_COLUMN = /dob|birth|(^|_)age(_|$)|age_?years|years_?old|^age/i;
 /** §5: Unicode letters, marks, spaces and . ' - with a leading letter (so never a formula character, E23). */
 const FULL_NAME = /^\p{L}[\p{L}\p{M} .'-]*$/u;
-const Iso = z.iso.datetime({ offset: true });
+/** A slot time Postgres stores (M2-REV-12): any other is the row's `bad_slot`, never a whole-batch 400. */
+const Iso = z.iso.datetime({ offset: true }).refine(pgTimeInRange);
 
 /** A row the api accepted, before encryption (plaintext lives only in this request). */
 export interface AcceptedRow {
@@ -139,7 +143,8 @@ export const checkRows = (rows: readonly unknown[]): RowCheck[] => {
     const n = rowNoOf(raw);
     if (seenRows.has(n)) throw new BadBatch();
     seenRows.add(n);
-    if (Object.keys(raw as Record<string, unknown>).some((k) => AGE_COLUMN.test(k))) {
+    // M2-6, I-M2-9: a date-of-birth or age key refuses the whole batch, never read (the browser's rule, M2-REV-14).
+    if (Object.keys(raw as Record<string, unknown>).some((k) => isDobOrAgeColumn(k))) {
       throw new BadBatch();
     }
   }
