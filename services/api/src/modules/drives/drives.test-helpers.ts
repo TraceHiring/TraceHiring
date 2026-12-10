@@ -320,6 +320,7 @@ export const driveHarness = async (opts: HarnessOptions = {}) => {
           inviteStatus: (i.invite_status as string | undefined) ?? 'planned',
           reminderStatus: (i.reminder_status as string | undefined) ?? null,
           rescheduleStatus: (i.reschedule_status as string | undefined) ?? null,
+          deliveryUncertain: i.delivery_uncertain === true,
         };
       });
   };

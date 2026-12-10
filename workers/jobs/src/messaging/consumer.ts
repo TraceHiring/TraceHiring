@@ -12,13 +12,16 @@
 //   5. invite / reschedule only: a fresh 256-bit link token; render (in memory).
 //   6. Wait for the (org, channel) send slot (≤ MAX_SEND_WAIT_MS; a longer wait books nothing and defers through the
 //      Queue, SEC-B3-2). A delivery enqueued longer than LEASE_BUDGET_MS ago acks as `claim_expiring` and rotates and
-//      sends nothing (checked here and again right before the send): the 15-minute reclaim owns it (DB-B3-3).
-//   7. invite / reschedule only: rotate_link_for_send with the token's SHA-256 under the claim, after the wait (only
-//      the latest link works, R2-4, R3-6). A refused rotation for a lost claim acks without a send.
+//      sends nothing (checked after the wait): the 15-minute reclaim owns it (DB-B3-3), at most seven times (M2-REV-4).
+//   7. invite / reschedule: rotate_link_for_send with the token's SHA-256 under the claim, after the wait (only the
+//      latest link works, R2-4, R3-6); a reminder: mark_send_started. Both mark the provider call under the claim, so a
+//      reclaim of a claim whose outcome was never recorded ends it failed `timeout` instead of sending it again
+//      (M2-REV-4). A refusal for a lost claim, or for a claim whose provider call already started (a redelivery),
+//      acks without a send; a closed invitation or a drive no longer scheduled (M2-REV-1) fails `invitation_closed`.
 //   8. Send with idempotency key `${idempotency_key}:${claim_id}` and the message id as outboundMessageId, then
 //      record_send. false (claim lost) acks. Once the provider accepted, nothing rotates
 //      or sends again for this claim: a record_send error is retried in process (RECORD_SEND_RETRY_MS), then acked as
-//      `record_send_lost` (B3-SR-3, DB-B3-2, SEC-B3-3).
+//      `record_send_lost` (B3-SR-3, DB-B3-2, SEC-B3-3), and the reclaim later ends the row failed `timeout`.
 // Failures go through record_send_failure with a code from its list: retry (Queue, with backoff) only when it returns
 // 'queued'; ack on 'failed' or null (lead decision f). A permanent error, or the row's own 8th recorded attempt, is final
 // (NEW-B3-1: rate deferrals use Queue deliveries but no attempt); a non-final failure on the Queue's last delivery is
@@ -148,8 +151,11 @@ export const sendErrorOf = (err: unknown): { code: SendErrorCode; permanent: boo
     case 'purpose_refused':
       return { code: 'provider_unavailable', permanent: true };
     case 'provider_bad_response':
-      // The provider may have sent it: never retried (a retry could send twice).
-      return { code: 'unknown', permanent: true };
+    case 'timeout':
+      // The provider may have sent it (a 2xx without a usable MessageId, or a network error, an abort or the timeout
+      // after dispatch; M2-REV-5): failed `timeout` ("may have been delivered") at once, no Queue retry and no second
+      // rotation; the recruiter resends. `unknown` stays for our own errors before any send.
+      return { code: 'timeout', permanent: true };
     default:
       // Every other code is a message the adapter refused before sending (our rendering).
       return { code: 'render_failed', permanent: true };
@@ -402,24 +408,34 @@ export const handleMessage = async (
   if (wait > 0) await deps.sleep(wait);
   if (leaseSpent('before_rotate')) return ack('claim_expiring');
 
-  // 7. invite / reschedule: rotate under the claim, so only the link about to be sent works.
-  if (token !== null) {
-    const hash = token.hash;
-    try {
+  // 7. invite / reschedule: rotate under the claim, so only the link about to be sent works; a reminder marks its
+  //    provider call instead. Either way the claim now carries the mark (M2-REV-4): if this delivery records no outcome,
+  //    the reclaim ends the row failed `timeout` and never sends it again. No lease check follows the mark: a send that
+  //    is then skipped would leave a row failed with no email, while a late send is never repeated by a reclaim.
+  const step = token === null ? 'mark_send' : 'rotate';
+  try {
+    if (token === null) await db.run(orgId, (s) => s.markSendStarted(id, claimId));
+    else {
+      const hash = token.hash;
       await db.run(orgId, (s) => s.rotateLink(id, claimId, hash));
-    } catch (err) {
-      const kind = rotateErrorKind(err);
-      if (kind === 'claim_lost') {
-        log.info('messaging.claim_lost', { outboundId: id, step: 'rotate' });
-        return ack('claim_lost');
-      }
-      if (kind === 'invitation_closed') return fail('invitation_closed', true);
-      return dbError('rotate', err);
     }
+  } catch (err) {
+    const kind = rotateErrorKind(err);
+    if (kind === 'claim_lost') {
+      log.info('messaging.claim_lost', { outboundId: id, step });
+      return ack('claim_lost');
+    }
+    if (kind === 'invitation_closed') return fail('invitation_closed', true);
+    if (kind === 'send_started') {
+      // A redelivery of a claim whose provider call already started (fix round 1 of M2-REV-4): no second call and
+      // nothing recorded; the reclaim ends the row failed `timeout`.
+      log.warn('messaging.send_already_started', { outboundId: id, step, attempt });
+      return ack('send_already_started');
+    }
+    return dbError(step, err);
   }
 
-  // 8. Send, then record. The lease is checked once more right before the send (a slow rotation).
-  if (leaseSpent('before_send')) return ack('claim_expiring');
+  // 8. Send, then record.
   let result: SendResultV2;
   try {
     result = await deps.messaging.send({
@@ -474,11 +490,14 @@ export const outcomeBucket = (outcome: string): string => {
   if (outcome === 'sent') return 'sent';
   if (outcome.startsWith('failed_')) return 'failed';
   if (outcome.startsWith('retry_') || outcome === 'db_error') return 'retried';
+  // An email went out that the row could not record (fix round 1): with the R4-7 inputs, not with the lost claims.
+  if (outcome === 'claim_lost_after_send') return 'sentUnrecorded';
   if (outcome.startsWith('claim_lost')) return 'claimLost';
   if (outcome === 'claim_expiring') return 'claimExpiring';
   if (outcome === 'invalid') return 'invalid';
   if (outcome === 'in_flight') return 'inFlight';
   if (outcome === 'failure_unrecorded') return 'unrecorded';
+  if (outcome === 'send_already_started') return 'sendStarted';
   if (outcome === 'rate_deferred' || outcome === 'deferred_to_reclaim') return 'deferred';
   // R4-7's duplicate-send input: a send the provider accepted that could not be recorded.
   if (outcome === 'record_send_lost') return 'recordSendLost';
@@ -524,7 +543,11 @@ export const createMessagesConsumer =
         try {
           outcome = await settleOne(raw, deps);
         } catch {
-          // ack()/retry() threw: the platform redelivers an unsettled message.
+          // ack()/retry() threw (M2-REV-22). This is not rethrown: Cloudflare Queues acknowledges every message not
+          // settled explicitly once queue() resolves, so this one is not redelivered. Nothing is lost: the row is
+          // still `queued` (or already recorded), and the 15-minute reclaim retries it (up to about 15 minutes late,
+          // bounded by the reclaim cap, M2-REV-4). Rethrowing would only trade that delay for a failed invocation and a
+          // redelivery that, after an ack() that threw, finds the claim settled and acks as claim_lost.
           outcome = 'unsettled';
         }
         const bucket = outcomeBucket(outcome);

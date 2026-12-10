@@ -1,7 +1,7 @@
 // Test fakes for the messaging consumer and claim stage: an in-memory world that behaves like migration M2-c for the paths
 // the worker takes (claim compare-and-set on claim_id, rotate only for a queued invite/reschedule of an open invitation,
 // record_send / record_send_failure / record_message_event with the status ranks and the unmatched reconcile, the
-// 15-minute reclaim, attempts capped at 8), real contact ciphertexts made with a DevKeyManager key (pii-crypto), a
+// 15-minute reclaim bounded as lead decision g (the send_claim_id mark, reclaims capped at 8), attempts capped at 8), real contact ciphertexts made with a DevKeyManager key (pii-crypto), a
 // scripted sender and a capturing logger. Synthetic data only: names and addresses are built here, never real.
 import { createLogger, type Logger } from '@trace/shared/log';
 import { encryptField } from '@trace/pii-crypto';
@@ -56,7 +56,12 @@ export interface FakeMessage {
   claimId: string | null;
   queuedAt: number | null;
   attempts: number;
-  lastErrorCode: SendErrorCode | null;
+  /** Stale finds of the 15-minute reclaim (M2-REV-4, capped at 8). */
+  reclaims: number;
+  /** The claim whose provider call may have started (rotate / mark_send_started), until record_send_failure clears it. */
+  sendClaimId: string | null;
+  /** record_send_failure's codes, plus `reclaim_exhausted`, which only the claim sets. */
+  lastErrorCode: SendErrorCode | 'reclaim_exhausted' | null;
   provider: string | null;
   providerMessageId: string | null;
 }
@@ -69,7 +74,7 @@ export interface FakeInvitation {
   linkTokenHash: string;
   language: string;
   driveMode: 'scheduled' | 'open_window';
-  /** drives.status (M2-REV-1); scheduled unless a test changes it. */
+  /** drives.status as the send context, rotate and mark read it (M2-REV-1); scheduled unless a test changes it. */
   driveStatus: 'draft' | 'scheduled' | 'closed' | 'cancelled';
   slotStartsAt: number | null;
   deadlineAt: number;
@@ -210,6 +215,8 @@ export const plan = (
     claimId: null,
     queuedAt: null,
     attempts: 0,
+    reclaims: 0,
+    sendClaimId: null,
     lastErrorCode: null,
     provider: null,
     providerMessageId: null,
@@ -219,7 +226,12 @@ export const plan = (
   return m;
 };
 
-/** claim_due_messages as M2-c: planned rows due, plus queued rows older than 15 min, attempts < 8; a new claim each. */
+/**
+ * claim_due_messages as M2-c: planned rows due, plus queued rows older than 15 min, attempts < 8; a new claim each. A
+ * stale queued row (lead decision g, M2-REV-4) whose claim may have reached the provider (sendClaimId) ends failed
+ * `timeout`, its 8th stale find ends it failed `reclaim_exhausted`, any other gets a new claim and reclaims + 1. Only the rows left
+ * queued are returned.
+ */
 export const claimDue = (
   w: FakeWorld,
   limit: number,
@@ -233,13 +245,25 @@ export const claimDue = (
     )
     .sort((a, b) => a.scheduledFor - b.scheduledFor || a.id.localeCompare(b.id))
     .slice(0, limit);
-  return due.map((m) => {
+  const out: { org_id: string; id: string; claim_id: string; reclaimed: boolean }[] = [];
+  for (const m of due) {
     const reclaimed = m.status === 'queued';
+    if (reclaimed) {
+      const maybeSent = m.sendClaimId !== null && m.sendClaimId === m.claimId;
+      const exhausted = m.reclaims + 1 >= 8;
+      m.reclaims = Math.min(m.reclaims + 1, 8);
+      if (maybeSent || exhausted) {
+        m.status = 'failed';
+        m.lastErrorCode = maybeSent ? 'timeout' : 'reclaim_exhausted';
+        continue;
+      }
+    }
     m.status = 'queued';
     m.queuedAt = w.now;
     m.claimId = nextId();
-    return { org_id: m.orgId, id: m.id, claim_id: m.claimId, reclaimed };
-  });
+    out.push({ org_id: m.orgId, id: m.id, claim_id: m.claimId, reclaimed });
+  }
+  return out;
 };
 
 /** Claims one message now and returns its queue body. */
@@ -283,6 +307,10 @@ const applyEvent = (w: FakeWorld, m: FakeMessage, e: MessageEventInput): string 
 
 const guardError = (text: string): Error =>
   Object.assign(new Error(`TRACE_GUARD: ${text}`), { code: '42501' });
+
+/** M2-REV-19: the 12-minute database-clock lease of rotate_link_for_send and mark_send_started. */
+const leaseExpired = (w: FakeWorld, m: FakeMessage): boolean =>
+  m.queuedAt !== null && m.queuedAt < w.now - 12 * 60_000;
 
 const take = (w: FakeWorld, name: string): void => {
   w.calls.push(name);
@@ -344,19 +372,43 @@ export const fakeStore = (w: FakeWorld, orgId: string): MessagingStore => ({
     ) {
       throw guardError('message not claimed');
     }
+    if (leaseExpired(w, m)) throw guardError('claim lease expired');
     const inv = w.invitations.get(m.invitationId)!;
     if (!['created', 'sent', 'otp_verified'].includes(inv.status))
       throw guardError('invitation_closed');
+    if (inv.driveStatus !== 'scheduled') throw guardError('invitation_closed');
+    if (m.sendClaimId === claimId) throw guardError('send already started');
     if (!/^[0-9a-f]{64}$/.test(hash))
       throw Object.assign(new Error('TRACE_BAD_INPUT'), { code: '22023' });
     inv.linkTokenHash = hash;
     inv.tokenVersion += 1;
+    m.sendClaimId = claimId;
     return inv.tokenVersion;
+  },
+  markSendStarted: async (messageId, claimId) => {
+    take(w, 'mark_send');
+    const m = w.messages.get(messageId);
+    if (m === undefined || m.orgId !== orgId || m.status !== 'queued' || m.claimId !== claimId) {
+      throw guardError('message not claimed');
+    }
+    if (leaseExpired(w, m)) throw guardError('claim lease expired');
+    if (w.invitations.get(m.invitationId)!.driveStatus !== 'scheduled')
+      throw guardError('invitation_closed');
+    if (m.sendClaimId === claimId) throw guardError('send already started');
+    m.sendClaimId = claimId;
   },
   recordSend: async (messageId, claimId, provider, providerMessageId) => {
     take(w, 'record_send');
     const m = w.messages.get(messageId);
-    if (m === undefined || m.orgId !== orgId || m.status !== 'queued' || m.claimId !== claimId)
+    // Fix round 1 (M2-REV-4): also a row the reclaim failed `timeout` while this claim's marked call ran.
+    const lateTimeout =
+      m?.status === 'failed' && m.lastErrorCode === 'timeout' && m.sendClaimId === claimId;
+    if (
+      m === undefined ||
+      m.orgId !== orgId ||
+      (m.status !== 'queued' && !lateTimeout) ||
+      m.claimId !== claimId
+    )
       return false;
     m.status = 'sent';
     m.provider = provider;
@@ -383,6 +435,7 @@ export const fakeStore = (w: FakeWorld, orgId: string): MessagingStore => ({
     m.status = final || m.attempts + 1 >= 8 ? 'failed' : 'queued';
     m.attempts = Math.min(m.attempts + 1, 8);
     m.lastErrorCode = code;
+    m.sendClaimId = null;
     return m.status as 'queued' | 'failed';
   },
   recordEvent: async (e) => {

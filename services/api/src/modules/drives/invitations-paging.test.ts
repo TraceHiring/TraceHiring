@@ -137,6 +137,20 @@ describe('drive invitation list pages (AT-M2-29)', () => {
     const h = await driveHarness();
     expect((await h.call('GET', listPath())).status).toBe(404);
   });
+
+  it('carries deliveryUncertain per row: true only where drive_invitations says the last link may have gone out', async () => {
+    const h = await driveHarness();
+    h.seedDrive();
+    const [plain] = seedInvitations(h, 1);
+    const [unsure] = seedInvitations(h, 1, { invite_status: 'failed', delivery_uncertain: true });
+    const page = DriveInvitationPage.parse((await h.call('GET', listPath())).json);
+    const byId = new Map(page.invitations.map((r) => [r.invitationId, r]));
+    expect(byId.get(String(plain))?.deliveryUncertain).toBe(false);
+    expect(byId.get(String(unsure))).toMatchObject({
+      deliveryUncertain: true,
+      delivery: { invite: 'failed' },
+    });
+  });
 });
 
 describe('drive invitation actions', () => {

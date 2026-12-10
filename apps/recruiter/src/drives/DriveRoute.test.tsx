@@ -612,6 +612,45 @@ describe('per-invitation actions (one row at a time)', () => {
     expect(rowOf(mounted, 'Candidate 2').textContent).toContain(`Invite: ${DELIVERY_LABEL.queued}`);
   });
 
+  it('a row whose last invite may have been delivered says so, and Resend asks first (sec F2)', async () => {
+    const unsure = invitation(2, {
+      status: 'created',
+      delivery: { invite: 'failed', reminder: null, reschedule: null },
+      deliveryUncertain: true,
+    });
+    const { api, calls } = driveApi({
+      drive: D({ status: 'scheduled' }),
+      invitations: { invitations: [invitation(1), unsure], nextCursor: null },
+      also: (call) =>
+        call.path.endsWith('/resend')
+          ? {
+              body: invitation(2, {
+                status: 'created',
+                delivery: { invite: 'planned', reminder: null, reschedule: null },
+              }),
+            }
+          : undefined,
+    });
+    mounted = await mountDrive(api);
+    expect(rowOf(mounted, 'Candidate 2').textContent).toContain(
+      'May have been delivered: a resend replaces the earlier link',
+    );
+    expect(rowOf(mounted, 'Candidate 1').textContent).not.toContain('May have been delivered');
+    await press(mounted, 'Candidate 2', 'Resend invite');
+    expect(posts(calls)).toEqual([]);
+    expect(mounted.text()).toContain('The last invite to Candidate 2 may have been delivered.');
+    await mounted.click(mounted.button('Keep the earlier link'));
+    expect(posts(calls)).toEqual([]);
+    await press(mounted, 'Candidate 2', 'Resend invite');
+    await mounted.click(mounted.button('Yes, resend'));
+    expect(posts(calls)).toHaveLength(1);
+    expect(lastPost(calls)?.path).toBe(
+      `/drives/${DRIVE}/invitations/${invitation(2).invitationId}/resend`,
+    );
+    expect(mounted.text()).toContain('A new invite is queued.');
+    expect(rowOf(mounted, 'Candidate 2').textContent).not.toContain('May have been delivered');
+  });
+
   it('Revoke asks again for that one row, then revokes only it', async () => {
     const { api, calls } = driveApi({
       drive: D({ status: 'scheduled' }),

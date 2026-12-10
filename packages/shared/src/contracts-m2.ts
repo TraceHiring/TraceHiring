@@ -253,6 +253,11 @@ export const InvitationRow = z.strictObject({
     reminder: MessageStatus.nullable(),
     reschedule: MessageStatus.nullable(),
   }),
+  /**
+   * The latest link-carrying message (invite or reschedule) failed `timeout`: it may have been delivered and its link
+   * may work, so a resend replaces that link (sec F2 of the M2 fix review). No other detail of the failure is exposed.
+   */
+  deliveryUncertain: z.boolean(),
 });
 export type InvitationRow = z.infer<typeof InvitationRow>;
 
