@@ -473,7 +473,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(78);
+select plan(80);
 -- Fixtures: ta = a 10x version (A1); drive ds (scheduled mode, slot s1 at +48 h with room for 40). Invitations i1 to i4
 -- (candidates c1 to c4); their invites are claimed at now(), their reminders are not due during the test.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
@@ -650,6 +650,8 @@ select is(pg_temp.rsend('i12', 'pm-late-12', gen_random_uuid()), 'false', 'M2-RE
 select is(pg_temp.rsend('i13', 'pm-late-13'), 'false', 'M2-REV-4: not for a row failed with another code');
 select is(pg_temp.rsend('i14', 'pm-late-14'), 'false', 'M2-REV-4: not for a timeout the consumer recorded itself (no mark left)');
 select matches(pg_temp.try(format($$update public.outbound_messages set status = 'sent', provider = 'loadsim', provider_message_id = 'pm-x13' where id = %L$$, pg_temp.msg('i13'))), '^42501 TRACE_GUARD: message status moves forward only', 'M2-REV-4: the guard allows failed -> sent only for a marked timeout');
+select matches(pg_temp.try(format($$update public.outbound_messages set status = 'sent', provider = 'loadsim', provider_message_id = 'pm-x14' where id = %L$$, pg_temp.msg('i14'))), '^42501 TRACE_GUARD: message status moves forward only', 'M2-REV-4 fix round 2: nor for a timeout with no mark (a null send_claim_id)');
+select matches(pg_temp.try(format($$update public.outbound_messages set status = 'sent', claim_id = null, provider = 'loadsim', provider_message_id = 'pm-x12' where id = %L$$, pg_temp.msg('i12'))), '^42501 TRACE_GUARD: message status moves forward only', 'M2-REV-4 fix round 2: nor when the update drops the claim');
 select is(pg_temp.st('i12') || '|' || pg_temp.st('i13'), 'failed|timeout|1|0|failed|bad_recipient|0|1', 'M2-REV-4: the refused rows are unchanged');
 
 -- ===== M2-REV-4 fix round 1 (db F4): marked and exhausted at once; the worker path's timeout is audited =====

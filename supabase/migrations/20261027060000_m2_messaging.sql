@@ -179,11 +179,11 @@ begin
       raise exception 'TRACE_GUARD: only a planned message is cancelled' using errcode = '42501';
     end if;
     -- Fix round 1 (M2-REV-4): the one move back, failed -> sent, for a row the reclaim failed `timeout` while its
-    -- marked provider call was still running (record_send under that same claim).
+    -- marked provider call was still running (record_send under that same claim). A null claim or mark is no match.
     if new.status <> 'cancelled'
       and private.message_status_rank(new.status) <= private.message_status_rank(old.status)
-      and not (old.status = 'failed' and old.last_error_code = 'timeout' and old.send_claim_id = old.claim_id
-               and new.status = 'sent' and new.claim_id = old.claim_id and new.provider_message_id is not null) then
+      and not coalesce(old.status = 'failed' and old.last_error_code = 'timeout' and old.send_claim_id = old.claim_id
+               and new.status = 'sent' and new.claim_id = old.claim_id and new.provider_message_id is not null, false) then
       raise exception 'TRACE_GUARD: message status moves forward only' using errcode = '42501';
     end if;
   end if;
