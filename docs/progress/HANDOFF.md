@@ -7,7 +7,7 @@ weekly limit about 74% (resets 2026-12-12 00:30 IST). Side session started by th
 - Full serial `pnpm verify` on `861bbf4`: **exit 0**. rls 4,837 assertions (floor 4,837), catalog 153; scripts 2,962 passed.
 - `scripts/test-concurrency-local.mjs` run on its own: exit 0, 9 scenarios OK, including `opposite reschedules at once`
   (the M2-FIX-N1 gate, now deterministic) and `phone duplicate across two uploads`.
-- Linux CI on TraceHiring/TraceHiring#16: run 48491814113 on `861bbf4`: migrations and security green; rls and static were still running at 12:31 IST.
+- Linux CI on TraceHiring/TraceHiring#16: run 48491814113 on `861bbf4`: **success** (static, rls, security and migrations; the e2e jobs skip by design).
 - `docs/reviews/M2.md` (on m2) has a FIX addendum: each M2-REV with its commits, the new findings, and every open item
   with an owner. Spec rows R6-1 to R6-11 are in `specs/m2-scheduling-invites.md` §1.9.
 
@@ -29,7 +29,7 @@ weekly limit about 74% (resets 2026-12-12 00:30 IST). Side session started by th
 - The Lows and their owners are in the addendum.
 
 ## Next step
-1. If the CI line above is not green: read the failed job (`gh run view 48491814113 -R TraceHiring/TraceHiring`), fix on
+1. CI is green, so nothing to fix. If a later push turns it red, fix on
    `m2/fix-merge` test first, then fast-forward `m2/integration` again.
 2. M2 FIX needs nothing else. M2 CLOSE stays blocked (M2.md conditions 2 and 3): D1 CLOSE and M1 CLOSE, re-timestamped
    migrations on a merged `main`, then the founder's go-ahead.
