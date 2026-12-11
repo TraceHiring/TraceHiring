@@ -14,7 +14,8 @@
   chain `data` key refusal) is strict at once.
 - L2 The contract key for the outage sum is `outageSecondsSum` (the rule-1 sweep refuses `/total/i`; do not loosen it).
   The database column keeps the spec's name `outage_seconds_total`.
-- L3 The link pool limit is **3** (§1.7 SEC2-6). `private.mirror_session` is not touched (§1.7 DB2-1).
+- L3 The link pool limit is **5**: Cloudflare refuses anything below 5, so §1.7 SEC2-6's 3 cannot be created (ADR-031
+  amendment 2). `private.mirror_session` is not touched (§1.7 DB2-1).
 - L4 `canonical-json.ts` already exists and accepts fractions: do not change its behaviour; enforce integers in the
   chain layer.
 - L5 Staging bindings are never committed before the founder sends the ids (F-M3a-4): they stay pending.
