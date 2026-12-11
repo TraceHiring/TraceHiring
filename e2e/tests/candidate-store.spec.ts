@@ -660,7 +660,7 @@ test.describe('candidate store on the real database (spec review r3a #1)', () =>
            update public.invitations set expires_at = created_at + interval '1 millisecond'
             where id = :'inv' and status in ('created', 'sent') and session_id is null;
            alter table public.invitations enable trigger invitations_audit;
-           alter table public.invitations enable trigger invitations_guard;
+           alter table public.invitations enable always trigger invitations_guard;
            select count(*) from public.invitations where id = :'inv' and expires_at < now();
            commit;`,
           { inv: x.invitationId },

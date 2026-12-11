@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { canonicalJson } from './canonical-json.js';
+import { SessionAuthorityMirror, SessionProgressMessage } from './contracts-candidate.js';
 import {
   ChainEntry,
   ChainTransitionData,
@@ -106,14 +107,33 @@ describe('ChainTransitionData: ids, counts, positions and DO times only (SEC-11)
     expect(okData({ seconds: value })).toBe(false);
     expect(okData({ servedBefore: value })).toBe(false);
   });
-  it('allows the names of the authority mirror, its outages and tails, and the progress message', () => {
-    for (const key of ['creditedSeconds', 'endedBy', 'delaySeconds', 'testVersionId', 'state']) {
-      expect(okData({ [key]: 1 }), key).toBe(true);
-    }
-    expect(okData({ amnesty: true })).toBe(true); // SR2-5
-    for (const key of ['outages', 'tails', 'authority', 'jobKind', 'v']) {
-      expect(okData({ [key]: 1 }), key).toBe(false);
-    }
+  // Stored chains are verified against this list: a name may be added, never renamed or removed.
+  const ALLOWED = [
+    'policyId creditedSeconds creditedResumes reloginCount amnestyRelogins streamCount outageCount outageSecondsSum',
+    'outagesNearThreshold pausedEditRefusals nonceMismatches clockRegressions chainHead chainLength lastEventSeq',
+    'suspendedAt tailWindowEnd from to seconds credited endedBy servedBefore sectionId sectionCreditSeconds streamId',
+    'events delaySeconds mirrorSeq kind sessionId orgId invitationId testVersionId rulesetVersionId consentId',
+    'receiptRef state startedAt deadlineAt amnesty',
+  ]
+    .join(' ')
+    .split(' ');
+  it.each(ALLOWED)('allows the name %s', (key) => {
+    expect(okData({ [key]: 1 })).toBe(true);
+  });
+  it('allows no other name of the mirror messages', () => {
+    const names = [
+      ...Object.keys(SessionAuthorityMirror.shape),
+      ...Object.keys(SessionAuthorityMirror.shape.outages.element.shape),
+      ...Object.keys(SessionAuthorityMirror.shape.tails.element.shape),
+      ...Object.keys(SessionProgressMessage.shape),
+    ];
+    expect([...new Set(names)].filter((key) => !okData({ [key]: 1 })).sort()).toEqual([
+      'authority',
+      'jobKind',
+      'outages',
+      'tails',
+      'v',
+    ]);
   });
   it('is an object of at most 20 keys', () => {
     const names = [

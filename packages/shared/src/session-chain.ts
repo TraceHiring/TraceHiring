@@ -3,13 +3,7 @@
 // transition's `data` holds ids, counts, positions and DO times only (SEC-11, rules 7 and 8).
 import { z } from 'zod';
 import { canonicalJson } from './canonical-json.js';
-import {
-  ClientEvent,
-  EvidenceEventLine,
-  SessionAuthorityMirror,
-  SessionProgressMessage,
-  SessionState,
-} from './contracts-candidate.js';
+import { ClientEvent, EvidenceEventLine, SessionState } from './contracts-candidate.js';
 import { sha256HexSync } from './sha256-sync.js';
 
 const Uuid = z.uuid();
@@ -18,16 +12,60 @@ const Position = z.int().min(1);
 const Sha256Hex = z.string().regex(/^[0-9a-f]{64}$/);
 
 /**
- * The names a transition's `data` may use: the single facts of the mirror messages (M3a §3.7), whose schemas already
- * hold ids, counts, positions and DO times only. An allow-list, because no list of refused names covers every way to
- * spell an address or a device. A new fact goes into those schemas first.
+ * The names a transition's `data` may use: ids, counts, positions and DO times. An allow-list, because no list of refused
+ * names covers every way to spell an address or a device. Stored chains are verified against it, so a name is only ever
+ * added here, never renamed or removed.
  */
 const DATA_KEYS: ReadonlySet<string> = new Set([
-  ...Object.keys(SessionAuthorityMirror.omit({ outages: true, tails: true }).shape),
-  ...Object.keys(SessionAuthorityMirror.shape.outages.element.shape),
-  ...Object.keys(SessionAuthorityMirror.shape.tails.element.shape),
-  ...Object.keys(SessionProgressMessage.omit({ v: true, jobKind: true, authority: true }).shape),
-  'amnesty', // SR2-5: the `relogin` transition's; the mirror counts them (`amnestyRelogins`)
+  // The session's counters and times (SessionAuthorityMirror)
+  ...[
+    'policyId',
+    'creditedSeconds',
+    'creditedResumes',
+    'reloginCount',
+    'amnestyRelogins',
+    'streamCount',
+  ],
+  ...[
+    'outageCount',
+    'outageSecondsSum',
+    'outagesNearThreshold',
+    'pausedEditRefusals',
+    'nonceMismatches',
+  ],
+  ...[
+    'clockRegressions',
+    'chainHead',
+    'chainLength',
+    'lastEventSeq',
+    'suspendedAt',
+    'tailWindowEnd',
+  ],
+  // One outage, one section's credit, one tail
+  ...[
+    'from',
+    'to',
+    'seconds',
+    'credited',
+    'endedBy',
+    'servedBefore',
+    'sectionId',
+    'sectionCreditSeconds',
+  ],
+  ...['streamId', 'events', 'delaySeconds'],
+  // The session's ids and state
+  ...[
+    'mirrorSeq',
+    'kind',
+    'sessionId',
+    'orgId',
+    'invitationId',
+    'testVersionId',
+    'rulesetVersionId',
+    'consentId',
+  ],
+  ...['receiptRef', 'state', 'startedAt', 'deadlineAt'],
+  'amnesty', // SR2-5: the `relogin` transition's
 ]);
 const DataKey = z.string().refine((key) => DATA_KEYS.has(key), { message: 'unknown_key' });
 /** The only strings are ids, times and fixed words, so no text, nonce, key, hash or address fits. */
