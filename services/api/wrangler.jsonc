@@ -5,6 +5,8 @@
 // API_DB Hyperdrive binding in env.staging (ADR-031 amendment 1; its config id is public, created by the founder
 // with scripts/ops/staging-worker-secrets.mjs on 2026-10-22); the local stack instead gets the
 // API_DB_URL secret on a loopback host (scripts/e2e-local.mjs). env.dev has no Hyperdrive binding.
+// M3a A-16, A-21: candidate_gateway_login and api_link_login will be the API_CANDIDATE_DB and API_LINK_DB bindings
+// after API_DB in env.staging; pending (scripts/lib/hyperdrive.mjs) until the founder sends their ids (F-M3a-4).
 // The Supabase URL and publishable key are public vars (L-10); empty here, the deploy sets them.
 // M1 R5-13: producer of the AI drafting and member invite queues (trace-authoring-<env>, trace-admin-<env>).
 // Deploy order: services/api first (the edge service binding targets it).

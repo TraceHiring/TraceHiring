@@ -554,7 +554,7 @@ describe('wranglerSnippets', () => {
       {
         worker: 'api',
         file: 'services/api/wrangler.jsonc',
-        line: `"hyperdrive": [{ "binding": "API_DB", "id": "${ids.API_DB}" }]`,
+        line: `"hyperdrive": [{ "binding": "API_DB", "id": "${ids.API_DB}" }, { "binding": "API_CANDIDATE_DB", "id": "${ids.API_CANDIDATE_DB}" }, { "binding": "API_LINK_DB", "id": "${ids.API_LINK_DB}" }]`,
       },
       {
         worker: 'jobs',
@@ -1020,6 +1020,8 @@ describe('main', () => {
       JOBS_AUTHORING_DB: idOf(4),
       JOBS_ADMIN_DB: idOf(5),
       JOBS_MESSAGING_DB: idOf(6),
+      API_CANDIDATE_DB: idOf(7),
+      API_LINK_DB: idOf(8),
     };
     for (const p of HYPERDRIVE_PLAN) {
       expect(text).toContain(

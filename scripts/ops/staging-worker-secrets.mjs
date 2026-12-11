@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// Operator script: the seven staging database login roles, the seven staging Hyperdrive configs that hold them, and
+// Operator script: the nine staging database login roles, the nine staging Hyperdrive configs that hold them, and
 // the one database-free api secret (specs/d1-demo-slice.md §3 "Roles", §7.1 secrets and the check-staging-secrets
 // allow-list, §8 DC-D7; ADR-031 amendment 1, d1 revision 4o; scripts/lib/hyperdrive.mjs). M1 R5-11 (DC-M1-6) added
-// jobs_authoring_login and jobs_admin_login; M2 R5-9 (specs/m2-scheduling-invites.md) adds jobs_messaging_login: a
-// run after M1 and M2 creates their three configs and rotates the D1 four.
+// jobs_authoring_login and jobs_admin_login; M2 R5-9 (specs/m2-scheduling-invites.md) adds jobs_messaging_login;
+// M3a A-16 and A-21 (specs/m3a-session-authority.md) add candidate_gateway_login and api_link_login: a run after the
+// M1, M2 and M3a migrations creates their five configs and rotates the D1 four.
 //   TRACE_OPERATOR_DB_URL=... node scripts/ops/staging-worker-secrets.mjs --env staging \
 //     --ca-certificate-id <id> [--sslmode verify-full|verify-ca] [--dry-run | --yes]
 // Why Hyperdrive: a Worker's own TLS client trusts only public roots, and Supabase Postgres presents a certificate
@@ -13,7 +14,7 @@
 // role (MT-14), caching disabled (a cached read would cross role and org scoping). The *_DB_URL secrets are retired
 // on staging; local dev keeps them (local hosts only).
 // Run by the founder on their own computer, AFTER the first staging deploy (the Workers must exist), with wrangler
-// logged in (OAuth `wrangler login`, or CLOUDFLARE_API_TOKEN). A re-run rotates: new passwords, then the same six
+// logged in (OAuth `wrangler login`, or CLOUDFLARE_API_TOKEN). A re-run rotates: new passwords, then the same
 // configs updated in place.
 //   1. Checks, before anything changes: --env staging only; --ca-certificate-id is a UUID; --sslmode is verify-full
 //      (default) or verify-ca, never require; TRACE_OPERATOR_DB_URL is the staging project's Supabase session pooler
@@ -25,7 +26,7 @@
 //      fallback "yes" in a non-interactive context), and the names it lists are kept for step 6; the Cloudflare
 //      token comes from `wrangler auth token --json` (stdout, never printed or put on a command line); then the
 //      account's Hyperdrive configs are listed, which proves the token, the account and Hyperdrive access.
-//   2. Generates six 32-byte hex passwords and a 32-byte hex media-link HMAC key (services/api importHmacKey takes
+//   2. Generates one 32-byte hex password per login and a 32-byte hex media-link HMAC key (services/api importHmacKey takes
 //      the string, at least 32 characters), in memory only.
 //   3. One psql transaction as postgres, SQL on stdin, ON_ERROR_STOP=1 (lib.mjs runSql): refuses (TR001) if a
 //      trace_* role is missing (migrations not applied); per login creates the role (`login noinherit`) or sets a new
@@ -61,13 +62,13 @@ import {
 } from '../lib/hyperdrive.mjs';
 import {
   DB_URL_ENV,
-  childEnvOf,
   describeFailure,
   isUuid,
   line,
   parseFlags,
   pgEnvOf,
   runSql,
+  runWrangler,
 } from './lib.mjs';
 
 const TAG = 'staging-worker-secrets';
@@ -128,10 +129,11 @@ export const PLAN = Object.freeze([
 /**
  * The database URL secrets retired on staging (ADR-031 amendment 1, d1 revision 4o): step 6 deletes each one the
  * Worker still holds, because check-staging-secrets refuses them. The two M1 twins (R5-11) and the M2 messaging
- * twin (R5-9) were never a staging secret; they are listed so that one set there by mistake is deleted the same way.
+ * twin (R5-9) were never a staging secret; nor are M3a's two (local-only twins of API_CANDIDATE_DB and API_LINK_DB).
+ * They are listed so that one set there by mistake is deleted the same way.
  */
 export const RETIRED_SECRETS = Object.freeze({
-  api: Object.freeze(['API_DB_URL']),
+  api: Object.freeze(['API_DB_URL', 'API_CANDIDATE_DB_URL', 'API_LINK_DB_URL']),
   jobs: Object.freeze([
     'JOBS_MIRROR_DB_URL',
     'JOBS_QUALITY_DB_URL',
@@ -370,7 +372,8 @@ export const LOGIN_TIMEOUTS = Object.freeze({
  */
 export function stagingLoginRolesSql({ passwords, salts }) {
   const logins = LOGIN_ROLES.map((r) => r.login);
-  const roles = LOGIN_ROLES.map((r) => r.role);
+  // Two logins may share a role (api_login and api_link_login: M3a A-21), so the guard counts each role once.
+  const roles = [...new Set(LOGIN_ROLES.map((r) => r.role))];
   const out = [
     'begin;',
     'do $trace$',
@@ -638,37 +641,9 @@ async function listConfigs(deps, token) {
 
 // --- wrangler -------------------------------------------------------------------------------------
 
-/**
- * Runs `pnpm exec wrangler <args>` in a Worker folder with the value (if any) on stdin. pnpm is a .cmd shim on
- * Windows, which Node starts only through a shell; the command line is built from constants (secret names from the
- * frozen PLAN and RETIRED_SECRETS), never from a value. Output is captured; only the token call reads it.
- */
-function wrangler(deps, dir, args, input) {
-  const cwd = join(deps.repoRoot ?? REPO_ROOT, dir);
-  const full = ['exec', 'wrangler', ...args];
-  // wrangler 4.149 writes its debug log (with request bodies, so a `secret put` value) to ~/.wrangler/logs
-  // unless told not to (cli.js shouldLogToDisk ~69710, WRANGLER_LOG ~69757, WRANGLER_LOG_SANITIZE ~25300).
-  const env = childEnvOf(deps.env);
-  delete env.WRANGLER_LOG;
-  env.WRANGLER_WRITE_LOGS = 'false';
-  env.WRANGLER_LOG_SANITIZE = 'true';
-  const opts = {
-    cwd,
-    input: input ?? '',
-    encoding: 'utf8',
-    env,
-    timeout: 120_000,
-    maxBuffer: 4 * 1024 * 1024,
-    windowsHide: true,
-  };
-  try {
-    return deps.platform === 'win32'
-      ? deps.spawnSync(['pnpm', ...full].join(' '), [], { ...opts, shell: true })
-      : deps.spawnSync('pnpm', full, { ...opts, shell: false });
-  } catch {
-    return { status: null, error: new Error('spawn failed'), stdout: '', stderr: '' };
-  }
-}
+/** lib.mjs runWrangler in a Worker folder; the secret names come from the frozen PLAN and RETIRED_SECRETS. */
+const wrangler = (deps, dir, args, input) =>
+  runWrangler(deps, join(deps.repoRoot ?? REPO_ROOT, dir), args, input);
 
 const failed = (r) => !r || r.error || r.status !== 0;
 
@@ -700,8 +675,8 @@ function planLines(target, cli) {
         `       ${workerOf(worker).workerName} (${workerOf(worker).dir}): ${names.join(', ')}`,
     ),
     '  Not touched: CANDIDATE_TOKEN_PRIVATE_JWK and trace-edge-staging (no secret).',
-    '  A re-run makes new passwords and updates the same six configs; between steps 1 and 2 the configs hold the',
-    '  old passwords for tens of seconds (six config updates in a row, each one tests the database connection).',
+    `  A re-run makes new passwords and updates the same ${HYPERDRIVE_PLAN.length} configs; between steps 1 and 2 the configs hold the`,
+    `  old passwords for tens of seconds (${HYPERDRIVE_PLAN.length} config updates in a row, each one tests the database connection).`,
   ];
 }
 
@@ -818,7 +793,7 @@ export async function main({ argv, deps = realScriptDeps() }) {
       // No SQLSTATE: the connection dropped, psql was killed or timed out. The commit may or may not have run.
       return fail(
         1,
-        `the database call ended without a SQL error (connection lost, psql exit or timeout), so the outcome is unknown: the login passwords may have changed, and then the six Hyperdrive configs (${configs.join(', ')}) are stale and MEDIA_LINK_HMAC_KEY is not set yet. Re-run with --yes (it sets new passwords and updates every config and the secret again)`,
+        `the database call ended without a SQL error (connection lost, psql exit or timeout), so the outcome is unknown: the login passwords may have changed, and then the ${configs.length} Hyperdrive configs (${configs.join(', ')}) are stale and MEDIA_LINK_HMAC_KEY is not set yet. Re-run with --yes (it sets new passwords and updates every config and the secret again)`,
       );
     }
     return fail(1, `${describeFailure(db)}; the transaction rolled back, nothing was changed`);
@@ -884,7 +859,7 @@ export async function main({ argv, deps = realScriptDeps() }) {
       if (failed(r)) {
         return fail(
           1,
-          `setting ${s.name} on ${w.workerName} failed (the six Hyperdrive configs are done). Fix the cause (wrangler whoami; a Worker whose latest version is not deployed) and re-run with --yes`,
+          `setting ${s.name} on ${w.workerName} failed (the Hyperdrive configs are done). Fix the cause (wrangler whoami; a Worker whose latest version is not deployed) and re-run with --yes`,
         );
       }
       say(`${TAG}: set ${s.name} on ${w.workerName}`);

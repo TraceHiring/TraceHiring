@@ -4,8 +4,8 @@
 // inherited). The edge holds no secret and no TRACE_ENV (L-10, L-11); every var is public.
 // M1 R5-10: the ITEM_MEDIA bucket (item images), read with get/head only (check-boundaries rule 11).
 // OPEN-13 (spec §11, C1a review SEC-2): the Workers Rate Limiting binding LINK_LIMITER caps the three link-token
-// routes (invite/resolve, otp/request, otp/verify) at 300 calls per 10 s per route key per Cloudflare location, a
-// database guard and never an integrity signal (rule 7). Its namespace_id is unique per env (a shared id would share
+// routes (invite/resolve, otp/request, otp/verify) at 1,000 calls per 10 s per route key per Cloudflare location
+// (M3a A-21 c; 300 before), a database guard and never an integrity signal (rule 7). Its namespace_id is unique per env (a shared id would share
 // counters). The top level binds nothing but VERSION (the `edge` test pool relies on it).
 // Deploy order: services/api, workers/jobs, then workers/edge (a service-binding target first).
 {
@@ -51,6 +51,9 @@
         "CANDIDATE_TOKEN_PUBLIC_JWK": "",
         "CANDIDATE_APP_ORIGIN": "http://localhost:5173",
         "MIRROR_TRANSPORT": "queue",
+        // M3a A-20: epoch seconds until which a forced re-login spends no credited resume; "0" is off. Only an
+        // emergency key rotation sets it, in the deploy (docs/infra/candidate-token-keys.md).
+        "RELOGIN_AMNESTY_UNTIL": "0",
       },
       "durable_objects": {
         "bindings": [
@@ -74,7 +77,7 @@
         {
           "name": "LINK_LIMITER",
           "namespace_id": "1101",
-          "simple": { "limit": 300, "period": 10 },
+          "simple": { "limit": 1000, "period": 10 },
         },
       ],
     },
@@ -86,6 +89,7 @@
         "CANDIDATE_TOKEN_PUBLIC_JWK": "",
         "CANDIDATE_APP_ORIGIN": "https://trace-candidate-staging.pages.dev",
         "MIRROR_TRANSPORT": "queue",
+        "RELOGIN_AMNESTY_UNTIL": "0",
       },
       "durable_objects": {
         "bindings": [
@@ -109,7 +113,7 @@
         {
           "name": "LINK_LIMITER",
           "namespace_id": "1102",
-          "simple": { "limit": 300, "period": 10 },
+          "simple": { "limit": 1000, "period": 10 },
         },
       ],
     },

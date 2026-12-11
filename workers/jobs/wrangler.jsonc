@@ -76,7 +76,8 @@
           {
             "queue": "trace-session-mirror-dev",
             "max_batch_size": 10,
-            "max_retries": 5,
+            // M3a A-24: 15 retries with backoff (about 115 min), so a Postgres outage does not reach the DLQ.
+            "max_retries": 15,
             "dead_letter_queue": "trace-session-mirror-dlq-dev",
           },
           // M1 R5-13: AI drafting and member provisioning, one job per message; queue() dispatches on the queue.
@@ -136,7 +137,7 @@
           {
             "queue": "trace-session-mirror-staging",
             "max_batch_size": 10,
-            "max_retries": 5,
+            "max_retries": 15,
             "dead_letter_queue": "trace-session-mirror-dlq-staging",
           },
           {
