@@ -157,7 +157,7 @@ select matches(pg_temp.try('truncate public.session_disconnects'), '^42501 permi
 select pg_temp.op();
 select matches(pg_temp.try('update public.session_disconnects set credited = false'), '^42501 permission denied', 'append-only: the owner cannot update (privilege revoked)');
 select matches(pg_temp.try('delete from public.session_disconnects'), '^42501 permission denied', 'append-only: the owner cannot delete');
-select matches(pg_temp.try('truncate public.session_disconnects'), '^42501 permission denied', 'append-only: the owner cannot truncate');
+select is(pg_temp.try('truncate public.session_disconnects'), 'P0001 TRACE_APPEND_ONLY', 'append-only: the owner cannot truncate (the trigger refuses it)');
 select is(pg_temp.try('update public.session_disconnects set seq = 9'), 'P0001 TRACE_APPEND_ONLY', 'append-only: the one column the owner keeps, for the foreign key checks, meets the trigger');
 select pg_temp.try('grant update, delete, truncate on public.session_disconnects to postgres');
 select is(pg_temp.try('update public.session_disconnects set credited = false'), 'P0001 TRACE_APPEND_ONLY', 'append-only: even with the privilege the trigger refuses an update');

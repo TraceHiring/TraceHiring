@@ -258,7 +258,9 @@ alter table public.session_disconnects enable always trigger session_disconnects
 
 -- Append-only for every role including the owner (the audit_log recipe). As D1 consents (NOTES D-3): the foreign key checks
 -- of sessions and tests run SELECT ... FOR KEY SHARE here as the owner, which needs UPDATE on one column, so the owner
--- keeps it on seq; any UPDATE still hits the trigger.
+-- keeps it on seq; any UPDATE still hits the trigger. It keeps TRUNCATE too, which the trigger refuses: without it
+-- TRUNCATE consents CASCADE would stop at this table with a permission error instead of at consents' own append-only
+-- trigger (rls_d1_consents).
 create function private.session_disconnects_append_only()
 returns trigger
 language plpgsql
@@ -276,7 +278,7 @@ create trigger session_disconnects_no_truncate before truncate on public.session
   for each statement execute function private.session_disconnects_append_only();
 alter table public.session_disconnects enable always trigger session_disconnects_append_only;
 alter table public.session_disconnects enable always trigger session_disconnects_no_truncate;
-revoke update, delete, truncate on public.session_disconnects from postgres;
+revoke update, delete on public.session_disconnects from postgres;
 grant update (seq) on public.session_disconnects to postgres;
 
 -- workspace_id, test_id, label and created_at are not granted: a supplied value fails loudly.
