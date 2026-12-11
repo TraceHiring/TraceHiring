@@ -7,6 +7,9 @@ const API = 'services/api/src';
 const GATEWAY = `${API}/modules/candidate-gateway`;
 const CANDIDATE = `${API}/modules/candidate`;
 
+/** A binding and its local-only connection-string twin. */
+const twins = (name: string): string[] => [name, `${name}_URL`];
+
 const importOf = (source: string): string => `import { x } from '${source}';\nexport { x };\n`;
 const crossings = (from: string, source: string): number =>
   boundaryMessages(from, importOf(source)).length;
@@ -27,11 +30,11 @@ describe('the two new database credentials are each read by one file', () => {
 
   it.each([
     ['API_CANDIDATE_DB', `${GATEWAY}/db.ts`],
-    ['API_CANDIDATE_DB_URL', `${GATEWAY}/db.ts`],
     ['API_LINK_DB', `${CANDIDATE}/candidate-rpc.ts`],
-    ['API_LINK_DB_URL', `${CANDIDATE}/candidate-rpc.ts`],
-  ])('%s: allowed in %s', (name, file) => {
-    for (const code of reads(name)) expect(count(file, code, RULE), code).toBe(0);
+  ])('%s and its URL: allowed in %s', (binding, file) => {
+    for (const name of twins(binding)) {
+      for (const code of reads(name)) expect(count(file, code, RULE), code).toBe(0);
+    }
   });
 
   it.each([
@@ -49,7 +52,7 @@ describe('the two new database credentials are each read by one file', () => {
     'packages/shared/src/index.ts',
     'apps/candidate/src/App.tsx',
   ])('API_CANDIDATE_DB and its URL: refused in %s', (file) => {
-    for (const name of ['API_CANDIDATE_DB', 'API_CANDIDATE_DB_URL']) {
+    for (const name of twins('API_CANDIDATE_DB')) {
       for (const code of reads(name)) expect(count(file, code, RULE), code).toBeGreaterThan(0);
     }
   });
@@ -63,7 +66,7 @@ describe('the two new database credentials are each read by one file', () => {
     `${API}/app.ts`,
     'workers/jobs/src/queue/stage-db.ts',
   ])('API_LINK_DB and its URL: refused in %s', (file) => {
-    for (const name of ['API_LINK_DB', 'API_LINK_DB_URL']) {
+    for (const name of twins('API_LINK_DB')) {
       for (const code of reads(name)) expect(count(file, code, RULE), code).toBeGreaterThan(0);
     }
   });
@@ -89,8 +92,10 @@ describe('the gateway holds no other credential', () => {
 
   it.each([
     'export const f = (env: any) => env.API_DB;',
-    "export const f = (env: any) => env['API_DB_URL'];",
-    'export const f = (env: any) => env.CANDIDATE_TOKEN_PRIVATE_JWK;',
+    `export const f = (env: any) => env['${twins('API_DB')[1]}'];`,
+    // the signer's key, under any name
+    'export const f = (env: any) => env.SOME_PRIVATE_KEY;',
+    "export type E = Pick<Env, 'CANDIDATE_TOKEN_PRIVATE'>;",
     "export type E = Pick<Env, 'API_DB'>;",
     // the whole Env
     'export const f = (env: Env) => env;',
@@ -118,14 +123,15 @@ describe('the gateway holds no other credential', () => {
   });
 
   it('db.ts may take its two names and nothing else', () => {
-    const ok =
-      "export const f = (env: Pick<Env, 'API_CANDIDATE_DB' | 'API_CANDIDATE_DB_URL'>) => env;";
-    expect(count(`${GATEWAY}/db.ts`, ok, RULE)).toBe(0);
-    expect(count(`${GATEWAY}/db.ts`, ok.replace("'API_CANDIDATE_DB' ", "'API_DB' "), RULE)).toBe(1);
+    const pick = (names: string[]): string =>
+      `export const f = (env: Pick<Env, '${names.join("' | '")}'>) => env;`;
+    const own = twins('API_CANDIDATE_DB');
+    expect(count(`${GATEWAY}/db.ts`, pick(own), RULE)).toBe(0);
+    expect(count(`${GATEWAY}/db.ts`, pick([...own, 'API_DB']), RULE)).toBe(1);
   });
 
   it('the same code outside the gateway is not its business', () => {
-    const code = 'export const f = (env: Env) => [env.API_DB, env.CANDIDATE_TOKEN_PRIVATE_JWK];';
+    const code = 'export const f = (env: Env) => [env.API_DB, env.SOME_PRIVATE_KEY];';
     expect(count(`${CANDIDATE}/service.ts`, code, RULE)).toBe(0);
     expect(count(`${GATEWAY}/index.test.ts`, code, RULE)).toBe(0);
   });

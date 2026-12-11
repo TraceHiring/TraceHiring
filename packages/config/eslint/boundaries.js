@@ -69,8 +69,14 @@ const elements = [
 /** Every element type except config: what a tooling config may never import. */
 const NOT_CONFIG = elements.map((e) => e.type).filter((type) => type !== 'config');
 
+/** Every element the candidate gateway may not import (m3a §4.4 (d)); its own files are allowed back by name. */
+const GATEWAY_ELEMENTS = new Set(['shared', 'workers-http', 'db-types']);
+const NOT_SHARED = elements.map((e) => e.type).filter((type) => !GATEWAY_ELEMENTS.has(type));
+
 /** Rule 1 (CLAUDE.md): the roots under which quality and integrity code must stay apart. */
 const RULE1_ROOTS = '{services/api/src/modules,workers/jobs/src}';
+
+const CANDIDATE_GATEWAY = 'services/api/src/modules/candidate-gateway';
 
 const CONFIG_EXT = '{,.{js,mjs,cjs,ts,mts,cts}}';
 
@@ -84,6 +90,15 @@ const files = [
   {
     category: 'integrity',
     pattern: [`${RULE1_ROOTS}/**/integrity/**`, 'services/api/src/modules/report-integrity/**'],
+  },
+  // M3a §4.4 (d) (specs/m3a-session-authority.md): the candidate gateway of services/api, its one public file, and the
+  // three files of modules/candidate it may import (the token verifier; ./gateway.js keeps the signer out by name).
+  { category: 'candidate-gateway', pattern: `${CANDIDATE_GATEWAY}/**` },
+  { category: 'candidate-gateway-entry', pattern: `${CANDIDATE_GATEWAY}/index{,.ts,.js}` },
+  { category: 'candidate-gateway-test', pattern: `${CANDIDATE_GATEWAY}/**/*.test{,.ts}` },
+  {
+    category: 'candidate-gateway-import',
+    pattern: 'services/api/src/modules/candidate/{token,encoding,errors}{,.ts,.js}',
   },
   // The recruiter app reads the rule table labels, so it may import @trace/band-engine (d1 §7.4, R-19).
   { category: 'recruiter-app', pattern: 'apps/recruiter/**' },
@@ -130,6 +145,43 @@ const rule1 = (side) => [
   },
 ];
 
+/**
+ * M3a §4.4 (d): services/api files import the candidate gateway only through its index file; the gateway's own code
+ * imports its own files, three named files of modules/candidate and shared packages, so no neutral file can bridge it
+ * to another login or to the signer. Its tests may import any api file.
+ */
+const candidateGateway = [
+  {
+    from: element('api'),
+    disallow: { to: fileIn('candidate-gateway') },
+    message: 'Import the candidate gateway through its index file only (m3a §4.4 (d)).',
+  },
+  {
+    from: element('api'),
+    allow: { to: fileIn('candidate-gateway-entry'), dependency: internal },
+  },
+  {
+    from: fileIn('candidate-gateway'),
+    disallow: { to: element(NOT_SHARED) },
+    message: 'The candidate gateway imports only its own files and shared packages (m3a §4.4 (d)).',
+  },
+  {
+    from: fileIn('candidate-gateway-test'),
+    allow: { to: element('api'), dependency: internal },
+  },
+  {
+    from: fileIn('candidate-gateway'),
+    allow: {
+      to: fileIn('candidate-gateway'),
+      dependency: internal,
+    },
+  },
+  {
+    from: fileIn('candidate-gateway'),
+    allow: { to: fileIn('candidate-gateway-import'), dependency: internal },
+  },
+];
+
 const policies = [
   // Files inside one element may import each other (checkInternals is on for rule 1).
   { allow: { dependency: internal } },
@@ -152,6 +204,8 @@ const policies = [
   { from: element(['api', 'jobs']), allow: { to: element('pii-crypto') } },
   // shared, db-types, band-engine, e2e, config, scripts and supabase import no other element.
   // Nothing allows importing an app, a Worker or a service.
+  // Before rule 1, so that rule 1 wins inside services/api.
+  ...candidateGateway,
   ...rule1('quality'),
   ...rule1('integrity'),
   // Tooling configs may import only @trace/config and their own workspace's tooling files. Last, so it wins.
