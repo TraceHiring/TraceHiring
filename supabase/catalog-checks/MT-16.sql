@@ -16,10 +16,22 @@
 --   set_statement: a SET or RESET statement (at the start of the body or of a statement).
 --   request_guc: the body names a parameter of the request. family, such as request.jwt.claims.
 --   proconfig: the function carries a setting other than search_path = '' (a search_path that is not empty included).
+--   unscannable: the body holds a dollar-quoted, E'' or U& literal, which the comment stripper above cannot read: a quote
+--     inside one would hide what follows. Write a plain literal instead.
+--   policy_expression, check_expression, default_expression, view_expression: that expression of a relation in the
+--     closure calls set_config or dblink, or names pg_settings or a request. parameter, itself.
 --   And, whatever the closure:
 --   gateway_grant: candidate_gateway_login or trace_candidate_gateway holds a privilege of its own on a table, view,
 --     sequence, column or function of any schema. They reach data only as trace_candidate.
 --   api_set_role: trace_api can SET ROLE trace_candidate, so the api's own path could act as any candidate (A-17).
+--   candidate_set_role: any role but postgres, a superuser, trace_candidate_gateway and candidate_gateway_login is a
+--     member of trace_candidate, directly or not, whatever the options of the memberships.
+--   temp_privilege: PUBLIC or a role of ours may create temporary objects in this database. PostgreSQL looks for a type
+--     name in pg_temp first even when the search path is empty, so such a role could put its own function behind a type
+--     that a SECURITY DEFINER function names.
+--   schema_usage: trace_candidate has USAGE on a schema other than public, private and PostgreSQL's own.
+--   role_setting: a stored setting of the database, trace_candidate or a gateway role sets a request. parameter, role or
+--     session_authorization, so a session starts with claims or a role nobody verified.
 -- A quoted literal is kept in the body, so a word inside a message counts: reword the message. An exception needs a row,
 -- with its reason, in the allow-list below. A role that does not exist (the login, on a local stack) is ignored.
 -- The semicolon is written chr(59): no check file holds one (README rule 1).
@@ -59,7 +71,8 @@ scope_function as (
         )
       end,
       '"', ''
-    )) as src
+    )) as src,
+    case when l.lanname in ('c', 'internal') then '' else coalesce(pg_get_function_sqlbody(p.oid), p.prosrc) end as raw
   from pg_proc as p
   join scope_schema as n on n.oid = p.pronamespace
   join pg_language as l on l.oid = p.prolang
@@ -178,10 +191,37 @@ closure (kind, oid) as (
   join edge as e on e.from_kind = c.kind and e.from_oid = c.oid
 ),
 reached as (
-  select f.qualified_name, f.proconfig, f.src
+  select f.qualified_name, f.proconfig, f.src, f.raw
   from closure as c
   join scope_function as f on f.oid = c.oid
   where c.kind = 'f'
+),
+reached_relation as (
+  select r.oid, format('%I.%I', r.nspname, r.relname) as qualified_name, r.relkind
+  from closure as c
+  join scope_relation as r on r.oid = c.oid
+  where c.kind = 'r'
+),
+expression (branch, object, src) as (
+  select 'policy_expression'::text, r.qualified_name || ' ' || p.polname, e.src
+  from reached_relation as r
+  join pg_policy as p on p.polrelid = r.oid
+  cross join lateral (
+    values (pg_get_expr(p.polqual, p.polrelid)), (pg_get_expr(p.polwithcheck, p.polrelid))
+  ) as e (src)
+  union all
+  select 'check_expression', r.qualified_name || ' ' || c.conname, pg_get_constraintdef(c.oid)
+  from reached_relation as r
+  join pg_constraint as c on c.conrelid = r.oid and c.contype = 'c'
+  union all
+  select 'default_expression', r.qualified_name || '.' || t.attname, pg_get_expr(a.adbin, a.adrelid)
+  from reached_relation as r
+  join pg_attrdef as a on a.adrelid = r.oid
+  join pg_attribute as t on t.attrelid = a.adrelid and t.attnum = a.adnum
+  union all
+  select 'view_expression', r.qualified_name, pg_get_viewdef(r.oid)
+  from reached_relation as r
+  where r.relkind in ('v', 'm')
 ),
 finding (branch, object, detail) as (
   select 'dynamic_sql'::text, r.qualified_name, 'reachable by trace_candidate and runs dynamic SQL (execute or dblink)'::text
@@ -204,6 +244,32 @@ finding (branch, object, detail) as (
   from reached as r
   cross join lateral unnest(r.proconfig) as s (entry)
   where s.entry <> 'search_path=""'
+  union all
+  select 'unscannable', r.qualified_name, 'reachable by trace_candidate and holds a dollar-quoted, E or U& literal'
+  from reached as r
+  where r.raw ~ '\$([A-Za-z_][A-Za-z0-9_]*)?\$'
+    or r.raw ~ '\m[eE]'''
+    or r.raw ~ '\m[uU]&[''"]'
+  union all
+  select x.branch, x.object, 'in the reach of trace_candidate and sets a parameter or names a request. parameter'
+  from expression as x
+  where lower(replace(x.src, '"', '')) ~ '\m(set_config|pg_settings|dblink\w*)\M|(^|[^[:alnum:]_.])request\.'
+),
+-- The roles that reach the database on Trace's behalf.
+our_role as (
+  select r.oid, r.rolname
+  from pg_roles as r
+  where (
+      r.rolname like 'trace\_%'
+      or r.rolname like '%\_login'
+      or r.rolname in ('anon', 'authenticated', 'service_role', 'authenticator')
+    )
+    and not r.rolsuper
+),
+this_database as (
+  select d.oid, d.datdba, coalesce(d.datacl, acldefault('d', d.datdba)) as acl
+  from pg_database as d
+  where d.datname = current_database()
 ),
 -- The gateway's own grants, anywhere.
 gateway as (
@@ -244,3 +310,36 @@ select 'api_set_role'::text, 'trace_api'::text, 'can SET ROLE trace_candidate'::
 from pg_roles as a
 cross join candidate as k
 where a.rolname = 'trace_api' and pg_has_role(a.oid, k.oid, 'SET')
+union all
+select 'candidate_set_role'::text, r.rolname::text, 'is a member of trace_candidate, directly or through another role'::text
+from pg_roles as r
+cross join candidate as k
+where not r.rolsuper
+  and r.rolname not in ('postgres', 'trace_candidate', 'trace_candidate_gateway', 'candidate_gateway_login')
+  and pg_has_role(r.oid, k.oid, 'MEMBER')
+union all
+select 'temp_privilege'::text, r.rolname::text, 'may create temporary objects in this database'::text
+from our_role as r
+cross join this_database as d
+where r.oid <> d.datdba and has_database_privilege(r.oid, d.oid, 'TEMPORARY')
+union all
+select 'temp_privilege'::text, 'PUBLIC'::text, 'may create temporary objects in this database'::text
+from this_database as d
+cross join lateral aclexplode(d.acl) as a
+where a.grantee = 0 and a.privilege_type = 'TEMPORARY'
+union all
+select 'schema_usage'::text, n.nspname::text, 'trace_candidate has USAGE on it'::text
+from pg_namespace as n
+cross join candidate as k
+where n.nspname not in ('public', 'private', 'information_schema')
+  and n.nspname not like 'pg\_%'
+  and has_schema_privilege(k.oid, n.oid, 'USAGE')
+union all
+select 'role_setting'::text, coalesce(r.rolname::text, 'the database'), ('is stored with ' || split_part(c.entry, '=', 1))::text
+from pg_db_role_setting as s
+left join pg_roles as r on r.oid = s.setrole
+cross join this_database as d
+cross join lateral unnest(s.setconfig) as c (entry)
+where s.setdatabase in (0, d.oid)
+  and (s.setrole = 0 or r.rolname in ('trace_candidate', 'trace_candidate_gateway', 'candidate_gateway_login'))
+  and lower(c.entry) ~ '^(request\..*|role|session_authorization)='
