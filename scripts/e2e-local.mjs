@@ -51,8 +51,10 @@
 // the local Postgres and points ONLY the api and jobs Workers' database URLs at it: the role SQL, the operator scripts
 // and Playwright's own database reads keep the direct URL. Playwright runs only its m3a-chaos project
 // (tests/m3a-chaos-*.spec.ts, which every other run leaves out) with E2E_M3A_CHAOS=1 and the proxy's loopback control
-// URL in E2E_PG_FAULT_URL. The run also fails unless e2e/test-results/m3a-chaos.json, the project's JSON report, shows
-// a chaos test that passed and none that was skipped. Not together with --test-scheduled.
+// URL in E2E_PG_FAULT_URL; every other run blanks both variables. The run also fails unless
+// e2e/test-results/m3a-chaos.json, the project's JSON report, shows a passed test in each exit-gate spec
+// (CHAOS_GATE_SPECS) and no chaos test that was skipped or did not pass, and unless the proxy forwarded and then cut
+// Worker connections. Not together with --test-scheduled.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -96,7 +98,14 @@ export const CHAOS_PROJECT = 'm3a-chaos';
 /** That project's Playwright JSON report (e2e/playwright.config.ts writes it), read after the run. */
 export const CHAOS_REPORT = 'e2e/test-results/m3a-chaos.json';
 /** A chaos spec's file name in that report. */
-const CHAOS_FILE = /(?:^|\/)m3a-chaos-[^/]*\.spec\.ts$/;
+const CHAOS_FILE = /(?:^|\/)(m3a-chaos-[^/]*\.spec\.ts)$/;
+/** The two chaos specs the M3a exit gates name (specs/m3a-session-authority.md §9): each must run and pass. */
+export const CHAOS_GATE_SPECS = Object.freeze({
+  'm3a-chaos-network.spec.ts': 'AT-M3a-01',
+  'm3a-chaos-postgres.spec.ts': 'AT-M3a-13',
+});
+/** Blanks the chaos variables a developer's shell may hold: runInherit passes its own environment on. */
+export const CHAOS_ENV_OFF = Object.freeze({ E2E_M3A_CHAOS: '', E2E_PG_FAULT_URL: '' });
 /**
  * DC-M2-6: POST here (JSON body with `cron`) on the edge+jobs session's origin runs the jobs Worker's scheduled
  * handler; the plain /__scheduled route would reach the edge Worker only.
@@ -392,20 +401,23 @@ export function bulkMeasurementProblem(found, runStartMs) {
 
 /**
  * M3a A-25: why the chaos project's JSON report does not show a real chaos run of THIS invocation, or null when it
- * does: at least one test in a chaos spec passed as a plain test, and no chaos test was skipped (a skipped spec exits
- * Playwright green, and two exit gates hang on these files). Same arguments as bulkMeasurementProblem.
+ * does: each exit-gate spec (CHAOS_GATE_SPECS) has a test that passed as a plain test, and no chaos test was skipped or
+ * ended any other way (a skipped or flaky test exits Playwright green). Same arguments as bulkMeasurementProblem.
  */
 export function chaosReportProblem(found, runStartMs) {
   if (found === null) return `Playwright wrote no ${CHAOS_REPORT}`;
   if (!(found.mtimeMs > runStartMs)) return `${CHAOS_REPORT} is older than this run`;
-  let passed = 0;
+  const passed = new Set();
   let skipped = 0;
+  let other = 0;
   const walk = (suite) => {
     for (const spec of suite?.specs ?? []) {
-      if (!CHAOS_FILE.test(String(spec?.file ?? ''))) continue;
+      const file = CHAOS_FILE.exec(String(spec?.file ?? ''))?.[1];
+      if (file === undefined) continue;
       for (const test of spec?.tests ?? []) {
         if (test?.status === 'skipped') skipped += 1;
-        else if (test?.status === 'expected' && test?.expectedStatus === 'passed') passed += 1;
+        else if (test?.status === 'expected' && test?.expectedStatus === 'passed') passed.add(file);
+        else other += 1;
       }
     }
     for (const inner of suite?.suites ?? []) walk(inner);
@@ -413,12 +425,29 @@ export function chaosReportProblem(found, runStartMs) {
   try {
     for (const suite of JSON.parse(found.text)?.suites ?? []) walk(suite);
   } catch {
-    passed = 0;
+    passed.clear();
   }
-  if (passed === 0) return `no chaos spec ran and passed (${CHAOS_REPORT})`;
+  if (passed.size === 0) return `no chaos spec ran and passed (${CHAOS_REPORT})`;
   if (skipped > 0) {
     return `${skipped} chaos ${skipped === 1 ? 'test was' : 'tests were'} skipped (${CHAOS_REPORT})`;
   }
+  if (other > 0) {
+    return `${other} chaos ${other === 1 ? 'test' : 'tests'} did not pass (${CHAOS_REPORT})`;
+  }
+  for (const [file, gate] of Object.entries(CHAOS_GATE_SPECS)) {
+    if (!passed.has(file)) return `no test passed in ${file} (${gate}) (${CHAOS_REPORT})`;
+  }
+  return null;
+}
+
+/**
+ * M3a A-25: why the fault proxy's counters (its `state()` after Playwright) do not show a Postgres outage, or null when
+ * they do: the Workers connected through it, and it then cut or refused connections. Without this a chaos run in which
+ * the database never went away could pass.
+ */
+export function faultProxyProblem({ accepted, refused, dropped }) {
+  if (!(accepted > 0)) return 'no Worker connected through the Postgres fault proxy';
+  if (!(refused + dropped > 0)) return 'the Postgres fault proxy never cut a connection';
   return null;
 }
 
@@ -882,13 +911,16 @@ export async function main(options) {
         [path.join(root, PLAYWRIGHT_CLI), ...run_.args],
         {
           cwd: path.join(root, 'e2e'),
-          env: { ...E2E_ENV, ...local.playwrightEnv, ...run_.env },
+          env: { ...E2E_ENV, ...local.playwrightEnv, ...CHAOS_ENV_OFF, ...run_.env },
         },
       );
       phases.playwright_ms = now() - tp;
       if (playwright !== 0) problems.push(`Playwright exited ${playwright}`);
+      // Read now: the clean-up below stops the proxy.
+      const uncut = live.proxy === null ? null : faultProxyProblem(live.proxy.state());
+      if (uncut !== null) problems.push(uncut);
       // SPEC-H-4: the e2e-m2-bulk job passes only on a finished AT-M2-01 record written by this run; A-25: the
-      // e2e-m3a-chaos job only on a chaos spec that ran.
+      // e2e-m3a-chaos job only on both exit-gate specs.
       const record = testScheduled ? BULK_MEASUREMENT : pgFaultProxy ? CHAOS_REPORT : null;
       if (record !== null) {
         const problemOf = testScheduled ? bulkMeasurementProblem : chaosReportProblem;

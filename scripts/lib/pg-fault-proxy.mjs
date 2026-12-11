@@ -8,8 +8,16 @@
 //   pass  forward bytes both ways (plain TCP; the local stack uses no TLS);
 //   fail  reset every live connection and every new one, so the Workers see a database that is gone.
 // In fail mode the listener stays open and resets what it accepts, instead of closing: a closed ephemeral port could
-// be taken by another process during the outage and `pass` could then not open it again. For the Workers both end the
-// same way (the capped transport of packages/workers-http refuses a second connect attempt, db_connect_refused).
+// be taken by another process during the outage and `pass` could then not open it again.
+//
+// What a Worker sees is NOT one stable error code. Measured on Windows (wrangler 4.149, postgres.js over the capped
+// transport of packages/workers-http; Linux is to be re-measured in DC-M3a-5):
+//   new connection in fail mode            Error "Network connection lost.", no code (3 of 3)
+//   a port that is really closed           Error "proxy request failed, cannot connect to the specified address",
+//                                          no code, after about 2 s (2 of 2)
+//   live connection cut during startup     db_connect_refused
+// So the Wave 1 classifier must treat as "Postgres unavailable" any error that is not a PostgresError with a SQLSTATE,
+// and also SQLSTATE 57P01; matching db_connect_refused alone would miss most of an outage.
 //
 // The control URL is a tiny loopback HTTP server (Playwright has no raw TCP client): GET /state, POST /fail and
 // POST /pass, each answering the state as JSON. It refuses a request with an Origin header (a web page) or with a
