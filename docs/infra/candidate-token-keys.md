@@ -15,6 +15,8 @@ one with the steps below.
 
 - A key id (`kid`) is `d1-YYYY-MM`, or `d1-YYYY-MM-b` (any one lower-case letter) for a second key in one month. Never
   reuse one.
+- **Until M3a Wave 1 is deployed, do not use a lettered id:** the edge and the api still refuse that form, so every
+  candidate login would fail.
 - **The api signs with the new key the moment its secret is set.** Every Worker must accept a key before that, so the
   list always changes first.
 - In the list, the key named by `CANDIDATE_TOKEN_KID` comes first (the deploy check refuses anything else). Below,
