@@ -18,6 +18,7 @@ const okStages: Stages = {
   mirror: () => Promise.resolve(),
   quality: () => Promise.resolve(),
   integrity: () => Promise.resolve(),
+  progress: () => Promise.resolve(),
 };
 
 const pendingRow: PendingStage = {

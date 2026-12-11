@@ -2,7 +2,7 @@
 // The ack/retry matrix, the invalid-message path and the log hygiene are pinned here. The stages
 // themselves (stream R2) are tested in their own folders.
 import { LogLine } from '@trace/shared/contracts';
-import type { SessionMirrorMessageV2 } from '@trace/shared/contracts/candidate';
+import { MirrorQueueMessage, type SessionMirrorMessageV2 } from '@trace/shared/contracts/candidate';
 import { createLogger, type ErrorReporter, type SerializedError } from '@trace/shared/log';
 import { describe, expect, it } from 'vitest';
 import {
@@ -13,7 +13,7 @@ import {
   type Stages,
   type StageName,
 } from './consumer.js';
-import { fakeBatch, fakeMessage, validMessage } from './test-fixtures.js';
+import { fakeBatch, fakeMessage, validMessage, validProgress } from './test-fixtures.js';
 
 // A valid v2 message (spec m1 R5-19): the v1 fixture's one served item, now in a pool section that drew it.
 const POOL_SECTION = '3f2b8c1e-9a47-4d6b-8e15-7c0a2d94b0f0';
@@ -52,6 +52,7 @@ const setup = (overrides: Partial<Record<StageName, () => Promise<void>>> = {}) 
     mirror: stage('mirror'),
     quality: stage('quality'),
     integrity: stage('integrity'),
+    progress: stage('progress'),
   };
   const log = createLogger({ service: 'jobs', version: 'dev', sink: (line) => lines.push(line) });
   return { calls, lines, reports, deps: { stages, log, reporter, release: 'dev' } };
@@ -587,6 +588,107 @@ describe('processBatch: v1 and v2 (spec m1 R5-8)', () => {
   });
 });
 
+describe('processBatch: session_progress (M3a §3.7)', () => {
+  it('the fixture is a valid message of the queue', () => {
+    expect(MirrorQueueMessage.parse(validProgress())).toEqual(validProgress());
+  });
+
+  it.each(['start', 'section', 'suspend', 'tail'] as const)(
+    'a %s message runs the progress stage alone, never mirror, quality or integrity (rule 1)',
+    async (kind) => {
+      const { calls, deps } = setup();
+      const message = fakeMessage(validProgress({ kind }));
+
+      await processBatch(fakeBatch([message]), deps);
+
+      expect(calls).toEqual(['progress']);
+      expect([message.acked(), message.retried()]).toEqual([1, 0]);
+    },
+  );
+
+  it('hands the stage the parsed message', async () => {
+    const seen: unknown[] = [];
+    const { deps } = setup();
+    const stages: Stages = {
+      ...deps.stages,
+      progress: (m) => Promise.resolve(void seen.push(m)),
+    };
+
+    await processBatch(fakeBatch([fakeMessage(validProgress())]), { ...deps, stages });
+
+    expect(seen).toEqual([validProgress()]);
+  });
+
+  it('a failed progress stage is retried, never acked, and logged by stage and ids only', async () => {
+    const { calls, lines, reports, deps } = setup({ progress: fails('secret text') });
+    const message = fakeMessage(validProgress());
+
+    await processBatch(fakeBatch([message]), deps);
+
+    expect(calls).toEqual(['progress']);
+    expect([message.acked(), message.retried()]).toEqual([0, 1]);
+    expect(reports).toHaveLength(1);
+    expect(lines).toHaveLength(1);
+    expect(LogLine.parse(JSON.parse(lines[0] ?? ''))).toMatchObject({
+      level: 'error',
+      event: 'queue.stage_failed',
+      data: { stage: 'progress', sessionId: validProgress().sessionId },
+    });
+  });
+
+  // Acking a progress message drops the mirror of a suspended session, so a wrong shape goes to the DLQ instead.
+  it.each([
+    ['an unknown kind', { ...validProgress(), kind: 'other' }],
+    ['a newer version', { ...validProgress(), v: 2 }],
+    ['an unknown field', { ...validProgress(), extra: 1 }],
+    ['no ids', { jobKind: 'session_progress' }],
+  ])('%s is retried (then the DLQ), runs no stage and logs no payload', async (_label, body) => {
+    const { calls, lines, reports, deps } = setup();
+    const message = fakeMessage(body);
+
+    await processBatch(fakeBatch([message]), deps);
+
+    expect(calls).toEqual([]);
+    expect([message.acked(), message.retried()]).toEqual([0, 1]);
+    expect(lines).toHaveLength(1);
+    const line = LogLine.parse(JSON.parse(lines[0] ?? ''));
+    expect(line).toMatchObject({ level: 'error', event: 'queue.progress_invalid' });
+    expect(line).not.toHaveProperty('data');
+    expect(reports).toHaveLength(1);
+    expect(JSON.stringify(reports)).not.toContain(validProgress().sessionId);
+  });
+
+  it('a wrong progress message never holds back another message of the batch', async () => {
+    const { calls, deps } = setup();
+    const bad = fakeMessage({ jobKind: 'session_progress' }, 'a');
+    const good = fakeMessage(validMessage(), 'b');
+
+    await processBatch(fakeBatch([bad, good]), {
+      ...deps,
+      reporter: {
+        capture() {
+          throw new Error('down');
+        },
+      },
+    });
+
+    expect([bad.acked(), bad.retried()]).toEqual([0, 1]);
+    expect([good.acked(), good.retried()]).toEqual([1, 0]);
+    expect(calls).toEqual(['mirror', 'quality', 'integrity']);
+  });
+
+  it("stays in order with its session's final message", async () => {
+    const { calls, deps } = setup();
+
+    await processBatch(
+      fakeBatch([fakeMessage(validProgress(), 'a'), fakeMessage(validMessage(), 'b')]),
+      deps,
+    );
+
+    expect(calls).toEqual(['progress', 'mirror', 'quality', 'integrity']);
+  });
+});
+
 describe('processBatch: logging and reporting', () => {
   it('logs and reports a failing stage by name and ids, never by message or payload', async () => {
     const msg = validMessage();
@@ -643,6 +745,10 @@ describe('notImplementedStages (a deploy before stream R2)', () => {
       await expect(notImplementedStages[name](validMessage())).rejects.toThrow(NOT_IMPLEMENTED);
     },
   );
+
+  it('progress rejects with a constant error', async () => {
+    await expect(notImplementedStages.progress(validProgress())).rejects.toThrow(NOT_IMPLEMENTED);
+  });
 
   it('sends the message to retry (and so the DLQ), never to ack', async () => {
     const { deps } = setup();
