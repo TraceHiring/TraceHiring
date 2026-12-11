@@ -18,6 +18,7 @@ import { createDriveInvitationsRoutes } from './modules/drives/invitations.js';
 import { createDrivesRoutes } from './modules/drives/routes.js';
 import type { VariantEngine } from './modules/bank/content.js';
 import { createBankRoutes } from './modules/bank/routes.js';
+import { importSigningKey, parsePublicJwks } from './modules/candidate/token.js';
 import { itemMediaFromEnv } from './modules/imports/media.js';
 import { createImportsRoutes } from './modules/imports/routes.js';
 import { createLibraryRoutes } from './modules/library/routes.js';
@@ -53,6 +54,21 @@ const itemVariantsEngine: VariantEngine = {
   generate: generateVariants,
 };
 
+/**
+ * The ids of the keys this Worker verifies and signs candidate tokens with, for scripts/ops/candidate-key-probe.mjs
+ * (M3a SEC2-3). One that cannot be used is left out, so /health never fails on a key; only ids ever leave this function.
+ */
+const candidateKeyIds = async (env: Env): Promise<{ kids?: string[]; signingKid?: string }> => {
+  const [keys, signer] = await Promise.all([
+    parsePublicJwks(env.CANDIDATE_TOKEN_PUBLIC_JWK ?? '').catch(() => null),
+    importSigningKey(env.CANDIDATE_TOKEN_PRIVATE_JWK ?? '').catch(() => null),
+  ]);
+  return {
+    ...(keys === null ? {} : { kids: [...keys.keys()] }),
+    ...(signer === null ? {} : { signingKid: signer.kid }),
+  };
+};
+
 export interface AppDeps {
   /** Where errors go. M0a injects noopErrorReporter; the Sentry adapter replaces it before D1. */
   reporter: ErrorReporter;
@@ -70,9 +86,10 @@ export const createApp = (deps: AppDeps): Hono<{ Bindings: Env }> => {
   const org = deps.org ?? createOrgDeps();
   const app = createHttpApp<{ Bindings: Env }>(SERVICE, deps);
 
-  app.get('/health', (c) =>
-    c.json(healthBody(SERVICE, resolveVersion(c.env.VERSION), now()), 200, NO_STORE),
-  );
+  app.get('/health', async (c) => {
+    const keyIds = await candidateKeyIds(c.env);
+    return c.json(healthBody(SERVICE, resolveVersion(c.env.VERSION), now(), keyIds), 200, NO_STORE);
+  });
 
   // Security review N1: CORS for the recruiter origin on the org routes only, registered before them.
   app.use(ORG_CORS_PATH, orgCors);

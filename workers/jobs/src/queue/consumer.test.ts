@@ -76,6 +76,7 @@ describe('processBatch: ack and retry matrix (spec §5.1)', () => {
     const seen: unknown[] = [];
     const { deps } = setup();
     const stages: Stages = {
+      ...notImplementedStages,
       mirror: (m) => Promise.resolve(void seen.push(m)),
       quality: (m) => Promise.resolve(void seen.push(m)),
       integrity: (m) => Promise.resolve(void seen.push(m)),
@@ -149,6 +150,7 @@ describe('processBatch: ack and retry matrix (spec §5.1)', () => {
     const calls: string[] = [];
     const { deps } = setup();
     const stages: Stages = {
+      ...notImplementedStages,
       mirror: (m) => {
         calls.push(`mirror:${m.receiptRef}`);
         return m.receiptRef === 'BADBADBA' ? Promise.reject(new Error('x')) : Promise.resolve();
@@ -200,6 +202,7 @@ describe('processBatch: concurrency across sessions', () => {
     const held = gate();
     const started: string[] = [];
     const stages: Stages = {
+      ...notImplementedStages,
       mirror: (m) => {
         started.push(m.sessionId);
         return m.sessionId === sessionId(1) ? held.shut : Promise.resolve();
@@ -226,6 +229,7 @@ describe('processBatch: concurrency across sessions', () => {
     const held = gate();
     const calls: string[] = [];
     const stages: Stages = {
+      ...notImplementedStages,
       mirror: (m) => {
         calls.push(`mirror:${m.receiptRef}`);
         return Promise.resolve();
@@ -268,7 +272,12 @@ describe('processBatch: concurrency across sessions', () => {
       await held.shut;
       inFlight -= 1;
     };
-    const stages: Stages = { mirror: counted, quality: counted, integrity: counted };
+    const stages: Stages = {
+      ...notImplementedStages,
+      mirror: counted,
+      quality: counted,
+      integrity: counted,
+    };
     const messages = [1, 2, 3, 4, 5, 6, 7].map((n) =>
       fakeMessage(validMessage({ sessionId: sessionId(n) }), `m${n}`),
     );
@@ -287,6 +296,7 @@ describe('processBatch: concurrency across sessions', () => {
   it("a failed first message of a session is retried and that session's next message still runs", async () => {
     const { deps } = setup();
     const stages: Stages = {
+      ...notImplementedStages,
       mirror: (m) =>
         m.receiptRef === 'F1RST111' ? Promise.reject(new Error('x')) : Promise.resolve(),
       quality: () => Promise.resolve(),
@@ -324,6 +334,7 @@ describe('processBatch: concurrency across sessions', () => {
   it('a throw from retry() itself never rejects the batch or stops other sessions (review D1R-DB-3)', async () => {
     const { deps } = setup();
     const stages: Stages = {
+      ...notImplementedStages,
       mirror: (m) =>
         m.sessionId === sessionId(1) ? Promise.reject(new Error('x')) : Promise.resolve(),
       quality: () => Promise.resolve(),
@@ -356,6 +367,7 @@ describe('processBatch: concurrency across sessions', () => {
     let integrityInFlight = 0;
     let integrityMost = 0;
     const stages: Stages = {
+      ...notImplementedStages,
       mirror: (m) => Promise.resolve(void calls.push(`mirror:${m.sessionId}`)),
       quality: (m) => Promise.resolve(void calls.push(`quality:${m.sessionId}`)),
       integrity: async (m) => {
@@ -393,6 +405,7 @@ describe('processBatch: concurrency across sessions', () => {
     });
     const started: string[] = [];
     const stages: Stages = {
+      ...notImplementedStages,
       mirror: () => Promise.resolve(),
       quality: () => Promise.resolve(),
       integrity: (m) => {
@@ -417,6 +430,7 @@ describe('processBatch: concurrency across sessions', () => {
   it("one session's failure never holds back or settles another session's message", async () => {
     const { deps } = setup();
     const stages: Stages = {
+      ...notImplementedStages,
       mirror: (m) =>
         m.sessionId === sessionId(1) ? Promise.reject(new Error('x')) : Promise.resolve(),
       quality: () => Promise.resolve(),
