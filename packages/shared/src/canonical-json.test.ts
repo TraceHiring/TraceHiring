@@ -34,6 +34,30 @@ describe('canonicalJson', () => {
     expect(canonicalJson({})).toBe('{}');
     expect(canonicalJson([])).toBe('[]');
   });
+  // M3a A-10: the session hash chain is SHA-256 over this text, so these vectors may never change.
+  it.each([
+    [
+      'a chain transition',
+      { n: 1, kind: 'start', at: '2026-10-14T10:00:00.000Z', data: { policyId: 'conn-v1' } },
+      '{"at":"2026-10-14T10:00:00.000Z","data":{"policyId":"conn-v1"},"kind":"start","n":1}',
+    ],
+    [
+      'a chain batch',
+      { n: 12, kind: 'batch', fromGseq: 9, toGseq: 10, origin: false, leaves: ['b', 'a'] },
+      '{"fromGseq":9,"kind":"batch","leaves":["b","a"],"n":12,"origin":false,"toGseq":10}',
+    ],
+    [
+      'keys that differ by a prefix, a case or an astral character',
+      { ab: 1, a: 2, A: 3, '\u{1f600}': 4, '\uff5e': 5, '': 6 },
+      '{"":6,"A":3,"a":2,"ab":1,"\u{1f600}":4,"\uff5e":5}', // UTF-16 order: U+1F600 (a surrogate pair) before U+FF5E
+    ],
+    ['escapes', '\u0000\u001f"\\\n\u2028\u007f/', '"\\u0000\\u001f\\"\\\\\\n\u2028\u007f/"'],
+    ['a lone surrogate', '\ud800', '"\\ud800"'],
+    ['large and negative integers', [9007199254740991, -1, -0], '[9007199254740991,-1,0]'],
+    ['nesting', { a: { b: { c: [[], {}, null, false] } } }, '{"a":{"b":{"c":[[],{},null,false]}}}'],
+  ])('vector: %s', (_label, value, text) => {
+    expect(canonicalJson(value)).toBe(text);
+  });
   it('has no whitespace outside strings', () => {
     expect(canonicalJson({ a: [1, { b: 'x y' }] })).toBe('{"a":[1,{"b":"x y"}]}');
   });

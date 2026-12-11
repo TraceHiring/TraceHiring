@@ -1673,3 +1673,36 @@ describe('a pair inside a quoted key (redactor re-review G2)', () => {
     }
   });
 });
+
+// M3a A-11, A-12 (AT-M3a-28): the serve nonce and the offline buffer key never reach a log line. A pin: the stems
+// `nonce` and `key` already cover every spelling, and must go on doing so.
+describe('the serve nonce and the buffer key (M3a)', () => {
+  const secret = 'K'.repeat(43);
+  it.each(['bufferKey', 'buffer_key', 'bufkey', 'nonce', 'nonces', 'nonceSha256', 'key'])(
+    'redacts an object key %s at any depth',
+    (key) => {
+      expect(isSensitiveKey(key)).toBe(true);
+      for (const value of [secret, [secret], { 1: secret }]) {
+        expect(redact({ [key]: value })).toEqual({ [key]: REDACTED });
+        expect(redact({ items: [{ view: { [key]: value } }] })).toEqual({
+          items: [{ view: { [key]: REDACTED } }],
+        });
+      }
+    },
+  );
+  it.each(['bufferKey', 'nonce', 'nonces', 'key'])('redacts %s in text and in JSON text', (key) => {
+    for (const text of [
+      `${key}=${secret}`,
+      `${key}: ${secret}`,
+      JSON.stringify({ [key]: secret }),
+      JSON.stringify(JSON.stringify({ [key]: secret })),
+    ]) {
+      expect(redactString(text)).not.toContain(secret);
+      expect(JSON.stringify(redact({ status: text }))).not.toContain(secret);
+    }
+  });
+  it('redacts a buffer-key request and answer, and a start answer, whole', () => {
+    const bodies = [{ key: secret }, { view: { state: 'in_progress' }, bufferKey: secret }];
+    for (const body of bodies) expect(JSON.stringify(redact(body))).not.toContain(secret);
+  });
+});
