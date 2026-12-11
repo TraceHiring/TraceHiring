@@ -9,9 +9,11 @@ import {
   chainGenesis,
   chainLine,
   chainLink,
+  evidenceLineOf,
   eventLeaf,
   verifyChain,
   verifyEventLines,
+  type StoredSessionEvent,
 } from './session-chain.js';
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -27,7 +29,6 @@ describe('ChainTransitionData: ids, counts, positions and DO times only (SEC-11)
       credited: false,
       policyId: 'conn-v1',
       streamId: id(1),
-      streamIds: [id(1), id(2)],
       reloginCount: 2,
       seconds: 900,
       from: T0,
@@ -64,6 +65,23 @@ describe('ChainTransitionData: ids, counts, positions and DO times only (SEC-11)
     'cfRay',
     'browserUserAgent',
     'asn',
+    'ipv4',
+    'ipAddr',
+    'ipaddr',
+    'clientip',
+    'remoteAddr',
+    'remote',
+    'cfray',
+    'uastring',
+    'agent',
+    'device',
+    'constructor',
+    'prototype',
+    'text',
+    'answer',
+    'nonce',
+    'key',
+    'reason',
   ])('refuses the key %s whatever its value', (key) => {
     for (const value of [1, true, null, id(1), T0, [1]]) {
       expect(okData({ [key]: value }), JSON.stringify(value)).toBe(false);
@@ -85,11 +103,28 @@ describe('ChainTransitionData: ids, counts, positions and DO times only (SEC-11)
     ['a list of objects', [{}]],
     ['101 positions', Array.from({ length: 101 }, (_v, i) => i + 1)],
   ])('refuses %s as a value', (_label, value) => {
-    expect(okData({ value })).toBe(false);
+    expect(okData({ seconds: value })).toBe(false);
+    expect(okData({ servedBefore: value })).toBe(false);
+  });
+  it('allows the names of the authority mirror, its outages and tails, and the progress message', () => {
+    for (const key of ['creditedSeconds', 'endedBy', 'delaySeconds', 'testVersionId', 'state']) {
+      expect(okData({ [key]: 1 }), key).toBe(true);
+    }
+    expect(okData({ amnesty: true })).toBe(true); // SR2-5
+    for (const key of ['outages', 'tails', 'authority', 'jobKind', 'v']) {
+      expect(okData({ [key]: 1 }), key).toBe(false);
+    }
   });
   it('is an object of at most 20 keys', () => {
-    const keys = (n: number) =>
-      Object.fromEntries(Array.from({ length: n }, (_v, i) => [`k${i}`, i]));
+    const names = [
+      'policyId creditedSeconds creditedResumes reloginCount amnestyRelogins streamCount outageCount',
+      'outageSecondsSum outagesNearThreshold pausedEditRefusals nonceMismatches clockRegressions',
+      'chainLength lastEventSeq suspendedAt from to seconds credited endedBy servedBefore',
+    ]
+      .join(' ')
+      .split(' ');
+    const keys = (n: number) => Object.fromEntries(names.slice(0, n).map((name) => [name, 1]));
+    expect(names).toHaveLength(21);
     expect(okData(keys(20))).toBe(true);
     expect(okData(keys(21))).toBe(false);
     expect(okData([])).toBe(false);
@@ -177,41 +212,101 @@ describe('genesis, link and leaf (§3.5), against an independent reconstruction'
     expect(() => chainLink(prev, { ...start, data: { seconds: 0.5 } })).toThrow();
     expect(() => chainLink(prev, { ...start, data: { ip: 1 } })).toThrow();
   });
-  const answer = {
+});
+
+// One function from the DO's stored event (workers/edge/src/session-evidence.ts) to its leaf, so C1 and M4 agree.
+describe('eventLeaf and evidenceLineOf: a stored event and its leaf (§3.5)', () => {
+  const n = 'n'.repeat(22);
+  const stored = (
+    body: StoredSessionEvent['body'],
+    extra: Partial<StoredSessionEvent> = {},
+  ): StoredSessionEvent => ({
     gseq: 4,
     streamId: id(1),
-    seq: 4,
+    seq: 7,
     t: 900,
-    tServer: T0,
-    kind: 'answer.text',
-    item: 2,
-    p: 0,
-    d: 0,
-    i: '[synthetic] hello',
-  };
-  it('a leaf is the hash of the canonical event', () => {
-    expect(eventLeaf({ b: 1, a: 'x', c: null, d: true })).toBe(
-      sha('{"a":"x","b":1,"c":null,"d":true}'),
+    tServer: Date.parse(T0),
+    body,
+    ...extra,
+  });
+  const edit = { kind: 'answer.text', item: 2, p: 0, d: 0, i: '[synthetic] hello', n } as const;
+  const accepted = stored(edit);
+  const refused = stored(edit, { refused: true });
+  const paste = stored({ kind: 'signal', sig: 'paste', item: 2, len: 120 });
+  // The text each leaf hashes, spelled out: a change here breaks every stored chain.
+  const editText = (more: string) =>
+    `{"d":0,"gseq":4,"i":"[synthetic] hello","item":2,"kind":"answer.text","nSha256":"${sha(n)}","p":0,` +
+    `${more}"seq":7,"streamId":"${id(1)}","t":900,"tServer":"${T0}"}`;
+  const pasteText = `{"gseq":4,"item":2,"kind":"signal","len":120,"sig":"paste","streamId":"${id(1)}","t":900,"tServer":"${T0}"}`;
+
+  it('vector: an accepted answer names its seq, and its nonce by hash only (SEC-11)', () => {
+    expect(eventLeaf(accepted)).toBe(sha(editText('')));
+    expect(eventLeaf(accepted)).toBe(
+      '26c3b6619bdc3557bbe3e582409c3bc739d9bd6454cff299233e8cefef83096d',
     );
   });
-  it('a leaf names the nonce by its hash only (SEC-11): n becomes nSha256', () => {
-    const n = 'n'.repeat(22);
-    const masked = { ...answer, nSha256: sha(n) };
-    expect(eventLeaf({ ...answer, n })).toBe(sha(canonicalJson(masked)));
-    expect(eventLeaf({ ...answer, n })).not.toBe(eventLeaf(answer));
-    expect(eventLeaf({ ...answer, n })).not.toBe(sha(canonicalJson({ ...answer, n })));
+  it('vector: a refused answer says so, so the chain attests the refusal', () => {
+    expect(eventLeaf(refused)).toBe(sha(editText('"refused":true,')));
+    expect(eventLeaf(refused)).toBe(
+      'fd8d76ea58b8f8cb937ee3a024d433ea48055ff450b288d57aca54149ee173b0',
+    );
+  });
+  it('vector: a signal is the canonical JSON of its events.ndjson line, which has no seq', () => {
+    expect(eventLeaf(paste)).toBe(sha(pasteText));
+    expect(eventLeaf(paste)).toBe(
+      'f734e54cde0ca0512b432a75360ce0660d8937c9719e63f257146c4b09ce89b0',
+    );
+    expect(evidenceLineOf(paste)).toEqual(JSON.parse(pasteText));
+    expect(eventLeaf({ ...paste, seq: 8 })).toBe(eventLeaf(paste));
+  });
+  it('a heartbeat and a section.finish have leaves; only the heartbeat has a line', () => {
+    const heartbeat = stored({ kind: 'heartbeat' });
+    expect(eventLeaf(heartbeat)).toBe(sha(canonicalJson(evidenceLineOf(heartbeat))));
+    const finish = stored({ kind: 'section.finish', sectionId: id(2) });
+    expect(evidenceLineOf(finish)).toBeNull();
+    expect(eventLeaf(finish)).toBe(
+      sha(
+        `{"gseq":4,"kind":"section.finish","sectionId":"${id(2)}","seq":7,"streamId":"${id(1)}","t":900,"tServer":"${T0}"}`,
+      ),
+    );
+    expect(evidenceLineOf(accepted)).toBeNull();
+  });
+  it('a choice, set or cleared, and an answer without a nonce (until M3a W1)', () => {
+    const choice = (option: string | null) => stored({ kind: 'answer.choice', item: 1, option, n });
+    expect(eventLeaf(choice('a'))).not.toBe(eventLeaf(choice(null)));
+    const bare = stored({ kind: 'answer.choice', item: 1, option: 'a' });
+    expect(eventLeaf(bare)).not.toBe(eventLeaf(choice('a')));
+  });
+  it('every field of an answer is in its leaf', () => {
+    const leaf = eventLeaf(accepted);
+    const others: StoredSessionEvent[] = [
+      { ...accepted, gseq: 5 },
+      { ...accepted, streamId: id(2) },
+      { ...accepted, seq: 8 },
+      { ...accepted, t: 901 },
+      { ...accepted, tServer: accepted.tServer + 1 },
+      { ...accepted, body: { ...edit, item: 3 } },
+      { ...accepted, body: { ...edit, p: 1 } },
+      { ...accepted, body: { ...edit, d: 1 } },
+      { ...accepted, body: { ...edit, i: 'x' } },
+      { ...accepted, body: { ...edit, len: 1 } },
+      { ...accepted, body: { ...edit, n: 'm'.repeat(22) } },
+    ];
+    for (const other of others) expect(eventLeaf(other)).not.toBe(leaf);
   });
   it.each([
-    ['a fraction', { ...answer, t: 1.5 }],
-    ['an unsafe integer', { ...answer, t: 2 ** 60 }],
-    ['NaN', { ...answer, t: Number.NaN }],
-    ['a nested body, whose nonce would not be masked', { gseq: 1, body: { n: 'n'.repeat(22) } }],
-    ['a list', { ...answer, d: [1] }],
-    ['an undefined field', { ...answer, len: undefined }],
-    ['an event that already says nSha256', { ...answer, nSha256: HEX }],
-    ['a nonce that is not text', { ...answer, n: 5 }],
-  ])('a leaf refuses %s', (_label, event) => {
-    expect(() => eventLeaf(event as Record<string, string | number | boolean | null>)).toThrow();
+    ['a fraction', { ...accepted, t: 1.5 }],
+    ['a fractional server time', { ...accepted, tServer: 1.5 }],
+    ['NaN', { ...accepted, t: Number.NaN }],
+    ['an unknown field, which would otherwise go unattested', { ...accepted, ip: 'x' }],
+    ['an unknown content field', { ...accepted, body: { ...edit, ip: 'x' } }],
+    ['a nonce that is not one', { ...accepted, body: { ...edit, n: 'x' } }],
+    ['a content that already says nSha256', { ...accepted, body: { ...edit, nSha256: HEX } }],
+    ['a refused signal', { ...paste, refused: true }],
+    ['refused: false', { ...accepted, refused: false }],
+    ['a flat event', { gseq: 1, seq: 1, t: 0, tServer: 0, streamId: id(1), kind: 'heartbeat' }],
+  ])('refuses %s', (_label, event) => {
+    expect(() => eventLeaf(event as unknown as StoredSessionEvent)).toThrow();
   });
 });
 
@@ -382,6 +477,49 @@ describe('verifyChain (AT-M3a-08)', () => {
   });
 });
 
+// CT-SR-1: zod drops an own `__proto__` key without a word, and a hash over the parsed copy would then still match.
+describe('verifyChain hashes exactly what it read', () => {
+  const entries: ChainEntry[] = [
+    { n: 1, kind: 'start', at: T0, data: { policyId: 'conn-v1' } },
+    ...entriesOf([
+      { batch: null, origin: false, seconds: 1, amnesty: false },
+      { batch: [HEX], origin: false, seconds: 1, amnesty: false },
+    ]).slice(1),
+  ];
+  const chain = build(SESSION, entries);
+  const expected = { head: chain.head, length: chain.length };
+  const edited = (at: number, from: string, to: string): string[] => {
+    const line = chain.lines[at] ?? '';
+    expect(line).toContain(from);
+    return put(chain.lines, at, line.replace(from, to));
+  };
+  it.each([
+    [
+      'a __proto__ key at the start of data',
+      0,
+      '"data":{',
+      '"data":{"__proto__":{"ip":"203.0.113.9"},',
+    ],
+    ['a __proto__ key with a plain value', 0, '"data":{', '"data":{"__proto__":1,'],
+    ['an escaped __proto__ key', 0, '"data":{', '"data":{"\\u005f_proto__":{"ip":"x"},'],
+    ['a __proto__ key on a transition', 0, '{', '{"__proto__":{"ip":"203.0.113.9"},'],
+    ['a __proto__ key on a batch', 1, '{', '{"__proto__":{"ip":"203.0.113.9"},'],
+    ['a constructor key', 0, '"data":{', '"data":{"constructor":{"ip":"203.0.113.9"},'],
+    ['a constructor key with an allowed value', 0, '"data":{', '"data":{"constructor":1,'],
+    ['a prototype key', 0, '"policyId":"conn-v1"', '"policyId":"conn-v1","prototype":1'],
+    ['a repeated key in data', 0, '"data":{', '"data":{"policyId":"conn-v2",'],
+    ['a repeated key on the line', 0, '"n":1', '"n":9,"n":1'],
+    ['a repeated key on a batch', 1, '"origin":false', '"origin":true,"origin":false'],
+  ])('refuses %s', (_label, at, from, to) => {
+    const lines = edited(at, from, to);
+    expect(verifyChain(SESSION, lines)).toEqual({ ok: false, line: at + 1, reason: 'malformed' });
+    expect(verifyChain(SESSION, lines, expected).ok).toBe(false);
+  });
+  it('the unedited chain verifies', () => {
+    expect(verifyChain(SESSION, chain.lines, expected)).toEqual({ ok: true, ...expected });
+  });
+});
+
 describe('verifyEventLines: events.ndjson against its leaves (§3.5)', () => {
   const event = (gseq: number) => ({
     gseq,
@@ -390,8 +528,19 @@ describe('verifyEventLines: events.ndjson against its leaves (§3.5)', () => {
     tServer: T0,
     kind: 'heartbeat',
   });
+  const stored = (
+    gseq: number,
+    body: StoredSessionEvent['body'] = { kind: 'heartbeat' },
+  ): StoredSessionEvent => ({
+    gseq,
+    streamId: id(1),
+    seq: gseq + 10, // a stream's own number is not the session's
+    t: gseq * 100,
+    tServer: Date.parse(T0),
+    body,
+  });
   // gseq 2 is an answer: it has a leaf, and no line in events.ndjson (L-21).
-  const answer = { ...event(2), kind: 'answer.choice', item: 1, option: 'a', n: 'n'.repeat(22) };
+  const answer = stored(2, { kind: 'answer.choice', item: 1, option: 'a', n: 'n'.repeat(22) });
   const batch = (n: number, fromGseq: number, leaves: string[]): ChainEntry => ({
     n,
     kind: 'batch',
@@ -404,8 +553,8 @@ describe('verifyEventLines: events.ndjson against its leaves (§3.5)', () => {
   });
   const { lines: chain } = build(SESSION, [
     { n: 1, kind: 'start', at: T0, data: {} },
-    batch(2, 1, [eventLeaf(event(1)), eventLeaf(answer)]),
-    batch(3, 3, [eventLeaf(event(3)), eventLeaf(event(4))]),
+    batch(2, 1, [eventLeaf(stored(1)), eventLeaf(answer)]),
+    batch(3, 3, [eventLeaf(stored(3)), eventLeaf(stored(4))]),
   ]);
   const lines = [1, 3, 4].map((n) => JSON.stringify(event(n)));
   it('every line matches its leaf', () => {
@@ -422,6 +571,10 @@ describe('verifyEventLines: events.ndjson against its leaves (§3.5)', () => {
     ['a line without gseq', put(lines, 0, JSON.stringify({ kind: 'heartbeat' }))],
     ['a line that is not JSON', put(lines, 0, 'x')],
     ['a line that is not an object', put(lines, 0, 'null')],
+    // JSON.parse keeps the last of a repeated key, so the parsed event alone would still match its leaf.
+    ['a repeated key', put(lines, 0, (lines[0] ?? '').replace('"t":100', '"t":999,"t":100'))],
+    ['a re-spaced line', put(lines, 0, ` ${lines[0] ?? ''}`)],
+    ['a __proto__ key', put(lines, 0, (lines[0] ?? '').replace('{', '{"__proto__":{"ip":"x"},'))],
   ])('refuses %s', (_label, changed) => {
     expect(verifyEventLines(chain, changed)).toBe(false);
   });

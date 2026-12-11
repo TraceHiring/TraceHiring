@@ -2283,6 +2283,10 @@ describe.each(viewCases)(
       expect(ok(schema, { ...suspended, answers: [] })).toBe(false);
       expect(ok(schema, { ...suspended, answers: live.answers })).toBe(false);
       expect(ok(schema, { ...suspended, streamId: id(31) })).toBe(false);
+      // CT-SR-4: a suspended session was not submitted, so it has no receipt.
+      const receipt = { receiptRef: 'ABCD1234', submittedAt: T2 };
+      expect(ok(schema, { ...suspended, receipt })).toBe(false);
+      expect(ok(schema, { ...live, state: 'submitted', receipt })).toBe(true);
       expect(ok(schema, { ...live, state: SUSPENDED })).toBe(false);
     });
     it.each(['streamId', 'items', 'answers'])('every other state still needs %s', (key) => {
@@ -2328,23 +2332,36 @@ describe('M3a: the buffer key and the suspended start (§3.6, §5)', () => {
     const suspended = { ...without(v, 'streamId', 'items', 'answers'), state: SUSPENDED };
     expect(attach.parse({ view: suspended })).toEqual({ view: suspended });
   });
-  it.each(pairs)('%s: a suspended start is a tail grant or nothing, never a view', (_v, start) => {
-    const tail = { sessionToken: FAKE_JWS, expiresAt: T2 };
-    const grant = { state: SUSPENDED, tail };
-    expect(start.parse(grant)).toEqual(grant);
-    const keyed = { state: SUSPENDED, tail: { ...tail, bufferKey: BUFFER_KEY } };
-    expect(start.parse(keyed)).toEqual(keyed);
-    expect(start.parse({ state: SUSPENDED, tail: null })).toEqual({ state: SUSPENDED, tail: null });
-    expect(ok(start, { state: SUSPENDED })).toBe(false); // the answer says whether there is a grant
-    expect(ok(start, { ...grant, view })).toBe(false);
-    expect(ok(start, { ...grant, sessionToken: FAKE_JWS })).toBe(false);
-    expect(ok(start, { ...grant, bufferKey: BUFFER_KEY })).toBe(false);
-    expect(ok(start, { state: SUSPENDED, tail: { expiresAt: T2 } })).toBe(false);
-    expect(ok(start, { state: SUSPENDED, tail: { ...tail, view } })).toBe(false);
-    const receipt = { receiptRef: 'ABCD1234', submittedAt: T2 };
-    expect(ok(start, { ...grant, receipt })).toBe(false);
-    expect(ok(start, { state: 'in_progress', tail })).toBe(false);
-  });
+  it.each(pairs)(
+    '%s: a suspended start is a tail grant or nothing, never a view',
+    (_v, start, _attach, v) => {
+      const suspendedView = { ...without(v, 'streamId', 'items', 'answers'), state: SUSPENDED };
+      const live = { sessionToken: FAKE_JWS, expiresAt: T2, view: v };
+      expect(ok(start, live)).toBe(true);
+      for (const body of [live, { ...live, bufferKey: BUFFER_KEY }]) {
+        expect(ok(start, { ...body, view: suspendedView })).toBe(false); // CT-SR-4: attach only (§3.4)
+      }
+      expect(ok(start, { state: SUSPENDED, tail: null, view: suspendedView })).toBe(false);
+      const tail = { sessionToken: FAKE_JWS, expiresAt: T2 };
+      const grant = { state: SUSPENDED, tail };
+      expect(start.parse(grant)).toEqual(grant);
+      const keyed = { state: SUSPENDED, tail: { ...tail, bufferKey: BUFFER_KEY } };
+      expect(start.parse(keyed)).toEqual(keyed);
+      expect(start.parse({ state: SUSPENDED, tail: null })).toEqual({
+        state: SUSPENDED,
+        tail: null,
+      });
+      expect(ok(start, { state: SUSPENDED })).toBe(false); // the answer says whether there is a grant
+      expect(ok(start, { ...grant, view })).toBe(false);
+      expect(ok(start, { ...grant, sessionToken: FAKE_JWS })).toBe(false);
+      expect(ok(start, { ...grant, bufferKey: BUFFER_KEY })).toBe(false);
+      expect(ok(start, { state: SUSPENDED, tail: { expiresAt: T2 } })).toBe(false);
+      expect(ok(start, { state: SUSPENDED, tail: { ...tail, view } })).toBe(false);
+      const receipt = { receiptRef: 'ABCD1234', submittedAt: T2 };
+      expect(ok(start, { ...grant, receipt })).toBe(false);
+      expect(ok(start, { state: 'in_progress', tail })).toBe(false);
+    },
+  );
 });
 
 const outage = {
