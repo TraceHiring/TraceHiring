@@ -715,7 +715,7 @@ select matches(pg_temp.try('select * from integrity.signals'), '^42501 permissio
 -- Functions: now that the schema is reachable, every function refuses by itself.
 select is((select string_agg(p.oid::regprocedure::text, ' ' order by p.oid::regprocedure::text) from pg_catalog.pg_proc as p where p.pronamespace in ('public'::regnamespace, 'private'::regnamespace, 'quality'::regnamespace, 'integrity'::regnamespace) and p.proname not in ('cand_org_id', 'cand_invitation_id', 'cand_candidate_id', 'cand_typ', 'cand_lobby') and has_function_privilege('trace_candidate', p.oid, 'EXECUTE')), null, 'functions: no other function of the four schemas is executable');
 select matches(pg_temp.try($$select private.resolve_invitation_by_hash(repeat('a', 64))$$), '^42501 permission denied for function', 'functions: not the token-hash lookup');
-select matches(pg_temp.try($$select private.audit(gen_random_uuid(), 'm3a.probe', 'invitations')$$), '^42501 permission denied for function', 'functions: not the audit writer');
+select matches(pg_temp.try($$select private.audit(gen_random_uuid(), 'probe.candidate', 'invitations', null, '{}')$$), '^42501 permission denied for function', 'functions: not the audit writer');
 select matches(pg_temp.try($$select private.mirror_session(gen_random_uuid(), '{}'::jsonb)$$), '^42501 permission denied for function', 'functions: not the mirror');
 select matches(pg_temp.try($$select * from private.sweep_pending(1)$$), '^42501 permission denied for function', 'functions: not the sweep');
 select matches(pg_temp.try($$select private.consent_grant_exp(gen_random_uuid(), gen_random_uuid())$$), '^42501 permission denied for function', 'functions: not the grant formula');

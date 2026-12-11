@@ -1,12 +1,12 @@
 -- rls_m3a_gateway (spec specs/m3a-session-authority.md revision 3: §12 row rls_m3a_gateway; §1.4 A-16 to A-18, A-26; §1.6 DB-3, DB-9 to DB-12; §1.7 DB2-3, DB2-5; §4.2 to §4.6; AT-M3a-17, AT-M3a-18, AT-M3a-21, AT-M3a-23; lead ruling L7; rules 4, 5, 9). RED first: written from the spec before migration M3a-b. Synthetic data.
 -- Fixtures: ta = a published version of org A, tb of org B. D1 rows (no drive): see each section. Drives of ta:
---   ds scheduled mode, slots near (+30 min: last start +45 min) and far (+24 h); dw open window, 30 days; dn open window,
+--   ds scheduled mode, slots near (+30 min: last start +45 min) and far (+48 h); dw open window, 30 days; dn open window,
 --   deadline in 40 min.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
 select pg_temp.pooltv('tb', pg_temp.id('B'), pg_temp.id('BW'));
 select pg_temp.drive('ds', 'ta', 'scheduled');
 select pg_temp.slot('near', 'ds', 0.5, 5);
-select pg_temp.slot('far', 'ds', 24, 5);
+select pg_temp.slot('far', 'ds', 48, 5);
 update public.drives set status = 'scheduled' where id = pg_temp.id('ds');
 select pg_temp.drive('dw', 'ta', 'open_window', 'scheduled');
 insert into public.drives (id, org_id, test_id, default_test_version_id, name, mode, status, opens_at, deadline_at)
@@ -245,7 +245,7 @@ select pg_temp.dinv('w5', 'ds', 'far', 'c7');
 select pg_temp.otp(k) from unnest(array['w1', 'w2', 'w3', 'w4', 'w5']) as k;
 select is((select string_agg(k || ':' || pg_temp.cage(k, true) || ':' || pg_temp.cconsent(k), ' ' order by k) from unnest(array['w1', 'w2', 'w3', 'w4']) as k), 'w1:OK 1:OK 1 w2:OK 1:OK 1 w3:OK 1:OK 1 w4:OK 1:OK 1', 'setup: four drive candidates answer and consent');
 select is((select extract(epoch from session_grant_exp - now())::int || '|' || (session_id is not null) from public.invitations where id = pg_temp.id('w1')), '2760|true', 'A-18: a slot about to start: last start + 60 s');
-select is((select extract(epoch from session_grant_exp - now())::int || '|' || (session_id is not null) from public.invitations where id = pg_temp.id('w2')), '5460|true', 'A-18: a slot tomorrow: now + 5,460 s');
+select is((select extract(epoch from session_grant_exp - now())::int || '|' || (session_id is not null) from public.invitations where id = pg_temp.id('w2')), '5460|true', 'A-18: a slot in two days: now + 5,460 s');
 select is((select extract(epoch from session_grant_exp - now())::int || '|' || (session_id is not null) from public.invitations where id = pg_temp.id('w3')), '5460|true', 'A-18: an open window far from its end: now + 5,460 s');
 select is((select extract(epoch from session_grant_exp - now())::int || '|' || (session_id is not null) from public.invitations where id = pg_temp.id('w4')), '2460|true', 'A-18: an open window about to end: its end + 60 s');
 select is((select coalesce(private.consent_grant_exp(pg_temp.id('A'), pg_temp.id('a3'))::text, 'null')), 'null', 'A-18: null for a D1 row');
@@ -279,6 +279,6 @@ select is((select count(*)::int || '|' || count(distinct candidate_id)::int || '
 select is((select count(*)::int from public.invitations as i where i.id in (pg_temp.id('m1'), pg_temp.id('w1')) and i.candidate_id = i.candidate_ref_id), 0, 'AT-M3a-23: it is not the id of the candidate record');
 
 -- ===== private.audit (A-26): the operator path with and without a candidate =====
-select is(pg_temp.try(format('select private.audit(p_org_id => %L, p_action => ''m3a.probe'', p_object_table => ''invitations'', p_object_id => %L, p_details => ''{}'', p_workspace_id => %L, p_actor_kind => ''candidate'', p_candidate_id => %L)', pg_temp.id('A'), pg_temp.id('a1'), pg_temp.id('A1'), '5c000000-0000-4000-8000-000000000001')), 'OK 1', 'audit: p_candidate_id by name');
-select is(pg_temp.try(format('select private.audit(%L, ''m3a.probe'', ''invitations'', %L, ''{}'', %L, ''system'')', pg_temp.id('A'), pg_temp.id('a1'), pg_temp.id('A1'))), 'OK 1', 'audit: the seven-argument calls still resolve');
-select is((select string_agg(actor_kind || ':' || coalesce(candidate_id::text, 'null'), ' ' order by actor_kind::text) from public.audit_log where action = 'm3a.probe'), 'candidate:5c000000-0000-4000-8000-000000000001 system:null', 'audit: the candidate id is stored, or null');
+select is(pg_temp.try(format('select private.audit(p_org_id => %L, p_action => ''probe.candidate'', p_object_table => ''invitations'', p_object_id => %L, p_details => ''{}'', p_workspace_id => %L, p_actor_kind => ''candidate'', p_candidate_id => %L)', pg_temp.id('A'), pg_temp.id('a1'), pg_temp.id('A1'), '5c000000-0000-4000-8000-000000000001')), 'OK 1', 'audit: p_candidate_id by name');
+select is(pg_temp.try(format('select private.audit(%L, ''probe.candidate'', ''invitations'', %L, ''{}'', %L, ''system'')', pg_temp.id('A'), pg_temp.id('a1'), pg_temp.id('A1'))), 'OK 1', 'audit: the seven-argument calls still resolve');
+select is((select string_agg(actor_kind || ':' || coalesce(candidate_id::text, 'null'), ' ' order by actor_kind::text) from public.audit_log where action = 'probe.candidate'), 'candidate:5c000000-0000-4000-8000-000000000001 system:null', 'audit: the candidate id is stored, or null');
