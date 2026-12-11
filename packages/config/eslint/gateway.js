@@ -4,11 +4,14 @@
 // - trace/gateway-names: API_CANDIDATE_DB(_URL) is named only in the gateway's db.ts and API_LINK_DB(_URL) only in
 //   candidate/candidate-rpc.ts; the gateway names no other credential, no whole Env and no dynamic import;
 // - trace/gateway-imports: of candidate/token.ts it takes the verifier only, never the signer; never candidate/api-db.ts
-//   nor the ambient env. ./boundaries.js allows its module edges, by file;
-// - trace/postgres-import: the driver is imported by the two database modules of services/api only;
+//   nor the ambient env, a test file or helper, or a path that hides its file. ./boundaries.js allows its module
+//   edges, by file;
+// - trace/postgres-import, trace/postgres-dynamic-import: the driver is imported by the two database modules of
+//   services/api only, and statically;
 // - trace/gateway-constant-sql (./rules/gateway-constant-sql.js).
-// The first three are ESLint's own rules under `trace/` names (./rules/index.js), so scripts/check-boundaries.mjs
-// rule 6 refuses an eslint-disable comment for them too. Tests are exempt; the Env declaration may name every binding.
+// All but the last are ESLint's own rules under `trace/` names (./rules/index.js), so scripts/check-boundaries.mjs
+// rule 6 refuses an eslint-disable comment for them too, and no comment changes a rule inside the gateway. Tests are
+// exempt; the Env declaration may name every binding.
 // The patterns match a binding and its local-only connection-string twin, whose full name this package may not hold
 // (check-boundaries rule 1).
 
@@ -26,6 +29,7 @@ const VERIFIER_NAMES = [
   'verifyCandidateToken',
   'parsePublicJwks',
   'VerifyKeys',
+  'VerifiedClaims',
   'CandidateTokenTyp',
   'LOBBY_VERIFY_CAP_SECONDS',
   'SESSION_TTL_CAP_SECONDS',
@@ -71,13 +75,19 @@ const GATEWAY_SYNTAX = [
   },
 ];
 
-const POSTGRES = {
-  name: 'postgres',
-  message: 'Only the two database modules of services/api import the driver (m3a §4.4 (d)).',
-};
+const POSTGRES_ONLY =
+  'Only the two database modules of services/api import the driver, statically (m3a §4.4 (d)).';
+/** `postgres` or a file inside it (the escape is a slash, which would end the selector's regex). */
+const POSTGRES_RE = '/^postgres(?:\\u002F|$)/';
 
 /** @type {import('eslint').Linter.Config[]} */
 export const gatewayConfig = [
+  // A disable comment changes nothing here; check-boundaries rule 6 reads the text and can miss one.
+  {
+    files: [`${GATEWAY}/**/*.${EXT}`],
+    ignores: TESTS,
+    linterOptions: { noInlineConfig: true },
+  },
   // trace/gateway-names: four disjoint places.
   {
     files: [`{apps,packages,workers,services,e2e}/**/*.${EXT}`],
@@ -118,6 +128,15 @@ export const gatewayConfig = [
               regex: '(?:^|/)candidate/api-db(?:\\.[jt]s)?$',
               message: 'The candidate gateway never reaches trace_api’s database (m3a §4.4 (d)).',
             },
+            {
+              regex: '\\.test(?:-helpers)?(?:\\.[cm]?[jt]sx?)?$',
+              message: 'No rule checks a test file: gateway code never imports one.',
+            },
+            {
+              // `/./`, `//`, or `..` after a folder name
+              regex: '/\\.?/|[^./]/(?:.*/)?\\.\\.(?:/|$)',
+              message: 'Write the path plainly: the gateway’s imports are checked by their text.',
+            },
           ],
         },
       ],
@@ -126,6 +145,27 @@ export const gatewayConfig = [
   {
     files: [`${API}/**/*.${EXT}`],
     ignores: [...TESTS, `${CANDIDATE}/api-db.ts`, GATEWAY_DB],
-    rules: { 'trace/postgres-import': ['error', { paths: [POSTGRES] }] },
+    rules: {
+      'trace/postgres-import': [
+        'error',
+        {
+          paths: [{ name: 'postgres', message: POSTGRES_ONLY }],
+          patterns: [{ regex: '^postgres/', message: POSTGRES_ONLY }],
+        },
+      ],
+    },
+  },
+  {
+    files: [`services/api/**/*.${EXT}`],
+    ignores: TESTS,
+    rules: {
+      'trace/postgres-dynamic-import': [
+        'error',
+        ...[
+          `ImportExpression[source.value=${POSTGRES_RE}]`,
+          `ImportExpression > TemplateLiteral > TemplateElement[value.raw=${POSTGRES_RE}]`,
+        ].map((selector) => ({ selector, message: POSTGRES_ONLY })),
+      ],
+    },
   },
 ];

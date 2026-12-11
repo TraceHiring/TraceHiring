@@ -1,4 +1,4 @@
-// Local ESLint plugin `trace` with Trace's custom rules (spec specs/m0-foundations.md §10.1). The three names that map
+// Local ESLint plugin `trace` with Trace's custom rules (spec specs/m0-foundations.md §10.1). The names that map
 // to ESLint's own rules are configured in ../gateway.js: under a `trace/` name no other config block can overwrite
 // them and no eslint-disable comment may switch them off (scripts/check-boundaries.mjs rule 6).
 import { builtinRules } from 'eslint/use-at-your-own-risk';
@@ -25,6 +25,7 @@ const plugin = {
     'gateway-imports': builtin('no-restricted-imports'),
     'gateway-names': builtin('no-restricted-syntax'),
     'postgres-import': builtin('no-restricted-imports'),
+    'postgres-dynamic-import': builtin('no-restricted-syntax'),
     'log-event-literal': logEventLiteral,
     'static-module-paths': staticModulePaths,
     'vite-config-env': viteConfigEnv,
