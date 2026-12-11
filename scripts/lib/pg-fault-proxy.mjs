@@ -16,8 +16,8 @@
 //   a port that is really closed           Error "proxy request failed, cannot connect to the specified address",
 //                                          no code, after about 2 s (2 of 2)
 //   live connection cut during startup     db_connect_refused
-// So the Wave 1 classifier must treat as "Postgres unavailable" any error that is not a PostgresError with a SQLSTATE,
-// and also SQLSTATE 57P01; matching db_connect_refused alone would miss most of an outage.
+// So the Wave 1 classifier must treat as "Postgres unavailable" any error of the connection or the transaction itself
+// (not of a stage's own code) that is not a PostgresError with a SQLSTATE, and also SQLSTATE 57P01; matching db_connect_refused alone would miss most of an outage.
 //
 // The control URL is a tiny loopback HTTP server (Playwright has no raw TCP client): GET /state, POST /fail and
 // POST /pass, each answering the state as JSON. It refuses a request with an Origin header (a web page) or with a

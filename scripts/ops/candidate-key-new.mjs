@@ -150,9 +150,11 @@ export async function main({ argv, deps = realScriptDeps() }) {
     const missing = [
       ['edge', live.edgeKids],
       ['api', live.apiKids],
-    ].filter(([, kids]) => !kids.includes(kid));
+    ].filter(([, kids]) => !kids.includes(kid) || (exposed && kids.length > 1));
     if (missing.length === 0) break;
-    for (const [worker] of missing) warn(`${worker} does not accept ${kid} yet`);
+    for (const [worker] of missing) {
+      warn(`${worker} does not accept ${exposed ? 'only ' : ''}${kid} yet`);
+    }
   }
 
   // 4. The private half, on stdin only.

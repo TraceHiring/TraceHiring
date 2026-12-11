@@ -1741,16 +1741,48 @@ isOneToOne: false
       referencedColumns: ["org_id","id","workspace_id"]
     }
                   ]
-                },"session_items": {
+                },"session_disconnects": {
                   Row: {
-                    "draw_seed_sha256": string | null,"id": string,"item_variant_id": string | null,"item_version_id": string,"option_order": Json | null,"org_id": string,"position": number,"section_id": string,"served_at": string | null,"session_id": string,"test_id": string,"workspace_id": string
+                    "created_at": string,"credited": boolean,"ended_at": string,"ended_by": string,"label": string,"org_id": string,"seconds": number,"seq": number,"session_id": string,"started_at": string,"test_id": string,"workspace_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "draw_seed_sha256"?: string | null,"id"?: string,"item_variant_id"?: string | null,"item_version_id": string,"option_order"?: Json | null,"org_id": string,"position": number,"section_id": string,"served_at"?: string | null,"session_id": string,"test_id": string,"workspace_id": string
+                    "created_at"?: string,"credited": boolean,"ended_at": string,"ended_by": string,"label"?: string,"org_id": string,"seconds": number,"seq": number,"session_id": string,"started_at": string,"test_id": string,"workspace_id": string
                   }
                   Update: {
-                    "draw_seed_sha256"?: string | null,"id"?: string,"item_variant_id"?: string | null,"item_version_id"?: string,"option_order"?: Json | null,"org_id"?: string,"position"?: number,"section_id"?: string,"served_at"?: string | null,"session_id"?: string,"test_id"?: string,"workspace_id"?: string
+                    "created_at"?: string,"credited"?: boolean,"ended_at"?: string,"ended_by"?: string,"label"?: string,"org_id"?: string,"seconds"?: number,"seq"?: number,"session_id"?: string,"started_at"?: string,"test_id"?: string,"workspace_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "session_disconnects_org_id_fkey"
+      columns: ["org_id"]
+isOneToOne: false
+      referencedRelation: "orgs"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "session_disconnects_org_id_session_id_workspace_id_fkey"
+      columns: ["org_id","session_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "sessions"
+      referencedColumns: ["org_id","id","workspace_id"]
+    },{
+      foreignKeyName: "session_disconnects_org_id_test_id_fkey"
+      columns: ["org_id","test_id"]
+isOneToOne: false
+      referencedRelation: "tests"
+      referencedColumns: ["org_id","id"]
+    }
+                  ]
+                },"session_items": {
+                  Row: {
+                    "draw_seed_sha256": string | null,"id": string,"item_variant_id": string | null,"item_version_id": string,"nonce_sha256": string | null,"option_order": Json | null,"org_id": string,"position": number,"section_id": string,"served_at": string | null,"session_id": string,"test_id": string,"workspace_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "draw_seed_sha256"?: string | null,"id"?: string,"item_variant_id"?: string | null,"item_version_id": string,"nonce_sha256"?: string | null,"option_order"?: Json | null,"org_id": string,"position": number,"section_id": string,"served_at"?: string | null,"session_id": string,"test_id": string,"workspace_id": string
+                  }
+                  Update: {
+                    "draw_seed_sha256"?: string | null,"id"?: string,"item_variant_id"?: string | null,"item_version_id"?: string,"nonce_sha256"?: string | null,"option_order"?: Json | null,"org_id"?: string,"position"?: number,"section_id"?: string,"served_at"?: string | null,"session_id"?: string,"test_id"?: string,"workspace_id"?: string
                   }
                   Relationships: [
                     {
@@ -1799,14 +1831,14 @@ isOneToOne: false
                   ]
                 },"sessions": {
                   Row: {
-                    "adult_confirmed_at_start": boolean,"consent_id": string,"created_at": string,"id": string,"invitation_id": string,"mirror_seq": number,"org_id": string,"receipt_ref": string,"ruleset_version_id": string,"server_deadline_at": string,"started_at": string,"state": string,"submit_kind": string | null,"submitted_at": string | null,"test_id": string,"test_version_id": string,"workspace_id": string
+                    "adult_confirmed_at_start": boolean,"chain_head": string | null,"chain_length": number,"clock_regressions": number,"connectivity_policy": string,"consent_id": string,"created_at": string,"credited_resumes": number,"credited_seconds": number,"id": string,"invitation_id": string,"last_event_seq": number,"mirror_seq": number,"nonce_mismatches": number,"org_id": string,"outage_count": number,"outage_seconds_total": number,"outages_near_threshold": number,"paused_edit_refusals": number,"receipt_ref": string,"relogin_count": number,"ruleset_version_id": string,"server_deadline_at": string,"started_at": string,"state": string,"stream_count": number,"submit_kind": string | null,"submitted_at": string | null,"suspended_at": string | null,"test_id": string,"test_version_id": string,"workspace_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "adult_confirmed_at_start": boolean,"consent_id": string,"created_at"?: string,"id": string,"invitation_id": string,"mirror_seq": number,"org_id": string,"receipt_ref": string,"ruleset_version_id": string,"server_deadline_at": string,"started_at": string,"state": string,"submit_kind"?: string | null,"submitted_at"?: string | null,"test_id": string,"test_version_id": string,"workspace_id": string
+                    "adult_confirmed_at_start": boolean,"chain_head"?: string | null,"chain_length"?: number,"clock_regressions"?: number,"connectivity_policy"?: string,"consent_id": string,"created_at"?: string,"credited_resumes"?: number,"credited_seconds"?: number,"id": string,"invitation_id": string,"last_event_seq"?: number,"mirror_seq": number,"nonce_mismatches"?: number,"org_id": string,"outage_count"?: number,"outage_seconds_total"?: number,"outages_near_threshold"?: number,"paused_edit_refusals"?: number,"receipt_ref": string,"relogin_count"?: number,"ruleset_version_id": string,"server_deadline_at": string,"started_at": string,"state": string,"stream_count"?: number,"submit_kind"?: string | null,"submitted_at"?: string | null,"suspended_at"?: string | null,"test_id": string,"test_version_id": string,"workspace_id": string
                   }
                   Update: {
-                    "adult_confirmed_at_start"?: boolean,"consent_id"?: string,"created_at"?: string,"id"?: string,"invitation_id"?: string,"mirror_seq"?: number,"org_id"?: string,"receipt_ref"?: string,"ruleset_version_id"?: string,"server_deadline_at"?: string,"started_at"?: string,"state"?: string,"submit_kind"?: string | null,"submitted_at"?: string | null,"test_id"?: string,"test_version_id"?: string,"workspace_id"?: string
+                    "adult_confirmed_at_start"?: boolean,"chain_head"?: string | null,"chain_length"?: number,"clock_regressions"?: number,"connectivity_policy"?: string,"consent_id"?: string,"created_at"?: string,"credited_resumes"?: number,"credited_seconds"?: number,"id"?: string,"invitation_id"?: string,"last_event_seq"?: number,"mirror_seq"?: number,"nonce_mismatches"?: number,"org_id"?: string,"outage_count"?: number,"outage_seconds_total"?: number,"outages_near_threshold"?: number,"paused_edit_refusals"?: number,"receipt_ref"?: string,"relogin_count"?: number,"ruleset_version_id"?: string,"server_deadline_at"?: string,"started_at"?: string,"state"?: string,"stream_count"?: number,"submit_kind"?: string | null,"submitted_at"?: string | null,"suspended_at"?: string | null,"test_id"?: string,"test_version_id"?: string,"workspace_id"?: string
                   }
                   Relationships: [
                     {

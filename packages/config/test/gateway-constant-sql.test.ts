@@ -76,7 +76,7 @@ describe('gateway-constant-sql: allowed', () => {
   });
 
   it('a literal index and a literal key', () => {
-    expect(violations("return [args[0], other['a'], other[`b`]];")).toBe(0);
+    expect(violations("return [args[0], other['a']];")).toBe(0);
   });
 
   it('only the gateway: other modules and its tests are not checked', () => {
@@ -205,6 +205,7 @@ describe('gateway-constant-sql: reported', () => {
     "const { ['query']: q } = tx; await q(name);",
     'const { [name]: q } = tx; await q(name);',
     'const q = tx[name]; await q(name);',
+    "const q = tx[`query`]; await q('select ' + name);",
     'const q = other[name];',
     'return (this.env as any)[name];',
     "return other['API_' + name];",

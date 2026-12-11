@@ -304,7 +304,7 @@ const rule = {
       MemberExpression(node) {
         const name = memberName(/** @type {Node} */ (node));
         const key = /** @type {Node} */ (node.property);
-        if (node.computed && key.type !== 'Literal' && !isConstantText(key)) {
+        if (node.computed && key.type !== 'Literal') {
           context.report({ node: key, messageId: 'computed' });
         }
         if (name === null || !CALLS.includes(name)) return;

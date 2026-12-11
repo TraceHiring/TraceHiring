@@ -103,6 +103,8 @@ describe('@trace/db-types', () => {
       | 'outbound_messages'
       | 'message_events'
       | 'message_events_unmatched'
+      // M3a migration M3a-a (specs/m3a-session-authority.md §4.2)
+      | 'session_disconnects'
     >();
     expectTypeOf<keyof Database['public']['Views']>().toEqualTypeOf<
       // M1-m (R5-64 d): per-pool counts.

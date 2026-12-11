@@ -32,3 +32,8 @@ Input for the Wave 1 pre-flight and the writer briefs. The spec (§1.8 first) wi
 
 ## Low findings left open
 - The rule 9 block (`blocked_age`) writes no audit row of its own (DB-S-10).
+
+## From the confirming re-reviews
+- **C3, must do:** `insertSession` (`workers/jobs/src/mirror/writes.ts:35-40, 76-78`) is `on conflict do nothing`. Once a progress mirror has stored an `in_progress` row, the final mirror leaves it so, and the invitation update then raises 42501 (it needs a submitted session). It fails closed, but every such session would be stuck: the final needs an update path, as in `private.mirror_session`.
+- **C2:** `rows[i]` and any other computed name fails lint in gateway files; read the one row with a literal index.
+- **Staging (F-M3a-4), unverified:** the TEMP revoke only warns if the migrating role does not own the hosted database (MT-16 `temp_privilege` would report it), and Supabase's CLI login role may be a member of `postgres`, which MT-16 `candidate_set_role` would report.

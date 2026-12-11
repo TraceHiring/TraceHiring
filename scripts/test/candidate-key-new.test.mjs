@@ -373,6 +373,14 @@ describe('it changes nothing unless both Workers already accept the new kid', ()
       expect(h.out()).toContain('--retired');
     });
 
+    it('waits until the exposed key is off both lists', async () => {
+      const live = (n) => (n === 1 ? [OLD] : n === 2 ? [OLD, NEW] : [NEW]);
+      const h = harness({ live, answers: [NEW, NEW] });
+      expect(await main({ argv: EXPOSED, deps: h.deps })).toBe(0);
+      expect(h.err()).toMatch(/edge does not accept only d1-/);
+      expect(h.err()).toMatch(/api does not accept only d1-/);
+    });
+
     it('starts with two live keys', async () => {
       const h = harness({ live: (n) => (n === 1 ? [OLD, 'd1-2026-11'] : [NEW]) });
       expect(await main({ argv: EXPOSED, deps: h.deps })).toBe(0);
