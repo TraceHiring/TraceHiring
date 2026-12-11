@@ -71,6 +71,8 @@ export const ERROR_STATUS: Record<CandidateErrorCode, number> = {
   reschedule_used: 409,
   too_late_to_reschedule: 409,
   slot_full: 409,
+  suspended: 409,
+  stream_closed: 409,
   too_large: 413,
   bad_media: 415,
   otp_locked: 429,
