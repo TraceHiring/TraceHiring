@@ -135,15 +135,12 @@ const leafFields = (stored: StoredSessionEvent) => {
   const { gseq, streamId, seq, t, tServer, body, refused } = StoredEnvelope.parse(stored);
   const event = ClientEvent.parse({ ...body, seq, t });
   const at = { gseq, streamId, tServer: new Date(tServer).toISOString() };
+  const answer = event.kind === 'answer.text' || event.kind === 'answer.choice';
+  if (refused !== undefined && !answer) throw new TypeError('eventLeaf: only an answer is refused');
   if (event.kind === 'signal' || event.kind === 'heartbeat') {
-    if (refused !== undefined) throw new TypeError('eventLeaf: only an answer is refused');
-    const { seq: _seq, ...fields } = event;
-    return { line: EvidenceEventLine.parse({ ...at, ...fields }) };
+    return { line: EvidenceEventLine.parse({ ...body, ...at, t }) };
   }
-  if (event.kind === 'section.finish') {
-    if (refused !== undefined) throw new TypeError('eventLeaf: only an answer is refused');
-    return { line: null, fields: { ...at, ...event } };
-  }
+  if (event.kind === 'section.finish') return { line: null, fields: { ...at, ...event } };
   const { n, ...fields } = event;
   return {
     line: null,
@@ -168,7 +165,7 @@ const lineLeaf = (line: EvidenceEventLine): string => sha256HexSync(canonicalJso
  * - A signal or heartbeat: the hash of its `events.ndjson` line's canonical JSON, so the file alone recomputes it.
  *   That line has no `seq`, so the leaf does not attest it; `gseq` keeps the order.
  * - An answer or a finish, which has no line: all of it, with `seq` and, on a refused answer, `refused: true`. The
- *   serve nonce `n` is named by `nSha256` only (SEC-11). An answer stored before nonces has neither.
+ *   serve nonce `n` is named by `nSha256` only (SEC-11). An answer without one has no `nSha256`.
  */
 export const eventLeaf = (stored: StoredSessionEvent): string => {
   const { line, fields } = leafFields(stored);
@@ -194,12 +191,11 @@ const readChainLine = (text: string): z.infer<typeof ChainLine> | null => {
   return parsed.success && canonicalJson(parsed.data) === text ? parsed.data : null;
 };
 
-/** An `events.ndjson` line, or null unless its text is JSON as the DO writes it, with every key read. */
+/** An `events.ndjson` line, or null unless its text is JSON as the DO writes it: no space, no repeated key. */
 const readEventLine = (text: string): EvidenceEventLine | null => {
   const json = parseJson(text);
   const parsed = EvidenceEventLine.safeParse(json);
-  if (!parsed.success || JSON.stringify(json) !== text) return null;
-  return canonicalJson(parsed.data) === canonicalJson(json) ? parsed.data : null;
+  return parsed.success && JSON.stringify(json) === text ? parsed.data : null;
 };
 
 export type ChainCheck =
