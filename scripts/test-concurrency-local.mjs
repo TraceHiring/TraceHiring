@@ -16,6 +16,7 @@
 // lock, invitation_seq, which serializes before the phone advisory lock, and is held as phone_shared) and opposite
 // reschedules A->B and B->A, both blocked behind a holder's row locks on the slots and released together, repeated
 // (no deadlock).
+// M3a (A-18, DB-10): two consents of one invitation at once (a double click); the second waits and changes nothing.
 // Rows are committed and left behind until the next db reset: per run a running count-1 drafting job with
 // one in_review AI draft, a cancelled import job, and a seat drive with one invitation and its planned messages,
 // each in its own org-conc-* org; the two R2-22 scenarios add two more orgs (seat drives with open uploads, one held
@@ -1012,6 +1013,149 @@ export const M2_SCENARIOS = Object.freeze([
   },
 ]);
 
+// M3a (specs/m3a-session-authority.md A-18, DB-10, section 12): two consents of one invitation at once, as the candidate
+// gateway sends them (role trace_candidate under a lobby token). consents_guard locks the invitation FOR NO KEY UPDATE,
+// because the minting trigger updates that row later in the same statement. The window between the two is made wide: a
+// third session holds the test version's row, so the first insert stops in its foreign key check, after the guard and
+// before the trigger. The second starts then. With the right lock it waits in its guard, and once the first has committed
+// it finds the consent and changes nothing. With FOR SHARE it gets past its guard and waits on the first's unique key,
+// while the first's trigger waits for its share lock: a deadlock (40P01), every time.
+
+/** Consent setup, operator part: the seat drive with one invitation of its first candidate. */
+export function consentSetupSql({ owner, suffix }) {
+  return [
+    seatSetupSql({ owner, suffix }),
+    'insert into public.invitations (org_id, test_id, test_version_id, drive_id, slot_id, candidate_ref_id,',
+    '    link_token_hash, adult_confirmed_by_inviter, expires_at)',
+    "  select d.org_id, d.test_id, d.default_test_version_id, d.id, :'slot_id', :'cand_a',",
+    "    encode(sha256(convert_to(:'cand_a', 'UTF8')), 'hex'), true, now() + interval '1 day'",
+    "  from public.drives as d where d.id = :'drive_id' returning id as inv_id, candidate_id as inv_cand \\gset",
+    "select v.ruleset_version_id as rs_id, v.notice_version_id as nv_id from public.test_versions as v where v.id = :'tv_id' \\gset",
+    "select 'INV ' || :'inv_id';",
+    "select 'CAND ' || :'inv_cand';",
+    "select 'VER ' || :'tv_id';",
+    "select 'RS ' || :'rs_id';",
+    "select 'NV ' || :'nv_id';",
+  ].join('\n');
+}
+
+/** The api's part of the setup: the one-time code passed and the candidate answered 18+. */
+export function consentReadySql({ orgId, invitationId }) {
+  const where = `where org_id = ${uuid(orgId)} and id = ${uuid(invitationId)};`;
+  return [
+    'begin;',
+    'set local role trace_api;',
+    `select set_config('trace.api_org_id', ${uuid(orgId)}, true) is not null;`,
+    `update public.invitations set status = 'sent' ${where}`,
+    `update public.invitations set status = 'otp_verified', adult_self_declared = true ${where}`,
+    'commit;',
+  ].join('\n');
+}
+
+/** The holder: a third session locks the version row the first insert's foreign key check needs. */
+export const consentHoldSql = ({ versionId, marker: m }) =>
+  [
+    'begin;',
+    `select id from public.test_versions where id = ${uuid(versionId)} for update;`,
+    `\\echo ${marker(m)}`,
+  ].join('\n');
+
+/** One consent as the candidate gateway records it, then committed. */
+export function consentInsertSql({
+  orgId,
+  invitationId,
+  candidateId,
+  versionId,
+  rulesetId,
+  noticeId,
+  marker: m,
+}) {
+  const bare = (v) => uuid(v).slice(1, -1);
+  return [
+    'begin isolation level read committed;',
+    'set local role trace_candidate;',
+    `select set_config('request.jwt.claims', '{"sub": "${bare(candidateId)}", "org_id": "${bare(orgId)}", "invitation_id": "${bare(invitationId)}", "candidate_id": "${bare(candidateId)}", "typ": "lobby"}', true) is not null;`,
+    'insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id,',
+    '    rendered_sha256, language, event)',
+    `  values (gen_random_uuid(), ${uuid(orgId)}, ${uuid(invitationId)}, ${uuid(versionId)}, ${uuid(rulesetId)}, ${uuid(noticeId)},`,
+    "    repeat('d', 64), 'en', 'granted') on conflict (org_id, invitation_id, event) do nothing;",
+    'commit;',
+    `\\echo ${marker(m)}`,
+  ].join('\n');
+}
+
+/** How many consents of the invitation are blocked on a lock. */
+export const consentsWaitingSql = (invitationId) =>
+  `select count(*) from pg_stat_activity where wait_event_type = 'Lock' and query like 'insert into public.consents %${uuid(invitationId).slice(1, -1)}%';`;
+
+/** consents|minted session ids|consent.granted audit rows of the invitation, read as the operator. */
+export const consentStateSql = (invitationId) =>
+  [
+    `select (select count(*) from public.consents where invitation_id = ${uuid(invitationId)}) || '|' ||`,
+    `  (select count(session_id) from public.invitations where id = ${uuid(invitationId)}) || '|' ||`,
+    "  (select count(*) from public.audit_log where action = 'consent.granted'",
+    `    and details ->> 'invitation_id' = ${uuid(invitationId)});`,
+  ].join('\n');
+
+/** M3a verdict: the second consent waited, neither failed, and one of everything is stored. */
+export function consentVerdict({ waited, deadlocks, errored, state }) {
+  if (!waited) return 'the second consent did not wait for the first';
+  if (deadlocks > 0) return 'the two consents deadlocked';
+  if (errored) return 'a consent failed';
+  if (state !== '1|1|1')
+    return `consents, session ids and audit rows are ${state}, not one of each`;
+  return null;
+}
+
+async function consentScenario() {
+  const owner = randomUUID();
+  const setup = runOnce(consentSetupSql({ owner, suffix: randomBytes(4).toString('hex') }));
+  const pick = (k) => (setup.out.match(new RegExp(`^${k} (\\S+)$`, 'm')) || [])[1] ?? '';
+  const [orgId, invitationId, candidateId, versionId, rulesetId, noticeId] = [
+    'ORG',
+    'INV',
+    'CAND',
+    'VER',
+    'RS',
+    'NV',
+  ].map(pick);
+  const ids = { orgId, invitationId, candidateId, versionId, rulesetId, noticeId };
+  if (setup.status !== 0 || !Object.values(ids).every(isUuid)) return 'setup failed';
+  if (runOnce(consentReadySql(ids), WORKER_USER).status !== 0) return 'the api setup failed';
+  // WORKER_USER connects only to SET ROLE (to trace_candidate, and as the holder): postgres may not.
+  const [a, b, c] = [WORKER_USER, WORKER_USER, WORKER_USER].map(openSession);
+  const waiting = (n) =>
+    until(() => runOnce(consentsWaitingSql(invitationId), WORKER_USER).out === String(n));
+  let waited = false;
+  try {
+    c.send(consentHoldSql({ versionId, marker: 'C_HELD' }));
+    if (!(await until(() => c.out.includes('C_HELD')))) return 'the version lock was not taken';
+    a.send(consentInsertSql({ ...ids, marker: 'A_DONE' }));
+    if (!(await waiting(1))) return 'the first consent did not reach its foreign key check';
+    b.send(consentInsertSql({ ...ids, marker: 'B_DONE' }));
+    waited = await waiting(2);
+    c.send('commit;');
+    if (!(await until(() => a.out.includes('A_DONE') && b.out.includes('B_DONE'))))
+      return 'a consent did not finish';
+  } finally {
+    await Promise.all([a.close(), b.close(), c.close()]);
+  }
+  return consentVerdict({
+    waited,
+    deadlocks: (`${a.err}${b.err}`.match(/deadlock detected/g) || []).length,
+    errored: /ERROR/.test(`${a.err}${b.err}${c.err}`),
+    state: runOnce(consentStateSql(invitationId)).out,
+  });
+}
+
+export const M3A_SCENARIOS = Object.freeze([
+  {
+    name: 'two consents at once',
+    run: consentScenario,
+    ok: 'the second consent waited and changed nothing',
+  },
+]);
+
 export async function main({ out = process.stdout } = {}) {
   let failed = false;
   const report = (name, problem, ok) => {
@@ -1033,7 +1177,7 @@ export async function main({ out = process.stdout } = {}) {
         : 'refused up front, both owners stay',
     );
   }
-  for (const s of [...M1_SCENARIOS, ...M2_SCENARIOS]) {
+  for (const s of [...M1_SCENARIOS, ...M2_SCENARIOS, ...M3A_SCENARIOS]) {
     let problem;
     try {
       problem = await s.run();
