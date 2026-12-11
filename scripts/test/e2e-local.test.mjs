@@ -19,6 +19,11 @@ import {
   BULK_SPEC,
   E2E_ENV,
   BULK_LIMIT_MS,
+  CHAOS_ENV_OFF,
+  CHAOS_GATE_SPECS,
+  CHAOS_LIMIT_MS,
+  CHAOS_PROJECT,
+  CHAOS_REPORT,
   JOBS_SCHEDULED_PATH,
   LIMIT_MS,
   LOG_DIR,
@@ -27,10 +32,13 @@ import {
   USERS,
   WRANGLER_CHILD_ENV,
   buildEnv,
+  chaosReportProblem,
   configPaths,
+  faultProxyProblem,
   main,
   playwrightRun,
   readStack,
+  runInherit,
   stackProcesses,
 } from '../e2e-local.mjs';
 import { JOBS_LOCAL_VARS, LOGIN_ROLES, dropLoginRolesSql } from '../lib/e2e-local-secrets.mjs';
@@ -70,6 +78,12 @@ const envFile = (text) =>
       }),
   );
 
+const PROXY_PORT = 45_432;
+const PROXY_CONTROL = 'http://127.0.0.1:45433';
+/** The database URLs of one generated env file (one per login role). */
+const dbUrls = (vars) => Object.entries(vars).filter(([name]) => name.endsWith('_DB_URL'));
+const notDbUrls = (vars) => Object.keys(vars).filter((name) => !name.endsWith('_DB_URL'));
+
 /** A fake stack. `ready(url)` says whether a URL answers 200; `exitEarly[name]` makes a process die. */
 function harness({
   argv = ['--ci'],
@@ -86,6 +100,11 @@ function harness({
   parentEnv = {},
   writeFileFails = () => false,
   removeDirFails = false,
+  // --pg-fault-proxy: what starting the proxy does (a throw is a failed start).
+  proxyStart = () => {},
+  proxyStopFails = false,
+  // What the proxy counted by the end of the run: by default a real outage.
+  proxyState = { mode: 'pass', live: 0, accepted: 4, refused: 6, dropped: 2 },
   // What scripts/e2e-local.mjs finds at e2e/test-results/m2-at01.json after Playwright (null: no file).
   measurement = (state) => ({
     mtimeMs: state.clock + 1,
@@ -114,6 +133,8 @@ function harness({
     pw: null,
     exitAt: null,
     root,
+    proxy: null,
+    proxyStarts: [],
   };
   h.deps = {
     argv,
@@ -202,6 +223,30 @@ function harness({
         },
         killNow: () => {
           h.killed.push(spec.name);
+        },
+      };
+    },
+    startPgFaultProxy: async (target) => {
+      h.proxyStarts.push(target);
+      h.events.push('start proxy');
+      proxyStart();
+      h.proxy = { stopped: 0, killed: 0 };
+      return {
+        host: '127.0.0.1',
+        port: PROXY_PORT,
+        controlUrl: PROXY_CONTROL,
+        state: () => {
+          h.events.push('proxy state');
+          return proxyState;
+        },
+        stop: async () => {
+          h.proxy.stopped += 1;
+          h.events.push('stop proxy');
+          if (proxyStopFails) throw Object.assign(new Error('x'), { code: 'EBUSY' });
+        },
+        killNow: () => {
+          h.proxy.killed += 1;
+          h.killed.push('proxy');
         },
       };
     },
@@ -522,7 +567,7 @@ describe('main', () => {
     expect(runCheck({ root: repo, env: {} })).toMatchObject({ ok: false, skipped: false });
   });
 
-  it('recreates the four login roles with fresh hex passwords as postgres on the local stack', async () => {
+  it('recreates every login role with fresh hex passwords as postgres on the local stack', async () => {
     const h = harness();
     await main(h.deps);
     const create = h.sql[0];
@@ -547,8 +592,7 @@ describe('main', () => {
     const api = envFile(secretOf(h, CONFIG.apiEnvFile));
     const edge = envFile(secretOf(h, CONFIG.edgeEnvFile));
     const jobs = envFile(secretOf(h, CONFIG.jobsDevVars));
-    expect(Object.keys(api).sort()).toEqual([
-      'API_DB_URL',
+    expect(notDbUrls(api).sort()).toEqual([
       'CANDIDATE_TOKEN_KID',
       'CANDIDATE_TOKEN_PRIVATE_JWK',
       'CANDIDATE_TOKEN_PUBLIC_JWK',
@@ -563,17 +607,41 @@ describe('main', () => {
     // The edge gets the public list only, the same one the api verifies with.
     expect(edge).toEqual({ CANDIDATE_TOKEN_PUBLIC_JWK: api.CANDIDATE_TOKEN_PUBLIC_JWK });
     expect(JSON.parse(edge.CANDIDATE_TOKEN_PUBLIC_JWK)[0]).not.toHaveProperty('d');
-    expect(Object.keys(jobs).sort()).toEqual([
+    expect(notDbUrls(jobs).sort()).toEqual([
+      'KEY_MANAGER_DEV_KEK',
+      'MESSAGING_EMAIL_PROVIDER',
+      'MESSAGING_LOADSIM_PROFILE',
+    ]);
+    expect(
+      dbUrls(jobs)
+        .map(([name]) => name)
+        .sort(),
+    ).toEqual([
       'JOBS_ADMIN_DB_URL',
       'JOBS_AUTHORING_DB_URL',
       'JOBS_INTEGRITY_DB_URL',
       'JOBS_MESSAGING_DB_URL',
       'JOBS_MIRROR_DB_URL',
       'JOBS_QUALITY_DB_URL',
-      'KEY_MANAGER_DEV_KEK',
-      'MESSAGING_EMAIL_PROVIDER',
-      'MESSAGING_LOADSIM_PROFILE',
     ]);
+    // The api's own logins: D1's, and from M3a the candidate gateway's and the link path's (A-16, A-21).
+    for (const [name] of dbUrls(api)) {
+      expect(['API_DB_URL', 'API_CANDIDATE_DB_URL', 'API_LINK_DB_URL']).toContain(name);
+    }
+    // Exactly one database URL per login role: every LOGIN_ROLES entry once, the jobs_* ones on jobs only.
+    const logins = (vars) => dbUrls(vars).map(([, url]) => new URL(url).username);
+    expect([...logins(api), ...logins(jobs)]).toHaveLength(LOGIN_ROLES.length);
+    expect([...logins(api), ...logins(jobs)].sort()).toEqual(
+      LOGIN_ROLES.map((r) => r.login).sort(),
+    );
+    expect(logins(jobs).every((login) => login.startsWith('jobs_'))).toBe(true);
+    expect(logins(api).some((login) => login.startsWith('jobs_'))).toBe(false);
+    for (const [, url] of [...dbUrls(api), ...dbUrls(jobs)]) {
+      const u = new URL(url);
+      expect(h.sql[0].sql).toContain(
+        `create role ${u.username} login noinherit password '${u.password}';`,
+      );
+    }
     // Each login's password is the one the SQL set.
     for (const [file, name, login] of [
       [api, 'API_DB_URL', 'api_login'],
@@ -812,6 +880,9 @@ describe('main', () => {
         'E2E_ORG_ID',
         'E2E_USER_PASSWORD',
         ...USERS.map((u) => `E2E_${u.key}_EMAIL`),
+        // Blanked, so an inherited value cannot turn the chaos project on (CH-SR-5).
+        'E2E_M3A_CHAOS',
+        'E2E_PG_FAULT_URL',
       ].sort(),
     );
     // No login URL, private key or HMAC key reaches the browser-test process.
@@ -833,9 +904,7 @@ describe('main', () => {
       api.MEDIA_LINK_HMAC_KEY,
       api.KEY_MANAGER_DEV_KEK,
       JSON.parse(api.CANDIDATE_TOKEN_PRIVATE_JWK).d,
-      ...[api.API_DB_URL, ...Object.values(jobs).filter((v) => v.includes('://'))].map(
-        (u) => new URL(u).password,
-      ),
+      ...[...dbUrls(api), ...dbUrls(jobs)].map(([, u]) => new URL(u).password),
     ];
     for (const v of values) expect(printed).not.toContain(v);
   });
@@ -1218,6 +1287,359 @@ describe('main', () => {
         E2E_TEST_SCHEDULED: '1',
         E2E_JOBS_SCHEDULED_URL: `${E2E_ENV.E2E_EDGE_URL}${JOBS_SCHEDULED_PATH}`,
       },
+    });
+  });
+
+  // M3a A-25: --pg-fault-proxy (the e2e-m3a-chaos job) puts the fault proxy between the api and jobs Workers and the
+  // local Postgres, and runs the chaos project only.
+  describe('--pg-fault-proxy', () => {
+    const argv = ['--ci', '--pg-fault-proxy'];
+    /** A Playwright JSON report; each test is [status, expectedStatus, file]. */
+    const report = (...tests) => ({
+      suites: tests.map(
+        ([status, expectedStatus = 'passed', file = 'm3a-chaos-network.spec.ts']) => ({
+          file,
+          specs: [{ file, tests: [{ status, expectedStatus }] }],
+        }),
+      ),
+    });
+    const found = (body) => (state) => ({
+      mtimeMs: state.clock + 1,
+      text: typeof body === 'string' ? body : JSON.stringify(body),
+    });
+    const PG = 'm3a-chaos-postgres.spec.ts';
+    /** Both exit-gate specs ran and passed. */
+    const both = () => report(['expected'], ['expected', 'passed', PG]);
+    const chaos = (over = {}) => harness({ argv, measurement: found(both()), ...over });
+
+    it('is off by default: no proxy, the direct database URL, no control URL', async () => {
+      for (const args of [['--ci'], ['--ci', '--test-scheduled']]) {
+        const h = harness({ argv: args });
+        expect(await main(h.deps)).toBe(0);
+        expect(h.proxyStarts).toEqual([]);
+        // Set to nothing rather than left out: runInherit passes this shell's own environment on (CH-SR-5).
+        expect(h.pw.opts.env.E2E_PG_FAULT_URL).toBe('');
+        expect(h.pw.opts.env.E2E_M3A_CHAOS).toBe('');
+        expect(h.events).not.toContain('proxy state');
+        expect(manifestOf(h)).not.toHaveProperty('pg_fault_proxy');
+        const direct = new URL(h.deps.stackEnv().DB_URL).host;
+        for (const file of [CONFIG.apiEnvFile, CONFIG.jobsDevVars]) {
+          for (const [name, url] of dbUrls(envFile(secretOf(h, file)))) {
+            expect(new URL(url).host, name).toBe(direct);
+          }
+        }
+      }
+    });
+
+    it.each([
+      [['--pg-fault-proxy', '--test-scheduled']],
+      [['--test-scheduled', '--ci', '--pg-fault-proxy']],
+      [['--pg-fault-proxy=1']],
+      [['--pg-fault']],
+    ])('rejects %j (the argument list stays strict)', async (args) => {
+      const h = harness({ argv: args });
+      expect(await main(h.deps)).toBe(2);
+      expect(h.calls).toEqual([]);
+      expect(h.lines.join('\n')).toMatch(/usage: .*\[--test-scheduled \| --pg-fault-proxy\]/);
+    });
+
+    it('starts one proxy in front of the local Postgres before the Workers, and stops it after them', async () => {
+      const h = chaos();
+      expect(await main(h.deps)).toBe(0);
+      expect(h.proxyStarts).toEqual([{ targetHost: '127.0.0.1', targetPort: 54322 }]);
+      const at = (name) => h.events.indexOf(name);
+      expect(at('start proxy')).toBeGreaterThan(at('build'));
+      expect(at('start proxy')).toBeLessThan(at('secret api.env'));
+      expect(at('start proxy')).toBeLessThan(at('start api'));
+      expect(at('stop proxy')).toBeGreaterThan(h.events.lastIndexOf('stop recruiter'));
+      expect(h.proxy).toEqual({ stopped: 1, killed: 0 });
+    });
+
+    it('points every api and jobs database URL at the proxy', async () => {
+      const h = chaos();
+      await main(h.deps);
+      const urls = [CONFIG.apiEnvFile, CONFIG.jobsDevVars].flatMap((file) =>
+        dbUrls(envFile(secretOf(h, file))),
+      );
+      expect(urls).toHaveLength(LOGIN_ROLES.length);
+      for (const [name, url] of urls) {
+        expect(new URL(url).host, name).toBe(`127.0.0.1:${PROXY_PORT}`);
+        expect(new URL(url).search, name).toBe('');
+      }
+      // Nothing else reaches it: not the Supabase URL, not the edge.
+      const api = envFile(secretOf(h, CONFIG.apiEnvFile));
+      expect(api.SUPABASE_URL).toBe('http://127.0.0.1:54321');
+      expect(secretOf(h, CONFIG.edgeEnvFile)).not.toContain(String(PROXY_PORT));
+    });
+
+    it('keeps the direct URL for the role SQL, the operators and Playwright own database reads', async () => {
+      const h = chaos();
+      await main(h.deps);
+      const direct = h.deps.stackEnv().DB_URL;
+      expect(h.sql.length).toBeGreaterThan(1);
+      expect(h.sql.every((q) => q.url === direct)).toBe(true);
+      expect(h.operators.every((o) => o.operatorUrl === undefined)).toBe(true);
+      expect(h.pw.opts.env.E2E_DB_CONTAINER).toBe('supabase_db_trace');
+      expect(JSON.stringify(h.operators)).not.toContain(String(PROXY_PORT));
+    });
+
+    it('runs only the chaos project and gives Playwright the loopback control URL, nothing more', async () => {
+      const h = chaos();
+      expect(await main(h.deps)).toBe(0);
+      expect(CHAOS_PROJECT).toBe('m3a-chaos');
+      expect(h.pw.args.slice(1)).toEqual(['test', '--project', CHAOS_PROJECT]);
+      expect(h.pw.opts.env).toMatchObject({
+        E2E_LOCAL: '1',
+        E2E_M3A_CHAOS: '1',
+        E2E_PG_FAULT_URL: PROXY_CONTROL,
+      });
+      const plain = harness();
+      await main(plain.deps);
+      expect(Object.keys(h.pw.opts.env).sort()).toEqual(Object.keys(plain.pw.opts.env).sort());
+      expect(playwrightRun(false, PROXY_CONTROL)).toEqual({
+        args: ['test', '--project', CHAOS_PROJECT],
+        env: { E2E_M3A_CHAOS: '1', E2E_PG_FAULT_URL: PROXY_CONTROL },
+      });
+    });
+
+    it('allows the 120-minute e2e-m3a-chaos limit and records it', async () => {
+      expect(CHAOS_LIMIT_MS).toBe(120 * 60 * 1000);
+      const slow = (ms) => (cmd, args, state) => {
+        if (args.includes('build')) state.clock += ms;
+        return ok;
+      };
+      const within = chaos({ answer: slow(BULK_LIMIT_MS + 1) });
+      expect(await main(within.deps)).toBe(0);
+      expect(manifestOf(within)).toMatchObject({
+        pg_fault_proxy: true,
+        test_scheduled: false,
+        limit_ms: CHAOS_LIMIT_MS,
+        within_limit: true,
+      });
+      const over = chaos({ answer: slow(CHAOS_LIMIT_MS + 1) });
+      expect(await main(over.deps)).toBe(1);
+      expect(over.lines.join('\n')).toMatch(/over the 120-minute CI job limit \(e2e-m3a-chaos\)/);
+    });
+
+    it('fails, starting no Worker, when the proxy cannot start; prints the code only', async () => {
+      const h = chaos({
+        proxyStart: () => {
+          throw Object.assign(new Error('listen EADDRINUSE: secret detail'), {
+            code: 'EADDRINUSE',
+          });
+        },
+      });
+      expect(await main(h.deps)).toBe(1);
+      expect(h.started).toEqual([]);
+      expect(h.sql).toEqual([]);
+      const text = h.lines.join('\n');
+      expect(text).toMatch(/could not start the Postgres fault proxy \(EADDRINUSE\)/);
+      expect(text).not.toContain('secret detail');
+      expect(h.removed).toEqual([STATE]);
+    });
+
+    it('stops the proxy when a later step fails', async () => {
+      const h = chaos({ ready: (url) => !url.includes(':8787') });
+      expect(await main(h.deps)).toBe(1);
+      expect(h.proxy.stopped).toBe(1);
+      const early = chaos({ operatorCode: () => 1 });
+      expect(await main(early.deps)).toBe(1);
+      expect(early.proxy.stopped).toBe(1);
+    });
+
+    it('a proxy that cannot be stopped is a warning; the clean-up goes on', async () => {
+      const h = chaos({ proxyStopFails: true });
+      expect(await main(h.deps)).toBe(0);
+      expect(h.lines.join('\n')).toMatch(
+        /warning: could not stop the Postgres fault proxy \(EBUSY\)/,
+      );
+      expect(h.removed).toEqual([STATE]);
+      expect(h.sql.at(-1).sql).toBe(dropLoginRolesSql());
+    });
+
+    it('on a signal, kills the proxy with the processes', async () => {
+      const h = chaos({ onPlaywright: (state) => state.deps.proc.emit('SIGINT') });
+      await main(h.deps);
+      expect(h.exitAt.code).toBe(130);
+      expect(h.exitAt.killed.sort()).toEqual([
+        'api',
+        'candidate',
+        'edge+jobs',
+        'proxy',
+        'recruiter',
+      ]);
+    });
+
+    it('reads the Playwright JSON report of the chaos project after the run', async () => {
+      expect(CHAOS_REPORT).toBe('e2e/test-results/m3a-chaos.json');
+      const h = chaos();
+      expect(await main(h.deps)).toBe(0);
+      expect(h.events.indexOf(`measurement ${CHAOS_REPORT}`)).toBeGreaterThan(
+        h.events.indexOf('playwright'),
+      );
+      expect(h.events).not.toContain(`measurement ${BULK_MEASUREMENT}`);
+    });
+
+    // The job must not pass by running nothing: a green Playwright exit needs a chaos test that really passed.
+    it.each([
+      ['there is no report', () => null, /wrote no e2e\/test-results\/m3a-chaos\.json/],
+      [
+        'the report is older than the run',
+        () => ({ mtimeMs: -1, text: JSON.stringify(both()) }),
+        /m3a-chaos\.json is older than this run/,
+      ],
+      ['the report is not JSON', found('{'), /no chaos spec ran/],
+      ['the report has no suite', found({ suites: [] }), /no chaos spec ran/],
+      ['every chaos test was skipped', found(report(['skipped'])), /no chaos spec ran/],
+      [
+        'one chaos test was skipped',
+        found(report(['expected'], ['skipped', 'passed', PG])),
+        /1 chaos test was skipped/,
+      ],
+      // CH-SR-2: each of the two exit-gate files needs its own passed test.
+      [
+        'the Postgres spec is missing',
+        found(report(['expected'])),
+        /no test passed in m3a-chaos-postgres\.spec\.ts \(AT-M3a-13\)/,
+      ],
+      [
+        'the network spec is missing',
+        found(report(['expected', 'passed', PG])),
+        /no test passed in m3a-chaos-network\.spec\.ts \(AT-M3a-01\)/,
+      ],
+      [
+        'a third chaos spec passed in place of a gate spec',
+        found(report(['expected'], ['expected', 'passed', 'm3a-chaos-other.spec.ts'])),
+        /no test passed in m3a-chaos-postgres\.spec\.ts/,
+      ],
+      [
+        'every test of one gate spec was skipped',
+        found(report(['expected'], ['skipped', 'passed', PG], ['skipped', 'skipped', PG])),
+        /2 chaos tests were skipped/,
+      ],
+      [
+        'one gate spec passed only on a retry',
+        found(report(['expected'], ['flaky', 'passed', PG])),
+        /1 chaos test did not pass/,
+      ],
+      [
+        'one more test of a passed gate spec failed as expected',
+        found(report(['expected'], ['expected', 'passed', PG], ['expected', 'failed', PG])),
+        /1 chaos test did not pass/,
+      ],
+      [
+        'one more test of a passed gate spec failed',
+        found(report(['expected'], ['expected', 'passed', PG], ['unexpected', 'passed', PG])),
+        /1 chaos test did not pass/,
+      ],
+      [
+        'only another spec ran',
+        found(report(['expected', 'passed', 'smoke.spec.ts'])),
+        /no chaos spec ran/,
+      ],
+      [
+        'the only chaos test is expected to fail',
+        found(report(['expected', 'failed'])),
+        /no chaos spec ran/,
+      ],
+    ])('fails when %s, even after a green Playwright', async (_, measurement, message) => {
+      const h = chaos({ measurement });
+      expect(await main(h.deps)).toBe(1);
+      expect(h.lines.join('\n')).toMatch(message);
+      expect(manifestOf(h).result).toBe('fail');
+    });
+
+    it('still fails when Playwright fails with a full report', async () => {
+      const h = chaos({ playwright: 1 });
+      expect(await main(h.deps)).toBe(1);
+      expect(h.lines.join('\n')).toMatch(/Playwright exited 1/);
+    });
+
+    it('chaosReportProblem reads nested suites (describe blocks)', () => {
+      const [inner, other] = both().suites;
+      const nested = (...suites) =>
+        JSON.stringify({
+          suites: [{ file: inner.file, specs: [], suites: [{ ...inner, suites }] }],
+        });
+      expect(chaosReportProblem({ mtimeMs: 2, text: nested(inner, other) }, 1)).toBeNull();
+      expect(chaosReportProblem({ mtimeMs: 2, text: nested(inner) }, 1)).toMatch(/AT-M3a-13/);
+    });
+
+    it('names the two exit-gate specs of the M3a spec (CH-SR-2)', () => {
+      expect(CHAOS_GATE_SPECS).toEqual({
+        'm3a-chaos-network.spec.ts': 'AT-M3a-01',
+        'm3a-chaos-postgres.spec.ts': 'AT-M3a-13',
+      });
+    });
+
+    // CH-SR-1: a run in which the Workers never lost their database proves nothing about losing it.
+    const counted = (over) => ({
+      mode: 'pass',
+      live: 0,
+      accepted: 0,
+      refused: 0,
+      dropped: 0,
+      ...over,
+    });
+    const CUT = /the Postgres fault proxy never cut a connection/;
+    const UNUSED = /no Worker connected through the Postgres fault proxy/;
+    it.each([
+      ['nothing went through the proxy', counted({}), UNUSED],
+      ['connections went through and none was cut', counted({ accepted: 5 }), CUT],
+      ['connections were refused and none ever went through', counted({ refused: 5 }), UNUSED],
+    ])(
+      'fails when %s, even after a green Playwright and a full report',
+      async (_, state, message) => {
+        expect(faultProxyProblem(state)).toMatch(message);
+        const h = chaos({ proxyState: state });
+        expect(await main(h.deps)).toBe(1);
+        expect(h.lines.join('\n')).toMatch(message);
+        expect(manifestOf(h).result).toBe('fail');
+      },
+    );
+
+    it.each([
+      ['refused', counted({ accepted: 1, refused: 1 })],
+      ['dropped', counted({ accepted: 1, dropped: 1 })],
+      ['refused and dropped', counted({ accepted: 3, refused: 2, dropped: 1 })],
+    ])('passes when connections went through and some were %s', async (_, state) => {
+      expect(faultProxyProblem(state)).toBeNull();
+      expect(await main(chaos({ proxyState: state }).deps)).toBe(0);
+    });
+
+    it('reads what the proxy counted after Playwright and before the clean-up', async () => {
+      const h = chaos();
+      expect(await main(h.deps)).toBe(0);
+      const at = h.events.indexOf('proxy state');
+      expect(at).toBeGreaterThan(h.events.indexOf('playwright'));
+      expect(at).toBeLessThan(h.events.indexOf('stop recruiter'));
+      expect(at).toBeLessThan(h.events.indexOf('stop proxy'));
+    });
+
+    it('reports an uncut run with the other problems', async () => {
+      const h = chaos({ playwright: 1, proxyState: counted({}) });
+      expect(await main(h.deps)).toBe(1);
+      expect(h.lines.join('\n')).toMatch(/Playwright exited 1/);
+      expect(h.lines.join('\n')).toMatch(UNUSED);
+    });
+
+    // CH-SR-5: the blank value must reach the child over an inherited one.
+    it('an inherited chaos variable does not reach the child of a default run', async () => {
+      expect(CHAOS_ENV_OFF).toEqual({ E2E_M3A_CHAOS: '', E2E_PG_FAULT_URL: '' });
+      const names = Object.keys(CHAOS_ENV_OFF);
+      const before = names.map((name) => process.env[name]);
+      const probe = `process.exit(${JSON.stringify(names)}.some((n) => process.env[n]) ? 3 : 0)`;
+      const run = (env) => runInherit(process.execPath, ['-e', probe], { cwd: REPO, env });
+      try {
+        for (const name of names) process.env[name] = '1';
+        expect(await run({})).toBe(3);
+        expect(await run({ ...CHAOS_ENV_OFF })).toBe(0);
+      } finally {
+        names.forEach((name, i) => {
+          if (before[i] === undefined) delete process.env[name];
+          else process.env[name] = before[i];
+        });
+      }
     });
   });
 

@@ -1,6 +1,6 @@
 # ADR-031: Postgres driver for Workers
 
-- **Status:** Accepted (autopilot, 2026-10-14); amended 2026-10-22 (amendment 1, Hyperdrive on staging; it wins over Decision 3 there). A new runtime library needs an ADR (CLAUDE.md stack rule; AUTOPILOT §4). Records `specs/d1-demo-slice.md` §1.5 R-6 and day-one check DC-D7.
+- **Status:** Accepted (autopilot, 2026-10-14); amended 2026-10-22 (amendment 1, Hyperdrive on staging; it wins over Decision 3 there) and 2026-12-11 (amendment 2, two more logins for M3a). A new runtime library needs an ADR (CLAUDE.md stack rule; AUTOPILOT §4). Records `specs/d1-demo-slice.md` §1.5 R-6 and day-one check DC-D7.
 - **Source:** spec D1-4, R-6, §3.3 (login roles `api_login` and `jobs_*_login` → NOLOGIN worker roles), §8 DC-D7; spike `docs/spikes/d1-day-one/` (`147fd44`).
 
 ## Context
@@ -47,3 +47,31 @@ Decision (replaces Decision 3 for staging; local development is unchanged):
 8. **The origin password never reaches a command line.** `staging-worker-secrets.mjs` creates or updates the configs through the Cloudflare API with wrangler's own token (`wrangler auth token --json`, kept in memory), the password only in the HTTPS request body; it prints the ids, never a value.
 
 Consequences: the founder uploads the CA once and runs the ops script (`scripts/ops/README.md`); a password rotation re-runs it and updates the same four configs in place. Hyperdrive is also the M8 scaling answer named above, so production follows the same shape through its own config set.
+
+## Amendment 2 (2026-12-11, autopilot): the candidate gateway and link logins
+- **Status:** Accepted (autopilot); the staging half is **founder-gated (F-M3a-4)**. Spec: `specs/m3a-session-authority.md`
+  A-16, A-21, §1.7 SEC2-6.
+- **Why:** the candidate gateway must enter Postgres as `trace_candidate` (ADR-030 amendment 2), and a flood of link calls
+  must not take the connections that session starts and the lobby use (ADR-032 amendment 1). Amendment 1's rule, one
+  config per login role, gives each its own.
+
+Decision:
+1. **Two more logins and configs**, both on `services/api`:
+
+   | Login | Enters | Binding (local URL twin) | Config | `origin_connection_limit` |
+   | --- | --- | --- | --- | --- |
+   | `candidate_gateway_login` | `trace_candidate_gateway`, then `trace_candidate` | `API_CANDIDATE_DB` (`API_CANDIDATE_DB_URL`) | `trace-staging-candidate-gateway-login` | 5 |
+   | `api_link_login` | `trace_api` | `API_LINK_DB` (`API_LINK_DB_URL`) | `trace-staging-api-link-login` | 5 |
+
+   Both grants are `with inherit false, set true`. Caching, TLS, the local URL rule and committed ids are amendment 1's.
+2. **9 of the account's 10 configs** are then used (api 3, jobs 6). One is left; a further login needs a plan check first.
+3. **The link pool limit is 5, not the spec's 3.** SEC2-6 asked for 3, but Cloudflare accepts no
+   `origin_connection_limit` below **5** on any plan
+   ([Hyperdrive API](https://developers.cloudflare.com/api/resources/hyperdrive/subresources/configs/methods/create/),
+   read 2026-12-11), so 5 is the smallest that can be created. The security point, a link pool **separate** from the main
+   api pool, is unchanged.
+4. **Worst case 9 × 5 = 45 origin connections.** The limit is a soft maximum (same page). Whether the Supabase session
+   pooler allows that many is **not yet checked**: DC-M3a-2 on staging. AT-M3a-27 reports link-pool queueing and 503s per
+   route; changing a limit needs an amendment here.
+5. **The staging bindings stay pending** (`PENDING_BINDINGS`) until the founder runs `scripts/ops/staging-worker-secrets.mjs`
+   and sends the two ids. Until they are committed, `check-deploy-vars --hyperdrive` stops a staging deploy.

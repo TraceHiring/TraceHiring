@@ -18,6 +18,10 @@ on:
         description: Run the M2 bulk-invite E2E job (AT-M2-01)
         type: boolean
         default: false
+      run_m3a_chaos:
+        description: Run the M3a chaos E2E job (AT-M3a-01, AT-M3a-13)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -133,6 +137,34 @@ jobs:
             e2e/test-results
           retention-days: 7
 
+  e2e-m3a-chaos:
+    if: github.event_name == 'workflow_dispatch' && inputs.run_m3a_chaos
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@1111111111111111111111111111111111111111
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Cache the Playwright browsers
+        uses: actions/cache@1111111111111111111111111111111111111111
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Install Chromium
+        run: pnpm --filter @trace/e2e exec playwright install --with-deps chromium
+      - name: Local E2E stack with the Postgres fault proxy
+        run: node scripts/e2e-local.mjs --ci --pg-fault-proxy
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@1111111111111111111111111111111111111111
+        with:
+          name: e2e-m3a-chaos-report
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+          retention-days: 7
+
   deploy-staging:
     needs: [static, rls, security, migrations]
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' && (startsWith(github.ref, 'refs/heads/d1/') || startsWith(github.ref, 'refs/heads/milestone/'))) && github.repository == 'TraceHiring/TraceHiring'
@@ -161,6 +193,7 @@ jobs:
           SUPABASE_STAGING_URL: ${{ vars.SUPABASE_STAGING_URL }}
           SUPABASE_STAGING_PUBLISHABLE_KEY: ${{ vars.SUPABASE_STAGING_PUBLISHABLE_KEY }}
           API_STAGING_ORIGIN: ${{ vars.API_STAGING_ORIGIN }}
+          RELOGIN_AMNESTY_UNTIL: ${{ vars.RELOGIN_AMNESTY_UNTIL }}
         run: node scripts/check-deploy-vars.mjs --vars
       - name: Apply migrations
         env:
@@ -218,12 +251,14 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CANDIDATE_TOKEN_PUBLIC_JWK: ${{ vars.CANDIDATE_TOKEN_PUBLIC_JWK }}
+          RELOGIN_AMNESTY_UNTIL: ${{ vars.RELOGIN_AMNESTY_UNTIL }}
         run: |
           set -euo pipefail
           export WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/wrangler-output.ndjson"
           pnpm exec wrangler deploy dist/index.js --no-bundle --env staging \
             --var "VERSION:$GITHUB_SHA" \
-            --var "CANDIDATE_TOKEN_PUBLIC_JWK:$CANDIDATE_TOKEN_PUBLIC_JWK"
+            --var "CANDIDATE_TOKEN_PUBLIC_JWK:$CANDIDATE_TOKEN_PUBLIC_JWK" \
+            --var "RELOGIN_AMNESTY_UNTIL:$RELOGIN_AMNESTY_UNTIL"
       - name: Check Worker secrets
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
