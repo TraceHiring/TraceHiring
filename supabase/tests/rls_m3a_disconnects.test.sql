@@ -657,7 +657,7 @@ grant execute on function pg_temp.claims(text, text, jsonb), pg_temp.clraw(text)
   pg_temp.d1inv(text, text), pg_temp.otp(text), pg_temp.csql(text, jsonb), pg_temp.cconsent(text, text, jsonb),
   pg_temp.cage(text, boolean, text), pg_temp.started(text, text, timestamptz), pg_temp.ssql(text, jsonb),
   pg_temp.sorg(text), pg_temp.sins(text, jsonb), pg_temp.supd(text, jsonb) to public;
-select plan(70);
+select plan(71);
 -- Fixtures: k1 and k2 = sessions of org A (ta), b1 = a session of org B (tb), all in progress.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
 select pg_temp.pooltv('tb', pg_temp.id('B'), pg_temp.id('BW'));
@@ -725,6 +725,7 @@ create temp table dq as select pg_temp.dsql('k1', 1) || ' on conflict do nothing
 grant select on dq to public;
 select pg_temp.w('trace_worker', pg_temp.id('A'));
 select is(pg_temp.try((select replay from dq)), 'OK 0', 'exactly once: a replayed mirror inserts nothing (on conflict do nothing)');
+select pg_temp.op();
 select matches(pg_temp.dins('k1', 3, jsonb_build_object('workspace_id', pg_temp.id('A1'))), '^42501 permission denied', 'I: the worker cannot supply workspace_id');
 select matches(pg_temp.dins('k1', 3, jsonb_build_object('test_id', pg_temp.id('ta_test'))), '^42501 permission denied', 'I: the worker cannot supply test_id');
 select matches(pg_temp.dins('k1', 3, '{"label": "integrity"}'), '^42501 permission denied', 'I: the worker cannot supply the label');
@@ -816,6 +817,7 @@ select pg_temp.op();
 select matches(pg_temp.try('update public.session_disconnects set credited = false'), '^42501 permission denied', 'append-only: the owner cannot update (privilege revoked)');
 select matches(pg_temp.try('delete from public.session_disconnects'), '^42501 permission denied', 'append-only: the owner cannot delete');
 select matches(pg_temp.try('truncate public.session_disconnects'), '^42501 permission denied', 'append-only: the owner cannot truncate');
+select is(pg_temp.try('update public.session_disconnects set seq = 9'), 'P0001 TRACE_APPEND_ONLY', 'append-only: the one column the owner keeps, for the foreign key checks, meets the trigger');
 select pg_temp.try('grant update, delete, truncate on public.session_disconnects to postgres');
 select is(pg_temp.try('update public.session_disconnects set credited = false'), 'P0001 TRACE_APPEND_ONLY', 'append-only: even with the privilege the trigger refuses an update');
 select is(pg_temp.try('delete from public.session_disconnects'), 'P0001 TRACE_APPEND_ONLY', 'append-only: and a delete');
