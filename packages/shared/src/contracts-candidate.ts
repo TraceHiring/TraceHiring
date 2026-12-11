@@ -20,6 +20,17 @@ const Jws = z
 export const LinkToken = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const OtpCode = z.string().regex(/^[0-9]{6}$/);
 const Nonce = z.string().min(16).max(128);
+/** M3a A-11: one random 128-bit value per served position, base64url; an answer edit carries it back as `n`. */
+const ServeNonce = z.string().regex(/^[A-Za-z0-9_-]{22}$/);
+/** M3a A-12: the 256-bit key of the browser's offline buffer, base64url. Never in a view, log, mirror or R2 object. */
+const BufferKey = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+/** M3a A-30: the pinned connectivity policy (connectivity-policy.ts), as `sessions.connectivity_policy` checks it. */
+const ConnectivityPolicyId = z
+  .string()
+  .max(16)
+  .regex(/^conn-v[0-9]+$/);
+/** A count or a number of seconds: never negative, never fractional. */
+const Tally = z.int().min(0);
 
 /** Ids the candidate routes discard before validation: ids come from verified claims only (§4.2, AT-D11(b)). */
 export const IDENTITY_KEYS = ['invitationId', 'sessionId', 'orgId', 'candidateId'] as const;
@@ -43,7 +54,12 @@ export const InvitationState = z.enum([
   'revoked',
   'blocked_age',
 ]);
-export const SessionState = z.enum(['in_progress', 'submitted', 'auto_submitted']);
+export const SessionState = z.enum([
+  'in_progress',
+  'submitted',
+  'auto_submitted',
+  'suspended_awaiting_reschedule', // M3a (§3.2): waits for the recruiter; not an outcome (rule 2)
+]);
 export const PhotoSkippedReason = z.enum(['camera_denied', 'no_camera', 'declined']);
 export const LobbyNext = z.enum(['age', 'consent', 'photo', 'start']);
 const ItemKind = z.enum(['mcq', 'written']);
@@ -159,6 +175,7 @@ export const ServedItem = z
     options: McqOptions.optional(),
     maxChars: z.int().min(1).max(10000).optional(),
     servedAt: Time,
+    nonce: ServeNonce.optional(), // M3a W1: required once the DO issues it
   })
   .refine(
     (item) =>
@@ -171,49 +188,124 @@ export const ServedItem = z
   );
 export type ServedItem = z.infer<typeof ServedItem>;
 
-export const SessionView = z.strictObject({
-  sessionId: Uuid,
-  state: SessionState,
-  serverNow: Time,
-  startedAt: Time,
-  deadlineAt: Time,
-  streamId: Uuid,
-  heartbeatSeconds: z.literal(10),
-  pasteBlocked: z.boolean(),
-  title: z.string().min(1).max(200),
-  sections: z
-    .array(z.strictObject({ id: Uuid, title: z.string().min(1).max(120), position: Position }))
-    .min(1)
-    .max(10),
-  items: z
-    .array(
-      z.strictObject({
-        position: Position,
-        sectionId: Uuid,
-        kind: ItemKind,
-        servedAt: Time.nullable(),
-      }),
-    )
-    .min(1)
-    .max(100),
-  // An unanswered item has no entry; clearing an MCQ choice removes it.
-  answers: z
-    .array(
-      z.union([
-        z.strictObject({ position: Position, text: StorableText(100000) }),
-        z.strictObject({ position: Position, choice: OptionId }),
-      ]),
-    )
-    .max(100),
-  receipt: Receipt.optional(),
+/** M3a (§5): the pinned policy's limits and the credit so far. No context counter: those stay server-side (A-8). */
+const ViewConnectivity = z.strictObject({
+  policyId: ConnectivityPolicyId,
+  creditedSeconds: Tally,
+  creditedResumes: Tally,
+  creditMaxSeconds: Tally,
+  resumesMax: Tally,
 });
+
+/**
+ * A view field every state has except `suspended_awaiting_reschedule`, whose view omits it (`viewFitsState`) along
+ * with the receipt: a suspended session was not submitted.
+ * M3a W1 (C1) and W2 (C4): typed as required until the edge and the app branch on the state; then drop the cast.
+ */
+const unlessSuspended = <S extends z.ZodType>(schema: S): S => schema.optional() as unknown as S;
+const viewFitsState = (view: {
+  state: SessionState;
+  streamId?: unknown;
+  items?: unknown;
+  answers?: unknown;
+  receipt?: unknown;
+}): boolean => {
+  const suspended = view.state === 'suspended_awaiting_reschedule';
+  return (
+    [view.streamId, view.items, view.answers].every(
+      (field) => (field === undefined) === suspended,
+    ) && !(suspended && view.receipt !== undefined)
+  );
+};
+const VIEW_STATE_MESSAGE =
+  'a suspended view has no stream, items, answers or receipt; every other view has the first three';
+
+export const SessionView = z
+  .strictObject({
+    sessionId: Uuid,
+    state: SessionState,
+    serverNow: Time,
+    startedAt: Time,
+    deadlineAt: Time,
+    connectivity: ViewConnectivity.optional(), // M3a W1: required
+    streamId: unlessSuspended(Uuid),
+    heartbeatSeconds: z.literal(10),
+    pasteBlocked: z.boolean(),
+    title: z.string().min(1).max(200),
+    sections: z
+      .array(z.strictObject({ id: Uuid, title: z.string().min(1).max(120), position: Position }))
+      .min(1)
+      .max(10),
+    items: unlessSuspended(
+      z
+        .array(
+          z.strictObject({
+            position: Position,
+            sectionId: Uuid,
+            kind: ItemKind,
+            servedAt: Time.nullable(),
+          }),
+        )
+        .min(1)
+        .max(100),
+    ),
+    // An unanswered item has no entry; clearing an MCQ choice removes it.
+    answers: unlessSuspended(
+      z
+        .array(
+          z.union([
+            z.strictObject({ position: Position, text: StorableText(100000) }),
+            z.strictObject({ position: Position, choice: OptionId }),
+          ]),
+        )
+        .max(100),
+    ),
+    receipt: Receipt.optional(),
+  })
+  .refine(viewFitsState, { message: VIEW_STATE_MESSAGE });
 export type SessionView = z.infer<typeof SessionView>;
 
+type Suspended<View> = Omit<View, 'state' | 'streamId' | 'items' | 'answers'> & {
+  state: 'suspended_awaiting_reschedule';
+};
+/** What attach answers on a suspended session (M3a §3.4): the view without a stream, items or answers. */
+export type SuspendedSessionView = Suspended<SessionView>;
+
+/** A start's view is of a session that is not suspended: that one's start is `SuspendedStart`, with no view (§3.3). */
+const isLive = (view: { state: SessionState }): boolean =>
+  view.state !== 'suspended_awaiting_reschedule';
+const LIVE_VIEW_MESSAGE = 'the start of a suspended session has no view';
+
+/** The start of a suspended session (M3a §3.3): the tail grant inside the tail window, nothing after it; no view. */
+const SuspendedStart = z.strictObject({
+  state: z.literal('suspended_awaiting_reschedule'),
+  tail: z
+    .strictObject({ sessionToken: Jws, expiresAt: Time, bufferKey: BufferKey.optional() })
+    .nullable(),
+});
+// M3a A-12: `bufferKey` travels beside the view, so an app that stores the view never stores the key. It is optional
+// for good: absent until the first POST /v1/session/buffer-key.
 export const SessionStartRes = z.union([
-  z.strictObject({ sessionToken: Jws, expiresAt: Time, view: SessionView }),
+  z.strictObject({
+    sessionToken: Jws,
+    expiresAt: Time,
+    view: SessionView.refine(isLive, { message: LIVE_VIEW_MESSAGE }),
+    bufferKey: BufferKey.optional(),
+  }),
   z.strictObject({ state: z.literal('submitted'), receipt: Receipt }),
+  SuspendedStart,
 ]);
-export const SessionAttachRes = z.strictObject({ view: SessionView });
+// M3a W2 (C4): the parsed type still says a live view only; the edge may already answer a suspended one.
+export const SessionAttachRes = z.strictObject({
+  view: SessionView as unknown as z.ZodType<SessionView, SessionView | SuspendedSessionView>,
+  bufferKey: BufferKey.optional(),
+});
+
+/** POST /v1/session/buffer-key (M3a §3.6): the DO keeps the first key and always answers the one it holds. */
+export const BufferKeyReq = z.strictObject({ key: BufferKey });
+export type BufferKeyReq = z.infer<typeof BufferKeyReq>;
+export const BufferKeyRes = z.strictObject({ key: BufferKey });
+export type BufferKeyRes = z.infer<typeof BufferKeyRes>;
 
 // ---- Events ----------------------------------------------------------------------------------------------------
 
@@ -280,6 +372,7 @@ export const ClientEvent = z.discriminatedUnion('kind', [
     d: z.int().min(0),
     i: StorableText(10000),
     len: z.int().min(0).optional(),
+    n: ServeNonce.optional(), // M3a W1: required (the item's serve nonce, A-11)
   }),
   z.strictObject({
     seq: Position,
@@ -287,6 +380,7 @@ export const ClientEvent = z.discriminatedUnion('kind', [
     kind: z.literal('answer.choice'),
     item: Position,
     option: OptionId.nullable(),
+    n: ServeNonce.optional(), // M3a W1: required (the item's serve nonce, A-11)
   }),
   ClientSignal,
   z.strictObject({ seq: Position, t: z.int().min(0), kind: z.literal('heartbeat') }),
@@ -356,6 +450,8 @@ export type FinalAnswers = z.infer<typeof FinalAnswers>;
 export const EventBatchReq = z.strictObject({
   streamId: Uuid,
   events: z.array(ClientEvent).min(1).max(100),
+  // M3a A-13: these events continue the numbering of this older (superseded or retired) stream of the session.
+  origin: z.strictObject({ streamId: Uuid }).optional(),
 });
 /**
  * `refusedSeqs` (M1, R5-20): events of this stream acknowledged but recorded as refused (an answer for a closed
@@ -368,6 +464,9 @@ export const EventBatchAck = z
     deadlineAt: Time,
     state: SessionState,
     refusedSeqs: z.array(Position).max(100).optional(),
+    ackStreamId: Uuid.optional(), // M3a W1: required (the stream `ackSeq` counts: the origin of a carry, A-13)
+    // M3a W1: required. The moved deadline is `deadlineAt`.
+    connectivity: z.strictObject({ creditedSeconds: Tally, creditedResumes: Tally }).optional(),
   })
   .refine(
     (ack) =>
@@ -404,6 +503,9 @@ export const CANDIDATE_ERROR_STATUS = {
   reschedule_used: 409,
   too_late_to_reschedule: 409,
   slot_full: 409,
+  // M3a (§3.4): the session waits for a reschedule; the batch names a stream retired after an outage.
+  suspended: 409,
+  stream_closed: 409,
   too_large: 413,
   bad_media: 415,
   otp_locked: 429,
@@ -416,7 +518,7 @@ export const CANDIDATE_ERROR_CODES = Object.keys(CANDIDATE_ERROR_STATUS) as Cand
 export const CandidateErrorCode = z.enum(
   CANDIDATE_ERROR_CODES as [CandidateErrorCode, ...CandidateErrorCode[]],
 );
-/** Every code except `out_of_order` answers exactly `{ error }`. */
+/** Every code except `out_of_order` and `stream_closed` answers exactly `{ error }`. */
 export const CandidateErrorBody = z.strictObject({ error: CandidateErrorCode });
 /**
  * 409 `out_of_order` also carries the stream's high-water mark so the client resends from `ackSeq + 1` (§4.4), and,
@@ -435,6 +537,13 @@ export const OutOfOrderBody = z
         body.refusedSeqs.every((seq) => seq <= body.ackSeq)),
     { message: 'refusedSeqs are distinct and acknowledged' },
   );
+
+/** 409 `stream_closed` (M3a §3.4): nothing was stored; the carry starts at `ackSeq + 1` of the retired stream. */
+export const StreamClosedBody = z.strictObject({
+  error: z.literal('stream_closed'),
+  ackSeq: z.int().min(0),
+});
+export type StreamClosedBody = z.infer<typeof StreamClosedBody>;
 
 // ---- Tokens (ADR-030 §7, spec §4.3) ----------------------------------------------------------------------------
 
@@ -724,6 +833,7 @@ export const ServedItemV2 = z
       .optional(),
     variantId: Uuid.optional(),
     servedAt: Time,
+    nonce: ServeNonce.optional(), // M3a W1: required once the DO issues it
   })
   .refine(
     (item) =>
@@ -746,7 +856,8 @@ export const SessionViewV2 = z
     serverNow: Time,
     startedAt: Time,
     deadlineAt: Time,
-    streamId: Uuid,
+    connectivity: ViewConnectivity.optional(), // M3a W1: required
+    streamId: unlessSuspended(Uuid),
     heartbeatSeconds: z.literal(10),
     title: z.string().min(1).max(200),
     sections: z
@@ -764,34 +875,42 @@ export const SessionViewV2 = z
       )
       .min(1)
       .max(10),
-    items: z
-      .array(
-        z.strictObject({
-          position: Position,
-          sectionId: Uuid,
-          kind: ItemKind,
-          servedAt: Time.nullable(),
-        }),
-      )
-      .min(1)
-      .max(100),
-    answers: z
-      .array(
-        z.union([
-          z.strictObject({ position: Position, text: StorableText(100000) }),
-          z.strictObject({ position: Position, choice: OptionId }),
-        ]),
-      )
-      .max(100),
+    items: unlessSuspended(
+      z
+        .array(
+          z.strictObject({
+            position: Position,
+            sectionId: Uuid,
+            kind: ItemKind,
+            servedAt: Time.nullable(),
+          }),
+        )
+        .min(1)
+        .max(100),
+    ),
+    answers: unlessSuspended(
+      z
+        .array(
+          z.union([
+            z.strictObject({ position: Position, text: StorableText(100000) }),
+            z.strictObject({ position: Position, choice: OptionId }),
+          ]),
+        )
+        .max(100),
+    ),
     receipt: Receipt.optional(),
   })
   .superRefine((view, ctx) => {
+    if (!viewFitsState(view)) {
+      ctx.addIssue({ code: 'custom', path: ['state'], message: VIEW_STATE_MESSAGE });
+    }
     view.sections.forEach((section, s) => {
       if (!sectionRulesOk(section)) {
         ctx.addIssue({ code: 'custom', path: ['sections', s], message: SECTION_RULES_MESSAGE });
       }
     });
-    view.items.forEach((item, i) => {
+    // Absent on a suspended view, whatever the (transitional) type says.
+    ((view.items as typeof view.items | undefined) ?? []).forEach((item, i) => {
       if (!view.sections.some((s) => s.id === item.sectionId)) {
         ctx.addIssue({
           code: 'custom',
@@ -803,12 +922,27 @@ export const SessionViewV2 = z
   });
 export type SessionViewV2 = z.infer<typeof SessionViewV2>;
 
+export type SuspendedSessionViewV2 = Suspended<SessionViewV2>;
+
 export const SessionStartResV2 = z.union([
-  z.strictObject({ sessionToken: Jws, expiresAt: Time, view: SessionViewV2 }),
+  z.strictObject({
+    sessionToken: Jws,
+    expiresAt: Time,
+    view: SessionViewV2.refine(isLive, { message: LIVE_VIEW_MESSAGE }),
+    bufferKey: BufferKey.optional(),
+  }),
   z.strictObject({ state: z.literal('submitted'), receipt: Receipt }),
+  SuspendedStart,
 ]);
-export type SessionStartResV2 = z.infer<typeof SessionStartResV2>;
-export const SessionAttachResV2 = z.strictObject({ view: SessionViewV2 });
+export type SessionStartResV2 = NotYetSuspended<z.infer<typeof SessionStartResV2>>;
+// M3a W2 (C4): as SessionAttachRes.
+export const SessionAttachResV2 = z.strictObject({
+  view: SessionViewV2 as unknown as z.ZodType<
+    SessionViewV2,
+    SessionViewV2 | SuspendedSessionViewV2
+  >,
+  bufferKey: BufferKey.optional(),
+});
 export type SessionAttachResV2 = z.infer<typeof SessionAttachResV2>;
 
 /**
@@ -826,11 +960,51 @@ export type ItemGetQuery = z.infer<typeof ItemGetQuery>;
 
 // ---- The one mirror message (SessionDO -> trace-session-mirror queue and R2 mirror.json; §4.4) ----------------------
 
-/** The D1 mirror message, unchanged (v1 sessions and the sweep's re-enqueued v1 mirror.json files). */
+/**
+ * What the DO decided about time and connectivity (M3a §3.7). The counters are context only, never a flag (rule 3,
+ * A-8): the jobs store them where no app role and no integrity role can read them. Structural checks only, as the
+ * mirrors: the consumer drops a message that does not parse, so a broken invariant must reach the database's checks.
+ * `outageSecondsSum` is `sessions.outage_seconds_total`.
+ */
+export const SessionAuthorityMirror = z.strictObject({
+  policyId: ConnectivityPolicyId,
+  creditedSeconds: Tally,
+  creditedResumes: Tally,
+  reloginCount: Tally,
+  amnestyRelogins: Tally, // SR2-5: re-logins inside RELOGIN_AMNESTY_UNTIL, which cost no credited resume
+  streamCount: z.int().min(1),
+  outageCount: Tally,
+  outageSecondsSum: Tally,
+  outagesNearThreshold: Tally,
+  pausedEditRefusals: Tally,
+  nonceMismatches: Tally,
+  clockRegressions: Tally,
+  chainHead: Sha256Hex,
+  chainLength: Tally,
+  lastEventSeq: Tally,
+  suspendedAt: Time.nullable(),
+  // The first 50 of each; the counts above go on.
+  outages: z
+    .array(
+      z.strictObject({
+        from: Time,
+        to: Time,
+        seconds: Tally,
+        credited: z.boolean(),
+        endedBy: z.enum(['contact', 'suspend']),
+        servedBefore: z.array(Position).max(100),
+      }),
+    )
+    .max(50),
+  tails: z.array(z.strictObject({ streamId: Uuid, events: Tally, delaySeconds: Tally })).max(50),
+});
+export type SessionAuthorityMirror = z.infer<typeof SessionAuthorityMirror>;
+
+/** The D1 mirror message (v1 sessions and the sweep's re-enqueued v1 mirror.json files). */
 export const SessionMirrorMessageV1 = z.strictObject({
   v: z.literal(1),
   jobKind: z.literal('session_mirror'),
-  mirrorSeq: z.literal(1), // single mirror at submit in D1; forward-only column stays for M3a
+  mirrorSeq: z.int().min(1), // M3a: one counter per session across progress and final mirrors
   jobKey: z.string(), // `${sessionId}:session_mirror:${rulesetVersionId}`; later stages derive their own keys (L-6, L-20)
   sessionId: z.uuid(),
   orgId: z.uuid(),
@@ -851,6 +1025,7 @@ export const SessionMirrorMessageV1 = z.strictObject({
       position: z.number().int(),
       itemVersionId: z.uuid(),
       servedAt: z.iso.datetime(),
+      nonceSha256: Sha256Hex.optional(), // M3a A-11; optional for pre-M3a rows (OPEN-M3a-3)
     }),
   ),
   evidence: z.strictObject({
@@ -858,7 +1033,12 @@ export const SessionMirrorMessageV1 = z.strictObject({
     finalSha256: z.string(),
     eventsKey: z.string(),
     eventsSha256: z.string(),
+    // M3a A-10: chain.ndjson. Optional for one release, so a stored pre-M3a mirror.json still parses (OPEN-M3a-3).
+    chainKey: z.string().optional(),
+    chainSha256: Sha256Hex.optional(),
   }),
+  // M3a §3.7; absent on a pre-M3a message, which reads as zero counters (optional for one release, OPEN-M3a-3).
+  authority: SessionAuthorityMirror.optional(),
   replay: z.enum(['ok', 'mismatch']),
   signalCatalogVersion: z.string(),
   coverage: z.strictObject({
@@ -907,6 +1087,7 @@ export const SessionMirrorMessageV2 = SessionMirrorMessageV1.extend({
         itemVariantId: z.uuid().optional(),
         optionOrder: z.array(OptionId).min(2).max(6).optional(),
         drawSeedSha256: Sha256Hex.optional(),
+        nonceSha256: Sha256Hex.optional(), // as v1
       }),
     )
     .max(100),
@@ -986,6 +1167,37 @@ export const SessionMirrorMessage = z.discriminatedUnion('v', [
   SessionMirrorMessageV2,
 ]);
 export type SessionMirrorMessage = z.infer<typeof SessionMirrorMessage>;
+
+/**
+ * The mirror of a session that is not final (M3a §3.7): at start, at each section close (package v2), at suspension
+ * and after a suspended session's tail batches. Ids, times and counts only: no answer, event list, nonce or key. It
+ * never starts a quality or integrity stage.
+ */
+export const SessionProgressMessage = z.strictObject({
+  v: z.literal(1),
+  jobKind: z.literal('session_progress'),
+  mirrorSeq: z.int().min(1),
+  kind: z.enum(['start', 'section', 'suspend', 'tail']),
+  sessionId: Uuid,
+  orgId: Uuid,
+  invitationId: Uuid,
+  testVersionId: Uuid,
+  rulesetVersionId: Uuid,
+  consentId: Uuid,
+  receiptRef: Receipt.shape.receiptRef,
+  state: z.enum(['in_progress', 'suspended_awaiting_reschedule']),
+  startedAt: Time,
+  deadlineAt: Time,
+  authority: SessionAuthorityMirror,
+});
+export type SessionProgressMessage = z.infer<typeof SessionProgressMessage>;
+
+/** Every message on the trace-session-mirror queue (M3a §5), and what the sweep replays from R2. */
+export const MirrorQueueMessage = z.discriminatedUnion('jobKind', [
+  SessionMirrorMessage,
+  SessionProgressMessage,
+]);
+export type MirrorQueueMessage = z.infer<typeof MirrorQueueMessage>;
 
 // ---- CandidateRpc (service binding edge -> services/api; §4.2) --------------------------------------------------
 // Internal, validated inside api. Methods after lobbyMint receive the raw lobby token and re-verify it there.
@@ -1191,7 +1403,9 @@ export type NoticeRes = z.infer<typeof NoticeRes>;
 export type ConsentReq = z.infer<typeof ConsentReq>;
 export type PhotoRes = z.infer<typeof PhotoRes>;
 export type SessionStartReq = z.infer<typeof SessionStartReq>;
-export type SessionStartRes = z.infer<typeof SessionStartRes>;
+/** M3a W2 (C4): the app's types leave the suspended member out until the app reads it; then drop this. */
+type NotYetSuspended<T> = Exclude<T, { state: 'suspended_awaiting_reschedule' }>;
+export type SessionStartRes = NotYetSuspended<z.infer<typeof SessionStartRes>>;
 export type SessionAttachRes = z.infer<typeof SessionAttachRes>;
 export type EventBatchReq = z.infer<typeof EventBatchReq>;
 export type EventBatchAck = z.infer<typeof EventBatchAck>;

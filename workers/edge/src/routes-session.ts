@@ -325,6 +325,9 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
     handle(async (c) => {
       const { session, auth } = await sessionAuth(c, deps);
       const batch = await readJson(c, EventBatchReq);
+      // M3a W1 (C1) applies a carry (A-13). Until then it is refused as it was before the contract knew `origin`:
+      // ignored, another stream's edits would be applied as the active stream's own.
+      if (batch.origin !== undefined) return fail('bad_request');
       const out = await otpCall(() => session.events(auth, batch));
       if (!out.ok) return refuseSession(out);
       return sendJson(c, EventBatchAck, {

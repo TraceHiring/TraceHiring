@@ -177,6 +177,30 @@ describe('SessionDO events: dedupe, high-water, gaps, streams (AT-D24)', () => {
     expect(new Set(h.session.names)).toEqual(new Set(['11111111-1111-4111-8111-111111111111']));
   });
 
+  // The contract accepts `origin` since M3a Wave 0. Until the DO carries (C1), taking it would apply another stream's
+  // edits as the active stream's own.
+  it('a carry batch (origin) is 400 and stores nothing', async () => {
+    const h = await sessionHarness();
+    const { token, view } = await h.startSession();
+    for (const streamId of ['00000000-0000-4000-8000-0000000000ff', view.streamId]) {
+      h.clock.ms += 1000;
+      const res = await h.request('POST', '/v1/session/events', {
+        token,
+        json: {
+          streamId: view.streamId,
+          events: [heartbeat(1), heartbeat(2)],
+          origin: { streamId },
+        },
+      });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: 'bad_request' });
+    }
+    h.clock.ms += 1000;
+    const plain = await postEvents(h, token, view.streamId, [heartbeat(1)]);
+    expect(plain.status).toBe(200);
+    expect(await plain.json()).toMatchObject({ ackSeq: 1 });
+  });
+
   it('caps the batch at 5 per second per session (429 with Retry-After)', async () => {
     const h = await coreHarness();
     const { view } = await startCore(h);
