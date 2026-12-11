@@ -63,6 +63,32 @@ describe('scenario SQL', () => {
     expect(() => missingRoleScenarioSql(first, "x'; drop")).toThrow();
   });
 
+  // M3a A-16, A-21: what each login can reach with SET ROLE, through every chain of memberships.
+  it('checks the exact set of trace_* roles each login reaches: one, or the gateway and its candidate role (MT-14)', () => {
+    const sql = applyScenarioSql(first, second);
+    for (const { login, role } of LOGIN_ROLES) {
+      expect(checkNames('create')).toContain(`create:reach:${login}`);
+      const line = sql.split('\n').find((l) => l.startsWith(`select 'alter:reach:${login}'`));
+      const want =
+        login === 'candidate_gateway_login'
+          ? "array['trace_candidate', 'trace_candidate_gateway']"
+          : `array['${role}']`;
+      expect(line).toContain(want);
+      expect(line).toContain(`pg_has_role('${login}', r.oid, 'SET')`);
+    }
+  });
+
+  it('checks the M3a logins too: the gateway role only, and trace_api for the link login', () => {
+    const sql = applyScenarioSql(first, second);
+    for (const [login, role] of [
+      ['candidate_gateway_login', 'trace_candidate_gateway'],
+      ['api_link_login', 'trace_api'],
+    ]) {
+      const line = sql.split('\n').find((l) => l.startsWith(`select 'create:grant:${login}'`));
+      expect(line).toContain(`bool_and(r.rolname = '${role}'`);
+    }
+  });
+
   it('verifiersOf finds one verifier per login', () => {
     expect(Object.keys(verifiersOf(first)).sort()).toEqual(LOGIN_ROLES.map((r) => r.login).sort());
   });
@@ -141,8 +167,8 @@ describe('main (scripted spawn)', () => {
       );
       expect(c.args.join(' ')).not.toMatch(/SCRAM|create role/);
     }
-    // Four checks per login and run, seven logins (M1 R5-11, M2 R5-9), two runs.
-    expect(r.out).toMatch(/apply OK \(create path and alter path, 56 checks, rolled back\)/);
+    // Five checks per login and run, nine logins (M1 R5-11, M2 R5-9, M3a A-16 and A-21), two runs.
+    expect(r.out).toMatch(/apply OK \(create path and alter path, 90 checks, rolled back\)/);
     expect(r.out).toMatch(/TR001 guard OK/);
     expect(r.out).toMatch(/TR002 guard OK/);
     expect(r.out).not.toMatch(/SCRAM-SHA-256/);

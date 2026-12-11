@@ -47,11 +47,18 @@ const EXPECTED = {
     producers: { MIRROR_QUEUE: 'trace-session-mirror-<env>' },
     consumers: [],
     services: [{ binding: 'API', service: 'trace-api-<env>', entrypoint: 'CandidateRpc' }],
-    vars: ['VERSION', 'CANDIDATE_TOKEN_PUBLIC_JWK', 'CANDIDATE_APP_ORIGIN', 'MIRROR_TRANSPORT'],
+    vars: [
+      'VERSION',
+      'CANDIDATE_TOKEN_PUBLIC_JWK',
+      'CANDIDATE_APP_ORIGIN',
+      'MIRROR_TRANSPORT',
+      // M3a A-20: the emergency-rotation amnesty (epoch seconds; "0" is off), a public var.
+      'RELOGIN_AMNESTY_UNTIL',
+    ],
     crons: undefined,
-    // ADR-032 (OPEN-13): the link-route limit, one namespace per env so counters are never shared.
+    // ADR-032 (OPEN-13): the link-route limit, one namespace per env so counters are never shared. M3a A-21 c: 1,000.
     ratelimits: [
-      { name: 'LINK_LIMITER', namespace_id: '<ns>', simple: { limit: 300, period: 10 } },
+      { name: 'LINK_LIMITER', namespace_id: '<ns>', simple: { limit: 1000, period: 10 } },
     ],
   },
   api: {
@@ -101,7 +108,8 @@ const EXPECTED = {
       {
         queue: 'trace-session-mirror-<env>',
         max_batch_size: 10,
-        max_retries: 5,
+        // M3a A-24: 15 retries (about 115 min of backoff), so a Postgres outage does not reach the DLQ.
+        max_retries: 15,
         dead_letter_queue: 'trace-session-mirror-dlq-<env>',
       },
       // M1 R5-13: one job per message (an LLM call or an admin API call each), 5 tries, then the DLQ.
@@ -205,7 +213,7 @@ describe.each(Object.keys(EXPECTED))('%s wrangler.jsonc (spec §4.2)', (worker) 
       expect(bound).toEqual(sub(exp.producers, env));
     });
 
-    it('has the queue consumers of the table (5 retries, a DLQ each)', () => {
+    it('has the queue consumers of the table (their retries, a DLQ each)', () => {
       expect(cfg().queues?.consumers ?? []).toEqual(sub(exp.consumers, env));
     });
 
@@ -328,9 +336,42 @@ describe('cross-Worker wiring', () => {
     expect(block('jobs', env).queues.consumers[0]).toEqual({
       queue,
       max_batch_size: 10,
-      max_retries: 5,
+      max_retries: 15,
       dead_letter_queue: `trace-session-mirror-dlq-${env}`,
     });
+  });
+
+  // M3a A-24: only the session mirror's retries rise; the drafting, member and messaging queues keep theirs.
+  it.each(ENVS)('env %s: 15 retries on the session mirror queue only (A-24)', (env) => {
+    expect(block('jobs', env).queues.consumers.map((c) => [c.queue, c.max_retries])).toEqual([
+      [`trace-session-mirror-${env}`, 15],
+      [`trace-authoring-${env}`, 5],
+      [`trace-admin-${env}`, 5],
+      [`trace-messages-${env}`, 7],
+    ]);
+  });
+
+  // M3a A-20: off in every committed config; only a deploy sets it (check-deploy-vars bounds the value).
+  it('RELOGIN_AMNESTY_UNTIL is "0" on the edge in every env, and on no other Worker', () => {
+    for (const env of ENVS) {
+      expect(block('edge', env).vars.RELOGIN_AMNESTY_UNTIL).toBe('0');
+      for (const worker of ['api', 'jobs']) {
+        expect(block(worker, env).vars).not.toHaveProperty('RELOGIN_AMNESTY_UNTIL');
+      }
+    }
+  });
+
+  // M3a A-16, A-21 (F-M3a-4): the gateway and link bindings exist on staging only, and only once their ids are
+  // committed; until then they are pending, so neither env names them.
+  it('names API_CANDIDATE_DB and API_LINK_DB in env.staging only, or nowhere while they are pending', () => {
+    const text = readFileSync(path.join(REPO, 'services/api/wrangler.jsonc'), 'utf8');
+    for (const b of ['API_CANDIDATE_DB', 'API_LINK_DB']) {
+      expect(names(block('api', 'dev').hyperdrive, 'binding')).not.toContain(b);
+      expect(names(block('api', 'staging').hyperdrive, 'binding').includes(b)).toBe(
+        !PENDING_BINDINGS.includes(b),
+      );
+      expect(text).not.toContain(`"${b}_URL"`);
+    }
   });
 
   // M1 R5-13: the api produces, workers/jobs consumes (5 tries, then <name>-dlq-<env>); nobody else touches them.

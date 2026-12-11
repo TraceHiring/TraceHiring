@@ -309,6 +309,24 @@ describe('stagingLoginRolesSql', () => {
     for (const { role } of LOGIN_ROLES) expect(sql).toContain(`'${role}'`);
   });
 
+  // M3a: two logins map to trace_api, so counting the logins instead of the roles would raise TR001 on every run.
+  it('counts each distinct trace_* role once in the TR001 guard', () => {
+    const m = /rolname in \(([^)]*)\)\) <> (\d+) then/.exec(sql);
+    const listed = m[1].split(', ');
+    const distinct = [...new Set(LOGIN_ROLES.map((r) => `'${r.role}'`))];
+    expect(listed).toEqual(distinct);
+    expect(Number(m[2])).toBe(distinct.length);
+    expect(distinct.length).toBe(LOGIN_ROLES.length - 1);
+  });
+
+  it('grants the gateway login the gateway role only, never trace_candidate or trace_api (A-16, MT-14)', () => {
+    expect(sql).toContain(
+      'grant trace_candidate_gateway to candidate_gateway_login with inherit false, set true;',
+    );
+    expect(sql).toContain('grant trace_api to api_link_login with inherit false, set true;');
+    expect(sql).not.toMatch(/grant trace_candidate to/);
+  });
+
   it.each(LOGIN_ROLES.map((r) => [r.login, r.role]))(
     'creates %s if missing, else sets a new password, and grants only %s',
     (login, role) => {
@@ -359,14 +377,14 @@ describe('stagingLoginRolesSql', () => {
 
   it('holds only SCRAM verifiers, never a plain password', () => {
     for (const pw of Object.values(passwords)) expect(sql).not.toContain(pw);
-    // Two per login (the create and the alter branch), seven logins (M1 R5-11 added two, M2 R5-9 one).
+    // Two per login (the create and the alter branch), nine logins (M1 R5-11 added two, M2 R5-9 one, M3a two).
     expect(sql.match(/'SCRAM-SHA-256\$4096:/g)).toHaveLength(2 * LOGIN_ROLES.length);
-    expect(LOGIN_ROLES).toHaveLength(7);
+    expect(LOGIN_ROLES).toHaveLength(9);
   });
 
   it('gives each login its own verifier', () => {
     const verifiers = new Set(sql.match(/SCRAM-SHA-256\$[^']+/g));
-    expect(verifiers.size).toBe(7);
+    expect(verifiers.size).toBe(9);
   });
 
   it.each([
@@ -594,10 +612,11 @@ describe('PLAN, RETIRED_SECRETS and the Hyperdrive plan', () => {
     }
   });
 
-  it('retires exactly the seven database URL secrets, none of them on the allow-list', () => {
+  it('retires exactly the nine database URL secrets, none of them on the allow-list', () => {
     // M1 R5-11 and M2 R5-9: the local-only twins are never a staging secret either; a leftover one is deleted.
     expect(RETIRED_SECRETS).toEqual({
-      api: ['API_DB_URL'],
+      // M3a: the gateway and link logins' local-only twins too.
+      api: ['API_DB_URL', 'API_CANDIDATE_DB_URL', 'API_LINK_DB_URL'],
       jobs: [
         'JOBS_MIRROR_DB_URL',
         'JOBS_QUALITY_DB_URL',
@@ -630,13 +649,13 @@ describe('PLAN, RETIRED_SECRETS and the Hyperdrive plan', () => {
 });
 
 describe('generateValues', () => {
-  it('makes seven 32-byte hex passwords, a 32-byte hex HMAC key and 16-byte salts', () => {
+  it('makes nine 32-byte hex passwords, a 32-byte hex HMAC key and 16-byte salts', () => {
     let n = 0;
     const randomBytes = (size) => Buffer.alloc(size, ++n);
     const v = generateValues(randomBytes);
     expect(Object.keys(v.passwords).sort()).toEqual(LOGIN_ROLES.map((r) => r.login).sort());
     for (const pw of Object.values(v.passwords)) expect(pw).toMatch(/^[0-9a-f]{64}$/);
-    expect(new Set(Object.values(v.passwords)).size).toBe(7);
+    expect(new Set(Object.values(v.passwords)).size).toBe(9);
     expect(v.hmacKey).toMatch(/^[0-9a-f]{64}$/);
     for (const s of Object.values(v.salts)) expect(s.length).toBe(16);
   });
@@ -808,11 +827,11 @@ const entryOf = (name) => HYPERDRIVE_PLAN.find((p) => p.config === name);
 const BOTH_RETIRED = '[{"name":"API_DB_URL"},{"name":"JOBS_MIRROR_DB_URL"}]';
 
 describe('main', () => {
-  it('with --yes: checks, proves Cloudflare access, rotates the passwords, writes the seven configs and the key', async () => {
+  it('with --yes: checks, proves Cloudflare access, rotates the passwords, writes the nine configs and the key', async () => {
     const h = harness();
     expect(await main({ argv: YES, deps: h.deps })).toBe(0);
     // psql probe, both Workers listed, the token, the config list (nothing changed so far), one psql transaction
-    // (runSql probes again), the seven configs, the HMAC key; no delete (no retired secret was listed)
+    // (runSql probes again), the nine configs, the HMAC key; no delete (no retired secret was listed)
     expect(h.events).toEqual([
       'probe',
       'list',
@@ -821,13 +840,7 @@ describe('main', () => {
       'GET',
       'probe',
       'psql',
-      'POST',
-      'POST',
-      'POST',
-      'POST',
-      'POST',
-      'POST',
-      'POST',
+      ...HYPERDRIVE_PLAN.map(() => 'POST'),
       'put',
     ]);
     const run = h.psqlRuns()[0];
@@ -850,6 +863,8 @@ describe('main', () => {
       ['POST', BASE],
       ['POST', BASE],
       ['PUT', `${BASE}/${idOf(10)}`],
+      ['POST', BASE],
+      ['POST', BASE],
       ['POST', BASE],
       ['POST', BASE],
       ['POST', BASE],
@@ -885,6 +900,8 @@ describe('main', () => {
       ['POST', BASE, 'trace-staging-jobs-authoring-login'],
       ['POST', BASE, 'trace-staging-jobs-admin-login'],
       ['POST', BASE, 'trace-staging-jobs-messaging-login'],
+      ['POST', BASE, 'trace-staging-candidate-gateway-login'],
+      ['POST', BASE, 'trace-staging-api-link-login'],
     ]);
   });
 
@@ -907,7 +924,7 @@ describe('main', () => {
       const salt = Buffer.from(/\$4096:([^$]+)\$/.exec(m[1])[1], 'base64');
       expect(scramSha256Verifier(pw, salt)).toBe(m[1]);
     }
-    expect(new Set(h.writes().map((f) => f.body.origin.password)).size).toBe(7);
+    expect(new Set(h.writes().map((f) => f.body.origin.password)).size).toBe(9);
   });
 
   it('passes --sslmode verify-ca and the direct host through to every config', async () => {
@@ -1367,7 +1384,10 @@ describe('main', () => {
     expect(text).toContain(CA_ID);
     expect(text).toContain('verify-full');
     expect(text).toMatch(/caching disabled/);
-    expect(text).toMatch(/connection limit 5/);
+    expect(text.match(/origin connection limit 5$/gm)).toHaveLength(9);
+    // The counts in the prose follow the plan.
+    expect(text).not.toMatch(/\bsix\b/);
+    expect(text).toMatch(/updates the same 9 configs/);
     expect(text).toMatch(/session pooler/);
     expect(text).toContain('Not touched: CANDIDATE_TOKEN_PRIVATE_JWK and trace-edge-staging');
     expect(text).toMatch(/dry run/i);
@@ -1557,7 +1577,7 @@ describe('main', () => {
       put: () => ({ status: 1, stdout: '', stderr: 'latest version not deployed' }),
     });
     expect(await main({ argv: YES, deps: h.deps })).toBe(1);
-    expect(h.writes()).toHaveLength(7);
+    expect(h.writes()).toHaveLength(9);
     expect(h.deletes()).toHaveLength(0);
     const text = h.err.join('');
     expect(text).toContain('MEDIA_LINK_HMAC_KEY');
