@@ -25,8 +25,8 @@
 --   no_caller_reference (M0b, M0a review DB-1, M0b review M0B-DB-2): a USING or WITH CHECK of a PERMISSIVE policy
 --     that refers to a column of its table or calls a function in private, but calls none of the caller-dependent
 --     helpers (the allow-list in helper_function: auth.uid, auth.jwt, private.my_org_ids, private.my_workspace_ids,
---     private.caller_roles, private.is_operator and D1's private.job_org_id, private.api_org_id and
---     private.my_assigned_test_ids), on a table that is not on the reference list, such as the
+--     private.caller_roles, private.is_operator, D1's private.job_org_id, private.api_org_id and
+--     private.my_assigned_test_ids, and M3a's private.cand_org_id, cand_invitation_id, cand_candidate_id and cand_typ), on a table that is not on the reference list, such as the
 --     soft-delete clause using (deleted_at is null) or deleted_at is null or (select private.valid_roles(...)). It
 --     never depends on who is asking, so it ORs open every org's rows. The same clause in a RESTRICTIVE policy only
 --     narrows and passes.
@@ -146,7 +146,8 @@ auth_function as (
 -- would raise an error if the schema were missing). caller marks the allow-list of helpers whose result depends
 -- on who is asking (M0b review M0B-DB-2): auth.uid, auth.jwt, private.my_org_ids, private.my_workspace_ids,
 -- private.caller_roles, private.is_operator (FIX re-review) and, from D1, private.job_org_id, private.api_org_id
--- (per-transaction job/api org context) and private.my_assigned_test_ids. Any other function there, such as auth.role or the
+-- (per-transaction job/api org context) and private.my_assigned_test_ids, and from M3a the candidate's claim readers
+-- private.cand_org_id, cand_invitation_id, cand_candidate_id and cand_typ. Any other function there, such as auth.role or the
 -- immutable private.valid_roles, is not a caller check. A new caller-dependent helper must be added here. M1's
 -- private.library_org_id is deliberately not on the list: it returns the same org for every caller.
 helper_function (oid, nspname, caller, returns_bool) as (
@@ -157,7 +158,8 @@ helper_function (oid, nspname, caller, returns_bool) as (
     or (
       n.nspname = 'private'
       and p.proname in (
-        'my_org_ids', 'my_workspace_ids', 'caller_roles', 'is_operator', 'job_org_id', 'api_org_id', 'my_assigned_test_ids'
+        'my_org_ids', 'my_workspace_ids', 'caller_roles', 'is_operator', 'job_org_id', 'api_org_id', 'my_assigned_test_ids',
+        'cand_org_id', 'cand_invitation_id', 'cand_candidate_id', 'cand_typ'
       )
     ),
     p.prorettype = 'bool'::regtype

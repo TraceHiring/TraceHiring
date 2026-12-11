@@ -108,10 +108,10 @@ select is((select count(*)::int from pg_catalog.pg_class as c join pg_catalog.pg
 
 -- 2. trace_candidate: nothing in any of the four schemas.
 select is(pg_temp.leaks('trace_candidate', 'table'), '{}'::text[], 'trace_candidate holds no table or view privilege (SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER) in public, quality, integrity or private');
-select is(pg_temp.leaks('trace_candidate', 'column'), '{}'::text[], 'trace_candidate holds no column privilege in public, quality, integrity or private');
+select is(pg_temp.leaks('trace_candidate', 'column'), (select array_agg(x order by x) from unnest(array['public.consents.event:INSERT', 'public.consents.event:SELECT', 'public.consents.id:INSERT', 'public.consents.id:SELECT', 'public.consents.invitation_id:INSERT', 'public.consents.invitation_id:SELECT', 'public.consents.language:INSERT', 'public.consents.language:SELECT', 'public.consents.notice_version_id:INSERT', 'public.consents.notice_version_id:SELECT', 'public.consents.org_id:INSERT', 'public.consents.org_id:SELECT', 'public.consents.rendered_sha256:INSERT', 'public.consents.rendered_sha256:SELECT', 'public.consents.ruleset_version_id:INSERT', 'public.consents.ruleset_version_id:SELECT', 'public.consents.test_version_id:INSERT', 'public.consents.test_version_id:SELECT', 'public.consents.occurred_at:SELECT', 'public.consents.test_id:SELECT', 'public.consents.workspace_id:SELECT', 'public.invitations.adult_confirmed_by_inviter:SELECT', 'public.invitations.adult_self_declared:SELECT', 'public.invitations.candidate_id:SELECT', 'public.invitations.drive_id:SELECT', 'public.invitations.expires_at:SELECT', 'public.invitations.id:SELECT', 'public.invitations.org_id:SELECT', 'public.invitations.session_id:SELECT', 'public.invitations.started_at:SELECT', 'public.invitations.status:SELECT', 'public.invitations.test_version_id:SELECT', 'public.invitations.adult_self_declared:UPDATE']) as x), 'trace_candidate holds only the M3a column privileges on invitations and consents (specs/m3a-session-authority.md 4.2)');
 select is(pg_temp.leaks('trace_candidate', 'sequence'), '{}'::text[], 'trace_candidate holds no sequence privilege in the four schemas');
-select is(pg_temp.leaks('trace_candidate', 'function'), '{}'::text[], 'trace_candidate holds EXECUTE on no function in the four schemas (every function in private, current and future, included)');
-select is(pg_temp.leaks('trace_candidate', 'schema'), '{}'::text[], 'trace_candidate holds no USAGE or CREATE on quality, integrity or private and no CREATE on public');
+select is(pg_temp.leaks('trace_candidate', 'function'), array['private.cand_candidate_id()', 'private.cand_invitation_id()', 'private.cand_lobby()', 'private.cand_org_id()', 'private.cand_typ()'], 'trace_candidate holds EXECUTE on its four claim readers and its lobby (M3a), and on no other function in the four schemas (every function in private, current and future, included)');
+select is(pg_temp.leaks('trace_candidate', 'schema'), array['private:USAGE'], 'trace_candidate holds USAGE on private (M3a), no CREATE there, nothing on quality or integrity and no CREATE on public');
 
 -- 3. trace_candidate_gateway (NOINHERIT; its only edge is SET into trace_candidate): nothing, directly or through that edge.
 select is(pg_temp.leaks('trace_candidate_gateway', 'table'), '{}'::text[], 'gateway holds no table or view privilege in public, quality, integrity or private');
@@ -145,9 +145,9 @@ set local role trace_candidate;
 select matches(pg_temp.try('select * from public.sessions'), '^42501 permission denied', 'trace_candidate cannot read sessions');
 select matches(pg_temp.try('select * from public.quality_cards'), '^42501 permission denied', 'trace_candidate cannot read quality_cards (no score of its own or anyone else''s)');
 select matches(pg_temp.try('select * from public.integrity_cards'), '^42501 permission denied', 'trace_candidate cannot read integrity_cards (no band, no flag)');
-select matches(pg_temp.try('insert into public.consents default values'), '^42501 permission denied', 'trace_candidate cannot write consents (the api writes it as trace_api)');
+select matches(pg_temp.try('insert into public.consents default values'), '^42501 TRACE_GUARD', 'trace_candidate cannot write consents without claims (M3a: the guard refuses it)');
 select matches(pg_temp.try('select * from quality.scores'), '^42501 permission denied for schema quality', 'trace_candidate cannot reach schema quality');
-select matches(pg_temp.try($$select private.resolve_invitation_by_hash(repeat('a', 64))$$), '^42501 permission denied for schema private', 'trace_candidate cannot call the token-hash lookup (only trace_api can)');
+select matches(pg_temp.try($$select private.resolve_invitation_by_hash(repeat('a', 64))$$), '^42501 permission denied for function resolve_invitation_by_hash', 'trace_candidate cannot call the token-hash lookup (only trace_api can)');
 reset role;
 set local role trace_candidate_gateway;
 select matches(pg_temp.try('select * from public.invitations'), '^42501 permission denied', 'gateway cannot read invitations');
@@ -165,7 +165,7 @@ reset role;
 grant select on public.sessions to trace_candidate;
 grant execute on function private.sweep_pending(integer) to trace_candidate;
 select is(pg_temp.leaks('trace_candidate', 'table'), array['public.sessions:SELECT'], 'control: a SELECT granted to trace_candidate shows up in the table scan');
-select is(pg_temp.leaks('trace_candidate', 'function'), array['private.sweep_pending(p_limit integer)'], 'control: an EXECUTE granted to trace_candidate shows up in the function scan');
+select is(pg_temp.leaks('trace_candidate', 'function'), array['private.cand_candidate_id()', 'private.cand_invitation_id()', 'private.cand_lobby()', 'private.cand_org_id()', 'private.cand_typ()', 'private.sweep_pending(p_limit integer)'], 'control: an EXECUTE granted to trace_candidate shows up in the function scan');
 select is(pg_temp.leaks('trace_candidate_gateway', 'table') || pg_temp.leaks('trace_candidate_gateway', 'function'), '{}'::text[], 'control: the gateway still holds nothing (its edge to trace_candidate is SET only, no inherit)');
 
 select * from finish();
