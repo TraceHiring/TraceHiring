@@ -326,6 +326,28 @@ describe('startPgFaultProxy: shutdown', () => {
     await c.closed;
   });
 
+  it('stop and fail also end a client that stays half open after the database side ended', async () => {
+    const up = await echoServer();
+    for (const end of ['stop', 'fail']) {
+      const proxy = await proxyFor(up.port);
+      const socket = net.connect({ port: proxy.port, host: '127.0.0.1', allowHalfOpen: true });
+      cleanups.push(() => socket.destroy());
+      socket.on('error', () => {});
+      const ended = new Promise((resolve) => socket.on('end', resolve));
+      socket.resume();
+      socket.write('x');
+      await until(() => up.sockets.size === 1, 'the database side');
+      for (const s of up.sockets) s.end();
+      await ended;
+      expect(proxy.state().live).toBe(1);
+      await proxy[end]();
+      // The client sees nothing more (it has read the end); the proxy must not wait for it.
+      await until(() => proxy.state().live === 0, 'no live connection');
+      socket.destroy();
+      await until(() => up.sockets.size === 0, 'the database side closing');
+    }
+  });
+
   it('killNow drops everything without waiting (for a signal handler)', async () => {
     const up = await echoServer();
     const proxy = await proxyFor(up.port);

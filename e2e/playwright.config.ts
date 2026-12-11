@@ -1,6 +1,8 @@
 // Playwright config for the D1 end-to-end slice (specs/d1-demo-slice.md §7.2, §7.3, D1-17). Chromium only, a fake
-// camera. Two projects:
-//  - `local` (E2E_LOCAL=1, scripts/e2e-local.mjs): every spec, exactly as before the slice existed;
+// camera. Three projects, one per run:
+//  - `local` (E2E_LOCAL=1, scripts/e2e-local.mjs): every spec but the m3a-chaos-*.spec.ts ones, inside 25 minutes;
+//  - `m3a-chaos` (E2E_LOCAL=1 and E2E_M3A_CHAOS=1, scripts/e2e-local.mjs --pg-fault-proxy; M3a A-25): only those, with
+//    a JSON report that script reads, so a run in which no chaos spec ran cannot pass;
 //  - `staging` (E2E_STAGING=1): tests/d1-slice.spec.ts only, with no trace ever kept (no secret in an artifact).
 // Record mode (E2E_RECORD=1, §7.3): headed, `slowMo` 250, 1280x720, video on; the slice adds captions and pauses.
 // Nothing here reads a secret; the base URL comes from the environment with a local default.
@@ -13,6 +15,12 @@ const RECORD = process.env['E2E_RECORD'] === '1';
 if (STAGING && process.env['E2E_LOCAL'] === '1') {
   throw new Error('set E2E_LOCAL=1 or E2E_STAGING=1, not both');
 }
+const CHAOS = process.env['E2E_M3A_CHAOS'] === '1';
+if (CHAOS && process.env['E2E_LOCAL'] !== '1') {
+  throw new Error('E2E_M3A_CHAOS=1 needs E2E_LOCAL=1');
+}
+/** The specs that run in real time for 20 minutes or more (specs/m3a-session-authority.md A-25). */
+const CHAOS_SPECS = /m3a-chaos-[^/\\]*\.spec\.ts$/;
 const VIEWPORT = { width: 1280, height: 720 };
 if (STAGING) {
   // SEC-W5-1: Playwright 1.63 writes an aria snapshot of the first open page into error-context.md when a test
@@ -25,12 +33,19 @@ if (STAGING) {
 
 const local: PlaywrightTestProject = {
   name: 'local',
+  testIgnore: CHAOS_SPECS,
   use: {
     ...devices['Desktop Chrome'],
     // Traces record filled values and network bodies (passwords, TOTP codes, tokens), so they are off unless a
     // local run asks for them (d1 bindings security review F8).
     trace: process.env['E2E_TRACE'] === '1' ? 'retain-on-failure' : 'off',
   },
+};
+
+const chaos: PlaywrightTestProject = {
+  name: 'm3a-chaos',
+  testMatch: CHAOS_SPECS,
+  ...(local.use === undefined ? {} : { use: local.use }),
 };
 
 const staging: PlaywrightTestProject = {
@@ -59,7 +74,12 @@ export default defineConfig({
   workers: 1,
   forbidOnly: process.env['CI'] !== undefined,
   retries: 0,
-  reporter: [['list'], ['html', { open: 'never', outputFolder: './playwright-report' }]],
+  reporter: [
+    ['list'],
+    ['html', { open: 'never', outputFolder: './playwright-report' }],
+    // scripts/e2e-local.mjs CHAOS_REPORT.
+    ...(CHAOS ? [['json', { outputFile: './test-results/m3a-chaos.json' }] as const] : []),
+  ],
   use: {
     baseURL,
     video: RECORD ? { mode: 'on', size: VIEWPORT } : 'on',
@@ -71,5 +91,5 @@ export default defineConfig({
       ...(RECORD ? { slowMo: 250 } : {}),
     },
   },
-  projects: [STAGING ? staging : local],
+  projects: [STAGING ? staging : CHAOS ? chaos : local],
 });
