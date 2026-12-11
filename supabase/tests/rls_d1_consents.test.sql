@@ -323,7 +323,7 @@ reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
 set local role trace_candidate;
-select matches(pg_temp.try($$insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id, rendered_sha256, language, event) values ('42000000-0000-4000-8000-00000000003c', 'a1000000-0000-4000-8000-000000000001', '41000000-0000-4000-8000-000000000005', 'f1000000-0000-4000-8000-000000000001', pg_temp.rs('f1000000-0000-4000-8000-000000000001'), pg_temp.nt('f1000000-0000-4000-8000-000000000001'), repeat('a', 64), 'en', 'granted')$$), '^42501 permission denied', 'I: trace_candidate cannot insert a consent');
+select matches(pg_temp.try($$insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id, rendered_sha256, language, event) values ('42000000-0000-4000-8000-00000000003c', 'a1000000-0000-4000-8000-000000000001', '41000000-0000-4000-8000-000000000005', 'f1000000-0000-4000-8000-000000000001', pg_temp.rs('f1000000-0000-4000-8000-000000000001'), pg_temp.nt('f1000000-0000-4000-8000-000000000001'), repeat('a', 64), 'en', 'granted')$$), '^42501 TRACE_GUARD', 'I: trace_candidate without claims cannot insert a consent (M3a: the guard refuses it)');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
@@ -485,7 +485,7 @@ reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
 set local role trace_candidate;
-select matches(pg_temp.try($$select id from public.consents$$), '^42501 permission denied', 'S: trace_candidate has no privilege');
+select matches(pg_temp.try($$select id from public.consents$$), '^OK 0', 'S: trace_candidate without claims reads no consent (M3a)');
 -- ===== append-only for every role (the audit_log recipe): revoke 42501, then trigger P0001 in normal and replica mode =====
 reset role;
 reset request.jwt.claims;

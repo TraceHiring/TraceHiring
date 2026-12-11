@@ -182,6 +182,27 @@
     {
       "id": "MT-15",
       "branches": ["plaintext_contact_column", "age_column"]
+    },
+    {
+      "id": "MT-16",
+      "branches": [
+        "dynamic_sql",
+        "set_config",
+        "set_statement",
+        "request_guc",
+        "proconfig",
+        "gateway_grant",
+        "api_set_role",
+        "unscannable",
+        "policy_expression",
+        "check_expression",
+        "default_expression",
+        "view_expression",
+        "candidate_set_role",
+        "temp_privilege",
+        "schema_usage",
+        "role_setting"
+      ]
     }
   ]
 }

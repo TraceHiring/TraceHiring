@@ -2,12 +2,12 @@
 -- table appears. Inside this rolled-back transaction a throwaway table, sequence and function is created as
 -- postgres in each of the four in-scope schemas. Each assertion also reports any probe object that is missing,
 -- so it can never pass vacuously. Hand-written; not generated.
--- Assertions 5 to 16 are MT-11 controls (W3b database review finding 7, catalog pass C review E2, M0b review
--- M0B-DB-2 and its re-review, D1 helpers, M0b FR-1 in M1), 17 to 19 prove, one dynamic-SQL shape at a time, what
--- MT-5b counts as naming a schema, and 20 proves what MT-7 counts as changing the search path (catalog pass C
+-- Assertions 5 to 18 are MT-11 controls (W3b database review finding 7, catalog pass C review E2, M0b review
+-- M0B-DB-2 and its re-review, D1 helpers, M3a helpers, M0b FR-1 in M1), 19 to 21 prove, one dynamic-SQL shape at a time, what
+-- MT-5b counts as naming a schema, and 22 proves what MT-7 counts as changing the search path (catalog pass C
 -- review E1). See below.
 begin;
-select plan(20);
+select plan(22);
 
 create table public.mt_4b_t (id int);
 create table private.mt_4b_t (id int);
@@ -345,6 +345,29 @@ create policy mt_11_note_job_const_fallback on public.mt_11_note
 for select
 to trace_worker
 using (org_id = coalesce((select private.job_org_id()), '00000000-0000-0000-0000-000000000000'::uuid));
+-- M3a (specs/m3a-session-authority.md 4.4): the candidate's claim readers are caller helpers too. A policy that binds
+-- each to a column (the typ to a constant beside them) is compliant; the typ alone, or ORed with the binding, is not.
+create policy mt_11_note_cand on public.mt_11_note
+for select
+to trace_candidate
+using (
+  org_id = (select private.cand_org_id())
+  and owner_id = (select private.cand_invitation_id())
+  and owner_id = (select private.cand_candidate_id())
+  and (select private.cand_typ()) in ('lobby', 'session', 'portal')
+);
+create policy mt_11_note_cand_invitation on public.mt_11_note
+for insert
+to trace_candidate
+with check (owner_id = (select private.cand_invitation_id()) and (select private.cand_typ()) = 'lobby');
+create policy mt_11_note_cand_typ_only on public.mt_11_note
+for select
+to trace_candidate
+using ((select private.cand_typ()) = 'lobby');
+create policy mt_11_note_cand_or_typ on public.mt_11_note
+for select
+to trace_candidate
+using (org_id = (select private.cand_org_id()) or (select private.cand_typ()) = 'lobby');
 create temp view mt_11_run as
 -- MT-11 copy begin
 -- MT-11 (spec specs/m0-foundations.md §8.5, separate per-operation policies, CLAUDE.md): a policy on an in-scope
@@ -374,8 +397,8 @@ create temp view mt_11_run as
 --   no_caller_reference (M0b, M0a review DB-1, M0b review M0B-DB-2): a USING or WITH CHECK of a PERMISSIVE policy
 --     that refers to a column of its table or calls a function in private, but calls none of the caller-dependent
 --     helpers (the allow-list in helper_function: auth.uid, auth.jwt, private.my_org_ids, private.my_workspace_ids,
---     private.caller_roles, private.is_operator and D1's private.job_org_id, private.api_org_id and
---     private.my_assigned_test_ids), on a table that is not on the reference list, such as the
+--     private.caller_roles, private.is_operator, D1's private.job_org_id, private.api_org_id and
+--     private.my_assigned_test_ids, and M3a's private.cand_org_id, cand_invitation_id, cand_candidate_id and cand_typ), on a table that is not on the reference list, such as the
 --     soft-delete clause using (deleted_at is null) or deleted_at is null or (select private.valid_roles(...)). It
 --     never depends on who is asking, so it ORs open every org's rows. The same clause in a RESTRICTIVE policy only
 --     narrows and passes.
@@ -495,7 +518,8 @@ auth_function as (
 -- would raise an error if the schema were missing). caller marks the allow-list of helpers whose result depends
 -- on who is asking (M0b review M0B-DB-2): auth.uid, auth.jwt, private.my_org_ids, private.my_workspace_ids,
 -- private.caller_roles, private.is_operator (FIX re-review) and, from D1, private.job_org_id, private.api_org_id
--- (per-transaction job/api org context) and private.my_assigned_test_ids. Any other function there, such as auth.role or the
+-- (per-transaction job/api org context) and private.my_assigned_test_ids, and from M3a the candidate's claim readers
+-- private.cand_org_id, cand_invitation_id, cand_candidate_id and cand_typ. Any other function there, such as auth.role or the
 -- immutable private.valid_roles, is not a caller check. A new caller-dependent helper must be added here. M1's
 -- private.library_org_id is deliberately not on the list: it returns the same org for every caller.
 helper_function (oid, nspname, caller, returns_bool) as (
@@ -506,7 +530,8 @@ helper_function (oid, nspname, caller, returns_bool) as (
     or (
       n.nspname = 'private'
       and p.proname in (
-        'my_org_ids', 'my_workspace_ids', 'caller_roles', 'is_operator', 'job_org_id', 'api_org_id', 'my_assigned_test_ids'
+        'my_org_ids', 'my_workspace_ids', 'caller_roles', 'is_operator', 'job_org_id', 'api_org_id', 'my_assigned_test_ids',
+        'cand_org_id', 'cand_invitation_id', 'cand_candidate_id', 'cand_typ'
       )
     ),
     p.prorettype = 'bool'::regtype
@@ -1414,6 +1439,23 @@ select is_empty(
     )
   $q$,
   'MT-11: no row for a policy binding job_org_id, api_org_id or my_assigned_test_ids to a column (D1 controls)'
+);
+select is_empty(
+  $q$
+  select v.branch, v.object, v.detail
+  from mt_11_run as v
+  where v.object in ('mt_11_note_cand on public.mt_11_note', 'mt_11_note_cand_invitation on public.mt_11_note')
+  $q$,
+  'MT-11: no row for a policy binding the candidate claim readers to a column (M3a controls)'
+);
+select is(
+  (
+    select count(distinct v.object)::int
+    from mt_11_run as v
+    where v.object in ('mt_11_note_cand_typ_only on public.mt_11_note', 'mt_11_note_cand_or_typ on public.mt_11_note')
+  ),
+  2,
+  'MT-11: a policy that only tests cand_typ, alone or as an OR arm, is reported (M3a controls)'
 );
 select isnt_empty(
   $q$
