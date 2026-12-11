@@ -1,6 +1,6 @@
 # ADR-030: Candidate token (Trace-issued ES256, RLS through a gateway role)
 
-- **Status:** **Accepted (autopilot), 2026-10-14, in part: the token format, signing and edge verification (decisions 1, 2, 6 and 7, as narrowed for D1 below).** **Decisions 3 to 5 (the candidate gateway, `trace_candidate` RLS and the claims GUC): Accepted (autopilot), 2026-12-11, as rewritten by amendment 2 (M3a), which also answers the "Open for the M3a SPEC" list.** History: Proposed 2026-10-12; amendment 1 2026-10-27 (M2); amendment 2 2026-12-11 (M3a).
+- **Status:** **Accepted (autopilot), 2026-10-14, in part: the token format, signing and edge verification (decisions 1, 2, 6 and 7, as narrowed for D1 below).** **Decisions 3 to 5 (the candidate gateway, `trace_candidate` RLS and the claims GUC): Accepted (autopilot), 2026-12-11, as rewritten by amendment 2 (M3a).** Amendment 2 also answers part of the "Open for the M3a SPEC" list; two items stay open: the connection chain on hosted Supabase (DC-M3a-2) and the route-to-`typ` table. History: Proposed 2026-10-12; amendment 1 2026-10-27 (M2); amendment 2 2026-12-11 (M3a).
 - **D1 acceptance (spec `specs/d1-demo-slice.md` D1-3, §4.2, §4.3; evidence DC-D4 in §8):** `services/api` signs with `CANDIDATE_TOKEN_PRIVATE_JWK` (a Worker secret, `kid` form `d1-YYYY-MM`); `workers/edge` verifies with `CANDIDATE_TOKEN_PUBLIC_JWK` (a var; one key, or two during rotation) and holds no secret. Verification order: `alg = ES256` before the signature, known `kid`, signature, the strict claim shape of decision 7, `typ` for the route, `exp - iat` within the `typ` cap, `exp > now`, `iat <= now + 60 s`, then the nonce hash (`InviteOtpDO` for `lobby`, `SessionDO` for `session`). D1 uses `lobby` (30 min cap) and `session` (`durationSeconds + 3600`, cap 10 800 s, **not re-issued**: D1 has no deadline moves, so the "DO asks the issuer" re-issue of decision 6 is deferred to M3a with extra time). `portal` is not minted and is rejected everywhere. **In D1 the candidate never reaches Postgres**: there is no `trace_candidate` connection or policy path; api re-verifies the raw token on every `CandidateRpc` call after `lobbyMint`. DC-D4 (2026-10-14, local) passed: ES256 sign/verify and JWK import in Node 22 and workerd, Node-signed and workerd-verified, raw P1363 signatures, plus HMAC-SHA-256 with a constant-time compare.
 - **Source:** `docs/build-notes.md` Q6 and Q7 (both "Can-default", accepted) and risk 5; `specs/m0b-tenancy.md` section 8 and 2.3; refines ADR-017 (candidate auth: invite + OTP, Trace-issued token). Evidence: `docs/spikes/m0b-candidate-token/README.md`.
 
@@ -73,7 +73,10 @@ No new vendor or library: Web Crypto (built into Workers and Node), Postgres rol
 - Done 2026-10-13 (M0b FIX, M0B-SP-1): the spike's M0b-table check was tightened (an empty table no longer passes on `rows=0`; only `42501` passes), then the spike was re-run; the README output block is replaced and the Evidence paragraph above updated, and the eight M0b-table lines read PASS (refused).
 
 ## Open for the M3a SPEC (nothing here is decided)
-_Answered by amendment 2 (2026-12-11) and, for the lobby lifetime, amendment 1; kept as written for the record._
+_Kept as written for the record. Amendment 2 (2026-12-11) answers direct RLS evaluation, the private key's custody and
+rotation, and the **local** half of the connection chain (DC-M3a-1); amendment 1 answers the lobby lifetime. **Still
+open:** the connection chain through Hyperdrive on hosted Supabase (DC-M3a-2, after F-M3a-4), and the exact
+route-to-`typ` table, which no amendment gives._
 
 - **Direct RLS evaluation.** Whether Supabase's third-party or asymmetric JWT support makes it possible to evaluate Trace-issued tokens directly, without the gateway and `SET LOCAL ROLE`. To be checked against the Supabase docs current at the M3a SPEC; this ADR does not answer it.
 - The real connection chain from a Worker: login role as `session_user`, `SET LOCAL ROLE` and `set_config(..., true)` through any pooler, and hosted Supabase behaviour (the spike used `postgres` as a stand-in on the local stack).
@@ -117,12 +120,16 @@ accepts decisions 3 and 5, rewrites decision 4, and settles key custody and the 
   - **The four claim readers are SECURITY INVOKER**, not DEFINER as decision 5 said: `cand_org_id()`, `cand_invitation_id()`,
     `cand_candidate_id()` and `cand_typ()` read only the GUC, so they need no privilege. Each returns null for a missing or
     malformed claim, and every policy then refuses. Policies name these readers, not `auth.jwt()`. `private.cand_lobby()`,
-    which reads the caller's own invitation across tables the role holds no grant on, is the one DEFINER function.
+    which reads the caller's own invitation across tables the role holds no grant on, is the one DEFINER function **the
+    role may EXECUTE**; `private.consent_mints_session()` (a trigger) and `private.consent_grant_exp()` are DEFINER too,
+    with no EXECUTE for any app role.
   - The claims-forgery tests of "Consequences" become: a frozen `SQL` record plus a lint rule (constant SQL only), the
     catalog check MT-16, and v4 candidate ids.
-  - **DC-M3a-1 result (local, PostgreSQL 17):** _pending; the lead fills in this line._ If the role change is refused, the
-    recorded fallback is that `trace_candidate_gateway` itself becomes the login (by the generated-login script, never a
-    migration) and MT-14's `rolcanlogin` rule names it.
+  - **DC-M3a-1 result (2026-12-11, local, PostgreSQL 17.11): PASS.** A throwaway login granted only
+    `trace_candidate_gateway` (`inherit false, set true`), over `postgres` 3.4.9 with `prepare: false`: `set local role
+    trace_candidate` and the bound `set_config` work in one transaction; role and claims are gone after commit; `set role
+    trace_api` is refused (42501); without `set role` no table is readable (42501). The recorded fallback
+    (`trace_candidate_gateway` itself as the login) is not needed.
   - The same chain through Hyperdrive on staging (DC-M3a-2) is **founder-gated**: it needs F-M3a-4.
 - **Scope in M3a (A-17):** only the candidate's own declarations and reads (`ageDeclare`, `noticeGet`, `consentRecord`)
   run on the gateway. The other `CandidateRpc` methods and the portal stay on `trace_api`, with api code checks and its

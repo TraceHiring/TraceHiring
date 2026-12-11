@@ -33,8 +33,9 @@ work of "Consequences": a limit sized from real drives, and a database guard beh
    400 per 10 s; times 2.5. The constant per-route keys, the order for every other case, and failing closed are unchanged.
 2. **The database guard is a separate login.** The link RPCs (`inviteResolve`, `lobbyMint`, `messagingSend` and
    `portalMint`) use `api_link_login` with its own Hyperdrive config (ADR-031 amendment 2; `origin_connection_limit` 5, the
-   smallest Cloudflare allows, where SEC2-6 asked for 3). A flood of link calls can exhaust only that pool; `sessionGrant`,
-   `sessionStarted` and the lobby steps have theirs. Only the link opener in `candidate-rpc.ts` reads the binding.
+   smallest Cloudflare allows, where SEC2-6 asked for 3). A flood of link calls exhausts its own pool first; `sessionGrant`,
+   `sessionStarted` and the lobby steps have theirs. That is not a hard wall: the limit is soft, and whether the Supabase
+   pooler carries every pool at once is unchecked (ADR-031 amendment 2, item 4). Only the link opener in `candidate-rpc.ts` reads the binding.
 3. **A per-isolate cap of 8 calls in flight** around the link RPCs is a cheap first stop. Isolates multiply it, so it is
    **not** a database guard.
 4. **Negative cache at the edge.** For `invite/resolve` only, the edge keeps `inviteResolve`'s `invalid_link` answer for
@@ -46,7 +47,8 @@ work of "Consequences": a limit sized from real drives, and a database guard beh
 **Residual risk (recorded and accepted for M3a):** `LINK_LIMITER` is a per-location circuit breaker, not a global one, and
 the negative cache does not help against tokens that differ on every call. A cheap flood can still make the link routes of
 one location answer 429 or 503 to honest candidates for as long as it lasts. **Session start and running tests are not
-affected.** Signed link tokens the edge could verify (the rejected alternative above) are left to M8, if the load test
+affected, with one exception:** a candidate who must log in again in the middle of a test (a lost page or device, or an
+emergency key rotation) comes back through these link routes, so a flood can delay that return. Signed link tokens the edge could verify (the rejected alternative above) are left to M8, if the load test
 needs them.
 
 The two staging pieces, the link config (F-M3a-4) and the deployed limit, are not proven until a staging run.
