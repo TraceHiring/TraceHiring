@@ -88,13 +88,15 @@ const EXPECTED_ENV = {
   // BUILD_ONLY_ENV pins the list and its sources).
   built: { ...BUILD_ONLY_ENV },
   output_scanned: {},
-  // F4 and S8: exactly the five values check-deploy-vars requires, all public GitHub variables.
+  // F4 and S8: exactly the five values check-deploy-vars requires, and the M3a A-20 amnesty end it bounds (it may
+  // be unset), all public GitHub variables.
   vars_checked: {
     CANDIDATE_TOKEN_KID: V('CANDIDATE_TOKEN_KID'),
     CANDIDATE_TOKEN_PUBLIC_JWK: V('CANDIDATE_TOKEN_PUBLIC_JWK'),
     SUPABASE_STAGING_URL: V('SUPABASE_STAGING_URL'),
     SUPABASE_STAGING_PUBLISHABLE_KEY: V('SUPABASE_STAGING_PUBLISHABLE_KEY'),
     API_STAGING_ORIGIN: V('API_STAGING_ORIGIN'),
+    RELOGIN_AMNESTY_UNTIL: V('RELOGIN_AMNESTY_UNTIL'),
   },
   migrated: { SUPABASE_STAGING_DB_URL: S('SUPABASE_STAGING_DB_URL') },
   catalog_checked: { SUPABASE_STAGING_DB_URL: S('SUPABASE_STAGING_DB_URL') },
@@ -113,6 +115,7 @@ const EXPECTED_ENV = {
   'workers_deployed (edge)': {
     ...CLOUDFLARE,
     CANDIDATE_TOKEN_PUBLIC_JWK: V('CANDIDATE_TOKEN_PUBLIC_JWK'),
+    RELOGIN_AMNESTY_UNTIL: V('RELOGIN_AMNESTY_UNTIL'),
   },
   secrets_checked: { ...CLOUDFLARE },
   pages_deployed: { ...CLOUDFLARE },
@@ -137,7 +140,7 @@ const DEPLOY_LINES = {
     '--var "CANDIDATE_TOKEN_PUBLIC_JWK:$CANDIDATE_TOKEN_PUBLIC_JWK" --var "SUPABASE_URL:$SUPABASE_STAGING_URL" ' +
     '--var "SUPABASE_PUBLISHABLE_KEY:$SUPABASE_STAGING_PUBLISHABLE_KEY"',
   jobs: 'pnpm exec wrangler deploy dist/index.js --no-bundle --env staging --var "VERSION:$GITHUB_SHA" --var "SENTRY_DSN_WORKERS:$SENTRY_DSN_WORKERS"',
-  edge: 'pnpm exec wrangler deploy dist/index.js --no-bundle --env staging --var "VERSION:$GITHUB_SHA" --var "CANDIDATE_TOKEN_PUBLIC_JWK:$CANDIDATE_TOKEN_PUBLIC_JWK"',
+  edge: 'pnpm exec wrangler deploy dist/index.js --no-bundle --env staging --var "VERSION:$GITHUB_SHA" --var "CANDIDATE_TOKEN_PUBLIC_JWK:$CANDIDATE_TOKEN_PUBLIC_JWK" --var "RELOGIN_AMNESTY_UNTIL:$RELOGIN_AMNESTY_UNTIL"',
 };
 
 /** S3B-1 form of a real Worker deploy: the scanned file, no bundling, staging, then --vars only. */
@@ -168,13 +171,15 @@ describe('deploy-staging: the whole workflow', () => {
     expect(runChecks(REPO)).toEqual([]);
   });
 
-  it('comes after the four required jobs, which stay as they are, e2e-local and e2e-m2-bulk; only e2e-staging follows it', () => {
-    // e2e-local (d1 §7.1, DC-D9) and e2e-m2-bulk (M2 R5-28) are not required and deploy-staging does not need them.
+  it('comes after the four required jobs, which stay as they are, and the local-stack jobs; only e2e-staging follows it', () => {
+    // e2e-local (d1 §7.1, DC-D9), e2e-m2-bulk (M2 R5-28) and e2e-m3a-chaos (M3a A-25) are not required and
+    // deploy-staging does not need them.
     // e2e-staging (d1 §7.1, AT-D1) needs deploy-staging and nothing else, and deploy-staging never waits for it.
     expect(Object.keys(CI.jobs)).toEqual([
       ...REQUIRED_JOBS,
       'e2e-local',
       'e2e-m2-bulk',
+      'e2e-m3a-chaos',
       'deploy-staging',
       'e2e-staging',
     ]);
@@ -217,13 +222,18 @@ describe('deploy-staging: gate (§7.2; d1 §7.1, D1-16)', () => {
 
   it('can be dispatched by hand, with no input a run could read as text', () => {
     expect(Object.hasOwn(CI.on, 'workflow_dispatch')).toBe(true);
-    // Two boolean inputs: the d1 §7.1 run_e2e (DC-D9) and the M2 R5-28 run_m2_bulk: no string a dispatcher could
-    // inject.
+    // Three boolean inputs: the d1 §7.1 run_e2e (DC-D9), the M2 R5-28 run_m2_bulk and the M3a A-25 run_m3a_chaos: no
+    // string a dispatcher could inject.
     expect(CI.on.workflow_dispatch).toEqual({
       inputs: {
         run_e2e: { description: 'Run the e2e jobs', type: 'boolean', default: true },
         run_m2_bulk: {
           description: 'Run the M2 bulk-invite E2E job (AT-M2-01)',
+          type: 'boolean',
+          default: false,
+        },
+        run_m3a_chaos: {
+          description: 'Run the M3a chaos E2E job (AT-M3a-01, AT-M3a-13)',
           type: 'boolean',
           default: false,
         },
@@ -638,11 +648,14 @@ describe('wrangler --var transport (installed wrangler, S3B-1 deploy of public v
         'VERSION:0123456789abcdef0123456789abcdef01234567',
         `CANDIDATE_TOKEN_PUBLIC_JWK:${jwk}`,
         'SUPABASE_URL:https://example-ref.supabase.co',
+        // M3a A-20: an unset GitHub variable gives an empty value, which the edge reads as off.
+        'RELOGIN_AMNESTY_UNTIL:',
       ]),
     ).toEqual({
       VERSION: '0123456789abcdef0123456789abcdef01234567',
       CANDIDATE_TOKEN_PUBLIC_JWK: jwk,
       SUPABASE_URL: 'https://example-ref.supabase.co',
+      RELOGIN_AMNESTY_UNTIL: '',
     });
   });
 });
