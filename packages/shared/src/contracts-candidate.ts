@@ -198,7 +198,8 @@ const ViewConnectivity = z.strictObject({
 });
 
 /**
- * A view field every state has except `suspended_awaiting_reschedule`, whose view omits it (`viewFitsState`).
+ * A view field every state has except `suspended_awaiting_reschedule`, whose view omits it (`viewFitsState`) along
+ * with the receipt: a suspended session was not submitted.
  * M3a W1 (C1) and W2 (C4): typed as required until the edge and the app branch on the state; then drop the cast.
  */
 const unlessSuspended = <S extends z.ZodType>(schema: S): S => schema.optional() as unknown as S;
@@ -207,12 +208,17 @@ const viewFitsState = (view: {
   streamId?: unknown;
   items?: unknown;
   answers?: unknown;
-}): boolean =>
-  [view.streamId, view.items, view.answers].every(
-    (field) => (field === undefined) === (view.state === 'suspended_awaiting_reschedule'),
+  receipt?: unknown;
+}): boolean => {
+  const suspended = view.state === 'suspended_awaiting_reschedule';
+  return (
+    [view.streamId, view.items, view.answers].every(
+      (field) => (field === undefined) === suspended,
+    ) && !(suspended && view.receipt !== undefined)
   );
+};
 const VIEW_STATE_MESSAGE =
-  'a suspended view has no stream, items or answers; every other view does';
+  'a suspended view has no stream, items, answers or receipt; every other view has the first three';
 
 export const SessionView = z
   .strictObject({
@@ -265,6 +271,11 @@ type Suspended<View> = Omit<View, 'state' | 'streamId' | 'items' | 'answers'> & 
 /** What attach answers on a suspended session (M3a §3.4): the view without a stream, items or answers. */
 export type SuspendedSessionView = Suspended<SessionView>;
 
+/** A start's view is of a session that is not suspended: that one's start is `SuspendedStart`, with no view (§3.3). */
+const isLive = (view: { state: SessionState }): boolean =>
+  view.state !== 'suspended_awaiting_reschedule';
+const LIVE_VIEW_MESSAGE = 'the start of a suspended session has no view';
+
 /** The start of a suspended session (M3a §3.3): the tail grant inside the tail window, nothing after it; no view. */
 const SuspendedStart = z.strictObject({
   state: z.literal('suspended_awaiting_reschedule'),
@@ -278,7 +289,7 @@ export const SessionStartRes = z.union([
   z.strictObject({
     sessionToken: Jws,
     expiresAt: Time,
-    view: SessionView,
+    view: SessionView.refine(isLive, { message: LIVE_VIEW_MESSAGE }),
     bufferKey: BufferKey.optional(),
   }),
   z.strictObject({ state: z.literal('submitted'), receipt: Receipt }),
@@ -917,7 +928,7 @@ export const SessionStartResV2 = z.union([
   z.strictObject({
     sessionToken: Jws,
     expiresAt: Time,
-    view: SessionViewV2,
+    view: SessionViewV2.refine(isLive, { message: LIVE_VIEW_MESSAGE }),
     bufferKey: BufferKey.optional(),
   }),
   z.strictObject({ state: z.literal('submitted'), receipt: Receipt }),
