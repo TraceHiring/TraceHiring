@@ -234,10 +234,10 @@ const rule = {
       const variable = variableOf(arg);
       const def = variable?.defs[0];
       if (!variable || variable.defs.length !== 1 || def?.type !== 'Parameter') return false;
-      const fn = /** @type {import('estree').Function} */ (/** @type {unknown} */ (def.node));
+      const fn = /** @type {Node & { params: unknown[] }} */ (/** @type {unknown} */ (def.node));
       return (
-        /** @type {unknown} */ (fn.params[0]) === /** @type {unknown} */ (def.name) &&
-        isNamedQuery(/** @type {Node} */ (fn)) &&
+        fn.params[0] === def.name &&
+        isNamedQuery(fn) &&
         variable.references.every((ref) => !ref.isWrite())
       );
     }
@@ -337,7 +337,8 @@ const rule = {
         const local = specifierName(node.local);
         const exported = specifierName(node.exported);
         checkRename(/** @type {Node} */ (node), local, exported);
-        const { source } = /** @type {import('estree').ExportNamedDeclaration} */ (node.parent);
+        const parent = /** @type {Node} */ (node.parent);
+        const source = parent.type === 'ExportNamedDeclaration' ? parent.source : null;
         if (local !== 'SQL' && exported !== 'SQL') return;
         if (local === exported && (!source || source.value === SQL_SOURCE)) return;
         context.report({ node, messageId: 'notRecord' });

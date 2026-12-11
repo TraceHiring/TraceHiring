@@ -268,15 +268,17 @@ describe('who imports the gateway', () => {
 
 // scripts/check-boundaries.mjs rule 6 reads comments line by line and can miss one that follows `//` in a string.
 describe('a disable comment does nothing in the gateway', () => {
+  // In pieces: that check refuses the comments themselves, in this file too.
+  const E = 'eslint';
   const CODE = [
-    "export const u = 'https://x.test'; // eslint-disable-next-line trace/gateway-constant-sql",
+    `export const u = 'https://x.test'; // ${E}-disable-next-line trace/gateway-constant-sql`,
     "export const f = (tx: any, x: string) => tx.query('select ' + x);",
   ].join('\n');
 
   it.each([
     CODE,
-    `/* eslint-disable */\n${CODE}`,
-    `/* eslint trace/gateway-constant-sql: "off" */\n${CODE}`,
+    `/* ${E}-disable */\n${CODE}`,
+    `/* ${E} trace/gateway-constant-sql: "off" */\n${CODE}`,
   ])('%s', (code) => {
     const { found, ignored } = lintWithComments(`${GATEWAY}/index.ts`, code);
     expect(found('trace/gateway-constant-sql')).toBeGreaterThan(0);
