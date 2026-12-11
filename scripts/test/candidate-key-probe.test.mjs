@@ -17,13 +17,14 @@ const body = (service, over = {}) => ({
   ...over,
 });
 
-function harness({ edge = body('edge'), api = body('api'), status = 200 } = {}) {
+function harness({ edge = body('edge'), api = body('api'), status = 200, stdin = '' } = {}) {
   const out = [];
   const err = [];
   const calls = [];
   const deps = {
     stdout: { write: (s) => out.push(String(s)) },
     stderr: { write: (s) => err.push(String(s)) },
+    readStdin: async () => stdin,
     fetch: async (url, init) => {
       calls.push({ url: String(url), init });
       const answer = String(url).includes('trace-edge') ? edge : api;
@@ -158,7 +159,113 @@ describe('main', () => {
     expect(h.err()).toMatch(/api: /);
   });
 
+  // An exposed key must not come back (docs/infra/candidate-token-keys.md, Emergency).
+  describe('--retired', () => {
+    const run = async (over, kid = OLD) => {
+      const h = harness(over);
+      return { code: await main({ argv: [...ARGS, '--retired', kid], deps: h.deps }), h };
+    };
+    const only = (kid) => ({
+      edge: body('edge', { kids: [kid] }),
+      api: body('api', { kids: [kid], signingKid: kid }),
+    });
+
+    it('passes when neither Worker knows the kid', async () => {
+      expect((await run(only(NEW))).code).toBe(0);
+    });
+
+    it('fails while either accepts it, naming where', async () => {
+      const both = {
+        edge: body('edge', { kids: [NEW, OLD] }),
+        api: body('api', { kids: [NEW, OLD], signingKid: NEW }),
+      };
+      const { code, h } = await run(both);
+      expect(code).toBe(1);
+      expect(h.err()).toMatch(/retired .*d1-2026-10 .*edge, api/);
+      expect(h.out()).not.toMatch(/OK/);
+      const edgeOnly = { ...only(NEW), edge: body('edge', { kids: [NEW, OLD] }) };
+      expect((await run(edgeOnly)).code).toBe(1);
+    });
+
+    it('fails while the api signs with it, even if no list holds it', async () => {
+      const r = await run({ ...only(NEW), api: body('api', { kids: [NEW], signingKid: OLD }) });
+      expect(r.code).toBe(1);
+      expect(r.h.err()).toMatch(/retired .*signs/);
+    });
+  });
+
+  describe('--expect-signing', () => {
+    const lists = { edge: body('edge', { kids: [OLD, NEW] }) };
+    const run = async (signingKid) => {
+      const h = harness({ ...lists, api: body('api', { kids: [OLD, NEW], signingKid }) });
+      return { code: await main({ argv: [...ARGS, '--expect-signing', NEW], deps: h.deps }), h };
+    };
+
+    it('passes when the api signs with that kid, and fails when it signs with another', async () => {
+      expect((await run(NEW)).code).toBe(0);
+      const { code, h } = await run(OLD);
+      expect(code).toBe(1);
+      expect(h.err()).toMatch(/signs with d1-2026-10, not d1-2026-10-b/);
+    });
+  });
+
+  // SEC2-3: the deploy check compares two GitHub variables; only this compares them with what is live.
+  describe('--ships', () => {
+    const list = (...kids) => JSON.stringify(kids.map((kid) => ({ kty: 'EC', kid })));
+    const run = async (value, over = {}) => {
+      const h = harness(over);
+      return { code: await main({ argv: [...ARGS, '--ships', value], deps: h.deps }), h };
+    };
+
+    it('passes a list that holds the kid the api signs with now', async () => {
+      for (const value of [list(OLD), list(OLD, NEW), list(NEW, OLD)]) {
+        const { code, h } = await run(value);
+        expect(code, value).toBe(0);
+        expect(h.out()).toMatch(/OK/);
+      }
+    });
+
+    it('fails a list without it', async () => {
+      const { code, h } = await run(list(NEW));
+      expect(code).toBe(1);
+      expect(h.err()).toMatch(/signs with d1-2026-10, which is not in the list about to ship/);
+    });
+
+    it('reads the list from stdin for `-`, so no shell has to quote it', async () => {
+      expect((await run('-', { stdin: `\ufeff${list(OLD)}\r\n` })).code).toBe(0);
+      expect((await run('-', { stdin: list(NEW) })).code).toBe(1);
+      expect((await run('-', { stdin: '' })).code).toBe(2);
+    });
+
+    it('judges the list alone: a deploy that repairs a mismatch may go on', async () => {
+      const { code } = await run(list(OLD, NEW), { edge: body('edge', { kids: [NEW] }) });
+      expect(code).toBe(0);
+    });
+
+    it('fails when a Worker cannot be read', async () => {
+      expect((await run(list(OLD), { api: new Error('x') })).code).toBe(1);
+    });
+
+    it.each([
+      ['not JSON', 'marker'],
+      ['not a list', '{"kid":"d1-2026-10"}'],
+      ['empty', '[]'],
+      ['three keys', list(OLD, NEW, 'd1-2026-11')],
+      ['a repeated kid', list(OLD, OLD)],
+      ['a wrong kid', list('marker')],
+      ['a JSON null in it', '[null]'],
+      ['a private member', JSON.stringify([{ kid: OLD, d: 'marker' }])],
+    ])('refuses %s with exit 2, without echoing it', async (_label, value) => {
+      const { code, h } = await run(value);
+      expect(code).toBe(2);
+      expect(h.calls).toEqual([]);
+      expect(h.out() + h.err()).not.toMatch(/marker/);
+    });
+  });
+
   it.each([
+    [[...ARGS, '--retired', 'marker']],
+    [[...ARGS, '--expect-signing', 'marker']],
     [[]],
     [['--env', 'production']],
     [['--env', 'staging', 'x']],

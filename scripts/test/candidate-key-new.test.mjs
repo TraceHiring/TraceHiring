@@ -26,6 +26,7 @@ function harness({
   platform = 'linux',
   list = { status: 0, stdout: '[{"name":"CANDIDATE_TOKEN_PRIVATE_JWK"}]', stderr: '' },
   put = { status: 0, stdout: '', stderr: '' },
+  signing = (readsAfterPut) => (readsAfterPut > 0 ? NEW : OLD),
   env = {},
 } = {}) {
   const out = [];
@@ -34,6 +35,8 @@ function harness({
   const events = [];
   const prompts = [];
   let fetches = 0;
+  let fetchesAtPut = null;
+  const sleeps = [];
   const queue = [...answers];
   const deps = {
     env: { PATH: '/usr/bin', ...env },
@@ -41,6 +44,9 @@ function harness({
     repoRoot: ROOT,
     isTty: tty,
     now: () => NOW,
+    sleep: async (ms) => {
+      sleeps.push(ms);
+    },
     stdout: { write: (s) => out.push(String(s)) },
     stderr: { write: (s) => err.push(String(s)) },
     ask: async (q) => {
@@ -60,7 +66,9 @@ function harness({
         version: 'abcdef1',
         time: '2026-12-11T06:00:00.000Z',
         kids: Array.isArray(kids) ? kids : kids[service],
-        ...(service === 'api' ? { signingKid: OLD } : {}),
+        ...(service === 'api'
+          ? { signingKid: signing(fetchesAtPut === null ? 0 : reads - fetchesAtPut / 2) }
+          : {}),
       });
       return { status: 200, text: async () => text };
     },
@@ -69,6 +77,7 @@ function harness({
       calls.push({ cmd, args, opts, line });
       const kind = /secret (list|put)/.exec(line)?.[1] ?? 'other';
       events.push(kind);
+      if (kind === 'put') fetchesAtPut = fetches;
       const r = { list, put }[kind] ?? { status: 127, stdout: '', stderr: '' };
       if (r instanceof Error) throw r;
       return r;
@@ -79,6 +88,7 @@ function harness({
     calls,
     events,
     prompts,
+    sleeps,
     puts: () => calls.filter((c) => c.line.includes('secret put')),
     out: () => out.join(''),
     err: () => err.join(''),
@@ -91,7 +101,18 @@ describe('the happy path', () => {
   it('checks, generates, waits for the operator, confirms both Workers accept the kid, then puts the key', async () => {
     const h = harness();
     expect(await main({ argv: ARGS, deps: h.deps })).toBe(0);
-    expect(h.events).toEqual(['list', 'fetch', 'fetch', 'ask', 'fetch', 'fetch', 'put']);
+    expect(h.events).toEqual([
+      'list',
+      'fetch',
+      'fetch',
+      'ask',
+      'fetch',
+      'fetch',
+      'put',
+      'fetch',
+      'fetch',
+    ]);
+    expect(h.sleeps).toEqual([]);
     const [p] = h.puts();
     expect(p.cmd).toBe('pnpm');
     expect(p.args).toEqual([
@@ -212,7 +233,10 @@ describe('it changes nothing unless both Workers already accept the new kid', ()
       { edge: [OLD], api: [OLD, NEW] },
       [OLD, NEW],
     ];
-    const h = harness({ live: (n) => lists[n - 1], answers: [NEW, NEW, NEW] });
+    const h = harness({
+      live: (n) => lists[Math.min(n, lists.length) - 1],
+      answers: [NEW, NEW, NEW],
+    });
     expect(await main({ argv: ARGS, deps: h.deps })).toBe(0);
     expect(h.prompts).toHaveLength(3);
     expect(h.puts()).toHaveLength(1);
@@ -289,6 +313,78 @@ describe('it changes nothing unless both Workers already accept the new kid', ()
     expect(await main({ argv, deps: h.deps })).toBe(2);
     expect(h.events).toEqual([]);
     expect(h.err()).not.toMatch(/bad-marker/);
+  });
+
+  describe('after the put', () => {
+    it('waits until the api reports that it signs with the new kid', async () => {
+      const h = harness({ signing: (n) => (n >= 4 ? NEW : OLD) });
+      expect(await main({ argv: ARGS, deps: h.deps })).toBe(0);
+      expect(h.sleeps).toHaveLength(3);
+      expect(h.sleeps.every((ms) => ms >= 1000)).toBe(true);
+      expect(h.out()).toContain('10,860 s');
+      // the check before the final [new] deploy
+      expect(h.out()).toContain(`--expect-signing ${NEW}`);
+    });
+
+    it('gives up after a bounded time, and says that the key is set but not seen live', async () => {
+      const h = harness({ signing: () => OLD });
+      expect(await main({ argv: ARGS, deps: h.deps })).toBe(1);
+      expect(h.puts()).toHaveLength(1);
+      const waited = h.sleeps.reduce((a, b) => a + b, 0);
+      expect(waited).toBeGreaterThanOrEqual(30_000);
+      expect(waited).toBeLessThanOrEqual(300_000);
+      expect(h.err()).toMatch(/the secret is set, but the api does not report .* d1-2026-12-b yet/);
+      expect(h.err()).toContain(`--expect-signing ${NEW}`);
+      expect(h.err()).toMatch(/do not deploy .*alone/);
+      expect(h.out()).not.toContain('10,860 s');
+    });
+
+    it('keeps waiting through a Worker that cannot be read', async () => {
+      const h = harness({ signing: (n) => (n === 1 ? 'bad' : n > 1 ? NEW : OLD) });
+      expect(await main({ argv: ARGS, deps: h.deps })).toBe(0);
+      expect(h.sleeps).toHaveLength(1);
+    });
+  });
+
+  // An exposed key is live again and no list may carry it, so nothing but a new key repairs it.
+  describe('--exposed', () => {
+    const EXPOSED = [...ARGS, '--exposed'];
+    /** The edge accepts another key; the api still signs with the exposed one. */
+    const broken = (reads) =>
+      reads === 1 ? { edge: ['d1-2026-11'], api: [OLD] } : { edge: [NEW], api: [NEW] };
+
+    it('without it a mismatch is refused, and the refusal never advises the old key', async () => {
+      const h = harness({ live: broken });
+      expect(await main({ argv: ARGS, deps: h.deps })).toBe(2);
+      expect(h.err()).toMatch(/exposed/);
+      expect(h.err()).toMatch(/--exposed/);
+    });
+
+    it('starts on a mismatch, asks for a list of the new key alone, and puts it', async () => {
+      const h = harness({ live: broken });
+      expect(await main({ argv: EXPOSED, deps: h.deps })).toBe(0);
+      expect(h.puts()).toHaveLength(1);
+      expect(h.out()).toMatch(/a list of only the line above/);
+      expect(h.out()).toMatch(/RELOGIN_AMNESTY_UNTIL/);
+      expect(h.out()).toContain(`CANDIDATE_TOKEN_KID to ${NEW}`);
+      expect(h.out()).not.toContain(`at ${OLD}`);
+      // no old key is left to wait for
+      expect(h.out()).not.toContain('10,860 s');
+      expect(h.out()).toContain('--retired');
+    });
+
+    it('starts with two live keys', async () => {
+      const h = harness({ live: (n) => (n === 1 ? [OLD, 'd1-2026-11'] : [NEW]) });
+      expect(await main({ argv: EXPOSED, deps: h.deps })).toBe(0);
+    });
+
+    it('still refuses an unreadable Worker, and a kid that is live on either', async () => {
+      const unread = harness({ live: [] });
+      expect(await main({ argv: EXPOSED, deps: unread.deps })).toBe(2);
+      const live = harness({ live: { edge: [NEW], api: [OLD] } });
+      expect(await main({ argv: EXPOSED, deps: live.deps })).toBe(2);
+      expect(live.err()).toMatch(/already live/);
+    });
   });
 
   it('a failed put exits 1, says what is true, and shows no wrangler output', async () => {

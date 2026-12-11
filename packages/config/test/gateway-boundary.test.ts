@@ -1,7 +1,7 @@
 // The candidate gateway's boundary (specs/m3a-session-authority.md A-16, §4.4 (d), SEC2-6, AT-M3a-20).
 // The module does not exist yet, so this runs on virtual files.
 import { describe, expect, it } from 'vitest';
-import { boundaryMessages, lint, ruleMessages } from './helpers.js';
+import { boundaryMessages, lint, lintWithComments, ruleMessages } from './helpers.js';
 
 const API = 'services/api/src';
 const GATEWAY = `${API}/modules/candidate-gateway`;
@@ -145,6 +145,8 @@ describe('what the gateway imports', () => {
     `import { verifyCandidateToken, parsePublicJwks } from '${TOKEN}';`,
     `import { verifyCandidateToken, type VerifyKeys } from '${TOKEN}';`,
     `import type { CandidateTokenTyp, VerifyKeys } from '${TOKEN}';`,
+    // the branded claims that withCandidate takes (C2)
+    `import { verifyCandidateToken, type VerifiedClaims } from '${TOKEN}';`,
     `import { LOBBY_VERIFY_CAP_SECONDS, IAT_SKEW_SECONDS } from '${TOKEN}';`,
     "import { base64UrlDecode } from '../candidate/encoding.js';",
     "import { fail } from '../candidate/errors.js';",
@@ -176,10 +178,28 @@ describe('what the gateway imports', () => {
     "import { openApiDb } from '../candidate/api-db.js';",
     "import type { ApiDb } from '../candidate/api-db.js';",
     "import { env } from 'cloudflare:workers';",
+    // a test file or a test helper: no rule checks what it holds
+    "import { open } from './pg.test-helpers.js';",
+    "import { open } from './age.test.js';",
+    "import type { Open } from './pg.test-helpers';",
+    "export * from './nested/pg.test-helpers.ts';",
+    "import { f } from '../candidate/postgres-bind.test-helpers.js';",
+    // a path that hides its file from the two patterns above
+    "import { openApiDb } from '../candidate/./api-db.js';",
+    "import { signCandidateToken } from '../candidate/./token.js';",
+    "import { signCandidateToken } from '../candidate//token.js';",
+    "import { signCandidateToken } from '../candidate/x/../token.js';",
+    "import { SQL } from '././sql.js';",
   ])('refuses %s', (code) => {
     for (const file of [`${GATEWAY}/db.ts`, `${GATEWAY}/index.ts`]) {
       expect(count(file, code, RULE), file).toBeGreaterThan(0);
     }
+  });
+
+  it("the gateway's tests import its test helpers", () => {
+    const code = "import { open } from './pg.test-helpers.js';\nexport { open };";
+    expect(count(`${GATEWAY}/age.test.ts`, code, RULE)).toBe(0);
+    expect(count(`${GATEWAY}/pg.test-helpers.ts`, code, RULE)).toBe(0);
   });
 
   it('modules/candidate itself imports the signer freely', () => {
@@ -246,6 +266,25 @@ describe('who imports the gateway', () => {
   });
 });
 
+// scripts/check-boundaries.mjs rule 6 reads comments line by line and can miss one that follows `//` in a string.
+describe('a disable comment does nothing in the gateway', () => {
+  const CODE = [
+    "export const u = 'https://x.test'; // eslint-disable-next-line trace/gateway-constant-sql",
+    "export const f = (tx: any, x: string) => tx.query('select ' + x);",
+  ].join('\n');
+
+  it.each([
+    CODE,
+    `/* eslint-disable */\n${CODE}`,
+    `/* eslint trace/gateway-constant-sql: "off" */\n${CODE}`,
+  ])('%s', (code) => {
+    const { found, ignored } = lintWithComments(`${GATEWAY}/index.ts`, code);
+    expect(found('trace/gateway-constant-sql')).toBeGreaterThan(0);
+    // a warning per comment, which `eslint --max-warnings=0` fails
+    expect(ignored).toBeGreaterThan(0);
+  });
+});
+
 describe('the Postgres driver in services/api', () => {
   const RULE = 'trace/postgres-import';
   const CODE = "import postgres from 'postgres';\nexport { postgres };";
@@ -267,5 +306,24 @@ describe('the Postgres driver in services/api', () => {
     `${API}/modules/drives/db.ts`,
   ])('and never by %s', (file) => {
     expect(count(file, CODE, RULE)).toBeGreaterThan(0);
+    const inner = "import postgres from 'postgres/cf/src/index.js';\nexport { postgres };";
+    expect(count(file, inner, RULE)).toBeGreaterThan(0);
+  });
+
+  it.each([
+    `${CANDIDATE}/api-db.ts`,
+    `${GATEWAY}/db.ts`,
+    `${CANDIDATE}/service.ts`,
+    `${API}/app.ts`,
+  ])('and by nobody at run time: %s', (file) => {
+    for (const code of [
+      "export const f = async () => import('postgres');",
+      "export const f = async () => (await import('postgres/cf/src/index.js')).default;",
+      'export const f = async () => import(`postgres`);',
+    ]) {
+      expect(count(file, code, 'trace/postgres-dynamic-import'), code).toBe(1);
+    }
+    const other = "export const f = async () => import('zod');";
+    expect(count(file, other, 'trace/postgres-dynamic-import')).toBe(0);
   });
 });

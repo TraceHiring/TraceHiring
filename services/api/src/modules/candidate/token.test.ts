@@ -133,6 +133,26 @@ describe('parsePublicJwks', () => {
     expect([...keys.keys()]).toEqual(['d1-2026-10', 'd1-2026-09']);
   });
 
+  // M3a A-20: a second key in one month carries a letter.
+  it('accepts a kid with a letter, signing and verifying, and only that form', async () => {
+    const a = await makeKeys('d1-2026-10');
+    const b = await makeKeys('d1-2026-10-b');
+    const keys = await parsePublicJwks(JSON.stringify([a.publicJwk, b.publicJwk]));
+    const signer = await importSigningKey(b.privateText);
+    const token = await signCandidateToken(signer, claimsFor('lobby'));
+    await expect(verifyCandidateToken(token, keys, 'lobby', NOW)).resolves.toMatchObject({
+      typ: 'lobby',
+    });
+    for (const kid of ['d1-2026-10-B', 'd1-2026-10-bc', 'd1-2026-10-1', 'd1-2026-10b']) {
+      await expect(
+        parsePublicJwks(JSON.stringify([a.publicJwk, { ...b.publicJwk, kid }])),
+      ).rejects.toThrow(/^verify_keys_invalid$/);
+      await expect(
+        importSigningKey(JSON.stringify({ ...JSON.parse(b.privateText), kid })),
+      ).rejects.toThrow(/^signing_key_invalid$/);
+    }
+  });
+
   it.each([
     ['an object instead of an array', (a: TestKeys) => JSON.stringify(a.publicJwk)],
     ['an empty array', () => '[]'],

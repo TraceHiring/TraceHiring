@@ -50,16 +50,33 @@ describe('gateway-constant-sql: allowed', () => {
     ).toBe(0);
   });
 
-  it('an imported binding renamed to SQL', () => {
-    const code =
-      "import { GATEWAY_SQL as SQL } from './sql.js';\nexport const f = (tx: any) => tx.query(SQL.a);";
+  it.each([
+    'export const open = (sql: any) => ({ query: (text: string, p: any[]) => sql.unsafe(text, p) });',
+    'export const open = (sql: any) => ({ query(text: string, p: any[]) { return sql.unsafe(text, p); } });',
+    'export const open = (sql: any) => ({ query: (async (t: string) => sql.unsafe(t)) as any });',
+    'export const open = (sql: any) => ({ query: (t: string) => sql.begin((x: any) => x.unsafe(t)) });',
+    'export async function query(text: string, tx: any) { return tx.unsafe(text); }',
+    'export const query = (text: string, tx: any) => tx.unsafe(text);',
+    'export class Tx { constructor(private sql: any) {} query(text: string) { return this.sql.unsafe(text); } }',
+  ])('the driver call in db.ts passes the text of its `query` through: %s', (code) => {
+    expect(violationsIn(code, `${GATEWAY}/db.ts`)).toBe(0);
+    // nowhere else
+    for (const file of ['index.ts', 'sql.ts', 'nested/db.ts']) {
+      expect(violationsIn(code, `${GATEWAY}/${file}`), file).toBeGreaterThan(0);
+    }
+  });
+
+  it.each([
+    "import { query } from './db.js';\nexport const f = () => query(SQL.a);\nimport { SQL } from './sql.js';",
+    "export { query } from './db.js';",
+    "export { SQL } from './sql.js';",
+    "export * from './claims.js';",
+  ])('names that keep their name: %s', (code) => {
     expect(violationsIn(code)).toBe(0);
   });
 
-  it('the driver call in db.ts passes the text of its caller through', () => {
-    const code =
-      'export const open = (sql: any) => ({ query: (text: string, p: any[]) => sql.unsafe(text, p) });';
-    expect(violationsIn(code, `${GATEWAY}/db.ts`)).toBe(0);
+  it('a literal index and a literal key', () => {
+    expect(violations("return [args[0], other['a'], other[`b`]];")).toBe(0);
   });
 
   it('only the gateway: other modules and its tests are not checked', () => {
@@ -113,6 +130,86 @@ describe('gateway-constant-sql: reported', () => {
     'await tx.unsafe(args[0]);',
     'const u = tx.unsafe; await u(name);',
   ])('%s', (body) => {
+    expect(violations(body)).toBeGreaterThan(0);
+  });
+
+  // The driver's raw call: only db.ts, only the first parameter of the function named `query`.
+  it.each([
+    "const t = 'select ' + x; tx.unsafe(t);",
+    'return (sql: any, text: string) => sql.unsafe(text);',
+    'const run = (text: string) => tx.unsafe(text);',
+    'return { run: (text: string) => tx.unsafe(text) };',
+    'return { run: function query(text: string) { return tx.unsafe(text); } };',
+    'const run = function query(text: string) { return tx.unsafe(text); };',
+    'return { query: (p: any, text: string) => tx.unsafe(text) };',
+    'return { query: (text: string) => { text += x; return tx.unsafe(text); } };',
+    'return { query: (text: string) => [x].map((text) => tx.unsafe(text)) };',
+    'return { query: (text: string = x) => tx.unsafe(text) };',
+    'return { query: ({ text }: any) => tx.unsafe(text) };',
+    "return { query: (text: string) => tx.unsafe(text + '') };",
+    'return { query: (text: string) => { const t = text; return tx.unsafe(t); } };',
+    'return { [x]: (text: string) => tx.unsafe(text) };',
+    "return { query: (text: string) => tx.unsafe('select 1') };",
+  ])('a raw call in any gateway file, db.ts included: %s', (body) => {
+    const code = `export function f(tx: any, x: string): any {\n${body}\n}`;
+    for (const file of ['db.ts', 'index.ts', 'claims.ts']) {
+      expect(violationsIn(code, `${GATEWAY}/${file}`), file).toBeGreaterThan(0);
+    }
+  });
+
+  it('a default export named query, which an importer may call anything', () => {
+    const code = 'export default function query(text: string, tx: any) { return tx.unsafe(text); }';
+    expect(violationsIn(code, `${GATEWAY}/db.ts`)).toBeGreaterThan(0);
+  });
+
+  it.each([
+    "import { query as run } from './db.js'; export const f = (x: string) => run('select ' + x);",
+    "import { run as query } from './db.js'; export const f = () => query;",
+    "import { 'query' as run } from './db.js'; export const f = run;",
+    "export { query as run } from './db.js';",
+    "export { run as query } from './db.js';",
+    "export * as query from './db.js';",
+    "import { query } from './db.js'; export { query as run };",
+    "import { unsafe as run } from './db.js'; export const f = run;",
+  ])('a specifier that renames the call: %s', (code) => {
+    expect(violationsIn(code)).toBeGreaterThan(0);
+  });
+
+  it.each([
+    "import { GATEWAY_SQL as SQL } from './claims.js'; export const f = (tx: any) => tx.query(SQL.a);",
+    "import { GATEWAY_SQL as SQL } from './sql.js'; export const f = (tx: any) => tx.query(SQL.a);",
+    "import { dyn as SQL } from './helper.js'; export const f = (tx: any) => tx.query(SQL.a);",
+    "import { SQL } from './helper.js'; export const f = (tx: any) => tx.query(SQL.a);",
+    "import { SQL } from '../sql.js'; export const f = (tx: any) => tx.query(SQL.a);",
+    "import SQL from './sql.js'; export const f = (tx: any) => tx.query(SQL.a);",
+  ])('an SQL that is not the SQL of ./sql.js: %s', (code) => {
+    expect(violationsIn(code)).toBeGreaterThan(0);
+  });
+
+  // What ./sql.js itself may export as SQL.
+  it.each([
+    "const dyn = { a: 'x' }; export { dyn as SQL };",
+    "export { dyn as SQL } from './helper.js';",
+    "export { SQL } from '@trace/shared';",
+    "export * as SQL from './helper.js';",
+    "export * from '@trace/shared';",
+    "import { SQL } from '@trace/shared'; export { SQL };",
+    'export const { SQL } = globalThis as any;',
+    "export class SQL { static a = 'x'; }",
+    'export function SQL() {}',
+  ])('an SQL that is not the record, exported: %s', (code) => {
+    expect(violationsIn(code, `${GATEWAY}/sql.ts`)).toBeGreaterThan(0);
+  });
+
+  it.each([
+    "const { ['query']: q } = tx; await q(name);",
+    'const { [name]: q } = tx; await q(name);',
+    'const q = tx[name]; await q(name);',
+    'const q = other[name];',
+    'return (this.env as any)[name];',
+    "return other['API_' + name];",
+    'return other[`A_${name}`];',
+  ])('a computed name: %s', (body) => {
     expect(violations(body)).toBeGreaterThan(0);
   });
 
