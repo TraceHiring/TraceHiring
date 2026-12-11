@@ -39,6 +39,8 @@ export type EnvHoldsOnlyD1Bindings = Assert<
     | 'CANDIDATE_TOKEN_PUBLIC_JWK'
     | 'CANDIDATE_APP_ORIGIN'
     | 'MIRROR_TRANSPORT'
+    // M3a A-20: a public var (epoch seconds; "0" is off).
+    | 'RELOGIN_AMNESTY_UNTIL'
     | 'SESSION'
     | 'OTP'
     | 'PACKAGES'
