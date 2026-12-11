@@ -3,7 +3,13 @@
 // transition's `data` holds ids, counts, positions and DO times only (SEC-11, rules 7 and 8).
 import { z } from 'zod';
 import { canonicalJson } from './canonical-json.js';
-import { EvidenceEventLine, SessionState } from './contracts-candidate.js';
+import {
+  ClientEvent,
+  EvidenceEventLine,
+  SessionAuthorityMirror,
+  SessionProgressMessage,
+  SessionState,
+} from './contracts-candidate.js';
 import { sha256HexSync } from './sha256-sync.js';
 
 const Uuid = z.uuid();
@@ -11,20 +17,19 @@ const Time = z.iso.datetime();
 const Position = z.int().min(1);
 const Sha256Hex = z.string().regex(/^[0-9a-f]{64}$/);
 
-/** Network and device identity never enters the chain, under any spelling (`IP`, `clientIp`, `userAgent`, `cfRay`). */
-const isNetworkKey = (key: string): boolean => {
-  const words = key.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase();
-  return (
-    words.split(' ').some((word) => ['ip', 'ua', 'cf', 'asn'].includes(word)) ||
-    ['ip', 'ua', 'cf', 'asn'].includes(key.toLowerCase()) ||
-    key.toLowerCase().includes('useragent')
-  );
-};
-
-const DataKey = z
-  .string()
-  .regex(/^[a-z][A-Za-z0-9]{0,39}$/)
-  .refine((key) => !isNetworkKey(key), { message: 'network_key' });
+/**
+ * The names a transition's `data` may use: the single facts of the mirror messages (M3a §3.7), whose schemas already
+ * hold ids, counts, positions and DO times only. An allow-list, because no list of refused names covers every way to
+ * spell an address or a device. A new fact goes into those schemas first.
+ */
+const DATA_KEYS: ReadonlySet<string> = new Set([
+  ...Object.keys(SessionAuthorityMirror.omit({ outages: true, tails: true }).shape),
+  ...Object.keys(SessionAuthorityMirror.shape.outages.element.shape),
+  ...Object.keys(SessionAuthorityMirror.shape.tails.element.shape),
+  ...Object.keys(SessionProgressMessage.omit({ v: true, jobKind: true, authority: true }).shape),
+  'amnesty', // SR2-5: the `relogin` transition's; the mirror counts them (`amnestyRelogins`)
+]);
+const DataKey = z.string().refine((key) => DATA_KEYS.has(key), { message: 'unknown_key' });
 /** The only strings are ids, times and fixed words, so no text, nonce, key, hash or address fits. */
 const DataValue = z.union([
   z.int(),
@@ -91,33 +96,83 @@ export const chainLink = (prev: string, entry: ChainEntry): string =>
 export const chainLine = (prev: string, entry: ChainEntry): string =>
   canonicalJson({ ...ChainEntry.parse(entry), prev, hash: chainLink(prev, entry) });
 
-/**
- * One stored event, flat: its envelope (`gseq`, `streamId`, `t`, `tServer`, ...) and its content in one object. For a
- * signal or heartbeat that is exactly its `events.ndjson` line, so `verifyEventLines` can recompute the leaf.
- */
-export type LeafEvent = Readonly<Record<string, string | number | boolean | null>>;
+/** A client event without its stream envelope. */
+type ClientEventBody<E> = E extends unknown ? Omit<E, 'seq' | 't'> : never;
+
+/** One event as the DO stores it (workers/edge/src/session-evidence.ts `StoredEvent`). */
+export interface StoredSessionEvent {
+  /** The session's own counter. */
+  gseq: number;
+  streamId: string;
+  /** The stream's own counter. */
+  seq: number;
+  /** The client's offset, ms. */
+  t: number;
+  /** When the DO accepted the event, epoch ms. */
+  tServer: number;
+  body: ClientEventBody<ClientEvent>;
+  /** An answer acknowledged but never applied (M1 R5-20). */
+  refused?: true;
+}
+
+const StoredEnvelope = z.strictObject({
+  gseq: Position,
+  streamId: Uuid,
+  seq: Position,
+  t: z.int().min(0),
+  tServer: z.int().min(0).max(8.64e15),
+  // `seq` and `t` are the envelope's. The other keys are ClientEvent's to check.
+  body: z.looseObject({ seq: z.undefined().optional(), t: z.undefined().optional() }),
+  refused: z.literal(true).optional(),
+});
 
 /**
- * The leaf of a stored event. The serve nonce `n` is replaced by `nSha256`, so M4 can check an answer's leaf without
- * the raw nonce (SEC-11). Throws on anything but flat text, integers, booleans and nulls: a nested body would hide
- * its nonce from the replacement.
+ * The leaf text's fields: every field of the stored event, flat, with `tServer` as ISO time and without `seq` on a
+ * signal or heartbeat (they have an `events.ndjson` line, which does not carry it). Throws on a field the contract
+ * does not know, which would otherwise be stored and attested by nothing.
  */
-export const eventLeaf = (event: LeafEvent): string => {
-  const masked: Record<string, string | number | boolean | null> = {};
-  for (const [key, value] of Object.entries(event)) {
-    if (key === 'nSha256') throw new TypeError('eventLeaf: nSha256 is computed here');
-    if (key === 'n') {
-      if (typeof value !== 'string') throw new TypeError('eventLeaf: n is not a nonce');
-      masked.nSha256 = sha256HexSync(value);
-      continue;
-    }
-    const scalar = value === null || ['string', 'boolean'].includes(typeof value);
-    if (!scalar && !Number.isSafeInteger(value)) {
-      throw new TypeError('eventLeaf: a field is not text, an integer, a boolean or null');
-    }
-    masked[key] = value;
+const leafFields = (stored: StoredSessionEvent) => {
+  const { gseq, streamId, seq, t, tServer, body, refused } = StoredEnvelope.parse(stored);
+  const event = ClientEvent.parse({ ...body, seq, t });
+  const at = { gseq, streamId, tServer: new Date(tServer).toISOString() };
+  if (event.kind === 'signal' || event.kind === 'heartbeat') {
+    if (refused !== undefined) throw new TypeError('eventLeaf: only an answer is refused');
+    const { seq: _seq, ...fields } = event;
+    return { line: EvidenceEventLine.parse({ ...at, ...fields }) };
   }
-  return sha256HexSync(canonicalJson(masked));
+  if (event.kind === 'section.finish') {
+    if (refused !== undefined) throw new TypeError('eventLeaf: only an answer is refused');
+    return { line: null, fields: { ...at, ...event } };
+  }
+  const { n, ...fields } = event;
+  return {
+    line: null,
+    fields: {
+      ...at,
+      ...fields,
+      ...(n === undefined ? {} : { nSha256: sha256HexSync(n) }),
+      ...(refused === undefined ? {} : { refused }),
+    },
+  };
+};
+
+/** The event's line in `events.ndjson`, or null for the kinds that have none: an answer or a finish (L-21). */
+export const evidenceLineOf = (stored: StoredSessionEvent): EvidenceEventLine | null =>
+  leafFields(stored).line;
+
+const lineLeaf = (line: EvidenceEventLine): string => sha256HexSync(canonicalJson(line));
+
+/**
+ * The leaf of a stored event, the one way to make it (C1 writes it, M4 checks it).
+ *
+ * - A signal or heartbeat: the hash of its `events.ndjson` line's canonical JSON, so the file alone recomputes it.
+ *   That line has no `seq`, so the leaf does not attest it; `gseq` keeps the order.
+ * - An answer or a finish, which has no line: all of it, with `seq` and, on a refused answer, `refused: true`. The
+ *   serve nonce `n` is named by `nSha256` only (SEC-11). An answer stored before nonces has neither.
+ */
+export const eventLeaf = (stored: StoredSessionEvent): string => {
+  const { line, fields } = leafFields(stored);
+  return line === null ? sha256HexSync(canonicalJson(fields)) : lineLeaf(line);
 };
 
 // ---- Verification ------------------------------------------------------------------------------------------------
@@ -128,6 +183,23 @@ const parseJson = (text: string): unknown => {
   } catch {
     return undefined;
   }
+};
+
+/**
+ * A chain line, or null unless its text is exactly the canonical JSON of what was parsed. Compared with the parsed
+ * copy, which is what gets hashed, and not with the raw JSON: zod drops an own `__proto__` key without a word.
+ */
+const readChainLine = (text: string): z.infer<typeof ChainLine> | null => {
+  const parsed = ChainLine.safeParse(parseJson(text));
+  return parsed.success && canonicalJson(parsed.data) === text ? parsed.data : null;
+};
+
+/** An `events.ndjson` line, or null unless its text is JSON as the DO writes it, with every key read. */
+const readEventLine = (text: string): EvidenceEventLine | null => {
+  const json = parseJson(text);
+  const parsed = EvidenceEventLine.safeParse(json);
+  if (!parsed.success || JSON.stringify(json) !== text) return null;
+  return canonicalJson(parsed.data) === canonicalJson(json) ? parsed.data : null;
 };
 
 export type ChainCheck =
@@ -153,13 +225,9 @@ export const verifyChain = (
   let head = chainGenesis(sessionId);
   for (const [i, text] of lines.entries()) {
     const line = i + 1;
-    const json = parseJson(text);
-    const parsed = ChainLine.safeParse(json);
-    // Only the canonical bytes count: a re-spaced line or a repeated key is an edit.
-    if (!parsed.success || canonicalJson(json) !== text) {
-      return { ok: false, line, reason: 'malformed' };
-    }
-    const { prev, hash, ...entry } = parsed.data;
+    const read = readChainLine(text);
+    if (read === null) return { ok: false, line, reason: 'malformed' };
+    const { prev, hash, ...entry } = read;
     if (entry.n !== line) return { ok: false, line, reason: 'number' };
     if (prev !== head) return { ok: false, line, reason: 'prev' };
     if (hash !== chainLink(prev, entry)) return { ok: false, line, reason: 'hash' };
@@ -183,18 +251,18 @@ export const verifyEventLines = (
 ): boolean => {
   const leaves = new Map<number, string>();
   for (const text of chainLines) {
-    const line = ChainLine.safeParse(parseJson(text));
-    if (!line.success) return false;
-    if (line.data.kind !== 'batch') continue;
-    const { fromGseq } = line.data;
-    line.data.leaves.forEach((leaf, i) => leaves.set(fromGseq + i, leaf));
+    const line = readChainLine(text);
+    if (line === null) return false;
+    if (line.kind !== 'batch') continue;
+    const { fromGseq } = line;
+    line.leaves.forEach((leaf, i) => leaves.set(fromGseq + i, leaf));
   }
   let last = 0;
   for (const text of eventLines) {
-    const event = EvidenceEventLine.safeParse(parseJson(text));
-    if (!event.success || event.data.gseq <= last) return false;
-    last = event.data.gseq;
-    if (leaves.get(last) !== eventLeaf(event.data)) return false;
+    const event = readEventLine(text);
+    if (event === null || event.gseq <= last) return false;
+    last = event.gseq;
+    if (leaves.get(last) !== lineLeaf(event)) return false;
   }
   return true;
 };
