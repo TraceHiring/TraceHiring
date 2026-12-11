@@ -4,7 +4,7 @@ import { createLogger } from '@trace/shared/log';
 import { MockLlmGrader, type LlmGrader } from '@trace/vendors';
 import { describe, expect, it } from 'vitest';
 import { processBatch } from '../queue/consumer.js';
-import { fakeBatch, fakeMessage } from '../queue/test-fixtures.js';
+import { fakeBatch, fakeMessage, validProgress } from '../queue/test-fixtures.js';
 import { table } from './fake-db.test-helpers.js';
 import { deliverViaService } from './pipeline.js';
 import { fakeStages, sessionWorld, type SessionWorld } from './world.test-helpers.js';
@@ -77,6 +77,17 @@ describe('AT-D27: one pipeline for both transports', () => {
       await deliverViaService({ v: 2 }, { stages: fakeStages(w, new MockLlmGrader()), log }),
     ).toBe('ack');
     expect(table(w.db, 'sessions')).toHaveLength(0);
+  });
+
+  it('a progress message is retried on both transports and writes nothing (M3a Wave 0: no handler yet)', async () => {
+    const w = await sessionWorld();
+    const before = structuredClone(w.db.tables);
+    const stages = fakeStages(w, new MockLlmGrader());
+    const msg = fakeMessage(validProgress());
+    await processBatch(fakeBatch([msg]), { stages, log });
+    expect([msg.acked(), msg.retried()]).toEqual([0, 1]);
+    expect(await deliverViaService(validProgress(), { stages, log })).toBe('retry');
+    expect(w.db.tables).toEqual(before);
   });
 
   it('no log line carries answer text, a score or a band', () => {

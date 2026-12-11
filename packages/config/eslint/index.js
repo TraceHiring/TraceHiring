@@ -4,6 +4,7 @@
 // - workspace import boundaries and the rule 1 quality/integrity split (./boundaries.js)
 // - custom rules in ./rules: module paths the boundaries plugin cannot see stay static and local;
 //   logger events are string literals; Vite/Vitest configs cannot leak the environment
+// - the candidate gateway's credentials, imports and constant SQL (./gateway.js)
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import js from '@eslint/js';
@@ -12,6 +13,7 @@ import reactHooks from 'eslint-plugin-react-hooks';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 import { boundariesConfig } from './boundaries.js';
+import { gatewayConfig } from './gateway.js';
 import trace from './rules/index.js';
 
 /** Repo root: this file lives at packages/config/eslint/index.js. */
@@ -80,6 +82,7 @@ export function createTraceConfig({ rootPath = repoRoot } = {}) {
       plugins: { trace },
       rules: { 'trace/vite-config-env': 'error' },
     },
+    ...gatewayConfig,
   ];
 }
 

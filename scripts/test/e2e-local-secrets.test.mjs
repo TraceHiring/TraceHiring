@@ -44,6 +44,23 @@ describe('LOGIN_ROLES', () => {
       { login: 'jobs_admin_login', role: 'trace_admin_worker' },
       // M2 R5-9: the messaging worker (claim stage and consumer).
       { login: 'jobs_messaging_login', role: 'trace_messaging_worker' },
+      // M3a A-16: the candidate gateway, granted the gateway role only. A-21: the link-path RPCs, a second login on
+      // trace_api with its own connection budget.
+      { login: 'candidate_gateway_login', role: 'trace_candidate_gateway' },
+      { login: 'api_link_login', role: 'trace_api' },
+    ]);
+  });
+
+  it('never names trace_candidate, and shares a role between logins only for trace_api (A-16, A-21, MT-14)', () => {
+    expect(LOGIN_ROLES.map((r) => r.role)).not.toContain('trace_candidate');
+    const logins = LOGIN_ROLES.map((r) => r.login);
+    expect(new Set(logins).size).toBe(logins.length);
+    const shared = LOGIN_ROLES.filter(
+      (a) => LOGIN_ROLES.filter((b) => b.role === a.role).length > 1,
+    );
+    expect(shared.map((r) => [r.login, r.role])).toEqual([
+      ['api_login', 'trace_api'],
+      ['api_link_login', 'trace_api'],
     ]);
   });
 });
@@ -60,7 +77,7 @@ describe('loginRolesSql', () => {
       expect(sql).toContain(`create role ${login} login noinherit password '${pw[login]}';\n`);
       expect(sql).toContain(`grant ${role} to ${login} with inherit false, set true;\n`);
     }
-    // Nothing but the six logins and their one role each.
+    // Nothing but the nine logins and their one role each.
     expect(lines).toHaveLength(2 + 3 * LOGIN_ROLES.length);
   });
 
@@ -85,7 +102,7 @@ describe('loginRolesSql', () => {
 });
 
 describe('dropLoginRolesSql', () => {
-  it('drops the six logins (if they exist) in one transaction', () => {
+  it('drops the nine logins (if they exist) in one transaction', () => {
     expect(dropLoginRolesSql()).toBe(
       [
         'begin;',
@@ -185,8 +202,18 @@ describe('candidateTokenKeys', () => {
     expect(JSON.parse(a.privateJwk).d).not.toBe(JSON.parse(b.privateJwk).d);
   });
 
-  it('refuses a kid that is not d1-YYYY-MM', async () => {
-    await expect(candidateTokenKeys(globalThis.crypto.subtle, 'd1-2026-13')).rejects.toThrow(/kid/);
+  it.each(['d1-2026-13', 'd1-2026-10-', 'd1-2026-10-B', 'd1-2026-10-ab', 'd1-2026-10-1'])(
+    'refuses the kid %s (d1-YYYY-MM, or d1-YYYY-MM-x)',
+    async (kid) => {
+      await expect(candidateTokenKeys(globalThis.crypto.subtle, kid)).rejects.toThrow(/kid/);
+    },
+  );
+
+  // M3a A-20: a second key in one month carries one lower-case letter.
+  it('accepts a second key of the month (d1-YYYY-MM-x)', async () => {
+    const keys = await candidateTokenKeys(globalThis.crypto.subtle, 'd1-2026-10-b');
+    expect(keys.kid).toBe('d1-2026-10-b');
+    expect(JSON.parse(keys.publicJwkList)[0].kid).toBe('d1-2026-10-b');
   });
 });
 
@@ -207,7 +234,9 @@ describe('workerSecrets', () => {
     const i = await input();
     const s = workerSecrets(i);
     expect(Object.keys(s.api).sort()).toEqual([
+      'API_CANDIDATE_DB_URL',
       'API_DB_URL',
+      'API_LINK_DB_URL',
       'CANDIDATE_TOKEN_KID',
       'CANDIDATE_TOKEN_PRIVATE_JWK',
       'CANDIDATE_TOKEN_PUBLIC_JWK',
@@ -244,6 +273,15 @@ describe('workerSecrets', () => {
     const pass = (url) => new URL(url).password;
     expect(user(s.api.API_DB_URL)).toBe('api_login');
     expect(pass(s.api.API_DB_URL)).toBe(i.passwords.api_login);
+    // M3a A-16, A-21: the gateway and the link path connect with their own logins, never with api_login.
+    expect(user(s.api.API_CANDIDATE_DB_URL)).toBe('candidate_gateway_login');
+    expect(pass(s.api.API_CANDIDATE_DB_URL)).toBe(i.passwords.candidate_gateway_login);
+    expect(user(s.api.API_LINK_DB_URL)).toBe('api_link_login');
+    expect(pass(s.api.API_LINK_DB_URL)).toBe(i.passwords.api_link_login);
+    for (const url of [s.api.API_CANDIDATE_DB_URL, s.api.API_LINK_DB_URL]) {
+      expect(new URL(url).hostname).toBe('127.0.0.1');
+      expect(new URL(url).search).toBe('');
+    }
     expect(user(s.jobs.JOBS_MIRROR_DB_URL)).toBe('jobs_mirror_login');
     expect(pass(s.jobs.JOBS_MIRROR_DB_URL)).toBe(i.passwords.jobs_mirror_login);
     expect(user(s.jobs.JOBS_QUALITY_DB_URL)).toBe('jobs_quality_login');

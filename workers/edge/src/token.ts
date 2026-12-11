@@ -4,6 +4,7 @@
 // the `kid` is in the var; the signature (Web Crypto); the strict claim shape; `typ` is the route's; the lifetime cap;
 // `iat <= now + 60 s` and `exp > now`. The nonce check (InviteOtpDO for `lobby` and `portal`, SessionDO for `session`)
 // follows in the caller. A missing, empty or malformed key var, or one holding a private member, fails closed with 503.
+import { KID_RE } from '@trace/shared/contracts';
 import { CandidateTokenClaims } from '@trace/shared/contracts/candidate';
 import { z } from 'zod';
 import { base64UrlDecode, utf8 } from './encoding.js';
@@ -29,7 +30,6 @@ const CAP_SECONDS: Record<TokenTyp, number> = {
   portal: PORTAL_TTL_CAP_SECONDS,
 };
 
-const KID = /^d1-\d{4}-(0[1-9]|1[0-2])$/;
 const COORD = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 
 // Exactly the members the deploy guard allows (§4.3); strict, so a private `d` member is refused.
@@ -38,7 +38,7 @@ const PublicJwk = z.strictObject({
   crv: z.literal('P-256'),
   x: COORD,
   y: COORD,
-  kid: z.string().regex(KID),
+  kid: z.string().regex(KID_RE),
   alg: z.literal('ES256'),
   use: z.literal('sig'),
 });

@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 // OPEN-13 on the real Workers Rate Limiting binding (miniflare's local `ratelimits`, the `edge-do` pool). The pool binds
-// LINK_LIMITER at a small test limit (vitest.config.ts: 3 per 10 s; deployed: 300 per 10 s); these tests prove the
+// LINK_LIMITER at a small test limit (vitest.config.ts: 3 per 10 s; deployed: 1,000 per 10 s); these tests prove the
 // binding answers `{ success: boolean }` for `limit({ key })`, refuses the call past the limit within a window, and
 // that the real app turns that refusal into 429 with no api call. Miniflare's windows are aligned to the wall clock, so
 // a run that straddles a window edge is retried once. Synthetic data only.

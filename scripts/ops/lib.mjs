@@ -65,6 +65,37 @@ export function parseEnvOutput(text) {
   return out;
 }
 
+/**
+ * Runs `pnpm exec wrangler <args>` in the folder `cwd` with `input` (a secret value, if any) on stdin. pnpm is a .cmd
+ * shim on Windows, which Node starts only through a shell, so `args` must be constants, never a value. The output is
+ * captured; a caller must not echo it. A spawn that cannot start returns `error`; this never throws.
+ */
+export function runWrangler(deps, cwd, args, input) {
+  const full = ['exec', 'wrangler', ...args];
+  // wrangler 4.149 writes its debug log (with request bodies, so a `secret put` value) to ~/.wrangler/logs
+  // unless told not to (cli.js shouldLogToDisk ~69710, WRANGLER_LOG ~69757, WRANGLER_LOG_SANITIZE ~25300).
+  const env = childEnvOf(deps.env);
+  delete env.WRANGLER_LOG;
+  env.WRANGLER_WRITE_LOGS = 'false';
+  env.WRANGLER_LOG_SANITIZE = 'true';
+  const opts = {
+    cwd,
+    input: input ?? '',
+    encoding: 'utf8',
+    env,
+    timeout: 120_000,
+    maxBuffer: 4 * 1024 * 1024,
+    windowsHide: true,
+  };
+  try {
+    return deps.platform === 'win32'
+      ? deps.spawnSync(['pnpm', ...full].join(' '), [], { ...opts, shell: true })
+      : deps.spawnSync('pnpm', full, { ...opts, shell: false });
+  } catch {
+    return { status: null, error: new Error('spawn failed'), stdout: '', stderr: '' };
+  }
+}
+
 const STATUS_ARGS = ['exec', 'supabase', 'status', '-o', 'env'];
 
 /** The parent environment minus the names no child process needs (B0-SEC3). */

@@ -10,7 +10,9 @@ refusal (nothing was changed).
 | `add-member.mjs` | Adds a member through `private.add_member`; prints the membership id | `specs/m0b-tenancy.md` §4.4 |
 | `enrol-smoke-user.mjs` | Creates (local) or enrols (staging) a smoke user: the recruiter (default) or, with `--roles reviewer`, the D1 reviewer | `specs/m0b-tenancy.md` §4.4, `specs/d1-demo-slice.md` §11 |
 | `candidate-token-key.mjs` | Generates the ES256 key pair that signs candidate tokens | `specs/d1-demo-slice.md` §4.3, ADR-030 |
-| `staging-worker-secrets.mjs` | Creates the four staging database login roles and the four Hyperdrive configs that hold them, sets the api secret `MEDIA_LINK_HMAC_KEY` and deletes the retired `*_DB_URL` secrets | `specs/d1-demo-slice.md` §3, §7.1, ADR-031 amendment 1 |
+| `candidate-key-new.mjs` | Makes a new candidate-token key and pipes it to `wrangler secret put` (no file); the rotation is `docs/infra/candidate-token-keys.md` | `specs/m3a-session-authority.md` A-20 |
+| `candidate-key-probe.mjs` | Checks that both live Workers accept the key the api signs with; run after every staging deploy or rollback | `specs/m3a-session-authority.md` A-20 |
+| `staging-worker-secrets.mjs` | Creates the nine staging database login roles and the nine Hyperdrive configs that hold them, sets the api secret `MEDIA_LINK_HMAC_KEY` and deletes the retired `*_DB_URL` secrets | `specs/d1-demo-slice.md` §3, §7.1, ADR-031 amendment 1 |
 
 ## First staging deploy (do these in this order)
 
@@ -121,7 +123,8 @@ CI hands these three only to the Playwright step of the `e2e-staging` job (as `E
 
 Candidate tokens are signed with ES256 (ECDSA P-256, SHA-256). `services/api` signs with the private key
 (a Worker secret). `workers/edge` and `services/api` verify with the public key (a plain variable, so the
-edge holds no secret). The `kid` has the form `d1-YYYY-MM` (a real month); only the current `kid` signs.
+edge holds no secret). The `kid` has the form `d1-YYYY-MM` (a real month; `d1-YYYY-MM-b` for a
+second key in one month); only the current `kid` signs.
 
 You make the key pair once, on your own computer, **before** the first staging deploy (the deploy checks the
 public variables), and you put the private key into Cloudflare **after** it (steps 1 and 3 of "First staging
@@ -179,29 +182,8 @@ why the script refuses a folder outside your own user profile on Windows (securi
 
 ### Rotating the key
 
-The edge must still accept tokens signed by the old key until they expire. The longest token is a session
-token, capped at 3 hours (10 800 s). So the variable holds both public keys for at least that long.
-
-1. Make the new pair, pointing at the previous public file:
-
-   ```
-   node scripts/ops/candidate-token-key.mjs --kid d1-2026-11 --out-dir ~/trace-keys \
-     --previous-public ~/trace-keys/candidate-token-d1-2026-10.public.json
-   ```
-
-   The new public file is then a two-element JSON list: the new key first, the previous key second. The script refuses
-   a previous key that has a private member, a repeated `kid`, and a result of more than two keys.
-2. **Phase 1, verify-only (security review S4):** set `CANDIDATE_TOKEN_PUBLIC_JWK` to the same two keys
-   in the other order, `[<previous key>, <new key>]`, keep `CANDIDATE_TOKEN_KID` on the previous kid and
-   do not touch the secret, then deploy. Every verifier now accepts the new key while the old one still
-   signs.
-3. **Phase 2, switch:** run the three commands the script printed (`CANDIDATE_TOKEN_KID` = the new kid,
-   `CANDIDATE_TOKEN_PUBLIC_JWK` = the new file `[<new key>, <previous key>]`, then `secret put` of the new
-   private key), then deploy. `secret put` makes the api sign with the new key at once; that is safe
-   because the api takes the `kid` from the private JWK and phase 1 already deployed the new public key.
-4. After at least 3 hours, drop the old key: set `CANDIDATE_TOKEN_PUBLIC_JWK` to a list holding only the
-   first element (`[<new key>]`, which is public data), and deploy again.
-5. Delete the new private file after `secret put`, as above.
+Follow `docs/infra/candidate-token-keys.md`: planned rotation, the emergency order and what to do when a check fails.
+It uses `candidate-key-new.mjs`, which writes no file.
 
 ### What the script guarantees
 
@@ -217,7 +199,7 @@ token, capped at 3 hours (10 800 s). So the variable holds both public keys for 
 
 ## Staging login roles and Worker secrets (`staging-worker-secrets.mjs`)
 
-The api and jobs Workers reach Postgres through four login roles (spec §3). Each login may only switch to its
+The api and jobs Workers reach Postgres through nine login roles (spec §3). Each login may only switch to its
 one `trace_*` role. On staging the Workers cannot open TLS to Supabase Postgres themselves: a Worker trusts only
 public certificate authorities, and Supabase signs its database certificate with its own private "Supabase Root
 2021 CA". So each login lives in a **Cloudflare Hyperdrive config**, which connects to Postgres for the Worker and
@@ -231,21 +213,24 @@ checks that CA (ADR-031 amendment 1). One config per login, one binding per conf
 | `jobs_integrity_login` | `trace_integrity_worker` | `trace-staging-jobs-integrity-login` | `JOBS_INTEGRITY_DB` | `trace-jobs-staging` (`workers/jobs`) |
 | `jobs_authoring_login` (M1) | `trace_authoring_worker` | `trace-staging-jobs-authoring-login` | `JOBS_AUTHORING_DB` | `trace-jobs-staging` (`workers/jobs`) |
 | `jobs_admin_login` (M1) | `trace_admin_worker` | `trace-staging-jobs-admin-login` | `JOBS_ADMIN_DB` | `trace-jobs-staging` (`workers/jobs`) |
+| `jobs_messaging_login` (M2) | `trace_messaging_worker` | `trace-staging-jobs-messaging-login` | `JOBS_MESSAGING_DB` | `trace-jobs-staging` (`workers/jobs`) |
+| `candidate_gateway_login` (M3a) | `trace_candidate_gateway` | `trace-staging-candidate-gateway-login` | `API_CANDIDATE_DB` | `trace-api-staging` (`services/api`) |
+| `api_link_login` (M3a) | `trace_api` | `trace-staging-api-link-login` | `API_LINK_DB` | `trace-api-staging` (`services/api`) |
 
-The two M1 rows (specs/m1-test-authoring.md R5-11) are new. Their configs need the roles migration M1-a creates,
-so the order after M1 is (security review INF-1):
+The M1, M2 and M3a rows are new on staging. Their configs need the roles those migrations create, so the order is
+(security review INF-1):
 
-1. A staging deploy applies the migrations (M1-a included) and runs the catalog checks.
+1. A staging deploy applies the migrations and runs the catalog checks.
 2. It then stops at "Check the Hyperdrive bindings" (`node scripts/check-deploy-vars.mjs --hyperdrive`),
-   because the two M1 ids are not committed yet; no Worker has been deployed.
-3. You run this script with `--yes`: it creates the two M1 configs and rotates the other four.
+   because the new ids are not committed yet; no Worker has been deployed.
+3. You run this script with `--yes`: it creates the five new configs and rotates the other four.
 4. You send the printed ids to the lead, who commits them (and empties `PENDING_BINDINGS` in
    `scripts/lib/hyperdrive.mjs`).
 5. The next staging deploy passes the check and deploys the Workers.
 
 It also sets `MEDIA_LINK_HMAC_KEY` (64 random hex characters) on the api Worker, and deletes the old database
-URL secrets (`API_DB_URL` on api; `JOBS_MIRROR_DB_URL`, `JOBS_QUALITY_DB_URL`, `JOBS_INTEGRITY_DB_URL`,
-`JOBS_AUTHORING_DB_URL`, `JOBS_ADMIN_DB_URL` on jobs)
+URL secrets (`API_DB_URL`, `API_CANDIDATE_DB_URL`, `API_LINK_DB_URL` on api; `JOBS_MIRROR_DB_URL`, `JOBS_QUALITY_DB_URL`, `JOBS_INTEGRITY_DB_URL`,
+`JOBS_AUTHORING_DB_URL`, `JOBS_ADMIN_DB_URL`, `JOBS_MESSAGING_DB_URL` on jobs)
 where a Worker still holds them: they are retired on staging, and the deploy's `check-staging-secrets` step fails
 while one is left. It does **not** set `CANDIDATE_TOKEN_PRIVATE_JWK` (see the key pair section above) and it never
 touches the edge Worker, which holds no secret.
@@ -258,15 +243,15 @@ setting of these values in this script and in the local stack together with thos
 
 You run it on your own computer, **after the first staging deploy** and before the D1 staging smoke (step 4 of
 "First staging deploy" above). It makes new random passwords, gives them to Postgres, then writes them into the
-six Hyperdrive configs. It never prints, logs or saves a password, a key, the Cloudflare token or your database
+nine Hyperdrive configs. It never prints, logs or saves a password, a key, the Cloudflare token or your database
 URL.
 
 Good to know:
 
-- Workers Free allows 10 Hyperdrive configs per account; this uses 6.
+- Workers Free allows 10 Hyperdrive configs per account; this uses 9.
 - Caching is disabled on every config: a cached answer could be served to another role or org.
-- Each config may open at most 5 connections to the database.
-- A re-run makes new passwords and updates the same six configs (matched by name); it never makes a second set.
+- Each config may open at most 5 connections to the database (Cloudflare's minimum), so 45 in all.
+- A re-run makes new passwords and updates the same nine configs (matched by name); it never makes a second set.
 
 ### Before you start
 
@@ -371,7 +356,7 @@ same (the configs are updated in place), so nothing needs committing again.
    Workers (and remembers which retired secrets each holds); reads wrangler's login token; and lists the
    account's Hyperdrive configs, which proves the token, the account and Hyperdrive access. If any of these
    fails, it stops before the database.
-2. Makes four new 32-byte hex passwords and the HMAC key, in memory only.
+2. Makes nine new 32-byte hex passwords and the HMAC key, in memory only.
 3. Runs one transaction as `postgres` (SQL on `psql`'s standard input, `ON_ERROR_STOP=1`):
    stops if a `trace_*` role is missing (migrations not applied); for each login, creates it
    (`login noinherit`) or sets its new password; grants its one `trace_*` role `with inherit false, set true`;
@@ -389,14 +374,14 @@ same (the configs are updated in place), so nothing needs committing again.
    `services/api`, the value on standard input.
 6. Deletes each retired `*_DB_URL` secret that step 1 found, with
    `pnpm exec wrangler secret delete <NAME> --env staging` in that Worker's folder.
-7. Prints the four ids and the `wrangler.jsonc` lines (step 4 above).
+7. Prints the nine ids and the `wrangler.jsonc` lines (step 4 above).
 
 ### Re-running and rotation
 
-A re-run is the rotation: new passwords first (step 3), then the four configs (step 4). Between the two, for tens
-of seconds (four config updates in a row, each one testing the database connection), the configs still hold the
+A re-run is the rotation: new passwords first (step 3), then the nine configs (step 4). Between the two, for tens
+of seconds (nine config updates in a row, each one testing the database connection), the configs still hold the
 old passwords. In that window api calls that need the database fail, and jobs messages fail and are retried (the
-Queue retries 5 times; the one-minute sweep re-enqueues what is left). Run it when no candidate is in a test.
+mirror queue retries 15 times; the one-minute sweep re-enqueues what is left). Run it when no candidate is in a test.
 
 If a config update fails, the script stops and names the configs that now hold old passwords (or do not exist
 yet). Fix the cause and run it again with `--yes`; it makes a fresh set of passwords and writes every config
@@ -429,7 +414,7 @@ help.
 | `a trace_* role is missing` | the migrations are not on staging yet; run the staging deploy |
 | `unexpected membership or attribute` | someone changed a login role by hand; look at it in the SQL editor, fix it, retry |
 | `the database call failed (SQLSTATE ...)` | nothing changed; check the URL and the password |
-| `ended without a SQL error ... the outcome is unknown` | the connection dropped or `psql` timed out, so the passwords may have changed and all four configs may be stale; re-run with `--yes` |
+| `ended without a SQL error ... the outcome is unknown` | the connection dropped or `psql` timed out, so the passwords may have changed and all nine configs may be stale; re-run with `--yes` |
 | `waiting <n> s for the Supabase pooler ...` (error 2013) | nothing to do: the Supabase pooler caches the old password briefly after the rotation, so the script waits and retries on its own (at most 4 tries per config) |
 | `... the Supabase pooler still had the old password ...` (error 2013) | do **not** re-run straight away: each run rotates the passwords again, and repeated bad logins make the pooler block Hyperdrive for a few minutes. Wait 5 minutes, then re-run `--yes` once |
 | `creating` or `updating the Hyperdrive config ... failed` (any other code) | check the `--ca-certificate-id` (step 2), or re-run with `--sslmode verify-ca`; the listed configs are stale until a re-run with `--yes` succeeds |

@@ -160,6 +160,18 @@ describe('checkWorker', () => {
     expect(checkWorker('api', ok(listed('MEDIA_LINK_HMAC_KEY')))).toEqual([]);
   });
 
+  // ADR-031 amendment 1, M3a A-16 and A-21: every database login lives in Hyperdrive, so a URL secret is a leftover.
+  it.each(['API_DB_URL', 'API_CANDIDATE_DB_URL', 'API_LINK_DB_URL'])(
+    'rejects %s on the api: the database logins are never staging secrets',
+    (name) => {
+      for (const names of Object.values(ALLOW_LIST)) expect(names).not.toContain(name);
+      const stdout = JSON.stringify([{ name, type: 'secret_text' }]);
+      expect(checkWorker('api', { status: 0, stdout, stderr: '' })).toEqual([
+        `api: secret ${name} is not in the allow-list (spec §7.2 step 6)`,
+      ]);
+    },
+  );
+
   it('rejects the secret of one Worker on another Worker', () => {
     expect(checkWorker('jobs', ok(listed('MEDIA_LINK_HMAC_KEY')))).toEqual([
       expect.stringMatching(/^jobs: secret MEDIA_LINK_HMAC_KEY is not in the allow-list/),

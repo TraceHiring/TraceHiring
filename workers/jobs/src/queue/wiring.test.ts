@@ -6,8 +6,9 @@ import { describe, expect, it } from 'vitest';
 import { DRAFTING_NOT_IMPLEMENTED, draftingConsumer } from '../drafting/stub.js';
 import { MEMBERS_NOT_IMPLEMENTED, membersConsumer } from '../members/stub.js';
 import { MESSAGES_NOT_IMPLEMENTED, messagesConsumer } from '../messaging/stub.js';
+import { PROGRESS_NOT_IMPLEMENTED } from '../mirror/pipeline.js';
 import { BINDING_UNAVAILABLE } from './handlers.js';
-import { ORG_ID, fakeBatch, fakeMessage, validMessage } from './test-fixtures.js';
+import { ORG_ID, fakeBatch, fakeMessage, validMessage, validProgress } from './test-fixtures.js';
 import type { StageDbName } from './stage-db.js';
 import {
   GRADER_UNAVAILABLE,
@@ -49,6 +50,16 @@ describe('stagesFor', () => {
       { stage: 'quality', orgId: ORG_ID },
       { stage: 'integrity', orgId: ORG_ID },
     ]);
+  });
+});
+
+describe('stagesFor: progress until its handler exists (M3a Wave 1, C3)', () => {
+  it('rejects with a constant error and opens no connection, so the message is retried and dead-lettered', async () => {
+    const { opened, open } = recorder();
+    await expect(stagesFor(env(), open).progress(validProgress())).rejects.toThrow(
+      PROGRESS_NOT_IMPLEMENTED,
+    );
+    expect(opened).toEqual([]);
   });
 });
 

@@ -18,6 +18,9 @@ export interface StageDb {
   run<T>(stage: StageName, orgId: string, fn: (tx: SqlTx) => Promise<T>): Promise<T>;
 }
 
+/** The constant error of the progress stage until its handler exists (M3a Wave 1, C3). */
+export const PROGRESS_NOT_IMPLEMENTED = 'progress_not_implemented';
+
 export interface StageDeps {
   db: StageDb;
   evidence: EvidenceReader;
@@ -32,6 +35,9 @@ export const createStages = (deps: StageDeps): Stages => ({
     deps.db.run('quality', m.orgId, (tx) => runQuality(m, { tx, grader: deps.grader })),
   integrity: (m) =>
     deps.db.run('integrity', m.orgId, (tx) => runIntegrity(m, { tx, evidence: deps.evidence })),
+  // Fails closed until C3: the message is retried and then dead-lettered. C3 replaces it with a handler on
+  // deps.db.run('progress', m.orgId, ...).
+  progress: () => Promise.reject(new Error(PROGRESS_NOT_IMPLEMENTED)),
 });
 
 export type Delivery = 'ack' | 'retry';

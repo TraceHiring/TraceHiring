@@ -14,6 +14,7 @@ import { mountLobbyRoutes } from './routes-lobby.js';
 import { mountPhotoRoute } from './routes-photo.js';
 import { mountPortalRoutes } from './routes-portal.js';
 import { mountSessionRoutes } from './routes-session.js';
+import { verifyKeysFor } from './token.js';
 
 const SERVICE = 'edge';
 
@@ -34,9 +35,13 @@ export const createApp = (deps: AppDeps = {}): Hono<{ Bindings: Env }> => {
     },
   });
 
-  app.get('/health', (c) =>
-    c.json(healthBody(SERVICE, resolveVersion(c.env.VERSION), now()), 200, NO_STORE),
-  );
+  // The ids of the keys candidate tokens verify with here, for scripts/ops/candidate-key-probe.mjs (M3a SEC2-3): left
+  // out when the verifier has no usable list, so /health never fails on a key.
+  app.get('/health', async (c) => {
+    const keys = await verifyKeysFor(c.env).catch(() => null);
+    const kids = keys === null ? {} : { kids: [...keys.keys()] };
+    return c.json(healthBody(SERVICE, resolveVersion(c.env.VERSION), now(), kids), 200, NO_STORE);
+  });
 
   // Every candidate answer is never cached and is CORS-limited to the candidate app (§4.2).
   app.use('/v1/*', noStore, candidateCors());

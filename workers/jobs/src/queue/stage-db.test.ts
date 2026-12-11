@@ -44,6 +44,8 @@ describe('STAGE_DB: one login secret and one worker role per stage (MT-14, L-29)
   it('maps each stage to its own login (binding and local secret) and NOLOGIN role; the sweep runs as trace_worker', () => {
     expect(STAGE_DB).toEqual({
       mirror: { binding: 'JOBS_MIRROR_DB', secret: 'JOBS_MIRROR_DB_URL', role: 'trace_worker' },
+      // M3a §3.7: the progress mirror writes the mirror's rows, on its login and as its role.
+      progress: { binding: 'JOBS_MIRROR_DB', secret: 'JOBS_MIRROR_DB_URL', role: 'trace_worker' },
       quality: {
         binding: 'JOBS_QUALITY_DB',
         secret: 'JOBS_QUALITY_DB_URL',
@@ -90,7 +92,7 @@ describe('STAGE_DB: one login secret and one worker role per stage (MT-14, L-29)
 });
 
 describe('createStageDb', () => {
-  it.each(['mirror', 'quality', 'integrity', 'sweep', 'messaging'] as StageDbName[])(
+  it.each(['mirror', 'progress', 'quality', 'integrity', 'sweep', 'messaging'] as StageDbName[])(
     '%s: SET LOCAL ROLE, then the org and request settings, then the stage, in one transaction',
     async (stage) => {
       const rec = fresh();
@@ -163,6 +165,13 @@ describe('createStageDb', () => {
     const rec = fresh();
     const db = createStageDb('mirror', fakeBegin(rec), () => REQ);
     await expect(db.withOrg(null, async () => undefined)).rejects.toThrow('bad_org');
+    expect(rec.statements).toEqual([]);
+  });
+
+  it('the progress stage refuses a missing org', async () => {
+    const rec = fresh();
+    const db = createStageDb('progress', fakeBegin(rec), () => REQ);
+    await expect(db.withOrg(null, () => Promise.resolve(1))).rejects.toThrow('bad_org');
     expect(rec.statements).toEqual([]);
   });
 
