@@ -657,7 +657,7 @@ grant execute on function pg_temp.claims(text, text, jsonb), pg_temp.clraw(text)
   pg_temp.d1inv(text, text), pg_temp.otp(text), pg_temp.csql(text, jsonb), pg_temp.cconsent(text, text, jsonb),
   pg_temp.cage(text, boolean, text), pg_temp.started(text, text, timestamptz), pg_temp.ssql(text, jsonb),
   pg_temp.sorg(text), pg_temp.sins(text, jsonb), pg_temp.supd(text, jsonb) to public;
-select plan(71);
+select plan(72);
 -- Fixtures: k1 and k2 = sessions of org A (ta), b1 = a session of org B (tb), all in progress.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
 select pg_temp.pooltv('tb', pg_temp.id('B'), pg_temp.id('BW'));
@@ -739,6 +739,7 @@ select matches(pg_temp.dins('k1', 3, '{"ended_at": "2026-10-14 10:15:00.9+00", "
 select matches(pg_temp.dins('k1', 3, '{"ended_at": "2026-10-14 10:05:00+00", "seconds": 0}'), '^23514', 'CHECK: an outage ends after it starts');
 select matches(pg_temp.dins('k1', 3, '{"ended_at": "2026-10-14 10:04:00+00", "seconds": -60}'), '^23514', 'CHECK: an outage never ends before it starts');
 select matches(pg_temp.dins('k1', 3, '{"ended_by": "reviewer"}'), '^23514', 'CHECK: ended by a contact or a suspension');
+select matches(pg_temp.dins('k1', 3, '{"ended_by": "suspend"}'), '^23514', 'CHECK: an outage that ended in a suspension is never credited (DB-R-5)');
 select matches(pg_temp.dins('k1', 0), '^23514', 'CHECK: outages are numbered from 1');
 select matches(pg_temp.dins('k1', 3, '{"ended_at": null}'), '^23502', 'an open outage is never stored');
 select matches(pg_temp.dins('k1', 3, '{"credited": null}'), '^23502', 'credited is never null');

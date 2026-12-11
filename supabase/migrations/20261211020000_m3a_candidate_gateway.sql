@@ -8,6 +8,16 @@
 -- 3. invitations_guard and consents_guard gain a trace_candidate path. 4. consent_mints_session: the session id and its
 -- grant are written in the consent's own transaction (A-18). 5. Grants and policies of trace_candidate.
 
+-- ===== 0. No temporary objects (I-M3a-7) =====
+-- PUBLIC may create temporary objects by default, and PostgreSQL looks for a TYPE name in pg_temp first even under
+-- search_path = '', so a role with raw SQL could put its own function behind a type that a DEFINER function names, and
+-- run it as the owner. No role of ours needs a temporary object (MT-16 temp_privilege); the owner keeps the privilege.
+do $$
+begin
+  execute format('revoke temporary on database %I from public', current_database());
+end
+$$;
+
 -- ===== 1. private.audit with the candidate's id (A-26, DB2-5) =====
 -- DROP + CREATE: adding a parameter with CREATE OR REPLACE would leave two overloads, and every caller ambiguous. The new
 -- parameter is last, so positional calls keep their meaning.
@@ -433,8 +443,9 @@ begin
     return new;
 
   elsif v_role = 'trace_worker' then
-    -- The mirror sets submitted only, from any non-terminal state, once the sessions row exists (L-35). No sweep ever
-    -- expires an invitation (R5-6).
+    -- The mirror sets submitted only, from any non-terminal state, once the sessions row is submitted (L-35; M3a: the row
+    -- exists from the start, and a suspended one waits for its reschedule, rule 2). No sweep ever expires an invitation
+    -- (R5-6).
     if new.session_id is distinct from old.session_id or new.started_at is distinct from old.started_at
       or new.adult_self_declared is distinct from old.adult_self_declared
       or new.age_block_source is distinct from old.age_block_source
@@ -442,9 +453,10 @@ begin
       raise exception 'TRACE_GUARD: the mirror may only set submitted' using errcode = '42501';
     end if;
     if not exists (
-      select 1 from public.sessions as s where s.org_id = new.org_id and s.invitation_id = new.id
+      select 1 from public.sessions as s
+      where s.org_id = new.org_id and s.invitation_id = new.id and s.state in ('submitted', 'auto_submitted')
     ) then
-      raise exception 'TRACE_GUARD: submitted needs the sessions row' using errcode = '42501';
+      raise exception 'TRACE_GUARD: submitted needs a submitted session' using errcode = '42501';
     end if;
     return new;
 
@@ -469,6 +481,11 @@ begin
     -- the column grants say so too; this also holds inside a SECURITY DEFINER function. A NULL claim refuses (DB-12).
     if new.org_id is distinct from private.cand_org_id() or new.id is distinct from private.cand_invitation_id()
       or new.candidate_id is distinct from private.cand_candidate_id() or private.cand_typ() is distinct from 'lobby' then
+      raise exception 'TRACE_GUARD: the invitation is outside the claims' using errcode = '42501';
+    end if;
+    -- A lobby token lives longer than its link or drive window may (DB-S-4): both end here, in the same words. A D1 row has
+    -- no window (null).
+    if now() >= new.expires_at or private.consent_grant_exp(new.org_id, new.id) <= now() then
       raise exception 'TRACE_GUARD: the invitation is outside the claims' using errcode = '42501';
     end if;
     -- Both writes below come after the one-time code and before the start.
@@ -528,6 +545,7 @@ declare
   v_tv uuid;
   v_notice uuid;
   v_candidate uuid;
+  v_expires timestamptz;
 begin
   if v_role = 'trace_candidate' then
     if new.org_id is distinct from private.cand_org_id() or new.invitation_id is distinct from private.cand_invitation_id()
@@ -535,8 +553,8 @@ begin
       raise exception 'TRACE_GUARD: consent is outside the claims' using errcode = '42501';
     end if;
     select i.status, i.adult_confirmed_by_inviter, i.adult_self_declared, i.workspace_id, i.test_id, i.test_version_id,
-        i.candidate_id
-      into v_status, v_inviter, v_self, v_ws, v_test, v_tv, v_candidate
+        i.candidate_id, i.expires_at
+      into v_status, v_inviter, v_self, v_ws, v_test, v_tv, v_candidate, v_expires
     from public.invitations as i where i.org_id = new.org_id and i.id = new.invitation_id for no key update;
     if not found or v_candidate is distinct from private.cand_candidate_id() then
       raise exception 'TRACE_GUARD: consent is outside the claims' using errcode = '42501';
@@ -547,6 +565,10 @@ begin
       where c.org_id = new.org_id and c.invitation_id = new.invitation_id and c.event = new.event
     ) then
       return null;
+    end if;
+    -- No new consent once the link has expired or the grant it would mint has already ended (DB-S-4).
+    if now() >= v_expires or private.consent_grant_exp(new.org_id, new.invitation_id) <= now() then
+      raise exception 'TRACE_GUARD: consent is outside the claims' using errcode = '42501';
     end if;
   else
     if v_role is distinct from 'trace_api' then
@@ -683,10 +705,12 @@ create policy invitations_update_candidate on public.invitations for update to t
     and candidate_id = (select private.cand_candidate_id())
     and (select private.cand_typ()) = 'lobby'
   );
+-- The last condition is under the candidate's own invitations policy, so it binds the candidate id too (consents hold none).
 create policy consents_select_candidate on public.consents for select to trace_candidate
   using (
     org_id = (select private.cand_org_id())
     and invitation_id = (select private.cand_invitation_id())
+    and invitation_id in (select i.id from public.invitations as i)
     and (select private.cand_typ()) in ('lobby', 'session', 'portal')
   );
 create policy consents_insert_candidate on public.consents for insert to trace_candidate

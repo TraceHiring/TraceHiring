@@ -42,6 +42,8 @@ select is((select count(*)::int from unnest(array['CHECK (((state = ''in_progres
 select is((select array_agg(pg_temp.chk(d)) from unnest(array['CHECK ((server_deadline_at > started_at))', 'CHECK (((submitted_at IS NULL) OR (submitted_at >= started_at)))', 'CHECK (adult_confirmed_at_start)', 'CHECK ((mirror_seq >= 1))', 'CHECK ((submit_kind = ANY (ARRAY[''candidate''::text, ''deadline''::text])))']) as d), array[1, 1, 1, 1, 1], 'CHECKs: the other D1 CHECKs are kept');
 select is((select string_agg(c.conname, ' ' order by c.conname) from pg_catalog.pg_constraint as c where c.conrelid = 'public.sessions'::regclass and c.contype = 'c' and c.conname in ('sessions_state_check', 'sessions_submitted_at_state_check', 'sessions_submit_kind_state_check', 'sessions_submit_kind_value_check', 'sessions_suspended_at_state_check') and c.convalidated), 'sessions_state_check sessions_submit_kind_state_check sessions_submit_kind_value_check sessions_submitted_at_state_check sessions_suspended_at_state_check', 'CHECKs: the five replacements are named and validated');
 select is((select count(*)::int from pg_catalog.pg_constraint as c where c.conrelid = 'public.sessions'::regclass and c.contype = 'u' and pg_get_constraintdef(c.oid) = 'UNIQUE (org_id, id, workspace_id)'), 1, 'unique: (org_id, id, workspace_id), the target of session_disconnects');
+select is(pg_temp.chk('CHECK ((connectivity_policy ~ ''^conn-v[0-9]+$''::text))'), 1, 'CHECKs: connectivity_policy is conn-v<n>');
+select is(pg_temp.chk('CHECK (((chain_length = 0) OR (chain_head IS NOT NULL)))'), 1, 'CHECKs: a chain with entries has a head (DB-R-3)');
 
 -- ===== INSERT: the progress and final mirrors (§3.7, §4.3, L6) =====
 select is(pg_temp.sins('k1'), 'OK 1', 'I: trace_worker inserts an in_progress row (a progress mirror)');
@@ -80,6 +82,7 @@ select is((select string_agg(c || ':' || left(pg_temp.sins('k6', jsonb_build_obj
 select matches(pg_temp.sins('k6', '{"stream_count": 0}'), '^23514', 'CHECK: a session has at least one stream');
 select matches(pg_temp.sins('k6', '{"chain_head": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}'), '^23514', 'CHECK: chain_head is 64 lower-case hex digits');
 select matches(pg_temp.sins('k6', '{"chain_head": "abc"}'), '^23514', 'CHECK: chain_head is a SHA-256');
+select matches(pg_temp.sins('k6', '{"chain_length": 3}'), '^23514', 'CHECK: a chain of three entries has a head (DB-R-3)');
 select matches(pg_temp.sins('k6', '{"adult_confirmed_at_start": false}'), '^23514', 'rule 9: adult_confirmed_at_start is still required');
 
 -- Roles and orgs.
@@ -114,9 +117,11 @@ select matches(pg_temp.supd('k1', '{"chain_length": 6}'), '^42501 TRACE_GUARD: m
 select matches(pg_temp.supd('k1', '{"mirror_seq": 3, "server_deadline_at": "2026-10-14 10:49:59+00"}'), '^42501 TRACE_GUARD: the deadline (moves|never moves)', 'I-M3a-1: the deadline never moves back');
 select matches(pg_temp.supd('k1', '{"mirror_seq": 3, "server_deadline_at": "2026-10-14 11:00:01+00"}'), '^42501 TRACE_GUARD: the deadline is past', 'I-M3a-1: the cap holds on an update');
 select is((select string_agg(c || ':' || substr(pg_temp.supd('k1', jsonb_build_object('mirror_seq', 3, c, (select (to_jsonb(s) ->> c)::bigint - 1 from public.sessions as s where s.id = pg_temp.id('k1_sid')))), 1, 34), ' ' order by c) from unnest(array['chain_length', 'clock_regressions', 'credited_resumes', 'credited_seconds', 'last_event_seq', 'nonce_mismatches', 'outage_count', 'outage_seconds_total', 'outages_near_threshold', 'paused_edit_refusals', 'relogin_count', 'stream_count']) as c), (select string_agg(c || ':42501 TRACE_GUARD: a counter never', ' ' order by c) from unnest(array['chain_length', 'clock_regressions', 'credited_resumes', 'credited_seconds', 'last_event_seq', 'nonce_mismatches', 'outage_count', 'outage_seconds_total', 'outages_near_threshold', 'paused_edit_refusals', 'relogin_count', 'stream_count']) as c), 'I-M3a-3: each of the twelve counters is refused when it goes down');
+select matches(pg_temp.supd('k1', '{"mirror_seq": 3, "chain_head": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}'), '^42501 TRACE_GUARD: the chain head changes only', 'DB-R-3: another head for a chain of the same length is refused');
+select matches(pg_temp.supd('k1', '{"mirror_seq": 3, "chain_head": null}'), '^42501 TRACE_GUARD: the chain head changes only', 'DB-R-3: nor is the head cleared');
 select matches(pg_temp.supd('k1', '{"mirror_seq": 3, "credited_seconds": null}'), '^23502', 'a null counter is left to NOT NULL');
 select matches(pg_temp.supd('k1', '{"mirror_seq": 3, "server_deadline_at": null}'), '^23502', 'a null deadline is left to NOT NULL');
-select matches(pg_temp.supd('k1', '{"mirror_seq": 3, "connectivity_policy": "conn-v2"}'), '^42501 TRACE_GUARD', 'set once: the pinned policy never changes');
+select matches(pg_temp.supd('k1', '{"mirror_seq": 3, "connectivity_policy": "conn-v2"}'), '^42501 TRACE_GUARD: session pins, times, policy and receipt are set once$', 'set once: the pinned policy never changes');
 select matches(pg_temp.supd('k1', '{"mirror_seq": 3, "credited_seconds": 1801}'), '^23514', 'CHECK: the credit limit holds on an update');
 select is((select string_agg(c || ':' || left(pg_temp.supd('k1', jsonb_build_object('mirror_seq', 3, c, v)), 23), ' ' order by c) from (values ('adult_confirmed_at_start', 'true'), ('consent_id', gen_random_uuid()::text), ('invitation_id', gen_random_uuid()::text), ('org_id', gen_random_uuid()::text), ('receipt_ref', 'RCNEW0001'), ('ruleset_version_id', gen_random_uuid()::text), ('started_at', '2026-10-14 09:00:00+00'), ('test_id', gen_random_uuid()::text), ('test_version_id', gen_random_uuid()::text), ('workspace_id', gen_random_uuid()::text)) as x(c, v)), (select string_agg(c || ':42501 permission denied', ' ' order by c) from unnest(array['adult_confirmed_at_start', 'consent_id', 'invitation_id', 'org_id', 'receipt_ref', 'ruleset_version_id', 'started_at', 'test_id', 'test_version_id', 'workspace_id']) as c), 'U: the worker holds no UPDATE on ids, pins, the start, the adult flag or the receipt');
 select is(pg_temp.supd('k1', '{"mirror_seq": 3, "server_deadline_at": "2026-10-14 11:00:00+00", "credited_seconds": 1800, "credited_resumes": 2}'), 'OK 1', 'U: the deadline reaches exactly the cap');
@@ -134,7 +139,7 @@ begin
   return v_r;
 end
 $f$;
-select is((select string_agg(c || ':' || left(pg_temp.dsupd('k1', jsonb_build_object(c, v)), 17), ' ' order by c) from (values ('connectivity_policy', 'conn-v9'), ('consent_id', gen_random_uuid()::text), ('created_at', '2026-01-01 00:00:00+00'), ('id', gen_random_uuid()::text), ('invitation_id', gen_random_uuid()::text), ('org_id', gen_random_uuid()::text), ('receipt_ref', 'RCNEW0001'), ('ruleset_version_id', gen_random_uuid()::text), ('started_at', '2026-10-14 09:00:00+00'), ('test_id', gen_random_uuid()::text), ('test_version_id', gen_random_uuid()::text), ('workspace_id', gen_random_uuid()::text)) as x(c, v)), (select string_agg(c || ':42501 TRACE_GUARD', ' ' order by c) from unnest(array['connectivity_policy', 'consent_id', 'created_at', 'id', 'invitation_id', 'org_id', 'receipt_ref', 'ruleset_version_id', 'started_at', 'test_id', 'test_version_id', 'workspace_id']) as c), 'set once: the guard refuses a change of any id, pin, start, receipt or policy, whoever runs the statement');
+select is((select string_agg(c || ':' || left(pg_temp.dsupd('k1', jsonb_build_object(c, v)), 31), ' ' order by c) from (values ('connectivity_policy', 'conn-v9'), ('consent_id', gen_random_uuid()::text), ('created_at', '2026-01-01 00:00:00+00'), ('id', gen_random_uuid()::text), ('invitation_id', gen_random_uuid()::text), ('org_id', gen_random_uuid()::text), ('receipt_ref', 'RCNEW0001'), ('ruleset_version_id', gen_random_uuid()::text), ('started_at', '2026-10-14 09:00:00+00'), ('test_id', gen_random_uuid()::text), ('test_version_id', gen_random_uuid()::text), ('workspace_id', gen_random_uuid()::text)) as x(c, v)), (select string_agg(c || ':42501 TRACE_GUARD: session pins', ' ' order by c) from unnest(array['connectivity_policy', 'consent_id', 'created_at', 'id', 'invitation_id', 'org_id', 'receipt_ref', 'ruleset_version_id', 'started_at', 'test_id', 'test_version_id', 'workspace_id']) as c), 'set once: the guard refuses a change of any id, pin, start, receipt or policy, whoever runs the statement');
 
 -- ===== Transitions (§4.3, §8, I-M3a-4) =====
 select is(pg_temp.supd('k1', '{"mirror_seq": 4, "state": "suspended_awaiting_reschedule", "suspended_at": "2026-10-14 10:40:00+00"}'), 'OK 1', 'in_progress -> suspended_awaiting_reschedule');
@@ -189,6 +194,33 @@ select pg_temp.api(pg_temp.id('A'));
 update public.invitations set session_id = pg_temp.id('e16_sid') where id = pg_temp.id('e16');
 select pg_temp.op();
 select is(pg_temp.sins('e16', '{"started_at": "2026-10-14 10:00:00+00", "server_deadline_at": "2026-10-14 10:30:00+00"}'), 'OK 1', 'E16: the start progress is accepted while the invitation is otp_verified');
+
+-- ===== Only a submitted session submits its invitation or takes a score or a band (DB-S-2, DB-S-3; rules 1, 2; I-M3a-4) =====
+-- k9 in progress, k2 suspended, k3 submitted, k4 auto-submitted; k11 has no sessions row.
+select is((select string_agg(k || ':' || s.state, ' ' order by k) from unnest(array['k2', 'k3', 'k4', 'k9']) as k join public.sessions as s on s.id = pg_temp.id(k || '_sid')), 'k2:suspended_awaiting_reschedule k3:submitted k4:auto_submitted k9:in_progress', 'setup: one session in each state');
+create temp table invq as select k, format('update public.invitations set status = ''submitted'' where id = %L', pg_temp.id(k)) as q from unnest(array['k2', 'k3', 'k4', 'k9', 'k11']) as k;
+create temp table scq as select k, format('insert into quality.scores (org_id, session_id, test_version_id, score, section_scores, quality_cutoff, meets_cutoff, scoring_version, rubric_set_sha256, rubric_version_ids, grader_model_id, grader_adapter_version, computed_at) values (%L, %L, %L, 80, ''[{"position": 1, "weight": 100, "score": 80}]'', 40, true, ''d1-scoring-v1'', repeat(''d'', 64), ''{}'', ''mock-grader-v1'', ''mock-1'', now())', pg_temp.id('A'), pg_temp.id(k || '_sid'), pg_temp.id('ta')) as q from unnest(array['k2', 'k3', 'k4', 'k9']) as k;
+create temp table bdq as select k, format('insert into integrity.results (org_id, session_id, ruleset_version_id, band_rule_version_id, engine_version, band, evidence_strength, coverage_permille, coverage_floor_permille, photo_missing, input_hash, computed_at) values (%L, %L, %L, %L, ''band-engine-1'', ''clear'', 1.00, 1000, %L, false, repeat(''e'', 64), now())', pg_temp.id('A'), pg_temp.id(k || '_sid'), r.id, b.id, b.coverage_floor_permille) as q
+  from unnest(array['k2', 'k3', 'k4', 'k9']) as k, public.test_versions as v
+  join public.ruleset_versions as r on r.id = v.ruleset_version_id
+  join integrity.band_rule_versions as b on b.id = r.band_rule_version_id
+  where v.id = pg_temp.id('ta');
+grant select on invq, scq, bdq to public;
+select pg_temp.w('trace_worker', pg_temp.id('A'));
+select is(pg_temp.try((select q from invq where k = 'k9')), '42501 TRACE_GUARD: submitted needs a submitted session', 'DB-S-2: an in_progress session does not submit its invitation');
+select is(pg_temp.try((select q from invq where k = 'k2')), '42501 TRACE_GUARD: submitted needs a submitted session', 'DB-S-2: nor does a suspended one (rule 2: M3b reschedules it)');
+select is(pg_temp.try((select q from invq where k = 'k11')), '42501 TRACE_GUARD: submitted needs a submitted session', 'L-35: nor does an invitation without a session');
+select is(pg_temp.try((select q from invq where k = 'k3')), 'OK 1', 'DB-S-2: a submitted session does');
+select is(pg_temp.try((select q from invq where k = 'k4')), 'OK 1', 'DB-S-2: and an auto-submitted one');
+select pg_temp.w('trace_quality_worker', pg_temp.id('A'));
+select is(pg_temp.try((select q from scq where k = 'k9')), '42501 TRACE_GUARD: only a submitted session is scored', 'DB-S-3: an in_progress session is never scored');
+select is(pg_temp.try((select q from scq where k = 'k2')), '42501 TRACE_GUARD: only a submitted session is scored', 'DB-S-3: nor is a suspended one');
+select is(pg_temp.try((select q from scq where k = 'k3')) || ' ' || pg_temp.try((select q from scq where k = 'k4')), 'OK 1 OK 1', 'DB-S-3: both submitted states are');
+select pg_temp.w('trace_integrity_worker', pg_temp.id('A'));
+select is(pg_temp.try((select q from bdq where k = 'k9')), '42501 TRACE_GUARD: only a submitted session is banded', 'DB-S-3: an in_progress session is never banded');
+select is(pg_temp.try((select q from bdq where k = 'k2')), '42501 TRACE_GUARD: only a submitted session is banded', 'DB-S-3: nor is a suspended one');
+select is(pg_temp.try((select q from bdq where k = 'k3')) || ' ' || pg_temp.try((select q from bdq where k = 'k4')), 'OK 1 OK 1', 'DB-S-3: both submitted states are');
+select pg_temp.op();
 
 -- ===== private.mirror_session keeps working (§1.7 DB2-1) =====
 select is(pg_temp.sins('k10'), 'OK 1', 'fixture: k10 in progress');

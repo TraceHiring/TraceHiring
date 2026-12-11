@@ -9,6 +9,7 @@
 -- 4. session_disconnects: one append-only row per outage, labelled connectivity, read by the mirror alone in M3a.
 -- 5. session_items.nonce_sha256: the hash of the serve nonce.
 -- 6. sweep_pending: replays sessions stuck past their cap, and lists only submitted sessions for scoring and banding.
+-- 7. The quality and integrity result guards: only a submitted session is scored or banded (I-M3a-4).
 -- private.mirror_session keeps its body and its EXECUTE (DB2-1): its in_progress -> final update passes the new guard.
 
 -- ===== 1. Connectivity policy (SR2-4) =====
@@ -83,6 +84,7 @@ alter table public.sessions
     check (submit_kind is not distinct from (case state when 'submitted' then 'candidate' when 'auto_submitted' then 'deadline' end)),
   add constraint sessions_suspended_at_state_check
     check ((suspended_at is not null) = (state = 'suspended_awaiting_reschedule')),
+  add constraint sessions_chain_head_length_check check (chain_length = 0 or chain_head is not null),
   add constraint sessions_org_id_id_workspace_id_key unique (org_id, id, workspace_id);
 create index sessions_in_progress_deadline_idx on public.sessions (server_deadline_at) where state = 'in_progress';
 
@@ -192,6 +194,10 @@ begin
       or new.clock_regressions < old.clock_regressions then
       raise exception 'TRACE_GUARD: a counter never goes down' using errcode = '42501';
     end if;
+    -- A hash chain only grows: another head for a chain of the same length would be another chain.
+    if new.chain_head is distinct from old.chain_head and new.chain_length <= old.chain_length then
+      raise exception 'TRACE_GUARD: the chain head changes only when the chain grows' using errcode = '42501';
+    end if;
   end if;
   select v.total_time_seconds into v_total
   from public.test_versions as v where v.org_id = new.org_id and v.id = new.test_version_id;
@@ -222,6 +228,8 @@ create table public.session_disconnects (
   foreign key (org_id, session_id, workspace_id) references public.sessions (org_id, id, workspace_id) on delete restrict,
   foreign key (org_id, test_id) references public.tests (org_id, id) on delete restrict,
   check (ended_at > started_at),
+  -- An outage that ends in a suspension gives no time back.
+  check (not credited or ended_by = 'contact'),
   check (seconds = floor(extract(epoch from ended_at - started_at)))
 );
 comment on table public.session_disconnects is
@@ -360,3 +368,84 @@ as $$
 $$;
 revoke execute on function private.sweep_pending(int) from public, anon, authenticated, service_role;
 grant execute on function private.sweep_pending(int) to trace_worker;
+
+-- ===== 7. Only a submitted session is scored or banded (I-M3a-4; rules 1, 2) =====
+-- The two D1 guards (20261014151833:154 and :344) with one refusal more: the sessions row now exists from the start, and
+-- may be suspended. A submitted session is terminal (sessions_guard), so reading the state without a lock is safe.
+create or replace function private.quality_scores_pin_cutoff()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_tv uuid;
+  v_cutoff smallint;
+  v_state text;
+begin
+  if tg_op <> 'INSERT' then
+    raise exception 'TRACE_GUARD: a quality score is immutable' using errcode = '42501';
+  end if;
+  select s.test_version_id, v.quality_cutoff, s.state into v_tv, v_cutoff, v_state
+  from public.sessions as s
+  join public.test_versions as v on v.org_id = s.org_id and v.id = s.test_version_id
+  where s.org_id = new.org_id and s.id = new.session_id;
+  if not found then
+    raise exception 'TRACE_GUARD: session not found' using errcode = '23503';
+  end if;
+  if v_state not in ('submitted', 'auto_submitted') then
+    raise exception 'TRACE_GUARD: only a submitted session is scored' using errcode = '42501';
+  end if;
+  if new.test_version_id is distinct from v_tv then
+    raise exception 'TRACE_GUARD: the score names another test version than the session' using errcode = '42501';
+  end if;
+  if new.quality_cutoff is distinct from v_cutoff then
+    raise exception 'TRACE_GUARD: the cutoff is not the pinned test version cutoff' using errcode = '42501';
+  end if;
+  return new;
+end
+$$;
+revoke execute on function private.quality_scores_pin_cutoff() from public, anon, authenticated, service_role;
+
+create or replace function private.integrity_results_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_rs uuid;
+  v_band uuid;
+  v_floor smallint;
+  v_state text;
+begin
+  if tg_op <> 'INSERT' then
+    raise exception 'TRACE_GUARD: an integrity result is immutable' using errcode = '42501';
+  end if;
+  select s.ruleset_version_id, r.band_rule_version_id, b.coverage_floor_permille, s.state
+    into v_rs, v_band, v_floor, v_state
+  from public.sessions as s
+  join public.ruleset_versions as r on r.org_id = s.org_id and r.id = s.ruleset_version_id
+  left join integrity.band_rule_versions as b on b.org_id = r.org_id and b.id = r.band_rule_version_id
+  where s.org_id = new.org_id and s.id = new.session_id;
+  if not found then
+    raise exception 'TRACE_GUARD: session not found' using errcode = '23503';
+  end if;
+  if v_state not in ('submitted', 'auto_submitted') then
+    raise exception 'TRACE_GUARD: only a submitted session is banded' using errcode = '42501';
+  end if;
+  -- A null id is left to the NOT NULL constraint (23502).
+  if (new.ruleset_version_id is not null and new.ruleset_version_id is distinct from v_rs)
+    or (new.band_rule_version_id is not null and new.band_rule_version_id is distinct from v_band) then
+    raise exception 'TRACE_GUARD: the result names another ruleset or rule table than the session'
+      using errcode = '42501';
+  end if;
+  -- The coverage floor is the rule table's, so "never Clear on thin coverage" cannot be bypassed with a supplied floor
+  -- (rule 3; DB review m3 m-2). An out-of-range value is left to the CHECK (23514).
+  if new.coverage_floor_permille between 0 and 1000 and new.coverage_floor_permille is distinct from v_floor then
+    raise exception 'TRACE_GUARD: the coverage floor is not the rule table''s' using errcode = '42501';
+  end if;
+  return new;
+end
+$$;
+revoke execute on function private.integrity_results_guard() from public, anon, authenticated, service_role;

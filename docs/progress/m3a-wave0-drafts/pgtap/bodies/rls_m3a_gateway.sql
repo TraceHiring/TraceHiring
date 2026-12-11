@@ -34,6 +34,33 @@ select is((select string_agg(a.attname || ':' || p.priv, ' ' order by p.priv, a.
 select is(has_table_privilege('trace_candidate', 'public.consents', 'SELECT') or has_table_privilege('trace_candidate', 'public.invitations', 'SELECT'), false, 'L7: both reads are column grants, so a new column is never readable by default');
 select is((select string_agg(p.polrelid::regclass || '.' || p.polname || ':' || p.polcmd::text, ' ' order by p.polrelid::regclass::text, p.polname) from pg_catalog.pg_policy as p where p.polroles @> array['trace_candidate'::regrole::oid]), 'consents.consents_insert_candidate:a consents.consents_select_candidate:r invitations.invitations_select_candidate:r invitations.invitations_update_candidate:w', 'policies: one per operation, four in all');
 select is((select count(*)::int from pg_catalog.pg_policy as p where p.polroles @> array['trace_candidate'::regrole::oid] and (array_length(p.polroles, 1) <> 1 or coalesce(pg_get_expr(p.polqual, p.polrelid), '') || coalesce(pg_get_expr(p.polwithcheck, p.polrelid), '') !~ 'cand_org_id.*cand_invitation_id.*cand_typ')), 0, 'policies: each is for trace_candidate alone and bound to the org, the invitation and the typ of the claims');
+-- pol(name): the two clauses of a policy, spaces collapsed, '-' for a missing one.
+create function pg_temp.pol(p_name text) returns text language sql stable as $f$
+  select string_agg(regexp_replace(coalesce(pg_get_expr(p.polqual, p.polrelid), '-') || ' | ' || coalesce(pg_get_expr(p.polwithcheck, p.polrelid), '-'), '\s+', ' ', 'g'), ' ; ')
+  from pg_catalog.pg_policy as p where p.polname = p_name
+$f$;
+select is(pg_temp.pol('consents_insert_candidate'), '- | ((org_id = ( SELECT private.cand_org_id() AS cand_org_id)) AND (invitation_id = ( SELECT private.cand_invitation_id() AS cand_invitation_id)) AND (( SELECT private.cand_typ() AS cand_typ) = ''lobby''::text))', 'DB-SR-2: consents_insert_candidate: a lobby token alone inserts');
+select is(pg_temp.pol('consents_select_candidate'), '((org_id = ( SELECT private.cand_org_id() AS cand_org_id)) AND (invitation_id = ( SELECT private.cand_invitation_id() AS cand_invitation_id)) AND (invitation_id IN ( SELECT i.id FROM invitations i)) AND (( SELECT private.cand_typ() AS cand_typ) = ANY (ARRAY[''lobby''::text, ''session''::text, ''portal''::text]))) | -', 'DB-SR-2: consents_select_candidate: the three typs, and an invitation its own policy shows');
+select is(pg_temp.pol('invitations_select_candidate'), '((org_id = ( SELECT private.cand_org_id() AS cand_org_id)) AND (id = ( SELECT private.cand_invitation_id() AS cand_invitation_id)) AND (candidate_id = ( SELECT private.cand_candidate_id() AS cand_candidate_id)) AND (( SELECT private.cand_typ() AS cand_typ) = ANY (ARRAY[''lobby''::text, ''session''::text, ''portal''::text]))) | -', 'DB-SR-2: invitations_select_candidate: the three typs');
+select is(pg_temp.pol('invitations_update_candidate'), '((org_id = ( SELECT private.cand_org_id() AS cand_org_id)) AND (id = ( SELECT private.cand_invitation_id() AS cand_invitation_id)) AND (candidate_id = ( SELECT private.cand_candidate_id() AS cand_candidate_id)) AND (( SELECT private.cand_typ() AS cand_typ) = ''lobby''::text)) | ((org_id = ( SELECT private.cand_org_id() AS cand_org_id)) AND (id = ( SELECT private.cand_invitation_id() AS cand_invitation_id)) AND (candidate_id = ( SELECT private.cand_candidate_id() AS cand_candidate_id)) AND (( SELECT private.cand_typ() AS cand_typ) = ''lobby''::text))', 'DB-SR-2: invitations_update_candidate: a lobby token alone updates');
+
+-- No temporary objects (DB-S-1): pg_temp comes first for TYPE names even under search_path = '', so a role that can make a
+-- domain there would run its own function inside every DEFINER function that names the type.
+select is((select coalesce(string_agg(r.rolname::text, ' ' order by r.rolname), 'none') from pg_catalog.pg_roles as r where (r.rolname like 'trace\_%' or r.rolname like '%\_login' or r.rolname in ('anon', 'authenticated', 'service_role', 'authenticator')) and has_database_privilege(r.oid, current_database(), 'TEMPORARY')), 'none', 'DB-S-1: no app role may create temporary objects');
+select is(has_database_privilege('public', current_database(), 'TEMPORARY'), false, 'DB-S-1: nor may PUBLIC');
+-- tmp(): what the current role gets for a temporary function, domain, type and table.
+create function pg_temp.tmp() returns text language sql as $f$
+  select string_agg(distinct left(pg_temp.try(q), 23), ' ; ') from unnest(array[
+    'create function pg_temp.m3a_probe(v pg_catalog.text) returns pg_catalog.bool language sql as ''select true''',
+    'create domain pg_temp.m3a_probe_text as pg_catalog.text', 'create type pg_temp.m3a_probe_row as (a int)',
+    'create temp table m3a_probe_table (a int)']) as q
+$f$;
+grant execute on function pg_temp.tmp() to public;
+select pg_temp.clraw('');
+select is(pg_temp.tmp(), '42501 permission denied', 'DB-S-1: trace_candidate creates no temporary function, domain, type or table');
+select pg_temp.api(pg_temp.id('A'));
+select is(pg_temp.tmp(), '42501 permission denied', 'DB-S-1: nor does trace_api');
+select pg_temp.op();
 
 -- ===== The claim readers: anything but a clean claim is null (DB-12) =====
 -- rd(claims text): org | invitation | candidate | typ, as trace_candidate reads those claims.
@@ -73,11 +100,11 @@ select is(pg_temp.rows_(pg_temp.claims('a8', 'lobby')), '1/1/1', 'S: a lobby tok
 select is(pg_temp.rows_(pg_temp.claims('a8', 'session')), '1/1/0', 'S: a session token reads its own invitation and consent');
 select is(pg_temp.rows_(pg_temp.claims('a8', 'portal')), '1/1/0', 'S: a portal token reads its own invitation and consent');
 select is((select string_agg(distinct pg_temp.rows_(pg_temp.claims('a8', 'lobby', o)), ' ; ') from unnest(array['{"typ": "admin"}', '{"typ": null}', '{"typ": "LOBBY"}', '{"typ": ["lobby"]}', '{"org_id": null}', '{"org_id": "A"}', '{"invitation_id": null}', '{"invitation_id": "1"}']::jsonb[]) as o), '0/0/0', 'S: a NULL or malformed typ, org or invitation reads nothing');
-select is(pg_temp.rows_(pg_temp.claims('a8', 'lobby', '{"candidate_id": null}')), '0/1/0', 'S: without the candidate id, no invitation and no lobby (the consent policy binds the org and the invitation)');
-select is(pg_temp.rows_(pg_temp.claims('a8', 'lobby', jsonb_build_object('candidate_id', (select candidate_id from public.invitations where id = pg_temp.id('a1'))))), '0/1/0', 'S: nor with another candidate''s id');
+select is(pg_temp.rows_(pg_temp.claims('a8', 'lobby', '{"candidate_id": null}')), '0/0/0', 'DB-R-4: without the candidate id, no invitation, no consent and no lobby');
+select is(pg_temp.rows_(pg_temp.claims('a8', 'lobby', jsonb_build_object('candidate_id', (select candidate_id from public.invitations where id = pg_temp.id('a1'))))), '0/0/0', 'DB-R-4: nor with another candidate''s id');
 select is((select string_agg(distinct pg_temp.rows_(c), ' ; ') from unnest(array['', '{', 'null', '[]', '{}', '"x"']) as c), '0/0/0', 'S: no claims or malformed claims read nothing, without an error');
 select is(pg_temp.rows_(pg_temp.claims('a1', 'lobby')), '1/0/1', 'S: another invitation''s token reads its own row only');
-select is(pg_temp.rows_(pg_temp.claims('a1', 'lobby', jsonb_build_object('invitation_id', pg_temp.id('a8')))), '0/1/0', 'S: cross-invitation: the invitation of another candidate is not readable');
+select is(pg_temp.rows_(pg_temp.claims('a1', 'lobby', jsonb_build_object('invitation_id', pg_temp.id('a8')))), '0/0/0', 'S: cross-invitation: neither the invitation nor the consent of another candidate is readable');
 select is(pg_temp.rows_(pg_temp.claims('a8', 'lobby', jsonb_build_object('org_id', pg_temp.id('B')))), '0/0/0', 'S: cross-org: org B in the claims reads nothing of org A');
 select is(pg_temp.rows_(pg_temp.claims('b1', 'lobby')), '1/0/1', 'S: an org B token reads its own row');
 select is(pg_temp.rows_(pg_temp.claims('b1', 'lobby', jsonb_build_object('invitation_id', pg_temp.id('a8')))), '0/0/0', 'S: cross-org: not an org A invitation');
@@ -262,17 +289,53 @@ select is((select string_agg(distinct pg_temp.dinvupd('w5', s), ' ; ') from unne
 select is(pg_temp.dinvupd('a8', 'session_id = gen_random_uuid(), session_grant_exp = now() + interval ''1 hour'''), '42501 TRACE_GUARD', 'DB-3: a D1 row takes no explicit grant from the candidate path');
 -- The api path is unchanged (A-17): consent, then the session id, then started.
 select pg_temp.consent('a7');
+create temp table rq as select pg_temp.csql('a7') || ' on conflict (org_id, invitation_id, event) do nothing' as q;
+grant select on rq to public;
 select is((select coalesce(session_id::text, 'null') from public.invitations where id = pg_temp.id('a7')), 'null', 'A-17: D1''s order still holds: the api mints after its own consent');
 select pg_temp.api(pg_temp.id('A'));
 select is(pg_temp.try(format('update public.invitations set session_id = gen_random_uuid() where id = %L', pg_temp.id('a7'))), 'OK 1', 'A-17: the api mints the session id');
 select is(pg_temp.try(format('update public.invitations set status = ''started'', started_at = now() where id = %L', pg_temp.id('a7'))), 'OK 1', 'A-17: and starts it');
 select is(pg_temp.try(format('update public.invitations set status = ''started'', started_at = now() where id = %L', pg_temp.id('a3'))), 'OK 1', 'A-18: the api starts an invitation the candidate path consented');
-select matches(pg_temp.try(pg_temp.csql('a7')), '^(OK 0|42501)', 'A-17: the api replay is still a no-op');
+select is(pg_temp.try((select q from rq)), 'OK 0', 'A-17: the api replay, as the api sends it, is still a no-op');
 select pg_temp.op();
 select is(pg_temp.cage('a3', true), 'OK 1', 'a started candidate''s repeated answer is a no-op');
 select matches(pg_temp.cage('a3', false), '^42501 TRACE_GUARD', 'and cannot change');
 select is(pg_temp.cconsent('a3'), 'OK 0', 'replay after the start: a no-op');
 select matches(pg_temp.dinvupd('a3', 'status = ''submitted'''), '^42501 TRACE_GUARD', 'DB2-3: the candidate path never submits');
+
+-- ===== Expiry (DB-S-4): a lobby token outlives neither its invitation nor its drive window =====
+-- x1..x3: D1 rows whose link expired a minute ago: no answer yet, an answer, a consent. Drives: dp ended an hour ago, dq
+-- exactly 60 s ago (the grant ends now), dr 59 s ago (one second of grant left); their invitations expire days later.
+insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, created_at, expires_at)
+  select v.org_id, v.test_id, v.id, 'm3a-x' || n || '@example.test', pg_temp.h('l-x' || n), true, now() - interval '1 day', now() - interval '1 minute'
+  from public.test_versions as v, generate_series(1, 3) as n where v.id = pg_temp.id('ta');
+insert into pg_temp.ids select 'x' || n, i.id from generate_series(1, 3) as n join public.invitations as i on i.link_token_hash = pg_temp.h('l-x' || n);
+insert into public.drives (id, org_id, test_id, default_test_version_id, name, mode, status, opens_at, deadline_at)
+  select d.id::uuid, v.org_id, v.test_id, v.id, 'Drive ' || d.k, 'open_window', 'scheduled', now() - interval '1 day', now() - d.ago
+  from public.test_versions as v, (values ('dp', '5a000000-0000-4000-8000-000000000011', interval '1 hour'),
+    ('dq', '5a000000-0000-4000-8000-000000000012', interval '60 seconds'),
+    ('dr', '5a000000-0000-4000-8000-000000000013', interval '59 seconds')) as d(k, id, ago) where v.id = pg_temp.id('ta');
+insert into pg_temp.ids values ('dp', '5a000000-0000-4000-8000-000000000011'), ('dq', '5a000000-0000-4000-8000-000000000012'), ('dr', '5a000000-0000-4000-8000-000000000013');
+select pg_temp.cand('cx' || n, pg_temp.id('A'), pg_temp.id('A1')) from generate_series(1, 4) as n;
+select pg_temp.dinv('y1', 'dp', null, 'cx1'), pg_temp.dinv('y2', 'dp', null, 'cx2'), pg_temp.dinv('y3', 'dq', null, 'cx3'), pg_temp.dinv('y4', 'dr', null, 'cx4');
+select pg_temp.otp(k) from unnest(array['x1', 'x2', 'x3', 'y1', 'y2', 'y3', 'y4']) as k;
+select pg_temp.api(pg_temp.id('A'));
+select is(pg_temp.try(format('update public.invitations set adult_self_declared = true where id in (%L, %L)', pg_temp.id('x2'), pg_temp.id('y2'))), 'OK 2', 'A-17: the api path of the age answer is unchanged (the api checks the expiry itself)');
+select pg_temp.op();
+select is((select count(*)::int from public.invitations where id in (pg_temp.id('y1'), pg_temp.id('y2'), pg_temp.id('y3'), pg_temp.id('y4')) and expires_at > now()), 4, 'setup: the drive invitations themselves have not expired');
+select is(pg_temp.cage('x1', true), '42501 TRACE_GUARD: the invitation is outside the claims', 'DB-S-4: an expired invitation takes no age answer');
+select is(pg_temp.cage('x1', false), '42501 TRACE_GUARD: the invitation is outside the claims', 'DB-S-4: in the same words, whatever the answer');
+select is(pg_temp.cage('y1', true), '42501 TRACE_GUARD: the invitation is outside the claims', 'DB-S-4: nor does one whose drive window has passed');
+select is(pg_temp.cage('y3', true), '42501 TRACE_GUARD: the invitation is outside the claims', 'DB-S-4: nor at the very second the grant ends');
+select is(pg_temp.cage('y4', true), 'OK 1', 'DB-S-4: one second before that it still does');
+select is(pg_temp.cage('x2', true), 'OK 1', 'DB-S-4: a repeated answer is still a no-op');
+select is(pg_temp.cconsent('x2'), '42501 TRACE_GUARD: consent is outside the claims', 'DB-S-4: an expired invitation takes no consent');
+select is(pg_temp.cconsent('y2'), '42501 TRACE_GUARD: consent is outside the claims', 'DB-S-4: nor does one whose drive window has passed');
+select pg_temp.consent('x3');
+select is(pg_temp.cconsent('x3'), 'OK 0', 'DB-S-4: a replayed consent is still a no-op');
+select is((select string_agg(d.k || ':' || coalesce(i.adult_self_declared::text, 'null') || ':' || coalesce(i.session_id::text, 'null') || ':' || (select count(*) from public.consents as c where c.invitation_id = i.id), ' ' order by d.k) from pg_temp.ids as d join public.invitations as i on i.id = d.v where d.k in ('x1', 'x2', 'x3', 'y1', 'y2', 'y3')), 'x1:null:null:0 x2:true:null:0 x3:true:null:1 y1:null:null:0 y2:true:null:0 y3:null:null:0', 'DB-S-4: nothing was written and no session id minted');
+select is(pg_temp.cconsent('y4'), 'OK 1', 'DB-S-4: a consent inside the window is taken');
+select is((select extract(epoch from session_grant_exp - now())::int from public.invitations where id = pg_temp.id('y4')), 1, 'DB-S-4: with the last second of the grant');
 
 -- ===== Candidate ids are random v4 (AT-M3a-23, (c) of §4.4) =====
 select is((select count(*)::int || '|' || count(distinct candidate_id)::int || '|' || count(*) filter (where candidate_id::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')::int from public.invitations where id in (select v from pg_temp.ids where k in ('a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7', 'a8', 'a9', 'b1', 'm1', 'm2', 'w1', 'w2', 'w3', 'w4', 'w5'))), '17|17|17', 'AT-M3a-23: every invitation has its own random v4 candidate id');
@@ -282,3 +345,11 @@ select is((select count(*)::int from public.invitations as i where i.id in (pg_t
 select is(pg_temp.try(format('select private.audit(p_org_id => %L, p_action => ''probe.candidate'', p_object_table => ''invitations'', p_object_id => %L, p_details => ''{}'', p_workspace_id => %L, p_actor_kind => ''candidate'', p_candidate_id => %L)', pg_temp.id('A'), pg_temp.id('a1'), pg_temp.id('A1'), '5c000000-0000-4000-8000-000000000001')), 'OK 1', 'audit: p_candidate_id by name');
 select is(pg_temp.try(format('select private.audit(%L, ''probe.candidate'', ''invitations'', %L, ''{}'', %L, ''system'')', pg_temp.id('A'), pg_temp.id('a1'), pg_temp.id('A1'))), 'OK 1', 'audit: the seven-argument calls still resolve');
 select is((select string_agg(actor_kind || ':' || coalesce(candidate_id::text, 'null'), ' ' order by actor_kind::text) from public.audit_log where action = 'probe.candidate'), 'candidate:5c000000-0000-4000-8000-000000000001 system:null', 'audit: the candidate id is stored, or null');
+
+-- ===== consent_grant_exp: a drive row without a window raises (§4.3, DB-SR-3) =====
+-- The guards never leave a scheduled-mode invitation without its slot, so this takes them off (last: rolled back with all).
+select pg_temp.op();
+set constraints all immediate;
+alter table public.invitations disable trigger user;
+update public.invitations set slot_id = null where id = pg_temp.id('w2');
+select is(pg_temp.val(format('select private.consent_grant_exp(%L, %L)::text', pg_temp.id('A'), pg_temp.id('w2'))), '42501 TRACE_GUARD: the invitation has no start window', 'DB-SR-3: a scheduled-mode invitation without a slot has no grant');

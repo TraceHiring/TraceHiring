@@ -80,6 +80,7 @@ select matches(pg_temp.dins('k1', 3, '{"ended_at": "2026-10-14 10:15:00.9+00", "
 select matches(pg_temp.dins('k1', 3, '{"ended_at": "2026-10-14 10:05:00+00", "seconds": 0}'), '^23514', 'CHECK: an outage ends after it starts');
 select matches(pg_temp.dins('k1', 3, '{"ended_at": "2026-10-14 10:04:00+00", "seconds": -60}'), '^23514', 'CHECK: an outage never ends before it starts');
 select matches(pg_temp.dins('k1', 3, '{"ended_by": "reviewer"}'), '^23514', 'CHECK: ended by a contact or a suspension');
+select matches(pg_temp.dins('k1', 3, '{"ended_by": "suspend"}'), '^23514', 'CHECK: an outage that ended in a suspension is never credited (DB-R-5)');
 select matches(pg_temp.dins('k1', 0), '^23514', 'CHECK: outages are numbered from 1');
 select matches(pg_temp.dins('k1', 3, '{"ended_at": null}'), '^23502', 'an open outage is never stored');
 select matches(pg_temp.dins('k1', 3, '{"credited": null}'), '^23502', 'credited is never null');

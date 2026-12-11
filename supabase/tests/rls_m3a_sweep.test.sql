@@ -744,7 +744,7 @@ select is(pg_temp.stages('q3'), 'none', 'a session submitted ten minutes ago is 
 -- A suspended session that becomes final in M3b is out of scope: in M3a nothing moves it (rls_m3a_sessions).
 select is(pg_temp.supd('p3', jsonb_build_object('mirror_seq', 2, 'state', 'suspended_awaiting_reschedule', 'suspended_at', now())), 'OK 1', 'setup: p3 is suspended by a progress mirror');
 select is(pg_temp.stages('p3'), 'none', 'DB-1: a session suspended today is listed for nothing');
-select is(pg_temp.supd('p1', '{"mirror_seq": 2, "chain_length": 3}'), 'OK 1', 'setup: a late progress mirror for p1');
+select is(pg_temp.supd('p1', '{"mirror_seq": 2, "chain_length": 3, "chain_head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}'), 'OK 1', 'setup: a late progress mirror for p1');
 select is(pg_temp.stages('p1'), 'session_mirror', 'a progress mirror that leaves the row in progress does not hide it from the replay');
 
 -- ===== Shape kept from D1 (rls_d1_sweep pins the ACL, the pinned search_path and the round-robin) =====
