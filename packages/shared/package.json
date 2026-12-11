@@ -19,6 +19,8 @@
     "./invite-email": "./src/invite-email.ts",
     "./signal-catalog": "./src/signal-catalog.ts",
     "./canonical-notice": "./src/canonical-notice.ts",
+    "./connectivity-policy": "./src/connectivity-policy.ts",
+    "./session-chain": "./src/session-chain.ts",
     "./jobs": "./src/jobs.ts"
   },
   "scripts": {
