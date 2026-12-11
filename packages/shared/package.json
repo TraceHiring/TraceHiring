@@ -21,6 +21,7 @@
     "./canonical-notice": "./src/canonical-notice.ts",
     "./connectivity-policy": "./src/connectivity-policy.ts",
     "./session-chain": "./src/session-chain.ts",
+    "./sha256-sync": "./src/sha256-sync.ts",
     "./jobs": "./src/jobs.ts"
   },
   "scripts": {
