@@ -19,6 +19,8 @@ import {
   BULK_SPEC,
   E2E_ENV,
   BULK_LIMIT_MS,
+  CHAOS_ENV_OFF,
+  CHAOS_GATE_SPECS,
   CHAOS_LIMIT_MS,
   CHAOS_PROJECT,
   CHAOS_REPORT,
@@ -32,9 +34,11 @@ import {
   buildEnv,
   chaosReportProblem,
   configPaths,
+  faultProxyProblem,
   main,
   playwrightRun,
   readStack,
+  runInherit,
   stackProcesses,
 } from '../e2e-local.mjs';
 import { JOBS_LOCAL_VARS, LOGIN_ROLES, dropLoginRolesSql } from '../lib/e2e-local-secrets.mjs';
@@ -99,6 +103,8 @@ function harness({
   // --pg-fault-proxy: what starting the proxy does (a throw is a failed start).
   proxyStart = () => {},
   proxyStopFails = false,
+  // What the proxy counted by the end of the run: by default a real outage.
+  proxyState = { mode: 'pass', live: 0, accepted: 4, refused: 6, dropped: 2 },
   // What scripts/e2e-local.mjs finds at e2e/test-results/m2-at01.json after Playwright (null: no file).
   measurement = (state) => ({
     mtimeMs: state.clock + 1,
@@ -229,7 +235,10 @@ function harness({
         host: '127.0.0.1',
         port: PROXY_PORT,
         controlUrl: PROXY_CONTROL,
-        state: () => ({ mode: 'pass', live: 0, accepted: 0, refused: 0, dropped: 0 }),
+        state: () => {
+          h.events.push('proxy state');
+          return proxyState;
+        },
         stop: async () => {
           h.proxy.stopped += 1;
           h.events.push('stop proxy');
@@ -871,6 +880,9 @@ describe('main', () => {
         'E2E_ORG_ID',
         'E2E_USER_PASSWORD',
         ...USERS.map((u) => `E2E_${u.key}_EMAIL`),
+        // Blanked, so an inherited value cannot turn the chaos project on (CH-SR-5).
+        'E2E_M3A_CHAOS',
+        'E2E_PG_FAULT_URL',
       ].sort(),
     );
     // No login URL, private key or HMAC key reaches the browser-test process.
@@ -1295,16 +1307,20 @@ describe('main', () => {
       mtimeMs: state.clock + 1,
       text: typeof body === 'string' ? body : JSON.stringify(body),
     });
-    const chaos = (over = {}) =>
-      harness({ argv, measurement: found(report(['expected'])), ...over });
+    const PG = 'm3a-chaos-postgres.spec.ts';
+    /** Both exit-gate specs ran and passed. */
+    const both = () => report(['expected'], ['expected', 'passed', PG]);
+    const chaos = (over = {}) => harness({ argv, measurement: found(both()), ...over });
 
     it('is off by default: no proxy, the direct database URL, no control URL', async () => {
       for (const args of [['--ci'], ['--ci', '--test-scheduled']]) {
         const h = harness({ argv: args });
         expect(await main(h.deps)).toBe(0);
         expect(h.proxyStarts).toEqual([]);
-        expect(h.pw.opts.env).not.toHaveProperty('E2E_PG_FAULT_URL');
-        expect(h.pw.opts.env).not.toHaveProperty('E2E_M3A_CHAOS');
+        // Set to nothing rather than left out: runInherit passes this shell's own environment on (CH-SR-5).
+        expect(h.pw.opts.env.E2E_PG_FAULT_URL).toBe('');
+        expect(h.pw.opts.env.E2E_M3A_CHAOS).toBe('');
+        expect(h.events).not.toContain('proxy state');
         expect(manifestOf(h)).not.toHaveProperty('pg_fault_proxy');
         const direct = new URL(h.deps.stackEnv().DB_URL).host;
         for (const file of [CONFIG.apiEnvFile, CONFIG.jobsDevVars]) {
@@ -1379,9 +1395,7 @@ describe('main', () => {
       });
       const plain = harness();
       await main(plain.deps);
-      expect(Object.keys(h.pw.opts.env).sort()).toEqual(
-        [...Object.keys(plain.pw.opts.env), 'E2E_M3A_CHAOS', 'E2E_PG_FAULT_URL'].sort(),
-      );
+      expect(Object.keys(h.pw.opts.env).sort()).toEqual(Object.keys(plain.pw.opts.env).sort());
       expect(playwrightRun(false, PROXY_CONTROL)).toEqual({
         args: ['test', '--project', CHAOS_PROJECT],
         env: { E2E_M3A_CHAOS: '1', E2E_PG_FAULT_URL: PROXY_CONTROL },
@@ -1471,7 +1485,7 @@ describe('main', () => {
       ['there is no report', () => null, /wrote no e2e\/test-results\/m3a-chaos\.json/],
       [
         'the report is older than the run',
-        () => ({ mtimeMs: -1, text: JSON.stringify(report(['expected'])) }),
+        () => ({ mtimeMs: -1, text: JSON.stringify(both()) }),
         /m3a-chaos\.json is older than this run/,
       ],
       ['the report is not JSON', found('{'), /no chaos spec ran/],
@@ -1479,8 +1493,44 @@ describe('main', () => {
       ['every chaos test was skipped', found(report(['skipped'])), /no chaos spec ran/],
       [
         'one chaos test was skipped',
-        found(report(['expected'], ['skipped', 'passed', 'm3a-chaos-postgres.spec.ts'])),
+        found(report(['expected'], ['skipped', 'passed', PG])),
         /1 chaos test was skipped/,
+      ],
+      // CH-SR-2: each of the two exit-gate files needs its own passed test.
+      [
+        'the Postgres spec is missing',
+        found(report(['expected'])),
+        /no test passed in m3a-chaos-postgres\.spec\.ts \(AT-M3a-13\)/,
+      ],
+      [
+        'the network spec is missing',
+        found(report(['expected', 'passed', PG])),
+        /no test passed in m3a-chaos-network\.spec\.ts \(AT-M3a-01\)/,
+      ],
+      [
+        'a third chaos spec passed in place of a gate spec',
+        found(report(['expected'], ['expected', 'passed', 'm3a-chaos-other.spec.ts'])),
+        /no test passed in m3a-chaos-postgres\.spec\.ts/,
+      ],
+      [
+        'every test of one gate spec was skipped',
+        found(report(['expected'], ['skipped', 'passed', PG], ['skipped', 'skipped', PG])),
+        /2 chaos tests were skipped/,
+      ],
+      [
+        'one gate spec passed only on a retry',
+        found(report(['expected'], ['flaky', 'passed', PG])),
+        /1 chaos test did not pass/,
+      ],
+      [
+        'one more test of a passed gate spec failed as expected',
+        found(report(['expected'], ['expected', 'passed', PG], ['expected', 'failed', PG])),
+        /1 chaos test did not pass/,
+      ],
+      [
+        'one more test of a passed gate spec failed',
+        found(report(['expected'], ['expected', 'passed', PG], ['unexpected', 'passed', PG])),
+        /1 chaos test did not pass/,
       ],
       [
         'only another spec ran',
@@ -1506,11 +1556,90 @@ describe('main', () => {
     });
 
     it('chaosReportProblem reads nested suites (describe blocks)', () => {
-      const inner = report(['expected']).suites[0];
-      const text = JSON.stringify({
-        suites: [{ file: inner.file, specs: [], suites: [{ ...inner, suites: [inner] }] }],
+      const [inner, other] = both().suites;
+      const nested = (...suites) =>
+        JSON.stringify({
+          suites: [{ file: inner.file, specs: [], suites: [{ ...inner, suites }] }],
+        });
+      expect(chaosReportProblem({ mtimeMs: 2, text: nested(inner, other) }, 1)).toBeNull();
+      expect(chaosReportProblem({ mtimeMs: 2, text: nested(inner) }, 1)).toMatch(/AT-M3a-13/);
+    });
+
+    it('names the two exit-gate specs of the M3a spec (CH-SR-2)', () => {
+      expect(CHAOS_GATE_SPECS).toEqual({
+        'm3a-chaos-network.spec.ts': 'AT-M3a-01',
+        'm3a-chaos-postgres.spec.ts': 'AT-M3a-13',
       });
-      expect(chaosReportProblem({ mtimeMs: 2, text }, 1)).toBeNull();
+    });
+
+    // CH-SR-1: a run in which the Workers never lost their database proves nothing about losing it.
+    const counted = (over) => ({
+      mode: 'pass',
+      live: 0,
+      accepted: 0,
+      refused: 0,
+      dropped: 0,
+      ...over,
+    });
+    const CUT = /the Postgres fault proxy never cut a connection/;
+    const UNUSED = /no Worker connected through the Postgres fault proxy/;
+    it.each([
+      ['nothing went through the proxy', counted({}), UNUSED],
+      ['connections went through and none was cut', counted({ accepted: 5 }), CUT],
+      ['connections were refused and none ever went through', counted({ refused: 5 }), UNUSED],
+    ])(
+      'fails when %s, even after a green Playwright and a full report',
+      async (_, state, message) => {
+        expect(faultProxyProblem(state)).toMatch(message);
+        const h = chaos({ proxyState: state });
+        expect(await main(h.deps)).toBe(1);
+        expect(h.lines.join('\n')).toMatch(message);
+        expect(manifestOf(h).result).toBe('fail');
+      },
+    );
+
+    it.each([
+      ['refused', counted({ accepted: 1, refused: 1 })],
+      ['dropped', counted({ accepted: 1, dropped: 1 })],
+      ['refused and dropped', counted({ accepted: 3, refused: 2, dropped: 1 })],
+    ])('passes when connections went through and some were %s', async (_, state) => {
+      expect(faultProxyProblem(state)).toBeNull();
+      expect(await main(chaos({ proxyState: state }).deps)).toBe(0);
+    });
+
+    it('reads what the proxy counted after Playwright and before the clean-up', async () => {
+      const h = chaos();
+      expect(await main(h.deps)).toBe(0);
+      const at = h.events.indexOf('proxy state');
+      expect(at).toBeGreaterThan(h.events.indexOf('playwright'));
+      expect(at).toBeLessThan(h.events.indexOf('stop recruiter'));
+      expect(at).toBeLessThan(h.events.indexOf('stop proxy'));
+    });
+
+    it('reports an uncut run with the other problems', async () => {
+      const h = chaos({ playwright: 1, proxyState: counted({}) });
+      expect(await main(h.deps)).toBe(1);
+      expect(h.lines.join('\n')).toMatch(/Playwright exited 1/);
+      expect(h.lines.join('\n')).toMatch(UNUSED);
+    });
+
+    // CH-SR-5: the blank value must reach the child over an inherited one.
+    it('an inherited chaos variable does not reach the child of a default run', async () => {
+      expect(CHAOS_ENV_OFF).toEqual({ E2E_M3A_CHAOS: '', E2E_PG_FAULT_URL: '' });
+      const names = Object.keys(CHAOS_ENV_OFF);
+      const before = names.map((name) => process.env[name]);
+      const probe = `process.exit(${JSON.stringify(names)}.some((n) => process.env[n]) ? 3 : 0)`;
+      const run = (env) => runInherit(process.execPath, ['-e', probe], { cwd: REPO, env });
+      try {
+        for (const name of names) process.env[name] = '1';
+        expect(await run({})).toBe(3);
+        expect(await run({ ...CHAOS_ENV_OFF })).toBe(0);
+      } finally {
+        names.forEach((name, i) => {
+          if (before[i] === undefined) delete process.env[name];
+          else process.env[name] = before[i];
+        });
+      }
     });
   });
 
