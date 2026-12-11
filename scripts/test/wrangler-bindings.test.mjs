@@ -108,7 +108,7 @@ const EXPECTED = {
       {
         queue: 'trace-session-mirror-<env>',
         max_batch_size: 10,
-        // M3a A-24: 15 retries (about 115 min of backoff), so a Postgres outage does not reach the DLQ.
+        // M3a A-24: 15 retries; Wave 1 (C3) adds the delay that spreads them over about 115 min.
         max_retries: 15,
         dead_letter_queue: 'trace-session-mirror-dlq-<env>',
       },

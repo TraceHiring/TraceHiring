@@ -76,7 +76,8 @@
           {
             "queue": "trace-session-mirror-dev",
             "max_batch_size": 10,
-            // M3a A-24: 15 retries with backoff (about 115 min), so a Postgres outage does not reach the DLQ.
+            // M3a A-24: 15 retries. The delay that spreads them over about 115 min, so that a Postgres outage does not
+            // reach the DLQ, comes with the progress handler (Wave 1, C3); until then they follow at once.
             "max_retries": 15,
             "dead_letter_queue": "trace-session-mirror-dlq-dev",
           },

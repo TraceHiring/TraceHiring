@@ -10,7 +10,7 @@ import { defineConfig } from 'vitest/config';
 //   changes, and wrangler can never deploy this pool. Buckets and the queue are miniflare's local, in-memory ones;
 //   no secret, no TRACE_ENV and no service binding (the DOs never call API). LINK_LIMITER (OPEN-13) is miniflare's local
 //   rate limiter at a small test limit (3 per 10 s), for link-limit.real.test.ts; unlike the others it is also bound in
-//   the deployed dev and staging blocks (300 per 10 s), never at the top level.
+//   the deployed dev and staging blocks (1,000 per 10 s), never at the top level.
 // no-error-reporter.test.ts runs in both pools and asserts each pool's exact binding set (security review F1).
 const wrangler = { configPath: './wrangler.jsonc' };
 const REAL_DO_TESTS = 'src/**/*.real.test.ts';
