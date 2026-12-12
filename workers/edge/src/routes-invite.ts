@@ -44,6 +44,7 @@ import type { Hono } from 'hono';
 import { z } from 'zod';
 import {
   capBody,
+  errorResponse,
   fail,
   handle,
   isEdgeError,
@@ -53,6 +54,7 @@ import {
   type EdgeContext,
   type EdgeEnv,
 } from './http.js';
+import { createLinkCache } from './link-cache.js';
 import { createLinkLimit } from './link-limit.js';
 import {
   loggerFor,
@@ -116,8 +118,21 @@ interface Lookup {
  * read-only peek of its SessionDO; a live session makes the edge ask api again with `sessionLive: true` and use that
  * answer as is. A failed peek is `unavailable` (fail closed). The second answer must name the same invitation.
  */
-const lookUp = async (c: EdgeContext, deps: RouteDeps, token: string): Promise<Lookup> => {
-  const first = await rpc(c, deps, 'inviteResolve', { token });
+const lookUp = async (
+  c: EdgeContext,
+  deps: RouteDeps,
+  token: string,
+  onFirstInvalid?: () => Promise<void>,
+): Promise<Lookup> => {
+  let first: Resolved;
+  try {
+    first = await rpc(c, deps, 'inviteResolve', { token });
+  } catch (err) {
+    if (onFirstInvalid !== undefined && isEdgeError(err) && err.code === 'invalid_link') {
+      await onFirstInvalid();
+    }
+    throw err;
+  }
   if (first.schedule === undefined || first.schedule === null) return { found: first };
   const live = await sessionLive(c, first.invitationId);
   if (!live) return { found: first, sessionLive: false };
@@ -163,14 +178,17 @@ const liveField = (lookup: Lookup): { sessionLive?: boolean } =>
 
 export const mountInviteRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void => {
   const linkLimit = createLinkLimit(deps);
+  const linkCache = createLinkCache();
 
   app.post(
     '/v1/invite/resolve',
     capBody(LOBBY_BODY_LIMIT),
     handle(async (c) => {
       const { token } = await readJson(c, InviteResolveReq);
+      // A-21 b: a token api already called invalid is answered from the cache, before the limiter and api.
+      if (await linkCache.hit(token)) return errorResponse('invalid_link');
       await linkLimit(c, 'resolve');
-      const { found } = await lookUp(c, deps, token);
+      const { found } = await lookUp(c, deps, token, () => linkCache.storeInvalid(token));
       // Only the state and display data go back: no id, org or candidate key (rule 5).
       return sendJson(c, InviteResolveRes, {
         state: found.state,
