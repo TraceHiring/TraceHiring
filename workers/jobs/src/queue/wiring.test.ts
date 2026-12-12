@@ -28,7 +28,9 @@ const recorder = () => {
   const opened: { stage: StageDbName; orgId: string | null }[] = [];
   const open: OpenStage = (_env, stage, orgId) => {
     opened.push({ stage, orgId });
-    return Promise.reject(new Error('stop_before_sql'));
+    // A TypeError, our own bug, is never classed as a database outage (mirror/pipeline.ts isDbUnavailable), so the
+    // sentinel comes back as it is; an unknown plain Error from opening would rightly be db_unavailable.
+    return Promise.reject(new TypeError('stop_before_sql'));
   };
   return { opened, open };
 };
