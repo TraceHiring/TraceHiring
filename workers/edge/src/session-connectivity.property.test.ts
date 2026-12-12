@@ -99,7 +99,7 @@ const object = async (contacts: number[], end: number, alarms: boolean) => {
   h.clock.ms = end;
   await h.core.alarm();
   deadlines.push(metaOf(h).deadlineAt);
-  return { start, outcome: outcomeOf(metaOf(h)), deadlines, kv: h.kv };
+  return { start, outcome: outcomeOf(metaOf(h)), deadlines, outages: metaOf(h).conn.outages };
 };
 
 /** Gaps between contacts: mostly short, some just over the pause, some long; never a whole second (no ties). */
@@ -143,6 +143,14 @@ describe('connectivity determinism (AT-M3a-03 property)', () => {
           start + (DURATION_SECONDS + P.creditMaxSeconds) * 1000,
         );
         expect(model.deadlineAt).toBe(start + (DURATION_SECONDS + model.creditedSeconds) * 1000);
+        // The jobs consumer's invariant (session_disconnects CHECKs): every recorded outage ends after it began,
+        // its seconds are the floor of its length, and only a contact credits (a suspension never does).
+        for (const outage of [...request.outages, ...alarmed.outages]) {
+          expect(outage.to).toBeGreaterThan(outage.from);
+          expect(outage.seconds).toBe(Math.floor((outage.to - outage.from) / 1000));
+          expect(outage.seconds).toBeGreaterThanOrEqual(P.pauseAfterSeconds);
+          expect(outage.credited).toBe(outage.endedBy === 'contact');
+        }
         // Same inputs, same state.
         const again = await object(contacts, end, false);
         expect(again.outcome).toEqual(request.outcome);

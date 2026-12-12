@@ -184,6 +184,43 @@ describe('exactly one mirror message (AT-D27)', () => {
   });
 });
 
+describe('the final after progress mirrors (M3a §3.7)', () => {
+  it('once a progress mirror was sent the final always carries the authority block, counters and chain never lower', async () => {
+    const h = await coreHarness();
+    const { view } = await startCore(h);
+    // A credited outage and a re-login, so the progress mirror and the final both have something to count.
+    h.clock.ms += 5 * 60_000;
+    await startCore(h, { nonce: 'session-nonce-0002-abcdef' });
+    const progress = h.progress[h.progress.length - 1];
+    if (progress === undefined) throw new Error('no progress mirror sent');
+    h.clock.ms += 1000;
+    const attached = await h.core.attach({ ...AUTH, nonce: 'session-nonce-0002-abcdef' });
+    if (!attached.ok || attached.kind !== 'live') throw new Error('attach refused');
+    await h.core.submit(
+      { ...AUTH, nonce: 'session-nonce-0002-abcdef' },
+      { streamId: attached.view.streamId, finalSeq: 0 },
+    );
+    const final = SessionMirrorMessage.parse(h.queue.sent[0]);
+    const authority = final.authority;
+    if (authority === undefined) throw new Error('final without authority');
+    expect(final.mirrorSeq).toBeGreaterThan(progress.mirrorSeq);
+    for (const key of [
+      'creditedSeconds',
+      'creditedResumes',
+      'reloginCount',
+      'outageCount',
+      'chainLength',
+    ] as const) {
+      expect(authority[key]).toBeGreaterThanOrEqual(progress.authority[key]);
+    }
+    expect(authority).toMatchObject({ creditedSeconds: 300, creditedResumes: 1, reloginCount: 1 });
+    expect(authority.outages).toEqual([
+      expect.objectContaining({ seconds: 300, credited: true, endedBy: 'contact' }),
+    ]);
+    expect(view.streamId).not.toBe(attached.view.streamId);
+  });
+});
+
 describe('delivery retries (AT-D27)', () => {
   it('a queue failure leaves the mirror pending; the alarm retries after 5 s, 15 s, 60 s, then 5 min', async () => {
     const h = await coreHarness();
