@@ -21,25 +21,25 @@ const fakeCaches = () => {
   const entries = new Map<string, Stored>();
   const log: string[] = [];
   const state: { fail: 'none' | 'throw' | 'reject' } = { fail: 'none' };
-  const guard = (): Promise<void> => {
-    if (state.fail === 'throw') throw new Error('cache down');
-    if (state.fail === 'reject') return Promise.reject(new Error('cache down'));
-    return Promise.resolve();
-  };
   const cache = {
-    async match(request: Request): Promise<Response | undefined> {
+    // Not async: in 'throw' mode these throw synchronously, before any promise exists.
+    match(request: Request): Promise<Response | undefined> {
       log.push(`match:${request.url}`);
-      await guard();
+      if (state.fail === 'throw') throw new Error('cache down');
+      if (state.fail === 'reject') return Promise.reject(new Error('cache down'));
       const found = entries.get(request.url);
-      return found === undefined ? undefined : new Response(found.body);
+      return Promise.resolve(found === undefined ? undefined : new Response(found.body));
     },
-    async put(request: Request, response: Response): Promise<void> {
+    put(request: Request, response: Response): Promise<void> {
       log.push(`put:${request.url}`);
-      await guard();
-      entries.set(request.url, {
-        url: request.url,
-        cacheControl: response.headers.get('cache-control'),
-        body: await response.text(),
+      if (state.fail === 'throw') throw new Error('cache down');
+      if (state.fail === 'reject') return Promise.reject(new Error('cache down'));
+      return response.text().then((body) => {
+        entries.set(request.url, {
+          url: request.url,
+          cacheControl: response.headers.get('cache-control'),
+          body,
+        });
       });
     },
   };
