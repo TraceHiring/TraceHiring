@@ -2386,6 +2386,8 @@ export class SessionCore implements SessionApi {
     type Attempt = {
       sessionId: string;
       messages: { seq: number; message: SessionProgressMessage }[];
+      /** Pending seqs with no stored message (never expected): dropped, so they cannot hold the outbox. */
+      missing: number[];
       evidence: {
         seq: number;
         chain: string;
@@ -2410,10 +2412,13 @@ export class SessionCore implements SessionApi {
         ...meta,
         progress: { ...outbox, attempts: outbox.attempts + 1, leaseUntil: now + MIRROR_LEASE_MS },
       });
-      const messages = outbox.pending.flatMap((seq) => {
+      const messages: Attempt['messages'] = [];
+      const missing: number[] = [];
+      for (const seq of outbox.pending) {
         const message = this.#kv.get<SessionProgressMessage>(K.pmirror(seq));
-        return message === undefined ? [] : [{ seq, message }];
-      });
+        if (message === undefined) missing.push(seq);
+        else messages.push({ seq, message });
+      }
       const latest = this.#kv.get<SessionProgressMessage>(K.pmirror(meta.mirrorSeq));
       const evidence =
         suspended(meta) && meta.evidenceSeq < meta.mirrorSeq && latest !== undefined
@@ -2425,7 +2430,7 @@ export class SessionCore implements SessionApi {
               orgId: meta.orgId,
             }
           : null;
-      return { sessionId: meta.sessionId, messages, evidence };
+      return { sessionId: meta.sessionId, messages, missing, evidence };
     });
     if (taken === null) return;
     if ('gaveUp' in taken) {
@@ -2457,25 +2462,26 @@ export class SessionCore implements SessionApi {
       if (meta === undefined) return;
       const now = this.#now();
       const outbox = meta.progress;
-      const pending = outbox.pending.filter((seq) => !sent.includes(seq));
+      const pending = outbox.pending.filter(
+        (seq) => !sent.includes(seq) && !taken.missing.includes(seq),
+      );
       const evidenceSeq =
         written && taken.evidence !== null ? taken.evidence.seq : meta.evidenceSeq;
-      const done = pending.length === 0;
+      // Everything this attempt held went out: what is left was built meanwhile and goes at once, afresh.
+      const clean = sent.length === taken.messages.length && written === (taken.evidence !== null);
       this.#save({
         ...meta,
         evidenceSeq: Math.max(meta.evidenceSeq, evidenceSeq),
-        progress: done
-          ? EMPTY_OUTBOX
-          : {
-              pending,
-              attempts: outbox.attempts,
-              nextAt:
-                sent.length === taken.messages.length && written === (taken.evidence !== null)
-                  ? now
-                  : now + mirrorBackoffMs(outbox.attempts),
-              leaseUntil: null,
-              since: outbox.since,
-            },
+        progress:
+          pending.length === 0
+            ? EMPTY_OUTBOX
+            : {
+                pending,
+                attempts: clean ? 0 : outbox.attempts,
+                nextAt: clean ? now : now + mirrorBackoffMs(outbox.attempts),
+                leaseUntil: null,
+                since: clean ? now : outbox.since,
+              },
       });
     });
   }

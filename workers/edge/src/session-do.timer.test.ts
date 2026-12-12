@@ -332,3 +332,41 @@ describe('submit is idempotent (AT-D26)', () => {
     expect(out.ok && out.receipt.submittedAt).toBe(new Date(h.clock.ms).toISOString());
   });
 });
+
+describe('credited time moves the deadline and its alarm (AT-M3a-15 credit cases)', () => {
+  it('a 20-minute outage moves the deadline by its whole seconds; the auto-submit follows at the new deadline + 60 s', async () => {
+    const h = await coreHarness();
+    const { view } = await startCore(h);
+    h.clock.ms += 20 * 60_000 + 400;
+    const attached = await h.core.attach(AUTH);
+    if (!attached.ok || attached.kind !== 'live') throw new Error('attach refused');
+    const moved = Date.parse(view.deadlineAt) + 1200_000;
+    expect(attached.view.deadlineAt).toBe(new Date(moved).toISOString());
+    await keepAlive(h, attached.view.streamId, 1, moved);
+    expect(h.alarm.at).toBe(moved + GRACE_MS);
+    h.clock.ms = moved + GRACE_MS;
+    await h.core.alarm();
+    expect(meta(h).state).toBe('auto_submitted');
+    const message = SessionMirrorMessage.parse(h.queue.sent[0]);
+    expect(message.deadlineAt).toBe(new Date(moved).toISOString());
+    expect(message.authority).toMatchObject({ creditedSeconds: 1200, creditedResumes: 1 });
+  });
+
+  it('events are accepted up to the moved deadline + 60 s and closed one millisecond later', async () => {
+    const h = await coreHarness();
+    const { view } = await startCore(h);
+    h.clock.ms += 5 * 60_000;
+    const attached = await h.core.attach(AUTH);
+    if (!attached.ok || attached.kind !== 'live') throw new Error('attach refused');
+    const moved = Date.parse(view.deadlineAt) + 300_000;
+    const seq = await keepAlive(h, attached.view.streamId, 1, moved + GRACE_MS);
+    const streamId = attached.view.streamId;
+    expect(
+      await h.core.events(AUTH, { streamId, events: [heartbeat(seq, seq * 100)] }),
+    ).toMatchObject({ ok: true, deadlineAt: new Date(moved).toISOString() });
+    h.clock.ms += 1;
+    expect(
+      await h.core.events(AUTH, { streamId, events: [heartbeat(seq + 1, seq * 100 + 100)] }),
+    ).toEqual({ ok: false, error: 'closed' });
+  });
+});

@@ -80,3 +80,23 @@ describe('package v2 storage (R5-9)', () => {
     expect([...h2.kv.map.keys()]).toEqual([]);
   });
 });
+
+describe('the package is immutable per published version (AT-M3a-26, edge half)', () => {
+  it('bytes that changed after publish (their sha256 no longer the grant one) are refused unavailable, pkg hash', async () => {
+    const h = await coreHarness(makePackageV2());
+    const published = h.sha256;
+    // The object under the same key now holds other bytes: a changed package, never served.
+    await h.packages.bucket.put(
+      startInput(published).packageKey,
+      new TextEncoder().encode(
+        JSON.stringify({ ...makePackageV2(), title: '[synthetic] changed' }),
+      ),
+    );
+    expect(await h.core.start(startInput(published))).toEqual({
+      ok: false,
+      error: 'unavailable',
+      pkg: 'hash',
+    });
+    expect([...h.kv.map.keys()]).toEqual([]);
+  });
+});
