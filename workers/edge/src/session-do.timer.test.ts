@@ -3,6 +3,11 @@
 // events are accepted up to the grace boundary and answer 410 `closed` after it; nothing the client sends moves the
 // deadline; submit is idempotent and a repeat returns the same receipt. The logic runs on SessionCore over fakes; the
 // routes run through the real app.
+//
+// M3a (specs/m3a-session-authority.md A-2, A-3, A-31; AT-M3a-15): a silence over 120 s is now an outage that pauses
+// the timer, so these cases keep the session in contact (a heartbeat at least every 100 s) wherever they move the clock
+// to test the deadline itself; a silent session is suspended at S rather than auto-submitted (session-do.pause.test.ts),
+// and right after start the alarm is at S + 1 ms. Credit cases are at the end.
 import { SessionMirrorMessage } from '@trace/shared/contracts/candidate';
 import { describe, expect, it } from 'vitest';
 import { GRACE_MS } from './session-core.js';
@@ -10,8 +15,12 @@ import {
   AUTH,
   coreHarness,
   DURATION_SECONDS,
+  finalsOf,
   heartbeat,
+  keepAlive,
+  keepAliveHttp,
   postEvents,
+  suspendAlarm,
   sessionHarness,
   startCore,
   startInput,
@@ -37,13 +46,14 @@ describe('started_at is set once from the DO clock (AT-D26)', () => {
     expect(startedAt).toBe(new Date(t0).toISOString());
     expect(view.startedAt).toBe(startedAt);
     expect(view.deadlineAt).toBe(new Date(t0 + DURATION_MS).toISOString());
-    expect(h.alarm.at).toBe(t0 + DURATION_MS + GRACE_MS);
+    // A-31: if no contact ever came the session would be paused at the deadline, so the alarm is the suspension.
+    expect(h.alarm.at).toBe(suspendAlarm(t0));
   });
 
   it('a later start (resume) keeps started_at and the deadline, whatever the grant says', async () => {
     const h = await coreHarness();
     const first = await startCore(h);
-    h.clock.ms += 300_000;
+    await keepAlive(h, first.view.streamId, 1, h.clock.ms + 300_000);
     const again = await startCore(h, {
       nonce: 'session-nonce-0002-abcdef',
       grantStartedAt: new Date(h.clock.ms - 1000).toISOString(),
@@ -75,15 +85,20 @@ describe('the deadline alarm and the grace boundary (AT-D26, RT-5)', () => {
     const { view } = await startCore(h);
     const deadline = Date.parse(view.deadlineAt);
 
-    h.clock.ms = deadline + GRACE_MS;
+    const seq = await keepAlive(h, view.streamId, 1, deadline + GRACE_MS);
     expect(
-      await h.core.events(AUTH, { streamId: view.streamId, events: [heartbeat(1)] }),
+      await h.core.events(AUTH, { streamId: view.streamId, events: [heartbeat(seq, seq * 100)] }),
     ).toMatchObject({
       ok: true,
-      ackSeq: 1,
+      ackSeq: seq,
     });
     h.clock.ms += 1;
-    expect(await h.core.events(AUTH, { streamId: view.streamId, events: [heartbeat(2)] })).toEqual({
+    expect(
+      await h.core.events(AUTH, {
+        streamId: view.streamId,
+        events: [heartbeat(seq + 1, seq * 100 + 100)],
+      }),
+    ).toEqual({
       ok: false,
       error: 'closed',
     });
@@ -96,7 +111,7 @@ describe('the deadline alarm and the grace boundary (AT-D26, RT-5)', () => {
     const { view } = await startCore(h);
     const deadline = Date.parse(view.deadlineAt);
 
-    h.clock.ms = deadline;
+    const seq = await keepAlive(h, view.streamId, 1, deadline);
     expect(await h.core.item(AUTH, WRITTEN)).toMatchObject({
       ok: true,
       item: { position: WRITTEN },
@@ -110,16 +125,16 @@ describe('the deadline alarm and the grace boundary (AT-D26, RT-5)', () => {
     expect(
       await h.core.events(AUTH, {
         streamId: view.streamId,
-        events: [text(1, WRITTEN, 0, 0, 'late save')],
+        events: [text(seq, WRITTEN, 0, 0, 'late save', seq * 100)],
       }),
-    ).toMatchObject({ ok: true, ackSeq: 1 });
+    ).toMatchObject({ ok: true, ackSeq: seq });
     expect(meta(h).state).toBe('in_progress');
   });
 
   it('over HTTP an item read after the deadline is 410 closed', async () => {
     const h = await sessionHarness();
     const { token, view } = await h.startSession();
-    h.clock.ms = Date.parse(view.deadlineAt) + 1;
+    await keepAliveHttp(h, token, view.streamId, 1, Date.parse(view.deadlineAt) + 1);
     const res = await h.request('GET', `/v1/session/items/${WRITTEN}`, { token });
 
     expect(res.status).toBe(410);
@@ -129,7 +144,7 @@ describe('the deadline alarm and the grace boundary (AT-D26, RT-5)', () => {
   it('an alarm before deadline + 60 s changes nothing', async () => {
     const h = await coreHarness();
     const { view } = await startCore(h);
-    h.clock.ms = Date.parse(view.deadlineAt) + GRACE_MS - 1;
+    await keepAlive(h, view.streamId, 1, Date.parse(view.deadlineAt) + GRACE_MS - 1);
     await h.core.alarm();
 
     expect(meta(h).state).toBe('in_progress');
@@ -145,6 +160,8 @@ describe('the deadline alarm and the grace boundary (AT-D26, RT-5)', () => {
       streamId: view.streamId,
       events: [text(1, WRITTEN, 0, 0, 'saved')],
     });
+    // In contact until the deadline grace: the alarm there is the auto-submit (the session is not paused then).
+    await keepAlive(h, view.streamId, 2, Date.parse(view.deadlineAt));
 
     const alarmAt = h.alarm.at;
     if (alarmAt === null) throw new Error('no alarm');
@@ -164,12 +181,14 @@ describe('the deadline alarm and the grace boundary (AT-D26, RT-5)', () => {
   it('after the auto-submit, events answer 410 closed and attach shows the receipt (HTTP)', async () => {
     const h = await sessionHarness();
     const { token, view } = await h.startSession();
+    const seq = await keepAliveHttp(h, token, view.streamId, 1, Date.parse(view.deadlineAt));
     const fake = h.session.sessions.values().next().value;
     if (fake === undefined || fake.alarm.at === null) throw new Error('no session alarm');
+    expect(fake.alarm.at).toBe(Date.parse(view.deadlineAt) + GRACE_MS);
     h.clock.ms = fake.alarm.at;
     await fake.core.alarm();
 
-    const late = await postEvents(h, token, view.streamId, [heartbeat(1)]);
+    const late = await postEvents(h, token, view.streamId, [heartbeat(seq, seq * 100)]);
     expect(late.status).toBe(410);
     expect(await late.json()).toEqual({ error: 'closed' });
 
@@ -202,7 +221,7 @@ describe('the client cannot extend the time (AT-D26)', () => {
     });
     expect(ack).toMatchObject({ ok: true, deadlineAt });
 
-    h.clock.ms += 600_000;
+    await keepAlive(h, view.streamId, 2, h.clock.ms + 600_000);
     const resumed = await startCore(h, { nonce: 'session-nonce-0003-abcdef' });
     expect(resumed.view.deadlineAt).toBe(deadlineAt);
     const resumedAuth = { ...AUTH, nonce: 'session-nonce-0003-abcdef' };
@@ -210,8 +229,9 @@ describe('the client cannot extend the time (AT-D26)', () => {
     const attached = await h.core.attach(resumedAuth);
     expect(attached.ok && attached.view.deadlineAt).toBe(deadlineAt);
 
-    h.clock.ms = Date.parse(deadlineAt) + GRACE_MS + 5_000;
-    const streamId = attached.ok ? attached.view.streamId : '';
+    const streamId = attached.ok && attached.kind === 'live' ? attached.view.streamId : '';
+    await keepAlive(h, streamId, 1, Date.parse(deadlineAt) + GRACE_MS, resumedAuth);
+    h.clock.ms += 5_000;
     expect(await h.core.events(resumedAuth, { streamId, events: [heartbeat(1, 0)] })).toEqual({
       ok: false,
       error: 'closed',
@@ -225,7 +245,7 @@ describe('the client cannot extend the time (AT-D26)', () => {
   it('a start after deadline + 60 s answers the receipt, never a new timer', async () => {
     const h = await coreHarness();
     const { view } = await startCore(h);
-    h.clock.ms = Date.parse(view.deadlineAt) + GRACE_MS + 1;
+    await keepAlive(h, view.streamId, 1, Date.parse(view.deadlineAt) + GRACE_MS + 1);
     const out = await h.core.start({
       ...startInput(h.sha256),
       nonce: 'session-nonce-0004-abcdef',
@@ -298,14 +318,14 @@ describe('submit is idempotent (AT-D26)', () => {
     expect(await again.json()).toEqual(receipt);
     const after = await postEvents(h, token, view.streamId, [heartbeat(2)]);
     expect(after.status).toBe(410);
-    expect(h.queue.sent).toHaveLength(1);
+    expect(finalsOf(h.queue.sent)).toHaveLength(1);
   });
 
   it('a submit after the grace (alarm not yet run) is the auto-submit, with the same receipt', async () => {
     const h = await coreHarness();
     const { view } = await startCore(h);
-    h.clock.ms = Date.parse(view.deadlineAt) + GRACE_MS + 10;
-    const out = await h.core.submit(AUTH, { streamId: view.streamId, finalSeq: 0 });
+    const seq = await keepAlive(h, view.streamId, 1, Date.parse(view.deadlineAt) + GRACE_MS + 10);
+    const out = await h.core.submit(AUTH, { streamId: view.streamId, finalSeq: seq - 1 });
 
     expect(out.ok).toBe(true);
     expect(meta(h).state).toBe('auto_submitted');

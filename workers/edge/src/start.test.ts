@@ -22,6 +22,7 @@ import {
   WRITTEN,
   installPackage,
   type SessionRouteHarness,
+  finalsOf,
 } from './session.test-helpers.js';
 import { sha256HexBytes } from './encoding.js';
 import { testJpeg } from './edge.test-helpers.js';
@@ -324,8 +325,12 @@ describe('GET /v1/session/items/:pos', () => {
       prompt: 'Synthetic question two.',
       maxChars: 10_000,
       servedAt,
+      // M3a A-11: the position's serve nonce, the same on every serve.
+      nonce: expect.stringMatching(/^[A-Za-z0-9_-]{22}$/),
     });
-    expect(((await second.json()) as { servedAt: string }).servedAt).toBe(servedAt);
+    const again = (await second.json()) as { servedAt: string; nonce: string };
+    expect(again.servedAt).toBe(servedAt);
+    expect(again.nonce).toBe(item.nonce);
   });
 
   it.each(['0', '4', 'abc', '1e2', '-1'])('refuses position %s with 400', async (pos) => {
@@ -563,7 +568,7 @@ describe('session start pins the photo from the working key (SEC-1 residual)', (
       json: { streamId: resumed.view.streamId, finalSeq: 0 },
     });
     expect(submitted.status).toBe(200);
-    expect(SessionMirrorMessage.parse(h.queue.sent[0]).photo).toEqual({
+    expect(SessionMirrorMessage.parse(finalsOf(h.queue.sent)[0]).photo).toEqual({
       key: PHOTO_KEY,
       sha256: s1,
       bytes: p1.length,

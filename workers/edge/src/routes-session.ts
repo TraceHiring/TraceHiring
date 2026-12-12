@@ -18,7 +18,15 @@
 //
 // `attach`, `items/:pos`, `events`, `submit` (session token): verified at the edge, then the invitation's SessionDO
 // (the id from verified claims only) checks the token's nonce. Ids in the URL, query or body are never used.
+//
+// M3a (specs/m3a-session-authority.md §3, §6.1): `start` passes the operator amnesty (`RELOGIN_AMNESTY_UNTIL`, per
+// request) and the grant's `iat`; a suspended session's start answers the suspended member (the tail grant inside its
+// tail window) and still calls `sessionStarted` (W1-5); start and attach return the buffer key beside the view; an
+// events batch may carry an older stream's tail (`origin`, A-13); `POST /v1/session/buffer-key` escrows the browser's
+// buffer key (A-12). The buffer key, nonces and answer text are never logged.
 import {
+  BufferKeyReq,
+  BufferKeyRes,
   EventBatchAck,
   EventBatchReq,
   ItemGetQuery,
@@ -40,6 +48,7 @@ import {
   EVENTS_BODY_LIMIT,
   fail,
   failOutOfOrder,
+  failStreamClosed,
   handle,
   LOBBY_BODY_LIMIT,
   PHOTO_BODY_LIMIT,
@@ -61,7 +70,15 @@ import {
   type RouteDeps,
 } from './route-support.js';
 import { mountItemMediaRoute } from './item-media.js';
-import type { PhotoRef, Refusal, SessionApi, SessionAuth, View, ViewV2 } from './session-core.js';
+import type {
+  PhotoRef,
+  Refusal,
+  SessionApi,
+  SessionAuth,
+  SuspendedView,
+  View,
+  ViewV2,
+} from './session-core.js';
 import { verifyCandidateToken } from './token.js';
 
 /** Answers a refusal of the SessionDO with its constant code (409 with `ackSeq`, 429 with `Retry-After`). */
@@ -69,10 +86,22 @@ const refuseSession = (result: Refusal): never => {
   if (result.error === 'out_of_order') {
     return failOutOfOrder(result.ackSeq ?? 0, result.refusedSeqs);
   }
+  if (result.error === 'stream_closed') return failStreamClosed(result.ackSeq ?? 0);
   return fail(result.error, result.retryAfterSeconds);
 };
 
-const isV2 = (view: View | ViewV2): view is ViewV2 => 'v' in view && view.v === 2;
+const isV2 = <V extends View | ViewV2 | SuspendedView>(view: V): view is Extract<V, { v: 2 }> =>
+  'v' in view && view.v === 2;
+
+/**
+ * M3a A-5, A-20 (R3 SR2-5): an operator amnesty is in force while the request's time (seconds) is before
+ * `RELOGIN_AMNESTY_UNTIL`. Empty, `0` or anything that is not a positive integer means off.
+ */
+export const amnestyAt = (until: string | undefined, nowSeconds: number): boolean => {
+  if (until === undefined || !/^[0-9]{1,12}$/.test(until)) return false;
+  const end = Number(until);
+  return end > 0 && nowSeconds < end;
+};
 
 interface SessionRequest {
   claims: CandidateTokenClaims;
@@ -243,6 +272,8 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
           photoSkippedReason: 'skippedReason' in body.photo ? body.photo.skippedReason : null,
           // M2 R5-63: a drive row's first-start window; the object re-checks it only when it creates the session.
           sw,
+          amnesty: amnestyAt(c.env.RELOGIN_AMNESTY_UNTIL, nowSec(deps)),
+          grantIat: granted.iat,
         }),
       );
       if (!started.ok) {
@@ -276,15 +307,35 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
         return sendJson(c, SessionStartRes, { state: 'submitted', receipt: started.receipt });
       }
       const expiresAt = new Date(granted.exp * 1000).toISOString();
+      if (started.kind === 'suspended') {
+        // §3.3: the tail grant (this token, usable for carry and buffer-key only) inside the tail window; no view.
+        return sendJson(c, SessionStartRes, {
+          state: 'suspended_awaiting_reschedule',
+          tail: started.tail
+            ? {
+                sessionToken: grant.sessionToken,
+                expiresAt,
+                ...(started.bufferKey === undefined ? {} : { bufferKey: started.bufferKey }),
+              }
+            : null,
+        });
+      }
       const view = started.view;
+      const key = started.bufferKey === undefined ? {} : { bufferKey: started.bufferKey };
       if (isV2(view)) {
         return sendJson(c, SessionStartResV2, {
           sessionToken: grant.sessionToken,
           expiresAt,
           view,
+          ...key,
         });
       }
-      return sendJson(c, SessionStartRes, { sessionToken: grant.sessionToken, expiresAt, view });
+      return sendJson(c, SessionStartRes, {
+        sessionToken: grant.sessionToken,
+        expiresAt,
+        view,
+        ...key,
+      });
     }),
   );
 
@@ -296,8 +347,9 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
       const out = await otpCall(() => session.attach(auth));
       if (!out.ok) return refuseSession(out);
       const view = out.view;
-      if (isV2(view)) return sendJson(c, SessionAttachResV2, { view });
-      return sendJson(c, SessionAttachRes, { view });
+      const key = out.bufferKey === undefined ? {} : { bufferKey: out.bufferKey };
+      if (isV2(view)) return sendJson(c, SessionAttachResV2, { view, ...key });
+      return sendJson(c, SessionAttachRes, { view, ...key });
     }),
   );
 
@@ -325,16 +377,15 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
     handle(async (c) => {
       const { session, auth } = await sessionAuth(c, deps);
       const batch = await readJson(c, EventBatchReq);
-      // M3a W1 (C1) applies a carry (A-13). Until then it is refused as it was before the contract knew `origin`:
-      // ignored, another stream's edits would be applied as the active stream's own.
-      if (batch.origin !== undefined) return fail('bad_request');
       const out = await otpCall(() => session.events(auth, batch));
       if (!out.ok) return refuseSession(out);
       return sendJson(c, EventBatchAck, {
         ackSeq: out.ackSeq,
+        ackStreamId: out.ackStreamId,
         serverNow: out.serverNow,
         deadlineAt: out.deadlineAt,
         state: out.state,
+        connectivity: out.connectivity,
         ...(out.refusedSeqs === undefined ? {} : { refusedSeqs: out.refusedSeqs }),
       });
     }),
@@ -349,6 +400,19 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
       const out = await otpCall(() => session.submit(auth, request));
       if (!out.ok) return refuseSession(out);
       return sendJson(c, Receipt, out.receipt);
+    }),
+  );
+
+  // M3a A-12, §3.6: the browser's buffer key, set once; the answer is always the stored key (never logged).
+  app.post(
+    '/v1/session/buffer-key',
+    capBody(LOBBY_BODY_LIMIT),
+    handle(async (c) => {
+      const { session, auth } = await sessionAuth(c, deps);
+      const body = await readJson(c, BufferKeyReq);
+      const out = await otpCall(() => session.bufferKey(auth, body.key));
+      if (!out.ok) return refuseSession(out);
+      return sendJson(c, BufferKeyRes, { key: out.key });
     }),
   );
 

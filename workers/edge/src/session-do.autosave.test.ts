@@ -226,7 +226,7 @@ describe('SessionDO events: dedupe, high-water, gaps, streams (AT-D24)', () => {
     await send(h, view.streamId, [heartbeat(1), text(2, WRITTEN, 0, 0, 'draft'), heartbeat(3)]);
 
     const attached = await h.core.attach(AUTH);
-    if (!attached.ok) throw new Error('attach refused');
+    if (!attached.ok || attached.kind !== 'live') throw new Error('attach refused');
     const stream2 = attached.view.streamId;
     expect(stream2).not.toBe(view.streamId);
     // seq restarts at 1 on the new stream; the paste is not a duplicate of stream 1's seq 1.
@@ -476,7 +476,7 @@ describe('final answer = replay of every edit in gseq order (AT-D25)', () => {
           if (step.attach) {
             h.clock.ms += 11_000; // attach is limited to 6 per minute
             const attached = await h.core.attach(AUTH);
-            if (!attached.ok) throw new Error('attach refused');
+            if (!attached.ok || attached.kind !== 'live') throw new Error('attach refused');
             streamId = attached.view.streamId;
             seq = 0;
             sent = [];

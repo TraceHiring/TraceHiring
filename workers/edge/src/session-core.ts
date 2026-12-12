@@ -13,7 +13,16 @@
 // Storage is the object's synchronous SQLite-backed KV. Every request does its async hashing first and then reads,
 // decides and writes in one synchronous block (inside `transaction`), so requests cannot interleave a read and a
 // write. Nothing here logs a token, nonce, answer text, event payload or bytes: the logger gets ids and counts only.
+//
+// M3a (specs/m3a-session-authority.md §3): the object is the session authority. Every request whose token is live is a
+// contact (A-1); a silence over 120 s is an outage whose whole length is credited within the pinned policy's caps
+// (A-2, A-3, whole seconds §1.8), or the session is suspended for a recruiter (A-4, A-31; never an outcome, rule 2).
+// An outage retires every older stream (A-7): its unacknowledged tail arrives by origin carry (A-13) inside a window.
+// Each served position gets a serve nonce (A-11); every stored batch and server transition is linked into a hash
+// chain in the same transaction (A-10); the browser's buffer key is held set-once (A-12); progress mirrors go out at
+// start, section close, suspension and after tails (A-14). Every connectivity counter is context only (rule 3, A-8).
 import { drawSeed } from '@trace/item-delivery';
+import type { ChainTransitionData } from '@trace/shared/session-chain';
 import {
   checkMirrorV2,
   SessionMirrorMessage,
@@ -21,18 +30,45 @@ import {
   TestPackageV2,
   type CandidateErrorCode,
   type ClientEvent,
+  type MirrorQueueMessage,
   type PhotoSkippedReason,
   type Receipt,
   type ServedItem,
   type ServedItemV2,
   type SessionPeekRes,
+  type SessionProgressMessage,
   type SessionState,
   type SessionView,
   type SessionViewV2,
+  type SuspendedSessionView,
+  type SuspendedSessionViewV2,
 } from '@trace/shared/contracts/candidate';
 import type { Logger } from '@trace/shared/log';
 import type { z } from 'zod';
-import { constantTimeEqual, sha256Hex, sha256HexBytes, utf8 } from './encoding.js';
+import { constantTimeEqual, randomBase64Url, sha256Hex, sha256HexBytes, utf8 } from './encoding.js';
+import { progressMessage, authorityOf, type ProgressKind } from './mirror-progress.js';
+import {
+  chainNdjson,
+  chainStart,
+  leavesOf,
+  linkBatch,
+  linkTransition,
+  type ChainHead,
+} from './session-chain-do.js';
+import {
+  applyCredit,
+  applySuspend,
+  contactAt,
+  CURRENT_POLICY,
+  initialConn,
+  isPaused,
+  pauseAt,
+  policyOf,
+  settleAt,
+  suspendAt,
+  withTail,
+  type Conn,
+} from './session-connectivity.js';
 import type { SyncKvLike } from './otp-core.js';
 import {
   applyAnswer,
@@ -107,7 +143,12 @@ export const SESSION_LIMITS = {
   submit: { n: 6, windowMs: 60_000 },
   // M1 R5-10: item images, at most 4 per served item (ServedItemV2.media).
   media: { n: 240, windowMs: 60_000 },
+  // M3a A-12: the buffer key is set once; a few posts a minute cover a reload and a second device.
+  bufferKey: { n: 6, windowMs: 60_000 },
 } as const;
+
+/** M3a A-14: a suspended session's tail batches send at most one progress mirror a minute. */
+export const TAIL_MIRROR_EVERY_MS = 60_000;
 type LimitBucket = keyof typeof SESSION_LIMITS;
 
 /** The slice of `ctx.storage.kv` this logic uses: the OTP slice plus an ordered prefix listing. */
@@ -130,6 +171,11 @@ export interface MirrorTransport {
   send(message: SessionMirrorMessage): Promise<void>;
 }
 
+/** The mirror queue for every message kind (M3a §5 `MirrorQueueMessage`): progress mirrors go out on it too. */
+export interface MirrorQueueTransport {
+  send(message: MirrorQueueMessage): Promise<void>;
+}
+
 /** The object's single alarm slot. */
 export interface AlarmSlot {
   set(atMs: number): Promise<void> | void;
@@ -149,6 +195,13 @@ export interface SessionCoreDeps {
   now?: () => number;
   /** A new v4 uuid (stream ids). */
   newId?: () => string;
+  /**
+   * M3a A-14: where progress mirrors go. Default: `mirror`, the same queue (every production transport takes any
+   * `MirrorQueueMessage`; SessionDO passes it explicitly).
+   */
+  progress?: MirrorQueueTransport;
+  /** M3a A-11: a new serve nonce (128 random bits, 22 base64url characters). */
+  newNonce?: () => string;
 }
 
 export type PhotoRef = { key: string; sha256: string; bytes: number };
@@ -176,7 +229,20 @@ export interface StartInput {
    * The object re-checks it by its own clock only when it creates the session.
    */
   sw?: { nb: string; na: string } | null;
+  /**
+   * M3a A-5, A-20: an operator amnesty is in force (`RELOGIN_AMNESTY_UNTIL`, computed per request by the route): a
+   * re-login then consumes no credited resume and is counted in `amnestyRelogins`.
+   */
+  amnesty: boolean;
+  /**
+   * M3a A-9, R3 SEC-12: the session token's `iat` (epoch seconds). When the object creates the session it refuses
+   * (`unavailable`, retried with a fresh grant) if `started_at - grantIat > 60 s`, so the token outlives the deadline.
+   */
+  grantIat?: number;
 }
+
+/** A-9's δ: the most a first start may lag the grant that minted its token. */
+export const START_GRANT_SKEW_MS = 60_000;
 
 /** What `canStart` reads from a grant: the same two fields `start` uses for its first-start window check. */
 export type StartWindowCheck = Pick<StartInput, 'sw' | 'grantStartedAt'>;
@@ -202,12 +268,44 @@ export type Refusal = {
 
 export type View = z.input<typeof SessionView>;
 export type ViewV2 = z.input<typeof SessionViewV2>;
+/** M3a §3.4: what attach shows of a suspended session: no stream, items, answers or receipt. */
+export type SuspendedView = SuspendedSessionView | SuspendedSessionViewV2;
 
 export type StartResult =
-  | { ok: true; kind: 'live'; startedAt: string; photoSha256: string | null; view: View | ViewV2 }
+  | {
+      ok: true;
+      kind: 'live';
+      startedAt: string;
+      photoSha256: string | null;
+      view: View | ViewV2;
+      /** M3a A-12: the escrowed buffer key, beside the view (never inside it). */
+      bufferKey?: string;
+    }
   | { ok: true; kind: 'submitted'; startedAt: string; photoSha256: string | null; receipt: Receipt }
+  /**
+   * M3a §3.3: the session is suspended. `tail`: inside its tail window, the new token's nonce was accepted for carry
+   * and buffer-key only (the route returns the token as the tail grant); after it, no token.
+   */
+  | {
+      ok: true;
+      kind: 'suspended';
+      startedAt: string;
+      photoSha256: string | null;
+      tail: boolean;
+      bufferKey?: string;
+    }
   | Refusal;
-export type AttachResult = { ok: true; view: View | ViewV2 } | Refusal;
+export type AttachResult =
+  | { ok: true; kind: 'live'; view: View | ViewV2; bufferKey?: string }
+  | { ok: true; kind: 'suspended'; view: SuspendedView; bufferKey?: string }
+  | Refusal;
+export type BufferKeyResult = { ok: true; key: string } | Refusal;
+/** An events batch as the route passes it (`origin`: an origin carry, A-13). */
+export interface EventBatch {
+  streamId: string;
+  events: ClientEvent[];
+  origin?: { streamId: string } | undefined;
+}
 /** A v1 session answers `item` (ServedItem); a package v2 session answers `v2` (ServedItemV2). */
 export type ItemResult =
   | { ok: true; item: z.input<typeof ServedItem> }
@@ -217,10 +315,14 @@ export type EventsResult =
   | {
       ok: true;
       ackSeq: number;
+      /** M3a A-13: the stream `ackSeq` counts (the origin of a carry). */
+      ackStreamId: string;
       serverNow: string;
       deadlineAt: string;
       state: SessionState;
-      /** Seqs of this batch acknowledged but refused for navigation (R5-20); absent when there are none. */
+      /** M3a §5: the credit so far (the moved deadline is `deadlineAt`). */
+      connectivity: { creditedSeconds: number; creditedResumes: number };
+      /** Seqs of answers of this batch acknowledged but refused (R5-20, M3a A-7, A-11, A-13; W1-6). */
       refusedSeqs?: number[];
     }
   | Refusal;
@@ -237,12 +339,11 @@ export interface SessionApi {
   start(input: StartInput): Promise<StartResult>;
   attach(auth: SessionAuth): Promise<AttachResult>;
   item(auth: SessionAuth, position: number, afterSeq?: number): Promise<ItemResult>;
-  events(
-    auth: SessionAuth,
-    batch: { streamId: string; events: ClientEvent[] },
-  ): Promise<EventsResult>;
+  events(auth: SessionAuth, batch: EventBatch): Promise<EventsResult>;
   submit(auth: SessionAuth, request: { streamId: string; finalSeq: number }): Promise<SubmitResult>;
   media(auth: SessionAuth, hash: string): Promise<MediaResult>;
+  /** M3a A-12: keeps the first key posted and answers the stored one. */
+  bufferKey(auth: SessionAuth, key: string): Promise<BufferKeyResult>;
 }
 
 type MirrorState = 'none' | 'pending' | 'acked' | 'failed';
@@ -262,7 +363,13 @@ interface Meta {
   /** Hash of the live session-token nonce; moved to `finalNonceHash` at submit (the token then only reads). */
   nonceHash: string | null;
   finalNonceHash: string | null;
-  activeStreamId: string;
+  /**
+   * M3a SEC2-7: hashes of tail-grant nonces of a suspended session (re-logins inside its tail window), usable only for
+   * carry, buffer-key and attach; the two most recent are kept. The pre-suspension `nonceHash` stays accepted too.
+   */
+  tailNonces?: string[];
+  /** The stream new events go to; null once suspended (R3 SR2-1). */
+  activeStreamId: string | null;
   streamCount: number;
   gseqHw: number;
   receiptRef: string;
@@ -287,7 +394,44 @@ interface Meta {
   pkgV?: 2;
   /** M1 (package v2): section id -> the DO time of its `section.finish` (§4.6). */
   finishes?: Record<string, number>;
+  /** M3a §3.2: contact, credit, suspension and the context counters; the policy id pinned at first start (A-30). */
+  conn: Conn;
+  /** M3a A-10: the hash chain's head and length (`chain:<n>` holds each line). */
+  chain: ChainHead;
+  /** M3a A-14: the last mirrorSeq taken; progress mirrors take the next one each, and so does the final. */
+  mirrorSeq: number;
+  /** M3a A-14: progress mirrors built and not yet sent (`pmirror:<seq>`), with their retry state. */
+  progress: Outbox;
+  /** The mirrorSeq whose `suspend.json` (and the chain and events files with it) was last written (suspended). */
+  evidenceSeq: number;
+  /** Package v2: the sections already reported closed by a `section` progress mirror. */
+  closedSections: string[];
+  /** A suspended session: when the debounced `tail` progress mirror is due, or null. */
+  tailDue: number | null;
+  lastTailMirrorAt: number | null;
+  /** A suspended session's tail window has ended: the buffer key is gone and nothing more is accepted. */
+  tailClosed: boolean;
 }
+
+/** Unsent progress mirrors (in mirrorSeq order) and their delivery state. */
+interface Outbox {
+  pending: number[];
+  attempts: number;
+  nextAt: number | null;
+  leaseUntil: number | null;
+  /** When the oldest pending message was built (the 24 h give-up runs from it). */
+  since: number | null;
+}
+
+const EMPTY_OUTBOX: Outbox = {
+  pending: [],
+  attempts: 0,
+  nextAt: null,
+  leaseUntil: null,
+  since: null,
+};
+
+type Who = 'live' | 'tail' | 'final';
 
 /** A checked package: v1 as D1 stores it, or v2 with its header and draw seeds. */
 type ReadPackage =
@@ -326,6 +470,17 @@ interface StreamRow {
   openedAt: number;
   /** Refused seqs within `REFUSED_WINDOW` of `hw`, listed again when a lost ack makes the client resend (R5-67). */
   refused?: number[];
+  /** M3a A-13, SEC2-5: the largest client `t` acknowledged on the stream (stored or not); a smaller one is refused. */
+  tLast?: number;
+  /** M3a A-7: when an outage or the suspension retired the stream (it takes no direct event after that). */
+  retiredAt?: number;
+  /** M3a A-7: until when a running session accepts this retired stream's tail by origin carry. */
+  carryUntil?: number;
+  /**
+   * M3a A-7: `tLast` at retirement, frozen: a carried answer stamped after `tMaxAcked + pauseAfter + tolerance` is
+   * refused. Frozen so that a carry cannot move its own edge forward.
+   */
+  tMaxAcked?: number;
 }
 
 /** One batch (`EventBatchReq` holds ≤ 100 events): a resend's seqs lie within this many of the mark (R5-67). */
@@ -347,6 +502,13 @@ const K = {
   eventPrefix: 'ev:',
   answer: (position: number) => `ans:${position}`,
   rate: (bucket: LimitBucket) => `rate:${bucket}`,
+  streamPrefix: 'stream:',
+  /** M3a A-11: the serve nonce of a position (never leaves the object except in the item answer). */
+  nonce: (position: number) => `nonce:${position}`,
+  /** M3a A-12: the escrowed buffer key (never mirrored, logged or written to R2). */
+  bufkey: 'bufkey',
+  /** M3a A-14: a progress mirror, stored when built. */
+  pmirror: (seq: number) => `pmirror:${seq}`,
 } as const;
 
 const refuse = (error: CandidateErrorCode, extra: Omit<Refusal, 'ok' | 'error'> = {}): Refusal => ({
@@ -358,12 +520,21 @@ const refuse = (error: CandidateErrorCode, extra: Omit<Refusal, 'ok' | 'error'> 
 /** A batch with an event that is not valid for the session (unknown item, bad splice, over `maxChars`). */
 class BatchRejected extends Error {}
 
-const finished = (meta: Meta): boolean => meta.state !== 'in_progress';
+/**
+ * A submitted or auto-submitted session (its receipt exists). M3a: a suspended session is NOT finished: it has no
+ * receipt and is never answered one (§3.4); `suspended` is checked on its own wherever a state matters.
+ */
+const finished = (meta: Meta): boolean =>
+  meta.state === 'submitted' || meta.state === 'auto_submitted';
+const suspended = (meta: Meta): boolean => meta.state === 'suspended_awaiting_reschedule';
 
 export const evidenceKeys = (orgId: string, sessionId: string) => ({
   final: `sessions/${orgId}/${sessionId}/final.json`,
   events: `sessions/${orgId}/${sessionId}/events.ndjson`,
   mirror: `sessions/${orgId}/${sessionId}/mirror.json`,
+  // M3a A-10, §3.5
+  chain: `sessions/${orgId}/${sessionId}/chain.ndjson`,
+  suspend: `sessions/${orgId}/${sessionId}/suspend.json`,
 });
 
 /** The stored size of one event: the UTF-8 bytes of its JSON (SEC-C1b-2). */
@@ -394,6 +565,8 @@ export class SessionCore implements SessionApi {
   readonly #log: Logger;
   readonly #now: () => number;
   readonly #newId: () => string;
+  readonly #progressQueue: MirrorQueueTransport;
+  readonly #newNonce: () => string;
 
   constructor(deps: SessionCoreDeps) {
     this.#kv = deps.kv;
@@ -405,6 +578,10 @@ export class SessionCore implements SessionApi {
     this.#log = deps.log;
     this.#now = deps.now ?? (() => Date.now());
     this.#newId = deps.newId ?? (() => crypto.randomUUID());
+    // The mirror queue takes every MirrorQueueMessage (a method's parameter is compared both ways).
+    const queue: MirrorQueueTransport = deps.mirror;
+    this.#progressQueue = deps.progress ?? queue;
+    this.#newNonce = deps.newNonce ?? (() => randomBase64Url(16));
   }
 
   // ---- storage helpers -----------------------------------------------------------------------------------------
@@ -491,7 +668,24 @@ export class SessionCore implements SessionApi {
       deadlineAt: meta.deadlineAt,
       endAt: finished(meta) ? (meta.submittedAt ?? meta.deadlineAt) : null,
       finishes: meta.finishes ?? {},
+      credit: meta.conn.sectionCredit,
     };
+  }
+
+  /**
+   * The time the section clocks read (§3.1): no section opens or closes while the session is paused, so a paused
+   * session's clocks stand at the pause (`L + pauseAfter`), and a suspended session's stay there for good.
+   */
+  #clockNow(meta: Meta, now: number): number {
+    const policy = this.#policy(meta);
+    if (suspended(meta) || isPaused(meta, now, policy)) {
+      return Math.min(now, pauseAt(meta.conn, policy));
+    }
+    return now;
+  }
+
+  #policy(meta: Meta) {
+    return policyOf(meta.conn.policyId);
   }
 
   /**
@@ -522,6 +716,7 @@ export class SessionCore implements SessionApi {
 
   /** The active stream's accepted high-water mark (refused-but-acknowledged events count, R5-45). */
   #hw(meta: Meta): number {
+    if (meta.activeStreamId === null) return 0;
     return this.#kv.get<StreamRow>(K.stream(meta.activeStreamId))?.hw ?? 0;
   }
 
@@ -548,9 +743,11 @@ export class SessionCore implements SessionApi {
    * nonce is an older grant (`superseded`, before and after submit, SR-5/RT-3); no session, another org, or no
    * nonce at all is `token_invalid`.
    */
-  #authorise(meta: Meta | undefined, presented: string, orgId: string): Refusal | 'live' | 'final' {
+  #authorise(meta: Meta | undefined, presented: string, orgId: string): Refusal | Who {
     if (meta === undefined || meta.orgId !== orgId) return refuse('token_invalid');
     if (meta.nonceHash !== null && constantTimeEqual(presented, meta.nonceHash)) return 'live';
+    // M3a SEC2-7: a tail grant of a suspended session (carry, buffer-key and attach only).
+    if ((meta.tailNonces ?? []).some((hash) => constantTimeEqual(presented, hash))) return 'tail';
     if (meta.finalNonceHash !== null && constantTimeEqual(presented, meta.finalNonceHash)) {
       return 'final';
     }
@@ -559,12 +756,252 @@ export class SessionCore implements SessionApi {
     );
   }
 
-  /** Past `deadline + 60 s` a running session is finalised on the spot (the alarm may run late). */
-  #lazyFinalise(meta: Meta, now: number): Meta {
-    if (meta.state === 'in_progress' && now > meta.deadlineAt + GRACE_MS) {
-      return this.#finalise(meta, 'auto_submitted', now);
+  #save(meta: Meta): Meta {
+    this.#kv.put<Meta>(K.meta, meta);
+    return meta;
+  }
+
+  // ---- connectivity (M3a §3.2, §3.3) ---------------------------------------------------------------------------
+
+  /**
+   * The first step of every request after the token check: what time alone did (`#settle`), then, for a live token
+   * of a running session, the contact (A-1). Returns the stored meta and whether this request's gap was credited.
+   */
+  #enter(stored: Meta, now: number, who: Who): { meta: Meta; credited: boolean } {
+    const meta = this.#settle(stored, now, false);
+    if (who !== 'live' || meta.state !== 'in_progress') return { meta, credited: false };
+    return this.#contact(meta, now);
+  }
+
+  /**
+   * What the passage of time alone does by `now` (both the alarm and the start of every request, §3.2): a paused
+   * session past S is suspended; a session that is not paused and past `deadline + 60 s` is auto-submitted (the alarm
+   * at `>=`, a request at `>`, as D1); a suspended session's tail window closes after its end, and its debounced tail
+   * mirror is built when due.
+   */
+  #settle(meta: Meta, now: number, alarm: boolean): Meta {
+    if (suspended(meta)) return this.#settleSuspended(meta, now);
+    const out = settleAt(meta, now, this.#policy(meta), GRACE_MS, alarm);
+    if (out.kind === 'suspend') return this.#suspend(meta, now, out.at);
+    if (out.kind === 'finalise') return this.#finalise(meta, 'auto_submitted', now);
+    return meta;
+  }
+
+  #settleSuspended(meta: Meta, now: number): Meta {
+    if (meta.tailClosed) return meta;
+    if (now > (meta.conn.tailWindowEnd ?? now)) return this.#closeTail(meta, now);
+    if (meta.tailDue !== null && now >= meta.tailDue) {
+      return this.#save(
+        this.#progress({ ...meta, tailDue: null, lastTailMirrorAt: now }, 'tail', now),
+      );
     }
     return meta;
+  }
+
+  /** A contact at `now` on a running session (A-1): credits a creditable outage (A-3), then `L = now`. */
+  #contact(meta: Meta, now: number): { meta: Meta; credited: boolean } {
+    const out = contactAt(meta, now, this.#policy(meta));
+    const next = out.kind === 'credit' ? this.#credit(meta, now, out) : meta;
+    return {
+      meta: this.#save({ ...next, conn: { ...next.conn, L: now } }),
+      credited: out.kind === 'credit',
+    };
+  }
+
+  /** Every position served so far, in order (context only: what an outage could have been used for, A-28). */
+  #servedPositions(): number[] {
+    return Object.keys(this.#served())
+      .map(Number)
+      .sort((a, b) => a - b)
+      .slice(0, 100);
+  }
+
+  /**
+   * Marks every stream not yet retired as retired at `at` (A-7), with its carry window end and its frozen
+   * `tMaxAcked`. Returns their ids (the newest 50 for the chain).
+   */
+  #retire(at: number, carryUntil: number): string[] {
+    const ids: string[] = [];
+    for (const [key, row] of [...this.#kv.list<StreamRow>({ prefix: K.streamPrefix })]) {
+      if (row.retiredAt !== undefined) continue;
+      this.#kv.put<StreamRow>(key, {
+        ...row,
+        retiredAt: at,
+        carryUntil,
+        ...(row.tLast === undefined ? {} : { tMaxAcked: row.tLast }),
+      });
+      ids.push(key.slice(K.streamPrefix.length));
+    }
+    return ids.slice(-50);
+  }
+
+  /**
+   * A credited outage ended by the contact at `now` (A-3): the whole gap in whole seconds onto the deadline, the
+   * section open at the pause gets it too (capped so its remaining time never exceeds its limit, R3 SR2-3), every
+   * older stream is retired with a 15-minute carry window, and the outage is linked into the chain.
+   */
+  #credit(
+    meta: Meta,
+    now: number,
+    credit: Extract<ReturnType<typeof contactAt>, { kind: 'credit' }>,
+  ): Meta {
+    const policy = this.#policy(meta);
+    const servedBefore = this.#servedPositions();
+    const section = this.#sectionCredit(meta, now, credit.seconds);
+    const st = applyCredit(meta, now, credit, servedBefore);
+    const retired = this.#retire(now, now + policy.tailWindowSeconds * 1000);
+    const sectionCredit =
+      section === null
+        ? st.conn.sectionCredit
+        : {
+            ...st.conn.sectionCredit,
+            [section.id]: (st.conn.sectionCredit[section.id] ?? 0) + section.seconds * 1000,
+          };
+    const next: Meta = { ...meta, deadlineAt: st.deadlineAt, conn: { ...st.conn, sectionCredit } };
+    const data: ChainTransitionData = {
+      from: iso(meta.conn.L),
+      to: iso(now),
+      seconds: credit.seconds,
+      credited: true,
+      endedBy: 'contact',
+      servedBefore,
+      creditedSeconds: next.conn.creditedSeconds,
+      creditedResumes: next.conn.creditedResumes,
+      deadlineAt: iso(next.deadlineAt),
+      retiredStreamIds: retired,
+      ...(section === null ? {} : { sectionId: section.id, sectionCreditSeconds: section.seconds }),
+    };
+    return { ...next, chain: linkTransition(this.#kv, next.chain, 'outage', now, data) };
+  }
+
+  /**
+   * The section credit of a timed package v2 session (§3.1, R3 SR2-3): the section open at the pause start
+   * `L + pauseAfter` gets the outage's seconds, but never so many that at the return its remaining time exceeds its
+   * own limit. A section whose deadline fell before the pause closed normally and gets nothing (E31).
+   */
+  #sectionCredit(meta: Meta, now: number, seconds: number): { id: string; seconds: number } | null {
+    if (meta.pkgV !== 2) return null;
+    const header = readHeader(this.#kv);
+    if (!header.timed) return null;
+    const at = pauseAt(meta.conn, this.#policy(meta));
+    const clocks = sectionClocks(header, this.#times(meta), at);
+    const s = clocks.findIndex((clock) => clock.state === 'open');
+    const clock = clocks[s];
+    const section = header.sections[s]?.section;
+    if (clock?.openedAt == null || section === undefined) return null;
+    const limit = section.timeLimitSeconds ?? 0;
+    const ownDeadline = clock.openedAt + limit * 1000 + (meta.conn.sectionCredit[section.id] ?? 0);
+    const cap = Math.floor((now - ownDeadline) / 1000) + limit;
+    const given = Math.max(0, Math.min(seconds, cap));
+    return given === 0 ? null : { id: section.id, seconds: given };
+  }
+
+  /**
+   * Suspension at S (A-4): the session waits for a recruiter (not an outcome, rule 2). The outage `[L, S]` is recorded
+   * uncredited, every stream is retired, no stream is active, the tail window opens until
+   * `max(S, L + creditMax) + tailWindow`, and the chain, the `suspend` progress mirror and (on delivery) the evidence
+   * files follow.
+   */
+  #suspend(meta: Meta, now: number, s: number): Meta {
+    const policy = this.#policy(meta);
+    const servedBefore = this.#servedPositions();
+    const st = applySuspend(meta, s, policy, servedBefore);
+    const tailWindowEnd = st.conn.tailWindowEnd ?? s;
+    const retired = this.#retire(s, tailWindowEnd);
+    let next: Meta = { ...meta, state: st.state, conn: st.conn, activeStreamId: null };
+    next = {
+      ...next,
+      chain: linkTransition(this.#kv, next.chain, 'suspend', now, {
+        from: iso(meta.conn.L),
+        to: iso(s),
+        seconds: Math.floor((s - meta.conn.L) / 1000),
+        credited: false,
+        endedBy: 'suspend',
+        servedBefore,
+        suspendedAt: iso(s),
+        tailWindowEnd: iso(tailWindowEnd),
+        retiredStreamIds: retired,
+        activeStreamId: null,
+      }),
+    };
+    return this.#save(this.#progress(next, 'suspend', now));
+  }
+
+  /**
+   * The end of a suspended session's tail window (A-4, A-12, R3 SEC2-1): the buffer key is deleted, the chain gets
+   * `tail_close`, and a last `tail` progress mirror carries the final chain head (the evidence is rewritten with it).
+   */
+  #closeTail(meta: Meta, now: number): Meta {
+    this.#kv.delete(K.bufkey);
+    let next: Meta = { ...meta, tailClosed: true, tailDue: null, lastTailMirrorAt: now };
+    next = {
+      ...next,
+      chain: linkTransition(this.#kv, next.chain, 'tail_close', now, {
+        tailWindowEnd: iso(meta.conn.tailWindowEnd ?? now),
+        pausedEditRefusals: meta.conn.pausedEditRefusals,
+        clockRegressions: meta.conn.clockRegressions,
+        lastEventSeq: meta.gseqHw,
+      }),
+    };
+    return this.#save(this.#progress(next, 'tail', now));
+  }
+
+  /** Builds and stores one progress mirror (A-14) in the caller's transaction; it is sent after the transaction. */
+  #progress(meta: Meta, kind: ProgressKind, now: number): Meta {
+    const seq = meta.mirrorSeq + 1;
+    const message: SessionProgressMessage = progressMessage(meta, kind, seq);
+    this.#kv.put(K.pmirror(seq), message);
+    const pending = [...meta.progress.pending, seq];
+    return {
+      ...meta,
+      mirrorSeq: seq,
+      progress: {
+        ...meta.progress,
+        pending,
+        nextAt: meta.progress.nextAt ?? now,
+        since: meta.progress.since ?? now,
+      },
+    };
+  }
+
+  /**
+   * Package v2 (A-14): a `section` progress mirror when a section closed since the last one (one message for every
+   * section that closed together). Reads and writes the stored meta; runs at the end of a running session's
+   * transactions.
+   */
+  #noteSections(now: number): void {
+    const meta = this.#meta();
+    if (meta === undefined || meta.pkgV !== 2 || meta.state !== 'in_progress') return;
+    const header = readHeader(this.#kv);
+    const clocks = sectionClocks(header, this.#times(meta), this.#clockNow(meta, now));
+    const known = new Set(meta.closedSections);
+    const closed = header.sections
+      .filter((m, s) => clocks[s]?.state === 'closed' && !known.has(m.section.id))
+      .map((m) => m.section.id);
+    if (closed.length === 0) return;
+    this.#save(
+      this.#progress(
+        { ...meta, closedSections: [...meta.closedSections, ...closed] },
+        'section',
+        now,
+      ),
+    );
+  }
+
+  #connectivityView(meta: Meta) {
+    const policy = this.#policy(meta);
+    return {
+      policyId: policy.id,
+      creditedSeconds: meta.conn.creditedSeconds,
+      creditedResumes: meta.conn.creditedResumes,
+      creditMaxSeconds: policy.creditMaxSeconds,
+      resumesMax: policy.resumesMax,
+    };
+  }
+
+  #bufferKeyOf(): { bufferKey?: string } {
+    const key = this.#kv.get<string>(K.bufkey);
+    return key === undefined ? {} : { bufferKey: key };
   }
 
   #openStream(meta: Meta, now: number): Meta {
@@ -595,6 +1032,7 @@ export class SessionCore implements SessionApi {
     return viewAnswers;
   }
 
+  /** The view of a session that is not suspended (running or finished). */
   #view(meta: Meta, now: number): View | ViewV2 {
     if (meta.pkgV === 2) return this.#viewV2(meta, now);
     const pkg = this.#pkg();
@@ -606,7 +1044,8 @@ export class SessionCore implements SessionApi {
       serverNow: iso(now),
       startedAt: iso(meta.startedAt),
       deadlineAt: iso(meta.deadlineAt),
-      streamId: meta.activeStreamId,
+      connectivity: this.#connectivityView(meta),
+      streamId: meta.activeStreamId ?? '',
       heartbeatSeconds: 10,
       pasteBlocked: pkg.pasteBlocked,
       title: pkg.title,
@@ -630,7 +1069,7 @@ export class SessionCore implements SessionApi {
    * time. Nothing in it names an item version, a variant, an answer key, an image path or a seed (AT-M1-20).
    */
   #viewV2(meta: Meta, now: number): ViewV2 {
-    const { header, clocks } = this.#sync(meta, now);
+    const { header, clocks } = this.#sync(meta, this.#clockNow(meta, now));
     const served = this.#served();
     const items: ViewV2['items'] = [];
     for (const { section, first, slots } of header.sections) {
@@ -651,7 +1090,8 @@ export class SessionCore implements SessionApi {
       serverNow: iso(now),
       startedAt: iso(meta.startedAt),
       deadlineAt: iso(meta.deadlineAt),
-      streamId: meta.activeStreamId,
+      connectivity: this.#connectivityView(meta),
+      streamId: meta.activeStreamId ?? '',
       heartbeatSeconds: 10,
       title: header.title,
       sections: header.sections.map(({ section }, s) => {
@@ -670,6 +1110,46 @@ export class SessionCore implements SessionApi {
       items,
       answers: this.#viewAnswers(meta, this.#delivery(meta)),
       ...(finished(meta) ? { receipt: this.#receipt(meta) } : {}),
+    };
+  }
+
+  /**
+   * What attach shows of a suspended session (§3.4, R3 SR2-1): its times, the pinned policy's limits and the
+   * sections, with no stream, items, answers or receipt. A v2 session's section states stand at the pause.
+   */
+  #suspendedView(meta: Meta, now: number): SuspendedView {
+    const base = {
+      sessionId: meta.sessionId,
+      state: 'suspended_awaiting_reschedule' as const,
+      serverNow: iso(now),
+      startedAt: iso(meta.startedAt),
+      deadlineAt: iso(meta.deadlineAt),
+      connectivity: this.#connectivityView(meta),
+      heartbeatSeconds: 10 as const,
+    };
+    if (meta.pkgV !== 2) {
+      const pkg = this.#pkg();
+      return { ...base, pasteBlocked: pkg.pasteBlocked, title: pkg.title, sections: pkg.sections };
+    }
+    const header = readHeader(this.#kv);
+    const clocks = sectionClocks(header, this.#times(meta), this.#clockNow(meta, now));
+    return {
+      v: 2,
+      ...base,
+      title: header.title,
+      sections: header.sections.map(({ section }, s) => {
+        const clock = clocks[s];
+        return {
+          id: section.id,
+          title: section.title,
+          position: section.position,
+          format: section.format,
+          navigation: section.navigation,
+          ...(section.pasteRule === undefined ? {} : { pasteRule: section.pasteRule }),
+          state: clock?.state ?? 'not_entered',
+          ...(clock?.deadlineAt == null ? {} : { deadlineAt: iso(clock.deadlineAt) }),
+        };
+      }),
     };
   }
 
@@ -760,6 +1240,11 @@ export class SessionCore implements SessionApi {
    * `adultConfirmed` (rule 9, L-13). A finished session answers its receipt. The photo is set once, at creation (a
    * resume ignores `input.photo`); every answer carries its stored hash, so the route pins the canonical photo only
    * when it holds exactly those bytes (SEC-1).
+   *
+   * M3a: creation pins the connectivity policy (A-30), starts the chain and sends the `start` progress mirror, and
+   * refuses a start more than 60 s after its grant (A-9). A resume of a running session is a contact and a re-login
+   * (§3.3): it may consume a credited resume (A-5) unless its own gap was credited or an amnesty is in force. A
+   * suspended session answers `suspended`, with the tail grant inside its tail window (A-4, SEC2-7).
    */
   async start(input: StartInput): Promise<StartResult> {
     if (input.adultConfirmed !== true) return refuse('not_eligible');
@@ -782,25 +1267,18 @@ export class SessionCore implements SessionApi {
         ) {
           return refuse('unavailable');
         }
-        const meta = this.#lazyFinalise(existing, now);
-        if (finished(meta)) {
+        const settled = this.#settle(existing, now, false);
+        if (finished(settled)) {
           return {
             ok: true,
             kind: 'submitted',
-            startedAt: iso(meta.startedAt),
-            photoSha256: meta.photo?.sha256 ?? null,
-            receipt: this.#receipt(meta),
+            startedAt: iso(settled.startedAt),
+            photoSha256: settled.photo?.sha256 ?? null,
+            receipt: this.#receipt(settled),
           };
         }
-        const resumed = this.#openStream({ ...meta, nonceHash }, now);
-        this.#kv.put(K.meta, resumed);
-        return {
-          ok: true,
-          kind: 'live',
-          startedAt: iso(resumed.startedAt),
-          photoSha256: resumed.photo?.sha256 ?? null,
-          view: this.#view(resumed, now),
-        };
+        if (suspended(settled)) return this.#suspendedStart(settled, nonceHash);
+        return this.#relogin(settled, now, nonceHash, input.amnesty === true);
       }
       if (pkg === undefined) return refuse('unavailable');
       // M2 R5-63: a first start of a drive row is inside api's window by this object's own clock. Only here, when the
@@ -811,6 +1289,11 @@ export class SessionCore implements SessionApi {
       // A session that api already recorded as started keeps that start (a lost object never extends the time).
       const stored = input.grantStartedAt === null ? Number.NaN : Date.parse(input.grantStartedAt);
       const startedAt = Number.isFinite(stored) ? Math.min(stored, now) : now;
+      // M3a A-9 (R3 SEC-12): the token was minted at `grantIat`; a start later than δ after it could outlive the
+      // token, so it is refused and retried with a fresh grant.
+      if (input.grantIat !== undefined && startedAt - input.grantIat * 1000 > START_GRANT_SKEW_MS) {
+        return refuse('unavailable');
+      }
       const deadlineAt = startedAt + input.durationSeconds * 1000;
       if (now > deadlineAt + GRACE_MS) return refuse('closed');
       if (pkg.v === 1) {
@@ -819,7 +1302,7 @@ export class SessionCore implements SessionApi {
         storePackageV2(this.#kv, pkg.pkg, pkg.header);
         this.#kv.put(K2.seeds, pkg.seeds);
       }
-      const created = this.#openStream(
+      let created = this.#openStream(
         {
           v: 1,
           sessionId: input.sessionId,
@@ -834,7 +1317,7 @@ export class SessionCore implements SessionApi {
           submittedAt: null,
           nonceHash,
           finalNonceHash: null,
-          activeStreamId: '',
+          activeStreamId: null,
           streamCount: 0,
           gseqHw: 0,
           receiptRef,
@@ -846,10 +1329,28 @@ export class SessionCore implements SessionApi {
           gaps: [],
           mirror: { state: 'none', attempts: 0, nextAt: null, leaseUntil: null },
           ...(pkg.v === 2 ? { pkgV: 2 as const, finishes: {} } : {}),
+          conn: initialConn(CURRENT_POLICY, now),
+          chain: chainStart(input.sessionId),
+          mirrorSeq: 0,
+          progress: EMPTY_OUTBOX,
+          evidenceSeq: 0,
+          closedSections: [],
+          tailDue: null,
+          lastTailMirrorAt: null,
+          tailClosed: false,
         },
         now,
       );
-      this.#kv.put(K.meta, created);
+      created = {
+        ...created,
+        chain: linkTransition(this.#kv, created.chain, 'start', now, {
+          policyId: created.conn.policyId,
+          startedAt: iso(startedAt),
+          deadlineAt: iso(deadlineAt),
+          activeStreamId: created.activeStreamId,
+        }),
+      };
+      created = this.#save(this.#progress(created, 'start', now));
       return {
         ok: true,
         kind: 'live',
@@ -858,11 +1359,78 @@ export class SessionCore implements SessionApi {
         view: this.#view(created, now),
       };
     });
+    await this.#deliver();
     await this.#schedule();
     return result;
   }
 
-  /** A reload: a new stream for the same token (the older stream is superseded). A finished session reads only. */
+  /**
+   * §3.3: a new login on a running session. A contact first (one gap, one resume: a credited gap consumes nothing
+   * more), then `relogin_count += 1` and, unless the gap was credited, no resume is left or an amnesty is in force, a
+   * credited resume (A-5). With none left the re-login is still allowed and nothing is suspended for it. The nonce
+   * rotates and a new stream supersedes the older.
+   */
+  #relogin(settled: Meta, now: number, nonceHash: string, amnesty: boolean): StartResult {
+    const policy = this.#policy(settled);
+    const contacted = this.#contact(settled, now);
+    const { conn } = contacted.meta;
+    const consume = !contacted.credited && conn.creditedResumes < policy.resumesMax && !amnesty;
+    let meta = this.#openStream(
+      {
+        ...contacted.meta,
+        nonceHash,
+        conn: {
+          ...conn,
+          reloginCount: conn.reloginCount + 1,
+          creditedResumes: conn.creditedResumes + (consume ? 1 : 0),
+          amnestyRelogins: conn.amnestyRelogins + (amnesty ? 1 : 0),
+        },
+      },
+      now,
+    );
+    meta = this.#save({
+      ...meta,
+      chain: linkTransition(this.#kv, meta.chain, 'relogin', now, {
+        amnesty,
+        resumeConsumed: consume,
+        reloginCount: meta.conn.reloginCount,
+        creditedResumes: meta.conn.creditedResumes,
+        activeStreamId: meta.activeStreamId,
+      }),
+    });
+    return {
+      ok: true,
+      kind: 'live',
+      startedAt: iso(meta.startedAt),
+      photoSha256: meta.photo?.sha256 ?? null,
+      view: this.#view(meta, now),
+      ...this.#bufferKeyOf(),
+    };
+  }
+
+  /**
+   * §3.3, SEC2-7: a login on a suspended session counts nothing. Inside the tail window its nonce becomes a tail
+   * grant (carry, buffer-key and attach only; the pre-suspension nonce stays, plus the two most recent tail nonces)
+   * and the buffer key goes with it; after the window there is no token and no key.
+   */
+  #suspendedStart(meta: Meta, nonceHash: string): StartResult {
+    const tail = !meta.tailClosed;
+    if (tail)
+      this.#save({ ...meta, tailNonces: [...(meta.tailNonces ?? []), nonceHash].slice(-2) });
+    return {
+      ok: true,
+      kind: 'suspended',
+      startedAt: iso(meta.startedAt),
+      photoSha256: meta.photo?.sha256 ?? null,
+      tail,
+      ...(tail ? this.#bufferKeyOf() : {}),
+    };
+  }
+
+  /**
+   * A reload: a new stream for the same token (the older stream is superseded). A finished session reads only. M3a:
+   * a contact first (A-1); a suspended session shows its suspended view and opens no stream (§3.4).
+   */
   async attach(auth: SessionAuth): Promise<AttachResult> {
     const presented = await sha256Hex(auth.nonce);
     const result = this.#tx((): AttachResult => {
@@ -870,21 +1438,48 @@ export class SessionCore implements SessionApi {
       const stored = this.#meta();
       const who = this.#authorise(stored, presented, auth.orgId);
       if (typeof who !== 'string' || stored === undefined) return who as Refusal;
-      const meta = this.#lazyFinalise(stored, now);
-      if (finished(meta)) return { ok: true, view: this.#view(meta, now) };
+      const { meta } = this.#enter(stored, now, who);
+      if (finished(meta)) return { ok: true, kind: 'live', view: this.#view(meta, now) };
+      if (suspended(meta)) {
+        return {
+          ok: true,
+          kind: 'suspended',
+          view: this.#suspendedView(meta, now),
+          ...(meta.tailClosed ? {} : this.#bufferKeyOf()),
+        };
+      }
       const limited = this.#limit('attach', now);
-      if (limited !== null) return limited;
-      const next = this.#openStream(meta, now);
-      this.#kv.put(K.meta, next);
-      return { ok: true, view: this.#view(next, now) };
+      if (limited !== null) return this.#done(limited, now);
+      const next = this.#save(this.#openStream(meta, now));
+      return this.#done(
+        { ok: true, kind: 'live', view: this.#view(next, now), ...this.#bufferKeyOf() },
+        now,
+      );
     });
+    await this.#deliver();
     await this.#schedule();
     return result;
   }
 
+  /** The end of a running session's transaction: a `section` progress mirror if a section closed (A-14). */
+  #done<T>(result: T, now: number): T {
+    this.#noteSections(now);
+    return result;
+  }
+
+  /** The serve nonce of a position (A-11): made at the first serve, the same on every later one. */
+  #nonceFor(position: number): string {
+    const kept = this.#kv.get<string>(K.nonce(position));
+    if (kept !== undefined) return kept;
+    const nonce = this.#newNonce();
+    this.#kv.put(K.nonce(position), nonce);
+    return nonce;
+  }
+
   /**
    * Serves one prompt; the first serve stamps `served_at` (server time). Only until the deadline: the 60 s grace is
-   * for saves already in flight, not for new reads (SEC-C1b-4), so after the deadline it answers `closed`.
+   * for saves already in flight, not for new reads (SEC-C1b-4), so after the deadline it answers `closed`. M3a: every
+   * serve carries the position's serve nonce (A-11); a suspended session serves nothing (409 `suspended`).
    */
   async item(auth: SessionAuth, position: number, afterSeq?: number): Promise<ItemResult> {
     const presented = await sha256Hex(auth.nonce);
@@ -893,11 +1488,12 @@ export class SessionCore implements SessionApi {
       const stored = this.#meta();
       const who = this.#authorise(stored, presented, auth.orgId);
       if (typeof who !== 'string' || stored === undefined) return who as Refusal;
-      const meta = this.#lazyFinalise(stored, now);
+      const { meta } = this.#enter(stored, now, who);
+      if (suspended(meta)) return refuse('suspended');
       if (finished(meta) || now > meta.deadlineAt) return refuse('closed');
       const limited = this.#limit('items', now);
-      if (limited !== null) return limited;
-      if (meta.pkgV === 2) return this.#itemV2(meta, position, afterSeq ?? 0, now);
+      if (limited !== null) return this.#done(limited, now);
+      if (meta.pkgV === 2) return this.#done(this.#itemV2(meta, position, afterSeq ?? 0, now), now);
       const item = this.#items(this.#pkg()).get(position);
       if (item === undefined) return refuse('bad_request');
       const served = this.#served();
@@ -915,9 +1511,11 @@ export class SessionCore implements SessionApi {
           ...(item.options === undefined ? {} : { options: item.options }),
           ...(item.maxChars === undefined ? {} : { maxChars: item.maxChars }),
           servedAt: iso(at),
+          nonce: this.#nonceFor(position),
         },
       };
     });
+    await this.#deliver();
     await this.#schedule();
     return result;
   }
@@ -974,6 +1572,7 @@ export class SessionCore implements SessionApi {
           : { media: item.media.map((m) => ({ hash: m.hash, alt: m.alt })) }),
         ...(drawn.variantId === null ? {} : { variantId: drawn.variantId }),
         servedAt: iso(at),
+        nonce: this.#nonceFor(position),
       },
     };
   }
@@ -990,8 +1589,8 @@ export class SessionCore implements SessionApi {
       const stored = this.#meta();
       const who = this.#authorise(stored, presented, auth.orgId);
       if (typeof who !== 'string' || stored === undefined) return who as Refusal;
-      const meta = this.#lazyFinalise(stored, now);
-      if (finished(meta) || now > meta.deadlineAt) return refuse('invalid_link');
+      const { meta } = this.#enter(stored, now, who);
+      if (finished(meta) || suspended(meta) || now > meta.deadlineAt) return refuse('invalid_link');
       const limited = this.#limit('media', now);
       if (limited !== null) return limited;
       if (meta.pkgV !== 2 || !SHA256_HEX.test(hash)) return refuse('invalid_link');
@@ -1024,6 +1623,32 @@ export class SessionCore implements SessionApi {
     return result;
   }
 
+  /**
+   * M3a A-12, §3.6: the browser's buffer key, set once: the first key posted is kept and every post (a second device
+   * included, E25) is answered with the stored one. A live token of a running session, or on a suspended session the
+   * pre-suspension token or a tail grant inside the tail window; never after it (the key is gone then).
+   */
+  async bufferKey(auth: SessionAuth, key: string): Promise<BufferKeyResult> {
+    const presented = await sha256Hex(auth.nonce);
+    const result = this.#tx((): BufferKeyResult => {
+      const now = this.#now();
+      const stored = this.#meta();
+      const who = this.#authorise(stored, presented, auth.orgId);
+      if (typeof who !== 'string' || stored === undefined) return who as Refusal;
+      const { meta } = this.#enter(stored, now, who);
+      if (finished(meta)) return refuse('closed');
+      if (suspended(meta) && meta.tailClosed) return refuse('suspended');
+      const limited = this.#limit('bufferKey', now);
+      if (limited !== null) return this.#done(limited, now);
+      const kept = this.#kv.get<string>(K.bufkey);
+      if (kept === undefined) this.#kv.put(K.bufkey, key);
+      return this.#done({ ok: true, key: kept ?? key }, now);
+    });
+    await this.#deliver();
+    await this.#schedule();
+    return result;
+  }
+
   // ---- events ----------------------------------------------------------------------------------------------------
 
   /**
@@ -1033,46 +1658,120 @@ export class SessionCore implements SessionApi {
    * outside the text, a text over `maxChars`) rejects the whole batch (400) and nothing of it is kept (RT-13). An
    * answer at a position the DO has not served is acknowledged and recorded as refused, v1 and v2 alike (R5-59 b).
    * In a v2 session a signal kind outside the package's `captureSignals` is acknowledged and never stored (R5-59 c).
+   *
+   * M3a (§3.4): a batch naming a retired stream is 409 `stream_closed` with that stream's `ackSeq` (nothing stored);
+   * an origin carry (A-13) continues an older stream's numbering: on a running session from a superseded stream, or a
+   * retired one inside its carry window; on a suspended session only from a pre-suspension stream inside the tail
+   * window, with `streamId = origin.streamId` (R3 SR2-1). Everything else on a suspended session is 409 `suspended`.
    */
-  async events(
-    auth: SessionAuth,
-    batch: { streamId: string; events: ClientEvent[] },
-  ): Promise<EventsResult> {
+  async events(auth: SessionAuth, batch: EventBatch): Promise<EventsResult> {
     const presented = await sha256Hex(auth.nonce);
     const result = this.#tx((): EventsResult => {
       const now = this.#now();
       const stored = this.#meta();
       const who = this.#authorise(stored, presented, auth.orgId);
       if (typeof who !== 'string' || stored === undefined) return who as Refusal;
-      const meta = this.#lazyFinalise(stored, now);
+      const { meta } = this.#enter(stored, now, who);
       if (finished(meta)) return refuse('closed');
-      const stream = this.#kv.get<StreamRow>(K.stream(batch.streamId));
-      if (batch.streamId !== meta.activeStreamId) {
-        return refuse(stream === undefined ? 'bad_request' : 'superseded');
-      }
-      if (stream === undefined) return refuse('unavailable');
-      const limited = this.#limit('events', now);
-      if (limited !== null) return limited;
-      try {
-        return this.#accept(meta, stream, batch, now);
-      } catch (err) {
-        if (err instanceof BatchRejected) return refuse('bad_request');
-        throw err;
-      }
+      if (suspended(meta)) return this.#tail(meta, batch, now);
+      return this.#done(this.#running(meta, batch, now), now);
     });
+    await this.#deliver();
     await this.#schedule();
     return result;
   }
 
-  #accept(
+  /** A batch on a running session (direct or an origin carry). */
+  #running(meta: Meta, batch: EventBatch, now: number): EventsResult {
+    const stream = this.#kv.get<StreamRow>(K.stream(batch.streamId));
+    if (batch.streamId !== meta.activeStreamId) {
+      if (stream === undefined) return refuse('bad_request');
+      return stream.retiredAt === undefined
+        ? refuse('superseded')
+        : refuse('stream_closed', { ackSeq: stream.hw });
+    }
+    if (stream === undefined) return refuse('unavailable');
+    // The active stream itself was retired by the outage this very contact ended: the client attaches and carries.
+    if (stream.retiredAt !== undefined) return refuse('stream_closed', { ackSeq: stream.hw });
+    if (batch.origin === undefined) {
+      const limited = this.#limit('events', now);
+      if (limited !== null) return limited;
+      return this.#acceptBatch(meta, batch.streamId, stream, batch.events, false, now);
+    }
+    const originId = batch.origin.streamId;
+    const origin = this.#kv.get<StreamRow>(K.stream(originId));
+    // Only another stream of this session (A-13): never the active one, never an id it did not issue.
+    if (origin === undefined || originId === meta.activeStreamId) return refuse('bad_request');
+    // A retired stream's tail is taken only inside its carry window (A-7); afterwards the stream is closed for good.
+    if (origin.retiredAt !== undefined && now > (origin.carryUntil ?? origin.retiredAt)) {
+      return refuse('stream_closed', { ackSeq: origin.hw });
+    }
+    const limited = this.#limit('events', now);
+    if (limited !== null) return limited;
+    return this.#acceptBatch(meta, originId, origin, batch.events, true, now);
+  }
+
+  /**
+   * A batch on a suspended session (A-4, A-7, R3 SR2-1): only an origin carry of a pre-suspension stream, naming that
+   * stream as its own, inside the tail window; else 409 `suspended`.
+   */
+  #tail(meta: Meta, batch: EventBatch, now: number): EventsResult {
+    if (batch.origin === undefined || meta.tailClosed) return refuse('suspended');
+    if (now > (meta.conn.tailWindowEnd ?? now)) return refuse('suspended');
+    if (batch.origin.streamId !== batch.streamId) return refuse('bad_request');
+    const origin = this.#kv.get<StreamRow>(K.stream(batch.streamId));
+    if (origin === undefined) return refuse('bad_request');
+    const limited = this.#limit('events', now);
+    if (limited !== null) return limited;
+    return this.#acceptBatch(meta, batch.streamId, origin, batch.events, true, now);
+  }
+
+  #acceptBatch(
     meta: Meta,
+    streamId: string,
     stream: StreamRow,
-    batch: { streamId: string; events: ClientEvent[] },
+    events: ClientEvent[],
+    origin: boolean,
     now: number,
   ): EventsResult {
-    const nav = meta.pkgV === 2 ? this.#navigator(meta, now) : null;
-    const items = nav === null ? this.#items(this.#pkg()) : null;
+    try {
+      return this.#accept(meta, streamId, stream, events, origin, now);
+    } catch (err) {
+      if (err instanceof BatchRejected) return refuse('bad_request');
+      throw err;
+    }
+  }
+
+  /**
+   * Accepts one batch on `streamId`'s numbering. M3a additions: a client stamp below the stream's `tLast` is refused
+   * and counted (`clock_regressions`, A-13): an answer is stored as refused, a signal or heartbeat is acknowledged and
+   * never stored, and neither takes a gseq unless stored; on a retired stream an answer stamped after the frozen edge
+   * `tMaxAcked + pauseAfter + tolerance` is refused and counted (`paused_edit_refusals`, A-7); an answer whose `n` is
+   * not the position's serve nonce is refused and counted (`nonce_mismatches`, A-11; W1-1: an answer without `n` is
+   * accepted until C4). Only refused answers are listed in `refusedSeqs` (W1-6). `tLast` moves with every
+   * acknowledged event, stored or not (SEC2-5). The stored events are linked into the chain as one batch entry in this
+   * transaction (A-10); a retired stream's accepted carry is recorded as a tail and, on a suspended session, sends a
+   * debounced `tail` progress mirror (A-14).
+   */
+  #accept(
+    meta: Meta,
+    streamId: string,
+    stream: StreamRow,
+    events: ClientEvent[],
+    origin: boolean,
+    now: number,
+  ): EventsResult {
+    const policy = this.#policy(meta);
+    // A suspended session's clocks stand at the pause (§3.1), so its tail is checked against them as they were.
+    const nav = meta.pkgV === 2 ? this.#navigator(meta, this.#clockNow(meta, now)) : null;
+    const items = meta.pkgV === 2 ? null : this.#items(this.#pkg());
+    const header = meta.pkgV === 2 ? readHeader(this.#kv) : null;
     const served = this.#served();
+    const retired = stream.retiredAt !== undefined;
+    const edge =
+      retired && stream.tMaxAcked !== undefined
+        ? stream.tMaxAcked + (policy.pauseAfterSeconds + policy.pausedEditToleranceSeconds) * 1000
+        : Number.POSITIVE_INFINITY;
     // Every refused seq of this batch once, newly stored or resent after a lost ack (R5-67).
     const refusedSet = new Set<number>();
     const earlier = new Set(stream.refused ?? []);
@@ -1082,18 +1781,29 @@ export class SessionCore implements SessionApi {
       if (!answers.has(position)) answers.set(position, this.#kv.get(K.answer(position)));
       return answers.get(position);
     };
+    const nonces = new Map<number, string | undefined>();
+    const wrongNonce = (position: number, n: string | undefined): boolean => {
+      if (n === undefined) return false; // W1-1: accepted until C4 makes `n` required
+      if (!nonces.has(position)) nonces.set(position, this.#kv.get<string>(K.nonce(position)));
+      const kept = nonces.get(position);
+      return kept !== undefined && !constantTimeEqual(n, kept);
+    };
+    const known = (position: number): boolean =>
+      header === null ? (items?.has(position) ?? false) : position >= 1 && position <= header.total;
     const accepted: StoredEvent[] = [];
     let hw = stream.hw;
     let gseq = meta.gseqHw;
+    let tLast = stream.tLast;
     let lenMismatch = meta.lenMismatch;
     let gap = false;
+    const counts = { regressions: 0, paused: 0, nonce: 0 };
     const bucket = meta.heartbeats ?? { tokens: HEARTBEAT_BURST, at: now };
     let tokens = Math.min(
       HEARTBEAT_BURST,
       bucket.tokens + Math.max(0, now - bucket.at) / HEARTBEAT_STORE_EVERY_MS,
     );
     let addedBytes = 0;
-    for (const event of batch.events) {
+    for (const event of events) {
       if (event.seq <= hw) {
         if (earlier.has(event.seq)) refusedSet.add(event.seq);
         continue;
@@ -1103,6 +1813,14 @@ export class SessionCore implements SessionApi {
         break;
       }
       const { seq, t, ...body } = event;
+      const regressed = tLast !== undefined && t < tLast;
+      if (!regressed) tLast = t;
+      if (regressed && !isAnswer(body)) {
+        // A-13: acknowledged and counted, never stored (eventLeaf refuses a refused signal), no gseq.
+        counts.regressions += 1;
+        hw = seq;
+        continue;
+      }
       if (body.kind === 'heartbeat') {
         if (tokens < 1) {
           // Acknowledged, not stored (SEC-C1b-2).
@@ -1111,7 +1829,7 @@ export class SessionCore implements SessionApi {
         }
         tokens -= 1;
       }
-      if (body.kind === 'signal' && nav !== null && !nav.captures(body.sig)) {
+      if (body.kind === 'signal' && header !== null && !header.captureSignals.includes(body.sig)) {
         // Data minimisation (§6.7, R2-12, R5-59 c): acknowledged like a thinned heartbeat, never stored.
         hw = seq;
         continue;
@@ -1119,19 +1837,19 @@ export class SessionCore implements SessionApi {
       const next = gseq + 1;
       let refused = false;
       if (isAnswer(body)) {
-        const known = nav === null ? (items?.has(body.item) ?? false) : nav.has(body.item);
-        if (!known) throw new BatchRejected();
-        // Only a position the DO has served takes an answer, v1 and v2 alike (R5-59 b): final.json then never names
-        // a position the mirror's served[] lacks.
-        const item =
-          served[String(body.item)] === undefined
-            ? 'refused'
-            : nav === null
-              ? items?.get(body.item)
-              : nav.answer(body.item);
-        if (item === undefined) throw new BatchRejected();
+        if (!known(body.item)) throw new BatchRejected();
+        let item: AnswerItem | 'refused' | undefined = 'refused';
+        if (regressed) counts.regressions += 1;
+        else if (t > edge) counts.paused += 1;
+        else if (wrongNonce(body.item, body.n)) counts.nonce += 1;
+        else if (served[String(body.item)] !== undefined) {
+          // Only a position the DO has served takes an answer, v1 and v2 alike (R5-59 b): final.json then never
+          // names a position the mirror's served[] lacks.
+          item = nav === null ? items?.get(body.item) : nav.answer(body.item);
+          if (item === undefined) throw new BatchRejected();
+        }
         if (item === 'refused') {
-          // Acknowledged and recorded, never applied (R5-20, R5-59 b).
+          // Acknowledged and recorded, never applied (R5-20, R5-59 b, M3a A-7, A-11, A-13).
           refused = true;
           refusedSet.add(seq);
           newlyRefused.push(seq);
@@ -1146,24 +1864,20 @@ export class SessionCore implements SessionApi {
         }
       } else if (body.kind === 'section.finish' && nav !== null) {
         if (!nav.finish(body.sectionId)) throw new BatchRejected();
-      } else if (
-        body.kind === 'signal' &&
-        body.item !== null &&
-        !(nav === null ? (items?.has(body.item) ?? false) : nav.has(body.item))
-      ) {
+      } else if (body.kind === 'signal' && body.item !== null && !known(body.item)) {
         throw new BatchRejected();
       }
-      const stored: StoredEvent = {
+      const storedEvent: StoredEvent = {
         gseq: next,
-        streamId: batch.streamId,
+        streamId,
         seq,
         t,
         tServer: now,
         body: body as EventBody,
         ...(refused ? { refused: true as const } : {}),
       };
-      addedBytes += storedBytes(stored);
-      accepted.push(stored);
+      addedBytes += storedBytes(storedEvent);
+      accepted.push(storedEvent);
       gseq = next;
       hw = seq;
     }
@@ -1173,30 +1887,69 @@ export class SessionCore implements SessionApi {
       // Refused whole: nothing of the batch is kept and the high-water mark does not move (SEC-C1b-2).
       return refuse('too_large');
     }
+    // A-10: one leaf per stored event, before anything is written; an event the contract refuses fails the batch.
+    let leaves: string[];
+    try {
+      leaves = leavesOf(accepted);
+    } catch {
+      throw new BatchRejected();
+    }
     for (const event of accepted) this.#kv.put(K.event(event.gseq), event);
     for (const [position, state] of answers) {
       if (state !== undefined) this.#kv.put(K.answer(position), state);
     }
+    let current = meta;
     if (hw !== stream.hw) {
-      const refused = [...(stream.refused ?? []), ...newlyRefused].filter(
+      const refusedKept = [...(stream.refused ?? []), ...newlyRefused].filter(
         (seq) => seq > hw - REFUSED_WINDOW,
       );
-      this.#kv.put<StreamRow>(K.stream(batch.streamId), {
-        openedAt: stream.openedAt,
+      this.#kv.put<StreamRow>(K.stream(streamId), {
         hw,
-        ...(refused.length === 0 ? {} : { refused }),
+        openedAt: stream.openedAt,
+        ...(tLast === undefined ? {} : { tLast }),
+        ...(stream.retiredAt === undefined ? {} : { retiredAt: stream.retiredAt }),
+        ...(stream.carryUntil === undefined ? {} : { carryUntil: stream.carryUntil }),
+        ...(stream.tMaxAcked === undefined ? {} : { tMaxAcked: stream.tMaxAcked }),
+        ...(refusedKept.length === 0 ? {} : { refused: refusedKept }),
       });
-      const next: Meta = {
+      let conn: Conn = {
+        ...meta.conn,
+        clockRegressions: meta.conn.clockRegressions + counts.regressions,
+        pausedEditRefusals: meta.conn.pausedEditRefusals + counts.paused,
+        nonceMismatches: meta.conn.nonceMismatches + counts.nonce,
+      };
+      if (retired && origin) {
+        conn = withTail(conn, {
+          streamId,
+          events: hw - stream.hw,
+          delaySeconds: Math.max(0, Math.floor((now - (stream.retiredAt ?? now)) / 1000)),
+        });
+      }
+      let next: Meta = {
         ...meta,
         gseqHw: gseq,
         lenMismatch,
         stored: total,
         heartbeats: { tokens, at: now },
+        conn,
         ...(nav === null ? {} : { finishes: nav.finishes }),
       };
-      this.#kv.put<Meta>(K.meta, next);
+      if (accepted.length > 0) {
+        next = {
+          ...next,
+          chain: linkBatch(this.#kv, next.chain, {
+            at: now,
+            streamId,
+            origin,
+            events: accepted,
+            leaves,
+          }),
+        };
+      }
+      if (suspended(next)) next = this.#tailMirror(next, now);
+      current = this.#save(next);
       // A finish in this batch may have opened the next section: drawn now, before its first serve.
-      if (nav !== null) this.#sync(next, now);
+      if (nav !== null) this.#sync(current, now);
     }
     const refusedSeqs = [...refusedSet];
     if (gap) {
@@ -1209,11 +1962,25 @@ export class SessionCore implements SessionApi {
     return {
       ok: true,
       ackSeq: hw,
+      ackStreamId: streamId,
       serverNow: iso(now),
-      deadlineAt: iso(meta.deadlineAt),
-      state: meta.state,
+      deadlineAt: iso(current.deadlineAt),
+      state: current.state,
+      connectivity: {
+        creditedSeconds: current.conn.creditedSeconds,
+        creditedResumes: current.conn.creditedResumes,
+      },
       ...(refusedSeqs.length === 0 ? {} : { refusedSeqs }),
     };
+  }
+
+  /** A-14: after a suspended session's tail batch, a `tail` progress mirror now or, debounced, a minute after the last. */
+  #tailMirror(meta: Meta, now: number): Meta {
+    const last = meta.lastTailMirrorAt;
+    if (last === null || now - last >= TAIL_MIRROR_EVERY_MS) {
+      return this.#progress({ ...meta, lastTailMirrorAt: now, tailDue: null }, 'tail', now);
+    }
+    return { ...meta, tailDue: last + TAIL_MIRROR_EVERY_MS };
   }
 
   /**
@@ -1283,13 +2050,15 @@ export class SessionCore implements SessionApi {
       const stored = this.#meta();
       const who = this.#authorise(stored, presented, auth.orgId);
       if (typeof who !== 'string' || stored === undefined) return who as Refusal;
-      const meta = this.#lazyFinalise(stored, now);
+      const { meta } = this.#enter(stored, now, who);
       if (finished(meta)) return { ok: true, receipt: this.#receipt(meta) };
+      // M3a §3.4: a suspended session takes no submit (it waits for the recruiter, A-23).
+      if (suspended(meta)) return refuse('suspended');
       const stream = this.#kv.get<StreamRow>(K.stream(request.streamId));
-      if (request.streamId !== meta.activeStreamId) {
-        return refuse(stream === undefined ? 'bad_request' : 'superseded');
-      }
-      if (stream === undefined) return refuse('unavailable');
+      if (stream === undefined) return refuse('bad_request');
+      // A retired stream (A-7) first: the client attaches, carries its tail, then submits on the new stream.
+      if (stream.retiredAt !== undefined) return refuse('stream_closed', { ackSeq: stream.hw });
+      if (request.streamId !== meta.activeStreamId) return refuse('superseded');
       const limited = this.#limit('submit', now);
       if (limited !== null) return limited;
       if (stream.hw < request.finalSeq) return refuse('out_of_order', { ackSeq: stream.hw });
@@ -1301,18 +2070,25 @@ export class SessionCore implements SessionApi {
   }
 
   /**
-   * The alarm: auto-submit at `deadline + 60 s` (idempotent); in a timed v2 session, at a section deadline, the draw
-   * of the section that opens then; then any due mirror retry, then the next alarm.
+   * The alarm: auto-submit at `deadline + 60 s` when not paused then (idempotent); in a timed v2 session, at a section
+   * deadline, the draw of the section that opens then; M3a: suspension of a paused session past S (A-4, A-31), a
+   * suspended session's tail window end and debounced tail mirror; then any due mirror or evidence delivery, then the
+   * next alarm.
    */
   async alarm(): Promise<void> {
     this.#tx(() => {
-      const meta = this.#meta();
+      const stored = this.#meta();
+      if (stored === undefined) return;
       const now = this.#now();
-      if (meta?.state === 'in_progress' && now >= meta.deadlineAt + GRACE_MS) {
-        this.#finalise(meta, 'auto_submitted', now);
-      } else if (meta?.state === 'in_progress' && meta.pkgV === 2) {
+      const meta = this.#settle(stored, now, true);
+      if (
+        meta.state === 'in_progress' &&
+        meta.pkgV === 2 &&
+        !isPaused(meta, now, this.#policy(meta))
+      ) {
         this.#sync(meta, now);
       }
+      this.#noteSections(now);
     });
     await this.#deliver();
     await this.#schedule();
@@ -1352,10 +2128,21 @@ export class SessionCore implements SessionApi {
       coverage: { activeMs: coverage.activeMs, coveredMs: coverage.coveredMs },
       gaps: coverage.gaps,
       mirror: { state: 'pending', attempts: 0, nextAt: now, leaseUntil: null },
+      // M3a A-14: the final takes the next mirrorSeq and supersedes every unsent progress mirror.
+      mirrorSeq: meta.mirrorSeq + 1,
+      progress: EMPTY_OUTBOX,
+      chain: linkTransition(this.#kv, meta.chain, 'finalise', now, {
+        state: kind,
+        deadlineAt: iso(meta.deadlineAt),
+        lastEventSeq: meta.gseqHw,
+        streamCount: meta.streamCount,
+      }),
     };
     for (const [position, answer] of finalAnswers) {
       if (served[String(position)] !== undefined) this.#kv.put(K.final(position), answer);
     }
+    // M3a A-12: the buffer key goes at finalise (nothing is buffered after the receipt).
+    this.#kv.delete(K.bufkey);
     this.#kv.put(K.meta, next);
     return next;
   }
@@ -1363,13 +2150,24 @@ export class SessionCore implements SessionApi {
   /** The one mirror message (built once, stored, and the same JSON on every attempt), with the evidence bodies. */
   async #mirrorMessage(
     meta: Meta,
-  ): Promise<{ message: SessionMirrorMessage; final: string; events: string }> {
+  ): Promise<{ message: SessionMirrorMessage; final: string; events: string; chain: string }> {
     const keys = evidenceKeys(meta.orgId, meta.sessionId);
     const final = await finalAnswersBody(meta.sessionId, this.#finalAnswers(this.#delivery(meta)));
     const events = eventsNdjson(this.#events());
+    const chain = chainNdjson(this.#kv);
     const kept = this.#kv.get<SessionMirrorMessage>(K.mirror);
-    if (kept !== undefined) return { message: kept, final, events };
+    if (kept !== undefined) return { message: kept, final, events, chain };
     const served = this.#served();
+    // M3a A-11: each served position's nonce as sha256 (the raw nonce never leaves the object but in its item answer).
+    const nonceSha = new Map<number, string>();
+    for (const key of Object.keys(served)) {
+      const nonce = this.#kv.get<string>(K.nonce(Number(key)));
+      if (nonce !== undefined) nonceSha.set(Number(key), await sha256Hex(nonce));
+    }
+    const withNonce = <R extends { position: number }>(row: R): R & { nonceSha256?: string } => {
+      const sha = nonceSha.get(row.position);
+      return sha === undefined ? row : { ...row, nonceSha256: sha };
+    };
     const v2 = meta.pkgV === 2 ? this.#mirrorV2(served) : null;
     const itemVersion =
       v2 === null
@@ -1378,7 +2176,7 @@ export class SessionCore implements SessionApi {
     const message = SessionMirrorMessage.parse({
       v: v2 === null ? 1 : 2,
       jobKind: 'session_mirror',
-      mirrorSeq: 1,
+      mirrorSeq: Math.max(1, meta.mirrorSeq),
       jobKey: `${meta.sessionId}:session_mirror:${meta.rulesetVersionId}`,
       sessionId: meta.sessionId,
       orgId: meta.orgId,
@@ -1394,7 +2192,7 @@ export class SessionCore implements SessionApi {
       lastEventSeq: meta.gseqHw,
       streamCount: meta.streamCount,
       resumeCount: meta.streamCount - 1,
-      served:
+      served: (
         v2?.served ??
         Object.entries(served)
           .map(([position, at]) => ({
@@ -1402,14 +2200,18 @@ export class SessionCore implements SessionApi {
             itemVersionId: itemVersion.get(Number(position)) ?? '',
             servedAt: iso(at),
           }))
-          .sort((a, b) => a.position - b.position),
+          .sort((a, b) => a.position - b.position)
+      ).map(withNonce),
       ...(v2 === null ? {} : { poolSectionIds: v2.poolSectionIds, draws: v2.draws }),
       evidence: {
         finalKey: keys.final,
         finalSha256: await sha256Hex(final),
         eventsKey: keys.events,
         eventsSha256: await sha256Hex(events),
+        chainKey: keys.chain,
+        chainSha256: await sha256Hex(chain),
       },
+      authority: authorityOf(meta),
       replay: meta.replay ?? 'mismatch',
       signalCatalogVersion: v2?.signalCatalogVersion ?? this.#pkg().signalCatalogVersion,
       coverage: meta.coverage ?? { activeMs: 0, coveredMs: 0 },
@@ -1424,7 +2226,7 @@ export class SessionCore implements SessionApi {
     });
     if (message.v === 2) checkMirrorV2(message);
     this.#kv.put(K.mirror, message);
-    return { message, final, events };
+    return { message, final, events, chain };
   }
 
   /**
@@ -1489,6 +2291,11 @@ export class SessionCore implements SessionApi {
    * still count, and still give up.
    */
   async #deliver(): Promise<void> {
+    await this.#deliverFinal();
+    await this.#deliverProgress();
+  }
+
+  async #deliverFinal(): Promise<void> {
     const taken = this.#tx((): Meta | { gaveUp: number; sessionId: string } | null => {
       const meta = this.#meta();
       const now = this.#now();
@@ -1526,10 +2333,11 @@ export class SessionCore implements SessionApi {
     await this.#schedule();
     let delivered = false;
     try {
-      const { message, final, events } = await this.#mirrorMessage(taken);
+      const { message, final, events, chain } = await this.#mirrorMessage(taken);
       const keys = evidenceKeys(taken.orgId, taken.sessionId);
       await this.#evidence.put(keys.final, final, 'application/json');
       await this.#evidence.put(keys.events, events, 'application/x-ndjson');
+      await this.#evidence.put(keys.chain, chain, 'application/x-ndjson');
       await this.#evidence.put(keys.mirror, JSON.stringify(message), 'application/json');
       await this.#mirror.send(message);
       delivered = true;
@@ -1567,14 +2375,128 @@ export class SessionCore implements SessionApi {
   }
 
   /**
-   * The one alarm slot: while running, the earlier of the deadline alarm and (timed v2) the open section's deadline;
-   * else the next mirror retry (or lease end).
+   * M3a A-14: one progress delivery attempt when due. A suspended session's evidence (`chain.ndjson`,
+   * `events.ndjson` and `suspend.json`, the latest progress message) is rewritten first when a newer progress message
+   * exists than the one last written, so the sweep can replay it; then every pending message is sent in mirrorSeq
+   * order. A failure backs off as the final mirror does (5 s, 15 s, 60 s, then every 5 min); 24 h after the oldest
+   * pending message was built they are dropped and `session.mirror_failed` is logged (the final mirror or the sweep
+   * still carries the state). Nothing is sent once the final mirror is pending: it supersedes them.
+   */
+  async #deliverProgress(): Promise<void> {
+    type Attempt = {
+      sessionId: string;
+      messages: { seq: number; message: SessionProgressMessage }[];
+      evidence: {
+        seq: number;
+        chain: string;
+        events: string;
+        suspend: string;
+        orgId: string;
+      } | null;
+    };
+    const taken = this.#tx((): Attempt | { gaveUp: number; sessionId: string } | null => {
+      const meta = this.#meta();
+      const now = this.#now();
+      if (meta === undefined || finished(meta)) return null;
+      const outbox = meta.progress;
+      if (outbox.pending.length === 0) return null;
+      if (outbox.leaseUntil !== null && outbox.leaseUntil > now) return null;
+      if (outbox.nextAt !== null && outbox.nextAt > now) return null;
+      if (outbox.since !== null && now - outbox.since >= MIRROR_GIVE_UP_MS) {
+        this.#save({ ...meta, progress: EMPTY_OUTBOX, evidenceSeq: meta.mirrorSeq });
+        return { gaveUp: outbox.attempts, sessionId: meta.sessionId };
+      }
+      this.#save({
+        ...meta,
+        progress: { ...outbox, attempts: outbox.attempts + 1, leaseUntil: now + MIRROR_LEASE_MS },
+      });
+      const messages = outbox.pending.flatMap((seq) => {
+        const message = this.#kv.get<SessionProgressMessage>(K.pmirror(seq));
+        return message === undefined ? [] : [{ seq, message }];
+      });
+      const latest = this.#kv.get<SessionProgressMessage>(K.pmirror(meta.mirrorSeq));
+      const evidence =
+        suspended(meta) && meta.evidenceSeq < meta.mirrorSeq && latest !== undefined
+          ? {
+              seq: meta.mirrorSeq,
+              chain: chainNdjson(this.#kv),
+              events: eventsNdjson(this.#events()),
+              suspend: JSON.stringify(latest),
+              orgId: meta.orgId,
+            }
+          : null;
+      return { sessionId: meta.sessionId, messages, evidence };
+    });
+    if (taken === null) return;
+    if ('gaveUp' in taken) {
+      this.#log.error('session.mirror_failed', {
+        sessionId: taken.sessionId,
+        failures: taken.gaveUp,
+      });
+      return;
+    }
+    const sent: number[] = [];
+    let written = false;
+    try {
+      if (taken.evidence !== null) {
+        const keys = evidenceKeys(taken.evidence.orgId, taken.sessionId);
+        await this.#evidence.put(keys.chain, taken.evidence.chain, 'application/x-ndjson');
+        await this.#evidence.put(keys.events, taken.evidence.events, 'application/x-ndjson');
+        await this.#evidence.put(keys.suspend, taken.evidence.suspend, 'application/json');
+        written = true;
+      }
+      for (const { seq, message } of taken.messages) {
+        await this.#progressQueue.send(message);
+        sent.push(seq);
+      }
+    } catch {
+      // Counted when the lease was taken; retried below.
+    }
+    this.#tx(() => {
+      const meta = this.#meta();
+      if (meta === undefined) return;
+      const now = this.#now();
+      const outbox = meta.progress;
+      const pending = outbox.pending.filter((seq) => !sent.includes(seq));
+      const evidenceSeq =
+        written && taken.evidence !== null ? taken.evidence.seq : meta.evidenceSeq;
+      const done = pending.length === 0;
+      this.#save({
+        ...meta,
+        evidenceSeq: Math.max(meta.evidenceSeq, evidenceSeq),
+        progress: done
+          ? EMPTY_OUTBOX
+          : {
+              pending,
+              attempts: outbox.attempts,
+              nextAt:
+                sent.length === taken.messages.length && written === (taken.evidence !== null)
+                  ? now
+                  : now + mirrorBackoffMs(outbox.attempts),
+              leaseUntil: null,
+              since: outbox.since,
+            },
+      });
+    });
+  }
+
+  /**
+   * The one alarm slot. While running: if the pause would begin before the deadline, the suspension instant S + 1 ms
+   * (a contact moves it; the auto-submit cannot come first, the session would be paused then, A-31); else
+   * `deadline + 60 s`; and a timed v2 section's deadline when the session is not paused then. A suspended session:
+   * its tail window end and its debounced tail mirror. Then the next mirror or progress retry (or lease end).
    */
   async #schedule(): Promise<void> {
     const meta = this.#meta();
     let next: number | null = null;
+    const earliest = (at: number) => {
+      next = next === null ? at : Math.min(next, at);
+    };
     if (meta?.state === 'in_progress') {
-      next = meta.deadlineAt + GRACE_MS;
+      const policy = this.#policy(meta);
+      const pause = pauseAt(meta.conn, policy);
+      const pausable = pause < meta.deadlineAt;
+      earliest(pausable ? suspendAt(meta.conn, policy) + 1 : meta.deadlineAt + GRACE_MS);
       if (meta.pkgV === 2) {
         const now = this.#now();
         const clocks = sectionClocks(readHeader(this.#kv), this.#times(meta), now);
@@ -1582,18 +2504,26 @@ export class SessionCore implements SessionApi {
           if (
             clock.state === 'open' &&
             clock.deadlineAt !== null &&
-            clock.deadlineAt < meta.deadlineAt
+            clock.deadlineAt < meta.deadlineAt &&
+            (!pausable || clock.deadlineAt <= pause)
           ) {
-            next = Math.min(next, clock.deadlineAt);
+            earliest(clock.deadlineAt);
           }
         }
       }
     }
-    if (meta !== undefined && meta.mirror.state === 'pending') {
-      const due = Math.max(meta.mirror.nextAt ?? 0, meta.mirror.leaseUntil ?? 0);
-      next = next === null ? due : Math.min(next, due);
+    if (meta !== undefined && suspended(meta) && !meta.tailClosed) {
+      earliest((meta.conn.tailWindowEnd ?? this.#now()) + 1);
+      if (meta.tailDue !== null) earliest(meta.tailDue);
     }
-    if (next === null) await this.#alarm.clear();
-    else await this.#alarm.set(next);
+    if (meta !== undefined && meta.mirror.state === 'pending') {
+      earliest(Math.max(meta.mirror.nextAt ?? 0, meta.mirror.leaseUntil ?? 0));
+    }
+    if (meta !== undefined && !finished(meta) && meta.progress.pending.length > 0) {
+      earliest(Math.max(meta.progress.nextAt ?? 0, meta.progress.leaseUntil ?? 0));
+    }
+    const at: number | null = next;
+    if (at === null) await this.#alarm.clear();
+    else await this.#alarm.set(at);
   }
 }

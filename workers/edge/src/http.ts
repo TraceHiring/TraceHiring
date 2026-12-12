@@ -23,7 +23,7 @@ export const LOBBY_BODY_LIMIT = 4 * 1024;
 export const PHOTO_BODY_LIMIT = 512_000;
 export const EVENTS_BODY_LIMIT = 64 * 1024;
 
-/** The extra fields of a 409 `out_of_order` body (`OutOfOrderBody`; R5-67 for `refusedSeqs`). */
+/** The extra fields of a 409 `out_of_order` body (`OutOfOrderBody`; R5-67 for `refusedSeqs`) or `stream_closed`. */
 export interface OutOfOrderExtra {
   ackSeq: number;
   refusedSeqs?: number[];
@@ -45,13 +45,15 @@ export const errorResponse = (
   const body =
     outOfOrder === undefined
       ? { error: code }
-      : {
-          error: code,
-          ackSeq: outOfOrder.ackSeq,
-          ...(outOfOrder.refusedSeqs === undefined || outOfOrder.refusedSeqs.length === 0
-            ? {}
-            : { refusedSeqs: outOfOrder.refusedSeqs }),
-        };
+      : code === 'stream_closed'
+        ? { error: code, ackSeq: outOfOrder.ackSeq }
+        : {
+            error: code,
+            ackSeq: outOfOrder.ackSeq,
+            ...(outOfOrder.refusedSeqs === undefined || outOfOrder.refusedSeqs.length === 0
+              ? {}
+              : { refusedSeqs: outOfOrder.refusedSeqs }),
+          };
   return new Response(JSON.stringify(body), {
     status: CANDIDATE_ERROR_STATUS[code],
     headers,
@@ -82,6 +84,14 @@ export const failOutOfOrder = (ackSeq: number, refusedSeqs?: number[]): never =>
     ackSeq,
     ...(refusedSeqs === undefined ? {} : { refusedSeqs }),
   });
+};
+
+/**
+ * M3a §3.4: 409 `stream_closed` (`StreamClosedBody`) with the closed stream's high-water mark: nothing was stored; the
+ * client attaches and carries that stream's tail from `ackSeq + 1` by origin carry.
+ */
+export const failStreamClosed = (ackSeq: number): never => {
+  throw new EdgeError('stream_closed', undefined, { ackSeq });
 };
 
 export const isEdgeError = (err: unknown): err is EdgeError => err instanceof EdgeError;

@@ -14,6 +14,7 @@ import {
   AUTH,
   CONSENT,
   coreHarness,
+  finalsOf,
   heartbeat,
   MCQ,
   choice,
@@ -66,7 +67,8 @@ describe('exactly one mirror message (AT-D27)', () => {
     expect(message).toMatchObject({
       v: 1,
       jobKind: 'session_mirror',
-      mirrorSeq: 1,
+      // M3a A-14: one counter across both kinds; the start progress mirror took 1.
+      mirrorSeq: 2,
       jobKey: `${SESSION}:session_mirror:${RULESET}`,
       sessionId: SESSION,
       orgId: ORG,
@@ -86,8 +88,22 @@ describe('exactly one mirror message (AT-D27)', () => {
       signalCatalogVersion: 'd1-signals-v1',
       photo: null,
       photoSkippedReason: 'declined',
-      evidence: { finalKey: KEYS.final, eventsKey: KEYS.events },
+      evidence: { finalKey: KEYS.final, eventsKey: KEYS.events, chainKey: KEYS.chain },
+      // M3a §3.7: what the DO decided about time; the chain is start, one batch and finalise.
+      authority: {
+        policyId: 'conn-v1',
+        creditedSeconds: 0,
+        creditedResumes: 0,
+        streamCount: 1,
+        chainLength: 3,
+        lastEventSeq: 4,
+        suspendedAt: null,
+        outages: [],
+        tails: [],
+      },
     });
+    expect(h.progress.map((p) => [p.kind, p.mirrorSeq])).toEqual([['start', 1]]);
+    expect(message.evidence.chainSha256).toBe(await sha256Hex(objectText(h.evidence, KEYS.chain)));
     expect(receipt.receiptRef).toBe(await receiptRefOf(SESSION));
     expect(message.evidence.finalSha256).toBe(await sha256Hex(objectText(h.evidence, KEYS.final)));
     expect(message.evidence.eventsSha256).toBe(
@@ -103,8 +119,10 @@ describe('exactly one mirror message (AT-D27)', () => {
     await runAndSubmit(h);
 
     expect(h.ops).toEqual([
+      'progress',
       `put:${KEYS.final}`,
       `put:${KEYS.events}`,
+      `put:${KEYS.chain}`,
       `put:${KEYS.mirror}`,
       'send',
     ]);
@@ -127,9 +145,15 @@ describe('exactly one mirror message (AT-D27)', () => {
       json: { streamId: view.streamId, finalSeq: 0 },
     });
 
-    const message = SessionMirrorMessage.parse(h.queue.sent[0]);
+    const message = SessionMirrorMessage.parse(finalsOf(h.queue.sent)[0]);
     expect(message.served).toEqual([
-      { position: WRITTEN, itemVersionId: expect.any(String), servedAt },
+      {
+        position: WRITTEN,
+        itemVersionId: expect.any(String),
+        servedAt,
+        // M3a A-11: the serve nonce as sha256 only.
+        nonceSha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+      },
     ]);
   });
 
@@ -148,7 +172,7 @@ describe('exactly one mirror message (AT-D27)', () => {
       json: { streamId: view.streamId, finalSeq: 0 },
     });
 
-    const message = SessionMirrorMessage.parse(h.queue.sent[0]);
+    const message = SessionMirrorMessage.parse(finalsOf(h.queue.sent)[0]);
     expect(message.photo).toEqual({
       key,
       sha256,
@@ -213,15 +237,18 @@ describe('delivery retries (AT-D27)', () => {
     h.evidence.state.failPuts = 1;
     await runAndSubmit(h);
 
+    // The start progress mirror (M3a A-14) went out at start; nothing of the final did.
     expect(h.queue.sent).toEqual([]);
-    expect(h.ops).toEqual([]);
+    expect(h.ops).toEqual(['progress']);
     const at = h.alarm.at;
     if (at === null) throw new Error('no retry alarm');
     h.clock.ms = at;
     await h.core.alarm();
     expect(h.ops).toEqual([
+      'progress',
       `put:${KEYS.final}`,
       `put:${KEYS.events}`,
+      `put:${KEYS.chain}`,
       `put:${KEYS.mirror}`,
       'send',
     ]);

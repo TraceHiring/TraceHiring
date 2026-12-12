@@ -236,6 +236,11 @@ export interface SessionTimes {
   endAt: number | null;
   /** section id -> the DO time of its `section.finish`. */
   finishes: Record<string, number>;
+  /**
+   * M3a (§3.1, A-3): section id -> the credit its deadline moved by (ms), given to the section open when an outage
+   * paused the session; every later section opens that much later. Absent means none.
+   */
+  credit?: Record<string, number>;
 }
 
 /** Every section's clock at `now` (§4.6), in position order. */
@@ -271,7 +276,10 @@ export const sectionClocks = (
       });
       continue;
     }
-    const deadlineAt = Math.min(opensAt + (section.timeLimitSeconds ?? 0) * 1000, times.deadlineAt);
+    const deadlineAt = Math.min(
+      opensAt + (section.timeLimitSeconds ?? 0) * 1000 + (times.credit?.[section.id] ?? 0),
+      times.deadlineAt,
+    );
     const finish = times.finishes[section.id];
     const finishedAt = finish !== undefined && finish >= opensAt ? finish : null;
     const closeAt = Math.min(deadlineAt, finishedAt ?? Number.POSITIVE_INFINITY, end);
