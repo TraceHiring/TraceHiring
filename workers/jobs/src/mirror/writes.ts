@@ -14,8 +14,8 @@
 //
 // M3a (spec m3a §3.7, §4.2, DB-5, DB-6, DB2-4): a progress mirror may have stored the sessions row before the final
 // arrives, so the row is written conditionally by both: INSERT ... ON CONFLICT (id) DO NOTHING, else an UPDATE that
-// carries a higher mirror_seq and names the states it may leave (progress: any state but a final one; final: only
-// in_progress). Zero rows updated is a lower seq, a lost race or a final row: the caller decides what that means.
+// carries a higher mirror_seq and names the states it may leave (progress: any state but a final one, a suspended row
+// only to suspended; final: only in_progress). Zero rows updated is a lower seq, a lost race or a final row: the caller decides what that means.
 // connectivity_policy is set once on INSERT and never updated (sessions_guard refuses a change). Each outage of the
 // authority block becomes one session_disconnects row (seq = index + 1; seconds computed here as the CHECK's floor;
 // workspace, test and label copied or defaulted by the database), ON CONFLICT DO NOTHING.
@@ -63,8 +63,13 @@ export const SQL = {
     '$10::text::timestamptz, $11::text::timestamptz, $12::int, $13, $14, $15::int, $16::int, $17::int, $18::int, ' +
     '$19::int, $20, $21::int, $22::bigint, $23::text::timestamptz, $24::int, $25::int, $26::int, $27::int, $28::int) ' +
     'on conflict (id) do nothing returning id::text as id',
+  // A suspended row moves only to suspended (a tail mirror); a higher-seq in_progress message updates zero rows (a
+  // no-op) instead of tripping the guard's "a suspended session stays suspended" (42501). $3 is the new state.
   updateSessionProgress:
-    UPDATE_SESSION + " and state not in ('submitted', 'auto_submitted') returning id::text as id",
+    UPDATE_SESSION +
+    " and state not in ('submitted', 'auto_submitted') " +
+    "and (state <> 'suspended_awaiting_reschedule' or $3::text = 'suspended_awaiting_reschedule') " +
+    'returning id::text as id',
   updateSessionFinal: UPDATE_SESSION + " and state = 'in_progress' returning id::text as id",
   // The pins, start, receipt and policy too: sessions_guard never changes them, so a stored row that differs from the
   // message is another session's history (started_ms: epoch milliseconds, exact for a millisecond timestamp).
@@ -342,7 +347,7 @@ export const insertSession = async (
 
 /**
  * The conditional UPDATE of an existing row (higher mirror_seq only; `final` leaves only in_progress, a progress
- * mirror any state but a final one). True when it moved the row; false for a lower seq, a lost race or a row in a
+ * mirror any state but a final one, and a suspended row only for suspended). True when it moved the row; false for a lower seq, a lost race or a row in a
  * state it may not leave.
  */
 export const updateSession = async (

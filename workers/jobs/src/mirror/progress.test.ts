@@ -226,6 +226,27 @@ describe('progress stage: the sessions row (AT-M3a-10)', () => {
     ]);
   });
 
+  it('a higher-seq in_progress mirror over a suspended row is a no-op, never a guard error', async () => {
+    const w = await sessionWorld();
+    await progress(
+      w,
+      progressOf(w, {
+        mirrorSeq: 3,
+        kind: 'suspend',
+        state: 'suspended_awaiting_reschedule',
+        authority: authority({ suspendedAt: SUSPENDED_AT }),
+      }),
+    );
+    const before = structuredClone(w.db.tables);
+    const late = progressOf(w, {
+      mirrorSeq: 5,
+      kind: 'section',
+      authority: authority({ chainLength: 6, outageCount: 1, outages: [outage(0, 200_000)] }),
+    });
+    expect(await progress(w, late)).toBe('noop');
+    expect(w.db.tables).toEqual(before);
+  });
+
   it('a state and a suspension time that disagree are malformed, nothing written', async () => {
     const w = await sessionWorld();
     await expect(

@@ -287,6 +287,30 @@ describe('progress mirror: the sessions row (AT-M3a-10)', () => {
     expect(await invitationStatus(s)).toBe('started');
   });
 
+  it('a higher-seq in_progress mirror over a suspended row is a no-op, never a guard 42501', async () => {
+    const s = await seed();
+    await progress(
+      progressOf(s, {
+        mirrorSeq: 2,
+        kind: 'suspend',
+        state: 'suspended_awaiting_reschedule',
+        authority: authority({ suspendedAt: at(900_000), chainLength: 3 }),
+      }),
+    );
+    const row = await sessionRow(s.session);
+    expect(
+      await progress(
+        progressOf(s, {
+          mirrorSeq: 5,
+          kind: 'section',
+          authority: authority({ chainLength: 6, outageCount: 1, outages: [outage(0, 200_000)] }),
+        }),
+      ),
+    ).toBe('noop');
+    expect(await sessionRow(s.session)).toEqual(row);
+    expect(await disconnects(s.session)).toEqual([]);
+  });
+
   it("AT-M3a-18: the row's consent resolves to a consent with its rendered hash for the same invitation and ruleset", async () => {
     const s = await seed();
     await progress(progressOf(s));

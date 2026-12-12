@@ -39,6 +39,7 @@ const guard = (reason: string): never => {
 };
 
 const FINAL = ['submitted', 'auto_submitted'];
+const SUSPENDED = 'suspended_awaiting_reschedule';
 const COUNTERS = [
   'credited_seconds',
   'credited_resumes',
@@ -122,12 +123,16 @@ const authorityOf = (values: readonly SqlParam[]): Row =>
 const updateSession = (
   db: FakeDb,
   p: readonly SqlParam[],
-  mayLeave: (state: string) => boolean,
+  mayLeave: (state: string, next: string) => boolean,
 ): Row[] => {
   const [org, id, state, kind, submittedAt, seq, deadline, ...rest] = p;
   const out: Row[] = [];
   for (const r of visible(db, 'sessions', org)) {
-    if (r['id'] !== id || !(Number(r['mirror_seq']) < Number(seq)) || !mayLeave(String(r['state'])))
+    if (
+      r['id'] !== id ||
+      !(Number(r['mirror_seq']) < Number(seq)) ||
+      !mayLeave(String(r['state']), String(state))
+    )
       continue;
     const next: Row = {
       ...r,
@@ -225,7 +230,12 @@ export const mirrorHandlers: Record<string, Handler> = {
     rows.push(row);
     return [{ id }];
   },
-  [SQL.updateSessionProgress]: (db, p) => updateSession(db, p, (state) => !FINAL.includes(state)),
+  [SQL.updateSessionProgress]: (db, p) =>
+    updateSession(
+      db,
+      p,
+      (state, next) => !FINAL.includes(state) && (state !== SUSPENDED || next === SUSPENDED),
+    ),
   [SQL.updateSessionFinal]: (db, p) => updateSession(db, p, (state) => state === 'in_progress'),
   [SQL.session]: (db, [org, id]) =>
     visible(db, 'sessions', org)
