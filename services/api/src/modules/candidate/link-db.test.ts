@@ -1,0 +1,287 @@
+// AT-M3a-24, the link guard's api half (specs/m3a-session-authority.md A-21 (a), §6.3, SEC2-6): the four link methods
+// (inviteResolve, messagingSend, lobbyMint, portalMint) open the separate link login (API_LINK_DB), the rest of the
+// service API_DB, and the gateway's three lobby steps neither; a 9th link call in flight in one isolate answers
+// `unavailable` before any database open; a call that throws gives its slot back. Also the trap of the pre-flight:
+// each of the 13 methods reaches its real handler (none answers `unavailable` for want of one). The database is a
+// recording double behind an injected opener (no connection). Synthetic data only.
+import { createLogger } from '@trace/shared/log';
+import { describe, expect, it } from 'vitest';
+import type { ApiDbEnv, ApiDbHandle, SqlTx } from './api-db.js';
+import {
+  ApiRpcSchemas,
+  LINK_IN_FLIGHT_MAX,
+  ROUTE,
+  dispatchCandidateMethod,
+  routesFromEnv,
+  type CandidateMethod,
+  type OpenApiDb,
+} from './candidate-rpc.js';
+import { NOTICE, ORG, makeTestKeys } from './candidate.test-helpers.js';
+import { signCandidateToken } from './token.js';
+
+const NOW_SEC = Math.floor(Date.now() / 1000);
+const INV = '66666666-6666-4666-8666-000000000001';
+const CAND = '77777777-7777-4777-8777-000000000001';
+const SESSION = '88888888-8888-4888-8888-000000000001';
+const SLOT = 'aaaaaaaa-aaaa-4aaa-8aaa-000000000001';
+const NONCE = 'lobby-nonce-0123456789';
+const LINK_TOKEN = 'A'.repeat(43);
+// Two distinct Hyperdrive stand-ins: which one an opener receives tells the route.
+const MAIN_DB = { connectionString: 'postgres://main.invalid/db' };
+const LINK_DB = { connectionString: 'postgres://link.invalid/db' };
+
+const log = createLogger({ service: 'api', version: 'dev', sink: () => {} });
+
+const code = async (p: Promise<unknown>): Promise<string> => {
+  try {
+    await p;
+    return 'ok';
+  } catch (err) {
+    return err instanceof Error ? err.message : 'non-error';
+  }
+};
+
+/** An opener whose transactions answer every statement with no row, recording which login each open used. */
+const recordingOpener = (opts: { gate?: Promise<void>; fail?: unknown } = {}) => {
+  const opened: ('main' | 'link' | 'other')[] = [];
+  let queries = 0;
+  let closed = 0;
+  const tx: SqlTx = {
+    query: async <R extends object>() => {
+      queries += 1;
+      if (opts.fail !== undefined) throw opts.fail;
+      return [] as R[];
+    },
+  };
+  const open: OpenApiDb = (env: ApiDbEnv): ApiDbHandle => {
+    opened.push(env.API_DB === MAIN_DB ? 'main' : env.API_DB === LINK_DB ? 'link' : 'other');
+    return {
+      db: {
+        withOrg: async (_orgId, fn) => {
+          if (opts.gate !== undefined) await opts.gate;
+          return fn({ ...tx, savepoint: (inner) => inner(tx) });
+        },
+      },
+      close: async () => {
+        closed += 1;
+      },
+    };
+  };
+  return {
+    open,
+    opened,
+    get queries() {
+      return queries;
+    },
+    get closed() {
+      return closed;
+    },
+  };
+};
+
+const setup = async () => {
+  const keys = await makeTestKeys();
+  const forger = await makeTestKeys();
+  const env = {
+    API_DB: MAIN_DB,
+    API_LINK_DB: LINK_DB,
+    CANDIDATE_TOKEN_PUBLIC_JWK: keys.publicText,
+  } as unknown as Env;
+  const claims = (typ: string) => ({
+    sub: CAND,
+    candidate_id: CAND,
+    invitation_id: INV,
+    org_id: ORG,
+    typ,
+    nonce: NONCE,
+    iat: NOW_SEC,
+    exp: NOW_SEC + 600,
+  });
+  const lobby = await signCandidateToken(keys.signer, claims('lobby'));
+  const portal = await signCandidateToken(keys.signer, claims('portal'));
+  const forged = await signCandidateToken(forger.signer, claims('lobby'));
+  /** One valid input per method, the answer it reaches on an empty database, and where it runs. */
+  const cases: Record<CandidateMethod, [input: unknown, answer: string]> = {
+    inviteResolve: [{ token: LINK_TOKEN }, 'invalid_link'],
+    messagingSend: [
+      { invitationId: INV, orgId: ORG, code: '123456', idempotencyKey: 'k' },
+      'invalid_link',
+    ],
+    lobbyMint: [{ invitationId: INV, orgId: ORG, nonce: NONCE }, 'invalid_link'],
+    portalMint: [{ invitationId: INV, orgId: ORG, nonce: NONCE }, 'invalid_link'],
+    // A valid token whose invitation the database does not show.
+    photoPermit: [{ lobbyToken: lobby }, 'token_invalid'],
+    sessionGrant: [
+      { lobbyToken: lobby, rulesAcknowledged: true, photo: { skippedReason: 'declined' } },
+      'token_invalid',
+    ],
+    sessionStarted: [
+      {
+        invitationId: INV,
+        orgId: ORG,
+        sessionId: SESSION,
+        startedAt: new Date(NOW_SEC * 1000).toISOString(),
+      },
+      'invalid_link',
+    ],
+    portalSlots: [{ portalToken: portal }, 'token_invalid'],
+    portalReschedule: [{ portalToken: portal, toSlotId: SLOT }, 'token_invalid'],
+    portalCheck: [{ invitationId: INV, orgId: ORG }, 'invalid_link'],
+    // The gateway verifies before it opens its own login: a foreign key's token is refused there.
+    ageDeclare: [{ lobbyToken: forged, adult: true }, 'token_invalid'],
+    noticeGet: [{ lobbyToken: forged }, 'token_invalid'],
+    consentRecord: [
+      {
+        lobbyToken: forged,
+        noticeVersionId: NOTICE,
+        renderedSha256: 'a'.repeat(64),
+        accepted: true,
+      },
+      'token_invalid',
+    ],
+  };
+  return { env, cases };
+};
+
+describe('each method runs on its route (AT-M3a-24, A-21 (a), A-17)', () => {
+  it('the route table names every method once: four link, three gateway, six main', () => {
+    expect(Object.keys(ROUTE).sort()).toEqual(Object.keys(ApiRpcSchemas).sort());
+    const on = (r: string) =>
+      Object.entries(ROUTE)
+        .filter(([, v]) => v === r)
+        .map(([k]) => k)
+        .sort();
+    expect(on('link')).toEqual(['inviteResolve', 'lobbyMint', 'messagingSend', 'portalMint']);
+    expect(on('gateway')).toEqual(['ageDeclare', 'consentRecord', 'noticeGet']);
+    expect(on('main')).toHaveLength(6);
+  });
+
+  it('each of the 13 methods reaches its real handler, on the login of its route', async () => {
+    const s = await setup();
+    const names = Object.keys(s.cases) as CandidateMethod[];
+    expect(names.sort()).toEqual(Object.keys(ApiRpcSchemas).sort());
+    for (const method of names) {
+      const db = recordingOpener();
+      const [input, answer] = s.cases[method];
+      expect(
+        await code(dispatchCandidateMethod(method, input, routesFromEnv(s.env, db.open), log)),
+        method,
+      ).toBe(answer);
+      const expected = ROUTE[method] === 'gateway' ? [] : [ROUTE[method]];
+      expect(db.opened, method).toEqual(expected);
+      expect(db.closed, method).toBe(db.opened.length);
+      // A service method ran a statement on that login (the token methods after verifying).
+      if (ROUTE[method] !== 'gateway') expect(db.queries, method).toBeGreaterThan(0);
+    }
+  });
+
+  it('a link method with no link binding fails closed even when API_DB is bound (no fallback)', async () => {
+    const s = await setup();
+    const env = { ...s.env, API_LINK_DB: undefined } as unknown as Env;
+    expect(
+      await code(
+        dispatchCandidateMethod('inviteResolve', { token: LINK_TOKEN }, routesFromEnv(env), log),
+      ),
+    ).toBe('unavailable');
+  });
+});
+
+describe('the per-isolate in-flight cap of the link methods (A-21 (a): 8)', () => {
+  it('the 9th link call in flight answers unavailable before any database open', async () => {
+    const s = await setup();
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const blocked = recordingOpener({ gate });
+    const routes = routesFromEnv(s.env, blocked.open);
+    const inFlight = Array.from({ length: LINK_IN_FLIGHT_MAX }, (_, i) =>
+      code(
+        dispatchCandidateMethod(
+          i % 2 === 0 ? 'inviteResolve' : 'lobbyMint',
+          i % 2 === 0 ? { token: LINK_TOKEN } : { invitationId: INV, orgId: ORG, nonce: NONCE },
+          routes,
+          log,
+        ),
+      ),
+    );
+    expect(blocked.opened).toHaveLength(LINK_IN_FLIGHT_MAX);
+    // The cap is per isolate, not per route object, and covers each link method.
+    const other = recordingOpener();
+    for (const method of ['inviteResolve', 'messagingSend', 'lobbyMint', 'portalMint'] as const) {
+      const [input] = s.cases[method];
+      expect(
+        await code(dispatchCandidateMethod(method, input, routesFromEnv(s.env, other.open), log)),
+        method,
+      ).toBe('unavailable');
+    }
+    expect(other.opened).toEqual([]);
+    expect(blocked.opened).toHaveLength(LINK_IN_FLIGHT_MAX);
+    // The main route is not capped.
+    expect(
+      await code(
+        dispatchCandidateMethod(
+          'portalCheck',
+          s.cases.portalCheck[0],
+          routesFromEnv(s.env, other.open),
+          log,
+        ),
+      ),
+    ).toBe('invalid_link');
+    expect(other.opened).toEqual(['main']);
+    release();
+    expect(await Promise.all(inFlight)).toEqual(Array(LINK_IN_FLIGHT_MAX).fill('invalid_link'));
+    // Every slot is back.
+    expect(
+      await code(dispatchCandidateMethod('inviteResolve', { token: LINK_TOKEN }, routes, log)),
+    ).toBe('invalid_link');
+  });
+
+  it('a call that throws gives its slot back (missing binding, a database failure, a bad input)', async () => {
+    const s = await setup();
+    const noLink = { ...s.env, API_LINK_DB: undefined } as unknown as Env;
+    const broken = recordingOpener({ fail: Object.assign(new Error('lost'), { code: '08006' }) });
+    for (let i = 0; i < 3 * LINK_IN_FLIGHT_MAX; i += 1) {
+      expect(
+        await code(
+          dispatchCandidateMethod(
+            'inviteResolve',
+            { token: LINK_TOKEN },
+            routesFromEnv(noLink),
+            log,
+          ),
+        ),
+      ).toBe('unavailable');
+      expect(
+        await code(
+          dispatchCandidateMethod(
+            'lobbyMint',
+            s.cases.lobbyMint[0],
+            routesFromEnv(s.env, broken.open),
+            log,
+          ),
+        ),
+      ).toBe('unavailable');
+      expect(
+        await code(
+          dispatchCandidateMethod('portalMint', { invitationId: 'x' }, routesFromEnv(s.env), log),
+        ),
+      ).toBe('bad_request');
+    }
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const blocked = recordingOpener({ gate });
+    const routes = routesFromEnv(s.env, blocked.open);
+    const inFlight = Array.from({ length: LINK_IN_FLIGHT_MAX }, () =>
+      code(dispatchCandidateMethod('inviteResolve', { token: LINK_TOKEN }, routes, log)),
+    );
+    expect(blocked.opened).toHaveLength(LINK_IN_FLIGHT_MAX);
+    expect(
+      await code(dispatchCandidateMethod('inviteResolve', { token: LINK_TOKEN }, routes, log)),
+    ).toBe('unavailable');
+    release();
+    expect(await Promise.all(inFlight)).toEqual(Array(LINK_IN_FLIGHT_MAX).fill('invalid_link'));
+  });
+});
