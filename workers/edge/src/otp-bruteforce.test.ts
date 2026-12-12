@@ -31,6 +31,11 @@ afterEach(() => {
 });
 
 describe('OTP brute force (AT-M3a-19)', () => {
+  it('pins the lock constants the bounds below rely on', () => {
+    expect(FAILURES_BEFORE_LOCK).toBe(5);
+    expect(LOCK_MS).toBe(15 * 60 * 1000);
+  });
+
   it('1,000 wrong guesses over 2 h: at most 5 compares per 15-minute lock, the lock survives new codes', async () => {
     const clock = { ms: T0 };
     const core = new OtpCore(new MapKv(), { now: () => clock.ms });
