@@ -22,6 +22,13 @@ export const SESSION_TTL_CAP_SECONDS = 10_800;
 
 export type CandidateTokenTyp = 'lobby' | 'session' | 'portal';
 
+declare const VERIFIED: unique symbol;
+/**
+ * The claims of a token this module verified (M3a §5, SEC-4): only verifyCandidateToken constructs one, so code that
+ * takes VerifiedClaims (the candidate gateway's transaction) cannot be handed claims parsed from anything else.
+ */
+export type VerifiedClaims = CandidateTokenClaims & { readonly [VERIFIED]: true };
+
 const VERIFY_CAP: Readonly<Record<CandidateTokenTyp, number>> = {
   lobby: LOBBY_VERIFY_CAP_SECONDS,
   session: SESSION_TTL_CAP_SECONDS,
@@ -148,7 +155,7 @@ export const verifyCandidateToken = async (
   keys: VerifyKeys,
   typ: CandidateTokenTyp,
   now: number,
-): Promise<CandidateTokenClaims> => {
+): Promise<VerifiedClaims> => {
   const parts = token.split('.');
   if (parts.length !== 3) return invalid();
   const [h, p, s] = parts as [string, string, string];
@@ -171,5 +178,6 @@ export const verifyCandidateToken = async (
   if (exp - iat > VERIFY_CAP[typ]) return invalid();
   if (iat > now + IAT_SKEW_SECONDS) return invalid();
   if (exp <= now) throw new Error('token_expired');
-  return claims.data;
+  // The one place the brand is given: every check above passed.
+  return claims.data as VerifiedClaims;
 };

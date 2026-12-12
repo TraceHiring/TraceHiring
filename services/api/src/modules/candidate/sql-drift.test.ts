@@ -37,10 +37,10 @@ const snapshot = JSON.parse(snapshotText) as Snapshot;
  * W2D-1: the frozen list of uncopied exports and their status. Adding, removing or reclassifying one is an edit here
  * AND in the snapshot, so the escape hatch cannot widen silently. Owed entries are printed as test titles below.
  */
+// M3a (A-17, AT-M3a-20): SQL.declareAdult, SQL.insertConsent and SQL.setSessionId left store.ts with the lobby steps
+// (they run on the candidate gateway now), so they left the snapshot and this list too.
 const EXPECTED_NOT_COPIED: Record<string, NotCopied['status']> = {
   'SQL.consent': 'excluded',
-  'SQL.declareAdult': 'owed',
-  'SQL.insertConsent': 'owed',
   'SQL.markStarted': 'owed',
   'SQL.moveStatus': 'owed',
   'SQL.notice': 'excluded',
@@ -155,13 +155,10 @@ const SID = 'f1000000-0000-4000-8000-000000000002';
 const SLOT = 'f1000000-0000-4000-8000-000000000003';
 const TV = 'f1000000-0000-4000-8000-000000000004';
 const NV = 'f1000000-0000-4000-8000-000000000005';
-const RS = 'f1000000-0000-4000-8000-000000000006';
-const CONS = 'f1000000-0000-4000-8000-000000000007';
 const USER = 'f1000000-0000-4000-8000-000000000008';
 const DRIVE = 'f1000000-0000-4000-8000-000000000009';
 const AFTER_ID = 'f1000000-0000-4000-8000-00000000000a';
 const HASH = 'a'.repeat(64);
-const SHA = 'd'.repeat(64);
 const T1 = '2026-12-08T10:00:00.000Z';
 const T2 = '2026-12-08T11:00:00.000Z';
 
@@ -213,46 +210,10 @@ const PARAM_CASES: ParamCase[] = [
     binds: { org_id: ORG, invitation_id: INV },
   },
   {
-    name: 'SQL.insertConsent',
-    org: ORG,
-    run: (db) =>
-      inOrg(db, (s) =>
-        s.insertConsent({
-          id: CONS,
-          invitationId: INV,
-          testVersionId: TV,
-          rulesetVersionId: RS,
-          noticeVersionId: NV,
-          renderedSha256: SHA,
-        }),
-      ),
-    binds: {
-      'insert:org_id': ORG,
-      'insert:id': CONS,
-      'insert:invitation_id': INV,
-      'insert:test_version_id': TV,
-      'insert:ruleset_version_id': RS,
-      'insert:notice_version_id': NV,
-      'insert:rendered_sha256': SHA,
-    },
-  },
-  {
     name: 'SQL.moveStatus',
     org: ORG,
     run: (db) => inOrg(db, (s) => s.moveStatus(INV, ['created', 'sent'], 'sent')),
     binds: { org_id: ORG, id: INV, status: 'sent', 'status any': '{created,sent}' },
-  },
-  {
-    name: 'SQL.declareAdult',
-    org: ORG,
-    run: (db) => inOrg(db, (s) => s.declareAdult(INV, true)),
-    binds: { org_id: ORG, id: INV, adult_self_declared: true },
-  },
-  {
-    name: 'SQL.setSessionId',
-    org: ORG,
-    run: (db) => inOrg(db, (s) => s.setSessionId(INV, SID, T2)),
-    binds: { org_id: ORG, id: INV, session_id: SID, session_grant_exp: T2 },
   },
   {
     name: 'SQL.markStarted',

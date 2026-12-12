@@ -13,21 +13,20 @@
 //   messagingSend decrypts the recipient in memory and sends the OTP through Messaging v2 (otp-mail.ts), outside any
 //   transaction (DB-B2-4).
 // - lobbyMint caps a not-started row's lobby token at min(iat + 5,460 s, na + 60 s); D1 rows and resumes keep 1,800 s.
-// - consentRecord writes `session_grant_exp` = min(consent + 5,460 s, na + 60 s) with the session id.
 // - sessionGrant refuses a first start outside [nb, na] (`outside_start_window`), returns `sw` on a first start only,
 //   and moves `session_grant_exp` to the session token's exp in the same transaction (never for `submitted`).
 // - The portal (portalMint, portalSlots, portalReschedule) and the manage pre-check (portalCheck) answer only while a
 //   self-reschedule is possible: never after a start, a revoke, a used reschedule, while a DO session is live, or
 //   while a session grant is live (session id and now ≤ session_grant_exp, R4-4, DB-B2-3).
 // No method can reject a candidate (rule 2); availability is a boolean, never a count (E25, rule 5).
-import { canonicalNoticeText, noticeSha256 } from '@trace/shared/canonical-notice';
+//
+// M3a (specs/m3a-session-authority.md A-16, A-17, A-18, AT-M3a-20): the lobby's age, notice and consent steps run on the
+// candidate gateway (modules/candidate-gateway, as trace_candidate); the consent mints the session id and a drive row's
+// `session_grant_exp` in the database (private.consent_mints_session). This service no longer writes the age answer,
+// a consent or the session id (store.test.ts pins it), though trace_api keeps those grants until M3b.
 import type {
-  AgeDeclareRpcIn,
-  AgeDeclareRpcOut,
   CandidateErrorCode,
   CandidateTokenClaims,
-  ConsentRecordRpcIn,
-  ConsentRecordRpcOut,
   InviteResolveRpcIn,
   InviteResolveRpcOut,
   LobbyMintRpcIn,
@@ -35,8 +34,6 @@ import type {
   LobbyNext,
   MessagingSendRpcIn,
   MessagingSendRpcOut,
-  NoticeGetRpcIn,
-  NoticeGetRpcOut,
   OtpVerifyPortalRes,
   PhotoPermitRpcIn,
   PhotoPermitRpcOut,
@@ -53,7 +50,6 @@ import { fail, FailAfterCommit } from './errors.js';
 import type { OtpMailer } from './otp-mail.js';
 import {
   BEFORE_START,
-  consentGrantExp,
   driveLobbyExp,
   inStartWindow,
   lobbyOpen,
@@ -237,22 +233,6 @@ export const createCandidateService = (deps: CandidateDeps) => {
     if (code !== null) fail(code);
   };
 
-  const renderNotice = async (s: OrgStore, inv: InvitationRow) => {
-    const tv = await s.testVersion(inv.testVersionId);
-    if (tv === null || tv.noticeVersionId === null || tv.rulesetVersionId === null)
-      return fail('unavailable');
-    const notice = await s.notice(tv.noticeVersionId);
-    if (notice === null) return fail('unavailable');
-    // The seeded v1 notice has no placeholders; a template that needs values fails closed (canonical-notice).
-    let bodyText: string;
-    try {
-      bodyText = canonicalNoticeText(notice.bodyTemplate, {});
-    } catch {
-      return fail('unavailable');
-    }
-    return { tv, notice, bodyText, renderedSha256: await noticeSha256(bodyText) };
-  };
-
   const nextStep = async (s: OrgStore, inv: InvitationRow): Promise<LobbyNext> => {
     if (isStarted(inv.status)) return 'start';
     if (inv.adultSelfDeclared !== true) return 'age';
@@ -400,72 +380,6 @@ export const createCandidateService = (deps: CandidateDeps) => {
           exp,
         });
         return { lobbyToken, expiresAt: isoSec(exp), next: await nextStep(s, current) };
-      });
-    },
-
-    async ageDeclare(input: AgeDeclareRpcIn): Promise<AgeDeclareRpcOut> {
-      return withLobby(input.lobbyToken, async (s, inv) => {
-        // blocked_age is sticky: a later "adult" answer cannot undo it (rule 9, L-31).
-        if (inv.status === 'blocked_age') return { blocked: true };
-        refuseTerminal(inv);
-        if (inv.adultSelfDeclared !== null) {
-          // Set once. A replay of the same answer is idempotent; a changed answer is refused (open question).
-          if (inv.adultSelfDeclared === input.adult) return { blocked: !input.adult };
-          return fail('step_required');
-        }
-        if (inv.status !== 'otp_verified') return fail('step_required');
-        const status = await s.declareAdult(inv.id, input.adult);
-        if (status === null) return fail('unavailable');
-        return { blocked: status === 'blocked_age' };
-      });
-    },
-
-    async noticeGet(input: NoticeGetRpcIn): Promise<NoticeGetRpcOut> {
-      return withLobby(input.lobbyToken, async (s, inv) => {
-        await refuseDeadLink(s, inv);
-        requireAdult(inv);
-        const r = await renderNotice(s, inv);
-        return {
-          noticeVersionId: r.notice.id,
-          language: 'en',
-          bodyText: r.bodyText,
-          renderedSha256: r.renderedSha256,
-        };
-      });
-    },
-
-    async consentRecord(input: ConsentRecordRpcIn): Promise<ConsentRecordRpcOut> {
-      return withLobby(input.lobbyToken, async (s, inv) => {
-        await refuseDeadLink(s, inv);
-        requireAdult(inv);
-        const existing = await s.consent(inv.id);
-        if (existing === null) {
-          if (inv.status !== 'otp_verified') return fail('step_required');
-          const r = await renderNotice(s, inv);
-          if (input.noticeVersionId !== r.notice.id || input.renderedSha256 !== r.renderedSha256) {
-            return fail('bad_request');
-          }
-          await s.insertConsent({
-            id: deps.newId(),
-            invitationId: inv.id,
-            testVersionId: inv.testVersionId,
-            rulesetVersionId: r.tv.rulesetVersionId ?? fail('unavailable'),
-            noticeVersionId: r.notice.id,
-            renderedSha256: r.renderedSha256,
-          });
-          if ((await s.consent(inv.id)) === null) return fail('unavailable');
-        }
-        // R-10: the session id is minted at consent, so the photo key and the SessionDO address exist before start.
-        // M2 (R5-66 a): a drive row's session_grant_exp is written with it; a D1 row's is the guard's default.
-        if (inv.sessionId === null) {
-          const w = await windowOf(s, inv);
-          const grantExp = w === null ? null : consentGrantExp(w, deps.now());
-          if (!(await s.setSessionId(inv.id, deps.newId(), grantExp))) {
-            const again = await s.invitation(inv.id);
-            if (again?.sessionId === null || again === null) return fail('unavailable');
-          }
-        }
-        return { ok: true };
       });
     },
 

@@ -177,43 +177,11 @@ export const fakeStore = () => {
         );
         return c === undefined ? null : { id: c.id };
       },
-      async insertConsent(row) {
-        writes.push('consent');
-        const inv = own(row.invitationId);
-        if (inv === undefined) throw guardError();
-        if ([...consents.values()].some((c) => c.invitationId === row.invitationId)) return;
-        if (inv.status !== 'otp_verified') throw guardError();
-        if (inv.adultConfirmedByInviter === false || inv.adultSelfDeclared !== true)
-          throw guardError();
-        consents.set(row.id, { id: row.id, invitationId: row.invitationId, orgId });
-      },
       async moveStatus(id, from, to) {
         writes.push(`status:${to}`);
         const inv = own(id);
         if (inv === undefined || !from.includes(inv.status)) return false;
         inv.status = to;
-        return true;
-      },
-      async declareAdult(id, adult) {
-        writes.push('adult');
-        const inv = own(id);
-        if (inv === undefined || inv.adultSelfDeclared !== null) return null;
-        if (['submitted', 'expired', 'revoked', 'blocked_age'].includes(inv.status))
-          throw guardError();
-        inv.adultSelfDeclared = adult;
-        if (!adult) inv.status = 'blocked_age';
-        return inv.status;
-      },
-      async setSessionId(id, sessionId, grantExp = null) {
-        writes.push('session_id');
-        const inv = own(id);
-        if (inv === undefined || inv.sessionId !== null) return false;
-        if (![...consents.values()].some((c) => c.invitationId === id)) throw guardError();
-        // The guard (R5-41, R5-65 e): defaulted to now() + 16,200 s when null; an explicit value past that is refused.
-        if (grantExp !== null && Date.parse(grantExp) > clock.now + 16_200_000) throw guardError();
-        inv.sessionId = sessionId;
-        inv.sessionGrantExp = grantExp ?? iso(clock.now + 16_200_000);
-        if (grantExp !== null) writes.push('session_grant_exp');
         return true;
       },
       async markStarted(id, sessionId, startedAt) {
@@ -341,6 +309,34 @@ export const fakeStore = () => {
     };
   };
 
+  /** A snapshot of the rows a transaction can change; the returned function restores it in place. */
+  const savepoint = () => {
+    const savedInvitations = [...invitations].map(([k, v]) => [k, structuredClone(v)] as const);
+    const savedConsents = [...consents].map(([k, v]) => [k, structuredClone(v)] as const);
+    const savedSlots = [...slots].map(([k, v]) => [k, structuredClone(v)] as const);
+    // Restored in place, so a test's reference to a row sees the rolled-back values.
+    const restore = <V extends object>(map: Map<string, V>, saved: (readonly [string, V])[]) => {
+      const keep = new Map(saved);
+      for (const k of [...map.keys()]) if (!keep.has(k)) map.delete(k);
+      for (const [k, v] of keep) {
+        const cur = map.get(k);
+        if (cur === undefined) {
+          map.set(k, v);
+          continue;
+        }
+        for (const key of Object.keys(cur)) {
+          if (!(key in v)) delete (cur as Record<string, unknown>)[key];
+        }
+        Object.assign(cur, v);
+      }
+    };
+    return () => {
+      restore(invitations, savedInvitations);
+      restore(consents, savedConsents);
+      restore(slots, savedSlots);
+    };
+  };
+
   const store: CandidateStore = {
     async resolveByHash(hash): Promise<ResolvedInvitation | null> {
       orgsSeen.push(null);
@@ -361,38 +357,296 @@ export const fakeStore = () => {
       orgsSeen.push(orgId);
       // Transactional like postgres.js `sql.begin`: a throw rolls back every row change made inside (DB review r3
       // m-1). The `writes` log keeps the attempts.
-      const savedInvitations = [...invitations].map(([k, v]) => [k, structuredClone(v)] as const);
-      const savedConsents = [...consents].map(([k, v]) => [k, structuredClone(v)] as const);
-      const savedSlots = [...slots].map(([k, v]) => [k, structuredClone(v)] as const);
+      const rollback = savepoint();
       try {
         return await fn(orgStore(orgId));
       } catch (err) {
-        // Restored in place, so a test's reference to a row sees the rolled-back values.
-        const restore = <V extends object>(
-          map: Map<string, V>,
-          saved: (readonly [string, V])[],
-        ) => {
-          const keep = new Map(saved);
-          for (const k of [...map.keys()]) if (!keep.has(k)) map.delete(k);
-          for (const [k, v] of keep) {
-            const cur = map.get(k);
-            if (cur === undefined) {
-              map.set(k, v);
-              continue;
-            }
-            for (const key of Object.keys(cur)) {
-              if (!(key in v)) delete (cur as Record<string, unknown>)[key];
-            }
-            Object.assign(cur, v);
-          }
-        };
-        restore(invitations, savedInvitations);
-        restore(consents, savedConsents);
-        restore(slots, savedSlots);
+        rollback();
         throw err;
       }
     },
   };
+
+  // ---- M3a: the candidate gateway's database as trace_candidate (migration M3a-b, §4.3, §4.4) ----------------------
+  // The policies (own invitation by the claims GUC; writes only with `typ = lobby`), the column-bounded guard arms
+  // (the age answer once, in otp_verified, minor -> blocked_age; a lobby token outliving its link or window is refused
+  // in one message), the consents guard (own invitation, replay no-op before the expiry check, otp_verified, both adult
+  // answers, the pinned notice and ruleset) and consent_mints_session (session id + the drive grant in the same
+  // statement). The real rules are pgTAP's (rls_m3a_gateway); this double lets the gateway run on the same rows.
+  const pgFail = (code: string, message: string) => Object.assign(new Error(message), { code });
+  const OUTSIDE = 'TRACE_GUARD: the invitation is outside the claims';
+  const CONSENT_OUTSIDE = 'TRACE_GUARD: consent is outside the claims';
+  /** The guard's default grant of a row without a window (now() + 16,200 s, R5-41). */
+  const D1_GRANT_MS = 16_200_000;
+  let mintedSessions = 0;
+  let mintedConsents = 0;
+
+  /** private.consent_grant_exp: a drive row's min(now + 5,460 s, na + 60 s); null for a D1 row (A-18, R5-66 a). */
+  const grantExpOf = (inv: FakeInvitation): number | null => {
+    if (inv.driveId === null) return null;
+    const w = windowOf(inv);
+    if (w === null) throw pgFail('42501', 'TRACE_GUARD: the invitation has no start window');
+    return Math.min(clock.now + 5_460_000, Date.parse(w.na) + 60_000);
+  };
+
+  /** DB-S-4: a lobby token may outlive its link or its drive grant; both end the candidate's writes. */
+  const deadForCandidate = (inv: FakeInvitation): boolean => {
+    if (clock.now >= Date.parse(inv.expiresAt)) return true;
+    const grant = grantExpOf(inv);
+    return grant !== null && grant <= clock.now;
+  };
+
+  /** invitations_guard, trace_candidate arm (a): the age answer. */
+  const gatewayDeclare = (inv: FakeInvitation, adult: boolean): InvitationStatus => {
+    writes.push('adult');
+    if (deadForCandidate(inv)) throw pgFail('42501', OUTSIDE);
+    if (inv.status !== 'otp_verified' || inv.adultConfirmedByInviter === false) {
+      throw pgFail('42501', 'TRACE_GUARD: the invitation is not ready for this answer');
+    }
+    inv.adultSelfDeclared = adult;
+    if (!adult) inv.status = 'blocked_age';
+    return inv.status;
+  };
+
+  /** consents_guard (trace_candidate, after the claims checks) and consent_mints_session; false for a replay. */
+  const gatewayConsent = (
+    inv: FakeInvitation,
+    row: { id: string; testVersionId: string; rulesetVersionId: string; noticeVersionId: string },
+  ): boolean => {
+    writes.push('consent');
+    if ([...consents.values()].some((c) => c.invitationId === inv.id)) return false;
+    if (deadForCandidate(inv)) throw pgFail('42501', CONSENT_OUTSIDE);
+    if (inv.status !== 'otp_verified') {
+      throw pgFail('42501', 'TRACE_GUARD: consent needs an otp_verified invitation');
+    }
+    if (inv.adultConfirmedByInviter === false || inv.adultSelfDeclared !== true) {
+      throw pgFail('42501', 'TRACE_GUARD: consent needs both adult answers');
+    }
+    const tv = testVersions.get(inv.testVersionId);
+    if (tv === undefined || row.noticeVersionId !== tv.noticeVersionId) {
+      throw pgFail('42501', 'TRACE_GUARD: consent uses the pinned notice of the test version');
+    }
+    if (row.rulesetVersionId !== tv.rulesetVersionId || row.testVersionId !== tv.id) {
+      throw pgFail('23503', 'insert or update on table "consents" violates foreign key constraint');
+    }
+    consents.set(row.id, { id: row.id, invitationId: inv.id, orgId: inv.orgId });
+    if (inv.sessionId === null) {
+      const grant = grantExpOf(inv);
+      mintedSessions += 1;
+      inv.sessionId = `cccccccc-cccc-4ccc-8ccc-${String(mintedSessions).padStart(12, '0')}`;
+      inv.sessionGrantExp = iso(grant ?? clock.now + D1_GRANT_MS);
+      writes.push('session_id');
+      if (grant !== null) writes.push('session_grant_exp');
+    }
+    return true;
+  };
+
+  /**
+   * The lobby steps as the gateway commits them (age `adult`, then the consent and the minted session id), for tests of
+   * the trace_api steps that follow; the gateway itself is tested in modules/candidate-gateway.
+   */
+  const lobbyAsGateway = (invitationId: string, adult = true): void => {
+    const inv = invitations.get(invitationId);
+    if (inv === undefined) throw new Error('fake: no such invitation');
+    const rollback = savepoint();
+    try {
+      if (inv.adultSelfDeclared === null) gatewayDeclare(inv, adult);
+      if (!adult) return;
+      const tv = testVersions.get(inv.testVersionId);
+      if (tv?.rulesetVersionId == null || tv.noticeVersionId === null) {
+        throw new Error('fake: no pinned notice');
+      }
+      mintedConsents += 1;
+      gatewayConsent(inv, {
+        id: `dddddddd-dddd-4ddd-8ddd-${String(mintedConsents).padStart(12, '0')}`,
+        testVersionId: tv.id,
+        rulesetVersionId: tv.rulesetVersionId,
+        noticeVersionId: tv.noticeVersionId,
+      });
+    } catch (err) {
+      rollback();
+      throw err;
+    }
+  };
+
+  /** One statement the gateway double received. */
+  interface GatewayCall {
+    text: string;
+    params: readonly (string | boolean)[];
+  }
+  const gatewayCalls: GatewayCall[] = [];
+  /** An error the next statement with this text throws instead of running (a connection cut, a 42501), once each. */
+  const gatewayFaults: { text: string; error: unknown }[] = [];
+  /**
+   * A change another request commits just before the next statement with this text runs (a race), once each. It is
+   * committed: a rollback of this transaction keeps it (use it before this transaction's own first write).
+   */
+  const gatewayRaces: { text: string; run: () => void }[] = [];
+  const gatewayHandles = { opened: 0, began: 0, closed: 0 };
+
+  const LOWER_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  /** The cand_* readers: null for a missing, malformed or non-uuid claim, or an unknown typ (§4.3, E23). */
+  const readClaims = (text: string | null) => {
+    let raw: Record<string, unknown> = {};
+    try {
+      const parsed = JSON.parse(text ?? '') as unknown;
+      if (parsed !== null && typeof parsed === 'object') raw = parsed as Record<string, unknown>;
+    } catch {
+      // malformed: every reader is null
+    }
+    const id = (k: string) => {
+      const v = raw[k];
+      return typeof v === 'string' && LOWER_UUID.test(v) ? v : null;
+    };
+    const typ = raw.typ;
+    return {
+      org: id('org_id'),
+      inv: id('invitation_id'),
+      cand: id('candidate_id'),
+      typ: typ === 'lobby' || typ === 'session' || typ === 'portal' ? typ : null,
+    };
+  };
+
+  /**
+   * The gateway login's connection on these rows, matching each statement by identity with the gateway's frozen SQL
+   * record (passed in: modules/candidate may not import the gateway's files). `open` has the shape of the gateway's
+   * runtime opener.
+   */
+  const gatewayDb = (
+    sql: Readonly<
+      Record<
+        'setRole' | 'setClaims' | 'invitation' | 'lobby' | 'declareAge' | 'insertConsent',
+        string
+      >
+    >,
+  ) => ({
+    open: () => {
+      gatewayHandles.opened += 1;
+      return {
+        begin: async <T>(
+          fn: (tx: {
+            query<R extends object>(
+              text: string,
+              params?: readonly (string | boolean)[],
+            ): Promise<R[]>;
+          }) => Promise<T>,
+        ): Promise<T> => {
+          gatewayHandles.began += 1;
+          let role: string | null = null;
+          let claimsText: string | null = null;
+          let rollback = savepoint();
+          const run = (text: string, params: readonly (string | boolean)[]): object[] => {
+            gatewayCalls.push({ text, params });
+            const at = gatewayFaults.findIndex((f) => f.text === text);
+            if (at >= 0) {
+              const [fault] = gatewayFaults.splice(at, 1);
+              throw fault?.error;
+            }
+            const race = gatewayRaces.findIndex((r) => r.text === text);
+            if (race >= 0) {
+              gatewayRaces.splice(race, 1)[0]?.run();
+              rollback = savepoint();
+            }
+            if (text === sql.setRole) {
+              role = 'trace_candidate';
+              return [];
+            }
+            if (role !== 'trace_candidate') throw pgFail('42501', 'permission denied');
+            if (text === sql.setClaims) {
+              claimsText = typeof params[0] === 'string' ? params[0] : null;
+              return [{ set_config: claimsText }];
+            }
+            const c = readClaims(claimsText);
+            const own = (inv: FakeInvitation) =>
+              inv.orgId === c.org && inv.id === c.inv && inv.candidateId === c.cand;
+            const visible = (inv: FakeInvitation | undefined): inv is FakeInvitation =>
+              inv !== undefined && own(inv) && c.typ !== null;
+            if (text === sql.invitation) {
+              const inv = invitations.get(String(params[1]));
+              if (!visible(inv) || inv.orgId !== params[0]) return [];
+              return [
+                {
+                  id: inv.id,
+                  org_id: inv.orgId,
+                  candidate_id: inv.candidateId,
+                  status: inv.status,
+                  adult_confirmed_by_inviter: inv.adultConfirmedByInviter,
+                  adult_self_declared: inv.adultSelfDeclared,
+                  session_id: inv.sessionId,
+                  test_version_id: inv.testVersionId,
+                  expires_at: inv.expiresAt,
+                  drive_id: inv.driveId,
+                },
+              ];
+            }
+            if (text === sql.lobby) {
+              const inv = c.inv === null ? undefined : invitations.get(c.inv);
+              if (!visible(inv) || c.typ !== 'lobby') return [];
+              const tv = testVersions.get(inv.testVersionId);
+              if (tv === undefined || tv.orgId !== inv.orgId || tv.noticeVersionId === null)
+                return [];
+              const notice = notices.get(tv.noticeVersionId);
+              if (notice === undefined || notice.orgId !== tv.orgId) return [];
+              const consent = [...consents.values()].find((x) => x.invitationId === inv.id);
+              return [
+                {
+                  test_version_id: tv.id,
+                  ruleset_version_id: tv.rulesetVersionId,
+                  notice_version_id: notice.id,
+                  notice_body_template: notice.bodyTemplate,
+                  consent_id: consent?.id ?? null,
+                },
+              ];
+            }
+            if (text === sql.declareAge) {
+              const inv = invitations.get(String(params[1]));
+              // The UPDATE policy (USING): the own row under a lobby token; the statement's own filter.
+              if (!visible(inv) || c.typ !== 'lobby' || inv.orgId !== params[0]) return [];
+              if (inv.adultSelfDeclared !== null) return [];
+              if (typeof params[2] !== 'boolean') throw pgFail('22P02', 'invalid input syntax');
+              return [{ status: gatewayDeclare(inv, params[2]) }];
+            }
+            if (text === sql.insertConsent) {
+              const [id, org, invId, tvId, rs, nv] = params.map(String);
+              // The INSERT policy (WITH CHECK), then the guard's own-invitation checks before the replay no-op.
+              if (org !== c.org || invId !== c.inv || c.typ !== 'lobby') {
+                throw pgFail(
+                  '42501',
+                  'new row violates row-level security policy for table "consents"',
+                );
+              }
+              const inv = invitations.get(invId ?? '');
+              if (inv === undefined || inv.orgId !== org || inv.candidateId !== c.cand) {
+                throw pgFail('42501', CONSENT_OUTSIDE);
+              }
+              gatewayConsent(inv, {
+                id: id ?? '',
+                testVersionId: tvId ?? '',
+                rulesetVersionId: rs ?? '',
+                noticeVersionId: nv ?? '',
+              });
+              return [];
+            }
+            throw new Error('fake gateway: unknown statement');
+          };
+          try {
+            return await fn({
+              query: async <R extends object>(
+                text: string,
+                params: readonly (string | boolean)[] = [],
+              ) => run(text, params) as R[],
+            });
+          } catch (err) {
+            rollback();
+            throw err;
+          }
+        },
+        close: async () => {
+          gatewayHandles.closed += 1;
+        },
+      };
+    },
+  });
 
   testVersions.set(TV, {
     id: TV,
@@ -508,6 +762,12 @@ export const fakeStore = () => {
     addDrive,
     addSlot,
     addDriveInvitation,
+    lobbyAsGateway,
+    gatewayDb,
+    gatewayCalls,
+    gatewayFaults,
+    gatewayRaces,
+    gatewayHandles,
   };
 };
 

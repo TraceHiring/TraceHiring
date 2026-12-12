@@ -7,6 +7,10 @@
 // M2 (R5-23): the portal methods and the SEC-B6-1 manage pre-check `portalCheck` come from CandidateRpcSchemas (merged
 // at the Wave 2 merge; portalCheck takes the portalMint input without its nonce). A drive row's OTP email decrypts its recipient with KeyManager (KEY_MANAGER_PROVIDER; staging fails
 // closed with `kms` and no ARN) and sends through Messaging v2 (MESSAGING_EMAIL_PROVIDER).
+//
+// M3a (specs/m3a-session-authority.md A-17, A-21 (a), §6.3, SEC2-6): each method runs on its ROUTE. The four link
+// methods open the separate link login (API_LINK_DB) under a per-isolate in-flight cap of 8; the three lobby steps run
+// on the candidate gateway (modules/candidate-gateway, trace_candidate) without opening API_DB; the rest stay on API_DB.
 import { resolveVersion } from '@trace/shared';
 import { CandidateRpcSchemas } from '@trace/shared/contracts/candidate';
 import { createLogger, type Logger } from '@trace/shared/log';
@@ -15,7 +19,8 @@ import { z } from 'zod';
 import { keyManagerFromEnv } from '../candidates/org-keys.js';
 import { messagingFromEnv } from '../messages/messaging-env.js';
 import { createDemoOutbox, outboxNamespace } from '../outbox/outbox-writer.js';
-import { openApiDb } from './api-db.js';
+import { ageDeclare, consentRecord, noticeGet } from '../candidate-gateway/index.js';
+import { openApiDb, type ApiDbEnv, type ApiDbHandle } from './api-db.js';
 import { CandidateRpcError, fail } from './errors.js';
 import { createOtpMailer } from './otp-mail.js';
 import { createCandidateService, DEFAULT_NONCE, type CandidateDeps } from './service.js';
@@ -35,29 +40,72 @@ type Out<M extends CandidateMethod> = z.infer<Schemas[M]['out']>;
 
 const SQLSTATE = /^[0-9A-Z]{5}$/;
 
+/**
+ * M3a (A-17, A-21 (a), §6.3): where each method runs. `link`: the link-path RPCs on their own login (api_link_login,
+ * API_LINK_DB), so a flood of link calls cannot take the connections the rest use; `gateway`: the lobby steps on the
+ * candidate gateway (trace_candidate), which opens no trace_api connection; `main`: trace_api on API_DB. `satisfies`
+ * makes a method without a route, or a route for no method, a type error.
+ */
+export const ROUTE = {
+  inviteResolve: 'link',
+  messagingSend: 'link',
+  lobbyMint: 'link',
+  portalMint: 'link',
+  ageDeclare: 'gateway',
+  noticeGet: 'gateway',
+  consentRecord: 'gateway',
+  photoPermit: 'main',
+  sessionGrant: 'main',
+  sessionStarted: 'main',
+  portalSlots: 'main',
+  portalReschedule: 'main',
+  portalCheck: 'main',
+} as const satisfies Record<CandidateMethod, 'link' | 'gateway' | 'main'>;
+
+type Route = (typeof ROUTE)[CandidateMethod];
+type MethodsOn<R extends Route> = {
+  [M in CandidateMethod]: (typeof ROUTE)[M] extends R ? M : never;
+}[CandidateMethod];
+/** The methods the candidate service answers (on `main` or `link`). */
+export type ServiceMethod = MethodsOn<'main' | 'link'>;
+export type GatewayMethod = MethodsOn<'gateway'>;
+
+/**
+ * The service as a record of exactly its methods: assigning createCandidateService to it is a type error when a method
+ * is missing or takes another input, so no call can reach a handler that is not there (it used to be cast).
+ */
+type ServiceHandlers = { [M in ServiceMethod]: (input: In<M>) => Promise<Out<M>> };
+/** The candidate gateway's three steps, bound to this Worker's env. */
+export type GatewayHandlers = { [M in GatewayMethod]: (input: In<M>) => Promise<Out<M>> };
+
+/** The per-isolate cap on link calls in flight (A-21 (a)): a cheap first stop, not a database guard. */
+export const LINK_IN_FLIGHT_MAX = 8;
+let linkInFlight = 0;
+
 /** What a method needs for one call; `close` runs in `finally`. */
 export interface CandidateCall {
   deps: CandidateDeps;
   close(): Promise<void>;
 }
 
-/** Validates, runs, validates the answer and maps every failure to a constant code. Exported for the tests. */
-export const runCandidateMethod = async <M extends CandidateMethod>(
+/** The three ways a method runs; `main` and `link` open their connection only when called. */
+export interface CandidateRoutes {
+  main: () => CandidateCall;
+  link: () => CandidateCall;
+  gateway: GatewayHandlers;
+}
+
+/** Validates, runs, validates the answer and maps every failure to a constant code. */
+const runMethod = async <M extends CandidateMethod>(
   method: M,
   input: unknown,
-  open: () => CandidateCall,
+  handle: (input: In<M>) => Promise<unknown>,
   log: Logger,
 ): Promise<Out<M>> => {
   const parsed = ApiRpcSchemas[method].in.safeParse(input);
   if (!parsed.success) throw new Error('bad_request');
-  let call: CandidateCall | undefined;
   try {
-    call = open();
-    const service = createCandidateService(call.deps) as unknown as Record<
-      CandidateMethod,
-      (i: In<M>) => Promise<unknown>
-    >;
-    const out = ApiRpcSchemas[method].out.safeParse(await service[method](parsed.data as In<M>));
+    const out = ApiRpcSchemas[method].out.safeParse(await handle(parsed.data as In<M>));
     if (!out.success) return fail('unavailable');
     return out.data as Out<M>;
   } catch (err) {
@@ -68,14 +116,75 @@ export const runCandidateMethod = async <M extends CandidateMethod>(
       ...(typeof code === 'string' && SQLSTATE.test(code) ? { sqlstate: code } : {}),
     });
     throw new Error('unavailable');
-  } finally {
-    await call?.close();
   }
 };
 
-/** Builds the deps from the Worker env. A missing binding fails closed with `unavailable` at first use. */
-export const depsFromEnv = (env: Env): CandidateCall => {
-  const handle = openApiDb(env);
+/** Runs one service method on the connection `open` gives. Exported for the tests. */
+export const runCandidateMethod = <M extends ServiceMethod>(
+  method: M,
+  input: unknown,
+  open: () => CandidateCall,
+  log: Logger,
+): Promise<Out<M>> =>
+  runMethod(
+    method,
+    input,
+    async (parsed) => {
+      const call = open();
+      try {
+        const service: ServiceHandlers = createCandidateService(call.deps);
+        return await service[method](parsed);
+      } finally {
+        await call.close();
+      }
+    },
+    log,
+  );
+
+/** A link method under the in-flight cap: the call past the cap answers `unavailable` before any database open. */
+const underLinkCap = async <T>(log: Logger, method: string, run: () => Promise<T>): Promise<T> => {
+  if (linkInFlight >= LINK_IN_FLIGHT_MAX) {
+    log.warn('candidate_rpc.link_busy', { method });
+    throw new Error('unavailable');
+  }
+  linkInFlight += 1;
+  try {
+    return await run();
+  } finally {
+    linkInFlight -= 1;
+  }
+};
+
+const isGatewayMethod = (m: CandidateMethod): m is GatewayMethod => ROUTE[m] === 'gateway';
+
+/** Runs `method` on its route (ROUTE). Exported for the tests. */
+export const dispatchCandidateMethod = <M extends CandidateMethod>(
+  method: M,
+  input: unknown,
+  routes: CandidateRoutes,
+  log: Logger,
+): Promise<Out<M>> => {
+  const m: CandidateMethod = method;
+  if (isGatewayMethod(m)) {
+    const handler = routes.gateway[m] as (input: unknown) => Promise<unknown>;
+    return runMethod(method, input, (parsed) => handler(parsed), log);
+  }
+  if (ROUTE[m] === 'link') {
+    return underLinkCap(log, m, () => runCandidateMethod(m, input, routes.link, log)) as Promise<
+      Out<M>
+    >;
+  }
+  return runCandidateMethod(m, input, routes.main, log) as Promise<Out<M>>;
+};
+
+/**
+ * Builds the deps from the Worker env on `handle` (default: API_DB). A missing binding fails closed with `unavailable`
+ * at first use.
+ */
+export const depsFromEnv = (
+  env: Env,
+  handle: ApiDbHandle | null = openApiDb(env),
+): CandidateCall => {
   if (handle === null) return fail('unavailable');
   const privateJwk = env.CANDIDATE_TOKEN_PRIVATE_JWK;
   const publicJwk = env.CANDIDATE_TOKEN_PUBLIC_JWK;
@@ -105,6 +214,29 @@ export const depsFromEnv = (env: Env): CandidateCall => {
   return { deps, close: () => handle.close() };
 };
 
+/** Opens a trace_api login (openApiDb; replaced in tests). */
+export type OpenApiDb = (env: ApiDbEnv) => ApiDbHandle | null;
+
+/**
+ * The routes of this Worker's env (A-21 (a), SEC2-6): the link methods open api_link_login (API_LINK_DB, or its
+ * loopback URL locally), the rest of the service API_DB; the gateway reads its own login itself (candidate-gateway/db.ts)
+ * and is passed the whole env.
+ */
+export const routesFromEnv = (env: Env, openDb: OpenApiDb = openApiDb): CandidateRoutes => ({
+  main: () => depsFromEnv(env, openDb(env)),
+  link: () =>
+    depsFromEnv(env, openDb({ API_DB: env.API_LINK_DB, API_DB_URL: env.API_LINK_DB_URL })),
+  gateway: {
+    ageDeclare: (i) => ageDeclare(env, i.lobbyToken, i.adult),
+    noticeGet: (i) => noticeGet(env, i.lobbyToken),
+    consentRecord: (i) =>
+      consentRecord(env, i.lobbyToken, {
+        noticeVersionId: i.noticeVersionId,
+        renderedSha256: i.renderedSha256,
+      }),
+  },
+});
+
 const loggerFor = (env: Env): Logger => {
   let version = 'dev';
   try {
@@ -117,7 +249,7 @@ const loggerFor = (env: Env): Logger => {
 
 export class CandidateRpc extends WorkerEntrypoint<Env> {
   #run<M extends CandidateMethod>(method: M, input: unknown): Promise<Out<M>> {
-    return runCandidateMethod(method, input, () => depsFromEnv(this.env), loggerFor(this.env));
+    return dispatchCandidateMethod(method, input, routesFromEnv(this.env), loggerFor(this.env));
   }
 
   inviteResolve(input: unknown) {
