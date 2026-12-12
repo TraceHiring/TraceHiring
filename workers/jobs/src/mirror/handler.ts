@@ -21,6 +21,11 @@
 // and nothing is stored. Two different bodies for one session can therefore never be scored from the first body's
 // mapping (R5-62 b).
 //
+// M3a (spec m3a §3.7; DB-5, DB-6, AT-M3a-11): a progress mirror may have stored the sessions row first, so the row is
+// inserted or moved forward from in_progress by the higher seq (./writes.ts upsertSession), never left as it was; the
+// authority block's counters go on the row, its outages into session_disconnects after the row, and each served
+// item carries its nonce hash. A pre-M3a message without the block reads as zero counters (OPEN-M3a-3).
+//
 // The job writes the rows itself rather than through private.mirror_session because the carried C1b binding needs
 // a photo the head check refused to be dropped while the message still names it, and mirror_session refuses a
 // message with neither a photo nor a skip reason (see docs/reviews/D1-r2-writer-report.md).
@@ -30,7 +35,9 @@ import { sessionItemsV2 } from './draws.js';
 import { readFinalAnswers, sha256Hex, verifiedPhoto } from './evidence.js';
 import { MIRROR_LAYOUT_CODES, checkServedLayout } from '../quality/layout.js';
 import {
+  authorityColumns,
   consentExists,
+  insertDisconnects,
   insertKey,
   insertMedia,
   insertReport,
@@ -54,7 +61,8 @@ const fail = (code: string): never => {
   throw new Error(code);
 };
 
-const DEAD = new Set(['revoked', 'expired', 'blocked_age']);
+/** Invitation states no mirror may write a session for (the sessions guard refuses them too). */
+export const DEAD = new Set(['revoked', 'expired', 'blocked_age']);
 
 /** final.json's answers as response rows (hash-checked, served positions only, storable text only). */
 const readAnswers = async (
@@ -167,7 +175,10 @@ const runMirrorUnsafe = async (message: SessionMirrorMessage, deps: MirrorDeps):
     submittedAt: message.submittedAt,
     mirrorSeq: message.mirrorSeq,
     receiptRef: message.receiptRef,
+    authority: authorityColumns(message.authority, message),
   });
+  // DB-6: the final carries every outage too (a progress mirror may never have landed); after the row exists.
+  await insertDisconnects(tx, orgId, sessionId, message.authority?.outages ?? []);
   const sessionItem =
     rowsV2 === null
       ? await upsertItems(
@@ -178,6 +189,7 @@ const runMirrorUnsafe = async (message: SessionMirrorMessage, deps: MirrorDeps):
             item_version_id: s.itemVersionId,
             position: s.position,
             served_at: s.servedAt,
+            nonce_sha256: s.nonceSha256 ?? null,
           })),
         )
       : await upsertItemsV2(tx, orgId, sessionId, rowsV2);
@@ -200,6 +212,8 @@ const runMirrorUnsafe = async (message: SessionMirrorMessage, deps: MirrorDeps):
 };
 
 const FALLBACK = 'mirror_failed';
+/** The constant error of the progress stage (./progress.ts) for a driver or database error. */
+export const PROGRESS_FALLBACK = 'progress_failed';
 
 const CONSTANT_CODE = /^[a-z][a-z0-9_]{2,63}$/;
 const SQLSTATE = /^[0-9A-Z]{5}$/;
@@ -209,9 +223,9 @@ const SQLSTATE = /^[0-9A-Z]{5}$/;
  * error, whose fields may quote row values) becomes `FALLBACK`, keeping only a well-formed SQLSTATE in `code` so a
  * caller can still tell a serialization failure (40001) from other failures.
  */
-const constantError = (err: unknown): Error => {
+export const constantError = (err: unknown, fallback: string = FALLBACK): Error => {
   if (err instanceof Error && CONSTANT_CODE.test(err.message)) return err;
-  const out = new Error(FALLBACK);
+  const out = new Error(fallback);
   const code =
     typeof err === 'object' && err !== null ? (err as { code?: unknown }).code : undefined;
   if (typeof code === 'string' && SQLSTATE.test(code)) Object.assign(out, { code });

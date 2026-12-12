@@ -1,8 +1,10 @@
 // In-memory stand-in for the mirror stage's SQL (test only), with what migration d1_invites_sessions enforces for
 // trace_worker: the job-org binding, unique keys with ON CONFLICT DO NOTHING, the sessions guard (no session for a
 // dead invitation), the session_items guard (the item belongs to the session's version; section copied), the media
-// key shape, `submitted` only once a sessions row exists (L-35), and the M1-i layout reads (org-bound). The real SQL
-// is proven in db-test/.
+// key shape, `submitted` only once a sessions row exists (L-35), and the M1-i layout reads (org-bound). M3a (migration
+// m3a_sessions): the conditional sessions insert (ON CONFLICT (id) only) and update, the sessions guard's forward-only
+// rules, `submitted` only with a submitted session, and session_disconnects (guard copies, CHECKs, PK conflicts
+// skipped). Guard refusals carry SQLSTATE 42501 as the database's do. The real SQL is proven in db-test/.
 import type { SqlParam, SqlTx } from '@trace/shared/jobs';
 import { SQL } from './writes.js';
 
@@ -28,8 +30,59 @@ const visible = (db: FakeDb, name: string, org: unknown): Row[] => {
   return table(db, name).filter((r) => r['org_id'] === org);
 };
 
+/** An error as the database raises it: a message and a SQLSTATE (the pipeline tells it from a lost connection). */
+const pgError = (code: string, message: string): Error =>
+  Object.assign(new Error(`${code} ${message}`), { code });
+
 const guard = (reason: string): never => {
-  throw new Error(`TRACE_GUARD: ${reason}`);
+  throw Object.assign(new Error(`TRACE_GUARD: ${reason}`), { code: '42501' });
+};
+
+const FINAL = ['submitted', 'auto_submitted'];
+const COUNTERS = [
+  'credited_seconds',
+  'credited_resumes',
+  'stream_count',
+  'outage_count',
+  'outage_seconds_total',
+  'chain_length',
+  'last_event_seq',
+  'relogin_count',
+  'outages_near_threshold',
+  'paused_edit_refusals',
+  'nonce_mismatches',
+  'clock_regressions',
+] as const;
+
+/** sessions_guard (M3a) on UPDATE: forward-only seq, deadline and counters; final terminal; suspended stays. */
+const sessionUpdateGuard = (old: Row, next: Row): void => {
+  if (FINAL.includes(String(old['state']))) guard('a submitted session is terminal');
+  if (old['state'] === 'suspended_awaiting_reschedule' && next['state'] !== old['state'])
+    guard('a suspended session stays suspended');
+  if (Number(next['mirror_seq']) <= Number(old['mirror_seq']))
+    guard('mirror_seq moves forward only');
+  if (String(next['server_deadline_at']) < String(old['server_deadline_at']))
+    guard('the deadline never moves back');
+  for (const c of COUNTERS) {
+    if (Number(next[c]) < Number(old[c])) guard('a counter never goes down');
+  }
+  if (old['suspended_at'] != null && next['suspended_at'] !== old['suspended_at'])
+    guard('suspended_at is set once');
+  if (
+    next['chain_head'] !== old['chain_head'] &&
+    Number(next['chain_length']) <= Number(old['chain_length'])
+  )
+    guard('the chain head changes only when the chain grows');
+};
+
+/** The sessions CHECKs of migration m3a_sessions that tie the state to its times. */
+const sessionChecks = (r: Row): void => {
+  const final = FINAL.includes(String(r['state']));
+  const fail = (): never => {
+    throw Object.assign(new Error('sessions check'), { code: '23514' });
+  };
+  if ((r['submitted_at'] != null) !== final || (r['submit_kind'] != null) !== final) fail();
+  if ((r['suspended_at'] != null) !== (r['state'] === 'suspended_awaiting_reschedule')) fail();
 };
 
 const insertUnique = (
@@ -38,9 +91,59 @@ const insertUnique = (
   row: Row,
   keys: readonly (readonly string[])[],
 ): void => {
-  if (db.jobOrg === null || row['org_id'] !== db.jobOrg) throw new Error('42501 rls');
+  if (db.jobOrg === null || row['org_id'] !== db.jobOrg) throw pgError('42501', 'rls');
   const rows = table(db, name);
   if (!keys.some((k) => rows.some((r) => k.every((c) => r[c] === row[c])))) rows.push(row);
+};
+
+const AUTHORITY_COLUMNS = [
+  'connectivity_policy',
+  'credited_seconds',
+  'credited_resumes',
+  'stream_count',
+  'outage_count',
+  'outage_seconds_total',
+  'chain_head',
+  'chain_length',
+  'last_event_seq',
+  'suspended_at',
+  'relogin_count',
+  'outages_near_threshold',
+  'paused_edit_refusals',
+  'nonce_mismatches',
+  'clock_regressions',
+] as const;
+
+const authorityOf = (values: readonly SqlParam[]): Row =>
+  Object.fromEntries(AUTHORITY_COLUMNS.map((c, i) => [c, values[i] ?? null]));
+
+// UPDATE_SESSION's parameters: $1 org, $2 id, $3 state, $4 submit_kind, $5 submitted_at, $6 mirror_seq, $7 deadline,
+// then every authority column but connectivity_policy, in AUTHORITY_COLUMNS order.
+const updateSession = (
+  db: FakeDb,
+  p: readonly SqlParam[],
+  mayLeave: (state: string) => boolean,
+): Row[] => {
+  const [org, id, state, kind, submittedAt, seq, deadline, ...rest] = p;
+  const out: Row[] = [];
+  for (const r of visible(db, 'sessions', org)) {
+    if (r['id'] !== id || !(Number(r['mirror_seq']) < Number(seq)) || !mayLeave(String(r['state'])))
+      continue;
+    const next: Row = {
+      ...r,
+      state,
+      submit_kind: kind,
+      submitted_at: submittedAt,
+      mirror_seq: seq,
+      server_deadline_at: deadline,
+      ...Object.fromEntries(AUTHORITY_COLUMNS.slice(1).map((c, i) => [c, rest[i] ?? null])),
+    };
+    sessionUpdateGuard(r, next);
+    sessionChecks(next);
+    Object.assign(r, next);
+    out.push({ id });
+  }
+  return out;
 };
 
 export const mirrorHandlers: Record<string, Handler> = {
@@ -91,28 +194,39 @@ export const mirrorHandlers: Record<string, Handler> = {
     if (invitation === undefined) guard('invitation not found');
     if (['blocked_age', 'expired', 'revoked'].includes(String(invitation?.['status'])))
       guard('dead invitation');
-    insertUnique(
-      db,
-      'sessions',
-      {
-        id,
-        org_id: org,
-        test_version_id: tv,
-        ruleset_version_id: rs,
-        invitation_id: inv,
-        consent_id: consent,
-        state,
-        submit_kind: kind,
-        started_at: startedAt,
-        server_deadline_at: deadlineAt,
-        submitted_at: submittedAt,
-        mirror_seq: seq,
-        receipt_ref: receipt,
-      },
-      [['id'], ['org_id', 'invitation_id'], ['org_id', 'receipt_ref']],
-    );
-    return [];
+    if (db.jobOrg === null || org !== db.jobOrg) throw pgError('42501', 'rls');
+    const row: Row = {
+      id,
+      org_id: org,
+      test_version_id: tv,
+      ruleset_version_id: rs,
+      invitation_id: inv,
+      consent_id: consent,
+      state,
+      submit_kind: kind,
+      started_at: startedAt,
+      server_deadline_at: deadlineAt,
+      submitted_at: submittedAt,
+      mirror_seq: seq,
+      receipt_ref: receipt,
+      ...authorityOf(p.slice(13)),
+    };
+    sessionChecks(row);
+    const rows = table(db, 'sessions');
+    // ON CONFLICT (id) DO NOTHING: only an id conflict is skipped; another unique key raises.
+    if (rows.some((r) => r['id'] === id)) return [];
+    if (
+      rows.some(
+        (r) => r['org_id'] === org && (r['invitation_id'] === inv || r['receipt_ref'] === receipt),
+      )
+    ) {
+      throw Object.assign(new Error('duplicate key'), { code: '23505' });
+    }
+    rows.push(row);
+    return [{ id }];
   },
+  [SQL.updateSessionProgress]: (db, p) => updateSession(db, p, (state) => !FINAL.includes(state)),
+  [SQL.updateSessionFinal]: (db, p) => updateSession(db, p, (state) => state === 'in_progress'),
   [SQL.session]: (db, [org, id]) =>
     visible(db, 'sessions', org)
       .filter((r) => r['id'] === id)
@@ -120,12 +234,45 @@ export const mirrorHandlers: Record<string, Handler> = {
         id: r['id'],
         invitation_id: r['invitation_id'],
         mirror_seq: r['mirror_seq'],
+        state: r['state'],
       })),
+  // session_disconnects (migration m3a_sessions): the guard copies workspace and test from the session (none: 23503),
+  // the CHECKs (ended after started, seconds the floor, no credit for a suspension), PK conflicts skipped.
+  [SQL.insertDisconnects]: (db, [org, s, rows]) => {
+    const session = visible(db, 'sessions', org).find((r) => r['id'] === s);
+    if (session === undefined)
+      throw Object.assign(new Error('session not found'), { code: '23503' });
+    for (const x of JSON.parse(String(rows)) as Row[]) {
+      const ms = Date.parse(String(x['ended_at'])) - Date.parse(String(x['started_at']));
+      if (!(ms > 0)) throw Object.assign(new Error('check'), { code: '23514' });
+      if (x['credited'] === true && x['ended_by'] !== 'contact')
+        throw Object.assign(new Error('check'), { code: '23514' });
+      insertUnique(
+        db,
+        'session_disconnects',
+        {
+          org_id: org,
+          session_id: s,
+          seq: x['seq'],
+          workspace_id: session['workspace_id'] ?? null,
+          test_id: session['test_id'] ?? null,
+          started_at: x['started_at'],
+          ended_at: x['ended_at'],
+          seconds: Math.floor(ms / 1000),
+          credited: x['credited'],
+          ended_by: x['ended_by'],
+          label: 'connectivity',
+        },
+        [['org_id', 'session_id', 'seq']],
+      );
+    }
+    return [];
+  },
   [SQL.insertItems]: (db, [org, s, rows]) => {
     const session = table(db, 'sessions').find((r) => r['id'] === s);
     for (const x of JSON.parse(String(rows)) as Row[]) {
       const item = table(db, 'item_versions').find((r) => r['id'] === x['item_version_id']);
-      if (item === undefined) throw new Error('23503 item version');
+      if (item === undefined) throw pgError('23503', 'item version');
       if (item['test_version_id'] !== session?.['test_version_id'])
         guard('item of another version');
       insertUnique(
@@ -145,11 +292,11 @@ export const mirrorHandlers: Record<string, Handler> = {
   // position 1..draw_count and the section holds at most draw_count rows; a parameterised item comes as a variant.
   [SQL.insertItemsV2]: (db, [org, s, rows]) => {
     const session = table(db, 'sessions').find((r) => r['id'] === s);
-    if (session === undefined) throw new Error('23503 session');
+    if (session === undefined) throw pgError('23503', 'session');
     const version = table(db, 'test_versions').find((r) => r['id'] === session['test_version_id']);
     for (const x of JSON.parse(String(rows)) as Row[]) {
       const item = table(db, 'item_versions').find((r) => r['id'] === x['item_version_id']);
-      if (item === undefined) throw new Error('23503 item version');
+      if (item === undefined) throw pgError('23503', 'item version');
       if (Number(version?.['package_version'] ?? 1) !== 2) {
         if (x['served_at'] === null) guard('a version 1 item is stored when served');
         if (x['item_variant_id'] !== null || x['option_order'] !== null) guard('version 1 extras');
@@ -183,7 +330,7 @@ export const mirrorHandlers: Record<string, Handler> = {
               v['id'] === x['item_variant_id'] && v['item_version_id'] === x['item_version_id'],
           )
         ) {
-          throw new Error('23503 variant');
+          throw pgError('23503', 'variant');
         }
       }
       insertUnique(db, 'session_items', { id: fakeId(db), org_id: org, session_id: s, ...x }, [
@@ -215,7 +362,7 @@ export const mirrorHandlers: Record<string, Handler> = {
     for (const x of JSON.parse(String(rows)) as Row[]) {
       // responses guard v2 (R5-43): an item that was not served has no response.
       const item = table(db, 'session_items').find((r) => r['id'] === x['session_item_id']);
-      if (item === undefined) throw new Error('23503 session item');
+      if (item === undefined) throw pgError('23503', 'session item');
       if (item['served_at'] == null) guard('an item that was not served has no response');
       // As Postgres: the jsonb cast refuses \u0000 (22P05) and a lone surrogate escape (22P02), quoting the input.
       const text = typeof x['final_text'] === 'string' ? x['final_text'] : '';
@@ -276,8 +423,13 @@ export const mirrorHandlers: Record<string, Handler> = {
   [SQL.submitInvitation]: (db, [org, id]) => {
     for (const r of visible(db, 'invitations', org)) {
       if (r['id'] !== id || r['status'] === 'submitted') continue;
-      if (!table(db, 'sessions').some((s) => s['invitation_id'] === id))
-        guard('submitted needs a session');
+      // M3a invitations_guard: `submitted` needs a submitted session (a progress row is not enough).
+      if (
+        !table(db, 'sessions').some(
+          (s) => s['invitation_id'] === id && FINAL.includes(String(s['state'])),
+        )
+      )
+        guard('submitted needs a submitted session');
       r['status'] = 'submitted';
     }
     return [];

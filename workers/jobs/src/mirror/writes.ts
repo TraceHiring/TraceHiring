@@ -11,9 +11,29 @@
 // defence in depth. Package v2 session_items are different: in Postgres the session_items guard (BEFORE INSERT) runs
 // before ON CONFLICT is resolved, so a replayed pool row of a full draw raises 42501 ("the section's draw is full")
 // rather than being skipped; a partial replay fails at the guard and nothing commits.
+//
+// M3a (spec m3a §3.7, §4.2, DB-5, DB-6, DB2-4): a progress mirror may have stored the sessions row before the final
+// arrives, so the row is written conditionally by both: INSERT ... ON CONFLICT (id) DO NOTHING, else an UPDATE that
+// carries a higher mirror_seq and names the states it may leave (progress: any state but a final one; final: only
+// in_progress). Zero rows updated is a lower seq, a lost race or a final row: the caller decides what that means.
+// connectivity_policy is set once on INSERT and never updated (sessions_guard refuses a change). Each outage of the
+// authority block becomes one session_disconnects row (seq = index + 1; seconds computed here as the CHECK's floor;
+// workspace, test and label copied or defaulted by the database), ON CONFLICT DO NOTHING.
+import type { SessionAuthorityMirror } from '@trace/shared/contracts/candidate';
 import type { SqlTx } from '@trace/shared/jobs';
 import type { SessionItemInsert } from './draws.js';
 import type { LayoutItem, LayoutSection } from '../quality/layout.js';
+
+// The columns a later mirror moves (never the pins, the start, the receipt or connectivity_policy: sessions_guard
+// refuses a change). $6 is the message's mirror_seq: the row moves only forward.
+const UPDATE_SESSION =
+  'update public.sessions set state = $3, submit_kind = $4, submitted_at = $5::text::timestamptz, ' +
+  'mirror_seq = $6::int, server_deadline_at = $7::text::timestamptz, credited_seconds = $8::int, ' +
+  'credited_resumes = $9::int, stream_count = $10::int, outage_count = $11::int, outage_seconds_total = $12::int, ' +
+  'chain_head = $13, chain_length = $14::int, last_event_seq = $15::bigint, ' +
+  'suspended_at = $16::text::timestamptz, relogin_count = $17::int, outages_near_threshold = $18::int, ' +
+  'paused_edit_refusals = $19::int, nonce_mismatches = $20::int, clock_regressions = $21::int ' +
+  'where org_id = $1::uuid and id = $2::uuid and mirror_seq < $6::int';
 
 export const SQL = {
   lockInvitation:
@@ -35,16 +55,32 @@ export const SQL = {
     'where org_id = $1::uuid and test_version_id = $2::uuid and section_id is not null',
   insertSession:
     'insert into public.sessions (id, org_id, test_version_id, ruleset_version_id, invitation_id, consent_id, state, ' +
-    'submit_kind, adult_confirmed_at_start, started_at, server_deadline_at, submitted_at, mirror_seq, receipt_ref) ' +
+    'submit_kind, adult_confirmed_at_start, started_at, server_deadline_at, submitted_at, mirror_seq, receipt_ref, ' +
+    'connectivity_policy, credited_seconds, credited_resumes, stream_count, outage_count, outage_seconds_total, ' +
+    'chain_head, chain_length, last_event_seq, suspended_at, relogin_count, outages_near_threshold, ' +
+    'paused_edit_refusals, nonce_mismatches, clock_regressions) ' +
     'values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, $7, $8, true, $9::text::timestamptz, ' +
-    '$10::text::timestamptz, $11::text::timestamptz, $12::int, $13) on conflict do nothing',
+    '$10::text::timestamptz, $11::text::timestamptz, $12::int, $13, $14, $15::int, $16::int, $17::int, $18::int, ' +
+    '$19::int, $20, $21::int, $22::bigint, $23::text::timestamptz, $24::int, $25::int, $26::int, $27::int, $28::int) ' +
+    'on conflict (id) do nothing returning id::text as id',
+  updateSessionProgress:
+    UPDATE_SESSION + " and state not in ('submitted', 'auto_submitted') returning id::text as id",
+  updateSessionFinal: UPDATE_SESSION + " and state = 'in_progress' returning id::text as id",
   session:
-    'select id::text as id, invitation_id::text as invitation_id, mirror_seq::int as mirror_seq ' +
+    'select id::text as id, invitation_id::text as invitation_id, mirror_seq::int as mirror_seq, state ' +
     'from public.sessions where org_id = $1::uuid and id = $2::uuid',
+  // M3a DB-6: the outages of the authority block; the guard copies workspace_id and test_id, label is its default.
+  insertDisconnects:
+    'insert into public.session_disconnects (org_id, session_id, seq, started_at, ended_at, seconds, credited, ' +
+    'ended_by) select $1::uuid, $2::uuid, x.seq, x.started_at, x.ended_at, ' +
+    'floor(extract(epoch from x.ended_at - x.started_at))::int, x.credited, x.ended_by ' +
+    'from jsonb_to_recordset($3::text::jsonb) as x(seq int, started_at timestamptz, ended_at timestamptz, ' +
+    'credited boolean, ended_by text) on conflict do nothing',
   insertItems:
-    'insert into public.session_items (org_id, session_id, item_version_id, position, served_at) ' +
-    'select $1::uuid, $2::uuid, x.item_version_id, x.position, x.served_at from jsonb_to_recordset($3::text::jsonb) ' +
-    'as x(item_version_id uuid, position int, served_at timestamptz) on conflict do nothing',
+    'insert into public.session_items (org_id, session_id, item_version_id, position, served_at, nonce_sha256) ' +
+    'select $1::uuid, $2::uuid, x.item_version_id, x.position, x.served_at, x.nonce_sha256 ' +
+    'from jsonb_to_recordset($3::text::jsonb) ' +
+    'as x(item_version_id uuid, position int, served_at timestamptz, nonce_sha256 text) on conflict do nothing',
   items:
     'select id::text as id, item_version_id::text as item_version_id, position::int as position ' +
     'from public.session_items where org_id = $1::uuid and session_id = $2::uuid',
@@ -54,10 +90,11 @@ export const SQL = {
   // make a replay pass, since the guard refuses a pool row of a full draw (42501) before the conflict is seen.
   insertItemsV2:
     'insert into public.session_items (org_id, session_id, section_id, item_version_id, position, served_at, ' +
-    'item_variant_id, option_order, draw_seed_sha256) select $1::uuid, $2::uuid, x.section_id, x.item_version_id, ' +
-    'x.position, x.served_at, x.item_variant_id, x.option_order, x.draw_seed_sha256 ' +
-    'from jsonb_to_recordset($3::text::jsonb) as x(section_id uuid, item_version_id uuid, position int, ' +
-    'served_at timestamptz, item_variant_id uuid, option_order jsonb, draw_seed_sha256 text) on conflict do nothing',
+    'item_variant_id, option_order, draw_seed_sha256, nonce_sha256) select $1::uuid, $2::uuid, x.section_id, ' +
+    'x.item_version_id, x.position, x.served_at, x.item_variant_id, x.option_order, x.draw_seed_sha256, ' +
+    'x.nonce_sha256 from jsonb_to_recordset($3::text::jsonb) as x(section_id uuid, item_version_id uuid, ' +
+    'position int, served_at timestamptz, item_variant_id uuid, option_order jsonb, draw_seed_sha256 text, ' +
+    'nonce_sha256 text) on conflict do nothing',
   itemsV2:
     'select id::text as id, item_version_id::text as item_version_id, section_id::text as section_id, ' +
     'position::int as position, (served_at is not null) as served ' +
@@ -88,24 +125,105 @@ export interface InvitationLock {
   adult_self_declared: boolean | null;
 }
 
+export type SessionState =
+  'in_progress' | 'submitted' | 'auto_submitted' | 'suspended_awaiting_reschedule';
+
+/** The session-authority columns of a sessions row (spec m3a §4.2); the five context counters are rule 3 context. */
+export interface AuthorityColumns {
+  connectivityPolicy: string;
+  creditedSeconds: number;
+  creditedResumes: number;
+  streamCount: number;
+  outageCount: number;
+  outageSecondsTotal: number;
+  chainHead: string | null;
+  chainLength: number;
+  lastEventSeq: number;
+  suspendedAt: string | null;
+  reloginCount: number;
+  outagesNearThreshold: number;
+  pausedEditRefusals: number;
+  nonceMismatches: number;
+  clockRegressions: number;
+}
+
+/** The policy a pre-M3a message (no authority block) was run under: conn-v1, the only one. */
+const LEGACY_POLICY = 'conn-v1';
+
+/**
+ * The columns of an authority block. A pre-M3a final message has none (OPEN-M3a-3): it reads as zero counters with
+ * the message's own stream count and last event seq, no chain and no suspension.
+ */
+export const authorityColumns = (
+  authority: SessionAuthorityMirror | undefined,
+  legacy: { streamCount: number; lastEventSeq: number },
+): AuthorityColumns =>
+  authority === undefined
+    ? {
+        connectivityPolicy: LEGACY_POLICY,
+        creditedSeconds: 0,
+        creditedResumes: 0,
+        streamCount: legacy.streamCount,
+        outageCount: 0,
+        outageSecondsTotal: 0,
+        chainHead: null,
+        chainLength: 0,
+        lastEventSeq: legacy.lastEventSeq,
+        suspendedAt: null,
+        reloginCount: 0,
+        outagesNearThreshold: 0,
+        pausedEditRefusals: 0,
+        nonceMismatches: 0,
+        clockRegressions: 0,
+      }
+    : {
+        connectivityPolicy: authority.policyId,
+        creditedSeconds: authority.creditedSeconds,
+        creditedResumes: authority.creditedResumes,
+        streamCount: authority.streamCount,
+        outageCount: authority.outageCount,
+        outageSecondsTotal: authority.outageSecondsSum,
+        chainHead: authority.chainHead,
+        chainLength: authority.chainLength,
+        lastEventSeq: authority.lastEventSeq,
+        suspendedAt: authority.suspendedAt,
+        reloginCount: authority.reloginCount,
+        outagesNearThreshold: authority.outagesNearThreshold,
+        pausedEditRefusals: authority.pausedEditRefusals,
+        nonceMismatches: authority.nonceMismatches,
+        clockRegressions: authority.clockRegressions,
+      };
+
 export interface SessionInsert {
   sessionId: string;
   testVersionId: string;
   rulesetVersionId: string;
   invitationId: string;
   consentId: string;
-  state: 'submitted' | 'auto_submitted';
+  state: SessionState;
   startedAt: string;
   deadlineAt: string;
-  submittedAt: string;
+  submittedAt: string | null;
   mirrorSeq: number;
   receiptRef: string;
+  authority: AuthorityColumns;
 }
+
+export interface StoredSession {
+  id: string;
+  invitation_id: string;
+  mirror_seq: number;
+  state: string;
+}
+
+/** One outage of the authority block (its `seconds` is recomputed by the database from the two times). */
+export type Outage = SessionAuthorityMirror['outages'][number];
 
 export interface ServedInsert {
   item_version_id: string;
   position: number;
   served_at: string;
+  nonce_sha256: string | null;
 }
 
 export interface ResponseInsert {
@@ -156,9 +274,17 @@ export const loadLayout = async (
   };
 };
 
-/** Inserts the session (once) and checks the stored row is this invitation's. */
-export const upsertSession = async (tx: SqlTx, orgId: string, s: SessionInsert): Promise<void> => {
-  await tx.query(SQL.insertSession, [
+const submitKindOf = (state: SessionState): 'candidate' | 'deadline' | null =>
+  state === 'submitted' ? 'candidate' : state === 'auto_submitted' ? 'deadline' : null;
+
+/** INSERT ... ON CONFLICT (id) DO NOTHING: true when this call stored the row. */
+export const insertSession = async (
+  tx: SqlTx,
+  orgId: string,
+  s: SessionInsert,
+): Promise<boolean> => {
+  const a = s.authority;
+  const rows = await tx.query<{ id: string }>(SQL.insertSession, [
     s.sessionId,
     orgId,
     s.testVersionId,
@@ -166,21 +292,111 @@ export const upsertSession = async (tx: SqlTx, orgId: string, s: SessionInsert):
     s.invitationId,
     s.consentId,
     s.state,
-    s.state === 'submitted' ? 'candidate' : 'deadline',
+    submitKindOf(s.state),
     s.startedAt,
     s.deadlineAt,
     s.submittedAt,
     s.mirrorSeq,
     s.receiptRef,
+    a.connectivityPolicy,
+    a.creditedSeconds,
+    a.creditedResumes,
+    a.streamCount,
+    a.outageCount,
+    a.outageSecondsTotal,
+    a.chainHead,
+    a.chainLength,
+    a.lastEventSeq,
+    a.suspendedAt,
+    a.reloginCount,
+    a.outagesNearThreshold,
+    a.pausedEditRefusals,
+    a.nonceMismatches,
+    a.clockRegressions,
   ]);
-  const row = (
-    await tx.query<{ id: string; invitation_id: string; mirror_seq: number }>(SQL.session, [
+  return rows.length > 0;
+};
+
+/**
+ * The conditional UPDATE of an existing row (higher mirror_seq only; `final` leaves only in_progress, a progress
+ * mirror any state but a final one). True when it moved the row; false for a lower seq, a lost race or a row in a
+ * state it may not leave.
+ */
+export const updateSession = async (
+  tx: SqlTx,
+  orgId: string,
+  s: SessionInsert,
+  kind: 'progress' | 'final',
+): Promise<boolean> => {
+  const a = s.authority;
+  const rows = await tx.query<{ id: string }>(
+    kind === 'final' ? SQL.updateSessionFinal : SQL.updateSessionProgress,
+    [
       orgId,
       s.sessionId,
-    ])
-  )[0];
-  if (row === undefined) throw new Error('mirror_session_not_stored');
+      s.state,
+      submitKindOf(s.state),
+      s.submittedAt,
+      s.mirrorSeq,
+      s.deadlineAt,
+      a.creditedSeconds,
+      a.creditedResumes,
+      a.streamCount,
+      a.outageCount,
+      a.outageSecondsTotal,
+      a.chainHead,
+      a.chainLength,
+      a.lastEventSeq,
+      a.suspendedAt,
+      a.reloginCount,
+      a.outagesNearThreshold,
+      a.pausedEditRefusals,
+      a.nonceMismatches,
+      a.clockRegressions,
+    ],
+  );
+  return rows.length > 0;
+};
+
+export const readSession = async (
+  tx: SqlTx,
+  orgId: string,
+  sessionId: string,
+): Promise<StoredSession | null> =>
+  (await tx.query<StoredSession>(SQL.session, [orgId, sessionId]))[0] ?? null;
+
+const FINAL_STATES: readonly string[] = ['submitted', 'auto_submitted'];
+export const isFinalState = (state: string): boolean => FINAL_STATES.includes(state);
+
+/**
+ * The final mirror's row: inserted, or moved from in_progress by a higher seq; then the stored row must be this
+ * invitation's and final (a replay whose key was lost finds its own final row and goes on; a suspended row, or one a
+ * higher seq kept in_progress, is never made final here).
+ */
+export const upsertSession = async (tx: SqlTx, orgId: string, s: SessionInsert): Promise<void> => {
+  if (!(await insertSession(tx, orgId, s))) await updateSession(tx, orgId, s, 'final');
+  const row = await readSession(tx, orgId, s.sessionId);
+  if (row === null) throw new Error('mirror_session_not_stored');
   if (row.invitation_id !== s.invitationId) throw new Error('mirror_session_mismatch');
+  if (!isFinalState(row.state)) throw new Error('mirror_session_not_final');
+};
+
+/** The outages as session_disconnects rows, seq = index + 1 (spec m3a §1.8); a row already there is kept. */
+export const insertDisconnects = async (
+  tx: SqlTx,
+  orgId: string,
+  sessionId: string,
+  outages: readonly Outage[],
+): Promise<void> => {
+  if (outages.length === 0) return;
+  const rows = outages.map((o, i) => ({
+    seq: i + 1,
+    started_at: o.from,
+    ended_at: o.to,
+    credited: o.credited,
+    ended_by: o.endedBy,
+  }));
+  await tx.query(SQL.insertDisconnects, [orgId, sessionId, JSON.stringify(rows)]);
 };
 
 /** Inserts the served items (once) and returns session_item ids by item version id. */

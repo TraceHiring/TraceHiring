@@ -6,7 +6,6 @@ import { describe, expect, it } from 'vitest';
 import { DRAFTING_NOT_IMPLEMENTED, draftingConsumer } from '../drafting/stub.js';
 import { MEMBERS_NOT_IMPLEMENTED, membersConsumer } from '../members/stub.js';
 import { MESSAGES_NOT_IMPLEMENTED, messagesConsumer } from '../messaging/stub.js';
-import { PROGRESS_NOT_IMPLEMENTED } from '../mirror/pipeline.js';
 import { BINDING_UNAVAILABLE } from './handlers.js';
 import { ORG_ID, fakeBatch, fakeMessage, validMessage, validProgress } from './test-fixtures.js';
 import type { StageDbName } from './stage-db.js';
@@ -53,13 +52,15 @@ describe('stagesFor', () => {
   });
 });
 
-describe('stagesFor: progress until its handler exists (M3a Wave 1, C3)', () => {
-  it('rejects with a constant error and opens no connection, so the message is retried and dead-lettered', async () => {
+// M3a §3.7 (replaces the Wave 0 placeholder that refused every progress message): the progress stage opens its own
+// transaction on the mirror's login as trace_worker (stage-db.ts STAGE_DB.progress), with the message org.
+describe('stagesFor: progress (M3a §3.7)', () => {
+  it('opens the progress stage with the message org as the job org', async () => {
     const { opened, open } = recorder();
     await expect(stagesFor(env(), open).progress(validProgress())).rejects.toThrow(
-      PROGRESS_NOT_IMPLEMENTED,
+      'stop_before_sql',
     );
-    expect(opened).toEqual([]);
+    expect(opened).toEqual([{ stage: 'progress', orgId: ORG_ID }]);
   });
 });
 

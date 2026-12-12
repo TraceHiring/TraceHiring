@@ -20,6 +20,8 @@ export interface SessionItemInsert {
   item_variant_id: string | null;
   option_order: string[] | null;
   draw_seed_sha256: string | null;
+  /** M3a A-11: the hash of the serve nonce; null for a drawn item never served and for pre-M3a rows. */
+  nonce_sha256: string | null;
 }
 
 const fail = (code: string): never => {
@@ -62,6 +64,7 @@ export const sessionItemsV2 = (message: SessionMirrorMessageV2): SessionItemInse
         item_variant_id: draw.itemVariantIds[index] ?? null,
         option_order: served?.optionOrder ?? null,
         draw_seed_sha256: served?.drawSeedSha256 ?? null,
+        nonce_sha256: served?.nonceSha256 ?? null,
       });
     });
   }
@@ -76,6 +79,7 @@ export const sessionItemsV2 = (message: SessionMirrorMessageV2): SessionItemInse
       item_variant_id: served.itemVariantId ?? null,
       option_order: served.optionOrder ?? null,
       draw_seed_sha256: served.drawSeedSha256 ?? null,
+      nonce_sha256: served.nonceSha256 ?? null,
     });
   }
   return rows;

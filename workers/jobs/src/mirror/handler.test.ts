@@ -3,7 +3,17 @@ import { describe, expect, it } from 'vitest';
 import { sha256Hex } from './evidence.js';
 import { inTx, mirrorHandlers, shared, table } from './fake-db.test-helpers.js';
 import { runMirror } from './handler.js';
-import { PHOTO_KEY, PHOTO_SHA, W, sessionWorld, type SessionWorld } from './world.test-helpers.js';
+import { runProgress } from './progress.js';
+import {
+  PHOTO_KEY,
+  PHOTO_SHA,
+  W,
+  authority,
+  outage,
+  progressOf,
+  sessionWorld,
+  type SessionWorld,
+} from './world.test-helpers.js';
 
 const KEY = `${W.session}:session_mirror:${W.ruleset}`;
 
@@ -329,5 +339,168 @@ describe('mirror stage', () => {
       expect(table(w.db, 'reports')).toHaveLength(1);
       expect(table(w.db, 'idempotency_keys')).toHaveLength(1);
     });
+  });
+});
+
+// AT-M3a-11 (spec m3a §3.7; DB-5, DB-6; E17): the final mirror over a row a progress mirror stored first. It moves
+// that row to its final state once (never leaves it in_progress, so the invitation can become submitted), a replay is
+// a no-op, a late progress is a no-op, and the final writes the outages too.
+describe('M3a: final mirror with an existing row (AT-M3a-11)', () => {
+  const progress = (w: SessionWorld, m: ReturnType<typeof progressOf>) =>
+    inTx(w.db, m.orgId, mirrorHandlers, (tx) => runProgress(m, { tx }));
+  const o1 = outage(60_000, 360_000);
+  const o2 = outage(900_000, 1_200_500);
+  const finalOf = (w: SessionWorld, seq: number) => ({
+    ...w.message,
+    mirrorSeq: seq,
+    deadlineAt: '2026-10-15T10:10:00.000Z',
+    authority: authority({
+      creditedSeconds: 600,
+      creditedResumes: 2,
+      streamCount: 3,
+      outageCount: 2,
+      outageSecondsSum: 600,
+      chainLength: 9,
+      chainHead: 'c'.repeat(64),
+      lastEventSeq: 6,
+      reloginCount: 1,
+      outages: [o1, o2],
+    }),
+  });
+
+  it('a final after progress mirrors moves the row to submitted once, with the final counters', async () => {
+    const w = await sessionWorld();
+    await progress(w, progressOf(w));
+    await progress(
+      w,
+      progressOf(w, {
+        mirrorSeq: 2,
+        authority: authority({ outageCount: 1, outages: [o1], chainLength: 4 }),
+      }),
+    );
+    await run(w, finalOf(w, 3));
+    expect(table(w.db, 'sessions')).toEqual([
+      expect.objectContaining({
+        id: W.session,
+        state: 'submitted',
+        submit_kind: 'candidate',
+        submitted_at: w.message.submittedAt,
+        mirror_seq: 3,
+        server_deadline_at: '2026-10-15T10:10:00.000Z',
+        credited_seconds: 600,
+        credited_resumes: 2,
+        stream_count: 3,
+        outage_count: 2,
+        chain_length: 9,
+        relogin_count: 1,
+        connectivity_policy: 'conn-v1',
+      }),
+    ]);
+    expect(table(w.db, 'invitations')[0]?.['status']).toBe('submitted');
+    expect(table(w.db, 'idempotency_keys')).toHaveLength(1);
+    expect(table(w.db, 'session_items')).toHaveLength(3);
+    expect(table(w.db, 'responses')).toHaveLength(3);
+    // DB-6: the final's outages, the first already there from the progress mirror
+    expect(table(w.db, 'session_disconnects').map((r) => [r['seq'], r['seconds']])).toEqual([
+      [1, 300],
+      [2, 300],
+    ]);
+  });
+
+  it('an auto_submitted final over a progress row maps to submit_kind deadline', async () => {
+    const w = await sessionWorld();
+    await progress(w, progressOf(w));
+    await run(w, { ...finalOf(w, 2), state: 'auto_submitted' });
+    expect(table(w.db, 'sessions')[0]).toMatchObject({
+      state: 'auto_submitted',
+      submit_kind: 'deadline',
+      mirror_seq: 2,
+    });
+  });
+
+  it('a replay of that final is a no-op', async () => {
+    const w = await sessionWorld();
+    await progress(w, progressOf(w));
+    await run(w, finalOf(w, 2));
+    const before = structuredClone(w.db.tables);
+    await run(w, finalOf(w, 2));
+    expect(w.db.tables).toEqual(before);
+  });
+
+  it('E17: a final before the start progress, then the late progress: one final row, the progress a no-op', async () => {
+    const w = await sessionWorld({ invitationStatus: 'otp_verified' });
+    await run(w, finalOf(w, 2));
+    const before = structuredClone(w.db.tables);
+    expect(await progress(w, progressOf(w))).toBe('noop');
+    expect(w.db.tables).toEqual(before);
+    expect(table(w.db, 'sessions')[0]).toMatchObject({ state: 'submitted', mirror_seq: 2 });
+  });
+
+  it('DB-6: a final with no progress before it writes every outage', async () => {
+    const w = await sessionWorld();
+    await run(w, finalOf(w, 1));
+    expect(
+      table(w.db, 'session_disconnects').map((r) => ({
+        seq: r['seq'],
+        credited: r['credited'],
+        label: r['label'],
+      })),
+    ).toEqual([
+      { seq: 1, credited: true, label: 'connectivity' },
+      { seq: 2, credited: true, label: 'connectivity' },
+    ]);
+  });
+
+  it('a final whose seq is not above the progress row is refused (the row stays in_progress), nothing written', async () => {
+    const w = await sessionWorld();
+    await progress(w, progressOf(w, { mirrorSeq: 5 }));
+    const before = structuredClone(w.db.tables);
+    await expect(run(w, finalOf(w, 5))).rejects.toThrow(/^mirror_session_not_final$/);
+    expect(w.db.tables).toEqual(before);
+  });
+
+  it('a final over a suspended row is refused (suspended is terminal in M3a), nothing written', async () => {
+    const w = await sessionWorld();
+    await progress(
+      w,
+      progressOf(w, {
+        kind: 'suspend',
+        state: 'suspended_awaiting_reschedule',
+        authority: authority({ suspendedAt: '2026-10-15T09:40:00.000Z' }),
+      }),
+    );
+    const before = structuredClone(w.db.tables);
+    await expect(run(w, finalOf(w, 2))).rejects.toThrow(/^mirror_session_not_final$/);
+    expect(w.db.tables).toEqual(before);
+  });
+
+  it('a pre-M3a final (no authority block) reads as zero counters with its own stream count and seq', async () => {
+    const w = await sessionWorld();
+    await run(w);
+    expect(table(w.db, 'sessions')[0]).toMatchObject({
+      connectivity_policy: 'conn-v1',
+      credited_seconds: 0,
+      credited_resumes: 0,
+      stream_count: w.message.streamCount,
+      last_event_seq: w.message.lastEventSeq,
+      chain_head: null,
+      chain_length: 0,
+      relogin_count: 0,
+      nonce_mismatches: 0,
+    });
+    expect(table(w.db, 'session_disconnects')).toHaveLength(0);
+  });
+
+  it('A-11: each served item carries its nonce hash; a pre-M3a served row has none', async () => {
+    const w = await sessionWorld();
+    const served = w.message.served.map((s, i) =>
+      i === 1 ? s : { ...s, nonceSha256: String(i + 1).repeat(64) },
+    );
+    await run(w, { ...w.message, served });
+    expect(table(w.db, 'session_items').map((r) => [r['position'], r['nonce_sha256']])).toEqual([
+      [1, '1'.repeat(64)],
+      [2, null],
+      [3, '3'.repeat(64)],
+    ]);
   });
 });
