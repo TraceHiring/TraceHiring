@@ -9,7 +9,7 @@
 // the claims GUC holding exactly { sub, org_id, invitation_id, candidate_id, typ } in that order (never the nonce,
 // iat or exp). Behaviour and error codes are D1's (modules/candidate/service.ts) with three M3a changes: the database
 // decides (policies, guards, consent_mints_session mints the session id); a dead link is refused without writing
-// `expired` (the next trace_api path writes it); a write the database refuses (42501) answers `link_expired` past
+// `expired` (the next trace_api path writes it); a guard's refusal (42501, `TRACE_GUARD:`) answers `link_expired` past
 // `expires_at`, else `step_required` before `otp_verified`, else `closed` (W1-4). No method can reject a candidate on
 // integrity (rule 2); the age answer is the under-18 block (rule 9).
 import { canonicalNoticeText, noticeSha256 } from '@trace/shared/canonical-notice';
@@ -144,9 +144,30 @@ const withCandidate = async <T>(
 const pastExpiry = (inv: OwnInvitation, nowMs: number) =>
   !isStarted(inv.status) && nowMs >= Date.parse(inv.expires_at);
 
-/** A write the database refused (42501), as W1-4's code; anything else is rethrown (`unavailable` upstream). */
+/** The guards' refusals: `raise exception 'TRACE_GUARD: …' using errcode = '42501'`. */
+const GUARD_PREFIX = 'TRACE_GUARD:';
+/** A data fault the guard raises with 42501 (a drive row without a slot): not the candidate's to fix. */
+const NO_START_WINDOW = 'TRACE_GUARD: the invitation has no start window';
+
+/**
+ * A guard's refusal of a candidate write. A 42501 without the guard prefix is grant or policy drift ("permission
+ * denied for table …", "new row violates row-level security policy …"), and "no start window" is a data fault: both
+ * are failures to log, not answers.
+ */
+const isGuardRefusal = (err: unknown): boolean => {
+  if (sqlstate(err) !== '42501') return false;
+  const message = (err as { message?: unknown }).message;
+  return (
+    typeof message === 'string' && message.startsWith(GUARD_PREFIX) && message !== NO_START_WINDOW
+  );
+};
+
+/**
+ * A guard refusal of a write, as W1-4's code; anything else is rethrown (`unavailable` upstream, logged by runMethod
+ * with its SQLSTATE only).
+ */
 const refusedWrite = (err: unknown, inv: OwnInvitation, nowMs: number): never => {
-  if (sqlstate(err) !== '42501') throw err;
+  if (!isGuardRefusal(err)) throw err;
   if (nowMs >= Date.parse(inv.expires_at)) return fail('link_expired');
   if (inv.status !== 'otp_verified') return fail('step_required');
   return fail('closed');

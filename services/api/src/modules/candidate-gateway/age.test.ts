@@ -3,7 +3,9 @@
 // in the same statement: rls_m3a_gateway, the lead's pgTAP half); a later `true` is refused and writes nothing; the
 // consent (and so the session id) is refused. Also D1's set-once rules on the gateway, and W1-4's codes for a refused
 // write. The database is the fake of candidate.test-helpers.ts. Synthetic data only.
+import { createLogger } from '@trace/shared/log';
 import { describe, expect, it } from 'vitest';
+import { dispatchCandidateMethod, type CandidateRoutes } from '../candidate/candidate-rpc.js';
 import {
   DRIVE,
   NOTICE,
@@ -12,6 +14,7 @@ import {
   makeTestKeys,
   type FakeInvitation,
 } from '../candidate/candidate.test-helpers.js';
+import { fail } from '../candidate/errors.js';
 import { signCandidateToken } from '../candidate/token.js';
 import { ageDeclare, consentRecord, noticeGet } from './steps.js';
 import { SQL } from './sql.js';
@@ -53,10 +56,26 @@ const setup = async () => {
     });
   };
   const declared = () => fake.gatewayCalls.filter((c) => c.text === SQL.declareAge);
+  /** The age step through the RPC dispatcher (its failure log), with the log lines it wrote. */
+  const lines: string[] = [];
+  const log = createLogger({ service: 'api', version: 'dev', sink: (l) => lines.push(l) });
+  const routes: CandidateRoutes = {
+    main: () => fail('unavailable'),
+    link: () => fail('unavailable'),
+    gateway: {
+      ageDeclare: (i) => ageDeclare(env, i.lobbyToken, i.adult, rt),
+      noticeGet: (i) => noticeGet(env, i.lobbyToken, rt),
+      consentRecord: (i) => consentRecord(env, i.lobbyToken, i, rt),
+    },
+  };
+  const rpcAge = (lobbyToken: string, adult: boolean) =>
+    dispatchCandidateMethod('ageDeclare', { lobbyToken, adult }, routes, log);
   return {
     fake,
     tokenFor,
     declared,
+    lines,
+    rpcAge,
     age: (t: string, adult: boolean) => ageDeclare(env, t, adult, rt),
     notice: (t: string) => noticeGet(env, t, rt),
     consent: (t: string) =>
@@ -190,5 +209,60 @@ describe('a refused write answers W1-4’s code, and writes nothing (§1.8 W1-4,
     await expect(s.age(await s.tokenFor(inv), true)).rejects.toBe(cut);
     expect(inv.adultSelfDeclared).toBeNull();
     expect(s.fake.gatewayHandles.closed).toBe(s.fake.gatewayHandles.opened);
+  });
+
+  /** The one line runMethod writes for a failure: the method and the SQLSTATE, nothing of the message. */
+  const expectOneFailureLine = (lines: string[]) => {
+    expect(lines).toHaveLength(1);
+    const line = JSON.parse(lines[0] ?? '{}') as Record<string, unknown>;
+    expect(line.event).toBe('candidate_rpc.failed');
+    expect(line.data).toEqual({ method: 'ageDeclare', sqlstate: '42501' });
+  };
+
+  it.each([
+    ['grant drift', 'permission denied for table invitations'],
+    ['RLS drift', 'new row violates row-level security policy for table "invitations"'],
+  ])(
+    'a 42501 that is not a guard refusal (%s) is unavailable, logged with its SQLSTATE',
+    async (_name, message) => {
+      const s = await setup();
+      const inv = s.fake.addInvitation({ status: 'otp_verified' });
+      s.fake.gatewayFaults.push({
+        text: SQL.declareAge,
+        error: Object.assign(new Error(message), { code: '42501' }),
+      });
+      expect(await code(s.rpcAge(await s.tokenFor(inv), true))).toBe('unavailable');
+      expectOneFailureLine(s.lines);
+      expect(s.lines[0]).not.toContain(message.slice(0, 12));
+      expect(inv.adultSelfDeclared).toBeNull();
+    },
+  );
+
+  it('the data fault "no start window" (a drive row without a slot) is unavailable, and logged', async () => {
+    const s = await setup();
+    s.fake.addDrive();
+    const inv = s.fake.addDriveInvitation(null, { status: 'otp_verified', driveId: DRIVE });
+    expect(await code(s.rpcAge(await s.tokenFor(inv), true))).toBe('unavailable');
+    expectOneFailureLine(s.lines);
+    expect(s.lines[0]).not.toContain('TRACE_GUARD');
+    expect(inv.adultSelfDeclared).toBeNull();
+  });
+
+  it('a guard refusal is still W1-4’s code through the RPC, and logs nothing', async () => {
+    const s = await setup();
+    const inv = s.fake.addInvitation({ status: 'otp_verified' });
+    s.fake.gatewayFaults.push({
+      text: SQL.declareAge,
+      error: Object.assign(new Error('TRACE_GUARD: the invitation is outside the claims'), {
+        code: '42501',
+      }),
+    });
+    expect(await code(s.rpcAge(await s.tokenFor(inv), true))).toBe('closed');
+    const dead = s.fake.addInvitation({
+      status: 'otp_verified',
+      expiresAt: new Date(NOW - MIN).toISOString(),
+    });
+    expect(await code(s.rpcAge(await s.tokenFor(dead), true))).toBe('link_expired');
+    expect(s.lines).toEqual([]);
   });
 });
