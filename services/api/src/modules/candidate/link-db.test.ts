@@ -9,7 +9,9 @@ import { describe, expect, it } from 'vitest';
 import type { ApiDbEnv, ApiDbHandle, SqlTx } from './api-db.js';
 import {
   ApiRpcSchemas,
+  LINK_CALL_MAX_MS,
   LINK_IN_FLIGHT_MAX,
+  createLinkCap,
   ROUTE,
   dispatchCandidateMethod,
   routesFromEnv,
@@ -283,5 +285,32 @@ describe('the per-isolate in-flight cap of the link methods (A-21 (a): 8)', () =
     ).toBe('unavailable');
     release();
     expect(await Promise.all(inFlight)).toEqual(Array(LINK_IN_FLIGHT_MAX).fill('invalid_link'));
+  });
+
+  it('a call the runtime abandons (it never settles) holds its slot for 30 s at most', async () => {
+    expect(LINK_CALL_MAX_MS).toBe(30_000);
+    const s = await setup();
+    const clock = { now: Date.parse('2026-10-17T08:00:00.000Z') };
+    const cap = createLinkCap(() => clock.now);
+    // A client that disconnects: the runtime cancels the request and its awaited promise never settles, so its
+    // `finally` never runs.
+    const hung = recordingOpener({ gate: new Promise<void>(() => {}) });
+    const call = (routes = routesFromEnv(s.env, hung.open)) =>
+      code(dispatchCandidateMethod('inviteResolve', { token: LINK_TOKEN }, routes, log, cap));
+    for (let i = 0; i < LINK_IN_FLIGHT_MAX; i += 1) void call();
+    expect(hung.opened).toHaveLength(LINK_IN_FLIGHT_MAX);
+    const fresh = recordingOpener();
+    expect(await call(routesFromEnv(s.env, fresh.open))).toBe('unavailable');
+    clock.now += LINK_CALL_MAX_MS;
+    expect(await call(routesFromEnv(s.env, fresh.open))).toBe('unavailable');
+    expect(fresh.opened).toEqual([]);
+    // Past the longest legitimate call the abandoned slots expire: the cap recovers in full.
+    clock.now += 1;
+    expect(await call(routesFromEnv(s.env, fresh.open))).toBe('invalid_link');
+    for (let i = 0; i < LINK_IN_FLIGHT_MAX; i += 1) void call();
+    expect(hung.opened).toHaveLength(2 * LINK_IN_FLIGHT_MAX);
+    // …and still holds: the 9th fresh call in flight is refused before any open.
+    expect(await call(routesFromEnv(s.env, fresh.open))).toBe('unavailable');
+    expect(fresh.opened).toEqual(['link']);
   });
 });

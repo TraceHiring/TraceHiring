@@ -80,7 +80,39 @@ export type GatewayHandlers = { [M in GatewayMethod]: (input: In<M>) => Promise<
 
 /** The per-isolate cap on link calls in flight (A-21 (a)): a cheap first stop, not a database guard. */
 export const LINK_IN_FLIGHT_MAX = 8;
-let linkInFlight = 0;
+/**
+ * The longest a legitimate link call runs. A slot older than this is dropped: when the runtime cancels a request (a
+ * client disconnect) its awaited promise never settles and its `finally` never runs, so without the bound eight such
+ * calls would hold the cap for the isolate's life.
+ */
+export const LINK_CALL_MAX_MS = 30_000;
+
+/** Runs a link call under the in-flight cap, or answers `unavailable` past it. */
+export type LinkCap = <T>(run: () => Promise<T>) => Promise<T>;
+
+/**
+ * An in-flight cap whose slots expire after LINK_CALL_MAX_MS on `now` (epoch ms). The call past the cap answers
+ * `unavailable` before any database open. It logs nothing (an allow-listed event would be a lead change,
+ * log-hygiene.test.ts); AT-M3a-27 measures the 503s. Exported for the tests (their clock).
+ */
+export const createLinkCap = (now: () => number): LinkCap => {
+  const started = new Map<symbol, number>();
+  return async <T>(run: () => Promise<T>): Promise<T> => {
+    const at = now();
+    for (const [slot, since] of started) if (at - since > LINK_CALL_MAX_MS) started.delete(slot);
+    if (started.size >= LINK_IN_FLIGHT_MAX) throw new Error('unavailable');
+    const slot = Symbol('link-call');
+    started.set(slot, at);
+    try {
+      return await run();
+    } finally {
+      started.delete(slot);
+    }
+  };
+};
+
+/** This isolate's cap: one per isolate, shared by every route object. */
+const ISOLATE_LINK_CAP = createLinkCap(() => Date.now());
 
 /** What a method needs for one call; `close` runs in `finally`. */
 export interface CandidateCall {
@@ -141,28 +173,15 @@ export const runCandidateMethod = <M extends ServiceMethod>(
     log,
   );
 
-/**
- * A link method under the in-flight cap: the call past the cap answers `unavailable` before any database open. It logs
- * nothing (an allow-listed event would be a lead change, log-hygiene.test.ts); AT-M3a-27 measures the 503s.
- */
-const underLinkCap = async <T>(run: () => Promise<T>): Promise<T> => {
-  if (linkInFlight >= LINK_IN_FLIGHT_MAX) throw new Error('unavailable');
-  linkInFlight += 1;
-  try {
-    return await run();
-  } finally {
-    linkInFlight -= 1;
-  }
-};
-
 const isGatewayMethod = (m: CandidateMethod): m is GatewayMethod => ROUTE[m] === 'gateway';
 
-/** Runs `method` on its route (ROUTE). Exported for the tests. */
+/** Runs `method` on its route (ROUTE); a link method under `linkCap` (the isolate's). Exported for the tests. */
 export const dispatchCandidateMethod = <M extends CandidateMethod>(
   method: M,
   input: unknown,
   routes: CandidateRoutes,
   log: Logger,
+  linkCap: LinkCap = ISOLATE_LINK_CAP,
 ): Promise<Out<M>> => {
   const m: CandidateMethod = method;
   if (isGatewayMethod(m)) {
@@ -170,7 +189,7 @@ export const dispatchCandidateMethod = <M extends CandidateMethod>(
     return runMethod(method, input, (parsed) => handler(parsed), log);
   }
   if (ROUTE[m] === 'link') {
-    return underLinkCap(() => runCandidateMethod(m, input, routes.link, log)) as Promise<Out<M>>;
+    return linkCap(() => runCandidateMethod(m, input, routes.link, log)) as Promise<Out<M>>;
   }
   return runCandidateMethod(m, input, routes.main, log) as Promise<Out<M>>;
 };
