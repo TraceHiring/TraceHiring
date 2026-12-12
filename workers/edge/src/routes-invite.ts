@@ -54,7 +54,7 @@ import {
   type EdgeContext,
   type EdgeEnv,
 } from './http.js';
-import { createLinkCache } from './link-cache.js';
+import { createLinkCache, type LinkCacheStore } from './link-cache.js';
 import { createLinkLimit } from './link-limit.js';
 import {
   loggerFor,
@@ -176,9 +176,18 @@ const lobbyClosed = (lookup: Lookup): boolean => {
 const liveField = (lookup: Lookup): { sessionLive?: boolean } =>
   lookup.sessionLive === undefined ? {} : { sessionLive: lookup.sessionLive };
 
-export const mountInviteRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void => {
+export interface InviteRouteOptions {
+  /** Where the invalid-link cache lives; defaults to the Cache API (`caches.default`). Tests inject a fake. */
+  linkCacheStore?: () => LinkCacheStore | undefined;
+}
+
+export const mountInviteRoutes = (
+  app: Hono<EdgeEnv>,
+  deps: RouteDeps,
+  options: InviteRouteOptions = {},
+): void => {
   const linkLimit = createLinkLimit(deps);
-  const linkCache = createLinkCache();
+  const linkCache = createLinkCache(options.linkCacheStore);
 
   app.post(
     '/v1/invite/resolve',

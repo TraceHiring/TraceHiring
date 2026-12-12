@@ -1,11 +1,14 @@
 // AT-M3a-25 (edge half; specs/m3a-session-authority.md A-21 b, §6.3, E24): the negative link cache. Only api's
 // `invalid_link` answer for `invite/resolve` is cached, 300 s, under the token's SHA-256; the lookup comes before
 // `LINK_LIMITER`; valid answers, other errors and the OTP routes are never cached; a cache error falls through; the
-// token never appears in the cache key, the cached body or the logs. The Cache API is a fake (vi.stubGlobal).
+// token never appears in the cache key, the cached body or the logs. The Cache API is a fake injected into the routes.
 import { sha256HexSync } from '@trace/shared/sha256-sync';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createHttpApp } from '@trace/workers-http';
+import { describe, expect, it } from 'vitest';
 import { createHarness, LINK, type Harness } from './edge.test-helpers.js';
-import { LINK_CACHE_HOST, LINK_CACHE_TTL_SECONDS } from './link-cache.js';
+import { candidateCors, noStore } from './http.js';
+import { LINK_CACHE_HOST, LINK_CACHE_TTL_SECONDS, type LinkCacheStore } from './link-cache.js';
+import { mountInviteRoutes } from './routes-invite.js';
 
 interface Stored {
   url: string;
@@ -43,11 +46,30 @@ const fakeCaches = () => {
   return { cache, entries, log, state };
 };
 
-const setup = async (overrides: Parameters<typeof createHarness>[0] = {}) => {
+/** The harness (fake api, limiter, clock) behind an app that mounts only the invite routes with `store`. */
+const setup = async (
+  overrides: Parameters<typeof createHarness>[0] = {},
+  pick: (cache: LinkCacheStore) => LinkCacheStore | undefined = (cache) => cache,
+) => {
   const fake = fakeCaches();
-  vi.stubGlobal('caches', { default: fake.cache });
   const h = await createHarness(overrides);
-  return { h, fake };
+  const app = createHttpApp<{ Bindings: Env }>('edge', { sink: (line) => h.lines.push(line) });
+  app.use('/v1/*', noStore, candidateCors());
+  const deps = { now: () => new Date(h.clock.ms), sink: (line: string) => h.lines.push(line) };
+  mountInviteRoutes(app, deps, { linkCacheStore: () => pick(fake.cache) });
+  const request: Harness['request'] = (method, path, init = {}) =>
+    Promise.resolve(
+      app.request(
+        `https://edge.test${path}`,
+        {
+          method,
+          headers: { 'content-type': 'application/json' },
+          ...(init.json === undefined ? {} : { body: JSON.stringify(init.json) }),
+        },
+        h.env,
+      ),
+    );
+  return { h: { ...h, request }, fake };
 };
 
 const invalid = {
@@ -58,10 +80,6 @@ const invalid = {
 
 const resolve = (h: Harness, token = LINK()) =>
   h.request('POST', '/v1/invite/resolve', { json: { token } });
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
 
 describe('link cache (AT-M3a-25 edge half)', () => {
   it('caches only an invalid_link answer: 300 s, keyed by the token hash', async () => {
@@ -174,8 +192,7 @@ describe('link cache (AT-M3a-25 edge half)', () => {
   );
 
   it('a missing Cache API falls through', async () => {
-    vi.stubGlobal('caches', undefined);
-    const h = await createHarness(invalid);
+    const { h } = await setup(invalid, () => undefined);
     expect((await resolve(h)).status).toBe(404);
     expect(h.calls).toHaveLength(1);
   });
