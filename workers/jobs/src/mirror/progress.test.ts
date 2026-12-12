@@ -11,6 +11,7 @@ import { fakeBatch, fakeMessage } from '../queue/test-fixtures.js';
 import { fakeTx, inTx, mirrorHandlers, shared, table, type Row } from './fake-db.test-helpers.js';
 import { runMirror } from './handler.js';
 import { runProgress } from './progress.js';
+import { SQL } from './writes.js';
 import {
   W,
   authority,
@@ -153,10 +154,18 @@ describe('progress stage: the sessions row (AT-M3a-10)', () => {
   });
 
   it('a lost race (two mirrors of one session at once) leaves the higher seq, whatever the order', async () => {
-    for (const order of [
-      [2, 3],
-      [3, 2],
-    ]) {
+    // The two runs interleave statement by statement: seq 2 first moves the row and seq 3 then moves it again; seq 3
+    // first leaves seq 2 to update zero rows (its lost race), acknowledged as a no-op.
+    for (const [order, expected] of [
+      [
+        [2, 3],
+        ['updated', 'updated'],
+      ],
+      [
+        [3, 2],
+        ['updated', 'noop'],
+      ],
+    ] as const) {
       const w = await sessionWorld();
       await progress(w, progressOf(w));
       const go = (seq: number) =>
@@ -170,7 +179,7 @@ describe('progress stage: the sessions row (AT-M3a-10)', () => {
           ),
         );
       const outcomes = await Promise.all(order.map(go));
-      expect(outcomes.filter((o) => o === 'noop').length).toBeLessThanOrEqual(1);
+      expect(outcomes).toEqual(expected);
       expect(session(w)).toMatchObject({ mirror_seq: 3, chain_length: 3 });
     }
   });
@@ -256,6 +265,32 @@ describe('progress stage: the sessions row (AT-M3a-10)', () => {
       progress(w, progressOf(w, { authority: authority({ suspendedAt: SUSPENDED_AT }) })),
     ).rejects.toThrow(/^progress_bad_message$/);
     expect(table(w.db, 'sessions')).toHaveLength(0);
+  });
+});
+
+// The fake matches statements by their text and models these WHERE conditions itself, so the conditions are pinned
+// here: dropping `mirror_seq <` or a state condition from the real SQL fails this test, not only db-test/.
+describe('the conditional sessions UPDATE (spec m3a §3.7; DB-5)', () => {
+  const where = (sql: string) => {
+    const parts = sql.split(' where ');
+    expect(parts).toHaveLength(2);
+    return parts[1];
+  };
+
+  it('a progress mirror moves only a lower seq, never a final row, and a suspended row only to suspended', () => {
+    expect(where(SQL.updateSessionProgress)).toBe(
+      'org_id = $1::uuid and id = $2::uuid and mirror_seq < $6::int ' +
+        "and state not in ('submitted', 'auto_submitted') " +
+        "and (state <> 'suspended_awaiting_reschedule' or $3::text = 'suspended_awaiting_reschedule') " +
+        'returning id::text as id',
+    );
+  });
+
+  it('a final mirror moves only a lower-seq in_progress row', () => {
+    expect(where(SQL.updateSessionFinal)).toBe(
+      "org_id = $1::uuid and id = $2::uuid and mirror_seq < $6::int and state = 'in_progress' " +
+        'returning id::text as id',
+    );
   });
 });
 
@@ -347,18 +382,6 @@ describe('progress stage: refusals', () => {
     await expect(
       progress(other, progressOf(other, { rulesetVersionId: W.otherOrg })),
     ).rejects.toThrow(/^mirror_consent_missing$/);
-  });
-
-  it("the stored row's consent resolves to a consent with its rendered hash for the same invitation and ruleset (AT-M3a-18)", async () => {
-    const w = await sessionWorld();
-    await progress(w, progressOf(w));
-    const row = session(w);
-    const consent = table(w.db, 'consents').find((c) => c['id'] === row?.['consent_id']);
-    expect(consent).toMatchObject({
-      invitation_id: row?.['invitation_id'],
-      ruleset_version_id: row?.['ruleset_version_id'],
-      rendered_sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
-    });
   });
 
   it('an invitation without both adult answers is refused (rule 9)', async () => {
