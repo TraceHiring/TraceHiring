@@ -59,6 +59,8 @@ describe('OTP brute force (AT-M3a-19)', () => {
         refusedInLock += 1;
         continue;
       }
+      // An unlocked verify of a live code is compared exactly once: the counter really counts.
+      expect(used).toBe(1);
       sinceLock += used;
       expect(sinceLock).toBeLessThanOrEqual(FAILURES_BEFORE_LOCK);
       expect(res.ok).toBe(false);
@@ -74,6 +76,7 @@ describe('OTP brute force (AT-M3a-19)', () => {
     // 2 h hold at most 8 full lock periods plus the first window: 5 compares each.
     const windows = TWO_HOURS_MS / LOCK_MS + 1;
     expect(compares.n).toBeLessThanOrEqual(windows * FAILURES_BEFORE_LOCK);
+    expect(compares.n).toBeGreaterThanOrEqual(locks * FAILURES_BEFORE_LOCK);
     expect(compares.n).toBeLessThan(GUESSES / 10);
     expect(locks).toBeGreaterThanOrEqual(7);
     expect(refusedInLock).toBeGreaterThan(GUESSES / 2);
@@ -112,6 +115,7 @@ describe('OTP brute force (AT-M3a-19)', () => {
       h.request('POST', '/v1/otp/verify', { json: { token: LINK(), code } });
     for (let i = 0; i < FAILURES_BEFORE_LOCK; i += 1) await verify(bad);
     const used = compares.n;
+    expect(used).toBe(FAILURES_BEFORE_LOCK);
     h.clock.ms += 31_000;
     const again = await h.request('POST', '/v1/otp/request', { json: { token: LINK() } });
     expect(again.status).toBe(429);
