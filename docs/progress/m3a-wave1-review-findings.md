@@ -70,6 +70,10 @@
 - LOW progress.test.ts:290-300 — tautological rendered_sha256 assertion.
 - db tests read as correct against the migration.
 
+## C2 fix round: DONE on m3a/c2-api-gateway (3aaf85f..4f060d5, 6 commits; api 1038 tests, boundaries OK per writer;
+   not yet re-run by the lead). Lead follow-up: deny `../candidate-gateway/steps(.js)` in
+   packages/config/test/gateway-boundary.test.ts; commitlint warning on 46fdda5 (footer), not rewritten.
+
 ## C1 (m3a/c1-edge @ 5b013d2; edge 673 pass, 3 expected lead-file fails, verified by lead)
 ### security: PASS WITH FINDINGS (no Critical/High)
 - MEDIUM session-core.ts:1771-1774 with :831 — #retire freezes tMaxAcked only if the stream has tLast; an empty
@@ -83,4 +87,20 @@
 - LOW session-core.ts:1952 — after an accepted batch `#sync(current, now)` uses real now; use #clockNow (suspended v2
   tail carry can draw sections that open after the pause).
 - LOW session-core.ts:241,:1294 — grantIat optional; δ check skipped when missing; make required (now or with C4).
-### spec: (pending)
+### spec: PASS WITH FINDINGS (2 Medium, 7 Low; arithmetic correct)
+- MEDIUM M-1 session-core.ts:687-689,782-788 — pre-M3a stored meta (no conn/chain/progress/mirrorSeq) throws on
+  every request and alarm; pending pre-M3a final fails (NaN seq). Fix: lazy meta upgrade in #meta() (initialConn,
+  chainStart, mirrorSeq 0, EMPTY_OUTBOX, …) + test with a hand-written D1 meta; or a recorded "no live sessions at
+  the C1 deploy" rule plus a clean refusal.
+- MEDIUM M-2 session-connectivity.property.test.ts:77-113 — random sequences lack re-logins/amnesty (SR2-5): add
+  start steps with random amnesty; model consume = !credited && resumes < max && !amnesty; compare reloginCount,
+  amnestyRelogins.
+- LOW L-1 routes await the progress send / R2 rewrite (A-14 "no route waits"); mirror-progress.test.ts:71-72 comment
+  wrong. Deliver from the alarm, or lead records the D1 precedent; fix the test either way.
+- LOW L-2 S formula makes the tail window end L + 45 min + 999 ms: lead records a §1.8 ruling (C3/C4/E2E use it).
+- LOW L-3 grantIat optional (= security LOW): make required.
+- LOW L-4 bufferKey 6/min limit and tail-grant attach are not in the spec: record in §1.8 or remove.
+- LOW L-5 session-evidence.ts:205-221 events.ndjson hand-built, not evidenceLineOf: switch, or test every signal kind.
+- LOW L-6 session-core.ts:2422-2432 suspend.json vs chain.ndjson can disagree after a failed tail send: write chain
+  lines only up to latest.authority.chainLength.
+- LOW L-7 give-up sets evidenceSeq = mirrorSeq (suspend.json never rewritten); silent-stream edge (= security MEDIUM).
