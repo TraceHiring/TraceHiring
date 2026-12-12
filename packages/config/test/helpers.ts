@@ -37,6 +37,21 @@ export function lintAt(root: string, relPath: string, code: string): Linter.Lint
   return messages;
 }
 
+/** As `lint`, for code whose config comments ESLint is told to ignore: it reports each as a warning without a rule. */
+export function lintWithComments(
+  relPath: string,
+  code: string,
+): { found: (ruleId: string) => number; ignored: number } {
+  const messages = new Linter({ cwd: virtualRoot }).verify(code, configFor(virtualRoot), {
+    filename: path.join(virtualRoot, relPath),
+  });
+  return {
+    found: (ruleId) => messages.filter((m) => m.ruleId === ruleId).length,
+    ignored: messages.filter((m) => m.ruleId === null && m.message.includes('noInlineConfig'))
+      .length,
+  };
+}
+
 /** Lints `code` as if it lived at `relPath` inside the fixture repo. */
 export function lint(relPath: string, code: string): Linter.LintMessage[] {
   return lintAt(virtualRoot, relPath, code);

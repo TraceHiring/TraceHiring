@@ -112,7 +112,9 @@
         "handmade_in_extensions",
         "handmade_in_system_schema",
         "handmade_nonadmin_owner",
-        "extension_owner"
+        "extension_owner",
+        "extension_added_member",
+        "extension_other_member"
       ]
     },
     {
@@ -142,7 +144,11 @@
         "system_list_policy",
         "or_arm_without_caller",
         "caller_only_null_tested",
-        "caller_unbound"
+        "caller_unbound",
+        "caller_bound_elsewhere",
+        "nested_or_arm_without_caller",
+        "case_branch_without_caller",
+        "coalesce_arg_without_caller"
       ]
     },
     {
@@ -171,6 +177,31 @@
         "supabase_role_membership",
         "both_schemas",
         "login_dml"
+      ]
+    },
+    {
+      "id": "MT-15",
+      "branches": ["plaintext_contact_column", "age_column"]
+    },
+    {
+      "id": "MT-16",
+      "branches": [
+        "dynamic_sql",
+        "set_config",
+        "set_statement",
+        "request_guc",
+        "proconfig",
+        "gateway_grant",
+        "api_set_role",
+        "unscannable",
+        "policy_expression",
+        "check_expression",
+        "default_expression",
+        "view_expression",
+        "candidate_set_role",
+        "temp_privilege",
+        "schema_usage",
+        "role_setting"
       ]
     }
   ]

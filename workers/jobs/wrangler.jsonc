@@ -1,5 +1,17 @@
-// Placeholder Worker config (specs/m0-foundations.md §2, §3 D5/D6, §14 S1).
-// No secrets, no credential vars and no Queue, R2, Durable Object or cron bindings in M0a.
+// Worker config (specs/m0-foundations.md §2, §3 D5/D6, §14 S1).
+// D1 bindings (specs/d1-demo-slice.md §4.2, §7.1): the mirror Queue consumer and producer, R2 evidence
+// (read) and the every-minute sweep cron, repeated in each env block (bindings and vars are not
+// inherited). No secret on staging: the three jobs database logins are the JOBS_MIRROR_DB, JOBS_QUALITY_DB and
+// JOBS_INTEGRITY_DB Hyperdrive bindings in env.staging (ADR-031 amendment 1; their config ids are public, created
+// by the founder on 2026-10-22); the local stack instead gets the three loopback URL secrets
+// (scripts/e2e-local.mjs). Deploy order: services/api, then workers/jobs, then workers/edge.
+// M1 R5-13: consumer of trace-authoring-<env> and trace-admin-<env> too (5 tries, then their DLQs); src/index.ts
+// dispatches each batch on its queue name. M2 R5-9: producer (the cron claim stage) and consumer of
+// trace-messages-<env> (max_retries 7 = 8 attempts, then trace-messages-dlq-<env>; max_concurrency 1, BUILD 4 L4;
+// max_batch_size 50, BUILD 4 L11: the claim stage's ENQUEUE_BATCH, so each invocation's fixed cost is spread over 50
+// messages; the consumer still handles BATCH_CONCURRENCY 4 at a time, so its open connections do not grow).
+// Review N-1: batch 50 assumes Workers Paid for real sends (Free plan: 50 subrequests and 10 ms CPU per invocation;
+// OPEN-8a "not yet"); local miniflare does not enforce it.
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "trace-jobs",
@@ -31,17 +43,139 @@
   },
   // The deployed commit, reported by GET /health (spec §9.3). 'dev' locally; CI overrides it with
   // `--var VERSION:<40-hex sha>` (spec §7.2). vars are not inherited by env blocks, so each env
-  // repeats it. This is a public build identifier, not a secret.
-  "vars": { "VERSION": "dev" },
+  // repeats it. This is a public build identifier, not a secret. SENTRY_DSN_WORKERS (d1 AT-D22) is
+  // empty here, so the Sentry SDK stays off; the staging deploy sets it (a DSN is public, a var).
+  "vars": { "VERSION": "dev", "SENTRY_DSN_WORKERS": "" },
   "env": {
     "dev": {
       "name": "trace-jobs-dev",
-      "vars": { "VERSION": "dev" },
+      // M2 (specs/m2-scheduling-invites.md M2-2, M2-3, §6.4; build-notes "Wave 1 lead part" g): as services/api.
+      "vars": {
+        "VERSION": "dev",
+        "SENTRY_DSN_WORKERS": "",
+        "TRACE_ENV": "dev",
+        "MESSAGING_EMAIL_PROVIDER": "outbox",
+        "MESSAGING_SMS_ENABLED": "0",
+        "MESSAGING_WHATSAPP_ENABLED": "0",
+        "SES_FROM_ADDRESS": "",
+        "SES_CONFIGURATION_SET": "",
+        "SES_ALLOWED_TEST_RECIPIENT_HMAC": "",
+        "KEY_MANAGER_PROVIDER": "dev",
+        "KMS_KEY_ARN": "",
+        // M2 Wave 2 (lead decision d, 2026-11-28): the invite link `${origin}/i#<token>`, as services/api.
+        "CANDIDATE_APP_ORIGIN": "http://localhost:5173",
+      },
+      "r2_buckets": [{ "binding": "EVIDENCE", "bucket_name": "trace-evidence-dev" }],
+      "queues": {
+        // Consumer, and producer for the cron sweep re-enqueue, of one queue (spec §7.1, L-18).
+        "producers": [
+          { "binding": "MIRROR_QUEUE", "queue": "trace-session-mirror-dev" },
+          { "binding": "MESSAGES_QUEUE", "queue": "trace-messages-dev" },
+        ],
+        "consumers": [
+          {
+            "queue": "trace-session-mirror-dev",
+            "max_batch_size": 10,
+            // M3a A-24: 15 retries. The delay that spreads them over about 115 min, so that a Postgres outage does not
+            // reach the DLQ, comes with the progress handler (Wave 1, C3); until then they follow at once.
+            "max_retries": 15,
+            "dead_letter_queue": "trace-session-mirror-dlq-dev",
+          },
+          // M1 R5-13: AI drafting and member provisioning, one job per message; queue() dispatches on the queue.
+          {
+            "queue": "trace-authoring-dev",
+            "max_batch_size": 1,
+            "max_retries": 5,
+            "dead_letter_queue": "trace-authoring-dlq-dev",
+          },
+          {
+            "queue": "trace-admin-dev",
+            "max_batch_size": 1,
+            "max_retries": 5,
+            "dead_letter_queue": "trace-admin-dlq-dev",
+          },
+          // M2 R5-9: the messaging consumer, 8 attempts (spec §6.3).
+          {
+            "queue": "trace-messages-dev",
+            // BUILD 4 lead decision L11: batches of 50 (AT-M2-01 run 2: at 10, a retry waited 9.5 min in the backlog).
+            // N-1: needs Workers Paid for real sends (Free: 50 subrequests, 10 ms CPU; OPEN-8a); miniflare does not enforce it.
+            "max_batch_size": 50,
+            "max_retries": 7,
+            // BUILD 4 lead decision L4: one invocation at a time, so the per-isolate send limiter is the global one.
+            "max_concurrency": 1,
+            "dead_letter_queue": "trace-messages-dlq-dev",
+          },
+        ],
+      },
+      "triggers": { "crons": ["* * * * *"] },
     },
     "staging": {
       "name": "trace-jobs-staging",
       "workers_dev": true,
-      "vars": { "VERSION": "dev" },
+      // M2: staging fails closed on KMS until the founder's F-2 (KMS_KEY_ARN empty).
+      "vars": {
+        "VERSION": "dev",
+        "SENTRY_DSN_WORKERS": "",
+        "TRACE_ENV": "staging",
+        "MESSAGING_EMAIL_PROVIDER": "outbox",
+        "MESSAGING_SMS_ENABLED": "0",
+        "MESSAGING_WHATSAPP_ENABLED": "0",
+        "SES_FROM_ADDRESS": "",
+        "SES_CONFIGURATION_SET": "",
+        "SES_ALLOWED_TEST_RECIPIENT_HMAC": "",
+        "KEY_MANAGER_PROVIDER": "kms",
+        "KMS_KEY_ARN": "",
+        // M2 Wave 2 (lead decision d, 2026-11-28): the invite link `${origin}/i#<token>`, as services/api.
+        "CANDIDATE_APP_ORIGIN": "https://trace-candidate-staging.pages.dev",
+      },
+      "r2_buckets": [{ "binding": "EVIDENCE", "bucket_name": "trace-evidence-staging" }],
+      "queues": {
+        "producers": [
+          { "binding": "MIRROR_QUEUE", "queue": "trace-session-mirror-staging" },
+          { "binding": "MESSAGES_QUEUE", "queue": "trace-messages-staging" },
+        ],
+        "consumers": [
+          {
+            "queue": "trace-session-mirror-staging",
+            "max_batch_size": 10,
+            "max_retries": 15,
+            "dead_letter_queue": "trace-session-mirror-dlq-staging",
+          },
+          {
+            "queue": "trace-authoring-staging",
+            "max_batch_size": 1,
+            "max_retries": 5,
+            "dead_letter_queue": "trace-authoring-dlq-staging",
+          },
+          {
+            "queue": "trace-admin-staging",
+            "max_batch_size": 1,
+            "max_retries": 5,
+            "dead_letter_queue": "trace-admin-dlq-staging",
+          },
+          {
+            "queue": "trace-messages-staging",
+            // BUILD 4 lead decision L11: batches of 50 (AT-M2-01 run 2: at 10, a retry waited 9.5 min in the backlog).
+            // N-1: needs Workers Paid for real sends (Free: 50 subrequests, 10 ms CPU; OPEN-8a); miniflare does not enforce it.
+            "max_batch_size": 50,
+            "max_retries": 7,
+            // BUILD 4 lead decision L4: one invocation at a time, so the per-isolate send limiter is the global one.
+            "max_concurrency": 1,
+            "dead_letter_queue": "trace-messages-dlq-staging",
+          },
+        ],
+      },
+      "triggers": { "crons": ["* * * * *"] },
+      // Configs trace-staging-jobs-{mirror,quality,integrity}-login (scripts/lib/hyperdrive.mjs); public ids.
+      // M1 R5-11: JOBS_AUTHORING_DB and JOBS_ADMIN_DB (trace-staging-jobs-{authoring,admin}-login) follow, last
+      // and in that order, once the founder has created the configs; until then they are PENDING_BINDINGS and
+      // check-deploy-vars refuses a staging deploy. M2 R5-9: JOBS_MESSAGING_DB (trace-staging-jobs-messaging-login)
+      // is appended after them, pending the same way.
+      "hyperdrive": [
+        { "binding": "JOBS_MIRROR_DB", "id": "784e4dee7f0c4119b482340d48f6089d" },
+        { "binding": "JOBS_QUALITY_DB", "id": "29d5817a3e7f42c5ab5433f56ce0e4d5" },
+        { "binding": "JOBS_INTEGRITY_DB", "id": "e7200fda374f4caf9169b3c3163f636f" },
+      ],
     },
   },
 }
