@@ -352,6 +352,26 @@ describe('progress mirror: the sessions row (AT-M3a-10)', () => {
     expect(await invitationStatus(s)).toBe('started');
   });
 
+  // sessions_guard (spec m3a §4.3, §1.8 DB-R-1): the deadline cap is started_at + the version's 1,800 s + conn-v1's
+  // 1,800 s credit, with no tolerance; any policy but conn-v1 raises in private.conn_policy.
+  it('a deadline 1 ms past the cap is refused by the guard (progress_failed, 42501), nothing written', async () => {
+    const s = await seed();
+    await expect(progress(progressOf(s, { deadlineAt: at(3_600_001) }))).rejects.toMatchObject({
+      message: 'progress_failed',
+      code: '42501',
+    });
+    expect(await sessionRow(s.session)).toBeUndefined();
+    expect(await disconnects(s.session)).toEqual([]);
+  });
+
+  it('a policy other than conn-v1 is refused by the guard (progress_failed, 42501), nothing written', async () => {
+    const s = await seed();
+    await expect(
+      progress(progressOf(s, { authority: authority({ policyId: 'conn-v2' }) })),
+    ).rejects.toMatchObject({ message: 'progress_failed', code: '42501' });
+    expect(await sessionRow(s.session)).toBeUndefined();
+  });
+
   it('a missing consent is refused and nothing is written', async () => {
     const s = await seed();
     await expect(progress(progressOf(s, { consentId: newId() }))).rejects.toThrow(
@@ -506,10 +526,14 @@ describe('a suspended session is never scored or banded (DB-1, I-M3a-4; rules 1,
         runIntegrity(s.message, { tx, evidence: s.evidence }),
       ),
     ).rejects.toThrow(/^integrity_session_not_submitted$/);
-    const pending = (await h.stage('trace_worker', null, (tx) => sweepPending(tx, 500))).filter(
-      (r) => r.sessionId === s.session,
+    // Positive control: a submitted session of this org is listed for scoring by the same call.
+    const submitted = await seed();
+    await mirror(submitted);
+    const pending = await h.stage('trace_worker', null, (tx) => sweepPending(tx, 500));
+    expect(pending.filter((r) => r.sessionId === s.session)).toEqual([]);
+    expect(pending.filter((r) => r.sessionId === submitted.session).map((r) => r.stage)).toContain(
+      'quality_score',
     );
-    expect(pending).toEqual([]);
     expect(
       await q('select count(*)::int as n from public.quality_cards where session_id = $1', [
         s.session,
