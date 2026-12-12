@@ -1,7 +1,7 @@
 // The mirror stage over the fake SqlTx and evidence bucket (spec d1 §5.1 row `mirror`; AT-D16; C1b photo binding).
 import { describe, expect, it } from 'vitest';
 import { sha256Hex } from './evidence.js';
-import { inTx, mirrorHandlers, shared, table } from './fake-db.test-helpers.js';
+import { fakeTx, inTx, mirrorHandlers, shared, table } from './fake-db.test-helpers.js';
 import { runMirror } from './handler.js';
 import { runProgress } from './progress.js';
 import {
@@ -472,6 +472,22 @@ describe('M3a: final mirror with an existing row (AT-M3a-11)', () => {
     const before = structuredClone(w.db.tables);
     await expect(run(w, finalOf(w, 2))).rejects.toThrow(/^mirror_session_not_final$/);
     expect(w.db.tables).toEqual(before);
+  });
+
+  it('a final whose authority block carries a suspension time is malformed: refused before the lock, nothing written', async () => {
+    const w = await sessionWorld();
+    const base = finalOf(w, 1);
+    const log: string[] = [];
+    const message = {
+      ...base,
+      authority: { ...base.authority, suspendedAt: '2026-10-15T09:40:00.000Z' },
+    };
+    w.db.jobOrg = W.org;
+    await expect(
+      runMirror(message, { tx: fakeTx(w.db, mirrorHandlers, log), evidence: w.evidence }),
+    ).rejects.toThrow(/^mirror_bad_message$/);
+    expect(log).toEqual([]);
+    for (const t of written) expect(table(w.db, t)).toHaveLength(0);
   });
 
   it('a pre-M3a final (no authority block) reads as zero counters with its own stream count and seq', async () => {

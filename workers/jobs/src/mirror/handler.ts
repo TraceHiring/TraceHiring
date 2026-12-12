@@ -130,6 +130,10 @@ const runMirrorUnsafe = async (message: SessionMirrorMessage, deps: MirrorDeps):
   if (message.served.some((s) => !Number.isInteger(s.position) || s.position < 1)) {
     return fail('mirror_bad_message');
   }
+  // A final is never suspended: a suspension time on it would fail the sessions CHECK on every redelivery.
+  if (message.authority !== undefined && message.authority.suspendedAt !== null) {
+    return fail('mirror_bad_message');
+  }
   // Package v2 (spec m1 R5-42): every row is built, and every invariant checked, before anything is read or written.
   const rowsV2 = message.v === 2 ? sessionItemsV2(message) : null;
 
