@@ -249,8 +249,8 @@ describe('delivery retries (AT-D27)', () => {
     expect(failed[0]).toMatchObject({ level: 'error', event: 'session.mirror_failed' });
     // Ids and counts only (the redactor may still mask digit runs of the synthetic id).
     const data = failed[0]?.data as Record<string, unknown>;
-    expect(Object.keys(data).sort()).toEqual(['n', 'sessionId']);
-    expect(data.n).toBe(mirrorState(h)?.attempts);
+    expect(Object.keys(data).sort()).toEqual(['failures', 'sessionId']);
+    expect(data.failures).toBe(mirrorState(h)?.attempts);
     expect(typeof data.sessionId).toBe('string');
   });
 
@@ -291,8 +291,8 @@ describe('delivery retries (AT-D27)', () => {
     expect(logged).toHaveLength(1);
     expect(logged[0]).toMatchObject({ level: 'error', event: 'session.mirror_failed' });
     const data = logged[0]?.data as Record<string, unknown>;
-    expect(Object.keys(data).sort()).toEqual(['n', 'sessionId']);
-    expect(data.n).toBe(lease()?.attempts);
+    expect(Object.keys(data).sort()).toEqual(['failures', 'sessionId']);
+    expect(data.failures).toBe(lease()?.attempts);
   });
 
   it('a submit while a delivery is in flight does not send a second time (lease)', async () => {

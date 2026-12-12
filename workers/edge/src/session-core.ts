@@ -1517,7 +1517,7 @@ export class SessionCore implements SessionApi {
     if (taken === null) return;
     const failedNow = 'gaveUp' in taken ? taken.gaveUp : await this.#attempt(taken);
     if (failedNow !== null) {
-      this.#log.error('session.mirror_failed', { sessionId: taken.sessionId, n: failedNow });
+      this.#log.error('session.mirror_failed', { sessionId: taken.sessionId, failures: failedNow });
     }
   }
 
