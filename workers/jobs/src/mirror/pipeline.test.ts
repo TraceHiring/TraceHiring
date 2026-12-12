@@ -8,7 +8,13 @@ import { describe, expect, it } from 'vitest';
 import { DB_UNAVAILABLE, processBatch } from '../queue/consumer.js';
 import { fakeBatch, fakeMessage } from '../queue/test-fixtures.js';
 import { inTx, mirrorHandlers, table } from './fake-db.test-helpers.js';
-import { createStages, deliverViaService, isDbUnavailable, type StageDb } from './pipeline.js';
+import {
+  createStages,
+  deliverViaService,
+  isDbUnavailable,
+  runStage,
+  type StageDb,
+} from './pipeline.js';
 import {
   authority,
   fakeStages,
@@ -140,6 +146,10 @@ describe('database outage classification (DC-M3a-5)', () => {
       Object.assign(new Error('x'), { code: 'CONNECTION_CLOSED' }),
     ],
     ['a Node-style code', Object.assign(new Error('x'), { code: 'EPIPE' })],
+    ['a closed connection', Object.assign(new Error('x'), { code: 'CONNECTION_ENDED' })],
+    ['a destroyed connection', Object.assign(new Error('x'), { code: 'CONNECTION_DESTROYED' })],
+    ['a connect timeout', Object.assign(new Error('x'), { code: 'CONNECT_TIMEOUT' })],
+    ['a message that only looks like a code', new Error('network_lost')],
     ['admin shutdown 57P01', pgErr('57P01')],
     ['crash shutdown 57P02', pgErr('57P02')],
     ['cannot connect now 57P03', pgErr('57P03')],
@@ -155,8 +165,45 @@ describe('database outage classification (DC-M3a-5)', () => {
     ['a serialization failure 40001', pgErr('40001')],
     ['a raise P0001', pgErr('P0001')],
     ['our own constant code', new Error('stage_db_unavailable')],
+    ['a bad org', new Error('bad_org')],
+    ['a missing binding', new Error('binding_unavailable')],
+    ['a mirror stage code', new Error('mirror_session_not_final')],
+    ['a progress stage code', new Error('progress_bad_message')],
+    ['a quality stage code', new Error('quality_session_missing')],
+    ['an integrity stage code', new Error('integrity_bad_events')],
+    ['a sweep code', new Error('sweep_bad_limit')],
+    // postgres.js client programming errors: our bug, never an outage
+    ['an undefined parameter', Object.assign(new Error('x'), { code: 'UNDEFINED_VALUE' })],
+    ['too many parameters', Object.assign(new Error('x'), { code: 'MAX_PARAMETERS_EXCEEDED' })],
+    ['a call that is not tagged', Object.assign(new Error('x'), { code: 'NOT_TAGGED_CALL' })],
+    ['an unsafe transaction', Object.assign(new Error('x'), { code: 'UNSAFE_TRANSACTION' })],
+    ['a TypeError', new TypeError('Cannot read properties of undefined')],
+    ['a RangeError', new RangeError('Invalid time value')],
+    ['a TypeError with a connection code', Object.assign(new TypeError('x'), { code: 'EPIPE' })],
   ])('%s is not unavailable', (_label, err) => {
     expect(isDbUnavailable(err)).toBe(false);
+  });
+
+  it("runStage hands back the stage function's own error object, even one that reads like a cut", async () => {
+    const own = new Error('Network connection lost.');
+    const db: StageDb = { run: (_stage, _org, fn) => fn({ query: () => Promise.resolve([]) }) };
+    const err = await runStage(db, 'mirror', 'org', () => Promise.reject(own)).catch(
+      (e: unknown) => e,
+    );
+    expect(err).toBe(own);
+  });
+
+  it('a TypeError from the driver mid-transaction is the stage failure, not db_unavailable', async () => {
+    const w = await sessionWorld();
+    const db: StageDb = {
+      run: (_stage, orgId, fn) =>
+        inTx(w.db, orgId, mirrorHandlers, () =>
+          fn({
+            query: () => Promise.reject(new TypeError('Cannot convert undefined')),
+          } as unknown as SqlTx),
+        ),
+    };
+    await expect(stagesOn(w, db).progress(progressOf(w))).rejects.toThrow(/^progress_failed$/);
   });
 
   /** A StageDb over the fake world whose transaction or opening fails as told. */

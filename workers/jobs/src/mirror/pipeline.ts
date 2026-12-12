@@ -12,8 +12,14 @@
 // connection lost." would otherwise leave as `mirror_failed`). Classified are errors thrown by `tx.query` (the driver)
 // and by `db.run` outside the stage's own function (connect, BEGIN, SET LOCAL ROLE, COMMIT); a stage's own error (an
 // R2 failure, a TypeError, a constant code) passes through untouched. Under wrangler a cut or refused connection
-// mostly surfaces as an Error with no code, so anything that is not a server error with a SQLSTATE is an outage,
-// as are the server's own going-away codes (57P01 to 57P03, class 08) and the capped socket's db_connect_refused.
+// mostly surfaces as an Error with no code ("Network connection lost.", "proxy request failed, ..."), so such an
+// error is an outage, as are postgres.js's connection codes (CONNECTION_*, CONNECT_TIMEOUT), the server's own
+// going-away codes (57P01 to 57P03, class 08) and the capped socket's db_connect_refused. Never an outage: any other
+// server error with a SQLSTATE, a postgres.js client programming error (UNDEFINED_VALUE, MAX_PARAMETERS_EXCEEDED,
+// NOT_TAGGED_CALL, UNSAFE_TRANSACTION), a TypeError or RangeError (our bug), and our known constant codes (bad_org,
+// stage_db_unavailable, binding_unavailable and the stage codes mirror_*, progress_*, quality_*, integrity_*,
+// sweep_*). Anything else with no code is a cut: an unknown error retries with the outage delay rather than failing
+// a stage that would have passed (A-24).
 import type { EvidenceReader, SqlParam, SqlTx } from '@trace/shared/jobs';
 import type { LlmGrader } from '@trace/vendors';
 import { DB_CONNECT_REFUSED } from '@trace/workers-http/pg-socket';
@@ -26,6 +32,8 @@ import {
   type StageName,
   type Stages,
 } from '../queue/consumer.js';
+import { BINDING_UNAVAILABLE } from '../queue/handlers.js';
+import { STAGE_DB_UNAVAILABLE } from '../queue/stage-db.js';
 import { runMirror } from './handler.js';
 import { runProgress } from './progress.js';
 
@@ -39,16 +47,33 @@ export interface StageDb {
 const SQLSTATE = /^(?:[0-9][0-9A-Z]|F0|HV|P0|XX)[0-9A-Z]{3}$/;
 // The server is going away or refuses connections: admin, crash or startup shutdown, and connection exceptions.
 const OUTAGE_SQLSTATE = /^(?:57P0[1-3]|08[0-9A-Z]{3})$/;
-// Our own constant codes (bad_org, stage_db_unavailable, ...): never an outage, except the capped socket's refusal.
-const OWN_CODE = /^[a-z][a-z0-9_]{2,63}$/;
+// postgres.js errors raised by the client for a programming error before anything reaches the server.
+const CLIENT_ERROR_CODES: ReadonlySet<string> = new Set([
+  'UNDEFINED_VALUE',
+  'MAX_PARAMETERS_EXCEEDED',
+  'NOT_TAGGED_CALL',
+  'UNSAFE_TRANSACTION',
+]);
+// Our known constant codes that may leave the stage database (stage-db.ts, wiring.ts) or a stage.
+const KNOWN_CODES: ReadonlySet<string> = new Set([
+  'bad_org',
+  STAGE_DB_UNAVAILABLE,
+  BINDING_UNAVAILABLE,
+]);
+const STAGE_CODE = /^(?:mirror|progress|quality|integrity|sweep)_[a-z0-9_]{2,60}$/;
 
 /** Whether an error of the connection or the transaction means the database is unavailable (A-24, DC-M3a-5). */
 export const isDbUnavailable = (err: unknown): boolean => {
   if (!(err instanceof Error)) return true;
   if (err.message === DB_CONNECT_REFUSED) return true;
+  if (err instanceof TypeError || err instanceof RangeError) return false;
   const code = (err as { code?: unknown }).code;
-  if (typeof code === 'string' && SQLSTATE.test(code)) return OUTAGE_SQLSTATE.test(code);
-  return !OWN_CODE.test(err.message);
+  if (typeof code === 'string') {
+    if (CLIENT_ERROR_CODES.has(code)) return false;
+    if (SQLSTATE.test(code)) return OUTAGE_SQLSTATE.test(code);
+    return true; // CONNECTION_*, CONNECT_TIMEOUT, a socket code such as EPIPE
+  }
+  return !(KNOWN_CODES.has(err.message) || STAGE_CODE.test(err.message));
 };
 
 const classified = (err: unknown): unknown =>
