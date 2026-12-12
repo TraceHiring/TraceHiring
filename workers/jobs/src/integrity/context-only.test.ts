@@ -3,8 +3,14 @@
 // session without it. Also: package v2 messages give the same integrity result as their v1 twin, the result never
 // depends on quality data other than meets_cutoff (rule 1), and a D1 job whose stored result is under band-engine-1
 // is never overwritten on re-delivery (R5-52 f; today it fails with integrity_input_changed).
+// AT-M3a-12 (spec m3a A-8, E29; rule 3): the session-authority counters and outages are context only. The integrity
+// input builder ignores the mirror's `authority` block and never reads `session_disconnects` or the five context
+// counters, so maximal and zero counters give the same band, result and card.
 import { canonicalJson } from '@trace/band-engine';
-import type { SessionMirrorMessageV2 } from '@trace/shared/contracts/candidate';
+import type {
+  SessionAuthorityMirror,
+  SessionMirrorMessageV2,
+} from '@trace/shared/contracts/candidate';
 import { describe, expect, it } from 'vitest';
 import { callBand, ruleTableOf, signalSettingsOf } from './band-call.js';
 import { inTx, integrityHandlers, table, type FakeDb } from './fake-db.test-helpers.js';
@@ -16,6 +22,7 @@ import {
   D1_RULES,
   IDS,
   addQualityCard,
+  at,
   heartbeat,
   integrityWorld,
   paste,
@@ -245,5 +252,148 @@ describe('mock/real parity of the pinned settings (R5-52 f)', () => {
     // The package's captureSignals is what the client records; the band reads the ruleset's signal_settings only.
     expect(SQL.ruleTable).toContain('signal_settings');
     expect(Object.values(SQL).some((s) => s.includes('capture'))).toBe(false);
+  });
+});
+
+const zeroAuthority: SessionAuthorityMirror = {
+  policyId: 'conn-v1',
+  creditedSeconds: 0,
+  creditedResumes: 0,
+  reloginCount: 0,
+  amnestyRelogins: 0,
+  streamCount: 1,
+  outageCount: 0,
+  outageSecondsSum: 0,
+  outagesNearThreshold: 0,
+  pausedEditRefusals: 0,
+  nonceMismatches: 0,
+  clockRegressions: 0,
+  chainHead: 'a'.repeat(64),
+  chainLength: 1,
+  lastEventSeq: 3,
+  suspendedAt: null,
+  outages: [],
+  tails: [],
+};
+
+/** Every counter at its largest plausible value, 50 outages (each near the threshold) and 50 tails. */
+const maximalAuthority: SessionAuthorityMirror = {
+  ...zeroAuthority,
+  creditedSeconds: 1800,
+  creditedResumes: 3,
+  reloginCount: 40,
+  amnestyRelogins: 9,
+  streamCount: 60,
+  outageCount: 120,
+  outageSecondsSum: 21_600,
+  outagesNearThreshold: 120,
+  pausedEditRefusals: 5_000,
+  nonceMismatches: 5_000,
+  clockRegressions: 5_000,
+  chainHead: 'b'.repeat(64),
+  chainLength: 9_000,
+  outages: Array.from({ length: 50 }, (_, i) => ({
+    from: at(i * 200_000),
+    to: at(i * 200_000 + 179_000),
+    seconds: 179,
+    credited: i < 3,
+    endedBy: 'contact' as const,
+    servedBefore: [1, 2, 3],
+  })),
+  tails: Array.from({ length: 50 }, () => ({
+    streamId: IDS.session,
+    events: 400,
+    delaySeconds: 900,
+  })),
+};
+
+const CONTEXT_COUNTERS = [
+  'relogin_count',
+  'outages_near_threshold',
+  'paused_edit_refusals',
+  'nonce_mismatches',
+  'clock_regressions',
+] as const;
+
+describe('AT-M3a-12: session-authority context never reaches the band (A-8, rule 3)', () => {
+  it('maximal and zero authority counters give the same band, result and card', async () => {
+    const lines = [heartbeat(1, 10_000), paste(2, 20_000), heartbeat(3, 30_000)];
+    const zero = await integrityWorld({ lines });
+    await run(zero, { ...zero.message, authority: zeroAuthority });
+    const max = await integrityWorld({ lines });
+    await run(max, { ...max.message, authority: maximalAuthority });
+    const none = await integrityWorld({ lines });
+    await run(none);
+
+    expect(max.db.tables).toEqual(zero.db.tables);
+    expect(none.db.tables).toEqual(zero.db.tables);
+    expect(outcome(max.db)).toMatchObject({ band: 'review', flags: 1 });
+    expect(table(max.db, 'results')[0]?.['input_hash']).toBe(
+      table(zero.db, 'results')[0]?.['input_hash'],
+    );
+  });
+
+  it('stored outages and context counters on the session change nothing either', async () => {
+    const plain = await integrityWorld();
+    await run(plain);
+    const noisy = await integrityWorld();
+    const row = table(noisy.db, 'sessions')[0]!;
+    for (const c of CONTEXT_COUNTERS) row[c] = 999;
+    for (let seq = 1; seq <= 50; seq += 1) {
+      table(noisy.db, 'session_disconnects').push({
+        org_id: IDS.org,
+        session_id: IDS.session,
+        seq,
+        seconds: 179,
+        credited: false,
+        ended_by: 'contact',
+        label: 'connectivity',
+      });
+    }
+    await run(noisy, { ...noisy.message, authority: maximalAuthority });
+    for (const t of ['results', 'integrity_cards', 'flags', 'signals', 'timeline']) {
+      expect(table(noisy.db, t)).toEqual(table(plain.db, t));
+    }
+  });
+
+  it('the integrity input builder takes no authority field (its inputs are the events, coverage and rule table)', async () => {
+    const w = await integrityWorld();
+    const signals = await loadSignals(w.evidence, { ...w.message, authority: maximalAuthority });
+    expect(signals).toEqual(await loadSignals(w.evidence, w.message));
+    const band = await callBand(
+      ruleTableOf({
+        id: 'r',
+        version_no: 1,
+        families: JSON.stringify(D1_RULES.families),
+        coverage_floor_permille: D1_RULES.coverageFloorPermille,
+        coverage_photo_missing_factor_permille: D1_RULES.coveragePhotoMissingFactorPermille,
+        rules: JSON.stringify(D1_RULES.rules),
+        signal_settings: JSON.stringify(ALL_SIGNALS_ENABLED),
+      }),
+      signals,
+      w.message.coverage,
+      'd1-signals-v1',
+      false,
+      ALL_SIGNALS_ENABLED,
+    );
+    const input = canonicalJson(band.input);
+    for (const word of [
+      'authority',
+      'outage',
+      'relogin',
+      'nonce',
+      'credited',
+      'clockRegression',
+      'pausedEdit',
+      'tails',
+    ]) {
+      expect(input).not.toContain(word);
+    }
+  });
+
+  it('no integrity statement names session_disconnects or a context counter (the worker cannot read them, M3a §4.2)', () => {
+    const all = Object.values(SQL).join('\n');
+    expect(all).not.toMatch(/session_disconnects/);
+    for (const c of CONTEXT_COUNTERS) expect(all).not.toContain(c);
   });
 });

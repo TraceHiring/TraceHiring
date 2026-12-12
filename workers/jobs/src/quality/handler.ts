@@ -157,7 +157,10 @@ const runQualityUnsafe = async (
   ) {
     return fail('quality_pin_mismatch');
   }
-  if (session.state === 'in_progress') return fail('quality_session_open');
+  // M3a DB-1, I-M3a-4 (rules 1, 2): only a submitted session; a running or suspended one is never scored.
+  if (session.state !== 'submitted' && session.state !== 'auto_submitted') {
+    return fail('quality_session_not_submitted');
+  }
 
   const content =
     message.v === 2

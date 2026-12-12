@@ -91,7 +91,10 @@ const runIntegrityUnsafe = async (
   const session = await loadSession(tx, ids.orgId, ids.sessionId);
   if (session === null) return fail('integrity_session_missing');
   if (session.ruleset_version_id !== ids.rulesetVersionId) return fail('integrity_pin_mismatch');
-  if (session.state === 'in_progress') return fail('integrity_session_open');
+  // M3a DB-1, I-M3a-4 (rules 1, 2): only a submitted session; a running or suspended one is never banded.
+  if (session.state !== 'submitted' && session.state !== 'auto_submitted') {
+    return fail('integrity_session_not_submitted');
+  }
 
   // n-6: read the existing card first; a final card is never touched, an awaiting one is never re-inserted.
   const existing = await readCard(tx, ids);
