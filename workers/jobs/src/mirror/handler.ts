@@ -45,6 +45,7 @@ import {
   keyExists,
   loadLayout,
   lockInvitation,
+  outagesValid,
   submitInvitation,
   upsertItems,
   upsertItemsV2,
@@ -134,6 +135,8 @@ const runMirrorUnsafe = async (message: SessionMirrorMessage, deps: MirrorDeps):
   if (message.authority !== undefined && message.authority.suspendedAt !== null) {
     return fail('mirror_bad_message');
   }
+  // Every outage must hold the session_disconnects CHECKs (writes.ts outagesValid), before anything is read.
+  if (!outagesValid(message.authority?.outages ?? [])) return fail('mirror_bad_message');
   // Package v2 (spec m1 R5-42): every row is built, and every invariant checked, before anything is read or written.
   const rowsV2 = message.v === 2 ? sessionItemsV2(message) : null;
 

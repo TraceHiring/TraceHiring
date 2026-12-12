@@ -22,6 +22,7 @@ import {
   insertDisconnects,
   insertSession,
   lockInvitation,
+  outagesValid,
   readSession,
   updateSession,
   type SessionInsert,
@@ -55,6 +56,8 @@ const runProgressUnsafe = async (
   ) {
     return fail('progress_bad_message');
   }
+  // Every outage must hold the session_disconnects CHECKs (writes.ts outagesValid), before anything is written.
+  if (!outagesValid(message.authority.outages)) return fail('progress_bad_message');
 
   const invitation = await lockInvitation(tx, orgId, message.invitationId);
   if (invitation === null) return fail('mirror_invitation_missing');

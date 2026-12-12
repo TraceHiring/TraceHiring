@@ -8,7 +8,7 @@ import { MockLlmGrader } from '@trace/vendors';
 import { describe, expect, it } from 'vitest';
 import { processBatch } from '../queue/consumer.js';
 import { fakeBatch, fakeMessage } from '../queue/test-fixtures.js';
-import { inTx, mirrorHandlers, shared, table, type Row } from './fake-db.test-helpers.js';
+import { fakeTx, inTx, mirrorHandlers, shared, table, type Row } from './fake-db.test-helpers.js';
 import { runMirror } from './handler.js';
 import { runProgress } from './progress.js';
 import {
@@ -342,6 +342,29 @@ describe('progress stage: outages (DB-6, spec m3a §1.8)', () => {
       { seq: 2, seconds: 200, credited: true, endedBy: 'contact', label: 'connectivity' },
     ]);
   });
+
+  const o = outage(60_000, 300_000);
+  it.each([
+    ['ends when it starts', { ...o, to: o.from, seconds: 0 }],
+    ['ends before it starts', { ...o, from: o.to, to: o.from, seconds: 0 }],
+    ['is credited but ended in a suspension', { ...o, endedBy: 'suspend' as const }],
+    ['has seconds one over the floor', { ...o, seconds: o.seconds + 1 }],
+    ['has seconds one under the floor', { ...o, seconds: o.seconds - 1 }],
+  ])(
+    'an outage that %s is malformed: refused before any query, nothing written',
+    async (_label, bad) => {
+      const w = await sessionWorld();
+      const m = progressOf(w, { authority: authority({ outageCount: 2, outages: [o, bad] }) });
+      const log: string[] = [];
+      w.db.jobOrg = W.org;
+      await expect(runProgress(m, { tx: fakeTx(w.db, mirrorHandlers, log) })).rejects.toThrow(
+        /^progress_bad_message$/,
+      );
+      expect(log).toEqual([]);
+      expect(table(w.db, 'sessions')).toHaveLength(0);
+      expect(table(w.db, 'session_disconnects')).toHaveLength(0);
+    },
+  );
 
   it('a later mirror adds only the new outages', async () => {
     const w = await sessionWorld();

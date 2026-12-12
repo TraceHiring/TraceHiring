@@ -219,6 +219,19 @@ export interface StoredSession {
 /** One outage of the authority block (its `seconds` is recomputed by the database from the two times). */
 export type Outage = SessionAuthorityMirror['outages'][number];
 
+/**
+ * Whether every outage holds the session_disconnects CHECKs (spec m3a §1.8, §4.2): it ends after it starts, a credited
+ * outage ended by contact, and `seconds` is the floor of its length. Checked before any write, so a malformed outage
+ * is a constant code instead of a 23514 on every redelivery (the database still recomputes `seconds`).
+ */
+export const outagesValid = (outages: readonly Outage[]): boolean =>
+  outages.every((o) => {
+    const ms = Date.parse(o.to) - Date.parse(o.from);
+    return (
+      ms > 0 && (!o.credited || o.endedBy === 'contact') && o.seconds === Math.floor(ms / 1000)
+    );
+  });
+
 export interface ServedInsert {
   item_version_id: string;
   position: number;

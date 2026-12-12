@@ -490,6 +490,29 @@ describe('M3a: final mirror with an existing row (AT-M3a-11)', () => {
     for (const t of written) expect(table(w.db, t)).toHaveLength(0);
   });
 
+  it.each([
+    ['ends when it starts', { ...o1, to: o1.from, seconds: 0 }],
+    ['ends before it starts', { ...o1, from: o1.to, to: o1.from, seconds: 0 }],
+    ['is credited but ended in a suspension', { ...o1, endedBy: 'suspend' as const }],
+    ['has seconds one over the floor', { ...o1, seconds: o1.seconds + 1 }],
+  ])(
+    'a final with an outage that %s is malformed: refused before any query or R2 read',
+    async (_label, bad) => {
+      const w = await sessionWorld();
+      const base = finalOf(w, 1);
+      const message = { ...base, authority: { ...base.authority, outages: [o2, bad] } };
+      const log: string[] = [];
+      const gets = w.evidence.gets;
+      w.db.jobOrg = W.org;
+      await expect(
+        runMirror(message, { tx: fakeTx(w.db, mirrorHandlers, log), evidence: w.evidence }),
+      ).rejects.toThrow(/^mirror_bad_message$/);
+      expect(log).toEqual([]);
+      expect(w.evidence.gets).toBe(gets);
+      for (const t of written) expect(table(w.db, t)).toHaveLength(0);
+    },
+  );
+
   it('a pre-M3a final (no authority block) reads as zero counters with its own stream count and seq', async () => {
     const w = await sessionWorld();
     await run(w);
