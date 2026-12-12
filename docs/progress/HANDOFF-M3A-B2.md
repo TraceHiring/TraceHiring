@@ -49,9 +49,19 @@ All review findings, with file:line and fixes: `docs/progress/m3a-wave1-review-f
 - Writers and reviewers launched from inside the stream worktree can run git and tests there.
 - The C5 cache leaked across workerd test rows via the real `caches.default`: inject per-app stores in tests.
 
+## Update after the stop (2026-12-13, from the BUILD 1 session)
+- **G2 is OPEN:** BUILD 1 finished DC-M3a-5; the local database and e2e ports are free for BUILD 2.
+  `trace/m3a/integration` = `1651d18` (167fb13 + the DC-M3a-5 result in §10); CI green on #20 (do not open another).
+- BUILD 1 will merge `trace/m2/integration` (dated cross-spawn 7.1.1 override: lockfile + osv-scanner only) into
+  `m3a/integration` at about 04:41–05:15 IST and push; this session told it to go ahead (BUILD 2 does not hold
+  `m3a/integration`).
+- Therefore, before the final fast-forward: `git merge --no-ff trace/m3a/integration` into `m3a/w1-merge`
+  ("chore: merge m3a/integration into m3a/w1-merge"; expect the lockfile change → `pnpm install --frozen-lockfile`),
+  so `m3a/integration` can fast-forward to `m3a/w1-merge`.
+
 ## Next step (exact)
-1. Check G2: `git fetch trace` and look for a DC-M3a-5 **Result** in spec §10 on `trace/m3a/integration`, or ask
-   the BUILD 1 session. Until then no database work.
+1. G2 is open (see the update above): the database is BUILD 2's. Merge `trace/m3a/integration` into
+   `m3a/w1-merge` first.
 2. Collect the C3 and C2 fix rounds and C1's spec review (branch logs; findings file in the notes folder; re-run
    each package's tests yourself), run C1's fix round (Opus, from the C1 worktree), then one confirming re-review
    per stream (two streams may share one agent, separate verdicts).
