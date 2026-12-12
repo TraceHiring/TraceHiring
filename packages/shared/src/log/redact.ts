@@ -82,9 +82,15 @@ const normaliseKey = (key: string): string =>
 /** One alternation of the stems (plain lower-case letters): a single scan instead of one per stem. */
 const STEM = new RegExp(KEY_STEMS.join('|'));
 
+/**
+ * Exact keys (normalised) that hold a secret but contain no stem: `n` is the wire key of an answer's serve nonce
+ * (specs/m3a-session-authority.md A-11, AT-M3a-28). Too short to be a stem, which would match most keys.
+ */
+const SENSITIVE_EXACT_KEYS = new Set(['n']);
+
 export const isSensitiveKey = (key: string): boolean => {
   const k = normaliseKey(key);
-  return !SAFE_KEYS.has(k) && STEM.test(k);
+  return SENSITIVE_EXACT_KEYS.has(k) || (!SAFE_KEYS.has(k) && STEM.test(k));
 };
 
 /** A decimal digit of any script other than ASCII (Devanagari, Arabic-Indic, Ol Chiki and more). */

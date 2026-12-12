@@ -131,6 +131,31 @@ describe('key rules', () => {
     }
   });
 
+  // AT-M3a-28 (specs/m3a-session-authority.md A-11): `n` is the wire key of an answer's serve nonce. It has no stem,
+  // so it is redacted as an exact key, in any case or separator, and only as an exact key.
+  it('redacts the exact key n (the serve nonce) in any case or separator', () => {
+    const nonce = 'AbCdEfGhIjKlMnOpQrStUv';
+    for (const k of ['n', 'N', '_n', 'n_', '-n-']) {
+      expect(isSensitiveKey(k)).toBe(true);
+      expect(redact({ [k]: nonce })).toEqual({ [k]: REDACTED });
+    }
+    expect(redact({ events: [{ type: 'answer.text', n: nonce }] })).toEqual({
+      events: [{ type: 'answer.text', n: REDACTED }],
+    });
+  });
+
+  it('keeps keys that only contain the letter n', () => {
+    for (const k of ['seq', 'count', 'kind', 'nSha256', 'position']) {
+      expect(isSensitiveKey(k)).toBe(false);
+    }
+  });
+
+  it('redacts a quoted n value inside a logged text', () => {
+    const nonce = 'AbCdEfGhIjKlMnOpQrStUv';
+    expect(JSON.stringify(redact({ msg: 'x' }))).not.toContain(nonce);
+    expect(JSON.stringify(redact(`batch {"n":"${nonce}","seq":3}`))).not.toContain(nonce);
+  });
+
   it.each(allowList)('still redacts a longer key that contains "%s"', (key) => {
     expect(isSensitiveKey(`${key}Name`)).toBe(true);
     expect(redact({ [`candidate_${key}_name`]: 'v' })).toEqual({
@@ -247,7 +272,7 @@ describe('caps and odd values', () => {
 
   it('truncates objects deeper than the depth cap', () => {
     let deep: Record<string, unknown> = { leaf: 'x' };
-    for (let i = 0; i < MAX_DEPTH + 2; i++) deep = { n: deep };
+    for (let i = 0; i < MAX_DEPTH + 2; i++) deep = { i: deep };
     const out = JSON.stringify(redact(deep));
     expect(out).toContain(TRUNCATED);
     expect(out).not.toContain('leaf');
@@ -742,8 +767,8 @@ describe('quoted and multi-word key=value secrets (S1.7 follow-up 1)', () => {
     ],
     [
       'escaped JSON with an escaped quote, inside a JSON string',
-      JSON.stringify({ data: JSON.stringify({ password: `${secret}" ${phrase}`, n: 1 }) }),
-      JSON.stringify({ data: JSON.stringify({ password: R, n: 1 }) }),
+      JSON.stringify({ data: JSON.stringify({ password: `${secret}" ${phrase}`, i: 1 }) }),
+      JSON.stringify({ data: JSON.stringify({ password: R, i: 1 }) }),
     ],
     [
       'quoted secret inside a non-sensitive quoted value',
@@ -784,16 +809,16 @@ describe('secrets in nested JSON (redactor review #4)', () => {
       `${phrase} ${secret}${BS}`, // a value that ends with a backslash
       `${secret}${BS}" ${phrase}${BS}${BS}`,
     ]) {
-      const out = redactString(`got ${nest({ password: value, n: 1 }, levels)}`);
-      expect(out).toBe(`got ${nest({ password: REDACTED, n: 1 }, levels)}`);
+      const out = redactString(`got ${nest({ password: value, i: 1 }, levels)}`);
+      expect(out).toBe(`got ${nest({ password: REDACTED, i: 1 }, levels)}`);
       expect(redactString(out)).toBe(out);
     }
   });
 
   it.each([1, 2, 3])('redacts a number under a sensitive key %i level(s) deep', (levels) => {
     const otp = Number(synth.mobile().slice(0, 6));
-    const out = redactString(nest({ otp, n: 1 }, levels));
-    expect(out).toBe(nest({ otp: 0, n: 1 }, levels).replace(':0,', `:${REDACTED},`));
+    const out = redactString(nest({ otp, i: 1 }, levels));
+    expect(out).toBe(nest({ otp: 0, i: 1 }, levels).replace(':0,', `:${REDACTED},`));
     expect(redactString(out)).toBe(out);
   });
 
@@ -1125,13 +1150,13 @@ describe('bracketed, quoted and long keys (redactor review #8)', () => {
     ['a quoted key with spaces', `{"Address Line 1":"${phrase}"}`, `{"Address Line 1":"${R}"}`],
     [
       'a quoted key with spaces, number',
-      `{"OTP Value": ${otp}, "n": 1}`,
-      `{"OTP Value": ${R}, "n": 1}`,
+      `{"OTP Value": ${otp}, "i": 1}`,
+      `{"OTP Value": ${R}, "i": 1}`,
     ],
     [
       'an escaped quoted key with spaces',
-      JSON.stringify({ data: JSON.stringify({ 'Address Line 1': phrase, n: 1 }) }),
-      JSON.stringify({ data: JSON.stringify({ 'Address Line 1': R, n: 1 }) }),
+      JSON.stringify({ data: JSON.stringify({ 'Address Line 1': phrase, i: 1 }) }),
+      JSON.stringify({ data: JSON.stringify({ 'Address Line 1': R, i: 1 }) }),
     ],
     [
       'a key over 64 characters',
@@ -1251,7 +1276,7 @@ describe('stacks under stack-like keys (S1.7 follow-up 8)', () => {
 
   it('caps a stack array at the depth cap like any other array', () => {
     let deep: Record<string, unknown> = { stack: stack.join('\n') };
-    for (let i = 0; i < MAX_DEPTH - 1; i++) deep = { n: deep };
+    for (let i = 0; i < MAX_DEPTH - 1; i++) deep = { i: deep };
     expect(depthOf(redact(deep))).toBeLessThanOrEqual(MAX_DEPTH);
   });
 
