@@ -5,7 +5,7 @@
 // without a limiter call or an api call. Only `invalid_link` is ever stored; the stored body is a constant. Any cache
 // error (a throw or a rejection, on match or put) falls through to the normal path. Nothing here logs. The Cache API
 // may be a no-op on `*.workers.dev` (DC-M3a-6), which is accepted.
-import { sha256HexSync } from '@trace/shared/sha256-sync';
+import { sha256Hex } from './encoding.js';
 
 /** The slice of the Cache API this module uses; tests inject a fake. */
 export interface LinkCacheStore {
@@ -31,7 +31,8 @@ export interface LinkCache {
   storeInvalid(token: string): Promise<void>;
 }
 
-const keyOf = (token: string): Request => new Request(`${LINK_CACHE_HOST}${sha256HexSync(token)}`);
+const keyOf = async (token: string): Promise<Request> =>
+  new Request(`${LINK_CACHE_HOST}${await sha256Hex(token)}`);
 
 export const createLinkCache = (
   store: () => LinkCacheStore | undefined = defaultStore,
@@ -40,7 +41,7 @@ export const createLinkCache = (
     try {
       const cache = store();
       if (cache === undefined) return false;
-      return (await cache.match(keyOf(token))) !== undefined;
+      return (await cache.match(await keyOf(token))) !== undefined;
     } catch {
       return false;
     }
@@ -50,7 +51,7 @@ export const createLinkCache = (
       const cache = store();
       if (cache === undefined) return;
       await cache.put(
-        keyOf(token),
+        await keyOf(token),
         new Response(STORED_BODY, {
           headers: {
             'content-type': 'application/json',

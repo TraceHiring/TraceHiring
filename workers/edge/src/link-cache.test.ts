@@ -2,9 +2,9 @@
 // `invalid_link` answer for `invite/resolve` is cached, 300 s, under the token's SHA-256; the lookup comes before
 // `LINK_LIMITER`; valid answers, other errors and the OTP routes are never cached; a cache error falls through; the
 // token never appears in the cache key, the cached body or the logs. The Cache API is a fake injected into the routes.
-import { sha256HexSync } from '@trace/shared/sha256-sync';
 import { createHttpApp } from '@trace/workers-http';
 import { describe, expect, it } from 'vitest';
+import { sha256Hex } from './encoding.js';
 import { createHarness, LINK, type Harness } from './edge.test-helpers.js';
 import { candidateCors, noStore } from './http.js';
 import { LINK_CACHE_HOST, LINK_CACHE_TTL_SECONDS, type LinkCacheStore } from './link-cache.js';
@@ -87,7 +87,7 @@ describe('link cache (AT-M3a-25 edge half)', () => {
     const first = await resolve(h);
     expect(first.status).toBe(404);
     expect(await first.json()).toEqual({ error: 'invalid_link' });
-    const key = `${LINK_CACHE_HOST}${sha256HexSync(LINK())}`;
+    const key = `${LINK_CACHE_HOST}${await sha256Hex(LINK())}`;
     expect([...fake.entries.keys()]).toEqual([key]);
     expect(fake.entries.get(key)?.cacheControl).toBe(`max-age=${LINK_CACHE_TTL_SECONDS}`);
     expect(LINK_CACHE_TTL_SECONDS).toBe(300);
@@ -208,7 +208,7 @@ describe('link cache (AT-M3a-25 edge half)', () => {
     const everything = `${stored}${fake.log.join('\n')}${h.lines.join('\n')}`;
     expect(everything).not.toContain(LINK());
     expect(everything).not.toContain('Q'.repeat(21));
-    expect(h.lines.join('\n')).not.toContain(sha256HexSync(LINK()));
+    expect(h.lines.join('\n')).not.toContain(await sha256Hex(LINK()));
     expect([...fake.entries.values()].map((e) => e.body)).toEqual(['{"error":"invalid_link"}']);
   });
 });
