@@ -3,7 +3,7 @@
 // that the api's production code no longer issues those writes. The lobby steps run on the candidate gateway
 // (modules/candidate-gateway) as trace_candidate. Synthetic data only.
 import { describe, expect, it } from 'vitest';
-import type { ApiDb, SqlParam, SqlTx } from './api-db.js';
+import type { ApiDb, SqlTx } from './api-db.js';
 import candidateRpcText from './candidate-rpc.ts?raw';
 import { fakeStore, ORG } from './candidate.test-helpers.js';
 import serviceText from './service.ts?raw';
@@ -33,7 +33,7 @@ describe('the production store issues no consent insert, declareAdult or setSess
   it('the store a transaction gets has no such method', async () => {
     const seen: string[] = [];
     const tx: SqlTx = {
-      query: async <R extends object>(text: string, _params?: readonly SqlParam[]) => {
+      query: async <R extends object>(text: string) => {
         seen.push(text);
         return [] as R[];
       },
