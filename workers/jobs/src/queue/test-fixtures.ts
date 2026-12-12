@@ -101,25 +101,28 @@ export const validProgress = (
 export interface FakeMessage extends Message<unknown> {
   readonly acked: () => number;
   readonly retried: () => number;
+  /** The options of each retry() call, in order (M3a A-24: every retry carries a delay). */
+  readonly retryOptions: () => (QueueRetryOptions | undefined)[];
 }
 
-/** A Message whose ack() and retry() calls are counted. */
-export const fakeMessage = (body: unknown, id = 'msg-1'): FakeMessage => {
+/** A Message whose ack() and retry() calls are counted; `attempts` is the platform's count, from 1. */
+export const fakeMessage = (body: unknown, id = 'msg-1', attempts = 1): FakeMessage => {
   let acks = 0;
-  let retries = 0;
+  const retries: (QueueRetryOptions | undefined)[] = [];
   return {
     id,
     timestamp: new Date('2026-10-15T09:30:00.000Z'),
     body,
-    attempts: 1,
+    attempts,
     ack() {
       acks++;
     },
-    retry() {
-      retries++;
+    retry(options?: QueueRetryOptions) {
+      retries.push(options);
     },
     acked: () => acks,
-    retried: () => retries,
+    retried: () => retries.length,
+    retryOptions: () => [...retries],
   };
 };
 

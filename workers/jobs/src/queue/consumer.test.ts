@@ -6,10 +6,12 @@ import { MirrorQueueMessage, type SessionMirrorMessageV2 } from '@trace/shared/c
 import { createLogger, type ErrorReporter, type SerializedError } from '@trace/shared/log';
 import { describe, expect, it } from 'vitest';
 import {
+  DB_UNAVAILABLE,
   NOT_IMPLEMENTED,
   SESSION_CONCURRENCY,
   notImplementedStages,
   processBatch,
+  retryDelaySeconds,
   type Stages,
   type StageName,
 } from './consumer.js';
@@ -772,5 +774,96 @@ describe('notImplementedStages (a deploy before stream R2)', () => {
 
     expect(message.retried()).toBe(1);
     expect(message.acked()).toBe(0);
+  });
+});
+
+// AT-M3a-13 (consumer half), A-24 and lead ruling W1-3: every retry() of the mirror consumer waits
+// min(30 * 2^a, 600) s with a = attempts - 1, so an outage nobody recognised cannot spend the queue's 15 retries in
+// seconds; the stage failure's class (db_unavailable or not) is logged, never the error itself.
+describe('processBatch: retry delay (M3a A-24, W1-3)', () => {
+  it('the delay doubles from 30 s per attempt and stops at 600 s', () => {
+    expect(Array.from({ length: 16 }, (_, i) => retryDelaySeconds(i + 1))).toEqual([
+      30, 60, 120, 240, 480, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600, 600,
+    ]);
+  });
+
+  it('15 retries wait 6,930 s in all (about 115 min, longer than a 30 min Postgres outage)', () => {
+    const total = Array.from({ length: 15 }, (_, i) => retryDelaySeconds(i + 1)).reduce(
+      (a, b) => a + b,
+      0,
+    );
+    expect(total).toBe(6930);
+  });
+
+  it.each([0, -1, 1.5, Number.NaN])('an attempts count of %s is treated as the first', (n) => {
+    expect(retryDelaySeconds(n)).toBe(30);
+  });
+
+  it.each([1, 2, 3, 6, 15])(
+    'a db_unavailable mirror failure on attempt %i is retried with its delay',
+    async (attempts) => {
+      const { deps } = setup({ mirror: fails(DB_UNAVAILABLE) });
+      const message = fakeMessage(validMessage(), 'm', attempts);
+
+      await processBatch(fakeBatch([message]), deps);
+
+      expect(message.retryOptions()).toEqual([{ delaySeconds: retryDelaySeconds(attempts) }]);
+      expect(message.acked()).toBe(0);
+    },
+  );
+
+  const POISON_V2 = (): SessionMirrorMessageV2 => ({ ...validMessageV2(), poolSectionIds: [] });
+
+  it.each([
+    ['mirror fails', validMessage(), { mirror: fails('mirror_failed') }],
+    ['quality fails', validMessage(), { quality: fails('quality_failed') }],
+    ['integrity fails', validMessage(), { integrity: fails('integrity_failed') }],
+    ['progress fails', validProgress(), { progress: fails('mirror_failed') }],
+    ['the progress message is malformed', { jobKind: 'session_progress' }, {}],
+    ['a v2 invariant breaks', POISON_V2(), {}],
+  ] as const)('every retry carries the delay: %s', async (_label, body, overrides) => {
+    const { deps } = setup(overrides);
+    const message = fakeMessage(body, 'm', 4);
+
+    await processBatch(fakeBatch([message]), deps);
+
+    expect(message.retryOptions()).toEqual([{ delaySeconds: 240 }]);
+  });
+
+  it('a throw while settling is retried with the delay too', async () => {
+    const { deps } = setup();
+    const delays: unknown[] = [];
+    const message: Message<unknown> = {
+      ...fakeMessage(validMessage(), 'm', 2),
+      ack: () => {
+        throw new Error('ack failed');
+      },
+      retry: (options) => {
+        delays.push(options);
+      },
+    };
+
+    await processBatch(fakeBatch([message]), deps);
+
+    expect(delays).toEqual([{ delaySeconds: 60 }]);
+  });
+
+  it('logs the class of a stage failure: db_unavailable apart from every other failure', async () => {
+    const down = setup({ progress: fails(DB_UNAVAILABLE) });
+    await processBatch(fakeBatch([fakeMessage(validProgress())]), down.deps);
+    const other = setup({ progress: fails('mirror_failed') });
+    await processBatch(fakeBatch([fakeMessage(validProgress())]), other.deps);
+
+    const dataOf = (lines: string[]) => LogLine.parse(JSON.parse(lines[0] ?? '')).data;
+    expect(dataOf(down.lines)).toMatchObject({
+      stage: 'progress',
+      sessionId: validProgress().sessionId,
+      errorClass: 'db_unavailable',
+    });
+    expect(dataOf(other.lines)).toMatchObject({
+      stage: 'progress',
+      sessionId: validProgress().sessionId,
+      errorClass: 'stage_failed',
+    });
   });
 });
