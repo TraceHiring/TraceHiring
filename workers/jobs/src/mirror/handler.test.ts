@@ -1,4 +1,5 @@
 // The mirror stage over the fake SqlTx and evidence bucket (spec d1 §5.1 row `mirror`; AT-D16; C1b photo binding).
+import type { EvidenceReader } from '@trace/shared/jobs';
 import { describe, expect, it } from 'vitest';
 import { sha256Hex } from './evidence.js';
 import { fakeTx, inTx, mirrorHandlers, shared, table } from './fake-db.test-helpers.js';
@@ -510,6 +511,87 @@ describe('M3a: final mirror with an existing row (AT-M3a-11)', () => {
       await expect(run(w, message)).rejects.toThrow(/^mirror_session_mismatch$/);
     }
     expect(w.db.tables).toEqual(before);
+  });
+
+  // Fail fast (security + spec review): a final that can never land over the stored row is refused under the
+  // invitation lock, before final.json or the start photo is read from R2.
+  const reading = (w: SessionWorld) => {
+    const reads: string[] = [];
+    const evidence: EvidenceReader = {
+      get: (key) => {
+        reads.push(key);
+        return w.evidence.get(key);
+      },
+      head: (key) => {
+        reads.push(key);
+        return w.evidence.head(key);
+      },
+    };
+    return { reads, evidence };
+  };
+  const runReading = (w: SessionWorld, message: SessionWorld['message']) => {
+    const { reads, evidence } = reading(w);
+    const done = inTx(w.db, message.orgId, mirrorHandlers, (tx) =>
+      runMirror(message, { tx, evidence }),
+    );
+    return { reads, done };
+  };
+
+  it('a final over a suspended row is refused before any R2 read (mirror_session_not_final)', async () => {
+    const w = await sessionWorld();
+    await progress(
+      w,
+      progressOf(w, {
+        kind: 'suspend',
+        state: 'suspended_awaiting_reschedule',
+        authority: authority({ suspendedAt: '2026-10-15T09:40:00.000Z' }),
+      }),
+    );
+    const before = structuredClone(w.db.tables);
+    const { reads, done } = runReading(w, finalOf(w, 2));
+    await expect(done).rejects.toThrow(/^mirror_session_not_final$/);
+    expect(reads).toEqual([]);
+    expect(w.db.tables).toEqual(before);
+  });
+
+  it.each([5, 6])(
+    'a final at seq 5 over an in_progress row at seq %i is refused before any R2 read',
+    async (stored) => {
+      const w = await sessionWorld();
+      await progress(w, progressOf(w, { mirrorSeq: stored }));
+      const before = structuredClone(w.db.tables);
+      const { reads, done } = runReading(w, finalOf(w, 5));
+      await expect(done).rejects.toThrow(/^mirror_session_not_final$/);
+      expect(reads).toEqual([]);
+      expect(w.db.tables).toEqual(before);
+    },
+  );
+
+  it('a pre-M3a final (no authority block) over an in_progress row is refused before any R2 read', async () => {
+    const w = await sessionWorld();
+    await progress(w, progressOf(w));
+    const before = structuredClone(w.db.tables);
+    const { reads, done } = runReading(w, { ...w.message, mirrorSeq: 2 });
+    await expect(done).rejects.toThrow(/^mirror_authority_missing$/);
+    expect(reads).toEqual([]);
+    expect(w.db.tables).toEqual(before);
+  });
+
+  it('a final over a progress row of another receipt is refused before any R2 read', async () => {
+    const w = await sessionWorld();
+    await progress(w, progressOf(w));
+    const { reads, done } = runReading(w, { ...finalOf(w, 2), receiptRef: 'Z9Z9Z9Z9' });
+    await expect(done).rejects.toThrow(/^mirror_session_mismatch$/);
+    expect(reads).toEqual([]);
+  });
+
+  it('a final over a lower in_progress row with an authority block reads R2 and lands', async () => {
+    const w = await sessionWorld();
+    await progress(w, progressOf(w));
+    const { reads, done } = runReading(w, finalOf(w, 2));
+    await done;
+    expect(reads).toContain(w.message.evidence.finalKey);
+    expect(table(w.db, 'sessions')[0]).toMatchObject({ state: 'submitted', mirror_seq: 2 });
   });
 
   it('a final over a suspended row is refused (suspended is terminal in M3a), nothing written', async () => {

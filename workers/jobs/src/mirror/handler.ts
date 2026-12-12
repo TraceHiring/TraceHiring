@@ -3,7 +3,8 @@
 // facts only and knows no score or band.
 //
 // Order: message checks -> lock the invitation -> `session_mirror` key present: done (duplicate; spec F5, before any
-// R2 read, so a redelivery after success never depends on R2) -> invitation revoked/expired/blocked_age:
+// R2 read, so a redelivery after success never depends on R2) -> a stored sessions row the final can never land over
+// (M3a, below) -> invitation revoked/expired/blocked_age:
 // `mirror_dead_invitation` (retried, then the DLQ for an operator look) -> the invitation's session id must be the
 // message's -> the consent row must exist for the message's consentId, invitation and ruleset -> both adult answers
 // (rule 9) -> package v2: the served layout against the pinned version (R5-62 b, below) -> hash-check final.json
@@ -22,7 +23,10 @@
 // mapping (R5-62 b).
 //
 // M3a (spec m3a §3.7; DB-5, DB-6, AT-M3a-11): a progress mirror may have stored the sessions row first, so the row is
-// inserted or moved forward from in_progress by the higher seq (./writes.ts upsertSession), never left as it was; the
+// inserted or moved forward from in_progress by the higher seq (./writes.ts upsertSession), never left as it was. Right
+// after the key check, before any R2 read, a stored row of another session (`mirror_session_mismatch`), a suspended
+// row or an in_progress row at this seq or above (`mirror_session_not_final`), and a pre-M3a message over an
+// in_progress row (`mirror_authority_missing`) are refused (a final row goes on: a replay whose key was lost). The
 // authority block's counters go on the row, its outages into session_disconnects after the row, and each served
 // item carries its nonce hash. A pre-M3a message without the block reads as zero counters (OPEN-M3a-3).
 //
@@ -42,15 +46,19 @@ import {
   insertMedia,
   insertReport,
   insertResponses,
+  isFinalState,
   keyExists,
   loadLayout,
   lockInvitation,
   outagesValid,
+  readSession,
+  samePins,
   submitInvitation,
   upsertItems,
   upsertItemsV2,
   upsertSession,
   type ResponseInsert,
+  type SessionInsert,
 } from './writes.js';
 
 export interface MirrorDeps {
@@ -143,6 +151,36 @@ const runMirrorUnsafe = async (message: SessionMirrorMessage, deps: MirrorDeps):
   const invitation = await lockInvitation(tx, orgId, message.invitationId);
   if (invitation === null) return fail('mirror_invitation_missing');
   if (await keyExists(tx, orgId, key)) return; // duplicate: the first mirror committed everything
+
+  const row: SessionInsert = {
+    sessionId,
+    testVersionId: message.testVersionId,
+    rulesetVersionId: message.rulesetVersionId,
+    invitationId: message.invitationId,
+    consentId: message.consentId,
+    state: message.state,
+    startedAt: message.startedAt,
+    deadlineAt: message.deadlineAt,
+    submittedAt: message.submittedAt,
+    mirrorSeq: message.mirrorSeq,
+    receiptRef: message.receiptRef,
+    authority: authorityColumns(message.authority, message),
+  };
+  // Fail fast, before any R2 read: a final that can never land over the stored row (another session's row; a
+  // suspended row; an in_progress row this seq cannot move; or a pre-M3a message whose zero counters the guard would
+  // refuse) is a constant code, retried and then dead-lettered. A final row goes on (a replay whose key was lost).
+  const stored = await readSession(tx, orgId, sessionId);
+  if (stored !== null) {
+    if (stored.invitation_id !== message.invitationId || !samePins(stored, row)) {
+      return fail('mirror_session_mismatch');
+    }
+    if (!isFinalState(stored.state)) {
+      if (stored.state !== 'in_progress' || stored.mirror_seq >= message.mirrorSeq) {
+        return fail('mirror_session_not_final');
+      }
+      if (message.authority === undefined) return fail('mirror_authority_missing');
+    }
+  }
   if (DEAD.has(invitation.status)) return fail('mirror_dead_invitation');
   if (invitation.session_id !== sessionId) return fail('mirror_session_mismatch');
   if (
@@ -170,20 +208,7 @@ const runMirrorUnsafe = async (message: SessionMirrorMessage, deps: MirrorDeps):
   const answers = await readAnswers(evidence, message);
   const photo = await verifiedPhoto(evidence, message);
 
-  await upsertSession(tx, orgId, {
-    sessionId,
-    testVersionId: message.testVersionId,
-    rulesetVersionId: message.rulesetVersionId,
-    invitationId: message.invitationId,
-    consentId: message.consentId,
-    state: message.state,
-    startedAt: message.startedAt,
-    deadlineAt: message.deadlineAt,
-    submittedAt: message.submittedAt,
-    mirrorSeq: message.mirrorSeq,
-    receiptRef: message.receiptRef,
-    authority: authorityColumns(message.authority, message),
-  });
+  await upsertSession(tx, orgId, row);
   // DB-6: the final carries every outage too (a progress mirror may never have landed); after the row exists.
   await insertDisconnects(tx, orgId, sessionId, message.authority?.outages ?? []);
   const sessionItem =

@@ -436,6 +436,17 @@ describe('final mirror over a progress row (AT-M3a-11)', () => {
     expect(await sessionRow(s.session)).toMatchObject({ state: 'submitted', mirror_seq: 2 });
   });
 
+  it('a pre-M3a final (no authority block) over an in_progress row is refused, nothing written', async () => {
+    const s = await seed();
+    await progress(progressOf(s));
+    const row = await sessionRow(s.session);
+    await expect(mirror(s, { ...s.message, mirrorSeq: 2 })).rejects.toThrow(
+      /^mirror_authority_missing$/,
+    );
+    expect(await sessionRow(s.session)).toEqual(row);
+    expect(await invitationStatus(s)).toBe('started');
+  });
+
   it('a final over a suspended row is refused, nothing written (suspended is terminal in M3a)', async () => {
     const s = await seed();
     await progress(
