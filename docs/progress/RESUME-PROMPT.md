@@ -8,7 +8,10 @@ earlier chats is available or needed. Updated 2026-10-12 12:35 IST: M0b spec app
   the 9 non-negotiable product rules (a violation is a blocking bug) and the engineering rules.
 - Build: milestones M0a → M13 in `docs/build-order.md`. Each milestone goes SPEC → BUILD → REVIEW → FIX → CLOSE
   (`docs/AUTOPILOT.md` §2, exactly ONE phase per session).
-- **Update 2026-12-12 11:35 IST (newest), M3a BUILD 1 = Wave 0 stopped cleanly:** four streams built, reviewed and merged
+- **Update 2026-12-13 00:10 IST (newest), M3a BUILD 1 = Wave 0 DONE:** full verify green on `167fb13`, `m3a/integration`
+  ff and then `1651d18` (DC-M3a-5 local half PASS, spec §10), draft CI PR TraceHiring/TraceHiring#20 green. Next: the
+  dated cross-spawn task (04:39–05:30 IST 2026-12-13) if not done, then **M3a BUILD 2 = Wave 1** in a fresh chat (HANDOFF).
+- **Update 2026-12-12 11:35 IST, M3a BUILD 1 = Wave 0 stopped cleanly:** four streams built, reviewed and merged
   on staging `m3a/w0-merge` (pushed); full verify red only in AT-D16 (PC slept; green alone). Next: HANDOFF "Next step"
   1-5 (verify, ff `m3a/integration`, DC-M3a-5, draft CI PR) in a fresh chat; then Wave 1. Dated cross-spawn task due 2026-12-13.
 - **Update 2026-12-10 afternoon, M2 FIX DONE:** all four streams fixed, confirmed by Opus re-reviews and merged;
