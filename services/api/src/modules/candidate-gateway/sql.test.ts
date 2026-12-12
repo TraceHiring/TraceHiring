@@ -13,7 +13,7 @@ import {
 } from '../candidate/token.js';
 import * as db from './db.js';
 import * as gateway from './index.js';
-import { ageDeclare, consentRecord, noticeGet } from './index.js';
+import { ageDeclare, consentRecord, noticeGet } from './steps.js';
 import * as sql from './sql.js';
 import { SQL } from './sql.js';
 
@@ -146,6 +146,29 @@ describe('withCandidate is internal; the claims are branded (SEC-4)', () => {
     expect(Object.keys(gateway).sort()).toEqual(['ageDeclare', 'consentRecord', 'noticeGet']);
     expect(Object.keys(db).sort()).toEqual(['DEFAULT_RUNTIME', 'openCandidateDb']);
     expect(Object.isFrozen(db.DEFAULT_RUNTIME)).toBe(true);
+  });
+
+  it('the public steps take no runtime: a caller cannot pass a clock, an opener or an id source', async () => {
+    expectTypeOf<Parameters<typeof gateway.ageDeclare>['length']>().toEqualTypeOf<3>();
+    expectTypeOf<Parameters<typeof gateway.noticeGet>['length']>().toEqualTypeOf<2>();
+    expectTypeOf<Parameters<typeof gateway.consentRecord>['length']>().toEqualTypeOf<3>();
+    // A token that expired an hour ago, and a runtime whose clock is inside its life and whose opener is the fake.
+    const s = await setup();
+    const keys = await makeTestKeys();
+    const iat = Math.floor(Date.now() / 1000) - 3600;
+    const token = await signCandidateToken(keys.signer, { ...s.claims, iat, exp: iat + 1800 });
+    const env = { CANDIDATE_TOKEN_PUBLIC_JWK: keys.publicText };
+    const rt = { ...s.rt, now: () => (iat + 60) * 1000 };
+    const shown = { noticeVersionId: 'x', renderedSha256: 'a'.repeat(64) };
+    // Passed past the types, the extra argument is ignored: the real clock refuses the token before any open.
+    const calls = [
+      () => Reflect.apply(gateway.ageDeclare, undefined, [env, token, true, rt]) as unknown,
+      () => Reflect.apply(gateway.noticeGet, undefined, [env, token, rt]) as unknown,
+      () => Reflect.apply(gateway.consentRecord, undefined, [env, token, shown, rt]) as unknown,
+    ];
+    for (const call of calls) await expect(call()).rejects.toThrow('token_expired');
+    expect(s.fake.gatewayHandles.opened).toBe(0);
+    expect(s.inv.adultSelfDeclared).toBeNull();
   });
 
   it('each step takes the raw token, and only the verifier returns VerifiedClaims', () => {

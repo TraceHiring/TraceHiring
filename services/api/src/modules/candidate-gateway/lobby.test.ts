@@ -19,7 +19,7 @@ import {
 import { sha256Hex } from '../candidate/encoding.js';
 import { fail } from '../candidate/errors.js';
 import { signCandidateToken } from '../candidate/token.js';
-import { ageDeclare, consentRecord, noticeGet } from './index.js';
+import { ageDeclare, consentRecord, noticeGet } from './steps.js';
 import { SQL } from './sql.js';
 
 const NOW = Date.parse('2026-10-17T08:00:00.000Z');
