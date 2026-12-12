@@ -235,6 +235,12 @@ export const mirrorHandlers: Record<string, Handler> = {
         invitation_id: r['invitation_id'],
         mirror_seq: r['mirror_seq'],
         state: r['state'],
+        test_version_id: r['test_version_id'],
+        ruleset_version_id: r['ruleset_version_id'],
+        consent_id: r['consent_id'],
+        started_ms: Date.parse(String(r['started_at'])),
+        receipt_ref: r['receipt_ref'],
+        connectivity_policy: r['connectivity_policy'],
       })),
   // session_disconnects (migration m3a_sessions): the guard copies workspace and test from the session (none: 23503),
   // the CHECKs (ended after started, seconds the floor, no credit for a suspension), PK conflicts skipped.

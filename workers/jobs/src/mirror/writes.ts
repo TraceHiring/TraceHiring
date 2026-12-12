@@ -66,9 +66,13 @@ export const SQL = {
   updateSessionProgress:
     UPDATE_SESSION + " and state not in ('submitted', 'auto_submitted') returning id::text as id",
   updateSessionFinal: UPDATE_SESSION + " and state = 'in_progress' returning id::text as id",
+  // The pins, start, receipt and policy too: sessions_guard never changes them, so a stored row that differs from the
+  // message is another session's history (started_ms: epoch milliseconds, exact for a millisecond timestamp).
   session:
-    'select id::text as id, invitation_id::text as invitation_id, mirror_seq::int as mirror_seq, state ' +
-    'from public.sessions where org_id = $1::uuid and id = $2::uuid',
+    'select id::text as id, invitation_id::text as invitation_id, mirror_seq::int as mirror_seq, state, ' +
+    'test_version_id::text as test_version_id, ruleset_version_id::text as ruleset_version_id, ' +
+    'consent_id::text as consent_id, (extract(epoch from started_at) * 1000)::float8 as started_ms, receipt_ref, ' +
+    'connectivity_policy from public.sessions where org_id = $1::uuid and id = $2::uuid',
   // M3a DB-6: the outages of the authority block; the guard copies workspace_id and test_id, label is its default.
   insertDisconnects:
     'insert into public.session_disconnects (org_id, session_id, seq, started_at, ended_at, seconds, credited, ' +
@@ -214,6 +218,12 @@ export interface StoredSession {
   invitation_id: string;
   mirror_seq: number;
   state: string;
+  test_version_id: string;
+  ruleset_version_id: string;
+  consent_id: string;
+  started_ms: number;
+  receipt_ref: string;
+  connectivity_policy: string;
 }
 
 /** One outage of the authority block (its `seconds` is recomputed by the database from the two times). */
@@ -378,19 +388,33 @@ export const readSession = async (
 ): Promise<StoredSession | null> =>
   (await tx.query<StoredSession>(SQL.session, [orgId, sessionId]))[0] ?? null;
 
+/**
+ * Whether a stored row carries the message's pins, start, receipt and policy (DB review: a mismatch is refused, never
+ * moved forward). The invitation is compared by the callers, each with its own code.
+ */
+export const samePins = (row: StoredSession, s: SessionInsert): boolean =>
+  row.test_version_id === s.testVersionId &&
+  row.ruleset_version_id === s.rulesetVersionId &&
+  row.consent_id === s.consentId &&
+  Number(row.started_ms) === Date.parse(s.startedAt) &&
+  row.receipt_ref === s.receiptRef &&
+  row.connectivity_policy === s.authority.connectivityPolicy;
+
 const FINAL_STATES: readonly string[] = ['submitted', 'auto_submitted'];
 export const isFinalState = (state: string): boolean => FINAL_STATES.includes(state);
 
 /**
  * The final mirror's row: inserted, or moved from in_progress by a higher seq; then the stored row must be this
- * invitation's and final (a replay whose key was lost finds its own final row and goes on; a suspended row, or one a
+ * invitation's, with the message's pins (samePins), and final (a replay whose key was lost finds its own final row and goes on; a suspended row, or one a
  * higher seq kept in_progress, is never made final here).
  */
 export const upsertSession = async (tx: SqlTx, orgId: string, s: SessionInsert): Promise<void> => {
   if (!(await insertSession(tx, orgId, s))) await updateSession(tx, orgId, s, 'final');
   const row = await readSession(tx, orgId, s.sessionId);
   if (row === null) throw new Error('mirror_session_not_stored');
-  if (row.invitation_id !== s.invitationId) throw new Error('mirror_session_mismatch');
+  if (row.invitation_id !== s.invitationId || !samePins(row, s)) {
+    throw new Error('mirror_session_mismatch');
+  }
   if (!isFinalState(row.state)) throw new Error('mirror_session_not_final');
 };
 

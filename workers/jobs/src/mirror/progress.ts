@@ -7,9 +7,10 @@
 // (E17, DB2-4) -> revoked/expired/blocked_age refused (`mirror_dead_invitation`, retried, then the DLQ); only
 // `otp_verified` (the start mirror may land before api records the start, E16) and `started` go on -> the session
 // id, consent and both adult answers as the final mirror checks them -> the sessions row: INSERT ... ON CONFLICT (id)
-// DO NOTHING, else the UPDATE with a higher mirror_seq that never leaves a final state. Zero rows (a lower seq, a lost
-// race, a final row) is acknowledged as a no-op, never a guard error, and writes nothing more; otherwise the outages
-// go into session_disconnects after the row.
+// DO NOTHING; else the stored row must be this invitation's with the message's pins, start, receipt and policy
+// (`progress_session_mismatch`), then the UPDATE with a higher mirror_seq that never leaves a final state. Zero rows
+// (a lower seq, a lost race, a final row) is acknowledged as a no-op, never a guard error, and writes nothing more;
+// otherwise the outages go into session_disconnects after the row.
 //
 // Every error leaves as a constant code (`progress_failed` for a driver or database error, its SQLSTATE kept). Logs
 // are the consumer's: ids and the error class only.
@@ -24,6 +25,7 @@ import {
   lockInvitation,
   outagesValid,
   readSession,
+  samePins,
   updateSession,
   type SessionInsert,
 } from './writes.js';
@@ -94,15 +96,16 @@ const runProgressUnsafe = async (
     receiptRef: message.receiptRef,
     authority: authorityColumns(message.authority, message.authority),
   };
-  let outcome: ProgressOutcome;
-  if (await insertSession(tx, orgId, row)) outcome = 'inserted';
-  else if (await updateSession(tx, orgId, row, 'progress')) outcome = 'updated';
-  else {
-    // A row with this id exists and stayed as it was: it must still be this invitation's session.
+  let outcome: ProgressOutcome = 'inserted';
+  if (!(await insertSession(tx, orgId, row))) {
+    // A row with this id exists: it must be this invitation's session with the message's pins, start, receipt and
+    // policy, checked before the update (which never sets them) as well as for a no-op.
     const stored = await readSession(tx, orgId, message.sessionId);
     if (stored === null) return fail('mirror_session_not_stored');
     if (stored.invitation_id !== message.invitationId) return fail('mirror_session_mismatch');
-    return 'noop';
+    if (!samePins(stored, row)) return fail('progress_session_mismatch');
+    if (!(await updateSession(tx, orgId, row, 'progress'))) return 'noop';
+    outcome = 'updated';
   }
   await insertDisconnects(tx, orgId, message.sessionId, message.authority.outages);
   return outcome;

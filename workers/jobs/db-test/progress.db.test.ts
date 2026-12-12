@@ -305,6 +305,29 @@ describe('progress mirror: the sessions row (AT-M3a-10)', () => {
     ]);
   });
 
+  it('a progress or final mirror whose start or receipt differs from the stored row is refused, nothing written', async () => {
+    const s = await seed();
+    await progress(progressOf(s));
+    const row = await sessionRow(s.session);
+    const otherStart = '2026-10-15T09:00:00.001Z';
+    for (const seq of [1, 2]) {
+      await expect(
+        progress(progressOf(s, { mirrorSeq: seq, receiptRef: 'Z9Z9Z9Z9' })),
+      ).rejects.toThrow(/^progress_session_mismatch$/);
+      await expect(
+        progress(progressOf(s, { mirrorSeq: seq, startedAt: otherStart })),
+      ).rejects.toThrow(/^progress_session_mismatch$/);
+    }
+    await expect(mirror(s, { ...finalOf(s, 2), startedAt: otherStart })).rejects.toThrow(
+      /^mirror_session_mismatch$/,
+    );
+    await expect(mirror(s, { ...finalOf(s, 2), receiptRef: 'Z9Z9Z9Z9' })).rejects.toThrow(
+      /^mirror_session_mismatch$/,
+    );
+    expect(await sessionRow(s.session)).toEqual(row);
+    expect(await invitationStatus(s)).toBe('started');
+  });
+
   it('a missing consent is refused and nothing is written', async () => {
     const s = await seed();
     await expect(progress(progressOf(s, { consentId: newId() }))).rejects.toThrow(

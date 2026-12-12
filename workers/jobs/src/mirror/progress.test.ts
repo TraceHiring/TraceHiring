@@ -277,6 +277,47 @@ describe('progress stage: refusals', () => {
     );
   });
 
+  // A row whose pins, start, receipt or policy differ from the message is another session's history: refused in both
+  // the no-op branch (lower seq) and the update branch (higher seq), never moved forward.
+  const OTHER_CONSENT = 'd2b8f4e1-6a3c-4d9b-a7e5-3c8f1b00fff1';
+  const OTHER_RULESET = 'd2b8f4e1-6a3c-4d9b-a7e5-3c8f1b00fff2';
+  const mismatches: [string, Partial<Progress>][] = [
+    ['test version', { testVersionId: W.otherOrg }],
+    ['consent', { consentId: OTHER_CONSENT }],
+    ['ruleset (and its consent)', { rulesetVersionId: OTHER_RULESET, consentId: OTHER_CONSENT }],
+    ['start time', { startedAt: '2026-10-15T09:00:00.001Z' }],
+    ['receipt', { receiptRef: 'Z9Z9Z9Z9' }],
+    ['connectivity policy', { authority: authority({ policyId: 'conn-v2' }) }],
+  ];
+  it.each(
+    mismatches.flatMap(([label, patch]) => [2, 4].map((seq) => [label, seq, patch] as const)),
+  )(
+    'a stored row with another %s is refused at seq %i (progress_session_mismatch), nothing written',
+    async (_label, seq, patch) => {
+      const w = await sessionWorld();
+      table(w.db, 'consents').push(
+        {
+          org_id: W.org,
+          id: OTHER_CONSENT,
+          invitation_id: W.invitation,
+          ruleset_version_id: W.ruleset,
+        },
+        {
+          org_id: W.org,
+          id: OTHER_CONSENT,
+          invitation_id: W.invitation,
+          ruleset_version_id: OTHER_RULESET,
+        },
+      );
+      await progress(w, progressOf(w, { mirrorSeq: 3 }));
+      const before = structuredClone(w.db.tables);
+      await expect(progress(w, progressOf(w, { mirrorSeq: seq, ...patch }))).rejects.toThrow(
+        /^progress_session_mismatch$/,
+      );
+      expect(w.db.tables).toEqual(before);
+    },
+  );
+
   it('a missing consent row is refused (AT-M3a-18: the row names a consent of its invitation and ruleset)', async () => {
     const w = await sessionWorld({ consent: false });
     await expect(progress(w, progressOf(w))).rejects.toThrow(/^mirror_consent_missing$/);

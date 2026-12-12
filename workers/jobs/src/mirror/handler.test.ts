@@ -459,6 +459,59 @@ describe('M3a: final mirror with an existing row (AT-M3a-11)', () => {
     expect(w.db.tables).toEqual(before);
   });
 
+  it.each([
+    ['test version', { testVersionId: W.otherOrg }],
+    ['start time', { startedAt: '2026-10-15T09:00:00.001Z' }],
+    ['receipt', { receiptRef: 'Z9Z9Z9Z9' }],
+  ])(
+    'a final over a progress row with another %s is refused (mirror_session_mismatch), nothing written',
+    async (_label, patch) => {
+      const w = await sessionWorld();
+      await progress(w, progressOf(w));
+      const before = structuredClone(w.db.tables);
+      await expect(run(w, { ...finalOf(w, 2), ...patch })).rejects.toThrow(
+        /^mirror_session_mismatch$/,
+      );
+      expect(w.db.tables).toEqual(before);
+    },
+  );
+
+  it('a final over a progress row with another consent, ruleset or policy is refused, nothing written', async () => {
+    const otherConsent = 'd2b8f4e1-6a3c-4d9b-a7e5-3c8f1b00fff1';
+    const otherRuleset = 'd2b8f4e1-6a3c-4d9b-a7e5-3c8f1b00fff2';
+    const w = await sessionWorld();
+    table(w.db, 'consents').push(
+      {
+        org_id: W.org,
+        id: otherConsent,
+        invitation_id: W.invitation,
+        ruleset_version_id: W.ruleset,
+      },
+      {
+        org_id: W.org,
+        id: otherConsent,
+        invitation_id: W.invitation,
+        ruleset_version_id: otherRuleset,
+      },
+    );
+    await progress(w, progressOf(w));
+    const before = structuredClone(w.db.tables);
+    const base = finalOf(w, 2);
+    for (const message of [
+      { ...base, consentId: otherConsent },
+      {
+        ...base,
+        rulesetVersionId: otherRuleset,
+        consentId: otherConsent,
+        jobKey: `${W.session}:session_mirror:${otherRuleset}`,
+      },
+      { ...base, authority: { ...base.authority, policyId: 'conn-v2' } },
+    ]) {
+      await expect(run(w, message)).rejects.toThrow(/^mirror_session_mismatch$/);
+    }
+    expect(w.db.tables).toEqual(before);
+  });
+
   it('a final over a suspended row is refused (suspended is terminal in M3a), nothing written', async () => {
     const w = await sessionWorld();
     await progress(
