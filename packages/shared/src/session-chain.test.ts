@@ -114,11 +114,24 @@ describe('ChainTransitionData: ids, counts, positions and DO times only (SEC-11)
     'suspendedAt tailWindowEnd from to seconds credited endedBy servedBefore sectionId sectionCreditSeconds streamId',
     'events delaySeconds mirrorSeq kind sessionId orgId invitationId testVersionId rulesetVersionId consentId',
     'receiptRef state startedAt deadlineAt amnesty',
+    // M3a BUILD 2 (C1): the streams an outage or a suspension retires, the active stream, and whether a re-login
+    // consumed a credited resume (A-5, A-7, SR2-1)
+    'retiredStreamIds activeStreamId resumeConsumed',
   ]
     .join(' ')
     .split(' ');
   it.each(ALLOWED)('allows the name %s', (key) => {
     expect(okData({ [key]: 1 })).toBe(true);
+  });
+  it('takes the C1 names with their values: stream ids, a nullable stream id and a boolean', () => {
+    expect(
+      okData({ retiredStreamIds: [id(1), id(2)], activeStreamId: id(3), resumeConsumed: true }),
+    ).toBe(true);
+    expect(okData({ retiredStreamIds: [], activeStreamId: null, resumeConsumed: false })).toBe(
+      true,
+    );
+    expect(okData({ retiredStreamIds: ['not-a-uuid'] })).toBe(false);
+    expect(okData({ activeStreamId: 'x' })).toBe(false);
   });
   it('allows no other name of the mirror messages', () => {
     const names = [

@@ -66,6 +66,9 @@ const DATA_KEYS: ReadonlySet<string> = new Set([
   ],
   ...['receiptRef', 'state', 'startedAt', 'deadlineAt'],
   'amnesty', // SR2-5: the `relogin` transition's
+  // M3a BUILD 2 (C1): the streams an outage or a suspension retires, the active stream (null once suspended, SR2-1)
+  // and whether a re-login consumed a credited resume (A-5)
+  ...['retiredStreamIds', 'activeStreamId', 'resumeConsumed'],
 ]);
 const DataKey = z.string().refine((key) => DATA_KEYS.has(key), { message: 'unknown_key' });
 /** The only strings are ids, times and fixed words, so no text, nonce, key, hash or address fits. */
