@@ -141,12 +141,12 @@ export const runCandidateMethod = <M extends ServiceMethod>(
     log,
   );
 
-/** A link method under the in-flight cap: the call past the cap answers `unavailable` before any database open. */
-const underLinkCap = async <T>(log: Logger, method: string, run: () => Promise<T>): Promise<T> => {
-  if (linkInFlight >= LINK_IN_FLIGHT_MAX) {
-    log.warn('candidate_rpc.link_busy', { method });
-    throw new Error('unavailable');
-  }
+/**
+ * A link method under the in-flight cap: the call past the cap answers `unavailable` before any database open. It logs
+ * nothing (an allow-listed event would be a lead change, log-hygiene.test.ts); AT-M3a-27 measures the 503s.
+ */
+const underLinkCap = async <T>(run: () => Promise<T>): Promise<T> => {
+  if (linkInFlight >= LINK_IN_FLIGHT_MAX) throw new Error('unavailable');
   linkInFlight += 1;
   try {
     return await run();
@@ -170,9 +170,7 @@ export const dispatchCandidateMethod = <M extends CandidateMethod>(
     return runMethod(method, input, (parsed) => handler(parsed), log);
   }
   if (ROUTE[m] === 'link') {
-    return underLinkCap(log, m, () => runCandidateMethod(m, input, routes.link, log)) as Promise<
-      Out<M>
-    >;
+    return underLinkCap(() => runCandidateMethod(m, input, routes.link, log)) as Promise<Out<M>>;
   }
   return runCandidateMethod(m, input, routes.main, log) as Promise<Out<M>>;
 };
