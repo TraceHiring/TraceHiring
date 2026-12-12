@@ -234,20 +234,34 @@ export const depsFromEnv = (
 /** Opens a trace_api login (openApiDb; replaced in tests). */
 export type OpenApiDb = (env: ApiDbEnv) => ApiDbHandle | null;
 
+/** The candidate gateway's public steps (modules/candidate-gateway/index.ts), replaced in tests by a spy. */
+export interface CandidateGateway {
+  ageDeclare: typeof ageDeclare;
+  noticeGet: typeof noticeGet;
+  consentRecord: typeof consentRecord;
+}
+
+const GATEWAY: CandidateGateway = Object.freeze({ ageDeclare, noticeGet, consentRecord });
+
 /**
  * The routes of this Worker's env (A-21 (a), SEC2-6): the link methods open api_link_login (API_LINK_DB, or its
  * loopback URL locally), the rest of the service API_DB; the gateway reads its own login itself (candidate-gateway/db.ts)
- * and is passed the whole env.
+ * and is passed the whole env. The RPC inputs map to the gateway's calls here and only here (the age answer as given:
+ * rule 9; the consent's shown notice version and hash exactly).
  */
-export const routesFromEnv = (env: Env, openDb: OpenApiDb = openApiDb): CandidateRoutes => ({
+export const routesFromEnv = (
+  env: Env,
+  openDb: OpenApiDb = openApiDb,
+  gateway: CandidateGateway = GATEWAY,
+): CandidateRoutes => ({
   main: () => depsFromEnv(env, openDb(env)),
   link: () =>
     depsFromEnv(env, openDb({ API_DB: env.API_LINK_DB, API_DB_URL: env.API_LINK_DB_URL })),
   gateway: {
-    ageDeclare: (i) => ageDeclare(env, i.lobbyToken, i.adult),
-    noticeGet: (i) => noticeGet(env, i.lobbyToken),
+    ageDeclare: (i) => gateway.ageDeclare(env, i.lobbyToken, i.adult),
+    noticeGet: (i) => gateway.noticeGet(env, i.lobbyToken),
     consentRecord: (i) =>
-      consentRecord(env, i.lobbyToken, {
+      gateway.consentRecord(env, i.lobbyToken, {
         noticeVersionId: i.noticeVersionId,
         renderedSha256: i.renderedSha256,
       }),

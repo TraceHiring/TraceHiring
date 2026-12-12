@@ -15,6 +15,7 @@ import {
   ROUTE,
   dispatchCandidateMethod,
   routesFromEnv,
+  type CandidateGateway,
   type CandidateMethod,
   type OpenApiDb,
 } from './candidate-rpc.js';
@@ -185,6 +186,71 @@ describe('each method runs on its route (AT-M3a-24, A-21 (a), A-17)', () => {
         dispatchCandidateMethod('inviteResolve', { token: LINK_TOKEN }, routesFromEnv(env), log),
       ),
     ).toBe('unavailable');
+  });
+});
+
+describe('routesFromEnv maps each lobby step to its own gateway function, input for input (A-17, rule 9)', () => {
+  const spyGateway = () => {
+    const calls: { fn: string; args: unknown[] }[] = [];
+    const gateway: CandidateGateway = {
+      ageDeclare: async (...args) => {
+        calls.push({ fn: 'ageDeclare', args });
+        return { blocked: !args[2] };
+      },
+      noticeGet: async (...args) => {
+        calls.push({ fn: 'noticeGet', args });
+        return {
+          noticeVersionId: NOTICE,
+          language: 'en',
+          bodyText: 'Synthetic notice.',
+          renderedSha256: 'b'.repeat(64),
+        };
+      },
+      consentRecord: async (...args) => {
+        calls.push({ fn: 'consentRecord', args });
+        return { ok: true };
+      },
+    };
+    return { calls, gateway };
+  };
+
+  it('the age answer is forwarded as given: `false` stays false (a minor), `true` stays true', async () => {
+    const s = await setup();
+    const spy = spyGateway();
+    const db = recordingOpener();
+    const routes = routesFromEnv(s.env, db.open, spy.gateway);
+    const lobbyToken = 'lobby.token.synthetic';
+    expect(
+      await dispatchCandidateMethod('ageDeclare', { lobbyToken, adult: false }, routes, log),
+    ).toEqual({ blocked: true });
+    expect(
+      await dispatchCandidateMethod('ageDeclare', { lobbyToken, adult: true }, routes, log),
+    ).toEqual({ blocked: false });
+    expect(spy.calls).toEqual([
+      { fn: 'ageDeclare', args: [s.env, lobbyToken, false] },
+      { fn: 'ageDeclare', args: [s.env, lobbyToken, true] },
+    ]);
+    expect(db.opened).toEqual([]);
+  });
+
+  it('each method reaches its own gateway function; the consent forwards the shown version and hash', async () => {
+    const s = await setup();
+    const spy = spyGateway();
+    const routes = routesFromEnv(s.env, recordingOpener().open, spy.gateway);
+    const lobbyToken = 'lobby.token.synthetic';
+    const shown = {
+      noticeVersionId: '12121212-1212-4121-8121-121212121212',
+      renderedSha256: 'c'.repeat(64),
+    };
+    await dispatchCandidateMethod('noticeGet', { lobbyToken }, routes, log);
+    expect(spy.calls).toEqual([{ fn: 'noticeGet', args: [s.env, lobbyToken] }]);
+    await dispatchCandidateMethod(
+      'consentRecord',
+      { lobbyToken, ...shown, accepted: true },
+      routes,
+      log,
+    );
+    expect(spy.calls.slice(1)).toEqual([{ fn: 'consentRecord', args: [s.env, lobbyToken, shown] }]);
   });
 });
 
