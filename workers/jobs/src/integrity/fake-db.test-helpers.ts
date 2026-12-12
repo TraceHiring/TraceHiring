@@ -41,7 +41,8 @@ const insertUnique = (
   row: Row,
   keys: readonly (readonly string[])[],
 ): void => {
-  if (db.jobOrg === null || row['org_id'] !== db.jobOrg) throw new Error('42501 rls');
+  if (db.jobOrg === null || row['org_id'] !== db.jobOrg)
+    throw Object.assign(new Error('42501 rls'), { code: '42501' });
   const rows = table(db, name);
   if (!keys.some((k) => rows.some((r) => k.every((c) => r[c] === row[c])))) rows.push(row);
 };
@@ -139,7 +140,7 @@ export const integrityHandlers: Record<string, Handler> = {
   [SQL.insertResult]: (db, p) => {
     const [org, s, rs, brv, engine, band, strength, coverage, floor, photo, hash] = p;
     if (band === 'clear' && Number(coverage) < Number(floor))
-      throw new Error('23514 clear on thin coverage');
+      throw Object.assign(new Error('23514 clear on thin coverage'), { code: '23514' });
     insertUnique(
       db,
       'results',
@@ -191,7 +192,7 @@ export const integrityHandlers: Record<string, Handler> = {
   },
   [SQL.insertCard]: (db, [org, s, resultId, , , state]) => {
     const result = table(db, 'results').find((r) => r['id'] === resultId && r['session_id'] === s);
-    if (result === undefined) throw new Error('23503 result');
+    if (result === undefined) throw Object.assign(new Error('23503 result'), { code: '23503' });
     const card: Row = {
       id: fakeId(db),
       org_id: org,
@@ -231,9 +232,9 @@ export const integrityHandlers: Record<string, Handler> = {
       guard('timeline entries exist only for a reviewed card');
     for (const x of JSON.parse(String(rows)) as Row[]) {
       if (x['flag_state'] !== null && x['flag_state'] !== 'pending')
-        throw new Error('23514 flag_state');
+        throw Object.assign(new Error('23514 flag_state'), { code: '23514' });
       if ((x['signal_kind'] === 'connectivity_gap') !== (x['family'] === 'connectivity')) {
-        throw new Error('23514 connectivity');
+        throw Object.assign(new Error('23514 connectivity'), { code: '23514' });
       }
       insertUnique(
         db,
