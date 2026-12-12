@@ -352,6 +352,49 @@ describe('through the RPC dispatcher (the gateway route)', () => {
     expect(lines.join('\n')).not.toContain(token);
   });
 
+  it('no log line carries the token, the claims JSON, an id or the consent hash (AT-M3a-28)', async () => {
+    const s = await setup();
+    const inv = s.adult();
+    const token = await s.tokenFor(inv);
+    const claimsJson = String(
+      JSON.stringify({ sub: inv.candidateId, org_id: ORG, invitation_id: inv.id }),
+    );
+    const lines: string[] = [];
+    const logTo = createLogger({ service: 'api', version: 'dev', sink: (l) => lines.push(l) });
+    // Failures whose own text holds every secret of the call, at each statement after the claims.
+    for (const text of [SQL.setClaims, SQL.invitation, SQL.lobby, SQL.insertConsent]) {
+      s.fake.gatewayFaults.push({
+        text,
+        error: Object.assign(new Error(`${claimsJson} ${token} ${s.sha} ${NOTICE_TEXT}`), {
+          code: '57P01',
+        }),
+      });
+      const input = { lobbyToken: token, ...s.shown, accepted: true };
+      expect(await code(dispatchCandidateMethod('consentRecord', input, routesFor(s), logTo))).toBe(
+        'unavailable',
+      );
+    }
+    // A refusal is an answer, not a failure: it logs nothing.
+    s.fake.gatewayFaults.push({
+      text: SQL.insertConsent,
+      error: Object.assign(new Error(`TRACE_GUARD: ${claimsJson}`), { code: '42501' }),
+    });
+    const input = { lobbyToken: token, ...s.shown, accepted: true };
+    expect(await code(dispatchCandidateMethod('consentRecord', input, routesFor(s), logTo))).toBe(
+      'closed',
+    );
+    expect(lines).toHaveLength(4);
+    const all = lines.join('\n');
+    for (const secret of [token, s.sha, NOTICE_TEXT, inv.id, inv.candidateId, ORG, 'TRACE_GUARD']) {
+      expect(all).not.toContain(secret);
+    }
+    for (const line of lines) {
+      expect(JSON.parse(line)).toMatchObject({ event: 'candidate_rpc.failed' });
+      expect(line).toContain('consentRecord');
+      expect(line).toContain('57P01');
+    }
+  });
+
   it('the happy path answers the contract shapes', async () => {
     const s = await setup();
     const inv = s.fake.addInvitation({ status: 'otp_verified' });
