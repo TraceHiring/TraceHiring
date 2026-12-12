@@ -131,6 +131,16 @@ describe('under 18 through the gateway (AT-M3a-17, E21, rule 9)', () => {
     expect(s.fake.gatewayCalls.some((c) => c.text === SQL.insertConsent)).toBe(false);
   });
 
+  it('a minor answer on a drive row releases its seat in the same statement (invitations_book)', async () => {
+    const s = await setup();
+    s.fake.addDrive();
+    const slot = s.fake.addSlot({ startsAt: new Date(NOW + 10 * MIN).toISOString() });
+    const inv = s.fake.addDriveInvitation(slot, { status: 'otp_verified', driveId: DRIVE });
+    expect(slot.booked).toBe(1);
+    expect(await s.age(await s.tokenFor(inv), false)).toEqual({ blocked: true });
+    expect(slot.booked).toBe(0);
+  });
+
   it('an inviter "no" is not_eligible before any age write', async () => {
     const s = await setup();
     const inv = s.fake.addInvitation({ status: 'otp_verified', adultConfirmedByInviter: false });

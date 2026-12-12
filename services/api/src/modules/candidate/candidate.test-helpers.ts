@@ -396,7 +396,12 @@ export const fakeStore = () => {
     return grant !== null && grant <= clock.now;
   };
 
-  /** invitations_guard, trace_candidate arm (a): the age answer. */
+  /**
+   * invitations_guard, trace_candidate arm (a): the age answer. A minor answer moves the row to blocked_age, and the
+   * booking trigger (invitations_book, R2-16) releases a drive row's seat in the same statement. NOT modelled:
+   * plan_messages cancelling the row's planned outbound messages (this double has no outbound messages); no test may
+   * rely on that cancellation here (the database's own behaviour is pgTAP's to test).
+   */
   const gatewayDeclare = (inv: FakeInvitation, adult: boolean): InvitationStatus => {
     writes.push('adult');
     if (deadForCandidate(inv)) throw pgFail('42501', OUTSIDE);
@@ -404,7 +409,12 @@ export const fakeStore = () => {
       throw pgFail('42501', 'TRACE_GUARD: the invitation is not ready for this answer');
     }
     inv.adultSelfDeclared = adult;
-    if (!adult) inv.status = 'blocked_age';
+    if (!adult) {
+      inv.status = 'blocked_age';
+      const seat =
+        inv.slotId === undefined || inv.slotId === null ? undefined : slots.get(inv.slotId);
+      if (seat !== undefined) seat.booked -= 1;
+    }
     return inv.status;
   };
 
@@ -608,12 +618,11 @@ export const fakeStore = () => {
             }
             if (text === sql.insertConsent) {
               const [id, org, invId, tvId, rs, nv] = params.map(String);
-              // The INSERT policy (WITH CHECK), then the guard's own-invitation checks before the replay no-op.
+              // consents_guard is a BEFORE ROW trigger, so it runs before the INSERT policy's WITH CHECK: a row
+              // outside the claims meets the guard's message, never the policy's. A row the guard lets through
+              // passes the same check in the policy, and a replay returns null (no row), so the policy never fires.
               if (org !== c.org || invId !== c.inv || c.typ !== 'lobby') {
-                throw pgFail(
-                  '42501',
-                  'new row violates row-level security policy for table "consents"',
-                );
+                throw pgFail('42501', CONSENT_OUTSIDE);
               }
               const inv = invitations.get(invId ?? '');
               if (inv === undefined || inv.orgId !== org || inv.candidateId !== c.cand) {

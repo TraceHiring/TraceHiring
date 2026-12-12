@@ -305,6 +305,40 @@ describe('a dead link is refused without writing (§6.2, W1-4)', () => {
   });
 });
 
+describe('the database double raises what Postgres raises (fidelity)', () => {
+  it('a consent outside the claims meets the BEFORE ROW guard before the INSERT policy', async () => {
+    const s = await setup();
+    const mine = s.adult();
+    const theirs = s.adult();
+    const handle = s.rt.open();
+    const row = (org: string, inv: FakeInvitation) =>
+      [CONSENT_ID, org, inv.id, inv.testVersionId, 'rs', NOTICE, s.sha] as const;
+    // Another invitation's row, another org's row, and the own row under a session token.
+    const cases = [
+      { typ: 'lobby', params: row(ORG, theirs) },
+      { typ: 'lobby', params: row(ORG_B, mine) },
+      { typ: 'session', params: row(ORG, mine) },
+    ];
+    for (const { typ, params } of cases) {
+      const err: unknown = await handle
+        .begin(async (tx) => {
+          await tx.query(SQL.setRole);
+          await tx.query(SQL.setClaims, [JSON.stringify({ ...s.claimsFor(mine), typ })]);
+          return tx.query(SQL.insertConsent, params);
+        })
+        .then(
+          () => null,
+          (e: unknown) => e,
+        );
+      expect(err, typ).toMatchObject({
+        code: '42501',
+        message: 'TRACE_GUARD: consent is outside the claims',
+      });
+    }
+    expect(s.fake.consents.size).toBe(0);
+  });
+});
+
 describe('through the RPC dispatcher (the gateway route)', () => {
   const log = createLogger({ service: 'api', version: 'dev', sink: () => {} });
   const routesFor = (s: Awaited<ReturnType<typeof setup>>): CandidateRoutes => ({
