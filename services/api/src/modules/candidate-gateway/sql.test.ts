@@ -4,6 +4,7 @@
 // gateway-*.test.ts; the store half is modules/candidate/store.test.ts. The database runs as the fake of
 // candidate.test-helpers.ts (the real policies are pgTAP's, rls_m3a_gateway). Synthetic data only.
 import type { CandidateTokenClaims } from '@trace/shared/contracts/candidate';
+import type { ConnectFn } from '@trace/workers-http/pg-socket';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import { fakeStore, makeTestKeys, ORG } from '../candidate/candidate.test-helpers.js';
 import {
@@ -183,15 +184,34 @@ describe('withCandidate is internal; the claims are branded (SEC-4)', () => {
 });
 
 describe('openCandidateDb (A-16: its own binding, or a loopback URL)', () => {
-  it('is null without either, and for a non-loopback URL; a binding wins', () => {
+  it('is null without either, and for a non-loopback URL alone', () => {
     expect(db.openCandidateDb({})).toBeNull();
     expect(
       db.openCandidateDb({ API_CANDIDATE_DB_URL: 'postgres://u:p@db.example.test:5432/postgres' }),
     ).toBeNull();
-    const handle = db.openCandidateDb({
-      API_CANDIDATE_DB: { connectionString: 'postgres://u:p@127.0.0.1:1/postgres' } as Hyperdrive,
-    });
+  });
+
+  it.each([
+    ['a non-loopback URL', 'postgres://u:p@db.example.test:5432/postgres'],
+    ['an allowed loopback URL', 'postgres://u:p@127.0.0.1:54322/postgres'],
+  ])('a binding wins over %s: the connection dials the binding’s host', async (_name, url) => {
+    const dialled: { hostname: string; port: number }[] = [];
+    const connect: ConnectFn = (address) => {
+      dialled.push(address);
+      throw new Error('no network in this test');
+    };
+    const handle = db.openCandidateDb(
+      {
+        API_CANDIDATE_DB: {
+          connectionString: 'postgres://u:p@binding-host.test:6432/postgres',
+        } as Hyperdrive,
+        API_CANDIDATE_DB_URL: url,
+      },
+      connect,
+    );
     expect(handle).not.toBeNull();
-    return handle?.close();
+    await handle?.begin(async (tx) => tx.query('select 1')).catch(() => undefined);
+    await handle?.close();
+    expect(dialled).toEqual([{ hostname: 'binding-host.test', port: 6432 }]);
   });
 });
