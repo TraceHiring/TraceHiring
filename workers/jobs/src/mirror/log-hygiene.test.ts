@@ -1,0 +1,211 @@
+// AT-M3a-28 (jobs half; spec m3a §11 "Logs carry ids and counts only"): over every path of the mirror queue (a final,
+// progress inserts and no-ops, each kind of failure: a database refusal, a lost connection, a failed R2 read, a failed
+// grader, a malformed progress message, the sweep's suspend.json) the log lines and the error reports never carry
+// answer text, a serve nonce or its hash, a buffer key, claims JSON or a token, even when an error message quotes
+// them. Synthetic values, assembled at run time.
+import type { SqlTx } from '@trace/shared/jobs';
+import { createLogger, type SerializedError } from '@trace/shared/log';
+import { MockLlmGrader, type LlmGrader } from '@trace/vendors';
+import { describe, expect, it } from 'vitest';
+import { processBatch, type Stages } from '../queue/consumer.js';
+import { runSweep } from '../queue/sweep.js';
+import { fakeBatch, fakeMessage } from '../queue/test-fixtures.js';
+import { inTx } from './fake-db.test-helpers.js';
+import { createStages, type StageDb } from './pipeline.js';
+import {
+  ALL_HANDLERS,
+  authority,
+  outage,
+  progressOf,
+  sessionWorld,
+  type SessionWorld,
+} from './world.test-helpers.js';
+
+// The answer the world's final.json holds, and synthetic secrets in the shapes the edge uses.
+const ANSWER = 'The queue will retry the message.';
+const NONCE = ['Qx7', 'Lm2', 'Vb9', 'Kd4', 'Tn6', 'Rw1', 'Py8', 'Z'].join(''); // 22 base64url characters
+const NONCE_HASH = ['4f', 'a9'].join('').repeat(16);
+const BUFFER_KEY = ['Hk3', 'Jq8', 'Ws5'].join('').repeat(4) + 'Mz8Xc2a'; // 43 base64url characters
+const CLAIMS = JSON.stringify({ typ: 'session', inv: 'synthetic-invitation', sid: 'synthetic' });
+const TOKEN = [
+  'eyJ',
+  'hbGciOiJFZERTQSJ9',
+  '.',
+  'eyJ0eXAiOiJzZXNzaW9uIn0',
+  '.',
+  'c2lnbmF0dXJl',
+].join('');
+const CHAIN_HEAD = ['9c', '7e'].join('').repeat(16);
+const SECRETS = [
+  ANSWER,
+  'retry the message',
+  NONCE,
+  NONCE_HASH,
+  BUFFER_KEY,
+  CLAIMS,
+  TOKEN,
+  CHAIN_HEAD,
+];
+
+/** An error whose message quotes every secret, as a driver or a vendor might. */
+const quoting = (extra: Record<string, unknown> = {}): Error =>
+  Object.assign(
+    new Error(`Key (x)=(${ANSWER} ${NONCE} ${NONCE_HASH} ${BUFFER_KEY} ${CLAIMS} ${TOKEN})`),
+    extra,
+  );
+
+interface Captured {
+  lines: string[];
+  reports: SerializedError[];
+}
+
+const capture = (): Captured & {
+  log: ReturnType<typeof createLogger>;
+  reporter: { capture(e: SerializedError): void };
+} => {
+  const lines: string[] = [];
+  const reports: SerializedError[] = [];
+  return {
+    lines,
+    reports,
+    log: createLogger({ service: 'jobs', version: 'dev', sink: (l) => lines.push(l) }),
+    reporter: { capture: (e) => reports.push(e) },
+  };
+};
+
+/** The real stages over the fake world, with a transaction that may fail as told. */
+const stagesOf = (
+  w: SessionWorld,
+  opts: { query?: Error; open?: Error; grader?: LlmGrader } = {},
+): Stages => {
+  const db: StageDb = {
+    run: async (_stage, orgId, fn) => {
+      if (opts.open !== undefined) throw opts.open;
+      return inTx(w.db, orgId, ALL_HANDLERS, (tx) =>
+        fn(
+          opts.query === undefined
+            ? tx
+            : ({ query: () => Promise.reject(opts.query) } as unknown as SqlTx),
+        ),
+      );
+    },
+  };
+  return createStages({ db, evidence: w.evidence, grader: opts.grader ?? new MockLlmGrader() });
+};
+
+/** A final whose served rows carry the nonce hash and whose authority carries the chain head. */
+const finalWithAuthority = (w: SessionWorld, seq = 2) => ({
+  ...structuredClone(w.message),
+  mirrorSeq: seq,
+  served: w.message.served.map((s) => ({ ...s, nonceSha256: NONCE_HASH })),
+  authority: authority({
+    chainHead: CHAIN_HEAD,
+    chainLength: 5,
+    outageCount: 1,
+    outages: [outage(60_000, 300_000)],
+  }),
+});
+
+const progressWith = (w: SessionWorld, seq = 1) =>
+  progressOf(w, { mirrorSeq: seq, authority: authority({ chainHead: CHAIN_HEAD }) });
+
+const expectClean = ({ lines, reports }: Captured) => {
+  const all = [...lines, JSON.stringify(reports)].join('\n');
+  for (const secret of SECRETS) expect(all).not.toContain(secret);
+};
+
+describe('AT-M3a-28: mirror queue logs carry ids and counts only', () => {
+  it('the success paths: progress insert, a progress no-op, the final, scored and banded', async () => {
+    const w = await sessionWorld();
+    const c = capture();
+    const msgs = [
+      fakeMessage(progressWith(w, 1), 'a'),
+      fakeMessage(progressWith(w, 1), 'b'),
+      fakeMessage(finalWithAuthority(w), 'c'),
+      fakeMessage(progressWith(w, 9), 'd'),
+    ];
+    await processBatch(fakeBatch(msgs), { stages: stagesOf(w), log: c.log, reporter: c.reporter });
+    expect(msgs.map((m) => m.acked())).toEqual([1, 1, 1, 1]);
+    expect(c.lines).toEqual([]);
+    expectClean(c);
+  });
+
+  it.each([
+    ['a database refusal quoting row values', { query: quoting({ code: '23505' }) }],
+    ['a lost connection quoting row values', { query: quoting() }],
+    ['a refused connection quoting row values', { open: quoting() }],
+  ] as const)('%s: logged by stage, ids and class only', async (_label, opts) => {
+    const w = await sessionWorld();
+    const c = capture();
+    const msgs = [fakeMessage(progressWith(w), 'p'), fakeMessage(finalWithAuthority(w), 'f')];
+    await processBatch(fakeBatch(msgs), {
+      stages: stagesOf(w, opts),
+      log: c.log,
+      reporter: c.reporter,
+      release: 'dev',
+    });
+    expect(msgs.map((m) => m.retried())).toEqual([1, 1]);
+    expect(c.lines.length).toBeGreaterThan(0);
+    expect(c.reports.length).toBeGreaterThan(0);
+    expectClean(c);
+  });
+
+  it('a failed R2 read and a failed grader quoting the answer', async () => {
+    const w = await sessionWorld();
+    w.evidence.get = () => Promise.reject(quoting());
+    const c = capture();
+    const msg = fakeMessage(finalWithAuthority(w), 'f');
+    await processBatch(fakeBatch([msg]), { stages: stagesOf(w), log: c.log, reporter: c.reporter });
+    expect(msg.retried()).toBe(1);
+
+    const g = await sessionWorld();
+    const grader: LlmGrader = { grade: () => Promise.reject(quoting()) };
+    const second = fakeMessage(finalWithAuthority(g), 'g');
+    await processBatch(fakeBatch([second]), {
+      stages: stagesOf(g, { grader }),
+      log: c.log,
+      reporter: c.reporter,
+    });
+    expect(second.retried()).toBe(1);
+    expect(c.lines.length).toBeGreaterThanOrEqual(2);
+    expectClean(c);
+  });
+
+  it('a malformed progress message carrying secrets is retried and logs none of them', async () => {
+    const w = await sessionWorld();
+    const c = capture();
+    const msg = fakeMessage({
+      ...progressWith(w),
+      nonce: NONCE,
+      bufferKey: BUFFER_KEY,
+      claims: CLAIMS,
+      token: TOKEN,
+      answer: ANSWER,
+    });
+    await processBatch(fakeBatch([msg]), { stages: stagesOf(w), log: c.log, reporter: c.reporter });
+    expect(msg.retried()).toBe(1);
+    expectClean(c);
+  });
+
+  it("the sweep never logs a suspend.json's content", async () => {
+    const w = await sessionWorld();
+    const c = capture();
+    const bad = JSON.stringify({ ...progressWith(w), bufferKey: BUFFER_KEY, token: TOKEN });
+    await runSweep({
+      pendingStages: () =>
+        Promise.resolve([
+          {
+            orgId: w.message.orgId,
+            sessionId: w.message.sessionId,
+            rulesetVersionId: w.message.rulesetVersionId,
+            stage: 'session_mirror',
+          },
+        ]),
+      readMirror: (key) => Promise.resolve(key.endsWith('/suspend.json') ? bad : null),
+      send: () => Promise.reject(quoting()),
+      log: c.log,
+    });
+    expect(c.lines.join('\n')).toContain('sweep.mirror_invalid');
+    expectClean(c);
+  });
+});
