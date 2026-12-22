@@ -50,8 +50,17 @@ const held = async (buffer: SessionBuffer): Promise<StreamTail[]> => {
 };
 
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
+/**
+ * A real-time limit for a wait, which no fake timer moves. The key import and the sealing are real WebCrypto on other
+ * threads: a count of rounds can run out before a busy machine answers (CI run 51085590105).
+ */
+const within = (seconds = 20) => {
+  const end = process.hrtime.bigint() + BigInt(seconds) * 1_000_000_000n;
+  return () => process.hrtime.bigint() < end;
+};
 const until = async (check: () => boolean): Promise<void> => {
-  for (let k = 0; k < 2_000; k += 1) {
+  const waiting = within();
+  while (waiting()) {
     if (check()) return;
     await tick();
   }
@@ -674,7 +683,8 @@ describe('a browser that refuses storage', () => {
       const synced = buffer.sync({ streamId: S1, events: run(1, 2) });
       let stored: StreamTail[] | null | undefined;
       void buffer.stored().then((tails) => (stored = tails));
-      for (let k = 0; k < 400 && stored === undefined; k += 1) {
+      const waiting = within();
+      while (stored === undefined && waiting()) {
         await vi.advanceTimersByTimeAsync(250);
         await tick();
       }
@@ -693,7 +703,8 @@ describe('a browser that refuses storage', () => {
   const deleteStaleStoresWithClock = async (): Promise<void> => {
     let done = false;
     void deleteStaleStores().then(() => (done = true));
-    for (let k = 0; k < 400 && !done; k += 1) {
+    const waiting = within();
+    while (!done && waiting()) {
       await vi.advanceTimersByTimeAsync(250);
       await tick();
     }

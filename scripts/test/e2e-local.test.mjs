@@ -1710,7 +1710,8 @@ describe('main', () => {
         proxyState: uncut,
       });
       expect(await main(net.deps)).toBe(0);
-      expect(net.pw.args.slice(1)).toEqual(['test', '--project', CHAOS_PROJECT, `tests/${NET}`]);
+      // The files come first: `--project` takes every word after it as one more project.
+      expect(net.pw.args.slice(1)).toEqual(['test', `tests/${NET}`, '--project', CHAOS_PROJECT]);
       expect(net.pw.opts.env.E2E_M3A_OUTAGE_MINUTES).toBe('3');
       expect(manifestOf(net)).toMatchObject({
         result: 'partial-pass',

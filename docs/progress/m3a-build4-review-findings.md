@@ -33,5 +33,5 @@ a wrong section was cited.
 | `apps/candidate` pause tests ran close to the 5 s limit on CI (4.7 s) and one failed in run 51072890743; the limit is 30 s now, no assertion changed | closed |
 | The power cut is a browser closed and opened on the same profile, not a killed process | accepted |
 | No cron runs in the chaos job, so the sweep is not part of AT-M3a-13; unit and database tests cover it | accepted |
-| `scripts/load/m3a-sessions.mjs` (AT-M3a-27, staging) is not written | lead, before M3a CLOSE unless the founder defers the gate (F-M3a-3) |
+| `scripts/load/m3a-sessions.mjs` (AT-M3a-27, staging) is not written | lead, M8: the founder postponed the gate on 2026-12-22 (F-M3a-3) |
 | No tool makes a session object deliver again after it gave up | lead, M8 at the latest |
