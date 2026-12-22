@@ -721,6 +721,7 @@ describe('the answers to a carry', () => {
     expect([page.text, page.choice]).toEqual(['w'.repeat(40), 'b']);
     expect(edge.applied()).toHaveLength(41);
     expect(edge.hw(streamId)).toBe(seq);
+    expect(carries(edge).length).toBeLessThan(15); // back to full batches after it
     const sent = carries(edge).flatMap((c) => c.body.events);
     for (const n of [bad, bad + 2]) {
       const { t } = events[n - 1] ?? {};
@@ -756,11 +757,17 @@ describe('the answers to a carry', () => {
       i: 'typed on the bad one',
       n: nonceOf(2),
     });
-    // It dies with the first carry that gets past the bad edit.
-    const past = () => edge.hw(page.streamId) > 3;
-    await settle(page.recover({ mayRun: () => !past() }));
-    expect(past()).toBe(true);
-    await page.kill();
+    // The power goes as the first carry that gets past the bad edit leaves the device.
+    let gone = false;
+    edge.onCall = (c) => {
+      if (c.route !== 'events' || !c.body.events.some((e) => e.seq > 3)) return;
+      if (!c.body.events.some((e) => e.seq === 3 && e.kind === 'heartbeat')) return;
+      gone = true;
+      page.buffer.close();
+    };
+    await settle(page.recover({ mayRun: () => !gone }));
+    expect(edge.hw(page.streamId)).toBeGreaterThan(3);
+    edge.onCall = undefined;
     const next = new Page(edge);
     next.open(await settle(next.recover()));
     expect(next.text).toBe('good');
@@ -1054,6 +1061,28 @@ describe('a store that is slow or failing (W2-16.1)', () => {
     expect(edge.text()).toBe('older');
   });
 
+  it('a read that never answers at all is waited for 10 s, no longer', async () => {
+    const edge = createFakeEdge();
+    await typedAndDied(edge);
+    const page = new Page(edge);
+    const buffer: SessionBuffer = { ...page.buffer, stored: () => new Promise(() => undefined) };
+    const began = performance.now();
+    expect((await settle(page.recover({ buffer: () => buffer }))).kind).toBe('live');
+    expect(performance.now() - began).toBeLessThanOrEqual(10_100);
+  });
+
+  it('does not wait once a suspended session takes no more tails', async () => {
+    const edge = createFakeEdge();
+    const page = await typedAndDied(edge);
+    await pass(50 * MIN);
+    const buffer: SessionBuffer = { ...page.buffer, stored: () => Promise.resolve(null) };
+    const began = performance.now();
+    expect((await settle(page.recover({ buffer: () => buffer, memory: [] }))).kind).toBe(
+      'suspended',
+    );
+    expect(performance.now() - began).toBeLessThanOrEqual(50);
+  });
+
   it('does not wait at all when the session never had a confirmed key', async () => {
     const edge = createFakeEdge();
     vi.stubGlobal('indexedDB', slowFactory(indexedDB, never));
@@ -1222,6 +1251,7 @@ describe('property', () => {
             }
           } else if (s.do === 'wait') await pass(s.ms);
           else if (s.do === 'send') {
+            await pass(250); // the outbox keeps to 4 batches a second
             if (s.fault !== 'none') edge.faults.push(s.fault);
             const code = await page.send();
             edge.faults.length = 0;

@@ -270,7 +270,8 @@ export const recover: Recover = async (deps) => {
       const began = performance.now();
       const tails = await within(buffer.stored(), readLeft);
       if (tails !== null || !again) return tails;
-      await wait(Math.min(pause, readLeft));
+      const rest = Math.max(0, Math.min(pause, readLeft - (performance.now() - began)));
+      await wait(rest);
       readLeft -= performance.now() - began;
       pause = Math.min(pause * 2, CARRY.readAgainMs.most);
     }

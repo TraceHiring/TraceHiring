@@ -285,8 +285,7 @@ export const createSealedStore = (): SealedStore => {
       return run('readonly', async (streams, records) => {
         const rows = (await rowsOf(streams, sessionId)).sort((a, b) => a.rank - b.rank);
         const out: SealedStream[] = [];
-        for (const { streamId, dropped } of rows) {
-          if (dropped === true) continue;
+        for (const { streamId } of rows) {
           const all = records.getAll(ofStream(sessionId, streamId)) as IDBRequest<RecordRow[]>;
           out.push({
             streamId,

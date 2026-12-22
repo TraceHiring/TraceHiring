@@ -971,6 +971,7 @@ describe('two tabs on one session', () => {
     await buffer.dropStream(S1);
     expect(await buffer.stored()).toEqual([]);
     remove.mockRestore();
+    await buffer.sync({ streamId: S1, events: run(1, 3) });
     expect((await raw()).records).toHaveLength(2);
     expect(await buffer.stored()).toEqual([]);
     expect((await raw()).records).toEqual([]);
