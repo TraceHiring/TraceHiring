@@ -3,14 +3,14 @@
 Kept current on `m3b/integration` by the M3b lead. It does not replace `docs/progress/HANDOFF.md` or `LOG.md`, which chat A writes on `m1/integration`. The repo wins over this file.
 
 ## Where we are
-- Milestone **M3b, candidate experience**, phase **BUILD**. Wave 0 state: STATE_LINE
+- Milestone **M3b, candidate experience**, phase **BUILD**. Wave 0 is **built, reviewed, fixed and merged** (`97855eb3`). Proof so far: test:rls on the local stack green (85 files; races, jobs db-tests and db-types included) before the last small SQL round, and that round green on scratch (6,334 assertions, 24 of 24 races). **Still owed: one full serial `pnpm verify` and green Linux CI on the tip** (see "Next step" 0)
 - Branch `m3b/integration`, cut from `m3a/integration` 83f42a1, with `m3b/spec` and M3a BUILD 4 (`dca7d81`) merged in. Draft PR TraceHiring/TraceHiring#21 is never merged.
 - **`main` is not merged here by hand.** D1 is on `main` since 2026-12-22 (`dcf2ac6`); it comes down `main` → `m1` → `m2` → `m3a` → `m3b`. Until `m3a/integration` has it, PR 21 conflicts with `main` and starts no CI: use `gh workflow run ci.yml --repo TraceHiring/TraceHiring --ref m3b/integration -f run_e2e=false -f run_m2_bulk=false -f run_m3a_chaos=false`.
 
 ## What Wave 0 built
 | Part | Where |
 | --- | --- |
-| Rulings W0-1 to W0-24 | `specs/m3b-candidate-experience.md` §1.10; they win over the text they name |
+| Rulings W0-1 to W0-27 | `specs/m3b-candidate-experience.md` §1.10; they win over the text they name |
 | Schema: enums, runtime, candidate, grant revokes | `supabase/migrations/202612221{0,1,2,3}0000_m3b_*.sql`, `rls_m3b_*` |
 | Races | `scripts/test-concurrency-local.mjs` (14 M3b scenarios, inside `test:rls`) |
 | Contracts, policies, package v3 | `packages/shared/src/{contracts-m3b,contracts-candidate,voice-policy,device-policy,session-chain}.ts` |
@@ -27,9 +27,13 @@ Kept current on `m3b/integration` by the M3b lead. It does not replace `docs/pro
 All findings, fixes and what no reviewer has seen: `docs/progress/m3b-wave0-review-findings.md`.
 
 ## Next step
+0. Finish Wave 0: full serial `pnpm verify` (ask chat A and the CLOSE chat for the PC first), CI run 51091268435 or a new one green, then replace this line. If the static job fails with "Test timed out in 5000ms", the fix is c3c1842 on `m3a/b4-merge`: merge `m3a/integration` forward once it has it.
 1. The first part of `docs/progress/m3b-wave1-preflight.md`: the lead commit P1 to P10, before any writer starts.
 2. Then BUILD 2 = Wave 1: streams D1 (edge), D2 (api), D3 (jobs), files as in spec §13.3 and pre-flight §3; merge order D3, D2, D1. The two lead migrations at D2's merge are in pre-flight §3 and §4 (notice pin to v2, BPO Voice template v2).
 3. No staging deploy before Wave 3 is merged.
+
+## Merging main down
+The CLOSE chat brings `main` through `m2` and `m3a`; the M3b lead merges `m3a/integration` into `m3b/integration`. Recipe: keep our own `pnpm-workspace.yaml` and `pnpm-lock.yaml`, run `pnpm install` (the lockfile must not change), keep every row of both sides in `docs/build-notes.md` and `LOG.md`. No migration is renamed: M3a ends at `20261222090000`, ours start at `20261222100000`. Expect a small conflict in `apps/candidate/src/App.tsx` and `link.test.tsx` (the damaged-link fix of the M3a REVIEW).
 
 ## Open with the founder (none blocks)
 - F-M3b-3 follow-up: a photo skipped under a no-camera accommodation is stored as `declined`, not `accommodation` (W0-19).
