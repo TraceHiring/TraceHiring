@@ -70,7 +70,7 @@ export const parseEventLines = (
   const out: LoadedSignal[] = [];
   const context: ContextEvent[] = [];
   /** Each stream's first event, whatever the file order. */
-  const streams = new Map<string, { seq: number; t: number }>();
+  const streams = new Map<string, { seq: number; streamId: string; t: number }>();
   const seen = new Set<number>();
   const bytes = typeof input === 'string' ? new TextEncoder().encode(input) : input;
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false });
@@ -97,7 +97,7 @@ export const parseEventLines = (
     if (line.gseq > message.lastEventSeq || seen.has(line.gseq))
       return fail('integrity_bad_events');
     seen.add(line.gseq);
-    const mark = { seq: line.gseq, t: line.t };
+    const mark = { seq: line.gseq, streamId: line.streamId, t: line.t };
     if (line.gseq < (streams.get(line.streamId)?.seq ?? Infinity)) streams.set(line.streamId, mark);
     if (line.kind === 'help.open' || line.kind === 'help.close') {
       context.push({ ...mark, kind: line.kind });

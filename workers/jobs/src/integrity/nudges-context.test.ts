@@ -7,8 +7,9 @@ import type { EvidenceEventLineV3 } from '@trace/shared/contracts/candidate';
 import { describe, expect, it } from 'vitest';
 import { inTx, integrityHandlers, table } from './fake-db.test-helpers.js';
 import { runIntegrity } from './handler.js';
-import { INPUT_VERSION, MAX_HELP_HIDDEN_MS } from './input-version.js';
+import { INPUT_VERSION, MAX_HELP_HIDDEN_MS, notCounted } from './input-version.js';
 import { loadSignals } from './load.js';
+import { SQL } from './store.js';
 import {
   D1_RULES,
   IDS,
@@ -136,6 +137,30 @@ describe('a corrected nudge is never a flag (B-26, B-39)', () => {
     expect(await seqs(twice)).toEqual([5]);
   });
 
+  it('a nudge number counts once, so at most three exits are ever cleared (D3-SEC-2)', async () => {
+    const round = (seq: number, no: number) => [
+      fullscreenExit(seq, seq * 1_000),
+      shown(seq + 1, seq * 1_000 + 100, no),
+      corrected(seq + 2, seq * 1_000 + 200, no),
+    ];
+    const same = [...BEATS, ...round(10, 1), ...round(20, 1), ...round(30, 1)];
+    expect(await seqs(same)).toEqual([20, 30]);
+    const all = [1, 2, 3, 1, 2, 3].flatMap((no, i) => round(10 * (i + 1), no));
+    expect(await seqs([...BEATS, ...all])).toEqual([40, 50, 60]);
+  });
+
+  it('three is the cap whatever numbers the events carry', () => {
+    const events = [1, 2, 3, 4, 5].flatMap((no) => {
+      const at = { streamId: IDS.streamA, t: no };
+      return [
+        { ...at, seq: no * 10, kind: 'fullscreen_exit' as const },
+        { ...at, seq: no * 10 + 1, kind: 'nudge.shown' as const, nudgeNo: no },
+        { ...at, seq: no * 10 + 2, kind: 'nudge.corrected' as const, nudgeNo: no },
+      ];
+    });
+    expect([...notCounted(events)]).toEqual([10, 20, 30]);
+  });
+
   it('the order is the sequence number, not the order in the file', async () => {
     const lines = [corrected(7, 15_000), fullscreenExit(5, 10_000), shown(6, 10_100), ...BEATS];
     expect(await seqs(lines)).toEqual([]);
@@ -170,20 +195,16 @@ describe('a hidden tab while the help panel is open (B-39)', () => {
     ).toEqual([7]);
   });
 
-  it('a reload closes the panel: its clock starts again', async () => {
-    const reloaded = [
-      ...[...BEATS, helpOpen(5, 60_000)],
-      heartbeat(6, 1_000, IDS.streamB),
-      { ...tabHidden(7, 200_000, 100_000), streamId: IDS.streamB },
-    ];
-    expect(await seqs(reloaded)).toEqual([7]);
-    // A new connection of the same page keeps its clock, and the panel is still open.
-    const reconnected = [
-      ...[...BEATS, helpOpen(5, 60_000)],
-      heartbeat(6, 70_000, IDS.streamB),
-      { ...tabHidden(7, 200_000, 100_000), streamId: IDS.streamB },
-    ];
-    expect(await seqs(reconnected)).toEqual([]);
+  it.each([
+    ['a reload, whose clock starts again', 1_000],
+    ['a new connection, whose clock goes on', 70_000],
+  ])('another stream closes the panel: %s (D3-SPEC-4)', async (_label, firstAt) => {
+    const hidden = tabHidden(7, 200_000, 100_000);
+    const open = [...BEATS, helpOpen(5, 60_000)];
+    expect(await seqs([...open, hidden])).toEqual([]);
+    expect(await seqs([...open, { ...hidden, streamId: IDS.streamB }])).toEqual([7]);
+    // Also for a late event of the first stream: the window does not open again by itself.
+    expect(await seqs([...open, heartbeat(6, firstAt, IDS.streamB), hidden])).toEqual([7]);
   });
 
   it('nothing but a hidden tab is excused there', async () => {
@@ -240,6 +261,17 @@ describe('the builder is versioned (rule 3, W1-3)', () => {
 });
 
 describe('a candidate who withdrew is not banded (W0-24)', () => {
+  it('an answer other than yes or no stops the stage', async () => {
+    const w = await world(BEATS);
+    const handlers = { ...integrityHandlers, [SQL.withdrawn]: () => [] };
+    await expect(
+      inTx(w.db, w.message.orgId, handlers, (tx) =>
+        runIntegrity(w.message, { tx, evidence: w.evidence }),
+      ),
+    ).rejects.toThrow(/^integrity_bad_withdrawal$/);
+    expect(table(w.db, 'results')).toHaveLength(0);
+  });
+
   it('the stage ends before it reads the events and writes nothing', async () => {
     const w = await world([...BEATS, fullscreenExit(5, 10_000)]);
     table(w.db, 'sessions')[0]!['invitation_id'] = IDS.invitation;
