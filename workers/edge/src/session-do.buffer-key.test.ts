@@ -33,6 +33,24 @@ describe('buffer key escrow (A-12, AT-M3a-30)', () => {
     expect(stored(h)).toBe(KEY);
   });
 
+  it('is limited to 6 posts a minute per session, then 429 rate_limited with the wait (W1-12)', async () => {
+    const h = await sessionHarness();
+    const { token } = await h.startSession();
+    const post = (key: string) =>
+      h.request('POST', '/v1/session/buffer-key', { token, json: { key } });
+    for (let k = 0; k < 6; k += 1) expect((await post(KEY)).status).toBe(200);
+    h.clock.ms += 20 * S;
+    const refused = await post(KEY);
+    expect(refused.status).toBe(429);
+    expect(await refused.json()).toEqual({ error: 'rate_limited' });
+    expect(refused.headers.get('retry-after')).toBe('40');
+    // The window ends a minute after its first post; the stored key is still the first one.
+    h.clock.ms += 40 * S;
+    const again = await post(OTHER);
+    expect(again.status).toBe(200);
+    expect(await again.json()).toEqual({ key: KEY });
+  });
+
   it('start and attach carry no key until one is posted (the client then posts its own), then return it beside the view', async () => {
     const h = await coreHarness();
     const first = await h.core.start(startInput(h.sha256));

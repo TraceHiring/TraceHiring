@@ -189,6 +189,34 @@ describe('a suspended session (A-4, §3.4)', () => {
     expect(await h.core.events(who, carry(5))).toMatchObject({ ok: true, ackSeq: 5 });
   });
 
+  it('W1-12: a tail grant may attach: the suspended view and, inside the window only, the key; no stream, no contact, no count', async () => {
+    const { h } = await suspend();
+    h.clock.ms += MIN;
+    await h.core.start(startInput(h.sha256, { nonce: nonce(10) }));
+    const grant = auth(10);
+    const before = JSON.stringify([...h.kv.map.entries()]);
+    const end = meta(h).conn.tailWindowEnd ?? 0;
+    // More often than a running session may attach (6 a minute), up to the last millisecond of the window.
+    for (const at of [...Array.from({ length: 8 }, (_v, k) => h.clock.ms + k * S), end]) {
+      h.clock.ms = at;
+      const out = await h.core.attach(grant);
+      expect(out).toMatchObject({ ok: true, kind: 'suspended', bufferKey: KEY });
+      if (!out.ok) throw new Error('attach refused');
+      expect(out.view).toMatchObject({ state: 'suspended_awaiting_reschedule' });
+      for (const field of ['streamId', 'items', 'answers', 'receipt']) {
+        expect(out.view).not.toHaveProperty(field);
+      }
+    }
+    // Nothing the object stores changed: no stream, no contact, no counter, no rate window.
+    expect(JSON.stringify([...h.kv.map.entries()])).toBe(before);
+    // One millisecond later the key is gone, whether or not the alarm came first; the view stays.
+    h.clock.ms = end + 1;
+    const late = await h.core.attach(grant);
+    expect(late).toMatchObject({ ok: true, kind: 'suspended' });
+    expect(late).not.toHaveProperty('bufferKey');
+    expect(h.kv.get('bufkey')).toBeUndefined();
+  });
+
   it('E20: after the window the key is deleted, nothing is accepted, a re-login gets no token; attach still shows the view', async () => {
     const { h, a, who, l, s } = await suspend();
     const end = meta(h).conn.tailWindowEnd;
