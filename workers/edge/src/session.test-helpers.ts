@@ -323,7 +323,10 @@ export const startCoreV2 = async (
 export const finish = (seq: number, sectionId: string, t = seq * 100) =>
   ({ seq, t, kind: 'section.finish', sectionId }) as ClientEvent;
 
-/** A grant input as the route builds it, for the bare-core tests. */
+/** The clock of the test's latest coreHarness; none in the real-object tests, which run on the real clock. */
+let harnessClock: Clock | undefined;
+
+/** A grant input as the route builds it, for the bare-core tests: granted just now (the route asks api for it first). */
 export const startInput = (sha256: string, overrides: Partial<StartInput> = {}): StartInput => ({
   sessionId: SESSION,
   orgId: ORG,
@@ -340,6 +343,7 @@ export const startInput = (sha256: string, overrides: Partial<StartInput> = {}):
   photo: null,
   photoSkippedReason: 'declined',
   amnesty: false,
+  grantIat: Math.floor((harnessClock?.ms ?? Date.now()) / 1000),
   ...overrides,
 });
 
@@ -364,6 +368,7 @@ export const counterNonces = () => {
  */
 export const coreHarness = async (pkg: unknown = makePackage()) => {
   const clock: Clock = { ms: NOW_MS };
+  harnessClock = clock;
   const ops: string[] = [];
   const lines: string[] = [];
   const evidence = fakeBucket(ops);

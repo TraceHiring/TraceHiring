@@ -4,7 +4,7 @@
 // more than 60 s after its grant is refused, so the session token always outlives the deadline (A-9's δ).
 import { CONNECTIVITY_POLICY_V1 } from '@trace/shared/connectivity-policy';
 import { describe, expect, it } from 'vitest';
-import { START_GRANT_SKEW_MS } from './session-core.js';
+import { START_GRANT_SKEW_MS, type StartInput } from './session-core.js';
 import {
   AUTH,
   coreHarness,
@@ -100,6 +100,15 @@ describe('a start is never later than δ after its grant (A-9, R3 SEC-12)', () =
         expect(out).toEqual({ ok: false, error: 'unavailable' });
         expect(h.kv.map.size).toBe(0);
       }
+    }
+  });
+
+  it('a first start without a usable grant time is refused, never let through unchecked', async () => {
+    for (const grantIat of [undefined, Number.NaN]) {
+      const h = await coreHarness();
+      const input = { ...startInput(h.sha256), grantIat } as StartInput;
+      expect(await h.core.start(input)).toEqual({ ok: false, error: 'unavailable' });
+      expect(h.kv.map.size).toBe(0);
     }
   });
 

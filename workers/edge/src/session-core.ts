@@ -238,7 +238,7 @@ export interface StartInput {
    * M3a A-9, R3 SEC-12: the session token's `iat` (epoch seconds). When the object creates the session it refuses
    * (`unavailable`, retried with a fresh grant) if `started_at - grantIat > 60 s`, so the token outlives the deadline.
    */
-  grantIat?: number;
+  grantIat: number;
 }
 
 /** A-9's δ: the most a first start may lag the grant that minted its token. */
@@ -1301,8 +1301,8 @@ export class SessionCore implements SessionApi {
       const stored = input.grantStartedAt === null ? Number.NaN : Date.parse(input.grantStartedAt);
       const startedAt = Number.isFinite(stored) ? Math.min(stored, now) : now;
       // M3a A-9 (R3 SEC-12): the token was minted at `grantIat`; a start later than δ after it could outlive the
-      // token, so it is refused and retried with a fresh grant.
-      if (input.grantIat !== undefined && startedAt - input.grantIat * 1000 > START_GRANT_SKEW_MS) {
+      // token, so it is refused and retried with a fresh grant. Written so that a value that is no number is refused.
+      if (!(startedAt - input.grantIat * 1000 <= START_GRANT_SKEW_MS)) {
         return refuse('unavailable');
       }
       const deadlineAt = startedAt + input.durationSeconds * 1000;
