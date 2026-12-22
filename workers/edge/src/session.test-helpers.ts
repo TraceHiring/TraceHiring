@@ -309,13 +309,14 @@ export const makeLargePackageV2 = (): TestPackageV2 => {
   );
 };
 
-/** Starts the bare core on a v2 package and returns the v2 view (throws on a refusal). */
+/** Starts the bare core on a v2 package, fires the alarm it armed, and returns the v2 view (throws on a refusal). */
 export const startCoreV2 = async (
   h: CoreHarness,
   overrides: Partial<StartInput> = {},
 ): Promise<{ view: SessionViewV2; startedAt: string }> => {
   const out = await h.core.start(startInput(h.sha256, overrides));
   if (!out.ok || out.kind !== 'live') throw new Error(`start refused: ${JSON.stringify(out)}`);
+  await fireDue(h);
   const view = SessionViewV2.parse(out.view);
   return { view, startedAt: out.startedAt };
 };
@@ -375,7 +376,8 @@ export const coreHarness = async (pkg: unknown = makePackage()) => {
   const packages = fakeBucket();
   const queue = fakeQueue(ops);
   const progress: SessionProgressMessage[] = [];
-  const progressState = { fail: 0 };
+  /** `fail`: how many sends reject; `hang`: called for each send, which then never settles. */
+  const progressState: { fail: number; hang: (() => void) | null } = { fail: 0, hang: null };
   const kv = new MapKv();
   const alarm = { at: null as number | null };
   const core = new SessionCore({
@@ -404,6 +406,10 @@ export const coreHarness = async (pkg: unknown = makePackage()) => {
     mirror: { send: (message) => queue.queue.send(message) },
     progress: {
       send: (message) => {
+        if (progressState.hang !== null) {
+          progressState.hang();
+          return new Promise<void>(() => undefined);
+        }
         if (progressState.fail > 0) {
           progressState.fail -= 1;
           ops.push('progress:fail');
@@ -439,13 +445,25 @@ export const coreHarness = async (pkg: unknown = makePackage()) => {
 
 export type CoreHarness = Awaited<ReturnType<typeof coreHarness>>;
 
-/** Starts the bare core and returns the view (throws on a refusal). */
+/**
+ * Fires the alarm as long as it is due, as the runtime does: the routes only store a progress mirror and arm the alarm
+ * for it (W1-10). Throws when the alarm keeps coming back without time passing (an alarm loop).
+ */
+export const fireDue = async (h: Pick<CoreHarness, 'clock' | 'core' | 'alarm'>): Promise<void> => {
+  for (let fired = 0; h.alarm.at !== null && h.alarm.at <= h.clock.ms; fired += 1) {
+    if (fired === 10) throw new Error('alarm loop');
+    await h.core.alarm();
+  }
+};
+
+/** Starts the bare core, fires the alarm the start armed, and returns the view (throws on a refusal). */
 export const startCore = async (
   h: CoreHarness,
   overrides: Partial<StartInput> = {},
 ): Promise<{ view: SessionView; startedAt: string }> => {
   const out = await h.core.start(startInput(h.sha256, overrides));
   if (!out.ok || out.kind !== 'live') throw new Error(`start refused: ${JSON.stringify(out)}`);
+  await fireDue(h);
   return { view: out.view as SessionView, startedAt: out.startedAt };
 };
 
@@ -579,7 +597,7 @@ export interface SessionRouteHarness extends Harness {
   /** The api's set-once started_at (as services/api stores it) and the drive row's window. */
   api: FakeApiState;
   packageSha: string;
-  /** OTP login, then POST /v1/session/start with a skipped photo; returns the session token and view. */
+  /** OTP login, then POST /v1/session/start with a skipped photo, then the due alarm; returns the token and view. */
   startSession: (photo?: unknown) => Promise<{ token: string; view: SessionView; res: Response }>;
 }
 
@@ -652,6 +670,10 @@ export const sessionHarness = async (
       json: { rulesAcknowledged: true, photo },
     });
     if (res.status !== 200) throw new Error(`session start ${res.status}`);
+    // The runtime fires the alarm the start armed (its progress mirror, W1-10).
+    for (const session of h.session.sessions.values()) {
+      await fireDue({ clock: h.clock, core: session.core, alarm: session.alarm });
+    }
     const body = (await res.clone().json()) as { sessionToken: string; view: SessionView };
     return { token: body.sessionToken, view: body.view, res };
   };

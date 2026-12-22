@@ -7,7 +7,8 @@
 // writes final.json, events.ndjson and mirror.json to EVIDENCE and sends exactly one queue message. Synthetic data only.
 // M3a: the object's clock is pinned with fake timers so the contact times are known: right after start the alarm is
 // the suspension S + 1 ms (A-31), and a heartbeat shortly before the deadline keeps the session in contact so the
-// alarm at deadline + 60 s auto-submits. The start progress mirror goes out at start, before the watched send.
+// alarm at deadline + 60 s auto-submits. The start progress mirror goes out with the alarm the start arms, before the
+// watched send.
 import { SessionMirrorMessage } from '@trace/shared/contracts/candidate';
 import { runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
@@ -61,6 +62,20 @@ describe('SessionDO (real class, SQLite-backed storage, local R2 and queue)', ()
     const started = await stub.start(startInput(sha256, { sessionId }));
     if (!started.ok || started.kind !== 'live') throw new Error('start refused');
     const first = started.view.streamId;
+    // The start armed the alarm for its progress mirror (A-14, W1-10); it runs at once and empties the outbox. (The
+    // runtime may have fired it already, so whether this call ran it says nothing.)
+    await runDurableObjectAlarm(stub);
+    const unsent = () =>
+      runInDurableObject(
+        stub,
+        (_instance, state) =>
+          state.storage.kv.get<{ progress: { pending: number[] } }>('meta')?.progress.pending,
+      );
+    // Not vi.waitFor: it would move the pinned clock.
+    for (let k = 0; k < 100 && (await unsent())?.length !== 0; k += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(await unsent()).toEqual([]);
     expect(started.startedAt).toBe(new Date(t0).toISOString());
     const alarmAt = t0 + DURATION_SECONDS * 1000 + GRACE_MS;
     // The DO accepts answers only at a position it has served (R5-59 b).

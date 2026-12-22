@@ -20,7 +20,7 @@
 // An outage retires every older stream (A-7): its unacknowledged tail arrives by origin carry (A-13) inside a window.
 // Each served position gets a serve nonce (A-11); every stored batch and server transition is linked into a hash
 // chain in the same transaction (A-10); the browser's buffer key is held set-once (A-12); progress mirrors go out at
-// start, section close, suspension and after tails (A-14). Every connectivity counter is context only (rule 3, A-8).
+// start, section close, suspension and after tails (A-14), sent by the alarm only: no route waits for one. Every connectivity counter is context only (rule 3, A-8).
 import { drawSeed } from '@trace/item-delivery';
 import type { ChainTransitionData } from '@trace/shared/session-chain';
 import {
@@ -957,7 +957,10 @@ export class SessionCore implements SessionApi {
     return this.#save(this.#progress(next, 'tail', now));
   }
 
-  /** Builds and stores one progress mirror (A-14) in the caller's transaction; it is sent after the transaction. */
+  /**
+   * Builds and stores one progress mirror (A-14) in the caller's transaction, due now: `#schedule` arms the alarm for it
+   * and only the alarm sends it (W1-10).
+   */
   #progress(meta: Meta, kind: ProgressKind, now: number): Meta {
     const seq = meta.mirrorSeq + 1;
     const message: SessionProgressMessage = progressMessage(meta, kind, seq);
@@ -1370,7 +1373,7 @@ export class SessionCore implements SessionApi {
         view: this.#view(created, now),
       };
     });
-    await this.#deliver();
+    await this.#tryFinal();
     await this.#schedule();
     return result;
   }
@@ -1467,7 +1470,7 @@ export class SessionCore implements SessionApi {
         now,
       );
     });
-    await this.#deliver();
+    await this.#tryFinal();
     await this.#schedule();
     return result;
   }
@@ -1526,7 +1529,7 @@ export class SessionCore implements SessionApi {
         },
       };
     });
-    await this.#deliver();
+    await this.#tryFinal();
     await this.#schedule();
     return result;
   }
@@ -1630,6 +1633,7 @@ export class SessionCore implements SessionApi {
       }
       return refuse('invalid_link');
     });
+    await this.#tryFinal();
     await this.#schedule();
     return result;
   }
@@ -1655,7 +1659,7 @@ export class SessionCore implements SessionApi {
       if (kept === undefined) this.#kv.put(K.bufkey, key);
       return this.#done({ ok: true, key: kept ?? key }, now);
     });
-    await this.#deliver();
+    await this.#tryFinal();
     await this.#schedule();
     return result;
   }
@@ -1687,7 +1691,7 @@ export class SessionCore implements SessionApi {
       if (suspended(meta)) return this.#tail(meta, batch, now);
       return this.#done(this.#running(meta, batch, now), now);
     });
-    await this.#deliver();
+    await this.#tryFinal();
     await this.#schedule();
     return result;
   }
@@ -2054,7 +2058,7 @@ export class SessionCore implements SessionApi {
   /**
    * The candidate's submit: the stream must hold every event up to `finalSeq` (else 409 with `ackSeq`). Idempotent: a
    * finished session (submitted, or auto-submitted by the alarm or past the grace) answers the same receipt. The
-   * receipt does not wait for Postgres; the evidence and the mirror are attempted at once and retried by the alarm.
+   * receipt does not wait for Postgres; the evidence and the mirror are tried once here and retried by the alarm.
    */
   async submit(
     auth: SessionAuth,
@@ -2080,7 +2084,7 @@ export class SessionCore implements SessionApi {
       if (stream.hw < request.finalSeq) return refuse('out_of_order', { ackSeq: stream.hw });
       return { ok: true, receipt: this.#receipt(this.#finalise(meta, 'submitted', now)) };
     });
-    if (result.ok) await this.#deliver();
+    if (result.ok) await this.#tryFinal();
     await this.#schedule();
     return result;
   }
@@ -2106,8 +2110,17 @@ export class SessionCore implements SessionApi {
       }
       this.#noteSections(now);
     });
-    await this.#deliver();
+    await this.#deliverFinal(false);
+    await this.#deliverProgress();
     await this.#schedule();
+  }
+
+  /**
+   * What a request does about mirrors after its transaction (W1-10, D1 §4.4): the one that finalised the session tries
+   * the final mirror once; every retry, every progress mirror and a suspended session's evidence are the alarm's.
+   */
+  async #tryFinal(): Promise<void> {
+    await this.#deliverFinal(true);
   }
 
   /**
@@ -2305,17 +2318,15 @@ export class SessionCore implements SessionApi {
    * The attempt is counted and the 24 h limit checked when the lease is taken (SEC-C1b-3): an object that dies inside
    * an attempt leaves its lease behind and never runs the bookkeeping after it, so the retry after the lease must
    * still count, and still give up.
+   *
+   * With `firstOnly` (a request) it does nothing once an attempt was made.
    */
-  async #deliver(): Promise<void> {
-    await this.#deliverFinal();
-    await this.#deliverProgress();
-  }
-
-  async #deliverFinal(): Promise<void> {
+  async #deliverFinal(firstOnly: boolean): Promise<void> {
     const taken = this.#tx((): Meta | { gaveUp: number; sessionId: string } | null => {
       const meta = this.#meta();
       const now = this.#now();
       if (meta === undefined || meta.mirror.state !== 'pending') return null;
+      if (firstOnly && meta.mirror.attempts > 0) return null;
       if (meta.mirror.leaseUntil !== null && meta.mirror.leaseUntil > now) return null;
       if (meta.mirror.nextAt !== null && meta.mirror.nextAt > now) return null;
       if (now - (meta.submittedAt ?? now) >= MIRROR_GIVE_UP_MS) {
@@ -2391,7 +2402,7 @@ export class SessionCore implements SessionApi {
   }
 
   /**
-   * M3a A-14: one progress delivery attempt when due. A suspended session's evidence (`chain.ndjson`,
+   * M3a A-14: one progress delivery attempt when due, run by the alarm only (W1-10: no route waits for one). A suspended session's evidence (`chain.ndjson`,
    * `events.ndjson` and `suspend.json`, the latest progress message) is rewritten first when a newer progress message
    * exists than the one last written, so the sweep can replay it; then every pending message is sent in mirrorSeq
    * order. A failure backs off as the final mirror does (5 s, 15 s, 60 s, then every 5 min); 24 h after the oldest
@@ -2456,6 +2467,8 @@ export class SessionCore implements SessionApi {
       });
       return;
     }
+    // Armed for the lease end first: an object that dies inside the attempt still wakes up and retries.
+    await this.#schedule();
     const sent: number[] = [];
     let written = false;
     try {

@@ -1,8 +1,8 @@
 // AT-M3a-10, edge half (specs/m3a-session-authority.md A-14, §3.7): progress mirrors. Built and stored in their
-// transition's transaction (start, a package v2 section close, suspension, tails) and sent after it; `mirrorSeq` is
-// one counter across progress and final mirrors and the final takes the next; once the final is pending, unsent
-// progress mirrors are dropped; a failed send backs off as the final does and gives up after 24 h; no route waits
-// for one. Ids, times and counts only: no answer, event, nonce or key. The consumer half is in workers/jobs.
+// transition's transaction (start, a package v2 section close, suspension, tails) and sent by the alarm it arms;
+// `mirrorSeq` is one counter across progress and final mirrors and the final takes the next; once the final is pending,
+// unsent progress mirrors are dropped; a failed send backs off as the final does and gives up after 24 h. That no route
+// waits for one is proved in session-do.no-wait.test.ts (W1-10). Ids, times and counts only: no answer, event, nonce or key. The consumer half is in workers/jobs.
 import { SessionMirrorMessage, SessionProgressMessage } from '@trace/shared/contracts/candidate';
 import { describe, expect, it } from 'vitest';
 import { progressMessage, type MirrorSource } from './mirror-progress.js';
@@ -14,6 +14,7 @@ import {
   choice,
   coreHarness,
   finish,
+  fireDue,
   makePackageV2,
   POOL,
   serveCore,
@@ -68,7 +69,8 @@ describe('progress mirrors (A-14)', () => {
       },
     });
     expect(h.kv.get('pmirror:1')).toEqual(message);
-    // Nothing waits: the final has not been sent and the outbox is empty.
+    // The alarm delivered it: the outbox is empty. No final mirror exists before the session is finished.
+    expect(h.kv.get<{ progress: { pending: number[] } }>('meta')?.progress.pending).toEqual([]);
     expect(h.queue.sent).toEqual([]);
   });
 
@@ -81,6 +83,7 @@ describe('progress mirrors (A-14)', () => {
       streamId: view.streamId,
       events: [choice(1, 1, 'a'), finish(2, POOL)],
     });
+    await fireDue(h);
     expect(h.progress.map((p) => [p.kind, p.mirrorSeq])).toEqual([
       ['start', 1],
       ['section', 2],

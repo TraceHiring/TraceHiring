@@ -13,6 +13,7 @@ import { evidenceKeys } from './session-core.js';
 import {
   AUTH,
   coreHarness,
+  fireDue,
   heartbeat,
   keepAlive,
   progressOf,
@@ -331,9 +332,13 @@ describe('evidence and mirrors of a suspended session (§3.5, A-14)', () => {
       });
     h.clock.ms += 1000;
     await carry(3);
+    // The route stored it; the alarm it armed sends it (W1-10).
+    expect(h.progress.filter((p) => p.kind === 'tail')).toHaveLength(0);
+    await fireDue(h);
     expect(h.progress.filter((p) => p.kind === 'tail')).toHaveLength(1);
     h.clock.ms += 10 * S;
     await carry(4);
+    await fireDue(h);
     // Debounced: due a minute after the last tail mirror.
     expect(h.progress.filter((p) => p.kind === 'tail')).toHaveLength(1);
     const due = h.alarm.at;
