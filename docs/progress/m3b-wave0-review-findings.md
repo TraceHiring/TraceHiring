@@ -77,6 +77,16 @@ Kept by the lead. A finding leaves this file only as "fixed in <commit>" or "rec
 | L2 | `over` did not say that a portal token is needed | Fixed in the interface and the pre-flight |
 | L3 | "Accommodation applied" next to "no start photo" lets an employer guess `no_camera` | Pre-flight, stream D5; added to the founder's F-M3b-3 follow-up and the counsel list |
 
+### Merged schema, database re-review of `56f0687` (Opus, fresh): PASS WITH FINDINGS (2 Medium, 4 Low)
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| 1 | The jobs' own statements would still refuse the late ended session that the guard now accepts | Stream D3: pre-flight §4, with a test through the real statements |
+| 2, 3 | A withdrawal in the test whose messages were all lost could never be recorded once the invitation expired; its stage could stay `lobby` | Last round, `m3b/w0-last` |
+| 4 | Staff were reminded about a request on an expired invitation | Last round |
+| 5 | The fixture helper turned a "no" into a "yes" for an invitation whose link is over | Last round |
+| 6 | `reschedule_for_extra_time` shares the known slot deadlock | Stream D2: pre-flight §4 |
+| Note | The files take exclusive locks on `sessions`, `invitations` and `consents` | Apply in a quiet window with a `lock_timeout`; owner lead, with the first staging deploy after Wave 3 |
+
 ### Left in place after the revokes of B-30 (no finding)
 `trace_api` still reads six `invitations` columns and most `consents` columns that no statement uses; the policy `consents_insert_api`, two guard arms and `private.mirror_session` have no caller left. Harmless; owner lead, M3b FIX or M7.
 

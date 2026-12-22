@@ -32,7 +32,7 @@
 
 - D2, from the runtime writer: `save_bank_draft` takes `prep_seconds`, `max_answer_seconds`, `language`; import rows take `prepSeconds`, `maxAnswerSeconds`, `language`, both times required (the api fills 30 and 90 before it hashes) and import errors gain the three names; `publish_source_v2` adds the times for voice items only and `language` only when it is not `en`; `library_browse` does not return the times.
 - D2, from the candidate writer: after the consent insert, read `cand_lobby().org_policies_version` again and roll back when it is not the version the text was rendered from (a policy edit in between would record the wrong one); `scripts/ops/lib.mjs:271` must pass a grievance contact before an org can use notice v2; the pin is `n.version = 1` in `test_versions_ruleset_seed`.
-- D2: `consentWithdraw` writes the request first, then the consent, and retries a deadlock as `portalReschedule` does; `sessionGrant` refuses a start while an extra-time request is pending.
+- D2: `consentWithdraw` writes the request first, then the consent; it and `reschedule_for_extra_time` run inside `retryDeadlock`, as `portalReschedule` does (a staff slot edit locks the slot first); `sessionGrant` refuses a start while an extra-time request is pending.
 - D3: both scoring stages call `private.session_withdrawn` before they load answers, so nothing of a withdrawn candidate reaches the grader (W0-24).
 - D3, from the candidate writer: `starts_at_ist` and `deadline_ist` still render in English inside a Hindi email.
 - D3, from the runtime writer: `mirror/progress.ts` treats a `withdrawn` invitation as a no-op, like `submitted`, else a late progress message is retried until it reaches the dead-letter queue.
@@ -61,6 +61,7 @@ Two assertions of `rls_m1_templates_jobs` change with it: line 368 (the list gai
 | D1, D7 | Nudges only when `captureSignals` has `fullscreen_exit` (W0-25) | `session-nudge.test.ts` and `nudge.test.tsx` with the `open_book` preset: nothing shown, nothing stored |
 | D2 | The kinds are encrypted as `encodeDeclaration(kinds, now)` under the field `accommodations:<invitation id>`, never as JSON: the length would name them (B-10) | `accommodation.test.ts`: all 16 combinations give ciphertexts of one length; another invitation's id does not decrypt |
 | D2 | `portalCheck` and `portalMint` with purpose `status` admit a `revoked` invitation with a granted consent (W0-27) | `portal-status.test.ts` |
+| D3 | The final mirror of an ended session whose invitation is `expired`, `revoked` or `withdrawn` and that has a withdrawal request: store the session, the request and the consent, **skip the invitation's status update** and start no result. Today `mirror/handler.ts:74,184` drops `expired` as dead and `writes.ts:122-124` raises on a terminal status, which rolls the session back too | `mirror/withdrawn.test.ts` and a db-test, for each of the three states, through the real statements |
 | D5 | No screen puts "accommodation applied" next to "no start photo" (the two together point to `no_camera`) | `requests.test.tsx` and the report view's test |
 
 ## 5. Tests that go red by design
