@@ -781,7 +781,7 @@ begin
   return v_r;
 end
 $f$;
-select plan(98);
+select plan(99);
 -- Fixtures: org A pool va (6 voice items, 2 drawn), published; vr = a draft voice bank item written by the recruiter.
 select pg_temp.voicetv('va', pg_temp.id('A'), pg_temp.id('A1'), 6, 2);
 select pg_temp.voicetv('vb', pg_temp.id('B'), pg_temp.id('BW'));
@@ -910,6 +910,9 @@ select pg_temp.preset('vd', 'standard');
 select matches(pg_temp.pub('vd'), '^42501 TRACE_GUARD: (every section needs at least one item|a voice section draws from a pool)', 'publish: an inline voice section is refused');
 select pg_temp.voicedraft('v2', pg_temp.id('A'), pg_temp.id('A1'), 2, 2);
 select is(pg_temp.pub('v2'), '42501 TRACE_GUARD: a voice section draws fewer items than its pool holds', 'publish (B-17): drawing the whole pool leaves no spare for a retake');
+select pg_temp.voicedraft('v6', pg_temp.id('A'), pg_temp.id('A1'), 1, 1);
+select pg_temp.reworded('v6_i2', 'v6_i1', 'v6_pool');
+select is(pg_temp.pub('v6'), '42501 TRACE_GUARD: a voice section draws fewer items than its pool holds', 'publish (B-17, W0-16): two versions of one question are no spare');
 select pg_temp.voicedraft('v3', pg_temp.id('A'), pg_temp.id('A1'), 3, 2);
 select is(pg_temp.pub('v3', repeat('0', 64)), '40001 TRACE_GUARD: the package was built from another snapshot', 'publish: package 3 is compared with its digest (R5-56 d)');
 select is(pg_temp.pub('v3'), 'OK 1', 'publish: one spare is enough');

@@ -1747,12 +1747,16 @@ begin
     ) then
       raise exception 'TRACE_GUARD: the pool has fewer approved items than the section draws' using errcode = '42501';
     end if;
-    -- B-17, B-18: a retake is served an item no draw of the session holds, so a voice pool keeps at least one spare.
+    -- B-17, B-18, W0-16: a retake asks a question no draw of the session holds, so a voice pool keeps at least one spare
+    -- question. Bank items are counted, not their versions.
     if exists (
       select 1 from public.sections as s
       where s.org_id = new.org_id and s.test_version_id = new.id and s.format = 'voice'
         and s.draw_count >= (
-          select count(*) from public.section_pool_snapshot as sp where sp.org_id = s.org_id and sp.section_id = s.id
+          select count(distinct i.item_id)
+          from public.section_pool_snapshot as sp
+          join public.item_versions as i on i.org_id = sp.org_id and i.id = sp.item_version_id
+          where sp.org_id = s.org_id and sp.section_id = s.id
         )
     ) then
       raise exception 'TRACE_GUARD: a voice section draws fewer items than its pool holds' using errcode = '42501';
