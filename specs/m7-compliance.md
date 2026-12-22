@@ -1,6 +1,7 @@
 # Spec — M7 · Commercial & compliance
 
-- **Revision 1 (2026-12-22, docs-only SPEC chat C, branch `m7/spec`, base `ec7a7c7` = `m3a/integration` @ `83f42a1` + `m3b/spec` @ `9b9c5cc`).** Status: draft, in review.
+- **Revision 1 (2026-12-22, docs-only SPEC chat C, branch `m7/spec`, base `ec7a7c7` = `m3a/integration` @ `83f42a1` + `m3b/spec` @ `9b9c5cc`).** Status: superseded by revision 2.
+- **Revision 2 (2026-12-22, same chat).** Applies the three first reviews of `9039369` (spec-reviewer **SR-n**, database-reviewer **DB-n**, security-reviewer **SEC-n**; all in §1.6). Status: in confirming re-review.
 - **[M3b]**, **[M4]**, **[M5]**, **[M6]** mark what is relied on from a milestone that is not built yet. M4 and M5 are specs on `m4/spec` and `m5/spec`; M6 has no spec, so §14 lists what M7 needs from it. Everything marked is re-derived from merged code in M7 BUILD 1, as is every SQL body this spec changes.
 - **New** marks what does not exist yet.
 
@@ -49,38 +50,38 @@ ABH-74 consent ledger, retention engine, deletion pipeline + receipts, DSR flow 
 | Carried: daily chain roots, retention classes, partition horizon, consent IP, `idempotency_keys` expiry, dead-letter handling | m3a A-32; Q50, Q51, Q53; m0b; A-060, A-106 | AT-M7-16, 21, 22 |
 
 ### 1.3 Out of scope (owner)
-Report, decisions, notices, appeals, PDF renderer, candidate report view (**M6**) · live payments, production, real customers, restore and incident drills (**M8**, founder) · client workspaces with their own credits, re-billing report, Zoho/Naukri (**M12**) · security pack, VAPT (**M13**) · SSO, sender domains, more languages, identity add-on (**Phase 2**) · subscriptions for Staffing and Enterprise plans: set by an operator command, invoiced like a pack.
+Report, decisions, notices, appeals, PDF renderer, candidate report view (**M6**) · live payments, production, real customers, restore and incident drills (**M8**, founder) · client workspaces with their own credits, re-billing report, Zoho/Naukri (**M12**) · security pack, VAPT (**M13**) · SSO, sender domains, more languages, identity add-on (**Phase 2**) · subscriptions for Staffing and Enterprise plans, the campus price, staffing overage and purchase orders: set by an operator command, invoiced like a pack · logo upload and branding defaults beyond the pack's logo (**M12**).
 
 ### 1.4 Lead decisions
 | # | Decision | Why / source |
 | --- | --- | --- |
 | M7-1 | **One inventory of personal data.** `private.data_inventory` names every table, R2 prefix, Durable Object class and vendor store with class, subject path and delete method. A catalog test fails when a table with `org_id` or a new R2 prefix is missing. This replaces a `retention_class` column on every table. | Q51 aim ("no backfill"), F-M3a-6 |
 | M7-2 | **Retention classes and defaults** (§4.1) are data with a version. An org may only shorten them. | plan §10.2; plan-conflicts #7 |
-| M7-3 | **Erasing means deleting rows and objects**, not flagging them. What stays: the receipt, audit rows (ids only) and billing lines (opaque attempt id). | plan §5 L |
-| M7-4 | **Deletion runs in its own role** `trace_privacy_worker` with its own login (the last of ten Hyperdrive configurations on the free plan). It has no table DELETE grant; it may only call `private.erase_*`. | MT-14; ADR-031 am. 2 |
-| M7-5 | **Append-only stays true for everybody else.** The append-only trigger functions gain one exception: DELETE by the owner role inside `private.erase_*` while a transaction marker names a `running` deletion job for exactly that row's session. UPDATE stays refused for all. `audit_log` has no exception. | m0b; audit A-045 |
+| M7-3 | **Erasing means deleting rows and objects**, not flagging them. What stays: the receipt, audit rows (ids only) and billing lines (a random billing id, never the session id). One exception for early class deletion: when pictures or recordings are due before the rest, their bytes go and the `media_objects` row stays with `erased_at` until the `results` class is due, because signals and transcripts point to it. | plan §5 L; DB-4, DB-7 |
+| M7-4 | **Three roles, four steps, no bridge between quality and integrity.** `trace_privacy_worker` (**new**, own login, the last of ten Hyperdrive configurations) erases the `public` rows; the existing quality and integrity workers each erase their own schema through `private.erase_quality(job)` and `private.erase_integrity(job)`. No role gets a table DELETE grant. | MT-5c, MT-7, MT-14; ADR-031 am. 2; DB-1 |
+| M7-5 | **Append-only stays true for everybody else.** A table without any grant, `private.erase_marks (xact_id, org_id, invitation_id, session_id)`, is written only by the erase functions and matched on `pg_current_xact_id()`; each guard listed in §5.2 allows DELETE for exactly the marked subject. A role test or a session setting would not do: guards run as their owner, and any role can set a setting. The owner's revoked DELETE right is granted back on the listed tables. UPDATE stays refused, `audit_log` has no exception. | m0b; audit A-045; DB-2 |
 | M7-6 | **Order: outside first, database last.** Durable Objects → R2 → vendors → Postgres → scan → receipt. The database rows are the map to the rest, so they go last; each step is idempotent and restartable. | failure safety |
-| M7-7 | **Due dates count the backups.** Primary data must be gone by day `30 − longest backup window`; with a 7-day database window that is day 23, and the job starts at once. If DC-M7-2 shows that a purged Durable Object can still be restored for 30 days, the session object encrypts its content with a key held in Postgres that the job destroys first. | plan §12; outside facts |
+| M7-7 | **Due dates count the backups.** Primary data is gone by **day 16**; the longest copy (daily copy 14 days, database recovery 7) then ends by day 30. The job starts at once in practice. If DC-M7-2 shows that a purged Durable Object can still be restored for 30 days, the session object encrypts its content with a key held in Postgres that the job destroys first. | plan §12; outside facts; DB-12 |
 | M7-8 | **A restore must not bring people back.** Each finished deletion writes a line (opaque ids only) to the locked ledger bucket; the restore runbook replays the ledger before the database serves traffic. | plan §12 |
-| M7-9 | **Holds:** an open appeal, or a legal hold set by an owner with a reason and an end date of at most 90 days, renewable, pauses the media and evidence classes of that session. The candidate sees "kept because your appeal is open" or "kept for a legal reason". | plan §10.2 |
-| M7-10 | **No decision recorded** → media 90 days after submission. | plan §10.2 "90 days at most"; F-M7-2 |
-| M7-11 | **The one-year rule** (DPDP Rule 8(3)) conflicts with early erasure once it applies. Build both: the plan's rule is active; a switch `statutory_hold` would move data of erased people to a store no org user can read until the year is over. Counsel decides before 13 May 2027 and before real customers. | F-M7-1 |
-| M7-12 | **Trace is the processor.** A request from a candidate is executed by Trace and shown to the employer; the employer can add a hold (M7-9) but has no "refuse" button. Requests about data that a decision still needs wait for the decision, at most 90 days after submission. | plan §10.2 "after the decision", §10.3 |
+| M7-9 | **Holds:** an automatic `recourse` hold starts when a flag of the session enters human review and ends only with the final decision; it covers the notice, the 72 hours, the second reviewer and an appeal, and has no end date (rule 4); a legal hold is set by an owner with a reason and an end date of at most 90 days, renewable. A hold pauses the media, voice and evidence classes of that session. It cannot be set once erasing has begun, and every erase step checks again. The candidate sees "kept because your appeal is open" or "kept for a legal reason". | plan §10.2; DB-13 |
+| M7-10 | **No decision recorded** → media 90 days after submission, or after the suspension for a session that never ended. A recourse hold beats this limit (F-M7-11). | plan §10.2 "90 days at most"; F-M7-2; SR-1, SR-13 |
+| M7-11 | **The one-year rule** (DPDP Rule 8(3)) conflicts with early erasure once it applies. The plan's rule is what M7 builds. A sealed one-year store is **not** built or designed here: it depends on counsel's answer, which is needed before 13 May 2027 and before real customers. | F-M7-1; SR-6 |
+| M7-12 | **Trace is the processor.** A request from a candidate is executed by Trace and shown to the employer; the employer can add a hold (M7-9) but has no "refuse" button. Requests about data that a decision still needs wait for the decision, at most 90 days after submission, or for the end of an open recourse. | plan §10.2 "after the decision", §10.3 |
 | M7-13 | **Withdrawal is not a wait-for-decision case:** processing stopped in M3b; M7 deletes at once. | m3b F-M3b-4 (approved) |
 | M7-14 | **Credits are an append-only ledger** with lots that expire after 12 months, oldest first. One charge per attempt group, at the first mirrored start. | plan §13; ADR-023; Q42 |
-| M7-15 | **Billing never touches a running test.** A start with no credit is allowed and makes the balance negative; new invites and drive scheduling stop at a balance of 0 or below, with a warning at 20 % left. | ADR-016; register #39 |
+| M7-15 | **Billing never touches a running test.** A start with no credit is allowed and becomes debt. New invites stop when the balance is 0 or below, or when unstarted invitations exceed twice the balance; warning at 20 % left. (F-M7-12) | ADR-016; register #39; SR-9 |
 | M7-16 | **System-caused** is a closed list (§4.4). Everything else is a manual adjustment by an operator. | plan-conflicts #11 |
 | M7-17 | **`Payments` interface** without any subscription, mandate or token method, so auto-renew cannot be built by accident. Razorpay adapter with test keys only: a key not starting with `rzp_test_` is refused until M8. | build-order; AUTOPILOT §3 |
 | M7-18 | **A webhook is a hint, the API is the truth:** after a valid signature the job fetches the payment from Razorpay and credits only `captured` with the right amount, currency and order. | Razorpay: order not guaranteed |
 | M7-19 | **Invoice = immutable record + HTML page** (print to PDF in the browser). Numbers come from a gapless series per financial year. A signed or electronic invoice needs the accountant's word (F-M7-5). | CGST Rule 46 |
-| M7-20 | **Client pack** (§4.5): only candidates whose integrity review is finished or was not needed; shows name, both results, one-line summary; no contact, no media, no flag detail, no counterpart. No CV: Trace does not store CVs. | plan §2, §5 I; rules 1, 2, 5; F-M7-3 |
+| M7-20 | **Client pack** (§4.5): only candidates whose integrity review is finished, appeals included; shows name, Answer Quality, a one-line summary, and for integrity the same sentence for everybody. No contact, no media, no flag, no band, no counterpart. No CV: Trace does not store CVs. | plan §2, §5 I; rules 1, 2, 4, 5; F-M7-3; SR-2 |
 | M7-21 | **Public API** = a separate route group with its own auth, on the same Worker; keys are random 256-bit secrets stored as SHA-256, bound to one workspace, with scopes, expiry and overlap rotation. It can never reject, shortlist, decide or read media. | plan §9.2; rule 2 |
 | M7-22 | **OpenAPI 3.1 is generated** from the zod contracts with zod's own JSON Schema export; no new dependency. CI fails when the published file differs. | ADR rule |
 | M7-23 | **Webhooks carry ids and states, no personal data**, signed by Standard Webhooks, from a transactional outbox. | plan §9.2; data minimisation |
-| M7-24 | **Chain roots:** each night one hash over the final chain heads of the day goes to the locked bucket for 12 months. A head is a hash of hashes; the root names no session. | Q50 |
+| M7-24 | **Chain roots:** each night a Merkle root over the final chain heads of the day goes to the locked bucket for 12 months; every session keeps its own path in `proof.json`. Erasing one session removes its path and leaves the others verifiable. | Q50; SR-12 |
 | M7-25 | **Daily copy** of reports and decisions, encrypted, from Supabase to R2 (a second provider), kept 14 days, so it never breaks the 30-day promise. | plan §10.1 "daily copy" |
 | M7-26 | **ADR-040** records Better Stack (status page, uptime, on-call) as sub-processor: it receives only health results. **ADR-041** records Razorpay. | CLAUDE.md stack rule; ADR-027 |
-| M7-27 | **Self-serve sign-up** (Q9) is built behind a flag that stays off until M8: business email domain or a valid GSTIN, email OTP, one free grant per GSTIN or domain. | Q9; plan §13 |
+| M7-27 | **Self-serve sign-up** (Q9 "arrives with billing in M7") is not in the build-order text and is not built: orgs are still created by the operator script. Owner: after the beta, before M13. | SR-6; F-M7-9 |
 
 ### 1.5 Conflicts between sources
 | # | Conflict | Resolution |
@@ -89,12 +90,29 @@ Report, decisions, notices, appeals, PDF renderer, candidate report view (**M6**
 | K-2 | Plan §10.2 "decisions and audit 12 months" vs GST 72 months | Billing is its own class; it holds no candidate data |
 | K-3 | Q51 tags "now" vs M3a A-32 | M7-1 |
 | K-4 | Plan §2 Client Viewer sees "CV" vs no CV in the product | M7-20 |
-| K-5 | Plan §9.2 `integrity.review_needed` to outside systems vs rule 2 | Sent as a task for a person: event type and report id, no band |
+| K-5 | Plan §9.2 `integrity.review_needed` to outside systems vs rules 2 and 4 | Not sent unless an admin switches it on; it names a report, no reason (F-M7-3) |
+| K-8 | Deletion within 30 days of a request vs waiting for an open decision or recourse | The 30 days run from the end of the wait; the candidate sees why and until when at the latest (F-M7-11) |
 | K-6 | Plan §12 RTO 4 h vs plan-conflicts #16 | RPO ≤ 2 min, RTO ≤ 2 h |
 | K-7 | Api route guard forbids words such as `decision`, `appeal`, `reject` vs plan §9.2 "read decisions" | Public paths use `outcomes`; event names are data, not routes |
 
+### 1.6 Findings of the first reviews → place
+| Finding | Where |
+| --- | --- |
+| SR-1, DB-13 | M7-9, M7-10, K-8, F-M7-11 |
+| SR-2 | M7-20, §4.5, §4.6, K-5, F-M7-3 |
+| SR-3, DB-4, DB-10 | §4.3, §5 "Fate of request rows" |
+| SR-4, DB-12 | M7-7, K-8 |
+| SR-5 | §4.3 |
+| SR-6 | M7-11, M7-27, AT-25, AT-26 |
+| SR-7, DB-11 | §5 Functions |
+| SR-8 | §11, §14 |
+| SR-9, DB-8, DB-9 | §4.4, M7-15, F-M7-12 |
+| SR-10 to SR-17 | §4.1, §4.2, §4.6, §4.9, §6, §12, §13, M7-24 |
+| DB-1, DB-2, DB-3, DB-5, DB-6, DB-7, DB-14, DB-15, DB-22, DB-23 | M7-3 to M7-5, §4.1, §4.2, §5 |
+| DB-16 to DB-21 | §4.7, §4.9, §5 |
+| SEC-n | open: security first review running at this commit |
 ## 2. Users and permissions
-Owner: billing, plans, legal hold, delete org request, all admin rights below. Admin: users, teams, roles, locked defaults, retention (shorter only), API keys, webhooks, requests from candidates, audit log. Recruiter: client packs for their workspace; read credits left. Reviewer, hiring manager: nothing new. Client viewer: a link, never an account. Candidate (portal token **[M3b]**, purpose `status`): own data export, deletion and correction request, grievance, who viewed. Operator (Trace): price lists, manual adjustments, plan changes, each audited and shown to the tenant. API key: one workspace, listed scopes, never an owner function.
+Owner: billing, plans, legal hold (owner only), delete org request, all admin rights below. Admin: users, teams, roles, locked defaults, retention (shorter only), API keys, webhooks, requests from candidates, audit log. Recruiter: client packs for their workspace; read credits left. Reviewer, hiring manager: nothing new. Client viewer: a link, never an account. Candidate (portal token **[M3b]**, purpose `status`): own data export, deletion and correction request, grievance, who viewed. Operator (Trace): price lists, manual adjustments, plan changes, each audited and shown to the tenant. API key: one workspace, listed scopes, never an owner function.
 
 ## 3. Screens
 - **Candidate status page:** "Your data" with what is stored and until when, "Download my data", "Ask for a correction", "Delete my data" (dialog with consequences, confirmation as in M3b's withdrawal), request state, "Who looked at your report" (role, organisation, date; never a name), grievance contact and Trace as processor. EN and HI.
@@ -108,56 +126,57 @@ Owner: billing, plans, legal hold, delete org request, all admin rights below. A
 | --- | --- | --- |
 | `media` | start photo, stills, clips | decision + 30 days; no decision: submission + 90 |
 | `voice` | voice, follow-up and probe recordings, transcripts | same; never more than 90 days after submission unless a hold |
-| `events` | event and edit logs, chain, signals, timeline | 12 months |
-| `results` | answers, scores, cards, reports, decisions, appeals, consents, sessions, accommodations | 12 months |
-| `contacts` | candidate contacts, message records | 12 months after the last activity in the org; key destroyed with the row |
-| `blocked` | under-18 invitation records | 30 days |
+| `events` | event and edit logs, chain, signals, timeline | 12 months after the session ended |
+| `results` | answers, scores, cards, reports, decisions, appeals, consents, sessions, accommodations | 12 months after the session ended, or after the last decision |
+| `contacts` | candidate contacts, message records | with the last invitation of the person in the workspace; else 12 months after the last activity. The encryption key belongs to the whole org and is not destroyed |
+| `blocked` | under-18 invitation records with their contact, unless the person has another invitation | 30 days |
 | `audit` | `audit_log` | 12 months, dropped by whole monthly partition |
 | `billing` | ledger, payments, invoices | 8 years† (covers the 72-month rule) |
 | `ops` | idempotency keys, message events, webhook deliveries, dead letters | 30–90 days per row type |
 Extended only while a hold is open. The nightly job writes due sessions into `deletion_jobs` with cause `retention`; it uses the same pipeline as a request, limited to the classes that are due.
 
 ### 4.2 Deletion pipeline
-`queued → running(step) → scanning → done`, or `blocked(hold)`, or `failed` (alert after 3 tries; never silently closed). Steps for one session:
-1. **Freeze:** lock the session row, check state (not `in_progress`), holds and scope; set the marker; stop pending jobs (every job of M3a–M5 re-checks).
-2. **Durable Objects** through an internal edge route with a service binding: `SessionDO.purge(jobId)` (`deleteAll()`, alarm removed, a tombstone without content so that a late request gets 410), `InviteOtpDO.purge`, `MediaLinkDO.purge(session)`.
+`queued → running(step) → scanning → done`, or `blocked(hold)`, or `failed` (alert after 3 tries; never silently closed). A job is created only by DEFINER functions from a cause they check themselves: a request, a withdrawal, a due date, an org closure. No role can insert one, and every erase function checks the cause, the hold and the state again. Steps:
+1. **Mark:** `invitations.erasing_since` is set under a lock on the invitation and session rows (state not `in_progress`, no hold). From here BEFORE INSERT guards on every child table, all jobs before they write to R2, and all sweeps refuse this subject; that includes pair facts written by another session's compare job. The mark is durable, so the later steps may run in separate transactions.
+2. **Durable Objects** through an internal edge route with a service binding: `SessionDO.purge(jobId)` (`deleteAll()`, alarm removed, a tombstone without content so that a late request gets 410) and `InviteOtpDO.purge`. `MediaLinkDO` lives in the api with one object per link, so it cannot be found by session: each link object deletes itself by alarm one hour after its 5-minute life (A-067).
 3. **R2:** list and delete by prefix, never from the database list alone: `media/{org}/{session}/`, `voice-parts/{org}/{session}/`, `sessions/{org}/{session}/`. This also catches orphans such as `start_photo.upload.jpg` (A-044).
-4. **Vendors:** per adapter `forget(ref)`: STT job copies, message provider records where the provider offers it; otherwise the receipt names the provider's own period.
-5. **Postgres:** `private.erase_session(job, session)` deletes children before parents from the inventory's order, across `public`, `quality` and `integrity`; pair facts and fingerprints of the session go too. The contact row goes when no other session of the person in that org is left, and its data key with it.
+4. **Vendors:** per adapter `forget(ref)`: STT job copies (from M5's `vendor_jobs`), message provider records where the provider offers it; otherwise the receipt names the provider's own period.
+5. **Postgres, four idempotent transactions in this order:** (a) privacy role: reports, timeline, cards, facts, client pack items; (b) quality login: `private.erase_quality(job)`; (c) integrity login: `private.erase_integrity(job)`, pair facts and match keys included; (d) privacy role: responses, items, disconnects, media rows and checks, consents, accommodations, diary, nudges, requests, sessions, messages and their events, reschedule events, then the invitation. (d) also gives a booked seat back, adds the erased exposure events to an anonymous count per item, and deletes the `candidates` row and its contacts under a row lock when no invitation refers to it any more.
 6. **Scan:** a second, independent pass (§4.3).
 7. **Receipt and ledger line.**
-Exactly one job per session runs at a time (unique partial index); a retention job and a request merge.
+One job per subject runs at a time (unique partial index). A new cause widens the classes only while the job is `queued`; otherwise it creates a successor job. A retention job records completion per class, so a session whose media are done is not picked up again for media.
 
 ### 4.3 Scan and receipt
-The scan looks for the session id, invitation id, candidate id and the three blind indexes in: every inventoried table (generated query), the three R2 prefixes, the DO tombstones, the last 7 days of Workers Logs through the observability API (staging and later production; locally a captured log file), and vendor stubs. Any hit → `failed`.
-`deletion_receipts` (**no personal data**): receipt number, cause, classes, counts per store, requested, finished, backup end date, policy version, what was kept and why. The candidate can see and download it with the portal token for as long as the invitation link works, and gets it by email if the address was still held when the request was made (sent before step 5).
+The scan looks for the session id, invitation id and candidate id, and for the blind indexes when the candidate row was deleted (ignoring other living candidates with the same phone), in: every inventoried table (generated query), except the columns that the inventory lists as allowed to keep an id (audit log, `deletion_jobs`, `event_outbox` until its own cleanup), the three R2 prefixes, the DO tombstones, the last 7 days of Workers Logs through the observability API (staging and later production; locally a captured log file), and vendor stubs. Any hit → `failed`.
+`deletion_receipts` (**no personal data**): receipt number, cause, classes, counts per store, requested, finished, backup end date, policy version, what was kept and why. The candidate gets a receipt link with its own random token (hash stored, valid 12 months) when the request is made; it shows the state and later the receipt, and needs no invitation. If an address is held it is also mailed, before step 5.
 
 ### 4.4 Credits
-Ledger entries: `purchase, grant, consume, refund, expire, adjust`. Balance = sum; a lot has `expires_at`. Price of an attempt = 1 + 1 if the version has a voice or video section + 1 if it has a code section, computed once from the pinned test version. Charged by a trigger-free job `billing_charge` after the first `start` mirror of the attempt group: `(org, attempt_group, 'consume')` is unique, so re-mirrors, resumes and a new attempt after a hold (Q42) cost nothing more. Practice, blocked and never-started invitations never reach a start.
-**Refund by the system** (`refund`, full, once): (a) the session ended without a single served item; (b) Trace's evidence is damaged (M4's failure state) or scoring is still `needs_attention` after 7 days **[M4, M5]**; (c) an incident window declared by the operator overlapped the session and it was not completed. A candidate's own connection, camera or withdrawal is not system-caused. Every refund is audited and listed in Billing.
-Free plan: 50 credits a month, lot expires at the month's end, granted by the nightly job, 1 seat.
+Ledger entries: `purchase, grant, consume, refund, expire, adjust`; `credit_allocations (entry, lot, credits)` says which lots an entry touched, so one charge can use two lots, oldest first. `billing_accounts` has one row per org; every entry locks it `FOR UPDATE` and stores the new balance. A start without credit is recorded as **debt** on the account; the next purchase or grant pays the debt first, and expiry never touches paid debt. Price of an attempt = 1 + 1 if the version has a voice or video section + 1 if it has a code section, computed once from the pinned test version. Charged by the job `billing_charge` after the first `start` mirror of the attempt group: `(org, billing_ref, 'consume')` is unique, so re-mirrors, resumes and a new attempt after a hold (Q42) cost nothing more; a sweep finds started attempts without a charge. `billing_ref` is a random id stored on the session. Practice, blocked and never-started invitations never reach a start. A refund makes a new lot with 90 days of life; there is one refund per `billing_ref`.
+**Refund by the system** (`refund`, full, once): (a) no item could be served because of a recorded Trace error (a candidate who leaves or withdraws right after the start is not a refund); (b) Trace's evidence is damaged (M4's failure state) or scoring is still `needs_attention` after 7 days **[M4, M5]**; (c) an incident window declared by the operator overlapped the session and it was not completed. A candidate's own connection, camera or withdrawal is not system-caused. Every refund is audited and listed in Billing.
+Free plan: 50 credits a month, one grant per org and month (unique), lot expires at the month's end, granted by the nightly job, 1 seat. **Existing orgs:** `seed_org` gives every org its account, plan and first lot, and M7-b backfills them; the stop on new invites is a flag per environment that is switched on only after the backfill.
 
 ### 4.5 Client pack
-Create: choose up to 50 candidates of one workspace who are shortlisted **[M6]**. Refused for a candidate whose integrity review is open or whose notice window runs. The line for integrity reads "Integrity: nothing needs explaining", "Integrity: reviewed, no confirmed concern", "Integrity: not assessed", or "Integrity: reviewed, see the sender" when a flag was confirmed: a client never sees a band word that invites a cut. Summary: one sentence built from section names and scores, no model text.
-Link: 128-bit token, only its hash stored; 7 days by default, at most 30; revocable; 60 requests a minute; `noindex`, `no-store`, no referrer. The page re-reads permission, expiry and deletion state on every view: a deleted candidate disappears. Each view is an audit row (`client_pack.viewed`), so the candidate sees "Client of <organisation>". Zip: one PDF per candidate through M6's renderer, built by a job, stored for 24 hours, same link.
+Create: choose up to 50 candidates of one workspace who are shortlisted **[M6]**. Refused for a candidate whose review or recourse is open. The line for integrity is the same for everyone in every pack: **"Integrity: the sender has completed its review."** It never differs by result, because any difference marks a person. Summary: one sentence built from section names and scores, no model text.
+Link: 128-bit token, only its hash stored; 7 days by default, at most 30; revocable; 60 requests a minute; `noindex`, `no-store`, no referrer. The page re-reads permission, expiry, deletion and review state on every view: a deleted candidate, or one whose review was opened again, disappears. The zipped PDFs are a pack template with the same fields, never M6's full report. Each view is an audit row (`client_pack.viewed`), so the candidate sees "Client of <organisation>". Zip: one PDF per candidate through M6's renderer, built by a job, stored for 24 hours, same link.
 
 ### 4.6 Public API and webhooks
 Base `/public/v1`. Key format `trk_<env>_<8-char id>_<43-char secret>`; header `Authorization: Bearer`. Scopes: `tests:read`, `invitations:write`, `invitations:read`, `results:read`, `outcomes:read`, `contacts:read`. Rotation: a new secret, the old one works 24 hours more (0 on "revoke now"). Limits: 120 requests a minute per key; page size 100, cursor paging; `Idempotency-Key` required on every write.
-Endpoints: `GET /tests`, `GET /tests/{id}`, `POST /invitations` (≤ 100 rows, the M2 rules), `GET /invitations/{id}`, `GET /results`, `GET /results/{id}`, `GET /outcomes`. A result holds Answer Quality with sections, and integrity as `{ state: 'reviewed'|'in_review'|'not_used'|'not_assessed', confirmedFlags: n }` in a separate object; a band only when the review is finished. No unconfirmed flag, no raw band of a below-cutoff candidate, no media. The docs page says: "Do not reject a person on integrity data. Trace has no such function."
-Webhooks: the eight events of plan §9.2; body `{type, timestamp, data: {ids, state}}` under 2 KB; attempts at 0 s, 5 s, 5 min, 30 min, 2 h, 5 h, 10 h, 14 h, 20 h, 24 h with jitter; timeouts 10 s; no redirects; after three days of failures the endpoint is disabled and the admin is mailed. Targets: `https` only, port 443, a public DNS name (no IP literal, no `localhost`, `.internal`, `.local`, no Trace host), checked at save and before each send.
+Endpoints: `GET /tests`, `GET /tests/{id}`, `POST /invitations` (≤ 100 rows, the M2 rules), `GET /invitations/{id}`, `GET /results`, `GET /results/{id}`, `GET /outcomes`. A result holds Answer Quality with sections, and integrity as `{ state: 'pending' | 'finished' }` in a separate object, `pending` until the final call of the recourse and also for candidates who were never reviewed. No band, no flag count, no reason, no media. `GET /outcomes` returns decisions that a person recorded, after the recourse ended. The docs page says: "Do not reject a person on integrity data. Trace has no such function."
+Webhooks: the eight events of plan §9.2; body `{type, timestamp, data: {ids, state}}` under 2 KB; attempts at 0 s, 5 s, 5 min, 30 min, 2 h, 5 h, 10 h, 14 h, 20 h, 24 h with jitter, planned in the database (`next_attempt_at`, picked up by the minute cron, so no queue delay limit matters); timeouts 10 s; no redirects; after three days of failures the endpoint is disabled and the admin is mailed. Targets: `https` only, port 443, a public DNS name (no IP literal, no `localhost`, `.internal`, `.local`, no Trace host), checked at save and before each send.
 
 ### 4.7 Consent ledger
-`consents` stays append-only. New: `ip_ct` (encrypted with the org key, purpose `consent_ip`, written by the gateway, readable by no role except the export function for the candidate and the audited admin export), a ledger export per candidate and per drive (notice text rebuilt from versions **[M3b B-31]**, hash checked, CSV and HTML), and a page listing versions of the notice.
+`consents` stays append-only. New: `ip_ct` (encrypted with the org key, new purpose `consent_ip` in the `org_keys` CHECK, written by the gateway; today's table-wide SELECT on `consents` becomes a column list without it, and only the export functions read it), a ledger export per candidate and per drive (notice text rebuilt from versions **[M3b B-31]**, hash checked, CSV and HTML), and a page listing versions of the notice.
 
 ### 4.8 Admin settings
 `org_policies` **[M3b]** gains `response_window_hours` (72–336), `report_release_days` (0–7), `media_days_after_decision` (7–30), `default_preset`, `locks` (which of these recruiters cannot change per test). Extra time above the automatic amount always needs a member's yes (founder, F-M3b-2): there is no setting for it. Users, teams, roles: screens over M0b and M1 functions; the last owner and self-elevation rules stay in the database.
 
 ### 4.9 Operations (ABH-80)
-- **Nightly jobs** (one cron, claimed like the sweep): retention, partition horizon (12 months ahead, alert under 6), audit partition drop, ledger and roots, free grants, lot expiry, expired keys, idempotency and delivery cleanup.
-- **Dead letters:** one consumer stores id, queue, constant code and age in `ops_dead_letters` without the body, alerts, and an operator command replays from R2 or drops; the admin queue's messages lose plaintext addresses (they carry an id instead).
+- **Audit partitions** (Q11: no app role may drop them): the nightly job only measures the horizon and alerts under 6 months; creating and dropping is `scripts/ops/audit-partitions.mjs`, run by the operator with the migration owner, monthly, with a runbook.
+- **Nightly jobs** (one cron, claimed like the sweep): retention, ledger and roots, daily copy, free grants, lot expiry, expired keys, idempotency and delivery cleanup.
+- **Dead letters:** one consumer stores id, queue, constant code and age in `ops_dead_letters` without the body, and alerts. An operator command replays session messages from `mirror.json` in R2 or drops them. Admin messages (member invites) hold an address that is stored nowhere else by design, so they are never replayed: the dead letter is dropped without its body and the admin sends the invite again.
 - **Backups:** Supabase point-in-time recovery (paid plan, founder), daily copy (M7-25), `scripts/ops/restore-check.mjs` that compares counts and replays the deletion ledger.
 - **Runbooks** in `docs/runbooks/`: `restore.md` (with replica mode and M0B-DB-1 warnings), `incident.md`, `breach.md` (tenant within 24 h, facts for the Board within 72 h, message texts), `key-rotation.md`, `drive-day.md`.
-- **Status page:** Better Stack checks `/health` of the four Workers and both apps every minute; components Test-taking, Recruiter app, Reports, API.
+- **Status page:** Better Stack checks `/health` of the three Workers and both apps every minute; components Test-taking, Recruiter app, Reports, API.
 
 ## 5. Data model (lead only; `m7` prefix; timestamps provisional)
 | Migration | Content |
@@ -168,14 +187,18 @@ Webhooks: the eight events of plan §9.2; body `{type, timestamp, data: {ids, st
 | M7-d `<ts>_m7_packs_admin.sql` | `client_packs`, `client_pack_items`, `org_policies` columns, `private.cand_viewers()`, admin functions |
 
 **Key columns**
+- **Fate of request rows:** `withdrawal_requests`, `dsr_requests`, `holds`, `client_pack_items` refer to the invitation or report and are deleted in step 5; their final state lives on `deletion_jobs` (random subject reference, no foreign key), which the admin list reads.
+- **Tables without a customer org** (`data_inventory`, `price_lists`, `invoice_series`, `ops_dead_letters`, unmatched `payment_events`) carry the library org's id, so MT-2 holds without an exemption.
+- **Guards that learn the erase mark:** consents, grader_runs, scores, signals, flags, results, both cards, timeline, reports, responses, session_items, disconnects, media_objects and checks, reschedule_events, exposure events, message_events, outbound_messages, invitations, and every insert-only table of M3b, M4, M5 and M6. The inventory names guard and subject path of each; tables without a `session_id` are reached through the invitation.
 - `holds`: session, `kind in ('appeal','legal')`, reason category, `ends_at`, `created_by`, `released_at`.
 - `dsr_requests`: `kind in ('access','correction','erasure','grievance')`, invitation, candidate, `status in ('open','waiting_decision','running','done','closed')`, `due_at` (30 days; grievance 30, never above 90), note ≤ 1,000 characters encrypted.
 - `deletion_jobs`: session or invitation, `cause in ('retention','request','withdrawal','org_close')`, classes, state, step, attempts, `due_at`; unique where state is not final.
 - `deletion_receipts`: as §4.3; insert-only; no foreign key to erased rows; opaque `subject_ref` = HMAC of the invitation id.
-- `credit_ledger`: `kind`, `credits` (signed integer), `lot_id`, `attempt_group`, `payment_order_id`, `reason_code`, `idempotency_key` unique, insert-only. `attempt_group` = the first session id of the chain **[M6 for later attempts]**.
+- `credit_ledger`: `kind`, `credits` (signed integer), `billing_ref`, `payment_order_id`, `reason_code`, `balance_after`, `idempotency_key` unique, insert-only; `credit_allocations`; `billing_accounts (org_id, balance, debt)`. A later attempt of the same person copies the first session's `billing_ref` **[M6]**.
 - `payment_orders`: amount in paise, currency `INR`, `status in ('created','paid','failed','refunded')`, provider ids. `payment_events`: provider event id unique, type, received, processed; **no** payer data stored from the body.
-- `invoices`: number ≤ 16 characters `TR/27-28/000123`, seller and buyer blocks as frozen JSON, SAC, place of supply, taxable value, CGST/SGST/IGST in paise, `kind in ('invoice','credit_note')`, references; insert-only.
+- `invoices`: number ≤ 16 characters `TR/27-28/000123`, seller and buyer blocks as frozen JSON, SAC, place of supply, taxable value, CGST/SGST/IGST in paise, `kind in ('invoice','credit_note')`, references; insert-only; unique `(payment_order_id, kind)`; number, credits and invoice are written in one transaction, so a retried payment job cannot issue a second one. The series is Trace's, across all orgs.
 - `api_keys`: workspace, name, `key_id`, `secret_sha256`, `previous_sha256`, `previous_until`, scopes, `expires_at` (≤ 365 days), `last_used_on` (date only), `revoked_at`.
+- `webhook_endpoints`: URL, events, `secret_ct` (encrypted with the org key; no app role can read it), state.
 - `event_outbox`: event id, type, ids, `created_at`; written in the same transaction as the change, by triggers in `private`.
 - `client_packs`: workspace, `token_sha256`, `expires_at`, `revoked_at`, branding; items: report id, position, frozen summary.
 
@@ -183,11 +206,12 @@ Webhooks: the eight events of plan §9.2; body `{type, timestamp, data: {ids, st
 | Table | S | I | U | D |
 | --- | --- | --- | --- | --- |
 | `retention_policies`, `org_policies` | owner, admin, recruiter | through functions | owner, admin (guard: only shorter) | ✗ |
-| `holds` | owner, admin | owner, admin (AAL2); `trace_worker` for appeals | release only | ✗ |
-| `dsr_requests` | owner, admin; candidate own through `cand_*` | `trace_candidate` own | `trace_privacy_worker`; admin only the answer to correction and grievance | ✗ |
-| `deletion_jobs` | owner, admin (no ids of erased people after `done`) | privacy worker, definer functions | privacy worker | ✗ |
+| `holds` | owner, admin; privacy worker | owner (AAL2); `trace_worker` for appeals | release only | ✗ |
+| `dsr_requests` | owner, admin; privacy worker; candidate own through `cand_*` | `trace_candidate` own | `trace_privacy_worker`; admin only the answer to correction and grievance | ✗ |
+| `deletion_jobs` | owner, admin (random reference only); privacy worker | definer functions only | step and state by the privacy worker | ✗ |
+| `erase_marks` | ✗ every role | erase functions | ✗ | erase functions |
 | `deletion_receipts` | owner, admin; candidate own | privacy worker | ✗ | ✗ |
-| billing tables | owner; admin read; recruiter only `credit_balance()` | `trace_admin_worker` (jobs), operator functions | status columns by `trace_admin_worker` | ✗ |
+| billing tables | owner; admin read; recruiter only `credit_balance()`; `trace_admin_worker` | `trace_admin_worker` (jobs), operator functions; `payment_events` also `trace_api` (webhook route) | status columns by `trace_admin_worker` | ✗ |
 | `invoice_series` | ✗ | function only | function only | ✗ |
 | `api_keys`, `webhook_*` | admin, owner (no hash columns) | admin, owner (AAL2) | revoke, rotate, disable | ✗ |
 | `event_outbox` | `trace_messaging_worker` | triggers | delivered mark | nightly function |
@@ -195,7 +219,7 @@ Webhooks: the eight events of plan §9.2; body `{type, timestamp, data: {ids, st
 | `ops_dead_letters` | ✗ app roles | workers | operator | nightly function |
 | all of them for `trace_quality_worker`, `trace_integrity_worker`, hiring manager, client viewer, anon | ✗ | ✗ | ✗ | ✗ |
 
-**Functions.** `private.erase_session(p_job uuid)` takes only the job id and reads the target from it. It is SECURITY DEFINER with `search_path = ''`, EXECUTE only for `trace_privacy_worker`. It reaches both `quality` and `integrity`, which the MT-5b check forbids for one function: so it calls `quality.erase_session` and `integrity.erase_session`, one per schema, from the job as **three separate statements** in one transaction; no function body names both. `private.cand_viewers()` returns role label, organisation, day.
+**Functions.** `private.erase_public_first`, `erase_quality`, `erase_integrity`, `erase_public_last` (each `(p_job uuid)`, SECURITY DEFINER, `search_path = ''`, all in schema `private`; EXECUTE for exactly one role: privacy, quality, integrity, privacy) read the target from the job. No body names both schemas, and no role can execute both middle ones. `private.purge_expired(kind)` removes the `ops` class. `private.audit_partitions_drop()` (EXECUTE for no app or worker role) takes no argument, reads the bounds from the catalog, never drops anything younger than 12 months or the default partition, and sets a `lock_timeout`. `private.api_*` functions serve the public API and packs: they take the key or pack id, check workspace, scope, expiry and review state inside, and are executable by `trace_api` only. `private.correct_contact` replaces a candidate's contact row and moves `candidate_ref_id` under its own marker (OPEN-M7-2). `private.cand_viewers()` returns role label, organisation, day.
 
 **Invariants.** I-M7-1 No deletion without a job, no `done` without a clean scan and a receipt. I-M7-2 A running or suspended-with-tail session is never erased. I-M7-3 `sum(credits)` per lot is never above the lot; a charge exists at most once per attempt group. I-M7-4 Invoice numbers have no gap and no reuse within a financial year. I-M7-5 No public API or webhook payload holds a contact without `contacts:read`, or an unconfirmed flag ever. I-M7-6 No table of M7 has a column named for a rejection. I-M7-7 A hold never outlives `ends_at`.
 
@@ -207,7 +231,7 @@ verifyWebhook(rawBody: ArrayBuffer, headers: Headers): Promise<{ eventId: string
 getPayment(paymentRef: string): Promise<{ orderRef: string; amountPaise: number; currency: 'INR'; state: 'authorized' | 'captured' | 'failed' | 'refunded' }>
 refund(paymentRef: string, amountPaise: number, key: string): Promise<{ refundRef: string }>
 ```
-Checkout uses Razorpay's own page (redirect), so no card field and no third-party script runs in our app. Jobs: `billing_charge`, `billing_payment`, `webhook_deliver`, `pack_zip`, `privacy_step`, `nightly`. Webhook route `POST /webhooks/razorpay` next to the existing `/webhooks/ses`: raw body, limit 64 KB, constant-time compare, stores the event id, answers 200, then queues.
+Checkout uses Razorpay's own page (redirect), so no card field and no third-party script runs in our app. Jobs: `billing_charge`, `billing_payment`, `webhook_deliver`, `pack_zip`, `privacy_step`, `nightly`. Webhook route `POST /webhooks/razorpay` next to the existing `/webhooks/ses`: raw body, limit 64 KB, constant-time compare, stores the event row as `received`, answers 200, and queues; the minute cron picks up rows still `received` after one minute, so a lost queue send costs nothing.
 
 ## 7. State machines
 Deletion job §4.2. DSR: `open → waiting_decision → running → done`; correction and grievance `open → done` with an answer to the candidate. Order: `created → paid → refunded | failed`; late or repeated events never move it back. Webhook delivery: `pending → delivered | failed`, endpoint `active → disabled`. Key: `active → rotating → active`, `revoked`. Pack: `active → expired | revoked`.
@@ -216,16 +240,17 @@ Deletion job §4.2. DSR: `open → waiting_decision → running → done`; corre
 | # | Case (register) | Behaviour |
 | --- | --- | --- |
 | E1 | Deletion asked during a running test | Offer withdrawal (M3b); no job until the session ends |
-| E2 | Asked while a decision or the 72 h window is open | `waiting_decision`, reason and latest date shown |
+| E2 | Asked while a decision or any part of the recourse is open | `waiting_decision`, reason shown; without a recourse at most 90 days after submission |
 | E3 | Appeal open at the media date (#13) | Hold; job re-queued at release |
 | E4 | Job dies between steps | Restart at the step; every step repeatable |
 | E5 | Late queue message or a page still open after the purge | DO tombstone 410; mirror and scoring refuse a session with a deletion job; nothing is re-created |
 | E6 | Same person in two orgs or two drives | Per org; contact stays until the last session of the org is gone |
 | E7 | Counterpart of a similarity match deleted | §4.2 step 5; the other candidate's stored flag stays without any trace of the counterpart |
 | E8 | Restore of a backup taken before a deletion | Ledger replay (M7-8) |
+| E24 | Person invited who never consented asks for deletion | The status portal needs a consent (m3b B-29), so the request comes through the grievance contact in the invite mail; the admin starts it |
 | E9 | Candidate lost the link or email | Employer or grievance contact starts the request; identity check is OTP to a contact on file, else the employer's written request |
 | E10 | Webhook twice, out of order, wrong signature, for another org's order | One credit; fetch decides; 401; refused |
-| E11 | Paid but the browser closed | The webhook, or the hourly check of `created` orders younger than 24 h |
+| E11 | Paid but the browser closed | The webhook, or the cron's hourly check of `created` orders younger than 24 h |
 | E12 | Buyer without GSTIN | Invoice "unregistered", address and State required |
 | E13 | Two invoices at the same moment | Row lock on the series |
 | E14 | Balance reaches 0 mid-drive (#35) | Drive goes on, balance negative, next invites blocked, owner mailed |
@@ -261,10 +286,10 @@ Deletion job §4.2. DSR: `open → waiting_decision → running → done`; corre
 - **Service keys** stay in server Workers; the edge purge route accepts only the service binding.
 
 ## 11. BUILD plan
-**Order.** M7 may run beside M6 where files do not overlap (build-order). **Wave A** needs only M5: privacy core, billing, keys. **Wave B** starts after M6's data model is merged: holds from appeals, decision dates, outcomes in the API, client pack, viewers, export of the report.
+**Order.** M7 may run beside M6 where files do not overlap (build-order). **Wave A** needs only M5. Where it needs M6 it uses one small contract, `private.session_recourse(session)` → `{decidedAt, open}`, which M7 creates with a body that returns "no decision, not open" and M6 replaces. **Wave B** starts after M6's data model is merged: recourse holds, decision dates, `results` and `outcomes` in the API, client pack, viewers, report in the export. From the merge of the inventory test on, every new table of M6 needs its inventory row (told to M6's lead).
 | Stream | Owns | Wave | Model | Reviews |
 | --- | --- | --- | --- | --- |
-| P1 privacy jobs | `workers/jobs/src/privacy/**`, `workers/edge/src/purge*.ts` | A | **Opus** | spec, security, database |
+| P1 privacy jobs | `workers/jobs/src/privacy/**`, `workers/edge/src/purge*.ts`, `services/api/src/modules/media/media-link-do*.ts` (self-deletion; key destruction in `SessionDO` storage if DC-M7-2 asks for it) | A | **Opus** | spec, security, database |
 | P2 billing | `packages/vendors/src/payments*`, `workers/jobs/src/billing/**`, `services/api/src/modules/{billing,webhooks-razorpay}/**` | A | **Opus** | spec, security, database |
 | P3 public API and webhooks | `services/api/src/modules/{public-api,api-keys}/**`, `workers/jobs/src/webhooks-out/**`, `docs/api/openapi.json` | A, events in B | **Opus** | spec, security |
 | P4 recruiter screens | `apps/recruiter/src/{billing,settings/**,data-requests,api-access}/**` | A | Sonnet writer, Opus review | spec, security |
@@ -286,13 +311,13 @@ Deletion job §4.2. DSR: `open → waiting_decision → running → done`; corre
 | 07 | No subscription, mandate or token word in the interface or adapter; expiry without renewal; live key refused | `vendors/src/payments.test.ts` |
 | 08 | Invoice fields of §0, GSTIN checksum, CGST+SGST vs IGST, rounding in paise, gapless numbers under 50 parallel inserts, credit note | `billing/invoice.test.ts`, `test-concurrency-local.mjs` |
 | 09 | Each system cause refunds once; candidate causes do not; audited | `billing/refund.test.ts` |
-| 10 | Pack: contacts, media, bands, flags, ids and counterpart absent (key-name and seeded-marker search); open review refused; expiry, revoke, deleted candidate; view audited | `client-packs/*.test.ts`, `rls_m7_packs` |
-| 11 | MEASURE: 50 PDFs in one zip from one click | E2E `m7-client-pack.spec.ts` |
+| 10 | Pack: contacts, media, bands, flags, ids and counterpart absent from page **and PDFs** (key-name and seeded-marker search); the integrity sentence is byte-equal for every result; open review refused; expiry, revoke, deleted candidate; view audited | `client-packs/*.test.ts`, `rls_m7_packs` |
+| 11 | MEASURE: 50 PDFs in one zip from one click, ready in ≤ 5 min | E2E `m7-client-pack.spec.ts` |
 | 12 | Keys: other workspace refused, scopes, expiry, rotation overlap, revoke now, hash only, limit | `public-api/auth.test.ts`, `rls_m7_api_keys` |
 | 13 | Webhooks: signature vectors of the standard, same id on retry, schedule, 410, redirect refused, bad targets refused, no personal data | `webhooks-out/*.test.ts` |
 | 14 | OpenAPI valid, equals the code, no route that rejects; unconfirmed flags and unfinished bands never appear | `public-api/openapi.test.ts`, `route-inventory.test.ts` |
 | 15 | Consent ledger: export rebuilds the text and hash of an old consent; IP encrypted and unreadable for integrity roles | `rls_m7_consents`, `consent-export.test.ts` |
-| 16 | Retention by time travel for each class, holds, no-decision case, org may only shorten | `privacy/retention.time-travel.test.ts` |
+| 16 | Retention by time travel for each class; nothing erased while a flag is in review, in the 72 h window, before the second reviewer's call or in an appeal, day 90 included; legal holds, no-decision case, org may only shorten | `privacy/retention.time-travel.test.ts` |
 | 17 | DSR: access file has all own data and no other person's; correction; grievance dates; waiting for a decision | `rls_m7_dsr`, E2E |
 | 18 | Viewers: role, organisation, day; no name, no user id; client pack views included | `rls_m7_viewers` |
 | 19 | Admin screens: roles, teams, locked defaults, bounds; no setting can grant extra time silently or shorten 72 h | recruiter tests, `rls_m7_org_policies` |
@@ -300,6 +325,8 @@ Deletion job §4.2. DSR: `open → waiting_decision → running → done`; corre
 | 21 | Partition horizon and drop; roots written once a day and verifiable | `nightly/*.test.ts`, `rls_m7_audit_partitions` |
 | 22 | Dead letters stored without body, alert, replay | `nightly/dead-letters.test.ts` |
 | 23 | Erase functions: every other role denied; wrong org, running, held, no job → refused; append-only holds for all other paths | `rls_m7_erase` |
+| 25 | Daily copy: encrypted, gone after 14 days, no erased person inside after day 30 | `nightly/daily-copy.test.ts` |
+| 26 | `org_close`: 30-day grace, cancel, all sessions erased, billing kept | `privacy/org-close.test.ts` |
 | 24 | Accessibility and EN/HI for the candidate data page; earlier suites green | E2E `m7-axe.spec.ts`, whole run |
 
 ## 13. Deferred gates and founder rows
@@ -307,19 +334,23 @@ Deletion job §4.2. DSR: `open → waiting_decision → running → done`; corre
 | --- | --- | --- |
 | Restore drill (RPO ≤ 2 min, RTO ≤ 2 h), alert to the phone under 2 min, breach tabletop | AT-M7-04, 20 | M8 |
 | Deletion on staging with real R2, DO, logs | AT-M7-01 local | M8 |
-| Real payment in test mode end to end | simulated server | founder keys, before M7 CLOSE if given |
+| Real payment in test mode end to end | simulated server | founder keys; M8 at the latest |
+| Live status page and phone alert | AT-M7-20 | F-M7-7, M8 |
+| Deletion at a real speech or message vendor | vendor stubs | ABH-86, M8 |
 
 | Row | Question | Default |
 | --- | --- | --- |
-| F-M7-1 | **One-year rule (DPDP Rule 8(3)) against early deletion.** Counsel (ABH-89): does it bind the employer and Trace for test data, and from when? | Plan's periods and deletion within 30 days; the switch for a sealed one-year store is built and off |
+| F-M7-1 | **One-year rule (DPDP Rule 8(3)) against early deletion.** Counsel (ABH-89): does it bind the employer and Trace for test data, and from when? | The plan's periods and deletion within 30 days. No one-year store is built; if counsel wants it, it is new work before real customers |
 | F-M7-2 | **No decision recorded:** media deleted 90 days after submission | 90 days |
-| F-M7-3 | **What a client sees about integrity** in a pack | Only finished reviews, neutral sentence, no band, no flag |
+| F-M7-3 | **What outsiders see about integrity.** Client pack, for everyone: "Integrity: the sender has completed its review." API: only `pending` or `finished`. The webhook `integrity.review_needed` stays off unless an admin turns it on. So a client or an ATS never learns that a flag was confirmed; the recruiter tells them if needed | As stated |
 | F-M7-4 | **Razorpay test keys, GSTIN, legal name, address, SAC and tax rate** (names of the secrets come with BUILD 1; never in chat) | Simulated payments; invoices marked "TEST" |
 | F-M7-5 | **Accountant:** invoice layout, signature on electronic invoices, series, credit notes, 8-year period | As §4, §5 |
 | F-M7-6 | **Prices** of plan §13 as price list v1; Staffing and Enterprise by operator only | As the plan; flag off |
 | F-M7-7 | **Better Stack account** (status page, phone alert) | Checks written, not connected |
 | F-M7-8 | **Supabase paid plan with recovery window** and **Workers Paid** before M8 | Local proof only |
-| F-M7-9 | **Self-serve sign-up** stays off until M8 | Off |
+| F-M7-9 | **Self-serve sign-up** (you accepted "with billing in M7" as a default on 2026-10-10) is moved to after the beta | Moved; operator script stays |
+| F-M7-11 | **Recourse longer than 90 days:** recordings are kept until the final decision even past the 90-day limit, so nobody loses evidence in the middle of an appeal; a deletion request waits too | Keep until the decision |
+| F-M7-12 | **Invites without enough credits:** unstarted invitations may reach twice the balance; people who start are never blocked, the org goes into debt | Twice the balance |
 | F-M7-10 | **F-M3a-6** (daily roots and retention classes in M7): confirmed by this spec? | Yes |
 
 ## 14. What M7 needs from other milestones
