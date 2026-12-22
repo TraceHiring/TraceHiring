@@ -127,8 +127,44 @@ describe(`${APP} sources`, () => {
   });
 });
 
+// ---- The buffer key in the sources (M3a A-12) --------------------------------------------------------------------
+// These are text checks: they prove that no source line does one of the things below under the names `bufferKey`,
+// `answer` and `attached`. That the key really reaches no storage, screen or log is proven at run time by
+// recovery.test.tsx.
+
+const BUFFER_KEY = /bufferKey/;
+const isComment = (line: string) => /^\s*(?:\/\/|\*|\/\*)/.test(line);
+/** React state, a log and storage: what the key must never be handed to. */
+const KEY_SINK = /useState|dispatch|set[A-Z]\w*\(|log\.|[sS]torage|saveSession|updateSession/;
+/** The key under another name, where the line check above no longer sees it: `{ bufferKey: k }`, `k = x.bufferKey`. */
+const KEY_ALIAS =
+  /\bbufferKey\s*:\s*(?!string\b|undefined\b)[A-Za-z_$][\w$]*\s*[,}=]|\b(?!bufferKey\b)[\w$]+\s*(?::|=)\s*(?:[\w$]+\??\.)*bufferKey\b|=\s*[\w$.?]+\[['"]bufferKey['"]\]/;
+
+const SINK_CALL =
+  /(?:\buseState|\bdispatch|\bset[A-Z]\w*|\blog\.\w+|\bconsole\.\w+|\bsaveSession|\bupdateSession|\bJSON\.stringify|\.setItem)\s*\(/g;
+/** A start or attach answer as a whole (it holds the key), or its key; `answer.view` and the like are fine. */
+const WHOLE_ANSWER =
+  /\b(?:answer|attached)\b(?!\s*\??\.\s*(?!answer\b|bufferKey\b)[\w$])(?!\s*\??\.\s*answer\s*\??\.\s*(?!bufferKey\b)[\w$])/;
+/** The sink calls of a source that are given a whole answer, over as many lines as the call has. */
+const answersPassedOn = (code: string): string[] => {
+  const text = code
+    .split('\n')
+    .filter((line) => !isComment(line))
+    .join('\n');
+  return [...text.matchAll(SINK_CALL)].flatMap((m) => {
+    let depth = 1;
+    const from = m.index + m[0].length;
+    let to = from;
+    for (; to < text.length && depth > 0; to += 1) {
+      if (text[to] === '(') depth += 1;
+      else if (text[to] === ')') depth -= 1;
+    }
+    const call = `${m[0]}${text.slice(from, to)}`;
+    return WHOLE_ANSWER.test(call) ? [call] : [];
+  });
+};
+
 describe(`${APP} buffer key (M3a A-12, AT-M3a-31)`, () => {
-  const BUFFER_KEY = /bufferKey/;
   it('is named only where it is received and handed to the buffer, never by the session store', () => {
     const files = sources.filter(([, code]) => BUFFER_KEY.test(code)).map(([file]) => file);
     expect(files).toContain('api.ts');
@@ -140,18 +176,79 @@ describe(`${APP} buffer key (M3a A-12, AT-M3a-31)`, () => {
     );
   });
 
-  it('is never React state, a log field or a storage value in the files that see it', () => {
+  it('no line that names it also names React state, a log or storage, and none gives it another name', () => {
     for (const [file, code] of sources.filter(([, text]) => BUFFER_KEY.test(text)))
-      for (const line of code
-        .split('\n')
-        .filter((l) => BUFFER_KEY.test(l) && !/^\s*(?:\/\/|\*|\/\*)/.test(l)))
-        expect(line, `${file}: ${line}`).not.toMatch(
-          /useState|dispatch|set[A-Z]\w*\(|log\.|[sS]torage|saveSession/,
-        );
+      for (const line of code.split('\n').filter((l) => BUFFER_KEY.test(l) && !isComment(l))) {
+        expect(line, `${file}: ${line}`).not.toMatch(KEY_SINK);
+        expect(line, `${file}: ${line}`).not.toMatch(KEY_ALIAS);
+      }
+  });
+
+  it('no whole start or attach answer, which holds it, is an argument of React state, a log or storage', () => {
+    expect(
+      sources.flatMap(([file, code]) => answersPassedOn(code).map((c) => `${file}: ${c}`)),
+    ).toEqual([]);
   });
 });
 
 describe('hygiene patterns (negative controls)', () => {
+  it('flag the buffer key in state, a log or storage, and under another name', () => {
+    for (const bad of [
+      'const [k, setK] = useState(bufferKey);',
+      "dispatch({ type: 'x', bufferKey });",
+      'setKey(bufferKey);',
+      "log.info('candidate.key', { bufferKey });",
+      "sessionStorage.setItem('k', bufferKey);",
+      'saveSession({ sessionToken, bufferKey });',
+    ])
+      expect(KEY_SINK.test(bad), bad).toBe(true);
+    for (const bad of [
+      'const { view, bufferKey: k } = answer;',
+      'const { bufferKey: k, view } = answer;',
+      'const { bufferKey: k = null } = answer;',
+      'const k = bufferKey;',
+      'const k = answer.bufferKey;',
+      'const k = attached.answer?.bufferKey;',
+      "const k = body['bufferKey'];",
+      'open({ secret: bufferKey });',
+    ])
+      expect(KEY_ALIAS.test(bad), bad).toBe(true);
+    for (const ok of [
+      'const { view, bufferKey } = answer;',
+      'await enter(sessionToken, { answer: { view, bufferKey }, offsetMs });',
+      'bufferKey: (bearer, body) =>',
+      'useKey(bufferKey: string | undefined): void;',
+      'if (bufferKey === undefined) void post();',
+      'else adopt(bufferKey);',
+      "optionalBufferKey(v['bufferKey'])",
+    ])
+      expect(KEY_ALIAS.test(ok) || KEY_SINK.test(ok), ok).toBe(false);
+  });
+
+  it('flag a whole answer passed on, also over several lines, and let its parts through', () => {
+    for (const bad of [
+      'setLast(answer);',
+      "dispatch({ type: 'session', answer });",
+      'dispatch({\n  type: "session",\n  ...answer,\n});',
+      'saveSession(attached);',
+      'setLast(attached.answer);',
+      "log.info('x', { a: attached?.answer });",
+      'JSON.stringify(answer)',
+      'setKey(answer.bufferKey)',
+      'setKey(attached.answer.bufferKey)',
+    ])
+      expect(answersPassedOn(bad), bad).toHaveLength(1);
+    for (const ok of [
+      "dispatch({ type: 'receipt', receipt: answer.receipt });",
+      'setView(attached.answer.view);',
+      'updateSession(sessionToken, view);',
+      "enqueue({ kind: 'answer.text' });",
+      '// setLast(answer);',
+      'const { view, bufferKey } = attached.answer;',
+    ])
+      expect(answersPassedOn(ok), ok).toEqual([]);
+  });
+
   it('flag inline style and script', () => {
     for (const bad of [
       '<div style="color:red">',

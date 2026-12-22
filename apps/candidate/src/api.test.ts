@@ -673,6 +673,49 @@ describe('M3a: suspended answers, the buffer key and the fields the app now need
     }
   });
 
+  it('a finished view has its receipt and a running one has none', () => {
+    for (const [running, finished] of [
+      [viewAt(NOW), viewAt(NOW, { receipt: RECEIPT })],
+      [viewV2At(NOW), viewV2At(NOW, { receipt: RECEIPT })],
+    ] as const) {
+      for (const view of [running, finished, { ...finished, state: 'auto_submitted' as const }])
+        expect(isSessionAttachRes({ view }), view.state).toBe(true);
+      for (const bad of [
+        { ...running, receipt: RECEIPT },
+        { ...running, state: 'submitted' as const },
+        { ...running, state: 'auto_submitted' as const },
+      ]) {
+        expect(isSessionAttachRes({ view: bad }), bad.state).toBe(false);
+        expect(isAnyView(bad), bad.state).toBe(false);
+      }
+    }
+  });
+
+  it('a start is exactly one of its three shapes', () => {
+    const expiresAt = '2026-10-19T12:00:00.000Z';
+    const live = { sessionToken: SESSION_TOKEN, expiresAt, view: viewAt(NOW) };
+    const finished = { state: 'submitted', receipt: RECEIPT };
+    const suspended = { state: 'suspended_awaiting_reschedule', tail: null };
+    const grant = { sessionToken: SESSION_TOKEN, expiresAt };
+    for (const good of [live, finished, suspended, { ...suspended, tail: grant }])
+      expect(isSessionStartRes(good), JSON.stringify(good)).toBe(true);
+    for (const bad of [
+      { ...live, state: 'in_progress' },
+      { ...live, receipt: RECEIPT },
+      { ...live, tail: null },
+      { ...live, ...finished },
+      { ...live, ...suspended },
+      { ...finished, tail: null },
+      { ...finished, view: viewAt(NOW) },
+      { ...finished, ...grant },
+      { ...finished, bufferKey: BUFFER_KEY },
+      { ...suspended, receipt: RECEIPT },
+      { ...suspended, ...grant },
+      { ...suspended, bufferKey: BUFFER_KEY },
+    ])
+      expect(isSessionStartRes(bad), JSON.stringify(bad)).toBe(false);
+  });
+
   it('attach accepts a suspended v1 and v2 view, without a stream, items, answers or receipt', () => {
     const cases = [
       [suspendedViewAt(NOW), viewAt(NOW), SessionAttachRes],

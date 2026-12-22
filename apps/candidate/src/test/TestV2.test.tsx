@@ -15,7 +15,7 @@ import type {
 } from '@trace/shared/contracts/candidate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiFailure, ApiResult, CandidateApi, Served } from '../api';
-import { attachWaitMs } from '../attach';
+import { attachWaitMs, retryAfterMs } from '../attach';
 import { COPY } from '../copy';
 import {
   buttonByText,
@@ -712,6 +712,26 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
     expect(ends).toEqual([]);
   });
 
+  it('an item 429 waits for its Retry-After, at least 1 s', async () => {
+    const at: number[] = [];
+    const fake = fakeApi(viewV2At(Date.now()));
+    const answer = fake.item.getMockImplementation() as CandidateApi['item'];
+    fake.item.mockImplementation(async (...args) => {
+      at.push(performance.now());
+      if (at.length === 1) return fail('rate_limited', 429, { retryAfterSeconds: 0 });
+      return answer(...args);
+    });
+    const container = await render(fake.state.view, fake);
+    await radio(container, 'a');
+    expect(at).toHaveLength(2);
+    expect((at[1] ?? 0) - (at[0] ?? 0)).toBeGreaterThan(990);
+  });
+
+  it('a Retry-After is honoured between 1 s and 60 s', () => {
+    const waits = [0, 1, 59, 60, 61, 99_999].map((s) => retryAfterMs(s));
+    expect(waits).toEqual([1_000, 1_000, 59_000, 60_000, 60_000, 60_000]);
+  });
+
   it('an attach Retry-After is capped at 60 s, like the D1 boot path; else the backoff runs', () => {
     const failure = (code: string, status: number, extra: object = {}) =>
       ({ ok: false, code, status, ...extra }) as ApiFailure;
@@ -719,6 +739,7 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
       60_000,
     );
     expect(attachWaitMs(failure('rate_limited', 429, { retryAfterSeconds: 5 }), 0)).toBe(5_000);
+    expect(attachWaitMs(failure('rate_limited', 429, { retryAfterSeconds: 0 }), 0)).toBe(1_000);
     expect(attachWaitMs(failure('network', 0), 0)).toBe(1_000);
     expect(attachWaitMs(failure('unavailable', 503), 3)).toBe(8_000);
     expect(attachWaitMs(failure('network', 0), 9)).toBe(10_000);

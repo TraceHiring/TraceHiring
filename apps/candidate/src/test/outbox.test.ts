@@ -448,6 +448,24 @@ describe('failures', () => {
     expect(edge.state.choices.get(1)).toBe('a');
   });
 
+  it('a Retry-After of 0 waits 1 s, and one of an hour 60 s', async () => {
+    const o = make();
+    const limited = { kind: 'status', code: 'rate_limited', status: 429 } as const;
+    edge.state.once = { ...limited, retryAfterSeconds: 0 };
+    o.choice(1, 'a', N1);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(edge.events).toHaveBeenCalledTimes(1);
+    edge.state.once = { ...limited, retryAfterSeconds: 3_600 };
+    await vi.advanceTimersByTimeAsync(1_001);
+    expect(edge.events).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(55_000);
+    expect(edge.events).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(edge.events.mock.calls.length).toBeGreaterThan(2);
+    expect(edge.state.choices.get(1)).toBe('a');
+  });
+
   it('a 400 drops the batch’s edits, reverts to the last good text, and does not loop (RT-13)', async () => {
     const o = make();
     typeInto(o, ['good']);
@@ -566,6 +584,51 @@ describe('M3a: the end of a stream (W2-6)', () => {
     expect(edge.events).toHaveBeenCalledTimes(1);
     expect(seen.ends).toEqual(['suspended']);
     expect(o.tail().events.map((e) => e.seq)).toEqual([1, 2]);
+  });
+});
+
+describe('an answer that does not fit this stream (C4b security 4)', () => {
+  const OTHER = '99999999-2222-4222-8222-222222222222';
+  const ack = (ackSeq: number, streamId = STREAM) => ({
+    ok: true as const,
+    value: {
+      ackSeq,
+      ...ackFields(streamId),
+      serverNow: new Date(Date.now()).toISOString(),
+      deadlineAt: new Date(DEADLINE).toISOString(),
+      state: 'in_progress' as const,
+    },
+  });
+  const conflict = (code: 'out_of_order' | 'stream_closed', ackSeq: number, streamId?: string) => ({
+    ok: false as const,
+    code,
+    status: 409,
+    ackSeq,
+    ...(streamId === undefined ? {} : { streamId }),
+  });
+  it.each([
+    ['an ack of another stream', () => ack(2, OTHER)],
+    ['an ack above the highest seq sent', () => ack(3)],
+    ['out_of_order above it', () => conflict('out_of_order', 3)],
+    ['stream_closed above it', () => conflict('stream_closed', 3, STREAM)],
+    ['stream_closed of another stream', () => conflict('stream_closed', 1, OTHER)],
+  ])('%s is no answer: nothing leaves the queue, and the batch is sent again', async (_l, res) => {
+    const o = make();
+    typeInto(o, ['kept']);
+    edge.events.mockImplementationOnce(async () => {
+      typeInto(o, ['kept, and unsent']); // seq 3 is queued, not sent
+      return res();
+    });
+    await vi.advanceTimersByTimeAsync(2_100);
+    expect(edge.events).toHaveBeenCalledTimes(1);
+    expect(o.tail().events.map((e) => e.seq)).toEqual([1, 2, 3]);
+    expect(o.ackedSeq()).toBe(0);
+    expect(seen.acks).toEqual([]);
+    expect(seen.ends).toEqual([]);
+    expect(seen.status).toEqual(['offline']);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(edge.state.texts.get(2)).toBe('kept, and unsent');
+    expect(o.pending()).toBe(0);
   });
 });
 

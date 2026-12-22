@@ -87,6 +87,17 @@ describe('loadItemImage (R5-68 c)', () => {
     expect(waits).toEqual([1_000, 3_000, 4_000]);
   });
 
+  it('a 429 Retry-After of 0 waits 1 s', async () => {
+    const hash = await sha256HexOf(PNG_BYTES);
+    const media = sequence(
+      { ok: false, code: 'rate_limited', status: 429, retryAfterSeconds: 0 },
+      png(),
+    );
+    const { sleep, waits } = sleeps();
+    await loadItemImage({ media }, SESSION_TOKEN, hash, { sleep });
+    expect(waits).toEqual([1_000]);
+  });
+
   it('caps a 429 Retry-After at 60 s', async () => {
     const hash = await sha256HexOf(PNG_BYTES);
     const media = sequence(

@@ -301,6 +301,9 @@ const isAnswer = (v: unknown): boolean =>
   ((typeof v['text'] === 'string' && v['choice'] === undefined) ||
     (isOptionId(v['choice']) && v['text'] === undefined));
 
+/** None of these keys has a value. */
+const without = (v: Obj, keys: readonly string[]): boolean => keys.every((k) => v[k] === undefined);
+
 const isArrayOf = (v: unknown, check: (x: unknown) => boolean, min: number, max: number) =>
   Array.isArray(v) && v.length >= min && v.length <= max && v.every(check);
 
@@ -326,8 +329,12 @@ const isViewBase = (v: Obj): boolean =>
 
 /** A suspended view has none of these (M3a §3.4). */
 const hasNoContent = (v: Obj): boolean =>
-  v['state'] === SUSPENDED &&
-  ['streamId', 'items', 'answers', 'receipt'].every((key) => v[key] === undefined);
+  v['state'] === SUSPENDED && without(v, ['streamId', 'items', 'answers', 'receipt']);
+
+/** A live or finished view: a finished one has its receipt, and only that one has. */
+const isOpenView = (v: Obj): boolean =>
+  isOpenState(v['state']) &&
+  (v['state'] === 'in_progress' ? v['receipt'] === undefined : isReceipt(v['receipt']));
 
 const isBaseV1 = (v: Obj): boolean =>
   isViewBase(v) &&
@@ -342,7 +349,7 @@ const isBaseV1 = (v: Obj): boolean =>
 export const isSessionView = (v: unknown): v is SessionView =>
   isObj(v) &&
   isBaseV1(v) &&
-  isOpenState(v['state']) &&
+  isOpenView(v) &&
   isUuid(v['streamId']) &&
   isArrayOf(
     v['items'],
@@ -355,8 +362,7 @@ export const isSessionView = (v: unknown): v is SessionView =>
     1,
     100,
   ) &&
-  isArrayOf(v['answers'], isAnswer, 0, 100) &&
-  (v['receipt'] === undefined || isReceipt(v['receipt']));
+  isArrayOf(v['answers'], isAnswer, 0, 100);
 
 const isNavigation = oneOf('free', 'forward_only');
 const isPasteRule = oneOf('blocked', 'allowed_logged');
@@ -388,7 +394,7 @@ const isBaseV2 = (v: Obj): boolean =>
 
 /** The v2 view (M1, R5-9): sections carry format, navigation, paste rule, state and deadline; no `pasteBlocked`. */
 export const isSessionViewV2 = (v: unknown): v is SessionViewV2 => {
-  if (!isObj(v) || !isBaseV2(v) || !isOpenState(v['state']) || !isUuid(v['streamId'])) return false;
+  if (!isObj(v) || !isBaseV2(v) || !isOpenView(v) || !isUuid(v['streamId'])) return false;
   const sectionIds = new Set((v['sections'] as Obj[]).map((s) => s['id']));
   return (
     isArrayOf(
@@ -402,9 +408,7 @@ export const isSessionViewV2 = (v: unknown): v is SessionViewV2 => {
         (i['servedAt'] === null || isTime(i['servedAt'])),
       1,
       100,
-    ) &&
-    isArrayOf(v['answers'], isAnswer, 0, 100) &&
-    (v['receipt'] === undefined || isReceipt(v['receipt']))
+    ) && isArrayOf(v['answers'], isAnswer, 0, 100)
   );
 };
 
@@ -416,17 +420,22 @@ export const isAnyView = (v: unknown): v is AnyView =>
 const isAnySuspendedView = (v: unknown): v is SuspendedView =>
   isObj(v) && hasNoContent(v) && (v['v'] === undefined ? isBaseV1(v) : isBaseV2(v));
 
+const LIVE_KEYS = ['sessionToken', 'expiresAt', 'view', 'bufferKey'] as const;
+
 /** A session token with its end and, when the session has one, the buffer key (beside the view, A-12). */
 const isGrant = (v: Obj): boolean =>
   isJws(v['sessionToken']) && isTime(v['expiresAt']) && optionalBufferKey(v['bufferKey']);
 
-/** A live start, a finished one (the receipt), or a suspended one: its tail grant, or null after the window. */
+/**
+ * A live start, a finished one (the receipt), or a suspended one: its tail grant, or null after the window. Exactly one
+ * of the three: an answer with the fields of two says nothing certain.
+ */
 export const isSessionStartRes = (v: unknown): v is SessionStartAnswer =>
   isObj(v) &&
-  ((isGrant(v) && isAnyView(v['view'])) ||
-    (v['state'] === 'submitted' && isReceipt(v['receipt'])) ||
+  ((isGrant(v) && isAnyView(v['view']) && without(v, ['state', 'receipt', 'tail'])) ||
+    (v['state'] === 'submitted' && isReceipt(v['receipt']) && without(v, [...LIVE_KEYS, 'tail'])) ||
     (v['state'] === SUSPENDED &&
-      v['view'] === undefined &&
+      without(v, [...LIVE_KEYS, 'receipt']) &&
       (v['tail'] === null || (isObj(v['tail']) && isGrant(v['tail'])))));
 
 export const isSessionAttachRes = (v: unknown): v is SessionAttachAnswer =>

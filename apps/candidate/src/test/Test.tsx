@@ -25,7 +25,7 @@ import {
   type ApiFailure,
   type CandidateApi,
 } from '../api';
-import { RECOVER_AGAIN_MS } from '../attach';
+import { RECOVER_AGAIN_MS, retryAfterMs } from '../attach';
 import type { Attached, Recover } from '../buffer/types';
 import { COPY } from '../copy';
 import { log } from '../log';
@@ -485,7 +485,7 @@ export function Test({
     const owner = layout.sectionOf.get(position);
     if (res.code === 'section_closed' && owner !== undefined) return closeHere(owner.id);
     if (res.status === 429) {
-      setTimeout(() => setItemAttempt((n) => n + 1), (res.retryAfterSeconds ?? 2) * 1000);
+      setTimeout(() => setItemAttempt((n) => n + 1), retryAfterMs(res.retryAfterSeconds ?? 2));
       return;
     }
     setItemFailed(position);

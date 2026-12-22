@@ -25,10 +25,12 @@
 // new object). After every change the session's encrypted buffer is given all unacknowledged events; a batch waits for
 // that, at most 1 s. The first event of a stream is a heartbeat, after the held ones. 409 `stream_closed` and
 // `suspended` end the stream; `tail` is then what recovery has to carry.
+// An answer that counts another stream, or more events than were sent, acknowledges nothing: it is no answer.
 // Events carry metadata only; nothing here logs.
 import type { ClientEvent, ClientSignal, SessionState } from '@trace/shared/contracts/candidate';
 import type { SessionBuffer, StreamTail } from '../buffer/types';
 import { isOffline, type ApiFailure, type CandidateApi } from '../api';
+import { retryAfterMs } from '../attach';
 import { OFFLINE_MESSAGE } from '../copy';
 import { isStorableText } from '../text';
 import { applySplice, spliceOf } from './splice';
@@ -192,6 +194,8 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
   /** Unacknowledged events, numbered acked + 1, acked + 2, … without a gap; the sent ones come first. */
   let queue: Entry[] = [];
   let acked = 0;
+  /** The highest `seq` sent: the edge cannot have more. */
+  let sentTo = 0;
   let ackedMono: number | null = null;
   /** The latest sync of the device's copy. */
   let stored: Promise<void> = Promise.resolve();
@@ -437,7 +441,10 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
 
   /** Sends one batch and settles its answer; `inFlight` is set by the caller and cleared here. */
   const post = async (batch: Entry[]): Promise<void> => {
-    for (const e of batch) e.sent = true;
+    for (const e of batch) {
+      e.sent = true;
+      sentTo = Math.max(sentTo, e.event.seq);
+    }
     lastSentAt = mono();
     const sentAt = wall();
     const res = await deps.api.events(deps.sessionToken, {
@@ -465,12 +472,20 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
     wakeIdle();
   };
 
+  /** Whether an answer speaks of this stream, and of no more than it was sent. */
+  const fits = (res: Awaited<ReturnType<OutboxDeps['api']['events']>>): boolean => {
+    const counted = res.ok ? res.value.ackStreamId : res.streamId;
+    const ackSeq = res.ok ? res.value.ackSeq : res.ackSeq;
+    return (counted ?? deps.streamId) === deps.streamId && (ackSeq ?? 0) <= sentTo;
+  };
+
   /** One answer to a batch: acknowledge, resend, back off, refuse or end. */
   const settle = (
     res: Awaited<ReturnType<OutboxDeps['api']['events']>>,
     batch: Entry[],
     sentAt: number,
   ): void => {
+    if (!fits(res)) return goOffline();
     unclear = false;
     if (res.ok) {
       const receivedAt = wall();
@@ -499,9 +514,7 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
     }
     const failure = res;
     // W2-6: what the closed stream kept is acknowledged, so the tail to carry starts behind it.
-    if (failure.code === 'stream_closed' && failure.streamId === deps.streamId) {
-      ackTo(failure.ackSeq ?? acked);
-    }
+    if (failure.code === 'stream_closed') ackTo(failure.ackSeq ?? acked);
     const ended = ENDS[failure.code];
     if (ended !== undefined) return end(ended);
     if (failure.code === 'out_of_order') {
@@ -521,7 +534,7 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
       return;
     }
     if (failure.status === 429) {
-      notBefore = mono() + (failure.retryAfterSeconds ?? 1) * 1_000;
+      notBefore = mono() + retryAfterMs(failure.retryAfterSeconds ?? 1);
       return later(notBefore - mono());
     }
     if (isOffline(failure)) return goOffline();
