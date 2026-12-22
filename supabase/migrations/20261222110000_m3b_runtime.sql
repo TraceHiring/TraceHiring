@@ -1675,7 +1675,8 @@ begin
       raise exception 'TRACE_GUARD: the total time is the sum of the section times' using errcode = '42501';
     end if;
     -- R5-9: a candidate is served at most 100 items.
-    if (select coalesce(sum(s.draw_count), 0) from public.sections as s
+    -- W0-13: a voice item counts twice, since each may be retaken once and a mirror message holds 100 served rows.
+    if (select coalesce(sum(s.draw_count * case when s.format = 'voice' then 2 else 1 end), 0) from public.sections as s
         where s.org_id = new.org_id and s.test_version_id = new.id and s.pool_id is not null)
       + (select count(*) from public.item_versions as i where i.org_id = new.org_id and i.test_version_id = new.id) > 100 then
       raise exception 'TRACE_GUARD: a candidate is served at most 100 items' using errcode = '42501';
