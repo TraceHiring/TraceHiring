@@ -207,7 +207,9 @@
         "own_cast",
         "own_domain",
         "own_aggregate",
-        "quoted_name"
+        "quoted_name",
+        "trigger_expression",
+        "own_rule"
       ]
     }
   ]
