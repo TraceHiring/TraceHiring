@@ -68,15 +68,17 @@ Send Sentry's test notification for both and note the date in `docs/infra/enviro
   (the queue retries, then the sweep replays from R2).
 - A session whose invitation never became `started`: no sweep lists it, so `SessionStrandedError` stays silent. Its start
   was stored by the object, but the API never recorded it, so **the candidate never got a session token and gave no
-  answer**. There are two ways to notice it, and neither is an alert:
+  answer**. What shows it instead:
   - its messages never left the object: `session.mirror_failed` in the edge logs;
-  - its messages were delivered and refused 16 times (about 2 hours): they are in the dead-letter queue
+  - its messages were delivered and refused: `queue.stage_failed` with that `sessionId` in the logs of `trace-jobs-*`, and
+    the same error in Sentry, once per try. After 16 tries (about 2 hours) the message is in the dead-letter queue
     `trace-session-mirror-dlq-<env>`. That queue has no consumer, and Cloudflare deletes its messages after its
     retention time, so look at its size on every day with a drive (Cloudflare dashboard, Queues).
 
   What to do: in the database, the invitation is still `otp_verified`, has a `session_id`, and `public.sessions` has no
-  row for it or one with no end. Nothing has to be repaired for the candidate: while the link is valid, opening it again
-  starts or resumes the same session. If the link has expired, the recruiter sends a new invitation. Then find out why
+  row for it or one with no end. The object's clock started with that first try. While the test's time is not over,
+  opening the link again goes on with the same session, and that start is recorded as usual. Once it is over, or the
+  link has expired, the recruiter sends a new invitation: it is our fault, not the candidate's. Then find out why
   the API call failed (Workers Logs of `trace-api-*` at the start time). Never set the invitation to `started` by hand.
 - A session on hold whose hold was recorded and whose late answers (the 15 minutes after the hold) were not: the database
   already shows it on hold, so no sweep lists it. Again only `session.mirror_failed` says it.
