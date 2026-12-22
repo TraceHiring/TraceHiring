@@ -664,13 +664,14 @@ select plan(30);
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
 select pg_temp.started('k1', 'ta');
 select pg_temp.sins('k1');
--- rels: every relation of the four schemas but the two the candidate reads, with one column each. fns: every function
--- of the four schemas but the five cand_* readers.
+-- rels: every relation of the four schemas but the two the candidate reads and the three of M3b it writes (each checked
+-- statement by statement in rls_m3b_candidate_denied), with one column each. fns: every function of the four schemas but
+-- the six cand_* readers.
 create temp table rels as
   select c.oid::regclass::text as rel, c.relkind::text as kind, (select quote_ident(a.attname) from pg_catalog.pg_attribute as a where a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped order by a.attnum limit 1) as col
   from pg_catalog.pg_class as c
   where c.relnamespace in ('public'::regnamespace, 'private'::regnamespace, 'quality'::regnamespace, 'integrity'::regnamespace)
-    and c.relkind in ('r', 'p', 'v', 'm', 'f') and c.oid not in ('public.invitations'::regclass, 'public.consents'::regclass);
+    and c.relkind in ('r', 'p', 'v', 'm', 'f') and c.oid not in ('public.invitations'::regclass, 'public.consents'::regclass, 'public.accommodations'::regclass, 'public.extra_time_requests'::regclass, 'public.withdrawal_requests'::regclass);
 grant select on rels to public;
 -- refused(typ): how many of those relations refuse a read, a whole-row read, an insert, an update and a delete under the
 -- claims of k1 (a view or a materialised view refuses the writes for its own reason; any 42501 permission error counts).
@@ -713,7 +714,7 @@ select matches(pg_temp.try('select * from quality.scores'), '^42501 permission d
 select matches(pg_temp.try('select * from integrity.signals'), '^42501 permission denied for schema integrity', 'integrity: nor a signal');
 
 -- Functions: now that the schema is reachable, every function refuses by itself.
-select is((select string_agg(p.oid::regprocedure::text, ' ' order by p.oid::regprocedure::text) from pg_catalog.pg_proc as p where p.pronamespace in ('public'::regnamespace, 'private'::regnamespace, 'quality'::regnamespace, 'integrity'::regnamespace) and p.proname not in ('cand_org_id', 'cand_invitation_id', 'cand_candidate_id', 'cand_typ', 'cand_lobby') and has_function_privilege('trace_candidate', p.oid, 'EXECUTE')), null, 'functions: no other function of the four schemas is executable');
+select is((select string_agg(p.oid::regprocedure::text, ' ' order by p.oid::regprocedure::text) from pg_catalog.pg_proc as p where p.pronamespace in ('public'::regnamespace, 'private'::regnamespace, 'quality'::regnamespace, 'integrity'::regnamespace) and p.proname not in ('cand_org_id', 'cand_invitation_id', 'cand_candidate_id', 'cand_typ', 'cand_lobby', 'cand_status') and has_function_privilege('trace_candidate', p.oid, 'EXECUTE')), null, 'functions: no other function of the four schemas is executable');
 select matches(pg_temp.try($$select private.resolve_invitation_by_hash(repeat('a', 64))$$), '^42501 permission denied for function', 'functions: not the token-hash lookup');
 select matches(pg_temp.try($$select private.audit(gen_random_uuid(), 'probe.candidate', 'invitations', null, '{}')$$), '^42501 permission denied for function', 'functions: not the audit writer');
 select matches(pg_temp.try($$select private.mirror_session(gen_random_uuid(), '{}'::jsonb)$$), '^42501 permission denied for function', 'functions: not the mirror');

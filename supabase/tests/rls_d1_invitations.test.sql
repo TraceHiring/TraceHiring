@@ -262,7 +262,7 @@ select is((select candidate_label from public.invitations where id = '41000000-0
 select is((select candidate_label from public.invitations where id = '41000000-0000-4000-8000-00000000000b'), 'Candidate 1', 'label: T2 has its own sequence');
 select is((select invitation_seq from public.tests where id = 'e1000000-0000-4000-8000-000000000001'), 10, 'label: tests.invitation_seq counts the invitations created on T1');
 select is((select count(distinct candidate_label)::int from public.invitations where test_id = 'e1000000-0000-4000-8000-000000000001'), 10, 'label: ten invitations on T1 carry ten distinct labels');
-select is((select enum_range(null::public.invitation_status)::text), '{created,sent,otp_verified,started,submitted,expired,revoked,blocked_age}', 'enum: invitation_status has exactly the eight spec labels (no rejected value, rule 2)');
+select is((select enum_range(null::public.invitation_status)::text), '{created,sent,otp_verified,started,submitted,expired,revoked,blocked_age,withdrawn}', 'enum: invitation_status has exactly the eight D1 labels and M3b''s withdrawn (no rejected value, rule 2)');
 -- ===== S: who reads which invitations (A: k1..k10 on T1, k11 on T2; B: k12) =====
 reset role;
 reset request.jwt.claims;

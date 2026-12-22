@@ -659,7 +659,7 @@ grant execute on function pg_temp.claims(text, text, jsonb), pg_temp.clraw(text)
   pg_temp.sorg(text), pg_temp.sins(text, jsonb), pg_temp.supd(text, jsonb) to public;
 select plan(80);
 -- Times are exact against now(), which is constant in this transaction. conn-v1 credits at most 1,800 s, so the slack of
--- a row past its deadline is 1,800 s + 60 s + 15 min = 2,760 s; a started invitation without a row adds the version's
+-- a row past its deadline is 1,800 s + 60 s + 900 s settle (M3b L5) + 15 min = 2,760 s; a started invitation without a row adds the version's
 -- total of 1,800 s = 4,560 s. Rows are read by their own ids with a large limit: other rows in the database do not count.
 -- Fixtures (org A, version ta, total_time_seconds 1800), each <key> an invitation with a session id:
 --   n1 no row, started 4,561 s ago; n2 no row, started exactly 4,560 s ago; n3 no row, started 1,900 s ago
@@ -669,16 +669,16 @@ select plan(80);
 --   q1 submitted long ago; q2 auto_submitted long ago; q3 submitted 10 min ago; b1 as p5 in org B
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
 select pg_temp.pooltv('tb', pg_temp.id('B'), pg_temp.id('BW'));
-select pg_temp.started('n1', 'ta', now() - interval '4561 seconds');
-select pg_temp.started('n2', 'ta', now() - interval '4560 seconds');
+select pg_temp.started('n1', 'ta', now() - interval '5461 seconds');
+select pg_temp.started('n2', 'ta', now() - interval '5460 seconds');
 select pg_temp.started('n3', 'ta', now() - interval '1900 seconds');
-select pg_temp.started('p1', 'ta', now() - interval '4561 seconds');
-select pg_temp.started('p2', 'ta', now() - interval '4560 seconds');
+select pg_temp.started('p1', 'ta', now() - interval '5461 seconds');
+select pg_temp.started('p2', 'ta', now() - interval '5460 seconds');
 select pg_temp.started('p3', 'ta', now() - interval '100 seconds');
-select pg_temp.started('p4', 'ta', now() - interval '6361 seconds');
+select pg_temp.started('p4', 'ta', now() - interval '7261 seconds');
 select pg_temp.started('p5', 'ta', now() - interval '2 days');
 select pg_temp.started('u1', 'ta', now() - interval '2 days');
-select pg_temp.started('u2', 'ta', now() - interval '4561 seconds');
+select pg_temp.started('u2', 'ta', now() - interval '5461 seconds');
 select pg_temp.started('q1', 'ta', now() - interval '2 days');
 select pg_temp.started('q2', 'ta', now() - interval '2 days');
 select pg_temp.started('q3', 'ta', now() - interval '20 minutes');
@@ -721,12 +721,12 @@ end
 $f$;
 
 -- ===== The mirror stage: a started invitation without a row (DB-14) =====
-select is(pg_temp.stages('n1'), 'session_mirror', 'DB-14: a started invitation without a row is replayed one second past start + total + creditMax + 60 s + 15 min');
+select is(pg_temp.stages('n1'), 'session_mirror', 'DB-14: a started invitation without a row is replayed one second past start + total + creditMax + 60 s + 900 s settle (M3b L5) + 15 min');
 select is(pg_temp.stages('n2'), 'none', 'DB-14: not at the exact boundary');
 select is(pg_temp.stages('n3'), 'none', 'DB-14: nor just after its uncredited deadline (the session may still be earning credit)');
 
 -- ===== The mirror stage: an in_progress row past its cap =====
-select is(pg_temp.stages('p1'), 'session_mirror', 'an in_progress row is replayed one second past its deadline + creditMax + 60 s + 15 min');
+select is(pg_temp.stages('p1'), 'session_mirror', 'an in_progress row is replayed one second past its deadline + creditMax + 60 s + 900 s settle (M3b L5) + 15 min');
 select is(pg_temp.stages('p2'), 'none', 'not at the exact boundary');
 select is(pg_temp.stages('p3'), 'none', 'a running session is never listed');
 select is(pg_temp.stages('p4'), 'session_mirror', 'a session at the credit cap keeps the same slack after its moved deadline');
