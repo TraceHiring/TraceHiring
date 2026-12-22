@@ -8,7 +8,38 @@ earlier chats is available or needed. Updated 2026-10-12 12:35 IST: M0b spec app
   the 9 non-negotiable product rules (a violation is a blocking bug) and the engineering rules.
 - Build: milestones M0a → M13 in `docs/build-order.md`. Each milestone goes SPEC → BUILD → REVIEW → FIX → CLOSE
   (`docs/AUTOPILOT.md` §2, exactly ONE phase per session).
-- **Update 2026-11-28 23:05 IST (newest), M2 BUILD 3 = Wave 2 DONE (merged locally):** local `m2/integration` `e139b64`
+- **Update 2026-12-22 17:25 IST (newest), M3a BUILD 3 = Wave 2 DONE:** the sweep marks and C4 (candidate app) merged, full verify
+  green on `83f42a1`, `m3a/integration` = `m3a/w2-merge` = `83f42a1`, CI on TraceHiring/TraceHiring#20 (see HANDOFF).
+  Next: **M3a BUILD 4 (E2E and chaos)** in a fresh chat; its prompt is in HANDOFF.
+- **Update 2026-12-22 15:03 IST, M3a BUILD 2 = Wave 1 DONE:** C1, C2, C3, C5 merged, full verify green on `3701a3d`,
+  `m3a/integration` = `m3a/w1-merge` = `3701a3d`, CI on TraceHiring/TraceHiring#20 (see HANDOFF). Overdue dependency fixes
+  done on m1, m2 and m3a. Next: **M3a BUILD 3 = Wave 2 (C4, candidate app)** in a fresh chat; its prompt is in HANDOFF.
+- **Update 2026-12-13 00:10 IST, M3a BUILD 1 = Wave 0 DONE:** full verify green on `167fb13`, `m3a/integration`
+  ff and then `1651d18` (DC-M3a-5 local half PASS, spec §10), draft CI PR TraceHiring/TraceHiring#20 green. Next: the
+  dated cross-spawn task (04:39–05:30 IST 2026-12-13) if not done, then **M3a BUILD 2 = Wave 1** in a fresh chat (HANDOFF).
+- **Update 2026-12-12 11:35 IST, M3a BUILD 1 = Wave 0 stopped cleanly:** four streams built, reviewed and merged
+  on staging `m3a/w0-merge` (pushed); full verify red only in AT-D16 (PC slept; green alone). Next: HANDOFF "Next step"
+  1-5 (verify, ff `m3a/integration`, DC-M3a-5, draft CI PR) in a fresh chat; then Wave 1. Dated cross-spawn task due 2026-12-13.
+- **Update 2026-12-10 afternoon, M2 FIX DONE:** all four streams fixed, confirmed by Opus re-reviews and merged;
+  `m2/integration` = `m2/fix-merge` = `861bbf4`, full `pnpm verify` exit 0, CI on TraceHiring/TraceHiring#16 (see HANDOFF).
+  M2 CLOSE waits for the D1 and M1 CLOSEs and the founder. Next: **M3a** in a fresh chat (HANDOFF "Next step").
+- **Update 2026-12-10 01:45 IST, M2 FIX part 1:** four fix streams built from `f9010f3` (A `m2/fix-lifecycle`, B
+  `m2/fix-send`, C `m2/fix-tests`, D `m2/fix-edge`), all first-reviewed (PASS WITH FINDINGS); fix rounds 1 for A/B/D running
+  at handoff; lead spec rows on staging `m2/fix-merge` `7793dbc`. Next: **M2 FIX part 2** in a fresh chat (HANDOFF "Next step":
+  confirming re-reviews, merge A,B,D,C into `m2/fix-merge`, lead items, test:rls + full verify, ff `m2/integration`, CI #16).
+- **Update 2026-12-10 00:15 IST, M2 REVIEW DONE:** `docs/reviews/M2.md` on `m2/integration` `f9010f3`,
+  **PASS WITH CONDITIONS** (0 Critical/High; 9 Mediums M2-REV-1..9 owned by M2 FIX; 16 Lows). Next: **M2 FIX** in a
+  fresh chat (fix each Medium test first, confirming Opus re-review); HANDOFF "Next step". M3a BUILD 1 not alongside it.
+- **Update 2026-12-09 23:45 IST, M2 BUILD 4 DONE:** `m2/integration` `784054a` (cursor fix + fix round
+  reviewed, AT-M2-01 on Linux CI 377 s, full serial verify green). Next: **M2 REVIEW** in a fresh chat
+  (`trace-milestone-review`), started by the lead; HANDOFF "Next step". M3a BUILD 1 not alongside it.
+- **Update 2026-12-09 21:30 IST, M2 BUILD 4 part 3:** the list failure was a product bug (postgres.js cuts µs
+  cursor timestamps to ms); fix `m2/b4-cursor-fix` `d363941` awaits its Opus review; `m2/b4-merge` `2c8bb94` (with the
+  GHSA-w3gc ignore). Next: HANDOFF top block "Next (in order)" (a)-(e); the lead starts M2 REVIEW after BUILD 4.
+- **Update 2026-12-08 19:00 IST, M2 BUILD 4 part 2 stopped on request:** both streams reviewed and fixed,
+  staged on `m2/b4-merge` `e1c7087` (pushed); `m2/integration` still `fa78ab2`. AT-M2-01 local gate met (442 s) but
+  the spec is red on a 100-page list cap; CI security red on GHSA-w3gc-668g-rf8f. Next: HANDOFF "Next step" 1-5.
+- **Update 2026-11-28 23:05 IST, M2 BUILD 3 = Wave 2 DONE (merged locally):** local `m2/integration` `e139b64`
   (fast-forward of `m2/w2-merge`: lead part, B6, B3, B2, lead merge work); full serial gate green (rls 4517). NOT yet on
   trace (`trace/m2/integration` `b322147`): the gh token is invalid; founder refreshes it, then push and read CI on #16.
   m1 `9116d5c` (dependency bumps, #14 green). M3a SPEC approved on `m3a/spec` `62bac6b`. Next: push + CI, then M2

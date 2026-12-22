@@ -1,113 +1,87 @@
-# HANDOFF — 2026-11-28 23:05 IST (M2 BUILD 3 = Wave 2 DONE and merged locally; push + CI blocked on gh auth)
-Reason for stopping: the chat's task is done (HANDOFF Next step 1-3 of 2026-10-31: CI bumps, DC-M2-5, Wave 2) and
-the wrap-up is due. **The `gh` token in the keyring is invalid** (`gh auth status`: "The token in keyring is
-invalid"), so the last push failed ("Invalid username or token") and CI could not be read. Start from
-`docs/progress/RESUME-PROMPT.md` §4 on **`m1/integration`** (worktree `.claude/worktrees/m1-integration`); M2 work is
-on **`m2/integration`** (worktree `.claude/worktrees/m2-integration`). The repo wins.
-
-## Paused: D1 (founder, 2026-10-22 paused; 2026-11-27 stays paused, not closed)
-D1's remaining steps belong to a D1 chat on `d1/integration` (worktree `.claude/worktrees/d1-integration`). Nothing is
-committed to `d1/integration` or `main` from M1 or M2. State on 2026-11-27 (verified with `git fetch trace`):
-- **`trace/d1/integration` = `2055494`** (D1 close part 1: dependency port, gitleaks fixture fix `2cc6df5`,
-  `docs/milestones/D1-summary.md`). Tag **`cp/d1-12` = `2cc6df5`**. Staging dispatch **41370292621** on `2cc6df5`:
-  all green; staging serves `2cc6df5`. `trace/main` is still `da5380d`.
-- **D1 waits only for founder actions** (steps in `d1/integration` `docs/milestones/D1-summary.md` §6): finish the
-  staging test-user password reset, then the AT-D2 screen capture (`pnpm e2e:record` against staging serving
-  `2cc6df5`; send file name, SHA-256, `recordedMs`, run id). Then its approved **CLOSE merge to `main`** (no skip-ci
-  marker), in a D1 chat, with the founder's go-ahead. At the merge the founder adds `e2e-local` back to ruleset
-  25633431's required checks.
-- **No staging dispatch from M1/M2 without the founder's approval in chat:** a dispatch would redeploy staging away
-  from `2cc6df5`, which the AT-D2 capture needs.
-- M1 and M2 merge to `main` only after the D1 CLOSE and with the founder's go-ahead.
-- Other D1 founder items: Workers Paid (OPEN-8a) "not yet", decide before any load test (M3a); Dependabot PRs not
-  merged blind.
-
+# HANDOFF — 2026-12-22 17:25 IST (M3a BUILD 3 = Wave 2 DONE; `m3a/integration` = `83f42a1`, CI on #20: green)
+Reason for stopping: phase done (BUILD 3). Max plan; about 70% of one 5-hour window used, which has since reset.
 
 ## Where we are (verified this chat)
-- **M1 · Test authoring:** FIX done → **CLOSE founder-gated** (D1 CLOSE + go-ahead). `m1/integration` = this handoff
-  commit on `9116d5c` (dependency bumps). CI on draft PR TraceHiring/TraceHiring#14 for `9116d5c`: static, rls,
-  security, migrations **pass** (run 46047870437).
-- **M2 · Scheduling & invites: BUILD 3 = Wave 2 DONE, merged LOCALLY.** Local `m2/integration` = **`e139b64`**
-  (fast-forward of `m2/w2-merge`). **`trace/m2/integration` is still `b322147`**: push `m2/integration` and
-  `m2/w2-merge` (`e139b64`) first, then read CI on #16. #16 for `5a023c7`: security + migrations pass, static/rls
-  were pending when last read; not read since.
-- Full serial gate on `e139b64`'s tree: typecheck 0, `pnpm lint` 0, unit tests every package green (two serial runs:
-  api 875, edge 592, recruiter 1270, candidate 360, jobs 736, vendors 399, shared 2232+, …), scripts 2880 + 2 skipped,
-  `pnpm test:rls` OK (64 files, catalog 153, rls **4517**, db-types current), build 0.
-- **M3a SPEC done** in a parallel chat: `m3a/spec` @ `62bac6b` on trace (spec revision 3 approved by autopilot
-  reviewers; `docs/progress/HANDOFF-M3A.md`; FOUNDER-QUEUE rows F-M3a-1..6 on that branch only; F-M3a-3 staging load
-  test is an M3a exit-gate item). M3a BUILD starts after M2 Wave 2 is on trace and CI-green.
+- **`m3a/integration` = `m3a/w2-merge` = `83f42a1` (pushed).** Merged: the sweep-memory migration and C4 (`c3b42b9`), built by two
+  writers (founder, 2026-12-22): `m3a/c4-buffer` `eb8636b` (encrypted buffer, recovery) and `m3a/c4-app` `a8c6124` (screens).
+- **Full serial `pnpm verify` on `83f42a1`: exit 0** (about 7 min): scripts 3,260 passed / 2 skipped (the same 2), api 1,046, jobs
+  1,027, edge 749, shared 2,656, recruiter 1,303, candidate 656; test:rls OK (72 files; catalog 172; rls 5,408 = floor 5,408;
+  jobs real-database tests and db-types included); build OK, candidate initial JS 93.4 kB gzip (budget 150).
+- Local e2e on the same code: 30 passed, the usual 2 skipped (149 s).
+- Linux CI on TraceHiring/TraceHiring#20 (draft, never merge) for `83f42a1`: run 51049455338, green.
+- `m1/integration` (this branch), `m2/integration` `ad66a37`, `m3b/spec` `f9f5b6f`, `d1/integration` `2055494`, `trace/main`
+  `da5380d`: no product change.
 
-## Done this chat
-| Commit | What |
-| --- | --- |
-| `cc22ab0` (m1) | "Paused: D1" updated to d1 `2055494`, `cp/d1-12` = `2cc6df5`, staging 41370292621 |
-| `9116d5c` (m1) | hono 4.13.18 (5 advisories of 2026-11-12), happy-dom 21.0.4, fast-uri override 3.1.9; osv ignores deleted; minimatch ignore → 2026-12-14 |
-| `2961b63` (m2) | merge m1 (lockfile rebuilt, frozen install clean) |
-| `5a023c7` (m2) | DC-M2-5 measured: protect ~22 ms wall / 33-42 ms CPU per 200 rows; reveal ~14 / 22-24 ms (spec §8) |
-| `c2cd9d0`, `b322147` (m2) | Wave 2 pre-flight decisions (a)-(i), amended (d); pii-crypto TextDecoder `ignoreBOM` |
-| `m2/w2-merge` → `e139b64` | lead part, B6, B3, B2 merged; lead merge work `8a443fb`, `ab8f50e`, `b7838fb`, `7b67453`, `6231ccc`, `e139b64` |
+## Done this session (verified)
+- Migration `20261222090000_m3a_sweep_marks.sql` (W1-14): `private.sweep_marks`, `sweep_mark`, `sweep_pending`; a candidate's
+  consent locks `FOR UPDATE`; the jobs sweep marks every 10 sessions; the log field for a stage code is `failure` (the logger
+  redacts `reason`). Database and security reviews PASS WITH FINDINGS, fixed.
+- C4: offline buffer, recovery, pause, on-hold screen; `n`, `nonce`, `ackStreamId`, `connectivity` required (W2-4).
+- Edge: `stream_closed` names its stream (W2-6), a misaddressed tail is `suspended` (W2-7), a carried edit never changes an answer
+  its page never showed (W2-15), a held signal no longer anchors a stream (W1-17 amended).
+- Reviews: first reviews of both halves (three BLOCKs), fix rounds, two fresh re-reviews of the merged wave (security BLOCK on two
+  W2-17 leftovers, spec PASS WITH FINDINGS); all findings fixed test first or recorded with an owner in
+  `docs/progress/m3a-wave2-review-findings.md` (on `m3a/integration`).
+- Spec rulings W2-1 to W2-20 (`specs/m3a-session-authority.md` §1.8).
 
-## Stream branches (M2 Wave 2; all merged into m2/integration locally; do not delete)
-- Lead part: `m2/w2-lead` `9f0ed3e` → `-fix-1` `3795b92` → `-fix-2` `6e85e01` → `-fix-3` `dae82bf` (database first
-  review BLOCK; every finding CONFIRMED or DEFERRED in re-reviews; leftovers PASS).
-- B6 candidate: `m2/b6-candidate` `089be16` → `-fix-1` `e665cdf` (re-review: 3 CONFIRMED, SEC-B6-1 server half → B2, done).
-- B3 jobs: `m2/b3-jobs` `17e80fa` → `-fix-1` `5cd1644` → `-fix-2` `d4f4050` (re-review PASS).
-- B2 api: `m2/b2-api` `f2bbc18` → `-fix-1` `3a7e3ba` (re-review BLOCK only on NEW-B2-1, closed by the lead in
-  `ab8f50e`); confirming review of the lead merge commits: PASS WITH FINDINGS, W2M-1/3/4 fixed, W2M-2 noted.
-- `m2/w2-merge` `e139b64` (merge staging branch; keep). On trace already: all stream branches above; `m2/w2-merge`
-  on trace is `7b67453` (push it again).
-- Wave 1 and M1 stream branches unchanged.
+## In flight
+- Nothing: no agent or writer is running, every worktree used is clean.
 
-## In flight at handoff
-- **No agent or workflow is running.** No uncommitted work in `m1-integration` or `m2-integration`. No `.claude/allow-red`.
-- **Update 2026-12-04 (CI fixed):** GitHub Actions created no `ci` run after `b322147` because that run was stuck
-  `queued` (a ghost: the runs list showed it, GET by id answered 404). `POST .../actions/runs/46145169472/cancel`
-  cleared it; the next push (`m2/integration` `0a2f055`) started run 47397804638 at once. If runs stop again:
-  `gh api "repos/TraceHiring/TraceHiring/actions/runs?status=queued"`, cancel the stuck one, push again.
-- **M2 BUILD 4 runs in its own session** ("M2 BUILD 4: E2E and measurement", started 2026-12-04): it OWNS
-  `m2/integration` (worktree `.claude/worktrees/m2-integration`), the local Supabase stack, test:rls and the full
-  gate until it hands back. The launching chat does no database work and does not commit to m2/integration.
-- Workflow worktrees `.claude/worktrees/wf_*` hold the stream branches (clean); leave them.
+## Next step (in order)
+1. **M3a BUILD 4 (E2E and chaos)** in a fresh chat: the prompt at the end of this file.
+2. Then M3a REVIEW, FIX, CLOSE. **M3b BUILD** starts only when M3a is code-complete (BUILD 4 merged) and its spec is approved.
 
-## Next step (one precise action list)
-1. Founder: `gh auth refresh -h github.com` (or `gh auth login`). Then `git push trace m1/integration m2/integration
-   m2/w2-merge` and `git push trace --tags`; read `gh pr checks 16 --repo TraceHiring/TraceHiring` for `e139b64`
-   (static, rls, security, migrations must pass); fix Linux CI failures before other work.
-2. **M2 BUILD 4 = E2E and measurement** (spec §11.4): `e2e/tests/m2-*.spec.ts`, AT-M2-01 on Linux CI
-   (`e2e-m2-bulk`), AT-M2-28 D1 + M1 E2E, DC-M2-3 with B3's real claim stage and consumer, local
-   `KEY_MANAGER_DEV_KEK`, `MESSAGING_EMAIL_PROVIDER=loadsim` in `scripts/e2e-local.mjs`, e2e helpers for the new
-   candidate COPY keys, `docs/milestones/M2-summary.md` draft. Owed small items (build-notes 2026-11-28 merge row):
-   W2M-2 drift check for `rls_m2_api_statements`; recruiter results/queue paging UI (B5 scope).
-3. **M3a BUILD 1** (in parallel only where directories don't overlap; `m3a/spec` HANDOFF-M3A.md) after step 1.
-4. M1 and M2 CLOSE stay founder-gated (D1 CLOSE first).
+## Open items with owners
+- **Rule 5 hole on `d1`, `m1` and `m2` (High, W2-17):** there a stored session still wins over another candidate's link in the same
+  tab. Fixed on `m3a` only; closes with the M3a merge. No real candidate before then (M8 gate). Owner: lead.
+- BUILD 4: a real-browser case for the back/forward cache; two concurrent consents; the lazy upgrade on a real SQLite object; the
+  `session.mirror_failed` runbook line and alert (W1-19). F-M3a-4 (staging): postgres.js and Hyperdrive.
+- M3a REVIEW: commits `15f5e68` and `83f42a1` (fixes of the last re-reviews) were checked by the lead only, not by a reviewer.
 
-## Decisions made this chat (lead, AUTOPILOT §4; build-notes rows 2026-11-27 and 2026-11-28)
-- Release-age rule kept: hono 4.13.18 (newest past 14 days); minimatch fix waits for typescript-eslint 8.73.0
-  (passes the rule 2026-11-30).
-- Wave 2 decisions (a)-(i); (d) amended: jobs accepts an http loopback candidate origin only when TRACE_ENV = dev.
-- M2 migrations are not on main (R5-3), so `20261027050000` was edited in place (NEW-B2-1 grant, DB-B2-3 guard).
-- `PortalRpcSchemas` (+ `portalCheck`) merged into `CandidateRpcSchemas`; `nextCursor` required.
+## Open questions for the founder (none blocks BUILD 4)
+- **F-M3a-7 (new):** the wording of the rules line about the timer and lost connections. F-M3b-1 to 12 and F-M3a-1 to 6: defaults.
 
-## Founder items
-- **gh auth refresh** (blocks push and CI). Open product questions (not rules 1-9, build-notes 2026-11-28 item 4):
-  hide the manage entry on `lobby_open`; hide the reschedule offer while a session grant is live.
-- Unchanged: Q-M2-1…Q-M2-4, F-2…F-5, the `jobs_messaging_login` Hyperdrive config, M1 staging items, OPEN-8a; M3a
-  rows F-M3a-1..6 on `m3a/spec`.
+## Paused: D1
+- D1 is paused, not closed; its Next step is on `d1/integration` (`docs/progress/HANDOFF.md` there). No commits to
+  `d1/integration` or `main`.
 
 ## Gotchas
-- Writers: Agent/Workflow isolation "worktree"; a writer stopped by a usage limit or app restart leaves commits (and
-  sometimes uncommitted files) in its `wf_*` worktree: enter it (EnterWorktree path), commit or verify, then relaunch
-  fresh from that SHA on a new branch name.
-- Worktree guard: no `-c credential.helper`, `git -C`, `$(...)`, compound git commands; one plain git per call.
-- In `node -e` edits, `$$` in a String.replace replacement becomes `$`; write a script file for SQL with `$$`.
-- pgTAP bodies live in `docs/progress/m2-wave0-drafts/pgtap/bodies/` → `node .../gen.mjs . <name>`; quick check:
-  prepend `create extension if not exists pgtap;` after `begin;` and pipe into `docker exec -i supabase_db_trace psql`.
-- Slow machine: serial gate only; `test:rls` and `db-types.mjs` RESET the local database; heavy fakes must not be
-  quadratic (the results_page fake was 6.4 s).
+- Pushes: a plain `git push` hangs on Git Credential Manager. Use
+  `git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push trace <branches>`.
+- commitlint runs on every commit and merge: a conventional header (`chore(m3a): merge …`), lines at most 100 characters.
+- One pgTAP file runs alone in under a second: `docker exec -i supabase_db_trace psql` with `begin; create extension pgtap with
+  schema extensions;` in front. The bodies in `m3a-wave0-drafts/pgtap` are current for `rls_m3a_sweep` only; edit the others in
+  `supabase/tests` directly.
+- Three or four vitest runs side by side are fine on this PC (3 GB free); nothing beside the full verify.
+- Worktrees: `m3a-build2-lead-f70a2b` = `m3a/w2-merge`, `trace-m3a-build2-wave1-2db9bc` = `m3a/integration`, `m3a-c4-app`,
+  `m3a-c4-buffer`, `m2-integration`, `m1-integration`.
+- No staging deploy between the waves: the app and the edge must ship together (pre-flight G5).
 
 ## Verify first
-`git fetch trace` · `git log --oneline -3 m1/integration` · `git rev-parse --short m2/integration` (`e139b64`) ·
-`git rev-parse --short trace/m2/integration` (`b322147` until pushed) · `git status` (both worktrees) ·
-`git rev-parse --short trace/d1/integration` (`2055494`) · `git rev-parse --short trace/main` (`da5380d`) ·
-`gh auth status` · `pnpm -s verify:fast` · CI on #16 (`e139b64`) and #14 (`9116d5c`)
+`git fetch trace` · `git rev-parse --short trace/m3a/integration` (`83f42a1`) · `git status` · `docker ps` · CI on #14, #16, #20 ·
+`pnpm audit` · `pnpm -s verify:fast`
+
+## Prompt for the next chat (M3a BUILD 4)
+```
+Resume the Trace autopilot as the M3a lead. Task: M3a BUILD 4 (E2E and chaos), and nothing beyond it. Waves 0, 1 and 2 are merged. Work with multiple agents at the same time where the files do not overlap.
+
+READ FIRST: CLAUDE.md, docs/AUTOPILOT.md, then with `git show`: trace/m1/integration:docs/progress/HANDOFF.md (main handoff); trace/m3a/integration:docs/progress/m3a-wave2-review-findings.md and the close-out table at the end of trace/m3a/integration:docs/progress/m3a-wave1-review-findings.md (what BUILD 4 owes); trace/m3a/integration:specs/m3a-session-authority.md sections 1.8 (all W1 and W2 rows; they win), 3, 7, 9, 10 (DC-M3a-5), 13.3, 13.4, 14, 15.
+
+VERIFY FIRST, report in 5 lines: trace tips as in HANDOFF "Where we are", CI on PRs 14, 16 and 20 of TraceHiring/TraceHiring, clean worktrees, Docker up (`docker desktop start` if down), local database at migration 20261222090000. The repo wins over any handoff; if a tip differs, find out why before changing anything. Keep the PC awake: the chaos runs are in real time (20 and 30 minutes).
+
+STEP 1, lead, on a new staging branch m3a/b4-merge cut from m3a/integration: read e2e/support/**, scripts/e2e-local.mjs (--pg-fault-proxy) and the e2e-m3a-chaos CI job; decide the shared helpers (offline switch, typing, reading final.json, chain.ndjson and suspend.json from local R2, reading `sessions` and `session_disconnects`) and commit them first. `net.acked` in e2e/support/candidate-ui.ts is no proof of storage: it ignores `origin` and `refusedSeqs`. Closing a Playwright context discards IndexedDB: close the page, or use a persistent context.
+
+STEP 2: the specs of section 14, tests only, split over at most 4 writers by file: m3a-chaos-network (AT-M3a-01), m3a-chaos-postgres (AT-M3a-13), m3a-power-cut (AT-M3a-02, both variants), m3a-second-device (AT-M3a-14, 18), m3a-deadline (AT-M3a-15). Add: the browser's back/forward cache and a second candidate in one tab (W2-17, owed as a real-browser case); storage refused; two concurrent consents against the real database; the lazy upgrade (W1-13) on a real SQLite-backed object. A product fault found on the way is fixed test first by the lead, with an Opus review of the fix.
+
+STEP 3: the runbook line and alert for `session.mirror_failed` on a suspended session (W1-19, before any real drive); docs/milestones/M3a-summary.md draft with the deferred gates of section 15.
+
+STEP 4: run each spec locally at least twice; the chaos project with `node scripts/e2e-local.mjs --pg-fault-proxy`; then an Opus spec-reviewer on the diff (is each AT really proven, is any assertion vacuous), fixes, the default local e2e, one full serial pnpm verify, merge, fast-forward m3a/integration, push, CI green on PR 20, and the e2e-m3a-chaos job on Linux by workflow_dispatch from m3a/integration with run_m3a_chaos only (it uses no secret and no environment).
+
+DONE WHEN: every non-STAGING acceptance test of section 14 is green locally and on Linux, every finding is fixed or recorded with an owner, and m3a/integration equals m3a/b4-merge. Do not start M3a REVIEW, M3b or CLOSE.
+
+AGENT RULES: at most 4 writers and 6 reviewers at once. If two agents need the same file, the lead edits it. An agent writes only in the worktree the lead was in at launch: EnterWorktree there, launch a fresh agent, then return. Give each agent exact files, spec rows and what done looks like. Check its diff and re-run its tests before believing its report. Only the lead runs supabase, db reset, test:rls, gen types, e2e-local and pnpm verify (the local stack and its ports are shared). Nothing heavy beside the full verify or a chaos run.
+
+RULES (never break): CLAUDE.md rules 1-9. If something touching them is unclear: add a FOUNDER-QUEUE row, leave that part out, keep working. Never weaken or skip a test. D1 stays paused: no commits to d1/integration or main. No staging dispatch (deploy_staging and e2e_staging stay off), no production, no Workers Paid. Never force-push, rewrite pushed history, or move or delete branches, tags or worktrees. Never use --no-verify. Never read .env* or secrets. Never merge Dependabot PRs or PRs 14, 16 and 20. The repo is public: no secrets or personal data. Conventional commits (header and body lines at most 100 characters), committed at every green step. Plain pushes of m1/integration, m2/integration, m3a/integration, m3a/b4-merge and the stream branches are approved (use the gh credential command in HANDOFF; a plain push hangs). Usage: work to 95% of the 5-hour window; start no new agent after 90%.
+
+WRAP-UP: trace-handoff on m1/integration (HANDOFF, LOG row, RESUME-PROMPT line), scripts/backup.sh, the gitleaks scan, plain pushes, and print the prompt for M3a REVIEW (fresh chat, trace-milestone-review skill, the M3a row).
+```
