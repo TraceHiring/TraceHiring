@@ -1824,8 +1824,7 @@ export class SessionCore implements SessionApi {
    * never stored, and neither takes a gseq unless stored; on a retired stream an answer stamped after the frozen edge
    * `tMaxAcked + pauseAfter + tolerance` (`tMaxAcked` is the first carried stamp when the stream was retired with
    * nothing acknowledged) is refused and counted (`paused_edit_refusals`, A-7); an answer whose `n` is
-   * not the position's serve nonce is refused and counted (`nonce_mismatches`, A-11; W1-1: an answer without `n` is
-   * accepted until C4). Only refused answers are listed in `refusedSeqs` (W1-6). `tLast` moves with every
+   * not the position's serve nonce is refused and counted (`nonce_mismatches`, A-11). Only refused answers are listed in `refusedSeqs` (W1-6). `tLast` moves with every
    * acknowledged event, stored or not (SEC2-5). The stored events are linked into the chain as one batch entry in this
    * transaction (A-10); a retired stream's accepted carry is recorded as a tail and, on a suspended session, sends a
    * debounced `tail` progress mirror (A-14).
@@ -1860,8 +1859,7 @@ export class SessionCore implements SessionApi {
       return answers.get(position);
     };
     const nonces = new Map<number, string | undefined>();
-    const wrongNonce = (position: number, n: string | undefined): boolean => {
-      if (n === undefined) return false; // W1-1: accepted until C4 makes `n` required
+    const wrongNonce = (position: number, n: string): boolean => {
       if (!nonces.has(position)) nonces.set(position, this.#kv.get<string>(K.nonce(position)));
       const kept = nonces.get(position);
       return kept !== undefined && !constantTimeEqual(n, kept);

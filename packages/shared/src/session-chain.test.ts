@@ -304,11 +304,12 @@ describe('eventLeaf and evidenceLineOf: a stored event and its leaf (§3.5)', ()
     );
     expect(evidenceLineOf(accepted)).toBeNull();
   });
-  it('a choice, set or cleared, and an answer without a nonce (until M3a W1)', () => {
+  it('a choice, set or cleared; an answer without its serve nonce has no leaf (W2-4)', () => {
     const choice = (option: string | null) => stored({ kind: 'answer.choice', item: 1, option, n });
     expect(eventLeaf(choice('a'))).not.toBe(eventLeaf(choice(null)));
-    const bare = stored({ kind: 'answer.choice', item: 1, option: 'a' });
-    expect(eventLeaf(bare)).not.toBe(eventLeaf(choice('a')));
+    const old = { kind: 'answer.choice', item: 1, option: 'a' };
+    const bare = stored(old as StoredSessionEvent['body']);
+    expect(() => eventLeaf(bare)).toThrow();
   });
   it('every field of an answer is in its leaf', () => {
     const leaf = eventLeaf(accepted);

@@ -64,8 +64,8 @@ describe('events.ndjson (§3.5, L-21)', () => {
 
   it('writes no line for an answer or a section finish', () => {
     const answers: EventBody[] = [
-      { kind: 'answer.text', item: 2, p: 0, d: 0, i: 'words' },
-      { kind: 'answer.choice', item: 1, option: 'a' },
+      { kind: 'answer.text', item: 2, p: 0, d: 0, i: 'words', n: 'n'.repeat(22) },
+      { kind: 'answer.choice', item: 1, option: 'a', n: 'n'.repeat(22) },
       { kind: 'section.finish', sectionId: STREAM },
     ];
     expect(eventsNdjson(answers.map((body, i) => stored(i + 1, body)))).toBe('');

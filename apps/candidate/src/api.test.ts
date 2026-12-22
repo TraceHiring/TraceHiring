@@ -2,6 +2,8 @@
 // application/json` on JSON bodies, Bearer auth, no cookies or credentials, constant error codes mapped by status,
 // and responses narrowed by a hand check (no zod in the bundle). Each hand check is compared with the zod contract.
 import {
+  BufferKeyReq,
+  BufferKeyRes,
   CANDIDATE_ERROR_STATUS,
   EventBatchAck,
   InviteResolveRes,
@@ -24,6 +26,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createApi,
   ERROR_STATUS,
+  isAnyView,
   isEventBatchAck,
   isInviteResolveRes,
   isNoticeRes,
@@ -38,6 +41,7 @@ import {
   isSessionStartRes,
   isServedItemV2,
   isSessionViewV2,
+  isSuspendedView,
   ITEM_IMAGE_MAX_BYTES,
   resolveEdgeOrigin,
 } from './api';
@@ -58,6 +62,10 @@ import {
   mcqItemV2,
   mcqSection,
   PNG_BYTES,
+  BUFFER_KEY,
+  connectivityOf,
+  suspendedViewAt,
+  suspendedViewV2At,
   viewV2At,
   writtenItemV2,
   writtenSection,
@@ -274,7 +282,11 @@ describe('failures', () => {
   it('maps a contract error body by its status', async () => {
     for (const [code, status] of Object.entries(CANDIDATE_ERROR_STATUS)) {
       answer = () =>
-        json(status, code === 'out_of_order' ? { error: code, ackSeq: 0 } : { error: code });
+        json(status, {
+          error: code,
+          ...(code === 'out_of_order' || code === 'stream_closed' ? { ackSeq: 0 } : {}),
+          ...(code === 'stream_closed' ? { streamId: STREAM_ID } : {}),
+        });
       const res = await api.age(LOBBY_TOKEN, true);
       expect(res, code).toMatchObject({ ok: false, code, status });
     }
@@ -320,6 +332,36 @@ describe('failures', () => {
     expect(await api.events(SESSION_TOKEN, { streamId: STREAM_ID, events: [] })).toMatchObject({
       code: 'out_of_order',
       refusedSeqs: hundred,
+    });
+  });
+
+  it('M3a W2-6: a 409 stream_closed names the closed stream and its ackSeq, else it fits no contract', async () => {
+    answer = () => json(409, { error: 'stream_closed', ackSeq: 4, streamId: STREAM_ID });
+    expect(await api.events(SESSION_TOKEN, { streamId: STREAM_ID, events: [] })).toEqual({
+      ok: false,
+      code: 'stream_closed',
+      status: 409,
+      ackSeq: 4,
+      streamId: STREAM_ID,
+    });
+    for (const body of [
+      { error: 'stream_closed' },
+      { error: 'stream_closed', ackSeq: 4 },
+      { error: 'stream_closed', streamId: STREAM_ID },
+      { error: 'stream_closed', ackSeq: -1, streamId: STREAM_ID },
+      { error: 'stream_closed', ackSeq: 4, streamId: 'x' },
+    ]) {
+      answer = () => json(409, body);
+      expect(
+        await api.events(SESSION_TOKEN, { streamId: STREAM_ID, events: [] }),
+        JSON.stringify(body),
+      ).toEqual({ ok: false, code: 'unexpected', status: 409 });
+    }
+    answer = () => json(409, { error: 'suspended' });
+    expect(await api.submit(SESSION_TOKEN, { streamId: STREAM_ID, finalSeq: 0 })).toEqual({
+      ok: false,
+      code: 'suspended',
+      status: 409,
     });
   });
 
@@ -563,6 +605,179 @@ describe('package v2 (AT-M1-32; R5-10, R5-20, R5-45, R5-59 d, R5-66 e)', () => {
       expect(await api.media(SESSION_TOKEN, bad)).toMatchObject({ ok: false, code: 'bad_request' });
     }
     expect(calls).toHaveLength(before);
+  });
+});
+
+describe('M3a: suspended answers, the buffer key and the fields the app now needs (W2-4, W2-5)', () => {
+  const api = createApi(ORIGIN);
+  const expiresAt = '2026-10-19T12:00:00.000Z';
+  const START = { rulesAcknowledged: true, photo: { skippedReason: 'declined' } } as const;
+
+  it('bufferKey posts { key } with the session token and answers the key the session uses (E25)', async () => {
+    const other = 'j'.repeat(43);
+    answer = () => json(200, { key: other });
+    expect(await api.bufferKey(SESSION_TOKEN, { key: BUFFER_KEY })).toEqual({
+      ok: true,
+      value: { key: other },
+    });
+    expect(calls[0]?.url).toBe(`${ORIGIN}/v1/session/buffer-key`);
+    expect(calls[0]?.init.method).toBe('POST');
+    expect(headersOf(calls[0])['authorization']).toBe(`Bearer ${SESSION_TOKEN}`);
+    expect(BufferKeyReq.safeParse(JSON.parse(String(calls[0]?.init.body))).success).toBe(true);
+    for (const body of [{}, { key: 'short' }, { key: `${'k'.repeat(42)}!` }, { key: 7 }]) {
+      answer = () => json(200, body);
+      expect(BufferKeyRes.safeParse(body).success).toBe(false);
+      expect(await api.bufferKey(SESSION_TOKEN, { key: BUFFER_KEY })).toMatchObject({
+        ok: false,
+        code: 'unexpected',
+      });
+    }
+  });
+
+  it('start and attach carry the buffer key beside the view, never inside it', async () => {
+    const view = viewAt(NOW);
+    answer = () =>
+      json(200, { sessionToken: SESSION_TOKEN, expiresAt, view, bufferKey: BUFFER_KEY });
+    const started = await api.start(LOBBY_TOKEN, START);
+    expect(started).toMatchObject({ ok: true, value: { bufferKey: BUFFER_KEY, view } });
+    answer = () => json(200, { view, bufferKey: BUFFER_KEY });
+    expect(await api.attach(SESSION_TOKEN)).toEqual({
+      ok: true,
+      value: { view, bufferKey: BUFFER_KEY },
+    });
+    answer = () => json(200, { view, bufferKey: 'short' });
+    expect(await api.attach(SESSION_TOKEN)).toMatchObject({ ok: false, code: 'unexpected' });
+  });
+
+  it('a suspended start has a tail grant or null, and no view', async () => {
+    const state = 'suspended_awaiting_reschedule';
+    for (const tail of [
+      null,
+      { sessionToken: SESSION_TOKEN, expiresAt },
+      { sessionToken: SESSION_TOKEN, expiresAt, bufferKey: BUFFER_KEY },
+    ]) {
+      const body = { state, tail };
+      expect(SessionStartRes.safeParse(body).success).toBe(true);
+      answer = () => json(200, body);
+      expect(await api.start(LOBBY_TOKEN, START)).toEqual({ ok: true, value: body });
+    }
+    for (const body of [
+      { state },
+      { state, tail: {} },
+      { state, tail: { sessionToken: 'x', expiresAt } },
+      { state, tail: { sessionToken: SESSION_TOKEN, expiresAt, bufferKey: 'short' } },
+      { sessionToken: SESSION_TOKEN, expiresAt, view: suspendedViewAt(NOW) },
+    ]) {
+      expect(SessionStartRes.safeParse(body).success, JSON.stringify(body)).toBe(false);
+      expect(isSessionStartRes(body), JSON.stringify(body)).toBe(false);
+    }
+  });
+
+  it('a finished view has its receipt and a running one has none', () => {
+    for (const [running, finished] of [
+      [viewAt(NOW), viewAt(NOW, { receipt: RECEIPT })],
+      [viewV2At(NOW), viewV2At(NOW, { receipt: RECEIPT })],
+    ] as const) {
+      for (const view of [running, finished, { ...finished, state: 'auto_submitted' as const }])
+        expect(isSessionAttachRes({ view }), view.state).toBe(true);
+      for (const bad of [
+        { ...running, receipt: RECEIPT },
+        { ...running, state: 'submitted' as const },
+        { ...running, state: 'auto_submitted' as const },
+      ]) {
+        expect(isSessionAttachRes({ view: bad }), bad.state).toBe(false);
+        expect(isAnyView(bad), bad.state).toBe(false);
+      }
+    }
+  });
+
+  it('a start is exactly one of its three shapes', () => {
+    const expiresAt = '2026-10-19T12:00:00.000Z';
+    const live = { sessionToken: SESSION_TOKEN, expiresAt, view: viewAt(NOW) };
+    const finished = { state: 'submitted', receipt: RECEIPT };
+    const suspended = { state: 'suspended_awaiting_reschedule', tail: null };
+    const grant = { sessionToken: SESSION_TOKEN, expiresAt };
+    for (const good of [live, finished, suspended, { ...suspended, tail: grant }])
+      expect(isSessionStartRes(good), JSON.stringify(good)).toBe(true);
+    for (const bad of [
+      { ...live, state: 'in_progress' },
+      { ...live, receipt: RECEIPT },
+      { ...live, tail: null },
+      { ...live, ...finished },
+      { ...live, ...suspended },
+      { ...finished, tail: null },
+      { ...finished, view: viewAt(NOW) },
+      { ...finished, ...grant },
+      { ...finished, bufferKey: BUFFER_KEY },
+      { ...suspended, receipt: RECEIPT },
+      { ...suspended, ...grant },
+      { ...suspended, bufferKey: BUFFER_KEY },
+    ])
+      expect(isSessionStartRes(bad), JSON.stringify(bad)).toBe(false);
+  });
+
+  it('attach accepts a suspended v1 and v2 view, without a stream, items, answers or receipt', () => {
+    const cases = [
+      [suspendedViewAt(NOW), viewAt(NOW), SessionAttachRes],
+      [suspendedViewV2At(NOW), viewV2At(NOW), SessionAttachResV2],
+    ] as const;
+    for (const [view, live, schema] of cases) {
+      expect(schema.safeParse({ view }).success).toBe(true);
+      expect(isSessionAttachRes({ view })).toBe(true);
+      expect(isSuspendedView(view)).toBe(true);
+      expect(isSuspendedView(live)).toBe(false);
+      expect(isAnyView(view)).toBe(false);
+      for (const extra of [
+        { streamId: STREAM_ID },
+        { items: live.items },
+        { answers: [] },
+        { receipt: RECEIPT },
+      ]) {
+        const bad = { view: { ...view, ...extra } };
+        expect(schema.safeParse(bad).success, JSON.stringify(extra)).toBe(false);
+        expect(isSessionAttachRes(bad), JSON.stringify(extra)).toBe(false);
+      }
+      // A live view keeps all three.
+      for (const key of ['streamId', 'items', 'answers'] as const) {
+        const bad = { view: { ...live, [key]: undefined } };
+        expect(schema.safeParse(bad).success, key).toBe(false);
+        expect(isSessionAttachRes(bad), key).toBe(false);
+      }
+    }
+  });
+
+  it('needs an item nonce, an ack stream and connectivity (the contract follows with the C4 merge, W2-4)', () => {
+    for (const [check, item] of [
+      [isServedItem, MCQ_ITEM],
+      [isServedItem, WRITTEN_ITEM],
+      [isServedItemV2, mcqItemV2(1)],
+      [isServedItemV2, writtenItemV2(3)],
+    ] as const) {
+      expect(check(item)).toBe(true);
+      expect(check({ ...item, nonce: undefined })).toBe(false);
+      expect(check({ ...item, nonce: 'short' })).toBe(false);
+    }
+    const ack = ackOf(1, NOW, NOW);
+    expect(isEventBatchAck(ack)).toBe(true);
+    expect(isEventBatchAck({ ...ack, state: 'suspended_awaiting_reschedule' })).toBe(true);
+    for (const bad of [
+      { ackStreamId: undefined },
+      { ackStreamId: 'x' },
+      { connectivity: undefined },
+      { connectivity: { creditedSeconds: -1, creditedResumes: 0 } },
+      { connectivity: { creditedSeconds: 0 } },
+    ])
+      expect(isEventBatchAck({ ...ack, ...bad }), JSON.stringify(bad)).toBe(false);
+    for (const view of [viewAt(NOW), viewV2At(NOW), suspendedViewAt(NOW), suspendedViewV2At(NOW)]) {
+      for (const connectivity of [
+        undefined,
+        {},
+        { ...connectivityOf(), policyId: '' },
+        { ...connectivityOf(), creditedSeconds: 1.5 },
+        { ...connectivityOf(), resumesMax: undefined },
+      ])
+        expect(isSessionAttachRes({ view: { ...view, connectivity } })).toBe(false);
+    }
   });
 });
 

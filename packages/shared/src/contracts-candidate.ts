@@ -175,7 +175,7 @@ export const ServedItem = z
     options: McqOptions.optional(),
     maxChars: z.int().min(1).max(10000).optional(),
     servedAt: Time,
-    nonce: ServeNonce.optional(), // M3a W1: required once the DO issues it
+    nonce: ServeNonce, // M3a A-11: every answer event of this position carries it back as `n`
   })
   .refine(
     (item) =>
@@ -200,7 +200,8 @@ const ViewConnectivity = z.strictObject({
 /**
  * A view field every state has except `suspended_awaiting_reschedule`, whose view omits it (`viewFitsState`) along
  * with the receipt: a suspended session was not submitted.
- * M3a W1 (C1) and W2 (C4): typed as required until the edge and the app branch on the state; then drop the cast.
+ * W2-5: typed as required, because `SessionView` is the type of a live or finished view; a suspended one has its own
+ * type (`SuspendedSessionView`), told apart by `state`.
  */
 const unlessSuspended = <S extends z.ZodType>(schema: S): S => schema.optional() as unknown as S;
 const viewFitsState = (view: {
@@ -227,7 +228,7 @@ export const SessionView = z
     serverNow: Time,
     startedAt: Time,
     deadlineAt: Time,
-    connectivity: ViewConnectivity.optional(), // M3a W1: required
+    connectivity: ViewConnectivity,
     streamId: unlessSuspended(Uuid),
     heartbeatSeconds: z.literal(10),
     pasteBlocked: z.boolean(),
@@ -295,9 +296,11 @@ export const SessionStartRes = z.union([
   z.strictObject({ state: z.literal('submitted'), receipt: Receipt }),
   SuspendedStart,
 ]);
-// M3a W2 (C4): the parsed type still says a live view only; the edge may already answer a suspended one.
 export const SessionAttachRes = z.strictObject({
-  view: SessionView as unknown as z.ZodType<SessionView, SessionView | SuspendedSessionView>,
+  view: SessionView as unknown as z.ZodType<
+    SessionView | SuspendedSessionView,
+    SessionView | SuspendedSessionView
+  >,
   bufferKey: BufferKey.optional(),
 });
 
@@ -372,7 +375,7 @@ export const ClientEvent = z.discriminatedUnion('kind', [
     d: z.int().min(0),
     i: StorableText(10000),
     len: z.int().min(0).optional(),
-    n: ServeNonce.optional(), // M3a W1: required (the item's serve nonce, A-11)
+    n: ServeNonce, // M3a A-11: the item's serve nonce
   }),
   z.strictObject({
     seq: Position,
@@ -380,7 +383,7 @@ export const ClientEvent = z.discriminatedUnion('kind', [
     kind: z.literal('answer.choice'),
     item: Position,
     option: OptionId.nullable(),
-    n: ServeNonce.optional(), // M3a W1: required (the item's serve nonce, A-11)
+    n: ServeNonce, // M3a A-11: the item's serve nonce
   }),
   ClientSignal,
   z.strictObject({ seq: Position, t: z.int().min(0), kind: z.literal('heartbeat') }),
@@ -464,9 +467,9 @@ export const EventBatchAck = z
     deadlineAt: Time,
     state: SessionState,
     refusedSeqs: z.array(Position).max(100).optional(),
-    ackStreamId: Uuid.optional(), // M3a W1: required (the stream `ackSeq` counts: the origin of a carry, A-13)
-    // M3a W1: required. The moved deadline is `deadlineAt`.
-    connectivity: z.strictObject({ creditedSeconds: Tally, creditedResumes: Tally }).optional(),
+    ackStreamId: Uuid, // M3a A-13: the stream `ackSeq` counts (the origin of a carry)
+    // M3a: the credit so far. The moved deadline is `deadlineAt`.
+    connectivity: z.strictObject({ creditedSeconds: Tally, creditedResumes: Tally }),
   })
   .refine(
     (ack) =>
@@ -838,7 +841,7 @@ export const ServedItemV2 = z
       .optional(),
     variantId: Uuid.optional(),
     servedAt: Time,
-    nonce: ServeNonce.optional(), // M3a W1: required once the DO issues it
+    nonce: ServeNonce, // M3a A-11: every answer event of this position carries it back as `n`
   })
   .refine(
     (item) =>
@@ -861,7 +864,7 @@ export const SessionViewV2 = z
     serverNow: Time,
     startedAt: Time,
     deadlineAt: Time,
-    connectivity: ViewConnectivity.optional(), // M3a W1: required
+    connectivity: ViewConnectivity,
     streamId: unlessSuspended(Uuid),
     heartbeatSeconds: z.literal(10),
     title: z.string().min(1).max(200),
@@ -939,11 +942,10 @@ export const SessionStartResV2 = z.union([
   z.strictObject({ state: z.literal('submitted'), receipt: Receipt }),
   SuspendedStart,
 ]);
-export type SessionStartResV2 = NotYetSuspended<z.infer<typeof SessionStartResV2>>;
-// M3a W2 (C4): as SessionAttachRes.
+export type SessionStartResV2 = z.infer<typeof SessionStartResV2>;
 export const SessionAttachResV2 = z.strictObject({
   view: SessionViewV2 as unknown as z.ZodType<
-    SessionViewV2,
+    SessionViewV2 | SuspendedSessionViewV2,
     SessionViewV2 | SuspendedSessionViewV2
   >,
   bufferKey: BufferKey.optional(),
@@ -1420,9 +1422,7 @@ export type NoticeRes = z.infer<typeof NoticeRes>;
 export type ConsentReq = z.infer<typeof ConsentReq>;
 export type PhotoRes = z.infer<typeof PhotoRes>;
 export type SessionStartReq = z.infer<typeof SessionStartReq>;
-/** M3a W2 (C4): the app's types leave the suspended member out until the app reads it; then drop this. */
-type NotYetSuspended<T> = Exclude<T, { state: 'suspended_awaiting_reschedule' }>;
-export type SessionStartRes = NotYetSuspended<z.infer<typeof SessionStartRes>>;
+export type SessionStartRes = z.infer<typeof SessionStartRes>;
 export type SessionAttachRes = z.infer<typeof SessionAttachRes>;
 export type EventBatchReq = z.infer<typeof EventBatchReq>;
 export type EventBatchAck = z.infer<typeof EventBatchAck>;

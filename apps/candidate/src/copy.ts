@@ -16,7 +16,12 @@ export const COPY = {
   resolving: {
     title: 'Opening your test',
     body: 'One moment while we check your link.',
+    /** M3a W2-8: answers kept on this device by an earlier page are sent before the test goes on. */
+    restoring: 'Saving the answers kept on this device. Keep this page open.',
   },
+
+  /** M3a W2-16: on the last screen of this page (the receipt, or on hold), about edits the edge did not take. */
+  unsaved: 'Some of your latest changes could not be saved.',
 
   unavailable: {
     title: 'This link cannot be used',
@@ -118,7 +123,8 @@ export const COPY = {
       'Answer on your own. Where you type an answer, the screen shows whether pasting text is allowed. Dropping text is turned off. Paste and drop attempts are recorded.',
       'We record your start photo, your answers and every edit, paste and drop attempts, when you leave this tab, when you leave full screen, and a regular signal that the page is still connected.',
       'We never record camera video, sound or your screen.',
-      'The timer starts when you press Start test and keeps running even if you lose your connection or close the page. Your answers are saved as you type.',
+      // M3a W2-14: the wording of the connectivity rule (policy conn-v1: 2 minutes, 3 times, 30 minutes).
+      'The timer starts when you press Start test. If your connection is lost or this page is closed for more than 2 minutes, your time is paused until you are back: up to 3 times, and up to 30 minutes in all. After that your test is put on hold and the recruiter will contact you. Your answers are saved as you type.',
       'When the time is up, your answers are submitted for you.',
       'The people who invited you see your answers and this record. To ask for your data to be deleted, contact the person who invited you.',
     ],
@@ -203,6 +209,21 @@ export const COPY = {
       thirtySeconds: '30 seconds left',
     },
     offline: OFFLINE_MESSAGE,
+    /** M3a §7, W2-10: this device cannot store the latest answers. */
+    keepOpen: 'Keep this page open',
+    /** W2-19: the same while this device is not saving. */
+    offlineNotSaving: 'Offline: keep this page open so your answers can be sent.',
+    /**
+     * M3a §7: the outage pause. `paused` only while the outage can still be given back, else `connectionLost` (W2-19);
+     * `savedHere` after either only while the device really is saving (W2-10).
+     */
+    paused: 'Connection lost. Your time is paused.',
+    connectionLost: 'Connection lost.',
+    savedHere: 'Your answers are saved on this device.',
+    reconnecting: 'Reconnecting and saving your answers…',
+    /** W2-15: an answer edit this device held is not in the answers shown. */
+    notRestored: 'Some of your latest changes could not be restored. Please check your answers.',
+    pausedFor: (n: number) => `Your time was paused for ${n} min`,
     backOnline: 'Back online. Your answers are being saved.',
     submit: 'Submit test',
     confirmTitle: 'Submit your test?',
@@ -213,6 +234,9 @@ export const COPY = {
     timeUp: 'Time is up. Your answers are being submitted.',
     submitOffline:
       'We could not reach the test service, so your test is not submitted yet. Your answers are kept on this device. Check your connection and try again.',
+    /** W2-19: the same while this device is not saving. */
+    submitOfflineNotSaving:
+      'We could not reach the test service, so your test is not submitted yet. Keep this page open, check your connection and try again.',
     fullscreen: 'Return to full screen',
 
     // M1 sections (R5-9, R5-20, R5-24, R5-59 e, R5-66). Neutral: a closed section is a matter of time or choice.
@@ -238,6 +262,12 @@ export const COPY = {
     finishCancel: 'Stay in this section',
     moving: 'Saving your answers and opening the next part of the test…',
     imageUnavailable: (alt: string) => `Image unavailable. Description: ${alt}`,
+  },
+
+  /** M3a §7: the session waits for the recruiter. A fact about the connection, never about the candidate (rule 2). */
+  suspended: {
+    title: 'Your test is on hold',
+    body: 'Your test is on hold because the connection was lost for too long. Your answers so far are kept. The recruiter will contact you to continue.',
   },
 
   submitted: {

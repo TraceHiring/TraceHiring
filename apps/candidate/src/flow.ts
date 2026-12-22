@@ -6,6 +6,8 @@
 // shown a phase). `wait_lobby`, `window_missed` and `reschedule_offer` show the `schedule` step, `lobby_open` the OTP
 // step (D1's path), `closed` the "ended" screen; a null schedule is D1's path unchanged. `manage` is the
 // "Can't make this time?" self-reschedule (every phase but `closed`), `rescheduled` its final screen.
+// M3a (specs/m3a-session-authority.md §7): `suspended` is where a start, a reload or the test itself ends when the
+// session waits for the recruiter; `resolving` with `restoring` carries what an earlier page kept on this device.
 import type {
   CandidateSchedule,
   InviteResolveRes,
@@ -24,7 +26,8 @@ export type UnavailableWhy =
 export type ErrorWhy = 'superseded' | 'invalid' | 'network' | 'step' | 'generic' | 'rate_limited';
 
 export type Step =
-  | { name: 'resolving' }
+  /** `restoring` (M3a W2-8): answers an earlier page kept on this device are being sent first. */
+  | { name: 'resolving'; restoring?: boolean }
   | { name: 'unavailable'; why: UnavailableWhy }
   | { name: 'otp'; title?: string; durationMinutes?: number }
   /** M2: a drive invitation before the lobby opens, or after its start window without a start. */
@@ -38,8 +41,22 @@ export type Step =
   | { name: 'consent' }
   | { name: 'photo' }
   | { name: 'rules'; photo: PhotoChoice }
-  | { name: 'test'; sessionToken: string; view: AnyView; offsetMs: number }
-  | { name: 'submitted'; receipt: Receipt }
+  /** `sentAtMono`: performance.now() when the view's start or attach was sent (W2-11). */
+  | {
+      name: 'test';
+      sessionToken: string;
+      view: AnyView;
+      offsetMs: number;
+      sentAtMono: number;
+      /** M3a: answer edits this device held that are not in the view. */
+      refused: number;
+    }
+  /**
+   * M3a (§7): the session waits for the recruiter. Nothing about an outcome (rule 2). `unsaved`, here and on the
+   * receipt: some of the latest changes on this device could not be delivered (W2-16).
+   */
+  | { name: 'suspended'; unsaved?: boolean }
+  | { name: 'submitted'; receipt: Receipt; unsaved?: boolean }
   /** `waitSeconds`: with `rate_limited`, how long "Try again" stays disabled (the edge's Retry-After). */
   | { name: 'error'; why: ErrorWhy; retry: boolean; waitSeconds?: number };
 
@@ -54,14 +71,23 @@ export interface FlowState {
 
 export type Action =
   | { type: 'resolving' }
+  | { type: 'restoring' }
+  | { type: 'suspended'; refused?: number }
   | { type: 'resolved'; res: InviteResolveRes }
   | { type: 'lobby'; lobbyToken: string; next: LobbyNext }
   | { type: 'adult' }
   | { type: 'blocked' }
   | { type: 'consented' }
   | { type: 'photo'; photo: PhotoChoice }
-  | { type: 'session'; sessionToken: string; view: AnyView; offsetMs: number }
-  | { type: 'receipt'; receipt: Receipt }
+  | {
+      type: 'session';
+      sessionToken: string;
+      view: AnyView;
+      offsetMs: number;
+      sentAtMono: number;
+      refused?: number;
+    }
+  | { type: 'receipt'; receipt: Receipt; refused?: number }
   | { type: 'manage' }
   | { type: 'rescheduled'; slotStartsAt: string }
   | { type: 'unavailable'; why: UnavailableWhy }
@@ -76,9 +102,11 @@ export const RESUME_PHOTO: PhotoChoice = { skippedReason: 'declined' };
 export const initialState = (boot: Boot): FlowState => {
   const lobbyToken = null;
   if (boot.origin === null) return { step: { name: 'unavailable', why: 'config' }, lobbyToken };
+  // W2-17: a damaged link opens nothing, not even a stored session.
+  if (boot.badLink) return { step: { name: 'unavailable', why: 'invalid' }, lobbyToken };
   if (boot.stored !== null || boot.linkToken !== null)
     return { step: { name: 'resolving' }, lobbyToken };
-  return { step: { name: 'unavailable', why: boot.badLink ? 'invalid' : 'no_link' }, lobbyToken };
+  return { step: { name: 'unavailable', why: 'no_link' }, lobbyToken };
 };
 
 const intro = (res: InviteResolveRes) => ({
@@ -139,12 +167,19 @@ const afterLogin = (next: LobbyNext): Step => {
   }
 };
 
+const unsavedOf = ({ refused = 0 }: { refused?: number }): { unsaved?: boolean } =>
+  refused > 0 ? { unsaved: true } : {};
+
 export const reducer = (state: FlowState, action: Action): FlowState => {
   // A blocked candidate stays blocked (rule 9): no later action can move past it.
   if (state.step.name === 'blocked') return state;
   switch (action.type) {
     case 'resolving':
       return { ...state, step: { name: 'resolving' } };
+    case 'restoring':
+      return { ...state, step: { name: 'resolving', restoring: true } };
+    case 'suspended':
+      return { lobbyToken: null, step: { name: 'suspended', ...unsavedOf(action) } };
     case 'resolved': {
       const schedule = scheduleOf(action.res);
       return {
@@ -187,10 +222,15 @@ export const reducer = (state: FlowState, action: Action): FlowState => {
           sessionToken: action.sessionToken,
           view: action.view,
           offsetMs: action.offsetMs,
+          sentAtMono: action.sentAtMono,
+          refused: action.refused ?? 0,
         },
       };
     case 'receipt':
-      return { lobbyToken: null, step: { name: 'submitted', receipt: action.receipt } };
+      return {
+        lobbyToken: null,
+        step: { name: 'submitted', receipt: action.receipt, ...unsavedOf(action) },
+      };
     case 'unavailable':
       return { lobbyToken: null, step: { name: 'unavailable', why: action.why } };
     case 'error':

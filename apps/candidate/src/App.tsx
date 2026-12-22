@@ -5,23 +5,42 @@
 // StrictMode double effect from attaching twice (two attaches would supersede each other).
 // M2 (specs/m2-scheduling-invites.md §6.5, §6.6): a drive invitation's schedule screens, "Can’t make this time?"
 // (every phase but `closed`, lead decision g) and the self-reschedule, whose portal token stays inside that screen.
-import type { Receipt } from '@trace/shared/contracts/candidate';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
-import { createApi, isOffline, type AnyView } from './api';
+// M3a (specs/m3a-session-authority.md §7): every way into the test goes through recovery, which first carries what an
+// earlier page left on this device; a suspended session shows its own screen; the device's store goes at the receipt.
+// W2-17 (rule 5): a link never opens another link's session. `App` watches the address bar and gives every link a
+// flow of its own; the flow before it is unmounted, which stops its requests and timers and keeps its store.
+import type { Receipt, SessionStartAnswer } from '@trace/shared/contracts/candidate';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
+import { createApi, isOffline } from './api';
 import styles from './App.module.css';
-import { EMPTY_BOOT, type Boot } from './boot';
+import { attachTimed, RECOVER_AGAIN_MS } from './attach';
+import { EMPTY_BOOT, linkHashOf, takeLink, type Boot } from './boot';
+import type { Attached } from './buffer/types';
 import { COPY } from './copy';
 import { initialState, offsetOf, reducer, type UnavailableWhy } from './flow';
 import { log } from './log';
 import { RescheduledStep, RescheduleStep } from './reschedule/RescheduleStep';
 import { ScheduleStep } from './schedule/ScheduleStep';
-import { clearSession, saveSession } from './session-store';
+import { createSessionBuffers } from './session-buffers';
+import { refusedOf, SESSION_DEPS, type SessionDeps } from './session-deps';
+import { clearSession, loadSession, saveSession, updateSession } from './session-store';
 import { AgeStep } from './steps/AgeStep';
 import { ConsentStep } from './steps/ConsentStep';
 import { BlockedStep, ErrorStep, ResolvingStep, UnavailableStep } from './steps/Message';
 import { OtpStep } from './steps/OtpStep';
-import { RulesStep } from './steps/RulesStep';
+import { RulesStep, type StartTimes } from './steps/RulesStep';
 import { SubmittedStep } from './steps/SubmittedStep';
+import { SuspendedStep } from './steps/SuspendedStep';
 import type { TestEnd } from './test/Test';
 import { ui } from './ui';
 import { APP_VERSION } from './version';
@@ -36,39 +55,174 @@ const RATE_LIMIT_MAX_WAIT_SECONDS = 60;
 const PhotoStep = lazy(() => import('./photo/PhotoStep'));
 const Test = lazy(() => import('./test/Test'));
 
-export function App({ boot = EMPTY_BOOT }: { boot?: Boot }) {
+interface AppProps {
+  boot?: Boot;
+  /** The encrypted buffer and recovery (M3a); tests pass fakes. */
+  deps?: SessionDeps;
+}
+
+export function App({ boot = EMPTY_BOOT, deps = SESSION_DEPS }: AppProps) {
+  /** What the running flow started from; `run` tells it from the one before. */
+  const [flow, setFlow] = useState({ boot, run: 0 });
+  /** The newest link taken from the address bar, by number: an older one still being compared gives way. */
+  const taken = useRef(0);
+  const stale = useRef(false);
+
+  const linkArrived = useEffectEvent(async () => {
+    const { linkToken } = takeLink();
+    if (linkToken === null || linkToken === flow.boot.linkToken) return;
+    taken.current += 1;
+    const mine = taken.current;
+    if (flow.boot.linkToken === null) {
+      // This page was reloaded without a link: its session knows which one it belongs to.
+      const known = loadSession()?.linkHash;
+      const same = known !== undefined && known === (await linkHashOf(linkToken));
+      if (same || taken.current !== mine) return;
+    }
+    const next: Boot = { ...flow.boot, linkToken, badLink: false, stored: null };
+    setFlow((f) => ({ boot: next, run: f.run + 1 }));
+  });
+  useEffect(() => {
+    const listener = () => void linkArrived();
+    globalThis.addEventListener('hashchange', listener);
+    return () => globalThis.removeEventListener('hashchange', listener);
+  }, []);
+
+  useEffect(() => {
+    if (stale.current) return;
+    stale.current = true;
+    void deps.deleteStaleStores(); // W2-12: only stores with nothing from the last 4 h
+  }, [deps]);
+
+  return <Flow key={flow.run} boot={flow.boot} deps={deps} />;
+}
+
+/** One link (or one stored session) from the first screen to the last. */
+function Flow({ boot, deps }: Required<AppProps>) {
   const [state, dispatch] = useReducer(reducer, boot, initialState);
   const api = useMemo(() => (boot.origin === null ? null : createApi(boot.origin)), [boot.origin]);
+  const buffers = useMemo(
+    () => (api === null ? null : createSessionBuffers(deps.openBuffer, api)),
+    [api, deps],
+  );
   const started = useRef(false);
+  const alive = useRef(false);
+  /** A kickoff is under way: two at once would attach twice, and the streams would supersede each other. */
+  const opening = useRef(false);
+  /** The hash of this flow's link, computed once. */
+  const linkHash = useRef<Promise<string | undefined> | null>(null);
   const { step, lobbyToken, schedule } = state;
 
-  /** From the link (or a stored session) to the first interactive step. */
-  const kickoff = useCallback(async () => {
-    if (api === null) return;
-    if (boot.stored !== null) {
-      const sentAt = Date.now();
-      const res = await api.attach(boot.stored.sessionToken);
-      const receivedAt = Date.now();
-      if (res.ok) {
-        const { view } = res.value;
-        saveSession({ sessionToken: boot.stored.sessionToken, streamId: view.streamId, view });
-        return dispatch({
-          type: 'session',
-          sessionToken: boot.stored.sessionToken,
-          view,
-          offsetMs: offsetOf(view.serverNow, sentAt, receivedAt),
+  const toReceipt = useCallback(
+    (receipt: Receipt, refused = 0) => {
+      void buffers?.wipe(); // W2-12
+      dispatch({ type: 'receipt', receipt, refused });
+    },
+    [buffers],
+  );
+  const toSuspended = useCallback(
+    (refused = 0) => {
+      buffers?.close();
+      dispatch({ type: 'suspended', refused });
+    },
+    [buffers],
+  );
+
+  /**
+   * From an answered start or attach to the next screen (M3a W2-8): what older streams still hold on this device is
+   * carried before anyone types. `attached` null: a tail grant, which learns the session by attaching (W2-12).
+   */
+  const enter = useCallback(
+    async (sessionToken: string, attached: Attached | null) => {
+      if (api === null || buffers === null) return;
+      const buffer = (sessionId: string) => buffers.open(sessionToken, sessionId);
+      const recover = (first: Attached | null) =>
+        deps.recover({
+          api,
+          sessionToken,
+          attached: first,
+          buffer,
+          memory: [],
+          mayRun: () => alive.current,
+          onCarrying: () => dispatch({ type: 'restoring' }),
         });
+      let out = await recover(attached);
+      // The session's clock may be running: it starts again by itself, never by a click.
+      while (alive.current && out.kind === 'end' && out.why === 'network') {
+        await new Promise((resolve) => setTimeout(resolve, RECOVER_AGAIN_MS));
+        if (alive.current) out = await recover(null);
       }
+      if (!alive.current) return;
+      if (out.kind === 'live') {
+        const { view, offsetMs, sentAtMono, refused } = out;
+        updateSession(sessionToken, view);
+        return dispatch({ type: 'session', sessionToken, view, offsetMs, sentAtMono, refused });
+      }
+      if (out.kind === 'receipt') {
+        // The store of a session that turns out finished goes too, whether or not recovery opened it.
+        if (attached !== null) buffer(attached.answer.view.sessionId);
+        return toReceipt(out.receipt, refusedOf(out));
+      }
+      // A tail grant is only given to a suspended session, so its carry can end no other way.
+      if (out.kind === 'suspended' || attached === null) return toSuspended(refusedOf(out));
+      buffers.close();
+      if (out.why === 'invalid') clearSession(sessionToken);
+      dispatch({ type: 'error', why: out.why });
+    },
+    [api, buffers, deps, toReceipt, toSuspended],
+  );
+
+  const hashOfLink = useCallback(() => {
+    linkHash.current ??=
+      boot.linkToken === null ? Promise.resolve(undefined) : linkHashOf(boot.linkToken);
+    return linkHash.current;
+  }, [boot.linkToken]);
+
+  const onStarted = useCallback(
+    async (answer: SessionStartAnswer, { sentAt, receivedAt, sentAtMono }: StartTimes) => {
+      const hash = await hashOfLink();
+      if (!alive.current) return; // another link has taken over: this answer is not for its candidate
+      if ('receipt' in answer) return toReceipt(answer.receipt);
+      if ('tail' in answer) {
+        if (answer.tail === null) return toSuspended();
+        return enter(answer.tail.sessionToken, null);
+      }
+      const { sessionToken, view, bufferKey } = answer;
+      // Before anything is carried, so a reload from here on finds the session.
+      saveSession({ sessionToken, streamId: view.streamId, view, linkHash: hash });
+      const offsetMs = offsetOf(view.serverNow, sentAt, receivedAt);
+      await enter(sessionToken, { answer: { view, bufferKey }, offsetMs, sentAtMono });
+    },
+    [enter, hashOfLink, toReceipt, toSuspended],
+  );
+
+  /** From the link (or a stored session) to the first interactive step. */
+  const open = useCallback(async () => {
+    if (api === null) return;
+    // A damaged link opens nothing, whoever's session this tab holds.
+    if (boot.badLink) return dispatch({ type: 'unavailable', why: 'invalid' });
+    let stored = loadSession();
+    if (stored !== null && boot.linkToken !== null) {
+      const hash = await hashOfLink();
+      if (hash === undefined || stored.linkHash !== hash) {
+        clearSession(stored.sessionToken); // W2-17: another link's session, or one of unknown link
+        stored = null;
+      }
+      if (!alive.current) return;
+    }
+    if (stored !== null) {
+      const { sessionToken } = stored;
+      const res = await attachTimed(api, sessionToken);
+      if (!alive.current) return;
+      if (res.ok) return enter(sessionToken, res.value);
       log.info('candidate.attach_refused', { status: res.status });
       if (res.code === 'superseded') return dispatch({ type: 'error', why: 'superseded' });
       if (isOffline(res) || res.status === 429)
         return dispatch({ type: 'error', why: 'network', retry: true });
       // The stored token no longer works (expired or invalid): forget it and use the link, if any.
-      clearSession();
+      clearSession(sessionToken);
     }
-    if (boot.linkToken === null) {
-      return dispatch({ type: 'unavailable', why: boot.badLink ? 'invalid' : 'no_link' });
-    }
+    if (boot.linkToken === null) return dispatch({ type: 'unavailable', why: 'no_link' });
     const res = await api.resolve(boot.linkToken);
     if (res.ok) return dispatch({ type: 'resolved', res: res.value });
     if (res.code === 'invalid_link' || res.code === 'bad_request')
@@ -87,7 +241,25 @@ export function App({ boot = EMPTY_BOOT }: { boot?: Boot }) {
       });
     }
     dispatch({ type: 'error', why: isOffline(res) ? 'network' : 'generic', retry: true });
-  }, [api, boot]);
+  }, [api, boot, enter, hashOfLink]);
+
+  const kickoff = useCallback(async () => {
+    if (opening.current) return;
+    opening.current = true;
+    try {
+      await open();
+    } finally {
+      opening.current = false;
+    }
+  }, [open]);
+
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      buffers?.close();
+    };
+  }, [buffers]);
 
   useEffect(() => {
     if (started.current) return;
@@ -100,33 +272,38 @@ export function App({ boot = EMPTY_BOOT }: { boot?: Boot }) {
     void kickoff();
   }, [kickoff]);
 
+  // A stored session's clock may be running, so after a failure to reach the edge the app also tries by itself.
+  useEffect(() => {
+    if (step.name !== 'error' || step.why !== 'network' || loadSession() === null) return;
+    const timer = setTimeout(() => void kickoff(), RECOVER_AGAIN_MS);
+    return () => clearTimeout(timer);
+  }, [step, kickoff]);
+
   const toUnavailable = useCallback(
     (why: UnavailableWhy) => dispatch({ type: 'unavailable', why }),
     [],
   );
   const toBlocked = useCallback(() => dispatch({ type: 'blocked' }), []);
   const toStepError = useCallback(() => dispatch({ type: 'error', why: 'step' }), []);
-  const toReceipt = useCallback((receipt: Receipt) => dispatch({ type: 'receipt', receipt }), []);
-  const toSession = useCallback(
-    (sessionToken: string, view: AnyView, offsetMs: number) =>
-      dispatch({ type: 'session', sessionToken, view, offsetMs }),
-    [],
-  );
   const toManage = useCallback(() => dispatch({ type: 'manage' }), []);
-  const testEnded = useCallback((why: TestEnd) => {
-    if (why === 'invalid') clearSession();
-    dispatch({ type: 'error', why });
-  }, []);
+  const testEnded = useCallback(
+    (why: TestEnd, sessionToken: string) => {
+      buffers?.close();
+      if (why === 'invalid') clearSession(sessionToken);
+      dispatch({ type: 'error', why, retry: why === 'network' });
+    },
+    [buffers],
+  );
 
   useEffect(() => {
     log.info('candidate.step', { step: step.name });
   }, [step.name]);
 
   const body = (() => {
-    if (api === null) return <UnavailableStep why="config" />;
+    if (api === null || buffers === null) return <UnavailableStep why="config" />;
     switch (step.name) {
       case 'resolving':
-        return <ResolvingStep />;
+        return <ResolvingStep restoring={step.restoring === true} />;
       case 'unavailable':
         return <UnavailableStep why={step.why} />;
       case 'blocked':
@@ -140,7 +317,9 @@ export function App({ boot = EMPTY_BOOT }: { boot?: Boot }) {
           />
         );
       case 'submitted':
-        return <SubmittedStep receipt={step.receipt} />;
+        return <SubmittedStep receipt={step.receipt} unsaved={step.unsaved} />;
+      case 'suspended':
+        return <SuspendedStep unsaved={step.unsaved} />;
       case 'rescheduled':
         return <RescheduledStep slotStartsAt={step.slotStartsAt} />;
       case 'schedule':
@@ -194,8 +373,13 @@ export function App({ boot = EMPTY_BOOT }: { boot?: Boot }) {
               sessionToken={step.sessionToken}
               view={step.view}
               offsetMs={step.offsetMs}
+              buffers={buffers}
+              sentAtMono={step.sentAtMono}
+              refused={step.refused}
+              recover={deps.recover}
+              onSuspended={toSuspended}
               onReceipt={toReceipt}
-              onEnd={testEnded}
+              onEnd={(why) => testEnded(why, step.sessionToken)}
             />
           </Suspense>
         );
@@ -241,8 +425,7 @@ export function App({ boot = EMPTY_BOOT }: { boot?: Boot }) {
             api={api}
             lobbyToken={lobbyToken}
             photo={step.photo}
-            onSession={toSession}
-            onReceipt={toReceipt}
+            onStarted={onStarted}
             onBlocked={toBlocked}
             onUnavailable={toUnavailable}
             onStepError={toStepError}

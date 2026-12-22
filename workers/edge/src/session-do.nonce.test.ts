@@ -1,11 +1,10 @@
-// AT-M3a-09, Wave 1 half (specs/m3a-session-authority.md A-11, §1.8 W1-1; E13): the serve nonce. One per position,
-// made at the first serve and the same on every later serve; an answer whose `n` is not its position's nonce is
-// acknowledged as refused and counted (context only, rule 3); an answer without `n` is still accepted until C4 makes
-// `n` required (W1-1; the "missing n -> 400" half and E12 land with C4); the raw nonce never reaches a mirror, a log
-// line or an R2 object, and the mirror carries its sha256.
+// AT-M3a-09 (specs/m3a-session-authority.md A-11, §1.8 W2-4; E12, E13): the serve nonce. One per position, made at the
+// first serve and the same on every later serve; an answer whose `n` is not its position's nonce is acknowledged as
+// refused and counted (context only, rule 3); an answer without `n` is a 400 that stores nothing of its batch; the raw
+// nonce never reaches a mirror, a log line or an R2 object, and the mirror carries its sha256.
 import { describe, expect, it } from 'vitest';
 import { sha256Hex } from './encoding.js';
-import { objectText } from './edge.test-helpers.js';
+import { objectText, serveNonce } from './edge.test-helpers.js';
 import type { ItemResult } from './session-core.js';
 import {
   AUTH,
@@ -13,6 +12,8 @@ import {
   counterNonces,
   makePackageV2,
   MCQ,
+  serveHttp,
+  sessionHarness,
   startCore,
   startCoreV2,
   SHORT,
@@ -30,7 +31,7 @@ const mismatches = (h: CoreHarness) =>
   h.kv.get<{ conn: { nonceMismatches: number } }>('meta')?.conn.nonceMismatches;
 const answerText = (h: CoreHarness) => h.kv.get<{ text: string }>(`ans:${WRITTEN}`)?.text;
 
-const edit = (seq: number, i: string, n?: string) => ({
+const edit = (seq: number, i: string, n: string) => ({
   seq,
   t: seq * 100,
   kind: 'answer.text' as const,
@@ -38,7 +39,7 @@ const edit = (seq: number, i: string, n?: string) => ({
   p: 0,
   d: 0,
   i,
-  ...(n === undefined ? {} : { n }),
+  n,
 });
 
 describe('the serve nonce (A-11)', () => {
@@ -74,19 +75,21 @@ describe('the serve nonce (A-11)', () => {
     expect(mismatches(h)).toBe(1);
   });
 
-  it('W1: an answer without n is accepted until C4', async () => {
-    const h = await coreHarness(undefined, counterNonces());
-    const { view } = await startCore(h);
-    nonceOf(await h.core.item(AUTH, WRITTEN));
-    h.clock.ms += 1000;
-    const out = await h.core.events(AUTH, {
+  it('E12: an answer without n is a 400, and nothing of its batch is stored', async () => {
+    const h = await sessionHarness();
+    const { token, view } = await h.startSession();
+    await serveHttp(h, token, [WRITTEN]);
+    // `undefined` is left out of the JSON body.
+    const bare = { ...edit(2, 'no nonce', serveNonce(WRITTEN)), n: undefined };
+    const batch = {
       streamId: view.streamId,
-      events: [edit(1, 'no nonce')],
-    });
-    expect(out).toMatchObject({ ok: true, ackSeq: 1 });
-    expect(out).not.toHaveProperty('refusedSeqs');
-    expect(answerText(h)).toBe('no nonce');
-    expect(mismatches(h)).toBe(0);
+      events: [edit(1, 'kept?', serveNonce(WRITTEN)), bare],
+    };
+    const res = await h.request('POST', '/v1/session/events', { token, json: batch });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'bad_request' });
+    const attached = await h.request('POST', '/v1/session/attach', { token });
+    expect(((await attached.json()) as { view: { answers: unknown[] } }).view.answers).toEqual([]);
   });
 
   it('never reaches a mirror, a log line or an R2 object; the mirror carries its sha256', async () => {

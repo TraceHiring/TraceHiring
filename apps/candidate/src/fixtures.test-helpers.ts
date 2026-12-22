@@ -1,14 +1,16 @@
 // Synthetic wire samples for the candidate tests (no PII: fixed fake ids, invented titles). Each one parses with its
 // zod contract (api.test.ts checks that), so a test that builds on them talks the edge's real shapes.
 import type {
-  EventBatchAck,
   NoticeRes,
   Receipt,
   ServedItem,
   ServedItemV2,
   SessionView,
   SessionViewV2,
+  SuspendedSessionView,
+  SuspendedSessionViewV2,
 } from '@trace/shared/contracts/candidate';
+import type { FullAck, Served } from './api';
 
 export const LINK_TOKEN = 'A'.repeat(22) + 'b'.repeat(21);
 /** A compact JWS shape (format only; nothing verifies it in the app). */
@@ -21,6 +23,19 @@ export const STREAM_ID_2 = '33333333-3333-4333-8333-333333333333';
 export const SECTION_ID = '44444444-4444-4444-8444-444444444444';
 export const NOTICE_ID = '55555555-5555-4555-8555-555555555555';
 export const SHA = 'a'.repeat(64);
+/** A buffer key's shape (43 base64url characters); not a real key. */
+export const BUFFER_KEY = 'k'.repeat(43);
+/** The serve nonce of a position (M3a A-11): 22 base64url characters. */
+export const nonceOf = (position: number): string => `n${position}`.padEnd(22, '_');
+
+/** What a view says about connectivity (M3a §5), with nothing credited yet. */
+export const connectivityOf = (creditedSeconds = 0, creditedResumes = 0) => ({
+  policyId: 'conn-v1',
+  creditedSeconds,
+  creditedResumes,
+  creditMaxSeconds: 1800,
+  resumesMax: 3,
+});
 
 export const RECEIPT: Receipt = { receiptRef: 'ABCD2345', submittedAt: '2026-10-19T10:30:00.000Z' };
 
@@ -39,12 +54,15 @@ export const viewAt = (
     durationMs = 30 * 60_000,
     streamId = STREAM_ID,
     answers = [],
+    creditedSeconds = 0,
     receipt,
   }: {
     startedAgoMs?: number;
     durationMs?: number;
     streamId?: string;
     answers?: SessionView['answers'];
+    /** M3a: time given back; it is added to the deadline too. */
+    creditedSeconds?: number;
     receipt?: Receipt;
   } = {},
 ): SessionView => ({
@@ -52,7 +70,8 @@ export const viewAt = (
   state: receipt === undefined ? 'in_progress' : 'submitted',
   serverNow: new Date(nowMs).toISOString(),
   startedAt: new Date(nowMs - startedAgoMs).toISOString(),
-  deadlineAt: new Date(nowMs - startedAgoMs + durationMs).toISOString(),
+  deadlineAt: new Date(nowMs - startedAgoMs + durationMs + creditedSeconds * 1000).toISOString(),
+  connectivity: connectivityOf(creditedSeconds, creditedSeconds > 0 ? 1 : 0),
   streamId,
   heartbeatSeconds: 10,
   pasteBlocked: true,
@@ -66,7 +85,19 @@ export const viewAt = (
   ...(receipt === undefined ? {} : { receipt }),
 });
 
-export const MCQ_ITEM: ServedItem = {
+/** What attach answers on a suspended session: no stream, items, answers or receipt (M3a §3.4). */
+const suspendedOf = (view: SessionView | SessionViewV2): unknown => ({
+  ...view,
+  state: 'suspended_awaiting_reschedule',
+  streamId: undefined,
+  items: undefined,
+  answers: undefined,
+  receipt: undefined,
+});
+export const suspendedViewAt = (nowMs: number): SuspendedSessionView =>
+  JSON.parse(JSON.stringify(suspendedOf(viewAt(nowMs)))) as SuspendedSessionView;
+
+export const MCQ_ITEM: Served<ServedItem> = {
   position: 1,
   kind: 'mcq',
   sectionId: SECTION_ID,
@@ -76,19 +107,36 @@ export const MCQ_ITEM: ServedItem = {
     { id: 'b', label: 'Four' },
   ],
   servedAt: '2026-10-19T10:00:00.000Z',
+  nonce: nonceOf(1),
 };
 
-export const WRITTEN_ITEM: ServedItem = {
+export const WRITTEN_ITEM: Served<ServedItem> = {
   position: 2,
   kind: 'written',
   sectionId: SECTION_ID,
   prompt: 'Describe a queue in one paragraph.',
   maxChars: 2000,
   servedAt: '2026-10-19T10:00:00.000Z',
+  nonce: nonceOf(2),
 };
 
-export const ackOf = (ackSeq: number, nowMs: number, deadlineMs: number): EventBatchAck => ({
+/** The fields M3a adds to every ack. */
+export const ackFields = (streamId = STREAM_ID, creditedSeconds = 0) => ({
+  ackStreamId: streamId,
+  connectivity: { creditedSeconds, creditedResumes: creditedSeconds > 0 ? 1 : 0 },
+});
+
+export const ackOf = (
+  ackSeq: number,
+  nowMs: number,
+  deadlineMs: number,
+  {
+    streamId = STREAM_ID,
+    creditedSeconds = 0,
+  }: { streamId?: string; creditedSeconds?: number } = {},
+): FullAck => ({
   ackSeq,
+  ...ackFields(streamId, creditedSeconds),
   serverNow: new Date(nowMs).toISOString(),
   deadlineAt: new Date(deadlineMs).toISOString(),
   state: 'in_progress',
@@ -139,6 +187,7 @@ export const viewV2At = (
     slots = sections.map(() => 2),
     served = [],
     answers = [],
+    creditedSeconds = 0,
     receipt,
   }: {
     startedAgoMs?: number;
@@ -149,6 +198,7 @@ export const viewV2At = (
     /** Positions the DO has served (their `servedAt` is set). */
     served?: number[];
     answers?: SessionViewV2['answers'];
+    creditedSeconds?: number;
     receipt?: Receipt;
   } = {},
 ): SessionViewV2 => {
@@ -171,7 +221,8 @@ export const viewV2At = (
     state: receipt === undefined ? 'in_progress' : 'submitted',
     serverNow: new Date(nowMs).toISOString(),
     startedAt: new Date(nowMs - startedAgoMs).toISOString(),
-    deadlineAt: new Date(nowMs - startedAgoMs + durationMs).toISOString(),
+    deadlineAt: new Date(nowMs - startedAgoMs + durationMs + creditedSeconds * 1000).toISOString(),
+    connectivity: connectivityOf(creditedSeconds, creditedSeconds > 0 ? 1 : 0),
     streamId,
     heartbeatSeconds: 10,
     title: 'Synthetic sectioned test',
@@ -182,8 +233,11 @@ export const viewV2At = (
   };
 };
 
+export const suspendedViewV2At = (nowMs: number): SuspendedSessionViewV2 =>
+  JSON.parse(JSON.stringify(suspendedOf(viewV2At(nowMs)))) as SuspendedSessionViewV2;
+
 /** A served v2 MCQ item; its options are in served order (c, a, b), never sorted. */
-export const mcqItemV2 = (position: number, sectionId = SECTION_ID): ServedItemV2 => ({
+export const mcqItemV2 = (position: number, sectionId = SECTION_ID): Served<ServedItemV2> => ({
   position,
   kind: 'mcq',
   sectionId,
@@ -195,15 +249,20 @@ export const mcqItemV2 = (position: number, sectionId = SECTION_ID): ServedItemV
   ],
   variantId: '99999999-9999-4999-8999-999999999999',
   servedAt: '2026-10-19T10:00:00.000Z',
+  nonce: nonceOf(position),
 });
 
-export const writtenItemV2 = (position: number, sectionId = SECTION_ID_2): ServedItemV2 => ({
+export const writtenItemV2 = (
+  position: number,
+  sectionId = SECTION_ID_2,
+): Served<ServedItemV2> => ({
   position,
   kind: 'written',
   sectionId,
   prompt: `Synthetic written question ${position}`,
   maxChars: 2000,
   servedAt: '2026-10-19T10:00:00.000Z',
+  nonce: nonceOf(position),
 });
 
 /** The 8-byte PNG signature plus a few bytes: enough for the app, which never decodes the image. */

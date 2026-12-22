@@ -188,7 +188,7 @@ const leafFields = (stored: StoredSessionEvent) => {
     fields: {
       ...at,
       ...fields,
-      ...(n === undefined ? {} : { nSha256: sha256HexSync(n) }),
+      nSha256: sha256HexSync(n),
       ...(refused === undefined ? {} : { refused }),
     },
   };
@@ -206,7 +206,8 @@ const lineLeaf = (line: EvidenceEventLine): string => sha256HexSync(canonicalJso
  * - A signal or heartbeat: the hash of its `events.ndjson` line's canonical JSON, so the file alone recomputes it.
  *   That line has no `seq`, so the leaf does not attest it; `gseq` keeps the order.
  * - An answer or a finish, which has no line: all of it, with `seq` and, on a refused answer, `refused: true`. The
- *   serve nonce `n` is named by `nSha256` only (SEC-11). An answer without one has no `nSha256`.
+ *   serve nonce `n` is named by `nSha256` only (SEC-11). An answer without one throws: no batch carries one (W2-4), and
+ *   the answers a session stored before M3a are not attested (W1-18).
  */
 export const eventLeaf = (stored: StoredSessionEvent): string => {
   const { line, fields } = leafFields(stored);

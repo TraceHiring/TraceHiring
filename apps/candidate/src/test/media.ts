@@ -4,6 +4,7 @@
 // storage: the URL lives in component state only and goes with the screen. A 404 or bad media shows one neutral line
 // with the item's alt text; a network failure, 429 or 503 is retried first (R5-68 c). Nothing here logs.
 import { ITEM_IMAGE_TYPES, type CandidateApi } from '../api';
+import { retryAfterMs } from '../buffer/retry-after';
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
@@ -44,9 +45,8 @@ const sha256Hex = async (bytes: Uint8Array): Promise<string> => {
 export const IMAGE_RETRY = {
   /** Requests per image before "Try again" shows (the first one included). */
   tries: 4,
-  /** Waits between tries; a 429's Retry-After wins (capped). */
+  /** Waits between tries; a 429's Retry-After wins (1 to 60 s). */
   backoffMs: [1_000, 2_000, 4_000],
-  maxRetryAfterMs: 60_000,
 } as const;
 
 /** One image's outcome: shown, final (404 or bad media: the line), or failed for now (the line with "Try again"). */
@@ -71,7 +71,7 @@ const attempt = async (
         ? { kind: 'retry' }
         : {
             kind: 'retry',
-            waitMs: Math.min(res.retryAfterSeconds * 1_000, IMAGE_RETRY.maxRetryAfterMs),
+            waitMs: retryAfterMs(res.retryAfterSeconds),
           };
     }
     return { kind: 'failed' };

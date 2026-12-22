@@ -13,11 +13,18 @@ const formatTime = (iso: string): string => {
   }
 };
 
-export function SubmittedStep({ receipt }: { receipt: Receipt }) {
+interface Props {
+  receipt: Receipt;
+  /** M3a W2-16: this device held changes that could not be delivered. */
+  unsaved?: boolean | undefined;
+}
+
+export function SubmittedStep({ receipt, unsaved = false }: Props) {
   return (
     <section>
       <StepHeading>{COPY.submitted.title}</StepHeading>
       <p className={ui.text}>{COPY.submitted.body}</p>
+      {unsaved ? <p className={ui.text}>{COPY.unsaved}</p> : null}
       <dl>
         <dt className={ui.label}>{COPY.submitted.receiptLabel}</dt>
         <dd className={ui.receipt} data-testid="receipt-ref">

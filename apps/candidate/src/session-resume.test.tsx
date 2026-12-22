@@ -6,7 +6,7 @@
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
-import { readBoot, type Boot } from './boot';
+import { linkHashOf, readBoot, type Boot } from './boot';
 import { COPY, receiptLabel } from './copy';
 import {
   buttonByText,
@@ -20,6 +20,7 @@ import {
   type Mounted,
 } from './dom.test-helpers';
 import {
+  ackFields,
   json,
   MCQ_ITEM,
   RECEIPT,
@@ -29,7 +30,7 @@ import {
   viewAt,
   WRITTEN_ITEM,
 } from './fixtures.test-helpers';
-import { loadSession, SESSION_KEY } from './session-store';
+import { loadSession, saveSession, SESSION_KEY } from './session-store';
 
 const ORIGIN = 'https://trace-edge-staging.example-sub.workers.dev';
 const DURATION_MS = 30 * 60_000;
@@ -86,6 +87,7 @@ describe('AT-D36 reload', () => {
       'POST /v1/session/events': (req) =>
         json(200, {
           ackSeq: (req.body as { events: { seq: number }[] }).events.at(-1)?.seq ?? 0,
+          ...ackFields(STREAM_ID_2),
           serverNow: new Date().toISOString(),
           deadlineAt: attached.deadlineAt,
           state: 'in_progress',
@@ -167,6 +169,15 @@ describe('AT-D36 reload', () => {
       'POST /v1/session/attach': () => json(200, { view: attached }),
       'GET /v1/session/items/:pos': (req) =>
         json(200, req.path.endsWith('/1') ? MCQ_ITEM : WRITTEN_ITEM),
+      // W2-13: a stream starts with a heartbeat, so the submit flushes one batch first.
+      'POST /v1/session/events': (req) =>
+        json(200, {
+          ackSeq: (req.body as { events: { seq: number }[] }).events.at(-1)?.seq ?? 0,
+          ...ackFields(STREAM_ID_2),
+          serverNow: new Date().toISOString(),
+          deadlineAt: attached.deadlineAt,
+          state: 'in_progress',
+        }),
       'POST /v1/session/submit': () => json(200, RECEIPT),
     });
     app = await mount(<App boot={bootFromStorage()} />);
@@ -209,12 +220,16 @@ describe('AT-D36 reload', () => {
   });
 
   it('an expired stored token is forgotten and the link is used instead', async () => {
-    storeSession(Date.now());
+    // The session of this very link (W2-17); another link's would not even be attached.
+    const linkToken = 'A'.repeat(43);
+    const view = storeSession(Date.now());
+    const linkHash = await linkHashOf(linkToken);
+    saveSession({ sessionToken: SESSION_TOKEN, streamId: STREAM_ID, view, linkHash });
     const edge = mockFetch({
       'POST /v1/session/attach': () => json(401, { error: 'token_expired' }),
       'POST /v1/invite/resolve': () => json(200, { state: 'started' }),
     });
-    app = await mount(<App boot={{ ...bootFromStorage(), linkToken: 'A'.repeat(43) }} />);
+    app = await mount(<App boot={{ ...bootFromStorage(), linkToken }} />);
     const { container } = app;
     await waitFor(() => h1Text(container) === COPY.otp.title, 'otp');
     expect(edge.paths()).toEqual(['POST /v1/session/attach', 'POST /v1/invite/resolve']);

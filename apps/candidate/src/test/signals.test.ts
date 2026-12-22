@@ -6,6 +6,7 @@
 // the pasted, dropped or typed text, clipboard content or file names.
 import { ClientSignal } from '@trace/shared/contracts/candidate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ackFields, nonceOf } from '../fixtures.test-helpers';
 import { createOutbox, type SignalBody } from './outbox';
 import { installSignals, SIGNALS, type Signals } from './signals';
 
@@ -232,6 +233,7 @@ describe('untrusted input', () => {
               serverNow: new Date().toISOString(),
               deadlineAt: new Date(Date.now() + 600_000).toISOString(),
               state: 'in_progress',
+              ...ackFields(),
             },
           };
         },
@@ -249,6 +251,7 @@ describe('untrusted input', () => {
         ack: () => undefined,
         end: () => undefined,
       },
+      buffer: { sync: async () => undefined },
     });
     signals.dispose();
     signals = installSignals({
@@ -259,7 +262,7 @@ describe('untrusted input', () => {
     });
     const el = textarea();
     // The page's own handler turns the input into an edit (as React's onChange does, after the capture listener).
-    el.addEventListener('input', () => outbox.text(2, 'injected text', 10_000));
+    el.addEventListener('input', () => outbox.text(2, 'injected text', 10_000, nonceOf(2)));
     el.dispatchEvent(new Event('input', { bubbles: true }));
     await vi.advanceTimersByTimeAsync(2_000);
     const events = sent.flatMap((b) => b.events);

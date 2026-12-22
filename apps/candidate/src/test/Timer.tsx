@@ -10,13 +10,18 @@ import styles from './Test.module.css';
 interface Props {
   deadlineAtMs: number;
   offsetMs: number;
+  /** M3a (W2-11): the server time the clock stands at while the test is paused; it neither ends nor speaks then. */
+  standsAtMs: number | null;
   onExpire(): void;
 }
 
-export function Timer({ deadlineAtMs, offsetMs, onExpire }: Props) {
+export function Timer({ deadlineAtMs, offsetMs, standsAtMs, onExpire }: Props) {
   const now = useNow();
-  const left = remainingMs(deadlineAtMs, offsetMs, now);
-  const expired = left <= 0;
+  const stands = standsAtMs !== null;
+  const left = stands
+    ? Math.max(0, deadlineAtMs - standsAtMs)
+    : remainingMs(deadlineAtMs, offsetMs, now);
+  const expired = !stands && left <= 0;
   const expire = useEffectEvent(() => onExpire());
   useEffect(() => {
     if (expired) expire();
@@ -29,7 +34,7 @@ export function Timer({ deadlineAtMs, offsetMs, onExpire }: Props) {
         {formatRemaining(left)}
       </span>
       <span className={ui.srOnly} aria-live="polite">
-        {announcementFor(left)}
+        {stands ? '' : announcementFor(left)}
       </span>
     </div>
   );

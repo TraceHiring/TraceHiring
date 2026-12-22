@@ -1,0 +1,124 @@
+// The seam between the encrypted buffer (`buffer/**`) and the screens (specs/m3a-session-authority.md A-12, A-13, §7,
+// W2-2, W2-6 to W2-13). The outbox hands every unacknowledged event of its stream to a SessionBuffer; `recover` delivers
+// what older streams still hold before anyone types again. Types only.
+import type {
+  ClientEvent,
+  EventBatchAck,
+  EventBatchReq,
+  Receipt,
+  SessionAttachAnswer,
+  SessionView,
+  SessionViewV2,
+  SuspendedSessionView,
+  SuspendedSessionViewV2,
+} from '@trace/shared/contracts/candidate';
+import type { ApiResult } from '../api';
+
+/** The part of the client this folder uses. `CandidateApi` satisfies it. */
+export interface BufferApi {
+  attach(sessionToken: string): Promise<ApiResult<SessionAttachAnswer>>;
+  events(sessionToken: string, batch: EventBatchReq): Promise<ApiResult<EventBatchAck>>;
+  /** Posts this device's key; the answer is the key the session uses (another device's may have won, E25). */
+  bufferKey(sessionToken: string, body: { key: string }): Promise<ApiResult<{ key: string }>>;
+}
+
+/** The unacknowledged events of one stream, contiguous, in `seq` order. */
+export interface StreamTail {
+  streamId: string;
+  events: readonly ClientEvent[];
+}
+
+/**
+ * `waiting`: no confirmed key yet. `saving`: every unacknowledged event is stored. `full`: a cap is reached, newer events
+ * are in memory only. `off`: this browser refuses storage. The screen shows "Keep this page open" for the last two.
+ */
+export type BufferStatus = 'waiting' | 'saving' | 'full' | 'off';
+
+/** One session's encrypted store on this device. No method throws or rejects. */
+export interface SessionBuffer {
+  readonly sessionId: string;
+  status(): BufferStatus;
+  /** Calls back on every change of status; returns the unsubscribe function. */
+  onStatus(listener: (status: BufferStatus) => void): () => void;
+  /**
+   * The key from a start or attach answer. Absent: generates one, posts it, retries while offline, and adopts the answer.
+   * Returns at once; typing never waits for it (W2-10).
+   */
+  useKey(bufferKey: string | undefined): void;
+  /**
+   * Makes the stored copy of a stream equal to `events`, which are all its unacknowledged events: stores new ones, replaces
+   * changed ones, deletes the rest. Resolves when that is durable, or at once when the buffer is not saving. Calls run in
+   * order. An event object never changes once passed; a changed event is a new object.
+   */
+  sync(tail: StreamTail): Promise<void>;
+  /**
+   * Every stored stream, oldest first, each up to its first gap or unreadable record. Waits for a key given by useKey.
+   * Null: the store exists but could not be read now (slow or failing), which is not the same as empty (W2-16). A browser
+   * that refuses storage outright has nothing stored: an empty list.
+   */
+  stored(): Promise<StreamTail[] | null>;
+  dropStream(streamId: string): Promise<void>;
+  /** Deletes the session's store (receipt, finished attach) and stops storing. */
+  wipe(): Promise<void>;
+  /** Stops the key retry and storing, and keeps the store (the page was superseded or unmounted). */
+  close(): void;
+}
+
+export interface OpenBufferDeps {
+  api: Pick<BufferApi, 'bufferKey'>;
+  sessionToken: string;
+  sessionId: string;
+}
+/** `openBuffer` in `buffer/session-buffer.ts`. */
+export type OpenBuffer = (deps: OpenBufferDeps) => SessionBuffer;
+/** `deleteStaleStores` in `buffer/session-buffer.ts`: on app load, stores with no record from the last 4 h. */
+export type DeleteStaleStores = () => Promise<void>;
+
+/** An attach answer with the times the caller needs: the server clock offset and when the request was sent. */
+export interface Attached {
+  answer: SessionAttachAnswer;
+  /** `serverNow - midpoint(send, receive)`, as `offsetOf` in flow.ts. */
+  offsetMs: number;
+  /** performance.now() when the attach was sent: the stream's first `tMaxAcked` (W2-11). */
+  sentAtMono: number;
+}
+
+export interface RecoverDeps {
+  api: Pick<BufferApi, 'attach' | 'events'>;
+  sessionToken: string;
+  /** An attach the caller already made (a reload), or null to attach first. */
+  attached: Attached | null;
+  /** The session's buffer, once its id is known; the same buffer the outbox uses. It is given the answer's key. */
+  buffer: (sessionId: string) => SessionBuffer;
+  /** The open page's unacknowledged events, carried even if the device could not store them. They win over stored ones. */
+  memory: readonly StreamTail[];
+  /** False once the screen is gone: recovery then stops without a result that matters. */
+  mayRun: () => boolean;
+  /** The first time there is something to carry. */
+  onCarrying?: () => void;
+}
+
+export type Recovered =
+  /** Everything deliverable is delivered; show this view's answers and open its stream. */
+  | {
+      kind: 'live';
+      view: SessionView | SessionViewV2;
+      offsetMs: number;
+      sentAtMono: number;
+      /**
+       * Answer edits this device held that are not in this view: refused by the edge, or dropped because it can take them
+       * no more. Above 0 the page asks the candidate to check their answers (W2-16).
+       */
+      refused: number;
+    }
+  /** `refused` as above: edits this device held that the edge refused or can no longer take. */
+  | {
+      kind: 'suspended';
+      view: SuspendedSessionView | SuspendedSessionViewV2;
+      refused: number;
+    }
+  | { kind: 'receipt'; receipt: Receipt; refused: number }
+  | { kind: 'end'; why: 'superseded' | 'invalid' | 'network' };
+
+/** `recover` in `buffer/recover.ts` (W2-8). It retries the network, 503 and 429 for as long as `mayRun` allows. */
+export type Recover = (deps: RecoverDeps) => Promise<Recovered>;

@@ -82,6 +82,19 @@ const MEDIA_PATH = `item-media/${'00000000-0000-4000-8000-000000000777'}/${HEX}.
 const LINK = 'L'.repeat(43);
 const FAKE_JWS = ['hdr', 'body', 'sig'].join('.'); // not a real token: three fake parts
 const NONCE = 'n'.repeat(22);
+/** The pinned policy and the credit so far, as every view carries them (M3a §5). */
+const connectivity = {
+  policyId: 'conn-v1',
+  creditedSeconds: 0,
+  creditedResumes: 0,
+  creditMaxSeconds: 1800,
+  resumesMax: 3,
+};
+/** What every events ack carries since M3a (§5, A-13). */
+const ACK_M3A = {
+  ackStreamId: '00000000-0000-4000-8000-0000000000a1',
+  connectivity: { creditedSeconds: 0, creditedResumes: 0 },
+};
 
 const ok = (schema: z.ZodType, value: unknown) => schema.safeParse(value).success;
 
@@ -205,6 +218,7 @@ const view = {
   serverNow: T0,
   startedAt: T0,
   deadlineAt: T1,
+  connectivity,
   streamId: id(31),
   heartbeatSeconds: 10,
   pasteBlocked: true,
@@ -285,6 +299,7 @@ describe('session start, attach, view and items', () => {
         { id: 'b', label: 'Second' },
       ],
       servedAt: T0,
+      nonce: NONCE,
     };
     const written = {
       position: 2,
@@ -293,6 +308,7 @@ describe('session start, attach, view and items', () => {
       prompt: 'Explain',
       maxChars: 2000,
       servedAt: T0,
+      nonce: NONCE,
     };
     expect(ServedItem.parse(mcq)).toEqual(mcq);
     expect(ServedItem.parse(written)).toEqual(written);
@@ -309,10 +325,19 @@ describe('session start, attach, view and items', () => {
 describe('ClientEvent and batches', () => {
   const env = { seq: 1, t: 1500 };
   const events = {
-    'answer.text': { ...env, kind: 'answer.text', item: 2, p: 0, d: 0, i: 'Hello' },
-    'answer.text+len': { ...env, kind: 'answer.text', item: 2, p: 5, d: 1, i: '', len: 4 },
-    'answer.choice': { ...env, kind: 'answer.choice', item: 1, option: 'a' },
-    'answer.choice cleared': { ...env, kind: 'answer.choice', item: 1, option: null },
+    'answer.text': { ...env, kind: 'answer.text', item: 2, p: 0, d: 0, i: 'Hello', n: NONCE },
+    'answer.text+len': {
+      ...env,
+      kind: 'answer.text',
+      item: 2,
+      p: 5,
+      d: 1,
+      i: '',
+      len: 4,
+      n: NONCE,
+    },
+    'answer.choice': { ...env, kind: 'answer.choice', item: 1, option: 'a', n: NONCE },
+    'answer.choice cleared': { ...env, kind: 'answer.choice', item: 1, option: null, n: NONCE },
     paste: { ...env, kind: 'signal', sig: 'paste', item: 2, len: 120 },
     'paste outside an item': { ...env, kind: 'signal', sig: 'paste', item: null, len: 0 },
     drop: { ...env, kind: 'signal', sig: 'drop', item: 2, len: 10, dt: 'files' },
@@ -391,7 +416,13 @@ describe('ClientEvent and batches', () => {
     expect(ok(EventBatchReq, { ...batch(1), streamId: 'x' })).toBe(false);
   });
   it('EventBatchAck and SubmitReq', () => {
-    const ack = { ackSeq: 12, serverNow: T0, deadlineAt: T1, state: 'in_progress' };
+    const ack = {
+      ackSeq: 12,
+      serverNow: T0,
+      deadlineAt: T1,
+      state: 'in_progress',
+      ...ACK_M3A,
+    };
     expect(EventBatchAck.parse(ack)).toEqual(ack);
     expect(ok(EventBatchAck, { ...ack, state: 'auto_submitted' })).toBe(true);
     expect(ok(EventBatchAck, { ...ack, ackSeq: -1 })).toBe(false);
@@ -1075,7 +1106,9 @@ describe('exported types', () => {
     expectTypeOf<Candidate.EventBatchReq>().toHaveProperty('events').toEqualTypeOf<ClientEvent[]>();
     expectTypeOf<Candidate.SessionGrantRpcOut>().toHaveProperty('resume').toEqualTypeOf<boolean>();
     expectTypeOf<Candidate.SessionStartRes>().toMatchTypeOf<
-      { sessionToken: string } | { state: 'submitted' }
+      | { sessionToken: string }
+      | { state: 'submitted' }
+      | { state: 'suspended_awaiting_reschedule'; tail: object | null }
     >();
   });
 });
@@ -1160,7 +1193,16 @@ describe('candidate text is storable (no NUL, no lone surrogate)', () => {
   });
 
   it('an answer.text edit event with such text is refused', () => {
-    const event = (i: string) => ({ seq: 1, t: 0, kind: 'answer.text', item: 1, p: 0, d: 0, i });
+    const event = (i: string) => ({
+      seq: 1,
+      t: 0,
+      kind: 'answer.text',
+      item: 1,
+      p: 0,
+      d: 0,
+      i,
+      n: NONCE,
+    });
     expect(Candidate.ClientEvent.safeParse(event('ok')).success).toBe(true);
     for (const s of BAD) expect(Candidate.ClientEvent.safeParse(event(s)).success).toBe(false);
   });
@@ -1209,7 +1251,13 @@ describe('M1 client events and ack (R5-20)', () => {
     const line = { gseq: 1, streamId: id(31), t: 0, tServer: T1, kind: 'section.finish' };
     expect(ok(EvidenceEventLine, { ...line, sectionId: id(20) })).toBe(false);
   });
-  const ack = { ackSeq: 12, serverNow: T0, deadlineAt: T1, state: 'in_progress' };
+  const ack = {
+    ackSeq: 12,
+    serverNow: T0,
+    deadlineAt: T1,
+    state: 'in_progress',
+    ...ACK_M3A,
+  };
   it('the ack may list refusedSeqs: acknowledged, never applied', () => {
     expect(EventBatchAck.parse(ack)).toEqual(ack);
     const refused = { ...ack, refusedSeqs: [11, 12] };
@@ -1538,6 +1586,7 @@ const servedV2 = {
   media: [{ hash: HEX, alt: 'A chart' }],
   variantId: id(3001),
   servedAt: T0,
+  nonce: NONCE,
 };
 const sectionViewA = {
   id: sectionA,
@@ -1564,6 +1613,7 @@ const viewV2 = {
   serverNow: T0,
   startedAt: T0,
   deadlineAt: T1,
+  connectivity,
   streamId: id(31),
   heartbeatSeconds: 10,
   title: 'Sample v2 test',
@@ -2173,10 +2223,15 @@ describe('M3a: the serve nonce (A-11, AT-M3a-09)', () => {
     expect(ok(ClientEvent, { ...text, n })).toBe(false);
     expect(ok(ClientEvent, { ...choice, n })).toBe(false);
   });
-  // L1: M3a W1 makes n required; until then the D1/M1 app's events still parse.
-  it('a Wave 0 answer may still omit n', () => {
-    expect(ok(ClientEvent, { ...text, n: undefined })).toBe(true);
-    expect(ok(ClientEvent, { ...choice, n: undefined })).toBe(true);
+  // E12, W2-4: an answer without n is a bad batch (400).
+  it('an answer without n is refused', () => {
+    const batchOf = (event: object) => ({ streamId: id(31), events: [event] });
+    for (const answer of [text, choice]) {
+      const bare = { ...answer, n: undefined };
+      expect(ok(EventBatchReq, batchOf(answer))).toBe(true);
+      expect(ok(ClientEvent, bare)).toBe(false);
+      expect(ok(EventBatchReq, batchOf(bare))).toBe(false);
+    }
   });
   it('no other event kind carries n', () => {
     expect(ok(ClientEvent, { seq: 1, t: 0, kind: 'heartbeat', n: NONCE })).toBe(false);
@@ -2198,7 +2253,7 @@ describe('M3a: the serve nonce (A-11, AT-M3a-09)', () => {
     };
     for (const schema of [ServedItem, ServedItemV2]) {
       expect(schema.parse(item)).toEqual(item);
-      expect(ok(schema, { ...item, nonce: undefined })).toBe(true); // L1: M3a W1 makes it required
+      expect(ok(schema, { ...item, nonce: undefined })).toBe(false);
       for (const nonce of BAD_NONCES) expect(ok(schema, { ...item, nonce })).toBe(false);
     }
   });
@@ -2227,10 +2282,8 @@ describe('M3a: event batches and acks (§3.4, A-13)', () => {
     };
     expect(EventBatchAck.parse(ack)).toEqual(ack);
     expect(ok(EventBatchAck, { ...ack, state: 'suspended_awaiting_reschedule' })).toBe(true);
-    // L1: both become required in M3a W1.
-    expect(ok(EventBatchAck, { ...ack, ackStreamId: undefined, connectivity: undefined })).toBe(
-      true,
-    );
+    expect(ok(EventBatchAck, { ...ack, ackStreamId: undefined })).toBe(false);
+    expect(ok(EventBatchAck, { ...ack, connectivity: undefined })).toBe(false);
     expect(ok(EventBatchAck, { ...ack, ackStreamId: 'x' })).toBe(false);
     const credit = (patch: object) =>
       ok(EventBatchAck, { ...ack, connectivity: { ...ack.connectivity, ...patch } });
@@ -2245,13 +2298,6 @@ describe('M3a: event batches and acks (§3.4, A-13)', () => {
   });
 });
 
-const connectivity = {
-  policyId: 'conn-v1',
-  creditedSeconds: 0,
-  creditedResumes: 0,
-  creditMaxSeconds: 1800,
-  resumesMax: 3,
-};
 /** Copies `value` without `keys` (a suspended view omits them). */
 const without = (value: object, ...keys: string[]): Record<string, unknown> =>
   Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key)));
@@ -2271,7 +2317,7 @@ describe.each(viewCases)(
     };
     it('carries the pinned policy values and the credit so far', () => {
       expect(schema.parse({ ...live, connectivity })).toEqual({ ...live, connectivity });
-      expect(ok(schema, live)).toBe(true); // L1: required from M3a W1
+      expect(ok(schema, without(live, 'connectivity'))).toBe(false);
       const patched = (patch: object) =>
         ok(schema, { ...live, connectivity: { ...connectivity, ...patch } });
       expect(patched({ policyId: 'conn-v2' })).toBe(true);
