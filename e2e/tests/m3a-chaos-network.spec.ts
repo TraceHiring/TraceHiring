@@ -1,7 +1,7 @@
 // AT-M3a-01 (specs/m3a-session-authority.md §14, E2; exit gate): the network goes for 20 minutes in the middle of a
 // test. No answer is lost, the time is given back, and the question is out of the page while the test is paused (its
 // number stays, for the keyboard focus).
-// Real time. Local stack only (scripts/e2e-local.mjs --pg-fault-proxy). No failure prints an answer.
+// Real time. Local stack only (scripts/e2e-local.mjs --pg-fault-proxy). No failure message holds an answer.
 import { expect, test, type Page } from '@playwright/test';
 import type { CandidateUi } from '../support/candidate-ui.js';
 import { sleep } from '../support/http.js';

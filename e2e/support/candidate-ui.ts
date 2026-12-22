@@ -114,6 +114,16 @@ export const cameraRecord = (page: Page): Promise<MediaRecord> =>
     };
   });
 
+/** Forgets the camera calls so far, for a second candidate on a page that was not loaded again. */
+export const forgetCamera = (page: Page): Promise<void> =>
+  page.evaluate(() => {
+    const store = globalThis as unknown as {
+      __e2eCamera?: { calls: unknown[]; tracks: unknown[] };
+    };
+    store.__e2eCamera?.calls.splice(0);
+    store.__e2eCamera?.tracks.splice(0);
+  });
+
 /** Everything the page sends and receives that the assertions need, collected from page events. */
 export const watchNetwork = (page: Page) => {
   const seen: Seen[] = [];
@@ -392,6 +402,8 @@ export class CandidateUi {
 
   /** Agrees to the notice; the consent request names it; no camera call before its response. */
   async consent(notice: Notice): Promise<void> {
+    // One page can walk a second candidate through (M3a W2-17): only this walk's answer counts.
+    this.net.state.consentStatus = null;
     const consentRequest = this.page.waitForRequest(
       (r) => new URL(r.url()).pathname === '/v1/lobby/consent' && r.method() === 'POST',
     );
@@ -446,6 +458,7 @@ export class CandidateUi {
   /** Reads the rules and starts; the timer runs and question 1 is shown. Waits for the start answer. */
   async startTest(items: number): Promise<StartAnswer> {
     await this.page.getByLabel('I have read the rules').check();
+    this.net.state.start = null;
     await this.button('Start test').click();
     await expect(this.page.getByTestId('timer')).toBeVisible();
     await expect(this.question(1, items)).toBeVisible();

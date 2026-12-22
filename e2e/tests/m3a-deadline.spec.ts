@@ -127,7 +127,8 @@ test('AT-M3a-15: at the end of the time the answers are submitted, page open or 
     expect(submitsSent(left)).toBeGreaterThan(0);
     const leftAt = await expectEnded(run, leftAnswers, 'submitted', 'candidate');
     expect(leftAt).toBeGreaterThanOrEqual(leftAnswers.deadline - PAGE_CLOCK_MS);
-    expect(leftAt).toBeLessThanOrEqual(leftAnswers.deadline + GRACE_MS);
+    // At zero, not at some point of the grace.
+    expect(leftAt).toBeLessThanOrEqual(leftAnswers.deadline + 10_000);
     expect(Date.parse(left.net.state.receipt?.submittedAt ?? '')).toBe(leftAt);
 
     // ---- closed: the alarm submits

@@ -1,9 +1,9 @@
 // AT-M3a-13 (specs/m3a-session-authority.md §14, E14; exit gate): Postgres is gone for the Workers for 30 minutes while
-// two candidates are in their tests. Both go on, one reloads, one submits meanwhile and one after; afterwards each
+// two candidates are in their tests. Both go on, one reloads, both submit meanwhile; afterwards each
 // result is there exactly once. The cut is scripts/lib/pg-fault-proxy.mjs, in front of the api and jobs Workers only;
 // this file's own reads go straight to the database. The recruiter's lists read through PostgREST, not through the
 // proxy, so the probe is a candidate link, which api resolves in Postgres.
-// Real time. Local stack only (scripts/e2e-local.mjs --pg-fault-proxy). No failure prints an answer or a link.
+// Real time. Local stack only (scripts/e2e-local.mjs --pg-fault-proxy). No failure message holds an answer or a link.
 import { expect, test, type APIRequestContext, type Browser } from '@playwright/test';
 import { edgeClient, sha256Hex } from '../support/candidate.js';
 import type { CandidateUi } from '../support/candidate-ui.js';
@@ -207,13 +207,13 @@ const postgresOutage = async (run: M3aRun, browser: Browser, request: APIRequest
     let reloaded = false;
     let jobsRefused = 0;
     await test.step(
-      `${OUTAGE_MINUTES} minutes without Postgres: both go on, B reloads, A submits`,
+      `${OUTAGE_MINUTES} minutes without Postgres: both go on, B reloads, both submit`,
       async () => {
         const endAt = cutAt + OUTAGE_MS;
         while (Date.now() < endAt) {
           const round = Date.now();
           if (a.submittedAt === 0) await a.answer();
-          await b.answer();
+          if (b.submittedAt === 0) await b.answer();
           if (!reloaded && Date.now() >= cutAt + OUTAGE_MS / 3) {
             await b.reload();
             reloaded = true;
@@ -231,6 +231,8 @@ const postgresOutage = async (run: M3aRun, browser: Browser, request: APIRequest
               },
             );
           }
+          // B too: a session that was loaded again without Postgres also ends without it.
+          if (b.submittedAt === 0 && Date.now() >= cutAt + (OUTAGE_MS * 5) / 6) await b.submit();
           await expectDown();
           await sleep(Math.max(0, Math.min(round + TYPE_EVERY_MS, endAt) - Date.now()));
         }
@@ -239,7 +241,7 @@ const postgresOutage = async (run: M3aRun, browser: Browser, request: APIRequest
     );
     expect(reloaded).toBe(true);
 
-    // It was down to the end: no connection got through, and nothing of A's submit is in the database.
+    // It was down to the end: no connection got through, and nothing of either submit is in the database.
     await expectDown();
     const down = await proxy.state();
     expect(down.mode).toBe('fail');
@@ -257,14 +259,13 @@ const postgresOutage = async (run: M3aRun, browser: Browser, request: APIRequest
     const dbRestoredAt = dbNowMs();
     const restoredAt = Date.now();
     expect((await proxy.pass()).mode).toBe('pass');
-    expect(a.submittedAt).toBeGreaterThan(cutAt);
-    expect(a.submittedAt).toBeLessThan(restoredAt);
+    for (const s of both) {
+      expect(s.submittedAt).toBeGreaterThan(cutAt);
+      expect(s.submittedAt).toBeLessThan(restoredAt);
+    }
     await poll('the probe after the cut', { timeoutMs: 60_000, everyMs: 1_000 }, async () =>
       (await edge.resolve(spare.token)).status() === 200 ? true : undefined,
     );
-    await b.answer();
-    await b.submit();
-    expect(b.submittedAt).toBeGreaterThan(restoredAt);
 
     /** Waits for both cards until `from + withinMs`; how long after `from` they were seen. */
     const landedAfter = async (s: Sitting, from: number, withinMs: number) => {
@@ -280,7 +281,7 @@ const postgresOutage = async (run: M3aRun, browser: Browser, request: APIRequest
     };
     const [aLandedMs, bLandedMs] = await Promise.all([
       landedAfter(a, restoredAt, nextTryWithinMs(restoredAt - a.submittedAt) + STAGES_MS),
-      landedAfter(b, b.submittedAt, nextTryWithinMs(0) + STAGES_MS),
+      landedAfter(b, restoredAt, nextTryWithinMs(restoredAt - b.submittedAt) + STAGES_MS),
     ]);
 
     const settled = both.map((s) => resultsOf(s.sessionId));
@@ -375,7 +376,7 @@ const postgresOutage = async (run: M3aRun, browser: Browser, request: APIRequest
       jobs_refused_after_submit: jobsRefused,
       a_submitted_before_restore_ms: restoredAt - a.submittedAt,
       a_results_after_restore_ms: aLandedMs,
-      b_results_after_submit_ms: bLandedMs,
+      b_results_after_restore_ms: bLandedMs,
       b_attaches: b.ui.net.attaches.length,
     };
   } finally {

@@ -2,7 +2,8 @@
 // file, the network switch, slow typing, and proof read from where the server keeps it: `final.json`, `chain.ndjson`
 // and `suspend.json` in the local R2 bucket, `sessions` and `session_disconnects` in the database. What the page saw
 // (`net`) shows how something happened; only these show that an answer is kept.
-// Local stack only. Nothing here prints a token, a link, a code or an answer.
+// Local stack only. No message here holds a token, a link, a code or an answer (Playwright's own step titles and page
+// snapshots do hold typed text: it is synthetic).
 import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -217,6 +218,14 @@ export class M3aRun {
   /** A first visit from the link to question 1. */
   async enter(ui: CandidateUi, invitation: Invitation & { token: string }): Promise<StartAnswer> {
     await ui.openLink(invitation.token, this.test.name);
+    return this.enterFromCode(ui, invitation);
+  }
+
+  /**
+   * The same on a page that already shows this candidate's first step. The code is asked for by the app with the link it
+   * holds and read under this candidate's label, so an app that holds another link fails here.
+   */
+  async enterFromCode(ui: CandidateUi, invitation: Invitation): Promise<StartAnswer> {
     await inOtpTurn(() => ui.enterCode(this.outbox, invitation.label));
     await ui.consent(await ui.declareAdult());
     await ui.takePhoto();

@@ -100,7 +100,8 @@ const withDevice = async (use: (device: Device) => Promise<void>): Promise<void>
 };
 
 /**
- * What the device keeps of a session, read raw. `odd`: a field or type a sealed record does not have (a key, say).
+ * What the device keeps of a session, read raw. `odd`: another database or object
+ * store, or a field or type a sealed record does not have (a key, say).
  * `leaks`: one of `words` is in the clear in IndexedDB or web storage. `readable`: the scan does see what is in the
  * clear (the session id), so `leaks: false` means something.
  */
@@ -117,6 +118,9 @@ const deviceStore = (page: Page, sessionId: string, words: string[] = []) =>
       if (db === null) {
         return { exists: false, rows: 0, edits: 0, odd: false, leaks: false, readable: false };
       }
+      // Nowhere else to hide a key or a text: this one database, these two stores.
+      const databases = (await indexedDB.databases()).map((d) => d.name);
+      const places = [...databases, ...db.objectStoreNames].join(' ');
       const all = (store: string) =>
         new Promise<Record<string, unknown>[]>((resolve, reject) => {
           const request = db.transaction(store).objectStore(store).getAll();
@@ -148,6 +152,7 @@ const deviceStore = (page: Page, sessionId: string, words: string[] = []) =>
         rows: streams.length + records.length,
         edits: records.filter((row) => row['edit'] === true).length,
         odd:
+          places !== 'trace-candidate-buffer records streams' ||
           !sealed ||
           !only(streams, 'sessionId streamId rank events bytes touched dropped') ||
           !only(records, 'sessionId streamId seq iv data edit'),

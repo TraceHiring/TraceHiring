@@ -25,6 +25,7 @@ shows as `SweepEnqueueError` first.
 | --- | --- | --- |
 | `SessionStrandedError` | Sentry, project `trace-workers` | At least one session is over and has nothing to replay |
 | `SweepEnqueueError` | Sentry, project `trace-workers` | The sweep could not read R2 or send to the queue; it tries again every minute |
+| `SweepMarkError` | Sentry, project `trace-workers` | The sweep could not note what it has handled: until it can, it sends and reports the same sessions every minute, which is safe |
 | `sweep.mirror_missing`, `sweep.mirror_invalid`, `sweep.mirror_mismatch` | Workers Logs of `trace-jobs-*` (level `warn`) | Which session: `orgId` and `data.sessionId` |
 | `session.mirror_failed` | Workers Logs of `trace-edge-*` (level `error`) | The object has given up: it will not retry by itself |
 

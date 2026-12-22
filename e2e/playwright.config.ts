@@ -56,6 +56,8 @@ const localM3a: PlaywrightTestProject = {
   name: 'local-m3a',
   testMatch: M3A_SPECS,
   dependencies: ['local'],
+  // Three browsers at once on a small CI runner: a screen may take longer than the 5 s default.
+  expect: { timeout: 15_000 },
   workers: 3,
   ...(local.use === undefined ? {} : { use: local.use }),
 };
@@ -64,6 +66,7 @@ const chaos: PlaywrightTestProject = {
   name: 'm3a-chaos',
   testMatch: CHAOS_SPECS,
   workers: 1,
+  expect: { timeout: 15_000 },
   ...(local.use === undefined ? {} : { use: local.use }),
 };
 

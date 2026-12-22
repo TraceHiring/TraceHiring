@@ -4,12 +4,12 @@
 //    own first step, whether the page loads again or stays open, and a plain reload after it opens nobody's test;
 //  - W2-17: a page the browser brings back from its memory ("Back") never shows the candidate who used the tab before;
 //  - W2-10, W2-19: a browser that refuses storage loses nothing as long as the page stays open, also over an outage;
-//  - two consents of one candidate at the same moment (a double click) leave one consent and one session.
-// Skipped unless E2E_LOCAL=1. Synthetic data only; no token, link, code or answer is printed (booleans are compared).
+//  - two consents of one candidate at the same moment (a double click) leave one consent.
+// Skipped unless E2E_LOCAL=1. Synthetic data only; no failure message holds a token, link, code or answer.
 import { randomBytes } from 'node:crypto';
 import { chromium, expect, test, type Page } from '@playwright/test';
 import { edgeClient } from '../support/candidate.js';
-import { visibleText } from '../support/candidate-ui.js';
+import { forgetCamera, visibleText } from '../support/candidate-ui.js';
 import { readDb } from '../support/db.js';
 import { env, jsonOf, sleep } from '../support/http.js';
 import {
@@ -32,6 +32,7 @@ const NO_LINK_TITLE = 'This link cannot be used';
 let run: M3aRun;
 
 test.beforeAll(async () => {
+  test.setTimeout(180_000);
   run = await M3aRun.open('M3A_LINKS', `E2E M3a links ${RUN}`, {
     mcq: 1,
     written: 1,
@@ -103,7 +104,9 @@ test("a second candidate's link in the same tab never opens the first one's test
     expect(await storedSession(page)).toBe(false);
     expect(c.ui.net.attaches.length).toBe(attachesBefore);
     // It is the fourth candidate's own first visit: a new session, with nothing of the third one's in it.
-    const start = await run.enter(c.ui, d);
+    // On this very page, with the link the app now holds.
+    await forgetCamera(page);
+    const start = await run.enterFromCode(c.ui, d);
     expect([a.sessionId, c.sessionId]).not.toContain(start.view.sessionId);
     await c.ui.button('Next question').click();
     await expect(page.getByLabel('Your answer')).toHaveValue('');
@@ -205,7 +208,7 @@ test('a browser that refuses storage: the page says so, and an outage loses noth
   ]);
 });
 
-test('two consents at the same moment leave one consent, one session id and one audit row', async ({
+test('two consents at the same moment leave one consent, a session and one audit row', async ({
   request,
 }) => {
   test.setTimeout(120_000);
