@@ -29,8 +29,7 @@ Reason for stopping: the task (D1 CLOSE) is done. This file lives on `d1/integra
 4. On `m1/integration`, replace the "Paused: D1" section of HANDOFF.md with this result.
 
 ## Founder items
-- Add `e2e-local` back to the required checks of ruleset 25633431. First note: the job runs on a pull request only from a `d1/**`
-  branch (`.github/workflows/ci.yml`), so see "Gotchas".
+- Done 2026-12-22: `e2e-local` is back on the required checks of ruleset 25633431 (checked with `gh api`). See "Gotchas".
 - Workers Paid (OPEN-8a): decide before any load test (M3a).
 
 ## Gotchas
