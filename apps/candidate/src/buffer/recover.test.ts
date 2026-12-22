@@ -734,6 +734,63 @@ describe('a suspended session', () => {
   });
 });
 
+describe('another device or tab (W2-15, W2-16)', () => {
+  /** A new login on this device, or on another one when `factory` is given. */
+  const login = async (edge: FakeEdge, factory = indexedDB): Promise<[Page, Recovered]> => {
+    globalThis.indexedDB = factory;
+    await pass(1_000);
+    const start = edge.start();
+    if (!('view' in start)) throw new Error('start');
+    const { view, bufferKey } = start;
+    const page = new Page(edge, start.sessionToken);
+    const answer = { view, ...(bufferKey === undefined ? {} : { bufferKey }) };
+    const attached: Attached = { answer, offsetMs: 0, sentAtMono: performance.now() };
+    const got = await settle(page.recover({ attached }));
+    page.open(got);
+    return [page, got];
+  };
+
+  it('a second device rewrote the answer: the tail of the first does not change it', async () => {
+    const edge = createFakeEdge();
+    const first = await firstPage(edge);
+    first.type('the first device');
+    await first.send();
+    first.type('the first device, unsent');
+    first.choose('a');
+    await first.kill();
+    const mine = indexedDB;
+    const [second] = await login(edge, new IDBFactory());
+    second.type('rewritten on the second device');
+    expect(await second.send()).toBe('ok');
+    const [again, got] = await login(edge, mine);
+    expect(got).toMatchObject({ kind: 'live', refused: 1 });
+    expect([again.text, again.choice]).toEqual(['rewritten on the second device', 'a']);
+  });
+
+  it('a second tab typed on: what the first stores late is not carried', async () => {
+    const edge = createFakeEdge();
+    const first = await firstPage(edge);
+    first.type('one');
+    await settle(first.buffer.stored());
+    await pass(1_000);
+    const second = new Page(edge);
+    second.open(await settle(second.recover()));
+    expect(second.text).toBe('one');
+    // The first tab has not heard yet that it is superseded.
+    first.type('one, late in the first tab');
+    first.choose('b');
+    await settle(first.buffer.stored());
+    second.type('one, and on in the second tab');
+    expect(await second.send()).toBe('ok');
+    await second.kill();
+    edge.calls.length = 0;
+    const third = new Page(edge);
+    third.open(await settle(third.recover()));
+    expect(streamsOf(edge)).not.toContain(first.streamId);
+    expect([third.text, third.choice]).toEqual(['one, and on in the second tab', null]);
+  });
+});
+
 describe('a store that is slow or failing (W2-16.1)', () => {
   afterEach(() => {
     vi.unstubAllGlobals();

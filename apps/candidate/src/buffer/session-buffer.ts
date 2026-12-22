@@ -48,6 +48,10 @@ export const openBuffer: OpenBuffer = ({ api, sessionToken, sessionId }) => {
   const known = new Map<string, Map<number, Kept>>();
   /** Streams that hold only the first part of their events, because a cap was reached. */
   const partial = new Set<string>();
+  /** Streams dropped here or found dropped: never stored or read again. */
+  const dropped = new Set<string>();
+  /** Those of them the device could not drop yet. */
+  const undropped = new Set<string>();
   let others: Usage = { events: 0, bytes: 0 };
   let failing = false;
   let writeAgainAt = -Infinity;
@@ -111,6 +115,18 @@ export const openBuffer: OpenBuffer = ({ api, sessionToken, sessionId }) => {
     writeAgainAt = performance.now() + WRITE_AGAIN_MS;
   };
 
+  const forget = (streamId: string) => {
+    dropped.add(streamId);
+    latest.delete(streamId);
+    known.delete(streamId);
+    partial.delete(streamId);
+  };
+
+  const dropStored = async (streamId: string): Promise<void> => {
+    if ((await store.drop(sessionId, streamId)) === null) undropped.add(streamId);
+    else undropped.delete(streamId);
+  };
+
   /** Seals the first events that fit beside `used`; the size of each is known before it is sealed. */
   const sealWhatFits = async (
     k: CryptoKey,
@@ -167,6 +183,11 @@ export const openBuffer: OpenBuffer = ({ api, sessionToken, sessionId }) => {
         if (trims && (await store.change({ ...change, put: [] }))?.kind === 'done') {
           known.set(streamId, next);
         }
+        return;
+      }
+      if (done.kind === 'dropped') {
+        forget(streamId);
+        failing = false;
         return;
       }
       if (done.kind === 'moved') {
@@ -260,7 +281,7 @@ export const openBuffer: OpenBuffer = ({ api, sessionToken, sessionId }) => {
       else adopt(bufferKey);
     },
     sync({ streamId, events }) {
-      if (closed || wiped) return Promise.resolve();
+      if (closed || wiped || dropped.has(streamId)) return Promise.resolve();
       latest.set(streamId, [...events]);
       if (key === null) return Promise.resolve();
       const done = queueSync(streamId);
@@ -271,10 +292,12 @@ export const openBuffer: OpenBuffer = ({ api, sessionToken, sessionId }) => {
       return queue(async () => {
         const k = key;
         if (k === null || wiped) return [];
+        for (const streamId of undropped) await dropStored(streamId);
         const streams = await store.list(sessionId);
         if (streams === null) return null;
         const out: StreamTail[] = [];
         for (const { streamId, records } of streams) {
+          if (dropped.has(streamId)) continue;
           const opened = await Promise.all(
             records.map((record) => unsealEvent(k, sessionId, streamId, record)),
           );
@@ -297,11 +320,10 @@ export const openBuffer: OpenBuffer = ({ api, sessionToken, sessionId }) => {
       });
     },
     dropStream(streamId) {
-      latest.delete(streamId);
+      forget(streamId);
       return queue(async () => {
-        await store.drop(sessionId, streamId);
-        known.delete(streamId);
-        partial.delete(streamId);
+        await dropStored(streamId);
+        forget(streamId); // a sync that was running then has noted it again
         // The room it leaves goes to the streams a cap cut short.
         const waiting = closed ? [] : [...partial];
         for (const id of waiting) {

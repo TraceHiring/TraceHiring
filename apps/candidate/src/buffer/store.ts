@@ -4,7 +4,8 @@
 // Two object stores. `streams` has one row per stream a device has seen: its rank (the order of first use, so the oldest
 // stream lists first), how many records and bytes it holds, and when one was last added. `records` holds the sealed
 // records under [session, stream, seq], so a range is one stream in `seq` order. Every write is one transaction over
-// both, so the rows always agree with the records and two tabs take turns.
+// both, so the rows always agree with the records and two tabs take turns. The row of a dropped stream stays as a mark, so
+// that another tab, which has not heard of it, cannot store the stream again.
 //
 // A browser may refuse storage (private mode, policy, quota) or never call back. Every call here is bounded in time and
 // resolves with null instead of throwing or waiting for ever. A browser that refuses storage holds nothing; one that is
@@ -40,6 +41,8 @@ interface StreamRow {
   bytes: number;
   /** Date.now() when a record was last added. */
   touched: number;
+  /** Set for good: the stream was delivered or can no longer be, and takes no records. */
+  dropped?: true;
 }
 
 interface RecordRow extends SealedRecord {
@@ -67,7 +70,9 @@ export type Changed =
   /** `stored`: how many of `put` fitted. `others`: what the session's other streams hold. */
   | { kind: 'done'; stored: number; others: Usage }
   /** The records to keep are not all there (another tab took them): nothing was changed. */
-  | { kind: 'moved' };
+  | { kind: 'moved' }
+  /** The stream was dropped, here or in another tab: nothing is stored under it again. */
+  | { kind: 'dropped' };
 
 export interface SealedStore {
   /** Opens the store; false when this browser refuses it. */
@@ -75,6 +80,7 @@ export interface SealedStore {
   change(change: StreamChange): Promise<Changed | null>;
   /** The session's streams, oldest first, each in `seq` order; none when the browser refuses storage. */
   list(sessionId: string): Promise<SealedStream[] | null>;
+  /** Deletes a stream's records and marks it as dropped. */
   drop(sessionId: string, streamId: string): Promise<true | null>;
   wipe(sessionId: string): Promise<true | null>;
   /** Deletes every session whose newest record is older than `maxAgeMs`. */
@@ -221,6 +227,7 @@ export const createSealedStore = (): SealedStore => {
       run<Changed>('readwrite', async (streams, records) => {
         const rows = await rowsOf(streams, sessionId);
         const mine = rows.find((row) => row.streamId === streamId);
+        if (mine?.dropped === true) return { kind: 'dropped' };
         const others: Usage = { events: 0, bytes: 0 };
         let rank = 0;
         for (const row of rows) {
@@ -278,7 +285,8 @@ export const createSealedStore = (): SealedStore => {
       return run('readonly', async (streams, records) => {
         const rows = (await rowsOf(streams, sessionId)).sort((a, b) => a.rank - b.rank);
         const out: SealedStream[] = [];
-        for (const { streamId } of rows) {
+        for (const { streamId, dropped } of rows) {
+          if (dropped === true) continue;
           const all = records.getAll(ofStream(sessionId, streamId)) as IDBRequest<RecordRow[]>;
           out.push({
             streamId,
@@ -290,10 +298,22 @@ export const createSealedStore = (): SealedStore => {
     },
 
     drop: (sessionId, streamId) =>
-      run<true>('readwrite', (streams, records) => {
-        streams.delete([sessionId, streamId]);
+      run<true>('readwrite', async (streams, records) => {
+        const rows = await rowsOf(streams, sessionId);
+        const mine = rows.find((row) => row.streamId === streamId);
+        const row: StreamRow = {
+          sessionId,
+          streamId,
+          rank: mine?.rank ?? 0,
+          events: 0,
+          bytes: 0,
+          // No newer than the session's records: a mark does not keep a session from the stale sweep.
+          touched: mine?.touched ?? (Math.max(0, ...rows.map((r) => r.touched)) || Date.now()),
+          dropped: true,
+        };
+        streams.put(row);
         records.delete(ofStream(sessionId, streamId));
-        return Promise.resolve(true);
+        return true;
       }),
 
     wipe: (sessionId) =>

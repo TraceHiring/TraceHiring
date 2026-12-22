@@ -238,7 +238,10 @@ describe('storing and reading back', () => {
     await buffer.sync({ streamId: S2, events: run(1, 1) });
     await buffer.dropStream(S1);
     expect(seqs(await held(buffer))).toEqual([[S2, [1]]]);
-    expect((await raw()).streams).toHaveLength(1);
+    const { streams, records } = await raw();
+    expect(records.map((row) => row.streamId)).toEqual([S2]);
+    // Its row stays as a mark that it was dropped; it holds nothing.
+    expect(streams.find((row) => row.streamId === S1)).toMatchObject({ events: 0, bytes: 0 });
   });
 });
 
@@ -345,6 +348,23 @@ describe('the caps (E26)', () => {
     await buffer.dropStream(S1);
     expect(seqs(await held(buffer))).toEqual([[S2, [1, 2, 3, 4, 5]]]);
     expect(buffer.status()).toBe('saving');
+  });
+});
+
+describe('a stream dropped while it is being stored', () => {
+  it('leaves nothing behind, and a full store is no longer full', async () => {
+    const buffer = open();
+    buffer.useKey(newRawKey());
+    await buffer.stored();
+    const big = 'x'.repeat(9_900);
+    const events = Array.from({ length: 540 }, (_, k) => typed(k + 1, big));
+    const change = vi.spyOn(IDBDatabase.prototype, 'transaction');
+    const synced = buffer.sync({ streamId: S1, events });
+    await until(() => change.mock.calls.length > 0);
+    await buffer.dropStream(S1);
+    await synced;
+    expect(buffer.status()).toBe('saving');
+    expect((await raw()).records).toEqual([]);
   });
 });
 
@@ -790,7 +810,7 @@ describe('a store that is slow or failing is not an empty one (W2-16.1)', () => 
 });
 
 describe('two tabs on one session', () => {
-  it('one tab drops a stream the other still writes: its next call stores the whole tail again', async () => {
+  it('one tab drops a stream the other still writes: it stays dropped (W2-16)', async () => {
     const key = newRawKey();
     const a = open();
     const b = open();
@@ -801,8 +821,71 @@ describe('two tabs on one session', () => {
     await a.sync({ streamId: S1, events: events.slice(0, 4) });
     await b.stored();
     await b.dropStream(S1);
+    await b.sync({ streamId: S2, events: run(1, 2) });
     await a.sync({ streamId: S1, events });
-    expect(await b.stored()).toEqual([{ streamId: S1, events }]);
+    await a.sync({ streamId: S1, events: events.slice(3) });
+    expect(seqs(await held(b))).toEqual([[S2, [1, 2]]]);
+    expect((await raw()).records).toHaveLength(2);
+    // The other tab is still saving what may be stored, and in the order the streams were first seen.
+    expect(a.status()).toBe('saving');
+    await a.sync({ streamId: S3, events: run(1, 1) });
+    expect(seqs(await held(b))).toEqual([
+      [S2, [1, 2]],
+      [S3, [1]],
+    ]);
+  });
+
+  it('a stream dropped before it was ever stored stays dropped too, on this page and in others', async () => {
+    const key = newRawKey();
+    const a = open();
+    const b = open();
+    a.useKey(key);
+    b.useKey(key);
+    await a.stored();
+    await b.stored();
+    await a.dropStream(S1);
+    await a.sync({ streamId: S1, events: run(1, 1) });
+    await b.sync({ streamId: S1, events: run(1, 1) });
+    expect(await b.stored()).toEqual([]);
+    expect((await raw()).records).toEqual([]);
+  });
+
+  it('a drop the disk refused is made again before the next read, and is never read back meanwhile', async () => {
+    const key = newRawKey();
+    const buffer = open();
+    buffer.useKey(key);
+    await buffer.stored();
+    await buffer.sync({ streamId: S1, events: run(1, 2) });
+    const remove = vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementation(() => {
+      throw new DOMException('disk', 'UnknownError');
+    });
+    await buffer.dropStream(S1);
+    expect(await buffer.stored()).toEqual([]);
+    remove.mockRestore();
+    expect((await raw()).records).toHaveLength(2);
+    expect(await buffer.stored()).toEqual([]);
+    expect((await raw()).records).toEqual([]);
+  });
+
+  it('a wipe and the stale sweep take the marks of dropped streams with them', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-12-22T06:00:00.000Z') });
+    const one = open();
+    const two = open(never, SESSION_2);
+    for (const buffer of [one, two]) {
+      buffer.useKey(newRawKey());
+      await buffer.stored();
+      await buffer.sync({ streamId: S1, events: run(1, 1) });
+      vi.setSystemTime(Date.parse('2026-12-22T08:00:00.000Z'));
+      await buffer.dropStream(S1); // not a newer record
+      await buffer.dropStream(S2);
+      vi.setSystemTime(Date.parse('2026-12-22T06:00:00.000Z'));
+    }
+    expect((await raw()).streams).toHaveLength(4);
+    await one.wipe();
+    expect((await raw()).streams.map((row) => row.sessionId)).toEqual([SESSION_2, SESSION_2]);
+    vi.setSystemTime(Date.parse('2026-12-22T10:01:00.000Z'));
+    await deleteStaleStores();
+    expect((await raw()).streams).toEqual([]);
   });
 
   it('one tab deletes what the edge has while the other adds: the copy stays contiguous', async () => {
