@@ -216,10 +216,12 @@ describe('a suspended session (A-4, §3.4)', () => {
     h.clock.ms += MIN;
     await h.core.start(startInput(h.sha256, { nonce: nonce(10) }));
     const grant = auth(10);
-    const before = JSON.stringify([...h.kv.map.entries()]);
+    const kept = () =>
+      JSON.stringify([...h.kv.map.entries()].filter(([key]) => key !== 'rate:attach'));
+    const before = kept();
     const end = meta(h).conn.tailWindowEnd ?? 0;
-    // More often than a running session may attach (6 a minute), up to the last millisecond of the window.
-    for (const at of [...Array.from({ length: 8 }, (_v, k) => h.clock.ms + k * S), end]) {
+    // As often as a running session may attach (6 a minute, FX-13), up to the last millisecond of the window.
+    for (const at of [...Array.from({ length: 6 }, (_v, k) => h.clock.ms + k * S), end]) {
       h.clock.ms = at;
       const out = await h.core.attach(grant);
       expect(out).toMatchObject({ ok: true, kind: 'suspended', bufferKey: KEY });
@@ -229,8 +231,8 @@ describe('a suspended session (A-4, §3.4)', () => {
         expect(out.view).not.toHaveProperty(field);
       }
     }
-    // Nothing the object stores changed: no stream, no contact, no counter, no rate window.
-    expect(JSON.stringify([...h.kv.map.entries()])).toBe(before);
+    // Nothing the object stores changed but the rate window: no stream, no contact, no counter.
+    expect(kept()).toBe(before);
     // One millisecond later the key is gone, whether or not the alarm came first; the view stays.
     h.clock.ms = end + 1;
     const late = await h.core.attach(grant);

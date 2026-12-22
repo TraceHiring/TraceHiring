@@ -1534,7 +1534,8 @@ export class SessionCore implements SessionApi {
 
   /**
    * A reload: a new stream for the same token (the older stream is superseded). A finished session reads only. M3a:
-   * a contact first (A-1); a suspended session shows its suspended view and opens no stream (§3.4).
+   * a contact first (A-1); a suspended session shows its suspended view and opens no stream (§3.4). The limit comes
+   * before the state, so a finished and a suspended session are limited too (FX-13).
    */
   async attach(auth: SessionAuth): Promise<AttachResult> {
     const presented = await sha256Hex(auth.nonce);
@@ -1544,6 +1545,8 @@ export class SessionCore implements SessionApi {
       const who = this.#authorise(stored, presented, auth.orgId);
       if (typeof who !== 'string' || stored === undefined) return who as Refusal;
       const { meta } = this.#enter(stored, now, who);
+      const limited = this.#limit('attach', now);
+      if (limited !== null) return this.#done(limited, now);
       if (finished(meta)) return { ok: true, kind: 'live', view: this.#view(meta, now) };
       if (suspended(meta)) {
         return {
@@ -1553,8 +1556,6 @@ export class SessionCore implements SessionApi {
           ...(meta.tailClosed ? {} : this.#bufferKeyOf()),
         };
       }
-      const limited = this.#limit('attach', now);
-      if (limited !== null) return this.#done(limited, now);
       const next = this.#save(this.#openStream(meta, now));
       return this.#done(
         { ok: true, kind: 'live', view: this.#view(next, now), ...this.#bufferKeyOf() },
