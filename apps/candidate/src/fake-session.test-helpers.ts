@@ -20,6 +20,7 @@ import {
   mcqItemV2,
   json,
   RECEIPT,
+  SESSION_ID,
   SESSION_TOKEN,
   suspendedViewAt,
   suspendedViewV2At,
@@ -332,11 +333,19 @@ export const createFakeSession = ({
       request<SessionStartAnswer>('start', () => {
         const key: { bufferKey?: string } = bufferKey === undefined ? {} : { bufferKey };
         const expiresAt = new Date(now() + 3_600_000).toISOString();
-        if (isOver()) return { ok: true, value: { state: 'submitted', receipt: RECEIPT } };
+        if (isOver())
+          return {
+            ok: true,
+            value: { state: 'submitted', sessionId: SESSION_ID, receipt: RECEIPT },
+          };
         if (isSuspended()) {
           const tail =
             now() > tailWindowEnd ? null : { sessionToken: TAIL_TOKEN, expiresAt, ...key };
-          return { ok: true, value: { state: 'suspended_awaiting_reschedule', tail } };
+          const suspended = {
+            state: 'suspended_awaiting_reschedule',
+            sessionId: SESSION_ID,
+          } as const;
+          return { ok: true, value: { ...suspended, tail } };
         }
         openStream();
         const live = { sessionToken: SESSION_TOKEN, expiresAt, view: view(), ...key };

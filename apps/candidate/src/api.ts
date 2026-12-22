@@ -428,13 +428,17 @@ const isGrant = (v: Obj): boolean =>
 
 /**
  * A live start, a finished one (the receipt), or a suspended one: its tail grant, or null after the window. Exactly one
- * of the three: an answer with the fields of two says nothing certain.
+ * of the three: an answer with the fields of two says nothing certain. The last two name their session (FX-6).
  */
 export const isSessionStartRes = (v: unknown): v is SessionStartAnswer =>
   isObj(v) &&
   ((isGrant(v) && isAnyView(v['view']) && without(v, ['state', 'receipt', 'tail'])) ||
-    (v['state'] === 'submitted' && isReceipt(v['receipt']) && without(v, [...LIVE_KEYS, 'tail'])) ||
+    (v['state'] === 'submitted' &&
+      isUuid(v['sessionId']) &&
+      isReceipt(v['receipt']) &&
+      without(v, [...LIVE_KEYS, 'tail'])) ||
     (v['state'] === SUSPENDED &&
+      isUuid(v['sessionId']) &&
       without(v, [...LIVE_KEYS, 'receipt']) &&
       (v['tail'] === null || (isObj(v['tail']) && isGrant(v['tail'])))));
 

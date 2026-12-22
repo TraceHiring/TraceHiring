@@ -346,6 +346,41 @@ describe('the app with its real buffer and recovery', { timeout: 60_000 }, () =>
     expect(await records()).toEqual([]);
   });
 
+  /** A page that dies with an edit the edge never got; the tab is gone too. */
+  const losePower = async () => {
+    const c = await firstPage();
+    server.edge.offline = true;
+    await type(c, 'typed before the power cut');
+    await tick(5 * SEC);
+    await die();
+    sessionStorage.clear();
+    server.edge.offline = false;
+  };
+
+  it('(d2) a new login past the tail window: on hold, and it says what this device still holds (FX-6)', async () => {
+    await losePower();
+    await tick(60 * MIN);
+    const c = await load(LINK_TOKEN);
+    await login(c);
+    await until(() => h1Text(c) === COPY.suspended.title, 'on hold');
+    expect(c.textContent).toContain(COPY.unsaved);
+    expect(server.edge.text()).toBe('');
+    expect((await records()).length).toBeGreaterThan(0);
+  });
+
+  it('(d3) a new login on a session finished elsewhere: the receipt says so, and the device is emptied (FX-6)', async () => {
+    const { edge } = server;
+    await losePower();
+    const streamId = edge.activeStream() ?? '';
+    await edge.api.submit(FIRST_TOKEN, { streamId, finalSeq: edge.hw(streamId) });
+    const c = await load(LINK_TOKEN);
+    await login(c);
+    await until(() => h1Text(c) === COPY.submitted.title, 'the receipt');
+    expect(c.textContent).toContain(COPY.unsaved);
+    await tick(0);
+    expect(await rows()).toEqual([]);
+  });
+
   it('(e) a second tab takes over: the first one stops and deletes nothing', async () => {
     const { edge } = server;
     const first = await firstPage();

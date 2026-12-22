@@ -26,6 +26,7 @@ import { createApi, isOffline } from './api';
 import styles from './App.module.css';
 import { attachTimed, RECOVER_AGAIN_MS } from './attach';
 import { EMPTY_BOOT, linkHashOf, storedFor, takeLink, type Boot } from './boot';
+import { heldEdits } from './buffer/recover';
 import type { Attached } from './buffer/types';
 import { COPY } from './copy';
 import { initialState, offsetOf, reducer, type Step, type UnavailableWhy } from './flow';
@@ -286,10 +287,13 @@ function Flow({
       const hash = await hashOfLink();
       if (!alive.current) return; // another link has taken over: this answer is not for its candidate
       onDamagedNow('wait'); // the session runs or is over: what follows is no step before the test
-      if ('receipt' in answer) return toReceipt(answer.receipt);
-      if ('tail' in answer) {
-        if (answer.tail === null) return toSuspended();
-        return enter(answer.tail.sessionToken, null);
+      if ('tail' in answer && answer.tail !== null) return enter(answer.tail.sessionToken, null);
+      if ('state' in answer) {
+        // Over for this device, without a token: what it still holds was never delivered, and the page says so (FX-6).
+        // The buffer gets no session token either, since it asks for no key.
+        const lost = buffers === null ? 0 : await heldEdits(buffers.open('', answer.sessionId));
+        if (!alive.current) return;
+        return 'receipt' in answer ? toReceipt(answer.receipt, lost) : toSuspended(lost);
       }
       const { sessionToken, view, bufferKey } = answer;
       // Before anything is carried, so a reload from here on finds the session.
@@ -297,7 +301,7 @@ function Flow({
       const offsetMs = offsetOf(view.serverNow, sentAt, receivedAt);
       await enter(sessionToken, { answer: { view, bufferKey }, offsetMs, sentAtMono });
     },
-    [enter, hashOfLink, onDamagedNow, toReceipt, toSuspended],
+    [buffers, enter, hashOfLink, onDamagedNow, toReceipt, toSuspended],
   );
 
   /** From the link (or a stored session) to the first interactive step. */

@@ -97,6 +97,13 @@ const firstBatch = (events: readonly ClientEvent[], max: number, envelope: numbe
   return out;
 };
 
+/**
+ * How many edits this device holds that nobody can deliver any more, or 0 when its store cannot be read in time: no
+ * screen waits longer for them (W2-16.3).
+ */
+export const heldEdits = async (buffer: Pick<SessionBuffer, 'lockedEdits'>): Promise<number> =>
+  (await within(buffer.lockedEdits(), CARRY.readMs)) ?? 0;
+
 export const recover: Recover = async (deps) => {
   const { api, sessionToken, mayRun } = deps;
   /** What is left to carry, kept here too: the device may stop storing half-way. */
@@ -289,8 +296,7 @@ export const recover: Recover = async (deps) => {
     const buffer = deps.buffer(view.sessionId);
     const isSuspended = isSuspendedView(view);
     // A session that is over or past its window answers without its key: what it cannot open here is lost.
-    const locked = async () =>
-      bufferKey === undefined ? ((await within(buffer.lockedEdits(), CARRY.readMs)) ?? 0) : 0;
+    const locked = async () => (bufferKey === undefined ? heldEdits(buffer) : 0);
     if (!isSuspended && view.receipt !== undefined) {
       // Nothing more is taken: what this device still holds without an answer from the edge counts as lost.
       const held = merge((await read(buffer, false)) ?? [], work).map(left);

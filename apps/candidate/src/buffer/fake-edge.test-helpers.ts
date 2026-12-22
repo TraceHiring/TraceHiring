@@ -483,15 +483,17 @@ export const createFakeEdge = ({ durationMs = 60 * 60_000 }: { durationMs?: numb
     start(): SessionStartAnswer {
       calls.push({ route: 'start', at: now() });
       enter(false);
-      if (finished()) return { state: 'submitted', receipt: RECEIPT };
+      if (finished()) return { state: 'submitted', sessionId: SESSION_ID, receipt: RECEIPT };
       tokens += 1;
       const fresh = `fakeSessionHead.fakeSessionBody.fakeSessionSig${tokens}`;
       if (suspended()) {
-        if (tailClosed()) return { state: 'suspended_awaiting_reschedule', tail: null };
+        const state = 'suspended_awaiting_reschedule';
+        if (tailClosed()) return { state, sessionId: SESSION_ID, tail: null };
         tailTokens.push(fresh);
         if (tailTokens.length > 2) tailTokens.shift();
         return {
-          state: 'suspended_awaiting_reschedule',
+          state,
+          sessionId: SESSION_ID,
           tail: { sessionToken: fresh, expiresAt: iso(tailWindowEnd), ...withKey() },
         };
       }
