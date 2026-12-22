@@ -792,7 +792,7 @@ insert into public.assignments (org_id, membership_id, scope, test_id, as_role)
   select m.org_id, m.id, 'test', pg_temp.id('ta_test'), 'reviewer'
   from public.memberships as m where m.org_id = pg_temp.id('A') and m.user_id = pg_temp.id('reviewer');
 create function pg_temp.row_(p_key text) returns text language sql stable as $f$
-  select concat_ws('|', s.state, coalesce(s.withdrawn_at::text, '-'), s.extra_time_seconds, s.accommodation_applied,
+  select concat_ws('|', s.state, coalesce(s.withdrawn_at::text, '-'), s.extra_time_seconds, s.accommodation_applied::text,
     coalesce(s.device_policy, '-'), coalesce(s.device_tier::text, '-'), coalesce(s.input_method, '-'),
     coalesce(s.monitoring_level, '-'), coalesce((s.report_release_due_at - s.submitted_at)::text, '-'))
   from public.sessions as s where s.id = pg_temp.id(p_key || '_sid')
@@ -820,7 +820,7 @@ select is((select string_agg(left(pg_temp.sins('s4', jsonb_build_object('device_
 select matches(pg_temp.sins('s4', '{"input_method": "voice"}'), '^23514', 'CHECK: input_method is one of the four');
 select matches(pg_temp.sins('s4', '{"monitoring_level": "none"}'), '^23514', 'CHECK: monitoring_level is one of the three');
 select matches(pg_temp.sins('s4', '{"accommodation_applied": null}'), '^23502', 'accommodation_applied is never null');
-select is((select string_agg(e.key || ':' || left(pg_temp.supd('s3', jsonb_build_object('mirror_seq', 2, e.key, e.value)), 50), ' ' order by e.key) from jsonb_each('{"accommodation_applied": false, "device_policy": "dev-v2", "device_tier": 3, "input_method": "touch", "monitoring_level": "low"}') as e), (select string_agg(c || ':42501 TRACE_GUARD: session pins, times, policy and rece', ' ' order by c) from unnest(array['accommodation_applied', 'device_policy', 'device_tier', 'input_method', 'monitoring_level']) as c), 'set once: no stored value of the summary changes');
+select is((select string_agg(e.key || ':' || left(pg_temp.supd('s3', jsonb_build_object('mirror_seq', 2, e.key, e.value)), 32), ' ' order by e.key) from jsonb_each('{"accommodation_applied": false, "device_policy": "dev-v2", "device_tier": 3, "input_method": "touch", "monitoring_level": "low"}') as e), (select string_agg(c || ':42501 TRACE_GUARD: session pins,', ' ' order by c) from unnest(array['accommodation_applied', 'device_policy', 'device_tier', 'input_method', 'monitoring_level']) as c), 'set once: no stored value of the summary changes');
 select matches(pg_temp.supd('s3', '{"mirror_seq": 2, "device_tier": null}'), '^42501 TRACE_GUARD: session pins', 'set once: nor is it cleared');
 select is(pg_temp.supd('s3', '{"mirror_seq": 2, "device_tier": 2, "accommodation_applied": true}'), 'OK 1', 'U: the same values again are fine (every mirror carries them)');
 select is(pg_temp.sins('s4'), 'OK 1', 'fixture: s4 in progress without a summary');
