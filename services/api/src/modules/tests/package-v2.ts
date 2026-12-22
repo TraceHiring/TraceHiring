@@ -1,7 +1,8 @@
-// The key-free TestPackage v2 (spec m1 §5 TestPackageV2, §6.5, M1-12; R3-2, R5-56 a/d, R5-57 a, R5-58, R5-60 a;
+// The key-free TestPackage v2, or v3 for a test with a voice section (M3b B-15; the same bytes as before for every
+// other test) (spec m1 §5 TestPackageV2, §6.5, M1-12; R3-2, R5-56 a/d, R5-57 a, R5-58, R5-60 a;
 // DB-M1-1; E4, E22). Built from the version's sections, its inline items and, for each pool section, the approved items
 // of the pool (`live`, before publish) or the rows of section_pool_snapshot (`frozen`, after publish). Keys and rubrics
-// are never read here. The package is parsed with TestPackageV2 before it is encoded, so a shape the edge would refuse
+// are never read here. The package is parsed with its contract before it is encoded, so a shape the edge would refuse
 // is never written to R2.
 //
 // - Media keep `objectPath` exactly as stored in item_versions.media (a library copy keeps the library org's prefix,
@@ -13,7 +14,7 @@
 // - A written section's paste rule is the settings' paste_written (DB-M1-1); the stored column must equal it.
 import { captureSignalsFor, type IntegritySettingValues } from '@trace/shared';
 import { canonicalJson } from '@trace/shared/canonical-json';
-import { TestPackageV2 } from '@trace/shared/contracts/candidate';
+import { TestPackageV2, TestPackageV3 } from '@trace/shared/contracts/candidate';
 import { IntegritySettingsRequest } from '@trace/shared/contracts/m1';
 import { SIGNAL_CATALOG_VERSION } from '@trace/shared/signal-catalog';
 import { snapshotDigest, type SnapshotRow } from '@trace/shared/item-hash';
@@ -52,7 +53,13 @@ export type PackageV2Problem =
   | 'invalid';
 
 export type BuiltPackageV2 =
-  | { ok: true; pkg: TestPackageV2; rows: SnapshotRow[]; text: string; sha256: string }
+  | {
+      ok: true;
+      pkg: TestPackageV2 | TestPackageV3;
+      rows: SnapshotRow[];
+      text: string;
+      sha256: string;
+    }
   | { ok: false; problem: PackageV2Problem };
 
 /** What one v2 package is built from. Items per section are already in package order. */
@@ -264,6 +271,11 @@ export const buildPackageV2 = async (
     if (s.pool_id !== null && items.length < (s.draw_count ?? Number.POSITIVE_INFINITY)) {
       return fail('pool_too_small');
     }
+    // B-17, B-18: a retake asks another question of the pool; versions of one item are one question.
+    const spoken = s.format === 'voice';
+    if (spoken && new Set(items.map((i) => i.item_id)).size <= (s.draw_count ?? 0)) {
+      return fail('pool_too_small');
+    }
     let pasteRule: 'blocked' | 'allowed_logged' | undefined;
     if (s.format === 'written') {
       pasteRule = settings.paste_written;
@@ -295,19 +307,23 @@ export const buildPackageV2 = async (
     }
   }
   if (pkgItems.length > PACKAGE_MAX_ITEMS) return fail('too_large');
-  const parsed = TestPackageV2.safeParse({
-    v: 2,
+  const all = sections.flatMap((s) => src.items.get(s.id) ?? []);
+  const fields = {
     testVersionId: version.id,
     rulesetVersionId: version.ruleset_version_id,
     title: test.name,
-    language: 'en',
+    // B-41: a Hindi test is one whose every question is Hindi.
+    language: all.every((i) => i.language === 'hi') ? 'hi' : 'en',
     durationSeconds: version.total_time_seconds,
     heartbeatSeconds: 10,
     signalCatalogVersion: SIGNAL_CATALOG_VERSION,
     captureSignals,
     sections: pkgSections,
     items: pkgItems,
-  });
+  };
+  const parsed = sections.some((s) => s.format === 'voice')
+    ? TestPackageV3.safeParse({ v: 3, ...fields })
+    : TestPackageV2.safeParse({ v: 2, ...fields });
   if (!parsed.success) return fail('invalid');
   const text = canonicalJson(parsed.data);
   if (new TextEncoder().encode(text).byteLength > PACKAGE_MAX_BYTES) return fail('too_large');
@@ -352,6 +368,9 @@ const packageItem = (sectionId: string, item: ItemRow, src: PackageV2Source): un
     prompt: item.stem,
     ...(item.format === 'mcq'
       ? { options: (item.options ?? []).map((o) => ({ id: o.id, label: o.text })) }
+      : {}),
+    ...(item.format === 'voice'
+      ? { prepSeconds: item.prep_seconds, maxAnswerSeconds: item.max_answer_seconds }
       : {}),
     ...(media === undefined ? {} : { media }),
     ...(tags === undefined ? {} : tags),
