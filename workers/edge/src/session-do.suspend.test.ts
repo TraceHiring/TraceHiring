@@ -9,7 +9,7 @@ import { verifyChain } from '@trace/shared/session-chain';
 import { SessionProgressMessage } from '@trace/shared/contracts/candidate';
 import { describe, expect, it } from 'vitest';
 import { objectText } from './edge.test-helpers.js';
-import { evidenceKeys } from './session-core.js';
+import { evidenceKeys, MIRROR_GIVE_UP_MS } from './session-core.js';
 import {
   AUTH,
   coreHarness,
@@ -377,6 +377,63 @@ describe('evidence and mirrors of a suspended session (§3.5, A-14)', () => {
     expect(JSON.parse(objectText(h.evidence, KEYS.suspend))).toEqual(last);
     // mirrorSeq is one counter across every progress mirror.
     expect(h.progress.map((p) => p.mirrorSeq)).toEqual(h.progress.map((_p, i) => i + 1));
+  });
+
+  it('giving up after 24 h never marks evidence as written: the next message rewrites it, and nothing loops', async () => {
+    const { h, a, who } = await suspend();
+    const stored = () => {
+      const value = h.kv.get<{
+        evidenceSeq: number;
+        mirrorSeq: number;
+        progress: { pending: number[]; since: number | null };
+      }>('meta');
+      if (value === undefined) throw new Error('no session');
+      return value;
+    };
+    const written = stored().evidenceSeq;
+    expect(written).toBe(stored().mirrorSeq);
+    const before = objectText(h.evidence, KEYS.suspend);
+    const carry = (seq: number) =>
+      h.core.events(who, {
+        streamId: a,
+        origin: { streamId: a },
+        events: [heartbeat(seq, 20_000 + seq)],
+      });
+    // A tail whose evidence R2 refuses. A tail window is 45 minutes at most, so the 24 hours are put in by hand.
+    h.evidence.state.failPuts = Number.MAX_SAFE_INTEGER;
+    h.clock.ms += S;
+    await carry(3);
+    await fireDue(h);
+    expect(stored()).toMatchObject({ evidenceSeq: written, mirrorSeq: written + 1 });
+    const meta24 = stored();
+    h.kv.put('meta', {
+      ...meta24,
+      progress: { ...meta24.progress, since: h.clock.ms - MIRROR_GIVE_UP_MS },
+    });
+    h.clock.ms += 5 * S;
+    await fireDue(h);
+    // Dropped and logged with ids and counts only; what R2 holds is still what was last written.
+    expect(h.lines.map((l) => JSON.parse(l) as unknown)).toEqual([
+      expect.objectContaining({
+        level: 'error',
+        event: 'session.mirror_failed',
+        data: { sessionId: expect.any(String), failures: 1 },
+      }),
+    ]);
+    expect(stored()).toMatchObject({ evidenceSeq: written, progress: { pending: [] } });
+    expect(objectText(h.evidence, KEYS.suspend)).toBe(before);
+    // No alarm for the dropped message: the next is the end of the tail window.
+    expect(h.alarm.at).toBe((meta(h).conn.tailWindowEnd ?? 0) + 1);
+    // R2 is back: the next message, here the end of the window, rewrites the evidence.
+    h.evidence.state.failPuts = 0;
+    h.clock.ms = h.alarm.at ?? 0;
+    await fireDue(h);
+    const last = h.progress[h.progress.length - 1];
+    expect(last?.mirrorSeq).toBe(written + 2);
+    expect(JSON.parse(objectText(h.evidence, KEYS.suspend))).toEqual(last);
+    expect(stored().evidenceSeq).toBe(written + 2);
+    expect(h.alarm.at).toBeNull();
+    expect(h.lines).toHaveLength(1);
   });
 
   it('through the route: a start on a suspended session answers the tail grant and still calls sessionStarted (W1-5)', async () => {

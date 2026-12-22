@@ -402,7 +402,7 @@ interface Meta {
   mirrorSeq: number;
   /** M3a A-14: progress mirrors built and not yet sent (`pmirror:<seq>`), with their retry state. */
   progress: Outbox;
-  /** The mirrorSeq whose `suspend.json` (and the chain and events files with it) was last written (suspended). */
+  /** The mirrorSeq whose `suspend.json` (and the chain and events files with it) R2 last took (suspended). */
   evidenceSeq: number;
   /** Package v2: the sections already reported closed by a `section` progress mirror. */
   closedSections: string[];
@@ -2432,7 +2432,8 @@ export class SessionCore implements SessionApi {
       if (outbox.leaseUntil !== null && outbox.leaseUntil > now) return null;
       if (outbox.nextAt !== null && outbox.nextAt > now) return null;
       if (outbox.since !== null && now - outbox.since >= MIRROR_GIVE_UP_MS) {
-        this.#save({ ...meta, progress: EMPTY_OUTBOX, evidenceSeq: meta.mirrorSeq });
+        // `evidenceSeq` stays at what R2 really holds, so the next message rewrites the evidence.
+        this.#save({ ...meta, progress: EMPTY_OUTBOX });
         return { gaveUp: outbox.attempts, sessionId: meta.sessionId };
       }
       this.#save({
