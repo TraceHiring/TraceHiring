@@ -356,6 +356,8 @@ const GUARD_TEXTS = {
   'slot full': 'slot_full',
   'slot not open': 'slot_state',
   'slot not in drive': 'slot_not_in_drive',
+  // M3b (§3.5): an approval nobody could use any more.
+  'the test has already started': 'test_started',
 } as const;
 export type GuardKey = (typeof GUARD_TEXTS)[keyof typeof GUARD_TEXTS] | 'other';
 
@@ -539,6 +541,7 @@ export const restErrorCode = (err: unknown): OrgErrorCode => {
       case 'live_grant':
       case 'slot_full':
       case 'slot_state':
+      case 'test_started':
         return 'conflict';
       case 'drive_bad_state':
       case 'slot_outside_window':

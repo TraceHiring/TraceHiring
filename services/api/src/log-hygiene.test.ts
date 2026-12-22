@@ -191,6 +191,11 @@ const ORG_ROUTES: [string, string][] = [
   ['POST', `/v1/orgs/${ORG}/drives/${TEST}/invitations/${REPORT}/resend`],
   ['POST', `/v1/orgs/${ORG}/drives/${TEST}/invitations/${REPORT}/revoke`],
   ['POST', `/v1/orgs/${ORG}/drives/${TEST}/revoke-not-started`],
+  // M3b D2: extra-time requests and the employer's notice fields.
+  ['GET', `/v1/orgs/${ORG}/workspaces/${TEST}/extra-time-requests`],
+  ['PUT', `/v1/orgs/${ORG}/extra-time-requests/${REPORT}/grant`],
+  ['GET', `/v1/orgs/${ORG}/policies`],
+  ['PUT', `/v1/orgs/${ORG}/policies`],
 ];
 
 /** A bare api app (the shared error handler and logger) around one sub-router, for the deeper failure paths. */
@@ -258,9 +263,9 @@ describe('api log hygiene, static (AT-D32)', () => {
 
 describe('api log hygiene, org routes (AT-D32)', () => {
   it('covers every org route of the inventory', () => {
-    // 18 D1 org routes + 13 M1 A2b routes + 26 M1 A2a routes + 17 M2 B2 routes (route-inventory.test.ts ALLOWED
-    // minus /health, /media/:jti and the non-org POST /webhooks/ses).
-    expect(ORG_ROUTES).toHaveLength(74);
+    // 18 D1 org routes + 13 M1 A2b + 26 M1 A2a + 17 M2 B2 + 4 M3b D2 routes (route-inventory.test.ts ALLOWED minus
+    // /health, /media/:jti and the non-org POST /webhooks/ses).
+    expect(ORG_ROUTES).toHaveLength(78);
   });
 
   it('a bug inside an org route logs and reports none of the request or error contents', async () => {
