@@ -408,3 +408,758 @@ end
 $$;
 revoke execute on function private.create_org(text, text, public.org_kind, uuid, text, uuid, text, text, text, text)
   from public, anon, authenticated, service_role;
+
+-- ===== 3. Messages: the purpose extra_time and the templates (B-42, DB-9) =====
+select private.m3b_drop_constraint('public.outbound_messages',
+  'CHECK ((purpose = ANY (ARRAY[''invite''::text, ''reminder''::text, ''reschedule''::text])))');
+select private.m3b_drop_constraint('public.outbound_messages',
+  'CHECK ((idempotency_key ~ ''^[0-9a-f-]{36}:(invite:[0-9]{1,5}|reminder:[0-9]{1,9}:[0-9]{1,12}|reschedule:[0-9a-f-]{36})$''::text))');
+select private.m3b_drop_constraint('public.message_templates',
+  'CHECK ((purpose = ANY (ARRAY[''invite''::text, ''reminder''::text, ''reschedule''::text, ''otp''::text])))');
+select private.m3b_drop_constraint('public.message_templates',
+  'CHECK ((body_template !~ ''\{\{(?!(candidate_first_name|org_name|test_name|starts_at_ist|deadline_ist|duration_minutes|invite_url|otp|equipment_note)\}\})''::text))');
+alter table public.outbound_messages
+  add constraint outbound_messages_purpose_check check (purpose in ('invite', 'reminder', 'reschedule', 'extra_time')),
+  add constraint outbound_messages_idempotency_key_check check (idempotency_key ~
+    '^[0-9a-f-]{36}:(invite:[0-9]{1,5}|reminder:[0-9]{1,9}:[0-9]{1,12}|reschedule:[0-9a-f-]{36}|extra_time:[0-9a-f-]{36})$');
+alter table public.message_templates
+  add constraint message_templates_purpose_check check (purpose in ('invite', 'reminder', 'reschedule', 'otp', 'extra_time')),
+  add constraint message_templates_body_variables_check check (body_template !~
+    '\{\{(?!(candidate_first_name|org_name|test_name|starts_at_ist|deadline_ist|duration_minutes|invite_url|practice_url|otp|equipment_note)\}\})');
+
+-- message_template (from 20261027060000:82-98; new: a version that needs {{practice_url}} is stored but not given out). The
+-- messaging worker cannot fill that variable yet and would fail every invite. The lead drops the condition, in its own
+-- migration, when the renderer knows the variable and the practice page exists (streams D2 and D4).
+create or replace function private.message_template(p_purpose text, p_channel text, p_language text)
+returns table (id uuid, version int, language text, subject_template text, body_template text, body_sha256 text)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  -- m3b:message_template
+  select t.id, t.version, t.language, t.subject_template, t.body_template, t.body_sha256
+  from public.message_templates as t
+  join public.orgs as o on o.id = t.org_id and o.kind = 'trace_library'
+  where t.purpose = p_purpose and t.channel = p_channel and t.language in (p_language, 'en')
+    and t.body_template !~ '\{\{practice_url\}\}'
+  order by (t.language = p_language) desc, t.version desc
+  limit 1
+$$;
+revoke execute on function private.message_template(text, text, text) from public, anon, authenticated, service_role;
+grant execute on function private.message_template(text, text, text) to trace_api, trace_messaging_worker;
+
+-- The Hindi texts are drafts: no native reviewer has approved them yet (F-M3b-6; required before M8). They name the
+-- equipment in Hindi instead of using {{equipment_note}}, whose text is English. The extra_time message says that there is
+-- news and where to read it: never the outcome, a percentage or the subject of the request, since an email may be read by
+-- others. It has no link of its own, like a reminder. Invite version 2 (both languages) adds the practice link (plan §3.2
+-- step 1) and says exactly what notice v2 says is recorded; it is held back by message_template above.
+insert into public.message_templates (org_id, purpose, channel, language, version, subject_template, body_template,
+    body_sha256)
+select o.id, t.purpose, 'email', t.language, t.version, t.subject, t.body, encode(sha256(convert_to(t.body, 'UTF8')), 'hex')
+from public.orgs as o
+cross join (values
+  ('extra_time', 'en', 1, 'News about your {{test_name}} test from {{org_name}}',
+   'Hello {{candidate_first_name}},
+
+There is news about the request you made for your {{test_name}} test from {{org_name}}.
+
+To read it, open the link in the latest email you have about this test. You will get a one-time code by email when you open the link.
+
+You do not need to reply to this email.'),
+  ('extra_time', 'hi', 1, 'आपके {{test_name}} टेस्ट के बारे में सूचना, {{org_name}} की ओर से',
+   'नमस्ते {{candidate_first_name}},
+
+{{org_name}} के {{test_name}} टेस्ट के लिए आपने जो अनुरोध किया था, उसके बारे में नई जानकारी है।
+
+उसे पढ़ने के लिए, इस टेस्ट के बारे में मिले सबसे नए ईमेल का लिंक खोलें। लिंक खोलने पर आपको ईमेल से एक बार का कोड मिलेगा।
+
+आपको इस ईमेल का जवाब देने की ज़रूरत नहीं है।'),
+  ('invite', 'hi', 1, '{{org_name}} की ओर से आपका {{test_name}} टेस्ट',
+   'नमस्ते {{candidate_first_name}},
+
+{{org_name}} ने आपको {{test_name}} टेस्ट देने के लिए आमंत्रित किया है।
+
+कब: {{starts_at_ist}}
+पूरा करने का अंतिम समय: {{deadline_ist}}
+अवधि: {{duration_minutes}} मिनट
+आपको चाहिए: वेबकैम वाला लैपटॉप या डेस्कटॉप कंप्यूटर, और स्थिर इंटरनेट कनेक्शन।
+
+क्या रिकॉर्ड होता है: आपके उत्तर, शुरू में एक फ़ोटो, और आवाज़ वाले प्रश्नों में आपका बोला गया उत्तर। शुरू करने से पहले आपको पूरी सूची दिखाई जाएगी। आपको वही रिपोर्ट दिखेगी जो नियोक्ता को दिखती है।
+
+अपना टेस्ट यहाँ खोलें (इस टेस्ट के लिए पहले भेजे गए लिंक अब काम नहीं करेंगे):
+{{invite_url}}
+
+लिंक खोलने पर आपको ईमेल से एक बार का कोड मिलेगा।'),
+  ('reminder', 'hi', 1, 'याद दिलाना: {{org_name}} की ओर से आपका {{test_name}} टेस्ट',
+   'नमस्ते {{candidate_first_name}},
+
+यह {{org_name}} के {{test_name}} टेस्ट की याद दिलाने के लिए है।
+
+कब: {{starts_at_ist}}
+पूरा करने का अंतिम समय: {{deadline_ist}}
+अवधि: {{duration_minutes}} मिनट
+आपको चाहिए: वेबकैम वाला लैपटॉप या डेस्कटॉप कंप्यूटर, और स्थिर इंटरनेट कनेक्शन।
+
+अपने निमंत्रण ईमेल का लिंक खोलें, या नियोक्ता से लिंक दोबारा भेजने के लिए कहें।'),
+  ('reschedule', 'hi', 1, '{{org_name}} की ओर से आपके {{test_name}} टेस्ट का नया समय',
+   'नमस्ते {{candidate_first_name}},
+
+{{org_name}} के {{test_name}} टेस्ट का समय बदल गया है।
+
+कब: {{starts_at_ist}}
+पूरा करने का अंतिम समय: {{deadline_ist}}
+अवधि: {{duration_minutes}} मिनट
+आपको चाहिए: वेबकैम वाला लैपटॉप या डेस्कटॉप कंप्यूटर, और स्थिर इंटरनेट कनेक्शन।
+
+अपना टेस्ट यहाँ खोलें (इस टेस्ट के लिए पहले भेजे गए लिंक अब काम नहीं करेंगे):
+{{invite_url}}'),
+  ('invite', 'en', 2, 'Your {{test_name}} test from {{org_name}}',
+   'Hello {{candidate_first_name}},
+
+{{org_name}} has invited you to take the {{test_name}} test.
+
+When: {{starts_at_ist}}
+Last time to finish: {{deadline_ist}}
+Duration: {{duration_minutes}} minutes
+You need: {{equipment_note}}, and a steady internet connection.
+
+What is recorded: your answers, one photo at the start and, in voice questions, your spoken answer. You will see the full list before you start. You will see the same report as the employer.
+
+Try the practice test first, if you like. Nothing in it is recorded or sent:
+{{practice_url}}
+
+Open your test here (this link replaces any earlier link for this test):
+{{invite_url}}
+
+You will get a one-time code by email when you open the link.'),
+  ('invite', 'hi', 2, '{{org_name}} की ओर से आपका {{test_name}} टेस्ट',
+   'नमस्ते {{candidate_first_name}},
+
+{{org_name}} ने आपको {{test_name}} टेस्ट देने के लिए आमंत्रित किया है।
+
+कब: {{starts_at_ist}}
+पूरा करने का अंतिम समय: {{deadline_ist}}
+अवधि: {{duration_minutes}} मिनट
+आपको चाहिए: वेबकैम वाला लैपटॉप या डेस्कटॉप कंप्यूटर, और स्थिर इंटरनेट कनेक्शन।
+
+क्या रिकॉर्ड होता है: आपके उत्तर, शुरू में एक फ़ोटो, और आवाज़ वाले प्रश्नों में आपका बोला गया उत्तर। शुरू करने से पहले आपको पूरी सूची दिखाई जाएगी। आपको वही रिपोर्ट दिखेगी जो नियोक्ता को दिखती है।
+
+चाहें तो पहले अभ्यास टेस्ट दें। उसमें कुछ भी रिकॉर्ड नहीं होता और न ही भेजा जाता है:
+{{practice_url}}
+
+अपना टेस्ट यहाँ खोलें (इस टेस्ट के लिए पहले भेजे गए लिंक अब काम नहीं करेंगे):
+{{invite_url}}
+
+लिंक खोलने पर आपको ईमेल से एक बार का कोड मिलेगा।')
+) as t(purpose, language, version, subject, body)
+where o.kind = 'trace_library';
+
+-- ===== 4. accommodations (B-7, B-10) =====
+-- The two checks every candidate write of this file shares. cand_invitation: the claims' own invitation, locked, or one
+-- refusal in the same words whatever is wrong (DB-10). FOR NO KEY UPDATE: a second click, a withdrawal and the session's
+-- own insert (FOR SHARE) wait for it.
+create function private.cand_invitation(p_org uuid, p_invitation uuid, p_typs text[])
+returns public.invitations
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_inv public.invitations;
+begin
+  if p_org is distinct from private.cand_org_id() or p_invitation is distinct from private.cand_invitation_id()
+    or private.cand_typ() is null or not (private.cand_typ() = any (p_typs)) then
+    raise exception 'TRACE_GUARD: the invitation is outside the claims' using errcode = '42501';
+  end if;
+  select i.* into v_inv from public.invitations as i where i.org_id = p_org and i.id = p_invitation for no key update;
+  if not found or v_inv.candidate_id is distinct from private.cand_candidate_id() then
+    raise exception 'TRACE_GUARD: the invitation is outside the claims' using errcode = '42501';
+  end if;
+  return v_inv;
+end
+$$;
+revoke execute on function private.cand_invitation(uuid, uuid, text[]) from public, anon, authenticated, service_role;
+
+-- cand_lobby_open: the rules step is open: consent given, link and drive window open (DB-S-4), test not started.
+create function private.cand_lobby_open(p_inv public.invitations)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if now() >= p_inv.expires_at or private.consent_grant_exp(p_inv.org_id, p_inv.id) <= now() then
+    raise exception 'TRACE_GUARD: the invitation is outside the claims' using errcode = '42501';
+  end if;
+  if p_inv.status <> 'otp_verified' or p_inv.started_at is not null
+    or not exists (
+      select 1 from public.consents as c
+      where c.org_id = p_inv.org_id and c.invitation_id = p_inv.id and c.event = 'granted'
+    )
+    or exists (select 1 from public.sessions as s where s.org_id = p_inv.org_id and s.invitation_id = p_inv.id) then
+    raise exception 'TRACE_GUARD: the invitation is not ready for this answer' using errcode = '42501';
+  end if;
+end
+$$;
+revoke execute on function private.cand_lobby_open(public.invitations) from public, anon, authenticated, service_role;
+
+-- What the candidate declared, as a ciphertext the gateway cannot read (SEC-7). Nobody in the database reads it back: the org
+-- sees only sessions.accommodation_applied. No audit row: org admins read the audit log.
+create table public.accommodations (
+  id uuid primary key default gen_random_uuid(),
+  org_id uuid not null references public.orgs (id) on delete restrict,
+  workspace_id uuid not null,
+  invitation_id uuid not null,
+  candidate_id uuid not null,
+  payload_ct text not null check (char_length(payload_ct) <= 2048 and payload_ct ~ '^v1\.[0-9]+\.[A-Za-z0-9_-]+$'),
+  key_version int not null check (key_version >= 1),
+  declaration_id uuid not null unique,
+  declared_at timestamptz not null,
+  kinds_count smallint not null check (kinds_count between 0 and 4),
+  unique (org_id, invitation_id),
+  foreign key (org_id, invitation_id, workspace_id) references public.invitations (org_id, id, workspace_id)
+    on delete restrict
+);
+comment on table public.accommodations is
+  'Self-declared accommodations (B-10): ciphertext only, written by the candidate gateway, read by no role.';
+create index accommodations_workspace_idx on public.accommodations (org_id, workspace_id);
+alter table public.accommodations enable row level security;
+
+create function private.accommodations_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_inv public.invitations;
+begin
+  if current_setting('role') is distinct from 'trace_candidate' then
+    raise exception 'TRACE_GUARD: only the candidate declares an accommodation' using errcode = '42501';
+  end if;
+  v_inv := private.cand_invitation(new.org_id, new.invitation_id, '{lobby}');
+  if new.workspace_id is not null or new.candidate_id is not null or new.declared_at is not null then
+    raise exception 'TRACE_GUARD: the scope and the time are set by the database' using errcode = '42501';
+  end if;
+  -- The same declaration again (a retry) is a no-op at any later step; the gateway reads the state from cand_lobby. Another
+  -- one meets the unique constraint (B-10): ciphertexts cannot be compared.
+  if exists (
+    select 1 from public.accommodations as a
+    where a.org_id = new.org_id and a.invitation_id = new.invitation_id and a.declaration_id = new.declaration_id
+  ) then
+    return null;
+  end if;
+  perform private.cand_lobby_open(v_inv);
+  new.workspace_id := v_inv.workspace_id;
+  new.candidate_id := v_inv.candidate_id;
+  new.declared_at := now();
+  return new;
+end
+$$;
+revoke execute on function private.accommodations_guard() from public, anon, authenticated, service_role;
+
+create function private.accommodations_append_only()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  raise exception 'TRACE_APPEND_ONLY' using errcode = 'P0001';
+end
+$$;
+revoke execute on function private.accommodations_append_only() from public, anon, authenticated, service_role;
+create trigger accommodations_guard before insert on public.accommodations
+  for each row execute function private.accommodations_guard();
+create trigger accommodations_append_only before update or delete on public.accommodations
+  for each row execute function private.accommodations_append_only();
+create trigger accommodations_no_truncate before truncate on public.accommodations
+  for each statement execute function private.accommodations_append_only();
+alter table public.accommodations enable always trigger accommodations_guard;
+alter table public.accommodations enable always trigger accommodations_append_only;
+alter table public.accommodations enable always trigger accommodations_no_truncate;
+revoke update, delete, truncate on public.accommodations from postgres;
+
+grant insert (id, org_id, invitation_id, payload_ct, key_version, declaration_id, kinds_count)
+  on public.accommodations to trace_candidate;
+create policy accommodations_insert_candidate on public.accommodations for insert to trace_candidate
+  with check (
+    org_id = (select private.cand_org_id())
+    and invitation_id = (select private.cand_invitation_id())
+    and candidate_id = (select private.cand_candidate_id())
+    and (select private.cand_typ()) = 'lobby'
+  );
+
+-- ===== 5. extra_time_requests (B-11, §1.9 F-M3b-2, §3.5) =====
+-- One request per invitation, with the policy's automatic amount as it was then. Silence never approves: an approval carries
+-- a member's id, by CHECK as well as by the guard, so no job, trigger, default or operator can grant more than
+-- policy_max_pct. Every equality on a nullable column uses "is not distinct from", so NULL never passes a CHECK (SR3-5).
+create table public.extra_time_requests (
+  id uuid primary key default gen_random_uuid(),
+  org_id uuid not null references public.orgs (id) on delete restrict,
+  workspace_id uuid not null,
+  drive_id uuid null,
+  invitation_id uuid not null,
+  candidate_id uuid not null,
+  requested_pct smallint not null check (requested_pct in (25, 50, 75, 100)),
+  choice text not null check (choice in ('auto', 'ask', 'start_now')),
+  policy_max_pct smallint not null check (policy_max_pct between 0 and 25),
+  status text not null check (status in ('auto_approved', 'pending', 'approved', 'denied', 'expired')),
+  granted_pct smallint null,
+  requested_at timestamptz not null,
+  decision_due_at timestamptz null,
+  decided_at timestamptz null,
+  decided_by uuid null,
+  decided_by_kind text null check (decided_by_kind in ('policy', 'member', 'sla')),
+  reminded_at timestamptz null,
+  reschedule_used_at timestamptz null,
+  unique (org_id, id),
+  unique (org_id, invitation_id),
+  foreign key (org_id, invitation_id, workspace_id) references public.invitations (org_id, id, workspace_id)
+    on delete restrict,
+  foreign key (org_id, drive_id, workspace_id) references public.drives (org_id, id, workspace_id) on delete restrict,
+  constraint extra_time_pending_undecided check ((status = 'pending') = (decided_by_kind is null)),
+  constraint extra_time_decided_when check ((decided_by_kind is null) = (decided_at is null)),
+  constraint extra_time_granted_when_decided check ((status = 'pending') = (granted_pct is null)),
+  constraint extra_time_decided_by_member check ((decided_by is not null) = (decided_by_kind is not distinct from 'member')),
+  constraint extra_time_auto check (status <> 'auto_approved' or (
+    choice in ('auto', 'start_now') and decided_by_kind is not distinct from 'policy'
+    and granted_pct is not distinct from (case choice when 'auto' then requested_pct else policy_max_pct end))),
+  constraint extra_time_approved check (status <> 'approved' or (
+    granted_pct is not distinct from requested_pct and decided_by_kind is not distinct from 'member')),
+  constraint extra_time_denied check (status <> 'denied' or (
+    granted_pct is not distinct from policy_max_pct and decided_by_kind is not distinct from 'member')),
+  constraint extra_time_expired check (status <> 'expired' or (
+    granted_pct is not distinct from policy_max_pct and decided_by_kind is not distinct from 'sla')),
+  constraint extra_time_policy_kind check (decided_by_kind is distinct from 'policy' or status = 'auto_approved'),
+  constraint extra_time_sla_kind check (decided_by_kind is distinct from 'sla' or status = 'expired'),
+  constraint extra_time_asked check (status = 'auto_approved' or choice = 'ask'),
+  constraint extra_time_choice_auto check (choice <> 'auto' or (requested_pct <= policy_max_pct and decision_due_at is null)),
+  constraint extra_time_choice_above check (choice = 'auto' or requested_pct > policy_max_pct),
+  constraint extra_time_due check (
+    (choice <> 'ask' or decision_due_at is not null)
+    and (decision_due_at is null or decision_due_at = requested_at + interval '47 hours 55 minutes')),
+  constraint extra_time_reschedule check (reschedule_used_at is null or (choice = 'ask' and status <> 'pending'))
+);
+comment on column public.extra_time_requests.decision_due_at is
+  'requested_at + 47 h 55 min, so the job that runs every minute always closes a request inside 48 h (B-11).';
+create index extra_time_requests_workspace_idx on public.extra_time_requests (org_id, workspace_id, status);
+create index extra_time_requests_drive_idx on public.extra_time_requests (org_id, drive_id, status);
+create index extra_time_requests_due_idx on public.extra_time_requests (decision_due_at) where status = 'pending';
+create index extra_time_requests_remind_idx on public.extra_time_requests (requested_at)
+  where status = 'pending' and reminded_at is null;
+alter table public.extra_time_requests enable row level security;
+
+-- The caller is the role setting, never current_user (the owner inside a DEFINER). The job's two writes and the reschedule
+-- come from DEFINER functions, so each also needs that function's transaction-local marker (DB2-2).
+create function private.extra_time_requests_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_role text := current_setting('role');
+  v_inv public.invitations;
+  v_changed text[];
+begin
+  if tg_op in ('DELETE', 'TRUNCATE') then
+    raise exception 'TRACE_GUARD: an extra-time request is never deleted' using errcode = '42501';
+  end if;
+
+  if tg_op = 'INSERT' then
+    if v_role is distinct from 'trace_candidate' then
+      raise exception 'TRACE_GUARD: only the candidate asks for extra time' using errcode = '42501';
+    end if;
+    v_inv := private.cand_invitation(new.org_id, new.invitation_id, '{lobby}');
+    if num_nonnulls(new.workspace_id, new.drive_id, new.candidate_id, new.policy_max_pct, new.status, new.granted_pct,
+        new.requested_at, new.decision_due_at, new.decided_at, new.decided_by, new.decided_by_kind, new.reminded_at,
+        new.reschedule_used_at) > 0 then
+      raise exception 'TRACE_GUARD: the state of a request is set by the database' using errcode = '42501';
+    end if;
+    perform private.cand_lobby_open(v_inv);
+    new.workspace_id := v_inv.workspace_id;
+    new.drive_id := v_inv.drive_id;
+    new.candidate_id := v_inv.candidate_id;
+    new.requested_at := now();
+    select p.extra_time_auto_approve_max_pct into new.policy_max_pct
+    from public.org_policies as p where p.org_id = new.org_id;
+    if new.choice = 'ask' then
+      new.status := 'pending';
+      new.decision_due_at := new.requested_at + interval '47 hours 55 minutes';
+    else
+      new.status := 'auto_approved';
+      new.granted_pct := case new.choice when 'auto' then new.requested_pct else new.policy_max_pct end;
+      new.decided_by_kind := 'policy';
+      new.decided_at := now();
+    end if;
+    return new;
+  end if;
+
+  select coalesce(array_agg(n.key), '{}') into v_changed
+  from jsonb_each(to_jsonb(new)) as n join jsonb_each(to_jsonb(old)) as o on o.key = n.key
+  where n.value is distinct from o.value;
+
+  if v_role = 'trace_candidate' then
+    -- The row is locked before the invitation, as in the member's decision and the job (DB-15).
+    v_inv := private.cand_invitation(old.org_id, old.invitation_id, '{lobby}');
+    if old.status <> 'pending' or v_changed <> array['choice'] or new.choice is distinct from 'start_now' then
+      raise exception 'TRACE_GUARD: the candidate may only choose to start now' using errcode = '42501';
+    end if;
+    perform private.cand_lobby_open(v_inv);
+    new.status := 'auto_approved';
+    new.granted_pct := old.policy_max_pct;
+    new.decided_by_kind := 'policy';
+    new.decided_at := now();
+    return new;
+
+  elsif v_role = 'authenticated' then
+    if (select auth.uid()) is null
+      or not (old.workspace_id = any (private.my_workspace_ids('{org_owner,admin,recruiter}'))) then
+      raise exception 'TRACE_GUARD: only a member of the workspace decides' using errcode = '42501';
+    end if;
+    if old.status <> 'pending' or v_changed <> array['status'] or new.status not in ('approved', 'denied') then
+      raise exception 'TRACE_GUARD: a member may only approve or deny a request' using errcode = '42501';
+    end if;
+    new.granted_pct := case new.status when 'approved' then old.requested_pct else old.policy_max_pct end;
+    new.decided_by_kind := 'member';
+    new.decided_by := (select auth.uid());
+    new.decided_at := now();
+    return new;
+
+  elsif v_role = 'trace_worker' then
+    if current_setting('trace.extra_time_sla', true) is not distinct from 'on' and old.status = 'pending' then
+      if v_changed = array['status'] and new.status = 'expired' and now() >= old.decision_due_at then
+        new.granted_pct := old.policy_max_pct;
+        new.decided_by_kind := 'sla';
+        new.decided_at := now();
+        return new;
+      end if;
+      if v_changed = array['reminded_at'] and old.reminded_at is null and now() >= old.requested_at + interval '24 hours' then
+        new.reminded_at := now();
+        return new;
+      end if;
+    end if;
+    raise exception 'TRACE_GUARD: the job may only close a due request or record its reminder' using errcode = '42501';
+
+  elsif v_role = 'trace_api' then
+    if current_setting('trace.extra_time_reschedule', true) is not distinct from 'on'
+      and v_changed = array['reschedule_used_at'] and old.reschedule_used_at is null then
+      new.reschedule_used_at := now();
+      return new;
+    end if;
+  end if;
+  raise exception 'TRACE_GUARD: this role cannot change an extra-time request' using errcode = '42501';
+end
+$$;
+revoke execute on function private.extra_time_requests_guard() from public, anon, authenticated, service_role;
+
+-- Audit, and for a drive row the neutral message about a member's or the job's decision, in the same transaction. The
+-- invitation is locked FOR SHARE before its status and the drive's are read: a withdrawal or a drive's cancellation is
+-- either seen here, or waits and then cancels the planned message. Only what the messaging worker would send is planned: an
+-- otp_verified invitation (withdrawn, expired, revoked, started ones get none) of a scheduled drive (M2-REV-1).
+create function private.extra_time_requests_after()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_inv public.invitations;
+begin
+  if tg_op = 'INSERT' then
+    perform private.audit(new.org_id, 'extra_time.requested', 'extra_time_requests', new.id,
+      jsonb_build_object('invitation_id', new.invitation_id, 'requested_pct', new.requested_pct, 'choice', new.choice,
+        'status', new.status),
+      new.workspace_id, 'candidate', p_candidate_id => new.candidate_id);
+    return null;
+  end if;
+  if new.reminded_at is distinct from old.reminded_at then
+    perform private.audit(new.org_id, 'extra_time.reminded', 'extra_time_requests', new.id,
+      jsonb_build_object('invitation_id', new.invitation_id), new.workspace_id, 'system');
+  end if;
+  if new.status is not distinct from old.status then
+    return null;
+  end if;
+  if new.decided_by_kind = 'member' then
+    perform private.audit(new.org_id, 'extra_time.decided', 'extra_time_requests', new.id,
+      jsonb_build_object('invitation_id', new.invitation_id, 'requested_pct', new.requested_pct, 'status', new.status,
+        'granted_pct', new.granted_pct, 'decided_by_kind', new.decided_by_kind),
+      new.workspace_id);
+  else
+    perform private.audit(new.org_id, 'extra_time.decided', 'extra_time_requests', new.id,
+      jsonb_build_object('invitation_id', new.invitation_id, 'requested_pct', new.requested_pct, 'status', new.status,
+        'granted_pct', new.granted_pct, 'decided_by_kind', new.decided_by_kind),
+      new.workspace_id, case new.decided_by_kind when 'policy' then 'candidate' else 'system' end::public.actor_kind,
+      p_candidate_id => case new.decided_by_kind when 'policy' then new.candidate_id end);
+  end if;
+  if new.drive_id is not null and new.decided_by_kind in ('member', 'sla') then
+    select i.* into v_inv from public.invitations as i
+    where i.org_id = new.org_id and i.id = new.invitation_id for share;
+    if v_inv.status = 'otp_verified' and exists (
+      select 1 from public.drives as d where d.org_id = new.org_id and d.id = new.drive_id and d.status = 'scheduled'
+    ) then
+      perform private.plan_one(v_inv, 'extra_time', new.id::text);
+    end if;
+  end if;
+  return null;
+end
+$$;
+revoke execute on function private.extra_time_requests_after() from public, anon, authenticated, service_role;
+
+create trigger extra_time_requests_guard before insert or update or delete on public.extra_time_requests
+  for each row execute function private.extra_time_requests_guard();
+create trigger extra_time_requests_no_truncate before truncate on public.extra_time_requests
+  for each statement execute function private.extra_time_requests_guard();
+create trigger extra_time_requests_after after insert or update on public.extra_time_requests
+  for each row execute function private.extra_time_requests_after();
+alter table public.extra_time_requests enable always trigger extra_time_requests_guard;
+alter table public.extra_time_requests enable always trigger extra_time_requests_no_truncate;
+alter table public.extra_time_requests enable always trigger extra_time_requests_after;
+
+grant insert (id, org_id, invitation_id, requested_pct, choice) on public.extra_time_requests to trace_candidate;
+grant update (choice) on public.extra_time_requests to trace_candidate;
+grant select (id, org_id, invitation_id, requested_pct, choice, policy_max_pct, status, granted_pct, requested_at,
+  decision_due_at, decided_at) on public.extra_time_requests to trace_candidate;
+grant select on public.extra_time_requests to authenticated;
+grant update (status) on public.extra_time_requests to authenticated;
+grant select (id, org_id, invitation_id, status, granted_pct, policy_max_pct, choice, decision_due_at)
+  on public.extra_time_requests to trace_api;
+create policy extra_time_requests_insert_candidate on public.extra_time_requests for insert to trace_candidate
+  with check (
+    org_id = (select private.cand_org_id())
+    and invitation_id = (select private.cand_invitation_id())
+    and candidate_id = (select private.cand_candidate_id())
+    and (select private.cand_typ()) = 'lobby'
+  );
+create policy extra_time_requests_select_candidate on public.extra_time_requests for select to trace_candidate
+  using (
+    org_id = (select private.cand_org_id())
+    and invitation_id = (select private.cand_invitation_id())
+    and candidate_id = (select private.cand_candidate_id())
+    and (select private.cand_typ()) in ('lobby', 'session', 'portal')
+  );
+create policy extra_time_requests_update_candidate on public.extra_time_requests for update to trace_candidate
+  using (
+    status = 'pending'
+    and org_id = (select private.cand_org_id())
+    and invitation_id = (select private.cand_invitation_id())
+    and candidate_id = (select private.cand_candidate_id())
+    and (select private.cand_typ()) = 'lobby'
+  )
+  with check (
+    org_id = (select private.cand_org_id())
+    and invitation_id = (select private.cand_invitation_id())
+    and candidate_id = (select private.cand_candidate_id())
+    and (select private.cand_typ()) = 'lobby'
+  );
+create policy extra_time_requests_select_staff on public.extra_time_requests for select to authenticated
+  using (workspace_id = any ((select private.my_workspace_ids('{org_owner,admin,recruiter}'))::uuid[]));
+create policy extra_time_requests_update_staff on public.extra_time_requests for update to authenticated
+  using (status = 'pending'
+    and workspace_id = any ((select private.my_workspace_ids('{org_owner,admin,recruiter}'))::uuid[]))
+  with check (workspace_id = any ((select private.my_workspace_ids('{org_owner,admin,recruiter}'))::uuid[]));
+create policy extra_time_requests_select_api on public.extra_time_requests for select to trace_api
+  using (org_id = (select private.api_org_id()));
+
+-- extra_time_sla (I-M3b-4): closes what nobody decided. Cross-org by design, like the sweep. Lock order: the request rows
+-- (due first, skipping locked ones: a member or the candidate is deciding), then their invitations in id order, as
+-- invitations_follow_end and drives_cancel_messages lock many of them, then the update and its messages.
+create function private.extra_time_sla(p_limit int)
+returns table (request_id uuid, org_id uuid)
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_ids uuid[];
+begin
+  if current_setting('role') is distinct from 'trace_worker' then
+    raise exception 'TRACE_GUARD: the extra-time job runs as the worker' using errcode = '42501';
+  end if;
+  if p_limit is null or p_limit not between 1 and 500 then
+    raise exception 'TRACE_BAD_INPUT: the limit is 1 to 500' using errcode = '22023';
+  end if;
+  select array_agg(x.id) into v_ids
+  from (
+    select r.id from public.extra_time_requests as r
+    where r.status = 'pending' and r.decision_due_at <= now()
+    order by r.decision_due_at, r.id
+    limit p_limit
+    for update skip locked
+  ) as x;
+  if v_ids is null then
+    return;
+  end if;
+  perform 1 from public.invitations as i
+  where i.id in (select r.invitation_id from public.extra_time_requests as r where r.id = any (v_ids))
+  order by i.id
+  for share;
+  perform set_config('trace.extra_time_sla', 'on', true);
+  return query
+    update public.extra_time_requests as r set status = 'expired' where r.id = any (v_ids) returning r.id, r.org_id;
+  perform set_config('trace.extra_time_sla', '', true);
+end
+$$;
+revoke execute on function private.extra_time_sla(int) from public, anon, authenticated, service_role;
+grant execute on function private.extra_time_sla(int) to trace_worker;
+
+-- The reminder outbox (W0-4): one row per person and request. Ids and times only; the address is read when a row is claimed.
+create table private.extra_time_reminder_sends (
+  org_id uuid not null,
+  request_id uuid not null,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  claim_id uuid null,
+  attempts smallint not null default 0 check (attempts >= 0),
+  -- When the row may next be claimed: now, the end of a lease, or the end of the wait after a failed send.
+  available_at timestamptz not null default now(),
+  sent_at timestamptz null,
+  closed_at timestamptz null,
+  created_at timestamptz not null default now(),
+  primary key (request_id, user_id),
+  foreign key (org_id, request_id) references public.extra_time_requests (org_id, id) on delete cascade,
+  check (sent_at is null or closed_at is null)
+);
+comment on table private.extra_time_reminder_sends is
+  'Outbox of the one reminder about a pending extra-time request (W0-4). Written by the extra_time_reminder functions only.';
+create index extra_time_reminder_sends_org_idx on private.extra_time_reminder_sends (org_id, request_id);
+create index extra_time_reminder_sends_user_idx on private.extra_time_reminder_sends (user_id);
+create index extra_time_reminder_sends_due_idx on private.extra_time_reminder_sends (available_at)
+  where sent_at is null and closed_at is null;
+alter table private.extra_time_reminder_sends enable row level security;
+revoke all on private.extra_time_reminder_sends from public, anon, authenticated, service_role;
+
+-- extra_time_deciders: who may decide in a workspace, by the rule of my_workspace_ids (which knows only the caller), with a
+-- confirmed address. No grant: only the reminder function reads it.
+create function private.extra_time_deciders(p_org uuid, p_workspace uuid)
+returns table (user_id uuid, email text)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select m.user_id, u.email::text
+  from public.memberships as m
+  join public.orgs as o on o.id = m.org_id
+  join auth.users as u on u.id = m.user_id
+  where m.org_id = p_org and m.status = 'active' and o.status = 'active'
+    and m.roles && '{org_owner,admin,recruiter}'::public.org_role[]
+    and (m.workspace_id is null or m.workspace_id = p_workspace)
+    and u.email is not null and u.email_confirmed_at is not null and u.deleted_at is null
+$$;
+revoke execute on function private.extra_time_deciders(uuid, uuid) from public, anon, authenticated, service_role;
+
+-- extra_time_reminders: (1) each request pending for 24 hours gets reminded_at, once, and in the same statement's
+-- transaction one outbox row per person who may decide; (2) unsent rows are claimed for 10 minutes and given to the worker
+-- with the address. A row whose request is no longer pending, whose invitation was withdrawn, or whose person may no longer
+-- decide is closed instead. Both steps skip locked rows; outbox rows are locked after requests and nothing locks a request
+-- while it holds an outbox row, so the order cannot form a cycle.
+create function private.extra_time_reminders(p_limit int)
+returns table (request_id uuid, org_id uuid, user_id uuid, claim_id uuid, email text, org_name text, workspace_name text,
+  decision_due_at timestamptz)
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_ids uuid[];
+  v_row record;
+  v_email text;
+begin
+  if current_setting('role') is distinct from 'trace_worker' then
+    raise exception 'TRACE_GUARD: the extra-time job runs as the worker' using errcode = '42501';
+  end if;
+  if p_limit is null or p_limit not between 1 and 500 then
+    raise exception 'TRACE_BAD_INPUT: the limit is 1 to 500' using errcode = '22023';
+  end if;
+  select array_agg(x.id) into v_ids
+  from (
+    select r.id from public.extra_time_requests as r
+    join public.invitations as i on i.org_id = r.org_id and i.id = r.invitation_id
+    where r.status = 'pending' and r.reminded_at is null and r.requested_at <= now() - interval '24 hours'
+      and i.status <> 'withdrawn'
+    order by r.requested_at, r.id
+    limit p_limit
+    for update of r skip locked
+  ) as x;
+  if v_ids is not null then
+    insert into private.extra_time_reminder_sends (org_id, request_id, user_id)
+    select r.org_id, r.id, d.user_id
+    from public.extra_time_requests as r
+    cross join lateral private.extra_time_deciders(r.org_id, r.workspace_id) as d
+    where r.id = any (v_ids)
+    order by r.id, d.user_id;
+    perform set_config('trace.extra_time_sla', 'on', true);
+    update public.extra_time_requests as r set reminded_at = now() where r.id = any (v_ids);
+    perform set_config('trace.extra_time_sla', '', true);
+  end if;
+
+  for v_row in
+    select s.request_id as req, s.user_id as usr, s.org_id as org, r.status, r.workspace_id, r.decision_due_at as due,
+      i.status as inv_status, o.name as org_label, w.name as workspace_label
+    from private.extra_time_reminder_sends as s
+    join public.extra_time_requests as r on r.org_id = s.org_id and r.id = s.request_id
+    join public.invitations as i on i.org_id = r.org_id and i.id = r.invitation_id
+    join public.orgs as o on o.id = r.org_id
+    join public.workspaces as w on w.org_id = r.org_id and w.id = r.workspace_id
+    where s.sent_at is null and s.closed_at is null and s.available_at <= now()
+    order by s.available_at, s.request_id, s.user_id
+    limit p_limit
+    for update of s skip locked
+  loop
+    select d.email into v_email
+    from private.extra_time_deciders(v_row.org, v_row.workspace_id) as d where d.user_id = v_row.usr;
+    if v_email is null or v_row.status <> 'pending' or v_row.inv_status = 'withdrawn' then
+      update private.extra_time_reminder_sends as s set closed_at = now(), claim_id = null
+      where s.request_id = v_row.req and s.user_id = v_row.usr;
+      continue;
+    end if;
+    update private.extra_time_reminder_sends as s
+    set claim_id = gen_random_uuid(), attempts = least(s.attempts + 1, 1000), available_at = now() + interval '10 minutes'
+    where s.request_id = v_row.req and s.user_id = v_row.usr
+    returning s.claim_id into claim_id;
+    request_id := v_row.req;
+    org_id := v_row.org;
+    user_id := v_row.usr;
+    email := v_email;
+    org_name := v_row.org_label;
+    workspace_name := v_row.workspace_label;
+    decision_due_at := v_row.due;
+    return next;
+  end loop;
+end
+$$;
+revoke execute on function private.extra_time_reminders(int) from public, anon, authenticated, service_role;
+grant execute on function private.extra_time_reminders(int) to trace_worker;
+
+-- extra_time_reminder_result: the outcome of one claimed send. False when that claim no longer holds. After a failure the row
+-- waits 2, 4, 8 ... at most 60 minutes.
+create function private.extra_time_reminder_result(p_request uuid, p_user uuid, p_claim uuid, p_sent boolean)
+returns boolean
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+begin
+  if current_setting('role') is distinct from 'trace_worker' then
+    raise exception 'TRACE_GUARD: the extra-time job runs as the worker' using errcode = '42501';
+  end if;
+  if p_sent is null then
+    raise exception 'TRACE_BAD_INPUT: sent is true or false' using errcode = '22023';
+  end if;
+  update private.extra_time_reminder_sends as s
+  set claim_id = null,
+    sent_at = case when p_sent then now() end,
+    available_at = case when p_sent then s.available_at
+      else now() + make_interval(mins => least((2 ^ least(s.attempts, 6))::int, 60)) end
+  where s.request_id = p_request and s.user_id = p_user and s.claim_id = p_claim and s.sent_at is null and s.closed_at is null;
+  return found;
+end
+$$;
+revoke execute on function private.extra_time_reminder_result(uuid, uuid, uuid, boolean)
+  from public, anon, authenticated, service_role;
+grant execute on function private.extra_time_reminder_result(uuid, uuid, uuid, boolean) to trace_worker;
