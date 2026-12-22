@@ -146,6 +146,23 @@ describe('scheduled()', () => {
     expect(sent).toEqual([{ body: message, options: { contentType: 'json' } }]);
   });
 
+  it('reports a session with nothing to replay to the error reporter, and the tick still succeeds (M3a W1-19)', async () => {
+    const { queue, evidence, sent } = bindings();
+    const { handlers, reports, lines } = setup(okStages, [pendingRow]);
+    const { ctx } = execution();
+
+    await handlers.scheduled(controller, envWith({ MIRROR_QUEUE: queue, EVIDENCE: evidence }), ctx);
+
+    expect(sent).toEqual([]);
+    // The name is what reaches Sentry and what its alert filters on; a message never does.
+    expect(reports.map((r) => r.name)).toEqual(['SessionStrandedError']);
+    // The report names no session; the log line beside it does (docs/infra/session-recovery.md).
+    expect(JSON.stringify(reports)).not.toContain(SESSION_ID);
+    expect(lines.some((l) => l.includes('sweep.mirror_missing') && l.includes(SESSION_ID))).toBe(
+      true,
+    );
+  });
+
   it.each([
     ['MIRROR_QUEUE', (b: ReturnType<typeof bindings>) => ({ EVIDENCE: b.evidence })],
     ['EVIDENCE', (b: ReturnType<typeof bindings>) => ({ MIRROR_QUEUE: b.queue })],

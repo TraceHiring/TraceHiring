@@ -7,7 +7,7 @@
 // noopErrorReporter in src/index.ts; the Sentry adapter (before D1) implements the same interface,
 // so nothing here changes when it is swapped in.
 import { HealthResponse, LogLine } from '@trace/shared/contracts';
-import { type ErrorReporter, type SerializedError } from '@trace/shared/log';
+import { reportError, type ErrorReporter, type SerializedError } from '@trace/shared/log';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { SENTRY_DATA_COLLECTION } from '@trace/shared/sentry';
 import { createApp } from './app.js';
@@ -312,6 +312,32 @@ describe('jobs Sentry wiring (AT-D22)', () => {
     );
     expect(types).toEqual(['event']);
     expect(JSON.stringify(sentry.envelopes)).not.toContain(mobile());
+  });
+
+  // M3a W1-19: the SDK drops an event equal to the one before it, for as long as its client lives. One client per isolate
+  // would therefore report the first stranded session and stay silent about the next one.
+  it('reports the same error again on a later cron run and a later queue batch', async () => {
+    const same = new TypeError('the same error, with the same frames, every time');
+    const report = () => reportError(sentryReporter, same, { release: SHA });
+    const handlers: Required<Handlers> = {
+      fetch: () => new Response(null, { status: 204 }),
+      // Two functions: the SDK keeps its wrapper per function.
+      scheduled: () => report(),
+      queue: () => report(),
+    };
+    const handler = withErrorReporting(handlers, { transport: sentry.transport });
+    const env = { SENTRY_DSN_WORKERS: dsn(), VERSION: SHA } as Env;
+    const controller = { cron: '* * * * *', scheduledTime: 0, noRetry() {} } as ScheduledController;
+    for (const expected of [1, 2]) {
+      const { ctx, settle } = execution();
+      await handler.scheduled(controller, env, ctx);
+      await settle();
+      expect(sentry.events()).toHaveLength(expected);
+    }
+    const { ctx, settle } = execution();
+    await handler.queue(fakeBatch([fakeMessage(validMessage())]), env, ctx);
+    await settle();
+    expect(sentry.events()).toHaveLength(3);
   });
 
   // The queue consumer and the sweep cron are wrapped the same way as fetch (spec d1 §5.1, §7.1).

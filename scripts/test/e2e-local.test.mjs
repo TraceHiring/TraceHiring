@@ -742,7 +742,7 @@ describe('main', () => {
     expect(pw).toMatch(/^E2e[0-9a-f]{24}9$/);
     expect(enrol.every((o) => o.password === pw)).toBe(true);
     expect(h.operators.flatMap((o) => o.argv).includes(pw)).toBe(false);
-    for (const u of USERS) expect(u.email).toMatch(/^e2e-[a-z-]+@example\.test$/);
+    for (const u of USERS) expect(u.email).toMatch(/^e2e-[a-z0-9-]+@example\.test$/);
     expect(USERS.map((u) => u.key)).toEqual([
       'OWNER',
       'RECRUITER',
@@ -752,6 +752,12 @@ describe('main', () => {
       'M1_TEMPLATE',
       'M1_IMPORT',
       'M2_BULK',
+      'M3A_POWER_CUT',
+      'M3A_SECOND_DEVICE',
+      'M3A_DEADLINE',
+      'M3A_LINKS',
+      'M3A_CHAOS_NETWORK',
+      'M3A_CHAOS_POSTGRES',
     ]);
     const org = h.operators.find((o) => o.name === 'createOrg');
     expect(org.argv).toEqual(expect.arrayContaining(['--slug', 'e2e-local', '--kind', 'customer']));
@@ -760,11 +766,8 @@ describe('main', () => {
     expect(members.map(rolesOf)).toEqual([
       'recruiter',
       'reviewer',
-      'recruiter',
-      'recruiter',
-      'recruiter',
-      'recruiter',
-      'recruiter',
+      // Every spec's own recruiter.
+      ...Array.from({ length: USERS.length - 3 }, () => 'recruiter'),
     ]);
   });
 
@@ -783,7 +786,9 @@ describe('main', () => {
       (o) => o.name === 'enrolSmokeUser' && o.argv.includes('e2e-bulk-recruiter@example.test'),
     );
     expect(enrolled.password).toBe(h.pw.opts.env.E2E_USER_PASSWORD);
-    const member = h.operators.filter((o) => o.name === 'addMember').at(-1);
+    const member = h.operators.find(
+      (o) => o.name === 'addMember' && o.argv.includes('E2E bulk recruiter'),
+    );
     expect(member.argv[member.argv.indexOf('--display-name') + 1]).toBe('E2E bulk recruiter');
     expect(member.argv[member.argv.indexOf('--org-id') + 1]).toBe(h.pw.opts.env.E2E_ORG_ID);
   });
@@ -883,6 +888,8 @@ describe('main', () => {
         // Blanked, so an inherited value cannot turn the chaos project on (CH-SR-5).
         'E2E_M3A_CHAOS',
         'E2E_PG_FAULT_URL',
+        'E2E_M3A_OUTAGE_MINUTES',
+        'E2E_M3A_CHAOS_TRY',
       ].sort(),
     );
     // No login URL, private key or HMAC key reaches the browser-test process.
@@ -1625,7 +1632,12 @@ describe('main', () => {
 
     // CH-SR-5: the blank value must reach the child over an inherited one.
     it('an inherited chaos variable does not reach the child of a default run', async () => {
-      expect(CHAOS_ENV_OFF).toEqual({ E2E_M3A_CHAOS: '', E2E_PG_FAULT_URL: '' });
+      expect(CHAOS_ENV_OFF).toEqual({
+        E2E_M3A_CHAOS: '',
+        E2E_PG_FAULT_URL: '',
+        E2E_M3A_OUTAGE_MINUTES: '',
+        E2E_M3A_CHAOS_TRY: '',
+      });
       const names = Object.keys(CHAOS_ENV_OFF);
       const before = names.map((name) => process.env[name]);
       const probe = `process.exit(${JSON.stringify(names)}.some((n) => process.env[n]) ? 3 : 0)`;
@@ -1640,6 +1652,118 @@ describe('main', () => {
           else process.env[name] = before[i];
         });
       }
+    });
+  });
+
+  // M3a BUILD 4: a local try of single specs, or of a shortened outage. Never a gate: the manifest says so, and --ci
+  // (the CI jobs) refuses both.
+  describe('--spec and --outage-minutes (local tries only)', () => {
+    const NET = 'm3a-chaos-network.spec.ts';
+    const PGS = 'm3a-chaos-postgres.spec.ts';
+    const chaosReport =
+      (...files) =>
+      (state) => ({
+        mtimeMs: state.clock + 1,
+        text: JSON.stringify({
+          suites: files.map((file) => ({
+            file,
+            specs: [{ file, tests: [{ status: 'expected', expectedStatus: 'passed' }] }],
+          })),
+        }),
+      });
+
+    it('runs only the named specs, without the projects they depend on, and marks the run partial', async () => {
+      const h = harness({ argv: ['--spec=m3a-deadline.spec.ts', '--spec=m3a-power-cut.spec.ts'] });
+      expect(await main(h.deps)).toBe(0);
+      expect(h.pw.args.slice(1)).toEqual([
+        'test',
+        '--no-deps',
+        'tests/m3a-deadline.spec.ts',
+        'tests/m3a-power-cut.spec.ts',
+      ]);
+      expect(manifestOf(h)).toMatchObject({
+        result: 'partial-pass',
+        partial: { specs: ['m3a-deadline.spec.ts', 'm3a-power-cut.spec.ts'], outage_minutes: null },
+      });
+    });
+
+    it('a full run stays a pass and has no partial field', async () => {
+      const h = harness();
+      expect(await main(h.deps)).toBe(0);
+      expect(manifestOf(h).result).toBe('pass');
+      expect(manifestOf(h)).not.toHaveProperty('partial');
+      expect(h.pw.opts.env.E2E_M3A_OUTAGE_MINUTES).toBe('');
+    });
+
+    it('a failing partial run fails', async () => {
+      const h = harness({ argv: ['--spec=m3a-deadline.spec.ts'], playwright: 1 });
+      expect(await main(h.deps)).toBe(1);
+      expect(manifestOf(h).result).toBe('fail');
+    });
+
+    it('a chaos try needs only the gate spec it names, and a cut only for the Postgres one', async () => {
+      const uncut = { mode: 'pass', live: 0, accepted: 3, refused: 0, dropped: 0 };
+      const net = harness({
+        argv: ['--pg-fault-proxy', `--spec=${NET}`, '--outage-minutes=3'],
+        measurement: chaosReport(NET),
+        proxyState: uncut,
+      });
+      expect(await main(net.deps)).toBe(0);
+      expect(net.pw.args.slice(1)).toEqual(['test', '--project', CHAOS_PROJECT, `tests/${NET}`]);
+      expect(net.pw.opts.env.E2E_M3A_OUTAGE_MINUTES).toBe('3');
+      expect(manifestOf(net)).toMatchObject({
+        result: 'partial-pass',
+        partial: { specs: [NET], outage_minutes: 3 },
+      });
+      const pg = harness({
+        argv: ['--pg-fault-proxy', `--spec=${PGS}`],
+        measurement: chaosReport(PGS),
+        proxyState: uncut,
+      });
+      expect(await main(pg.deps)).toBe(1);
+      expect(pg.lines.join('\n')).toMatch(/never cut a connection/);
+      const other = harness({
+        argv: ['--pg-fault-proxy', `--spec=${PGS}`],
+        measurement: chaosReport(NET),
+      });
+      expect(await main(other.deps)).toBe(1);
+      expect(other.lines.join('\n')).toMatch(/no test passed in m3a-chaos-postgres/);
+    });
+
+    it('a shortened outage of both chaos specs is partial too', async () => {
+      const h = harness({
+        argv: ['--pg-fault-proxy', '--outage-minutes=4'],
+        measurement: chaosReport(NET, PGS),
+      });
+      expect(await main(h.deps)).toBe(0);
+      // Its report has a name of its own, so it can never be read as the gate's (security review F6).
+      expect(h.pw.opts.env.E2E_M3A_CHAOS_TRY).toBe('1');
+      expect(h.events).toContain('measurement e2e/test-results/m3a-chaos-try.json');
+      expect(h.events).not.toContain(`measurement ${CHAOS_REPORT}`);
+      expect(manifestOf(h)).toMatchObject({
+        result: 'partial-pass',
+        partial: { specs: [], outage_minutes: 4 },
+      });
+    });
+
+    it.each([
+      [['--ci', '--spec=m3a-deadline.spec.ts']],
+      [['--ci', '--pg-fault-proxy', '--outage-minutes=3']],
+      [['--test-scheduled', '--spec=m3a-deadline.spec.ts']],
+      [['--outage-minutes=3']],
+      [['--pg-fault-proxy', '--outage-minutes=2']],
+      [['--pg-fault-proxy', '--outage-minutes=30']],
+      [['--pg-fault-proxy', '--outage-minutes=3', '--outage-minutes=4']],
+      [['--pg-fault-proxy', '--outage-minutes=x']],
+      [['--spec=../x.spec.ts']],
+      [['--spec=--config=x.spec.ts']],
+      [['--spec=']],
+      [['--spec', 'm3a-deadline.spec.ts']],
+    ])('refuses %j', async (args) => {
+      const h = harness({ argv: args });
+      expect(await main(h.deps)).toBe(2);
+      expect(h.calls).toEqual([]);
+      expect(h.lines.join('\n')).toMatch(/usage: /);
     });
   });
 
