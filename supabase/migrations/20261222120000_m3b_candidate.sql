@@ -170,6 +170,10 @@ create policy org_policies_select_staff on public.org_policies for select to aut
 create policy org_policies_update_admin on public.org_policies for update to authenticated
   using (org_id = any ((select private.my_org_ids('{org_owner,admin}'))::uuid[]))
   with check (org_id = any ((select private.my_org_ids('{org_owner,admin}'))::uuid[]));
+-- The support contact, for the help panel of the test (B-25): sessionGrant hands it to the session. Nothing else of the row.
+grant select (org_id, support_email, support_whatsapp) on public.org_policies to trace_api;
+create policy org_policies_select_api on public.org_policies for select to trace_api
+  using (org_id = (select private.api_org_id()));
 grant select on public.org_policy_versions to authenticated;
 create policy org_policy_versions_select_admin on public.org_policy_versions for select to authenticated
   using (org_id = any ((select private.my_org_ids('{org_owner,admin}'))::uuid[]));
@@ -2213,7 +2217,9 @@ grant execute on function private.cand_lobby() to trace_candidate;
 
 -- cand_status (B-29): what the status page shows, for the invitation a portal token names. Nothing for a revoked or blocked
 -- invitation, or one with no granted consent. Rule 5: only the candidate's own rows; no staff id, score, band or flag is
--- read. The receipt reference is given once the test is submitted.
+-- read. The receipt reference is given once the test is submitted. voice_answers name a question by its running number among
+-- the test's voice questions (a position restarts in each section), so both attempts share it and an unanswered question
+-- keeps its own.
 create function private.cand_status()
 returns table (
   test_title text,
@@ -2230,7 +2236,9 @@ returns table (
   withdrawal_status text,
   withdrawal_requested_at timestamptz,
   start_photo_stored boolean,
-  voice_answers jsonb
+  voice_answers jsonb,
+  support_email text,
+  support_whatsapp text
 )
 language sql
 stable
@@ -2239,22 +2247,30 @@ set search_path = ''
 as $$
   select t.name, i.status, c.language, s.state, s.submitted_at,
     case when s.state in ('submitted', 'auto_submitted') then s.receipt_ref end,
-    s.report_release_due_at,
+    -- W1-1: until M5 scores speech, a test with a voice section has no Answer Quality result, so no date is promised.
+    case when not exists (
+      select 1 from public.sections as v where v.org_id = i.org_id and v.test_version_id = i.test_version_id and v.format = 'voice'
+    ) then s.report_release_due_at end,
     x.status, x.requested_pct, x.granted_pct, x.decision_due_at,
     w.status, w.requested_at,
     exists (
       select 1 from public.media_objects as m where m.org_id = s.org_id and m.session_id = s.id and m.kind = 'start_photo'
     ),
     coalesce((
-      select jsonb_agg(jsonb_build_object('position', si.position, 'attempt', si.attempt, 'durationMs', m.duration_ms,
+      select jsonb_agg(jsonb_build_object('number', si.position + (
+          select coalesce(sum(b.draw_count), 0)::int from public.sections as b
+          where b.org_id = sec.org_id and b.test_version_id = sec.test_version_id and b.format = 'voice' and b.position < sec.position
+        ), 'attempt', si.attempt, 'durationMs', m.duration_ms,
         'complete', m.complete) order by sec.position, si.position, si.attempt)
       from public.media_objects as m
       join public.session_items as si on si.org_id = m.org_id and si.id = m.session_item_id
       join public.sections as sec on sec.org_id = si.org_id and sec.id = si.section_id
       where m.org_id = s.org_id and m.session_id = s.id and m.kind = 'voice_answer_audio'
-    ), '[]'::jsonb)
+    ), '[]'::jsonb),
+    p.support_email, p.support_whatsapp
   from public.invitations as i
   join public.tests as t on t.org_id = i.org_id and t.id = i.test_id
+  join public.org_policies as p on p.org_id = i.org_id
   join public.consents as c on c.org_id = i.org_id and c.invitation_id = i.id and c.event = 'granted'
   left join public.sessions as s on s.org_id = i.org_id and s.invitation_id = i.id
   left join public.extra_time_requests as x on x.org_id = i.org_id and x.invitation_id = i.id
@@ -2271,7 +2287,8 @@ grant execute on function private.cand_status() to trace_candidate;
 -- ===== 11. sweep_pending =====
 -- sweep_pending (from 20261222090000:75-151; new, L5 and DB-6). The mirror branches wait for the granted extra time (the
 -- session's own deadline already holds it) and for the voice settle window, 900 s after the end (B-20), in which an honest
--- session has not sent its final mirror yet. Nothing is scored or banded for a candidate who withdrew (I-M3b-1).
+-- session has not sent its final mirror yet. Nothing is scored or banded for a candidate who withdrew (I-M3b-1), and a
+-- test with a voice section is not scored before M5 (W1-1).
 create or replace function private.sweep_pending(p_limit int)
 returns table (org_id uuid, session_id uuid, ruleset_version_id uuid, stage text)
 language sql
@@ -2322,6 +2339,11 @@ as $$
         select 1 from public.withdrawal_requests as w where w.org_id = s.org_id and w.invitation_id = s.invitation_id
       )
       and not exists (select 1 from public.quality_cards as q where q.org_id = s.org_id and q.session_id = s.id)
+      -- W1-1: until M5 scores speech, a test with a voice section gets no quality score.
+      and not exists (
+        select 1 from public.sections as v
+        where v.org_id = s.org_id and v.test_version_id = s.test_version_id and v.format = 'voice'
+      )
       and not exists (
         select 1 from private.sweep_marks as m
         where m.org_id = s.org_id and m.session_id = s.id and m.stage = 'quality_score' and m.marked_at > now() - interval '3 hours'
