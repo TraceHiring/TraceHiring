@@ -498,6 +498,15 @@ describe('withdrawal, status and org policies', () => {
     expect(schema.parse(good)).toEqual(good);
     for (const patch of bad) expect(ok(schema, { ...good, ...patch })).toBe(false);
   });
+  it('a grant answers the request as decided by the member, never as pending or decided by the clock', () => {
+    const decided = { ...request, status: 'approved', decidedAt: request.requestedAt };
+    expect(M3b.ExtraTimeGrantRes.parse(decided)).toEqual(decided);
+    expect(ok(M3b.ExtraTimeGrantRes, { ...decided, status: 'denied' })).toBe(true);
+    for (const status of ['pending', 'expired', 'auto_approved']) {
+      expect(ok(M3b.ExtraTimeGrantRes, { ...decided, status }), status).toBe(false);
+    }
+    expect(ok(M3b.ExtraTimeGrantRes, { ...decided, decidedAt: null })).toBe(false);
+  });
   const policies = {
     ...{ extraTimeAutoMaxPct: 25, fiduciaryName: 'Example Hiring Pvt Ltd', version: 1 },
     grievanceContact: 'grievance@example.test',

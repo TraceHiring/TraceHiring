@@ -440,6 +440,12 @@ export const ExtraTimeRequestListRes = z.strictObject({
 export type ExtraTimeRequestListRes = z.infer<typeof ExtraTimeRequestListRes>;
 export const ExtraTimeGrantReq = z.strictObject({ approve: z.boolean() });
 export type ExtraTimeGrantReq = z.infer<typeof ExtraTimeGrantReq>;
+/** The row as this member decided it, so the list updates without a second read. A lost race answers 409. */
+export const ExtraTimeGrantRes = ExtraTimeRequestRow.refine(
+  (r) => (r.status === 'approved' || r.status === 'denied') && r.decidedAt !== null,
+  { message: 'a grant answers a decided request' },
+);
+export type ExtraTimeGrantRes = z.infer<typeof ExtraTimeGrantRes>;
 
 /** One visible line that the notice renderer accepts (`fitsNotice` in notice-v2.ts). */
 const NoticeField = (max: number) =>
