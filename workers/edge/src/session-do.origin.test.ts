@@ -6,8 +6,10 @@ import { describe, expect, it } from 'vitest';
 import type { StoredEvent } from './session-evidence.js';
 import {
   AUTH,
+  choice,
   coreHarness,
   heartbeat,
+  MCQ,
   postEvents,
   serveCore,
   serveHttp,
@@ -161,5 +163,99 @@ describe('origin carry (A-13, AT-M3a-07)', () => {
       state: 'in_progress',
       connectivity: { creditedSeconds: 0, creditedResumes: 0 },
     });
+  });
+});
+
+// W2-15 (C4 security review M1, M2): an edit is a splice on the text its page showed. Once a newer stream has edited the
+// position, an older stream's late edit would land inside that newer text, or put back an older choice.
+describe('a carried edit never changes an answer a newer stream has edited (W2-15)', () => {
+  const carry = async (
+    h: CoreHarness,
+    on: string,
+    from: string,
+    batch: Parameters<typeof text>[],
+  ) => {
+    h.clock.ms += 1000;
+    return h.core.events(AUTH, {
+      streamId: on,
+      origin: { streamId: from },
+      events: batch.map((args) => text(...args)),
+    });
+  };
+
+  it('a late text edit is acknowledged as refused, the newer text stays, and other positions are still taken', async () => {
+    const { h, a, b } = await reloaded();
+    await serveCore(h, [MCQ]);
+    h.clock.ms += 1000;
+    // The page of stream b rewrote the answer.
+    await h.core.events(AUTH, {
+      streamId: b,
+      events: [text(1, WRITTEN, 0, 2, 'rewritten')],
+    });
+    h.clock.ms += 1000;
+    const out = await h.core.events(AUTH, {
+      streamId: b,
+      origin: { streamId: a },
+      // The splice at 40 no longer fits: refused before it is applied, so the batch is not a 400.
+      events: [text(3, WRITTEN, 2, 0, 'c'), text(4, WRITTEN, 40, 3, 'd'), choice(5, MCQ, 'a')],
+    });
+    expect(out).toMatchObject({ ok: true, ackSeq: 5, refusedSeqs: [3, 4] });
+    expect(answer(h)).toBe('rewritten');
+    expect(h.kv.get<{ choice: string }>(`ans:${MCQ}`)?.choice).toBe('a');
+  });
+
+  it('a late choice does not put back an older one, a cleared one included', async () => {
+    const { h, a, b } = await reloaded();
+    await serveCore(h, [MCQ]);
+    for (const [seq, option] of [
+      [1, 'b'],
+      [2, null],
+    ] as const) {
+      h.clock.ms += 1000;
+      await h.core.events(AUTH, { streamId: b, events: [choice(seq, MCQ, option)] });
+      h.clock.ms += 1000;
+      expect(
+        await h.core.events(AUTH, {
+          streamId: b,
+          origin: { streamId: a },
+          events: [choice(2 + seq, MCQ, 'a')],
+        }),
+      ).toMatchObject({ ok: true, refusedSeqs: [2 + seq] });
+      expect(h.kv.get<{ choice: string | null }>(`ans:${MCQ}`)?.choice).toBe(option);
+    }
+  });
+
+  it('two older streams carried oldest first are both applied: only a newer stream’s edit refuses', async () => {
+    const { h, a, b } = await reloaded();
+    h.clock.ms += 1000;
+    const third = await h.core.attach(AUTH);
+    if (!third.ok || third.kind !== 'live') throw new Error('attach refused');
+    const c = third.view.streamId;
+    expect(await carry(h, c, a, [[3, WRITTEN, 2, 0, 'c']])).not.toHaveProperty('refusedSeqs');
+    expect(await carry(h, c, b, [[1, WRITTEN, 3, 0, 'd']])).not.toHaveProperty('refusedSeqs');
+    expect(answer(h)).toBe('abcd');
+    // Now a's next edit comes after b's: too late.
+    expect(await carry(h, c, a, [[4, WRITTEN, 0, 0, 'X']])).toMatchObject({ refusedSeqs: [4] });
+    expect(answer(h)).toBe('abcd');
+  });
+
+  it('a refused edit of the newer stream does not count as an edit; the context counters do not move (rule 3)', async () => {
+    const { h, a, b } = await reloaded();
+    h.clock.ms += 1000;
+    const wrong = { ...text(1, WRITTEN, 0, 2, 'nope'), n: 'x'.repeat(22) };
+    expect(await h.core.events(AUTH, { streamId: b, events: [wrong] })).toMatchObject({
+      refusedSeqs: [1],
+    });
+    expect(await carry(h, b, a, [[3, WRITTEN, 2, 0, 'c']])).not.toHaveProperty('refusedSeqs');
+    expect(answer(h)).toBe('abc');
+    h.clock.ms += 1000;
+    await h.core.events(AUTH, { streamId: b, events: [text(2, WRITTEN, 0, 3, 'new')] });
+    const counters = () => {
+      const { conn } = h.kv.get('meta') as { conn: Record<string, unknown> };
+      return [conn['pausedEditRefusals'], conn['nonceMismatches'], conn['clockRegressions']];
+    };
+    const before = counters();
+    expect(await carry(h, b, a, [[4, WRITTEN, 0, 0, 'X']])).toMatchObject({ refusedSeqs: [4] });
+    expect(counters()).toEqual(before);
   });
 });

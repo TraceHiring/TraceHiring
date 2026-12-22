@@ -51,8 +51,12 @@ export interface SessionBuffer {
    * order. An event object never changes once passed; a changed event is a new object.
    */
   sync(tail: StreamTail): Promise<void>;
-  /** Every stored stream, oldest first, each up to its first gap or unreadable record. Waits for a key given by useKey. */
-  stored(): Promise<StreamTail[]>;
+  /**
+   * Every stored stream, oldest first, each up to its first gap or unreadable record. Waits for a key given by useKey.
+   * Null: the store exists but could not be read now (slow or failing), which is not the same as empty (W2-16). A browser
+   * that refuses storage outright has nothing stored: an empty list.
+   */
+  stored(): Promise<StreamTail[] | null>;
   dropStream(streamId: string): Promise<void>;
   /** Deletes the session's store (receipt, finished attach) and stops storing. */
   wipe(): Promise<void>;
@@ -101,7 +105,10 @@ export type Recovered =
       view: SessionView | SessionViewV2;
       offsetMs: number;
       sentAtMono: number;
-      /** Answers of the carried tail the edge acknowledged but did not apply. */
+      /**
+       * Answer edits this device held that are not in this view: refused by the edge, or dropped because it can take them
+       * no more. Above 0 the page asks the candidate to check their answers (W2-16).
+       */
       refused: number;
     }
   | { kind: 'suspended'; view: SuspendedSessionView | SuspendedSessionViewV2 }

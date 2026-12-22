@@ -277,6 +277,13 @@ export interface FakeSession {
   alarm: { at: number | null };
 }
 
+/**
+ * The harnesses' serve nonce of a position (M3a A-11): 22 base64url characters derived from it, so the event builders can
+ * send the right `n` without reading the item answer. Production draws 128 random bits (session-do.nonce.test.ts).
+ */
+export const serveNonce = (position: number): string =>
+  `serve${String(position).padStart(17, '0')}`;
+
 /** One SessionCore on a Map-backed KV with the shared clock, buckets and queue. */
 export const fakeSession = (parts: SessionParts): FakeSession => {
   const kv = new MapKv();
@@ -311,6 +318,7 @@ export const fakeSession = (parts: SessionParts): FakeSession => {
     log: createLogger({ service: 'edge', version: 'dev', sink: parts.sink }),
     now: () => parts.clock.ms,
     newId: counterIds(),
+    newNonce: serveNonce,
   });
   return { core, kv, alarm };
 };

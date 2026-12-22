@@ -27,7 +27,7 @@ import {
 } from './session.test-helpers.js';
 import { amnestyAt } from './routes-session.js';
 import { sha256HexBytes } from './encoding.js';
-import { testJpeg } from './edge.test-helpers.js';
+import { serveNonce, testJpeg } from './edge.test-helpers.js';
 import { INVITATION, ORG, SESSION } from './token.test-helpers.js';
 
 const startBody = { rulesAcknowledged: true, photo: { skippedReason: 'declined' } };
@@ -373,8 +373,17 @@ describe('session tokens after submit (SR-5, RT-3; SEC-C1b-5)', () => {
     await serveHttp(h, token, [WRITTEN, 1]);
     const answer = 'synthetic answer text kept in the object';
     const edits = [
-      { seq: 1, t: 100, kind: 'answer.text', item: WRITTEN, p: 0, d: 0, i: answer },
-      { seq: 2, t: 200, kind: 'answer.choice', item: 1, option: 'a' },
+      {
+        seq: 1,
+        t: 100,
+        kind: 'answer.text',
+        item: WRITTEN,
+        p: 0,
+        d: 0,
+        i: answer,
+        n: serveNonce(WRITTEN),
+      },
+      { seq: 2, t: 200, kind: 'answer.choice', item: 1, option: 'a', n: serveNonce(1) },
     ] as Parameters<typeof postEvents>[3];
     expect((await postEvents(h, token, view.streamId, edits)).status).toBe(200);
     const live = await h.request('POST', '/v1/session/attach', { token });

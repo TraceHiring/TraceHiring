@@ -79,10 +79,15 @@ describe('SessionDO (real class, SQLite-backed storage, local R2 and queue)', ()
     expect(started.startedAt).toBe(new Date(t0).toISOString());
     const alarmAt = t0 + DURATION_SECONDS * 1000 + GRACE_MS;
     // The DO accepts answers only at a position it has served (R5-59 b).
-    expect((await stub.item(AUTH, WRITTEN)).ok).toBe(true);
+    // The real object draws a random serve nonce (A-11); an answer has to carry the one it was served with.
+    const served = await stub.item(AUTH, WRITTEN);
+    if (!served.ok || !('item' in served) || served.item.nonce === undefined)
+      throw new Error('item refused');
+    const n = served.item.nonce;
+    expect(n).toMatch(/^[A-Za-z0-9_-]{22}$/);
 
     // One batch, then a resend of it with one new event: acked to the high-water mark, stored once each.
-    const batch = [text(1, WRITTEN, 0, 0, 'hello'), heartbeat(2)];
+    const batch = [{ ...text(1, WRITTEN, 0, 0, 'hello'), n }, heartbeat(2)];
     expect(await stub.events(AUTH, { streamId: first, events: batch })).toMatchObject({
       ok: true,
       ackSeq: 2,
@@ -101,7 +106,10 @@ describe('SessionDO (real class, SQLite-backed storage, local R2 and queue)', ()
       error: 'superseded',
     });
     expect(
-      await stub.events(AUTH, { streamId: second, events: [text(1, WRITTEN, 5, 0, ' world')] }),
+      await stub.events(AUTH, {
+        streamId: second,
+        events: [{ ...text(1, WRITTEN, 5, 0, ' world'), n }],
+      }),
     ).toMatchObject({ ok: true, ackSeq: 1 });
 
     const stored = await runInDurableObject(stub, async (_instance, state) => ({
