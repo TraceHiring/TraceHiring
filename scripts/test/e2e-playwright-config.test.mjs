@@ -6,7 +6,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CHAOS_PROJECT, CHAOS_REPORT } from '../e2e-local.mjs';
+import { CHAOS_PROJECT, CHAOS_REPORT, CHAOS_TRY_REPORT } from '../e2e-local.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const KEYS = [
@@ -15,6 +15,7 @@ const KEYS = [
   'E2E_RECORD',
   'E2E_TRACE',
   'E2E_M3A_CHAOS',
+  'E2E_M3A_CHAOS_TRY',
   'PLAYWRIGHT_NO_COPY_PROMPT',
 ];
 const CHAOS_SPECS = ['m3a-chaos-network.spec.ts', 'm3a-chaos-postgres.spec.ts'];
@@ -138,6 +139,13 @@ describe('e2e/playwright.config.ts', () => {
     expect(config.workers).toBe(1);
     const json = config.reporter.find(([name]) => name === 'json');
     expect(path.resolve(REPO, 'e2e', json[1].outputFile)).toBe(path.resolve(REPO, CHAOS_REPORT));
+    // A local try (a shortened outage, or one spec) writes another file.
+    process.env['E2E_M3A_CHAOS_TRY'] = '1';
+    vi.resetModules();
+    const tried = (await load()).reporter.find(([name]) => name === 'json');
+    expect(path.resolve(REPO, 'e2e', tried[1].outputFile)).toBe(
+      path.resolve(REPO, CHAOS_TRY_REPORT),
+    );
   });
 
   it('every other run writes no JSON report', async () => {

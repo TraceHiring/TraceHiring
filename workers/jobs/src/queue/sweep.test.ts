@@ -278,6 +278,34 @@ describe('runSweep: a session with nothing to replay reaches a person (M3a W1-19
     expect(sent).toEqual([message]);
   });
 
+  it('is reported before the rows are marked: a run cut short in between must not hide the session for 3 hours', async () => {
+    const order: string[] = [];
+    const { deps } = setup([row()]);
+    await runSweep({
+      ...deps,
+      report: () => order.push('report'),
+      mark: () => {
+        order.push('mark');
+        return Promise.resolve();
+      },
+    });
+    expect(order).toEqual(['report', 'mark']);
+  });
+
+  it('a failed read or send and a failed mark have names of their own: a message never reaches Sentry', async () => {
+    const { deps } = setup([row()], fileFor(validMessage()));
+    const failed = { ...deps, send: () => Promise.reject(new Error('queue down')) };
+    await expect(runSweep(failed)).rejects.toMatchObject({
+      name: 'SweepEnqueueError',
+      message: 'sweep_enqueue_failed',
+    });
+    const unmarked = { ...deps, mark: () => Promise.reject(new Error('db down')) };
+    await expect(runSweep(unmarked)).rejects.toMatchObject({
+      name: 'SweepMarkError',
+      message: 'sweep_mark_failed',
+    });
+  });
+
   it('no report when everything was sent, nothing was listed, or a read failed (that has its own error)', async () => {
     expect((await reported([row()], fileFor(validMessage()))).errors).toEqual([]);
     expect((await reported([])).errors).toEqual([]);

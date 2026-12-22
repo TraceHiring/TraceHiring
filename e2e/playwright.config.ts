@@ -21,6 +21,10 @@ const CHAOS = process.env['E2E_M3A_CHAOS'] === '1';
 if (CHAOS && process.env['E2E_LOCAL'] !== '1') {
   throw new Error('E2E_M3A_CHAOS=1 needs E2E_LOCAL=1');
 }
+const CHAOS_REPORT =
+  process.env['E2E_M3A_CHAOS_TRY'] === '1'
+    ? './test-results/m3a-chaos-try.json'
+    : './test-results/m3a-chaos.json';
 /** The specs that run in real time for 20 minutes or more (specs/m3a-session-authority.md A-25). */
 const CHAOS_SPECS = /m3a-chaos-[^/\\]*\.spec\.ts$/;
 /** The other M3a specs: each file has its own recruiter, test and candidates, so files can run side by side. */
@@ -92,8 +96,8 @@ export default defineConfig({
   reporter: [
     ['list'],
     ['html', { open: 'never', outputFolder: './playwright-report' }],
-    // scripts/e2e-local.mjs CHAOS_REPORT.
-    ...(CHAOS ? [['json', { outputFile: './test-results/m3a-chaos.json' }] as const] : []),
+    // scripts/e2e-local.mjs CHAOS_REPORT, or CHAOS_TRY_REPORT for a local try.
+    ...(CHAOS ? [['json', { outputFile: CHAOS_REPORT }] as const] : []),
   ],
   use: {
     baseURL,

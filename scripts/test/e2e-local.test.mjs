@@ -889,6 +889,7 @@ describe('main', () => {
         'E2E_M3A_CHAOS',
         'E2E_PG_FAULT_URL',
         'E2E_M3A_OUTAGE_MINUTES',
+        'E2E_M3A_CHAOS_TRY',
       ].sort(),
     );
     // No login URL, private key or HMAC key reaches the browser-test process.
@@ -1635,6 +1636,7 @@ describe('main', () => {
         E2E_M3A_CHAOS: '',
         E2E_PG_FAULT_URL: '',
         E2E_M3A_OUTAGE_MINUTES: '',
+        E2E_M3A_CHAOS_TRY: '',
       });
       const names = Object.keys(CHAOS_ENV_OFF);
       const before = names.map((name) => process.env[name]);
@@ -1734,6 +1736,10 @@ describe('main', () => {
         measurement: chaosReport(NET, PGS),
       });
       expect(await main(h.deps)).toBe(0);
+      // Its report has a name of its own, so it can never be read as the gate's (security review F6).
+      expect(h.pw.opts.env.E2E_M3A_CHAOS_TRY).toBe('1');
+      expect(h.events).toContain('measurement e2e/test-results/m3a-chaos-try.json');
+      expect(h.events).not.toContain(`measurement ${CHAOS_REPORT}`);
       expect(manifestOf(h)).toMatchObject({
         result: 'partial-pass',
         partial: { specs: [], outage_minutes: 4 },

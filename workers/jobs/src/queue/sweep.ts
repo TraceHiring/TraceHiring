@@ -115,6 +115,13 @@ const readStored = async (
 /** The constant errors of a sweep that could not finish; each is reported and the next minute's sweep tries again. */
 export const SWEEP_ENQUEUE_FAILED = 'sweep_enqueue_failed';
 export const SWEEP_MARK_FAILED = 'sweep_mark_failed';
+/** Each with a name of its own: the name is all of an error that reaches Sentry. */
+class SweepEnqueueError extends Error {
+  override readonly name = 'SweepEnqueueError';
+}
+class SweepMarkError extends Error {
+  override readonly name = 'SweepMarkError';
+}
 
 /**
  * Reported, never thrown: at least one listed session has nothing to replay (M3a W1-19). A class of its own, because the
@@ -178,6 +185,8 @@ export const runSweep = async (deps: SweepDeps): Promise<SweepResult> => {
     if (settledSessions >= SWEEP_MARK_EVERY) await markSettled();
     const ids = { sessionId: row.sessionId, stage: row.stage };
     const skip = (): void => {
+      // Before the marks: a run cut short in between would otherwise hide the session for 3 hours.
+      if (!stranded) deps.report?.(new SessionStrandedError());
       stranded = true;
       result.skipped++;
       settled.push(...group);
@@ -217,9 +226,8 @@ export const runSweep = async (deps: SweepDeps): Promise<SweepResult> => {
 
   await markSettled();
 
-  if (stranded) deps.report?.(new SessionStrandedError());
   if (rows.length > 0) log.info('sweep.completed', { ...result, failed });
-  if (failed > 0) throw new Error(SWEEP_ENQUEUE_FAILED);
-  if (markFailed) throw new Error(SWEEP_MARK_FAILED);
+  if (failed > 0) throw new SweepEnqueueError(SWEEP_ENQUEUE_FAILED);
+  if (markFailed) throw new SweepMarkError(SWEEP_MARK_FAILED);
   return result;
 };

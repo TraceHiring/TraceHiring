@@ -101,6 +101,8 @@ export const CHAOS_LIMIT_MS = 120 * 60 * 1000;
 export const CHAOS_PROJECT = 'm3a-chaos';
 /** That project's Playwright JSON report (e2e/playwright.config.ts writes it), read after the run. */
 export const CHAOS_REPORT = 'e2e/test-results/m3a-chaos.json';
+/** The same of a local try (--spec, --outage-minutes), so that it is never read as the gate's. */
+export const CHAOS_TRY_REPORT = 'e2e/test-results/m3a-chaos-try.json';
 /** A chaos spec's file name in that report. */
 const CHAOS_FILE = /(?:^|\/)(m3a-chaos-[^/]*\.spec\.ts)$/;
 /** The two chaos specs the M3a exit gates name (specs/m3a-session-authority.md §9): each must run and pass. */
@@ -115,6 +117,7 @@ export const CHAOS_ENV_OFF = Object.freeze({
   E2E_M3A_CHAOS: '',
   E2E_PG_FAULT_URL: '',
   E2E_M3A_OUTAGE_MINUTES: '',
+  E2E_M3A_CHAOS_TRY: '',
 });
 /** `--spec=`: a bare file name of e2e/tests, never a path or an option. */
 const SPEC_FLAG = /^--spec=([a-z0-9][a-z0-9-]*\.spec\.ts)$/;
@@ -348,6 +351,7 @@ export function playwrightRun(
       env: {
         E2E_M3A_CHAOS: '1',
         E2E_PG_FAULT_URL: pgFaultUrl,
+        ...(files.length === 0 && outageMinutes === null ? {} : { E2E_M3A_CHAOS_TRY: '1' }),
         ...(outageMinutes === null ? {} : { E2E_M3A_OUTAGE_MINUTES: String(outageMinutes) }),
       },
     };
@@ -982,7 +986,8 @@ export async function main(options) {
       if (uncut !== null) problems.push(uncut);
       // SPEC-H-4: the e2e-m2-bulk job passes only on a finished AT-M2-01 record written by this run; A-25: the
       // e2e-m3a-chaos job only on both exit-gate specs.
-      const record = testScheduled ? BULK_MEASUREMENT : pgFaultProxy ? CHAOS_REPORT : null;
+      const chaosReport = attempt.partial ? CHAOS_TRY_REPORT : CHAOS_REPORT;
+      const record = testScheduled ? BULK_MEASUREMENT : pgFaultProxy ? chaosReport : null;
       if (record !== null) {
         const problemOf = testScheduled ? bulkMeasurementProblem : chaosReportProblem;
         try {
