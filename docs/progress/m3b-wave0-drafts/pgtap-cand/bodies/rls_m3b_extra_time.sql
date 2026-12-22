@@ -168,6 +168,20 @@ select is((select reminded_at is null from public.extra_time_requests where id =
 update auth.users set banned_until = now() where id = pg_temp.id('b_admin');
 select is(pg_temp.rem() || ' ' || pg_temp.opv(format('select (reminded_at = now())::text from public.extra_time_requests where id = %L', pg_temp.rid('b2'))), 'p-b-admin true', 'W0-4: it is looked at again, and reminds them once the ban has passed');
 
+-- F5: a test that has started can no longer use the time. a6: started; a7: only its session row says so; a8: started, denied.
+select pg_temp.ask(k, 50) from unnest(array['a6', 'a7', 'a8']) as k;
+insert into pg_temp.ids select k || '_sid', i.session_id from unnest(array['a7']) as k join public.invitations as i on i.id = pg_temp.id(k);
+insert into pg_temp.ids select 'a7_consent', c.id from public.consents as c where c.invitation_id = pg_temp.id('a7');
+select pg_temp.api(pg_temp.id('A'));
+update public.invitations set status = 'started', started_at = now() where id in (pg_temp.id('a6'), pg_temp.id('a8'));
+select pg_temp.op();
+select is(pg_temp.sins('a7', '{"started_at": "2026-10-14 10:00:00+00", "server_deadline_at": "2026-10-14 10:30:00+00"}'), 'OK 1', 'fixture: a7 has a session row, and its invitation still says otp_verified');
+select is((select string_agg(pg_temp.a('owner', format('update public.extra_time_requests set status = ''approved'' where id = %L', pg_temp.rid(k))), ' ; ') from unnest(array['a6', 'a7']) as k), '42501 TRACE_GUARD: the test has already started ; 42501 TRACE_GUARD: the test has already started', 'B-11: no approval that the candidate cannot use');
+select is(pg_temp.a('owner', format('update public.extra_time_requests set status = ''denied'' where id = %L', pg_temp.rid('a8'))), 'OK 1', 'B-11: a member may still close the request');
+select pg_temp.older('a6', interval '48 hours');
+select pg_temp.older('a7', interval '48 hours');
+select is(pg_temp.sla() || ' ' || split_part(pg_temp.xr('a6'), '|', 1) || ' ' || split_part(pg_temp.xr('a7'), '|', 1), '2 expired expired', 'I-M3b-4: and the job closes it when nobody does');
+
 -- ===== The reschedule that is not the self-reschedule (B-11, DB-8, DB2-6) =====
 -- dr: a drive with a slot near, one far, one full and one of another drive. r1 to r5 hold the near slot.
 select pg_temp.drive('dr', 'ta', 'scheduled');

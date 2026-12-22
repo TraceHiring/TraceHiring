@@ -782,6 +782,17 @@ begin
     if old.status <> 'pending' or v_changed <> array['status'] or new.status not in ('approved', 'denied') then
       raise exception 'TRACE_GUARD: a member may only approve or deny a request' using errcode = '42501';
     end if;
+    -- An approval that comes after the start would promise time nobody can use. The invitation is locked FOR SHARE after this
+    -- row, as when the decision's message is planned; the mirror's insert of a session waits for no one here, but the start
+    -- itself is refused while a request is pending (sessionGrant).
+    if new.status = 'approved' then
+      select i.* into v_inv from public.invitations as i
+      where i.org_id = old.org_id and i.id = old.invitation_id for share;
+      if v_inv.started_at is not null
+        or exists (select 1 from public.sessions as s where s.org_id = old.org_id and s.invitation_id = old.invitation_id) then
+        raise exception 'TRACE_GUARD: the test has already started' using errcode = '42501';
+      end if;
+    end if;
     new.granted_pct := case new.status when 'approved' then old.requested_pct else old.policy_max_pct end;
     new.decided_by_kind := 'member';
     new.decided_by := (select auth.uid());
