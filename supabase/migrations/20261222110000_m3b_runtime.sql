@@ -2231,6 +2231,50 @@ $$;
 revoke execute on function private.session_withdrawn(uuid, uuid) from public, anon, authenticated, service_role;
 grant execute on function private.session_withdrawn(uuid, uuid) to trace_quality_worker, trace_integrity_worker;
 
+-- The same question for the three guards below, under a lock: a withdrawal that commits at the same moment is either seen
+-- here or waits for this transaction. Every withdrawal locks the invitation first, so does the mirror, and neither holds a
+-- score or band row while it waits; the guards take this one lock, in SHARE, so the two scoring workers never block each
+-- other. The request is read in a statement of its own, after the lock: a new snapshot.
+create function private.withdrawn_under_lock(p_org uuid, p_session uuid)
+returns boolean
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_state text;
+  v_invitation uuid;
+begin
+  select s.state, s.invitation_id into v_state, v_invitation
+  from public.sessions as s where s.org_id = p_org and s.id = p_session;
+  perform 1 from public.invitations as i where i.org_id = p_org and i.id = v_invitation for share;
+  return v_state is not distinct from 'withdrawn' or exists (
+    select 1 from public.withdrawal_requests as w where w.org_id = p_org and w.invitation_id = v_invitation
+  );
+end
+$$;
+revoke execute on function private.withdrawn_under_lock(uuid, uuid) from public, anon, authenticated, service_role;
+
+-- A grader run holds a raw score. An unknown session is left to the foreign key.
+create function private.grader_runs_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if private.withdrawn_under_lock(new.org_id, new.session_id) then
+    raise exception 'TRACE_GUARD: a withdrawn candidate is not graded' using errcode = '42501';
+  end if;
+  return new;
+end
+$$;
+revoke execute on function private.grader_runs_guard() from public, anon, authenticated, service_role;
+create trigger grader_runs_guard before insert on quality.grader_runs
+  for each row execute function private.grader_runs_guard();
+alter table quality.grader_runs enable always trigger grader_runs_guard;
+
 -- The two result guards (from 20261211010000:375-451).
 create or replace function private.quality_scores_pin_cutoff()
 returns trigger
@@ -2257,13 +2301,8 @@ begin
   if v_state not in ('submitted', 'auto_submitted') then
     raise exception 'TRACE_GUARD: only a submitted session is scored' using errcode = '42501';
   end if;
-  -- B-27, I-M3b-1: the candidate withdrew after the end. The mirror stores that request in the transaction that stores the
-  -- final row, so no result can slip in between.
-  if exists (
-    select 1 from public.withdrawal_requests as w
-    join public.sessions as s on s.org_id = w.org_id and s.invitation_id = w.invitation_id
-    where s.org_id = new.org_id and s.id = new.session_id
-  ) then
+  -- W0-24, I-M3b-1: the candidate withdrew after the end. The invitation is locked, so a withdrawal cannot slip in between.
+  if private.withdrawn_under_lock(new.org_id, new.session_id) then
     raise exception 'TRACE_GUARD: a withdrawn candidate is not scored' using errcode = '42501';
   end if;
   if new.test_version_id is distinct from v_tv then
@@ -2305,13 +2344,8 @@ begin
   if v_state not in ('submitted', 'auto_submitted') then
     raise exception 'TRACE_GUARD: only a submitted session is banded' using errcode = '42501';
   end if;
-  -- B-27, I-M3b-1: the candidate withdrew after the end. The mirror stores that request in the transaction that stores the
-  -- final row, so no result can slip in between.
-  if exists (
-    select 1 from public.withdrawal_requests as w
-    join public.sessions as s on s.org_id = w.org_id and s.invitation_id = w.invitation_id
-    where s.org_id = new.org_id and s.id = new.session_id
-  ) then
+  -- W0-24, I-M3b-1: the candidate withdrew after the end. The invitation is locked, so a withdrawal cannot slip in between.
+  if private.withdrawn_under_lock(new.org_id, new.session_id) then
     raise exception 'TRACE_GUARD: a withdrawn candidate is not banded' using errcode = '42501';
   end if;
   -- A null id is left to the NOT NULL constraint (23502).

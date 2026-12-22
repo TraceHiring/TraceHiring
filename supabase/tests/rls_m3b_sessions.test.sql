@@ -813,7 +813,7 @@ begin
 end
 $f$;
 grant execute on function pg_temp.v(text) to public;
-select plan(106);
+select plan(115);
 -- Fixtures: ta = a published version in org A (total_time_seconds 1800), tb in org B. s<n>, b1 = invitations started at
 -- 2026-10-14 10:00 UTC with a consent and a session id and no sessions row yet.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
@@ -967,6 +967,22 @@ select is(pg_temp.sw('A', 's1') || ' ' || pg_temp.sw('A', 's15') || ' ' || pg_te
 select pg_temp.op();
 select is((select string_agg(r, ' ' order by r) from unnest(array['anon', 'authenticated', 'service_role', 'trace_admin_worker', 'trace_api', 'trace_authoring_worker', 'trace_candidate', 'trace_candidate_gateway', 'trace_integrity_worker', 'trace_messaging_worker', 'trace_quality_worker', 'trace_worker']) as r where has_function_privilege(r, 'private.session_withdrawn(uuid, uuid)', 'EXECUTE')), 'trace_integrity_worker trace_quality_worker', 'EXECUTE: the two scoring workers only');
 select is((select p.prosecdef::text || '|' || p.provolatile::text || '|' || array_to_string(p.proconfig, ',') || '|' || format_type(p.prorettype, null) from pg_catalog.pg_proc as p where p.oid = 'private.session_withdrawn(uuid, uuid)'::regprocedure), 'true|s|search_path=""|boolean', 'DEFINER, stable, search_path pinned, a boolean and nothing else');
+
+-- ===== The database refuses a grader run, a score and a band under a lock on the invitation (W0-24) =====
+-- runq = one grader run of a session (s1 submitted, s15 submitted with a request, s4 withdrawn); each session has one item.
+select is(string_agg(pg_temp.wins(k, 'public.session_items', jsonb_build_object('id', md5('item-' || k)::uuid, 'org_id', pg_temp.id('A'), 'session_id', pg_temp.id(k || '_sid'), 'section_id', pg_temp.id('ta_s'), 'item_version_id', pg_temp.id('ta_i1'), 'position', 1, 'served_at', '2026-10-14 10:01:00+00')), ' '), 'OK 1 OK 1 OK 1', 'fixture: one served item each') from unnest(array['s1', 's4', 's15']) as k;
+create temp table runq as select k, pg_temp.wsql('quality.grader_runs', jsonb_build_object('org_id', pg_temp.id('A'), 'session_id', pg_temp.id(k || '_sid'), 'session_item_id', md5('item-' || k)::uuid, 'grader_kind', 'llm', 'model_id', 'mock-grader-v1', 'adapter_version', 'mock-1', 'raw_score', 0.5, 'computed_at', now())) as q from unnest(array['s1', 's4', 's15']) as k;
+grant select on runq to public;
+select pg_temp.w('trace_quality_worker', pg_temp.id('A'));
+select is(pg_temp.try((select q from runq where k = 's15')), '42501 TRACE_GUARD: a withdrawn candidate is not graded', 'grader_runs: no raw score after a withdrawal request');
+select is(pg_temp.try((select q from runq where k = 's4')), '42501 TRACE_GUARD: a withdrawn candidate is not graded', 'grader_runs: nor for a withdrawn session');
+select is(pg_temp.try((select q from runq where k = 's1')), 'OK 1', 'control: a submitted session is graded');
+select matches(pg_temp.try('update quality.grader_runs set raw_score = 1'), '^42501 permission denied', 'grader_runs stay append-only');
+select pg_temp.op();
+select is((select string_agg(p.proname, ' ' order by p.proname) from pg_catalog.pg_proc as p where p.pronamespace = 'private'::regnamespace and p.prosrc ~ 'private\.withdrawn_under_lock\(new\.org_id, new\.session_id\)'), 'grader_runs_guard integrity_results_guard quality_scores_pin_cutoff', 'the three guards ask the one locking helper');
+select ok((select p.prosrc ~ 'from public\.invitations as i[^;]*for share;.*return .*withdrawal_requests' and p.provolatile = 'v' from pg_catalog.pg_proc as p where p.oid = 'private.withdrawn_under_lock(uuid, uuid)'::regprocedure), 'the helper locks the invitation FOR SHARE first and reads the request in a later statement (a new snapshot)');
+select is((select count(*)::int from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_candidate', 'trace_worker', 'trace_quality_worker', 'trace_integrity_worker', 'trace_messaging_worker']) as r, unnest(array['private.withdrawn_under_lock(uuid, uuid)', 'private.grader_runs_guard()']) as f where has_function_privilege(r, f, 'EXECUTE')), 0, 'EXECUTE: no role calls either');
+select is((select t.tgenabled::text from pg_catalog.pg_trigger as t where t.tgrelid = 'quality.grader_runs'::regclass and t.tgname = 'grader_runs_guard'), 'A', 'grader_runs_guard is ENABLE ALWAYS');
 
 -- ===== Who reads and writes the new columns (§5.4, DB-21) =====
 create temp table rdq as select 'select withdrawn_at, extra_time_seconds, accommodation_applied, device_policy, device_tier, input_method, monitoring_level, report_release_due_at from public.sessions where test_id = ' || quote_literal(pg_temp.id('ta_test')) as q, (select count(*) from public.sessions where test_id = pg_temp.id('ta_test')) as n;
