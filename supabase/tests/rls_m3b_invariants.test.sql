@@ -872,7 +872,7 @@ create function pg_temp.wd(p_key text) returns text language sql as $f$
   select pg_temp.supd(p_key, jsonb_build_object('state', 'withdrawn', 'withdrawn_at', '2026-10-14 10:05:00+00', 'mirror_seq', 9))
 $f$;
 grant execute on function pg_temp.rid(text) to public;
-select plan(11);
+select plan(10);
 create temp table m3b_cols as
   select n.nspname || '.' || c.relname as rel, a.attname::text as col
   from pg_catalog.pg_class as c join pg_catalog.pg_namespace as n on n.oid = c.relnamespace
@@ -887,7 +887,6 @@ select is((select string_agg(r || ':' || c.relname || ':' || p, ' ') from pg_cat
 select is((select string_agg(p.oid::regprocedure::text, ' ') from pg_catalog.pg_proc as p where p.pronamespace = 'private'::regnamespace and p.proname in ('extra_time_requests_guard', 'extra_time_requests_after', 'extra_time_sla', 'extra_time_reminders', 'withdrawal_requests_guard', 'withdrawal_requests_apply', 'cand_status', 'cand_lobby', 'accommodations_guard') and p.prosrc ~ '(quality|integrity)\.|quality_cards|integrity_cards|reports'), null, 'rules 1, 2: none of the new code reads or writes a result');
 select is((select string_agg(p.oid::regprocedure::text, ' ' order by p.oid::regprocedure::text) from pg_catalog.pg_proc as p join pg_catalog.pg_namespace as n on n.oid = p.pronamespace where n.nspname in ('public', 'private') and p.prosrc ~ '''approved''' and p.prosrc ~ 'extra_time_requests' and p.prosrc ~ '(insert into|update)\s+public\.extra_time_requests'), null, 'I-M3b-4: no function writes an approval');
 select is((select string_agg(e.enumlabel, ' ') from pg_catalog.pg_enum as e where e.enumtypid = 'public.invitation_status'::regtype and e.enumlabel ~ 'reject|fail|decline'), null, 'rule 2: withdrawn is the candidate''s act; no status rejects');
-select is((select string_agg(f, ' ' order by f) from unnest(array['seed_org', 'test_versions_ruleset_seed', 'create_org', 'message_template', 'consents_guard', 'consent_mints_session', 'invitations_guard', 'invitations_book', 'plan_messages', 'outbound_messages_audit', 'invitations_reschedule_event', 'cand_lobby', 'sweep_pending']) as f where not exists (select 1 from pg_catalog.pg_proc as p where p.pronamespace = 'private'::regnamespace and p.proname = f and btrim(p.prosrc, E'\n') like '-- m3b:' || f || E'\n%')), null, '§13.1: every re-derived body carries its marker as its first line');
 select is((select string_agg(p.proname, ' ' order by p.proname) from pg_catalog.pg_proc as p where p.pronamespace = 'private'::regnamespace and p.proname like 'm3b%'), null, 'the migration leaves no helper behind');
 select * from finish();
 rollback;

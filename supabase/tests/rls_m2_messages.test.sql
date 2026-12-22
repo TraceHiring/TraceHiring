@@ -473,7 +473,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(129);
+select plan(130);
 -- Fixtures: ta = a 10x version (A1); drive ds (scheduled mode, slots s1 at +48 h, s2 at +72 h, s3 at +2 h; reminders
 -- 24 h and 1 h); drive dw (open window, deadline +30 days); drive dx (scheduled mode, slot x1s at +48 h) for the cancel
 -- case. Candidates c1 to c12 in A1. The reviewer persona is assigned to ta's test.
@@ -572,7 +572,7 @@ grant execute on function pg_temp.plan(text), pg_temp.claim(timestamptz), pg_tem
 
 -- ===== Templates (R2-14, R5-32) =====
 select pg_temp.op();
-select is((select string_agg(t.purpose || ':' || t.channel || ':' || t.language || ':' || t.version, ',' order by t.purpose, t.language, t.version) from public.message_templates as t join public.orgs as o on o.id = t.org_id where o.kind = 'trace_library'), 'extra_time:email:en:1,extra_time:email:hi:1,invite:email:en:1,invite:email:en:2,invite:email:hi:1,invite:email:hi:2,otp:email:en:1,reminder:email:en:1,reminder:email:hi:1,reschedule:email:en:1,reschedule:email:hi:1', 'R2-14, M3b B-42: the seed is the library org''s email templates: four EN of M2, the extra_time pair, three HI, and the invite with the practice link');
+select is((select string_agg(t.purpose || ':' || t.channel || ':' || t.language || ':' || t.version, ',' order by t.purpose, t.language, t.version) from public.message_templates as t join public.orgs as o on o.id = t.org_id where o.kind = 'trace_library'), 'extra_time:email:en:1,extra_time:email:hi:1,invite:email:en:1,invite:email:en:2,invite:email:hi:1,invite:email:hi:2,otp:email:en:1,reminder:email:en:1,reminder:email:hi:1,reschedule:email:en:1,reschedule:email:hi:1', 'R2-14, M3b B-42: the seed is the library org''s email templates: four EN of M2, the extra_time pair, three HI, and the corrected invite');
 select is((select string_agg(distinct purpose || ':' || (body_template like '%{{invite_url}}%')::text, ',' order by purpose || ':' || (body_template like '%{{invite_url}}%')::text) from public.message_templates), 'extra_time:false,invite:true,otp:false,reminder:false,reschedule:true', 'R2-4: invites and reschedules carry the link; reminders never do');
 select is((select count(*)::int from public.message_templates where body_template ~* 'device' or subject_template ~* 'device'), 0, 'R5-32: no template uses the banned word');
 select is((select bool_and(body_template like '%{{equipment_note}}%' and body_template like '%recorded%' and body_template like '%{{duration_minutes}}%' and body_template like '%{{starts_at_ist}}%')::text from public.message_templates where purpose = 'invite' and language = 'en'), 'true', 'plan §3.2 step 1: the invite says the time, the duration, the equipment and what is recorded');
@@ -583,7 +583,8 @@ select matches(pg_temp.try($$update public.message_templates set version = 2 whe
 select matches(pg_temp.try($$delete from public.message_templates where purpose = 'invite'$$), '^42501 TRACE_GUARD: message templates are insert-once', '§3.2: templates are never deleted');
 select pg_temp.api(pg_temp.id('A'));
 select is((select language || ':' || (subject_template is not null)::text from private.message_template('otp', 'email', 'hi')), 'en:true', 'R2-14: a language without a template yet falls back to English');
-select is((select string_agg((select language || ':' || version from private.message_template(p, 'email', l)), ' ' order by p, l) from unnest(array['invite', 'reminder', 'reschedule', 'extra_time']) as p cross join unnest(array['en', 'hi']) as l), 'en:1 hi:1 en:1 hi:1 en:1 hi:1 en:1 hi:1', 'M3b B-42: each candidate message has its Hindi text; the invite with the practice link waits for the renderer');
+select is((select string_agg((select language || ':' || version from private.message_template(p, 'email', l)), ' ' order by p, l) from unnest(array['invite', 'reminder', 'reschedule', 'extra_time']) as p cross join unnest(array['en', 'hi']) as l), 'en:1 hi:1 en:2 hi:2 en:1 hi:1 en:1 hi:1', 'M3b B-42: each candidate message has its Hindi text, and the corrected invite is the live one');
+select is((select string_agg(language || ':' || (body_template ~ '(still pictures|practice)')::text, ' ' order by language) from (select (private.message_template('invite', 'email', l)).* from unnest(array['en', 'hi']) as l) as t), 'en:false hi:false', 'M3b, notice v2: the invite names no still pictures during the test, and no practice test before there is one');
 select matches(pg_temp.try('select * from public.message_templates'), '^42501 permission denied', 'R2-14: trace_api reads templates only through message_template');
 select pg_temp.u('owner');
 select matches(pg_temp.try('select * from public.message_templates'), '^42501 permission denied', 'R2-14: no authenticated grant on message_templates');
