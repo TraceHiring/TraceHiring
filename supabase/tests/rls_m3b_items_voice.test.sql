@@ -813,7 +813,7 @@ begin
 end
 $f$;
 grant execute on function pg_temp.v(text) to public;
-select plan(105);
+select plan(108);
 -- Fixtures: org A pool va (6 voice items, 2 drawn), published; vr = a draft voice bank item written by the recruiter.
 select pg_temp.voicetv('va', pg_temp.id('A'), pg_temp.id('A1'), 6, 2);
 select pg_temp.voicetv('vb', pg_temp.id('B'), pg_temp.id('BW'));
@@ -1056,5 +1056,15 @@ select is((select count(*)::int from public.session_items where org_id = pg_temp
 select pg_temp.op();
 select is((select string_agg(p.proname, ' ' order by p.proname) from pg_catalog.pg_proc as p where p.pronamespace in ('private'::regnamespace, 'public'::regnamespace) and p.proname in ('item_version_ready', 'item_versions_guard', 'library_copy', 'save_bank_draft', 'import_item_batch', 'publish_source_v2', 'test_versions_guard', 'test_versions_snapshot_digest', 'session_items_guard', 'responses_guard') and p.prosrc ~ ('^\s*-- m3b:' || p.proname || '\n')), 'import_item_batch item_version_ready item_versions_guard library_copy publish_source_v2 responses_guard save_bank_draft session_items_guard test_versions_guard test_versions_snapshot_digest', 'the re-derived bodies carry their M3b marker');
 select is((select string_agg(t.tgname || ':' || t.tgenabled::text, ' ' order by t.tgname) from pg_catalog.pg_trigger as t where t.tgname = 'session_items_retake_guard'), 'session_items_retake_guard:A', 'the retake guard is ENABLE ALWAYS');
+
+-- ===== The attempts for the two viewers who read no served item (5.4) =====
+select pg_temp.viewers();
+select pg_temp.u('recruiter');
+select isnt(pg_temp.try('select attempt, retake_of from public.session_items'), 'OK 0', 'control: a recruiter of that workspace reads the attempts');
+select pg_temp.v('client_viewer');
+select is(pg_temp.try('select attempt, retake_of from public.session_items'), 'OK 0', 'S: a client viewer of that workspace reads none');
+select pg_temp.v('staff');
+select is(pg_temp.try('select attempt, retake_of from public.session_items'), 'OK 0', 'S: nor does a Trace staff member with a live support grant on the org');
+select pg_temp.op();
 select * from finish();
 rollback;
