@@ -53,7 +53,7 @@ begin
   return coalesce(v, 'none');
 end
 $f$;
-select is((select concat_ws(' ', p.provolatile, p.prosecdef, array_to_string(p.proconfig, ','), pg_get_function_result(p.oid)) from pg_catalog.pg_proc as p where p.oid = 'private.cand_status()'::regprocedure), 's t search_path="" TABLE(test_title text, invitation_status invitation_status, consent_language text, session_state text, submitted_at timestamp with time zone, receipt_ref text, report_release_due_at timestamp with time zone, extra_time_status text, extra_time_requested_pct smallint, extra_time_granted_pct smallint, extra_time_decision_due_at timestamp with time zone, withdrawal_status text, withdrawal_requested_at timestamp with time zone, start_photo_stored boolean, voice_answers jsonb)', 'W0-5: STABLE, DEFINER, exactly the fixed columns');
+select is((select concat_ws(' ', p.provolatile, p.prosecdef, array_to_string(p.proconfig, ','), pg_get_function_result(p.oid)) from pg_catalog.pg_proc as p where p.oid = 'private.cand_status()'::regprocedure), 's t search_path="" TABLE(test_title text, invitation_status invitation_status, consent_language text, session_state text, submitted_at timestamp with time zone, receipt_ref text, report_release_due_at timestamp with time zone, extra_time_status text, extra_time_requested_pct smallint, extra_time_granted_pct smallint, extra_time_decision_due_at timestamp with time zone, withdrawal_status text, withdrawal_requested_at timestamp with time zone, start_photo_stored boolean, voice_answers jsonb, support_email text, support_whatsapp text)', 'W0-5: STABLE, DEFINER, exactly the fixed columns');
 select is((select coalesce(string_agg(a, ' '), 'none') from unnest((select p.proargnames from pg_catalog.pg_proc as p where p.oid = 'private.cand_status()'::regprocedure)) as a where a ~ 'score|band|flag|integrity|quality|reviewer|not_used|outcome|decision$|reject|shortlist|rank|percentile'), 'none', 'rules 5, 6: no such column');
 select is((select string_agg(r, ' ') from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_worker', 'trace_quality_worker', 'trace_integrity_worker', 'trace_messaging_worker', 'trace_candidate_gateway', 'trace_candidate']) as r where has_function_privilege(r, 'private.cand_status()', 'EXECUTE')), 'trace_candidate', 'EXECUTE: trace_candidate only');
 select is((select string_agg(distinct pg_temp.st('a1', 's.invitation_status', t, o), ' ') from (values ('lobby', '{}'::jsonb), ('session', '{}'), ('portal', '{"typ": null}'), ('portal', '{"typ": "x"}'), ('portal', '{"org_id": null}'), ('portal', '{"candidate_id": null}'), ('portal', '{"candidate_id": "x"}'), ('portal', '{"invitation_id": null}'), ('portal', jsonb_build_object('invitation_id', pg_temp.id('a2'))), ('portal', jsonb_build_object('org_id', pg_temp.id('B')))) as x(t, o)), 'none', 'status: portal claims only, its own invitation only, nothing for NULL or malformed claims');
@@ -61,6 +61,7 @@ select pg_temp.clraw('{');
 select is(pg_temp.val('select count(*)::text from private.cand_status()'), '0', 'status: nothing, and no error, for claims that are not JSON');
 select pg_temp.op();
 select is(pg_temp.st('a1', 's.test_title, s.invitation_status, s.consent_language, coalesce(s.session_state, ''-''), s.submitted_at is null, s.receipt_ref is null, s.report_release_due_at is null, s.extra_time_status, s.extra_time_requested_pct, s.extra_time_granted_pct is null, s.extra_time_decision_due_at is not null, s.withdrawal_status is null, s.start_photo_stored, s.voice_answers'), 'Test ta|otp_verified|en|-|t|t|t|pending|50|t|t|t|f|[]', 'status: before the test: the pending request, no session, no media');
+select is(pg_temp.st('a1', 's.support_email, s.support_whatsapp') || ' ' || pg_temp.st('b1', 's.support_email is null, s.support_whatsapp is null'), 'help@example.test|+919876543210 t|t', 'B-25: the support contact of its own org, or none');
 select is(pg_temp.st('n1') || ' ' || pg_temp.st('b1'), 'none otp_verified', 'status: nothing without a granted consent; an org B token reads its own');
 select is(pg_temp.c('a2', pg_temp.wcons('a2'), 'portal') || ' ' || pg_temp.c('a2', pg_temp.wreq('a2'), 'portal'), 'OK 1 OK 1', 'fixture: a withdrawal from the status page');
 select is(pg_temp.st('a2', 's.invitation_status, s.withdrawal_status, s.withdrawal_requested_at = now(), s.consent_language'), 'withdrawn|recorded|t|en', 'B-29: a withdrawn candidate still reads its status, once');
@@ -79,8 +80,9 @@ alter table public.invitations enable always trigger invitations_guard;
 select is(pg_temp.st('a3') || ' ' || pg_temp.st('a4') || ' ' || pg_temp.st('a5'), 'none expired none', 'B-29: nothing for a revoked or blocked invitation; an expired one is shown');
 
 -- ===== The stored voice answers (AT-M3b-20) =====
--- va: a published version with a voice section (5 items, 2 drawn; fixtures as in rls_m3b_media_voice). v1 answered
--- position 1 twice (a retake) and position 2 incompletely; v2 is another candidate of the same test.
+-- va: a published version with two voice sections (fixtures as in rls_m3b_media_voice): va_s draws 2 of 5 items, va_t draws
+-- 1 of 5, so its only question is the third of the test. v1 answered the first question twice (a retake), the second not at
+-- all and the third incompletely; v2 is another candidate of the same test, who answered the second.
 create function pg_temp.vbank(p_key text, p_org uuid, p_ws uuid, p_status text default 'approved', p_prep int default 30,
   p_max int default 90) returns uuid language plpgsql as $f$
 declare v_item uuid; v_ver uuid;
@@ -129,19 +131,27 @@ begin
   return pg_temp.id(p_key);
 end
 $f$;
-select pg_temp.voicetv('va', pg_temp.id('A'), pg_temp.id('A1'));
+select pg_temp.voicedraft('va', pg_temp.id('A'), pg_temp.id('A1'));
+select pg_temp.vbank('vt_i' || n, pg_temp.id('A'), pg_temp.id('A1')) from generate_series(1, 5) as n;
+insert into public.pools (id, org_id, workspace_id, name, format) values ('5b000000-0000-4000-8000-000000000002', pg_temp.id('A'), pg_temp.id('A1'), 'Pool vt', 'voice');
+insert into public.pool_items (org_id, pool_id, item_version_id) select pg_temp.id('A'), '5b000000-0000-4000-8000-000000000002', pg_temp.id('vt_i' || n) from generate_series(1, 5) as n;
+update public.sections set weight = 50 where id = pg_temp.id('va_s');
+insert into pg_temp.ids values ('vt_s', '5c000000-0000-4000-8000-000000000001');
+insert into public.sections (id, org_id, test_version_id, position, name, format, weight, pool_id, draw_count, navigation)
+  values (pg_temp.id('vt_s'), pg_temp.id('A'), pg_temp.id('va'), 2, 'Speaking 2', 'voice', 50, '5b000000-0000-4000-8000-000000000002', 1, 'forward_only');
+select pg_temp.publish('va');
 select pg_temp.started(k, 'va') from unnest(array['v1', 'v2']) as k;
 select pg_temp.sins(k) from unnest(array['v1', 'v2']) as k;
-create function pg_temp.voice(p_sess text, p_n int, p_pos int, p_att int, p_retake uuid, p_ms int, p_complete boolean) returns uuid language plpgsql as $f$
+create function pg_temp.voice(p_sess text, p_tv text, p_n int, p_pos int, p_att int, p_retake uuid, p_ms int, p_complete boolean) returns uuid language plpgsql as $f$
 declare v_id uuid := gen_random_uuid(); v_r text;
 begin
   v_r := pg_temp.mw(p_sess, pg_temp.ins('public.session_items', jsonb_build_object('id', v_id, 'org_id', pg_temp.sorg(p_sess),
-    'session_id', pg_temp.id(p_sess || '_sid'), 'section_id', pg_temp.id('va_s'), 'item_version_id', pg_temp.id('va_i' || p_n),
+    'session_id', pg_temp.id(p_sess || '_sid'), 'section_id', pg_temp.id(p_tv || '_s'), 'item_version_id', pg_temp.id(p_tv || '_i' || p_n),
     'position', p_pos, 'served_at', '2026-10-14 10:01:00+00', 'attempt', p_att, 'retake_of', p_retake,
     'retake_reason', case when p_retake is not null then 'no_audio' end)));
   v_r := v_r || pg_temp.mw(p_sess, pg_temp.ins('public.media_objects', jsonb_build_object('org_id', pg_temp.sorg(p_sess),
     'session_id', pg_temp.id(p_sess || '_sid'), 'kind', 'voice_answer_audio', 'r2_key', 'media/' || pg_temp.sorg(p_sess) || '/'
-      || pg_temp.id(p_sess || '_sid') || '/voice/' || pg_temp.id('va_s') || '-' || p_pos || '-' || p_att || '.webm',
+      || pg_temp.id(p_sess || '_sid') || '/voice/' || pg_temp.id(p_tv || '_s') || '-' || p_pos || '-' || p_att || '.webm',
     'sha256', repeat('a', 64), 'bytes', 360000, 'mime', 'audio/webm;codecs=opus', 'session_item_id', v_id,
     'duration_ms', p_ms, 'complete', p_complete)));
   if v_r <> 'OK 1OK 1' then
@@ -150,9 +160,18 @@ begin
   return v_id;
 end
 $f$;
-select pg_temp.voice('v1', 2, 2, 1, null, 41000, false);
-insert into pg_temp.ids select 'v1_first', pg_temp.voice('v1', 1, 1, 1, null, 3000, false);
-select pg_temp.voice('v1', 3, 1, 2, pg_temp.id('v1_first'), 88000, true);
-select pg_temp.voice('v2', 1, 1, 1, null, 77000, true);
-select is((pg_temp.st('v1', 's.voice_answers'))::jsonb, '[{"position": 1, "attempt": 1, "durationMs": 3000, "complete": false}, {"position": 1, "attempt": 2, "durationMs": 88000, "complete": true}, {"position": 2, "attempt": 1, "durationMs": 41000, "complete": false}]'::jsonb, 'AT-M3b-20: every stored voice answer in order, a retake and an incomplete one included, and nobody else''s');
-select is(pg_temp.st('v1', 's.session_state, s.start_photo_stored') || ' ' || jsonb_array_length((pg_temp.st('v2', 's.voice_answers'))::jsonb), 'in_progress|f 1', 'AT-M3b-20: each candidate reads its own inventory');
+select pg_temp.voice('v1', 'vt', 2, 1, 1, null, 41000, false);
+insert into pg_temp.ids select 'v1_first', pg_temp.voice('v1', 'va', 1, 1, 1, null, 3000, false);
+select pg_temp.voice('v1', 'va', 3, 1, 2, pg_temp.id('v1_first'), 88000, true);
+select pg_temp.voice('v2', 'va', 1, 2, 1, null, 77000, true);
+select is((pg_temp.st('v1', 's.voice_answers'))::jsonb, '[{"number": 1, "attempt": 1, "durationMs": 3000, "complete": false}, {"number": 1, "attempt": 2, "durationMs": 88000, "complete": true}, {"number": 3, "attempt": 1, "durationMs": 41000, "complete": false}]'::jsonb, 'AT-M3b-20: every stored voice answer in order, by the number of its question in the test (both attempts share it, an unanswered question keeps its own), and nobody else''s');
+select is(pg_temp.st('v1', 's.session_state, s.start_photo_stored') || ' ' || pg_temp.st('v2', 's.voice_answers -> 0 ->> ''number'', jsonb_array_length(s.voice_answers)'), 'in_progress|f 2|1', 'AT-M3b-20: each candidate reads its own inventory');
+-- W1-1: a submitted test with a voice section has no report date and is not scored before M5.
+select is(pg_temp.supd('v1', '{"state": "submitted", "submit_kind": "candidate", "submitted_at": "2026-10-14 10:20:00+00", "mirror_seq": 9}'), 'OK 1', 'fixture: v1 submits');
+select is(pg_temp.st('v1', 's.session_state, s.submitted_at is not null, s.receipt_ref is not null, s.report_release_due_at is null') || ' ' || pg_temp.st('s1', 's.report_release_due_at is null'), 'submitted|t|t|t f', 'W1-1: the status page promises no report date for a test with a voice section; any other test keeps its date');
+create temp table swept (sid uuid, stage text);
+grant insert on swept to public;
+select pg_temp.w('trace_worker', pg_temp.id('A'));
+insert into swept select session_id, stage from private.sweep_pending(500);
+select pg_temp.op();
+select is((select string_agg(stage, ' ' order by stage) from swept where sid = pg_temp.id('v1_sid')) || '|' || (select string_agg(stage, ' ' order by stage) from swept where sid = pg_temp.id('s1_sid')), 'integrity_band|integrity_band quality_score', 'W1-1: the sweep asks for no quality score of a test with a voice section; the band, a separate result, still runs (rule 1)');
