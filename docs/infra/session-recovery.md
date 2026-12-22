@@ -66,7 +66,17 @@ Send Sentry's test notification for both and note the date in `docs/infra/enviro
 
 - The database down: the sweep itself fails, which Sentry shows as an error of the scheduled run, and nothing is lost
   (the queue retries, then the sweep replays from R2).
-- A session whose first messages were lost and whose invitation never became `started`: no sweep lists it. The line
-  `session.mirror_failed` in the edge logs is then the only sign.
+- A session whose invitation never became `started`: no sweep lists it, so `SessionStrandedError` stays silent. Its start
+  was stored by the object, but the API never recorded it, so **the candidate never got a session token and gave no
+  answer**. There are two ways to notice it, and neither is an alert:
+  - its messages never left the object: `session.mirror_failed` in the edge logs;
+  - its messages were delivered and refused 16 times (about 2 hours): they are in the dead-letter queue
+    `trace-session-mirror-dlq-<env>`. That queue has no consumer, and Cloudflare deletes its messages after its
+    retention time, so look at its size on every day with a drive (Cloudflare dashboard, Queues).
+
+  What to do: in the database, the invitation is still `otp_verified`, has a `session_id`, and `public.sessions` has no
+  row for it or one with no end. Nothing has to be repaired for the candidate: while the link is valid, opening it again
+  starts or resumes the same session. If the link has expired, the recruiter sends a new invitation. Then find out why
+  the API call failed (Workers Logs of `trace-api-*` at the start time). Never set the invitation to `started` by hand.
 - A session on hold whose hold was recorded and whose late answers (the 15 minutes after the hold) were not: the database
   already shows it on hold, so no sweep lists it. Again only `session.mirror_failed` says it.
