@@ -206,7 +206,7 @@ declare
 
 [[record]] We record
 - your answers, as you type or choose them, and the time of each change
-- your spoken answers, in voice questions only: the microphone is on only while you record an answer, and for a short sound check that stays on your device
+- your spoken answers, in voice questions only: the microphone is on only while you record an answer, and for a short sound check that stays on your device. We also note how long you prepared, and how soon you began to speak
 - one photo at the start, with the background blurred on your device before it is sent
 {{recordedSignals}}
 - the text in your scratchpad, which is kept with your answers and never graded
@@ -251,7 +251,7 @@ This test is only for people aged 18 or over.$notice$;
 
 [[record]] हम क्या रिकॉर्ड करते हैं
 - आपके उत्तर, जैसे-जैसे आप उन्हें लिखते या चुनते हैं, और हर बदलाव का समय
-- आपके बोले गए उत्तर, केवल आवाज़ वाले प्रश्नों में: माइक्रोफ़ोन केवल उत्तर रिकॉर्ड करते समय चालू रहता है, और एक छोटी आवाज़ जाँच के लिए, जो आपके डिवाइस पर ही रहती है
+- आपके बोले गए उत्तर, केवल आवाज़ वाले प्रश्नों में: माइक्रोफ़ोन केवल उत्तर रिकॉर्ड करते समय चालू रहता है, और एक छोटी आवाज़ जाँच के लिए, जो आपके डिवाइस पर ही रहती है। हम यह भी दर्ज करते हैं कि आपने कितनी देर तैयारी की और कितनी जल्दी बोलना शुरू किया
 - शुरू में एक फ़ोटो, जिसका बैकग्राउंड भेजने से पहले आपके डिवाइस पर ही धुंधला कर दिया जाता है
 {{recordedSignals}}
 - आपके स्क्रैचपैड का टेक्स्ट, जो आपके उत्तरों के साथ रखा जाता है और जिस पर कभी अंक नहीं दिए जाते
