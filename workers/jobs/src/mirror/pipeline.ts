@@ -130,8 +130,9 @@ export interface StageDeps {
 export const createStages = (deps: StageDeps): Stages => ({
   mirror: (m) =>
     runStage(deps.db, 'mirror', m.orgId, (tx) => runMirror(m, { tx, evidence: deps.evidence })),
-  quality: (m) =>
-    runStage(deps.db, 'quality', m.orgId, (tx) => runQuality(m, { tx, grader: deps.grader })),
+  quality: async (m) => {
+    await runStage(deps.db, 'quality', m.orgId, (tx) => runQuality(m, { tx, grader: deps.grader }));
+  },
   integrity: (m) =>
     runStage(deps.db, 'integrity', m.orgId, (tx) =>
       runIntegrity(m, { tx, evidence: deps.evidence }),
