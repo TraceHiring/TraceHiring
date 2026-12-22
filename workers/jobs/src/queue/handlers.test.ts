@@ -330,6 +330,42 @@ describe('scheduled(): the messaging claim (M2 R5-9)', () => {
   });
 });
 
+// M3b §3.5: extra-time decisions and reminders, on the same every-minute trigger.
+describe('scheduled(): the extra-time job (M3b §3.5)', () => {
+  it('runs on every tick with the env of the call; its failure rejects the tick after the others have run', async () => {
+    const b = bindings();
+    const seen: Env[] = [];
+    const deps = {
+      reporter: { capture() {} },
+      stages: okStages,
+      pendingStages: () => Promise.resolve([]),
+      markSwept: () => Promise.resolve(),
+    };
+    const env = envWith({ MIRROR_QUEUE: b.queue, EVIDENCE: b.evidence });
+    const ok = createQueueHandlers({
+      ...deps,
+      extraTimeSla: (e) => {
+        seen.push(e);
+        return Promise.resolve();
+      },
+    });
+    await ok.scheduled(controller, env, execution().ctx);
+    expect(seen).toEqual([env]);
+
+    let claimed = 0;
+    const failing = createQueueHandlers({
+      ...deps,
+      messagesClaim: () => {
+        claimed += 1;
+        return Promise.resolve(0);
+      },
+      extraTimeSla: () => Promise.reject(new Error('sla down')),
+    });
+    await expect(failing.scheduled(controller, env, execution().ctx)).rejects.toThrow('sla down');
+    expect(claimed).toBe(1);
+  });
+});
+
 describe('stages and the sweep database part built per invocation env (lead wiring, spec §11)', () => {
   it('a stages factory receives the env of the queue() call', async () => {
     const seen: Env[] = [];

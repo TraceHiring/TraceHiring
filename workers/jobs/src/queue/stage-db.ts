@@ -24,7 +24,8 @@ export type StageDbName =
   | 'admin'
   | 'authoring_sweep'
   | 'messaging'
-  | 'messaging_claim';
+  | 'messaging_claim'
+  | 'extra_time';
 type Secret =
   | 'JOBS_MIRROR_DB_URL'
   | 'JOBS_QUALITY_DB_URL'
@@ -95,6 +96,8 @@ export const STAGE_DB: Readonly<
     secret: 'JOBS_MESSAGING_DB_URL',
     role: 'trace_messaging_worker',
   },
+  // M3b §3.5: the extra-time job (extra_time_sla, extra_time_reminders) runs as trace_worker and reads every org.
+  extra_time: { binding: 'JOBS_MIRROR_DB', secret: 'JOBS_MIRROR_DB_URL', role: 'trace_worker' },
 });
 
 const SET_ROLE_SQL: Readonly<Record<WorkerRole, string>> = Object.freeze({
@@ -111,8 +114,16 @@ export const SET_CONTEXT_SQL =
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/** The stages that may run without an org (`withOrg(null)`): each reads across orgs and returns ids only. */
-const CROSS_ORG_STAGES: readonly StageDbName[] = ['sweep', 'authoring_sweep', 'messaging_claim'];
+/**
+ * The stages that may run without an org (`withOrg(null)`): each reads across orgs and returns ids only, but for the
+ * extra-time reminders, which return each reminded member's own address (W0-4).
+ */
+const CROSS_ORG_STAGES: readonly StageDbName[] = [
+  'sweep',
+  'authoring_sweep',
+  'messaging_claim',
+  'extra_time',
+];
 
 /** The driver surface a stage session needs: run `cb` inside BEGIN … COMMIT, rolling back if it throws. */
 export type BeginTx = <T>(
@@ -132,8 +143,9 @@ export const createStageDb = (
   newRequestId: () => string = () => crypto.randomUUID(),
 ): StageDb => ({
   withOrg: (orgId, fn) => {
-    // Only the two sweeps and the messaging claim read across orgs (sweep_pending, fail_stranded_ai_draft_jobs,
-    // claim_due_messages and close_due_drives; M2 R5-9); every other stage is bound to one org.
+    // Only the two sweeps, the messaging claim and the extra-time job read across orgs (sweep_pending,
+    // fail_stranded_ai_draft_jobs, claim_due_messages and close_due_drives; M2 R5-9, M3b §3.5); every other stage is
+    // bound to one org.
     if (orgId === null ? !CROSS_ORG_STAGES.includes(stage) : !UUID.test(orgId)) {
       return Promise.reject(new Error('bad_org'));
     }
