@@ -781,7 +781,7 @@ begin
   return v_r;
 end
 $f$;
-select plan(95);
+select plan(96);
 -- Fixtures: org A pool va (6 voice items, 2 drawn), published; vr = a draft voice bank item written by the recruiter.
 select pg_temp.voicetv('va', pg_temp.id('A'), pg_temp.id('A1'), 6, 2);
 select pg_temp.voicetv('vb', pg_temp.id('B'), pg_temp.id('BW'));
@@ -950,7 +950,8 @@ select matches(pg_temp.item('x', 'v1', 'va', 3, 1, '{"attempt": 2}'), '^23514', 
 select matches(pg_temp.item('x', 'v2s', 'va', 3, 1, jsonb_build_object('retake_of', pg_temp.id('i1'))), '^(23514|23503|42501)', 'CHECK: attempt 1 retakes nothing');
 select matches(pg_temp.retake('x', 'i1', 'v1', 'va', 3, 1, '{"attempt": 3}'), '^23514', 'CHECK: there is no third attempt');
 select matches(pg_temp.retake('x', 'i1', 'v1', 'va', 3, 1, '{"retake_reason": "incomplete"}'), '^23514', 'B-17: an incomplete upload is no reason for a retake');
-select matches(pg_temp.item('x', 'v2s', 'va', 3, 1, '{"retake_reason": "corrupt"}'), '^23514', 'CHECK: only a retake has a reason');
+select matches(pg_temp.item('x', 'v2s', 'va', 3, 1, '{"retake_reason": "corrupt"}'), '^23514.*session_items_retake_has_reason', 'CHECK: only a retake has a reason');
+select matches(pg_temp.retake('x', 'i1', 'v1', 'va', 3, 1, '{"retake_reason": null}'), '^23514.*session_items_retake_has_reason', 'CHECK: and every retake has one');
 select matches(pg_temp.retake('x', 'i1', 'v1', 'va', 1, 1), '^23505', 'I-M3b-6: not the same item version');
 select matches(pg_temp.retake('x', 'i1', 'v1', 'va', 2, 1), '^23505', 'I-M3b-6: nor one this session already drew');
 -- vq: a pool that holds two approved versions of the same bank item (vq_i1 and vq_i4).
