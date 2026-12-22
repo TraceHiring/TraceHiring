@@ -112,3 +112,129 @@ create unique index media_objects_one_start_photo on public.media_objects (org_i
 -- The dropped unique constraint also served the foreign key to sessions.
 create index media_objects_session_idx on public.media_objects (org_id, session_id);
 grant insert (session_item_id, duration_ms, complete) on public.media_objects to trace_worker;
+
+-- ===== 2. sessions_guard (from 20261211010000:126-211) =====
+-- INSERT: a withdrawn invitation takes only its withdrawn session; extra time is checked against the grant.
+-- UPDATE: in_progress may become withdrawn, which is final (I-M3b-1); the M3b columns are set once and the extra time is
+-- fixed from the insert. Both: the deadline cap includes the extra time. A suspended or submitted session never becomes
+-- withdrawn: after the end the request row is the marker (3.6).
+-- Locks: the invitation FOR SHARE on an insert, as before; nothing else.
+create or replace function private.sessions_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+-- m3b:sessions_guard
+declare
+  v_status public.invitation_status;
+  v_inviter boolean;
+  v_self boolean;
+  v_ws uuid;
+  v_test uuid;
+  v_total int;
+  v_grant int;
+begin
+  if current_setting('role') is distinct from 'trace_worker' then
+    raise exception 'TRACE_GUARD: sessions are written by the mirror only' using errcode = '42501';
+  end if;
+  if tg_op = 'INSERT' then
+    if new.report_release_due_at is not null then
+      raise exception 'TRACE_GUARD: the report date is set by the database' using errcode = '42501';
+    end if;
+    select i.status, i.adult_confirmed_by_inviter, i.adult_self_declared, i.workspace_id, i.test_id
+      into v_status, v_inviter, v_self, v_ws, v_test
+    from public.invitations as i where i.org_id = new.org_id and i.id = new.invitation_id for share;
+    if not found then
+      raise exception 'TRACE_GUARD: invitation not found' using errcode = '23503';
+    end if;
+    if v_status in ('blocked_age', 'expired', 'revoked') then
+      raise exception 'TRACE_GUARD: no session for a blocked, expired or revoked invitation' using errcode = '42501';
+    end if;
+    -- The candidate withdrew (B-27): only the session they withdrew from is still mirrored.
+    if v_status = 'withdrawn' and new.state is distinct from 'withdrawn' then
+      raise exception 'TRACE_GUARD: a withdrawn invitation takes no other session' using errcode = '42501';
+    end if;
+    -- Rule 9: both adult answers (the consent guard already required them; checked again here).
+    if v_inviter is false or v_self is not true then
+      raise exception 'TRACE_GUARD: a session needs both adult answers' using errcode = '42501';
+    end if;
+    new.workspace_id := v_ws;
+    new.test_id := v_test;
+  else
+    if new.id is distinct from old.id or new.org_id is distinct from old.org_id
+      or new.workspace_id is distinct from old.workspace_id or new.test_id is distinct from old.test_id
+      or new.test_version_id is distinct from old.test_version_id
+      or new.ruleset_version_id is distinct from old.ruleset_version_id
+      or new.invitation_id is distinct from old.invitation_id or new.consent_id is distinct from old.consent_id
+      or new.adult_confirmed_at_start is distinct from old.adult_confirmed_at_start
+      or new.started_at is distinct from old.started_at
+      or new.receipt_ref is distinct from old.receipt_ref or new.created_at is distinct from old.created_at
+      or new.connectivity_policy is distinct from old.connectivity_policy
+      -- Every mirror carries the extra time, so it is fixed from the first row on (DB-17).
+      or new.extra_time_seconds is distinct from old.extra_time_seconds
+      or new.report_release_due_at is distinct from old.report_release_due_at
+      or (old.accommodation_applied and new.accommodation_applied is distinct from old.accommodation_applied)
+      or (old.device_policy is not null and new.device_policy is distinct from old.device_policy)
+      or (old.device_tier is not null and new.device_tier is distinct from old.device_tier)
+      or (old.input_method is not null and new.input_method is distinct from old.input_method)
+      or (old.monitoring_level is not null and new.monitoring_level is distinct from old.monitoring_level)
+      or (old.submitted_at is not null and new.submitted_at is distinct from old.submitted_at)
+      or (old.submit_kind is not null and new.submit_kind is distinct from old.submit_kind)
+      or (old.suspended_at is not null and new.suspended_at is distinct from old.suspended_at) then
+      raise exception 'TRACE_GUARD: session pins, times, policy and receipt are set once' using errcode = '42501';
+    end if;
+    if old.state in ('submitted', 'auto_submitted') then
+      raise exception 'TRACE_GUARD: a submitted session is terminal' using errcode = '42501';
+    end if;
+    if old.state = 'withdrawn' then
+      raise exception 'TRACE_GUARD: a withdrawn session is terminal' using errcode = '42501';
+    end if;
+    if old.state = 'suspended_awaiting_reschedule' and new.state is distinct from old.state then
+      raise exception 'TRACE_GUARD: a suspended session stays suspended' using errcode = '42501';
+    end if;
+    -- Forward-only: every update carries a higher mirror_seq (equal or lower is refused here; mirror_session turns it
+    -- into 'duplicate' before it reaches the table, and the progress consumer into a no-op).
+    if new.mirror_seq <= old.mirror_seq then
+      raise exception 'TRACE_GUARD: mirror_seq moves forward only' using errcode = '42501';
+    end if;
+    if new.server_deadline_at < old.server_deadline_at then
+      raise exception 'TRACE_GUARD: the deadline never moves back' using errcode = '42501';
+    end if;
+    if new.credited_seconds < old.credited_seconds or new.credited_resumes < old.credited_resumes
+      or new.stream_count < old.stream_count or new.outage_count < old.outage_count
+      or new.outage_seconds_total < old.outage_seconds_total or new.chain_length < old.chain_length
+      or new.last_event_seq < old.last_event_seq or new.relogin_count < old.relogin_count
+      or new.outages_near_threshold < old.outages_near_threshold
+      or new.paused_edit_refusals < old.paused_edit_refusals or new.nonce_mismatches < old.nonce_mismatches
+      or new.clock_regressions < old.clock_regressions then
+      raise exception 'TRACE_GUARD: a counter never goes down' using errcode = '42501';
+    end if;
+    -- A hash chain only grows: another head for a chain of the same length would be another chain.
+    if new.chain_head is distinct from old.chain_head and new.chain_length <= old.chain_length then
+      raise exception 'TRACE_GUARD: the chain head changes only when the chain grows' using errcode = '42501';
+    end if;
+  end if;
+  select v.total_time_seconds into v_total
+  from public.test_versions as v where v.org_id = new.org_id and v.id = new.test_version_id;
+  -- B-13, I-M3b-3: extra time stays within the decided grant of this invitation. No request, or one still pending, grants
+  -- nothing. A decided request never changes, so it is read without a lock; a row without extra time reads nothing.
+  if tg_op = 'INSERT' and new.extra_time_seconds > 0 then
+    select r.granted_pct into v_grant
+    from public.extra_time_requests as r where r.org_id = new.org_id and r.invitation_id = new.invitation_id;
+    if new.extra_time_seconds > v_total * coalesce(v_grant, 0) / 100 then
+      raise exception 'TRACE_GUARD: the extra time is past the grant' using errcode = '42501';
+    end if;
+  end if;
+  if new.server_deadline_at > new.started_at
+    + make_interval(secs => v_total + new.extra_time_seconds + (select p.credit_max_seconds from private.conn_policy(new.connectivity_policy) as p)) then
+    raise exception 'TRACE_GUARD: the deadline is past the cap' using errcode = '42501';
+  end if;
+  -- B-29: the date the candidate is told. submitted_at is set once, so this is too.
+  if new.submitted_at is not null then
+    new.report_release_due_at := new.submitted_at + interval '7 days';
+  end if;
+  return new;
+end
+$$;
+revoke execute on function private.sessions_guard() from public, anon, authenticated, service_role;
