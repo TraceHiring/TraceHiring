@@ -17,6 +17,7 @@ const ALLOWED = [
   'PUT /v1/lobby/photo',
   'POST /v1/session/start',
   'POST /v1/session/attach',
+  'POST /v1/session/buffer-key',
   'GET /v1/session/items/:p',
   'POST /v1/session/events',
   'POST /v1/session/submit',
