@@ -74,13 +74,16 @@ export type FakeDevice = ReturnType<typeof fakeDevice>;
 
 const retried = (f: ApiFailure) => f.code === 'network' || f.status === 503 || f.status === 429;
 
-/** W2-8 against the seam: enough of it for the screens. */
+/**
+ * W2-8 against the seam: enough of it for the screens. As the real one it takes the page's own events once, after the
+ * first attach is answered: what is raised later is not in them.
+ */
 export const fakeRecover: Recover = async (deps) => {
   const { api, sessionToken, mayRun } = deps;
   const end = (why: 'superseded' | 'invalid' | 'network'): Recovered => ({ kind: 'end', why });
   const endOf = (f: ApiFailure) =>
     end(f.code === 'superseded' ? 'superseded' : f.code === 'unexpected' ? 'network' : 'invalid');
-  const memory = new Map(deps.memory.map((tail) => [tail.streamId, tail.events]));
+  let memory: Map<string, readonly ClientEvent[]> | undefined;
   const over = new Set<string>();
   let attached = deps.attached;
   let announced = false;
@@ -103,7 +106,8 @@ export const fakeRecover: Recover = async (deps) => {
     const tails = new Map(
       ((await buffer.stored()) ?? []).map((tail) => [tail.streamId, tail.events]),
     );
-    for (const [streamId, events] of memory) tails.set(streamId, events);
+    const mine = (memory ??= new Map(deps.memory.map((tail) => [tail.streamId, tail.events])));
+    for (const [streamId, events] of mine) tails.set(streamId, events);
     const active = suspended ? null : view.streamId;
     const todo = [...tails].filter(
       ([id, events]) => id !== active && !over.has(id) && events.length,
@@ -120,7 +124,7 @@ export const fakeRecover: Recover = async (deps) => {
       let events = all;
       const keep = (next: readonly ClientEvent[]) => {
         events = next;
-        memory.set(streamId, next);
+        mine.set(streamId, next);
         return buffer.sync({ streamId, events: next });
       };
       for (let failures = 0; events.length > 0;) {

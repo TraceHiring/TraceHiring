@@ -587,6 +587,77 @@ describe('M3a: the end of a stream (W2-6)', () => {
   });
 });
 
+describe('a stream that stopped sending (C4b security 3)', () => {
+  const paste = (len: number) => ({ sig: 'paste', item: 2, len }) as const;
+
+  it.each([
+    ['halt', async (o: Outbox) => o.halt()],
+    ['a hand-over', async (o: Outbox) => void (await o.handOver())],
+    [
+      'stream_closed',
+      async (o: Outbox) => {
+        const closed = { code: 'stream_closed', status: 409, ackSeq: 0, streamId: STREAM };
+        edge.state.once = { kind: 'status', ...closed };
+        void o.flush();
+        await vi.advanceTimersByTimeAsync(10);
+      },
+    ],
+  ])(
+    'after %s it queues and stores signals behind its tail, takes no edit, sends nothing',
+    async (_l, end) => {
+      const o = make();
+      typeInto(o, ['a']);
+      await end(o);
+      const sent = edge.events.mock.calls.length;
+      o.signal(paste(7));
+      expect(o.text(2, 'ab', MAX, N2)).toBe(false);
+      o.choice(1, 'a', N1);
+      o.finish(STREAM);
+      await vi.advanceTimersByTimeAsync(30_000);
+      const { events } = o.tail();
+      expect(events.map((e) => [e.seq, e.kind])).toEqual([
+        [1, 'heartbeat'],
+        [2, 'answer.text'],
+        [3, 'signal'],
+      ]);
+      expect(device.streams.get(STREAM)).toEqual(events);
+      expect(o.held()).toMatchObject([{ kind: 'signal', signal: paste(7) }]);
+      expect(edge.events).toHaveBeenCalledTimes(sent);
+    },
+  );
+
+  it('what a carry delivered leaves its tail, and the numbers go on from there', () => {
+    const o = make();
+    typeInto(o, ['a', 'ab']);
+    o.halt();
+    o.signal(paste(7));
+    o.delivered(3);
+    expect(o.tail().events.map((e) => [e.seq, e.kind])).toEqual([[4, 'signal']]);
+    // An answer that counts more than there is changes nothing.
+    o.delivered(5);
+    expect(o.tail().events).toHaveLength(1);
+    o.delivered(4);
+    o.signal(paste(8));
+    expect(o.tail().events).toMatchObject([{ seq: 5, len: 8 }]);
+    expect(o.held()).toHaveLength(1);
+  });
+
+  it('once stopped for good (superseded, the page is gone) it queues and stores nothing', async () => {
+    const o = make();
+    o.stop();
+    const syncs = device.syncs.length;
+    o.signal(paste(7));
+    expect(device.syncs).toHaveLength(syncs);
+    expect(o.held()).toEqual([]);
+    const other = make();
+    edge.state.once = { kind: 'status', code: 'superseded', status: 401 };
+    void other.flush();
+    await vi.advanceTimersByTimeAsync(10);
+    other.signal(paste(7));
+    expect(other.held()).toEqual([]);
+  });
+});
+
 describe('an answer that does not fit this stream (C4b security 4)', () => {
   const OTHER = '99999999-2222-4222-8222-222222222222';
   const ack = (ackSeq: number, streamId = STREAM) => ({

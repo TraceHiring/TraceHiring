@@ -24,7 +24,8 @@
 // `n`; an event has its `seq` from the moment it is queued, and only an event that was never sent is ever renumbered (a
 // new object). After every change the session's encrypted buffer is given all unacknowledged events; a batch waits for
 // that, at most 1 s. The first event of a stream is a heartbeat, after the held ones. 409 `stream_closed` and
-// `suspended` end the stream; `tail` is then what recovery has to carry.
+// `suspended` end the stream; `tail` is then what recovery has to carry. A stream that only stopped sending still queues
+// and stores signals, behind its tail, until the next stream opens (`held`) or the tail is carried: none is lost.
 // An answer that counts another stream, or more events than were sent, acknowledges nothing: it is no answer.
 // Events carry metadata only; nothing here logs.
 import type { ClientEvent, ClientSignal, SessionState } from '@trace/shared/contracts/candidate';
@@ -96,7 +97,7 @@ export interface OutboxEvents {
   /** The edge refused an edit: show this last acknowledged value again. */
   revert(item: number, value: { text: string } | { choice: string | null }): void;
   ack(info: AckInfo): void;
-  /** The stream is over; the outbox has stopped. */
+  /** The stream is over: the outbox is halted, or stopped when another window has the session or it is refused. */
   end(reason: EndReason): void;
 }
 
@@ -154,7 +155,13 @@ export interface Outbox {
   tail(): StreamTail;
   /** Resolves once everything queued so far is stored on the device, or the device is not saving. */
   stored(): Promise<void>;
-  /** Stops sending and storing. Deletes nothing. */
+  /** The unacknowledged signals and `section.finish`, in order, for the next stream; also answered once stopped. */
+  held(): Held[];
+  /** A carry delivered this stopped stream up to `seq`: that is no longer in its tail. */
+  delivered(seq: number): void;
+  /** Stops sending. Signals are still queued and stored, so whoever ends this stream finds them in `tail` and `held`. */
+  halt(): void;
+  /** Stops sending, queueing and storing. Deletes nothing. */
   stop(): void;
 }
 
@@ -201,7 +208,10 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
   let stored: Promise<void> = Promise.resolve();
   let textCount = 0;
   let inFlight = false;
+  /** No more sending. */
   let stopped = false;
+  /** No more queueing and storing either. */
+  let sealed = false;
   /** Set by `handOver`: no new batch starts. */
   let closing = false;
   /** The last batch got no clear answer (network, 503, an unknown answer): the edge may have stored it. */
@@ -218,7 +228,7 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
   const tAt = (raised: number) => Math.max(0, Math.round(raised - opened));
   /** Every caller calls `changed` once it is done with the queue. */
   const enqueue = (body: Body, raised = mono(), signal?: SignalBody) => {
-    if (stopped) return;
+    if (sealed || (stopped && body.kind !== 'signal')) return;
     queue.push({
       event: { seq: acked + queue.length + 1, t: tAt(raised), ...body } as ClientEvent,
       raised,
@@ -233,9 +243,9 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
     events: queue.map((e) => e.event),
   });
 
-  /** The queue changed: the device's copy of this stream follows in the same step (never after the stream ended). */
+  /** The queue changed: the device's copy of this stream follows in the same step. */
   const changed = () => {
-    if (!stopped) stored = deps.buffer.sync(tail());
+    if (!sealed) stored = deps.buffer.sync(tail());
   };
 
   /** Closes the gaps that dropped events left. Only events the edge has not kept can have one. */
@@ -286,7 +296,7 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
     });
   };
 
-  const stop = () => {
+  const halt = () => {
     if (stopped) return;
     stopped = true;
     clearInterval(tick);
@@ -295,8 +305,14 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
     settleWaiters(false);
   };
 
+  const stop = () => {
+    sealed = true;
+    halt();
+  };
+
   const end = (reason: EndReason) => {
-    stop();
+    if (reason === 'superseded' || reason === 'invalid') stop();
+    else halt();
     on.end(reason);
   };
 
@@ -556,6 +572,17 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
   const tick = setInterval(() => void pump(), OUTBOX.batchEveryMs);
   const beat = setInterval(heartbeat, deps.heartbeatSeconds * 1_000);
 
+  const held = (): Held[] => {
+    const out: Held[] = [];
+    for (const e of queue) {
+      if (e.signal !== undefined)
+        out.push({ kind: 'signal', signal: e.signal, raisedAt: e.raised });
+      else if (e.event.kind === 'section.finish')
+        out.push({ kind: 'section.finish', sectionId: e.event.sectionId, raisedAt: e.raised });
+    }
+    return out;
+  };
+
   return {
     streamId: deps.streamId,
     text(item, next, maxChars, nonce) {
@@ -597,15 +624,14 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
         inFlight = true;
         await post(unsure);
       }
-      const held: Held[] = [];
-      for (const e of queue) {
-        if (e.signal !== undefined)
-          held.push({ kind: 'signal', signal: e.signal, raisedAt: e.raised });
-        else if (e.event.kind === 'section.finish')
-          held.push({ kind: 'section.finish', sectionId: e.event.sectionId, raisedAt: e.raised });
-      }
-      stop();
-      return held;
+      halt();
+      return held();
+    },
+    held,
+    delivered(seq) {
+      if (!stopped || seq <= acked || seq > acked + queue.length) return;
+      queue = queue.filter((e) => e.event.seq > seq);
+      acked = seq;
     },
     flush() {
       if (stopped || closing) return Promise.resolve(false);
@@ -626,6 +652,7 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
     pending: () => queue.length,
     tail,
     stored: () => stored,
+    halt,
     stop,
   };
 };

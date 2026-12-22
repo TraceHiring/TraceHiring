@@ -26,7 +26,7 @@ import {
   type CandidateApi,
 } from '../api';
 import { RECOVER_AGAIN_MS, retryAfterMs } from '../attach';
-import type { Attached, Recover } from '../buffer/types';
+import type { Attached, Recover, StreamTail } from '../buffer/types';
 import { COPY } from '../copy';
 import { log } from '../log';
 import type { SessionBuffers } from '../session-buffers';
@@ -34,7 +34,7 @@ import { updateSession } from '../session-store';
 import { ErrorSummary, Status, StepHeading, ui } from '../ui';
 import { remainingMs } from './clock';
 import { DEFAULT_MAX_CHARS, ItemPane, type Missing } from './ItemPane';
-import { createOutbox, type AckInfo, type EndReason, type Held, type Outbox } from './outbox';
+import { createOutbox, type AckInfo, type EndReason, type Outbox } from './outbox';
 import { SectionBar } from './SectionBar';
 import {
   canOpen,
@@ -96,6 +96,14 @@ const toMap = <V,>(record: Record<number, V>): Map<number, V> =>
   new Map(Object.entries(record).map(([k, v]) => [Number(k), v]));
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** A stream's unacknowledged events as they are when recovery reads them, not when it was asked for. */
+const tailOf = (stream: Outbox): StreamTail => ({
+  streamId: stream.streamId,
+  get events() {
+    return stream.tail().events;
+  },
+});
 
 const leaveFullscreen = () => {
   try {
@@ -164,16 +172,17 @@ export function Test({
 
   /** The stream that takes new events, or null between two streams. */
   const outboxRef = useRef<Outbox | null>(null);
-  /** The latest stream, also once it stopped: its tail is what recovery carries. */
+  /**
+   * The latest stream, also once it stopped sending: signals are queued and stored there until the next one opens, so
+   * none is lost in between (R5-68 b, SR-4). Its tail is what recovery carries.
+   */
   const streamRef = useRef<Outbox | null>(null);
   const signalsRef = useRef<Signals | null>(null);
   /**
-   * Signals raised while no stream is open (between two streams), and what a stopped stream handed over (R5-68 b):
-   * sent first on the next one, each with the `t` of the moment it was raised.
+   * What the next stream sends first of the one before it, each with the `t` of the moment it was raised: after a
+   * transition all it held, after recovery the signals raised since the tail was taken. Its stored records then go.
    */
-  const waitingSignals = useRef<Held[]>([]);
-  /** The stream a transition stopped: its stored records go once its held events are stored on the next one. */
-  const handedOver = useRef<string | null>(null);
+  const handsOver = useRef<'held' | 'signals' | null>(null);
   /** The monotonic origin of every stream's `t` on this screen, so a held event keeps its `t` (R5-68 b). */
   const originMono = useRef<number | null>(null);
   const currentRef = useRef<number | null>(current);
@@ -200,8 +209,8 @@ export function Test({
   const finish = (receipt: Receipt) => {
     if (done.current) return;
     done.current = true;
+    streamRef.current?.stop();
     signalsRef.current?.dispose();
-    outboxRef.current?.stop();
     leaveFullscreen();
     onReceipt(receipt);
   };
@@ -247,10 +256,24 @@ export function Test({
   const leave = (next: () => void) => {
     if (done.current) return;
     done.current = true;
+    streamRef.current?.stop();
     signalsRef.current?.dispose();
     leaveFullscreen();
     next();
   };
+
+  /** The carry of recovery, watched: what it delivered of the stopped stream leaves that stream's tail. */
+  const carryOf =
+    (stream: Outbox | null): CandidateApi['events'] =>
+    async (token, batch) => {
+      const res = await api.events(token, batch);
+      if (stream !== null && batch.origin?.streamId === stream.streamId) {
+        const counted = res.ok ? res.value.ackStreamId : (res.streamId ?? stream.streamId);
+        const upTo = res.ok ? res.value.ackSeq : res.ackSeq;
+        if (upTo !== undefined && counted === stream.streamId) stream.delivered(upTo);
+      }
+      return res;
+    };
 
   /**
    * The stream is over but the test may not be (W2-8): stop, carry what this page still holds and what older streams
@@ -267,24 +290,34 @@ export function Test({
     submitRun.current += 1;
     signalsRef.current?.markSubmitting(false);
     const stream = streamRef.current;
-    stream?.stop();
+    stream?.halt();
     outboxRef.current = null;
-    const tail = stream?.tail();
     const mayRun = () => alive.current && !done.current;
-    const again = (first: Attached | null) =>
-      recover({
-        api,
+    const lastSeq = () => stream?.tail().events.at(-1)?.seq ?? 0;
+    let taken = 0;
+    const again = (first: Attached | null) => {
+      signalsRef.current?.flush();
+      taken = lastSeq();
+      return recover({
+        api: { attach: api.attach, events: carryOf(stream) },
         sessionToken,
         attached: first,
         buffer: (sessionId) => buffers.open(sessionToken, sessionId),
-        memory: tail === undefined || tail.events.length === 0 ? [] : [tail],
+        memory: stream === null ? [] : [tailOf(stream)],
         mayRun,
       });
+    };
     let out = await again(attached);
-    // The clock may be running: it starts again by itself, never by a click.
-    while (mayRun() && out.kind === 'end' && out.why === 'network') {
-      await sleep(RECOVER_AGAIN_MS);
-      if (!mayRun()) return;
+    while (mayRun()) {
+      if (out.kind === 'end' && out.why === 'network') {
+        // The clock may be running: it starts again by itself, never by a click.
+        await sleep(RECOVER_AGAIN_MS);
+        if (!mayRun()) return;
+      } else {
+        // On hold no other stream follows: signals raised after the tail was taken are carried in a round of their own.
+        signalsRef.current?.flush();
+        if (out.kind !== 'suspended' || lastSeq() <= taken) break;
+      }
       out = await again(null);
     }
     if (!mayRun()) return;
@@ -293,6 +326,7 @@ export function Test({
         log.info('candidate.recovered', { refused: out.refused });
         updateSession(sessionToken, out.view);
         setNotRestored(out.refused > 0);
+        handsOver.current = 'signals';
         return applyView(out.view, out.offsetMs, out.sentAtMono);
       case 'receipt':
         return finish(out.receipt);
@@ -368,9 +402,9 @@ export function Test({
       updateSession(sessionToken, next);
       applyView(next, attached.offsetMs, attached.sentAtMono);
     },
-    hold: (held, streamId) => {
-      handedOver.current = streamId;
-      waitingSignals.current = [...held, ...waitingSignals.current];
+    // Its events are read when the next stream opens: signals still join them until then.
+    hold: () => {
+      handsOver.current = 'held';
     },
     end: (why) => onEnd(why),
   });
@@ -381,18 +415,13 @@ export function Test({
     void transition();
   };
 
-  // The signal listeners live as long as the screen; between two streams their signals wait (R5-66 b).
+  // The signal listeners live as long as the screen; between two streams their signals wait on the stopped one.
   useEffect(() => {
     const signals = installSignals({
       doc: document,
       currentItem: () => currentRef.current,
       pasteAllowed: () => pasteAllowedRef.current,
-      emit: (signal) => {
-        const outbox = outboxRef.current;
-        if (outbox === null) {
-          waitingSignals.current.push({ kind: 'signal', signal, raisedAt: performance.now() });
-        } else outbox.signal(signal);
-      },
+      emit: (signal) => streamRef.current?.signal(signal),
     });
     signalsRef.current = signals;
     const onFullscreen = () => setFullscreen(document.fullscreenElement !== null);
@@ -415,6 +444,10 @@ export function Test({
     streamOver.current = false;
     originMono.current ??= performance.now();
     const buffer = buffers.open(sessionToken, view.sessionId);
+    const which = handsOver.current;
+    const old = which === null ? null : streamRef.current;
+    handsOver.current = null;
+    const held = old?.held() ?? [];
     const outbox = createOutbox({
       api,
       sessionToken,
@@ -423,7 +456,7 @@ export function Test({
       originMono: originMono.current,
       texts: toMap(textsOf(view)),
       choices: toMap(choicesOf(view)),
-      held: waitingSignals.current.splice(0),
+      held: which === 'signals' ? held.filter((e) => e.kind === 'signal') : held,
       buffer,
       on: {
         status: (s) => setStatus(s === 'offline' ? COPY.test.offline : COPY.test.backOnline),
@@ -438,9 +471,7 @@ export function Test({
     outboxRef.current = outbox;
     streamRef.current = outbox;
     watchPause();
-    const old = handedOver.current;
-    handedOver.current = null;
-    if (old !== null) void outbox.stored().then(() => buffer.dropStream(old));
+    if (old !== null) void outbox.stored().then(() => buffer.dropStream(old.streamId));
     return () => {
       alive.current = false;
       clearTimeout(pauseTimer.current);

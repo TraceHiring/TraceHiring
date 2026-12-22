@@ -3,10 +3,10 @@
 // AT-M3a-01, AT-M3a-31; E1, E2, E5, E9, E28), on a fake clock against a small SessionDO: when the item goes and comes
 // back, the order attach, carry, attach, unlock, typing on afterwards on the same page, and what must not happen
 // meanwhile (no auto-submit of a credited session, no section closing, no answer lost or applied twice).
-import type { Receipt } from '@trace/shared/contracts/candidate';
+import type { ClientEvent, Receipt } from '@trace/shared/contracts/candidate';
 import { act, StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Recover } from '../buffer/types';
+import type { Recover, StreamTail } from '../buffer/types';
 import { COPY } from '../copy';
 import { buttonByText, click, mount, typeInto, type Mounted } from '../dom.test-helpers';
 import {
@@ -453,6 +453,147 @@ describe('after the pause', () => {
     const calls = edge.calls.length;
     await tick(MIN);
     expect(edge.calls).toHaveLength(calls);
+  });
+});
+
+describe('signals raised while no stream is open (C4b security 3)', () => {
+  /** The signals the edge has, each once: by the stream and `seq` they count under. */
+  const signalsKept = () => {
+    const seen = new Map<string, Extract<ClientEvent, { kind: 'signal' }>>();
+    for (const { streamId, events } of edge.calls)
+      for (const e of events ?? [])
+        if (e.kind === 'signal' && e.seq <= hw(streamId)) seen.set(`${streamId}|${e.seq}`, e);
+    return [...seen.values()];
+  };
+  /** The lengths of the pastes among them. */
+  const kept = () => signalsKept().flatMap((e) => (e.sig === 'paste' ? [e.len] : []));
+  const hw = (streamId: string | undefined) => edge.streams.get(streamId ?? '')?.hw ?? 0;
+  /** Holds the n-th request of a route until released. */
+  const holdRequest = (route: 'attach' | 'events', n: number) => {
+    let release = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let count = 0;
+    const real = edge.api[route] as (...args: unknown[]) => Promise<unknown>;
+    (edge.api as unknown as Record<string, unknown>)[route] = async (...args: unknown[]) => {
+      const answer = await real(...args);
+      if ((count += 1) === n) await gate;
+      return answer;
+    };
+    return () => release();
+  };
+
+  it('a section is finished, the line drops at the attach, a paste, back after 35 min: it is delivered', async () => {
+    await start({
+      durationMs: 60 * MIN,
+      sections: [{ section: mcqSection() }, { section: writtenSection() }],
+    });
+    await tick(3 * SEC);
+    edge.net.before = (route) => {
+      if (route === 'attach') edge.net.up = false;
+    };
+    await press(COPY.test.finishSection);
+    await press(COPY.test.finishConfirm);
+    await tick(SEC);
+    expect(edge.net.up).toBe(false);
+    await paste('sixteen letters.');
+    // A power cut now would not lose it either.
+    expect(JSON.stringify(device.events(SESSION_ID))).toContain('"paste"');
+    edge.net.before = undefined;
+    await tick(35 * MIN);
+    edge.net.up = true;
+    await tick(15 * SEC);
+    expect(suspended).toBe(1);
+    expect(kept()).toEqual([16]);
+  });
+
+  it.each([
+    ['before its attach is answered', 'attach'],
+    ['while the tail is on its way', 'events'],
+  ] as const)(
+    'a paste while recovery runs, %s, then suspended: it is delivered',
+    async (_l, route) => {
+      await start({ durationMs: 60 * MIN });
+      await tick(3 * SEC);
+      edge.net.up = false;
+      await tick(33 * MIN);
+      let release = () => undefined as void;
+      edge.net.before = (r) => {
+        // The first request that gets through finds the session suspended; recovery starts with it.
+        if (r === 'events') edge.net.before = undefined;
+      };
+      release = holdRequest(route, route === 'attach' ? 1 : 2);
+      edge.net.up = true;
+      await tick(15 * SEC);
+      expect(suspended).toBe(0);
+      expect(status()).toBe(COPY.test.reconnecting);
+      await paste('late');
+      expect(JSON.stringify(device.events(SESSION_ID))).toContain('"paste"');
+      release();
+      await tick(15 * SEC);
+      expect(suspended).toBe(1);
+      expect(kept()).toEqual([4]);
+    },
+  );
+
+  it('a paste while recovery runs on a running session goes first on the next stream, once, with its own t', async () => {
+    await start();
+    await toWritten();
+    await tick(3 * SEC);
+    edge.net.up = false;
+    await type('kept');
+    await tick(5 * MIN);
+    const release = holdRequest('attach', 2);
+    edge.net.up = true;
+    await tick(15 * SEC);
+    expect(status()).toBe(COPY.test.reconnecting);
+    const raised = Math.round(performance.now() - openedMono);
+    await paste('late');
+    await tick(20 * SEC);
+    release();
+    await tick(5 * SEC);
+    expect(box()?.value).toBe('kept');
+    expect(kept()).toEqual([4]);
+    const [last, ...older] = [...edge.streams.keys()].reverse();
+    const first = edge.calls.find((k) => k.streamId === last)?.events?.[0];
+    expect(first).toMatchObject({ kind: 'signal', sig: 'paste' });
+    expect(Math.abs((first?.t ?? 0) - raised)).toBeLessThan(50);
+    // Its copy under the old stream has left the device, or the next page would carry it again.
+    const streams = [...(device.stores.get(SESSION_ID)?.keys() ?? [])];
+    expect(streams.filter((id) => older.includes(id))).toEqual([]);
+  });
+
+  it('recovery is given the tail as it is when it reads it, open windows of untrusted input included', async () => {
+    let memory: readonly StreamTail[] = [];
+    await start({}, async (deps) => {
+      memory = deps.memory;
+      return new Promise(() => undefined); // still running
+    });
+    const kinds = () => memory[0]?.events.flatMap((e) => (e.kind === 'signal' ? [e.sig] : []));
+    await toWritten();
+    await tick(3 * SEC);
+    await type('a');
+    await type('ab');
+    sleepFor(5 * MIN);
+    await tick(3 * SEC);
+    expect(kinds()).toEqual(['untrusted_input', 'untrusted_input']);
+    await paste('late');
+    expect(kinds()).toEqual(['untrusted_input', 'untrusted_input', 'paste']);
+  });
+
+  it('an open window of untrusted input is closed into the tail before it is carried', async () => {
+    await start({ durationMs: 60 * MIN });
+    await toWritten();
+    await tick(3 * SEC);
+    // Typing here is synthetic, so each edit is an untrusted input event; the second one is only counted.
+    await type('a');
+    await type('ab');
+    sleepFor(40 * MIN);
+    await tick(3 * SEC);
+    expect(suspended).toBe(1);
+    const counts = signalsKept().flatMap((e) => (e.sig === 'untrusted_input' ? [e.count] : []));
+    expect(counts).toEqual([1, 1]);
   });
 });
 
