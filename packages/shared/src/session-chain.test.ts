@@ -141,11 +141,17 @@ describe('ChainTransitionData: ids, counts, positions and DO times only (SEC-11)
       ...Object.keys(SessionProgressMessage.shape),
     ];
     expect([...new Set(names)].filter((key) => !okData({ [key]: 1 })).sort()).toEqual([
+      // M3b's names are refused too: a transition never says what a mirror says about the candidate's setup.
+      'accommodationApplied',
       'authority',
+      'device',
+      'extraTimeSeconds',
       'jobKind',
       'outages',
+      'served',
       'tails',
       'v',
+      'voice',
     ]);
   });
   it('is an object of at most 20 keys', () => {

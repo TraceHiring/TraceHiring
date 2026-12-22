@@ -1,0 +1,372 @@
+// M3b contracts (specs/m3b-candidate-experience.md §6, §1.10; AT-M3b-30 schema half). Synthetic values only.
+import { describe, expect, it } from 'vitest';
+import type { z } from 'zod';
+import * as Candidate from './contracts-candidate.js';
+import * as M3b from './contracts-m3b.js';
+import { allObjectsStrict, keysMatching } from './contracts-schema-walk.js';
+import { ChainEntry, evidenceLineOf, eventLeaf, type StoredSessionEvent } from './session-chain.js';
+import { VOICE_POLICY_V1, voiceChunksMax } from './voice-policy.js';
+
+const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const T0 = '2026-12-22T10:00:00.000Z';
+const T1 = '2026-12-22T10:30:00.000Z';
+const HEX = 'a'.repeat(64);
+const NONCE = 'n'.repeat(22);
+const JWS = 'aa.bb.cc';
+const MIME = 'audio/webm;codecs=opus';
+const ok = (schema: z.ZodType, value: unknown) => schema.safeParse(value).success;
+
+const schemas = (Object.entries(M3b) as [string, unknown][]).filter(
+  (e): e is [string, z.ZodType] =>
+    typeof e[1] === 'object' && e[1] !== null && '_zod' in e[1] && 'safeParse' in e[1],
+);
+const SCALARS = [
+  ...['Language', 'AccommodationKind', 'ExtraTimePct', 'ExtraTimeStatus', 'InputMethod'],
+  ...['VoiceMimeType', 'VoiceFailure', 'RetakeReason', 'DiaryKind', 'NudgeKey'],
+];
+
+describe('every M3b schema', () => {
+  it('is seen by the sweep', () => {
+    expect(schemas.length).toBeGreaterThan(30);
+  });
+  it.each(schemas)(
+    '%s: no result, band, flag, outcome or identity name (rules 1, 2, 5, 7)',
+    (name, schema) => {
+      const bad =
+        /score|band|integrity|quality|reviewer|not_?used|outcome|decision(?!DueAt)|reject|shortlist|rank|percentile|grade|email$|(?<!micro)phone|fullName|userAgent|deviceId|groupId|label|gaze|emotion/i;
+      // The org's own support address, in the org's own settings.
+      const allowed = name.startsWith('OrgPolicies') ? ['supportEmail'] : [];
+      expect(keysMatching(schema, bad)).toEqual(allowed);
+      if (!SCALARS.includes(name)) expect(allObjectsStrict(schema)).toBe(true);
+    },
+  );
+  it('only the declare request names the accommodation kinds', () => {
+    const named = schemas.filter(([, s]) => keysMatching(s, /^kinds$/).length > 0).map(([n]) => n);
+    expect(named).toEqual(['AccommodationsReq']);
+  });
+});
+
+describe('accommodations and extra time', () => {
+  it('kinds become three flags', () => {
+    expect(M3b.accommodationFlags([])).toEqual(M3b.NO_ACCOMMODATION);
+    const off = { applied: true, cameraOff: false, micMonitoringOff: false };
+    expect(M3b.accommodationFlags(['screen_reader'])).toEqual(off);
+    expect(M3b.accommodationFlags(['no_camera'])).toEqual({ ...off, cameraOff: true });
+    expect(M3b.accommodationFlags(['no_voice', 'assistive_input'])).toEqual({
+      ...off,
+      micMonitoringOff: true,
+    });
+  });
+  const req = { declarationId: id(1), kinds: ['no_camera'], extraTime: { pct: 50, choice: 'ask' } };
+  it('a declaration names each kind once, and one of four amounts', () => {
+    expect(ok(M3b.AccommodationsReq, req)).toBe(true);
+    expect(ok(M3b.AccommodationsReq, { ...req, kinds: [], extraTime: null })).toBe(true);
+    for (const bad of [
+      { kinds: ['no_camera', 'no_camera'] },
+      { kinds: ['dyslexia'] },
+      { reason: 'x' },
+      { extraTime: { pct: 30, choice: 'ask' } },
+      { extraTime: { pct: 25, choice: 'auto' } },
+      { grantedPct: 100 },
+      { declarationId: undefined },
+    ]) {
+      expect(ok(M3b.AccommodationsReq, { ...req, ...bad }), JSON.stringify(bad)).toBe(false);
+    }
+  });
+  it('a pending request has no granted amount and a decided one always has', () => {
+    const base = { requestedPct: 50, decisionDueAt: T0 };
+    for (const status of M3b.ExtraTimeStatus.options) {
+      const state = (grantedPct: number | null) =>
+        ok(M3b.ExtraTimeState, { ...base, status, grantedPct });
+      expect([state(null), state(25)]).toEqual(
+        status === 'pending' ? [true, false] : [false, true],
+      );
+    }
+  });
+});
+
+describe('events', () => {
+  const at = { seq: 3, t: 100 };
+  const manifest = {
+    ...at,
+    ...{ kind: 'answer.voice', item: 2, n: NONCE, attempt: 1, bytes: 9000, durationMs: 9500 },
+    ...{ mime: MIME, chunkSha256: [HEX, HEX], endedBy: 'stop', prepUsedMs: 4000, ttfsMs: 800 },
+    onsetMethod: 'energy-v1',
+  };
+  const good = [
+    { ...at, kind: 'voice.start', item: 2, n: NONCE, attempt: 1, mime: MIME },
+    manifest,
+    { ...at, kind: 'voice.fail', item: 2, attempt: 1, reason: 'track_ended' },
+    { ...at, kind: 'voice.skip', item: 2, n: NONCE, reason: 'mic_unavailable' },
+    { ...at, kind: 'scratch.text', p: 0, d: 0, i: 'note' },
+    { ...at, kind: 'diary.entry', entry: 'stepped_away' },
+    { ...at, kind: 'help.open' },
+    { ...at, kind: 'help.close' },
+    { ...at, kind: 'nudge.shown', nudgeNo: 3, key: 'fullscreen_exit' },
+    { ...at, kind: 'nudge.corrected', nudgeNo: 1 },
+  ];
+  const stored = (event: object): StoredSessionEvent => {
+    const { seq, t, ...body } = event as { seq: number; t: number };
+    return {
+      ...{ gseq: 9, streamId: id(8), seq, t, tServer: Date.parse(T0) },
+      body: body as StoredSessionEvent['body'],
+    };
+  };
+
+  it.each(good)('$kind parses, and today’s edge contract still refuses it (W0-9)', (event) => {
+    expect(ok(Candidate.ClientEventV3, event)).toBe(true);
+    expect(ok(Candidate.ClientEvent, event)).toBe(false);
+    expect(ok(Candidate.ClientEventV3, { ...event, extra: 1 })).toBe(false);
+  });
+  it('the M3a events parse unchanged', () => {
+    for (const event of [
+      { ...at, kind: 'heartbeat' },
+      { ...at, kind: 'signal', sig: 'paste', item: 1, len: 4 },
+      { ...at, kind: 'answer.text', item: 1, p: 0, d: 0, i: 'x', n: NONCE },
+    ]) {
+      expect(Candidate.ClientEventV3.parse(event)).toEqual(event);
+    }
+  });
+  it.each([
+    ['a third attempt', { attempt: 3 }],
+    ['no chunk', { chunkSha256: [] }],
+    ['too many chunks', { chunkSha256: Array(voiceChunksMax(300) + 1).fill(HEX) }],
+    ['too many bytes', { bytes: VOICE_POLICY_V1.assembledMaxBytes + 1 }],
+    ['a type the DO does not store', { mime: 'audio/webm' }],
+    ['no nonce', { n: undefined }],
+    ['a transcript', { text: 'hello' }],
+  ])('a manifest with %s is refused', (_name, patch) => {
+    expect(ok(Candidate.ClientEventV3, { ...manifest, ...patch })).toBe(false);
+  });
+  it('a fourth nudge, an unstorable scratch text and a free diary text are refused', () => {
+    for (const bad of [
+      { ...at, kind: 'nudge.shown', nudgeNo: 4, key: 'fullscreen_exit' },
+      { ...at, kind: 'scratch.text', p: 0, d: 0, i: 'a\u0000' },
+      { ...at, kind: 'scratch.text', p: 0, d: 0, i: 'x'.repeat(M3b.SCRATCH_MAX_CHARS + 1) },
+      { ...at, kind: 'diary.entry', entry: 'my sister came in' },
+    ]) {
+      expect(ok(Candidate.ClientEventV3, bad)).toBe(false);
+    }
+  });
+
+  it('each kind has an evidence line but the manifest and the scratchpad, and no line has content', () => {
+    for (const event of good) {
+      const line = evidenceLineOf(stored(event));
+      const none = event.kind === 'answer.voice' || event.kind === 'scratch.text';
+      expect(line === null, event.kind).toBe(none);
+      expect(JSON.stringify(line)).not.toContain(NONCE);
+      expect(eventLeaf(stored(event))).toMatch(/^[0-9a-f]{64}$/);
+      if (line !== null) expect(Candidate.EvidenceEventLineV3.parse(line)).toEqual(line);
+    }
+  });
+  it('the leaf of a manifest and of a scratch edit covers their content', () => {
+    const other = { ...manifest, chunkSha256: [HEX, 'b'.repeat(64)] };
+    expect(eventLeaf(stored(other))).not.toBe(eventLeaf(stored(manifest)));
+    const scratch = (i: string) =>
+      eventLeaf(stored({ ...at, kind: 'scratch.text', p: 0, d: 0, i }));
+    expect(scratch('a')).not.toBe(scratch('b'));
+  });
+  it('the chain takes the M3b transitions with their names, and no text', () => {
+    const entry = (kind: string, data: object) => ok(ChainEntry, { n: 2, kind, at: T0, data });
+    const recording = { sectionId: id(5), position: 2, attempt: 1, chunks: 3, bytes: 9000 };
+    expect(entry('voice_complete', recording)).toBe(true);
+    expect(entry('retake', { sectionId: id(5), position: 2, failure: 'no_audio' })).toBe(true);
+    expect(entry('settle', { complete: 2, incomplete: 1 })).toBe(true);
+    expect(entry('withdraw', {}) && entry('withdraw_after_end', {})).toBe(true);
+    expect(entry('retake', { failure: 'i did not like it' })).toBe(false);
+    expect(entry('withdraw', { reason: 'no_audio' })).toBe(false);
+  });
+});
+
+const section = (n: number, patch: object = {}) => ({
+  ...{ id: id(70 + n), title: `Section ${n}`, position: n, format: 'voice' },
+  ...{ navigation: 'forward_only', shuffleItems: false, shuffleOptions: false },
+  draw: { count: 1, strata: [] },
+  ...patch,
+});
+const voiceItem = (n: number, patch: object = {}) => ({
+  ...{ sectionId: id(71), itemVersionId: id(100 + n), itemId: id(200 + n), kind: 'voice' },
+  ...{ prompt: 'Describe your day.', prepSeconds: 30, maxAnswerSeconds: 90, exposureAtPublish: 0 },
+  ...patch,
+});
+const pkg = (patch: object = {}) => ({
+  ...{ v: 3, testVersionId: id(50), rulesetVersionId: id(51), title: 'Voice test' },
+  ...{ language: 'hi', durationSeconds: 1800, heartbeatSeconds: 10 },
+  ...{ signalCatalogVersion: 'd1-signals-v1', captureSignals: [] },
+  sections: [section(1)],
+  items: [voiceItem(1), voiceItem(2)],
+  ...patch,
+});
+
+describe('TestPackageV3 (B-15)', () => {
+  it('accepts a voice pool, and v2 stays v2', () => {
+    expect(ok(Candidate.TestPackageV3, pkg())).toBe(true);
+    expect(ok(Candidate.TestPackageV2, pkg())).toBe(false);
+    expect(ok(Candidate.TestPackageV2, pkg({ v: 2 }))).toBe(false);
+    expect(keysMatching(Candidate.TestPackageV3, /^key$|answer(?!Seconds)|rubric|weight/i)).toEqual(
+      keysMatching(Candidate.TestPackageV2, /^key$|answer|rubric|weight/i),
+    );
+  });
+  it.each([
+    ['no spare item for a retake', { items: [voiceItem(1)] }],
+    ['a voice section that serves every item', { sections: [section(1, { draw: null })] }],
+    ['free navigation', { sections: [section(1, { navigation: 'free' })] }],
+    ['a paste rule', { sections: [section(1, { pasteRule: 'blocked' })] }],
+    ['no preparation time', { items: [voiceItem(1, { prepSeconds: undefined }), voiceItem(2)] }],
+    ['an answer of over 300 s', { items: [voiceItem(1, { maxAnswerSeconds: 301 }), voiceItem(2)] }],
+    ['a character limit', { items: [voiceItem(1, { maxChars: 10 }), voiceItem(2)] }],
+    [
+      'a written item with voice times',
+      { sections: [section(1, { format: 'written', pasteRule: 'blocked' })] },
+    ],
+    [
+      'over 100 rows with every retake',
+      {
+        sections: [section(1, { draw: { count: 51, strata: [] } })],
+        items: Array.from({ length: 60 }, (_v, i) => voiceItem(i)),
+      },
+    ],
+  ])('refuses %s', (_name, patch) => {
+    expect(ok(Candidate.TestPackageV3, pkg(patch))).toBe(false);
+  });
+});
+
+describe('served item, view and start answer', () => {
+  const served = {
+    ...{ position: 1, kind: 'voice', sectionId: id(71), prompt: 'Describe your day.' },
+    ...{ prepSeconds: 30, maxAnswerSeconds: 90, attempt: 1, servedAt: T0, nonce: NONCE },
+  };
+  const conn = { policyId: 'conn-v1', creditedSeconds: 0, creditedResumes: 0 };
+  const voice = { position: 1, attempt: 1, state: 'open', retakeOffered: false };
+  const view = {
+    ...{ v: 3, sessionId: id(30), state: 'in_progress', serverNow: T0, startedAt: T0 },
+    ...{ deadlineAt: T1, connectivity: { ...conn, creditMaxSeconds: 1800, resumesMax: 3 } },
+    ...{ streamId: id(31), heartbeatSeconds: 10, title: 'Voice test', answers: [] },
+    sections: [
+      {
+        ...{ id: id(71), title: 'Speaking', position: 1, format: 'voice' },
+        ...{ navigation: 'forward_only', state: 'open' },
+      },
+    ],
+    items: [{ position: 1, sectionId: id(71), kind: 'voice', servedAt: T0 }],
+    voice: [voice],
+    ...{ extraTimeSeconds: 450, nudgesShown: 0, accommodationFlags: M3b.NO_ACCOMMODATION },
+  };
+  it('a voice item has its times and attempt; the other kinds are v2’s', () => {
+    expect(ok(Candidate.ServedItemV3, served)).toBe(true);
+    expect(ok(Candidate.ServedItemV2, served)).toBe(false);
+    for (const patch of [{ attempt: 3 }, { prepSeconds: undefined }, { options: [] }]) {
+      expect(ok(Candidate.ServedItemV3, { ...served, ...patch })).toBe(false);
+    }
+  });
+  it('the v3 view lists voice attempts, except when it is suspended', () => {
+    expect(Candidate.SessionViewV3.parse(view)).toEqual(view);
+    expect(ok(Candidate.SessionViewV3, { ...view, voice: undefined })).toBe(false);
+    const gone = ['streamId', 'items', 'answers', 'voice'];
+    const rest = Object.fromEntries(Object.entries(view).filter(([k]) => !gone.includes(k)));
+    const suspended = { ...rest, state: 'suspended_awaiting_reschedule' };
+    expect(ok(Candidate.SessionViewV3, suspended)).toBe(true);
+    expect(ok(Candidate.SessionViewV3, { ...suspended, voice: [voice] })).toBe(false);
+    expect(ok(Candidate.SessionViewV3, { ...view, state: 'withdrawn' })).toBe(false);
+  });
+  it('a start answers a view, a receipt with or without a settle grant, or the withdrawn state', () => {
+    const grant = { sessionToken: JWS, expiresAt: T1 };
+    const receipt = { receiptRef: 'ABCD1234', submittedAt: T1 };
+    const start = Candidate.SessionStartResM3b;
+    expect(ok(start, { ...grant, view })).toBe(true);
+    expect(ok(start, { state: 'submitted', receipt })).toBe(true);
+    expect(ok(start, { state: 'submitted', receipt, settle: grant })).toBe(true);
+    expect(ok(start, { state: 'withdrawn' })).toBe(true);
+    expect(ok(start, { state: 'withdrawn', ...grant })).toBe(false);
+    expect(ok(start, { state: 'withdrawn', receipt })).toBe(false);
+  });
+});
+
+describe('mirrors', () => {
+  const recording = {
+    ...{ sectionId: id(71), position: 1, attempt: 1, itemVersionId: id(101), bytes: 9000 },
+    ...{ r2Key: `media/${id(1)}/x`, sha256: HEX, durationMs: 9500, mime: MIME, complete: true },
+    ...{ failure: null, prepUsedMs: 1, ttfsMs: null, durationUnverified: false, overLength: false },
+    ...{ firstChunkAt: T0, lastChunkAt: T0, chunksAfterEnd: 0 },
+  };
+  it('a complete recording has a key and a hash', () => {
+    expect(ok(M3b.VoiceMirror, recording)).toBe(true);
+    const lost = { ...recording, r2Key: null, sha256: null, bytes: 0 };
+    expect(ok(M3b.VoiceMirror, { ...lost, complete: false, failure: 'no_audio' })).toBe(true);
+    expect(ok(M3b.VoiceMirror, lost)).toBe(false);
+    expect(ok(M3b.VoiceMirror, { ...recording, sha256: null })).toBe(false);
+  });
+
+  const row = (patch: object = {}) => ({
+    ...{ position: 1, itemVersionId: id(101), servedAt: T0, sectionId: id(71) },
+    ...patch,
+  });
+  const retake = {
+    ...row({ itemVersionId: id(103), attempt: 2, retakeOf: id(101) }),
+    retakeReason: 'no_audio',
+  };
+  const check = (served: object[]) => () =>
+    Candidate.checkMirrorV2({
+      poolSectionIds: [id(71)],
+      draws: [{ sectionId: id(71), itemVersionIds: [id(101)], itemVariantIds: [null] }],
+      served,
+    } as unknown as Candidate.SessionMirrorMessageV2);
+  it('a retake is outside every draw and names what it replaces at the same place (B-18)', () => {
+    expect(check([row(), retake])).not.toThrow();
+    for (const bad of [
+      [retake],
+      [row(), { ...retake, position: 2 }],
+      [row(), { ...retake, sectionId: id(72) }],
+      [row(), { ...retake, retakeOf: id(103) }],
+      [row(), { ...retake, itemVersionId: id(101) }],
+      [row(), { ...retake, retakeReason: undefined }],
+      [row({ retakeOf: id(103) })],
+    ]) {
+      expect(check(bad)).toThrow(/retake_without_original/);
+    }
+  });
+
+  it('a withdrawn session’s message is of no kind that starts a result (rules 1, 2)', () => {
+    const { SessionWithdrawnMessage, MirrorQueueMessage } = Candidate;
+    expect(
+      keysMatching(SessionWithdrawnMessage, /submitted|final|score|band|coverage|gaps/i),
+    ).toEqual([]);
+    expect(ok(MirrorQueueMessage, { jobKind: 'session_withdrawn' })).toBe(false);
+    const v1Row = { position: 1, itemVersionId: id(101), servedAt: T0 };
+    const { served } = SessionWithdrawnMessage.shape;
+    expect(
+      [[v1Row], [row()], [], [{ ...v1Row, answer: 'x' }]].map((rows) => ok(served, rows)),
+    ).toEqual([true, true, true, false]);
+    expect(SessionWithdrawnMessage.shape.state.value).toBe('withdrawn');
+    expect(ok(Candidate.SessionMirrorMessageV1.shape.state, 'withdrawn')).toBe(false);
+  });
+});
+
+describe('withdrawal, status and org policies', () => {
+  it('a withdrawal needs its literal', () => {
+    expect(ok(M3b.WithdrawReq, { confirm: 'withdraw' })).toBe(true);
+    for (const bad of [{}, { confirm: true }, { confirm: 'yes' }, null]) {
+      expect(ok(M3b.WithdrawReq, bad)).toBe(false);
+    }
+  });
+  const policies = {
+    ...{ extraTimeAutoMaxPct: 25, fiduciaryName: 'Example Hiring Pvt Ltd', version: 1 },
+    grievanceContact: 'grievance@example.test',
+    ...{ supportEmail: null, supportWhatsapp: '+911234567890' },
+  };
+  it('org fields fit the notice and a link', () => {
+    expect(M3b.OrgPoliciesRes.parse(policies)).toEqual(policies);
+    for (const bad of [
+      { extraTimeAutoMaxPct: 26 },
+      { fiduciaryName: 'A\nB' },
+      { fiduciaryName: '[[never]] A' },
+      { fiduciaryName: '{{grievanceContact}}' },
+      { fiduciaryName: ' ' },
+      { grievanceContact: 'a?subject=x@example.test' },
+      { supportEmail: 'not an address' },
+      { supportWhatsapp: '+91 12345' },
+    ]) {
+      expect(ok(M3b.OrgPoliciesRes, { ...policies, ...bad }), JSON.stringify(bad)).toBe(false);
+    }
+  });
+});

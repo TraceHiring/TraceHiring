@@ -154,3 +154,22 @@ accepts decisions 3 and 5, rewrites decision 4, and settles key custody and the 
     dashboard rollback bypasses it, so `scripts/ops/candidate-key-probe.mjs` compares the public `kids` both Workers report
     on `/health` after every deploy.
   - Putting the keys and variables on staging is the founder's step.
+
+## Amendment 3 (M3b, Accepted (autopilot), 2026-12-22)
+From `specs/m3b-candidate-experience.md` B-14 and W0-14. It settles decision 6's open question (what happens to the session
+token when the deadline moves) and gives withdrawal a way through an outage.
+- **No re-issue is built.** Extra time is fixed before the start, so api mints the session token with
+  `exp = iat + min(duration + extraTimeSeconds + 3,600, 18,000)`. Only M3a's credit moves a deadline later, and the hour of
+  slack covers it: `exp − (D_max + 60 + 900) ≥ 780 s` for every duration up to 7,200 s and every grant up to 100 %.
+- **The session cap rises from 10,800 s to 18,000 s in both verifiers together** (edge `token.ts`, api
+  `modules/candidate/token.ts`), each with a test at 18,000 and 18,001. The database's cap on `session_grant_exp` becomes
+  `now() + 18,300 s`, 300 s for a Worker clock that runs ahead. The constants change with streams D1 and D2.
+- **Key rotation waits at least 18,060 s** (amendment 2, step 4) before the old key leaves the list:
+  `scripts/check-deploy-vars.mjs` and `docs/infra/candidate-token-keys.md` follow with the constants. Accepted for Phase 0
+  (OPEN-M3b-5); the emergency order is unchanged.
+- **`consentWithdraw` accepts a token up to 7 days past its `exp`**, with everything else checked as always, because the
+  edge object repeats a withdrawal the database could not take during an outage, and a lobby token lives 30 minutes. It can
+  only end that candidate's own participation. No other method does this, and the edge's public routes still refuse an
+  expired token.
+- **Portal tokens get no purpose claim.** The edge keeps the purpose (`manage` or `status`) in the invitation's nonce record,
+  and `private.cand_status()` returns only the caller's own row.

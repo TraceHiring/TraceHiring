@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { CandidateApi } from '../api';
 import { COPY } from '../copy';
 import type { PhotoChoice } from '../flow';
+import type { ConsentProof } from '../media/consent';
 import { ErrorSummary, Status, StepHeading, ui } from '../ui';
 import { blurOutsideOval, ovalOf } from './blur';
 import { openCamera, stopStream } from './camera';
@@ -19,6 +20,8 @@ import styles from './PhotoStep.module.css';
 interface Props {
   api: CandidateApi;
   lobbyToken: string;
+  /** The camera opens with this only (M3b B-22). */
+  consent: ConsentProof;
   onDone(photo: PhotoChoice): void;
   onStepError(): void;
 }
@@ -47,7 +50,7 @@ const toJpeg = (canvas: HTMLCanvasElement): Promise<Blob | null> =>
     }
   });
 
-export function PhotoStep({ api, lobbyToken, onDone, onStepError }: Props) {
+export function PhotoStep({ api, lobbyToken, consent, onDone, onStepError }: Props) {
   const [phase, setPhase] = useState<Phase>('intro');
   const [error, setError] = useState<string | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -138,7 +141,7 @@ export function PhotoStep({ api, lobbyToken, onDone, onStepError }: Props) {
     setJpeg('none');
     setError(null);
     setPhase('starting');
-    const res = await openCamera();
+    const res = await openCamera(consent);
     if (!aliveRef.current || generation !== generationRef.current) {
       if (res.ok) stopStream(res.stream);
       return;
