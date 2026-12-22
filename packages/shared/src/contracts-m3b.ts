@@ -402,7 +402,6 @@ export const AccommodationDeclareGatewayIn = z.strictObject({
   declarationId: Uuid,
   payloadCt: Ciphertext,
   keyVersion: z.int().min(1),
-  kindsCount: z.int().min(0).max(4),
   extraTime: AccommodationsReq.shape.extraTime,
 });
 export type AccommodationDeclareGatewayIn = z.infer<typeof AccommodationDeclareGatewayIn>;
