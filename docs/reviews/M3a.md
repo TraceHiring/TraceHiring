@@ -7,7 +7,10 @@ merge-base with `trace/m2/integration`): 192 commits, 326 files, +51,693/−2,10
 `specs/m3a-session-authority.md` revision 3; its §1.8 wins. During the review `m3a/integration` moved to **`c3c1842`**: six commits of tests, one E2E script, test limits and documents, no product
 code. They were read too, and the verdict holds for that tip.
 
-## Verdict: BLOCK
+## Verdict: PASS WITH CONDITIONS on `373059b3` (first verdict: BLOCK)
+The confirming review at the end of this file gives the current verdict. What follows here is the first review, unchanged.
+
+### First verdict: BLOCK
 Three High findings; the first two are open, the third is closed on `c3c1842`:
 - **M3A-REV-1 (rule 5):** the W2-17 fix has a gap. Some links that arrive changed still open the test of the candidate
   who used the tab before.
@@ -150,3 +153,62 @@ in tests with timed sections, an answer typed just before a section ends can be 
 moment. The 30-minute database outage test, which had been failing because of a mistake in the test itself, now passes:
 two candidates went on, submitted, and each result arrived exactly once. No real candidate should use Trace before the first fault is fixed, because an older form of it is
 in the current main version. After one round of fixes, a short second review is enough.
+
+## Confirming review (2026-12-22, after the FIX round)
+The same lead session, which wrote no product code and no fix, on **`373059b3`** (`c3c18427..373059b3`: 83 commits, 96
+files; `main` at `05f5c21` is merged in: documents and one test fix). Every product change of the range was read. Two Opus reviewers of
+the FIX round had passed it before; one line they had not seen (`3c5a832e`) was checked here.
+
+### Verdict: PASS WITH CONDITIONS
+All three High findings are closed, and no Critical or High is open. Two Medium findings remain, both owned by **M3b**:
+REV-10 (coverage) and the new REV-21 (reopened tabs). They must be closed before the M3b review, and REV-21 before any real
+candidate. G12 stays NOT RUN: it is due with the second half of M3, so it is a condition here and not a block.
+
+### Evidence on `373059b3`
+| Check | Result |
+| --- | --- |
+| Linux run 51127451454 | `static`, `rls` (catalog 180, rls 5,411), `security`, `migrations` green; `e2e-local` 40 passed, 2 skipped by design, with the new section-end and changed-link tests; `e2e-m3a-chaos` green at full length: 20 minutes without a network (gap 1,208.1 s, credit 1,208 s) and 30 minutes without Postgres (each result exactly once) |
+| Full `pnpm verify` | Exit 0 by the lead's report; not repeated here |
+| Probes of the first review | Run again on the fixed code: each one now shows the right behaviour. The catalog check finds all 8 hidden calls |
+| Mutations | 14 fixes broken one at a time: the tests caught 14 of 14, `3c5a832e` among them |
+
+### Findings
+| # | State | How it was confirmed |
+| --- | --- | --- |
+| REV-1 (High) | **Closed** `3a56685a`, `f2ae64a3`, `cca35bde` | No changed address opens a stored test, nor does the reload after it. Without any link only a reload or “Back” goes on (founder: “Yes”, F-M3a-8). Real Chromium on Linux. What is left is REV-21 |
+| REV-2 (High) | **Closed** `64089ed6` to `039eb244`, E2E `6c3bf672` | The answer typed in time is kept, on a running and on a suspended session. Once the candidate works on, late answers are checked at their arrival again |
+| REV-3 (High) | **Closed** in `c3c1842`, documents `cdbc8a16` | The summary names the red runs |
+| REV-4 | **Closed** `7a939453`, `c4cf574d` | Lobby page: the flow ends. A running test is not touched |
+| REV-5 | **Closed** `2a591ab9`, `d98b2d0f` | The leaf is salted with a key that stays in the object. M7's erasure has to delete that storage too (FX-5) |
+| REV-6, 7, 8 | **Closed** `46f99fe4`, `b5154ea5`, `79da92b4`; `cb5f0e28`; `0c1e5628` to `3c5a832e` | Told after a new login, after a reload and on the live stream |
+| REV-9 | **Closed** `439615c4`, `a7d6ebea` | 8 new fixtures |
+| REV-10 (Medium) | **Open, M3b** | Recorded in the summary and in spec §1.8 |
+| REV-11 | **Closed** in `c3c1842` | `static` green |
+| REV-12, 13, 14, 15, 19, 20 (Low) | **Closed** | REV-14 by the runbook instead of SQL (FX-14): right, no answers are at stake |
+| REV-16 (Low) | Open, before the first key rotation | Recorded |
+| REV-17, 18 (Low) | Open, M3b | Until then `e2e-local` is dispatched by hand at each CLOSE |
+
+### New
+| # | Severity | Problem | Fix, owner |
+| --- | --- | --- | --- |
+| M3A-REV-21 | Medium (rule 5) | Chromium reports a tab that was closed and reopened as “Back”, so on a shared computer the next person can reopen a running test without a code. The lead found this and recorded it in the summary, but the founder's “Yes” was to a real reload or “Back”, and the founder queue did not name this case. Not tried here in a real browser | Test reopened, duplicated and discarded tabs on real devices; then build the founder's answer. **M3b, before any real candidate** |
+
+**Founder's answer on REV-21 (2026-12-22, in this chat): “A”**, to the choice between (A) asking for the link and a new code
+when a closed test tab is reopened after more than a short time, for example one minute, and (B) leaving it as it is. A
+normal reload goes on without a code. Accepted cost: an honest candidate who closed the tab by mistake and comes back later
+needs a new code, which can use one of the three resumes; saved answers stay. The exact time is set after the tests on real
+devices.
+
+### Accepted risk, for the record
+To keep honest late answers, the edge now trusts the time a page gives them, within limits (FX-2). Measured here: a modified
+app that uses a resume and then does nothing else can still change that one section up to 15 minutes after its return (14.9
+minutes: taken; 15.1 minutes: refused). The whole test gets no longer, and the next section's time runs meanwhile. The
+founder queue says so under F-M3a-5. A shorter window for running sessions would narrow it; not required.
+
+### Not verified
+Staging and real devices, as above; the lead's local `pnpm verify`; the two FIX reviewers' notes beyond their verdicts.
+
+### For the founder (plain language)
+Both faults that stopped this milestone are fixed, and we tried to break each fix. M3a can close after your go-ahead for the
+merge. One thing must still be solved before real candidates: on a shared computer, someone who reopens the closed tab of a
+running test could see it. You chose that Trace then asks for a new code; it is built in M3b.
