@@ -90,8 +90,10 @@ export interface ApiFailure {
   /** HTTP status, 0 for a network failure. */
   status: number;
   retryAfterSeconds?: number;
-  /** 409 `out_of_order`: the stream's high-water mark; resend from `ackSeq + 1`. */
+  /** 409 `out_of_order` or `stream_closed`: the stream's high-water mark; resend or carry from `ackSeq + 1`. */
   ackSeq?: number;
+  /** 409 `stream_closed` (M3a W2-6): the closed stream, which `ackSeq` counts. */
+  streamId?: string;
   /**
    * 409 `out_of_order` on events (R5-67): the seqs of the part the edge kept that it recorded as refused, checked as
    * an ack's (distinct, each <= `ackSeq`, at most 100). Absent when none.

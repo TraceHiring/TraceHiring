@@ -1,6 +1,6 @@
 # M3a C4 writer brief: the candidate app (Wave 2)
 
-You are the only writer of stream C4. Goal: the candidate app survives an outage, a reload and a power cut without losing an
+Two writers share stream C4 (founder, 2026-12-22): **C4a** and **C4b**; your prompt says which you are. Goal: the candidate app survives an outage, a reload and a power cut without losing an
 answer the candidate typed, shows honestly what is happening to their time, and handles a suspended session.
 
 ## Read first
@@ -17,6 +17,18 @@ answer the candidate typed, shows honestly what is happening to their time, and 
 `apps/candidate/src/**` except `photo/**`. Nothing else: contracts, edge, `package.json`, `e2e/**`, specs and docs are the
 lead's; list what you need under “Lead asks”. In `candidate-guards.test.ts` and `security-hygiene.test.ts` you may add
 assertions, never loosen one. `fake-indexeddb` is installed: import `fake-indexeddb/auto` in tests only.
+
+### The split
+| | C4a buffer and recovery | C4b screens and client |
+| --- | --- | --- |
+| Branch | `m3a/c4-buffer` | `m3a/c4-app` |
+| Owns | `src/buffer/**` | everything else in `src/**` except `photo/**` and `buffer/**` |
+| Items | 2, 4 and their tests | 1, 3, 5, 6, 7, 8 and their tests |
+
+The seam is `src/buffer/types.ts` (lead's; neither writer edits it: a needed change is a message to the lead). C4b builds and
+tests against small fakes of `SessionBuffer`, `OpenBuffer`, `DeleteStaleStores` and `Recover`, injected at one place
+(`src/session-deps.ts`, C4b's), and wires the real ones when the lead says that `m3a/c4-buffer` is ready to be merged into
+its branch. C4b then adds an integration test of the real buffer and recovery with the test page over a fake edge.
 
 ## What to build
 1. **Client (`api.ts`).** `bufferKey(sessionToken, { key })` → `{ key }`. `start` and `attach` return `SessionStartAnswer`
