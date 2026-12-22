@@ -81,7 +81,7 @@ alter table public.session_items
   add column retake_of uuid null,
   add column retake_reason text null check (retake_reason in ('no_audio', 'corrupt', 'interrupted')),
   add constraint session_items_attempt_retake_check check ((retake_of is null) = (attempt = 1)),
-  add constraint session_items_reason_needs_retake_check check (retake_reason is null or retake_of is not null),
+  add constraint session_items_retake_has_reason check ((retake_of is null) = (retake_reason is null)),
   add constraint session_items_position_attempt_key unique (org_id, session_id, section_id, position, attempt),
   add constraint session_items_retake_of_key unique (retake_of),
   add constraint session_items_retake_of_fk foreign key (org_id, retake_of, session_id)
