@@ -29,8 +29,8 @@ shows as `SweepEnqueueError` first.
 | `sweep.mirror_missing`, `sweep.mirror_invalid`, `sweep.mirror_mismatch` | Workers Logs of `trace-jobs-*` (level `warn`) | Which session: `orgId` and `data.sessionId` |
 | `session.mirror_failed` | Workers Logs of `trace-edge-*` (level `error`) | The object has given up: it will not retry by itself |
 
-The edge Worker has no error reporter by design (build-notes Q17), so `session.mirror_failed` is a log line only; the
-Sentry error above covers the same sessions.
+The edge Worker has no error reporter by design (build-notes Q17), so `session.mirror_failed` is a log line only. The
+Sentry error above covers the same sessions, with the exceptions at the end of this page.
 
 **Set up once per environment, before any real drive** (owner: founder and lead, at the M3a staging dispatch): two Sentry
 alerts on project `trace-workers`, by email to the person on call.
@@ -68,3 +68,5 @@ Send Sentry's test notification for both and note the date in `docs/infra/enviro
   (the queue retries, then the sweep replays from R2).
 - A session whose first messages were lost and whose invitation never became `started`: no sweep lists it. The line
   `session.mirror_failed` in the edge logs is then the only sign.
+- A session on hold whose hold was recorded and whose late answers (the 15 minutes after the hold) were not: the database
+  already shows it on hold, so no sweep lists it. Again only `session.mirror_failed` says it.

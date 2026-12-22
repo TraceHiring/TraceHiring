@@ -156,7 +156,8 @@ class Sitting {
     this.words += 1;
     this.typed += await typeAnswer(this.ui, ` ${this.who}${this.words}`);
     await waitTextAcked(this.ui, 3, this.typed);
-    await expect(this.ui.page.getByText(/^(Offline|Connection lost)/)).toHaveCount(0);
+    // Asked once: an expectation that waits would let a line that comes and goes pass.
+    expect(await this.ui.page.getByText(/^(Offline|Connection lost)/).count()).toBe(0);
   }
 
   /** The page loaded again on the same device: a new attach, every answer back. */

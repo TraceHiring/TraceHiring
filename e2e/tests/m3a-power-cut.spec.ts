@@ -128,6 +128,7 @@ const deviceStore = (page: Page, sessionId: string, words: string[] = []) =>
           request.onerror = () => reject(new Error('reading the device store failed'));
         });
       const mine = (row: Record<string, unknown>) => row['sessionId'] === sid;
+      const everyRow = [...(await all('streams')), ...(await all('records'))];
       const streams = (await all('streams')).filter(mine);
       const records = (await all('records')).filter(mine);
       db.close();
@@ -153,6 +154,8 @@ const deviceStore = (page: Page, sessionId: string, words: string[] = []) =>
         edits: records.filter((row) => row['edit'] === true).length,
         odd:
           places !== 'trace-candidate-buffer records streams' ||
+          // This device has seen one session: a row of any other is something hidden.
+          !everyRow.every(mine) ||
           !sealed ||
           !only(streams, 'sessionId streamId rank events bytes touched dropped') ||
           !only(records, 'sessionId streamId seq iv data edit'),

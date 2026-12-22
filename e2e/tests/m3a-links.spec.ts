@@ -9,7 +9,7 @@
 import { randomBytes } from 'node:crypto';
 import { chromium, expect, test, type Page } from '@playwright/test';
 import { edgeClient } from '../support/candidate.js';
-import { forgetCamera, visibleText } from '../support/candidate-ui.js';
+import { cameraRecord, forgetCamera, visibleText } from '../support/candidate-ui.js';
 import { readDb } from '../support/db.js';
 import { env, jsonOf, sleep } from '../support/http.js';
 import {
@@ -95,6 +95,8 @@ test("a second candidate's link in the same tab never opens the first one's test
     expect(c.sessionId).not.toBe(a.sessionId);
     const d = await run.invite(`fourth-${RUN}`);
     const attachesBefore = c.ui.net.attaches.length;
+    const cameraCalls = async () => (await cameraRecord(page)).calls.length;
+    const callsBefore = await cameraCalls();
     await page.evaluate((token) => {
       location.hash = token;
     }, d.token);
@@ -104,7 +106,8 @@ test("a second candidate's link in the same tab never opens the first one's test
     expect(await storedSession(page)).toBe(false);
     expect(c.ui.net.attaches.length).toBe(attachesBefore);
     // It is the fourth candidate's own first visit: a new session, with nothing of the third one's in it.
-    // On this very page, with the link the app now holds.
+    // On this very page, with the link the app now holds; the camera stayed off for the new candidate.
+    expect(await cameraCalls()).toBe(callsBefore);
     await forgetCamera(page);
     const start = await run.enterFromCode(c.ui, d);
     expect([a.sessionId, c.sessionId]).not.toContain(start.view.sessionId);
@@ -191,7 +194,7 @@ test('a browser that refuses storage: the page says so, and an outage loses noth
     timeout: (POLICY.pauseAfterSeconds + 15) * 1_000,
   });
   // It is not saving, so it must not say that it is (W2-19).
-  await expect(page.getByText(M3A_COPY.savedHere)).toHaveCount(0);
+  expect(await page.getByText(M3A_COPY.savedHere).count()).toBe(0);
   await sleep(Math.max(0, offAt + 135_000 - Date.now()));
   await setNetwork(page, true);
   await expect(page.getByLabel('Your answer')).toBeEnabled({ timeout: 60_000 });
