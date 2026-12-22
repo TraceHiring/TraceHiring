@@ -81,10 +81,10 @@ const onDamagedIn = (step: Step): OnDamaged | null => {
       // (W2-17). A blocked candidate stays blocked (rule 9).
       return 'nothing';
     case 'resolving':
-      return null;
+      return step.restoring === true ? 'wait' : null;
     case 'error':
-      if (step.why === 'superseded') return 'nothing';
-      return step.retry ? null : 'end';
+      // Also when the page could try a stored session again: nobody knows whose link it was.
+      return step.why === 'superseded' ? 'nothing' : 'end';
     default:
       return 'end';
   }
@@ -313,69 +313,78 @@ function Flow({
     [buffers, enter, hashOfLink, onDamagedNow, toReceipt, toSuspended],
   );
 
-  /** From the link (or a stored session) to the first interactive step. */
-  const open = useCallback(async () => {
-    if (api === null) return;
-    // W2-17: a damaged link opens nothing, and nor may the reload after it: whose link it was is unknown. The candidate
-    // of the session comes back with their own link and code; what the device holds stays.
-    if (boot.badLink) {
-      clearSession();
-      return dispatch({ type: 'unavailable', why: 'invalid' });
-    }
-    let stored = loadSession();
-    onDamagedNow(stored === null ? 'end' : 'wait');
-    if (stored !== null && boot.linkToken !== null) {
-      const hash = await hashOfLink();
-      if (hash === undefined || stored.linkHash !== hash) {
-        clearSession(stored.sessionToken); // W2-17: another link's session, or one of unknown link
-        stored = null;
+  /**
+   * From the link (or a stored session) to the first interactive step. `behindError`: the error screen stays up meanwhile,
+   * and with it what a damaged link does there.
+   */
+  const open = useCallback(
+    async (behindError: boolean) => {
+      if (api === null) return;
+      // W2-17: a damaged link opens nothing, and nor may the reload after it: whose link it was is unknown. The candidate
+      // of the session comes back with their own link and code; what the device holds stays.
+      if (boot.badLink) {
+        clearSession();
+        return dispatch({ type: 'unavailable', why: 'invalid' });
       }
-      if (!alive.current) return;
-      if (stored === null) onDamagedNow('end');
-    }
-    if (stored !== null) {
-      const { sessionToken } = stored;
-      const res = await attachTimed(api, sessionToken);
-      if (!alive.current) return;
-      if (res.ok) return enter(sessionToken, res.value);
-      log.info('candidate.attach_refused', { status: res.status });
-      if (res.code === 'superseded') return dispatch({ type: 'error', why: 'superseded' });
-      if (isOffline(res) || res.status === 429)
-        return dispatch({ type: 'error', why: 'network', retry: true });
-      // The stored token no longer works (expired or invalid): forget it and use the link, if any.
-      clearSession(sessionToken);
-      onDamagedNow('end');
-    }
-    if (boot.linkToken === null) return dispatch({ type: 'unavailable', why: 'no_link' });
-    const res = await api.resolve(boot.linkToken);
-    if (res.ok) return dispatch({ type: 'resolved', res: res.value });
-    if (res.code === 'invalid_link' || res.code === 'bad_request')
-      return dispatch({ type: 'unavailable', why: 'invalid' });
-    // The edge's coarse link limit (OPEN-13): wait for Retry-After (10 s when missing, at most 60 s) before "Try again".
-    if (res.code === 'rate_limited') {
-      const wait = res.retryAfterSeconds;
-      return dispatch({
-        type: 'error',
-        why: 'rate_limited',
-        retry: true,
-        waitSeconds:
-          wait !== undefined && wait >= 1
-            ? Math.min(wait, RATE_LIMIT_MAX_WAIT_SECONDS)
-            : RATE_LIMIT_WAIT_SECONDS,
-      });
-    }
-    dispatch({ type: 'error', why: isOffline(res) ? 'network' : 'generic', retry: true });
-  }, [api, boot, enter, hashOfLink, onDamagedNow]);
+      let stored = loadSession();
+      onDamagedNow(stored === null || behindError ? 'end' : 'wait');
+      if (stored !== null && boot.linkToken !== null) {
+        const hash = await hashOfLink();
+        if (hash === undefined || stored.linkHash !== hash) {
+          clearSession(stored.sessionToken); // W2-17: another link's session, or one of unknown link
+          stored = null;
+        }
+        if (!alive.current) return;
+        if (stored === null) onDamagedNow('end');
+      }
+      if (stored !== null) {
+        const { sessionToken } = stored;
+        const res = await attachTimed(api, sessionToken);
+        if (!alive.current) return;
+        if (res.ok) return enter(sessionToken, res.value);
+        log.info('candidate.attach_refused', { status: res.status });
+        if (res.code === 'superseded') return dispatch({ type: 'error', why: 'superseded' });
+        if (isOffline(res) || res.status === 429)
+          return dispatch({ type: 'error', why: 'network', retry: true });
+        // The stored token no longer works (expired or invalid): forget it and use the link, if any.
+        clearSession(sessionToken);
+        onDamagedNow('end');
+      }
+      if (boot.linkToken === null) return dispatch({ type: 'unavailable', why: 'no_link' });
+      const res = await api.resolve(boot.linkToken);
+      if (res.ok) return dispatch({ type: 'resolved', res: res.value });
+      if (res.code === 'invalid_link' || res.code === 'bad_request')
+        return dispatch({ type: 'unavailable', why: 'invalid' });
+      // The edge's coarse link limit (OPEN-13): wait for Retry-After (10 s when missing, at most 60 s) before "Try again".
+      if (res.code === 'rate_limited') {
+        const wait = res.retryAfterSeconds;
+        return dispatch({
+          type: 'error',
+          why: 'rate_limited',
+          retry: true,
+          waitSeconds:
+            wait !== undefined && wait >= 1
+              ? Math.min(wait, RATE_LIMIT_MAX_WAIT_SECONDS)
+              : RATE_LIMIT_WAIT_SECONDS,
+        });
+      }
+      dispatch({ type: 'error', why: isOffline(res) ? 'network' : 'generic', retry: true });
+    },
+    [api, boot, enter, hashOfLink, onDamagedNow],
+  );
 
-  const kickoff = useCallback(async () => {
-    if (opening.current) return;
-    opening.current = true;
-    try {
-      await open();
-    } finally {
-      opening.current = false;
-    }
-  }, [open]);
+  const kickoff = useCallback(
+    async (behindError = false) => {
+      if (opening.current) return;
+      opening.current = true;
+      try {
+        await open(behindError);
+      } finally {
+        opening.current = false;
+      }
+    },
+    [open],
+  );
 
   useEffect(() => {
     alive.current = true;
@@ -399,7 +408,7 @@ function Flow({
   // A stored session's clock may be running, so after a failure to reach the edge the app also tries by itself.
   useEffect(() => {
     if (step.name !== 'error' || step.why !== 'network' || loadSession() === null) return;
-    const timer = setTimeout(() => void kickoff(), RECOVER_AGAIN_MS);
+    const timer = setTimeout(() => void kickoff(true), RECOVER_AGAIN_MS);
     return () => clearTimeout(timer);
   }, [step, kickoff]);
 

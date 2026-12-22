@@ -725,6 +725,101 @@ describe('FX-4: a damaged link that arrives in an open page', { timeout: 20_000 
     expect(raw()).toBeNull();
   });
 
+  describe('on the error screen of a stored session that cannot be reached', () => {
+    /** Attaches wait for `release`; then the line decides. */
+    const slowAttach = () => {
+      const held = deferred<void>();
+      const { attach } = edge.api;
+      edge.api.attach = async (token) => {
+        await held.promise;
+        return attach(token);
+      };
+      return () => held.resolve();
+    };
+    const onError = async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+      await store(LINK_TOKEN);
+      edge.net.up = false;
+      const c = await open(null);
+      await waitForButton(c, COPY.error.retry);
+      return c;
+    };
+    const over = async (c: HTMLElement) => {
+      await refused(c);
+      expect(raw()).toBeNull();
+      const sent = attaches();
+      await act(() => vi.advanceTimersByTimeAsync(25_000)); // two of the page's own retries
+      expect(attaches()).toBe(sent);
+      expect(h1Text(c)).toBe(COPY.unavailable.title);
+      expect(device.log.filter((l) => /^(?:wipe|drop)/.test(l))).toEqual([]);
+    };
+
+    it('it says so, and the page tries that session no more', async () => {
+      const c = await onError();
+      edge.net.up = true;
+      await arrive('not-a-link');
+      await over(c);
+    });
+
+    it('also while the page tries again by itself behind that screen', async () => {
+      const c = await onError();
+      const release = slowAttach();
+      edge.net.up = true;
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(attaches()).toBe(2);
+      expect(c.textContent).toContain(COPY.error.network);
+      await arrive('not-a-link');
+      release();
+      await over(c);
+    });
+
+    it('and when it came just before that screen', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+      await store(LINK_TOKEN);
+      const release = slowAttach();
+      edge.net.up = false;
+      const c = await open(null);
+      await waitFor(attaches, 'the attach');
+      await arrive('not-a-link');
+      expect(h1Text(c)).toBe(COPY.resolving.title);
+      release();
+      await over(c);
+    });
+
+    it('after "Try again" the session is on its way back again: it changes nothing', async () => {
+      const c = await onError();
+      const release = slowAttach();
+      edge.net.up = true;
+      await click(await waitForButton(c, COPY.error.retry));
+      await arrive('not-a-link');
+      expect(h1Text(c)).toBe(COPY.resolving.title);
+      release();
+      await inTest(c);
+      expect(raw()).not.toBeNull();
+    });
+  });
+
+  it('while a retry of its own already carries answers, it changes nothing', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    await store(LINK_TOKEN);
+    const held = deferred<void>();
+    const { recover } = fakeDeps(device);
+    recovery = async (d) => {
+      d.onCarrying?.();
+      await held.promise;
+      return recover(d);
+    };
+    edge.net.up = false;
+    const c = await open(null);
+    await waitForButton(c, COPY.error.retry);
+    edge.net.up = true;
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    await waitFor(() => c.textContent?.includes(COPY.resolving.restoring), 'the carry');
+    await arrive('not-a-link');
+    held.resolve();
+    await inTest(c);
+  });
+
   it('one that came while the test was opening means nothing any more once the test is open', async () => {
     await store(LINK_TOKEN);
     const release = holdAttach();
