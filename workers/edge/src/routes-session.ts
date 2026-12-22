@@ -87,7 +87,7 @@ const refuseSession = (result: Refusal): never => {
     return failOutOfOrder(result.ackSeq ?? 0, result.refusedSeqs);
   }
   if (result.error === 'stream_closed' && result.streamId !== undefined) {
-    return failStreamClosed(result.ackSeq ?? 0, result.streamId);
+    return failStreamClosed(result.ackSeq ?? 0, result.streamId, result.refusedSeqs);
   }
   return fail(result.error, result.retryAfterSeconds);
 };

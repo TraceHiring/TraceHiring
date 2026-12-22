@@ -556,12 +556,23 @@ export const OutOfOrderBody = z
  * 409 `stream_closed` (M3a §3.4, W2-6): nothing was stored. `streamId` is the closed stream and `ackSeq` its high-water
  * mark. If it is the stream the request was sent on, an outage retired it: attach, then carry its tail from
  * `ackSeq + 1`. If it is a carry's origin, its carry window is over: what is left of it can no longer be delivered.
+ * `refusedSeqs`: the latest events of that stream acknowledged but refused, as an ack lists them (R5-67). The ack that
+ * said so may be lost, and `ackSeq` alone would read as if they had been applied (W2-16).
  */
-export const StreamClosedBody = z.strictObject({
-  error: z.literal('stream_closed'),
-  ackSeq: z.int().min(0),
-  streamId: Uuid,
-});
+export const StreamClosedBody = z
+  .strictObject({
+    error: z.literal('stream_closed'),
+    ackSeq: z.int().min(0),
+    streamId: Uuid,
+    refusedSeqs: z.array(Position).max(100).optional(),
+  })
+  .refine(
+    (body) =>
+      body.refusedSeqs === undefined ||
+      (new Set(body.refusedSeqs).size === body.refusedSeqs.length &&
+        body.refusedSeqs.every((seq) => seq <= body.ackSeq)),
+    { message: 'refusedSeqs are distinct and acknowledged' },
+  );
 export type StreamClosedBody = z.infer<typeof StreamClosedBody>;
 
 // ---- Tokens (ADR-030 §7, spec §4.3) ----------------------------------------------------------------------------

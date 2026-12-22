@@ -2201,6 +2201,25 @@ describe('M3a: states and error codes (§5)', () => {
     expect(ok(Candidate.StreamClosedBody, { ...body, error: 'suspended' })).toBe(false);
     expect(ok(Candidate.StreamClosedBody, { ...body, extra: 1 })).toBe(false);
   });
+  it('409 stream_closed lists the closed stream refusedSeqs, as out_of_order does (R5-67, W2-16)', () => {
+    const body = {
+      error: 'stream_closed',
+      ackSeq: 107,
+      streamId: '3f2b8c1e-9a47-4d6b-8e15-7c0a2d94b0aa',
+    };
+    const refused = { ...body, refusedSeqs: [11, 107] };
+    expect(Candidate.StreamClosedBody.parse(refused)).toEqual(refused);
+    const bad = [[108], [0], [11, 11], [1.5], Array.from({ length: 101 }, (_v, i) => i + 1)];
+    for (const refusedSeqs of bad) {
+      expect(ok(Candidate.StreamClosedBody, { ...body, refusedSeqs })).toBe(false);
+    }
+    expectTypeOf<Candidate.StreamClosedBody>().toEqualTypeOf<{
+      error: 'stream_closed';
+      ackSeq: number;
+      streamId: string;
+      refusedSeqs?: number[] | undefined;
+    }>();
+  });
 });
 
 /** Not 22 base64url characters. */

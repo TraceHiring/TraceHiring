@@ -24,8 +24,8 @@ export const PHOTO_BODY_LIMIT = 512_000;
 export const EVENTS_BODY_LIMIT = 64 * 1024;
 
 /**
- * The extra fields of a 409 `out_of_order` body (`OutOfOrderBody`; R5-67 for `refusedSeqs`) or of a `stream_closed`
- * one (`StreamClosedBody`; `streamId` names the closed stream, M3a W2-6).
+ * The extra fields of a 409 `out_of_order` body (`OutOfOrderBody`) or of a `stream_closed` one (`StreamClosedBody`;
+ * `streamId` names the closed stream, M3a W2-6). Both list `refusedSeqs` when there are any (R5-67, W2-16).
  */
 export interface OutOfOrderExtra {
   ackSeq: number;
@@ -49,15 +49,14 @@ export const errorResponse = (
   const body =
     outOfOrder === undefined
       ? { error: code }
-      : code === 'stream_closed'
-        ? { error: code, ackSeq: outOfOrder.ackSeq, streamId: outOfOrder.streamId }
-        : {
-            error: code,
-            ackSeq: outOfOrder.ackSeq,
-            ...(outOfOrder.refusedSeqs === undefined || outOfOrder.refusedSeqs.length === 0
-              ? {}
-              : { refusedSeqs: outOfOrder.refusedSeqs }),
-          };
+      : {
+          error: code,
+          ackSeq: outOfOrder.ackSeq,
+          ...(code === 'stream_closed' ? { streamId: outOfOrder.streamId } : {}),
+          ...(outOfOrder.refusedSeqs === undefined || outOfOrder.refusedSeqs.length === 0
+            ? {}
+            : { refusedSeqs: outOfOrder.refusedSeqs }),
+        };
   return new Response(JSON.stringify(body), {
     status: CANDIDATE_ERROR_STATUS[code],
     headers,
@@ -94,9 +93,18 @@ export const failOutOfOrder = (ackSeq: number, refusedSeqs?: number[]): never =>
  * M3a §3.4: 409 `stream_closed` (`StreamClosedBody`) with the closed stream's id and high-water mark: nothing was
  * stored. When it is the stream the batch was sent on, the client attaches and carries that stream's tail from
  * `ackSeq + 1`; when it is a carry's origin, its window is over and the client drops what is left of it (W2-6).
+ * `refusedSeqs`: that stream's latest refused edits, whose ack may have been lost (W2-16).
  */
-export const failStreamClosed = (ackSeq: number, streamId: string): never => {
-  throw new EdgeError('stream_closed', undefined, { ackSeq, streamId });
+export const failStreamClosed = (
+  ackSeq: number,
+  streamId: string,
+  refusedSeqs?: number[],
+): never => {
+  throw new EdgeError('stream_closed', undefined, {
+    ackSeq,
+    streamId,
+    ...(refusedSeqs === undefined ? {} : { refusedSeqs }),
+  });
 };
 
 export const isEdgeError = (err: unknown): err is EdgeError => err instanceof EdgeError;
