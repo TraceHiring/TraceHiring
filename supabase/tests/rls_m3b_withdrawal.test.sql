@@ -872,7 +872,7 @@ create function pg_temp.wd(p_key text) returns text language sql as $f$
   select pg_temp.supd(p_key, jsonb_build_object('state', 'withdrawn', 'withdrawn_at', '2026-10-14 10:05:00+00', 'mirror_seq', 9))
 $f$;
 grant execute on function pg_temp.rid(text) to public;
-select plan(92);
+select plan(96);
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
 select pg_temp.pooltv('tb', pg_temp.id('B'), pg_temp.id('BW'));
 select pg_temp.pin2(true);
@@ -1058,6 +1058,21 @@ select is((select string_agg(pg_temp.c('o' || n, pg_temp.wreq('o' || n), 'portal
 select is(pg_temp.sins('o1', (select t from ob) || '{"state": "submitted", "submit_kind": "candidate", "submitted_at": "2026-10-14 10:20:00+00"}') || ' ' || pg_temp.wr('o1'), 'OK 1 after_end|t|recorded|withdrawn', 'DB-2: the final mirror is stored, and the request says after_end');
 select is(pg_temp.sins('o2', (select t from ob) || '{"state": "suspended_awaiting_reschedule", "suspended_at": "2026-10-14 10:20:00+00"}') || ' ' || pg_temp.wr('o2'), 'OK 1 after_end|t|recorded|withdrawn', 'DB-2: a suspended session too');
 select is(pg_temp.sins('o3', (select t from ob) || '{"state": "withdrawn", "withdrawn_at": "2026-10-14 10:20:00+00"}') || ' ' || pg_temp.wr('o3'), 'OK 1 lobby|t|recorded|withdrawn', 'DB-2: only for a session that had ended');
+-- l3 expired after the consent and then withdrew (above); x1 expired and did not; x2 was revoked, with a request.
+insert into pg_temp.ids select 'l3_sid', i.session_id from public.invitations as i where i.id = pg_temp.id('l3');
+insert into pg_temp.ids select 'l3_consent', c.id from public.consents as c where c.invitation_id = pg_temp.id('l3') and c.event = 'granted';
+select pg_temp.cready('x' || n, 'ta') from generate_series(1, 2) as n;
+insert into pg_temp.ids select 'x' || n || '_sid', i.session_id from generate_series(1, 2) as n join public.invitations as i on i.id = pg_temp.id('x' || n);
+insert into pg_temp.ids select 'x' || n || '_consent', c.id from generate_series(1, 2) as n join public.consents as c on c.invitation_id = pg_temp.id('x' || n);
+select is(pg_temp.c('x2', pg_temp.wreq('x2'), 'portal'), 'OK 1', 'fixture: x2 withdrew');
+alter table public.invitations disable trigger invitations_guard;
+update public.invitations set status = 'expired' where id = pg_temp.id('x1');
+update public.invitations set status = 'revoked' where id = pg_temp.id('x2');
+alter table public.invitations enable always trigger invitations_guard;
+create temp table osub as select t || '{"state": "submitted", "submit_kind": "candidate", "submitted_at": "2026-10-14 10:20:00+00"}'::jsonb as s from ob;
+select is(pg_temp.sins('l3', (select t from ob)) || ' ; ' || pg_temp.wr('l3'), '42501 TRACE_GUARD: no session for a blocked, expired or revoked invitation ; lobby|t|recorded|expired', 'DB-2: an expired invitation takes no running session, also after a withdrawal');
+select is(pg_temp.sins('l3', (select s from osub)) || ' ' || pg_temp.wr('l3'), 'OK 1 after_end|t|recorded|expired', 'DB-2: with a withdrawal it takes the session that had ended, so its files can be found and deleted, and the stage is corrected');
+select is(pg_temp.sins('x1', (select s from osub)) || ' ; ' || pg_temp.sins('x2', (select s from osub)), '42501 TRACE_GUARD: no session for a blocked, expired or revoked invitation ; 42501 TRACE_GUARD: no session for a blocked, expired or revoked invitation', 'DB-2: not without a withdrawal, as in M3a, and never for a revoked one');
 select is((select string_agg(actor_kind || ':' || (details ->> 'stage'), ' ') from public.audit_log where action = 'withdrawal.stage_corrected' and object_id in (select id from public.withdrawal_requests where invitation_id in (pg_temp.id('o1'), pg_temp.id('o2'), pg_temp.id('o3')))), 'system:after_end system:after_end', 'audit: each correction, as the system');
 create function pg_temp.wup(p_who text, p_set text, p_key text) returns text language plpgsql as $f$
 declare v text; v_id uuid := pg_temp.id(p_key);
@@ -1074,7 +1089,7 @@ grant insert on oswept to public;
 select pg_temp.w('trace_worker', pg_temp.id('A'));
 insert into oswept select session_id, stage from private.sweep_pending(500);
 select pg_temp.op();
-select is((select count(*)::int from oswept where sid in (pg_temp.id('o1_sid'), pg_temp.id('o2_sid'), pg_temp.id('o3_sid'))), 0, 'I-M3b-1: and such a session is not scored, banded or replayed');
+select is((select count(*)::int from oswept where sid in (pg_temp.id('o1_sid'), pg_temp.id('o2_sid'), pg_temp.id('o3_sid'), pg_temp.id('l3_sid'))), 0, 'I-M3b-1: and such a session is not scored, banded or replayed');
 
 -- ===== In the test, through the mirror: the seat and the messages (F10) =====
 select is(pg_temp.sins('w4') || ' ' || pg_temp.planned('w4') || ' ' || (select booked from public.slots where id = pg_temp.id('sz')), 'OK 1 3 3', 'fixture: w4 in the test, its messages planned, three seats taken (w2 expired and w3 revoked gave theirs back)');
