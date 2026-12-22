@@ -1662,3 +1662,204 @@ begin
 end
 $$;
 revoke execute on function private.test_versions_snapshot_digest() from public, anon, authenticated, service_role;
+
+-- ===== 6. Attempts (B-17, B-18, I-M3b-6) =====
+-- session_items_guard (from 20261023020000:1089-1194): the draw is counted on attempt 1. Its lock is unchanged: the
+-- session row FOR NO KEY UPDATE, so inserts of one session are serialised.
+create or replace function private.session_items_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+-- m3b:session_items_guard
+declare
+  v_tv uuid;
+  v_ws uuid;
+  v_test uuid;
+  v_pkg smallint;
+  v_item_tv uuid;
+  v_section uuid;
+  v_param boolean;
+  v_format public.section_format;
+  v_options jsonb;
+  v_pool uuid;
+  v_draw int;
+begin
+  if tg_op = 'UPDATE' then
+    raise exception 'TRACE_GUARD: session items are insert-only' using errcode = '42501';
+  end if;
+  if current_setting('role') is distinct from 'trace_worker' then
+    raise exception 'TRACE_GUARD: session items are written by the mirror only' using errcode = '42501';
+  end if;
+  select s.test_version_id, s.workspace_id, s.test_id, v.package_version into v_tv, v_ws, v_test, v_pkg
+  from public.sessions as s
+  join public.test_versions as v on v.org_id = s.org_id and v.id = s.test_version_id
+  where s.org_id = new.org_id and s.id = new.session_id;
+  if not found then
+    raise exception 'TRACE_GUARD: session not found' using errcode = '23503';
+  end if;
+  select i.test_version_id, i.section_id, i.is_parameterised, i.format, i.options
+    into v_item_tv, v_section, v_param, v_format, v_options
+  from public.item_versions as i where i.org_id = new.org_id and i.id = new.item_version_id;
+  if not found then
+    raise exception 'TRACE_GUARD: item version not found' using errcode = '23503';
+  end if;
+
+  if v_pkg = 1 then
+    if v_item_tv is distinct from v_tv then
+      raise exception 'TRACE_GUARD: the item belongs to another test version' using errcode = '42501';
+    end if;
+    if new.section_id is not null and new.section_id is distinct from v_section then
+      raise exception 'TRACE_GUARD: the item belongs to another section' using errcode = '42501';
+    end if;
+    -- R5-43: a version 1 session stores served items only.
+    if new.served_at is null then
+      raise exception 'TRACE_GUARD: a version 1 item is stored when served' using errcode = '42501';
+    end if;
+    if new.item_variant_id is not null or new.option_order is not null or new.draw_seed_sha256 is not null then
+      raise exception 'TRACE_GUARD: a version 1 item has no variant, option order or draw seed' using errcode = '42501';
+    end if;
+    new.section_id := v_section;
+  else
+    if new.section_id is null then
+      raise exception 'TRACE_GUARD: a version 2 item names its section' using errcode = '42501';
+    end if;
+    if not exists (
+      select 1 from public.section_pool_snapshot as sp
+      where sp.org_id = new.org_id and sp.test_version_id = v_tv and sp.section_id = new.section_id
+        and sp.item_version_id = new.item_version_id
+    ) then
+      raise exception 'TRACE_GUARD: the item is not in the published snapshot of its section' using errcode = '42501';
+    end if;
+    select s.pool_id, s.draw_count into v_pool, v_draw
+    from public.sections as s where s.org_id = new.org_id and s.id = new.section_id;
+    if v_pool is null and new.served_at is null then
+      raise exception 'TRACE_GUARD: an inline item is stored when served' using errcode = '42501';
+    end if;
+    -- DB-M1-4 (R5-19 slots): a pool section stores at most draw_count rows per session, at positions 1..draw_count. The
+    -- session row lock serialises concurrent mirror inserts of the same session.
+    if v_pool is not null then
+      perform 1 from public.sessions as s where s.org_id = new.org_id and s.id = new.session_id for no key update;
+      if new.position > v_draw then
+        raise exception 'TRACE_GUARD: the position is outside the section''s draw' using errcode = '42501';
+      end if;
+      -- B-18: a retake takes the place of its original, not a slot of the draw (session_items_retake_guard checks it).
+      if new.attempt = 1 and (select count(*) from public.session_items as si
+          where si.org_id = new.org_id and si.session_id = new.session_id and si.section_id = new.section_id
+            and si.attempt = 1) >= v_draw then
+        raise exception 'TRACE_GUARD: the section''s draw is full' using errcode = '42501';
+      end if;
+    end if;
+    -- R5-39 a: a parameterised item is served as exactly one of its variants.
+    if (new.item_variant_id is not null) is distinct from v_param then
+      raise exception 'TRACE_GUARD: a parameterised item is served as one of its variants' using errcode = '42501';
+    end if;
+    if new.item_variant_id is not null then
+      select v.options into v_options from public.item_variants as v
+      where v.org_id = new.org_id and v.id = new.item_variant_id;
+    end if;
+    if new.option_order is not null and (
+      v_format <> 'mcq'
+      or jsonb_array_length(new.option_order) <> jsonb_array_length(v_options)
+      or exists (select 1 from jsonb_array_elements(new.option_order) as e where jsonb_typeof(e) <> 'string')
+      or (select array_agg(e order by e) from jsonb_array_elements_text(new.option_order) as e)
+        is distinct from (select array_agg(o ->> 'id' order by o ->> 'id') from jsonb_array_elements(v_options) as o)
+    ) then
+      raise exception 'TRACE_GUARD: the option order is a permutation of the served options' using errcode = '42501';
+    end if;
+  end if;
+  new.workspace_id := v_ws;
+  new.test_id := v_test;
+  return new;
+end
+$$;
+revoke execute on function private.session_items_guard() from public, anon, authenticated, service_role;
+
+-- unique (retake_of) and unique (org_id, session_id, item_version_id) already allow one retake per position and refuse the
+-- same version (so the same variant); this adds what they cannot say. An AFTER trigger: the row has its final values, and
+-- a replayed row that ON CONFLICT skips is not checked again. It takes no lock.
+create function private.session_items_retake_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_section uuid;
+  v_position int;
+  v_attempt smallint;
+  v_served timestamptz;
+  v_format public.section_format;
+  v_item uuid;
+begin
+  select o.section_id, o.position, o.attempt, o.served_at, i.format, i.item_id
+    into v_section, v_position, v_attempt, v_served, v_format, v_item
+  from public.session_items as o
+  join public.item_versions as i on i.org_id = o.org_id and i.id = o.item_version_id
+  where o.org_id = new.org_id and o.id = new.retake_of and o.session_id = new.session_id;
+  if not found then
+    raise exception 'TRACE_GUARD: the retaken item was not found in this session' using errcode = '23503';
+  end if;
+  if v_format is distinct from 'voice' then
+    raise exception 'TRACE_GUARD: only a voice answer is retaken' using errcode = '42501';
+  end if;
+  if v_attempt is distinct from 1 or v_section is distinct from new.section_id or v_position is distinct from new.position then
+    raise exception 'TRACE_GUARD: a retake takes the section and position of its first attempt' using errcode = '42501';
+  end if;
+  if v_served is null or new.served_at is null or new.served_at < v_served then
+    raise exception 'TRACE_GUARD: a retake is served after its first attempt' using errcode = '42501';
+  end if;
+  -- Another version of the same bank item would be the same question.
+  if v_item is not distinct from (
+    select i.item_id from public.item_versions as i where i.org_id = new.org_id and i.id = new.item_version_id
+  ) then
+    raise exception 'TRACE_GUARD: a retake asks a new question' using errcode = '42501';
+  end if;
+  return null;
+end
+$$;
+revoke execute on function private.session_items_retake_guard() from public, anon, authenticated, service_role;
+create trigger session_items_retake_guard after insert on public.session_items
+  for each row when (new.retake_of is not null) execute function private.session_items_retake_guard();
+alter table public.session_items enable always trigger session_items_retake_guard;
+
+-- responses_guard (from 20261023020000:1217-1249): the answer to a voice item is its audio (media_objects). Without this a
+-- 'choice' response would pass, since the old rule only told written from everything else.
+create or replace function private.responses_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+-- m3b:responses_guard
+declare
+  v_format public.section_format;
+  v_served timestamptz;
+begin
+  if tg_op = 'UPDATE' then
+    raise exception 'TRACE_GUARD: responses are insert-only' using errcode = '42501';
+  end if;
+  if current_setting('role') is distinct from 'trace_worker' then
+    raise exception 'TRACE_GUARD: responses are written by the mirror only' using errcode = '42501';
+  end if;
+  select i.format, si.served_at into v_format, v_served
+  from public.session_items as si
+  join public.item_versions as i on i.org_id = si.org_id and i.id = si.item_version_id
+  where si.org_id = new.org_id and si.id = new.session_item_id and si.session_id = new.session_id;
+  if not found then
+    raise exception 'TRACE_GUARD: session item not found' using errcode = '23503';
+  end if;
+  if v_served is null then
+    raise exception 'TRACE_GUARD: an item that was not served has no response' using errcode = '42501';
+  end if;
+  if v_format = 'voice' then
+    raise exception 'TRACE_GUARD: a voice answer is a recording, not a response' using errcode = '42501';
+  end if;
+  if (v_format = 'written') is distinct from (new.answer_kind = 'text') then
+    raise exception 'TRACE_GUARD: the answer kind does not match the item format' using errcode = '42501';
+  end if;
+  return new;
+end
+$$;
+revoke execute on function private.responses_guard() from public, anon, authenticated, service_role;
