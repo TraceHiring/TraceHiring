@@ -532,7 +532,7 @@ test.describe('candidate store on the real database (spec review r3a #1)', () =>
           'verifying the second OTP',
         );
         expect(verified.next).toBe('start');
-        const again = await jsonOf<{ state?: string; receipt?: Receipt }>(
+        const again = await jsonOf<{ state?: string; sessionId?: string; receipt?: Receipt }>(
           await edge.lobbyPost('/v1/session/start', verified.lobbyToken, {
             rulesAcknowledged: true,
             photo: { skippedReason: 'declined' },
@@ -540,7 +540,8 @@ test.describe('candidate store on the real database (spec review r3a #1)', () =>
           200,
           'starting again after submit',
         );
-        expect(keysOf(again)).toEqual(['receipt', 'state']);
+        expect(keysOf(again)).toEqual(['receipt', 'sessionId', 'state']);
+        expect(again.sessionId).toBe(done.sessionId);
         expect(again.state).toBe('submitted');
         expect(again.receipt).toEqual(done.receipt);
       },
