@@ -564,7 +564,8 @@ end
 $$;
 revoke execute on function private.cand_lobby_open(public.invitations) from public, anon, authenticated, service_role;
 
--- What the candidate declared, as a ciphertext the gateway cannot read (SEC-7). Nobody in the database reads it back: the org
+-- What the candidate declared, as a ciphertext the gateway cannot read (SEC-7). Nothing in the clear says how many kinds
+-- there are (W0-23). Nobody in the database reads it back: the org
 -- sees only sessions.accommodation_applied. No audit row: org admins read the audit log.
 create table public.accommodations (
   id uuid primary key default gen_random_uuid(),
@@ -576,7 +577,6 @@ create table public.accommodations (
   key_version int not null check (key_version >= 1),
   declaration_id uuid not null unique,
   declared_at timestamptz not null,
-  kinds_count smallint not null check (kinds_count between 0 and 4),
   unique (org_id, invitation_id),
   foreign key (org_id, invitation_id, workspace_id) references public.invitations (org_id, id, workspace_id)
     on delete restrict
@@ -641,7 +641,7 @@ alter table public.accommodations enable always trigger accommodations_append_on
 alter table public.accommodations enable always trigger accommodations_no_truncate;
 revoke update, delete, truncate on public.accommodations from postgres;
 
-grant insert (id, org_id, invitation_id, payload_ct, key_version, declaration_id, kinds_count)
+grant insert (id, org_id, invitation_id, payload_ct, key_version, declaration_id)
   on public.accommodations to trace_candidate;
 create policy accommodations_insert_candidate on public.accommodations for insert to trace_candidate
   with check (

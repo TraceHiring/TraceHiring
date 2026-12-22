@@ -127,8 +127,8 @@ create function pg_temp.ins(p_table text, p_cols jsonb) returns text language sq
 $f$;
 create function pg_temp.decl(p_key text, p_over jsonb default '{}') returns text language sql as $f$
   select pg_temp.ins('public.accommodations', jsonb_build_object('org_id', i.org_id, 'invitation_id', i.id,
-    'payload_ct', pg_temp.ct('acc-' || p_key), 'key_version', 1, 'declaration_id', md5('decl-' || p_key)::uuid,
-    'kinds_count', 2) || p_over)
+    'payload_ct', pg_temp.ct('acc-' || p_key), 'key_version', 1, 'declaration_id', md5('decl-' || p_key)::uuid)
+    || p_over)
   from public.invitations as i where i.id = pg_temp.id(p_key)
 $f$;
 create function pg_temp.xt(p_key text, p_pct int, p_choice text, p_over jsonb default '{}') returns text language sql as $f$

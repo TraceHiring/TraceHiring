@@ -787,8 +787,8 @@ create function pg_temp.ins(p_table text, p_cols jsonb) returns text language sq
 $f$;
 create function pg_temp.decl(p_key text, p_over jsonb default '{}') returns text language sql as $f$
   select pg_temp.ins('public.accommodations', jsonb_build_object('org_id', i.org_id, 'invitation_id', i.id,
-    'payload_ct', pg_temp.ct('acc-' || p_key), 'key_version', 1, 'declaration_id', md5('decl-' || p_key)::uuid,
-    'kinds_count', 2) || p_over)
+    'payload_ct', pg_temp.ct('acc-' || p_key), 'key_version', 1, 'declaration_id', md5('decl-' || p_key)::uuid)
+    || p_over)
   from public.invitations as i where i.id = pg_temp.id(p_key)
 $f$;
 create function pg_temp.xt(p_key text, p_pct int, p_choice text, p_over jsonb default '{}') returns text language sql as $f$
@@ -880,7 +880,7 @@ create temp table m3b_cols as
   where n.nspname || '.' || c.relname in ('public.org_policies', 'public.org_policy_versions', 'public.accommodations', 'public.extra_time_requests', 'public.withdrawal_requests', 'private.extra_time_reminder_sends');
 select is((select count(distinct rel)::int from m3b_cols), 6, 'subjects: the six tables of the candidate migration');
 select is((select string_agg(rel || '.' || col, ' ') from m3b_cols where col ~ '(^|_)(score|scores|band|grade|outcome|flag|flags|not_used|reject|rejected|severity|rank|percentile)(_|$)'), null, 'I-M3b-9: no score, band, grade, outcome, flag or not_used column');
-select is((select string_agg(rel || '.' || col, ' ') from m3b_cols where col ~ '(reason|kinds|condition|disab|medical|note|comment)' and col <> 'kinds_count'), null, 'I-M3b-2, B-11: no reason and no kind of accommodation is stored in the clear');
+select is((select string_agg(rel || '.' || col, ' ') from m3b_cols where col ~ '(reason|kinds|condition|disab|medical|note|comment)'), null, 'I-M3b-2, B-11: no reason and no kind of accommodation is stored in the clear');
 select is((select string_agg(c.relname, ' ' order by c.relname) from pg_catalog.pg_class as c where c.oid in ('public.org_policies'::regclass, 'public.org_policy_versions'::regclass, 'public.accommodations'::regclass, 'public.extra_time_requests'::regclass, 'public.withdrawal_requests'::regclass, 'private.extra_time_reminder_sends'::regclass) and not c.relrowsecurity), null, 'tenancy: RLS on every table');
 select is((select string_agg(rel, ' ' order by rel) from m3b_cols where col = 'org_id'), 'private.extra_time_reminder_sends public.accommodations public.extra_time_requests public.org_policies public.org_policy_versions public.withdrawal_requests', 'tenancy: org_id on every table');
 select is((select string_agg(r || ':' || c.relname || ':' || p, ' ') from pg_catalog.pg_class as c cross join unnest(array['trace_quality_worker', 'trace_integrity_worker']) as r cross join unnest(array['SELECT', 'INSERT', 'UPDATE', 'REFERENCES']) as p where c.oid in ('public.org_policies'::regclass, 'public.org_policy_versions'::regclass, 'public.accommodations'::regclass, 'public.extra_time_requests'::regclass, 'public.withdrawal_requests'::regclass, 'private.extra_time_reminder_sends'::regclass) and has_any_column_privilege(r, c.oid, p)), null, 'rules 1, 3: neither result worker can read an accommodation, a request or a withdrawal');
