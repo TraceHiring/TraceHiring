@@ -220,9 +220,16 @@ describe('the "on hold" screen', { timeout: 20_000 }, () => {
       shouldAdvanceTime: true,
     });
     const { openBuffer } = device;
-    device.openBuffer = (d) => ({ ...openBuffer(d), lockedEdits: () => new Promise(() => {}) });
+    let asked = false;
+    const lockedEdits = () => {
+      asked = true;
+      return new Promise<never>(() => {});
+    };
+    device.openBuffer = (d) => ({ ...openBuffer(d), lockedEdits });
     const { container } = await run(boot());
     await login(container);
+    // The 10 s run from the question to the store, which a slow machine reaches late.
+    await waitFor(() => asked, 'the store asked');
     await act(() => vi.advanceTimersByTimeAsync(8_000));
     expect(h1Text(container)).toBe(COPY.rules.title);
     await act(() => vi.advanceTimersByTimeAsync(2_500));
