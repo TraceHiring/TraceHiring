@@ -21,6 +21,7 @@ import {
   MapKv,
   mapTransaction,
   NOW_MS,
+  serveNonce,
   type ApiImpl,
   type Clock,
   type Harness,
@@ -354,7 +355,10 @@ export const AUTH = { nonce: 'session-nonce-0001-abcdef', orgId: ORG };
 export const suspendAlarm = (l: number): number =>
   l + (CONNECTIVITY_POLICY_V1.creditMaxSeconds + 1) * 1000;
 
-/** Synthetic serve nonces (22 base64url characters), numbered in the order the core asks for them. */
+/**
+ * Synthetic serve nonces (22 base64url characters), numbered in the order the core asks for them, so a second nonce for a
+ * position would show. The harnesses use `serveNonce` (edge.test-helpers.ts) instead: the event builders know it.
+ */
 export const counterNonces = () => {
   let n = 0;
   return () => {
@@ -367,7 +371,10 @@ export const counterNonces = () => {
  * A bare SessionCore on fakes, on its own clock. Final mirrors go to `queue` (as the D1 tests read them); progress
  * mirrors (M3a A-14) to `progress`, so a test sees each kind on its own. Production sends both to the one queue.
  */
-export const coreHarness = async (pkg: unknown = makePackage()) => {
+export const coreHarness = async (
+  pkg: unknown = makePackage(),
+  newNonce: (position: number) => string = serveNonce,
+) => {
   const clock: Clock = { ms: NOW_MS };
   harnessClock = clock;
   const ops: string[] = [];
@@ -424,7 +431,7 @@ export const coreHarness = async (pkg: unknown = makePackage()) => {
     log: createLogger({ service: 'edge', version: 'dev', sink: (l) => lines.push(l) }),
     now: () => clock.ms,
     newId: counterIds(),
-    newNonce: counterNonces(),
+    newNonce,
   });
   const sha256 = await installPackage(packages, pkg);
   return {
@@ -559,12 +566,12 @@ export const serveHttp = async (
   }
 };
 
-// ---- event builders (seq and t set by the caller) --------------------------------------------------------------
+// ---- event builders (seq and t set by the caller; `n` is the harness's nonce of the position) --------------------------------------------------------------
 
 export const text = (seq: number, item: number, p: number, d: number, i: string, t = seq * 100) =>
-  ({ seq, t, kind: 'answer.text', item, p, d, i }) as ClientEvent;
+  ({ seq, t, kind: 'answer.text', item, p, d, i, n: serveNonce(item) }) satisfies ClientEvent;
 export const choice = (seq: number, item: number, option: string | null, t = seq * 100) =>
-  ({ seq, t, kind: 'answer.choice', item, option }) as ClientEvent;
+  ({ seq, t, kind: 'answer.choice', item, option, n: serveNonce(item) }) satisfies ClientEvent;
 export const heartbeat = (seq: number, t = seq * 100) =>
   ({ seq, t, kind: 'heartbeat' }) as ClientEvent;
 export const paste = (seq: number, item: number | null, len: number, t = seq * 100) =>

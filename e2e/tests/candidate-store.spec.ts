@@ -468,6 +468,7 @@ test.describe('candidate store on the real database (spec review r3a #1)', () =>
               kind: 'answer.choice',
               item: item.position,
               option: 'a',
+              n: served.nonce,
             });
           } else {
             events.push({
@@ -478,6 +479,7 @@ test.describe('candidate store on the real database (spec review r3a #1)', () =>
               p: 0,
               d: 0,
               i: `Put each job on a ${ANCHORS[0]}, ${ANCHORS[1]} on failure, and keep every step ${ANCHORS[2]} with a stable key.`,
+              n: served.nonce,
             });
           }
         }

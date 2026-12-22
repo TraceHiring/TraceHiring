@@ -10,6 +10,7 @@ import type { ItemResult } from './session-core.js';
 import {
   AUTH,
   coreHarness,
+  counterNonces,
   makePackageV2,
   MCQ,
   startCore,
@@ -42,7 +43,7 @@ const edit = (seq: number, i: string, n?: string) => ({
 
 describe('the serve nonce (A-11)', () => {
   it('is made at the first serve, the same on every later serve, different per position', async () => {
-    const h = await coreHarness();
+    const h = await coreHarness(undefined, counterNonces());
     await startCore(h);
     const first = nonceOf(await h.core.item(AUTH, WRITTEN));
     h.clock.ms += 1000;
@@ -52,13 +53,13 @@ describe('the serve nonce (A-11)', () => {
   });
 
   it('a package v2 serve carries it too', async () => {
-    const h = await coreHarness(makePackageV2());
+    const h = await coreHarness(makePackageV2(), counterNonces());
     await startCoreV2(h);
     expect(nonceOf(await h.core.item(AUTH, 1))).toMatch(/^[A-Za-z0-9_-]{22}$/);
   });
 
   it('E13: an answer with a wrong n is acknowledged as refused, counted and never applied', async () => {
-    const h = await coreHarness();
+    const h = await coreHarness(undefined, counterNonces());
     const { view } = await startCore(h);
     const n = nonceOf(await h.core.item(AUTH, WRITTEN));
     nonceOf(await h.core.item(AUTH, SHORT));
@@ -74,7 +75,7 @@ describe('the serve nonce (A-11)', () => {
   });
 
   it('W1: an answer without n is accepted until C4', async () => {
-    const h = await coreHarness();
+    const h = await coreHarness(undefined, counterNonces());
     const { view } = await startCore(h);
     nonceOf(await h.core.item(AUTH, WRITTEN));
     h.clock.ms += 1000;
@@ -89,7 +90,7 @@ describe('the serve nonce (A-11)', () => {
   });
 
   it('never reaches a mirror, a log line or an R2 object; the mirror carries its sha256', async () => {
-    const h = await coreHarness();
+    const h = await coreHarness(undefined, counterNonces());
     const { view } = await startCore(h);
     const n = nonceOf(await h.core.item(AUTH, WRITTEN));
     const m = nonceOf(await h.core.item(AUTH, MCQ));
