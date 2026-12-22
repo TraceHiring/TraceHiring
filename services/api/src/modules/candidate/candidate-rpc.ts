@@ -81,9 +81,10 @@ export type GatewayHandlers = { [M in GatewayMethod]: (input: In<M>) => Promise<
 /** The per-isolate cap on link calls in flight (A-21 (a)): a cheap first stop, not a database guard. */
 export const LINK_IN_FLIGHT_MAX = 8;
 /**
- * The longest a legitimate link call runs. A slot older than this is dropped: when the runtime cancels a request (a
+ * How long a link call holds its slot at most. A slot older than this is dropped: when the runtime cancels a request (a
  * client disconnect) its awaited promise never settles and its `finally` never runs, so without the bound eight such
- * calls would hold the cap for the isolate's life.
+ * calls would hold the cap for the isolate's life. The cap is therefore soft: nothing stops a live call after 30 s, so
+ * calls slower than that no longer count (the connection limit, not this cap, protects the database).
  */
 export const LINK_CALL_MAX_MS = 30_000;
 

@@ -379,4 +379,30 @@ describe('the per-isolate in-flight cap of the link methods (A-21 (a): 8)', () =
     expect(await call(routesFromEnv(s.env, fresh.open))).toBe('unavailable');
     expect(fresh.opened).toEqual(['link']);
   });
+
+  it('an expired call that settles late frees no other call’s slot', async () => {
+    const clock = { now: Date.parse('2026-10-17T08:00:00.000Z') };
+    const cap = createLinkCap(() => clock.now);
+    const started: (() => void)[] = [];
+    const hold = () =>
+      cap(
+        () =>
+          new Promise<void>((resolve) => {
+            started.push(resolve);
+          }),
+      );
+    const early = Array.from({ length: LINK_IN_FLIGHT_MAX }, hold);
+    clock.now += LINK_CALL_MAX_MS + 1;
+    const late = Array.from({ length: LINK_IN_FLIGHT_MAX }, hold);
+    expect(started).toHaveLength(2 * LINK_IN_FLIGHT_MAX);
+    for (const resolve of started.slice(0, LINK_IN_FLIGHT_MAX)) resolve();
+    await Promise.all(early);
+    // The later eight still hold every slot.
+    await expect(cap(() => Promise.resolve())).rejects.toThrow('unavailable');
+    started[LINK_IN_FLIGHT_MAX]?.();
+    await late[0];
+    await expect(cap(() => Promise.resolve('ok'))).resolves.toBe('ok');
+    for (const resolve of started) resolve();
+    await Promise.all(late);
+  });
 });
