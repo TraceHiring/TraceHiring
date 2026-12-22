@@ -16,6 +16,7 @@ import type { PhotoRef } from './session-core.js';
 import { readDraw, readHeader, slotAt, type V2Kv } from './session-core-v2.js';
 import { iso, type Gap } from './session-evidence.js';
 import { extrasMirror } from './session-extras.js';
+import type { notesMirror } from './session-notes.js';
 import { mirrorOf, type VoiceAttempt } from './session-voice.js';
 
 /** What the rows are read from. `pkg`: the package of a v1 session, or null. */
@@ -28,6 +29,7 @@ export interface RowSource {
   nonceOf: (position: number) => string | undefined;
   /** The session's voice attempts (M3b): the retakes among them have rows of their own. */
   attempts: readonly VoiceAttempt[];
+  notes: ReturnType<typeof notesMirror>;
 }
 
 /**
@@ -43,7 +45,7 @@ export interface RowSource {
  *
  * A voice retake (M3b B-18, W0-20) is a second row at the same section and position, in no draw, which names what it replaces.
  */
-export const servedRows = ({ kv, pkg, served, nonceOf, attempts }: RowSource) => {
+export const servedRows = ({ kv, pkg, served, nonceOf, attempts, notes }: RowSource) => {
   const at = Object.entries(served)
     .map(([key, ms]) => ({ position: Number(key), servedAt: iso(ms) }))
     .sort((a, b) => a.position - b.position);
@@ -63,6 +65,7 @@ export const servedRows = ({ kv, pkg, served, nonceOf, attempts }: RowSource) =>
       pools: null,
       signalCatalogVersion: pkg.signalCatalogVersion,
       attempts: [],
+      notes,
     };
   }
   const header = readHeader(kv);
@@ -116,6 +119,7 @@ export const servedRows = ({ kv, pkg, served, nonceOf, attempts }: RowSource) =>
     pools: { poolSectionIds: pools.map((m) => m.section.id), draws },
     signalCatalogVersion: header.signalCatalogVersion,
     attempts,
+    notes,
   };
 };
 export type ServedRows = ReturnType<typeof servedRows>;
@@ -145,6 +149,9 @@ export const photoMirror = (source: Pick<EndedSource, 'photo'>) => ({
       ? null
       : { ...source.photo, mime: 'image/jpeg' as const, blurredOnDevice: true as const },
 });
+/** M3b (§3.4): the recordings, the diary and the nudges. A session stored before M3b has none to name. */
+const leftBehind = (source: EndedSource, rows: ServedRows) =>
+  source.extras === undefined ? {} : { voice: mirrorOf(source, rows.attempts), ...rows.notes };
 const photoOf = (source: EndedSource) => ({
   ...photoMirror(source),
   photoSkippedReason: source.photo === null ? source.photoSkippedReason : null,
@@ -199,7 +206,7 @@ export const finalMessage = (
     })),
     ...photoOf(source),
     ...extrasMirror(source.extras),
-    ...(source.extras === undefined ? {} : { voice: mirrorOf(source, rows.attempts) }),
+    ...leftBehind(source, rows),
     ...(source.withdrawnAfterEndAt === undefined
       ? {}
       : { withdrawnAfterEndAt: iso(source.withdrawnAfterEndAt) }),
@@ -233,5 +240,5 @@ export const withdrawnMessage = (
     },
     ...photoOf(source),
     ...extrasMirror(source.extras),
-    ...(source.extras === undefined ? {} : { voice: mirrorOf(source, rows.attempts) }),
+    ...leftBehind(source, rows),
   });

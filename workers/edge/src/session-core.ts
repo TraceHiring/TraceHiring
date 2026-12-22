@@ -86,6 +86,7 @@ import {
   type Conn,
 } from './session-connectivity.js';
 import type { SyncKvLike } from './otp-core.js';
+import { isNoteEvent, Notes, notesMirror, nudgesShown, scratchText } from './session-notes.js';
 import { extrasView, extraTimeOf, scaledHeader, type Extras } from './session-extras.js';
 import { Intake, isVoiceEvent } from './session-intake.js';
 import {
@@ -740,10 +741,6 @@ const streamClosed = (streamId: string, stream: StreamRow): Refusal =>
 
 /** A batch with an event that is not valid for the session (unknown item, bad splice, over `maxChars`). */
 class BatchRejected extends Error {}
-const HANDLED: ReadonlySet<string> = new Set([
-  ...['answer.text', 'answer.choice', 'signal', 'heartbeat', 'section.finish'],
-  ...['voice.start', 'voice.fail', 'voice.skip', 'answer.voice'],
-]);
 
 /**
  * A submitted or auto-submitted session (its receipt exists). M3a: a suspended session is NOT finished: it has no
@@ -770,6 +767,8 @@ export const evidenceKeys = (orgId: string, sessionId: string) => ({
   // M3a A-10, §3.5
   chain: `sessions/${orgId}/${sessionId}/chain.ndjson`,
   suspend: `sessions/${orgId}/${sessionId}/suspend.json`,
+  // M3b B-23: the candidate's own notes, never graded; written once at the end, when there are any.
+  scratchpad: `sessions/${orgId}/${sessionId}/scratchpad.json`,
 });
 
 /** The stored size of one event: the UTF-8 bytes of its JSON (SEC-C1b-2). */
@@ -1369,6 +1368,7 @@ export class SessionCore implements SessionApi {
       answers: viewAnswers,
       ...(finished(meta) ? { receipt: this.#receipt(meta) } : {}),
       ...extrasView(meta.extras, finished(meta)),
+      nudgesShown: nudgesShown(this.#kv),
     };
   }
 
@@ -1406,6 +1406,7 @@ export class SessionCore implements SessionApi {
       answers: this.#viewAnswers(meta, this.#delivery(meta)),
       ...(finished(meta) ? { receipt: this.#receipt(meta) } : {}),
       ...extrasView(meta.extras, finished(meta)),
+      nudgesShown: nudgesShown(this.#kv),
     };
     // A package v2 has no voice section (TestPackageV2), so its rows fit the v2 view.
     return meta.pkgV === 3
@@ -1427,6 +1428,7 @@ export class SessionCore implements SessionApi {
       connectivity: this.#connectivityView(meta),
       heartbeatSeconds: 10 as const,
       ...extrasView(meta.extras, finished(meta)),
+      nudgesShown: nudgesShown(this.#kv),
     };
     if (meta.pkgV === undefined) {
       const pkg = this.#pkg();
@@ -2294,6 +2296,7 @@ export class SessionCore implements SessionApi {
     let worked = false;
     const late = finished(meta);
     const intake = new Intake(this.#book, meta.voice?.latest ?? null);
+    const notes = new Notes(this.#kv);
     /** The candidate's position holds a voice question. */
     const spoken = (position: number): boolean =>
       header?.sections[sectionOfPosition(header, position)]?.section.format === 'voice';
@@ -2321,7 +2324,6 @@ export class SessionCore implements SessionApi {
         break;
       }
       const { seq, t, ...body } = event;
-      if (!HANDLED.has(body.kind)) throw new BatchRejected();
       // Frozen at the retirement, as `tMaxAcked`: what a carry says late says nothing about the page's clock.
       if (!retired) minLag = Math.min(minLag ?? Number.POSITIVE_INFINITY, now - t);
       // Retired with nothing acknowledged: its first carried heartbeat or answer, whatever becomes of it, anchors the edge
@@ -2359,7 +2361,18 @@ export class SessionCore implements SessionApi {
       const next = gseq + 1;
       let refused = false;
       let kept: EventBody = body;
-      if (isVoiceEvent(body)) {
+      if (isNoteEvent(body)) {
+        const taken = notes.take(body, {
+          now,
+          streamId,
+          carriedFrom: origin ? stream.openedAt : null,
+          captures: (sig) => header === null || header.captureSignals.includes(sig),
+        });
+        if (!taken) {
+          hw = seq;
+          continue;
+        }
+      } else if (isVoiceEvent(body)) {
         if (!spoken(body.item)) throw new BatchRejected();
         const at = answeredAt(t);
         let taken: Taken = 'refused';
@@ -2450,6 +2463,7 @@ export class SessionCore implements SessionApi {
       if (state !== undefined) this.#kv.put(K.answer(position), state);
     }
     for (const a of intake.attempts) this.#putVoice(meta, a);
+    notes.store();
     let current = meta;
     if (hw !== stream.hw) {
       const refusedKept = [...(stream.refused ?? []), ...newlyRefused].filter(
@@ -3098,6 +3112,7 @@ export class SessionCore implements SessionApi {
       served: this.#served(),
       nonceOf: (position) => this.#kv.get<string>(K.nonce(position)),
       attempts: this.#book.all(),
+      notes: notesMirror(this.#kv),
     });
   }
 
@@ -3154,7 +3169,14 @@ export class SessionCore implements SessionApi {
     try {
       const { message, final, events, chain } = await this.#lastMessage(taken);
       const keys = evidenceKeys(taken.orgId, taken.sessionId);
-      if (final !== null) await this.#evidence.put(keys.final, final, 'application/json');
+      if (final !== null) {
+        await this.#evidence.put(keys.final, final, 'application/json');
+        const text = scratchText(this.#kv);
+        if (text !== null) {
+          const pad = JSON.stringify({ v: 1, sessionId: taken.sessionId, text });
+          await this.#evidence.put(keys.scratchpad, pad, 'application/json');
+        }
+      }
       await this.#evidence.put(keys.events, events, 'application/x-ndjson');
       if (message.evidence.chainKey !== undefined) {
         await this.#evidence.put(keys.chain, chain, 'application/x-ndjson');
