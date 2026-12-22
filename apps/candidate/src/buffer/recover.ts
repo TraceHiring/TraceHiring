@@ -1,0 +1,266 @@
+// Delivers what older streams of a session still hold before anyone types again (specs/m3a-session-authority.md A-7,
+// A-13, W2-6 to W2-8). One module for a reload, a new login on the same device and the open page after an outage.
+//
+// Attach; carry every older stream, oldest first, each under its own numbers with `origin`; attach again and give that
+// view. Answer edits are splices on the server's current text, so nothing may be typed in between. The edge skips what
+// it already has (`seq` at or below the stream's high-water mark), so a batch whose answer was lost is simply sent
+// again. An event leaves this device only when the edge acknowledged it or can no longer take it; when this page has to
+// stop for any other reason, the stored copy stays for the next one.
+//
+// Nothing here logs an event: a dropped stream logs why and how many.
+import type { ClientEvent, SessionAttachAnswer } from '@trace/shared/contracts/candidate';
+import { isOffline, type ApiFailure } from '../api';
+import { offsetOf } from '../flow';
+import { log } from '../log';
+import type { Attached, Recover, Recovered, StreamTail } from './types';
+
+const CARRY = {
+  /** At most 4 batches a second (the edge allows 5). */
+  minGapMs: 250,
+  maxEvents: 100,
+  /** The edge refuses a body over 64 KiB. */
+  maxBodyBytes: 60_000,
+  backoffMs: [1_000, 2_000, 4_000, 8_000, 10_000],
+  /** A 429 without a Retry-After. */
+  limitedMs: 10_000,
+  /** Answers in a row that make no sense before this gives up and keeps everything. */
+  maxOdd: 10,
+} as const;
+
+const STOPPED: Recovered = { kind: 'end', why: 'network' };
+
+type AnyAttachView = SessionAttachAnswer['view'];
+type SuspendedView = Extract<Recovered, { kind: 'suspended' }>['view'];
+/** The state tells the views apart (W2-5); the live types list every state, so this has to be said. */
+const isSuspendedView = (view: AnyAttachView): view is SuspendedView =>
+  view.state === 'suspended_awaiting_reschedule';
+
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const encoder = new TextEncoder();
+const bytesOf = (value: unknown): number => encoder.encode(JSON.stringify(value)).length;
+
+/**
+ * The stored streams and those in memory in one order, oldest first. A stream in both keeps its stored place and its
+ * events in memory. One that is only in memory goes before the next memory stream that is stored, else last.
+ */
+const merge = (stored: readonly StreamTail[], memory: readonly StreamTail[]): StreamTail[] => {
+  const inMemory = new Map(memory.map((tail) => [tail.streamId, tail]));
+  const out = stored.map((tail) => inMemory.get(tail.streamId) ?? tail);
+  let at = out.length;
+  for (const tail of [...memory].reverse()) {
+    const place = out.findIndex((o) => o.streamId === tail.streamId);
+    if (place >= 0) at = Math.min(at, place);
+    else out.splice(at, 0, tail);
+  }
+  return out;
+};
+
+/** The first events of a tail that fit one request: at least one, at most `max`. */
+const firstBatch = (events: readonly ClientEvent[], max: number, envelope: number) => {
+  const out: ClientEvent[] = [];
+  let bytes = envelope;
+  for (const event of events) {
+    const size = bytesOf(event) + 1;
+    if (out.length >= max || (out.length > 0 && bytes + size > CARRY.maxBodyBytes)) break;
+    out.push(event);
+    bytes += size;
+  }
+  return out;
+};
+
+export const recover: Recover = async (deps) => {
+  const { api, sessionToken, mayRun } = deps;
+  /** What is left to carry, kept here too: the device may stop storing half-way. */
+  let work: StreamTail[] = [...deps.memory];
+  /** Per stream the last `seq` the edge has, or Infinity once it takes no more of it. */
+  const settled = new Map<string, number>();
+  /** Refused edits, once each: a resent batch lists them again. */
+  const refused = new Set<string>();
+  let told = false;
+  let lastSentAt = -Infinity;
+  let failures = 0;
+  let odd = 0;
+
+  const left = (tail: StreamTail): StreamTail => {
+    const upTo = settled.get(tail.streamId) ?? 0;
+    return { streamId: tail.streamId, events: tail.events.filter((e) => e.seq > upTo) };
+  };
+
+  const backOff = () => {
+    failures += 1;
+    return wait(CARRY.backoffMs[Math.min(failures, CARRY.backoffMs.length) - 1] ?? 10_000);
+  };
+
+  /** Waits out a failure that may pass and says true; false for any other. Null: it did not pass for too long. */
+  const passes = async (failure: ApiFailure): Promise<boolean | null> => {
+    if (failure.status === 429) {
+      const seconds = failure.retryAfterSeconds;
+      await wait(seconds === undefined ? CARRY.limitedMs : seconds * 1_000);
+      return true;
+    }
+    if (!isOffline(failure)) return false;
+    if (failure.code !== 'unexpected') odd = 0;
+    else if (++odd >= CARRY.maxOdd) return null;
+    await backOff();
+    return true;
+  };
+
+  const attach = async (): Promise<Attached | Recovered> => {
+    while (mayRun()) {
+      const sentAtMono = performance.now();
+      const sentAt = Date.now();
+      const res = await api.attach(sessionToken);
+      if (res.ok) {
+        failures = 0;
+        const offsetMs = offsetOf(res.value.view.serverNow, sentAt, Date.now());
+        return { answer: res.value, offsetMs, sentAtMono };
+      }
+      const again = await passes(res);
+      if (again === null) return STOPPED;
+      if (!again) {
+        return { kind: 'end', why: res.code === 'superseded' ? 'superseded' : 'invalid' };
+      }
+    }
+    return STOPPED;
+  };
+
+  /**
+   * Carries one older stream until nothing of it is left. `active`: the stream of the running session the batches are
+   * sent on, or null on a suspended one, whose carry names its own stream. `next`: go on with the next stream.
+   * `attach`: the session changed; attach and go on with what is left. `over`: the tail window has ended.
+   */
+  const carry = async (
+    tail: StreamTail,
+    active: string | null,
+    drop: (streamId: string, why: string, count: number) => Promise<void>,
+    keep: (rest: StreamTail) => Promise<void>,
+  ): Promise<'next' | 'attach' | 'over' | Recovered> => {
+    const { streamId } = tail;
+    const head = { streamId: active ?? streamId, origin: { streamId } };
+    const envelope = bytesOf({ ...head, events: [] });
+    let max: number = CARRY.maxEvents;
+    for (;;) {
+      const { events } = left(tail);
+      const first = events[0];
+      const last = events.at(-1);
+      if (first === undefined || last === undefined) return 'next';
+      const gap = lastSentAt + CARRY.minGapMs - performance.now();
+      if (gap > 0) await wait(gap);
+      if (!mayRun()) return STOPPED;
+      lastSentAt = performance.now();
+      const batch = firstBatch(events, max, envelope);
+      const res = await api.events(sessionToken, { ...head, events: batch });
+
+      const inOrder = !res.ok && res.code === 'out_of_order';
+      if (res.ok || inOrder) {
+        const { ackSeq = -1, refusedSeqs = [] } = res.ok ? res.value : res;
+        // Progress: the edge has at least the first event of the batch.
+        if (ackSeq >= first.seq) {
+          failures = 0;
+          odd = 0;
+          for (const seq of refusedSeqs) refused.add(`${streamId}|${seq}`);
+          settled.set(streamId, ackSeq);
+          await keep(left(tail));
+          continue;
+        }
+        if (inOrder && ackSeq >= 0 && ackSeq + 1 < first.seq) {
+          // The edge misses events this device does not have: nothing after them can be taken.
+          await drop(streamId, 'gap', events.length);
+          return 'next';
+        }
+        odd += 1;
+        if (odd >= CARRY.maxOdd) return STOPPED;
+        await backOff();
+        continue;
+      }
+
+      if (res.code === 'bad_request' || res.code === 'too_large' || res.code === 'bad_media') {
+        // Nothing of the batch was stored. What comes before the event the edge refuses can still be delivered, so
+        // the batch gets smaller until that event stands alone; the stream cannot go past it.
+        if (batch.length > 1) {
+          max = Math.floor(batch.length / 2);
+          continue;
+        }
+        await drop(streamId, 'refused', events.length);
+        return 'next';
+      }
+      if (res.code === 'stream_closed' && res.streamId === streamId) {
+        await drop(streamId, 'closed', events.length);
+        return 'next';
+      }
+      if (res.code === 'suspended' && active === null) return 'over';
+      const changed =
+        res.code === 'suspended' ||
+        res.code === 'closed' ||
+        res.code === 'link_expired' ||
+        res.code === 'link_revoked' ||
+        (res.code === 'stream_closed' && res.streamId === active);
+      if (changed || res.code === 'stream_closed') {
+        odd += 1;
+        if (odd >= CARRY.maxOdd) return STOPPED;
+        return 'attach';
+      }
+      const again = await passes(res);
+      if (again === null) return STOPPED;
+      if (!again) {
+        return { kind: 'end', why: res.code === 'superseded' ? 'superseded' : 'invalid' };
+      }
+    }
+  };
+
+  let given = deps.attached;
+  for (;;) {
+    const here = given ?? (await attach());
+    given = null;
+    if ('kind' in here) return here;
+    if (!mayRun()) return STOPPED;
+    const { view, bufferKey } = here.answer;
+    const buffer = deps.buffer(view.sessionId);
+    const isSuspended = isSuspendedView(view);
+    if (!isSuspended && view.receipt !== undefined) {
+      await buffer.wipe();
+      return { kind: 'receipt', receipt: view.receipt };
+    }
+    // A suspended answer without a key: its window is over, or nothing was ever stored under one. Neither takes a new.
+    if (!isSuspended || bufferKey !== undefined) buffer.useKey(bufferKey);
+
+    work = merge(await buffer.stored(), work)
+      .map(left)
+      .filter((tail) => tail.events.length > 0);
+    if (!mayRun()) return STOPPED;
+    if (work.length === 0) {
+      if (isSuspended) return { kind: 'suspended', view };
+      const { offsetMs, sentAtMono } = here;
+      return { kind: 'live', view, offsetMs, sentAtMono, refused: refused.size };
+    }
+    if (!told) {
+      told = true;
+      deps.onCarrying?.();
+    }
+
+    const active = isSuspended ? null : view.streamId;
+    const drop = async (streamId: string, why: string, count: number) => {
+      settled.set(streamId, Infinity);
+      log.warn('candidate.carry_dropped', { why, count });
+      await buffer.dropStream(streamId);
+    };
+    const keep = (rest: StreamTail) =>
+      rest.events.length === 0 ? buffer.dropStream(rest.streamId) : buffer.sync(rest);
+    // A stream is never carried onto itself: the next attach makes it an older one.
+    const older = work.some((tail) => tail.streamId === active) ? [] : work;
+    for (const tail of older) {
+      const out = await carry(tail, active, drop, keep);
+      if (out === 'next') continue;
+      if (out === 'attach') break;
+      if (out !== 'over') return out;
+      for (const { streamId, events } of work.map(left)) {
+        if (events.length > 0) await drop(streamId, 'window', events.length);
+      }
+      break;
+    }
+    // Suspended: its view holds no answers, so it is not read again. Else attach for the text with the tails in it.
+    if (isSuspended && work.every((tail) => left(tail).events.length === 0)) {
+      return { kind: 'suspended', view };
+    }
+  }
+};

@@ -211,6 +211,17 @@ describe('storing and reading back', () => {
     expect(seqs(await two.stored())).toEqual([[S2, [1]]]);
   });
 
+  it('asks for writes that survive a power cut', async () => {
+    const buffer = open();
+    buffer.useKey(newRawKey());
+    await buffer.stored();
+    const transaction = vi.spyOn(IDBDatabase.prototype, 'transaction');
+    await buffer.sync({ streamId: S1, events: run(1, 1) });
+    expect(transaction.mock.calls.map((c) => c.slice(1))).toEqual([
+      ['readwrite', { durability: 'strict' }],
+    ]);
+  });
+
   it('drops one stream', async () => {
     const buffer = open();
     buffer.useKey(newRawKey());
@@ -329,6 +340,23 @@ describe('the caps (E26)', () => {
   });
 });
 
+describe('the caps with a second tab', () => {
+  it('hold for both together, though one tab does not know what the other stored since', async () => {
+    const buffer = open();
+    buffer.useKey(newRawKey());
+    await buffer.stored();
+    await buffer.sync({ streamId: S1, events: run(1, 1) });
+    await buffer.sync({ streamId: S2, events: run(1, 1) });
+    await edit('streams', (store) => {
+      const r = store.get([SESSION, S1]);
+      r.onsuccess = () => store.put({ ...(r.result as Row), bytes: BUFFER_CAP.bytes - 600 });
+    });
+    await buffer.sync({ streamId: S2, events: [typed(2), typed(3, 'x'.repeat(900)), typed(4)] });
+    expect(buffer.status()).toBe('full');
+    expect(seqs(await buffer.stored())[1]).toEqual([S2, [2]]);
+  });
+});
+
 describe('the end of a session', () => {
   it('wipes the store at the receipt and stores nothing afterwards', async () => {
     const buffer = open();
@@ -346,8 +374,9 @@ describe('the end of a session', () => {
     const buffer = open();
     buffer.useKey(key);
     await buffer.stored();
-    void buffer.sync({ streamId: S1, events: run(1, 2) });
+    const queued = buffer.sync({ streamId: S1, events: run(1, 2) });
     buffer.close();
+    await queued;
     await buffer.sync({ streamId: S1, events: run(1, 3) });
     const again = open();
     again.useKey(key);

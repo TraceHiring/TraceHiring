@@ -1,0 +1,900 @@
+// Recovery (A-7, A-13, W2-6 to W2-8; E2, E9, E19; the client half of AT-M3a-31) over a fake edge and the real buffer.
+import 'fake-indexeddb/auto';
+import type { ClientEvent, EventBatchReq } from '@trace/shared/contracts/candidate';
+import fc from 'fast-check';
+import { IDBFactory } from 'fake-indexeddb';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ApiFailure } from '../api';
+import { RECEIPT, SESSION_ID } from '../fixtures.test-helpers';
+import { log } from '../log';
+import { spliceOf } from '../test/splice';
+import { createFakeEdge, nonceOf, type FakeEdge } from './fake-edge.test-helpers';
+import { recover } from './recover';
+import { openBuffer } from './session-buffer';
+import type { Attached, Recovered, SessionBuffer, StreamTail } from './types';
+
+const MIN = 60_000;
+const START = Date.parse('2026-12-22T06:00:00.000Z');
+
+/** Storage and WebCrypto calls under way. They run in real time, so the fake clock stands still for them. */
+let busy = 0;
+const watchDevice = (): void => {
+  busy = 0;
+  for (const name of ['encrypt', 'decrypt', 'importKey'] as const) {
+    const real = crypto.subtle[name].bind(crypto.subtle) as (...args: unknown[]) => Promise<never>;
+    vi.spyOn(crypto.subtle, name).mockImplementation((...args: unknown[]) => {
+      busy += 1;
+      return real(...args).finally(() => (busy -= 1));
+    });
+  }
+  const transaction = Reflect.get(IDBDatabase.prototype, 'transaction') as (
+    ...args: unknown[]
+  ) => IDBTransaction;
+  vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementation(function (
+    this: IDBDatabase,
+    ...args: unknown[]
+  ) {
+    const tx = transaction.apply(this, args);
+    busy += 1;
+    for (const end of ['complete', 'abort']) tx.addEventListener(end, () => (busy -= 1));
+    return tx;
+  });
+};
+const idle = async (): Promise<void> => {
+  do {
+    for (let i = 0; i < 6; i += 1) await new Promise((r) => setImmediate(r));
+  } while (busy > 0);
+};
+
+/** Runs the fake clock until `work` settles. */
+const settle = async <T>(work: Promise<T>): Promise<T> => {
+  let over = false;
+  const mark = () => {
+    over = true;
+  };
+  work.then(mark, mark);
+  for (let k = 0; k < 100_000; k += 1) {
+    await idle();
+    if (over) return work;
+    await vi.advanceTimersByTimeAsync(50);
+  }
+  throw new Error('never settled');
+};
+
+/** One loaded page of the app: its stream, a list of unacknowledged events, and the device's buffer. */
+class Page {
+  streamId = '';
+  events: ClientEvent[] = [];
+  acked = 0;
+  seq = 0;
+  text = '';
+  choice: string | null = null;
+  tMaxAcked = 0;
+  readonly origin = performance.now();
+  buffer: SessionBuffer;
+
+  constructor(
+    readonly edge: FakeEdge,
+    readonly token = edge.token(),
+  ) {
+    this.buffer = openBuffer({ api: edge.api, sessionToken: token, sessionId: SESSION_ID });
+  }
+
+  now(): number {
+    return performance.now() - this.origin;
+  }
+
+  recover(over: Partial<Parameters<typeof recover>[0]> = {}): Promise<Recovered> {
+    return recover({
+      api: this.edge.api,
+      sessionToken: this.token,
+      attached: null,
+      buffer: () => this.buffer,
+      memory: this.events.length === 0 ? [] : [{ streamId: this.streamId, events: this.events }],
+      mayRun: () => true,
+      ...over,
+    });
+  }
+
+  /** Shows a live view and opens its stream, first event a heartbeat (W2-13). */
+  open(got: Recovered): void {
+    if (got.kind !== 'live') throw new Error(`not live: ${got.kind}`);
+    this.streamId = got.view.streamId;
+    this.events = [];
+    this.acked = 0;
+    this.seq = 0;
+    this.tMaxAcked = got.sentAtMono - this.origin;
+    this.text = '';
+    this.choice = null;
+    for (const a of got.view.answers) {
+      if ('text' in a) this.text = a.text;
+      else this.choice = a.choice;
+    }
+    this.push({ kind: 'heartbeat' });
+  }
+
+  push(body: Record<string, unknown>): void {
+    this.seq += 1;
+    this.events = [
+      ...this.events,
+      { seq: this.seq, t: Math.round(this.now()), ...body } as ClientEvent,
+    ];
+    void this.buffer.sync({ streamId: this.streamId, events: this.events });
+  }
+
+  type(next: string): void {
+    this.push({ kind: 'answer.text', item: 2, ...spliceOf(this.text, next), n: nonceOf(2) });
+    this.text = next;
+  }
+
+  choose(option: string | null): void {
+    this.push({ kind: 'answer.choice', item: 1, option, n: nonceOf(1) });
+    this.choice = option;
+  }
+
+  /** One batch as the outbox sends it. */
+  async send(): Promise<'ok' | ApiFailure['code']> {
+    const events = this.events.slice(0, 100);
+    if (events.length === 0) return 'ok';
+    const res = await this.edge.api.events(this.token, { streamId: this.streamId, events });
+    if (!res.ok) return res.code;
+    this.acked = res.value.ackSeq;
+    this.tMaxAcked = Math.max(this.tMaxAcked, events.at(-1)?.t ?? 0);
+    this.events = this.events.filter((e) => e.seq > this.acked);
+    void this.buffer.sync({ streamId: this.streamId, events: this.events });
+    return 'ok';
+  }
+
+  paused(): boolean {
+    return this.now() > this.tMaxAcked + 2 * MIN;
+  }
+
+  /** The page dies: what was typed and stored stays on the device. */
+  async kill(): Promise<void> {
+    await settle(this.buffer.stored());
+    this.buffer.close();
+  }
+}
+
+const firstPage = async (edge: FakeEdge): Promise<Page> => {
+  const page = new Page(edge);
+  page.open(await settle(page.recover()));
+  await settle(page.buffer.stored());
+  return page;
+};
+
+const carries = (edge: FakeEdge) =>
+  edge.calls.flatMap((c) =>
+    c.route === 'events' && c.body.origin !== undefined ? [{ at: c.at, body: c.body }] : [],
+  );
+const routes = (edge: FakeEdge) => edge.calls.map((c) => c.route);
+const streamsOf = (edge: FakeEdge) => carries(edge).map((c) => c.body.origin?.streamId);
+const pass = async (ms: number): Promise<void> => {
+  await idle();
+  await vi.advanceTimersByTimeAsync(ms);
+};
+
+beforeEach(() => {
+  globalThis.indexedDB = new IDBFactory();
+  vi.useFakeTimers({
+    toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'],
+    now: START,
+  });
+  watchDevice();
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+describe('nothing to carry', () => {
+  it('attaches once and gives that view with its clock and send time', async () => {
+    const edge = createFakeEdge();
+    const page = new Page(edge);
+    await pass(500);
+    const onCarrying = vi.fn();
+    const got = await settle(page.recover({ onCarrying }));
+    expect(got).toMatchObject({ kind: 'live', refused: 0, sentAtMono: 500, offsetMs: 0 });
+    expect(routes(edge).filter((r) => r === 'attach')).toHaveLength(1);
+    expect(onCarrying).not.toHaveBeenCalled();
+  });
+
+  it('uses the attach the caller made', async () => {
+    const edge = createFakeEdge();
+    const res = await edge.api.attach(edge.token());
+    if (!res.ok) throw new Error('attach');
+    const attached: Attached = { answer: res.value, offsetMs: 41, sentAtMono: 7 };
+    const got = await settle(new Page(edge).recover({ attached }));
+    expect(got).toMatchObject({ kind: 'live', offsetMs: 41, sentAtMono: 7 });
+    expect(routes(edge).filter((r) => r === 'attach')).toHaveLength(1);
+  });
+
+  it('gives the buffer the key of the answer, or lets it post its own', async () => {
+    const edge = createFakeEdge();
+    const page = await firstPage(edge);
+    expect(edge.key()).toBeDefined();
+    expect(page.buffer.status()).toBe('saving');
+    const second = new Page(edge);
+    await settle(second.recover());
+    expect(second.buffer.status()).toBe('saving');
+    expect(routes(edge).filter((r) => r === 'bufferKey')).toHaveLength(1);
+  });
+});
+
+describe('carrying (W2-8)', () => {
+  it('after a reload: attach, carry, attach, and the view holds what was typed', async () => {
+    const edge = createFakeEdge();
+    const page = await firstPage(edge);
+    page.type('first words');
+    expect(await page.send()).toBe('ok');
+    edge.offline = true;
+    page.type('first words and more');
+    page.choose('b');
+    await page.kill();
+    edge.offline = false;
+    edge.calls.length = 0;
+
+    const again = new Page(edge);
+    const onCarrying = vi.fn();
+    const got = await settle(again.recover({ onCarrying }));
+    expect(routes(edge)).toEqual(['attach', 'events', 'attach']);
+    expect(onCarrying).toHaveBeenCalledTimes(1);
+    const carry = carries(edge)[0]?.body;
+    expect(carry?.origin).toEqual({ streamId: page.streamId });
+    expect(carry?.streamId).not.toBe(page.streamId);
+    again.open(got);
+    expect(again.text).toBe('first words and more');
+    expect(again.choice).toBe('b');
+    expect((await settle(again.buffer.stored())).map((t) => t.streamId)).not.toContain(
+      page.streamId,
+    );
+  });
+
+  it('after a new login on the same device', async () => {
+    const edge = createFakeEdge();
+    const page = await firstPage(edge);
+    page.type('typed before the power cut');
+    await page.kill();
+    await pass(10 * MIN);
+    const start = edge.start();
+    if (!('view' in start)) throw new Error('start');
+    const again = new Page(edge, start.sessionToken);
+    const attached: Attached = {
+      answer: {
+        view: start.view,
+        ...(start.bufferKey === undefined ? {} : { bufferKey: start.bufferKey }),
+      },
+      offsetMs: 0,
+      sentAtMono: performance.now(),
+    };
+    again.open(await settle(again.recover({ attached })));
+    expect(again.text).toBe('typed before the power cut');
+  });
+
+  it('on the open page: carries memory even if the device stored nothing', async () => {
+    const edge = createFakeEdge();
+    vi.stubGlobal('indexedDB', undefined);
+    try {
+      const page = new Page(edge);
+      page.open(await settle(page.recover()));
+      await page.send();
+      edge.offline = true;
+      page.type('only in memory');
+      await pass(20 * MIN);
+      edge.offline = false;
+      expect(await page.send()).toBe('stream_closed');
+      page.open(await settle(page.recover()));
+      expect(page.text).toBe('only in memory');
+      expect(edge.credited()).toMatchObject({ creditedResumes: 1 });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('lets memory win over an older stored copy of the same stream', async () => {
+    const edge = createFakeEdge();
+    const page = await firstPage(edge);
+    page.type('abc');
+    await settle(page.buffer.stored());
+    const stale = await settle(page.buffer.stored());
+    page.type('abcdef');
+    const memory: StreamTail[] = [{ streamId: page.streamId, events: page.events }];
+    const buffer: SessionBuffer = { ...page.buffer, stored: () => Promise.resolve(stale) };
+    page.open(await settle(page.recover({ memory, buffer: () => buffer })));
+    expect(page.text).toBe('abcdef');
+  });
+
+  it('two older streams go oldest first', async () => {
+    const edge = createFakeEdge();
+    const one = await firstPage(edge);
+    one.type('one');
+    await one.kill();
+    // A second page that attached but died before it could carry anything.
+    const res = await edge.api.attach(edge.token());
+    if (!res.ok || res.value.view.state === 'suspended_awaiting_reschedule') throw new Error('x');
+    const two = new Page(edge);
+    two.buffer.useKey(res.value.bufferKey);
+    two.open({ kind: 'live', view: res.value.view, offsetMs: 0, sentAtMono: 0, refused: 0 });
+    two.choose('a');
+    await two.kill();
+    edge.calls.length = 0;
+    const three = new Page(edge);
+    three.open(await settle(three.recover()));
+    expect(streamsOf(edge)).toEqual([one.streamId, two.streamId]);
+    expect([three.text, three.choice]).toEqual(['one', 'a']);
+  });
+
+  it('puts a stream that is only in memory in its place among the stored ones', async () => {
+    const edge = createFakeEdge();
+    const ids: string[] = [];
+    for (let k = 0; k < 4; k += 1) {
+      const res = await edge.api.attach(edge.token());
+      if (!res.ok || res.value.view.state === 'suspended_awaiting_reschedule') throw new Error('x');
+      ids.push(res.value.view.streamId);
+    }
+    const [a = '', b = '', c = '', d = ''] = ids;
+    const beat = (streamId: string): StreamTail => ({
+      streamId,
+      events: [{ seq: 1, t: 1, kind: 'heartbeat' }],
+    });
+    const page = new Page(edge);
+    const buffer: SessionBuffer = {
+      ...page.buffer,
+      stored: () => Promise.resolve([beat(a), beat(c)]),
+    };
+    let first = true;
+    await settle(
+      page.recover({
+        memory: [beat(b), beat(c), beat(d)],
+        buffer: () => ({
+          ...buffer,
+          stored: () => (first ? ((first = false), buffer.stored()) : Promise.resolve([])),
+        }),
+      }),
+    );
+    expect(streamsOf(edge)).toEqual([a, b, c, d]);
+  });
+
+  it('sends at most 100 events and 60 kB a batch, and at most 4 batches a second', async () => {
+    const edge = createFakeEdge();
+    const page = await firstPage(edge);
+    for (let k = 0; k < 350; k += 1) page.type(`${page.text}w`);
+    for (let k = 0; k < 6; k += 1) page.choose(k % 2 === 0 ? 'a' : 'b');
+    page.type(page.text + 'é'.repeat(4_000));
+    for (let k = 0; k < 12; k += 1) page.type(k % 2 === 0 ? 'x'.repeat(9_000) : 'y');
+    const text = page.text;
+    edge.calls.length = 0;
+    page.open(await settle(page.recover()));
+    expect(page.text).toBe(text);
+    const sent = carries(edge);
+    expect(sent.length).toBeGreaterThanOrEqual(5);
+    for (const { body } of sent) {
+      expect(body.events.length).toBeLessThanOrEqual(100);
+      expect(new TextEncoder().encode(JSON.stringify(body)).length).toBeLessThanOrEqual(60_000);
+    }
+    for (const { at } of sent) {
+      expect(sent.filter((o) => o.at >= at && o.at < at + 1_000).length).toBeLessThanOrEqual(4);
+    }
+  });
+
+  it('counts the edits the edge acknowledged but did not apply, once each', async () => {
+    const edge = createFakeEdge();
+    const page = await firstPage(edge);
+    page.type('kept');
+    await page.send();
+    edge.offline = true;
+    await pass(60_000);
+    page.type('kept, in time');
+    await pass(3 * MIN);
+    page.type('kept, in time, too late');
+    edge.offline = false;
+    expect(await page.send()).toBe('stream_closed');
+    edge.faults.push('lost_request'); // the attach
+    const work = page.recover();
+    edge.onCall = (c) => {
+      if (c.route === 'events' && edge.counts().pausedEdits === 0) edge.faults.push('lost_answer');
+    };
+    const got = await settle(work);
+    expect(got).toMatchObject({ kind: 'live', refused: 1 });
+    expect(edge.text()).toBe('kept, in time');
+    expect(edge.counts().pausedEdits).toBe(1);
+  });
+});
+
+describe('a tail that names the stream just attached', () => {
+  it('is carried after one more attach, never onto itself', async () => {
+    const edge = createFakeEdge();
+    const res = await edge.api.attach(edge.token());
+    if (!res.ok || res.value.view.state === 'suspended_awaiting_reschedule') throw new Error('x');
+    const page = new Page(edge);
+    const memory: StreamTail[] = [
+      {
+        streamId: res.value.view.streamId,
+        events: [{ seq: 1, t: 1, kind: 'answer.choice', item: 1, option: 'a', n: nonceOf(1) }],
+      },
+    ];
+    const attached: Attached = { answer: res.value, offsetMs: 0, sentAtMono: 0 };
+    page.open(await settle(page.recover({ memory, attached })));
+    expect(page.choice).toBe('a');
+    expect(routes(edge).filter((x) => x !== 'bufferKey')).toEqual([
+      'attach',
+      'attach',
+      'events',
+      'attach',
+    ]);
+  });
+});
+
+describe('the answers to a carry', () => {
+  /** A page with three unacknowledged edits that died; the edge's calls start empty. */
+  const dead = async (edge: FakeEdge): Promise<Page> => {
+    const page = await firstPage(edge);
+    await page.send();
+    page.type('a');
+    page.type('ab');
+    page.type('abc');
+    await page.kill();
+    edge.calls.length = 0;
+    return page;
+  };
+
+  it('a lost answer: the same events again, and no edit is applied twice (E9)', async () => {
+    const edge = createFakeEdge();
+    await dead(edge);
+    let lost = 0;
+    edge.onCall = (c) => {
+      if (c.route === 'events' && lost++ < 2) edge.faults.push('lost_answer');
+    };
+    const page = new Page(edge);
+    page.open(await settle(page.recover()));
+    expect(page.text).toBe('abc');
+    expect(edge.applied()).toHaveLength(3);
+    const bodies = carries(edge).map((c) => c.body.events);
+    expect(bodies).toHaveLength(3);
+    expect(bodies[1]).toEqual(bodies[0]);
+  });
+
+  it('out_of_order: goes on from ackSeq + 1', async () => {
+    const edge = createFakeEdge();
+    const old = await dead(edge);
+    // The edge already has 2; its answer was lost. The device still holds 2 to 4.
+    const got = await edge.api.attach(edge.token());
+    if (!got.ok || got.value.view.state === 'suspended_awaiting_reschedule') throw new Error('x');
+    const page = new Page(edge);
+    edge.faults.push('lost_answer');
+    edge.onCall = (c) => {
+      if (c.route === 'events' && carries(edge).length === 2) {
+        edge.faults.push({ ok: false, code: 'out_of_order', status: 409, ackSeq: 2 });
+        edge.onCall = undefined;
+      }
+    };
+    const events = (await settle(old.buffer.stored()))[0]?.events ?? [];
+    await edge.api.events(edge.token(), {
+      streamId: edge.activeStream() ?? '',
+      origin: { streamId: old.streamId },
+      events: events.slice(0, 1),
+    } as EventBatchReq);
+    page.open(await settle(page.recover()));
+    expect(page.text).toBe('abc');
+    expect(edge.applied()).toHaveLength(3);
+    expect(
+      carries(edge)
+        .at(-1)
+        ?.body.events.map((e) => e.seq),
+    ).toEqual([3, 4]);
+  });
+
+  it('out_of_order with a hole the device cannot fill: drops that stream and goes on with the next', async () => {
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
+    const edge = createFakeEdge();
+    const old = await dead(edge);
+    const res = await edge.api.attach(edge.token());
+    if (!res.ok || res.value.view.state === 'suspended_awaiting_reschedule') throw new Error('x');
+    const other = res.value.view.streamId;
+    const page = new Page(edge);
+    const memory: StreamTail[] = [
+      { streamId: old.streamId, events: [{ seq: 9, t: 9, kind: 'heartbeat' }] },
+      { streamId: other, events: [{ seq: 1, t: 1, kind: 'heartbeat' }] },
+    ];
+    expect(await settle(page.recover({ memory }))).toMatchObject({ kind: 'live' });
+    expect(streamsOf(edge)).toEqual([old.streamId, other]);
+    expect(await settle(page.buffer.stored())).toEqual([]);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('stream_closed naming the origin: drops it for good, without a second try', async () => {
+    const edge = createFakeEdge();
+    const old = await dead(edge);
+    await pass(10 * MIN);
+    await edge.api.attach(edge.token()); // the outage ends here: `old` is retired, its window 15 min
+    for (let k = 0; k < 16; k += 1) {
+      await pass(MIN);
+      await edge.api.attach(edge.token());
+    }
+    edge.calls.length = 0;
+    const page = new Page(edge);
+    expect(await settle(page.recover())).toMatchObject({ kind: 'live' });
+    expect(streamsOf(edge)).toEqual([old.streamId]);
+    expect(await settle(page.buffer.stored())).toEqual([]);
+    edge.calls.length = 0;
+    await settle(new Page(edge).recover());
+    expect(carries(edge)).toEqual([]);
+  });
+
+  it('stream_closed naming the active stream (an outage during the carry): attaches again and carries the same', async () => {
+    const edge = createFakeEdge();
+    await dead(edge);
+    let cut = false;
+    edge.onCall = (c) => {
+      if (c.route !== 'events' || cut) return;
+      cut = true;
+      edge.offline = true;
+      setTimeout(() => (edge.offline = false), 5 * MIN);
+    };
+    const page = new Page(edge);
+    page.open(await settle(page.recover()));
+    expect(page.text).toBe('abc');
+    expect(routes(edge).filter((r) => r === 'attach')).toHaveLength(3);
+    expect(edge.credited().creditedResumes).toBe(1);
+    const actives = new Set(carries(edge).map((c) => c.body.streamId));
+    expect(actives.size).toBe(2);
+  });
+
+  it('suspended during the carry: attaches again and carries it as a tail (W2-7)', async () => {
+    const edge = createFakeEdge();
+    const old = await dead(edge);
+    let cut = false;
+    edge.onCall = (c) => {
+      if (c.route !== 'events' || cut) return;
+      cut = true;
+      edge.offline = true;
+      setTimeout(() => (edge.offline = false), 35 * MIN);
+    };
+    const got = await settle(new Page(edge).recover());
+    expect(got).toMatchObject({
+      kind: 'suspended',
+      view: { state: 'suspended_awaiting_reschedule' },
+    });
+    expect(edge.text()).toBe('abc');
+    expect(carries(edge).at(-1)?.body.streamId).toBe(old.streamId);
+  });
+
+  it('superseded: says so and deletes nothing', async () => {
+    const edge = createFakeEdge();
+    const old = await dead(edge);
+    const page = new Page(edge);
+    edge.onCall = (c) => {
+      if (c.route === 'events') {
+        edge.onCall = undefined;
+        void edge.api.attach(edge.token()); // another tab
+      }
+    };
+    expect(await settle(page.recover())).toEqual({ kind: 'end', why: 'superseded' });
+    expect((await settle(page.buffer.stored())).map((t) => t.streamId)).toEqual([old.streamId]);
+  });
+
+  it('closed: reads the receipt through attach and wipes the store', async () => {
+    const edge = createFakeEdge({ durationMs: 10 * MIN });
+    await dead(edge);
+    const page = new Page(edge);
+    edge.onCall = (c) => {
+      if (c.route !== 'events') return;
+      edge.onCall = undefined;
+      vi.setSystemTime(START + 11 * MIN + 1);
+    };
+    // Contacts go on until the deadline, so this is no outage.
+    for (let k = 0; k < 9; k += 1) {
+      await pass(MIN);
+      await edge.api.attach(edge.token());
+    }
+    expect(await settle(page.recover())).toEqual({ kind: 'receipt', receipt: RECEIPT });
+    expect(await settle(page.buffer.stored())).toEqual([]);
+    const other = openBuffer({ api: edge.api, sessionToken: 'x', sessionId: SESSION_ID });
+    other.useKey('A'.repeat(43));
+    expect(await settle(other.stored())).toEqual([]);
+  });
+
+  it('429: waits Retry-After, on a carry and on an attach', async () => {
+    const edge = createFakeEdge();
+    await dead(edge);
+    const wait: ApiFailure = {
+      ok: false,
+      code: 'rate_limited',
+      status: 429,
+      retryAfterSeconds: 20,
+    };
+    const page = new Page(edge);
+    edge.faults.push(wait);
+    let once = false;
+    edge.onCall = (c) => {
+      if (c.route === 'events' && !once) {
+        once = true;
+        edge.faults.push(wait);
+      }
+    };
+    page.open(await settle(page.recover()));
+    expect(page.text).toBe('abc');
+    const at = edge.calls.filter((c) => c.route !== 'bufferKey').map((c) => c.at);
+    expect((at[1] ?? 0) - (at[0] ?? 0)).toBeGreaterThanOrEqual(20_000);
+    expect((at[3] ?? 0) - (at[2] ?? 0)).toBeGreaterThanOrEqual(20_000);
+    expect(at).toHaveLength(5);
+  });
+
+  it('waits out the attach limit of the edge', async () => {
+    const edge = createFakeEdge();
+    await dead(edge);
+    for (let k = 0; k < 6; k += 1) await edge.api.attach(edge.token());
+    const page = new Page(edge);
+    page.open(await settle(page.recover()));
+    expect(page.text).toBe('abc');
+  });
+
+  it('503 and an unknown answer: backs off and goes on', async () => {
+    const edge = createFakeEdge();
+    await dead(edge);
+    edge.faults.push(
+      { ok: false, code: 'unavailable', status: 503 },
+      { ok: false, code: 'unexpected', status: 502 },
+    );
+    const page = new Page(edge);
+    page.open(await settle(page.recover()));
+    expect(page.text).toBe('abc');
+    const at = edge.calls.map((c) => c.at);
+    expect((at[1] ?? 0) - (at[0] ?? 0)).toBeGreaterThanOrEqual(1_000);
+    expect((at[2] ?? 0) - (at[1] ?? 0)).toBeGreaterThanOrEqual(2_000);
+  });
+
+  it('400: delivers what comes before the bad event, drops the rest of that stream, logs a count only', async () => {
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
+    const edge = createFakeEdge();
+    const page = await firstPage(edge);
+    for (let k = 0; k < 40; k += 1) page.type(`${page.text}w`);
+    page.push({ kind: 'answer.text', item: 2, p: 5_000, d: 0, i: 'SECRETWORDS', n: nonceOf(2) });
+    for (let k = 0; k < 40; k += 1) page.push({ kind: 'heartbeat' });
+    const old = page.streamId;
+    page.open(await settle(page.recover()));
+    expect(page.text).toBe('w'.repeat(40));
+    expect(edge.applied()).toHaveLength(40);
+    expect((await settle(page.buffer.stored())).map((t) => t.streamId)).not.toContain(old);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]).toEqual(['candidate.carry_dropped', { why: 'refused', count: 41 }]);
+  });
+
+  it('a token that no longer counts: ends as invalid and keeps the store', async () => {
+    const edge = createFakeEdge();
+    const old = await dead(edge);
+    const page = new Page(edge);
+    edge.onCall = (c) => {
+      if (c.route === 'events') edge.faults.push({ ok: false, code: 'token_expired', status: 401 });
+    };
+    expect(await settle(page.recover())).toEqual({ kind: 'end', why: 'invalid' });
+    expect((await settle(page.buffer.stored())).map((t) => t.streamId)).toEqual([old.streamId]);
+    expect(await settle(new Page(edge, 'a.b.c').recover())).toEqual({
+      kind: 'end',
+      why: 'invalid',
+    });
+  });
+
+  it('an edge that makes no sense for long ends as network, with the store kept', async () => {
+    const edge = createFakeEdge();
+    const old = await dead(edge);
+    const page = new Page(edge);
+    edge.onCall = (c) => {
+      if (c.route === 'events')
+        edge.faults.push({ ok: false, code: 'out_of_order', status: 409, ackSeq: 1 });
+    };
+    expect(await settle(page.recover())).toEqual({ kind: 'end', why: 'network' });
+    expect((await settle(page.buffer.stored())).map((t) => t.streamId)).toEqual([old.streamId]);
+  });
+});
+
+describe('a suspended session', () => {
+  it('a new login inside the window: the tail goes first, naming its own stream (E19)', async () => {
+    const edge = createFakeEdge();
+    const page = await firstPage(edge);
+    page.type('before the long cut');
+    await page.kill();
+    await pass(40 * MIN);
+    const start = edge.start();
+    if (!('tail' in start) || start.tail === null) throw new Error('no tail grant');
+    const again = new Page(edge, start.tail.sessionToken);
+    const got = await settle(again.recover());
+    expect(got.kind).toBe('suspended');
+    expect(edge.text()).toBe('before the long cut');
+    const sent = carries(edge)[0]?.body;
+    expect(sent?.streamId).toBe(page.streamId);
+    expect(sent?.origin).toEqual({ streamId: page.streamId });
+    expect(await settle(again.buffer.stored())).toEqual([]);
+  });
+
+  it('after the window: drops what cannot be delivered and posts no key', async () => {
+    const edge = createFakeEdge();
+    const page = await firstPage(edge);
+    page.type('too late');
+    await pass(50 * MIN);
+    edge.calls.length = 0;
+    const got = await settle(page.recover());
+    expect(got.kind).toBe('suspended');
+    expect(carries(edge)).toHaveLength(1);
+    expect(edge.text()).toBe('');
+    expect(await settle(page.buffer.stored())).toEqual([]);
+    expect(routes(edge)).not.toContain('bufferKey');
+    // Nor does a page loaded afterwards, whose answer carries no key any more.
+    expect((await settle(new Page(edge).recover())).kind).toBe('suspended');
+    expect(routes(edge)).not.toContain('bufferKey');
+  });
+});
+
+describe('leaving', () => {
+  it('stops when the screen is gone, without deleting anything', async () => {
+    const edge = createFakeEdge();
+    const page = await firstPage(edge);
+    page.type('kept');
+    edge.offline = true;
+    let here = true;
+    const work = page.recover({ mayRun: () => here });
+    await pass(5_000);
+    here = false;
+    expect(await settle(work)).toEqual({ kind: 'end', why: 'network' });
+    const sent = edge.calls.length;
+    await pass(MIN);
+    expect(edge.calls).toHaveLength(sent);
+    expect((await settle(page.buffer.stored())).map((t) => t.streamId)).toEqual([page.streamId]);
+  });
+});
+
+// ---- Property: whatever is lost on the way, the edge ends with what was typed ---------------------------------------
+
+type Step =
+  | { do: 'type'; at: number; cut: number; add: string }
+  | { do: 'choose'; option: 'a' | 'b' | null }
+  | { do: 'wait'; ms: number }
+  | { do: 'send'; fault: 'none' | 'lost_request' | 'lost_answer' }
+  | { do: 'outage'; ms: number; reload: boolean; faults: ('lost_request' | 'lost_answer')[] }
+  /** `dies`: the page dies again after that many requests of its recovery. */
+  | { do: 'reload'; faults: ('lost_request' | 'lost_answer')[]; dies: number | null };
+
+const lost = fc.constantFrom<'lost_request' | 'lost_answer'>('lost_request', 'lost_answer');
+const step: fc.Arbitrary<Step> = fc.oneof(
+  {
+    weight: 8,
+    arbitrary: fc.record({
+      do: fc.constant('type' as const),
+      at: fc.nat(1_000),
+      cut: fc.nat(6),
+      add: fc.string({ unit: fc.constantFrom('a', 'b', ' ', 'é', 'क', '\u{1F600}'), maxLength: 6 }),
+    }),
+  },
+  {
+    weight: 1,
+    arbitrary: fc.record({
+      do: fc.constant('choose' as const),
+      option: fc.constantFrom('a' as const, 'b' as const, null),
+    }),
+  },
+  {
+    weight: 3,
+    arbitrary: fc.record({
+      do: fc.constant('wait' as const),
+      ms: fc.integer({ min: 1, max: 9_000 }),
+    }),
+  },
+  {
+    weight: 4,
+    arbitrary: fc.record({
+      do: fc.constant('send' as const),
+      fault: fc.constantFrom('none' as const, 'lost_request' as const, 'lost_answer' as const),
+    }),
+  },
+  {
+    weight: 2,
+    arbitrary: fc.record({
+      do: fc.constant('outage' as const),
+      ms: fc.oneof(
+        fc.integer({ min: 1_000, max: 119_000 }),
+        fc.integer({ min: 121_000, max: 40 * MIN }),
+      ),
+      reload: fc.boolean(),
+      faults: fc.array(lost, { maxLength: 4 }),
+    }),
+  },
+  {
+    weight: 1,
+    arbitrary: fc.record({
+      do: fc.constant('reload' as const),
+      faults: fc.array(lost, { maxLength: 4 }),
+      dies: fc.option(fc.integer({ min: 1, max: 5 })),
+    }),
+  },
+);
+
+describe('property', () => {
+  it('the final text equals the typed text over random edits, lost answers, outages and reloads', async () => {
+    const seen = { live: 0, suspended: 0, carried: 0, died: 0 };
+    await fc.assert(
+      fc.asyncProperty(fc.array(step, { minLength: 4, maxLength: 30 }), async (steps) => {
+        globalThis.indexedDB = new IDBFactory();
+        const edge = createFakeEdge({ durationMs: 10 * 60 * MIN });
+        let page = await firstPage(edge);
+        let typed = '';
+        let chosen: string | null = null;
+
+        /** Recovers as the app does; false once the session is suspended. */
+        const back = async (
+          reload: boolean,
+          faults: ('lost_request' | 'lost_answer')[],
+          dies: number | null = null,
+        ) => {
+          if (reload) {
+            await page.kill();
+            page = new Page(edge);
+          }
+          edge.faults.push(...faults);
+          const before = carries(edge).length;
+          if (dies !== null) {
+            const until = edge.calls.length + dies;
+            await settle(page.recover({ mayRun: () => edge.calls.length < until }));
+            await page.kill();
+            page = new Page(edge);
+            seen.died += 1;
+          }
+          const got = await settle(page.recover());
+          edge.faults.length = 0;
+          if (carries(edge).length > before) seen.carried += 1;
+          expect(got.kind === 'live' || got.kind === 'suspended').toBe(true);
+          if (got.kind !== 'live') return false;
+          expect(got.refused).toBe(0);
+          page.open(got);
+          expect([page.text, page.choice]).toEqual([typed, chosen]);
+          return true;
+        };
+        const edit = (s: Extract<Step, { do: 'type' }>) => {
+          const units = Array.from(typed);
+          const at = s.at % (units.length + 1);
+          units.splice(at, s.cut, ...Array.from(s.add));
+          const next = units.join('');
+          if (next === typed) return;
+          page.type(next);
+          typed = next;
+        };
+
+        let running = true;
+        for (const s of steps) {
+          if (!running) break;
+          if (s.do === 'type') {
+            if (!page.paused()) edit(s);
+          } else if (s.do === 'choose') {
+            if (!page.paused()) {
+              page.choose(s.option);
+              chosen = s.option;
+            }
+          } else if (s.do === 'wait') await pass(s.ms);
+          else if (s.do === 'send') {
+            if (s.fault !== 'none') edge.faults.push(s.fault);
+            const code = await page.send();
+            edge.faults.length = 0;
+            if (code === 'stream_closed' || code === 'suspended') running = await back(false, []);
+            else expect(['ok', 'network']).toContain(code);
+          } else if (s.do === 'outage') {
+            // Typing goes on for the first seconds of it, as on the open page.
+            await pass(Math.min(s.ms, 5_000));
+            if (!page.paused()) edit({ do: 'type', at: 3, cut: 1, add: 'क!' });
+            await pass(Math.max(0, s.ms - 5_000));
+            running = await back(s.reload, s.faults);
+          } else running = await back(true, s.faults, s.dies);
+        }
+        if (running) running = await back(true, []);
+        seen[running ? 'live' : 'suspended'] += 1;
+        expect(edge.text()).toBe(typed);
+        expect(edge.choice()).toBe(chosen);
+        expect(edge.counts()).toEqual({ pausedEdits: 0, regressions: 0, nonces: 0 });
+      }),
+      { numRuns: 60 },
+    );
+    // The run really carried tails, on running and on suspended sessions.
+    expect(seen.carried).toBeGreaterThan(20);
+    expect(seen.died).toBeGreaterThan(5);
+    expect(seen.live).toBeGreaterThan(5);
+    expect(seen.suspended).toBeGreaterThan(5);
+  }, 120_000);
+});
