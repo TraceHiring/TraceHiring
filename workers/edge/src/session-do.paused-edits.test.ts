@@ -15,6 +15,7 @@ import {
   heartbeat,
   paste,
   serveCore,
+  SHORT,
   startCore,
   text,
   WRITTEN,
@@ -177,6 +178,125 @@ describe('stream retirement (A-7)', () => {
     expect(out).toMatchObject({ ok: true, ackSeq: 5 });
     expect(out).not.toHaveProperty('refusedSeqs');
     expect(await viewText(h, WRITTEN)).toBe('abcdef');
+  });
+});
+
+/**
+ * A stream that never had an event acknowledged: started, served, then a 20-minute outage ended by an attach.
+ */
+const emptyStream = async () => {
+  const h = await coreHarness();
+  const { view } = await startCore(h);
+  await serveCore(h, [WRITTEN]);
+  h.clock.ms += 20 * MIN;
+  const attached = await h.core.attach(AUTH);
+  if (!attached.ok || attached.kind !== 'live') throw new Error('attach refused');
+  const fresh = attached.view.streamId;
+  const carry = (batch: Parameters<CoreHarness['core']['events']>[1]['events']) =>
+    h.core.events(AUTH, { streamId: fresh, origin: { streamId: view.streamId }, events: batch });
+  return { h, empty: view.streamId, fresh, carry };
+};
+const frozenEdge = (h: CoreHarness, streamId: string) =>
+  h.kv.get<{ tMaxAcked?: number }>(`stream:${streamId}`)?.tMaxAcked;
+
+describe('a retired stream with nothing acknowledged (A-7: no tMaxAcked to anchor the edge on)', () => {
+  it('takes the first carried stamp as its anchor: edits inside the edge kept, past it refused and counted', async () => {
+    const { h, empty, carry } = await emptyStream();
+    expect(frozenEdge(h, empty)).toBeUndefined();
+    const out = await carry([
+      text(1, WRITTEN, 0, 0, 'a', 4_000),
+      text(2, WRITTEN, 1, 0, 'b', 4_000 + EDGE_AFTER),
+      text(3, WRITTEN, 2, 0, 'X', 4_000 + EDGE_AFTER + 1),
+      heartbeat(4, 4_000 + EDGE_AFTER + 2),
+      text(5, WRITTEN, 2, 0, 'Y', 4_000 + 19 * MIN),
+    ]);
+    expect(out).toMatchObject({ ok: true, ackSeq: 5, ackStreamId: empty, refusedSeqs: [3, 5] });
+    expect(conn(h).pausedEditRefusals).toBe(2);
+    expect(h.kv.get<{ text: string }>(`ans:${WRITTEN}`)?.text).toBe('ab');
+    expect(frozenEdge(h, empty)).toBe(4_000);
+  });
+
+  it('freezes the anchor at the first carry: a later batch or a resend cannot move the edge', async () => {
+    const { h, empty, carry } = await emptyStream();
+    expect(await carry([heartbeat(1, 1_000)])).toMatchObject({ ok: true, ackSeq: 1 });
+    h.clock.ms += S;
+    // Heartbeats walk the client stamp forward; the edge stays where the first carried event put it.
+    expect(
+      await carry([heartbeat(2, 100_000), text(3, WRITTEN, 0, 0, 'k', 1_000 + EDGE_AFTER)]),
+    ).toMatchObject({ ok: true, ackSeq: 3 });
+    h.clock.ms += S;
+    const late = [text(4, WRITTEN, 1, 0, 'X', 1_000 + EDGE_AFTER + 1)];
+    expect(await carry(late)).toMatchObject({ ok: true, ackSeq: 4, refusedSeqs: [4] });
+    // The resend of the refused edit (its ack was lost) is reported again and counted once.
+    h.clock.ms += S;
+    expect(await carry([heartbeat(1, 1_000), ...late])).toMatchObject({
+      ok: true,
+      ackSeq: 4,
+      refusedSeqs: [4],
+    });
+    expect(conn(h).pausedEditRefusals).toBe(1);
+    expect(frozenEdge(h, empty)).toBe(1_000);
+    expect(h.kv.get<{ text: string }>(`ans:${WRITTEN}`)?.text).toBe('k');
+  });
+
+  it('a refused first event still anchors; a batch that is not kept anchors nothing', async () => {
+    const { h, empty, carry } = await emptyStream();
+    // Refused whole (an unknown item), then a gap before anything: nothing is stored, so nothing is anchored.
+    expect(await carry([text(1, 99, 0, 0, 'a', 1_000)])).toEqual({
+      ok: false,
+      error: 'bad_request',
+    });
+    h.clock.ms += S;
+    expect(await carry([heartbeat(2, 2_000)])).toEqual({
+      ok: false,
+      error: 'out_of_order',
+      ackSeq: 0,
+    });
+    expect(frozenEdge(h, empty)).toBeUndefined();
+    // An answer at a position never served is acknowledged as refused: it is the stream's first carried event.
+    h.clock.ms += S;
+    expect(
+      await carry([
+        text(1, SHORT, 0, 0, 'a', 5_000),
+        text(2, WRITTEN, 0, 0, 'k', 5_000 + EDGE_AFTER),
+        text(3, WRITTEN, 1, 0, 'X', 5_000 + EDGE_AFTER + 1),
+      ]),
+    ).toMatchObject({ ok: true, ackSeq: 3, refusedSeqs: [1, 3] });
+    expect(conn(h).pausedEditRefusals).toBe(1);
+    expect(frozenEdge(h, empty)).toBe(5_000);
+  });
+
+  it('holds on a suspended session too: the empty stream of a power cut carries only inside the edge', async () => {
+    const h = await coreHarness();
+    const { view } = await startCore(h);
+    await serveCore(h, [WRITTEN]);
+    h.clock.ms += 31 * MIN;
+    await h.core.alarm();
+    const carry = (batch: Parameters<CoreHarness['core']['events']>[1]['events']) =>
+      h.core.events(AUTH, {
+        streamId: view.streamId,
+        origin: { streamId: view.streamId },
+        events: batch,
+      });
+    expect(
+      await carry([
+        text(1, WRITTEN, 0, 0, 'a', 2_000),
+        text(2, WRITTEN, 1, 0, 'X', 2_000 + EDGE_AFTER + 1),
+      ]),
+    ).toMatchObject({
+      ok: true,
+      ackSeq: 2,
+      refusedSeqs: [2],
+      state: 'suspended_awaiting_reschedule',
+    });
+    h.clock.ms += S;
+    expect(await carry([text(3, WRITTEN, 1, 0, 'Y', 30 * MIN)])).toMatchObject({
+      ok: true,
+      ackSeq: 3,
+      refusedSeqs: [3],
+    });
+    expect(conn(h).pausedEditRefusals).toBe(2);
+    expect(h.kv.get<{ text: string }>(`ans:${WRITTEN}`)?.text).toBe('a');
   });
 });
 

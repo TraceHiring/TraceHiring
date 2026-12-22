@@ -478,7 +478,8 @@ interface StreamRow {
   carryUntil?: number;
   /**
    * M3a A-7: `tLast` at retirement, frozen: a carried answer stamped after `tMaxAcked + pauseAfter + tolerance` is
-   * refused. Frozen so that a carry cannot move its own edge forward.
+   * refused. Frozen so that a carry cannot move its own edge forward. A stream retired with nothing acknowledged has
+   * no `tLast`: the stamp of its first carried event is frozen here instead, with the first batch that is kept.
    */
   tMaxAcked?: number;
 }
@@ -1746,7 +1747,8 @@ export class SessionCore implements SessionApi {
    * Accepts one batch on `streamId`'s numbering. M3a additions: a client stamp below the stream's `tLast` is refused
    * and counted (`clock_regressions`, A-13): an answer is stored as refused, a signal or heartbeat is acknowledged and
    * never stored, and neither takes a gseq unless stored; on a retired stream an answer stamped after the frozen edge
-   * `tMaxAcked + pauseAfter + tolerance` is refused and counted (`paused_edit_refusals`, A-7); an answer whose `n` is
+   * `tMaxAcked + pauseAfter + tolerance` (`tMaxAcked` is the first carried stamp when the stream was retired with
+   * nothing acknowledged) is refused and counted (`paused_edit_refusals`, A-7); an answer whose `n` is
    * not the position's serve nonce is refused and counted (`nonce_mismatches`, A-11; W1-1: an answer without `n` is
    * accepted until C4). Only refused answers are listed in `refusedSeqs` (W1-6). `tLast` moves with every
    * acknowledged event, stored or not (SEC2-5). The stored events are linked into the chain as one batch entry in this
@@ -1768,10 +1770,11 @@ export class SessionCore implements SessionApi {
     const header = meta.pkgV === 2 ? readHeader(this.#kv) : null;
     const served = this.#served();
     const retired = stream.retiredAt !== undefined;
-    const edge =
-      retired && stream.tMaxAcked !== undefined
-        ? stream.tMaxAcked + (policy.pauseAfterSeconds + policy.pausedEditToleranceSeconds) * 1000
-        : Number.POSITIVE_INFINITY;
+    let tMaxAcked = stream.tMaxAcked;
+    const pastEdge = (t: number): boolean =>
+      retired &&
+      tMaxAcked !== undefined &&
+      t > tMaxAcked + (policy.pauseAfterSeconds + policy.pausedEditToleranceSeconds) * 1000;
     // Every refused seq of this batch once, newly stored or resent after a lost ack (R5-67).
     const refusedSet = new Set<number>();
     const earlier = new Set(stream.refused ?? []);
@@ -1813,6 +1816,8 @@ export class SessionCore implements SessionApi {
         break;
       }
       const { seq, t, ...body } = event;
+      // Retired with nothing acknowledged: its first carried event, whatever becomes of it, anchors the edge for good.
+      if (retired) tMaxAcked ??= t;
       const regressed = tLast !== undefined && t < tLast;
       if (!regressed) tLast = t;
       if (regressed && !isAnswer(body)) {
@@ -1840,7 +1845,7 @@ export class SessionCore implements SessionApi {
         if (!known(body.item)) throw new BatchRejected();
         let item: AnswerItem | 'refused' | undefined = 'refused';
         if (regressed) counts.regressions += 1;
-        else if (t > edge) counts.paused += 1;
+        else if (pastEdge(t)) counts.paused += 1;
         else if (wrongNonce(body.item, body.n)) counts.nonce += 1;
         else if (served[String(body.item)] !== undefined) {
           // Only a position the DO has served takes an answer, v1 and v2 alike (R5-59 b): final.json then never
@@ -1909,7 +1914,7 @@ export class SessionCore implements SessionApi {
         ...(tLast === undefined ? {} : { tLast }),
         ...(stream.retiredAt === undefined ? {} : { retiredAt: stream.retiredAt }),
         ...(stream.carryUntil === undefined ? {} : { carryUntil: stream.carryUntil }),
-        ...(stream.tMaxAcked === undefined ? {} : { tMaxAcked: stream.tMaxAcked }),
+        ...(tMaxAcked === undefined ? {} : { tMaxAcked }),
         ...(refusedKept.length === 0 ? {} : { refused: refusedKept }),
       });
       let conn: Conn = {
