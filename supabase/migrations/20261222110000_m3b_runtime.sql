@@ -87,6 +87,14 @@ alter table public.session_items
   add constraint session_items_retake_of_fk foreign key (org_id, retake_of, session_id)
     references public.session_items (org_id, id, session_id) on delete restrict;
 grant insert (attempt, retake_of, retake_reason) on public.session_items to trace_worker;
+-- D1 granted SELECT on the whole table, so a new column would be read by everybody who had it. Now by name: staff see that
+-- an answer was retaken, never why (context, rule 3); the quality worker sees neither (rule 1; M5 asks for what it needs).
+-- trace_worker keeps the table grant: it writes these rows. The integrity worker and the api have none.
+revoke select on public.session_items from authenticated, trace_quality_worker;
+grant select (id, org_id, workspace_id, test_id, session_id, section_id, item_version_id, position, served_at,
+  item_variant_id, option_order, draw_seed_sha256, nonce_sha256) on public.session_items
+  to authenticated, trace_quality_worker;
+grant select (attempt, retake_of) on public.session_items to authenticated;
 
 -- media_objects (rule 8 allow-list, B-38): the start photo as D1 stored it, and the recorded voice answer.
 alter table public.media_objects

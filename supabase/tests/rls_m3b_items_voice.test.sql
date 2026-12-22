@@ -813,7 +813,7 @@ begin
 end
 $f$;
 grant execute on function pg_temp.v(text) to public;
-select plan(99);
+select plan(105);
 -- Fixtures: org A pool va (6 voice items, 2 drawn), published; vr = a draft voice bank item written by the recruiter.
 select pg_temp.voicetv('va', pg_temp.id('A'), pg_temp.id('A1'), 6, 2);
 select pg_temp.voicetv('vb', pg_temp.id('B'), pg_temp.id('BW'));
@@ -1038,7 +1038,16 @@ select matches(pg_temp.try((select q from rq)), '^(42501|23503)', 'I: the org B 
 select pg_temp.w('trace_worker', pg_temp.id('A'));
 select matches(pg_temp.try('update public.session_items set attempt = 2'), '^42501 permission denied', 'U: nobody rewrites an attempt');
 select is((select count(*)::int from unnest(array['anon', 'service_role', 'authenticated', 'trace_api', 'trace_candidate', 'trace_quality_worker', 'trace_integrity_worker', 'trace_messaging_worker', 'trace_admin_worker', 'trace_authoring_worker']) as r, unnest(array['attempt', 'retake_of', 'retake_reason']) as c, unnest(array['INSERT', 'UPDATE']) as p where has_column_privilege(r, 'public.session_items', c, p)), 0, 'grants: only the mirror writes the attempt columns');
+-- D1's table-wide SELECT reached every column added later. cols(role) = the attempt columns a role reads.
+select is((select string_agg(r || ':' || coalesce((select string_agg(c, ',' order by c) from unnest(array['attempt', 'retake_of', 'retake_reason']) as c where has_column_privilege(r, 'public.session_items', c, 'SELECT')), '-'), ' ' order by r) from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_candidate', 'trace_integrity_worker', 'trace_quality_worker', 'trace_worker']) as r), 'anon:- authenticated:attempt,retake_of service_role:- trace_api:- trace_candidate:- trace_integrity_worker:- trace_quality_worker:- trace_worker:attempt,retake_of,retake_reason', 'S: why an answer was retaken reaches the mirror only; that it was, staff too');
+select is((select string_agg(r || ':' || (select count(*) from pg_catalog.pg_attribute as a where a.attrelid = 'public.session_items'::regclass and a.attnum > 0 and not a.attisdropped and a.attname not in ('attempt', 'retake_of', 'retake_reason') and not has_column_privilege(r, a.attrelid, a.attnum, 'SELECT')), ' ' order by r) from unnest(array['authenticated', 'trace_quality_worker']) as r), 'authenticated:0 trace_quality_worker:0', 'S: every earlier column stays readable for staff and the quality worker');
+select pg_temp.w('trace_quality_worker', pg_temp.id('A'));
+select is(pg_temp.try('select id, item_version_id, section_id, position, item_variant_id from public.session_items where session_id = ' || quote_literal(pg_temp.id('v1_sid'))), 'OK 4', 'rule 1: the quality worker''s own query works');
+select is((select count(*)::int from unnest(array['attempt', 'retake_of', 'retake_reason']) as c where pg_temp.try(format('select %I from public.session_items', c)) !~ '^42501 permission denied'), 0, 'rule 1: and it reads none of the attempt columns');
+select pg_temp.u('reviewer');
+select matches(pg_temp.try('select retake_reason from public.session_items'), '^42501 permission denied', 'S: a reviewer does not read the reason');
 select pg_temp.u('recruiter');
+select matches(pg_temp.try('select retake_reason from public.session_items'), '^42501 permission denied', 'S: nor does a recruiter');
 select is((select count(*)::int from public.session_items where attempt = 2 and session_id = pg_temp.id('v1_sid')), 2, 'S: staff read the served items as in D1');
 select pg_temp.u('hm');
 select is((select count(*)::int from public.session_items), 0, 'S: a hiring manager reads none');
