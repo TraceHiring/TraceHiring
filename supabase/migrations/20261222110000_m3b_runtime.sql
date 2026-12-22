@@ -165,7 +165,9 @@ begin
       new.state in ('submitted', 'auto_submitted', 'suspended_awaiting_reschedule', 'withdrawn') and exists (
         select 1 from public.withdrawal_requests as w where w.org_id = new.org_id and w.invitation_id = new.invitation_id
       ), false);
-    if v_status in ('blocked_age', 'revoked') or (v_status = 'expired' and not v_ended_withdrawn) then
+    -- A row in state withdrawn is itself the proof, before its request: the mirror derives that request from the row.
+    if v_status = 'blocked_age' or (new.state is distinct from 'withdrawn'
+      and (v_status = 'revoked' or (v_status = 'expired' and not v_ended_withdrawn))) then
       raise exception 'TRACE_GUARD: no session for a blocked, expired or revoked invitation' using errcode = '42501';
     end if;
     -- The candidate withdrew (B-27): otherwise only the session they withdrew from is still mirrored.

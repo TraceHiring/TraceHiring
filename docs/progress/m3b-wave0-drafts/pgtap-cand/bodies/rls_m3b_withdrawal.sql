@@ -219,6 +219,19 @@ create temp table osub as select t || '{"state": "submitted", "submit_kind": "ca
 select is(pg_temp.sins('l3', (select t from ob)) || ' ; ' || pg_temp.wr('l3'), '42501 TRACE_GUARD: no session for a blocked, expired or revoked invitation ; lobby|t|recorded|expired', 'DB-2: an expired invitation takes no running session, also after a withdrawal');
 select is(pg_temp.sins('l3', (select s from osub)) || ' ' || pg_temp.wr('l3'), 'OK 1 after_end|t|recorded|expired', 'DB-2: with a withdrawal it takes the session that had ended, so its files can be found and deleted, and the stage is corrected');
 select is(pg_temp.sins('x1', (select s from osub)) || ' ; ' || pg_temp.sins('x2', (select s from osub)), '42501 TRACE_GUARD: no session for a blocked, expired or revoked invitation ; 42501 TRACE_GUARD: no session for a blocked, expired or revoked invitation', 'DB-2: not without a withdrawal, as in M3a, and never for a revoked one');
+-- Withdrawn in the test, every earlier message lost, and the invitation closed meanwhile: y1 expired, y2 revoked. The session
+-- row comes first and proves the withdrawal; the mirror's request and consent follow. y3 revoked, y4 blocked: no withdrawal.
+select pg_temp.cready('y' || n, 'ta') from generate_series(1, 4) as n;
+insert into pg_temp.ids select 'y' || n || '_sid', i.session_id from generate_series(1, 4) as n join public.invitations as i on i.id = pg_temp.id('y' || n);
+insert into pg_temp.ids select 'y' || n || '_consent', c.id from generate_series(1, 4) as n join public.consents as c on c.invitation_id = pg_temp.id('y' || n);
+alter table public.invitations disable trigger invitations_guard;
+update public.invitations set status = 'expired' where id = pg_temp.id('y1');
+update public.invitations set status = 'revoked' where id in (pg_temp.id('y2'), pg_temp.id('y3'));
+update public.invitations set status = 'blocked_age', adult_self_declared = false, age_block_source = 'self_declared' where id = pg_temp.id('y4');
+alter table public.invitations enable always trigger invitations_guard;
+create temp table owd as select t || '{"state": "withdrawn", "withdrawn_at": "2026-10-14 10:20:00+00"}'::jsonb as s from ob;
+select is((select string_agg(pg_temp.sins(k, (select s from owd)) || ' ' || pg_temp.mw(k, pg_temp.wreq(k)) || ' ' || pg_temp.mw(k, pg_temp.wcons(k)) || ' ' || coalesce(pg_temp.wr(k), '-'), ' ' order by k) from unnest(array['y1', 'y2']) as k), 'OK 1 OK 1 OK 1 in_test|t|recorded|expired OK 1 OK 1 OK 1 in_test|t|recorded|revoked', 'DB re-review: a session withdrawn in the test is stored for an expired and a revoked invitation, and its request says in_test');
+select is(pg_temp.sins('y3', (select s from osub)) || ' ; ' || pg_temp.sins('y3', (select t from ob)) || ' ; ' || pg_temp.sins('y4', (select s from owd)), '42501 TRACE_GUARD: no session for a blocked, expired or revoked invitation ; 42501 TRACE_GUARD: no session for a blocked, expired or revoked invitation ; 42501 TRACE_GUARD: no session for a blocked, expired or revoked invitation', 'DB re-review: a revoked one takes no other session without a withdrawal, and a blocked one none at all (rule 9)');
 select is((select string_agg(actor_kind || ':' || (details ->> 'stage'), ' ') from public.audit_log where action = 'withdrawal.stage_corrected' and object_id in (select id from public.withdrawal_requests where invitation_id in (pg_temp.id('o1'), pg_temp.id('o2'), pg_temp.id('o3')))), 'system:after_end system:after_end', 'audit: each correction, as the system');
 create function pg_temp.wup(p_who text, p_set text, p_key text) returns text language plpgsql as $f$
 declare v text; v_id uuid := pg_temp.id(p_key);
