@@ -16,6 +16,13 @@ Kept by the lead. A finding leaves this file only as "fixed in <commit>" or "rec
 | L1 | Bidirectional marks passed the notice field check | Fixed: `notice-field.ts`; the database CHECKs follow in `m3b_candidate` |
 | L2 | A replayed declaration could change the pinned flags | Fixed in the interface: the first flags stay and are what is answered. Test owed by stream D1 |
 
+### From chat C (M4 spec, `m4/spec` c00eba2) and chat A
+| Ref | Point | Outcome |
+| --- | --- | --- |
+| C1 | `photoSkippedReason: 'accommodation'` in the mirror named the accommodation | Fixed before it was reported (H2 above, `2899350`): the contract has no such value, and a contract test refuses it. A test over the real mirror, evidence files and logs is owed by stream D1 (AT-M3b-14, AT-M3b-28) |
+| C2 | M4 will change three M3b rules by name: the settle grant's scope, a declaration during the test, `accommodation_applied` going from false to true | Recorded, owner M4. Nothing in Wave 0 blocks them: the settle grant is code, `accommodation_applied` is held by `sessions_guard` (a function M4 re-derives, no CHECK), and one declaration per invitation is a unique constraint that M4 can drop |
+| A1 | A second candidate in the same open page inherited the first one's consent proof | Fixed in `4943ab5`, with a test that failed before |
+
 ## Unproven until later (not findings)
 | What | Why | Owner, when |
 | --- | --- | --- |
