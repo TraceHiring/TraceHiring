@@ -995,7 +995,7 @@ alter table private.extra_time_reminder_sends enable row level security;
 revoke all on private.extra_time_reminder_sends from public, anon, authenticated, service_role;
 
 -- extra_time_recipients: who may decide in a workspace, by the rule of my_workspace_ids (which knows only the caller), with a
--- confirmed address. No grant: only the reminder function reads it.
+-- confirmed address and no ban in force. No grant: only the reminder function reads it.
 create function private.extra_time_recipients(p_org uuid, p_workspace uuid)
 returns table (user_id uuid, email text)
 language sql
@@ -1011,6 +1011,7 @@ as $$
     and m.roles && '{org_owner,admin,recruiter}'::public.org_role[]
     and (m.workspace_id is null or m.workspace_id = p_workspace)
     and u.email is not null and u.email_confirmed_at is not null and u.deleted_at is null
+    and (u.banned_until is null or u.banned_until <= now())
 $$;
 revoke execute on function private.extra_time_recipients(uuid, uuid) from public, anon, authenticated, service_role;
 

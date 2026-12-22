@@ -872,7 +872,7 @@ create function pg_temp.wd(p_key text) returns text language sql as $f$
   select pg_temp.supd(p_key, jsonb_build_object('state', 'withdrawn', 'withdrawn_at', '2026-10-14 10:05:00+00', 'mirror_seq', 9))
 $f$;
 grant execute on function pg_temp.rid(text) to public;
-select plan(93);
+select plan(94);
 -- Org A's policy: 10 percent is automatic. ds: a scheduled-mode drive in workspace A1; w2: the workspace A2 version.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
 select pg_temp.pooltv('t2', pg_temp.id('A'), pg_temp.id('A2'));
@@ -1030,6 +1030,14 @@ select is(pg_temp.rem() || ' ' || pg_temp.opv('select string_agg((sent_at is not
 select is(pg_temp.dwho('trace_worker', format('update public.extra_time_requests set reminded_at = now() where id = %L', pg_temp.rid('x2')), true), '42501 TRACE_GUARD: the job may only close a due request or record its reminder', 'W0-4: no reminder before 24 hours, whatever the job asks');
 select pg_temp.older('x2', interval '25 hours');
 select is(pg_temp.av('trace_worker', 'select string_agg(split_part(email, ''@'', 1) || '':'' || org_name || '':'' || workspace_name || '':'' || (decision_due_at > now()), '' '' order by email) from private.extra_time_reminders(100)'), 'p-admin:Org A:Client A2:true p-owner-admin:Org A:Client A2:true p-recruiter-otp:Org A:Client A2:true p-ws-recruiter:Org A:Client A2:true', 'W0-4: a client workspace''s own recruiter is reminded of its request');
+
+-- b2 is the only request of org B; its only member may be banned for a while.
+update public.org_policies set extra_time_auto_approve_max_pct = 10 where org_id = pg_temp.id('B');
+select pg_temp.cready('b2', 'tb');
+select pg_temp.ask('b2', 50);
+select pg_temp.older('b2', interval '25 hours');
+update auth.users set banned_until = now() + interval '1 hour' where id = pg_temp.id('b_admin');
+select is(pg_temp.rem(), 'none', 'W0-4: a banned member is not written to');
 
 -- ===== The reschedule that is not the self-reschedule (B-11, DB-8, DB2-6) =====
 -- dr: a drive with a slot near, one far, one full and one of another drive. r1 to r5 hold the near slot.

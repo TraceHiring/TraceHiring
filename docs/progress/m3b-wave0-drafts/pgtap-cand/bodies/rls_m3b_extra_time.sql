@@ -157,6 +157,14 @@ select is(pg_temp.dwho('trace_worker', format('update public.extra_time_requests
 select pg_temp.older('x2', interval '25 hours');
 select is(pg_temp.av('trace_worker', 'select string_agg(split_part(email, ''@'', 1) || '':'' || org_name || '':'' || workspace_name || '':'' || (decision_due_at > now()), '' '' order by email) from private.extra_time_reminders(100)'), 'p-admin:Org A:Client A2:true p-owner-admin:Org A:Client A2:true p-recruiter-otp:Org A:Client A2:true p-ws-recruiter:Org A:Client A2:true', 'W0-4: a client workspace''s own recruiter is reminded of its request');
 
+-- b2 is the only request of org B; its only member may be banned for a while.
+update public.org_policies set extra_time_auto_approve_max_pct = 10 where org_id = pg_temp.id('B');
+select pg_temp.cready('b2', 'tb');
+select pg_temp.ask('b2', 50);
+select pg_temp.older('b2', interval '25 hours');
+update auth.users set banned_until = now() + interval '1 hour' where id = pg_temp.id('b_admin');
+select is(pg_temp.rem(), 'none', 'W0-4: a banned member is not written to');
+
 -- ===== The reschedule that is not the self-reschedule (B-11, DB-8, DB2-6) =====
 -- dr: a drive with a slot near, one far, one full and one of another drive. r1 to r5 hold the near slot.
 select pg_temp.drive('dr', 'ta', 'scheduled');
