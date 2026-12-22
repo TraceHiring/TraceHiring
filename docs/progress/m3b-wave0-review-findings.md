@@ -66,6 +66,9 @@ Kept by the lead. A finding leaves this file only as "fixed in <commit>" or "rec
 | C2 | M4 will change three M3b rules by name: the settle grant's scope, a declaration during the test, `accommodation_applied` going from false to true | Recorded, owner M4. Nothing in Wave 0 blocks them: the settle grant is code, `accommodation_applied` is held by `sessions_guard` (a function M4 re-derives, no CHECK), and one declaration per invitation is a unique constraint that M4 can drop |
 | A1 | A second candidate in the same open page inherited the first one's consent proof | Fixed in `4943ab5`, with a test that failed before |
 
+### Left in place after the revokes of B-30 (no finding)
+`trace_api` still reads six `invitations` columns and most `consents` columns that no statement uses; the policy `consents_insert_api`, two guard arms and `private.mirror_session` have no caller left. Harmless; owner lead, M3b FIX or M7.
+
 ## Unproven until later (not findings)
 | What | Why | Owner, when |
 | --- | --- | --- |
