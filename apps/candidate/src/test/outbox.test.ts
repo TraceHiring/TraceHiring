@@ -64,8 +64,7 @@ const fakeEdge = () => {
     state.once = undefined;
     if (mode.kind === 'network') return { ok: false, code: 'network', status: 0 };
     if (mode.kind === 'status') {
-      const { kind: _kind, ...failure } = mode;
-      return JSON.parse(JSON.stringify({ ok: false, ...failure })) as ApiFailure;
+      return JSON.parse(JSON.stringify({ ok: false, ...mode, kind: undefined })) as ApiFailure;
     }
     // The contract the edge parses before the DO sees the batch.
     if (!EventBatchReq.safeParse(batch).success)
