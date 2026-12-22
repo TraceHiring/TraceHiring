@@ -1,4 +1,6 @@
 // M3b contracts (specs/m3b-candidate-experience.md §6, §1.10; AT-M3b-30 schema half). Synthetic values only.
+import { readdirSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import * as Candidate from './contracts-candidate.js';
@@ -333,6 +335,8 @@ describe('mirrors', () => {
     expect(ok(M3b.VoiceMirror, { ...lost, complete: false, failure: 'no_audio' })).toBe(true);
     expect(ok(M3b.VoiceMirror, lost)).toBe(false);
     expect(ok(M3b.VoiceMirror, { ...recording, sha256: null })).toBe(false);
+    // media_objects refuses an empty object, so a message may not name one.
+    expect(ok(M3b.VoiceMirror, { ...recording, bytes: 0 })).toBe(false);
   });
 
   const row = (patch: object = {}) => ({
@@ -493,6 +497,21 @@ describe('withdrawal, status and org policies', () => {
     grievanceContact: 'grievance@example.test',
     ...{ supportEmail: null, supportWhatsapp: '+911234567890' },
   };
+  it('takes an address iff the database does (org_policies CHECKs)', () => {
+    const migrations = resolve(import.meta.dirname, '../../..', 'supabase/migrations');
+    const file = readdirSync(migrations).filter((f) => f.endsWith('_m3b_candidate.sql'));
+    const sql = readFileSync(resolve(migrations, file[0] ?? ''), 'utf8');
+    const checks = [...sql.matchAll(/(?:grievance_contact|support_email) ~ '([^']+)'/g)];
+    expect(checks.map((m) => m[1])).toEqual([M3b.ORG_EMAIL.source, M3b.ORG_EMAIL.source]);
+    for (const refused of [
+      "o'brien@example.test",
+      'a/b@example.test',
+      'a@b',
+      'a@ex\u00e4mple.test',
+    ]) {
+      expect(ok(M3b.OrgPoliciesRes, { ...policies, supportEmail: refused })).toBe(false);
+    }
+  });
   it('org fields fit the notice and a link', () => {
     expect(M3b.OrgPoliciesRes.parse(policies)).toEqual(policies);
     for (const bad of [
