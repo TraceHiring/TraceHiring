@@ -82,6 +82,11 @@ describe('accommodations and extra time', () => {
       expect(M3b.decodeDeclaration(bad)).toBeNull();
     }
   });
+  it('what the gateway stores next to the ciphertext gives nothing away either (W0-23)', () => {
+    expect(Object.keys(M3b.AccommodationDeclareGatewayIn.shape).sort()).toEqual([
+      ...['declarationId', 'extraTime', 'keyVersion', 'lobbyToken', 'payloadCt'],
+    ]);
+  });
   it('nothing but the declare request can name an accommodation (B-10, W0-19)', () => {
     const { PhotoSkippedReason, EvidenceEventLineV3 } = Candidate;
     expect(PhotoSkippedReason.options).toEqual(['camera_denied', 'no_camera', 'declined']);
