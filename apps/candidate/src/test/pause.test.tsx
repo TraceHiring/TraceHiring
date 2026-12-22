@@ -987,6 +987,33 @@ describe('FX-8: edits the edge refuses on the live stream', () => {
     expect(lost).toEqual([1]);
   });
 
+  // A slow answer moves the clock's offset back a little: the time that had run out on the screen is not over after all.
+  it.each([54, 54.5, 55, 55.5].flatMap((at) => [2, 3, 4, 5, 6, 8].map((delay) => [at, delay])))(
+    'W2-18: typed and submitted at %d s of 60 on a line of %d s: the test still ends by itself',
+    async (at, delay) => {
+      await start({ durationMs: MIN });
+      session();
+      await toWritten();
+      await tick(3 * SEC);
+      refuseEdits();
+      const { events } = edge.api;
+      let slow = 0;
+      edge.api.events = async (token, batch) => {
+        const res = await events(token, batch);
+        await new Promise((r) => setTimeout(r, slow));
+        return res;
+      };
+      await tick((at - 3) * SEC);
+      slow = delay * SEC;
+      await type('last seconds');
+      await press(COPY.test.submit);
+      await press(COPY.test.confirm);
+      await tick(50 * SEC);
+      expect(receipts).toEqual([RECEIPT]);
+      expect(lost).toEqual([1]);
+    },
+  );
+
   it('W2-18: a loss told while the submit waits also stops the submit that recovery would go on with', async () => {
     await start();
     await toWritten();

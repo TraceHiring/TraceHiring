@@ -696,6 +696,8 @@ export function Test({
     const backToWork = () => {
       submitting.current = null;
       setPhase('working');
+      // The clock may have reached zero meanwhile and got time back with the last answer: its next zero submits again.
+      setTimeUp(false);
     };
     /** SR-8: time ran out while a manual submit was in flight: keep the answers locked and keep trying. */
     const goOnByItself = () => {
