@@ -781,7 +781,7 @@ begin
   return v_r;
 end
 $f$;
-select plan(93);
+select plan(95);
 -- Fixtures: org A pool va (6 voice items, 2 drawn), published; vr = a draft voice bank item written by the recruiter.
 select pg_temp.voicetv('va', pg_temp.id('A'), pg_temp.id('A1'), 6, 2);
 select pg_temp.voicetv('vb', pg_temp.id('B'), pg_temp.id('BW'));
@@ -904,6 +904,10 @@ select pg_temp.voicedraft('v4', pg_temp.id('A'), pg_temp.id('A1'), 3, 2);
 update public.sections set navigation = null, weight = 50 where id = pg_temp.id('v4_s');
 select is((select navigation from public.sections where id = pg_temp.id('v4_s')), 'forward_only', 'section: forward-only is also what the settings derive when none is named (R5-63 b)');
 select is(pg_temp.pub('v4'), '42501 TRACE_GUARD: section weights must sum to 100', 'publish: the version 2 rules hold for package 3');
+select pg_temp.voicedraft('v5', pg_temp.id('A'), pg_temp.id('A1'), 52, 51);
+select is(pg_temp.pub('v5'), '42501 TRACE_GUARD: a candidate is served at most 100 items', 'publish (W0-13): 51 voice items may be served 102 times, retakes included');
+update public.sections set draw_count = 50 where id = pg_temp.id('v5_s');
+select is(pg_temp.pub('v5'), 'OK 1', 'publish (W0-13): 50 voice items fit');
 select matches(pg_temp.try(format('update public.test_versions set status = ''retired'', package_version = 2 where id = %L', pg_temp.id('v3'))), '^42501 TRACE_GUARD: a published test version is frozen', 'publish: package_version freezes');
 select pg_temp.u('recruiter');
 select is((select string_agg(k, ',' order by k) from jsonb_object_keys(public.publish_source_v2(pg_temp.id('A'), pg_temp.id('va'), true) -> 'items' -> 0) as k), 'difficulty,format,id,is_parameterised,item_id,max_answer_seconds,media,options,position,prep_seconds,rubric_version_id,section_id,skill_key,stem,test_version_id', 'publish source: a voice item carries its times');
