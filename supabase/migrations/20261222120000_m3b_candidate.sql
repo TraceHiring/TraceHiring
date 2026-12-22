@@ -423,44 +423,19 @@ select private.m3b_drop_constraint('public.outbound_messages',
   'CHECK ((idempotency_key ~ ''^[0-9a-f-]{36}:(invite:[0-9]{1,5}|reminder:[0-9]{1,9}:[0-9]{1,12}|reschedule:[0-9a-f-]{36})$''::text))');
 select private.m3b_drop_constraint('public.message_templates',
   'CHECK ((purpose = ANY (ARRAY[''invite''::text, ''reminder''::text, ''reschedule''::text, ''otp''::text])))');
-select private.m3b_drop_constraint('public.message_templates',
-  'CHECK ((body_template !~ ''\{\{(?!(candidate_first_name|org_name|test_name|starts_at_ist|deadline_ist|duration_minutes|invite_url|otp|equipment_note)\}\})''::text))');
 alter table public.outbound_messages
   add constraint outbound_messages_purpose_check check (purpose in ('invite', 'reminder', 'reschedule', 'extra_time')),
   add constraint outbound_messages_idempotency_key_check check (idempotency_key ~
     '^[0-9a-f-]{36}:(invite:[0-9]{1,5}|reminder:[0-9]{1,9}:[0-9]{1,12}|reschedule:[0-9a-f-]{36}|extra_time:[0-9a-f-]{36})$');
 alter table public.message_templates
-  add constraint message_templates_purpose_check check (purpose in ('invite', 'reminder', 'reschedule', 'otp', 'extra_time')),
-  add constraint message_templates_body_variables_check check (body_template !~
-    '\{\{(?!(candidate_first_name|org_name|test_name|starts_at_ist|deadline_ist|duration_minutes|invite_url|practice_url|otp|equipment_note)\}\})');
-
--- message_template (from 20261027060000:82-98; new: a version that needs {{practice_url}} is stored but not given out). The
--- messaging worker cannot fill that variable yet and would fail every invite. The lead drops the condition, in its own
--- migration, when the renderer knows the variable and the practice page exists (streams D2 and D4).
-create or replace function private.message_template(p_purpose text, p_channel text, p_language text)
-returns table (id uuid, version int, language text, subject_template text, body_template text, body_sha256 text)
-language sql
-stable
-security definer
-set search_path = ''
-as $$
--- m3b:message_template
-  select t.id, t.version, t.language, t.subject_template, t.body_template, t.body_sha256
-  from public.message_templates as t
-  join public.orgs as o on o.id = t.org_id and o.kind = 'trace_library'
-  where t.purpose = p_purpose and t.channel = p_channel and t.language in (p_language, 'en')
-    and t.body_template !~ '\{\{practice_url\}\}'
-  order by (t.language = p_language) desc, t.version desc
-  limit 1
-$$;
-revoke execute on function private.message_template(text, text, text) from public, anon, authenticated, service_role;
-grant execute on function private.message_template(text, text, text) to trace_api, trace_messaging_worker;
+  add constraint message_templates_purpose_check check (purpose in ('invite', 'reminder', 'reschedule', 'otp', 'extra_time'));
 
 -- The Hindi texts are drafts: no native reviewer has approved them yet (F-M3b-6; required before M8). They name the
 -- equipment in Hindi instead of using {{equipment_note}}, whose text is English. The extra_time message says that there is
 -- news and where to read it: never the outcome, a percentage or the subject of the request, since an email may be read by
--- others. It has no link of its own, like a reminder. Invite version 2 (both languages) adds the practice link (plan §3.2
--- step 1) and says exactly what notice v2 says is recorded; it is held back by message_template above.
+-- others. It has no link of its own, like a reminder. Invite version 2 corrects version 1, which announced still pictures
+-- during the test: it names what notice v2 names. The Hindi invite is new and starts at the same number. The version with the practice link (plan §3.2 step 1) comes with a lead
+-- migration, once the renderer knows the variable and the page exists.
 insert into public.message_templates (org_id, purpose, channel, language, version, subject_template, body_template,
     body_sha256)
 select o.id, t.purpose, 'email', t.language, t.version, t.subject, t.body, encode(sha256(convert_to(t.body, 'UTF8')), 'hex')
@@ -482,22 +457,6 @@ You do not need to reply to this email.'),
 उसे पढ़ने के लिए, इस टेस्ट के बारे में मिले सबसे नए ईमेल का लिंक खोलें। लिंक खोलने पर आपको ईमेल से एक बार का कोड मिलेगा।
 
 आपको इस ईमेल का जवाब देने की ज़रूरत नहीं है।'),
-  ('invite', 'hi', 1, '{{org_name}} की ओर से आपका {{test_name}} टेस्ट',
-   'नमस्ते {{candidate_first_name}},
-
-{{org_name}} ने आपको {{test_name}} टेस्ट देने के लिए आमंत्रित किया है।
-
-कब: {{starts_at_ist}}
-पूरा करने का अंतिम समय: {{deadline_ist}}
-अवधि: {{duration_minutes}} मिनट
-आपको चाहिए: वेबकैम वाला लैपटॉप या डेस्कटॉप कंप्यूटर, और स्थिर इंटरनेट कनेक्शन।
-
-क्या रिकॉर्ड होता है: आपके उत्तर, शुरू में एक फ़ोटो, और आवाज़ वाले प्रश्नों में आपका बोला गया उत्तर। शुरू करने से पहले आपको पूरी सूची दिखाई जाएगी। आपको वही रिपोर्ट दिखेगी जो नियोक्ता को दिखती है।
-
-अपना टेस्ट यहाँ खोलें (इस टेस्ट के लिए पहले भेजे गए लिंक अब काम नहीं करेंगे):
-{{invite_url}}
-
-लिंक खोलने पर आपको ईमेल से एक बार का कोड मिलेगा।'),
   ('reminder', 'hi', 1, 'याद दिलाना: {{org_name}} की ओर से आपका {{test_name}} टेस्ट',
    'नमस्ते {{candidate_first_name}},
 
@@ -533,9 +492,6 @@ You need: {{equipment_note}}, and a steady internet connection.
 
 What is recorded: your answers, one photo at the start and, in voice questions, your spoken answer. You will see the full list before you start. You will see the same report as the employer.
 
-Try the practice test first, if you like. Nothing in it is recorded or sent:
-{{practice_url}}
-
 Open your test here (this link replaces any earlier link for this test):
 {{invite_url}}
 
@@ -551,9 +507,6 @@ You will get a one-time code by email when you open the link.'),
 आपको चाहिए: वेबकैम वाला लैपटॉप या डेस्कटॉप कंप्यूटर, और स्थिर इंटरनेट कनेक्शन।
 
 क्या रिकॉर्ड होता है: आपके उत्तर, शुरू में एक फ़ोटो, और आवाज़ वाले प्रश्नों में आपका बोला गया उत्तर। शुरू करने से पहले आपको पूरी सूची दिखाई जाएगी। आपको वही रिपोर्ट दिखेगी जो नियोक्ता को दिखती है।
-
-चाहें तो पहले अभ्यास टेस्ट दें। उसमें कुछ भी रिकॉर्ड नहीं होता और न ही भेजा जाता है:
-{{practice_url}}
 
 अपना टेस्ट यहाँ खोलें (इस टेस्ट के लिए पहले भेजे गए लिंक अब काम नहीं करेंगे):
 {{invite_url}}
@@ -1560,10 +1513,13 @@ create policy withdrawal_requests_select_staff on public.withdrawal_requests for
   using (workspace_id = any ((select private.my_workspace_ids('{org_owner,admin,recruiter}'))::uuid[]));
 
 -- ===== 8. invitations: withdrawn, the extra-time move, the token cap =====
--- DB-22: a candidate who withdrew may be invited to the drive again.
+-- DB-22: a candidate who withdrew may be invited again, to the drive or to the test: that is the recruiter's choice.
 drop index public.invitations_one_live_drive_email;
 create unique index invitations_one_live_drive_email on public.invitations (org_id, drive_id, email_bidx)
   where drive_id is not null and status not in ('revoked', 'withdrawn');
+drop index public.invitations_one_live_contact;
+create unique index invitations_one_live_contact on public.invitations (org_id, test_id, contact_email)
+  where status not in ('revoked', 'withdrawn');
 
 -- invitations_guard (from 20261211020000:214-524; new: withdrawn is terminal, with an arm for the candidate and one for the
 -- mirror; the extra-time move; the session_grant_exp cap).
