@@ -245,6 +245,13 @@ describe('W2-17: a page opened with a link', { timeout: 20_000 }, () => {
     expect(device.log).not.toContain('wipe');
   });
 
+  it('FX-1: the session is forgotten with the address, before anything is shown', async () => {
+    await store(LINK_TOKEN);
+    history.replaceState(null, '', '/i#');
+    expect(readBoot()).toMatchObject({ badLink: true, stored: null });
+    expect(raw()).toBeNull(); // a reload from here on finds a bare page and nothing stored
+  });
+
   it('FX-1: a query beside a well-formed link changes nothing: the link opens, its session too', async () => {
     const c = await openAt(`/i?from=mail#${LINK_TOKEN}`);
     await startsWith(c, TITLE);

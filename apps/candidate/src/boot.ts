@@ -69,6 +69,8 @@ const sessionOfBarePage = (): StoredSession | null => {
 /** Reads and clears the address, and reads the stored session. Call once, outside React. */
 export const readBoot = (): Boot => {
   const link = takeLink();
+  // At once: the address is bare by now, so a reload would no longer show that the link was damaged.
+  if (link.badLink) clearSession();
   const bare = link.linkToken === null && !link.badLink;
   return { ...link, stored: bare ? sessionOfBarePage() : loadSession(), origin: EDGE_ORIGIN };
 };
