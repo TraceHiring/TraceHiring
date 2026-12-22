@@ -238,6 +238,10 @@ const batchRowOf = async (
       }),
     };
   }
+  // M3b stream D2 imports voice rows; until then checkRow refuses them before this.
+  if (row.format === 'voice') {
+    return { rowNo: row.rowNo, errors: [{ field: 'format', code: 'bad_format' }] };
+  }
   // import_item_batch stores the options with the ids a..f in sheet order.
   const options = row.options.map((text, i) => ({ id: String.fromCharCode(97 + i), text }));
   let variants: VariantRow[] | null = null;

@@ -102,6 +102,8 @@ export function formFromDetail(detail: BankItemDetail): ItemForm {
     media: (content.media ?? []).map((m) => ({ key: m.key, alt: m.alt })),
   };
   if (content.format === 'written') return { ...base, rubricVersionId: content.rubricVersionId };
+  // M3b stream D5 brings the voice editor; until then the contract refuses what this form would save.
+  if (content.format === 'voice') return base;
   const spec = content.paramSpec;
   return {
     ...base,
@@ -210,6 +212,7 @@ function wire(form: ItemForm, errors: FieldError[]): Record<string, unknown> {
   if (form.format === 'written') {
     return { ...common, rubricVersionId: form.rubricVersionId.trim() };
   }
+  if (form.format === 'voice') return common;
   return {
     ...common,
     options: form.options.map((o) => ({ id: o.id, text: o.text })),

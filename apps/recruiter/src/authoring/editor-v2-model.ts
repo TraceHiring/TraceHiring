@@ -14,6 +14,7 @@
 import {
   SaveTestDraftRequest,
   type IntegritySettingsView,
+  type ItemFormat,
   type TestDraftView,
 } from '@trace/shared/contracts/m1';
 
@@ -24,7 +25,7 @@ type SectionRequest = SaveTestDraftRequest['sections'][number];
 /** One inline item as the save request carries it (D1's shape: no id, no position). */
 export type DraftItem = SectionRequest['items'][number];
 export type SectionMode = 'inline' | 'pool';
-export type SectionFormat = 'mcq' | 'written';
+export type SectionFormat = ItemFormat;
 export type Navigation = 'free' | 'forward_only';
 export type PasteRule = 'blocked' | 'allowed_logged';
 
@@ -74,9 +75,9 @@ export interface EditorV2Form {
 /** The stored integrity values the editor needs (from `GET …/tests/:testId/integrity` or a saved `PUT`). */
 export type StoredIntegrity = Pick<IntegritySettingsView['values'], 'paste_written'>;
 
-/** A section's navigation when it has none of its own (M1-11): written is one-way, multiple choice allows going back. */
+/** A section's navigation when it has none of its own (M1-11): written and voice are one-way, multiple choice allows going back. */
 const defaultNavigation = (format: SectionFormat): Navigation =>
-  format === 'written' ? 'forward_only' : 'free';
+  format === 'mcq' ? 'free' : 'forward_only';
 
 // ---- reading a stored draft -------------------------------------------------------------------------------------
 
@@ -376,18 +377,14 @@ export function setFormat(section: SectionForm, format: SectionFormat): SectionF
     poolId: '',
     strata: [],
     navigation:
-      section.navigation === null
-        ? null
-        : format === 'written'
-          ? 'forward_only'
-          : section.navigation,
-    shuffleOptions: format === 'written' ? false : section.shuffleOptions,
+      section.navigation === null ? null : format !== 'mcq' ? 'forward_only' : section.navigation,
+    shuffleOptions: format !== 'mcq' ? false : section.shuffleOptions,
   };
 }
 
-/** A written section is forward-only: it never takes free navigation. */
+/** A written or voice section is forward-only: it never takes free navigation. */
 export function setNavigation(section: SectionForm, navigation: Navigation): SectionForm {
-  const target = section.format === 'written' ? 'forward_only' : navigation;
+  const target = section.format !== 'mcq' ? 'forward_only' : navigation;
   return target === section.navigation ? section : { ...section, navigation: target };
 }
 
@@ -396,7 +393,7 @@ export function setShuffle(
   which: 'items' | 'options',
   on: boolean,
 ): SectionForm {
-  if (which === 'options' && section.format === 'written') return section;
+  if (which === 'options' && section.format !== 'mcq') return section;
   const current = which === 'items' ? section.shuffleItems : section.shuffleOptions;
   if (current === on) return section;
   const next =

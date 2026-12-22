@@ -348,7 +348,7 @@ describe('M1 audit details carry ids, enums, counts and booleans only (AT-M1-25,
     expect(approve.safeParse({ ...base, to: 'rejected' }).success).toBe(false);
     expect(approve.safeParse({ ...base, self_approved: 'yes' }).success).toBe(false);
     expect(approve.safeParse({ ...base, item_version_id: 'x' }).success).toBe(false);
-    expect(AuditDetails['item.create'].safeParse({ format: 'voice' }).success).toBe(false);
+    expect(AuditDetails['item.create'].safeParse({ format: 'typing' }).success).toBe(false);
   });
   it('the M1 value lists match contracts-m1 (one source per list)', () => {
     const settingKey = AuditDetails['integrity_lock.create'].shape.setting_key;

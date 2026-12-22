@@ -12,7 +12,13 @@ import { errorText } from '../common/messages';
 import ui from '../common/Ui.module.css';
 import { SectionItems } from './DraftFormView';
 import { editAsNewVersion, publishDraftV2, saveDraftV2 } from './editor-actions';
-import { MAX_ITEMS, emptyDraft, setCutoffInput, type DraftForm } from './editor-model';
+import {
+  MAX_ITEMS,
+  emptyDraft,
+  setCutoffInput,
+  type DraftForm,
+  type SectionKey,
+} from './editor-model';
 import {
   isCutoffValid,
   sectionIssues,
@@ -244,10 +250,14 @@ function TestFields({
   );
 }
 
+/** The kind of an inline section. A voice section always draws from a pool (M3b B-15). */
+const inlineKind = (section: SectionForm): SectionKey =>
+  section.format === 'mcq' ? 'mcq' : 'written';
+
 /** D1's form around one inline section's items, so D1's item editor can edit them (R5-69 d). */
 function itemsForm(section: SectionForm): DraftForm {
   const form = emptyDraft('');
-  form[section.format] = { name: '', weight: '', items: section.items.map(itemFormOf) };
+  form[inlineKind(section)] = { name: '', weight: '', items: section.items.map(itemFormOf) };
   return form;
 }
 
@@ -267,7 +277,7 @@ function InlineItemsEditor({
   onSection(next: SectionForm): void;
 }) {
   const [form, setForm] = useState<DraftForm>(() => itemsForm(section));
-  const which = section.format;
+  const which = inlineKind(section);
   return (
     <SectionItems
       which={which}

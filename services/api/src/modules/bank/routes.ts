@@ -94,6 +94,8 @@ const contentOf = async (
   engine: VariantEngine | null,
 ): Promise<DbContent> => {
   if (!mediaInOrg(draft.media, orgId)) return orgFail('bad_request');
+  // M3b stream D2 stores voice items and languages; until then neither may be dropped without a word.
+  if (draft.format === 'voice' || draft.language !== undefined) return orgFail('bad_request');
   const media = draft.media ?? null;
   if (draft.format === 'written') {
     return {

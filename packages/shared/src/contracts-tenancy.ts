@@ -129,7 +129,7 @@ const InvitationStatus = z.enum([
 ]);
 // M1 value lists, repeated here so this file imports no other contract (contracts-m1 imports this one).
 // contracts-tenancy.test.ts proves each equals its contracts-m1 list.
-const ItemFormat = z.enum(['mcq', 'written']); // public.section_format
+const ItemFormat = z.enum(['mcq', 'written', 'voice']); // public.section_format
 const ItemStatus = z.enum(['draft', 'in_review', 'approved', 'not_approved', 'retired']); // public.item_status
 const itemTransition = z
   .object({
