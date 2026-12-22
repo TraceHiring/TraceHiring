@@ -859,6 +859,8 @@ begin
     where i.org_id = new.org_id and i.id = new.invitation_id for share;
     if v_inv.status = 'otp_verified' and exists (
       select 1 from public.drives as d where d.org_id = new.org_id and d.id = new.drive_id and d.status = 'scheduled'
+    ) and not exists (
+      select 1 from public.withdrawal_requests as w where w.org_id = new.org_id and w.invitation_id = new.invitation_id
     ) then
       perform private.plan_one(v_inv, 'extra_time', new.id::text);
     end if;
@@ -1014,8 +1016,8 @@ revoke execute on function private.extra_time_recipients(uuid, uuid) from public
 
 -- extra_time_reminders: (1) each request pending for 24 hours gets reminded_at, once, and in the same statement's
 -- transaction one outbox row per person who may decide; (2) unsent rows are claimed for 10 minutes and given to the worker
--- with the address. A row whose request is no longer pending, whose invitation was withdrawn, or whose person may no longer
--- decide is closed instead. Both steps skip locked rows; outbox rows are locked after requests and nothing locks a request
+-- with the address. A row whose request is no longer pending, whose candidate withdrew, whose invitation was
+-- revoked, or whose person may no longer decide is closed instead. Both steps skip locked rows; outbox rows are locked after requests and nothing locks a request
 -- while it holds an outbox row, so the order cannot form a cycle.
 create function private.extra_time_reminders(p_limit int)
 returns table (request_id uuid, org_id uuid, user_id uuid, claim_id uuid, email text, org_name text, workspace_name text,
@@ -1041,7 +1043,8 @@ begin
     select r.id from public.extra_time_requests as r
     join public.invitations as i on i.org_id = r.org_id and i.id = r.invitation_id
     where r.status = 'pending' and r.reminded_at is null and r.requested_at <= now() - interval '24 hours'
-      and i.status <> 'withdrawn'
+      and i.status not in ('withdrawn', 'revoked')
+      and not exists (select 1 from public.withdrawal_requests as w where w.org_id = r.org_id and w.invitation_id = r.invitation_id)
     order by r.requested_at, r.id
     limit p_limit
     for update of r skip locked
@@ -1060,7 +1063,9 @@ begin
 
   for v_row in
     select s.request_id as req, s.user_id as usr, s.org_id as org, r.status, r.workspace_id, r.decision_due_at as due,
-      i.status as inv_status, o.name as org_label, w.name as workspace_label
+      i.status in ('withdrawn', 'revoked') or exists (
+        select 1 from public.withdrawal_requests as x where x.org_id = i.org_id and x.invitation_id = i.id
+      ) as inv_closed, o.name as org_label, w.name as workspace_label
     from private.extra_time_reminder_sends as s
     join public.extra_time_requests as r on r.org_id = s.org_id and r.id = s.request_id
     join public.invitations as i on i.org_id = r.org_id and i.id = r.invitation_id
@@ -1073,7 +1078,7 @@ begin
   loop
     select d.email into v_email
     from private.extra_time_recipients(v_row.org, v_row.workspace_id) as d where d.user_id = v_row.usr;
-    if v_email is null or v_row.status <> 'pending' or v_row.inv_status = 'withdrawn' then
+    if v_email is null or v_row.status <> 'pending' or v_row.inv_closed then
       update private.extra_time_reminder_sends as s set closed_at = now(), claim_id = null
       where s.request_id = v_row.req and s.user_id = v_row.usr;
       continue;
@@ -1451,8 +1456,9 @@ end
 $$;
 revoke execute on function private.withdrawal_requests_guard() from public, anon, authenticated, service_role;
 
--- A lobby withdrawal closes the invitation here: trace_candidate holds no UPDATE of status (invitations_guard checks the
--- request that this trigger follows). The other stages leave the status alone or to the mirror.
+-- At every stage nothing more is sent (W0-24): planned messages are cancelled here, since only some stages change the
+-- invitation's status. A lobby withdrawal also closes the invitation: trace_candidate holds no UPDATE of status
+-- (invitations_guard checks the request that this trigger follows). The other stages leave the status alone or to the mirror.
 create function private.withdrawal_requests_apply()
 returns trigger
 language plpgsql
@@ -1463,6 +1469,8 @@ begin
   perform private.audit(new.org_id, 'withdrawal.recorded', 'withdrawal_requests', new.id,
     jsonb_build_object('invitation_id', new.invitation_id, 'stage', new.stage),
     new.workspace_id, 'candidate', p_candidate_id => new.candidate_id);
+  update public.outbound_messages as m set status = 'cancelled'
+  where m.org_id = new.org_id and m.invitation_id = new.invitation_id and m.status = 'planned';
   if new.stage = 'lobby' then
     update public.invitations as i set status = 'withdrawn'
     where i.org_id = new.org_id and i.id = new.invitation_id and i.status = 'otp_verified';
@@ -1973,6 +1981,109 @@ begin
 end
 $$;
 revoke execute on function private.plan_messages() from public, anon, authenticated, service_role;
+
+-- W0-24: nothing is planned for a candidate who withdrew. The status alone does not say it: after the end the invitation keeps
+-- its own, and it still reads otp_verified when the start never reached Postgres.
+-- plan_reminders, plan_one, replan_stale_reminders (from 20261027060000; new: the withdrawal request).
+create or replace function private.plan_reminders(p_inv public.invitations)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+-- m3b:plan_reminders
+declare
+  v_anchor timestamptz;
+  v_offsets interval[];
+begin
+  select d.reminder_offsets, case when d.mode = 'scheduled' then s.starts_at else d.deadline_at end
+    into v_offsets, v_anchor
+  from public.drives as d
+  left join public.slots as s on s.org_id = p_inv.org_id and s.id = p_inv.slot_id
+  where d.org_id = p_inv.org_id and d.id = p_inv.drive_id;
+  insert into public.outbound_messages (org_id, workspace_id, drive_id, invitation_id, template_id, channel, purpose,
+      idempotency_key, scheduled_for)
+  select p_inv.org_id, p_inv.workspace_id, p_inv.drive_id, p_inv.id,
+    (select t.id from private.message_template('reminder', 'email', p_inv.language) as t), 'email', 'reminder',
+    p_inv.id::text || ':reminder:' || p_inv.plan_no || ':' || floor(extract(epoch from v_anchor - o.o))::bigint,
+    v_anchor - o.o
+  from unnest(v_offsets) as o(o)
+  where v_anchor - o.o > now()
+    and not exists (
+      select 1 from public.withdrawal_requests as w where w.org_id = p_inv.org_id and w.invitation_id = p_inv.id
+    )
+  on conflict (org_id, idempotency_key) do nothing;
+end
+$$;
+revoke execute on function private.plan_reminders(public.invitations) from public, anon, authenticated, service_role;
+
+create or replace function private.plan_one(p_inv public.invitations, p_purpose text, p_key text)
+returns void
+language sql
+security definer
+set search_path = ''
+as $$
+-- m3b:plan_one
+  insert into public.outbound_messages (org_id, workspace_id, drive_id, invitation_id, template_id, channel, purpose,
+      idempotency_key, scheduled_for)
+  select p_inv.org_id, p_inv.workspace_id, p_inv.drive_id, p_inv.id,
+    (select t.id from private.message_template(p_purpose, 'email', p_inv.language) as t), 'email', p_purpose,
+    p_inv.id::text || ':' || p_purpose || ':' || p_key, now()
+  where not exists (
+    select 1 from public.withdrawal_requests as w where w.org_id = p_inv.org_id and w.invitation_id = p_inv.id
+  )
+  on conflict (org_id, idempotency_key) do nothing
+$$;
+revoke execute on function private.plan_one(public.invitations, text, text) from public, anon, authenticated, service_role;
+
+create or replace function private.replan_stale_reminders(p_limit int)
+returns int
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+-- m3b:replan_stale_reminders
+declare
+  v_ids uuid[];
+  v_inv public.invitations;
+begin
+  if current_setting('role') is distinct from 'trace_messaging_worker' and not private.is_operator() then
+    raise exception 'TRACE_GUARD: the re-plan runs as the messaging worker' using errcode = '42501';
+  end if;
+  if p_limit is null or p_limit not between 1 and 1000 then
+    raise exception 'TRACE_BAD_INPUT: the re-plan limit is 1 to 1000' using errcode = '22023';
+  end if;
+  select array_agg(s.id) into v_ids
+  from (
+    select i.id from public.invitations as i
+    where i.reminders_stale and i.status in ('created', 'sent', 'otp_verified')
+    order by i.id
+    limit p_limit
+    for update skip locked
+  ) as s;
+  if v_ids is null then
+    return 0;
+  end if;
+  update public.outbound_messages as m set status = 'cancelled'
+  from public.invitations as i
+  where i.id = any (v_ids) and m.org_id = i.org_id and m.invitation_id = i.id
+    and m.purpose = 'reminder' and m.status = 'planned';
+  for v_inv in
+    select i.* from public.invitations as i
+    join public.drives as d on d.org_id = i.org_id and d.id = i.drive_id
+    where i.id = any (v_ids) and d.status = 'scheduled'
+      and not exists (select 1 from public.withdrawal_requests as w where w.org_id = i.org_id and w.invitation_id = i.id)
+    order by i.id
+  loop
+    perform private.plan_reminders(v_inv);
+  end loop;
+  update public.invitations as i set reminders_stale = false where i.id = any (v_ids);
+  return cardinality(v_ids);
+end
+$$;
+revoke execute on function private.replan_stale_reminders(int) from public, anon, authenticated, service_role;
+grant execute on function private.replan_stale_reminders(int) to trace_messaging_worker;
 
 -- outbound_messages_audit (from 20261211020000:647-671; new: the mirror's withdrawal also cancels messages).
 create or replace function private.outbound_messages_audit()

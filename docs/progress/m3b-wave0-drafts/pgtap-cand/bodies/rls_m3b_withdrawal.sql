@@ -119,6 +119,56 @@ select is(pg_temp.each(array['owner', 'recruiter', 'trace_api', 'service_role'],
 select is((select string_agg(distinct pg_temp.a('op', s), ' ; ' order by pg_temp.a('op', s)) from unnest(array[pg_temp.wreq('l5'), 'update public.withdrawal_requests set status = ''done''', 'delete from public.withdrawal_requests', 'truncate public.withdrawal_requests']) as s), '42501 TRACE_GUARD: a withdrawal is recorded once and kept ; 42501 TRACE_GUARD: only the candidate withdraws', 'I, U, D: nor the operator');
 select is((select string_agg(distinct left(pg_temp.a(w, pg_temp.wcons('l5')), 23), ' ; ' order by left(pg_temp.a(w, pg_temp.wcons('l5')), 23)) from unnest(array['owner', 'service_role', 'trace_api', 'trace_quality_worker', 'op']) as w), '23514 TRACE_GUARD: the  ; 42501 permission denied ; 42501 TRACE_GUARD: cons', 'consents: nobody else records a withdrawal');
 
+-- ===== A withdrawal stops messages and reminders at every stage (W0-24) =====
+-- dz: a drive with a slot in 48 hours, so each invitation has an invite and two reminders planned. w1: the start was lost, its
+-- session is submitted while the invitation still says otp_verified; w2 expired; w3 revoked; w4 withdraws in the test, through
+-- the mirror; w5 submitted.
+select pg_temp.drive('dz', 'ta', 'scheduled');
+select pg_temp.slot('sz', 'dz', 48, 9);
+update public.drives set status = 'scheduled' where id = pg_temp.id('dz');
+select pg_temp.cand('cz' || n, pg_temp.id('A'), pg_temp.id('A1')) from generate_series(1, 5) as n;
+select pg_temp.dinv('w' || n, 'dz', 'sz', 'cz' || n) from generate_series(1, 5) as n;
+select pg_temp.agree('w' || n) from generate_series(1, 5) as n;
+select pg_temp.ask('w' || n, 50) from generate_series(1, 3) as n;
+insert into pg_temp.ids select 'w' || n || '_sid', i.session_id from generate_series(1, 5) as n join public.invitations as i on i.id = pg_temp.id('w' || n);
+insert into pg_temp.ids select 'w' || n || '_consent', c.id from generate_series(1, 5) as n join public.consents as c on c.invitation_id = pg_temp.id('w' || n);
+-- planned(key): how many messages are still planned for the invitation.
+create function pg_temp.planned(p_key text) returns text language sql volatile as $f$
+  select count(*)::text from public.outbound_messages as m where m.invitation_id = pg_temp.id(p_key) and m.status = 'planned'
+$f$;
+select is((select string_agg(pg_temp.planned('w' || n), ' ') from generate_series(1, 5) as n), '3 3 3 3 3', 'fixture: an invite and two reminders planned for each');
+select is(pg_temp.sins('w1', '{"started_at": "2026-10-14 10:00:00+00", "server_deadline_at": "2026-10-14 10:30:00+00", "state": "submitted", "submit_kind": "candidate", "submitted_at": "2026-10-14 10:20:00+00"}'), 'OK 1', 'fixture: w1 has a submitted session');
+select is(pg_temp.c('w1', pg_temp.wreq('w1'), 'portal') || ' ' || pg_temp.planned('w1') || ' ' || pg_temp.opv(format('select w.stage || ''|'' || i.status from public.withdrawal_requests as w join public.invitations as i on i.id = w.invitation_id where i.id = %L', pg_temp.id('w1'))), 'OK 1 0 after_end|otp_verified', 'W0-24: after the end, when the start was lost: nothing stays planned, although the invitation looks open');
+alter table public.invitations disable trigger invitations_guard;
+update public.invitations set reminders_stale = true where id = pg_temp.id('w1');
+alter table public.invitations enable always trigger invitations_guard;
+select is(pg_temp.av('trace_messaging_worker', 'select private.replan_stale_reminders(10)::text') || ' ' || pg_temp.planned('w1'), '1 0', 'W0-24: the re-plan after a drive change plans nothing for them');
+select private.plan_one(i, 'extra_time', gen_random_uuid()::text), private.plan_one(i, 'invite', '7'), private.plan_reminders(i) from public.invitations as i where i.id = pg_temp.id('w1');
+select is(pg_temp.planned('w1'), '0', 'W0-24: nor does any other plan');
+select is(pg_temp.a('owner', format('update public.extra_time_requests set status = ''denied'' where id = %L', pg_temp.rid('w1'))) || ' ' || pg_temp.planned('w1'), 'OK 1 0', 'W0-24: nor a decision about the request');
+-- w2: its reminder was already claimed once when the invitation expired and the candidate withdrew.
+select pg_temp.older('w2', interval '25 hours');
+select isnt(pg_temp.rem(), 'none', 'fixture: staff are reminded of w2');
+update private.extra_time_reminder_sends set available_at = now() where request_id = pg_temp.rid('w2');
+alter table public.invitations disable trigger invitations_guard;
+update public.invitations set status = 'expired' where id = pg_temp.id('w2');
+alter table public.invitations enable always trigger invitations_guard;
+select is(pg_temp.c('w2', pg_temp.wreq('w2'), 'portal') || ' ' || pg_temp.rem() || ' ' || pg_temp.opv(format('select bool_and(closed_at is not null)::text from private.extra_time_reminder_sends where request_id = %L', pg_temp.rid('w2'))), 'OK 1 none true', 'W0-24: an expired invitation that withdrew: the open reminders are closed unsent');
+-- w3: revoked by the org while the request was pending.
+select pg_temp.older('w3', interval '25 hours');
+alter table public.invitations disable trigger invitations_guard;
+update public.invitations set status = 'revoked' where id = pg_temp.id('w3');
+alter table public.invitations enable always trigger invitations_guard;
+select is(pg_temp.rem() || ' ' || pg_temp.opv(format('select (reminded_at is null)::text from public.extra_time_requests where id = %L', pg_temp.rid('w3'))), 'none true', 'W0-24: nobody is reminded of a revoked invitation');
+insert into private.extra_time_reminder_sends (org_id, request_id, user_id) values (pg_temp.id('A'), pg_temp.rid('w3'), pg_temp.id('owner'));
+select is(pg_temp.rem() || ' ' || pg_temp.opv(format('select (closed_at is not null)::text from private.extra_time_reminder_sends where request_id = %L', pg_temp.rid('w3'))), 'none true', 'W0-24: and a reminder that was waiting is closed');
+-- w5: submitted in the usual way; the reminder that was planned after the start is still there.
+select pg_temp.api(pg_temp.id('A'));
+update public.invitations set status = 'started', started_at = '2026-10-14 10:00:00+00' where id in (pg_temp.id('w4'), pg_temp.id('w5'));
+select pg_temp.op();
+select is(pg_temp.sins('w5', '{"state": "submitted", "submit_kind": "candidate", "submitted_at": "2026-10-14 10:20:00+00"}') || ' ' || pg_temp.mw('w5', format('update public.invitations set status = ''submitted'' where id = %L', pg_temp.id('w5'))) || ' ' || pg_temp.planned('w5'), 'OK 1 OK 1 3', 'fixture: w5 submitted, three messages still planned');
+select is(pg_temp.mw('w5', pg_temp.wreq('w5')) || ' ' || pg_temp.planned('w5') || ' ' || pg_temp.opv(format('select string_agg(distinct actor_kind::text, '' '') from public.audit_log where action = ''message.cancelled'' and details ->> ''invitation_id'' = %L', pg_temp.id('w5'))), 'OK 1 0 system', 'W0-24: after the end, through the mirror too: they are cancelled, and audited');
+
 -- ===== Nothing runs on a withdrawn candidate (I-M3b-1) =====
 -- z1: submitted, no withdrawal (the control). l5 and l6: started, no session row, 25 percent (450 s) granted; the replay
 -- comes 1,800 + 450 + 1,800 (credit) + 60 + 900 (settle) + 900 s after the start.
