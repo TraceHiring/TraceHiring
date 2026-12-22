@@ -434,8 +434,8 @@ alter table public.message_templates
 -- equipment in Hindi instead of using {{equipment_note}}, whose text is English. The extra_time message says that there is
 -- news and where to read it: never the outcome, a percentage or the subject of the request, since an email may be read by
 -- others. It has no link of its own, like a reminder. Invite version 2 corrects version 1, which announced still pictures
--- during the test: it names what notice v2 names. The Hindi invite is new and starts at the same number. The version with the practice link (plan §3.2 step 1) comes with a lead
--- migration, once the renderer knows the variable and the page exists.
+-- during the test: it names what notice v2 names. The Hindi invite is new and starts at the same number. The version with
+-- the practice link (plan §3.2 step 1) comes with a lead migration, once the renderer knows the variable and the page exists.
 insert into public.message_templates (org_id, purpose, channel, language, version, subject_template, body_template,
     body_sha256)
 select o.id, t.purpose, 'email', t.language, t.version, t.subject, t.body, encode(sha256(convert_to(t.body, 'UTF8')), 'hex')
