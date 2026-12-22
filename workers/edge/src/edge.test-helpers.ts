@@ -10,7 +10,7 @@ import { createApp } from './app.js';
 import type { LinkCacheStore } from './link-cache.js';
 import type { LobbyCoreDeps } from './lobby-core.js';
 import { OtpCore } from './otp-core.js';
-import { SessionCore, type SessionKv } from './session-core.js';
+import { SessionCore, type LastMessage, type SessionKv } from './session-core.js';
 import { candidateRpc, type EdgeMethod, type RpcIn } from './rpc.js';
 import {
   CANDIDATE,
@@ -143,8 +143,13 @@ export const fakeOtpNamespace = (clock: Clock, deps: Pick<LobbyCoreDeps, 'api' |
         core = new OtpCore(kv, {
           ...deps,
           now: () => clock.ms,
-          setAlarm: (atMs) => {
-            alarms.set(id.name, atMs);
+          alarm: {
+            set: (atMs) => {
+              alarms.set(id.name, atMs);
+            },
+            clear: () => {
+              alarms.set(id.name, null);
+            },
           },
         });
         cores.set(id.name, core);
@@ -247,13 +252,13 @@ export const fakeQueue = (ops: string[] = []) => {
   const sent: SessionMirrorMessage[] = [];
   const state = { fail: 0 };
   const queue = {
-    async send(message: SessionMirrorMessage) {
+    async send(message: LastMessage) {
       if (state.fail > 0) {
         state.fail -= 1;
         ops.push('send:fail');
         throw new Error('queue unavailable');
       }
-      sent.push(structuredClone(message));
+      sent.push(structuredClone(message) as SessionMirrorMessage);
       ops.push('send');
     },
   };

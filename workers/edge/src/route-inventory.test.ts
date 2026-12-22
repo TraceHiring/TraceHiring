@@ -19,6 +19,8 @@ const ALLOWED = [
   'POST /v1/lobby/netcheck',
   'POST /v1/lobby/accommodations',
   'POST /v1/lobby/extra-time/start-now',
+  'POST /v1/lobby/withdraw',
+  'POST /v1/session/withdraw',
   'POST /v1/session/start',
   'POST /v1/session/attach',
   'POST /v1/session/buffer-key',

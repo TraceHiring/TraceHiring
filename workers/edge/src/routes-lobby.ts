@@ -13,9 +13,12 @@ import {
   AccommodationsRes,
   ExtraTimeStartNowRes,
   Language,
+  WithdrawReq,
+  WithdrawRes,
 } from '@trace/shared/contracts/m3b';
 import { NO_STORE } from '@trace/workers-http';
 import type { Hono } from 'hono';
+import { withdrawInvitation } from './lobby-withdraw.js';
 import {
   capBody,
   fail,
@@ -115,6 +118,16 @@ export const mountLobbyRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void => {
         extraTime: stored.extraTime,
         flags: kept ?? stored.flags,
       });
+    }),
+  );
+
+  app.post(
+    '/v1/lobby/withdraw',
+    capBody(LOBBY_BODY_LIMIT),
+    handle(async (c) => {
+      const { lobbyToken, claims } = await lobbyAuth(c, deps, 'withdraw');
+      await readJson(c, WithdrawReq);
+      return sendJson(c, WithdrawRes, await withdrawInvitation(c, deps, claims, lobbyToken));
     }),
   );
 

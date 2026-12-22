@@ -26,8 +26,6 @@ import { drawSeed } from '@trace/item-delivery';
 import { CONNECTIVITY_POLICY_V1 } from '@trace/shared/connectivity-policy';
 import type { ChainTransitionData } from '@trace/shared/session-chain';
 import {
-  checkMirrorV2,
-  SessionMirrorMessage,
   TestPackage,
   TestPackageV2,
   TestPackageV3,
@@ -38,12 +36,15 @@ import {
   type Receipt,
   type ServedItem,
   type ServedItemV3,
+  type SessionMirrorMessage,
   type SessionPeekRes,
   type SessionProgressMessage,
   type SessionState,
+  type SessionStateV3,
   type SessionView,
   type SessionViewV2,
   type SessionViewV3,
+  type SessionWithdrawnMessage,
   type SuspendedSessionView,
   type SuspendedSessionViewV2,
   type SuspendedSessionViewV3,
@@ -58,7 +59,8 @@ import {
   sha256HexBytes,
   utf8,
 } from './encoding.js';
-import { progressMessage, authorityOf, type ProgressKind } from './mirror-progress.js';
+import type { WithdrawBeforeStart } from './lobby-record.js';
+import { progressMessage, type ProgressKind } from './mirror-progress.js';
 import {
   chainNdjson,
   chainStart,
@@ -82,13 +84,13 @@ import {
   type Conn,
 } from './session-connectivity.js';
 import type { SyncKvLike } from './otp-core.js';
+import { extrasView, extraTimeOf, scaledHeader, type Extras } from './session-extras.js';
 import {
-  extrasMirror,
-  extrasView,
-  extraTimeOf,
-  scaledHeader,
-  type Extras,
-} from './session-extras.js';
+  finalMessage,
+  servedRows,
+  withdrawnMessage,
+  type ServedRows,
+} from './session-last-message.js';
 import {
   applyAnswer,
   computeCoverage,
@@ -112,16 +114,15 @@ import {
   PACKAGE_V2_MAX_BYTES,
   readDraw,
   readHeader,
-  readItem,
   readItemMedia,
   sectionClocks,
   sectionOfPosition,
-  slotContent,
+  slotAt,
   storePackageV2,
   type PackageV2,
   type SectionClock,
+  type Slot,
   type SlotContent,
-  type StoredDraw,
   type StoredSeeds,
   type V2Header,
   type V2SectionMeta,
@@ -164,6 +165,7 @@ export const SESSION_LIMITS = {
   media: { n: 240, windowMs: 60_000 },
   // M3a A-12: the buffer key is set once; a few posts a minute cover a reload and a second device.
   bufferKey: { n: 6, windowMs: 60_000 },
+  withdraw: { n: 6, windowMs: 60_000 },
 } as const;
 
 /** M3a A-14: a suspended session's tail batches send at most one progress mirror a minute. */
@@ -185,9 +187,12 @@ export interface EvidenceSink {
   put(key: string, body: string, contentType: string): Promise<void>;
 }
 
-/** Hands the one mirror message to the transport (queue). Throws when it was not accepted. */
+/** A session's last message: its final mirror, or `session_withdrawn` (M3b W0-10). */
+export type LastMessage = SessionMirrorMessage | SessionWithdrawnMessage;
+
+/** Hands the one last message to the transport (queue). Throws when it was not accepted. */
 export interface MirrorTransport {
-  send(message: SessionMirrorMessage): Promise<void>;
+  send(message: LastMessage): Promise<void>;
 }
 
 /** The mirror queue for every message kind (M3a §5 `MirrorQueueMessage`): progress mirrors go out on it too. */
@@ -333,6 +338,8 @@ export type StartResult =
       tail: boolean;
       bufferKey?: string;
     }
+  /** M3b W0-10: the candidate withdrew during the test. Nothing else is said of it. */
+  | { ok: true; kind: 'withdrawn' }
   | Refusal;
 export type AttachResult =
   | { ok: true; kind: 'live'; view: AnyView; bufferKey?: string }
@@ -368,6 +375,9 @@ export type EventsResult =
 /** An item image the session may read now: its stored object path (never sent to the candidate) and type. */
 export type MediaResult = { ok: true; objectPath: string; contentType: string } | Refusal;
 export type SubmitResult = { ok: true; receipt: Receipt } | Refusal;
+export type WithdrawResult = { ok: true } | Refusal;
+/** `mirrorFollows`: the session's last message is still to be built and will carry the withdrawal (§3.6, L8). */
+export type WithdrawAfterEndResult = { ok: true; mirrorFollows: boolean } | Refusal;
 
 /** What the routes call on the object (the RPC stub and the test fake both have this shape). */
 export interface SessionApi {
@@ -383,6 +393,15 @@ export interface SessionApi {
   media(auth: SessionAuth, hash: string): Promise<MediaResult>;
   /** M3a A-12: keeps the first key posted and answers the stored one. */
   bufferKey(auth: SessionAuth, key: string): Promise<BufferKeyResult>;
+  /** M3b B-27: the candidate withdraws during the test. Idempotent. */
+  withdraw(auth: SessionAuth): Promise<WithdrawResult>;
+  /**
+   * M3b §3.6, SR3-7: what a withdrawal from the lobby or the status page finds. Without a session it leaves a mark that every
+   * later start refuses. The route has authorised the invitation; no session token exists or is needed.
+   */
+  withdrawBeforeStart(): Promise<WithdrawBeforeStart>;
+  /** M3b §3.6 `after_end`: the same, for a session that ended or is suspended. Idempotent. */
+  withdrawAfterEnd(): Promise<WithdrawAfterEndResult>;
 }
 
 type MirrorState = 'none' | 'pending' | 'acked' | 'failed';
@@ -395,7 +414,7 @@ interface Meta {
   testVersionId: string;
   rulesetVersionId: string;
   consentId: string;
-  state: SessionState;
+  state: SessionStateV3;
   startedAt: number;
   deadlineAt: number;
   submittedAt: number | null;
@@ -441,6 +460,9 @@ interface Meta {
   lastWorkAt?: number;
   /** M3b (§3.4): pinned at the first start; absent on a session stored before M3b. */
   extras?: Extras;
+  /** M3b B-27: when the candidate withdrew during the test, or after its end (the state then stays what it was). */
+  withdrawnAt?: number;
+  withdrawnAfterEndAt?: number;
   /** M3a §3.2: contact, credit, suspension and the context counters; the policy id pinned at first start (A-30). */
   conn: Conn;
   /** M3a A-10: the hash chain's head and length (`chain:<n>` holds each line). */
@@ -522,15 +544,6 @@ type ReadPackage =
 interface Delivery {
   positions: readonly number[];
   item(position: number): AnswerItem | undefined;
-}
-
-/** One drawn slot of a package v2 session. */
-interface Slot {
-  meta: V2SectionMeta;
-  /** 0-based index within the section's draw. */
-  k: number;
-  draw: StoredDraw;
-  content: SlotContent;
 }
 
 const MEDIA_TYPES = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' } as const;
@@ -627,6 +640,8 @@ const K = {
    * never in an answer, a mirror, a log line or R2.
    */
   leafKey: 'leafkey',
+  /** M3b §3.6: the candidate withdrew before any session existed; no start is taken after it. */
+  tombstone: 'withdrawn:before_start',
   /** M3a A-14: a progress mirror, stored when built. */
   pmirror: (seq: number) => `pmirror:${seq}`,
 } as const;
@@ -661,6 +676,14 @@ const M3A_KINDS: ReadonlySet<string> = new Set([
 const finished = (meta: Meta): boolean =>
   meta.state === 'submitted' || meta.state === 'auto_submitted';
 const suspended = (meta: Meta): boolean => meta.state === 'suspended_awaiting_reschedule';
+const withdrawn = (meta: Meta): boolean => meta.state === 'withdrawn';
+/** The state of a session that answers a view or an ack: a withdrawn one never does (W0-10). */
+const shown = (state: SessionStateV3): SessionState => {
+  if (state === 'withdrawn') throw new Error('session_withdrawn');
+  return state;
+};
+/** When the session ended: its last message is tried for 24 h from then. */
+const endedAt = (meta: Meta): number | null => meta.submittedAt ?? meta.withdrawnAt ?? null;
 
 export const evidenceKeys = (orgId: string, sessionId: string) => ({
   final: `sessions/${orgId}/${sessionId}/final.json`,
@@ -802,16 +825,7 @@ export class SessionCore implements SessionApi {
 
   /** The drawn slot at a position, or undefined (outside the session, or its section not drawn). */
   #slot(header: V2Header, position: number): Slot | undefined {
-    const s = sectionOfPosition(header, position);
-    const meta = header.sections[s];
-    if (meta === undefined) return undefined;
-    const draw = readDraw(this.#kv, s);
-    if (draw === undefined) return undefined;
-    const k = position - meta.first;
-    const drawn = draw.items[k];
-    const index = draw.itemIndex[k];
-    if (drawn === undefined || index === undefined) return undefined;
-    return { meta, k, draw, content: slotContent(readItem(this.#kv, s, index), drawn) };
+    return slotAt(this.#kv, header, position);
   }
 
   #times(meta: Meta) {
@@ -1206,7 +1220,7 @@ export class SessionCore implements SessionApi {
     const viewAnswers = this.#viewAnswers(meta, this.#delivery(meta));
     return {
       sessionId: meta.sessionId,
-      state: meta.state,
+      state: shown(meta.state),
       serverNow: iso(now),
       startedAt: iso(meta.startedAt),
       deadlineAt: iso(meta.deadlineAt),
@@ -1252,7 +1266,7 @@ export class SessionCore implements SessionApi {
     }
     const view = {
       sessionId: meta.sessionId,
-      state: meta.state,
+      state: shown(meta.state),
       serverNow: iso(now),
       startedAt: iso(meta.startedAt),
       deadlineAt: iso(meta.deadlineAt),
@@ -1396,6 +1410,7 @@ export class SessionCore implements SessionApi {
    */
   async start(input: StartInput): Promise<StartResult> {
     if (input.adultConfirmed !== true) return refuse('not_eligible');
+    if (this.#kv.get(K.tombstone) !== undefined) return refuse('withdrawn');
     const nonceHash = await sha256Hex(input.nonce);
     const receiptRef = await receiptRefOf(input.sessionId);
     let pkg: ReadPackage | undefined;
@@ -1416,6 +1431,7 @@ export class SessionCore implements SessionApi {
           return refuse('unavailable');
         }
         const settled = this.#settle(existing, now, false);
+        if (withdrawn(settled)) return { ok: true, kind: 'withdrawn' };
         if (finished(settled)) {
           return {
             ok: true,
@@ -1429,6 +1445,8 @@ export class SessionCore implements SessionApi {
         if (suspended(settled)) return this.#suspendedStart(settled, nonceHash);
         return this.#relogin(settled, now, nonceHash, input.amnesty === true);
       }
+      // The withdrawal may have come while the package was read (AT-M3b-42).
+      if (this.#kv.get(K.tombstone) !== undefined) return refuse('withdrawn');
       if (pkg === undefined) return refuse('unavailable');
       // M2 R5-63: a first start of a drive row is inside api's window by this object's own clock. Only here, when the
       // session is created; a resume (stored meta, or a lost object re-created from api's stored start) never checks.
@@ -1602,6 +1620,7 @@ export class SessionCore implements SessionApi {
       const who = this.#authorise(stored, presented, auth.orgId);
       if (typeof who !== 'string' || stored === undefined) return who as Refusal;
       const { meta } = this.#enter(stored, now, who);
+      if (withdrawn(meta)) return refuse('withdrawn');
       const limited = this.#limit('attach', now);
       if (limited !== null) return this.#done(limited, now);
       if (finished(meta)) return { ok: true, kind: 'live', view: this.#view(meta, now) };
@@ -1665,6 +1684,7 @@ export class SessionCore implements SessionApi {
       const who = this.#authorise(stored, presented, auth.orgId);
       if (typeof who !== 'string' || stored === undefined) return who as Refusal;
       const { meta, credited } = this.#enter(stored, now, who);
+      if (withdrawn(meta)) return refuse('withdrawn');
       if (suspended(meta)) return refuse('suspended');
       if (finished(meta) || now > meta.deadlineAt) return refuse('closed');
       const limited = this.#limit('items', now);
@@ -1781,6 +1801,7 @@ export class SessionCore implements SessionApi {
       const who = this.#authorise(stored, presented, auth.orgId);
       if (typeof who !== 'string' || stored === undefined) return who as Refusal;
       const { meta } = this.#enter(stored, now, who);
+      if (withdrawn(meta)) return refuse('withdrawn');
       if (finished(meta) || suspended(meta) || now > meta.deadlineAt) return refuse('invalid_link');
       const limited = this.#limit('media', now);
       if (limited !== null) return limited;
@@ -1828,6 +1849,7 @@ export class SessionCore implements SessionApi {
       const who = this.#authorise(stored, presented, auth.orgId);
       if (typeof who !== 'string' || stored === undefined) return who as Refusal;
       const { meta } = this.#enter(stored, now, who);
+      if (withdrawn(meta)) return refuse('withdrawn');
       if (finished(meta)) return refuse('closed');
       if (suspended(meta) && meta.tailClosed) return refuse('suspended');
       const limited = this.#limit('bufferKey', now);
@@ -1864,6 +1886,7 @@ export class SessionCore implements SessionApi {
       const who = this.#authorise(stored, presented, auth.orgId);
       if (typeof who !== 'string' || stored === undefined) return who as Refusal;
       const { meta } = this.#enter(stored, now, who);
+      if (withdrawn(meta)) return refuse('withdrawn');
       if (finished(meta)) return refuse('closed');
       if (suspended(meta)) return this.#tail(meta, batch, now);
       return this.#done(this.#running(meta, batch, now), now);
@@ -2213,7 +2236,7 @@ export class SessionCore implements SessionApi {
       ackStreamId: streamId,
       serverNow: iso(now),
       deadlineAt: iso(current.deadlineAt),
-      state: current.state,
+      state: shown(current.state),
       connectivity: {
         creditedSeconds: current.conn.creditedSeconds,
         creditedResumes: current.conn.creditedResumes,
@@ -2283,6 +2306,97 @@ export class SessionCore implements SessionApi {
     };
   }
 
+  // ---- withdrawal (M3b B-27, §3.6) -----------------------------------------------------------------------------------
+
+  /**
+   * The candidate's explicit withdrawal during the test: terminal, never an outcome (rule 2). It works with Postgres and the
+   * queue down: the last message, `session_withdrawn`, carries it there.
+   */
+  async withdraw(auth: SessionAuth): Promise<WithdrawResult> {
+    const presented = await sha256Hex(auth.nonce);
+    const result = this.#tx((): WithdrawResult => {
+      const now = this.#now();
+      const stored = this.#load(now);
+      const who = this.#authorise(stored, presented, auth.orgId);
+      if (typeof who !== 'string' || stored === undefined) return who as Refusal;
+      const { meta } = this.#enter(stored, now, who);
+      if (withdrawn(meta)) return { ok: true };
+      // A test that has ended is withdrawn from the status page.
+      if (finished(meta)) return refuse('closed');
+      if (suspended(meta)) return refuse('suspended');
+      const limited = this.#limit('withdraw', now);
+      if (limited !== null) return limited;
+      this.#kv.delete(K.bufkey);
+      this.#save({
+        ...meta,
+        state: 'withdrawn',
+        withdrawnAt: now,
+        finalNonceHash: meta.nonceHash,
+        nonceHash: null,
+        mirror: { state: 'pending', attempts: 0, nextAt: now, leaseUntil: null },
+        mirrorSeq: meta.mirrorSeq + 1,
+        progress: EMPTY_OUTBOX,
+        chain: linkTransition(this.#kv, meta.chain, 'withdraw', now, {}),
+      });
+      return { ok: true };
+    });
+    await this.#tryFinal();
+    await this.#schedule();
+    return result;
+  }
+
+  async withdrawBeforeStart(): Promise<WithdrawBeforeStart> {
+    const result = this.#tx((): WithdrawBeforeStart => {
+      const now = this.#now();
+      const stored = this.#load(now);
+      if (stored === undefined) {
+        this.#kv.put(K.tombstone, now);
+        return { session: 'none' };
+      }
+      // Time alone may have ended it.
+      const meta = this.#settle(stored, now, false);
+      return { session: meta.state === 'in_progress' ? 'in_progress' : 'over' };
+    });
+    await this.#tryFinal();
+    await this.#schedule();
+    return result;
+  }
+
+  async withdrawAfterEnd(): Promise<WithdrawAfterEndResult> {
+    const result = this.#tx((): WithdrawAfterEndResult => {
+      const now = this.#now();
+      const stored = this.#load(now);
+      if (stored === undefined) return refuse('conflict');
+      let meta = this.#settle(stored, now, false);
+      if (meta.state === 'in_progress') return refuse('conflict');
+      if (withdrawn(meta)) return { ok: true, mirrorFollows: meta.mirror.state !== 'failed' };
+      if (meta.withdrawnAfterEndAt === undefined) {
+        meta = { ...meta, withdrawnAfterEndAt: now };
+        if (suspended(meta) && !meta.tailClosed) {
+          meta = {
+            ...meta,
+            chain: linkTransition(this.#kv, meta.chain, 'withdraw_after_end', now, {}),
+          };
+          meta = this.#closeTail(meta, now);
+        } else {
+          this.#save(meta);
+        }
+      }
+      // A suspended session has no last message; a stored one is sent as it is.
+      const built = this.#kv.get<LastMessage>(K.mirror);
+      const carried =
+        built === undefined ||
+        ('withdrawnAfterEndAt' in built && built.withdrawnAfterEndAt !== undefined);
+      return {
+        ok: true,
+        mirrorFollows: finished(meta) && carried && meta.mirror.state !== 'failed',
+      };
+    });
+    await this.#tryFinal();
+    await this.#schedule();
+    return result;
+  }
+
   // ---- submit, finalise, mirror ------------------------------------------------------------------------------------
 
   /**
@@ -2301,6 +2415,7 @@ export class SessionCore implements SessionApi {
       const who = this.#authorise(stored, presented, auth.orgId);
       if (typeof who !== 'string' || stored === undefined) return who as Refusal;
       const { meta } = this.#enter(stored, now, who);
+      if (withdrawn(meta)) return refuse('withdrawn');
       if (finished(meta)) return { ok: true, receipt: this.#receipt(meta) };
       // M3a §3.4: a suspended session takes no submit (it waits for the recruiter, A-23).
       if (suspended(meta)) return refuse('suspended');
@@ -2408,139 +2523,46 @@ export class SessionCore implements SessionApi {
     return next;
   }
 
-  /** The one mirror message (built once, stored, and the same JSON on every attempt), with the evidence bodies. */
-  async #mirrorMessage(
-    meta: Meta,
-  ): Promise<{ message: SessionMirrorMessage; final: string; events: string; chain: string }> {
+  /**
+   * A session's last message (the final mirror, or `session_withdrawn` without an answer file) with its evidence bodies.
+   * The message is built once and stored, and is the same JSON on every attempt. It is built in one step with the withdrawal
+   * as it stands then: one that came while the hashes were made is either in it or told to follow another way.
+   */
+  async #lastMessage(meta: Meta) {
     const keys = evidenceKeys(meta.orgId, meta.sessionId);
-    const final = await finalAnswersBody(meta.sessionId, this.#finalAnswers(this.#delivery(meta)));
-    const events = eventsNdjson(this.#events());
-    const chain = chainNdjson(this.#kv);
-    const kept = this.#kv.get<SessionMirrorMessage>(K.mirror);
-    if (kept !== undefined) return { message: kept, final, events, chain };
+    const file = async (key: string, body: string) => ({ key, sha256: await sha256Hex(body) });
+    const bodies = {
+      final: withdrawn(meta)
+        ? null
+        : await finalAnswersBody(meta.sessionId, this.#finalAnswers(this.#delivery(meta))),
+      events: eventsNdjson(this.#events()),
+      chain: chainNdjson(this.#kv),
+    };
+    const final = bodies.final === null ? null : await file(keys.final, bodies.final);
+    const events = await file(keys.events, bodies.events);
+    const chain = await file(keys.chain, bodies.chain);
+    const kept = this.#kv.get<LastMessage>(K.mirror);
+    if (kept !== undefined) return { message: kept, ...bodies };
+    const source: Meta = this.#meta() ?? meta;
+    const rows = this.#rows(meta);
     // A session finished before M3a has no chain and no measured authority: its message is D1's (W1-13).
     const attested = meta.chain.length > 0;
-    const served = this.#served();
-    // M3a A-11: each served position's nonce as sha256 (the raw nonce never leaves the object but in its item answer).
-    const nonceSha = new Map<number, string>();
-    for (const key of Object.keys(served)) {
-      const nonce = this.#kv.get<string>(K.nonce(Number(key)));
-      if (nonce !== undefined) nonceSha.set(Number(key), await sha256Hex(nonce));
-    }
-    const withNonce = <R extends { position: number }>(row: R): R & { nonceSha256?: string } => {
-      const sha = nonceSha.get(row.position);
-      return sha === undefined ? row : { ...row, nonceSha256: sha };
-    };
-    const v2 = meta.pkgV !== undefined ? this.#mirrorV2(served) : null;
-    const itemVersion =
-      v2 === null
-        ? new Map(this.#pkg().items.map((item) => [item.position, item.itemVersionId]))
-        : new Map<number, string>();
-    const message = SessionMirrorMessage.parse({
-      v: v2 === null ? 1 : 2,
-      jobKind: 'session_mirror',
-      mirrorSeq: Math.max(1, meta.mirrorSeq),
-      jobKey: `${meta.sessionId}:session_mirror:${meta.rulesetVersionId}`,
-      sessionId: meta.sessionId,
-      orgId: meta.orgId,
-      invitationId: meta.invitationId,
-      testVersionId: meta.testVersionId,
-      rulesetVersionId: meta.rulesetVersionId,
-      consentId: meta.consentId,
-      state: meta.state,
-      receiptRef: meta.receiptRef,
-      startedAt: iso(meta.startedAt),
-      deadlineAt: iso(meta.deadlineAt),
-      submittedAt: iso(meta.submittedAt ?? meta.deadlineAt),
-      lastEventSeq: meta.gseqHw,
-      streamCount: meta.streamCount,
-      resumeCount: meta.streamCount - 1,
-      served: (
-        v2?.served ??
-        Object.entries(served)
-          .map(([position, at]) => ({
-            position: Number(position),
-            itemVersionId: itemVersion.get(Number(position)) ?? '',
-            servedAt: iso(at),
-          }))
-          .sort((a, b) => a.position - b.position)
-      ).map(withNonce),
-      ...(v2 === null ? {} : { poolSectionIds: v2.poolSectionIds, draws: v2.draws }),
-      evidence: {
-        finalKey: keys.final,
-        finalSha256: await sha256Hex(final),
-        eventsKey: keys.events,
-        eventsSha256: await sha256Hex(events),
-        ...(attested ? { chainKey: keys.chain, chainSha256: await sha256Hex(chain) } : {}),
-      },
-      ...(attested ? { authority: authorityOf(meta) } : {}),
-      replay: meta.replay ?? 'mismatch',
-      signalCatalogVersion: v2?.signalCatalogVersion ?? this.#pkg().signalCatalogVersion,
-      coverage: meta.coverage ?? { activeMs: 0, coveredMs: 0 },
-      gaps: meta.gaps.map((gap) => ({
-        from: iso(gap.from),
-        to: iso(gap.to),
-        label: 'connectivity',
-      })),
-      photo:
-        meta.photo === null ? null : { ...meta.photo, mime: 'image/jpeg', blurredOnDevice: true },
-      photoSkippedReason: meta.photo === null ? meta.photoSkippedReason : null,
-      ...extrasMirror(meta.extras),
-    });
-    if (message.v === 2) checkMirrorV2(message);
+    const message: LastMessage =
+      final === null
+        ? withdrawnMessage(source, rows, { events, chain })
+        : finalMessage(source, rows, { final, events, chain: attested ? chain : null });
     this.#kv.put(K.mirror, message);
-    return { message, final, events, chain };
+    return { message, ...bodies };
   }
 
-  /**
-   * The v2 parts of the mirror (R5-19, R5-42): served rows with their section, variant, served option order and draw
-   * seed hash; every pool section of the version; and the stored draw of every entered pool section, in draw order
-   * with a parallel list of variant ids.
-   *
-   * Two positions (R5-59 a). `served[].position` is the candidate's session-wide position, the one of final.json and
-   * events.ndjson: sections in `position` order, a pool section takes `draw.count` slots and an inline one a slot per
-   * item, and the k-th drawn item of a section (k from 0) sits at that section's first slot + k. The draw position of
-   * a pool item is 1 + its index in that section's `draws[].itemVersionIds` (at most its draw count); that is what
-   * `session_items.position` stores (R5-42), never `served[].position`. The jobs map an answer to an item only
-   * through `served[]` (position -> item version, section).
-   */
-  #mirrorV2(served: Record<string, number>) {
-    const header = readHeader(this.#kv);
-    const rows = Object.entries(served)
-      .map(([key, at]) => {
-        const position = Number(key);
-        const slot = this.#slot(header, position);
-        if (slot === undefined) throw new Error('session_draw_missing');
-        const { drawn } = slot.content;
-        return {
-          position,
-          itemVersionId: drawn.itemVersionId,
-          servedAt: iso(at),
-          sectionId: slot.meta.section.id,
-          ...(drawn.variantId === null ? {} : { itemVariantId: drawn.variantId }),
-          ...(drawn.optionOrder === null ? {} : { optionOrder: [...drawn.optionOrder] }),
-          drawSeedSha256: slot.draw.seedSha256,
-        };
-      })
-      .sort((a, b) => a.position - b.position);
-    const pools = header.sections.filter((m) => m.section.draw !== null);
-    const draws = pools.flatMap((m) => {
-      const draw = readDraw(this.#kv, m.index);
-      if (draw === undefined) return [];
-      return [
-        {
-          sectionId: m.section.id,
-          itemVersionIds: draw.items.map((i) => i.itemVersionId),
-          itemVariantIds: draw.items.map((i) => i.variantId),
-        },
-      ];
+  /** The rows of what was served, as every message with rows names them. */
+  #rows(meta: Meta): ServedRows {
+    return servedRows({
+      kv: this.#kv,
+      pkg: meta.pkgV === undefined ? this.#pkg() : null,
+      served: this.#served(),
+      nonceOf: (position) => this.#kv.get<string>(K.nonce(position)),
     });
-    return {
-      served: rows,
-      poolSectionIds: pools.map((m) => m.section.id),
-      draws,
-      signalCatalogVersion: header.signalCatalogVersion,
-    };
   }
 
   /**
@@ -2563,7 +2585,7 @@ export class SessionCore implements SessionApi {
       if (firstOnly && meta.mirror.attempts > 0) return null;
       if (meta.mirror.leaseUntil !== null && meta.mirror.leaseUntil > now) return null;
       if (meta.mirror.nextAt !== null && meta.mirror.nextAt > now) return null;
-      if (now - (meta.submittedAt ?? now) >= MIRROR_GIVE_UP_MS) {
+      if (now - (endedAt(meta) ?? now) >= MIRROR_GIVE_UP_MS) {
         const attempts = meta.mirror.attempts;
         this.#kv.put<Meta>(K.meta, {
           ...meta,
@@ -2594,9 +2616,9 @@ export class SessionCore implements SessionApi {
     await this.#schedule();
     let delivered = false;
     try {
-      const { message, final, events, chain } = await this.#mirrorMessage(taken);
+      const { message, final, events, chain } = await this.#lastMessage(taken);
       const keys = evidenceKeys(taken.orgId, taken.sessionId);
-      await this.#evidence.put(keys.final, final, 'application/json');
+      if (final !== null) await this.#evidence.put(keys.final, final, 'application/json');
       await this.#evidence.put(keys.events, events, 'application/x-ndjson');
       if (message.evidence.chainKey !== undefined) {
         await this.#evidence.put(keys.chain, chain, 'application/x-ndjson');
@@ -2621,7 +2643,7 @@ export class SessionCore implements SessionApi {
         return null;
       }
       const failures = attempts;
-      const giveUp = now - (meta.submittedAt ?? now) >= MIRROR_GIVE_UP_MS;
+      const giveUp = now - (endedAt(meta) ?? now) >= MIRROR_GIVE_UP_MS;
       this.#kv.put<Meta>(K.meta, {
         ...meta,
         mirror: giveUp
@@ -2659,7 +2681,7 @@ export class SessionCore implements SessionApi {
     const taken = this.#tx((): Attempt | { gaveUp: number; sessionId: string } | null => {
       const meta = this.#meta();
       const now = this.#now();
-      if (meta === undefined || finished(meta)) return null;
+      if (meta === undefined || finished(meta) || withdrawn(meta)) return null;
       const outbox = meta.progress;
       if (outbox.pending.length === 0) return null;
       if (outbox.leaseUntil !== null && outbox.leaseUntil > now) return null;
@@ -2787,7 +2809,7 @@ export class SessionCore implements SessionApi {
     if (meta !== undefined && meta.mirror.state === 'pending') {
       earliest(Math.max(meta.mirror.nextAt ?? 0, meta.mirror.leaseUntil ?? 0));
     }
-    if (meta !== undefined && !finished(meta) && meta.progress.pending.length > 0) {
+    if (meta !== undefined && !finished(meta) && !withdrawn(meta) && meta.progress.pending.length) {
       earliest(Math.max(meta.progress.nextAt ?? 0, meta.progress.leaseUntil ?? 0));
     }
     const at: number | null = next;

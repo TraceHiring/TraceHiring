@@ -5,6 +5,7 @@
 // The object never reads Postgres and holds no secret.
 import { DurableObject } from 'cloudflare:workers';
 import type { MirrorQueueMessage, SessionPeekRes } from '@trace/shared/contracts/candidate';
+import type { WithdrawBeforeStart } from './lobby-record.js';
 import { edgeLogger } from './route-support.js';
 import {
   SessionCore,
@@ -21,6 +22,8 @@ import {
   type StartResult,
   type StartWindowCheck,
   type SubmitResult,
+  type WithdrawAfterEndResult,
+  type WithdrawResult,
 } from './session-core.js';
 
 export class SessionDO extends DurableObject<Env> implements SessionApi {
@@ -113,6 +116,19 @@ export class SessionDO extends DurableObject<Env> implements SessionApi {
   /** M3a A-12: the set-once buffer key. */
   bufferKey(auth: SessionAuth, key: string): Promise<BufferKeyResult> {
     return this.#core.bufferKey(auth, key);
+  }
+
+  /** M3b B-27, §3.6: the candidate's withdrawal, by where the test stands. */
+  withdraw(auth: SessionAuth): Promise<WithdrawResult> {
+    return this.#core.withdraw(auth);
+  }
+
+  withdrawBeforeStart(): Promise<WithdrawBeforeStart> {
+    return this.#core.withdrawBeforeStart();
+  }
+
+  withdrawAfterEnd(): Promise<WithdrawAfterEndResult> {
+    return this.#core.withdrawAfterEnd();
   }
 
   submit(

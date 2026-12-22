@@ -324,3 +324,26 @@ export const slotContent = (item: PackageV2Item, drawn: DrawnItem): SlotContent 
         });
   return { item, drawn, prompt: variant?.prompt ?? item.prompt, options };
 };
+
+/** One drawn slot of the session. */
+export interface Slot {
+  meta: V2SectionMeta;
+  /** 0-based index within the section's draw. */
+  k: number;
+  draw: StoredDraw;
+  content: SlotContent;
+}
+
+/** The drawn slot at a position, or undefined (outside the session, or its section not drawn). */
+export const slotAt = (kv: V2Kv, header: V2Header, position: number): Slot | undefined => {
+  const s = sectionOfPosition(header, position);
+  const meta = header.sections[s];
+  if (meta === undefined) return undefined;
+  const draw = readDraw(kv, s);
+  if (draw === undefined) return undefined;
+  const k = position - meta.first;
+  const drawn = draw.items[k];
+  const index = draw.itemIndex[k];
+  if (drawn === undefined || index === undefined) return undefined;
+  return { meta, k, draw, content: slotContent(readItem(kv, s, index), drawn) };
+};

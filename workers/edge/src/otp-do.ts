@@ -43,7 +43,10 @@ export class InviteOtpDO extends DurableObject<Env> implements OtpApi {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.#core = new OtpCore(ctx.storage.kv, {
-      setAlarm: (atMs) => ctx.storage.setAlarm(atMs),
+      alarm: {
+        set: (atMs) => ctx.storage.setAlarm(atMs),
+        clear: () => ctx.storage.deleteAlarm(),
+      },
       // M3b W0-14: a withdrawal api has not taken yet. The edge holds no secret: api mints the token of each try.
       api: {
         portalMint: (input) => candidateRpc(env).call('portalMint', input),

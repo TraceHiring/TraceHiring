@@ -18,6 +18,7 @@ import {
 } from './lobby-record.js';
 import type { GateResult, SyncKvLike } from './otp-core.js';
 import { codeOf } from './rpc.js';
+import type { AlarmSlot } from './session-core.js';
 
 /** After a failed try: 5 s, 15 s, 60 s, then every 5 min, for as long as it takes. */
 const RETRY_MS = [5_000, 15_000, 60_000] as const;
@@ -40,8 +41,8 @@ export interface WithdrawApi {
 
 export interface LobbyCoreDeps {
   now?: () => number;
-  /** Sets the object's one alarm. */
-  setAlarm?: (atMs: number) => Promise<void> | void;
+  /** The object's one alarm; nothing else uses it. */
+  alarm?: AlarmSlot;
   api?: WithdrawApi;
   log?: Logger;
 }
@@ -155,7 +156,7 @@ export class LobbyCore implements LobbyRecordApi {
       proposed: null,
       withdrawal: { at: now, state: 'pending', attempts: 0 },
     });
-    await this.#deps.setAlarm?.(now + WITHDRAW_LEASE_MS);
+    await this.#deps.alarm?.set(now + WITHDRAW_LEASE_MS);
     // Whatever api says to this token is not final: a fresh one of the other kind may still be taken.
     return this.#try((api) => api.consentWithdraw({ token, confirm: 'withdraw' }), false);
   }
@@ -166,12 +167,12 @@ export class LobbyCore implements LobbyRecordApi {
     if (pending === undefined || this.#read().withdrawal?.state !== 'pending') return;
     const now = this.#now();
     if (now < pending.nextAt) {
-      await this.#deps.setAlarm?.(pending.nextAt);
+      await this.#deps.alarm?.set(pending.nextAt);
       return;
     }
     const { invitationId, orgId } = pending;
     this.#kv.put<Pending>(K.pending, { ...pending, nextAt: now + WITHDRAW_LEASE_MS });
-    await this.#deps.setAlarm?.(now + WITHDRAW_LEASE_MS);
+    await this.#deps.alarm?.set(now + WITHDRAW_LEASE_MS);
     await this.#try(async (api) => {
       const nonce = randomBase64Url(24);
       const minted = await api.portalMint({ invitationId, orgId, nonce, purpose: 'status' });
@@ -203,19 +204,21 @@ export class LobbyCore implements LobbyRecordApi {
     if (code === null || code === 'withdrawn') {
       move('recorded', withdrawal.attempts);
       this.#kv.delete(K.pending);
+      await this.#deps.alarm?.clear();
       return { pending: false };
     }
     const attempts = withdrawal.attempts + 1;
     if (final && !TRANSIENT.has(code)) {
       move('refused', attempts);
       this.#kv.delete(K.pending);
+      await this.#deps.alarm?.clear();
       this.#deps.log?.error('withdrawal.unrecorded', { invitationId: pending.invitationId });
       return { pending: true };
     }
     move('pending', attempts);
     const nextAt = this.#now() + (RETRY_MS[attempts - 1] ?? RETRY_EVERY_MS);
     this.#kv.put<Pending>(K.pending, { ...pending, nextAt });
-    await this.#deps.setAlarm?.(nextAt);
+    await this.#deps.alarm?.set(nextAt);
     return { pending: true };
   }
 

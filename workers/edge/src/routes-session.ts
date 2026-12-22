@@ -42,7 +42,12 @@ import {
   type CandidateTokenClaims,
   type SuspendedSessionViewV3,
 } from '@trace/shared/contracts/candidate';
-import { DEVICE_CHECK_UNKNOWN, NO_ACCOMMODATION } from '@trace/shared/contracts/m3b';
+import {
+  DEVICE_CHECK_UNKNOWN,
+  NO_ACCOMMODATION,
+  WithdrawReq,
+  WithdrawRes,
+} from '@trace/shared/contracts/m3b';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import {
@@ -303,6 +308,11 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
         }
         return refuseSession(started);
       }
+      if (started.kind === 'withdrawn') {
+        // W0-10: its state and nothing else. No start to report, and no working photo is kept.
+        await dropWorkingPhoto(c, claims.org_id, grant.sessionId);
+        return sendJson(c, SessionStartResM3b, { state: 'withdrawn' });
+      }
       // The session holds them now (B-10).
       if (declared !== null) await otpCall(() => otp.clearFlags());
       // Pin the canonical photo only with the bytes whose hash the SessionDO stored (set once, at creation). A resume
@@ -419,6 +429,19 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
       const out = await otpCall(() => session.submit(auth, request));
       if (!out.ok) return refuseSession(out);
       return sendJson(c, Receipt, out.receipt);
+    }),
+  );
+
+  // M3b B-27, §3.6: the literal confirmation, then the session object alone; Postgres learns it from the last message.
+  app.post(
+    '/v1/session/withdraw',
+    capBody(LOBBY_BODY_LIMIT),
+    handle(async (c) => {
+      const { session, auth } = await sessionAuth(c, deps);
+      await readJson(c, WithdrawReq);
+      const out = await otpCall(() => session.withdraw(auth));
+      if (!out.ok) return refuseSession(out);
+      return sendJson(c, WithdrawRes, { state: 'withdrawn', pending: true });
     }),
   );
 
