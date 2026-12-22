@@ -973,16 +973,19 @@ describe('FX-8: edits the edge refuses on the live stream', () => {
     await tick(3 * SEC);
     refuseEdits();
     const { events } = edge.api;
+    let slow = 0;
     edge.api.events = async (token, batch) => {
       const res = await events(token, batch);
-      await new Promise((r) => setTimeout(r, 4 * SEC)); // a slow line
+      await new Promise((r) => setTimeout(r, slow));
       return res;
     };
     await tick(53 * SEC);
+    // The refusal arrives so late that no time is left by any clock: nobody could confirm again.
+    slow = 8 * SEC;
     await type('last seconds');
     await press(COPY.test.submit);
     await press(COPY.test.confirm);
-    await tick(15 * SEC);
+    await tick(20 * SEC);
     expect(receipts).toEqual([RECEIPT]);
     expect(lost).toEqual([1]);
   });

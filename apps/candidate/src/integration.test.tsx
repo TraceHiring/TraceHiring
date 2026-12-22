@@ -285,6 +285,37 @@ describe('the app with its real buffer and recovery', { timeout: 60_000 }, () =>
     expect(c.textContent).not.toContain(COPY.test.notRestored);
   });
 
+  it('(a2) what the open page lost in an outage is still told after a reload (FX-7)', async () => {
+    const { edge } = server;
+    const c = await firstPage();
+    await type(c, 'kept');
+    await tick(3 * SEC);
+    edge.offline = true;
+    await type(c, 'kept, and refused later');
+    await tick(5 * MIN);
+    // The edge cannot take that edit when it is carried.
+    edge.onCall = (k) => {
+      if (k.route !== 'events' || k.body.origin === undefined) return;
+      if (k.body.events.some((e) => e.kind === 'answer.text'))
+        edge.faults.push({ ok: false, code: 'bad_request', status: 400 });
+    };
+    edge.offline = false;
+    await until(() => box(c), 'the question again');
+    expect(box(c)?.value).toBe('kept');
+    expect(c.textContent).toContain(COPY.test.notRestored);
+    await die();
+    // No edit is left on the device to tell it.
+    expect((await records()).filter((r) => 'edit' in r && r.edit)).toEqual([]);
+    const again = await load();
+    await toWritten(again);
+    expect(again.textContent).toContain(COPY.test.notRestored);
+    await submit(again); // confirmed: told
+    await die();
+    const receipt = await load();
+    await until(() => h1Text(receipt) === COPY.submitted.title, 'the receipt');
+    expect(receipt.textContent).not.toContain(COPY.unsaved);
+  });
+
   it('(b) the page dies with unsent edits: a reload has every word, and the receipt empties the device', async () => {
     const { edge } = server;
     const c = await firstPage();

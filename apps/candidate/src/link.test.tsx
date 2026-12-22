@@ -820,6 +820,27 @@ describe('FX-4: a damaged link that arrives in an open page', { timeout: 20_000 
     await inTest(c);
   });
 
+  it('while a session that has just started is on its way to the screen it changes nothing', async () => {
+    const held = deferred<void>();
+    const { recover } = fakeDeps(device);
+    let opening = false;
+    recovery = async (d) => {
+      opening = true;
+      await held.promise;
+      return recover(d);
+    };
+    const c = await open(LINK_TOKEN);
+    await toRules(c);
+    await pressStart(c);
+    await waitFor(() => opening, 'the start to be answered');
+    expect(h1Text(c)).toBe(COPY.rules.title); // the screen before the test is still up, but its session runs
+    await arrive('not-a-link');
+    await settle(50);
+    held.resolve();
+    await inTest(c);
+    expect(raw()).not.toBeNull();
+  });
+
   it('one that came while the test was opening means nothing any more once the test is open', async () => {
     await store(LINK_TOKEN);
     const release = holdAttach();
