@@ -61,6 +61,13 @@ const settle = async <T>(work: Promise<T>): Promise<T> => {
   throw new Error('never settled');
 };
 
+/** What the device holds, once it could be read. */
+const held = async (buffer: SessionBuffer): Promise<StreamTail[]> => {
+  const tails = await buffer.stored();
+  if (tails === null) throw new Error('could not be read');
+  return tails;
+};
+
 /** One loaded page of the app: its stream, a list of unacknowledged events, and the device's buffer. */
 class Page {
   streamId = '';
@@ -110,6 +117,8 @@ class Page {
       if ('text' in a) this.text = a.text;
       else this.choice = a.choice;
     }
+    // The page asks for its items, or no answer to them is taken.
+    for (const position of [1, 2]) void this.edge.api.item(this.token, position);
     this.push({ kind: 'heartbeat' });
   }
 
@@ -245,9 +254,7 @@ describe('carrying (W2-8)', () => {
     again.open(got);
     expect(again.text).toBe('first words and more');
     expect(again.choice).toBe('b');
-    expect((await settle(again.buffer.stored())).map((t) => t.streamId)).not.toContain(
-      page.streamId,
-    );
+    expect((await settle(held(again.buffer))).map((t) => t.streamId)).not.toContain(page.streamId);
   });
 
   it('after a new login on the same device', async () => {
@@ -296,7 +303,7 @@ describe('carrying (W2-8)', () => {
     const page = await firstPage(edge);
     page.type('abc');
     await settle(page.buffer.stored());
-    const stale = await settle(page.buffer.stored());
+    const stale = await settle(held(page.buffer));
     page.type('abcdef');
     const memory: StreamTail[] = [{ streamId: page.streamId, events: page.events }];
     const buffer: SessionBuffer = { ...page.buffer, stored: () => Promise.resolve(stale) };
@@ -406,6 +413,7 @@ describe('a tail that names the stream just attached', () => {
     const edge = createFakeEdge();
     const res = await edge.api.attach(edge.token());
     if (!res.ok || res.value.view.state === 'suspended_awaiting_reschedule') throw new Error('x');
+    await edge.api.item(edge.token(), 1);
     const page = new Page(edge);
     const memory: StreamTail[] = [
       {
@@ -468,7 +476,7 @@ describe('the answers to a carry', () => {
         edge.onCall = undefined;
       }
     };
-    const events = (await settle(old.buffer.stored()))[0]?.events ?? [];
+    const events = (await settle(held(old.buffer)))[0]?.events ?? [];
     await edge.api.events(edge.token(), {
       streamId: edge.activeStream() ?? '',
       origin: { streamId: old.streamId },
@@ -498,7 +506,7 @@ describe('the answers to a carry', () => {
     ];
     expect(await settle(page.recover({ memory }))).toMatchObject({ kind: 'live' });
     expect(streamsOf(edge)).toEqual([old.streamId, other]);
-    expect(await settle(page.buffer.stored())).toEqual([]);
+    expect(await settle(held(page.buffer))).toEqual([]);
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
@@ -515,7 +523,7 @@ describe('the answers to a carry', () => {
     const page = new Page(edge);
     expect(await settle(page.recover())).toMatchObject({ kind: 'live' });
     expect(streamsOf(edge)).toEqual([old.streamId]);
-    expect(await settle(page.buffer.stored())).toEqual([]);
+    expect(await settle(held(page.buffer))).toEqual([]);
     edge.calls.length = 0;
     await settle(new Page(edge).recover());
     expect(carries(edge)).toEqual([]);
@@ -570,7 +578,7 @@ describe('the answers to a carry', () => {
       }
     };
     expect(await settle(page.recover())).toEqual({ kind: 'end', why: 'superseded' });
-    expect((await settle(page.buffer.stored())).map((t) => t.streamId)).toEqual([old.streamId]);
+    expect((await settle(held(page.buffer))).map((t) => t.streamId)).toEqual([old.streamId]);
   });
 
   it('closed: reads the receipt through attach and wipes the store', async () => {
@@ -588,7 +596,7 @@ describe('the answers to a carry', () => {
       await edge.api.attach(edge.token());
     }
     expect(await settle(page.recover())).toEqual({ kind: 'receipt', receipt: RECEIPT });
-    expect(await settle(page.buffer.stored())).toEqual([]);
+    expect(await settle(held(page.buffer))).toEqual([]);
     const other = openBuffer({ api: edge.api, sessionToken: 'x', sessionId: SESSION_ID });
     other.useKey('A'.repeat(43));
     expect(await settle(other.stored())).toEqual([]);
@@ -655,7 +663,7 @@ describe('the answers to a carry', () => {
     page.open(await settle(page.recover()));
     expect(page.text).toBe('w'.repeat(40));
     expect(edge.applied()).toHaveLength(40);
-    expect((await settle(page.buffer.stored())).map((t) => t.streamId)).not.toContain(old);
+    expect((await settle(held(page.buffer))).map((t) => t.streamId)).not.toContain(old);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0]).toEqual(['candidate.carry_dropped', { why: 'refused', count: 41 }]);
   });
@@ -668,7 +676,7 @@ describe('the answers to a carry', () => {
       if (c.route === 'events') edge.faults.push({ ok: false, code: 'token_expired', status: 401 });
     };
     expect(await settle(page.recover())).toEqual({ kind: 'end', why: 'invalid' });
-    expect((await settle(page.buffer.stored())).map((t) => t.streamId)).toEqual([old.streamId]);
+    expect((await settle(held(page.buffer))).map((t) => t.streamId)).toEqual([old.streamId]);
     expect(await settle(new Page(edge, 'a.b.c').recover())).toEqual({
       kind: 'end',
       why: 'invalid',
@@ -684,7 +692,7 @@ describe('the answers to a carry', () => {
         edge.faults.push({ ok: false, code: 'out_of_order', status: 409, ackSeq: 1 });
     };
     expect(await settle(page.recover())).toEqual({ kind: 'end', why: 'network' });
-    expect((await settle(page.buffer.stored())).map((t) => t.streamId)).toEqual([old.streamId]);
+    expect((await settle(held(page.buffer))).map((t) => t.streamId)).toEqual([old.streamId]);
   });
 });
 
@@ -704,7 +712,7 @@ describe('a suspended session', () => {
     const sent = carries(edge)[0]?.body;
     expect(sent?.streamId).toBe(page.streamId);
     expect(sent?.origin).toEqual({ streamId: page.streamId });
-    expect(await settle(again.buffer.stored())).toEqual([]);
+    expect(await settle(held(again.buffer))).toEqual([]);
   });
 
   it('after the window: drops what cannot be delivered and posts no key', async () => {
@@ -717,7 +725,7 @@ describe('a suspended session', () => {
     expect(got.kind).toBe('suspended');
     expect(carries(edge)).toHaveLength(1);
     expect(edge.text()).toBe('');
-    expect(await settle(page.buffer.stored())).toEqual([]);
+    expect(await settle(held(page.buffer))).toEqual([]);
     expect(routes(edge)).not.toContain('bufferKey');
     // Nor does a page loaded afterwards, whose answer carries no key any more.
     expect((await settle(new Page(edge).recover())).kind).toBe('suspended');
@@ -739,7 +747,7 @@ describe('leaving', () => {
     const sent = edge.calls.length;
     await pass(MIN);
     expect(edge.calls).toHaveLength(sent);
-    expect((await settle(page.buffer.stored())).map((t) => t.streamId)).toEqual([page.streamId]);
+    expect((await settle(held(page.buffer))).map((t) => t.streamId)).toEqual([page.streamId]);
   });
 });
 

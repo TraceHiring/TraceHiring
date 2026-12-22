@@ -41,6 +41,13 @@ const run = (from: number, to: number): ClientEvent[] =>
 const seqs = (tails: readonly StreamTail[]) =>
   tails.map((tail) => [tail.streamId, tail.events.map((e) => e.seq)]);
 
+/** What the device holds, once it could be read. */
+const held = async (buffer: SessionBuffer): Promise<StreamTail[]> => {
+  const tails = await buffer.stored();
+  if (tails === null) throw new Error('could not be read');
+  return tails;
+};
+
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 const until = async (check: () => boolean): Promise<void> => {
   for (let k = 0; k < 2_000; k += 1) {
@@ -129,7 +136,7 @@ describe('storing and reading back', () => {
     await buffer.stored();
     await buffer.sync({ streamId: S1, events });
     await buffer.sync({ streamId: S1, events: events.slice(2) });
-    expect(seqs(await buffer.stored())).toEqual([[S1, [3, 4, 5, 6]]]);
+    expect(seqs(await held(buffer))).toEqual([[S1, [3, 4, 5, 6]]]);
     // A refused batch: 3 and 4 went, 5 and 6 are renumbered to 3 and 4 and one more was typed.
     const next = [typed(3, 'words 5'), typed(4, 'words 6'), typed(5, 'new')];
     await buffer.sync({ streamId: S1, events: next });
@@ -161,7 +168,7 @@ describe('storing and reading back', () => {
       if (k === 10) all.push(buffer.sync({ streamId: S2, events: run(1, 2) }));
     }
     await Promise.all(all);
-    expect(seqs(await buffer.stored())).toEqual([
+    expect(seqs(await held(buffer))).toEqual([
       [S1, Array.from({ length: 20 }, (_, k) => 11 + k)],
       [S2, [1, 2]],
     ]);
@@ -175,7 +182,7 @@ describe('storing and reading back', () => {
     const done = buffer.sync({ streamId: S1, events });
     events.length = 0;
     await done;
-    expect(seqs(await buffer.stored())).toEqual([[S1, [1, 2, 3]]]);
+    expect(seqs(await held(buffer))).toEqual([[S1, [1, 2, 3]]]);
   });
 
   it('lists streams oldest first, by when the device first saw them, not by id or by last use', async () => {
@@ -190,7 +197,7 @@ describe('storing and reading back', () => {
     await buffer.sync({ streamId: S1, events: run(5, 6) });
     const again = open();
     again.useKey(key);
-    expect(seqs(await again.stored())).toEqual([
+    expect(seqs(await held(again))).toEqual([
       [S1, [5, 6]],
       [S2, [1]],
       [S3, [1]],
@@ -208,7 +215,7 @@ describe('storing and reading back', () => {
     await one.sync({ streamId: S1, events: run(1, 2) });
     await two.sync({ streamId: S2, events: run(1, 1) });
     await one.wipe();
-    expect(seqs(await two.stored())).toEqual([[S2, [1]]]);
+    expect(seqs(await held(two))).toEqual([[S2, [1]]]);
   });
 
   it('asks for writes that survive a power cut', async () => {
@@ -229,7 +236,7 @@ describe('storing and reading back', () => {
     await buffer.sync({ streamId: S1, events: run(1, 2) });
     await buffer.sync({ streamId: S2, events: run(1, 1) });
     await buffer.dropStream(S1);
-    expect(seqs(await buffer.stored())).toEqual([[S2, [1]]]);
+    expect(seqs(await held(buffer))).toEqual([[S2, [1]]]);
     expect((await raw()).streams).toHaveLength(1);
   });
 });
@@ -274,7 +281,7 @@ describe('what is on the disk', () => {
     await edit('records', (store) => store.put({ ...row, data: data.buffer }));
     const again = open();
     again.useKey(key);
-    expect(seqs(await again.stored())).toEqual([[S1, [1, 2]]]);
+    expect(seqs(await held(again))).toEqual([[S1, [1, 2]]]);
   });
 
   it('ends a stream at a gap', async () => {
@@ -286,7 +293,7 @@ describe('what is on the disk', () => {
     await edit('records', (store) => store.delete([SESSION, S1, 6]));
     const again = open();
     again.useKey(key);
-    expect(seqs(await again.stored())).toEqual([[S1, [4, 5]]]);
+    expect(seqs(await held(again))).toEqual([[S1, [4, 5]]]);
   });
 });
 
@@ -301,7 +308,7 @@ describe('the caps (E26)', () => {
     const events = Array.from({ length: 540 }, (_, k) => typed(k + 1, big));
     await buffer.sync({ streamId: S1, events });
     expect(buffer.status()).toBe('full');
-    const kept = (await buffer.stored())[0]?.events ?? [];
+    const kept = (await held(buffer))[0]?.events ?? [];
     expect(kept.length).toBeGreaterThan(500);
     expect(kept.length).toBeLessThan(540);
     expect(kept).toEqual(events.slice(0, kept.length));
@@ -313,11 +320,11 @@ describe('the caps (E26)', () => {
 
     const more = [...events, typed(541)];
     await buffer.sync({ streamId: S1, events: more });
-    expect((await buffer.stored())[0]?.events).toHaveLength(kept.length);
+    expect((await held(buffer))[0]?.events).toHaveLength(kept.length);
 
     await buffer.sync({ streamId: S1, events: more.slice(100) });
     expect(buffer.status()).toBe('saving');
-    expect((await buffer.stored())[0]?.events).toEqual(more.slice(100));
+    expect((await held(buffer))[0]?.events).toEqual(more.slice(100));
     expect(seen).toEqual(['saving', 'full', 'saving']);
   });
 
@@ -333,9 +340,9 @@ describe('the caps (E26)', () => {
     });
     await buffer.sync({ streamId: S2, events: run(1, 5) });
     expect(buffer.status()).toBe('full');
-    expect(seqs(await buffer.stored())[1]).toEqual([S2, [1, 2, 3]]);
+    expect(seqs(await held(buffer))[1]).toEqual([S2, [1, 2, 3]]);
     await buffer.dropStream(S1);
-    expect(seqs(await buffer.stored())).toEqual([[S2, [1, 2, 3, 4, 5]]]);
+    expect(seqs(await held(buffer))).toEqual([[S2, [1, 2, 3, 4, 5]]]);
     expect(buffer.status()).toBe('saving');
   });
 });
@@ -353,7 +360,7 @@ describe('the caps with a second tab', () => {
     });
     await buffer.sync({ streamId: S2, events: [typed(2), typed(3, 'x'.repeat(900)), typed(4)] });
     expect(buffer.status()).toBe('full');
-    expect(seqs(await buffer.stored())[1]).toEqual([S2, [2]]);
+    expect(seqs(await held(buffer))[1]).toEqual([S2, [2]]);
   });
 });
 
@@ -381,7 +388,7 @@ describe('the end of a session', () => {
     const again = open();
     again.useKey(key);
     await until(() => again.status() === 'saving');
-    expect(seqs(await again.stored())).toEqual([[S1, [1, 2]]]);
+    expect(seqs(await held(again))).toEqual([[S1, [1, 2]]]);
   });
 
   it('deletes on app load the stores with no record from the last 4 h, and no other', async () => {
@@ -434,7 +441,7 @@ describe('the key (A-12, W2-10, E25)', () => {
     expect(buffer.status()).toBe('waiting');
     confirm({ ok: true, value: { key: newRawKey() } });
     await until(() => buffer.status() === 'saving');
-    expect(seqs(await buffer.stored())).toEqual([
+    expect(seqs(await held(buffer))).toEqual([
       [S1, [1, 2, 3, 4]],
       [S2, [1]],
     ]);
@@ -454,7 +461,7 @@ describe('the key (A-12, W2-10, E25)', () => {
     expect(posted[0]).not.toBe(theirs);
     const other = open();
     other.useKey(theirs);
-    expect(seqs(await other.stored())).toEqual([[S1, [1, 2]]]);
+    expect(seqs(await held(other))).toEqual([[S1, [1, 2]]]);
   });
 
   it('posts again while offline and after a 429, each time with a new key, and never holds one between', async () => {
@@ -489,7 +496,7 @@ describe('the key (A-12, W2-10, E25)', () => {
     buffer.useKey(undefined);
     await buffer.sync({ streamId: S1, events: run(1, 2) });
     buffer.useKey(key);
-    expect(seqs(await buffer.stored())).toEqual([[S1, [1, 2]]]);
+    expect(seqs(await held(buffer))).toEqual([[S1, [1, 2]]]);
     expect(buffer.status()).toBe('saving');
   });
 
@@ -604,11 +611,11 @@ describe('a browser that refuses storage', () => {
     await buffer.sync({ streamId: S1, events: run(1, 3) });
     expect(buffer.status()).toBe('off');
     put.mockRestore();
-    expect(seqs(await buffer.stored())).toEqual([[S1, [1, 2]]]);
+    expect(seqs(await held(buffer))).toEqual([[S1, [1, 2]]]);
     vi.advanceTimersByTime(10_000);
     await buffer.sync({ streamId: S1, events: run(1, 4) });
     await until(() => buffer.status() === 'saving');
-    expect(seqs(await buffer.stored())).toEqual([[S1, [1, 2, 3, 4]]]);
+    expect(seqs(await held(buffer))).toEqual([[S1, [1, 2, 3, 4]]]);
   });
 
   it('never leaves a changed event stored under its old text when the new one does not fit', async () => {
@@ -627,7 +634,7 @@ describe('a browser that refuses storage', () => {
     });
     await buffer.sync({ streamId: S1, events: [events[0]!, typed(2, 'words 4')] });
     await until(() => buffer.status() === 'off');
-    expect(seqs(await buffer.stored())).toEqual([[S1, [1]]]);
+    expect(seqs(await held(buffer))).toEqual([[S1, [1]]]);
   });
 
   it('shows as not saving when a write takes over 1 s, and as saving when it is done', async () => {
@@ -678,10 +685,10 @@ describe('two tabs on one session', () => {
     await a.stored();
     const events = run(1, 6);
     await a.sync({ streamId: S1, events: events.slice(0, 4) });
-    const theirs = (await b.stored())[0]?.events ?? [];
+    const theirs = (await held(b))[0]?.events ?? [];
     await b.sync({ streamId: S1, events: theirs.slice(2) });
     await a.sync({ streamId: S1, events });
-    const left = (await b.stored())[0]?.events ?? [];
+    const left = (await held(b))[0]?.events ?? [];
     expect(left.at(-1)?.seq).toBe(6);
     expect(left.map((e) => e.seq)).toEqual(
       Array.from({ length: left.length }, (_, k) => 7 - left.length + k),
@@ -701,7 +708,7 @@ describe('two tabs on one session', () => {
       a.sync({ streamId: S1, events: run(1, 40) }),
       b.sync({ streamId: S2, events: run(1, 40) }),
     ]);
-    const tails = await a.stored();
+    const tails = await held(a);
     expect(tails.map((t) => t.streamId).sort()).toEqual([S2, S1]);
     expect(tails.every((t) => t.events.length === 40)).toBe(true);
     const { streams } = await raw();

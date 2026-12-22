@@ -1,9 +1,14 @@
 // A small stand-in for one session on the edge, for the recovery and screen tests. It follows workers/edge/src/
 // session-core.ts (`#running`, `#tail`, `#accept`, `#retire`, `attach`, `start`, `submit`) and session-connectivity.ts for
 // what the app can see: a contact ends an outage and credits it, streams are superseded and retired, a carry goes on from
-// its stream's high-water mark, a gap keeps the part before it, an edit past the paused-edit edge, with a lower stamp or
-// with a wrong nonce is acknowledged and refused, a session past S is suspended and takes tails until its window ends,
-// and the limits are the edge's. Simpler than the edge: one section, every item counts as served, no chain or mirrors.
+// its stream's high-water mark, a gap keeps the part before it, an edit past the paused-edit edge, with a lower stamp,
+// with a wrong nonce, of an item never served, or (carried) of an answer a stream opened later has edited (W2-15) is
+// acknowledged and refused, an edit the item cannot take is a 400 for its whole batch, a body over 64 KiB a 413, a
+// session past S is suspended and takes tails until its window ends, and the limits are the edge's.
+//
+// Not as the edge: package v1 only, with two items and one section, so no sections that open, close or finish and no v2
+// view; items have no request limit; an answer without `n` is refused, which the edge does once `n` is required; `len`
+// is not compared; no cap on what a session stores, no chain, no mirrors, no thinned heartbeats.
 //
 // Every body it receives must parse with the contract, else the test fails. It reads Date.now(), so a test with a fake
 // clock moves it.
@@ -11,6 +16,7 @@ import {
   BufferKeyReq,
   EventBatchReq,
   SubmitReq,
+  isStorableText,
   type ClientEvent,
   type EventBatchAck,
   type Receipt,
@@ -26,6 +32,8 @@ import { MCQ_ITEM, RECEIPT, SESSION_ID, viewAt, WRITTEN_ITEM } from '../fixtures
 import { applySplice } from '../test/splice';
 
 const GRACE_MS = 60_000;
+/** As workers/edge/src/http.ts. */
+const EVENTS_BODY_LIMIT = 64 * 1024;
 const LIMITS = {
   events: { n: 5, windowMs: 1_000 },
   attach: { n: 6, windowMs: 60_000 },
@@ -42,11 +50,22 @@ const ERROR = {
   suspended: 409,
   stream_closed: 409,
   out_of_order: 409,
+  too_large: 413,
   rate_limited: 429,
 } as const;
 
+/** One edit the edge applied, with the item's text (or its choice as text) around it. */
+export interface Applied {
+  streamId: string;
+  seq: number;
+  item: number;
+  before: string | null;
+  after: string | null;
+}
+
 interface Stream {
   hw: number;
+  openedAt: number;
   tLast?: number;
   tMaxAcked?: number;
   retiredAt?: number;
@@ -80,7 +99,26 @@ const fail = (
 ): ApiFailure => ({ ok: false, code, status: ERROR[code], ...extra });
 const NETWORK: ApiFailure = { ok: false, code: 'network', status: 0 };
 const iso = (ms: number) => new Date(ms).toISOString();
-const isAnswer = (e: ClientEvent) => e.kind === 'answer.text' || e.kind === 'answer.choice';
+type AnswerEvent = Extract<ClientEvent, { kind: 'answer.text' | 'answer.choice' }>;
+const isAnswer = (e: ClientEvent): e is AnswerEvent =>
+  e.kind === 'answer.text' || e.kind === 'answer.choice';
+const WRITTEN: ServedItem = { ...WRITTEN_ITEM, maxChars: 10_000 };
+const ITEMS = new Map([MCQ_ITEM, WRITTEN].map((item) => [item.position, item]));
+
+/** The answer after one edit, or undefined when the item cannot take it (`applyAnswer`). */
+const edited = (item: ServedItem, before: string | null, e: AnswerEvent) => {
+  if (e.kind === 'answer.choice') {
+    if (item.kind !== 'mcq') return undefined;
+    const known = e.option === null || (item.options ?? []).some((o) => o.id === e.option);
+    return known ? e.option : undefined;
+  }
+  if (item.kind !== 'written') return undefined;
+  const text = applySplice(before ?? '', e);
+  if (text === null || text.length > (item.maxChars ?? 0) || !isStorableText(text)) {
+    return undefined;
+  }
+  return text;
+};
 
 export const createFakeEdge = ({ durationMs = 60 * 60_000 }: { durationMs?: number } = {}) => {
   const now = () => Date.now();
@@ -100,11 +138,14 @@ export const createFakeEdge = ({ durationMs = 60 * 60_000 }: { durationMs?: numb
   const streams = new Map<string, Stream>();
   let streamCount = 0;
   let active: string | null = null;
-  const texts = new Map<number, string>();
-  const choices = new Map<number, string | null>();
+  /** The answers by position: the text, or the chosen option. */
+  let answers = new Map<number, string | null>();
+  /** The stream whose edit was applied last, by position. */
+  const editors = new Map<number, string>();
+  const served = new Set<number>();
   const counts = { pausedEdits: 0, regressions: 0, nonces: 0 };
   const windows = new Map<Limited, { start: number; n: number }>();
-  const applied: ClientEvent[] = [];
+  const applied: Applied[] = [];
 
   const finished = () => state === 'submitted' || state === 'auto_submitted';
   const suspended = () => state === 'suspended_awaiting_reschedule';
@@ -118,7 +159,7 @@ export const createFakeEdge = ({ durationMs = 60 * 60_000 }: { durationMs?: numb
   const openStream = (): string => {
     streamCount += 1;
     active = `aaaaaaaa-0000-4000-8000-${String(streamCount).padStart(12, '0')}`;
-    streams.set(active, { hw: 0, refused: new Set() });
+    streams.set(active, { hw: 0, openedAt: now(), refused: new Set() });
     return active;
   };
 
@@ -191,14 +232,15 @@ export const createFakeEdge = ({ durationMs = 60 * 60_000 }: { durationMs?: numb
   });
 
   const view = (): SessionView | SuspendedSessionView => {
-    const answers: SessionView['answers'] = [];
-    for (const [position, text] of texts) answers.push({ position, text });
-    for (const [position, choice] of choices) {
-      if (choice !== null) answers.push({ position, choice });
+    const given: SessionView['answers'] = [];
+    for (const [position, answer] of answers) {
+      if (answer === null) continue;
+      const text = position === WRITTEN.position;
+      given.push(text ? { position, text: answer } : { position, choice: answer });
     }
     const base = viewAt(now(), {
       ...(finished() ? { receipt: RECEIPT } : {}),
-      answers: answers.sort((a, b) => a.position - b.position),
+      answers: given.sort((a, b) => a.position - b.position),
     });
     const live: SessionView = {
       ...base,
@@ -217,14 +259,25 @@ export const createFakeEdge = ({ durationMs = 60 * 60_000 }: { durationMs?: numb
 
   const withKey = () => (key === undefined || tailClosed() ? {} : { bufferKey: key });
 
-  const accept = (id: string, stream: Stream, events: ClientEvent[]): ApiResult<EventBatchAck> => {
+  /** W2-15: a stream opened after the origin has edited this position since. */
+  const editedSince = (position: number, id: string, stream: Stream): boolean => {
+    const by = editors.get(position);
+    const opened = by === undefined ? undefined : streams.get(by)?.openedAt;
+    return by !== id && opened !== undefined && opened > stream.openedAt;
+  };
+
+  const accept = (
+    id: string,
+    stream: Stream,
+    events: ClientEvent[],
+    origin: boolean,
+  ): ApiResult<EventBatchAck> => {
     const retired = stream.retiredAt !== undefined;
     let { hw, tLast, tMaxAcked } = stream;
-    const newTexts = new Map(texts);
-    const newChoices = new Map(choices);
+    const next = new Map(answers);
     const earlier = new Set(stream.refused);
     const refused = new Set<number>();
-    const taken: ClientEvent[] = [];
+    const taken: Applied[] = [];
     const add = { pausedEdits: 0, regressions: 0, nonces: 0 };
     let gap = false;
     for (const e of events) {
@@ -244,10 +297,8 @@ export const createFakeEdge = ({ durationMs = 60 * 60_000 }: { durationMs?: numb
         if (regressed) add.regressions += 1;
         continue;
       }
-      if (e.kind !== 'answer.text' && e.kind !== 'answer.choice') continue;
-      if (e.item !== MCQ_ITEM.position && e.item !== WRITTEN_ITEM.position) {
-        return fail('bad_request');
-      }
+      const item = ITEMS.get(e.item);
+      if (item === undefined) return fail('bad_request');
       const edge =
         (tMaxAcked ?? Infinity) +
         (POLICY.pauseAfterSeconds + POLICY.pausedEditToleranceSeconds) * 1_000;
@@ -255,28 +306,23 @@ export const createFakeEdge = ({ durationMs = 60 * 60_000 }: { durationMs?: numb
         ? 'regressions'
         : retired && e.t > edge
           ? 'pausedEdits'
-          : e.n !== nonceOf(e.item)
+          : served.has(e.item) && e.n !== nonceOf(e.item)
             ? 'nonces'
             : null;
-      if (why !== null) {
-        add[why] += 1;
+      if (why !== null) add[why] += 1;
+      if (why !== null || (origin && editedSince(e.item, id, stream)) || !served.has(e.item)) {
         refused.add(e.seq);
         earlier.add(e.seq);
         continue;
       }
-      if (e.kind === 'answer.choice') {
-        if (e.item !== MCQ_ITEM.position) return fail('bad_request');
-        newChoices.set(e.item, e.option);
-      } else {
-        if (e.item !== WRITTEN_ITEM.position) return fail('bad_request');
-        const next = applySplice(newTexts.get(e.item) ?? '', e);
-        if (next === null || next.length > 10_000) return fail('bad_request');
-        newTexts.set(e.item, next);
-      }
-      taken.push(e);
+      const before = next.get(e.item) ?? null;
+      const after = edited(item, before, e);
+      if (after === undefined) return fail('bad_request');
+      next.set(e.item, after);
+      taken.push({ streamId: id, seq: e.seq, item: e.item, before, after });
     }
-    for (const [p, t] of newTexts) texts.set(p, t);
-    for (const [p, c] of newChoices) choices.set(p, c);
+    answers = next;
+    for (const { item } of taken) editors.set(item, id);
     applied.push(...taken);
     counts.pausedEdits += add.pausedEdits;
     counts.regressions += add.regressions;
@@ -312,13 +358,13 @@ export const createFakeEdge = ({ durationMs = 60 * 60_000 }: { durationMs?: numb
     }
     if (batch.streamId !== active) return fail('superseded');
     if (batch.origin === undefined) {
-      return limit('events') ?? accept(batch.streamId, stream, batch.events);
+      return limit('events') ?? accept(batch.streamId, stream, batch.events, false);
     }
     const id = batch.origin.streamId;
     const origin = streams.get(id);
     if (origin === undefined || id === active) return fail('bad_request');
     if (closedStream(origin)) return fail('stream_closed', { ackSeq: origin.hw, streamId: id });
-    return limit('events') ?? accept(id, origin, batch.events);
+    return limit('events') ?? accept(id, origin, batch.events, true);
   };
 
   const tail = (batch: ReturnType<typeof EventBatchReq.parse>): ApiResult<EventBatchAck> => {
@@ -328,7 +374,7 @@ export const createFakeEdge = ({ durationMs = 60 * 60_000 }: { durationMs?: numb
     if (origin === undefined) return fail('bad_request');
     if (batch.origin.streamId !== id) return fail('suspended');
     if (closedStream(origin)) return fail('stream_closed', { ackSeq: origin.hw, streamId: id });
-    return limit('events') ?? accept(id, origin, batch.events);
+    return limit('events') ?? accept(id, origin, batch.events, true);
   };
 
   const calls: Call[] = [];
@@ -369,7 +415,9 @@ export const createFakeEdge = ({ durationMs = 60 * 60_000 }: { durationMs?: numb
         }),
       events: (presented: string, body: unknown): Promise<ApiResult<EventBatchAck>> => {
         const batch = EventBatchReq.parse(body);
+        const bytes = new TextEncoder().encode(JSON.stringify(body)).length;
         return serve({ route: 'events', at: now(), body: batch }, () => {
+          if (bytes > EVENTS_BODY_LIMIT) return fail('too_large');
           const who = authorise(presented);
           if (typeof who !== 'string') return who;
           enter(who === 'live');
@@ -407,17 +455,27 @@ export const createFakeEdge = ({ durationMs = 60 * 60_000 }: { durationMs?: numb
           if (request.streamId !== active) return fail('superseded');
           const limited = limit('submit');
           if (limited !== null) return limited;
-          if (request.finalSeq !== stream.hw) return fail('out_of_order', { ackSeq: stream.hw });
+          if (stream.hw < request.finalSeq) return fail('out_of_order', { ackSeq: stream.hw });
           state = 'submitted';
           key = undefined;
           return { ok: true, value: RECEIPT };
         });
       },
-      item: (_presented: string, position: number): Promise<ApiResult<ServedItem>> => {
-        const item = position === MCQ_ITEM.position ? MCQ_ITEM : WRITTEN_ITEM;
-        return Promise.resolve(
-          edge.offline ? NETWORK : { ok: true, value: { ...item, nonce: nonceOf(position) } },
-        );
+      /** Serves an item: only then does the edge take an answer for it. Not one of `calls`. */
+      item: (presented: string, position: number): Promise<ApiResult<ServedItem>> => {
+        const answer = (): ApiResult<ServedItem> => {
+          if (edge.offline) return NETWORK;
+          const who = authorise(presented);
+          if (typeof who !== 'string') return who;
+          enter(who === 'live');
+          if (finished()) return fail('closed');
+          if (suspended()) return fail('suspended');
+          const item = ITEMS.get(position);
+          if (item === undefined) return fail('bad_request');
+          served.add(position);
+          return { ok: true, value: { ...item, nonce: nonceOf(position) } };
+        };
+        return Promise.resolve(answer());
       },
     },
 
@@ -458,8 +516,8 @@ export const createFakeEdge = ({ durationMs = 60 * 60_000 }: { durationMs?: numb
     activeStream: () => active,
     /** The stream's high-water mark, 0 for one it does not know. */
     hw: (streamId: string) => streams.get(streamId)?.hw ?? 0,
-    text: (position = WRITTEN_ITEM.position) => texts.get(position) ?? '',
-    choice: (position = MCQ_ITEM.position) => choices.get(position) ?? null,
+    text: (position = WRITTEN_ITEM.position) => answers.get(position) ?? '',
+    choice: (position = MCQ_ITEM.position) => answers.get(position) ?? null,
     /** Every edit applied, in order: an edit applied twice shows here. */
     applied: () => applied,
     counts: () => ({ ...counts }),
