@@ -1,6 +1,6 @@
-# M2 summary: scheduling and invites (DRAFT — end of BUILD; completed at CLOSE)
+# M2 summary: scheduling and invites
 
-Drafted 2026-12-05 at the end of M2 BUILD 4 from `m2/integration` @ `ee5a362` (a read-only agent's evidence map, to be checked and updated by the lead). The REVIEW session reads it; the lead completes it at CLOSE. Sections follow `docs/AUTOPILOT.md` §2 CLOSE (built, deferred and why, Deferred gates table, autopilot decisions, how to demo), in the house format of `docs/milestones/M1-summary.md`. Evidence rule: every claim cites a path, a commit SHA or a CI run id. **Nothing was run while writing this draft.** Test files were checked to exist; test names were not executed. Where this draft says "in verify", the status is checked by the lead at the BUILD 4 gate. All data is synthetic.
+Completed at the M2 CLOSE (2026-12-22; close record in §10, which wins over older status lines). Drafted 2026-12-05 at the end of M2 BUILD 4 from `m2/integration` @ `ee5a362` (a read-only agent's evidence map, to be checked and updated by the lead). The REVIEW session reads it; the lead completes it at CLOSE. Sections follow `docs/AUTOPILOT.md` §2 CLOSE (built, deferred and why, Deferred gates table, autopilot decisions, how to demo), in the house format of `docs/milestones/M1-summary.md`. Evidence rule: every claim cites a path, a commit SHA or a CI run id. **Nothing was run while writing this draft.** Test files were checked to exist; test names were not executed. Where this draft says "in verify", the status is checked by the lead at the BUILD 4 gate. All data is synthetic.
 
 ## 0. Gaps the lead must look at first
 
@@ -12,10 +12,10 @@ Drafted 2026-12-05 at the end of M2 BUILD 4 from `m2/integration` @ `ee5a362` (a
 | G4 | Recruiter paging UI for results and the review queue (R5-61, B5 scope; build-notes 2026-11-28 owed item 2; L10) | **Closed (BUILD 4), checked in the repo.** `apps/recruiter/src/review/ResultsPage.tsx` now follows the cursor (grep finds `cursor` there and in `ReviewQueuePage.tsx`), and `apps/recruiter/src/review/ResultsPaging.test.tsx` exists. Commits `2bc6d7b` (feat: page the results list and review queue), then fixes `bedee38` (b5p-1), `4e37e88` (b5p-2), `3880f8c` (b5p-3), `08288a1` (b5p-4); merged by `fa78ab2` (`m2/b5-paging-fix-1`, which contains `m2/b5-paging`). The api side stays covered by AT-M2-29. The cursor bug of build-notes 2026-12-09 (microsecond truncation) also breaks "Next page" for more than 100 invites from one ingest; fix on `m2/b4-cursor-fix` `d363941` plus fix round `582cef8`, reviewed (see §6). I did not run the paging tests. |
 | G5 | W2M-2 (build-notes 2026-11-28 owed item 1) | **Closed (BUILD 4); the confirming re-review PASS is the lead's report, not a file in the repo (lead to verify).** `m2/w2m2-drift` `616dcc0` (drift test) and `m2/w2m2-fix-1` `21efee0` merged in `ca1a164`. The header of `supabase/tests/rls_m2_api_statements.test.sql` now names the drift tests `services/api/src/modules/candidate/sql-drift.test.ts`, `scripts/test/api-sql-drift.test.mjs` and the snapshot `sql-statements.snapshot.json` (all three exist), and mentions the `resolve` and `markExpired` cases (W2M-2, W2D-5). Remaining Nit and owed pgTAP cases: build-notes 2026-12-09. |
 | G6 | Drive-candidate UI E2E (L9) | **No local seam, so none exists.** Candidate schedule, manage and reschedule helpers are added, but no M2 E2E exercises them: the invite link is stored as a token hash only, and the load-sim adapter drops mail. The candidate screens are covered by unit tests only (`apps/candidate/src/schedule/schedule.test.tsx`, `apps/candidate/src/reschedule/reschedule.test.tsx`). See §5 gate 9. |
-| G7 | No `docs/reviews/M2.md` and no per-stream review files | Stream reviews (spec, security, database; Opus) are recorded only as build-notes rows 2026-10-31 to 2026-11-28. There is no M2 REVIEW yet; the review is the next phase. Review verdicts quoted here are the build-notes wording, not a file the REVIEW can open. |
+| G7 | No `docs/reviews/M2.md` and no per-stream review files | Stream reviews (spec, security, database; Opus) are recorded only as build-notes rows 2026-10-31 to 2026-11-28. **Resolved:** `docs/reviews/M2.md` (REVIEW 2026-12-09/10, FIX addendum 2026-12-10). Review verdicts quoted here are the build-notes wording, not a file the REVIEW can open. |
 | G8 | `docs/progress/HANDOFF.md` is stale for M2 | **Closed per the lead:** the handoff now lives on `m1/integration` (the SessionStart hook reads the newest `*/integration` branch). The copy on this branch is not authoritative; lead to verify its content. |
 | G9 | Full serial verify and CI on the BUILD 4 tip | **Closed (BUILD 4):** full serial `pnpm verify` on `b6766ea` (2026-12-09, Windows, idle): typecheck 54 s; tests 7,806 in 15 packages (169 s); lint with gitleaks OK; scripts 2,952 passed, 2 skipped (155 s); `test:rls` OK (64 files, catalog 153, rls 4544; 135 s); build, check-bundle-size, check-headers, check-no-demo-outbox, scan-dist OK. CI run 48367693434 on `b6766ea` green (static, rls, security, migrations, e2e-local); run 48360182918 on `69edceb` green except security (new GHSA-3924-r96c-gp9w, dated ignore `e0b0722`), with `e2e-m2-bulk` (AT-M2-01 on Linux) passing. CI run 47406895934 on `fa78ab2` green (static, rls, security, migrations); dispatch 48066261783 on `1ace22e`: e2e-local, rls, migrations pass, security failed on GHSA-w3gc-668g-rf8f (fixed by the dated ignore `2c8bb94`). Draft-time status: Last recorded CI: run 47397804638 on `0a2f055` failed `security` and `static`; fixes `a1b960f`, `30ed5d6`, `b57672b` (build-notes 2026-12-05) are newer than that run. Status of the later run is checked by the lead. The rls floor after Wave 2 is 4517 (`e139b64`). |
-| G10 | Provisional migration timestamps (R5-3) | The four M2 migrations are provisional until the D1 CLOSE, the M1 CLOSE and the merge of `main` into `m2/integration`; they are then re-timestamped and the replaced guards re-derived. No `staging-applied-*` tag for M2. |
+| G10 | Provisional migration timestamps (R5-3) | The four M2 migrations are provisional until the D1 CLOSE, the M1 CLOSE and the merge of `main` into `m2/integration`; they are then re-timestamped and the replaced guards re-derived. No `staging-applied-*` tag for M2. **Resolved at CLOSE (R6-12):** no rename and no re-derivation were needed. |
 | G11 | Open questions not decided (build-notes 2026-11-28 item 4) | Two product questions are open (see §5 gate 10). Safe defaults are built. Not rules 1-9. |
 
 ## 1. Header
@@ -23,10 +23,10 @@ Drafted 2026-12-05 at the end of M2 BUILD 4 from `m2/integration` @ `ee5a362` (a
 | Field | Value |
 | --- | --- |
 | Milestone branch | `m2/integration` @ `ee5a362` at this draft (cut from `m1/integration` @ `7c33f48`, 2026-10-27, spec R5-1; 162 commits after `trace/m1/integration`) |
-| Spec | `specs/m2-scheduling-invites.md` revision 5, binding rows R5-1 ... R5-66 (approved by autopilot reviewers 2026-10-27; last line of §14) |
+| Spec | `specs/m2-scheduling-invites.md` revision 5, binding rows R5-1 ... R6-12 (approved by autopilot reviewers 2026-10-27; last line of §14) |
 | Dates | SPEC refresh 2026-10-27; Wave 0a 2026-10-27; Wave 0b 2026-10-30 and 2026-10-31; Wave 1 2026-10-31; Wave 2 2026-11-28; BUILD 4 2026-12-05 |
 | Pull request | TraceHiring/TraceHiring#16 (`m2/integration` to `main`, CI only, never merged before CLOSE; build-notes 2026-10-27 item 1) |
-| Review | None yet. Stream reviews are in build-notes rows (see G7). REVIEW runs next in a fresh session with `trace-milestone-review`, explicit BASE |
+| Review | `docs/reviews/M2.md`: **PASS WITH CONDITIONS** (2026-12-10; 0 Critical, 0 High), all nine Mediums fixed and re-reviewed in M2 FIX. Stream reviews are in build-notes rows (G7) |
 | CI evidence | PR #16 run 41159721836 on `e9df567` (failed `security`, fixed 2026-10-31); run 47397804638 on `0a2f055` (failed `security` and `static`, fixed 2026-12-05); run 47406895934 on `fa78ab2` green (static, rls, security, migrations); dispatch 48066261783 on `1ace22e`: e2e-local, rls, migrations pass, security failed on GHSA-w3gc-668g-rf8f (fixed by the dated ignore `2c8bb94`). Final tip: full serial `pnpm verify` on `b6766ea` (2026-12-09, Windows, idle): typecheck 54 s; tests 7,806 in 15 packages (169 s); lint with gitleaks OK; scripts 2,952 passed, 2 skipped (155 s); `test:rls` OK (64 files, catalog 153, rls 4544; 135 s); build, check-bundle-size, check-headers, check-no-demo-outbox, scan-dist OK. CI run 48367693434 on `b6766ea` green (static, rls, security, migrations, e2e-local); run 48360182918 on `69edceb` green except security (new GHSA-3924-r96c-gp9w, dated ignore `e0b0722`), with `e2e-m2-bulk` (AT-M2-01 on Linux) passing |
 | Migrations | 4 files: `supabase/migrations/20261027040000_m2_contacts.sql` (M2-a), `20261027050000_m2_drives.sql` (M2-b), `20261027060000_m2_messaging.sql` (M2-c), `20261027070000_m2_wave2_reads.sql` (Wave 2 lead part). Provisional timestamps (G10) |
 | pgTAP | 12 files `supabase/tests/rls_m2_*.test.sql`: `api_statements`, `candidate_denied`, `candidates`, `contacts`, `drives`, `invitations`, `keys`, `messages`, `reschedule`, `results`, `slots`, `uploads`. rls floor 4517 (`e139b64`) |
@@ -119,7 +119,7 @@ Day-one checks (spec §8):
 
 ## 5. Deferred and why; Deferred gates table
 
-M2 stays inside the build-order exit gate G1 to G3 are closed in BUILD 4. Nothing deferred touches rules 1-9. Rows 1-6 are spec §13, copied; rows 7-12 are added.
+M2 stays inside the build-order exit gate; G1 to G3 are closed in BUILD 4. Nothing deferred touches rules 1-9. Rows 1-6 are spec §13, copied; rows 7-12 are added.
 
 | # | Gate | Proxy that closes M2 | Why deferred | Owner |
 | --- | --- | --- | --- | --- |
@@ -212,4 +212,24 @@ Linear is not connected, so the changes are listed here for the lead to apply (A
 - ABH-15 (reminders, one self-reschedule): done (AT-M2-05, 06, 07), pending REVIEW.
 - ABH-10 (pool ratio): enforcement at scheduling done (AT-M2-14).
 - New issues to open: drive-candidate UI E2E (owner M3a); recruiter results and review-queue paging UI (G4); W2M-2 drift check (G5); DB-B2-6 queue limit (M6); XLSX invite files (Q-M2-4); SMS and WhatsApp adapters (M8, with ABH-83); staging halves of AT-M2-12, DC-M2-1, DC-M2-2.
-- Close record, to be filled at CLOSE: REVIEW verdict and file, FIX commits, PR number and merge commit, tag `m2-reviewed`, date.
+- Close record: §10.
+
+## 10. Close record (2026-12-22)
+**Conditions of the review** (`docs/reviews/M2.md`, PASS WITH CONDITIONS):
+| Condition | State |
+| --- | --- |
+| 1. M2-REV-1 to -9 fixed and re-reviewed | Met: M2 FIX, commits per finding in the `M2.md` addendum; confirming Opus re-reviews A PASS, B PASS WITH FINDINGS (Lows), C PASS, D PASS WITH FINDINGS (Lows) |
+| 2. D1 and M1 CLOSE merged, `main` merged into `m2/integration`, migrations settled, full verify, Linux CI | D1 closed (`dcf2ac6`); migrations settled by R6-12; M1 CLOSE, verify and CI: see the record at the end |
+| 3. Founder go-ahead | Asked in chat with the PR and the commit |
+| Every open Medium has an owner | M2-FIX-N2 (a deadline extension times out between 10,000 and 20,000 live invitations) and DB-H-6 (load-sim event race) → **M8** |
+
+**Code since the FIX tip `861bbf4`:** dependency versions and D1's gitleaks test-fixture fix only (`git diff --stat 861bbf4 HEAD -- .
+':(exclude)docs' ':(exclude)specs'`). No product code, migration or workflow changed, so the review still covers the tip.
+
+**Known Highs from D1, already on `main`** (M2 neither adds nor fixes them; synthetic data only until M8): W2-17 (rule 5) → M3a;
+audit A-001 (rule 6) → M4, spec row M4-32. Details: `docs/milestones/M1-summary.md` §9.
+
+**What the merge into `main` does.** CI, then `deploy-staging` applies the four M2 migrations and stops red at "Check the Hyperdrive
+bindings" (`JOBS_AUTHORING_DB`, `JOBS_ADMIN_DB`, `JOBS_MESSAGING_DB`). One run of M2's `scripts/ops/staging-worker-secrets.mjs` creates
+all three configs, so the founder runs it once, after M2, not after M1. Staging refuses to wrap contact keys until F-2
+(`KMS_KEY_ARN` empty), and no email leaves staging (`MESSAGING_EMAIL_PROVIDER` = `outbox`).
