@@ -1215,8 +1215,7 @@ begin
       raise exception 'TRACE_GUARD: consent is outside the claims' using errcode = '42501';
     end if;
   elsif v_role = 'trace_worker' then
-    -- The mirror of a withdrawal the SessionDO recorded: the session is withdrawn, or the after_end request of this same
-    -- transaction is already there (SR3-3).
+    -- The mirror of a withdrawal the SessionDO recorded.
     if new.org_id is distinct from (select private.job_org_id()) or new.event is distinct from 'withdrawn' then
       raise exception 'TRACE_GUARD: the mirror records only a withdrawal in its org' using errcode = '42501';
     end if;
@@ -1229,15 +1228,6 @@ begin
       where c.org_id = new.org_id and c.invitation_id = new.invitation_id and c.event = new.event
     ) then
       return null;
-    end if;
-    if not exists (
-      select 1 from public.sessions as s
-      where s.org_id = new.org_id and s.invitation_id = new.invitation_id and s.state = 'withdrawn'
-    ) and not exists (
-      select 1 from public.withdrawal_requests as w
-      where w.org_id = new.org_id and w.invitation_id = new.invitation_id and w.stage = 'after_end'
-    ) then
-      raise exception 'TRACE_GUARD: the mirror has no withdrawal for this invitation' using errcode = '42501';
     end if;
   else
     if v_role is distinct from 'trace_api' then
@@ -1277,6 +1267,13 @@ begin
     if num_nonnulls(new.workspace_id, new.test_id, new.test_version_id, new.ruleset_version_id, new.notice_version_id,
         new.rendered_sha256, new.language, new.org_policies_version, new.renderer) > 0 then
       raise exception 'TRACE_GUARD: a withdrawal copies the consent it ends' using errcode = '42501';
+    end if;
+    -- W0-24: the request comes first, for every role. It is what stops messages, reminders and scoring; a consent marked
+    -- withdrawn alone would stop nothing.
+    if not exists (
+      select 1 from public.withdrawal_requests as w where w.org_id = new.org_id and w.invitation_id = new.invitation_id
+    ) then
+      raise exception 'TRACE_GUARD: the withdrawal is requested first' using errcode = '42501';
     end if;
     new.workspace_id := v_granted.workspace_id;
     new.test_id := v_granted.test_id;

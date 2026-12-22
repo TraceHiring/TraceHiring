@@ -63,7 +63,7 @@ select pg_temp.op();
 select is(pg_temp.st('a1', 's.test_title, s.invitation_status, s.consent_language, coalesce(s.session_state, ''-''), s.submitted_at is null, s.receipt_ref is null, s.report_release_due_at is null, s.extra_time_status, s.extra_time_requested_pct, s.extra_time_granted_pct is null, s.extra_time_decision_due_at is not null, s.withdrawal_status is null, s.start_photo_stored, s.voice_answers'), 'Test ta|otp_verified|en|-|t|t|t|pending|50|t|t|t|f|[]', 'status: before the test: the pending request, no session, no media');
 select is(pg_temp.st('a1', 's.support_email, s.support_whatsapp') || ' ' || pg_temp.st('b1', 's.support_email is null, s.support_whatsapp is null'), 'help@example.test|+919876543210 t|t', 'B-25: the support contact of its own org, or none');
 select is(pg_temp.st('n1') || ' ' || pg_temp.st('b1'), 'none otp_verified', 'status: nothing without a granted consent; an org B token reads its own');
-select is(pg_temp.c('a2', pg_temp.wcons('a2'), 'portal') || ' ' || pg_temp.c('a2', pg_temp.wreq('a2'), 'portal'), 'OK 1 OK 1', 'fixture: a withdrawal from the status page');
+select is(pg_temp.c('a2', pg_temp.wreq('a2'), 'portal') || ' ' || pg_temp.c('a2', pg_temp.wcons('a2'), 'portal'), 'OK 1 OK 1', 'fixture: a withdrawal from the status page');
 select is(pg_temp.st('a2', 's.invitation_status, s.withdrawal_status, s.withdrawal_requested_at = now(), s.consent_language'), 'withdrawn|recorded|t|en', 'B-29: a withdrawn candidate still reads its status, once');
 -- A submitted session with its start photo, a suspended one, a revoked and a blocked invitation.
 select pg_temp.started('s1', 'ta');
