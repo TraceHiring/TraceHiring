@@ -1,6 +1,20 @@
 // D1 candidate wire contracts (specs/d1-demo-slice.md §4.2-§4.6). Every object schema is strict: an unknown key fails.
 // Nothing here can carry a score, band, outcome, answer key or another person's data (CLAUDE.md rules 1, 5, 7).
 import { z } from 'zod';
+import {
+  AccommodationFlags,
+  DeviceCheckSummary,
+  DiaryMirror,
+  Language,
+  LobbyContext,
+  m3bEventVariants,
+  m3bLineVariants,
+  NudgeMirror,
+  RetakeReason,
+  SupportContact,
+  VoiceMirror,
+  VoiceView,
+} from './contracts-m3b.js';
 import { SIGNAL_CATALOG } from './signal-catalog.js';
 
 const Uuid = z.uuid();
@@ -53,6 +67,7 @@ export const InvitationState = z.enum([
   'expired',
   'revoked',
   'blocked_age',
+  'withdrawn', // M3b: the candidate withdrew; not an outcome (rule 2)
 ]);
 export const SessionState = z.enum([
   'in_progress',
@@ -60,9 +75,26 @@ export const SessionState = z.enum([
   'auto_submitted',
   'suspended_awaiting_reschedule', // M3a (§3.2): waits for the recruiter; not an outcome (rule 2)
 ]);
-export const PhotoSkippedReason = z.enum(['camera_denied', 'no_camera', 'declined']);
-export const LobbyNext = z.enum(['age', 'consent', 'photo', 'start']);
+/**
+ * M3b (B-27): plus `withdrawn`, which the candidate chose: terminal, not an outcome (rule 2). A withdrawn session answers no
+ * view and no ack (every route says 409 `withdrawn`, W0-10), so `SessionState` stays the type of both.
+ */
+export const SessionStateV3 = z.enum([...SessionState.options, 'withdrawn']);
+export type SessionStateV3 = z.infer<typeof SessionStateV3>;
+export const PhotoSkippedReason = z.enum([
+  'camera_denied',
+  'no_camera',
+  'declined', // M3b W0-19: also what a no-camera accommodation says, so nothing names the accommodation
+]);
+export const LobbyNext = z.enum([
+  'age',
+  'consent',
+  'deviceCheck', // M3b B-43: also covers the rules step, which has no server state
+  'photo',
+  'start',
+]);
 const ItemKind = z.enum(['mcq', 'written']);
+const ItemKindV3 = z.enum(['mcq', 'written', 'voice']);
 
 /** Always exactly this; the receipt never carries a score or band (D1-11, rule 5). */
 export const Receipt = z.strictObject({
@@ -118,17 +150,23 @@ export const OtpRequestRes = z.strictObject({
 });
 
 export const OtpVerifyReq = z.strictObject({ token: LinkToken, code: OtpCode });
-export const OtpVerifyRes = z.strictObject({ lobbyToken: Jws, expiresAt: Time, next: LobbyNext });
+export const OtpVerifyRes = z.strictObject({
+  lobbyToken: Jws,
+  expiresAt: Time,
+  next: LobbyNext,
+  lobby: LobbyContext.optional(), // M3b B-43; D1 (Wave 1) makes it required
+});
 
 export const AgeDeclareReq = z.strictObject({ adult: z.boolean() });
 
 export const NoticeRes = z.strictObject({
   noticeVersionId: Uuid,
-  language: z.literal('en'),
+  language: Language,
   bodyText: z.string().min(1).max(20000),
   renderedSha256: Sha256Hex,
 });
 export const ConsentReq = z.strictObject({
+  language: Language.optional(), // M3b B-3: the language shown; absent means `en`; D2 makes it required
   noticeVersionId: Uuid,
   renderedSha256: Sha256Hex,
   accepted: z.literal(true),
@@ -146,6 +184,7 @@ const PhotoChoice = z.union([
 export const SessionStartReq = z.strictObject({
   rulesAcknowledged: z.literal(true),
   photo: PhotoChoice,
+  device: DeviceCheckSummary.optional(), // M3b B-36: client-reported context
 });
 
 const McqOptions = z
@@ -221,8 +260,17 @@ const viewFitsState = (view: {
 const VIEW_STATE_MESSAGE =
   'a suspended view has no stream, items, answers or receipt; every other view has the first three';
 
+/** M3b (§6), on every view. Optional until stream D1 sends them. */
+const M3bView = {
+  extraTimeSeconds: Tally.optional(),
+  nudgesShown: z.int().min(0).max(3).optional(),
+  accommodationFlags: AccommodationFlags.optional(), // the candidate's own, so a reload keeps them (B-10)
+  support: SupportContact.optional(), // W0-21: pinned at the start, for the help panel
+};
+
 export const SessionView = z
   .strictObject({
+    ...M3bView,
     sessionId: Uuid,
     state: SessionState,
     serverNow: Time,
@@ -397,6 +445,10 @@ export const ClientEvent = z.discriminatedUnion('kind', [
 ]);
 export type ClientEvent = z.infer<typeof ClientEvent>;
 
+/** M3b: every event of a session that runs M3b. The edge takes it over from `ClientEvent` with stream D1 (W0-9). */
+export const ClientEventV3 = z.discriminatedUnion('kind', [ClientEvent, ...m3bEventVariants]);
+export type ClientEventV3 = z.infer<typeof ClientEventV3>;
+
 // ---- R2 evidence files (written by the SessionDO at submit; read by the jobs; §4.4, L-14, L-21) -------------------
 
 /**
@@ -418,6 +470,20 @@ export const EvidenceEventLine = z.discriminatedUnion('kind', [
   }),
 ]);
 export type EvidenceEventLine = z.infer<typeof EvidenceEventLine>;
+
+/**
+ * M3b: a line of any kind. Voice starts and skips name their serve nonce by its hash (SEC-11). A recording's manifest and the
+ * scratchpad have no line, like answers.
+ */
+export const EvidenceEventLineV3 = z.discriminatedUnion('kind', [
+  EvidenceEventLine,
+  ...m3bLineVariants(
+    { gseq: Position, streamId: Uuid, t: z.int().min(0), tServer: Time },
+    { nSha256: Sha256Hex },
+    {},
+  ),
+]);
+export type EvidenceEventLineV3 = z.infer<typeof EvidenceEventLineV3>;
 
 /** `final.json`: the final answers rebuilt from the edit events; `sha256` is of the answer text or option id. */
 export const FinalAnswers = z
@@ -456,6 +522,11 @@ export const EventBatchReq = z.strictObject({
   // M3a A-13: these events continue the numbering of this older (superseded or retired) stream of the session.
   origin: z.strictObject({ streamId: Uuid }).optional(),
 });
+/** M3b: the batch with M3b's events (W0-9). */
+export const EventBatchReqV3 = EventBatchReq.extend({
+  events: z.array(ClientEventV3).min(1).max(100),
+});
+export type EventBatchReqV3 = z.infer<typeof EventBatchReqV3>;
 /**
  * `refusedSeqs` (M1, R5-20): events of this stream acknowledged but recorded as refused (an answer for a closed
  * section or a passed forward-only position). They advance `ackSeq` like accepted ones and never change an answer.
@@ -466,6 +537,7 @@ export const EventBatchAck = z
     serverNow: Time,
     deadlineAt: Time,
     state: SessionState,
+    voice: z.array(VoiceView).max(200).optional(), // M3b B-17: how the page learns that a retake is offered
     refusedSeqs: z.array(Position).max(100).optional(),
     ackStreamId: Uuid, // M3a A-13: the stream `ackSeq` counts (the origin of a carry)
     // M3a: the credit so far. The moved deadline is `deadlineAt`.
@@ -509,6 +581,13 @@ export const CANDIDATE_ERROR_STATUS = {
   // M3a (§3.4): the session waits for a reschedule; the batch names a stream retired after an outage.
   suspended: 409,
   stream_closed: 409,
+  // M3b (§7.3): the candidate withdrew; the notice cannot be shown yet (E25); no unserved item is left for a retake
+  // (E11); a recording may no longer be uploaded; another declaration, chunk or decision already stands.
+  withdrawn: 409,
+  notice_unavailable: 409,
+  retake_unavailable: 409,
+  upload_closed: 409,
+  conflict: 409,
   too_large: 413,
   bad_media: 415,
   otp_locked: 429,
@@ -641,15 +720,17 @@ const CatalogSignalName = z.enum(
 );
 /** R5-24 (sections CHECKs, §3.3): a written section is forward-only and has a paste rule; no other section has one. */
 const sectionRulesOk = (section: {
-  format: 'mcq' | 'written';
+  format: 'mcq' | 'written' | 'voice';
   navigation: 'free' | 'forward_only';
   pasteRule?: 'blocked' | 'allowed_logged' | undefined;
 }) =>
   section.format === 'written'
     ? section.navigation === 'forward_only' && section.pasteRule !== undefined
-    : section.pasteRule === undefined;
+    : section.pasteRule === undefined &&
+      // M3b B-17: a retake is offered in place, before the candidate moves on.
+      (section.format !== 'voice' || section.navigation === 'forward_only');
 const SECTION_RULES_MESSAGE =
-  'a written section is forward-only with a paste rule; no other has one';
+  'a written or voice section is forward-only; only a written one has a paste rule';
 const STRATIFIED_ITEM_MESSAGE = 'an item of a stratified draw names its skill and difficulty band';
 const uniqueStrata = (strata: readonly { skillKey: string; difficultyBand: number }[]) =>
   new Set(strata.map((st) => `${st.skillKey}:${st.difficultyBand}`)).size === strata.length;
@@ -665,272 +746,344 @@ const PackageStratum = z.strictObject({
  * its items. A candidate is served at most 100 items in total (R5-9); the package holds at most 5,000. An image is
  * named by its content hash and extension, never by a storage key.
  */
-export const TestPackageV2 = z
-  .strictObject({
-    v: z.literal(2),
-    testVersionId: Uuid,
-    rulesetVersionId: Uuid,
-    title: z.string().min(1).max(200),
-    language: z.literal('en'),
-    durationSeconds: z.int().min(60).max(7200),
-    heartbeatSeconds: z.literal(10),
-    signalCatalogVersion: z.string().min(1).max(64),
-    captureSignals: z.array(CatalogSignalName).max(5),
-    sections: z
-      .array(
-        z.strictObject({
-          id: Uuid,
-          title: z.string().min(1).max(120),
-          position: Position,
-          format: ItemKind,
-          timeLimitSeconds: z.int().min(60).max(7200).optional(),
-          navigation: Navigation,
-          shuffleItems: z.boolean(),
-          shuffleOptions: z.boolean(),
-          pasteRule: PasteRule.optional(),
-          draw: z
-            .strictObject({ count: Position.max(100), strata: z.array(PackageStratum).max(20) })
-            .nullable(),
-        }),
-      )
-      .min(1)
-      .max(10),
-    items: z
-      .array(
-        z.strictObject({
-          sectionId: Uuid,
-          itemVersionId: Uuid,
-          itemId: Uuid,
-          kind: ItemKind,
-          prompt: z.string().min(1).max(4000),
-          options: McqOptions.optional(),
-          maxChars: z.int().min(1).max(10000).optional(),
-          media: z
-            .array(
-              z
-                .strictObject({
-                  hash: Sha256Hex,
-                  ext: z.enum(['png', 'jpg', 'webp']),
-                  alt: z.string().min(1).max(300),
-                  // Wave 2 lead decision (R5-10, SEC-M1-5): the stored R2 object path, item-media/<org uuid>/<hash>.<ext>. A
-                  // library copy keeps the library org's prefix, so the edge reads exactly this path (never rebuilds it
-                  // from the session's org). Never passed to the candidate.
-                  objectPath: z
-                    .string()
-                    .regex(
-                      /^item-media\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{64}\.(png|jpg|webp)$/,
-                    ),
-                })
-                .refine((m) => m.objectPath.endsWith(`/${m.hash}.${m.ext}`), {
-                  message: 'the object path names this image',
-                }),
-            )
-            .min(1)
-            .max(4)
-            .optional(),
-          // R5-57 e (lead decision): optional, both or neither. An item served by an inline section or a draw
-          // without strata may omit both (D1 editor items); every item of a stratified draw names both.
-          skillKey: SkillKey.optional(),
-          difficultyBand: DifficultyBand.optional(),
-          // Served count frozen at publish (section_pool_snapshot.exposure_at_publish, R3-2): the draw weight is
-          // 1 / (1 + exposureAtPublish) (§6.5). The DO never passes it to the candidate.
-          exposureAtPublish: z.int().min(0),
-          variants: z
-            .array(
-              z.strictObject({
-                variantId: Uuid,
-                prompt: z.string().min(1).max(4000),
-                options: McqOptions,
+const PackageV2Fields = z.strictObject({
+  v: z.literal(2),
+  testVersionId: Uuid,
+  rulesetVersionId: Uuid,
+  title: z.string().min(1).max(200),
+  language: Language, // M3b B-41; `en` only before
+  durationSeconds: z.int().min(60).max(7200),
+  heartbeatSeconds: z.literal(10),
+  signalCatalogVersion: z.string().min(1).max(64),
+  captureSignals: z.array(CatalogSignalName).max(5),
+  sections: z
+    .array(
+      z.strictObject({
+        id: Uuid,
+        title: z.string().min(1).max(120),
+        position: Position,
+        format: ItemKind,
+        timeLimitSeconds: z.int().min(60).max(7200).optional(),
+        navigation: Navigation,
+        shuffleItems: z.boolean(),
+        shuffleOptions: z.boolean(),
+        pasteRule: PasteRule.optional(),
+        draw: z
+          .strictObject({ count: Position.max(100), strata: z.array(PackageStratum).max(20) })
+          .nullable(),
+      }),
+    )
+    .min(1)
+    .max(10),
+  items: z
+    .array(
+      z.strictObject({
+        sectionId: Uuid,
+        itemVersionId: Uuid,
+        itemId: Uuid,
+        kind: ItemKind,
+        prompt: z.string().min(1).max(4000),
+        options: McqOptions.optional(),
+        maxChars: z.int().min(1).max(10000).optional(),
+        media: z
+          .array(
+            z
+              .strictObject({
+                hash: Sha256Hex,
+                ext: z.enum(['png', 'jpg', 'webp']),
+                alt: z.string().min(1).max(300),
+                // Wave 2 lead decision (R5-10, SEC-M1-5): the stored R2 object path, item-media/<org uuid>/<hash>.<ext>. A
+                // library copy keeps the library org's prefix, so the edge reads exactly this path (never rebuilds it
+                // from the session's org). Never passed to the candidate.
+                objectPath: z
+                  .string()
+                  .regex(
+                    /^item-media\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{64}\.(png|jpg|webp)$/,
+                  ),
+              })
+              .refine((m) => m.objectPath.endsWith(`/${m.hash}.${m.ext}`), {
+                message: 'the object path names this image',
               }),
-            )
-            .min(1)
-            .max(200)
-            .optional(),
-        }),
-      )
-      .min(1)
-      .max(5000),
-  })
-  .superRefine((pkg, ctx) => {
-    const issue = (path: (string | number)[], message: string) =>
-      ctx.addIssue({ code: 'custom', path, message });
-    if (new Set(pkg.captureSignals).size !== pkg.captureSignals.length) {
-      issue(['captureSignals'], 'duplicate signal');
+          )
+          .min(1)
+          .max(4)
+          .optional(),
+        // R5-57 e (lead decision): optional, both or neither. An item served by an inline section or a draw
+        // without strata may omit both (D1 editor items); every item of a stratified draw names both.
+        skillKey: SkillKey.optional(),
+        difficultyBand: DifficultyBand.optional(),
+        // Served count frozen at publish (section_pool_snapshot.exposure_at_publish, R3-2): the draw weight is
+        // 1 / (1 + exposureAtPublish) (§6.5). The DO never passes it to the candidate.
+        exposureAtPublish: z.int().min(0),
+        variants: z
+          .array(
+            z.strictObject({
+              variantId: Uuid,
+              prompt: z.string().min(1).max(4000),
+              options: McqOptions,
+            }),
+          )
+          .min(1)
+          .max(200)
+          .optional(),
+      }),
+    )
+    .min(1)
+    .max(5000),
+});
+
+const PackageV3Fields = PackageV2Fields.extend({
+  v: z.literal(3),
+  sections: z
+    .array(PackageV2Fields.shape.sections.element.extend({ format: ItemKindV3 }))
+    .min(1)
+    .max(10),
+  items: z
+    .array(
+      PackageV2Fields.shape.items.element.extend({
+        kind: ItemKindV3,
+        prepSeconds: z.int().min(0).max(120).optional(),
+        maxAnswerSeconds: z.int().min(15).max(300).optional(),
+      }),
+    )
+    .min(1)
+    .max(5000),
+});
+
+/** The cross-field rules of a package v2 or v3. */
+const checkPackage = (
+  pkg: Omit<z.infer<typeof PackageV3Fields>, 'v'>,
+  ctx: z.RefinementCtx,
+): void => {
+  const issue = (path: (string | number)[], message: string) =>
+    ctx.addIssue({ code: 'custom', path, message });
+  if (new Set(pkg.captureSignals).size !== pkg.captureSignals.length) {
+    issue(['captureSignals'], 'duplicate signal');
+  }
+  if (new Set(pkg.sections.map((s) => s.id)).size !== pkg.sections.length) {
+    issue(['sections'], 'duplicate section id');
+  }
+  if (new Set(pkg.sections.map((s) => s.position)).size !== pkg.sections.length) {
+    issue(['sections'], 'duplicate section position');
+  }
+  const timed = pkg.sections.filter((s) => s.timeLimitSeconds !== undefined).length;
+  if (timed !== 0 && timed !== pkg.sections.length) {
+    issue(['sections'], 'section timers are all or none');
+  }
+  if (new Set(pkg.items.map((i) => i.itemVersionId)).size !== pkg.items.length) {
+    issue(['items'], 'an item version appears once');
+  }
+  const bySection = new Map(pkg.sections.map((s) => [s.id, [] as typeof pkg.items]));
+  const formatOf = new Map(pkg.sections.map((s) => [s.id, s.format]));
+  pkg.items.forEach((item, index) => {
+    const list = bySection.get(item.sectionId);
+    if (list === undefined) issue(['items', index, 'sectionId'], 'unknown section');
+    else list.push(item);
+    const format = formatOf.get(item.sectionId);
+    if (format !== undefined && format !== item.kind) {
+      issue(['items', index, 'kind'], 'item kind differs from its section format');
     }
-    if (new Set(pkg.sections.map((s) => s.id)).size !== pkg.sections.length) {
-      issue(['sections'], 'duplicate section id');
+    const shapeOk =
+      item.kind === 'mcq'
+        ? item.options !== undefined && item.maxChars === undefined
+        : item.options === undefined && item.variants === undefined;
+    if (!shapeOk) issue(['items', index], 'options and variants belong to mcq items only');
+    const timed = 'prepSeconds' in item && item.prepSeconds !== undefined;
+    const bounded = 'maxAnswerSeconds' in item && item.maxAnswerSeconds !== undefined;
+    const voice = item.kind === 'voice';
+    if (timed !== voice || bounded !== voice || (voice && item.maxChars !== undefined)) {
+      issue(['items', index], 'a voice item, and no other, has its two times');
     }
-    if (new Set(pkg.sections.map((s) => s.position)).size !== pkg.sections.length) {
-      issue(['sections'], 'duplicate section position');
+    if ((item.skillKey === undefined) !== (item.difficultyBand === undefined)) {
+      issue(['items', index], 'an item names its skill and difficulty band together');
     }
-    const timed = pkg.sections.filter((s) => s.timeLimitSeconds !== undefined).length;
-    if (timed !== 0 && timed !== pkg.sections.length) {
-      issue(['sections'], 'section timers are all or none');
-    }
-    if (new Set(pkg.items.map((i) => i.itemVersionId)).size !== pkg.items.length) {
-      issue(['items'], 'an item version appears once');
-    }
-    const bySection = new Map(pkg.sections.map((s) => [s.id, [] as typeof pkg.items]));
-    const formatOf = new Map(pkg.sections.map((s) => [s.id, s.format]));
-    pkg.items.forEach((item, index) => {
-      const list = bySection.get(item.sectionId);
-      if (list === undefined) issue(['items', index, 'sectionId'], 'unknown section');
-      else list.push(item);
-      const format = formatOf.get(item.sectionId);
-      if (format !== undefined && format !== item.kind) {
-        issue(['items', index, 'kind'], 'item kind differs from its section format');
-      }
-      const shapeOk =
-        item.kind === 'mcq'
-          ? item.options !== undefined && item.maxChars === undefined
-          : item.options === undefined && item.variants === undefined;
-      if (!shapeOk) issue(['items', index], 'options and variants belong to mcq items only');
-      if ((item.skillKey === undefined) !== (item.difficultyBand === undefined)) {
-        issue(['items', index], 'an item names its skill and difficulty band together');
-      }
-    });
-    let served = 0;
-    pkg.sections.forEach((section, s) => {
-      if (!sectionRulesOk(section)) issue(['sections', s], SECTION_RULES_MESSAGE);
-      const eligible = bySection.get(section.id) ?? [];
-      if (eligible.length === 0) issue(['sections', s], 'a section has items');
-      if (section.draw === null) {
-        served += eligible.length;
-        return;
-      }
-      served += section.draw.count;
-      if (section.draw.count > eligible.length) {
-        issue(['sections', s, 'draw', 'count'], 'the draw exceeds the eligible items');
-      }
-      const strata = section.draw.strata;
-      if (strata.length > 0 && eligible.some((i) => i.skillKey === undefined)) {
-        issue(['sections', s, 'draw', 'strata'], STRATIFIED_ITEM_MESSAGE);
-      }
-      if (!uniqueStrata(strata)) {
-        issue(['sections', s, 'draw', 'strata'], 'one stratum per skill and difficulty band');
-      }
-      if (strata.length > 0 && strata.reduce((n, st) => n + st.count, 0) !== section.draw.count) {
-        issue(['sections', s, 'draw', 'strata'], 'the strata must add up to the draw count');
-      }
-      strata.forEach((st, k) => {
-        const matching = eligible.filter(
-          (i) => i.skillKey === st.skillKey && i.difficultyBand === st.difficultyBand,
-        ).length;
-        if (st.count > matching) {
-          issue(['sections', s, 'draw', 'strata', k], 'the stratum exceeds its eligible items');
-        }
-      });
-    });
-    if (served > 100) issue(['sections'], 'a candidate is served at most 100 items');
   });
+  let served = 0;
+  pkg.sections.forEach((section, s) => {
+    if (!sectionRulesOk(section)) issue(['sections', s], SECTION_RULES_MESSAGE);
+    const eligible = bySection.get(section.id) ?? [];
+    if (eligible.length === 0) issue(['sections', s], 'a section has items');
+    // M3b B-15: a voice section draws from a pool with an item to spare, so a retake has another question.
+    if (section.format === 'voice' && (section.draw?.count ?? eligible.length) >= eligible.length) {
+      issue(['sections', s, 'draw'], 'a voice section draws fewer items than its pool has');
+    }
+    if (section.draw === null) {
+      served += eligible.length;
+      return;
+    }
+    // Each voice question may be served twice (B-17), and a mirror message holds 100 rows.
+    served += section.draw.count * (section.format === 'voice' ? 2 : 1);
+    if (section.draw.count > eligible.length) {
+      issue(['sections', s, 'draw', 'count'], 'the draw exceeds the eligible items');
+    }
+    const strata = section.draw.strata;
+    if (strata.length > 0 && eligible.some((i) => i.skillKey === undefined)) {
+      issue(['sections', s, 'draw', 'strata'], STRATIFIED_ITEM_MESSAGE);
+    }
+    if (!uniqueStrata(strata)) {
+      issue(['sections', s, 'draw', 'strata'], 'one stratum per skill and difficulty band');
+    }
+    if (strata.length > 0 && strata.reduce((n, st) => n + st.count, 0) !== section.draw.count) {
+      issue(['sections', s, 'draw', 'strata'], 'the strata must add up to the draw count');
+    }
+    strata.forEach((st, k) => {
+      const matching = eligible.filter(
+        (i) => i.skillKey === st.skillKey && i.difficultyBand === st.difficultyBand,
+      ).length;
+      if (st.count > matching) {
+        issue(['sections', s, 'draw', 'strata', k], 'the stratum exceeds its eligible items');
+      }
+    });
+  });
+  if (served > 100) issue(['sections'], 'a candidate is served at most 100 items');
+};
+
+export const TestPackageV2 = PackageV2Fields.superRefine(checkPackage);
+/**
+ * The package of a test with a voice section (M3b B-15): v2 plus the `voice` kind and its two times. A v2 package is still
+ * published and served as before; the DO dispatches on `v`.
+ */
+export const TestPackageV3 = PackageV3Fields.superRefine(checkPackage);
+export type TestPackageV3 = z.infer<typeof TestPackageV3>;
 export type TestPackageV2 = z.infer<typeof TestPackageV2>;
 
 /** One served item of a v2 session: options already in served order, images by hash (fetched as bytes, R5-10). */
-export const ServedItemV2 = z
-  .strictObject({
-    position: Position,
-    kind: ItemKind,
-    sectionId: Uuid,
-    prompt: z.string().min(1).max(4000),
-    options: McqOptions.optional(),
-    maxChars: z.int().min(1).max(10000).optional(),
-    media: z
-      .array(z.strictObject({ hash: Sha256Hex, alt: z.string().min(1).max(300) }))
-      .min(1)
-      .max(4)
-      .optional(),
-    variantId: Uuid.optional(),
-    servedAt: Time,
-    nonce: ServeNonce, // M3a A-11: every answer event of this position carries it back as `n`
-  })
-  .refine(
-    (item) =>
-      item.kind === 'mcq'
-        ? item.options !== undefined && item.maxChars === undefined
-        : item.options === undefined && item.variantId === undefined,
-    { message: 'options and variants belong to mcq items only' },
-  );
+const ServedItemV2Fields = z.strictObject({
+  position: Position,
+  kind: ItemKind,
+  sectionId: Uuid,
+  prompt: z.string().min(1).max(4000),
+  options: McqOptions.optional(),
+  maxChars: z.int().min(1).max(10000).optional(),
+  media: z
+    .array(z.strictObject({ hash: Sha256Hex, alt: z.string().min(1).max(300) }))
+    .min(1)
+    .max(4)
+    .optional(),
+  variantId: Uuid.optional(),
+  servedAt: Time,
+  nonce: ServeNonce, // M3a A-11: every answer event of this position carries it back as `n`
+});
+export const ServedItemV2 = ServedItemV2Fields.refine(
+  (item) =>
+    item.kind === 'mcq'
+      ? item.options !== undefined && item.maxChars === undefined
+      : item.options === undefined && item.variantId === undefined,
+  { message: 'options and variants belong to mcq items only' },
+);
 export type ServedItemV2 = z.infer<typeof ServedItemV2>;
+
+/** One served item of a v3 session: v2's, or a voice question with its times and the attempt it is served for (B-15). */
+export const ServedItemV3 = z.union([
+  ServedItemV2,
+  ServedItemV2Fields.omit({ options: true, maxChars: true, variantId: true }).extend({
+    kind: z.literal('voice'),
+    prepSeconds: z.int().min(0).max(120),
+    maxAnswerSeconds: z.int().min(15).max(300),
+    attempt: z.union([z.literal(1), z.literal(2)]),
+  }),
+]);
+export type ServedItemV3 = z.infer<typeof ServedItemV3>;
 
 /**
  * The v2 session view. Section state and deadline are read from the DO, never the client clock (§4.6); `pasteRule`
  * drives the rules text (R5-24). `v: 2` tells it apart from the v1 view, which keeps its single `pasteBlocked` flag.
  */
-export const SessionViewV2 = z
-  .strictObject({
-    v: z.literal(2),
-    sessionId: Uuid,
-    state: SessionState,
-    serverNow: Time,
-    startedAt: Time,
-    deadlineAt: Time,
-    connectivity: ViewConnectivity,
-    streamId: unlessSuspended(Uuid),
-    heartbeatSeconds: z.literal(10),
-    title: z.string().min(1).max(200),
-    sections: z
+const ViewSectionV2 = z.strictObject({
+  id: Uuid,
+  title: z.string().min(1).max(120),
+  position: Position,
+  format: ItemKind,
+  navigation: Navigation,
+  pasteRule: PasteRule.optional(),
+  state: z.enum(['not_entered', 'open', 'closed']),
+  deadlineAt: Time.optional(),
+});
+const ViewItem = z.strictObject({
+  position: Position,
+  sectionId: Uuid,
+  kind: ItemKind,
+  servedAt: Time.nullable(),
+});
+const ViewV2Fields = z.strictObject({
+  ...M3bView,
+  v: z.literal(2),
+  sessionId: Uuid,
+  state: SessionState,
+  serverNow: Time,
+  startedAt: Time,
+  deadlineAt: Time,
+  connectivity: ViewConnectivity,
+  streamId: unlessSuspended(Uuid),
+  heartbeatSeconds: z.literal(10),
+  title: z.string().min(1).max(200),
+  sections: z.array(ViewSectionV2).min(1).max(10),
+  items: unlessSuspended(z.array(ViewItem).min(1).max(100)),
+  answers: unlessSuspended(
+    z
       .array(
-        z.strictObject({
-          id: Uuid,
-          title: z.string().min(1).max(120),
-          position: Position,
-          format: ItemKind,
-          navigation: Navigation,
-          pasteRule: PasteRule.optional(),
-          state: z.enum(['not_entered', 'open', 'closed']),
-          deadlineAt: Time.optional(),
-        }),
+        z.union([
+          z.strictObject({ position: Position, text: StorableText(100000) }),
+          z.strictObject({ position: Position, choice: OptionId }),
+        ]),
       )
+      .max(100),
+  ),
+  receipt: Receipt.optional(),
+});
+const ViewV3Fields = ViewV2Fields.extend({
+  v: z.literal(3),
+  sections: z
+    .array(ViewSectionV2.extend({ format: ItemKindV3 }))
+    .min(1)
+    .max(10),
+  items: unlessSuspended(
+    z
+      .array(ViewItem.extend({ kind: ItemKindV3 }))
       .min(1)
-      .max(10),
-    items: unlessSuspended(
-      z
-        .array(
-          z.strictObject({
-            position: Position,
-            sectionId: Uuid,
-            kind: ItemKind,
-            servedAt: Time.nullable(),
-          }),
-        )
-        .min(1)
-        .max(100),
-    ),
-    answers: unlessSuspended(
-      z
-        .array(
-          z.union([
-            z.strictObject({ position: Position, text: StorableText(100000) }),
-            z.strictObject({ position: Position, choice: OptionId }),
-          ]),
-        )
-        .max(100),
-    ),
-    receipt: Receipt.optional(),
-  })
-  .superRefine((view, ctx) => {
-    if (!viewFitsState(view)) {
-      ctx.addIssue({ code: 'custom', path: ['state'], message: VIEW_STATE_MESSAGE });
+      .max(100),
+  ),
+  /** Every attempt at a voice question so far (B-17). A suspended view has none, like items. */
+  voice: unlessSuspended(z.array(VoiceView).max(200)),
+});
+const checkViewV2 = (
+  view: Omit<z.infer<typeof ViewV3Fields>, 'v' | 'voice'>,
+  ctx: z.RefinementCtx,
+): void => {
+  if (!viewFitsState(view)) {
+    ctx.addIssue({ code: 'custom', path: ['state'], message: VIEW_STATE_MESSAGE });
+  }
+  view.sections.forEach((section, s) => {
+    if (!sectionRulesOk(section)) {
+      ctx.addIssue({ code: 'custom', path: ['sections', s], message: SECTION_RULES_MESSAGE });
     }
-    view.sections.forEach((section, s) => {
-      if (!sectionRulesOk(section)) {
-        ctx.addIssue({ code: 'custom', path: ['sections', s], message: SECTION_RULES_MESSAGE });
-      }
-    });
-    // Absent on a suspended view, whatever the (transitional) type says.
-    ((view.items as typeof view.items | undefined) ?? []).forEach((item, i) => {
-      if (!view.sections.some((s) => s.id === item.sectionId)) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['items', i, 'sectionId'],
-          message: 'unknown section',
-        });
-      }
-    });
   });
+  // Absent on a suspended view, whatever the (transitional) type says.
+  ((view.items as typeof view.items | undefined) ?? []).forEach((item, i) => {
+    if (!view.sections.some((s) => s.id === item.sectionId)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['items', i, 'sectionId'],
+        message: 'unknown section',
+      });
+    }
+  });
+};
+export const SessionViewV2 = ViewV2Fields.superRefine(checkViewV2);
 export type SessionViewV2 = z.infer<typeof SessionViewV2>;
 
 export type SuspendedSessionViewV2 = Suspended<SessionViewV2>;
+
+/** The view of a session on a package v3 (M3b B-15). */
+export const SessionViewV3 = ViewV3Fields.superRefine((view, ctx) => {
+  checkViewV2(view, ctx);
+  const voice = view.voice as typeof view.voice | undefined;
+  if ((voice === undefined) !== (view.state === 'suspended_awaiting_reschedule')) {
+    ctx.addIssue({ code: 'custom', path: ['voice'], message: VIEW_STATE_MESSAGE });
+  }
+});
+export type SessionViewV3 = z.infer<typeof SessionViewV3>;
+export type SuspendedSessionViewV3 = Omit<Suspended<SessionViewV3>, 'voice'>;
 
 export const SessionStartResV2 = z.union([
   z.strictObject({
@@ -951,6 +1104,31 @@ export const SessionAttachResV2 = z.strictObject({
   bufferKey: BufferKey.optional(),
 });
 export type SessionAttachResV2 = z.infer<typeof SessionAttachResV2>;
+
+const AnyView = z.union([SessionView, SessionViewV2, SessionViewV3]);
+/**
+ * Every answer of POST /v1/session/start from M3b on, for any package version (W0-9: the edge and the app take it over in
+ * their streams). `settle` (B-20) lets the page that holds unsent voice chunks deliver them after the end: its token works
+ * for the voice route and `buffer-key` only. A withdrawn session answers its state and nothing else.
+ */
+export const SessionStartResM3b = z.union([
+  z.strictObject({
+    sessionToken: Jws,
+    expiresAt: Time,
+    view: AnyView.refine(isLive, { message: LIVE_VIEW_MESSAGE }),
+    bufferKey: BufferKey.optional(),
+  }),
+  z.strictObject({
+    state: z.literal('submitted'),
+    receipt: Receipt,
+    settle: z
+      .strictObject({ sessionToken: Jws, expiresAt: Time, bufferKey: BufferKey.optional() })
+      .optional(),
+  }),
+  z.strictObject({ state: z.literal('withdrawn') }),
+  SuspendedStart,
+]);
+export type SessionStartResM3b = z.infer<typeof SessionStartResM3b>;
 
 // M3a W2-5: what the app reads. `SessionView` and `SessionViewV2` stay the types of a live or finished view (`streamId`,
 // `items` and `answers` present); a suspended session's view is a type of its own, told apart by `state`.
@@ -1019,6 +1197,26 @@ export const SessionAuthorityMirror = z.strictObject({
 });
 export type SessionAuthorityMirror = z.infer<typeof SessionAuthorityMirror>;
 
+/** M3b (§3.4): on every mirror and progress message, so `extra_time_seconds` is right from the first insert (SR2-2). */
+const M3bMirrorAlways = {
+  extraTimeSeconds: Tally.optional(),
+  accommodationApplied: z.boolean().optional(),
+  device: DeviceCheckSummary.optional(),
+};
+/** M3b: what a session leaves behind, on its last message. */
+const M3bMirrorFinal = {
+  ...M3bMirrorAlways,
+  voice: z.array(VoiceMirror).max(200).optional(),
+  diary: z.array(DiaryMirror).max(50).optional(),
+  nudges: z.array(NudgeMirror).max(3).optional(),
+};
+/** M3b B-17: a retake's row names the item it replaces; both are served at the same section and position. */
+const M3bServed = {
+  attempt: z.union([z.literal(1), z.literal(2)]).optional(),
+  retakeOf: Uuid.optional(),
+  retakeReason: RetakeReason.optional(),
+};
+
 /** The D1 mirror message (v1 sessions and the sweep's re-enqueued v1 mirror.json files). */
 export const SessionMirrorMessageV1 = z.strictObject({
   v: z.literal(1),
@@ -1082,7 +1280,10 @@ export const SessionMirrorMessageV1 = z.strictObject({
       blurredOnDevice: z.literal(true),
     })
     .nullable(),
-  photoSkippedReason: z.enum(['camera_denied', 'no_camera', 'declined']).nullable(),
+  photoSkippedReason: PhotoSkippedReason.nullable(),
+  ...M3bMirrorFinal,
+  /** The candidate withdrew after the end, before this message was sent (§3.6). */
+  withdrawnAfterEndAt: Time.optional(),
 });
 export type SessionMirrorMessageV1 = z.infer<typeof SessionMirrorMessageV1>;
 
@@ -1107,6 +1308,7 @@ export const SessionMirrorMessageV2 = SessionMirrorMessageV1.extend({
         optionOrder: z.array(OptionId).min(2).max(6).optional(),
         drawSeedSha256: Sha256Hex.optional(),
         nonceSha256: Sha256Hex.optional(), // as v1
+        ...M3bServed,
       }),
     )
     .max(100),
@@ -1133,6 +1335,7 @@ export const MIRROR_INVARIANT_CODES = [
   'option_order_not_permutation',
   'served_missing_from_draw',
   'served_variant_mismatch',
+  'retake_without_original',
 ] as const;
 export type MirrorInvariantCode = (typeof MIRROR_INVARIANT_CODES)[number];
 
@@ -1151,7 +1354,9 @@ export class MirrorInvariantError extends Error {
  * Every served item of a pool section is in that section's draw with the drawn variant (R5-42); draws belong to pool
  * sections, one per section, with a variant entry per item and no repeat; at most 100 items are drawn in total (R5-9).
  */
-export function checkMirrorV2(msg: SessionMirrorMessageV2): void {
+export function checkMirrorV2(
+  msg: Pick<SessionMirrorMessageV2, 'served' | 'poolSectionIds' | 'draws'>,
+): void {
   const fail = (code: MirrorInvariantCode): never => {
     throw new MirrorInvariantError(code);
   };
@@ -1172,6 +1377,23 @@ export function checkMirrorV2(msg: SessionMirrorMessageV2): void {
     if (row.optionOrder !== undefined && new Set(row.optionOrder).size !== row.optionOrder.length) {
       fail('option_order_not_permutation');
     }
+    if (row.attempt === 2) {
+      // M3b B-18: the replacement is in no stored draw; what it replaces was served at the same place.
+      const original = msg.served.some(
+        (o) =>
+          o.attempt !== 2 &&
+          o.itemVersionId === row.retakeOf &&
+          o.sectionId === row.sectionId &&
+          o.position === row.position,
+      );
+      if (!original || row.retakeReason === undefined) fail('retake_without_original');
+      if (drawOf.get(row.sectionId)?.itemVersionIds.includes(row.itemVersionId)) {
+        fail('retake_without_original');
+      }
+      continue;
+    }
+    if (row.retakeOf !== undefined || row.retakeReason !== undefined)
+      fail('retake_without_original');
     if (!pool.has(row.sectionId)) continue;
     const draw = drawOf.get(row.sectionId);
     const at = draw === undefined ? -1 : draw.itemVersionIds.indexOf(row.itemVersionId);
@@ -1208,8 +1430,56 @@ export const SessionProgressMessage = z.strictObject({
   startedAt: Time,
   deadlineAt: Time,
   authority: SessionAuthorityMirror,
+  ...M3bMirrorAlways,
+  // `suspend` and `tail` only (SR2-3): no final message may ever come, and the audio needs its rows.
+  // `draws` and `poolSectionIds` come with `served`: the jobs find each row's place in its section from them.
+  served: SessionMirrorMessageV2.shape.served.optional(),
+  poolSectionIds: SessionMirrorMessageV2.shape.poolSectionIds.optional(),
+  draws: SessionMirrorMessageV2.shape.draws.optional(),
+  voice: M3bMirrorFinal.voice,
 });
 export type SessionProgressMessage = z.infer<typeof SessionProgressMessage>;
+
+/**
+ * The last message of a session its candidate withdrew from during the test (M3b W0-10). A kind of its own: no quality or
+ * integrity stage can start from it, by its type (rules 1, 2). It has no submit time and no final answers.
+ */
+export const SessionWithdrawnMessage = z.strictObject({
+  ...SessionProgressMessage.omit({ kind: true, served: true }).shape,
+  jobKind: z.literal('session_withdrawn'),
+  state: z.literal('withdrawn'),
+  withdrawnAt: Time,
+  lastEventSeq: Tally,
+  /** The rows of a package v1 session, which have no section, or of a later one. */
+  served: z.union([SessionMirrorMessageV2.shape.served, SessionMirrorMessageV1.shape.served]),
+  evidence: SessionMirrorMessageV1.shape.evidence.omit({ finalKey: true, finalSha256: true }),
+  photo: SessionMirrorMessageV1.shape.photo,
+  photoSkippedReason: PhotoSkippedReason.nullable(),
+  ...M3bMirrorFinal,
+});
+export type SessionWithdrawnMessage = z.infer<typeof SessionWithdrawnMessage>;
+
+/**
+ * The served rows of a progress or withdrawn message, checked as a final v2 mirror's (`checkMirrorV2`), or null when it has
+ * none with a section (a package v1 session, or a start or section message). Rows without their draws are refused: the
+ * jobs could only guess their place.
+ */
+export function servedRowsOf(
+  msg: SessionProgressMessage | SessionWithdrawnMessage,
+): Pick<SessionMirrorMessageV2, 'served' | 'poolSectionIds' | 'draws'> | null {
+  const rows = msg.served ?? [];
+  const served = rows.filter(
+    (row): row is SessionMirrorMessageV2['served'][number] => 'sectionId' in row,
+  );
+  if (served.length !== rows.length) return null;
+  if (served.length === 0 && msg.draws === undefined) return null;
+  if (msg.draws === undefined || msg.poolSectionIds === undefined) {
+    throw new MirrorInvariantError('served_missing_from_draw');
+  }
+  const found = { served, poolSectionIds: msg.poolSectionIds, draws: msg.draws };
+  checkMirrorV2(found);
+  return found;
+}
 
 /** Every message on the trace-session-mirror queue (M3a §5), and what the sweep replays from R2. */
 export const MirrorQueueMessage = z.discriminatedUnion('jobKind', [
@@ -1273,11 +1543,12 @@ export const AgeDeclareRpcIn = z.strictObject({ lobbyToken: Jws, adult: z.boolea
 /** `blocked: true` -> the edge answers 403 `not_eligible` (the invitation is now `blocked_age`). */
 export const AgeDeclareRpcOut = z.strictObject({ blocked: z.boolean() });
 
-export const NoticeGetRpcIn = z.strictObject({ lobbyToken: Jws });
+export const NoticeGetRpcIn = z.strictObject({ lobbyToken: Jws, language: Language.optional() });
 export const NoticeGetRpcOut = NoticeRes;
 
 export const ConsentRecordRpcIn = z.strictObject({
   lobbyToken: Jws,
+  language: Language.optional(),
   noticeVersionId: Uuid,
   renderedSha256: Sha256Hex,
   accepted: z.literal(true),
@@ -1316,6 +1587,9 @@ export const SessionGrantRpcOut = z
     adultConfirmed: z.literal(true),
     sessionId: Uuid,
     sw: StartWindow.optional(),
+    // M3b B-12: from the decided request in the database, never from the client. D2 makes them required.
+    grantedPct: z.int().min(0).max(100).optional(),
+    extraTimeSeconds: z.int().min(0).max(7200).optional(),
   })
   // `startedAt` is the stored, set-once start of a session that already began: only a resume has one.
   .refine((out) => out.startedAt === null || out.resume, {

@@ -903,7 +903,7 @@ describe('hand checks agree with the zod contracts', () => {
       NoticeRes,
       [NOTICE],
       [
-        { ...NOTICE, language: 'hi' },
+        { ...NOTICE, language: 'ta' },
         { ...NOTICE, bodyText: '' },
         { ...NOTICE, renderedSha256: 'A'.repeat(64) },
       ],

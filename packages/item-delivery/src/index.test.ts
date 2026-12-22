@@ -8,6 +8,7 @@ describe('@trace/item-delivery exports', () => {
       'DrawError',
       'ITEM_DELIVERY_PACKAGE',
       'difficultyBand',
+      'drawReplacement', // M3b B-18
       'drawSection',
       'drawSeed',
       'drawWeight',

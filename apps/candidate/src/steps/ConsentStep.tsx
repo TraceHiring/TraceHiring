@@ -10,7 +10,8 @@ import { ErrorSummary, StepHeading, ui } from '../ui';
 interface Props {
   api: CandidateApi;
   lobbyToken: string;
-  onConsented(): void;
+  /** With the server's answer: the only thing that can open the camera later (M3b B-22). */
+  onConsented(answer: { ok: true }): void;
   onStepError(): void;
 }
 
@@ -55,7 +56,7 @@ export function ConsentStep({ api, lobbyToken, onConsented, onStepError }: Props
       accepted: true,
     });
     setBusy(false);
-    if (res.ok) return onConsented();
+    if (res.ok) return onConsented(res);
     if (res.code === 'step_required' || res.code === 'superseded') return onStepError();
     if (res.code === 'rate_limited') return setError(COPY.rules.wait(res.retryAfterSeconds));
     setError(isOffline(res) ? COPY.error.network : COPY.error.generic);

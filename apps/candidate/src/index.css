@@ -9,6 +9,26 @@ body {
   line-height: var(--type-body-line-height);
 }
 
+/* Hindi (M3b B-5, ADR-035): IBM Plex Sans Devanagari, a self-hosted subset. Asked for only once the page is in Hindi: the
+   language switch's own "हिन्दी" uses the system's font. */
+@font-face {
+  font-family: 'Trace Devanagari';
+  src: url('/fonts/plex-devanagari-400.v1.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+0900-097F, U+200C-200D, U+20B9, U+25CC;
+}
+@font-face {
+  font-family: 'Trace Devanagari';
+  src: url('/fonts/plex-devanagari-600.v1.woff2') format('woff2');
+  font-weight: 600;
+  font-display: swap;
+  unicode-range: U+0900-097F, U+200C-200D, U+20B9, U+25CC;
+}
+html[lang='hi'] body {
+  font-family: 'Trace Devanagari', var(--font-sans), 'Noto Sans Devanagari', 'Nirmala UI';
+}
+
 :focus-visible {
   outline: 2px solid var(--color-focus-ring);
   outline-offset: 2px;

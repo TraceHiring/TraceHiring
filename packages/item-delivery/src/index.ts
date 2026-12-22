@@ -3,6 +3,13 @@
 // Crypto).
 export const ITEM_DELIVERY_PACKAGE = '@trace/item-delivery';
 
-export { DrawError, drawSection, drawSeed, drawWeight } from './draw.js';
+export { DrawError, drawReplacement, drawSection, drawSeed, drawWeight } from './draw.js';
 export { difficultyBand } from './difficulty-band.js';
-export type { DrawErrorCode, DrawnItem, PackageItem, PackageSection, SectionDraw } from './draw.js';
+export type {
+  DrawErrorCode,
+  DrawnItem,
+  PackageItem,
+  PackageSection,
+  ReplacementInput,
+  SectionDraw,
+} from './draw.js';

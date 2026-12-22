@@ -1,0 +1,66 @@
+# M3b Wave 1 pre-flight (survey of 2026-12-22 on `5deae31`, with the lead's rulings)
+
+`cc` = `packages/shared/src/contracts-candidate.ts`, `m3b` = `packages/shared/src/contracts-m3b.ts`. Line numbers are of `5deae31`: check them before use.
+
+## 1. The lead commit, before any writer starts
+| # | What | Where |
+| --- | --- | --- |
+| P1 | Merge `M3bRpcSchemas` into `CandidateRpcSchemas`; answer the new methods with a refusing stub in `services/api/src/modules/candidate/candidate-rpc.ts` and in the edge's fake APIs | `m3b:337`, `cc:1648`, `candidate-rpc.ts:49-63`, `workers/edge/src/{edge,session}.test-helpers.ts` |
+| P2 | `LobbyMintRpcOut.lobby = LobbyContext.omit({ flags: true }).optional()`; D2 fills it, D1 adds the flags from the lobby record | `cc:1506` |
+| P3 | `OtpPurpose` gains `status`; `portalCheck` and `portalMint` gain an optional `purpose` (absent = `manage`) | `cc:143`, `cc:~1625` |
+| P4 | `withdrawn` in the three recruiter-side `InvitationStatus` enums, else the lists stop parsing at the first withdrawal | `contracts-d1.ts:19`, `contracts-m2.ts:49`, `contracts-tenancy.ts:119` |
+| P5 | `MirrorQueueMessage` gains `SessionWithdrawnMessage`; the jobs queue gets a `withdrawn` stage (like progress, never quality or integrity; a malformed one retries), `sweep.ts` `readStored` accepts it, `stage-db.ts` names it | `cc:1455`, `workers/jobs/src/queue/{consumer,sweep,stage-db}.ts` |
+| P6 | A stub `extra-time-sla` export and its cron task | `queue/{handlers,wiring}.ts`, `index.ts` |
+| P7 | Messaging purposes `extra_time` and `extra_time_reminder` (the reminder has no message row, so no `outboundMessageId`); `RECRUITER_APP_ORIGIN` in `workers/jobs/wrangler.jsonc` and the env typing | `packages/vendors/src/{messaging-v2.ts:13,messaging-ses.ts:165}`, `contracts-m2.ts:45`, `contracts-d1.ts:454` |
+| P8 | Voice authoring contracts: item format, draft, detail, import row, item language; `item-hash.ts` hashes the two times of a voice item | `contracts-m1.ts:115,~310,940`, `contracts-tenancy.ts:131`, `item-hash.ts:15` |
+| P9 | The 3-day lifecycle rule on `voice-parts/` | `scripts/ensure-staging-resources.mjs` |
+| P10 | The extra-time grant answers `ExtraTimeRequestRow` | `m3b` |
+
+## 2. Flips of ruling W0-9, by stream
+- **D1:** `ClientEvent` and `EventBatchReq` (`routes-session.ts:381`, `session-core.ts:34,310,1809,1836`, `session-evidence.ts:7,24`); `SessionState` (`session-core.ts:363`); `ServedItemV2` (`session-core.ts:316`, `routes-session.ts:371`); the views (`session-core.ts:273-276`); `SessionStartRes` (`routes-session.ts:309-345`); `TestPackageV3` (`session-core.ts:476,1256-1258`, where a `v: 3` package parses as v1 today, and `session-core-v2.ts:34`).
+- **D3:** `EvidenceEventLine` at `integrity/load.ts:81` (else a session with a diary entry fails `integrity_bad_events`).
+- **Wave 3, lead:** the app's hand checks and `SessionStartAnswer`.
+
+## 3. Files no stream row names
+- To **D1:** `workers/edge/src/{app,lobby-record,edge.test-helpers,token.test,log-hygiene.test}.ts`. To **D2:** `services/api/src/{app.ts,route-inventory.test.ts,log-hygiene.test.ts}` and `modules/pools/routes.ts` (`PoolRow.format` refuses a voice pool). `routes-photo.accommodation.test.ts`, AT-M3b-37 and the portal half of AT-M3b-36 are D4's.
+- Lead, at D2's merge: the notice pin to v2 with the synthetic contact in the seeds (W0-2), the BPO Voice template v2, the gateway and api SQL-drift snapshots, `docs/infra/candidate-token-keys.md:58` and `scripts/check-deploy-vars.mjs` (18,060 s).
+- Lead, after the practice page exists: the invite template with the practice link goes live.
+
+## 4. Easy to miss inside a stream
+- D2: `candidate-gateway/sql.ts:17` selects five `cand_lobby` columns, `:26` hard-codes `'en'`, `candidate-rpc.ts:263` drops `language`.
+- D3: a package 3 session mirrors as `v: 2`, and `quality/store.ts:178-187` wants the same number (`quality_bad_package`): accept 3. `messaging/store.ts:13,159` and `render.ts:21` learn `extra_time`; the database already plans those messages.
+
+- D2, from the runtime writer: `save_bank_draft` takes `prep_seconds`, `max_answer_seconds`, `language`; import rows take `prepSeconds`, `maxAnswerSeconds`, `language`, both times required (the api fills 30 and 90 before it hashes) and import errors gain the three names; `publish_source_v2` adds the times for voice items only and `language` only when it is not `en`; `library_browse` does not return the times.
+- D2, from the candidate writer: after the consent insert, read `cand_lobby().org_policies_version` again and roll back when it is not the version the text was rendered from (a policy edit in between would record the wrong one); `scripts/ops/lib.mjs:271` must pass a grievance contact before an org can use notice v2; the pin is `n.version = 1` in `test_versions_ruleset_seed`.
+- D2: `consentWithdraw` writes the request first, then the consent, and retries a deadlock as `portalReschedule` does; `sessionGrant` refuses a start while an extra-time request is pending.
+- D3: both scoring stages call `private.session_withdrawn` before they load answers, so nothing of a withdrawn candidate reaches the grader (W0-24).
+- D3, from the candidate writer: `starts_at_ist` and `deadline_ist` still render in English inside a Hindi email.
+- D3, from the runtime writer: `mirror/progress.ts` treats a `withdrawn` invitation as a no-op, like `submitted`, else a late progress message is retried until it reaches the dead-letter queue.
+
+### The lead migration at D2's merge: BPO Voice template v2 (tried on scratch)
+In `private.blueprint_valid`, `not in ('mcq', 'written')` for an available section becomes `not in ('mcq', 'written', 'voice')`, then:
+```sql
+insert into public.role_templates (org_id, template_key, version, name, keywords, blueprint, preset_key, status, published_at)
+  select t.org_id, t.template_key, 2, t.name, t.keywords,
+    jsonb_set(t.blueprint, '{sections,3,available}', 'true'), t.preset_key, 'published', now()
+  from public.role_templates as t
+  where t.org_id = private.library_org_id() and t.template_key = 'bpo_voice' and t.version = 1;
+update public.role_templates set status = 'retired'
+  where org_id = private.library_org_id() and template_key = 'bpo_voice' and version = 1;
+```
+Two assertions of `rls_m1_templates_jobs` change with it: line 368 (the list gains the retired v1) and line 375 (an available voice section is valid; add that an available `typing` one is not).
+
+## 5. Tests that go red by design
+Edge: `route-inventory.test.ts:9`, `token.test.ts:142,169`. Api: `candidate-rpc.test.ts:688` (13 methods), `token.test.ts:266,512`, `candidate.test-helpers.ts:225,380`, `schedule.test.ts:321`, the route inventory, `log-hygiene.test.ts:263`, both SQL-drift tests.
+
+## 6. Order
+Lead commit, then merge **D3, D2, D1**: the jobs accept the new messages and lines before the edge sends any, and the edge needs D2's grant fields. The two token caps move together (`token.ts:19` edge, `token.ts:21` api). No staging deploy until Wave 3 is merged: the app still purges its buffer after 4 h.
+
+## 7. Rulings (lead, 2026-12-22)
+| Ref | Ruling |
+| --- | --- |
+| W1-1 | **A test with a voice section gets no Answer Quality result before M5.** Nothing can score speech yet. Zero for a voice answer would lower the result, and leaving the section out would show a result for half a test; both could feed a cutoff (rule 2). The quality stage ends with a reason code and writes no card, the sweep leaves such sessions out, the status page names no report date, and the recruiter sees that the result is not ready. M5 removes all four. FOUNDER-QUEUE row F-M3b-13. No real candidate meets it (M8 needs M5) |
+| W1-2 | The reminder is proved with a fake `Messaging`. Where no provider is configured the claim is released as not sent, so nothing is marked as delivered; real delivery is a deferred gate with M2's email |
+| W1-3 | `integrity.results.input_version` holds `d1-input-v2` (added in Wave 0) |
+| W1-4 | The accommodation payload uses the org's data key for contacts, as M2's contact fields do |
+| W1-5 | `uses.voice` is `has_voice_section` of `cand_lobby()`; `uses.microphone` is that or `mic_speech_presence` on. The gateway reads them when it mints the lobby token |

@@ -11,6 +11,8 @@ import { COPY } from './copy';
 import {
   click,
   deferred,
+  fakeCamera,
+  fakeCanvasAndVideo,
   h1Text,
   mockFetch,
   mount,
@@ -30,8 +32,23 @@ import {
   SESSION_ID,
   SESSION_TOKEN,
 } from './fixtures.test-helpers';
+import { dropConsent, isProof, type ConsentProof } from './media/consent';
 import { fakeDeps, fakeDevice, type FakeDevice } from './session-fakes.test-helpers';
 import { saveSession, SESSION_KEY } from './session-store';
+
+/** Every consent proof the page makes, in order. */
+const made = vi.hoisted(() => [] as (object | null)[]);
+vi.mock('./media/consent', async (original) => {
+  const real = await original<typeof import('./media/consent')>();
+  return {
+    ...real,
+    proofFromLobby: (next: Parameters<typeof real.proofFromLobby>[0]) => {
+      const proof = real.proofFromLobby(next);
+      made.push(proof);
+      return proof;
+    },
+  };
+});
 
 const ORIGIN = 'https://trace-edge-staging.example-sub.workers.dev';
 const OTHER_LINK = 'C'.repeat(43);
@@ -416,4 +433,60 @@ describe('W2-17: a link that arrives in an open page', { timeout: 20_000 }, () =
     await settle(50);
     expect(h1Text(c)).toBe(COPY.blocked.title);
   });
+});
+
+// M3b B-22 with W2-17: the consent of the candidate before says nothing about the next one (rules 5 and 8, Q36).
+describe('a second candidate in the same open page: the camera', { timeout: 20_000 }, () => {
+  /** Link, code, then the step the server names. */
+  const login = async (c: HTMLElement) => {
+    await click(await waitForButton(c, COPY.otp.send));
+    const code = await waitFor(
+      () => c.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]'),
+      'code',
+    );
+    await typeInto(code, '123456');
+    await click(await waitForButton(c, COPY.otp.verify));
+  };
+  beforeEach(() => {
+    made.length = 0;
+    fakeCanvasAndVideo();
+  });
+  afterEach(() => dropConsent());
+
+  it.each([
+    ['open', false],
+    ['still being asked for', true],
+  ])(
+    'the first one’s camera, %s, goes off with their proof, and the next one starts without',
+    async (_n, hold) => {
+      const camera = fakeCamera(undefined, { hold });
+      let next = 'photo';
+      const c = await open(LINK_TOKEN, 'photo', {
+        'POST /v1/otp/verify': () =>
+          json(200, {
+            lobbyToken: LOBBY_TOKEN,
+            expiresAt: new Date(Date.now() + 1_800_000).toISOString(),
+            next,
+          }),
+      });
+      await login(c);
+      await click(await waitForButton(c, COPY.photo.start));
+      await waitFor(() => camera.getUserMedia.mock.calls.length === 1, 'the camera prompt');
+      const [first] = made as [ConsentProof];
+      expect(isProof(first)).toBe(true);
+
+      next = 'consent';
+      await arrive(OTHER_LINK);
+      camera.release(0);
+      await startsWith(c, OTHER_TITLE);
+      await waitFor(() => camera.tracks[0]?.stop.mock.calls.length, 'the camera is off');
+      expect(isProof(first)).toBe(false);
+
+      await login(c);
+      await waitFor(() => h1Text(c) === COPY.consent.title, 'the notice');
+      await settle(50);
+      expect(made).toEqual([first, null]);
+      expect(camera.getUserMedia).toHaveBeenCalledTimes(1);
+    },
+  );
 });

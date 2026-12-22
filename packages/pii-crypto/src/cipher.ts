@@ -17,7 +17,11 @@ export const CIPHERTEXT_MAX_LENGTH = 2048;
 export const PLAINTEXT_MAX_BYTES = 1024;
 export const KEY_VERSION_MAX = 2_147_483_647;
 
-export type EncryptedField = 'email' | 'phone' | 'full_name';
+/**
+ * `accommodations:<invitation id>` (M3b B-10): the id is part of the authenticated data, so one candidate's declaration moved
+ * to another row does not decrypt.
+ */
+export type EncryptedField = 'email' | 'phone' | 'full_name' | `accommodations:${string}`;
 export interface FieldContext {
   orgId: string;
   field: EncryptedField;
@@ -28,13 +32,17 @@ const IV_BYTES = 12;
 const TAG_BYTES = 16;
 const FIELDS: readonly string[] = ['email', 'phone', 'full_name'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const ACCOMMODATIONS = 'accommodations:';
+const knownField = (field: string): boolean =>
+  FIELDS.includes(field) ||
+  (field.startsWith(ACCOMMODATIONS) && UUID.test(field.slice(ACCOMMODATIONS.length)));
 const PARSE = /^v1\.([1-9][0-9]{0,9})\.([A-Za-z0-9_-]+)$/;
 
 const validContext = (orgId: unknown, field: unknown, keyVersion: unknown): boolean =>
   typeof orgId === 'string' &&
   UUID.test(orgId) &&
   typeof field === 'string' &&
-  FIELDS.includes(field) &&
+  knownField(field) &&
   typeof keyVersion === 'number' &&
   Number.isInteger(keyVersion) &&
   keyVersion >= 1 &&

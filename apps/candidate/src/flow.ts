@@ -149,6 +149,9 @@ const afterResolve = (res: InviteResolveRes): Step => {
       return { name: 'unavailable', why: 'expired' };
     case 'revoked':
       return { name: 'unavailable', why: 'revoked' };
+    // M3b, for the types only: api.ts refuses both `withdrawn` and `deviceCheck` until the lead opens them in Wave 3.
+    case 'withdrawn':
+      return { name: 'unavailable', why: 'closed' };
     case 'blocked_age':
       return { name: 'blocked' };
   }
@@ -160,6 +163,7 @@ const afterLogin = (next: LobbyNext): Step => {
       return { name: 'age' };
     case 'consent':
       return { name: 'consent' };
+    case 'deviceCheck':
     case 'photo':
       return { name: 'photo' };
     case 'start':

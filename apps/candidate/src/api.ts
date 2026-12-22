@@ -88,6 +88,12 @@ export const ERROR_STATUS: Record<CandidateErrorCode, number> = {
   slot_full: 409,
   suspended: 409,
   stream_closed: 409,
+  // M3b (§6): each gets its screen or line with streams D6 and D7.
+  withdrawn: 409,
+  notice_unavailable: 409,
+  retake_unavailable: 409,
+  upload_closed: 409,
+  conflict: 409,
   too_large: 413,
   bad_media: 415,
   otp_locked: 429,
@@ -282,7 +288,7 @@ export const isPortalRescheduleRes = (v: unknown): v is PortalRescheduleRes =>
 export const isNoticeRes = (v: unknown): v is NoticeRes =>
   isObj(v) &&
   isUuid(v['noticeVersionId']) &&
-  v['language'] === 'en' &&
+  (v['language'] === 'en' || v['language'] === 'hi') &&
   isText(v['bodyText'], 20000) &&
   isSha(v['renderedSha256']);
 

@@ -1,0 +1,460 @@
+// M3b candidate wire contracts (specs/m3b-candidate-experience.md §6 and §1.10). Leaf schemas: contracts-candidate.ts builds
+// its views, mirrors and package v3 from them. Every object is strict. Nothing here can carry a score, a band, a flag,
+// an outcome, another person's data, or (outside the declare request) which accommodation was asked for (rules 1, 5, 7).
+import { z } from 'zod';
+import { DEVICE_TIER_POLICY_V1 } from './device-policy.js';
+import { fitsNotice } from './notice-field.js';
+import { VOICE_MIMES, VOICE_POLICY_V1, voiceChunksMax, type VoiceMime } from './voice-policy.js';
+
+const Uuid = z.uuid();
+const Time = z.iso.datetime();
+const Sha256Hex = z.string().regex(/^[0-9a-f]{64}$/);
+const Position = z.int().min(1);
+const Tally = z.int().min(0);
+const Jws = z
+  .string()
+  .max(2048)
+  .regex(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+const Seconds = z.int().min(0).max(7200);
+
+export const Language = z.enum(['en', 'hi']);
+export type Language = z.infer<typeof Language>;
+
+// ---- Accommodations and extra time (B-7 to B-12, F-M3b-2) ----------------------------------------------------------
+
+export const AccommodationKind = z.enum([
+  'assistive_input',
+  'screen_reader',
+  'no_camera',
+  'no_voice',
+]);
+export type AccommodationKind = z.infer<typeof AccommodationKind>;
+
+/** What the edge, the DO and the candidate's own app know: never the kinds (B-10, SEC2-8). */
+export const AccommodationFlags = z.strictObject({
+  applied: z.boolean(),
+  cameraOff: z.boolean(),
+  micMonitoringOff: z.boolean(),
+});
+export type AccommodationFlags = z.infer<typeof AccommodationFlags>;
+export const NO_ACCOMMODATION: AccommodationFlags = Object.freeze({
+  applied: false,
+  cameraOff: false,
+  micMonitoringOff: false,
+});
+/** The only place kinds become flags. */
+export const accommodationFlags = (kinds: readonly AccommodationKind[]): AccommodationFlags => ({
+  applied: kinds.length > 0,
+  cameraOff: kinds.includes('no_camera'),
+  micMonitoringOff: kinds.includes('no_voice'),
+});
+
+const DeclaredPayload = /^1\|([01]{4})\|(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z)$/;
+/**
+ * The text that is encrypted into `accommodations.payload_ct` (B-10): one 0 or 1 per kind and the time. Always 31 characters,
+ * because a ciphertext shows the length of what it hides and a list of names would give the kinds away.
+ */
+export const encodeDeclaration = (kinds: readonly AccommodationKind[], declaredAt: Date): string =>
+  `1|${AccommodationKind.options.map((k) => (kinds.includes(k) ? 1 : 0)).join('')}|${declaredAt.toISOString()}`;
+export const decodeDeclaration = (
+  payload: string,
+): { kinds: AccommodationKind[]; declaredAt: string } | null => {
+  const [, bits, declaredAt] = DeclaredPayload.exec(payload) ?? [];
+  if (bits === undefined || declaredAt === undefined) return null;
+  return { kinds: AccommodationKind.options.filter((_k, i) => bits[i] === '1'), declaredAt };
+};
+
+export const ExtraTimePct = z.union([z.literal(25), z.literal(50), z.literal(75), z.literal(100)]);
+export type ExtraTimePct = z.infer<typeof ExtraTimePct>;
+export const ExtraTimeStatus = z.enum([
+  'auto_approved',
+  'pending',
+  'approved',
+  'denied',
+  'expired',
+]);
+export type ExtraTimeStatus = z.infer<typeof ExtraTimeStatus>;
+const GrantedPct = z.int().min(0).max(100);
+
+/** The candidate's own request. `grantedPct` is null exactly while it is pending. */
+export const ExtraTimeState = z
+  .strictObject({
+    status: ExtraTimeStatus,
+    requestedPct: ExtraTimePct,
+    grantedPct: GrantedPct.nullable(),
+    decisionDueAt: Time.nullable(),
+  })
+  .refine((x) => (x.status === 'pending') === (x.grantedPct === null), {
+    message: 'a decided request names what was granted',
+  });
+export type ExtraTimeState = z.infer<typeof ExtraTimeState>;
+
+/**
+ * POST /v1/lobby/accommodations: once per invitation; the same `declarationId` again changes nothing. A pending request
+ * becomes "start now" on its own route (ExtraTimeStartNowRes).
+ */
+export const AccommodationsReq = z.strictObject({
+  declarationId: Uuid,
+  kinds: z
+    .array(AccommodationKind)
+    .max(4)
+    .refine((kinds) => new Set(kinds).size === kinds.length, { message: 'each kind once' }),
+  extraTime: z.strictObject({ pct: ExtraTimePct, choice: z.enum(['ask', 'start_now']) }).nullable(),
+});
+export type AccommodationsReq = z.infer<typeof AccommodationsReq>;
+export const AccommodationsRes = z.strictObject({
+  extraTime: ExtraTimeState.nullable(),
+  flags: AccommodationFlags,
+});
+export type AccommodationsRes = z.infer<typeof AccommodationsRes>;
+/** POST /v1/lobby/extra-time/start-now: the candidate takes the automatic amount instead of waiting (W0-12). */
+export const ExtraTimeStartNowRes = z.strictObject({ extraTime: ExtraTimeState });
+export type ExtraTimeStartNowRes = z.infer<typeof ExtraTimeStartNowRes>;
+
+/**
+ * The employer's own support address and number for the help panel (B-25, W0-21): on every screen after the one-time code.
+ * Before it, a link holder is nobody we know, and the panel shows the questions and Trace's own line only.
+ */
+export const SupportContact = z.strictObject({
+  email: z.string().max(254).nullable(),
+  whatsapp: z
+    .string()
+    .regex(/^\+[1-9][0-9]{7,14}$/)
+    .nullable(),
+});
+export type SupportContact = z.infer<typeof SupportContact>;
+
+/** What the lobby screens need after an OTP, also after a reload (B-43): the candidate's own data only. */
+export const LobbyContext = z.strictObject({
+  /** Which probes the device check runs (B-6): a voice section exists; the test uses the microphone at all. */
+  uses: z.strictObject({ voice: z.boolean(), microphone: z.boolean() }),
+  extraTimeAutoMaxPct: z.int().min(0).max(25),
+  accommodationsDeclared: z.boolean(),
+  extraTime: ExtraTimeState.nullable(),
+  /** Null once a first start pinned them and the lobby record let them go: the session's view has them then. */
+  flags: AccommodationFlags.nullable(),
+  support: SupportContact,
+});
+export type LobbyContext = z.infer<typeof LobbyContext>;
+
+// ---- Device check (B-6, B-36) --------------------------------------------------------------------------------------
+
+export const InputMethod = z.enum(['keyboard', 'ime', 'touch', 'unknown']);
+/** Client-reported context (T3, B-40). No user-agent string, device id, label or address fits. */
+export const DeviceCheckSummary = z.strictObject({
+  policyId: z.literal(DEVICE_TIER_POLICY_V1.id),
+  tier: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal('unknown')]),
+  inputMethod: InputMethod,
+  browser: z.strictObject({
+    family: z.enum(['chrome', 'edge', 'firefox', 'safari', 'samsung', 'opera', 'other']),
+    major: z.int().min(0).max(9999).nullable(),
+  }),
+  cameraAvailable: z.boolean().nullable(),
+  micAvailable: z.boolean().nullable(),
+  network: z.enum(['slow', 'ok', 'fast', 'unknown']),
+  lowLight: z.boolean().nullable(),
+});
+export type DeviceCheckSummary = z.infer<typeof DeviceCheckSummary>;
+/** What a start without a device check sends (B-43): a reload, or a second tab. */
+export const DEVICE_CHECK_UNKNOWN: DeviceCheckSummary = Object.freeze({
+  policyId: DEVICE_TIER_POLICY_V1.id,
+  tier: 'unknown',
+  inputMethod: 'unknown',
+  browser: Object.freeze({ family: 'other', major: null }),
+  cameraAvailable: null,
+  micAvailable: null,
+  network: 'unknown',
+  lowLight: null,
+});
+
+// ---- Voice (B-15 to B-21) --------------------------------------------------------------------------------------------
+
+const Attempt = z.int().min(1).max(VOICE_POLICY_V1.attemptsMax);
+export const VoiceMimeType = z.enum(VOICE_MIMES as [VoiceMime, ...VoiceMime[]]);
+export const VoiceFailure = z.enum(['no_audio', 'corrupt', 'incomplete', 'interrupted']);
+export type VoiceFailure = z.infer<typeof VoiceFailure>;
+/** The failures the DO can see itself, and so the only reasons for a retake (B-17). */
+export const RetakeReason = VoiceFailure.exclude(['incomplete']);
+export type RetakeReason = z.infer<typeof RetakeReason>;
+/** `max_answer_seconds` never exceeds 300 (§5.2). */
+const CHUNKS_MAX = voiceChunksMax(300);
+const AnswerMs = z.int().min(0).max(301_000);
+
+export const VoiceChunkRes = z.strictObject({
+  chunk: Tally.max(CHUNKS_MAX - 1),
+  received: z.literal(true),
+});
+export type VoiceChunkRes = z.infer<typeof VoiceChunkRes>;
+
+/** One voice attempt as the candidate's own view shows it. */
+export const VoiceView = z.strictObject({
+  position: Position,
+  attempt: Attempt,
+  state: z.enum(['open', 'recorded', 'complete', 'incomplete', 'skipped']),
+  retakeOffered: z.boolean(),
+});
+export type VoiceView = z.infer<typeof VoiceView>;
+
+/**
+ * One voice attempt in a mirror message (§3.4). Metadata only: the audio is in R2 under `r2Key` (voiceObjectKey). `position`
+ * counts over the whole test, as in `served[]`; the jobs find the row through the same map as for `served[]` (W0-20).
+ */
+export const VoiceMirror = z
+  .strictObject({
+    sectionId: Uuid,
+    position: Position,
+    attempt: Attempt,
+    itemVersionId: Uuid,
+    /** Null when nothing was stored: no first chunk ever came. */
+    r2Key: z.string().max(400).nullable(),
+    sha256: Sha256Hex.nullable(),
+    bytes: Tally.max(VOICE_POLICY_V1.assembledMaxBytes),
+    durationMs: Tally,
+    mime: VoiceMimeType,
+    complete: z.boolean(),
+    failure: VoiceFailure.nullable(),
+    prepUsedMs: Tally.nullable(),
+    ttfsMs: Tally.nullable(),
+    durationUnverified: z.boolean(),
+    overLength: z.boolean(),
+    firstChunkAt: Time.nullable(),
+    lastChunkAt: Time.nullable(),
+    chunksAfterEnd: Tally,
+  })
+  .refine((v) => (v.r2Key === null) === (v.sha256 === null) && (v.r2Key !== null || !v.complete), {
+    message: 'a stored recording has a key and a hash',
+  });
+export type VoiceMirror = z.infer<typeof VoiceMirror>;
+
+// ---- Events (§6). The envelope `seq`, `t` is the caller's: the wire event and the evidence line share the shapes ------
+
+const ServeNonce = z.string().regex(/^[A-Za-z0-9_-]{22}$/);
+export const DiaryKind = z.enum(['someone_entered', 'power_or_network', 'stepped_away']);
+export type DiaryKind = z.infer<typeof DiaryKind>;
+export const NudgeKey = z.enum(['fullscreen_exit']);
+const NudgeNo = z.int().min(1).max(3);
+export const SCRATCH_MAX_CHARS = 10_000;
+
+/**
+ * The kinds that have a line in `events.ndjson`. `serve` is what stands there for the item's serve nonce, `why` a skip's reason:
+ * on the wire only. The line leaves it out, because "accommodation" would name the no-voice one to whoever reads the file
+ * (W0-19, B-10); so the leaf does not attest it either.
+ */
+export const m3bLineVariants = <
+  E extends z.ZodRawShape,
+  S extends z.ZodRawShape,
+  W extends z.ZodRawShape,
+>(
+  envelope: E,
+  serve: S,
+  why: W,
+) =>
+  [
+    z.strictObject({
+      ...envelope,
+      ...serve,
+      kind: z.literal('voice.start'),
+      item: Position,
+      attempt: Attempt,
+      mime: VoiceMimeType,
+    }),
+    z.strictObject({
+      ...envelope,
+      kind: z.literal('voice.fail'),
+      item: Position,
+      attempt: Attempt,
+      reason: z.enum(['mic_denied', 'track_ended', 'recorder_error']),
+    }),
+    z.strictObject({
+      ...envelope,
+      ...serve,
+      ...why,
+      kind: z.literal('voice.skip'),
+      item: Position,
+    }),
+    z.strictObject({ ...envelope, kind: z.literal('diary.entry'), entry: DiaryKind }),
+    z.strictObject({ ...envelope, kind: z.literal('help.open') }),
+    z.strictObject({ ...envelope, kind: z.literal('help.close') }),
+    z.strictObject({
+      ...envelope,
+      kind: z.literal('nudge.shown'),
+      nudgeNo: NudgeNo,
+      key: NudgeKey,
+    }),
+    z.strictObject({ ...envelope, kind: z.literal('nudge.corrected'), nudgeNo: NudgeNo }),
+  ] as const;
+
+const storable = (s: string): boolean =>
+  !s.includes('\u0000') &&
+  !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);
+const Envelope = { seq: Position, t: z.int().min(0) };
+/** Every M3b event a client sends. The scratchpad and the recording's manifest have no evidence line, like answers. */
+export const m3bEventVariants = [
+  ...m3bLineVariants(
+    Envelope,
+    { n: ServeNonce },
+    { reason: z.enum(['accommodation', 'mic_unavailable']) },
+  ),
+  z.strictObject({
+    ...Envelope,
+    kind: z.literal('answer.voice'),
+    item: Position,
+    n: ServeNonce,
+    attempt: Attempt,
+    bytes: Tally.max(VOICE_POLICY_V1.assembledMaxBytes),
+    durationMs: AnswerMs,
+    mime: VoiceMimeType,
+    /** One hash per chunk, in order: the manifest binds the audio (SEC2-1). */
+    chunkSha256: z.array(Sha256Hex).min(1).max(CHUNKS_MAX),
+    endedBy: z.enum(['stop', 'max', 'pause', 'failure', 'deadline']),
+    prepUsedMs: z.int().min(0).max(7_200_000),
+    ttfsMs: AnswerMs.nullable(),
+    onsetMethod: z.literal('energy-v1'),
+  }),
+  z.strictObject({
+    ...Envelope,
+    kind: z.literal('scratch.text'),
+    p: Tally.max(SCRATCH_MAX_CHARS),
+    d: Tally.max(SCRATCH_MAX_CHARS),
+    i: z.string().max(SCRATCH_MAX_CHARS).refine(storable, { message: 'unstorable_text' }),
+  }),
+] as const;
+
+export const DiaryMirror = z.strictObject({
+  seq: Position,
+  kind: DiaryKind,
+  occurredAt: Time,
+});
+export const NudgeMirror = z.strictObject({
+  nudgeNo: NudgeNo,
+  key: NudgeKey,
+  shownAt: Time,
+  /** When full screen came back (`nudge.corrected`). */
+  endedAt: Time.nullable(),
+});
+
+// ---- Withdrawal (B-27) and the status page (B-29) ---------------------------------------------------------------------
+
+export const WithdrawReq = z.strictObject({ confirm: z.literal('withdraw') });
+export type WithdrawReq = z.infer<typeof WithdrawReq>;
+/** `pending`: recorded at the edge, the database follows (SR3-6). */
+export const WithdrawRes = z.strictObject({
+  state: z.literal('withdrawn'),
+  pending: z.boolean(),
+});
+export type WithdrawRes = z.infer<typeof WithdrawRes>;
+
+/** GET /v1/portal/status: the candidate's own test in plain facts. No score, band, flag, reviewer or outcome (rules 1, 2, 5). */
+export const PortalStatusRes = z.strictObject({
+  title: z.string().min(1).max(200),
+  progress: z.enum(['not_started', 'in_progress', 'submitted', 'on_hold', 'withdrawn', 'closed']),
+  consentLanguage: Language,
+  submittedAt: Time.nullable(),
+  receiptRef: z
+    .string()
+    .regex(/^[0-9A-HJKMNP-TV-Z]{8}$/)
+    .nullable(),
+  reportDueAt: Time.nullable(),
+  extraTime: ExtraTimeState.nullable(),
+  support: SupportContact,
+  withdrawal: z
+    .strictObject({ status: z.enum(['recorded', 'processing', 'done']), requestedAt: Time })
+    .nullable(),
+  media: z.strictObject({
+    startPhoto: z.boolean(),
+    voiceAnswers: z
+      .array(
+        z.strictObject({
+          /** Which of the test's voice questions, from 1; both attempts of one question share it. */
+          number: Position,
+          attempt: Attempt,
+          durationMs: Tally,
+          complete: z.boolean(),
+        }),
+      )
+      .max(200),
+  }),
+});
+export type PortalStatusRes = z.infer<typeof PortalStatusRes>;
+
+// ---- CandidateRpc additions (edge -> services/api; W0-9: merged into CandidateRpcSchemas with stream D2) -------------
+
+const Ciphertext = z
+  .string()
+  .max(2048)
+  .regex(/^v1\.[0-9]+\.[A-Za-z0-9_-]+$/);
+export const M3bRpcSchemas = {
+  /** The api's candidate module encrypts the kinds; the gateway behind it gets `AccommodationDeclareGatewayIn` only. */
+  accommodationDeclare: {
+    in: AccommodationsReq.extend({ lobbyToken: Jws }),
+    out: AccommodationsRes,
+  },
+  extraTimeStartNow: { in: z.strictObject({ lobbyToken: Jws }), out: ExtraTimeStartNowRes },
+  consentWithdraw: {
+    in: z.strictObject({ token: Jws, confirm: z.literal('withdraw') }),
+    out: z.strictObject({ state: z.literal('withdrawn') }),
+  },
+  statusGet: { in: z.strictObject({ portalToken: Jws }), out: PortalStatusRes },
+} as const;
+
+export const AccommodationDeclareGatewayIn = z.strictObject({
+  lobbyToken: Jws,
+  declarationId: Uuid,
+  payloadCt: Ciphertext,
+  keyVersion: z.int().min(1),
+  extraTime: AccommodationsReq.shape.extraTime,
+});
+export type AccommodationDeclareGatewayIn = z.infer<typeof AccommodationDeclareGatewayIn>;
+
+/** What a session start gains (edge internal): api's numbers from the database, the edge's flags, the client's summary. */
+export const SessionStartExtras = z.strictObject({
+  grantedPct: GrantedPct,
+  extraTimeSeconds: Seconds,
+  flags: AccommodationFlags,
+  device: DeviceCheckSummary,
+  support: SupportContact,
+});
+export type SessionStartExtras = z.infer<typeof SessionStartExtras>;
+
+// ---- Recruiter (org JWT; §3.5, B-31) -----------------------------------------------------------------------------------
+
+/** No candidate name, contact or reason: a percentage and a due time are all a decision needs. */
+export const ExtraTimeRequestRow = z.strictObject({
+  id: Uuid,
+  invitationId: Uuid,
+  requestedPct: ExtraTimePct,
+  automaticPct: z.int().min(0).max(25),
+  status: ExtraTimeStatus,
+  requestedAt: Time,
+  decisionDueAt: Time.nullable(),
+  decidedAt: Time.nullable(),
+});
+export type ExtraTimeRequestRow = z.infer<typeof ExtraTimeRequestRow>;
+export const ExtraTimeRequestListRes = z.strictObject({
+  requests: z.array(ExtraTimeRequestRow).max(100),
+  nextCursor: z.string().max(200).nullable(),
+});
+export type ExtraTimeRequestListRes = z.infer<typeof ExtraTimeRequestListRes>;
+export const ExtraTimeGrantReq = z.strictObject({ approve: z.boolean() });
+export type ExtraTimeGrantReq = z.infer<typeof ExtraTimeGrantReq>;
+
+/** One visible line that the notice renderer accepts (`fitsNotice` in notice-v2.ts). */
+const NoticeField = (max: number) =>
+  z.string().trim().min(1).max(max).refine(fitsNotice, { message: 'one line of plain text' });
+/** An org's business address, never a candidate's. */
+const OrgEmail = NoticeField(254).regex(/^[^\s@?&#%]+@[^\s@?&#%]+\.[^\s@?&#%]+$/);
+const OrgPolicyFields = {
+  extraTimeAutoMaxPct: z.int().min(0).max(25),
+  fiduciaryName: NoticeField(200),
+  grievanceContact: OrgEmail.nullable(),
+  supportEmail: OrgEmail.nullable(),
+  supportWhatsapp: z
+    .string()
+    .regex(/^\+[1-9][0-9]{7,14}$/)
+    .nullable(),
+};
+export const OrgPoliciesRes = z.strictObject({ ...OrgPolicyFields, version: z.int().min(1) });
+export type OrgPoliciesRes = z.infer<typeof OrgPoliciesRes>;
+/** `version` is the one the form showed: a change made meanwhile answers 409. */
+export const OrgPoliciesUpdateReq = OrgPoliciesRes;
+export type OrgPoliciesUpdateReq = z.infer<typeof OrgPoliciesUpdateReq>;
