@@ -10,6 +10,9 @@
 // Sweep memory (M3a W1-14): once a row's message is sent, or it has nothing usable to send, every listed stage of that
 // session is marked (private.sweep_mark) and private.sweep_pending leaves it out for 3 hours, so a row that can never
 // land costs a few messages a day, not one a minute. A failed R2 read or send marks nothing: the next sweep retries.
+// A listed session with nothing usable in R2 (M3a W1-19): private.sweep_pending lists a session only once it is long over
+// (its deadline, all the time it could be given back, the grace and 15 minutes), so its object never got through. Only
+// that object still holds it and a person has to act: the sweep reports one constant error (docs/infra/session-recovery.md).
 // Logs carry constant event names and ids only: never the file content.
 import { MirrorQueueMessage, SessionMirrorMessage } from '@trace/shared/contracts/candidate';
 import type { Logger } from '@trace/shared/log';
@@ -40,6 +43,8 @@ export interface SweepDeps {
   /** The database part: private.sweep_mark, for listed rows this sweep settled. Called every SWEEP_MARK_EVERY sessions. */
   mark(rows: readonly PendingStage[]): Promise<void>;
   log: Logger;
+  /** Where a SessionStrandedError goes, at most once per sweep; the sweep goes on. Absent: only the log lines say it. */
+  report?: ((error: Error) => void) | undefined;
   /** Rows per sweep. Defaults to DEFAULT_SWEEP_LIMIT. */
   limit?: number;
 }
@@ -112,6 +117,14 @@ export const SWEEP_ENQUEUE_FAILED = 'sweep_enqueue_failed';
 export const SWEEP_MARK_FAILED = 'sweep_mark_failed';
 
 /**
+ * Reported, never thrown: at least one listed session has nothing to replay (M3a W1-19). A class of its own, because the
+ * reporter sends an error's name and never its message: the Sentry alert filters on this name.
+ */
+export class SessionStrandedError extends Error {
+  override readonly name = 'SessionStrandedError';
+}
+
+/**
  * Runs one sweep. A skipped row is logged and does not stop the others. A failed R2 read or queue
  * send is logged, the sweep carries on, and the call then throws the constant `sweep_enqueue_failed`
  * so the failure is reported; the next minute's sweep tries again. A failed mark throws
@@ -125,6 +138,7 @@ export const runSweep = async (deps: SweepDeps): Promise<SweepResult> => {
   // The listed rows of each (session, ruleset), so that all of them are marked together.
   const groups = new Map<string, PendingStage[]>();
   let failed = 0;
+  let stranded = false;
 
   for (const candidate of rows) {
     const parsedRow = PendingStage.safeParse(candidate);
@@ -164,6 +178,7 @@ export const runSweep = async (deps: SweepDeps): Promise<SweepResult> => {
     if (settledSessions >= SWEEP_MARK_EVERY) await markSettled();
     const ids = { sessionId: row.sessionId, stage: row.stage };
     const skip = (): void => {
+      stranded = true;
       result.skipped++;
       settled.push(...group);
       settledSessions++;
@@ -202,6 +217,7 @@ export const runSweep = async (deps: SweepDeps): Promise<SweepResult> => {
 
   await markSettled();
 
+  if (stranded) deps.report?.(new SessionStrandedError());
   if (rows.length > 0) log.info('sweep.completed', { ...result, failed });
   if (failed > 0) throw new Error(SWEEP_ENQUEUE_FAILED);
   if (markFailed) throw new Error(SWEEP_MARK_FAILED);
