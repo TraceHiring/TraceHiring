@@ -25,8 +25,10 @@ revoke all on private.sweep_marks from public, anon, authenticated, service_role
 
 -- ===== 2. private.sweep_mark =====
 -- p_marks: [{org_id, session_id, stage}], at most the 500 rows one sweep may list. The time is the database's. A pair no
--- invitation has is left out, not an error. Returns how many rows were marked. The upsert takes its rows in key order and
--- the purge skips locked rows, so two overlapping cron runs cannot deadlock.
+-- invitation has is left out, not an error. Returns how many rows were marked. Rows are written in invitation id order:
+-- a new mark locks its invitation (the foreign key), and invitations_follow_end and drives_cancel_messages lock many
+-- invitations in that order. With it, and the purge skipping locked rows, neither they nor two overlapping cron runs can
+-- deadlock with this.
 create function private.sweep_mark(p_marks jsonb)
 returns int
 language plpgsql
@@ -43,10 +45,13 @@ begin
     raise exception 'TRACE_GUARD: too many sweep marks' using errcode = '22023';
   end if;
   insert into private.sweep_marks as m (org_id, session_id, stage, marked_at)
-  select distinct x.org_id, x.session_id, x.stage, now()
-  from jsonb_to_recordset(p_marks) as x(org_id uuid, session_id uuid, stage text)
-  join public.invitations as i on i.org_id = x.org_id and i.session_id = x.session_id
-  order by x.org_id, x.session_id, x.stage
+  select s.org_id, s.session_id, s.stage, now()
+  from (
+    select distinct i.id, x.org_id, x.session_id, x.stage
+    from jsonb_to_recordset(p_marks) as x(org_id uuid, session_id uuid, stage text)
+    join public.invitations as i on i.org_id = x.org_id and i.session_id = x.session_id
+  ) as s
+  order by s.id, s.stage
   on conflict (org_id, session_id, stage) do update set marked_at = excluded.marked_at;
   get diagnostics v_marked = row_count;
   delete from private.sweep_marks as d

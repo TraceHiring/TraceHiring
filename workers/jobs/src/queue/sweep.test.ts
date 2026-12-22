@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_SWEEP_LIMIT,
   NOT_IMPLEMENTED_SWEEP,
+  SWEEP_MARK_EVERY,
   notImplementedPendingStages,
   r2TextReader,
   runSweep,
@@ -348,7 +349,7 @@ describe('runSweep: suspend.json (M3a)', () => {
 describe('runSweep: sweep marks (M3a W1-14)', () => {
   const OTHER = '3f2b8c1e-9a47-4d6b-8e15-7c0a2d94b0aa';
 
-  it('marks a row after its message was sent, in one call at the end', async () => {
+  it('marks rows after their messages were sent, a few in one call', async () => {
     const other = validMessage({ sessionId: OTHER });
     const { deps, marks } = setup([row(), row({ sessionId: OTHER })], {
       ...fileFor(),
@@ -426,6 +427,58 @@ describe('runSweep: sweep marks (M3a W1-14)', () => {
       }),
     ).rejects.toThrow('sweep_enqueue_failed');
     expect(read.marks).toEqual([[row({ sessionId: OTHER })]]);
+  });
+
+  // Security review: one call at the end would leave nothing marked if the invocation is killed every time.
+  it('marks in small groups, so a sweep that is cut short keeps the marks of what it already sent', async () => {
+    const ids = Array.from(
+      { length: SWEEP_MARK_EVERY + 1 },
+      (_, i) => `3f2b8c1e-9a47-4d6b-8e15-7c0a2d95${i.toString(16).padStart(4, '0')}`,
+    );
+    const files = Object.assign({}, ...ids.map((id) => fileFor(validMessage({ sessionId: id }))));
+    const { deps, sent, marks } = setup(
+      ids.map((sessionId) => row({ sessionId })),
+      files as Record<string, string>,
+    );
+    const seenAtSend: number[] = [];
+
+    await runSweep({
+      ...deps,
+      send: (m) => {
+        seenAtSend.push(marks.flat().length);
+        return deps.send(m);
+      },
+    });
+
+    expect(sent).toHaveLength(ids.length);
+    expect(marks.map((m) => m.length)).toEqual([SWEEP_MARK_EVERY, 1]);
+    // The last message goes out when the first group is already marked.
+    expect(seenAtSend.at(-1)).toBe(SWEEP_MARK_EVERY);
+  });
+
+  it('a failed mark does not stop the sweep: the other rows are still sent and marked', async () => {
+    const ids = Array.from(
+      { length: SWEEP_MARK_EVERY + 1 },
+      (_, i) => `3f2b8c1e-9a47-4d6b-8e15-7c0a2d95${i.toString(16).padStart(4, '0')}`,
+    );
+    const files = Object.assign({}, ...ids.map((id) => fileFor(validMessage({ sessionId: id }))));
+    const { deps, sent, marks } = setup(
+      ids.map((sessionId) => row({ sessionId })),
+      files as Record<string, string>,
+    );
+    let calls = 0;
+
+    await expect(
+      runSweep({
+        ...deps,
+        mark: (rows) => {
+          calls += 1;
+          return calls === 1 ? Promise.reject(new Error('down')) : deps.mark(rows);
+        },
+      }),
+    ).rejects.toThrow(/^sweep_mark_failed$/);
+    expect(sent).toHaveLength(ids.length);
+    expect(marks.map((m) => m.length)).toEqual([1]);
   });
 
   it('never marks a malformed row, and does not call mark when there is nothing to mark', async () => {

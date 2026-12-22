@@ -18,6 +18,9 @@ import { z } from 'zod';
 /** How many pending rows one sweep asks for. */
 export const DEFAULT_SWEEP_LIMIT = 50;
 
+/** Sessions settled between two calls of `mark`, so a sweep that is cut short keeps the marks of what it already sent. */
+export const SWEEP_MARK_EVERY = 10;
+
 /** What private.sweep_pending returns for a row (spec §3.4). */
 export const PendingStage = z.strictObject({
   orgId: z.uuid(),
@@ -34,7 +37,7 @@ export interface SweepDeps {
   readMirror(key: string): Promise<string | null>;
   /** The queue producer: sends one mirror message (a final, or a suspended session's progress). */
   send(message: MirrorQueueMessage): Promise<void>;
-  /** The database part: private.sweep_mark, for the listed rows this sweep settled. Called at most once, at the end. */
+  /** The database part: private.sweep_mark, for listed rows this sweep settled. Called every SWEEP_MARK_EVERY sessions. */
   mark(rows: readonly PendingStage[]): Promise<void>;
   log: Logger;
   /** Rows per sweep. Defaults to DEFAULT_SWEEP_LIMIT. */
@@ -140,14 +143,30 @@ export const runSweep = async (deps: SweepDeps): Promise<SweepResult> => {
   }
 
   // One message per (session, ruleset): its stages are all re-run from the same message.
-  const settled: PendingStage[] = [];
+  let settled: PendingStage[] = [];
+  let settledSessions = 0;
+  let markFailed = false;
+  const markSettled = async (): Promise<void> => {
+    if (settled.length === 0) return;
+    const rowsToMark = settled;
+    settled = [];
+    settledSessions = 0;
+    try {
+      await deps.mark(rowsToMark);
+    } catch (err) {
+      markFailed = true;
+      log.error('sweep.mark_failed', { rows: rowsToMark.length }, { err });
+    }
+  };
   for (const group of groups.values()) {
     const row = group[0];
     if (row === undefined) continue;
+    if (settledSessions >= SWEEP_MARK_EVERY) await markSettled();
     const ids = { sessionId: row.sessionId, stage: row.stage };
     const skip = (): void => {
       result.skipped++;
       settled.push(...group);
+      settledSessions++;
     };
     try {
       const stored = await readStored(deps, row);
@@ -174,21 +193,14 @@ export const runSweep = async (deps: SweepDeps): Promise<SweepResult> => {
       await deps.send(message);
       result.enqueued++;
       settled.push(...group);
+      settledSessions++;
     } catch (err) {
       log.error('sweep.enqueue_failed', ids, { err, orgId: row.orgId });
       failed++;
     }
   }
 
-  let markFailed = false;
-  if (settled.length > 0) {
-    try {
-      await deps.mark(settled);
-    } catch (err) {
-      markFailed = true;
-      log.error('sweep.mark_failed', { rows: settled.length }, { err });
-    }
-  }
+  await markSettled();
 
   if (rows.length > 0) log.info('sweep.completed', { ...result, failed });
   if (failed > 0) throw new Error(SWEEP_ENQUEUE_FAILED);

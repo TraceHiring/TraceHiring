@@ -657,7 +657,7 @@ grant execute on function pg_temp.claims(text, text, jsonb), pg_temp.clraw(text)
   pg_temp.d1inv(text, text), pg_temp.otp(text), pg_temp.csql(text, jsonb), pg_temp.cconsent(text, text, jsonb),
   pg_temp.cage(text, boolean, text), pg_temp.started(text, text, timestamptz), pg_temp.ssql(text, jsonb),
   pg_temp.sorg(text), pg_temp.sins(text, jsonb), pg_temp.supd(text, jsonb) to public;
-select plan(78);
+select plan(80);
 -- Times are exact against now(), which is constant in this transaction. conn-v1 credits at most 1,800 s, so the slack of
 -- a row past its deadline is 1,800 s + 60 s + 15 min = 2,760 s; a started invitation without a row adds the version's
 -- total of 1,800 s = 4,560 s. Rows are read by their own ids with a large limit: other rows in the database do not count.
@@ -842,5 +842,14 @@ select pg_temp.w('trace_worker', null);
 select is(private.sweep_mark((select jsonb_agg(jsonb_build_object('org_id', f.org_id, 'session_id', f.session_id, 'stage', f.stage)) from pg_temp.first_ as f)), 1, 'setup: which is marked');
 select pg_temp.op();
 select is((select count(*)::int || '/' || count(*) filter (where (s.session_id, s.stage) in (select f.session_id, f.stage from pg_temp.first_ as f)) from private.sweep_pending(1) as s), '1/0', 'W1-14: the one slot goes to the next row, not to the marked one');
+
+-- Lock order (database review M-1): every new mark takes a KEY SHARE lock on its invitation (the foreign key), and the
+-- drive functions that lock many invitations do so in id order (invitations_follow_end, drives_cancel_messages). Marks are
+-- written in the same order, so a sweep and a deadline change cannot deadlock. Rows land in the table as they are inserted.
+delete from private.sweep_marks;
+select pg_temp.w('trace_worker', null);
+select is(private.sweep_mark((select jsonb_agg(jsonb_build_object('org_id', pg_temp.id('A'), 'session_id', pg_temp.id(k || '_sid'), 'stage', 'session_mirror')) from unnest(array['n1', 'n2', 'n3', 'p1', 'p2', 'p3', 'p4', 'p5', 'u1', 'u2']) as k)), 10, 'setup: ten sessions are marked in one call');
+select pg_temp.op();
+select is((select array_agg(i.id order by m.ctid) from private.sweep_marks as m join public.invitations as i on i.org_id = m.org_id and i.session_id = m.session_id), (select array_agg(i.id order by i.id) from private.sweep_marks as m join public.invitations as i on i.org_id = m.org_id and i.session_id = m.session_id), 'DB review M-1: marks lock their invitations in id order, as the drive functions do');
 select * from finish();
 rollback;
