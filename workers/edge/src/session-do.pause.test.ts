@@ -233,6 +233,52 @@ describe('timed package v2: the answers of a stream an outage retired (FX-2, A-7
     expect(meta(h).conn.pausedEditRefusals).toBe(1);
   });
 
+  it('an edit stamped up to 15 s after the pause counts as made at the pause: its section, in its grace then, takes it', async () => {
+    // The pause begins at 455 s, POOL's grace ends at 460 s, the paused-edit edge is 470 s.
+    const { h, stream, next, fresh } = await outage(335, 10 * 60);
+    const out = await carry(h, fresh, stream, [
+      choice(next, 1, 'a', 465 * S),
+      choice(next + 1, 2, 'b', 470 * S),
+      choice(next + 2, 3, 'c', 470 * S + 1),
+    ]);
+    expect(out).toMatchObject({ ok: true, refusedSeqs: [next + 2] });
+    expect(answer(h, 1)).toMatchObject({ choice: 'a' });
+    expect(answer(h, 2)).toMatchObject({ choice: 'b' });
+    expect(meta(h).conn.pausedEditRefusals).toBe(1);
+  });
+
+  it.each(['running', 'suspended'])(
+    'a tail that arrives in several carries after its section closed is dated alike in each (%s)',
+    async (state) => {
+      const h = await timed();
+      const { t0, stream, next } = await timedUntil(h, 350 * S, [1, 2, 3]);
+      h.clock.ms = t0 + (state === 'running' ? 10 : 40) * MIN;
+      if (state === 'suspended') await h.core.alarm();
+      const on = state === 'running' ? (await attachV2(h)).streamId : stream;
+      const edits = [
+        choice(next, 1, 'a', 390 * S),
+        choice(next + 1, 2, 'b', 395 * S),
+        choice(next + 2, 3, 'c', 460 * S),
+      ];
+      for (const edit of edits) {
+        h.clock.ms += S;
+        const out = await carry(h, on, stream, [edit]);
+        expect(out).toMatchObject({ ok: true, ackSeq: edit.seq });
+        expect(out).not.toHaveProperty('refusedSeqs');
+      }
+      h.clock.ms += S;
+      expect(await carry(h, on, stream, [choice(next + 3, 1, 'd', 460 * S + 1)])).toMatchObject({
+        ok: true,
+        refusedSeqs: [next + 3],
+      });
+      expect([1, 2, 3].map((p) => answer(h, p))).toMatchObject([
+        { choice: 'a' },
+        { choice: 'b' },
+        { choice: 'c' },
+      ]);
+    },
+  );
+
   it('a stream with nothing acknowledged is measured from its first carried heartbeat or answer', async () => {
     const h = await timed();
     const { t0, stream } = await timedUntil(h, 350 * S, [1, 2, 3]);
