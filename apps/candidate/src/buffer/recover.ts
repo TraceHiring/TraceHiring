@@ -248,7 +248,9 @@ export const recover: Recover = async (deps) => {
         return 'next';
       }
       if (res.code === 'stream_closed' && res.streamId === streamId) {
-        // What the edge has of it was delivered, though the answer to that was lost.
+        // What the edge has of it was delivered, though the answer to that was lost, except what it refused.
+        const listed = new Set(res.refusedSeqs ?? []);
+        lose(events.filter((e) => isEdit(e) && listed.has(e.seq)).length);
         settled.set(streamId, Math.max(first.seq - 1, res.ackSeq ?? 0));
         await drop(tail, 'closed');
         return 'next';

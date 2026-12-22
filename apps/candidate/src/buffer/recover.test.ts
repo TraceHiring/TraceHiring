@@ -556,6 +556,32 @@ describe('the answers to a carry', () => {
     expect(carries(edge)).toEqual([]);
   });
 
+  it('stream_closed naming the origin: counts what it refused of the events held here, and nothing told before', async () => {
+    vi.spyOn(log, 'warn').mockImplementation(() => undefined);
+    const edge = createFakeEdge();
+    const page = await firstPage(edge);
+    const wrong = { kind: 'answer.choice', item: 1, option: 'a', n: nonceOf(2) };
+    page.push(wrong);
+    await page.send(); // its ack arrives: told on that page
+    page.push(wrong);
+    page.type('applied');
+    edge.faults.push('lost_answer');
+    expect(await page.send()).toBe('network');
+    page.type('applied, and never sent');
+    await page.kill();
+    for (let k = 0; k < 17; k += 1) {
+      await pass(k === 0 ? 10 * MIN : MIN); // the stream is retired, then its window ends
+      await edge.api.attach(edge.token());
+    }
+    const told: number[] = [];
+    const got = await settle(new Page(edge).recover({ onLost: (count) => told.push(count) }));
+    expect(edge.text()).toBe('applied');
+    // The one whose ack was lost, and the one that never left; the applied one is no loss.
+    expect(got).toMatchObject({ kind: 'live', refused: 2 });
+    expect(told).toEqual([1, 1]);
+    expect(await settle(new Page(edge).recover())).toMatchObject({ kind: 'live', refused: 0 });
+  });
+
   it('stream_closed naming the active stream (an outage during the carry): attaches again and carries the same', async () => {
     const edge = createFakeEdge();
     await dead(edge);

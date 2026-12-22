@@ -345,7 +345,22 @@ describe('failures', () => {
       ackSeq: 4,
       streamId: STREAM_ID,
     });
+    // W2-16: with the refused ones among what it has, checked as an ack's.
+    const closed = { error: 'stream_closed', ackSeq: 4, streamId: STREAM_ID };
+    answer = () => json(409, { ...closed, refusedSeqs: [2, 4] });
+    expect(await api.events(SESSION_TOKEN, { streamId: STREAM_ID, events: [] })).toEqual({
+      ok: false,
+      code: 'stream_closed',
+      status: 409,
+      ackSeq: 4,
+      streamId: STREAM_ID,
+      refusedSeqs: [2, 4],
+    });
     for (const body of [
+      { ...closed, refusedSeqs: [5] },
+      { ...closed, refusedSeqs: [2, 2] },
+      { ...closed, refusedSeqs: 'x' },
+      { ...closed, refusedSeqs: null },
       { error: 'stream_closed' },
       { error: 'stream_closed', ackSeq: 4 },
       { error: 'stream_closed', streamId: STREAM_ID },

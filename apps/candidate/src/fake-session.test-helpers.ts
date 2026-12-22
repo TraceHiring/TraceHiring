@@ -269,8 +269,11 @@ export const createFakeSession = ({
       },
     };
   };
-  const closedStream = (streamId: string) =>
-    refuse('stream_closed', 409, { ackSeq: streams.get(streamId)?.hw ?? 0, streamId });
+  const closedStream = (streamId: string) => {
+    const { hw = 0, refused = new Set<number>() } = streams.get(streamId) ?? {};
+    const listed = refused.size === 0 ? {} : { refusedSeqs: [...refused].slice(-100) };
+    return refuse('stream_closed', 409, { ackSeq: hw, streamId, ...listed });
+  };
 
   const events = (batch: EventBatchReq): ApiResult<FullAck> => {
     if (isOver()) return refuse('closed', 410);

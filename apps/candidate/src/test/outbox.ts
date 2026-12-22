@@ -549,8 +549,10 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
       return;
     }
     const failure = res;
-    // W2-6: what the closed stream kept is acknowledged, so the tail to carry starts behind it.
-    if (failure.code === 'stream_closed') ackTo(failure.ackSeq ?? acked);
+    // W2-6: what the closed stream has is acknowledged, so the tail to carry starts behind it. The ack that listed the
+    // refused ones may have been lost, so this answer lists them again; those told before have left the queue.
+    if (failure.code === 'stream_closed')
+      ackTo(failure.ackSeq ?? acked, new Set(failure.refusedSeqs ?? []));
     const ended = ENDS[failure.code];
     if (ended !== undefined) return end(ended);
     if (failure.code === 'out_of_order') {
