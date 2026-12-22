@@ -872,7 +872,7 @@ create function pg_temp.wd(p_key text) returns text language sql as $f$
   select pg_temp.supd(p_key, jsonb_build_object('state', 'withdrawn', 'withdrawn_at', '2026-10-14 10:05:00+00', 'mirror_seq', 9))
 $f$;
 grant execute on function pg_temp.rid(text) to public;
-select plan(24);
+select plan(26);
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
 select pg_temp.pooltv('tb', pg_temp.id('B'), pg_temp.id('BW'));
 update public.org_policies set grievance_contact = 'grievance@example.test', support_email = 'help@example.test', support_whatsapp = '+919876543210', extra_time_auto_approve_max_pct = 10 where org_id = pg_temp.id('A');
@@ -884,7 +884,8 @@ select pg_temp.tv('td', pg_temp.id('A'), pg_temp.id('A1'));
 select pg_temp.tv('tv', pg_temp.id('A'), pg_temp.id('A1'));
 select pg_temp.preset('tv', 'standard');
 insert into public.pools (id, org_id, workspace_id, name, format) values ('5b000000-0000-4000-8000-000000000001', pg_temp.id('A'), pg_temp.id('A1'), 'Pool tv', 'voice');
-select pg_temp.sec('tv_s', 'tv', 1, 'voice', '5b000000-0000-4000-8000-000000000001', 1, 100);
+insert into public.sections (org_id, test_version_id, position, name, format, weight, pool_id, draw_count, navigation)
+  values (pg_temp.id('A'), pg_temp.id('tv'), 1, 'Speaking', 'voice', 100, '5b000000-0000-4000-8000-000000000001', 1, 'forward_only');
 select pg_temp.pin2(false);
 select pg_temp.cready('a' || n, 'ta') from generate_series(1, 6) as n;
 select pg_temp.cready('b1', 'tb');
@@ -950,5 +951,84 @@ update public.invitations set status = 'expired' where id = pg_temp.id('a4');
 update public.invitations set status = 'blocked_age', adult_self_declared = false, age_block_source = 'self_declared' where id = pg_temp.id('a5');
 alter table public.invitations enable always trigger invitations_guard;
 select is(pg_temp.st('a3') || ' ' || pg_temp.st('a4') || ' ' || pg_temp.st('a5'), 'none expired none', 'B-29: nothing for a revoked or blocked invitation; an expired one is shown');
+
+-- ===== The stored voice answers (AT-M3b-20) =====
+-- va: a published version with a voice section (5 items, 2 drawn; fixtures as in rls_m3b_media_voice). v1 answered
+-- position 1 twice (a retake) and position 2 incompletely; v2 is another candidate of the same test.
+create function pg_temp.vbank(p_key text, p_org uuid, p_ws uuid, p_status text default 'approved', p_prep int default 30,
+  p_max int default 90) returns uuid language plpgsql as $f$
+declare v_item uuid; v_ver uuid;
+begin
+  insert into public.items (org_id, workspace_id, format, skill_key, created_by)
+    values (p_org, p_ws, 'voice', 'spoken_english', pg_temp.id('owner')) returning id into v_item;
+  insert into public.item_versions (org_id, item_id, format, stem, skill_key, difficulty, prep_seconds, max_answer_seconds,
+      content_sha256, created_by)
+    values (p_org, v_item, 'voice', '[synthetic] Voice prompt ' || p_key, 'spoken_english', 0.50, p_prep, p_max,
+      repeat('c', 64), pg_temp.id('owner')) returning id into v_ver;
+  if p_status <> 'draft' then
+    update public.item_versions set status = 'in_review' where id = v_ver;
+  end if;
+  if p_status = 'approved' then
+    update public.item_versions set status = 'approved',
+      approved_by = case when p_org = pg_temp.id('B') then pg_temp.id('b_admin') else pg_temp.id('owner') end where id = v_ver;
+  end if;
+  insert into pg_temp.ids values (p_key, v_ver), (p_key || '_item', v_item);
+  return v_ver;
+end
+$f$;
+-- voicedraft(key, org, workspace, items, draw): a draft version with one pool section <key>_s of <items> approved voice
+-- items <key>_i<n>. voicetv(...): that version published.
+create function pg_temp.voicedraft(p_key text, p_org uuid, p_ws uuid, p_items int default 5, p_draw int default 2)
+returns uuid language plpgsql as $f$
+declare v_pool uuid := gen_random_uuid(); v_sec uuid;
+begin
+  perform pg_temp.op();
+  perform pg_temp.vbank(p_key || '_i' || n, p_org, p_ws) from generate_series(1, p_items) as n;
+  insert into public.pools (id, org_id, workspace_id, name, format) values (v_pool, p_org, p_ws, 'Pool ' || p_key, 'voice');
+  insert into public.pool_items (org_id, pool_id, item_version_id)
+    select p_org, v_pool, pg_temp.id(p_key || '_i' || n) from generate_series(1, p_items) as n;
+  perform pg_temp.tv(p_key, p_org, p_ws);
+  insert into public.sections (org_id, test_version_id, position, name, format, weight, pool_id, draw_count, navigation)
+    values (p_org, pg_temp.id(p_key), 1, 'Speaking', 'voice', 100, v_pool, p_draw, 'forward_only') returning id into v_sec;
+  insert into pg_temp.ids values (p_key || '_pool', v_pool), (p_key || '_s', v_sec);
+  perform pg_temp.preset(p_key, 'standard');
+  return pg_temp.id(p_key);
+end
+$f$;
+create function pg_temp.voicetv(p_key text, p_org uuid, p_ws uuid, p_items int default 5, p_draw int default 2) returns uuid
+language plpgsql as $f$
+begin
+  perform pg_temp.voicedraft(p_key, p_org, p_ws, p_items, p_draw);
+  perform pg_temp.publish(p_key);
+  return pg_temp.id(p_key);
+end
+$f$;
+select pg_temp.voicetv('va', pg_temp.id('A'), pg_temp.id('A1'));
+select pg_temp.started(k, 'va') from unnest(array['v1', 'v2']) as k;
+select pg_temp.sins(k) from unnest(array['v1', 'v2']) as k;
+create function pg_temp.voice(p_sess text, p_n int, p_pos int, p_att int, p_retake uuid, p_ms int, p_complete boolean) returns uuid language plpgsql as $f$
+declare v_id uuid := gen_random_uuid(); v_r text;
+begin
+  v_r := pg_temp.mw(p_sess, pg_temp.ins('public.session_items', jsonb_build_object('id', v_id, 'org_id', pg_temp.sorg(p_sess),
+    'session_id', pg_temp.id(p_sess || '_sid'), 'section_id', pg_temp.id('va_s'), 'item_version_id', pg_temp.id('va_i' || p_n),
+    'position', p_pos, 'served_at', '2026-10-14 10:01:00+00', 'attempt', p_att, 'retake_of', p_retake,
+    'retake_reason', case when p_retake is not null then 'no_audio' end)));
+  v_r := v_r || pg_temp.mw(p_sess, pg_temp.ins('public.media_objects', jsonb_build_object('org_id', pg_temp.sorg(p_sess),
+    'session_id', pg_temp.id(p_sess || '_sid'), 'kind', 'voice_answer_audio', 'r2_key', 'media/' || pg_temp.sorg(p_sess) || '/'
+      || pg_temp.id(p_sess || '_sid') || '/voice/' || pg_temp.id('va_s') || '-' || p_pos || '-' || p_att || '.webm',
+    'sha256', repeat('a', 64), 'bytes', 360000, 'mime', 'audio/webm;codecs=opus', 'session_item_id', v_id,
+    'duration_ms', p_ms, 'complete', p_complete)));
+  if v_r <> 'OK 1OK 1' then
+    raise exception 'voice(%): %', p_sess, v_r;
+  end if;
+  return v_id;
+end
+$f$;
+select pg_temp.voice('v1', 2, 2, 1, null, 41000, false);
+insert into pg_temp.ids select 'v1_first', pg_temp.voice('v1', 1, 1, 1, null, 3000, false);
+select pg_temp.voice('v1', 3, 1, 2, pg_temp.id('v1_first'), 88000, true);
+select pg_temp.voice('v2', 1, 1, 1, null, 77000, true);
+select is((pg_temp.st('v1', 's.voice_answers'))::jsonb, '[{"position": 1, "attempt": 1, "durationMs": 3000, "complete": false}, {"position": 1, "attempt": 2, "durationMs": 88000, "complete": true}, {"position": 2, "attempt": 1, "durationMs": 41000, "complete": false}]'::jsonb, 'AT-M3b-20: every stored voice answer in order, a retake and an incomplete one included, and nobody else''s');
+select is(pg_temp.st('v1', 's.session_state, s.start_photo_stored') || ' ' || jsonb_array_length((pg_temp.st('v2', 's.voice_answers'))::jsonb), 'in_progress|f 1', 'AT-M3b-20: each candidate reads its own inventory');
 select * from finish();
 rollback;

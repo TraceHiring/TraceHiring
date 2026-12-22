@@ -31,8 +31,9 @@ revoke execute on function private.m3b_drop_constraint(regclass, text) from publ
 -- ===== 1. org_policies and its history (B-31, SEC-8) =====
 -- What the candidate notice says about the employer, its support contact, and the extra time that needs no decision. One row
 -- per org, created by private.seed_org. The notice prints the name and the grievance contact, so both refuse what the
--- renderer refuses (control and separator characters, {{ }} [[ ]]) and the direction characters that could make a printed
--- name read as another. The addresses also refuse what a mailto link would read (? & # %).
+-- renderer refuses (packages/shared/src/notice-field.ts): control and separator characters, {{ }} [[ ]], and the invisible
+-- marks that turn the reading direction of a line round. U+200C and U+200D stay: Hindi needs them. The addresses are plain
+-- ASCII and also refuse what a mailto link would read (? & # %).
 create table public.org_policies (
   org_id uuid primary key references public.orgs (id) on delete restrict,
   extra_time_auto_approve_max_pct smallint not null default 25 check (extra_time_auto_approve_max_pct between 0 and 25),
@@ -41,7 +42,7 @@ create table public.org_policies (
       char_length(fiduciary_legal_name) between 1 and 200
       and fiduciary_legal_name = btrim(fiduciary_legal_name)
       and fiduciary_legal_name ~ '[^\s\u00a0\u1680\u2000-\u200d\u202f\u205f\u3000\ufeff]'
-      and fiduciary_legal_name !~ '[\u0001-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]|\{\{|\}\}|\[\[|\]\]'
+      and fiduciary_legal_name !~ '[\u0001-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff]|\{\{|\}\}|\[\[|\]\]'
     ),
   grievance_contact text null
     constraint org_policies_grievance_contact_check check (
@@ -201,12 +202,12 @@ declare
 
 [[record]] We record
 - your answers, as you type or choose them, and the time of each change
-- your spoken answers, in voice questions only: the microphone is on only while you record an answer
+- your spoken answers, in voice questions only: the microphone is on only while you record an answer, and for a short sound check that stays on your device
 - one photo at the start, with the background blurred on your device before it is sent
 {{recordedSignals}}
 - the text in your scratchpad, which is kept with your answers and never graded
 - notes you add with one tap, such as "someone entered the room", and when you open the help panel
-- breaks in your connection, and the results of the device check: your browser, the speed of your device and connection, how you type, and whether a camera and a microphone work
+- each time you open the test or log in to it again, breaks in your connection, and the results of the device check: your browser, the speed of your device and connection, how you type, and whether a camera and a microphone work
 - a request for an accommodation or extra time: the employer sees that an accommodation was applied and how much extra time was asked for, never which accommodation or why
 {{notedSignals}}
 
@@ -236,7 +237,7 @@ Two separate results: the quality of your answers and the notes about how the te
 If something needs a closer look: a person reviews it. Before any decision that relies on it, you are told what it is and have 72 hours to respond, and a different person makes the final decision.
 What leaves your device: your answers, your scratchpad, the start photo, your voice answers and the events listed above. Everything else from your camera and microphone stays on your device.
 Pasted text: only the length and time of a paste are recorded as an event. Text you are allowed to paste becomes part of your answer.
-Contact details: your name and email address come from the employer and are used to send you the test link, one-time codes and messages about this test.
+Contact details: your name, your email address and, if the employer gave it, your phone number come from the employer and are used to send you the test link, one-time codes and messages about this test.
 Your choice: taking part is your choice. If you do not agree, do not continue. Contact the employer if you want another way to be assessed.
 Complaints: write to {{grievanceContact}}. If you are not satisfied with the answer, you can complain to the Data Protection Board of India.
 This test is only for people aged 18 or over.$notice$;
@@ -246,12 +247,12 @@ This test is only for people aged 18 or over.$notice$;
 
 [[record]] हम क्या रिकॉर्ड करते हैं
 - आपके उत्तर, जैसे-जैसे आप उन्हें लिखते या चुनते हैं, और हर बदलाव का समय
-- आपके बोले गए उत्तर, केवल आवाज़ वाले प्रश्नों में: माइक्रोफ़ोन केवल उत्तर रिकॉर्ड करते समय चालू रहता है
+- आपके बोले गए उत्तर, केवल आवाज़ वाले प्रश्नों में: माइक्रोफ़ोन केवल उत्तर रिकॉर्ड करते समय चालू रहता है, और एक छोटी आवाज़ जाँच के लिए, जो आपके डिवाइस पर ही रहती है
 - शुरू में एक फ़ोटो, जिसका बैकग्राउंड भेजने से पहले आपके डिवाइस पर ही धुंधला कर दिया जाता है
 {{recordedSignals}}
 - आपके स्क्रैचपैड का टेक्स्ट, जो आपके उत्तरों के साथ रखा जाता है और जिस पर कभी अंक नहीं दिए जाते
 - एक टैप से जोड़े गए आपके नोट, जैसे "कोई कमरे में आया", और आपने सहायता पैनल कब खोला
-- आपके कनेक्शन में आई रुकावटें, और डिवाइस जाँच के नतीजे: आपका ब्राउज़र, आपके डिवाइस और कनेक्शन की गति, आप कैसे टाइप करते हैं, और कैमरा व माइक्रोफ़ोन काम करते हैं या नहीं
+- आप हर बार जब टेस्ट खोलते हैं या उसमें फिर से लॉग इन करते हैं, आपके कनेक्शन में आई रुकावटें, और डिवाइस जाँच के नतीजे: आपका ब्राउज़र, आपके डिवाइस और कनेक्शन की गति, आप कैसे टाइप करते हैं, और कैमरा व माइक्रोफ़ोन काम करते हैं या नहीं
 - विशेष सुविधा या अतिरिक्त समय का अनुरोध: नियोक्ता को केवल यह दिखता है कि कोई सुविधा दी गई और कितना अतिरिक्त समय माँगा गया, यह कभी नहीं कि कौन-सी सुविधा या क्यों
 {{notedSignals}}
 
@@ -281,7 +282,7 @@ This test is only for people aged 18 or over.$notice$;
 अगर किसी बात को ध्यान से देखना ज़रूरी हो: एक व्यक्ति उसे देखता है। उस पर आधारित किसी भी फ़ैसले से पहले आपको बताया जाता है कि वह क्या है और जवाब देने के लिए 72 घंटे मिलते हैं, और अंतिम फ़ैसला कोई दूसरा व्यक्ति करता है।
 आपके डिवाइस से क्या बाहर जाता है: आपके उत्तर, आपका स्क्रैचपैड, शुरू की फ़ोटो, आपके आवाज़ वाले उत्तर और ऊपर लिखी घटनाएँ। आपके कैमरे और माइक्रोफ़ोन का बाकी सब कुछ आपके डिवाइस पर ही रहता है।
 पेस्ट किया गया टेक्स्ट: घटना के रूप में केवल पेस्ट की लंबाई और समय रिकॉर्ड होता है। जिस टेक्स्ट को पेस्ट करने की अनुमति है, वह आपके उत्तर का हिस्सा बन जाता है।
-संपर्क जानकारी: आपका नाम और ईमेल पता नियोक्ता से मिलता है और इसका उपयोग आपको टेस्ट का लिंक, एक बार के कोड और इस टेस्ट के बारे में संदेश भेजने के लिए होता है।
+संपर्क जानकारी: आपका नाम, ईमेल पता और, अगर नियोक्ता ने दिया हो, फ़ोन नंबर नियोक्ता से मिलता है और इसका उपयोग आपको टेस्ट का लिंक, एक बार के कोड और इस टेस्ट के बारे में संदेश भेजने के लिए होता है।
 आपकी मर्ज़ी: भाग लेना आपकी मर्ज़ी है। अगर आप सहमत नहीं हैं, तो आगे न बढ़ें। अगर आप किसी और तरीके से मूल्यांकन चाहते हैं, तो नियोक्ता से संपर्क करें।
 शिकायतें: {{grievanceContact}} पर लिखें। अगर आप जवाब से संतुष्ट नहीं हैं, तो आप भारतीय डेटा संरक्षण बोर्ड से शिकायत कर सकते हैं।
 यह टेस्ट केवल 18 वर्ष या उससे अधिक उम्र के लोगों के लिए है।$notice$;
@@ -308,13 +309,15 @@ begin
   insert into public.rubric_versions (org_id, rubric_key, version_no, criteria, content_sha256)
     values (p_org_id, 'default', 1, v_criteria, encode(sha256(convert_to(v_criteria::text, 'UTF8')), 'hex'))
     on conflict do nothing;
-  -- The legal name starts as the org's name, on one line and without what the notice refuses (orgs.name allows it); a name
+  -- The legal name starts as the org's name, on one line and without what the notice refuses (orgs.name allows it): invisible
+  -- marks go first, so removing one cannot join two halves of a marker; the rest becomes a space. A name
   -- with nothing left becomes the slug, so creating an org never fails here.
   insert into public.org_policies (org_id, fiduciary_legal_name)
     select o.id, case when x.name ~ '[^\s\u00a0\u1680\u2000-\u200d\u202f\u205f\u3000\ufeff]' then x.name else o.slug end
     from public.orgs as o
-    cross join lateral (select btrim(regexp_replace(regexp_replace(o.name,
-      '[\u0001-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]|\{\{|\}\}|\[\[|\]\]', ' ', 'g'), '\s+', ' ', 'g')) as name) as x
+    cross join lateral (select btrim(regexp_replace(regexp_replace(regexp_replace(o.name,
+      '[\u061c\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]', '', 'g'),
+      '[\u0001-\u001f\u007f-\u009f\u2028\u2029]|\{\{|\}\}|\[\[|\]\]', ' ', 'g'), '\s+', ' ', 'g')) as name) as x
     where o.id = p_org_id
     on conflict do nothing;
 end
