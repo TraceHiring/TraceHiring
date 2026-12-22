@@ -273,7 +273,7 @@ describe('session/start (AT-D35)', () => {
     const lobby = await h.login();
     const res = await tryStart(h, lobby);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ state: 'submitted', receipt });
+    expect(await res.json()).toEqual({ state: 'submitted', sessionId: SESSION, receipt });
   });
 
   it('a declared start photo must exist under its working key with the same sha256', async () => {

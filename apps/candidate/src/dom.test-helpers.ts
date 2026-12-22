@@ -30,6 +30,17 @@ export const mount = async (element: ReactElement): Promise<Mounted> => {
   };
 };
 
+/**
+ * How the browser says this page was loaded (rule 5, FX-1); undefined: it does not say. Restored with the other mocks, so
+ * set it after `vi.useFakeTimers`, which may put another `performance` in place.
+ */
+export const loadedBy = (type: string | undefined): void => {
+  const entries = type === undefined ? [] : [{ type } as PerformanceEntry & { type: string }];
+  vi.spyOn(performance, 'getEntriesByType').mockImplementation((kind) =>
+    kind === 'navigation' ? entries : [],
+  );
+};
+
 /** Lets pending promises and timers run inside act. */
 export const settle = async (ms = 0): Promise<void> => {
   await act(async () => {

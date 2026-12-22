@@ -1,6 +1,7 @@
 // The test timer (specs/d1-demo-slice.md §4.7): the server's deadline read through the server clock offset. The
 // visible clock is not a live region; a separate polite region speaks only at 10, 5 and 1 minutes and 30 seconds.
-// At zero it calls `onExpire` once (the screen then flushes and submits; the alarm is the backstop).
+// At zero it calls `onExpire` (the screen then flushes and submits; the alarm is the backstop), and again when the
+// deadline or the offset changed and the time is still over: the page may have gone back to work in between (W2-18).
 import { useEffect, useEffectEvent } from 'react';
 import { COPY } from '../copy';
 import { ui } from '../ui';
@@ -25,7 +26,7 @@ export function Timer({ deadlineAtMs, offsetMs, standsAtMs, onExpire }: Props) {
   const expire = useEffectEvent(() => onExpire());
   useEffect(() => {
     if (expired) expire();
-  }, [expired]);
+  }, [expired, offsetMs, deadlineAtMs]);
 
   return (
     <div className={styles.timer}>

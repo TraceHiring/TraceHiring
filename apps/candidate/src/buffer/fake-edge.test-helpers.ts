@@ -350,11 +350,18 @@ export const createFakeEdge = ({ durationMs = 60 * 60_000 }: { durationMs?: numb
   const closedStream = (s: Stream) =>
     s.retiredAt !== undefined && now() > (s.carryUntil ?? s.retiredAt);
 
+  /** The 409 of a stream that takes no more: what it has, and which of it was refused, the newest 100 (W2-16). */
+  const over = (id: string, s: Stream) => {
+    const refusedSeqs = [...s.refused].slice(-100);
+    const listed = refusedSeqs.length === 0 ? {} : { refusedSeqs };
+    return fail('stream_closed', { ackSeq: s.hw, streamId: id, ...listed });
+  };
+
   const running = (batch: ReturnType<typeof EventBatchReq.parse>): ApiResult<EventBatchAck> => {
     const stream = streams.get(batch.streamId);
     if (stream === undefined) return fail('bad_request');
     if (stream.retiredAt !== undefined) {
-      return fail('stream_closed', { ackSeq: stream.hw, streamId: batch.streamId });
+      return over(batch.streamId, stream);
     }
     if (batch.streamId !== active) return fail('superseded');
     if (batch.origin === undefined) {
@@ -363,7 +370,7 @@ export const createFakeEdge = ({ durationMs = 60 * 60_000 }: { durationMs?: numb
     const id = batch.origin.streamId;
     const origin = streams.get(id);
     if (origin === undefined || id === active) return fail('bad_request');
-    if (closedStream(origin)) return fail('stream_closed', { ackSeq: origin.hw, streamId: id });
+    if (closedStream(origin)) return over(id, origin);
     return limit('events') ?? accept(id, origin, batch.events, true);
   };
 
@@ -373,7 +380,7 @@ export const createFakeEdge = ({ durationMs = 60 * 60_000 }: { durationMs?: numb
     const origin = streams.get(id);
     if (origin === undefined) return fail('bad_request');
     if (batch.origin.streamId !== id) return fail('suspended');
-    if (closedStream(origin)) return fail('stream_closed', { ackSeq: origin.hw, streamId: id });
+    if (closedStream(origin)) return over(id, origin);
     return limit('events') ?? accept(id, origin, batch.events, true);
   };
 
@@ -450,7 +457,7 @@ export const createFakeEdge = ({ durationMs = 60 * 60_000 }: { durationMs?: numb
           const stream = streams.get(request.streamId);
           if (stream === undefined) return fail('bad_request');
           if (stream.retiredAt !== undefined) {
-            return fail('stream_closed', { ackSeq: stream.hw, streamId: request.streamId });
+            return over(request.streamId, stream);
           }
           if (request.streamId !== active) return fail('superseded');
           const limited = limit('submit');
@@ -483,15 +490,17 @@ export const createFakeEdge = ({ durationMs = 60 * 60_000 }: { durationMs?: numb
     start(): SessionStartAnswer {
       calls.push({ route: 'start', at: now() });
       enter(false);
-      if (finished()) return { state: 'submitted', receipt: RECEIPT };
+      if (finished()) return { state: 'submitted', sessionId: SESSION_ID, receipt: RECEIPT };
       tokens += 1;
       const fresh = `fakeSessionHead.fakeSessionBody.fakeSessionSig${tokens}`;
       if (suspended()) {
-        if (tailClosed()) return { state: 'suspended_awaiting_reschedule', tail: null };
+        const state = 'suspended_awaiting_reschedule';
+        if (tailClosed()) return { state, sessionId: SESSION_ID, tail: null };
         tailTokens.push(fresh);
         if (tailTokens.length > 2) tailTokens.shift();
         return {
-          state: 'suspended_awaiting_reschedule',
+          state,
+          sessionId: SESSION_ID,
           tail: { sessionToken: fresh, expiresAt: iso(tailWindowEnd), ...withKey() },
         };
       }

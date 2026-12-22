@@ -54,6 +54,7 @@ import {
   NOTICE,
   NOTICE_ID,
   RECEIPT,
+  SESSION_ID,
   SESSION_TOKEN,
   SHA,
   STREAM_ID,
@@ -344,7 +345,22 @@ describe('failures', () => {
       ackSeq: 4,
       streamId: STREAM_ID,
     });
+    // W2-16: with the refused ones among what it has, checked as an ack's.
+    const closed = { error: 'stream_closed', ackSeq: 4, streamId: STREAM_ID };
+    answer = () => json(409, { ...closed, refusedSeqs: [2, 4] });
+    expect(await api.events(SESSION_TOKEN, { streamId: STREAM_ID, events: [] })).toEqual({
+      ok: false,
+      code: 'stream_closed',
+      status: 409,
+      ackSeq: 4,
+      streamId: STREAM_ID,
+      refusedSeqs: [2, 4],
+    });
     for (const body of [
+      { ...closed, refusedSeqs: [5] },
+      { ...closed, refusedSeqs: [2, 2] },
+      { ...closed, refusedSeqs: 'x' },
+      { ...closed, refusedSeqs: null },
       { error: 'stream_closed' },
       { error: 'stream_closed', ackSeq: 4 },
       { error: 'stream_closed', streamId: STREAM_ID },
@@ -656,16 +672,22 @@ describe('M3a: suspended answers, the buffer key and the fields the app now need
       { sessionToken: SESSION_TOKEN, expiresAt },
       { sessionToken: SESSION_TOKEN, expiresAt, bufferKey: BUFFER_KEY },
     ]) {
-      const body = { state, tail };
+      const body = { state, sessionId: SESSION_ID, tail };
       expect(SessionStartRes.safeParse(body).success).toBe(true);
       answer = () => json(200, body);
       expect(await api.start(LOBBY_TOKEN, START)).toEqual({ ok: true, value: body });
     }
     for (const body of [
-      { state },
-      { state, tail: {} },
-      { state, tail: { sessionToken: 'x', expiresAt } },
-      { state, tail: { sessionToken: SESSION_TOKEN, expiresAt, bufferKey: 'short' } },
+      { state, sessionId: SESSION_ID },
+      { state, tail: null },
+      { state, sessionId: 'x', tail: null },
+      { state, sessionId: SESSION_ID, tail: {} },
+      { state, sessionId: SESSION_ID, tail: { sessionToken: 'x', expiresAt } },
+      {
+        state,
+        sessionId: SESSION_ID,
+        tail: { sessionToken: SESSION_TOKEN, expiresAt, bufferKey: 'short' },
+      },
       { sessionToken: SESSION_TOKEN, expiresAt, view: suspendedViewAt(NOW) },
     ]) {
       expect(SessionStartRes.safeParse(body).success, JSON.stringify(body)).toBe(false);
@@ -694,8 +716,12 @@ describe('M3a: suspended answers, the buffer key and the fields the app now need
   it('a start is exactly one of its three shapes', () => {
     const expiresAt = '2026-10-19T12:00:00.000Z';
     const live = { sessionToken: SESSION_TOKEN, expiresAt, view: viewAt(NOW) };
-    const finished = { state: 'submitted', receipt: RECEIPT };
-    const suspended = { state: 'suspended_awaiting_reschedule', tail: null };
+    const finished = { state: 'submitted', sessionId: SESSION_ID, receipt: RECEIPT };
+    const suspended = {
+      state: 'suspended_awaiting_reschedule',
+      sessionId: SESSION_ID,
+      tail: null,
+    };
     const grant = { sessionToken: SESSION_TOKEN, expiresAt };
     for (const good of [live, finished, suspended, { ...suspended, tail: grant }])
       expect(isSessionStartRes(good), JSON.stringify(good)).toBe(true);
@@ -925,12 +951,18 @@ describe('hand checks agree with the zod contracts', () => {
       SessionStartRes,
       [
         { sessionToken: SESSION_TOKEN, expiresAt: '2026-10-19T12:00:00.000Z', view },
-        { state: 'submitted', receipt: RECEIPT },
+        { state: 'submitted', sessionId: SESSION_ID, receipt: RECEIPT },
       ],
       [
         { sessionToken: SESSION_TOKEN, expiresAt: '2026-10-19T12:00:00.000Z' },
-        { state: 'submitted', receipt: { receiptRef: 'abc', submittedAt: RECEIPT.submittedAt } },
-        { state: 'in_progress', receipt: RECEIPT },
+        { state: 'submitted', receipt: RECEIPT },
+        { state: 'submitted', sessionId: 'x', receipt: RECEIPT },
+        {
+          state: 'submitted',
+          sessionId: SESSION_ID,
+          receipt: { receiptRef: 'abc', submittedAt: RECEIPT.submittedAt },
+        },
+        { state: 'in_progress', sessionId: SESSION_ID, receipt: RECEIPT },
       ],
     ],
     [
@@ -978,7 +1010,7 @@ describe('hand checks agree with the zod contracts', () => {
       SessionStartResV2,
       [
         { sessionToken: SESSION_TOKEN, expiresAt: '2026-10-19T12:00:00.000Z', view: viewV2 },
-        { state: 'submitted', receipt: RECEIPT },
+        { state: 'submitted', sessionId: SESSION_ID, receipt: RECEIPT },
       ],
       [
         { sessionToken: SESSION_TOKEN, expiresAt: '2026-10-19T12:00:00.000Z' },

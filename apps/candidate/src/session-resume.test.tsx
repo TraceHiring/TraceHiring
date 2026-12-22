@@ -12,6 +12,7 @@ import {
   buttonByText,
   click,
   h1Text,
+  loadedBy,
   mockFetch,
   mount,
   settle,
@@ -56,6 +57,9 @@ const bootFromStorage = (): Boot => ({ ...readBoot(), origin: ORIGIN });
 let app: Mounted | undefined;
 
 beforeEach(() => {
+  // A reload of the app's own page, with no trace of a link (FX-1, F-M3a-8).
+  history.replaceState(null, '', '/i');
+  loadedBy('reload');
   sessionStorage.clear();
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
 });

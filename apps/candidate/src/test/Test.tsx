@@ -31,7 +31,7 @@ import type { Attached, Recover, StreamTail } from '../buffer/types';
 import { COPY } from '../copy';
 import { log } from '../log';
 import type { SessionBuffers } from '../session-buffers';
-import { updateSession } from '../session-store';
+import { addLost, clearLost, updateSession } from '../session-store';
 import { ErrorSummary, Status, StepHeading, ui } from '../ui';
 import { remainingMs } from './clock';
 import { DEFAULT_MAX_CHARS, ItemPane, type Missing } from './ItemPane';
@@ -382,6 +382,7 @@ export function Test({
         buffer: (sessionId) => buffers.open(sessionToken, sessionId),
         memory: stream === null ? [] : [tailOf(stream)],
         mayRun,
+        onLost: (count) => addLost(sessionToken, count),
       });
     };
     let out = await again(attached);
@@ -404,8 +405,9 @@ export function Test({
     switch (out.kind) {
       case 'live':
         log.info('candidate.recovered', { refused: lost });
-        // W2-18: what the candidate confirmed is not what the edge has. They look at it and confirm again.
-        if (lost > 0) confirmed.current = false;
+        // W2-18: what the candidate confirmed is not what the edge has, by this recovery or on the live stream since
+        // then. They look at it and confirm again.
+        if (unsaved.current > 0) confirmed.current = false;
         updateSession(sessionToken, out.view);
         if (lost > 0) setNotRestored(true);
         handsOver.current = 'signals';
@@ -440,6 +442,13 @@ export function Test({
     const mono = contact.current?.mono ?? -Infinity;
     if (info.ackedMono !== null) noteContact(Math.max(mono, info.ackedMono));
     armPause();
+  });
+
+  /** The edge did not keep these edits (FX-8). The question may be off the screen by now, so the page says it. */
+  const editsLost = useEffectEvent((count: number) => {
+    unsaved.current += count;
+    addLost(sessionToken, count);
+    setNotRestored(true);
   });
 
   /** A new view on a new stream (R5-66 b): the server's answers, states and deadlines replace the screen's. */
@@ -550,6 +559,7 @@ export function Test({
           if ('text' in value) setTexts((t) => ({ ...t, [item]: value.text }));
           else setChoices((c) => ({ ...c, [item]: value.choice }));
         },
+        lost: (count) => editsLost(count),
         ack: (info) => acked(info),
         end: (reason) => streamEnded(reason),
       },
@@ -679,9 +689,26 @@ export function Test({
     const run = submitRun.current;
     /** The screen is gone, or recovery took over (it decides what happens to this submit). */
     const isOver = () => !alive.current || done.current || submitRun.current !== run;
+    const timeIsLeft = () => {
+      const { deadlineAtMs, offsetMs: offset } = clockRef.current;
+      return remainingMs(deadlineAtMs, offset, Date.now()) > 0;
+    };
+    const backToWork = () => {
+      submitting.current = null;
+      setPhase('working');
+      // The clock may have reached zero meanwhile and got time back with the last answer: its next zero submits again.
+      setTimeUp(false);
+    };
+    /** SR-8: time ran out while a manual submit was in flight: keep the answers locked and keep trying. */
+    const goOnByItself = () => {
+      auto = true;
+      submitting.current = 'auto';
+      setPhase('timeup');
+    };
     confirmed.current = false;
     if (!automatic) {
       unsaved.current = 0;
+      clearLost(sessionToken);
       setNotRestored(false);
     }
     setError(null);
@@ -696,6 +723,11 @@ export function Test({
       const flushed = await outbox.flush();
       if (isOver()) return;
       if (flushed) {
+        // W2-18: edits were lost since the candidate confirmed, perhaps in the batch this flush just sent (FX-8).
+        if (!auto && unsaved.current > 0) {
+          if (timeIsLeft()) return backToWork();
+          goOnByItself();
+        }
         signalsRef.current?.markSubmitting();
         const res = await api.submit(sessionToken, {
           streamId: outbox.streamId,
@@ -718,17 +750,12 @@ export function Test({
         return;
       }
       if (!auto) {
-        const { deadlineAtMs, offsetMs: offset } = clockRef.current;
-        if (remainingMs(deadlineAtMs, offset, Date.now()) > 0) {
-          submitting.current = null;
-          setPhase('working');
+        if (timeIsLeft()) {
+          backToWork();
           setError(COPY.test.submitOffline);
           return;
         }
-        // SR-8: time ran out while this manual submit was in flight: keep the answers locked and keep trying.
-        auto = true;
-        submitting.current = 'auto';
-        setPhase('timeup');
+        goOnByItself();
       }
       await sleep(SUBMIT_RETRY_MS);
       if (isOver()) return;

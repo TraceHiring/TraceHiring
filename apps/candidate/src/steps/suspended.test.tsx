@@ -3,6 +3,7 @@
 // the "on hold" screen and no outcome words, the tail of an earlier page carried first through a reload and through a
 // login with a tail grant, no token after the window, and the stored session never overwritten by a suspended view.
 import type { ClientEvent } from '@trace/shared/contracts/candidate';
+import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import type { Boot } from '../boot';
@@ -183,6 +184,75 @@ describe('the "on hold" screen', { timeout: 20_000 }, () => {
     expect(edge.routes()).toEqual(['start']);
     expect(edge.texts.get(2)).toBeUndefined();
     expect(sessionStorage.getItem(SESSION_KEY)).toBeNull();
+    // FX-6: the edit this device still holds never arrived. It stays here, and the page says so.
+    expect(container.textContent).toContain(COPY.unsaved);
+    expect(device.events(SESSION_ID)).toEqual(TAIL);
+  });
+
+  it('FX-6: a login after the window on a device with nothing kept claims no loss', async () => {
+    device.stores.clear();
+    vi.setSystemTime(T0 + 60 * MIN);
+    const { container } = await run(boot());
+    await login(container);
+    await onHold(container);
+    expect(container.textContent).not.toContain(COPY.unsaved);
+  });
+
+  it('FX-6: a login on a finished session says what this device still held, then empties it', async () => {
+    const [stream] = [...edge.streams.keys()];
+    await edge.api.submit(SESSION_TOKEN, { streamId: stream ?? '', finalSeq: 0 });
+    for (const says of [true, false]) {
+      const { container } = await run(boot());
+      await login(container);
+      await waitFor(() => h1Text(container) === COPY.submitted.title, 'the receipt');
+      expect(container.textContent?.includes(COPY.unsaved)).toBe(says);
+      expect(device.stores.has(SESSION_ID)).toBe(false);
+      expect(device.log.at(-1)).toBe('wipe');
+      await app?.unmount();
+    }
+    app = undefined;
+  });
+
+  it('FX-6: a store that fails once is asked again before the receipt empties it', async () => {
+    const [stream] = [...edge.streams.keys()];
+    await edge.api.submit(SESSION_TOKEN, { streamId: stream ?? '', finalSeq: 0 });
+    const { openBuffer } = device;
+    let fails = 1;
+    device.openBuffer = (d) => {
+      const buffer = openBuffer(d);
+      const lockedEdits = () => (fails-- > 0 ? Promise.resolve(null) : buffer.lockedEdits());
+      return { ...buffer, lockedEdits };
+    };
+    const { container } = await run(boot());
+    await login(container);
+    await waitFor(() => h1Text(container) === COPY.submitted.title, 'the receipt');
+    expect(container.textContent).toContain(COPY.unsaved);
+    expect(device.stores.has(SESSION_ID)).toBe(false);
+  });
+
+  it('FX-6: a store that never answers holds the screen back for 10 s, no longer', async () => {
+    vi.useFakeTimers({
+      // The limit is measured with performance.now, so that clock moves with the timers.
+      toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'],
+      now: T0 + 60 * MIN,
+      shouldAdvanceTime: true,
+    });
+    const { openBuffer } = device;
+    let asked = false;
+    const lockedEdits = () => {
+      asked = true;
+      return new Promise<never>(() => {});
+    };
+    device.openBuffer = (d) => ({ ...openBuffer(d), lockedEdits });
+    const { container } = await run(boot());
+    await login(container);
+    // The 10 s run from the question to the store, which a slow machine reaches late.
+    await waitFor(() => asked, 'the store asked');
+    await act(() => vi.advanceTimersByTimeAsync(8_000));
+    expect(h1Text(container)).toBe(COPY.rules.title);
+    await act(() => vi.advanceTimersByTimeAsync(2_500));
+    await onHold(container);
+    expect(container.textContent).not.toContain(COPY.unsaved);
   });
 
   it('says so when some of the latest changes could not be saved, and only then', async () => {

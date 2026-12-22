@@ -97,6 +97,40 @@ const firstBatch = (events: readonly ClientEvent[], max: number, envelope: numbe
   return out;
 };
 
+/**
+ * Asks a store that may be slow or failing until it answers, for `time.left` ms in all, which it uses up. Null when it
+ * did not, or when `mayRun` ends it.
+ */
+const readInTime = async <T>(
+  ask: () => Promise<T | null>,
+  time: { left: number },
+  mayRun: () => boolean,
+): Promise<T | null> => {
+  let pause: number = CARRY.readAgainMs.first;
+  while (time.left > 0 && mayRun()) {
+    const began = performance.now();
+    const got = await within(ask(), time.left);
+    if (got !== null) return got;
+    await wait(Math.max(0, Math.min(pause, time.left - (performance.now() - began))));
+    time.left -= performance.now() - began;
+    pause = Math.min(pause * 2, CARRY.readAgainMs.most);
+  }
+  return null;
+};
+
+/**
+ * How many edits this device holds that nobody can deliver any more, or 0 when its store cannot be read in time: no
+ * screen waits longer for them (W2-16.3).
+ */
+export const heldEdits = async (
+  buffer: Pick<SessionBuffer, 'lockedEdits'>,
+  mayRun: () => boolean,
+): Promise<number> => {
+  const count = await readInTime(() => buffer.lockedEdits(), { left: CARRY.readMs }, mayRun);
+  if (count === null && mayRun()) log.warn('candidate.held_unread');
+  return count ?? 0;
+};
+
 export const recover: Recover = async (deps) => {
   const { api, sessionToken, mayRun } = deps;
   /** What is left to carry, kept here too: the device may stop storing half-way. */
@@ -105,6 +139,10 @@ export const recover: Recover = async (deps) => {
   const settled = new Map<string, number>();
   /** Answer edits that will not be in the view. Each is counted when it is settled or replaced, so once. */
   let refused = 0;
+  const lose = (count: number) => {
+    refused += count;
+    if (count > 0) deps.onLost?.(count);
+  };
   let told = false;
   let lastSentAt = -Infinity;
   let failures = 0;
@@ -127,7 +165,7 @@ export const recover: Recover = async (deps) => {
       if (isEdit(e)) count += 1;
       return { seq: e.seq, t: e.t, kind: 'heartbeat' };
     });
-    refused += count;
+    lose(count);
     log.warn('candidate.carry_dropped', { why: 'invalid', count });
   };
 
@@ -205,7 +243,7 @@ export const recover: Recover = async (deps) => {
         if (ackSeq >= first.seq) {
           failures = 0;
           odd = 0;
-          refused += refusedSeqs.length;
+          lose(refusedSeqs.length);
           settled.set(streamId, ackSeq);
           await keep(left(tail));
           continue;
@@ -237,7 +275,9 @@ export const recover: Recover = async (deps) => {
         return 'next';
       }
       if (res.code === 'stream_closed' && res.streamId === streamId) {
-        // What the edge has of it was delivered, though the answer to that was lost.
+        // What the edge has of it was delivered, though the answer to that was lost, except what it refused.
+        const listed = new Set(res.refusedSeqs ?? []);
+        lose(events.filter((e) => isEdit(e) && listed.has(e.seq)).length);
         settled.set(streamId, Math.max(first.seq - 1, res.ackSeq ?? 0));
         await drop(tail, 'closed');
         return 'next';
@@ -260,23 +300,15 @@ export const recover: Recover = async (deps) => {
     }
   };
 
-  let readLeft: number = CARRY.readMs;
+  /** For all the reads of this recovery together. */
+  const readTime = { left: CARRY.readMs as number };
   /**
    * The stored streams, or null when they could not be read; those stay on the device for the next recovery. `again`:
    * a null is tried again while the time for it lasts.
    */
   const read = async (buffer: SessionBuffer, again: boolean): Promise<StreamTail[] | null> => {
-    let pause: number = CARRY.readAgainMs.first;
-    while (readLeft > 0 && mayRun()) {
-      const began = performance.now();
-      const tails = await within(buffer.stored(), readLeft);
-      if (tails !== null || !again) return tails;
-      const rest = Math.max(0, Math.min(pause, readLeft - (performance.now() - began)));
-      await wait(rest);
-      readLeft -= performance.now() - began;
-      pause = Math.min(pause * 2, CARRY.readAgainMs.most);
-    }
-    return null;
+    if (again) return readInTime(() => buffer.stored(), readTime, mayRun);
+    return readTime.left > 0 && mayRun() ? within(buffer.stored(), readTime.left) : null;
   };
 
   let given = deps.attached;
@@ -289,12 +321,13 @@ export const recover: Recover = async (deps) => {
     const buffer = deps.buffer(view.sessionId);
     const isSuspended = isSuspendedView(view);
     // A session that is over or past its window answers without its key: what it cannot open here is lost.
-    const locked = async () =>
-      bufferKey === undefined ? ((await within(buffer.lockedEdits(), CARRY.readMs)) ?? 0) : 0;
+    const locked = async () => (bufferKey === undefined ? heldEdits(buffer, mayRun) : 0);
     if (!isSuspended && view.receipt !== undefined) {
       // Nothing more is taken: what this device still holds without an answer from the edge counts as lost.
       const held = merge((await read(buffer, false)) ?? [], work).map(left);
-      refused += held.flatMap((tail) => tail.events.filter(isEdit)).length + (await locked());
+      const sealed = await locked();
+      if (!mayRun()) return end('network'); // nobody would be told: the store stays for the next page
+      lose(held.flatMap((tail) => tail.events.filter(isEdit)).length + sealed);
       await buffer.wipe();
       return { kind: 'receipt', receipt: view.receipt, refused };
     }
@@ -320,7 +353,7 @@ export const recover: Recover = async (deps) => {
     const active = isSuspended ? null : view.streamId;
     const drop = async (tail: StreamTail, why: string) => {
       const { streamId, events } = left(tail);
-      refused += events.filter(isEdit).length;
+      lose(events.filter(isEdit).length);
       settled.set(streamId, Infinity);
       log.warn('candidate.carry_dropped', { why, count: events.length });
       await buffer.dropStream(streamId);

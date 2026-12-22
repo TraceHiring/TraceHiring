@@ -5,12 +5,17 @@
 // sent, as D1 would have sent it. The stored shapes below are written by hand from D1's and M2's session-core.ts
 // (55af7b3, 861bbf4), so a change of today's types cannot change them. Synthetic data only.
 import { SessionMirrorMessage, SessionViewV2 } from '@trace/shared/contracts/candidate';
-import { chainGenesis, verifyChain, verifyEventLines } from '@trace/shared/session-chain';
+import {
+  chainGenesis,
+  eventLeaf,
+  verifyChain,
+  verifyEventLines,
+} from '@trace/shared/session-chain';
 import { describe, expect, it } from 'vitest';
 import { sha256Hex } from './encoding.js';
-import { objectText } from './edge.test-helpers.js';
+import { LEAF_KEY, objectText } from './edge.test-helpers.js';
 import { evidenceKeys, GRACE_MS } from './session-core.js';
-import { receiptRefOf } from './session-evidence.js';
+import { receiptRefOf, type StoredEvent } from './session-evidence.js';
 import {
   AUTH,
   attachView,
@@ -136,6 +141,30 @@ describe('a running session stored before M3a (W1-13)', () => {
       expect(h.alarm.at).toBe(suspendAlarm(h.clock.ms));
     }
     for (const fields of seen) expect(fields).toEqual(seen[0]);
+  });
+
+  it('the upgrade gives the session its leaf key, once, and the leaves after it use that key (FX-5)', async () => {
+    const { h } = await seed();
+    expect(h.kv.get('leafkey')).toBeUndefined();
+    await h.core.attach({ ...AUTH, nonce: 'an-older-nonce-abcdef' });
+    expect(h.kv.get('leafkey')).toBe(LEAF_KEY);
+    // Never made again: the next requests keep the one in storage.
+    const kept = 'ab'.repeat(32);
+    h.kv.put('leafkey', kept);
+    await h.core.item(AUTH, WRITTEN);
+    expect(
+      await h.core.events(AUTH, {
+        streamId: STREAM,
+        events: [text(3, WRITTEN, 3, 0, ' new', 2_100)],
+      }),
+    ).toMatchObject({ ok: true });
+    expect(h.kv.get('leafkey')).toBe(kept);
+    const stored = h.kv.get<StoredEvent>('ev:0000000005');
+    const [batch] = [...h.kv.list<string>({ prefix: 'chain:' })].map(
+      ([, line]) => JSON.parse(line) as { leaves?: string[] },
+    );
+    if (stored === undefined) throw new Error('no event');
+    expect(batch?.leaves).toEqual([eventLeaf(stored, kept)]);
   });
 
   it('peek and canStart read a pre-M3a session and write nothing', async () => {

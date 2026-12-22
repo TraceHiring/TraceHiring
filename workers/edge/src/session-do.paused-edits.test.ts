@@ -5,6 +5,7 @@
 // heartbeats and signals are kept; edits on the fresh stream are kept; an ack delay of 20 s loses nothing; a stamp
 // below the stream's last is refused and counted (a signal or heartbeat never stored); a forward clock jump never
 // moves the deadline. Every counter here is context only (rule 3).
+import { StreamClosedBody } from '@trace/shared/contracts/candidate';
 import { describe, expect, it } from 'vitest';
 import { objectText } from './edge.test-helpers.js';
 import { evidenceKeys } from './session-core.js';
@@ -15,6 +16,8 @@ import {
   heartbeat,
   paste,
   serveCore,
+  serveHttp,
+  sessionHarness,
   SHORT,
   startCore,
   text,
@@ -206,6 +209,134 @@ describe('stream retirement (A-7)', () => {
     expect(out).toMatchObject({ ok: true, ackSeq: 5 });
     expect(out).not.toHaveProperty('refusedSeqs');
     expect(await viewText(h, WRITTEN)).toBe('abcdef');
+  });
+});
+
+// W2-16, R5-67: `ackSeq` alone would read as if everything up to it had been applied. The ack that listed a refusal may
+// have been lost with the connection, so the next answer about that stream, a 409 too, lists it again.
+describe('stream_closed lists the refused edits of the closed stream', () => {
+  /** An edit applied (1), one at a position never served, so refused (2); its ack never reached the page. */
+  const lostAck = async () => {
+    const h = await coreHarness();
+    const { view } = await startCore(h);
+    await serveCore(h, [WRITTEN]);
+    h.clock.ms += S;
+    expect(
+      await h.core.events(AUTH, {
+        streamId: view.streamId,
+        events: [text(1, WRITTEN, 0, 0, 'a', 1_000), text(2, SHORT, 0, 0, 'b', 2_000)],
+      }),
+    ).toMatchObject({ ok: true, refusedSeqs: [2] });
+    const old = view.streamId;
+    const closed = {
+      ok: false,
+      error: 'stream_closed',
+      ackSeq: 2,
+      streamId: old,
+      refusedSeqs: [2],
+    };
+    return { h, old, closed };
+  };
+  const attach = async (h: CoreHarness) => {
+    const out = await h.core.attach(AUTH);
+    if (!out.ok || out.kind !== 'live') throw new Error('attach refused');
+    return out.view.streamId;
+  };
+  const beat = { events: [heartbeat(3, 3_000)] };
+
+  it('a batch or a submit that itself ends the outage, sent on the stream it retires', async () => {
+    for (const send of [
+      (h: CoreHarness, old: string) => h.core.events(AUTH, { streamId: old, ...beat }),
+      (h: CoreHarness, old: string) => h.core.submit(AUTH, { streamId: old, finalSeq: 2 }),
+    ]) {
+      const { h, old, closed } = await lostAck();
+      h.clock.ms += 20 * MIN;
+      expect(await send(h, old)).toEqual(closed);
+      // Asked again after the attach, when another stream is active.
+      await attach(h);
+      expect(await send(h, old)).toEqual(closed);
+    }
+  });
+
+  it('a carry sent on a stream its own contact retires lists that stream, not the origin', async () => {
+    const { h, old } = await lostAck();
+    const second = await attach(h);
+    h.clock.ms += S;
+    await h.core.events(AUTH, { streamId: second, events: [text(1, SHORT, 0, 0, 'c', 1_000)] });
+    h.clock.ms += 20 * MIN;
+    expect(
+      await h.core.events(AUTH, { streamId: second, origin: { streamId: old }, ...beat }),
+    ).toEqual({ ok: false, error: 'stream_closed', ackSeq: 1, streamId: second, refusedSeqs: [1] });
+  });
+
+  it('a carry whose origin is past its window, refusals of an earlier carry included', async () => {
+    const { h, old } = await lostAck();
+    h.clock.ms += 20 * MIN;
+    const fresh = await attach(h);
+    const carry = (seq: number) =>
+      h.core.events(AUTH, {
+        streamId: fresh,
+        origin: { streamId: old },
+        events: [text(seq, SHORT, 0, 0, 'd', seq * 1_000)],
+      });
+    expect(await carry(3)).toMatchObject({ ok: true, refusedSeqs: [3] });
+    for (let seq = 1; seq <= 10; seq += 1) {
+      h.clock.ms += 100 * S;
+      await h.core.events(AUTH, { streamId: fresh, events: [heartbeat(seq)] });
+    }
+    expect(await carry(4)).toEqual({
+      ok: false,
+      error: 'stream_closed',
+      ackSeq: 3,
+      streamId: old,
+      refusedSeqs: [2, 3],
+    });
+  });
+
+  it('the same on a suspended session, for a stream whose window closed before it', async () => {
+    const { h, old, closed } = await lostAck();
+    h.clock.ms += 5 * MIN;
+    const fresh = await attach(h);
+    for (let seq = 1; seq <= 10; seq += 1) {
+      h.clock.ms += 100 * S;
+      await h.core.events(AUTH, { streamId: fresh, events: [heartbeat(seq)] });
+    }
+    h.clock.ms += 31 * MIN;
+    expect(
+      await h.core.events(AUTH, { streamId: old, origin: { streamId: old }, ...beat }),
+    ).toEqual(closed);
+    expect(h.kv.get<{ state: string }>('meta')?.state).toBe('suspended_awaiting_reschedule');
+  });
+
+  it('through the routes: events and submit answer the contract body, without the list when nothing was refused', async () => {
+    for (const refused of [true, false]) {
+      const h = await sessionHarness();
+      const { token, view } = await h.startSession();
+      await serveHttp(h, token, [WRITTEN]);
+      const post = (path: string, json: object) => h.request('POST', path, { token, json });
+      const { streamId } = view;
+      h.clock.ms += S;
+      const edits = [
+        text(1, WRITTEN, 0, 0, 'a'),
+        refused ? text(2, SHORT, 0, 0, 'b') : text(2, WRITTEN, 1, 0, 'b'),
+      ];
+      expect((await post('/v1/session/events', { streamId, events: edits })).status).toBe(200);
+      h.clock.ms += 20 * MIN;
+      for (const res of [
+        await post('/v1/session/events', { streamId, ...beat }),
+        await post('/v1/session/submit', { streamId, finalSeq: 2 }),
+      ]) {
+        expect(res.status).toBe(409);
+        const body: unknown = await res.json();
+        expect(body).toEqual({
+          error: 'stream_closed',
+          ackSeq: 2,
+          streamId,
+          ...(refused ? { refusedSeqs: [2] } : {}),
+        });
+        expect(StreamClosedBody.safeParse(body).success).toBe(true);
+      }
+    }
   });
 });
 

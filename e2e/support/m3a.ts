@@ -171,11 +171,13 @@ export class M3aRun {
   /**
    * `user`: the key of the spec's own recruiter in scripts/e2e-local.mjs USERS. The run has its own request context, so
    * it can be opened in `beforeAll` and used by every test of the file (a fixture cannot); `close` it in `afterAll`.
+   * `publish`: how the test is made, for a spec that needs another kind than a plain one.
    */
   static async open(
     user: `M3A_${string}` | `M3B_${string}`,
     name: string,
     shape: TestShape,
+    publish: typeof createPublishedTest = createPublishedTest,
   ): Promise<M3aRun> {
     const api = env('E2E_API_URL');
     const request = await playwright.newContext();
@@ -192,7 +194,7 @@ export class M3aRun {
       password: env('E2E_USER_PASSWORD'),
     });
     const ctx: RecruiterCtx = { api, orgId: env('E2E_ORG_ID'), jwt };
-    const published = await createPublishedTest(request, ctx, name, shape);
+    const published = await publish(request, ctx, name, shape);
     const outbox = outboxReader(request, { api, orgId: ctx.orgId, jwt });
     return new M3aRun(request, ctx, published, shape.mcq + shape.written, outbox);
   }

@@ -6,8 +6,9 @@
 // before the carry, so the rest can only have come from the device.
 //
 // Variant B, suspended inside the tail window. No R2 file holds the text of a suspended session, by design. Proven
-// instead: `chain.ndjson` has one leaf per stored event, the hash of the whole event. The spec makes the leaf of every
-// edit the page sent and finds it in the chain; a refused edit has another leaf. The edits found, in chain order, must
+// instead: `chain.ndjson` has one leaf per stored event, the hash of the whole event, salted for an answer with a secret
+// of the session's object (FX-5), which the spec reads there. The spec makes the leaf of every edit the page sent and
+// finds it in the chain; a refused edit has another leaf, and without the secret no leaf can be made. The edits found, in chain order, must
 // make the typed text: before the return only the part typed online, afterwards all of it. `suspend.json`, the chain
 // head and the `sessions` row have to agree with that chain.
 //
@@ -43,6 +44,7 @@ import {
   type AppliedEvent,
 } from '../support/m3a-devices.js';
 import { MCQ_OPTIONS } from '../support/recruiter.js';
+import { leafKeyOf } from '../support/session-object.js';
 
 test.skip(process.env['E2E_LOCAL'] !== '1', 'set E2E_LOCAL=1 (scripts/e2e-local.mjs) to run');
 
@@ -212,15 +214,25 @@ const answerChoice = async (ui: CandidateUi): Promise<void> => {
 
 // ---- the chain -------------------------------------------------------------------------------------------------
 
-/** §3.5: the leaf of an applied answer edit: flat, keys sorted, the serve nonce as its hash. */
-const leafOf = ({ n = '', ...event }: AppliedEvent, gseq: number, at: string): string => {
-  const fields = { ...event, gseq, tServer: at, nSha256: sha256Hex(n) };
+/** §3.5, FX-5: the leaf of an applied answer edit: flat, keys sorted, the serve nonce as its hash, salted. */
+const leafOf = (
+  { n = '', ...event }: AppliedEvent,
+  gseq: number,
+  at: string,
+  leafKey: string,
+): string => {
+  const salt = sha256Hex(`${leafKey}\n${gseq}`);
+  const fields = { ...event, gseq, tServer: at, nSha256: sha256Hex(n), salt };
   const sorted = Object.entries(fields).sort(([a], [b]) => (a < b ? -1 : 1));
   return sha256Hex(JSON.stringify(Object.fromEntries(sorted)));
 };
 
 /** The written answer from the edits the chain attests as applied, in the order the server stored them. */
-const attestedText = (lines: readonly ChainLine[], uis: readonly CandidateUi[]): string => {
+const attestedText = (
+  lines: readonly ChainLine[],
+  uis: readonly CandidateUi[],
+  leafKey: string,
+): string => {
   const sent = appliedEdits(uis, WRITTEN);
   let text = '';
   for (const line of lines) {
@@ -232,7 +244,7 @@ const attestedText = (lines: readonly ChainLine[], uis: readonly CandidateUi[]):
     };
     leaves.forEach((leaf, k) => {
       const at = sent.findIndex(
-        (e) => e.streamId === streamId && leafOf(e, fromGseq + k, line.at) === leaf,
+        (e) => e.streamId === streamId && leafOf(e, fromGseq + k, line.at, leafKey) === leaf,
       );
       if (at < 0) return;
       for (const edit of sent.splice(at, 1)) text = applyEdit(text, edit);
@@ -307,7 +319,9 @@ const inProgress = (m3a: M3aRun) =>
     const lines = await m3a.chain(sessionId);
     expectChain(sessionId, lines, row.chain_head);
     expect(hasCarry(lines, cut)).toBe(true);
-    expect(attestedText(lines, [before, after]) === whole).toBe(true);
+    expect(attestedText(lines, [before, after], leafKeyOf(sessionId)) === whole).toBe(true);
+    // The chain alone tells nobody what was typed.
+    expect(attestedText(lines, [before, after], '0'.repeat(64))).toBe('');
   });
 
 // ---- variant B -------------------------------------------------------------------------------------------------
@@ -378,7 +392,8 @@ const suspendedInTheTailWindow = (m3a: M3aRun) =>
     const earlyLines = await m3a.chain(sessionId);
     expectChain(sessionId, earlyLines, early.authority.chainHead);
     // Nothing typed after the network went has reached the server.
-    expect(attestedText(earlyLines, [first, second]) === online).toBe(true);
+    const leafKey = leafKeyOf(sessionId);
+    expect(attestedText(earlyLines, [first, second], leafKey) === online).toBe(true);
     expect(early.authority.tails.some((t) => t.streamId === cut)).toBe(false);
 
     const back = await m3a.candidate(await firstPage(device));
@@ -418,7 +433,7 @@ const suspendedInTheTailWindow = (m3a: M3aRun) =>
     expect(lastGseq(lines)).toBe(late.authority.lastEventSeq);
     expect(late.authority.lastEventSeq).toBeGreaterThan(early.authority.lastEventSeq);
     expect(hasCarry(lines, cut)).toBe(true);
-    expect(attestedText(lines, [first, second, back]) === typed).toBe(true);
+    expect(attestedText(lines, [first, second, back], leafKey) === typed).toBe(true);
 
     const row = await waitSessionRow(
       sessionId,

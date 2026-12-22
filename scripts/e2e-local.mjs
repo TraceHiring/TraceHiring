@@ -225,14 +225,20 @@ export const USERS = Object.freeze(
       name: 'E2E bulk recruiter',
     },
     // M3a BUILD 4: one recruiter per spec file, so the files can run at the same time.
-    ...['power-cut', 'second-device', 'deadline', 'links', 'chaos-network', 'chaos-postgres'].map(
-      (spec) => ({
-        key: `M3A_${spec.replace('-', '_').toUpperCase()}`,
-        email: `e2e-m3a-${spec}@example.test`,
-        roles: 'recruiter',
-        name: `E2E M3a ${spec} recruiter`,
-      }),
-    ),
+    ...[
+      'power-cut',
+      'second-device',
+      'deadline',
+      'links',
+      'section-end',
+      'chaos-network',
+      'chaos-postgres',
+    ].map((spec) => ({
+      key: `M3A_${spec.replace('-', '_').toUpperCase()}`,
+      email: `e2e-m3a-${spec}@example.test`,
+      roles: 'recruiter',
+      name: `E2E M3a ${spec} recruiter`,
+    })),
     // M3b: the same, one per spec file.
     {
       key: 'M3B_AXE',
@@ -982,7 +988,14 @@ export async function main(options) {
         [path.join(root, PLAYWRIGHT_CLI), ...run_.args],
         {
           cwd: path.join(root, 'e2e'),
-          env: { ...E2E_ENV, ...local.playwrightEnv, ...CHAOS_ENV_OFF, ...run_.env },
+          // The objects' files only: a spec reads what no other place holds (e2e/support/session-object.ts).
+          env: {
+            ...E2E_ENV,
+            ...local.playwrightEnv,
+            E2E_OBJECTS_DIR: path.join(stateDir, 'v3', 'do'),
+            ...CHAOS_ENV_OFF,
+            ...run_.env,
+          },
         },
       );
       phases.playwright_ms = now() - tp;

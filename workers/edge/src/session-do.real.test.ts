@@ -207,4 +207,17 @@ describe('SessionDO (real class, SQLite-backed storage, local R2 and queue)', ()
     expect(started.ok).toBe(true);
     expect(await stub.peek()).toEqual({ live: true });
   });
+
+  it('each session draws its own leaf key of 32 random bytes and keeps it in its storage (FX-5)', async () => {
+    const sha256 = await installRealPackage();
+    const keyOf = async () => {
+      const stub = sessionStub();
+      const out = await stub.start(startInput(sha256, { sessionId: crypto.randomUUID() }));
+      expect(out.ok).toBe(true);
+      return runInDurableObject(stub, (_instance, state) => state.storage.kv.get('leafkey'));
+    };
+    const keys = [await keyOf(), await keyOf()];
+    for (const key of keys) expect(key).toMatch(/^[0-9a-f]{64}$/);
+    expect(keys[0]).not.toBe(keys[1]);
+  });
 });

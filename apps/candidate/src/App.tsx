@@ -8,7 +8,8 @@
 // M3a (specs/m3a-session-authority.md §7): every way into the test goes through recovery, which first carries what an
 // earlier page left on this device; a suspended session shows its own screen; the device's store goes at the receipt.
 // W2-17 (rule 5): a link never opens another link's session. `App` watches the address bar and gives every link a
-// flow of its own; the flow before it is unmounted, which stops its requests and timers and keeps its store.
+// flow of its own; the flow before it is unmounted, which stops its requests and timers and keeps its store. FX-4: before
+// the test a damaged link ends the flow too; from the test on it only leaves the address bar.
 import type { Receipt, SessionStartAnswer } from '@trace/shared/contracts/candidate';
 import {
   lazy,
@@ -25,15 +26,23 @@ import { createApi, isOffline } from './api';
 import styles from './App.module.css';
 import { attachTimed, RECOVER_AGAIN_MS } from './attach';
 import { EMPTY_BOOT, linkHashOf, takeLink, type Boot } from './boot';
+import { heldEdits } from './buffer/recover';
 import type { Attached } from './buffer/types';
 import { COPY } from './copy';
-import { initialState, offsetOf, reducer, type UnavailableWhy } from './flow';
+import { initialState, offsetOf, reducer, type Step, type UnavailableWhy } from './flow';
 import { log } from './log';
 import { RescheduledStep, RescheduleStep } from './reschedule/RescheduleStep';
 import { ScheduleStep } from './schedule/ScheduleStep';
 import { createSessionBuffers } from './session-buffers';
 import { SESSION_DEPS, type SessionDeps } from './session-deps';
-import { clearSession, loadSession, saveSession, updateSession } from './session-store';
+import {
+  addLost,
+  clearSession,
+  loadSession,
+  lostOf,
+  saveSession,
+  updateSession,
+} from './session-store';
 import { AgeStep } from './steps/AgeStep';
 import { dropConsent, proofFromConsent, proofFromLobby, type ConsentProof } from './media/consent';
 import { ConsentStep } from './steps/ConsentStep';
@@ -56,6 +65,32 @@ const RATE_LIMIT_MAX_WAIT_SECONDS = 60;
 const PhotoStep = lazy(() => import('./photo/PhotoStep'));
 const Test = lazy(() => import('./test/Test'));
 
+/**
+ * What a damaged link that arrives does to the running flow (FX-4): it ends it, it waits until the session that is being
+ * opened is on the screen or gone, or it does nothing.
+ */
+type OnDamaged = 'end' | 'wait' | 'nothing';
+
+/** By the step on the screen; null: whoever is opening something has said it. */
+const onDamagedIn = (step: Step): OnDamaged | null => {
+  switch (step.name) {
+    case 'test':
+    case 'submitted':
+    case 'suspended':
+    case 'blocked':
+      // Nothing can be started or changed from the screens after the test, and a candidate may still need the receipt
+      // (W2-17). A blocked candidate stays blocked (rule 9).
+      return 'nothing';
+    case 'resolving':
+      return step.restoring === true ? 'wait' : null;
+    case 'error':
+      // Also when the page could try a stored session again: nobody knows whose link it was.
+      return step.why === 'superseded' ? 'nothing' : 'end';
+    default:
+      return 'end';
+  }
+};
+
 interface AppProps {
   boot?: Boot;
   /** The encrypted buffer and recovery (M3a); tests pass fakes. */
@@ -73,10 +108,38 @@ export function App({ boot = EMPTY_BOOT, deps = SESSION_DEPS }: AppProps) {
   const [gone, setGone] = useState(false);
   /** Whether the running flow has ended on a screen that sends the candidate back to their link. */
   const needsLink = useRef(false);
+  const onDamaged = useRef<OnDamaged>('end');
+  /** A damaged link came while a session was being opened. */
+  const damaged = useRef(false);
+
+  const startFlow = useCallback((link: Pick<Boot, 'linkToken' | 'badLink'>) => {
+    onDamaged.current = 'end';
+    damaged.current = false;
+    dropConsent(); // the next candidate's consent is their own (rule 5, M3b B-22)
+    setFlow((f) => ({ boot: { ...f.boot, ...link, stored: null }, run: f.run + 1 }));
+  }, []);
+  const endFlow = useCallback(() => {
+    taken.current += 1;
+    startFlow({ linkToken: null, badLink: true });
+  }, [startFlow]);
+  const onDamagedNow = useCallback(
+    (now: OnDamaged) => {
+      onDamaged.current = now;
+      if (now === 'wait') return;
+      if (damaged.current && now === 'end') endFlow();
+      damaged.current = false;
+    },
+    [endFlow],
+  );
 
   const linkArrived = useEffectEvent(async () => {
-    const { linkToken } = takeLink();
+    const { linkToken, badLink } = takeLink();
+    if (badLink) {
+      if (onDamaged.current === 'end') endFlow();
+      else damaged.current = onDamaged.current === 'wait';
+    }
     if (linkToken === null) return;
+    damaged.current = false;
     // The same link changes nothing, except where the screen asks for it.
     if (linkToken === flow.boot.linkToken && !needsLink.current) return;
     taken.current += 1;
@@ -87,9 +150,7 @@ export function App({ boot = EMPTY_BOOT, deps = SESSION_DEPS }: AppProps) {
       const same = known !== undefined && known === (await linkHashOf(linkToken));
       if (same || taken.current !== mine) return;
     }
-    const next: Boot = { ...flow.boot, linkToken, badLink: false, stored: null };
-    dropConsent(); // the next candidate's consent is their own (rule 5, M3b B-22)
-    setFlow((f) => ({ boot: next, run: f.run + 1 }));
+    startFlow({ linkToken, badLink: false });
   });
   useEffect(() => {
     const listener = () => void linkArrived();
@@ -120,7 +181,15 @@ export function App({ boot = EMPTY_BOOT, deps = SESSION_DEPS }: AppProps) {
   }, []);
 
   if (gone) return null;
-  return <Flow key={flow.run} boot={flow.boot} deps={deps} onNeedsLink={onNeedsLink} />;
+  return (
+    <Flow
+      key={flow.run}
+      boot={flow.boot}
+      deps={deps}
+      onNeedsLink={onNeedsLink}
+      onDamagedNow={onDamagedNow}
+    />
+  );
 }
 
 /** One link (or one stored session) from the first screen to the last. */
@@ -128,7 +197,11 @@ function Flow({
   boot,
   deps,
   onNeedsLink,
-}: Required<AppProps> & { onNeedsLink: (needs: boolean) => void }) {
+  onDamagedNow,
+}: Required<AppProps> & {
+  onNeedsLink: (needs: boolean) => void;
+  onDamagedNow: (now: OnDamaged) => void;
+}) {
   const [state, dispatch] = useReducer(reducer, boot, initialState);
   const api = useMemo(() => (boot.origin === null ? null : createApi(boot.origin)), [boot.origin]);
   const buffers = useMemo(
@@ -177,9 +250,11 @@ function Flow({
           memory: [],
           mayRun: () => alive.current,
           onCarrying: () => dispatch({ type: 'restoring' }),
+          onLost: (count) => addLost(sessionToken, count),
         });
+      const before = lostOf(sessionToken); // told by an earlier page, until a submit is confirmed (FX-7)
       let out = await recover(attached);
-      let lost = out.refused;
+      let lost = before + out.refused;
       // The session's clock may be running: it starts again by itself, never by a click.
       while (alive.current && out.kind === 'end' && out.why === 'network') {
         await new Promise((resolve) => setTimeout(resolve, RECOVER_AGAIN_MS));
@@ -224,10 +299,17 @@ function Flow({
     async (answer: SessionStartAnswer, { sentAt, receivedAt, sentAtMono }: StartTimes) => {
       const hash = await hashOfLink();
       if (!alive.current) return; // another link has taken over: this answer is not for its candidate
-      if ('receipt' in answer) return toReceipt(answer.receipt);
-      if ('tail' in answer) {
-        if (answer.tail === null) return toSuspended();
-        return enter(answer.tail.sessionToken, null);
+      onDamagedNow('wait'); // the session runs or is over: what follows is no step before the test
+      if ('tail' in answer && answer.tail !== null) return enter(answer.tail.sessionToken, null);
+      if ('state' in answer) {
+        // Over for this device, without a token: what it still holds was never delivered, and the page says so (FX-6).
+        // The buffer gets no session token either, since it asks for no key.
+        const lost =
+          buffers === null
+            ? 0
+            : await heldEdits(buffers.open('', answer.sessionId), () => alive.current);
+        if (!alive.current) return;
+        return 'receipt' in answer ? toReceipt(answer.receipt, lost) : toSuspended(lost);
       }
       const { sessionToken, view, bufferKey } = answer;
       // Before anything is carried, so a reload from here on finds the session.
@@ -235,69 +317,81 @@ function Flow({
       const offsetMs = offsetOf(view.serverNow, sentAt, receivedAt);
       await enter(sessionToken, { answer: { view, bufferKey }, offsetMs, sentAtMono });
     },
-    [enter, hashOfLink, toReceipt, toSuspended],
+    [buffers, enter, hashOfLink, onDamagedNow, toReceipt, toSuspended],
   );
 
-  /** From the link (or a stored session) to the first interactive step. */
-  const open = useCallback(async () => {
-    if (api === null) return;
-    // W2-17: a damaged link opens nothing, and nor may the reload after it: whose link it was is unknown. The candidate
-    // of the session comes back with their own link and code; what the device holds stays.
-    if (boot.badLink) {
-      clearSession();
-      return dispatch({ type: 'unavailable', why: 'invalid' });
-    }
-    let stored = loadSession();
-    if (stored !== null && boot.linkToken !== null) {
-      const hash = await hashOfLink();
-      if (hash === undefined || stored.linkHash !== hash) {
-        clearSession(stored.sessionToken); // W2-17: another link's session, or one of unknown link
-        stored = null;
+  /**
+   * From the link (or a stored session) to the first interactive step. `behindError`: the error screen stays up meanwhile,
+   * and with it what a damaged link does there.
+   */
+  const open = useCallback(
+    async (behindError: boolean) => {
+      if (api === null) return;
+      // W2-17: a damaged link opens nothing, and nor may the reload after it: whose link it was is unknown. The candidate
+      // of the session comes back with their own link and code; what the device holds stays.
+      if (boot.badLink) {
+        clearSession();
+        return dispatch({ type: 'unavailable', why: 'invalid' });
       }
-      if (!alive.current) return;
-    }
-    if (stored !== null) {
-      const { sessionToken } = stored;
-      const res = await attachTimed(api, sessionToken);
-      if (!alive.current) return;
-      if (res.ok) return enter(sessionToken, res.value);
-      log.info('candidate.attach_refused', { status: res.status });
-      if (res.code === 'superseded') return dispatch({ type: 'error', why: 'superseded' });
-      if (isOffline(res) || res.status === 429)
-        return dispatch({ type: 'error', why: 'network', retry: true });
-      // The stored token no longer works (expired or invalid): forget it and use the link, if any.
-      clearSession(sessionToken);
-    }
-    if (boot.linkToken === null) return dispatch({ type: 'unavailable', why: 'no_link' });
-    const res = await api.resolve(boot.linkToken);
-    if (res.ok) return dispatch({ type: 'resolved', res: res.value });
-    if (res.code === 'invalid_link' || res.code === 'bad_request')
-      return dispatch({ type: 'unavailable', why: 'invalid' });
-    // The edge's coarse link limit (OPEN-13): wait for Retry-After (10 s when missing, at most 60 s) before "Try again".
-    if (res.code === 'rate_limited') {
-      const wait = res.retryAfterSeconds;
-      return dispatch({
-        type: 'error',
-        why: 'rate_limited',
-        retry: true,
-        waitSeconds:
-          wait !== undefined && wait >= 1
-            ? Math.min(wait, RATE_LIMIT_MAX_WAIT_SECONDS)
-            : RATE_LIMIT_WAIT_SECONDS,
-      });
-    }
-    dispatch({ type: 'error', why: isOffline(res) ? 'network' : 'generic', retry: true });
-  }, [api, boot, enter, hashOfLink]);
+      let stored = loadSession();
+      onDamagedNow(stored === null || behindError ? 'end' : 'wait');
+      if (stored !== null && boot.linkToken !== null) {
+        const hash = await hashOfLink();
+        if (hash === undefined || stored.linkHash !== hash) {
+          clearSession(stored.sessionToken); // W2-17: another link's session, or one of unknown link
+          stored = null;
+        }
+        if (!alive.current) return;
+        if (stored === null) onDamagedNow('end');
+      }
+      if (stored !== null) {
+        const { sessionToken } = stored;
+        const res = await attachTimed(api, sessionToken);
+        if (!alive.current) return;
+        if (res.ok) return enter(sessionToken, res.value);
+        log.info('candidate.attach_refused', { status: res.status });
+        if (res.code === 'superseded') return dispatch({ type: 'error', why: 'superseded' });
+        if (isOffline(res) || res.status === 429)
+          return dispatch({ type: 'error', why: 'network', retry: true });
+        // The stored token no longer works (expired or invalid): forget it and use the link, if any.
+        clearSession(sessionToken);
+        onDamagedNow('end');
+      }
+      if (boot.linkToken === null) return dispatch({ type: 'unavailable', why: 'no_link' });
+      const res = await api.resolve(boot.linkToken);
+      if (res.ok) return dispatch({ type: 'resolved', res: res.value });
+      if (res.code === 'invalid_link' || res.code === 'bad_request')
+        return dispatch({ type: 'unavailable', why: 'invalid' });
+      // The edge's coarse link limit (OPEN-13): wait for Retry-After (10 s when missing, at most 60 s) before "Try again".
+      if (res.code === 'rate_limited') {
+        const wait = res.retryAfterSeconds;
+        return dispatch({
+          type: 'error',
+          why: 'rate_limited',
+          retry: true,
+          waitSeconds:
+            wait !== undefined && wait >= 1
+              ? Math.min(wait, RATE_LIMIT_MAX_WAIT_SECONDS)
+              : RATE_LIMIT_WAIT_SECONDS,
+        });
+      }
+      dispatch({ type: 'error', why: isOffline(res) ? 'network' : 'generic', retry: true });
+    },
+    [api, boot, enter, hashOfLink, onDamagedNow],
+  );
 
-  const kickoff = useCallback(async () => {
-    if (opening.current) return;
-    opening.current = true;
-    try {
-      await open();
-    } finally {
-      opening.current = false;
-    }
-  }, [open]);
+  const kickoff = useCallback(
+    async (behindError = false) => {
+      if (opening.current) return;
+      opening.current = true;
+      try {
+        await open(behindError);
+      } finally {
+        opening.current = false;
+      }
+    },
+    [open],
+  );
 
   useEffect(() => {
     alive.current = true;
@@ -321,7 +415,7 @@ function Flow({
   // A stored session's clock may be running, so after a failure to reach the edge the app also tries by itself.
   useEffect(() => {
     if (step.name !== 'error' || step.why !== 'network' || loadSession() === null) return;
-    const timer = setTimeout(() => void kickoff(), RECOVER_AGAIN_MS);
+    const timer = setTimeout(() => void kickoff(true), RECOVER_AGAIN_MS);
     return () => clearTimeout(timer);
   }, [step, kickoff]);
 
@@ -350,7 +444,9 @@ function Flow({
       step.name === 'unavailable' ||
         (step.name === 'error' && (step.why === 'invalid' || step.why === 'step')),
     );
-  }, [onNeedsLink, step]);
+    const onDamaged = onDamagedIn(step);
+    if (onDamaged !== null) onDamagedNow(onDamaged);
+  }, [onNeedsLink, onDamagedNow, step]);
 
   const body = (() => {
     if (api === null || buffers === null) return <UnavailableStep why="config" />;

@@ -13,6 +13,8 @@ const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')
 const T0 = '2026-12-22T10:00:00.000Z';
 const T1 = '2026-12-22T10:30:00.000Z';
 const HEX = 'a'.repeat(64);
+/** A session's own leaf key (M3a FX-5). */
+const LEAF_KEY = 'c'.repeat(64);
 const NONCE = 'n'.repeat(22);
 const JWS = 'aa.bb.cc';
 const MIME = 'audio/webm;codecs=opus';
@@ -195,16 +197,25 @@ describe('events', () => {
       expect(line === null, event.kind).toBe(none);
       expect(JSON.stringify(line)).not.toContain(NONCE);
       expect(JSON.stringify(line)).not.toMatch(/accommodation|mic_unavailable/);
-      expect(eventLeaf(stored(event))).toMatch(/^[0-9a-f]{64}$/);
+      expect(eventLeaf(stored(event), LEAF_KEY)).toMatch(/^[0-9a-f]{64}$/);
       if (line !== null) expect(Candidate.EvidenceEventLineV3.parse(line)).toEqual(line);
     }
   });
   it('the leaf of a manifest and of a scratch edit covers their content', () => {
     const other = { ...manifest, chunkSha256: [HEX, 'b'.repeat(64)] };
-    expect(eventLeaf(stored(other))).not.toBe(eventLeaf(stored(manifest)));
+    expect(eventLeaf(stored(other), LEAF_KEY)).not.toBe(eventLeaf(stored(manifest), LEAF_KEY));
     const scratch = (i: string) =>
-      eventLeaf(stored({ ...at, kind: 'scratch.text', p: 0, d: 0, i }));
+      eventLeaf(stored({ ...at, kind: 'scratch.text', p: 0, d: 0, i }), LEAF_KEY);
     expect(scratch('a')).not.toBe(scratch('b'));
+  });
+  it('a leaf without a line cannot be guessed from the file: it is salted with the key of the session (P11)', () => {
+    const other = 'b'.repeat(64);
+    const edit = { ...at, kind: 'scratch.text' as const, p: 0, d: 0, i: 'a' };
+    for (const event of [manifest, edit, ...good]) {
+      const lined = evidenceLineOf(stored(event)) !== null;
+      const same = eventLeaf(stored(event), LEAF_KEY) === eventLeaf(stored(event), other);
+      expect(same, event.kind).toBe(lined);
+    }
   });
   it('the chain takes the M3b transitions with their names, and no text', () => {
     const entry = (kind: string, data: object) => ok(ChainEntry, { n: 2, kind, at: T0, data });
@@ -314,8 +325,10 @@ describe('served item, view and start answer', () => {
     const receipt = { receiptRef: 'ABCD1234', submittedAt: T1 };
     const start = Candidate.SessionStartResM3b;
     expect(ok(start, { ...grant, view })).toBe(true);
-    expect(ok(start, { state: 'submitted', receipt })).toBe(true);
-    expect(ok(start, { state: 'submitted', receipt, settle: grant })).toBe(true);
+    const over = { state: 'submitted', sessionId: id(9), receipt };
+    expect(ok(start, over)).toBe(true);
+    expect(ok(start, { ...over, settle: grant })).toBe(true);
+    expect(ok(start, { ...over, sessionId: undefined })).toBe(false); // M3a FX-6
     expect(ok(start, { state: 'withdrawn' })).toBe(true);
     expect(ok(start, { state: 'withdrawn', ...grant })).toBe(false);
     expect(ok(start, { state: 'withdrawn', receipt })).toBe(false);

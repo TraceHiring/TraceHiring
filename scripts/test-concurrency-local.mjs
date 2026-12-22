@@ -1035,8 +1035,8 @@ export const M2_SCENARIOS = Object.freeze([
 ]);
 
 // M3a (specs/m3a-session-authority.md A-18, DB-10, section 12): two consents of one invitation at once, as the candidate
-// gateway sends them (role trace_candidate under a lobby token). consents_guard locks the invitation FOR NO KEY UPDATE,
-// because the minting trigger updates that row later in the same statement. The window between the two is made wide: a
+// gateway sends them (role trace_candidate under a lobby token). consents_guard locks the invitation FOR UPDATE,
+// because the minting trigger sets a key column of that row later in the same statement. The window between the two is made wide: a
 // third session holds the test version's row, so the first insert stops in its foreign key check, after the guard and
 // before the trigger. The second starts then. With the right lock it waits in its guard, and once the first has committed
 // it finds the consent and changes nothing. With FOR SHARE it gets past its guard and waits on the first's unique key,

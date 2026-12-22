@@ -756,6 +756,7 @@ describe('main', () => {
       'M3A_SECOND_DEVICE',
       'M3A_DEADLINE',
       'M3A_LINKS',
+      'M3A_SECTION_END',
       'M3A_CHAOS_NETWORK',
       'M3A_CHAOS_POSTGRES',
       'M3B_AXE',
@@ -876,6 +877,7 @@ describe('main', () => {
       E2E_USER_PASSWORD: h.operators[0].password,
     });
     for (const u of USERS) expect(env[`E2E_${u.key}_EMAIL`]).toBe(u.email);
+    expect(env.E2E_OBJECTS_DIR).toMatch(/[\\/]v3[\\/]do$/);
     expect(env.E2E_ORG_ID).toMatch(/^[0-9a-f-]{36}$/);
     expect(Object.keys(env).sort()).toEqual(
       [
@@ -884,6 +886,7 @@ describe('main', () => {
         'E2E_SUPABASE_PUBLISHABLE_KEY',
         'E2E_DB_CONTAINER',
         'E2E_ORG_ID',
+        'E2E_OBJECTS_DIR',
         'E2E_USER_PASSWORD',
         ...USERS.map((u) => `E2E_${u.key}_EMAIL`),
         // Blanked, so an inherited value cannot turn the chaos project on (CH-SR-5).

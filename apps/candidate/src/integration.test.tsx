@@ -17,6 +17,7 @@ import {
   buttonByText,
   click,
   h1Text,
+  loadedBy,
   mockFetch,
   mount,
   typeInto,
@@ -148,6 +149,7 @@ let pages: Mounted[];
 /** Loads the page as a browser does; without a link it is a reload. */
 const load = async (link: string | null = null): Promise<HTMLElement> => {
   history.replaceState(null, '', link === null ? '/i' : `/i#${link}`);
+  loadedBy(link === null ? 'reload' : 'navigate');
   const boot: Boot = { ...readBoot(), origin: ORIGIN };
   const page = await mount(
     <StrictMode>
@@ -283,6 +285,37 @@ describe('the app with its real buffer and recovery', { timeout: 60_000 }, () =>
     expect(c.textContent).not.toContain(COPY.test.notRestored);
   });
 
+  it('(a2) what the open page lost in an outage is still told after a reload (FX-7)', async () => {
+    const { edge } = server;
+    const c = await firstPage();
+    await type(c, 'kept');
+    await tick(3 * SEC);
+    edge.offline = true;
+    await type(c, 'kept, and refused later');
+    await tick(5 * MIN);
+    // The edge cannot take that edit when it is carried.
+    edge.onCall = (k) => {
+      if (k.route !== 'events' || k.body.origin === undefined) return;
+      if (k.body.events.some((e) => e.kind === 'answer.text'))
+        edge.faults.push({ ok: false, code: 'bad_request', status: 400 });
+    };
+    edge.offline = false;
+    await until(() => box(c), 'the question again');
+    expect(box(c)?.value).toBe('kept');
+    expect(c.textContent).toContain(COPY.test.notRestored);
+    await die();
+    // No edit is left on the device to tell it.
+    expect((await records()).filter((r) => 'edit' in r && r.edit)).toEqual([]);
+    const again = await load();
+    await toWritten(again);
+    expect(again.textContent).toContain(COPY.test.notRestored);
+    await submit(again); // confirmed: told
+    await die();
+    const receipt = await load();
+    await until(() => h1Text(receipt) === COPY.submitted.title, 'the receipt');
+    expect(receipt.textContent).not.toContain(COPY.unsaved);
+  });
+
   it('(b) the page dies with unsent edits: a reload has every word, and the receipt empties the device', async () => {
     const { edge } = server;
     const c = await firstPage();
@@ -344,6 +377,41 @@ describe('the app with its real buffer and recovery', { timeout: 60_000 }, () =>
     expect(c.textContent).not.toContain(COPY.unsaved);
     await tick(0);
     expect(await records()).toEqual([]);
+  });
+
+  /** A page that dies with an edit the edge never got; the tab is gone too. */
+  const losePower = async () => {
+    const c = await firstPage();
+    server.edge.offline = true;
+    await type(c, 'typed before the power cut');
+    await tick(5 * SEC);
+    await die();
+    sessionStorage.clear();
+    server.edge.offline = false;
+  };
+
+  it('(d2) a new login past the tail window: on hold, and it says what this device still holds (FX-6)', async () => {
+    await losePower();
+    await tick(60 * MIN);
+    const c = await load(LINK_TOKEN);
+    await login(c);
+    await until(() => h1Text(c) === COPY.suspended.title, 'on hold');
+    expect(c.textContent).toContain(COPY.unsaved);
+    expect(server.edge.text()).toBe('');
+    expect((await records()).length).toBeGreaterThan(0);
+  });
+
+  it('(d3) a new login on a session finished elsewhere: the receipt says so, and the device is emptied (FX-6)', async () => {
+    const { edge } = server;
+    await losePower();
+    const streamId = edge.activeStream() ?? '';
+    await edge.api.submit(FIRST_TOKEN, { streamId, finalSeq: edge.hw(streamId) });
+    const c = await load(LINK_TOKEN);
+    await login(c);
+    await until(() => h1Text(c) === COPY.submitted.title, 'the receipt');
+    expect(c.textContent).toContain(COPY.unsaved);
+    await tick(0);
+    expect(await rows()).toEqual([]);
   });
 
   it('(e) a second tab takes over: the first one stops and deletes nothing', async () => {

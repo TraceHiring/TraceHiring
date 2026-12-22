@@ -284,6 +284,9 @@ export interface FakeSession {
 export const serveNonce = (position: number): string =>
   `serve${String(position).padStart(17, '0')}`;
 
+/** The harnesses' leaf key (FX-5). Production draws 32 random bytes (session-do.real.test.ts). */
+export const LEAF_KEY = '0f'.repeat(32);
+
 /** One SessionCore on a Map-backed KV with the shared clock, buckets and queue. */
 export const fakeSession = (parts: SessionParts): FakeSession => {
   const kv = new MapKv();
@@ -319,6 +322,7 @@ export const fakeSession = (parts: SessionParts): FakeSession => {
     now: () => parts.clock.ms,
     newId: counterIds(),
     newNonce: serveNonce,
+    newLeafKey: () => LEAF_KEY,
   });
   return { core, kv, alarm };
 };

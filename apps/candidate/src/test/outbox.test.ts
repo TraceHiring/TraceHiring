@@ -31,6 +31,7 @@ type Mode =
       retryAfterSeconds?: number;
       ackSeq?: number;
       streamId?: string;
+      refusedSeqs?: number[];
     };
 
 /** A fake edge with the SessionDO's stream rules for one written item (2) and one MCQ item (1). */
@@ -63,10 +64,7 @@ const fakeEdge = () => {
     state.once = undefined;
     if (mode.kind === 'network') return { ok: false, code: 'network', status: 0 };
     if (mode.kind === 'status') {
-      const { code, status, retryAfterSeconds, ackSeq, streamId } = mode;
-      return JSON.parse(
-        JSON.stringify({ ok: false, code, status, retryAfterSeconds, ackSeq, streamId }),
-      ) as ApiFailure;
+      return JSON.parse(JSON.stringify({ ok: false, ...mode, kind: undefined })) as ApiFailure;
     }
     // The contract the edge parses before the DO sees the batch.
     if (!EventBatchReq.safeParse(batch).success)
@@ -151,6 +149,7 @@ let outbox: Outbox;
 let seen: {
   status: string[];
   reverts: unknown[];
+  lost: number[];
   acks: number[];
   offsets: number[];
   ends: string[];
@@ -179,6 +178,7 @@ const make = (initialTexts: [number, string][] = [], over: Partial<OutboxDeps> =
   const on: OutboxEvents = {
     status: (s) => seen.status.push(s),
     revert: (item, value) => seen.reverts.push({ item, ...value }),
+    lost: (count) => seen.lost.push(count),
     ack: (info) => {
       seen.acks.push(info.ackSeq);
       seen.offsets.push(info.offsetMs);
@@ -205,7 +205,7 @@ const make = (initialTexts: [number, string][] = [], over: Partial<OutboxDeps> =
 beforeEach(() => {
   vi.useFakeTimers({ now: T0 });
   edge = fakeEdge();
-  seen = { status: [], reverts: [], acks: [], offsets: [], ends: [], ackedMono: [] };
+  seen = { status: [], reverts: [], lost: [], acks: [], offsets: [], ends: [], ackedMono: [] };
   device = fakeDevice();
 });
 afterEach(() => {
@@ -797,6 +797,114 @@ describe('M3a: the copy on the device (A-12, W2-10)', () => {
   });
 });
 
+describe('FX-8: every edit the edge refuses on the live stream is counted once', () => {
+  const run = async (o: Outbox) => {
+    const done = o.flush();
+    await vi.advanceTimersByTimeAsync(300);
+    return done;
+  };
+
+  it('those an ack lists, before the flush that waited for it is over; an applied edit and a signal are none', async () => {
+    const o = make();
+    edge.state.refuseItems.add(2);
+    o.choice(1, 'a', N1);
+    o.signal({ sig: 'tab_hidden', item: 2, ms: 4_000 });
+    typeInto(o, ['x', 'xy']);
+    const done = o.flush().then(() => seen.lost.length);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(await done).toBe(1);
+    expect(seen.lost).toEqual([2]);
+    edge.state.refuseItems.clear();
+    typeInto(o, ['kept']);
+    await run(o);
+    expect(edge.state.texts.get(2)).toBe('kept');
+    expect(seen.lost).toEqual([2]);
+  });
+
+  it('and those built on them that never left this page', async () => {
+    const o = make();
+    edge.state.refuseItems.add(2);
+    typeInto(o, ['a']);
+    const first = o.flush();
+    typeInto(o, ['ab', 'abc']);
+    o.choice(1, 'a', N1);
+    await vi.advanceTimersByTimeAsync(300);
+    await first;
+    await run(o);
+    expect(edge.state.choices.get(1)).toBe('a');
+    expect(seen.lost).toEqual([3]);
+  });
+
+  it('a batch sent again after a lost answer, or after a gap, counts them no second time', async () => {
+    const o = make();
+    edge.state.refuseItems.add(2);
+    typeInto(o, ['one']);
+    edge.state.loseAnswer = true;
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(edge.state.requests.length).toBeGreaterThan(1);
+    expect(seen.lost).toEqual([]);
+    edge.state.loseAnswer = false;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(seen.lost).toEqual([1]);
+
+    edge.state.acceptOnly = o.ackedSeq() + 1;
+    typeInto(o, ['two']);
+    o.choice(1, 'a', N1);
+    void o.flush();
+    await vi.advanceTimersByTimeAsync(300);
+    edge.state.acceptOnly = undefined;
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(edge.state.choices.get(1)).toBe('a');
+    expect(seen.lost).toEqual([1, 1]);
+  });
+
+  it('those of a batch refused whole (400), with the later ones of their items', async () => {
+    const o = make();
+    edge.state.once = { kind: 'status', code: 'bad_request', status: 400 };
+    typeInto(o, ['a', 'ab']);
+    o.signal({ sig: 'tab_hidden', item: 2, ms: 4_000 });
+    const first = o.flush();
+    typeInto(o, ['abc']);
+    o.choice(1, 'a', N1);
+    await vi.advanceTimersByTimeAsync(10);
+    void first;
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(seen.lost).toEqual([3]);
+    expect(edge.state.choices.get(1)).toBe('a');
+  });
+
+  // The ack that listed them was lost, and an outage ended the stream before they were sent again (W2-6).
+  it('those a closed stream lists that this page still waits for, and none it was told before', async () => {
+    const o = make();
+    edge.state.refuseItems.add(1);
+    o.choice(1, 'a', N1);
+    await run(o);
+    expect(seen.lost).toEqual([1]);
+    edge.state.refuseItems.clear();
+    typeInto(o, ['a', 'ab', 'abc']); // 3 to 5
+    edge.state.once = {
+      kind: 'status',
+      code: 'stream_closed',
+      status: 409,
+      ackSeq: 4,
+      streamId: STREAM,
+      refusedSeqs: [2, 4],
+    };
+    await run(o);
+    expect(seen.lost).toEqual([1, 1]);
+    expect(seen.ends).toEqual(['stream_closed']);
+    expect(o.tail().events.map((e) => e.seq)).toEqual([5]);
+  });
+
+  it('a refused batch without an edit loses nothing', async () => {
+    const o = make();
+    edge.state.once = { kind: 'status', code: 'bad_request', status: 400 };
+    o.signal({ sig: 'tab_hidden', item: 2, ms: 4_000 });
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(seen.lost).toEqual([]);
+  });
+});
+
 describe('package v2 (AT-M1-32; R5-20, R5-45, R5-59 d, R5-66 f)', () => {
   const SECTION = '44444444-4444-4444-8444-444444444444';
 
@@ -977,6 +1085,7 @@ describe('package v2 (AT-M1-32; R5-20, R5-45, R5-59 d, R5-66 f)', () => {
       on: {
         status: () => undefined,
         revert: () => undefined,
+        lost: () => undefined,
         ack: () => undefined,
         end: () => undefined,
       },

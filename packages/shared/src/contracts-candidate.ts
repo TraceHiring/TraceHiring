@@ -325,9 +325,20 @@ const isLive = (view: { state: SessionState }): boolean =>
   view.state !== 'suspended_awaiting_reschedule';
 const LIVE_VIEW_MESSAGE = 'the start of a suspended session has no view';
 
-/** The start of a suspended session (M3a §3.3): the tail grant inside the tail window, nothing after it; no view. */
+/** The start of a finished session: its receipt, no token. `sessionId` as in `SuspendedStart`. */
+const SubmittedStart = z.strictObject({
+  state: z.literal('submitted'),
+  sessionId: Uuid,
+  receipt: Receipt,
+});
+/**
+ * The start of a suspended session (M3a §3.3): the tail grant inside the tail window, nothing after it; no view.
+ * `sessionId` (FX-6): neither answer has a live view to name the session, and the app counts the edits this device
+ * still holds for it.
+ */
 const SuspendedStart = z.strictObject({
   state: z.literal('suspended_awaiting_reschedule'),
+  sessionId: Uuid,
   tail: z
     .strictObject({ sessionToken: Jws, expiresAt: Time, bufferKey: BufferKey.optional() })
     .nullable(),
@@ -341,7 +352,7 @@ export const SessionStartRes = z.union([
     view: SessionView.refine(isLive, { message: LIVE_VIEW_MESSAGE }),
     bufferKey: BufferKey.optional(),
   }),
-  z.strictObject({ state: z.literal('submitted'), receipt: Receipt }),
+  SubmittedStart,
   SuspendedStart,
 ]);
 export const SessionAttachRes = z.strictObject({
@@ -624,12 +635,23 @@ export const OutOfOrderBody = z
  * 409 `stream_closed` (M3a §3.4, W2-6): nothing was stored. `streamId` is the closed stream and `ackSeq` its high-water
  * mark. If it is the stream the request was sent on, an outage retired it: attach, then carry its tail from
  * `ackSeq + 1`. If it is a carry's origin, its carry window is over: what is left of it can no longer be delivered.
+ * `refusedSeqs`: the latest events of that stream acknowledged but refused, as an ack lists them (R5-67). The ack that
+ * said so may be lost, and `ackSeq` alone would read as if they had been applied (W2-16).
  */
-export const StreamClosedBody = z.strictObject({
-  error: z.literal('stream_closed'),
-  ackSeq: z.int().min(0),
-  streamId: Uuid,
-});
+export const StreamClosedBody = z
+  .strictObject({
+    error: z.literal('stream_closed'),
+    ackSeq: z.int().min(0),
+    streamId: Uuid,
+    refusedSeqs: z.array(Position).max(100).optional(),
+  })
+  .refine(
+    (body) =>
+      body.refusedSeqs === undefined ||
+      (new Set(body.refusedSeqs).size === body.refusedSeqs.length &&
+        body.refusedSeqs.every((seq) => seq <= body.ackSeq)),
+    { message: 'refusedSeqs are distinct and acknowledged' },
+  );
 export type StreamClosedBody = z.infer<typeof StreamClosedBody>;
 
 // ---- Tokens (ADR-030 §7, spec §4.3) ----------------------------------------------------------------------------
@@ -1092,7 +1114,7 @@ export const SessionStartResV2 = z.union([
     view: SessionViewV2.refine(isLive, { message: LIVE_VIEW_MESSAGE }),
     bufferKey: BufferKey.optional(),
   }),
-  z.strictObject({ state: z.literal('submitted'), receipt: Receipt }),
+  SubmittedStart,
   SuspendedStart,
 ]);
 export type SessionStartResV2 = z.infer<typeof SessionStartResV2>;
@@ -1118,9 +1140,7 @@ export const SessionStartResM3b = z.union([
     view: AnyView.refine(isLive, { message: LIVE_VIEW_MESSAGE }),
     bufferKey: BufferKey.optional(),
   }),
-  z.strictObject({
-    state: z.literal('submitted'),
-    receipt: Receipt,
+  SubmittedStart.extend({
     settle: z
       .strictObject({ sessionToken: Jws, expiresAt: Time, bufferKey: BufferKey.optional() })
       .optional(),

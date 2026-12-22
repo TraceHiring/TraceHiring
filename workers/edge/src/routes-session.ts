@@ -87,7 +87,7 @@ const refuseSession = (result: Refusal): never => {
     return failOutOfOrder(result.ackSeq ?? 0, result.refusedSeqs);
   }
   if (result.error === 'stream_closed' && result.streamId !== undefined) {
-    return failStreamClosed(result.ackSeq ?? 0, result.streamId);
+    return failStreamClosed(result.ackSeq ?? 0, result.streamId, result.refusedSeqs);
   }
   return fail(result.error, result.retryAfterSeconds);
 };
@@ -306,13 +306,18 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
       // uploaded and then declined on the skip path (rule 8: no face photo kept after declining; re-review note 1).
       await dropWorkingPhoto(c, claims.org_id, grant.sessionId);
       if (started.kind === 'submitted') {
-        return sendJson(c, SessionStartRes, { state: 'submitted', receipt: started.receipt });
+        return sendJson(c, SessionStartRes, {
+          state: 'submitted',
+          sessionId: started.sessionId,
+          receipt: started.receipt,
+        });
       }
       const expiresAt = new Date(granted.exp * 1000).toISOString();
       if (started.kind === 'suspended') {
         // §3.3: the tail grant (this token, usable for carry and buffer-key only) inside the tail window; no view.
         return sendJson(c, SessionStartRes, {
           state: 'suspended_awaiting_reschedule',
+          sessionId: started.sessionId,
           tail: started.tail
             ? {
                 sessionToken: grant.sessionToken,

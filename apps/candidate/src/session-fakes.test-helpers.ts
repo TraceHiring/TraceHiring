@@ -5,6 +5,7 @@ import type { ClientEvent } from '@trace/shared/contracts/candidate';
 import { isSuspendedView, type ApiFailure } from './api';
 import { attachTimed, attachWaitMs } from './attach';
 import type { BufferStatus, OpenBuffer, Recover, Recovered, StreamTail } from './buffer/types';
+import { isEdit } from './buffer/seal';
 import type { SessionDeps } from './session-deps';
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -22,6 +23,7 @@ export const fakeDevice = () => {
   };
   const openBuffer: OpenBuffer = ({ sessionId }) => {
     let open = true;
+    let hasKey = false;
     log.push('open');
     return {
       sessionId,
@@ -31,6 +33,7 @@ export const fakeDevice = () => {
         return () => listeners.delete(listener);
       },
       useKey(key) {
+        hasKey = true;
         log.push(key === undefined ? 'key:own' : 'key:given');
       },
       async sync({ streamId, events }) {
@@ -43,7 +46,10 @@ export const fakeDevice = () => {
           ([streamId, events]): StreamTail => ({ streamId, events }),
         );
       },
-      lockedEdits: () => Promise.resolve(0),
+      async lockedEdits() {
+        const events = [...(stores.get(sessionId)?.values() ?? [])].flat();
+        return hasKey ? 0 : events.filter(isEdit).length;
+      },
       async dropStream(streamId) {
         log.push(`drop:${streamId}`);
         stores.get(sessionId)?.delete(streamId);
@@ -142,7 +148,9 @@ export const fakeRecover: Recover = async (deps) => {
         });
         if (res.ok) {
           failures = 0;
-          refused += res.value.refusedSeqs?.length ?? 0;
+          const lost = res.value.refusedSeqs?.length ?? 0;
+          refused += lost;
+          deps.onLost?.(lost);
           await keep(events.filter((e) => e.seq > res.value.ackSeq));
         } else if (res.code === 'out_of_order') {
           const rest = events.filter((e) => e.seq > (res.ackSeq ?? 0));

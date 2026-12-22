@@ -116,8 +116,8 @@ export interface ApiFailure {
   /** 409 `stream_closed` (M3a W2-6): the closed stream, which `ackSeq` counts. */
   streamId?: string;
   /**
-   * 409 `out_of_order` on events (R5-67): the seqs of the part the edge kept that it recorded as refused, checked as
-   * an ack's (distinct, each <= `ackSeq`, at most 100). Absent when none.
+   * 409 `out_of_order` on events (R5-67) and `stream_closed` (W2-16): the seqs of what the edge has that it recorded as
+   * refused, checked as an ack's (distinct, each <= `ackSeq`, at most 100). Absent when none.
    */
   refusedSeqs?: number[];
 }
@@ -434,13 +434,17 @@ const isGrant = (v: Obj): boolean =>
 
 /**
  * A live start, a finished one (the receipt), or a suspended one: its tail grant, or null after the window. Exactly one
- * of the three: an answer with the fields of two says nothing certain.
+ * of the three: an answer with the fields of two says nothing certain. The last two name their session (FX-6).
  */
 export const isSessionStartRes = (v: unknown): v is SessionStartAnswer =>
   isObj(v) &&
   ((isGrant(v) && isAnyView(v['view']) && without(v, ['state', 'receipt', 'tail'])) ||
-    (v['state'] === 'submitted' && isReceipt(v['receipt']) && without(v, [...LIVE_KEYS, 'tail'])) ||
+    (v['state'] === 'submitted' &&
+      isUuid(v['sessionId']) &&
+      isReceipt(v['receipt']) &&
+      without(v, [...LIVE_KEYS, 'tail'])) ||
     (v['state'] === SUSPENDED &&
+      isUuid(v['sessionId']) &&
       without(v, [...LIVE_KEYS, 'receipt']) &&
       (v['tail'] === null || (isObj(v['tail']) && isGrant(v['tail'])))));
 
@@ -540,10 +544,12 @@ const failureOf = (res: Response, body: unknown): ApiFailure => {
     }
     if (named === 'stream_closed') {
       // W2-6: without the closed stream and its mark the app cannot tell what to carry or drop.
-      const { ackSeq, streamId } = isObj(body) ? body : {};
-      return isInt(ackSeq, 0) && isUuid(streamId)
-        ? { ok: false, code: named, status, ackSeq, streamId }
-        : { ok: false, code: 'unexpected', status };
+      const { ackSeq, streamId, refusedSeqs } = isObj(body) ? body : {};
+      if (!isInt(ackSeq, 0) || !isUuid(streamId)) return { ok: false, code: 'unexpected', status };
+      if (refusedSeqs === undefined) return { ok: false, code: named, status, ackSeq, streamId };
+      if (!isRefusedSeqs(refusedSeqs, ackSeq)) return { ok: false, code: 'unexpected', status };
+      const listed = refusedSeqs as number[];
+      return { ok: false, code: named, status, ackSeq, streamId, refusedSeqs: listed };
     }
     return { ok: false, code: named, status, ...extra };
   }
