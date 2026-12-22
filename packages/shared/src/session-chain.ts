@@ -204,7 +204,9 @@ const leafFields = (stored: StoredSessionEvent) => {
   }
   if (!answer) {
     // M3b's other kinds have a line; the serve nonce of a voice start or skip stands there as its hash.
-    const { n, ...rest } = body as { n?: string };
+    // A skip's reason has no place there (W0-19).
+    const { n, ...rest } = body as { n?: string; reason?: string };
+    if (event.kind === 'voice.skip') delete rest.reason;
     const serve = n === undefined ? {} : { nSha256: sha256HexSync(n) };
     return { line: EvidenceEventLineV3.parse({ ...rest, ...serve, ...at, t }) };
   }

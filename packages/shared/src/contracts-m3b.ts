@@ -3,6 +3,7 @@
 // an outcome, another person's data, or (outside the declare request) which accommodation was asked for (rules 1, 5, 7).
 import { z } from 'zod';
 import { DEVICE_TIER_POLICY_V1 } from './device-policy.js';
+import { fitsNotice } from './notice-field.js';
 import { VOICE_MIMES, VOICE_POLICY_V1, voiceChunksMax, type VoiceMime } from './voice-policy.js';
 
 const Uuid = z.uuid();
@@ -47,6 +48,21 @@ export const accommodationFlags = (kinds: readonly AccommodationKind[]): Accommo
   cameraOff: kinds.includes('no_camera'),
   micMonitoringOff: kinds.includes('no_voice'),
 });
+
+const DeclaredPayload = /^1\|([01]{4})\|(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z)$/;
+/**
+ * The text that is encrypted into `accommodations.payload_ct` (B-10): one 0 or 1 per kind and the time. Always 31 characters,
+ * because a ciphertext shows the length of what it hides and a list of names would give the kinds away.
+ */
+export const encodeDeclaration = (kinds: readonly AccommodationKind[], declaredAt: Date): string =>
+  `1|${AccommodationKind.options.map((k) => (kinds.includes(k) ? 1 : 0)).join('')}|${declaredAt.toISOString()}`;
+export const decodeDeclaration = (
+  payload: string,
+): { kinds: AccommodationKind[]; declaredAt: string } | null => {
+  const [, bits, declaredAt] = DeclaredPayload.exec(payload) ?? [];
+  if (bits === undefined || declaredAt === undefined) return null;
+  return { kinds: AccommodationKind.options.filter((_k, i) => bits[i] === '1'), declaredAt };
+};
 
 export const ExtraTimePct = z.union([z.literal(25), z.literal(50), z.literal(75), z.literal(100)]);
 export type ExtraTimePct = z.infer<typeof ExtraTimePct>;
@@ -201,10 +217,19 @@ export const NudgeKey = z.enum(['fullscreen_exit']);
 const NudgeNo = z.int().min(1).max(3);
 export const SCRATCH_MAX_CHARS = 10_000;
 
-/** The kinds that have a line in `events.ndjson`; `serve` is what stands there for the item's serve nonce. */
-export const m3bLineVariants = <E extends z.ZodRawShape, S extends z.ZodRawShape>(
+/**
+ * The kinds that have a line in `events.ndjson`. `serve` is what stands there for the item's serve nonce, `why` a skip's reason:
+ * on the wire only. The line leaves it out, because "accommodation" would name the no-voice one to whoever reads the file
+ * (W0-19, B-10); so the leaf does not attest it either.
+ */
+export const m3bLineVariants = <
+  E extends z.ZodRawShape,
+  S extends z.ZodRawShape,
+  W extends z.ZodRawShape,
+>(
   envelope: E,
   serve: S,
+  why: W,
 ) =>
   [
     z.strictObject({
@@ -225,9 +250,9 @@ export const m3bLineVariants = <E extends z.ZodRawShape, S extends z.ZodRawShape
     z.strictObject({
       ...envelope,
       ...serve,
+      ...why,
       kind: z.literal('voice.skip'),
       item: Position,
-      reason: z.enum(['accommodation', 'mic_unavailable']),
     }),
     z.strictObject({ ...envelope, kind: z.literal('diary.entry'), entry: DiaryKind }),
     z.strictObject({ ...envelope, kind: z.literal('help.open') }),
@@ -247,7 +272,11 @@ const storable = (s: string): boolean =>
 const Envelope = { seq: Position, t: z.int().min(0) };
 /** Every M3b event a client sends. The scratchpad and the recording's manifest have no evidence line, like answers. */
 export const m3bEventVariants = [
-  ...m3bLineVariants(Envelope, { n: ServeNonce }),
+  ...m3bLineVariants(
+    Envelope,
+    { n: ServeNonce },
+    { reason: z.enum(['accommodation', 'mic_unavailable']) },
+  ),
   z.strictObject({
     ...Envelope,
     kind: z.literal('answer.voice'),
@@ -389,16 +418,9 @@ export type ExtraTimeRequestListRes = z.infer<typeof ExtraTimeRequestListRes>;
 export const ExtraTimeGrantReq = z.strictObject({ approve: z.boolean() });
 export type ExtraTimeGrantReq = z.infer<typeof ExtraTimeGrantReq>;
 
-/** One visible line that the notice renderer accepts (notice-v2.ts). */
+/** One visible line that the notice renderer accepts (`fitsNotice` in notice-v2.ts). */
 const NoticeField = (max: number) =>
-  z
-    .string()
-    .trim()
-    .min(1)
-    .max(max)
-    .refine((s) => !/[\p{Cc}\p{Zl}\p{Zp}]|\{\{|\}\}|\[\[|\]\]/u.test(s), {
-      message: 'one line of plain text',
-    });
+  z.string().trim().min(1).max(max).refine(fitsNotice, { message: 'one line of plain text' });
 /** An org's business address, never a candidate's. */
 const OrgEmail = NoticeField(254).regex(/^[^\s@?&#%]+@[^\s@?&#%]+\.[^\s@?&#%]+$/);
 const OrgPolicyFields = {

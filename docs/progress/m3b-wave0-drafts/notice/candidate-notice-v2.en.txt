@@ -4,12 +4,12 @@ Before you start: exactly what is recorded
 
 [[record]] We record
 - your answers, as you type or choose them, and the time of each change
-- your spoken answers, in voice questions only: the microphone is on only while you record an answer
+- your spoken answers, in voice questions only: the microphone is on only while you record an answer, and for a short sound check that stays on your device
 - one photo at the start, with the background blurred on your device before it is sent
 {{recordedSignals}}
 - the text in your scratchpad, which is kept with your answers and never graded
 - notes you add with one tap, such as "someone entered the room", and when you open the help panel
-- breaks in your connection, and the results of the device check: your browser, the speed of your device and connection, how you type, and whether a camera and a microphone work
+- each time you open the test or log in to it again, breaks in your connection, and the results of the device check: your browser, the speed of your device and connection, how you type, and whether a camera and a microphone work
 - a request for an accommodation or extra time: the employer sees that an accommodation was applied and how much extra time was asked for, never which accommodation or why
 {{notedSignals}}
 
@@ -39,7 +39,7 @@ Two separate results: the quality of your answers and the notes about how the te
 If something needs a closer look: a person reviews it. Before any decision that relies on it, you are told what it is and have 72 hours to respond, and a different person makes the final decision.
 What leaves your device: your answers, your scratchpad, the start photo, your voice answers and the events listed above. Everything else from your camera and microphone stays on your device.
 Pasted text: only the length and time of a paste are recorded as an event. Text you are allowed to paste becomes part of your answer.
-Contact details: your name and email address come from the employer and are used to send you the test link, one-time codes and messages about this test.
+Contact details: your name, your email address and, if the employer gave it, your phone number come from the employer and are used to send you the test link, one-time codes and messages about this test.
 Your choice: taking part is your choice. If you do not agree, do not continue. Contact the employer if you want another way to be assessed.
 Complaints: write to {{grievanceContact}}. If you are not satisfied with the answer, you can complain to the Data Protection Board of India.
 This test is only for people aged 18 or over.
