@@ -4,7 +4,7 @@ Before you start: exactly what is recorded
 
 [[record]] We record
 - your answers, as you type or choose them, and the time of each change
-- your spoken answers, in voice questions only: the microphone is on only while you record an answer, and for a short sound check that stays on your device
+- your spoken answers, in voice questions only: the microphone is on only while you record an answer, and for a short sound check that stays on your device. We also note how long you prepared, and how soon you began to speak
 - one photo at the start, with the background blurred on your device before it is sent
 {{recordedSignals}}
 - the text in your scratchpad, which is kept with your answers and never graded

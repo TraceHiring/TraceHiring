@@ -50,6 +50,19 @@ update public.role_templates set status = 'retired'
 ```
 Two assertions of `rls_m1_templates_jobs` change with it: line 368 (the list gains the retired v1) and line 375 (an available voice section is valid; add that an available `typing` one is not).
 
+### What Wave 0 fixed in an interface only: each needs its code and its test
+| Stream | Rule | Test it must have |
+| --- | --- | --- |
+| D1 | While `withdrawal` stands in the lobby record, every lobby route (notice, consent, declaration, extra time, photo, netcheck, start) and an OTP with purpose `lobby` answer 409 `withdrawn`, whatever Postgres says (W0-14) | `lobby-withdraw.test.ts`: each route after a withdrawal that api has not committed; the photo route stores nothing |
+| D1 | The first flags win; a proposal is stored before the api call and confirmed by the answer or by `accommodationsDeclared: true` in a later lobby answer (W0-22) | `lobby-record.test.ts`: a replay with other kinds; api stored it but the answer was lost, then a reload: `cameraOff` is still there and the photo is refused |
+| D1 | Each retry of a pending withdrawal asks `portalMint` (purpose `status`) for a fresh token and stores none; a final refusal stops the alarm, logs ids only and keeps the record (W0-14) | `lobby-withdraw.test.ts`: an outage of two hours; a rotated key; the storage never holds a token |
+| D1 | `withdrawBeforeStart()` answers `over`: mint a portal token first, the database refuses `after_end` under a lobby one | the same file: a withdrawal from an old lobby tab after the final mirror |
+| D1 | No mirror, evidence file, chain entry or log says which accommodation was asked for, `voice.skip`'s reason included (W0-19) | `session-accommodations.test.ts` and `log-hygiene.test.ts` over the real files of a session with `no_camera` and `no_voice` |
+| D1, D7 | Nudges only when `captureSignals` has `fullscreen_exit` (W0-25) | `session-nudge.test.ts` and `nudge.test.tsx` with the `open_book` preset: nothing shown, nothing stored |
+| D2 | The kinds are encrypted as `encodeDeclaration(kinds, now)` under the field `accommodations:<invitation id>`, never as JSON: the length would name them (B-10) | `accommodation.test.ts`: all 16 combinations give ciphertexts of one length; another invitation's id does not decrypt |
+| D2 | `portalCheck` and `portalMint` with purpose `status` admit a `revoked` invitation with a granted consent (W0-27) | `portal-status.test.ts` |
+| D5 | No screen puts "accommodation applied" next to "no start photo" (the two together point to `no_camera`) | `requests.test.tsx` and the report view's test |
+
 ## 5. Tests that go red by design
 Edge: `route-inventory.test.ts:9`, `token.test.ts:142,169`. Api: `candidate-rpc.test.ts:688` (13 methods), `token.test.ts:266,512`, `candidate.test-helpers.ts:225,380`, `schedule.test.ts:321`, the route inventory, `log-hygiene.test.ts:263`, both SQL-drift tests.
 

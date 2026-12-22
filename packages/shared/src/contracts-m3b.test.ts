@@ -472,6 +472,12 @@ describe('withdrawal, status and org policies', () => {
     ...{ id: id(1), invitationId: id(41), requestedPct: 50, automaticPct: 25 },
     ...{ status: 'pending', requestedAt: T0, decisionDueAt: T1, decidedAt: null },
   };
+  it('the device summary holds nothing worked out from the camera’s picture (W0-26)', () => {
+    expect(ok(M3b.DeviceCheckSummary, device)).toBe(true);
+    for (const extra of [{ lowLight: true }, { brightness: 3 }, { userAgent: 'x' }]) {
+      expect(ok(M3b.DeviceCheckSummary, { ...device, ...extra })).toBe(false);
+    }
+  });
   const cases: [string, z.ZodType, object, object[]][] = [
     ['LobbyContext', M3b.LobbyContext, lobby, [{ kinds: [] }, { extraTimeAutoMaxPct: 26 }]],
     ['PortalStatusRes', M3b.PortalStatusRes, status, [{ score: 71 }, { progress: 'rejected' }]],

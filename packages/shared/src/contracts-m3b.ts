@@ -140,7 +140,10 @@ export type LobbyContext = z.infer<typeof LobbyContext>;
 // ---- Device check (B-6, B-36) --------------------------------------------------------------------------------------
 
 export const InputMethod = z.enum(['keyboard', 'ime', 'touch', 'unknown']);
-/** Client-reported context (T3, B-40). No user-agent string, device id, label or address fits. */
+/**
+ * Client-reported context (T3, B-40). No user-agent string, device id, label or address fits, and nothing worked out from a
+ * camera frame: the low-light advice stays on the device (W0-26; the notice says the rest of the camera does).
+ */
 export const DeviceCheckSummary = z.strictObject({
   policyId: z.literal(DEVICE_TIER_POLICY_V1.id),
   tier: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal('unknown')]),
@@ -152,7 +155,6 @@ export const DeviceCheckSummary = z.strictObject({
   cameraAvailable: z.boolean().nullable(),
   micAvailable: z.boolean().nullable(),
   network: z.enum(['slow', 'ok', 'fast', 'unknown']),
-  lowLight: z.boolean().nullable(),
 });
 export type DeviceCheckSummary = z.infer<typeof DeviceCheckSummary>;
 /** What a start without a device check sends (B-43): a reload, or a second tab. */
@@ -164,7 +166,6 @@ export const DEVICE_CHECK_UNKNOWN: DeviceCheckSummary = Object.freeze({
   cameraAvailable: null,
   micAvailable: null,
   network: 'unknown',
-  lowLight: null,
 });
 
 // ---- Voice (B-15 to B-21) --------------------------------------------------------------------------------------------

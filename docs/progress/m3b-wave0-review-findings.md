@@ -66,6 +66,17 @@ Kept by the lead. A finding leaves this file only as "fixed in <commit>" or "rec
 | C2 | M4 will change three M3b rules by name: the settle grant's scope, a declaration during the test, `accommodation_applied` going from false to true | Recorded, owner M4. Nothing in Wave 0 blocks them: the settle grant is code, `accommodation_applied` is held by `sessions_guard` (a function M4 re-derives, no CHECK), and one declaration per invitation is a unique constraint that M4 can drop |
 | A1 | A second candidate in the same open page inherited the first one's consent proof | Fixed in `4943ab5`, with a test that failed before |
 
+### Merged Wave 0, security re-review of `56f0687` (Opus, fresh): PASS WITH FINDINGS (4 Medium, 3 Low)
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| M1 | The pre-flight did not carry the fixes that exist in an interface only | Fixed: a table with a named test for each (pre-flight §4) |
+| M2 | An open-book test would have stored full-screen exits as nudges, which its notice does not say | Ruling W0-25, streams D1 and D7 |
+| M3 | A candidate whose invitation was revoked could not withdraw the consent | Ruling W0-27; SQL in the last fix round |
+| M4 | The notice left out two voice timings, and the device check sent a value worked out from camera frames | Fixed: both texts; `lowLight` is off the wire (W0-26) |
+| L1 | A damaged link in an open page leaves the page's flow running, also for a second person | M3a's ruling W2-17 decides this on purpose (a stray address must not end a running test). Passed to chat A for the M3a REVIEW |
+| L2 | `over` did not say that a portal token is needed | Fixed in the interface and the pre-flight |
+| L3 | "Accommodation applied" next to "no start photo" lets an employer guess `no_camera` | Pre-flight, stream D5; added to the founder's F-M3b-3 follow-up and the counsel list |
+
 ### Left in place after the revokes of B-30 (no finding)
 `trace_api` still reads six `invitations` columns and most `consents` columns that no statement uses; the policy `consents_insert_api`, two guard arms and `private.mirror_session` have no caller left. Harmless; owner lead, M3b FIX or M7.
 
@@ -81,4 +92,5 @@ Kept by the lead. A finding leaves this file only as "fixed in <commit>" or "rec
 
 ## For counsel, with the notice v2 (F-M3b-6)
 - The notice does not say that an AI model may help score written or spoken answers. Nothing does today; M5 needs that line and a new template version before it ships.
+- It says "never which accommodation". An employer who sees "accommodation applied" and a missing start photo can guess `no_camera`, though anyone may decline the photo.
 - It does not say where data is stored. Durable Object storage is not pinned to India (build-notes Q43), so "stored in India" would be untrue.

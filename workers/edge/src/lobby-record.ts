@@ -83,4 +83,8 @@ export interface LobbyRecordApi {
 export type WithdrawBeforeStart =
   | { session: 'none' } // the tombstone is written: every later start() refuses
   | { session: 'in_progress' } // 409 `conflict`: the page uses its session token
-  | { session: 'over' }; // finished, settling or suspended: the after-end path
+  /**
+   * Finished, settling or suspended: the after-end path. It needs a **portal** token: the database refuses `after_end` under a
+   * lobby one, so the edge first asks `portalMint` (purpose `status`) for a fresh one, as the object's own retry does.
+   */
+  | { session: 'over' };

@@ -50,8 +50,8 @@ describe('renderNoticeV2 (B-3, W0-8, AT-M3b-12)', () => {
 
   // A change here means a new renderer version, not a new vector, once a consent has been stored (W0-2: not before Wave 1).
   it.each([
-    ['en', '68d5aab7922158ae71890a842c198a731f882c8aef76fe067cc6541affd3d26f'],
-    ['hi', 'e9cc2c8d6480fc4265f3a0e3042082d5530d9eca0bd122fdc2c38eb0677c02e6'],
+    ['en', '32425de53cd31de072bdf1fb751459c59f05e72ae8929fd6eea74723d424d7ff'],
+    ['hi', '5cedb12dd888407ee1c1109bea5588959dc2bd781d56a851a24aebe56e63b00e'],
   ] as const)('%s: vector: the hash of the notice with every signal on', async (l, hash) => {
     expect(await noticeSha256(renderNoticeV2(input(l)))).toBe(hash);
   });
@@ -187,6 +187,7 @@ describe('the v2 texts', () => {
     expect(en).toMatch(/sound check that stays on your device/);
     expect(en).toMatch(/log in to it again/);
     expect(en).toMatch(/phone number/);
+    expect(en).toMatch(/how long you prepared, and how soon you began to speak/);
     expect(en).not.toMatch(/look away|gaze|closing the test|18\+/i);
     for (const l of LANGUAGES) expect(template(l)).toBe(template(l).normalize('NFC').trim());
   });
