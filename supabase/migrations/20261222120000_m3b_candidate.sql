@@ -1046,6 +1046,8 @@ begin
     where r.status = 'pending' and r.reminded_at is null and r.requested_at <= now() - interval '24 hours'
       and i.status not in ('withdrawn', 'revoked')
       and not exists (select 1 from public.withdrawal_requests as w where w.org_id = r.org_id and w.invitation_id = r.invitation_id)
+      -- With nobody to remind, the request is left for the next run.
+      and exists (select 1 from private.extra_time_recipients(r.org_id, r.workspace_id))
     order by r.requested_at, r.id
     limit p_limit
     for update of r skip locked

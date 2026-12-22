@@ -164,6 +164,9 @@ select pg_temp.ask('b2', 50);
 select pg_temp.older('b2', interval '25 hours');
 update auth.users set banned_until = now() + interval '1 hour' where id = pg_temp.id('b_admin');
 select is(pg_temp.rem(), 'none', 'W0-4: a banned member is not written to');
+select is((select reminded_at is null from public.extra_time_requests where id = pg_temp.rid('b2')), true, 'W0-4: a request with nobody to remind is not marked as reminded');
+update auth.users set banned_until = now() where id = pg_temp.id('b_admin');
+select is(pg_temp.rem() || ' ' || pg_temp.opv(format('select (reminded_at = now())::text from public.extra_time_requests where id = %L', pg_temp.rid('b2'))), 'p-b-admin true', 'W0-4: it is looked at again, and reminds them once the ban has passed');
 
 -- ===== The reschedule that is not the self-reschedule (B-11, DB-8, DB2-6) =====
 -- dr: a drive with a slot near, one far, one full and one of another drive. r1 to r5 hold the near slot.
