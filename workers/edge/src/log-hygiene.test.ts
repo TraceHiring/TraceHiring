@@ -505,7 +505,10 @@ describe('edge log lines carry no payload, token or code (AT-D32, edge half)', (
     const ids = [claims.nonce, claims.candidate_id, claims.invitation_id, claims.org_id].map(
       String,
     );
-    return { h, token, view, nonce, key, planted: [...tokenParts(token), nonce, key, ...ids] };
+    const leafKey = h.session.sessions.get(INVITATION)?.kv.get<string>('leafkey');
+    if (leafKey === undefined) throw new Error('no leaf key');
+    const planted = [...tokenParts(token), nonce, key, leafKey, ...ids];
+    return { h, token, view, nonce, key, planted };
   };
 
   it('a progress mirror that fails for 24 h logs an id and a count, never a nonce, key, claim or answer (AT-M3a-28)', async () => {

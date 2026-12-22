@@ -37,6 +37,10 @@ export const sha256Hex = (text: string): Promise<string> => sha256HexBytes(utf8(
 export const randomBase64Url = (n: number): string =>
   base64UrlEncode(crypto.getRandomValues(new Uint8Array(n)));
 
+/** `n` random bytes as lower-case hex. */
+export const randomHex = (n: number): string =>
+  hex(crypto.getRandomValues(new Uint8Array(n)).buffer);
+
 /** Compares two strings in time that depends only on their lengths. */
 export const constantTimeEqual = (a: string, b: string): boolean => {
   let diff = a.length ^ b.length;

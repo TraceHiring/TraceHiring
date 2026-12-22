@@ -47,7 +47,14 @@ import {
 } from '@trace/shared/contracts/candidate';
 import type { Logger } from '@trace/shared/log';
 import type { z } from 'zod';
-import { constantTimeEqual, randomBase64Url, sha256Hex, sha256HexBytes, utf8 } from './encoding.js';
+import {
+  constantTimeEqual,
+  randomBase64Url,
+  randomHex,
+  sha256Hex,
+  sha256HexBytes,
+  utf8,
+} from './encoding.js';
 import { progressMessage, authorityOf, type ProgressKind } from './mirror-progress.js';
 import {
   chainNdjson,
@@ -204,6 +211,8 @@ export interface SessionCoreDeps {
   progress?: MirrorQueueTransport;
   /** M3a A-11: a new serve nonce (128 random bits, 22 base64url characters); tests may derive it from the position. */
   newNonce?: (position: number) => string;
+  /** M3a FX-5: a new session's leaf key (32 random bytes, lower-case hex). */
+  newLeafKey?: () => string;
 }
 
 export type PhotoRef = { key: string; sha256: string; bytes: number };
@@ -563,6 +572,11 @@ const K = {
   nonce: (position: number) => `nonce:${position}`,
   /** M3a A-12: the escrowed buffer key (never mirrored, logged or written to R2). */
   bufkey: 'bufkey',
+  /**
+   * M3a FX-5: the key that salts the chain leaves of events without an `events.ndjson` line. In this storage only:
+   * never in an answer, a mirror, a log line or R2.
+   */
+  leafKey: 'leafkey',
   /** M3a A-14: a progress mirror, stored when built. */
   pmirror: (seq: number) => `pmirror:${seq}`,
 } as const;
@@ -623,6 +637,7 @@ export class SessionCore implements SessionApi {
   readonly #newId: () => string;
   readonly #progressQueue: MirrorQueueTransport;
   readonly #newNonce: (position: number) => string;
+  readonly #newLeafKey: () => string;
 
   constructor(deps: SessionCoreDeps) {
     this.#kv = deps.kv;
@@ -638,6 +653,7 @@ export class SessionCore implements SessionApi {
     const queue: MirrorQueueTransport = deps.mirror;
     this.#progressQueue = deps.progress ?? queue;
     this.#newNonce = deps.newNonce ?? (() => randomBase64Url(16));
+    this.#newLeafKey = deps.newLeafKey ?? (() => randomHex(32));
   }
 
   // ---- storage helpers -----------------------------------------------------------------------------------------
@@ -649,11 +665,12 @@ export class SessionCore implements SessionApi {
 
   /**
    * The stored meta at the start of a transaction (every request and the alarm). A session stored before M3a is
-   * upgraded here, once (W1-13).
+   * upgraded here, once (W1-13), and gets its leaf key (FX-5).
    */
   #load(now: number): Meta | undefined {
     const stored = this.#kv.get<Meta | MetaBeforeM3a>(K.meta);
     if (stored === undefined || 'conn' in stored) return stored;
+    this.#leafKey();
     return this.#save(upgraded(stored, now));
   }
 
@@ -1385,6 +1402,7 @@ export class SessionCore implements SessionApi {
         storePackageV2(this.#kv, pkg.pkg, pkg.header);
         this.#kv.put(K2.seeds, pkg.seeds);
       }
+      this.#leafKey();
       let created = this.#openStream(
         {
           v: 1,
@@ -1549,6 +1567,19 @@ export class SessionCore implements SessionApi {
   #done<T>(result: T, now: number): T {
     this.#noteSections(now);
     return result;
+  }
+
+  /**
+   * The session's leaf key (FX-5): made with the session or at its upgrade, then only ever read. It stays as long as
+   * the events it salts do, after the session has ended too: without it no stored answer can be shown to be the one the
+   * chain holds.
+   */
+  #leafKey(): string {
+    const kept = this.#kv.get<string>(K.leafKey);
+    if (kept !== undefined) return kept;
+    const key = this.#newLeafKey();
+    this.#kv.put(K.leafKey, key);
+    return key;
   }
 
   /** The serve nonce of a position (A-11): made at the first serve, the same on every later one. */
@@ -2013,7 +2044,7 @@ export class SessionCore implements SessionApi {
     // A-10: one leaf per stored event, before anything is written; an event the contract refuses fails the batch.
     let leaves: string[];
     try {
-      leaves = leavesOf(accepted);
+      leaves = leavesOf(accepted, this.#leafKey());
     } catch {
       throw new BatchRejected();
     }

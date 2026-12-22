@@ -1,6 +1,8 @@
 // The per-session hash chain (specs/m3a-session-authority.md A-10, §3.5): one entry per acknowledged batch that stored
 // an event and per server transition. Nothing in an entry is content: a batch holds hashes of its events, and a
-// transition's `data` holds ids, counts, positions and DO times only (SEC-11, rules 7 and 8).
+// transition's `data` holds ids, counts, positions and DO times only (SEC-11, rules 7 and 8). The hash of an event
+// without an `events.ndjson` line is salted with a key only the session's object holds, so the chain does not confirm a
+// guess of its content either (FX-5).
 import { z } from 'zod';
 import { canonicalJson } from './canonical-json.js';
 import { ClientEvent, EvidenceEventLine, SessionState } from './contracts-candidate.js';
@@ -194,6 +196,13 @@ const leafFields = (stored: StoredSessionEvent) => {
   };
 };
 
+/**
+ * The salt of the leaf at `gseq` (FX-5). One per event, so an event can be opened with its own salt while the key, and
+ * with it every other event, stays closed.
+ */
+const leafSalt = (leafKey: string, gseq: number): string =>
+  sha256HexSync(`${Sha256Hex.parse(leafKey)}\n${gseq}`);
+
 /** The event's line in `events.ndjson`, or null for the kinds that have none: an answer or a finish (L-21). */
 export const evidenceLineOf = (stored: StoredSessionEvent): EvidenceEventLine | null =>
   leafFields(stored).line;
@@ -204,14 +213,18 @@ const lineLeaf = (line: EvidenceEventLine): string => sha256HexSync(canonicalJso
  * The leaf of a stored event, the one way to make it (C1 writes it, M4 checks it).
  *
  * - A signal or heartbeat: the hash of its `events.ndjson` line's canonical JSON, so the file alone recomputes it.
- *   That line has no `seq`, so the leaf does not attest it; `gseq` keeps the order.
+ *   That line has no `seq`, so the leaf does not attest it; `gseq` keeps the order. `leafKey` plays no part.
  * - An answer or a finish, which has no line: all of it, with `seq` and, on a refused answer, `refused: true`. The
  *   serve nonce `n` is named by `nSha256` only (SEC-11). An answer without one throws: no batch carries one (W2-4), and
- *   the answers a session stored before M3a are not attested (W1-18).
+ *   the answers a session stored before M3a are not attested (W1-18). Its fields have few likely values and the rest is
+ *   in the files, so it also hashes `salt = SHA256(leafKey + "\n" + gseq)` (FX-5).
+ *
+ * `leafKey` is the session's own: 32 random bytes as lower-case hex, kept in its object's storage and nowhere else.
  */
-export const eventLeaf = (stored: StoredSessionEvent): string => {
+export const eventLeaf = (stored: StoredSessionEvent, leafKey: string): string => {
   const { line, fields } = leafFields(stored);
-  return line === null ? sha256HexSync(canonicalJson(fields)) : lineLeaf(line);
+  if (line !== null) return lineLeaf(line);
+  return sha256HexSync(canonicalJson({ ...fields, salt: leafSalt(leafKey, stored.gseq) }));
 };
 
 // ---- Verification ------------------------------------------------------------------------------------------------

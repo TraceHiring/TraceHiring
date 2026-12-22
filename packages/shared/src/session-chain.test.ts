@@ -211,6 +211,10 @@ describe('ChainEntry (§3.5)', () => {
 
 const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
 const SESSION = id(60);
+/** A synthetic leaf key (64 hex characters); the real one is random and never leaves the session's object. */
+const LEAF_KEY = '0f'.repeat(32);
+/** FX-5: the salt of the event at `gseq`, by hand. */
+const saltOf = (gseq: number, key = LEAF_KEY): string => sha(`${key}\n${gseq}`);
 const put = <T>(list: readonly T[], at: number, value: T): T[] =>
   list.map((item, i) => (i === at ? value : item));
 const splice = <T>(list: readonly T[], at: number, drop: number, ...add: T[]): T[] => [
@@ -269,50 +273,50 @@ describe('eventLeaf and evidenceLineOf: a stored event and its leaf (§3.5)', ()
   // The text each leaf hashes, spelled out: a change here breaks every stored chain.
   const editText = (more: string) =>
     `{"d":0,"gseq":4,"i":"[synthetic] hello","item":2,"kind":"answer.text","nSha256":"${sha(n)}","p":0,` +
-    `${more}"seq":7,"streamId":"${id(1)}","t":900,"tServer":"${T0}"}`;
+    `${more}"salt":"${saltOf(4)}","seq":7,"streamId":"${id(1)}","t":900,"tServer":"${T0}"}`;
   const pasteText = `{"gseq":4,"item":2,"kind":"signal","len":120,"sig":"paste","streamId":"${id(1)}","t":900,"tServer":"${T0}"}`;
 
-  it('vector: an accepted answer names its seq, and its nonce by hash only (SEC-11)', () => {
-    expect(eventLeaf(accepted)).toBe(sha(editText('')));
-    expect(eventLeaf(accepted)).toBe(
-      '26c3b6619bdc3557bbe3e582409c3bc739d9bd6454cff299233e8cefef83096d',
+  it('vector: an accepted answer is salted, and names its seq, and its nonce by hash only (SEC-11, FX-5)', () => {
+    expect(eventLeaf(accepted, LEAF_KEY)).toBe(sha(editText('')));
+    expect(eventLeaf(accepted, LEAF_KEY)).toBe(
+      '83daeb2e7399133c2c5b222faa14c86ce3f08477427b188aea4e7a6fd7185e3e',
     );
   });
   it('vector: a refused answer says so, so the chain attests the refusal', () => {
-    expect(eventLeaf(refused)).toBe(sha(editText('"refused":true,')));
-    expect(eventLeaf(refused)).toBe(
-      'fd8d76ea58b8f8cb937ee3a024d433ea48055ff450b288d57aca54149ee173b0',
+    expect(eventLeaf(refused, LEAF_KEY)).toBe(sha(editText('"refused":true,')));
+    expect(eventLeaf(refused, LEAF_KEY)).toBe(
+      'bfb45383325262597ecbdc77681d7fcceba943dc1c3227f6116a88e4cfe8a85b',
     );
   });
   it('vector: a signal is the canonical JSON of its events.ndjson line, which has no seq', () => {
-    expect(eventLeaf(paste)).toBe(sha(pasteText));
-    expect(eventLeaf(paste)).toBe(
+    expect(eventLeaf(paste, LEAF_KEY)).toBe(sha(pasteText));
+    expect(eventLeaf(paste, LEAF_KEY)).toBe(
       'f734e54cde0ca0512b432a75360ce0660d8937c9719e63f257146c4b09ce89b0',
     );
     expect(evidenceLineOf(paste)).toEqual(JSON.parse(pasteText));
-    expect(eventLeaf({ ...paste, seq: 8 })).toBe(eventLeaf(paste));
+    expect(eventLeaf({ ...paste, seq: 8 }, LEAF_KEY)).toBe(eventLeaf(paste, LEAF_KEY));
   });
   it('a heartbeat and a section.finish have leaves; only the heartbeat has a line', () => {
     const heartbeat = stored({ kind: 'heartbeat' });
-    expect(eventLeaf(heartbeat)).toBe(sha(canonicalJson(evidenceLineOf(heartbeat))));
+    expect(eventLeaf(heartbeat, LEAF_KEY)).toBe(sha(canonicalJson(evidenceLineOf(heartbeat))));
     const finish = stored({ kind: 'section.finish', sectionId: id(2) });
     expect(evidenceLineOf(finish)).toBeNull();
-    expect(eventLeaf(finish)).toBe(
+    expect(eventLeaf(finish, LEAF_KEY)).toBe(
       sha(
-        `{"gseq":4,"kind":"section.finish","sectionId":"${id(2)}","seq":7,"streamId":"${id(1)}","t":900,"tServer":"${T0}"}`,
+        `{"gseq":4,"kind":"section.finish","salt":"${saltOf(4)}","sectionId":"${id(2)}","seq":7,"streamId":"${id(1)}","t":900,"tServer":"${T0}"}`,
       ),
     );
     expect(evidenceLineOf(accepted)).toBeNull();
   });
   it('a choice, set or cleared; an answer without its serve nonce has no leaf (W2-4)', () => {
     const choice = (option: string | null) => stored({ kind: 'answer.choice', item: 1, option, n });
-    expect(eventLeaf(choice('a'))).not.toBe(eventLeaf(choice(null)));
+    expect(eventLeaf(choice('a'), LEAF_KEY)).not.toBe(eventLeaf(choice(null), LEAF_KEY));
     const old = { kind: 'answer.choice', item: 1, option: 'a' };
     const bare = stored(old as StoredSessionEvent['body']);
-    expect(() => eventLeaf(bare)).toThrow();
+    expect(() => eventLeaf(bare, LEAF_KEY)).toThrow();
   });
   it('every field of an answer is in its leaf', () => {
-    const leaf = eventLeaf(accepted);
+    const leaf = eventLeaf(accepted, LEAF_KEY);
     const others: StoredSessionEvent[] = [
       { ...accepted, gseq: 5 },
       { ...accepted, streamId: id(2) },
@@ -326,7 +330,48 @@ describe('eventLeaf and evidenceLineOf: a stored event and its leaf (§3.5)', ()
       { ...accepted, body: { ...edit, len: 1 } },
       { ...accepted, body: { ...edit, n: 'm'.repeat(22) } },
     ];
-    for (const other of others) expect(eventLeaf(other)).not.toBe(leaf);
+    for (const other of others) expect(eventLeaf(other, LEAF_KEY)).not.toBe(leaf);
+  });
+  it('an answer or finish leaf depends on the key and is the same for the same key; a line leaf has no key (FX-5)', () => {
+    const other = 'f0'.repeat(32);
+    const finish = stored({ kind: 'section.finish', sectionId: id(2) });
+    for (const event of [accepted, refused, finish]) {
+      expect(eventLeaf(event, LEAF_KEY)).toBe(eventLeaf(event, LEAF_KEY));
+      expect(eventLeaf(event, other)).not.toBe(eventLeaf(event, LEAF_KEY));
+    }
+    for (const event of [paste, stored({ kind: 'heartbeat' })]) {
+      expect(eventLeaf(event, other)).toBe(eventLeaf(event, LEAF_KEY));
+      expect(eventLeaf(event, other)).toBe(sha(canonicalJson(evidenceLineOf(event))));
+    }
+  });
+  it.each(['', 'x', LEAF_KEY.toUpperCase(), LEAF_KEY.slice(2), `${LEAF_KEY}0`, undefined])(
+    'refuses a leaf key that is not 32 bytes of lower-case hex (%s)',
+    (key) => {
+      expect(() => eventLeaf(accepted, key as string)).toThrow();
+    },
+  );
+  // FX-5: everything else in an answer leaf is in the files beside the chain, or has few values.
+  it('a guess of short typed text matches no leaf of the chain file, whatever else is known', () => {
+    const edits = [...'cat'].map((i, k) => ({ p: k, d: 0, i })).concat([{ p: 0, d: 3, i: '' }]);
+    const at = (k: number) => 137 + k * 211;
+    const leaves = edits.map((change, k) => {
+      const body = { kind: 'answer.text', item: 1, ...change, n } as const;
+      return eventLeaf(stored(body, { gseq: 11 + k, seq: 12 + k, t: at(k) }), LEAF_KEY);
+    });
+    const printable = Array.from({ length: 95 }, (_, c) => String.fromCharCode(32 + c));
+    const found = leaves.filter((leaf, k) => {
+      const guesses = [...printable.map((i) => ({ p: k, d: 0, i })), { p: 0, d: k, i: '' }];
+      const known = { kind: 'answer.text', item: 1, gseq: 11 + k, streamId: id(1), seq: 12 + k };
+      return guesses.some((guess) =>
+        Array.from({ length: 11 }, (_, dt) => at(k) - 5 + dt).some((t) => {
+          const fields = { ...known, ...guess, t, tServer: T0, nSha256: sha(n) };
+          return [{}, { salt: sha(`\n${11 + k}`) }, { salt: sha(`${SESSION}\n${11 + k}`) }].some(
+            (salt) => sha(canonicalJson({ ...fields, ...salt })) === leaf,
+          );
+        }),
+      );
+    });
+    expect(found).toEqual([]);
   });
   it.each([
     ['a fraction', { ...accepted, t: 1.5 }],
@@ -340,7 +385,7 @@ describe('eventLeaf and evidenceLineOf: a stored event and its leaf (§3.5)', ()
     ['refused: false', { ...accepted, refused: false }],
     ['a flat event', { gseq: 1, seq: 1, t: 0, tServer: 0, streamId: id(1), kind: 'heartbeat' }],
   ])('refuses %s', (_label, event) => {
-    expect(() => eventLeaf(event as unknown as StoredSessionEvent)).toThrow();
+    expect(() => eventLeaf(event as unknown as StoredSessionEvent, LEAF_KEY)).toThrow();
   });
 });
 
@@ -587,8 +632,8 @@ describe('verifyEventLines: events.ndjson against its leaves (§3.5)', () => {
   });
   const { lines: chain } = build(SESSION, [
     { n: 1, kind: 'start', at: T0, data: {} },
-    batch(2, 1, [eventLeaf(stored(1)), eventLeaf(answer)]),
-    batch(3, 3, [eventLeaf(stored(3)), eventLeaf(stored(4))]),
+    batch(2, 1, [eventLeaf(stored(1), LEAF_KEY), eventLeaf(answer, LEAF_KEY)]),
+    batch(3, 3, [eventLeaf(stored(3), LEAF_KEY), eventLeaf(stored(4), LEAF_KEY)]),
   ]);
   const lines = [1, 3, 4].map((n) => JSON.stringify(event(n)));
   it('every line matches its leaf', () => {

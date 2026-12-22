@@ -18,6 +18,7 @@ import {
   createHarness,
   fakeBucket,
   fakeQueue,
+  LEAF_KEY,
   MapKv,
   mapTransaction,
   NOW_MS,
@@ -374,6 +375,7 @@ export const counterNonces = () => {
 export const coreHarness = async (
   pkg: unknown = makePackage(),
   newNonce: (position: number) => string = serveNonce,
+  newLeafKey: () => string = () => LEAF_KEY,
 ) => {
   const clock: Clock = { ms: NOW_MS };
   harnessClock = clock;
@@ -432,6 +434,7 @@ export const coreHarness = async (
     now: () => clock.ms,
     newId: counterIds(),
     newNonce,
+    newLeafKey,
   });
   const sha256 = await installPackage(packages, pkg);
   return {

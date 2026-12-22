@@ -48,12 +48,12 @@ export const linkTransition = (
 ): ChainHead => append(kv, chain, { n: chain.length + 1, kind, at: iso(at), data });
 
 /**
- * The leaves of a batch's stored events, one per gseq. Throws (TypeError or a zod error) on an event the contract does
+ * The leaves of a batch's stored events, one per gseq, salted with the session's leaf key (FX-5). Throws (TypeError or a zod error) on an event the contract does
  * not know or a refused event that is not an answer, so nothing is ever stored unattested; the caller refuses the
  * batch before storing anything.
  */
-export const leavesOf = (events: readonly StoredEvent[]): string[] =>
-  events.map((event) => eventLeaf(event));
+export const leavesOf = (events: readonly StoredEvent[], leafKey: string): string[] =>
+  events.map((event) => eventLeaf(event, leafKey));
 
 /** One acknowledged batch that stored events (`origin`: an origin carry, A-13), with its precomputed leaves. */
 export const linkBatch = (
