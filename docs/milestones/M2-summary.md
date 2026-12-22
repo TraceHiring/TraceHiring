@@ -233,3 +233,11 @@ audit A-001 (rule 6) → M4, spec row M4-32. Details: `docs/milestones/M1-summar
 bindings" (`JOBS_AUTHORING_DB`, `JOBS_ADMIN_DB`, `JOBS_MESSAGING_DB`). One run of M2's `scripts/ops/staging-worker-secrets.mjs` creates
 all three configs, so the founder runs it once, after M2, not after M1. Staging refuses to wrap contact keys until F-2
 (`KMS_KEY_ARN` empty), and no email leaves staging (`MESSAGING_EMAIL_PROVIDER` = `outbox`).
+
+**Gates on the merged tip `86b01f7` (2026-12-22):** every stage of `pnpm verify` exit 0 on Windows in 427 s (typecheck and lint ran
+beside `test:rls`, everything else one at a time): workspace tests 8,015 in 15 packages, scripts 2,965 passed and 2 platform skips,
+`test:rls` 66 files, rls 4,837 (floor 4,837), catalog 153, db-types current, build with the bundle, header, outbox and `scan-dist`
+checks. `pnpm audit --prod`: no known vulnerabilities. Linux CI by dispatch, run 51089924802: static, rls, security, migrations green.
+**Upgrade rehearsal:** the 22 M1 and 4 M2 migrations applied to 12 synthetic D1 datasets (the `rls_d1_*` files committed instead of
+rolled back, one throwaway database each): all applied, no candidate row lost. CLOSE PR: TraceHiring/TraceHiring#16, whose required
+checks run again on the final head.
