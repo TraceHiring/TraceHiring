@@ -166,9 +166,9 @@ describe('origin carry (A-13, AT-M3a-07)', () => {
   });
 });
 
-// W2-15 (C4 security review M1, M2): an edit is a splice on the text its page showed. Once a newer stream has edited the
-// position, an older stream's late edit would land inside that newer text, or put back an older choice.
-describe('a carried edit never changes an answer a newer stream has edited (W2-15)', () => {
+// W2-15 (C4 security review M1, M2): an edit is a splice on the text its page showed. Once another stream has changed the
+// position after this one opened, a late edit would land inside text its page never showed, or put back an older choice.
+describe('a carried edit never changes an answer another stream changed since its page opened (W2-15)', () => {
   const carry = async (
     h: CoreHarness,
     on: string,
@@ -225,18 +225,40 @@ describe('a carried edit never changes an answer a newer stream has edited (W2-1
     }
   });
 
-  it('two older streams carried oldest first are both applied: only a newer stream’s edit refuses', async () => {
+  // The case the first form of the rule missed: b opened before a's late edit was applied, so b's page never showed it.
+  it('nor one that changed after the stream opened: two pages that both missed the other’s edit never mix', async () => {
     const { h, a, b } = await reloaded();
     h.clock.ms += 1000;
     const third = await h.core.attach(AUTH);
     if (!third.ok || third.kind !== 'live') throw new Error('attach refused');
     const c = third.view.streamId;
-    expect(await carry(h, c, a, [[3, WRITTEN, 2, 0, 'c']])).not.toHaveProperty('refusedSeqs');
-    expect(await carry(h, c, b, [[1, WRITTEN, 3, 0, 'd']])).not.toHaveProperty('refusedSeqs');
-    expect(answer(h)).toBe('abcd');
-    // Now a's next edit comes after b's: too late.
-    expect(await carry(h, c, a, [[4, WRITTEN, 0, 0, 'X']])).toMatchObject({ refusedSeqs: [4] });
-    expect(answer(h)).toBe('abcd');
+    expect(await carry(h, c, a, [[3, WRITTEN, 2, 0, 'x']])).not.toHaveProperty('refusedSeqs');
+    expect(await carry(h, c, b, [[1, WRITTEN, 2, 0, 'x']])).toMatchObject({ refusedSeqs: [1] });
+    expect(answer(h)).toBe('abx');
+    // a itself goes on: the last change of the position is its own.
+    expect(await carry(h, c, a, [[4, WRITTEN, 3, 0, 'y']])).not.toHaveProperty('refusedSeqs');
+    expect(answer(h)).toBe('abxy');
+  });
+
+  it('two older streams that edited different positions are both applied, in either order', async () => {
+    for (const newerFirst of [false, true]) {
+      const { h, a, b } = await reloaded();
+      await serveCore(h, [MCQ]);
+      h.clock.ms += 1000;
+      const third = await h.core.attach(AUTH);
+      if (!third.ok || third.kind !== 'live') throw new Error('attach refused');
+      const c = third.view.streamId;
+      const older = () => carry(h, c, a, [[3, WRITTEN, 2, 0, 'c']]);
+      const newer = () => {
+        h.clock.ms += 1000;
+        const events = [choice(1, MCQ, 'b')];
+        return h.core.events(AUTH, { streamId: c, origin: { streamId: b }, events });
+      };
+      for (const send of newerFirst ? [newer, older] : [older, newer])
+        expect(await send()).not.toHaveProperty('refusedSeqs');
+      expect(answer(h)).toBe('abc');
+      expect(h.kv.get<{ choice: string }>(`ans:${MCQ}`)?.choice).toBe('b');
+    }
   });
 
   it('a refused edit of the newer stream does not count as an edit; the context counters do not move (rule 3)', async () => {
