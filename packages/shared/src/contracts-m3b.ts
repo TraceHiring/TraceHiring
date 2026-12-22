@@ -111,6 +111,19 @@ export type AccommodationsRes = z.infer<typeof AccommodationsRes>;
 export const ExtraTimeStartNowRes = z.strictObject({ extraTime: ExtraTimeState });
 export type ExtraTimeStartNowRes = z.infer<typeof ExtraTimeStartNowRes>;
 
+/**
+ * The employer's own support address and number for the help panel (B-25, W0-21): on every screen after the one-time code.
+ * Before it, a link holder is nobody we know, and the panel shows the questions and Trace's own line only.
+ */
+export const SupportContact = z.strictObject({
+  email: z.string().max(254).nullable(),
+  whatsapp: z
+    .string()
+    .regex(/^\+[1-9][0-9]{7,14}$/)
+    .nullable(),
+});
+export type SupportContact = z.infer<typeof SupportContact>;
+
 /** What the lobby screens need after an OTP, also after a reload (B-43): the candidate's own data only. */
 export const LobbyContext = z.strictObject({
   /** Which probes the device check runs (B-6): a voice section exists; the test uses the microphone at all. */
@@ -118,7 +131,9 @@ export const LobbyContext = z.strictObject({
   extraTimeAutoMaxPct: z.int().min(0).max(25),
   accommodationsDeclared: z.boolean(),
   extraTime: ExtraTimeState.nullable(),
-  flags: AccommodationFlags,
+  /** Null once a first start pinned them and the lobby record let them go: the session's view has them then. */
+  flags: AccommodationFlags.nullable(),
+  support: SupportContact,
 });
 export type LobbyContext = z.infer<typeof LobbyContext>;
 
@@ -180,7 +195,10 @@ export const VoiceView = z.strictObject({
 });
 export type VoiceView = z.infer<typeof VoiceView>;
 
-/** One voice attempt in a mirror message (§3.4). Metadata only: the audio is in R2 under `r2Key`. */
+/**
+ * One voice attempt in a mirror message (§3.4). Metadata only: the audio is in R2 under `r2Key` (voiceObjectKey). `position`
+ * counts over the whole test, as in `served[]`; the jobs find the row through the same map as for `served[]` (W0-20).
+ */
 export const VoiceMirror = z
   .strictObject({
     sectionId: Uuid,
@@ -338,6 +356,7 @@ export const PortalStatusRes = z.strictObject({
     .nullable(),
   reportDueAt: Time.nullable(),
   extraTime: ExtraTimeState.nullable(),
+  support: SupportContact,
   withdrawal: z
     .strictObject({ status: z.enum(['recorded', 'processing', 'done']), requestedAt: Time })
     .nullable(),
@@ -346,7 +365,8 @@ export const PortalStatusRes = z.strictObject({
     voiceAnswers: z
       .array(
         z.strictObject({
-          position: Position,
+          /** Which of the test's voice questions, from 1; both attempts of one question share it. */
+          number: Position,
           attempt: Attempt,
           durationMs: Tally,
           complete: z.boolean(),
@@ -393,6 +413,7 @@ export const SessionStartExtras = z.strictObject({
   extraTimeSeconds: Seconds,
   flags: AccommodationFlags,
   device: DeviceCheckSummary,
+  support: SupportContact,
 });
 export type SessionStartExtras = z.infer<typeof SessionStartExtras>;
 

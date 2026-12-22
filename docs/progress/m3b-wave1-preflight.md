@@ -13,8 +13,8 @@
 | P6 | A stub `extra-time-sla` export and its cron task | `queue/{handlers,wiring}.ts`, `index.ts` |
 | P7 | Messaging purposes `extra_time` and `extra_time_reminder` (the reminder has no message row, so no `outboundMessageId`); `RECRUITER_APP_ORIGIN` in `workers/jobs/wrangler.jsonc` and the env typing | `packages/vendors/src/{messaging-v2.ts:13,messaging-ses.ts:165}`, `contracts-m2.ts:45`, `contracts-d1.ts:454` |
 | P8 | Voice authoring contracts: item format, draft, detail, import row, item language; `item-hash.ts` hashes the two times of a voice item | `contracts-m1.ts:115,~310,940`, `contracts-tenancy.ts:131`, `item-hash.ts:15` |
-| P10 | The 3-day lifecycle rule on `voice-parts/` | `scripts/ensure-staging-resources.mjs` |
-| P11 | The extra-time grant answers `ExtraTimeRequestRow` | `m3b` |
+| P9 | The 3-day lifecycle rule on `voice-parts/` | `scripts/ensure-staging-resources.mjs` |
+| P10 | The extra-time grant answers `ExtraTimeRequestRow` | `m3b` |
 
 ## 2. Flips of ruling W0-9, by stream
 - **D1:** `ClientEvent` and `EventBatchReq` (`routes-session.ts:381`, `session-core.ts:34,310,1809,1836`, `session-evidence.ts:7,24`); `SessionState` (`session-core.ts:363`); `ServedItemV2` (`session-core.ts:316`, `routes-session.ts:371`); the views (`session-core.ts:273-276`); `SessionStartRes` (`routes-session.ts:309-345`); `TestPackageV3` (`session-core.ts:476,1256-1258`, where a `v: 3` package parses as v1 today, and `session-core-v2.ts:34`).
@@ -55,7 +55,7 @@ Lead commit, then merge **D3, D2, D1**: the jobs accept the new messages and lin
 ## 7. Rulings (lead, 2026-12-22)
 | Ref | Ruling |
 | --- | --- |
-| W1-1 | **A test with a voice section gets no Answer Quality result before M5.** Nothing can score speech yet. Zero for a voice answer would lower the result, and leaving the section out would show a result for half a test; both could feed a cutoff (rule 2). The quality stage ends with a reason code and writes no card; the recruiter sees that the result is not ready. M5 removes this. No real candidate meets it (M8 needs M5) |
+| W1-1 | **A test with a voice section gets no Answer Quality result before M5.** Nothing can score speech yet. Zero for a voice answer would lower the result, and leaving the section out would show a result for half a test; both could feed a cutoff (rule 2). The quality stage ends with a reason code and writes no card, the sweep leaves such sessions out, the status page names no report date, and the recruiter sees that the result is not ready. M5 removes all four. FOUNDER-QUEUE row F-M3b-13. No real candidate meets it (M8 needs M5) |
 | W1-2 | The reminder is proved with a fake `Messaging`. Where no provider is configured the claim is released as not sent, so nothing is marked as delivered; real delivery is a deferred gate with M2's email |
 | W1-3 | `integrity.results.input_version` holds `d1-input-v2` (added in Wave 0) |
 | W1-4 | The accommodation payload uses the org's data key for contacts, as M2's contact fields do |

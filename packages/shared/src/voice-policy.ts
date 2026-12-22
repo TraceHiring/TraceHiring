@@ -31,6 +31,25 @@ export function voiceMime(raw: string): VoiceMime | null {
   return (VOICE_MIMES as readonly string[]).includes(norm) ? (norm as VoiceMime) : null;
 }
 
+/**
+ * Where one attempt's audio is stored (B-19, W0-20). `drawPosition` is the place in the section's own draw, from 1, which is
+ * what `session_items.position` holds; the position the candidate's app uses counts over the whole test and is never part
+ * of a key. The database guard builds the same key and refuses any other.
+ */
+export interface VoicePlace {
+  orgId: string;
+  sessionId: string;
+  sectionId: string;
+  drawPosition: number;
+  attempt: number;
+}
+const attemptOf = (p: VoicePlace): string => `${p.sectionId}-${p.drawPosition}-${p.attempt}`;
+export const voiceObjectKey = (place: VoicePlace, mime: VoiceMime): string =>
+  `media/${place.orgId}/${place.sessionId}/voice/${attemptOf(place)}.${VOICE_MIME_EXT[mime]}`;
+/** A chunk on its way: deleted at assembly or at the end of the settle window, and by R2 itself after 3 days. */
+export const voicePartKey = (place: VoicePlace, chunk: number, sha256: string): string =>
+  `voice-parts/${place.orgId}/${place.sessionId}/${attemptOf(place)}/${chunk}-${sha256}.part`;
+
 /** B-19: how many chunks an attempt with `allowedSeconds` of audio may have; two more than needed for timer jitter. */
 export const voiceChunksMax = (allowedSeconds: number): number =>
   Math.ceil((allowedSeconds * 1000) / VOICE_POLICY_V1.timesliceMs) + 2;

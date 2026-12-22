@@ -11,6 +11,7 @@ import {
   m3bLineVariants,
   NudgeMirror,
   RetakeReason,
+  SupportContact,
   VoiceMirror,
   VoiceView,
 } from './contracts-m3b.js';
@@ -264,6 +265,7 @@ const M3bView = {
   extraTimeSeconds: Tally.optional(),
   nudgesShown: z.int().min(0).max(3).optional(),
   accommodationFlags: AccommodationFlags.optional(), // the candidate's own, so a reload keeps them (B-10)
+  support: SupportContact.optional(), // W0-21: pinned at the start, for the help panel
 };
 
 export const SessionView = z
@@ -1352,7 +1354,9 @@ export class MirrorInvariantError extends Error {
  * Every served item of a pool section is in that section's draw with the drawn variant (R5-42); draws belong to pool
  * sections, one per section, with a variant entry per item and no repeat; at most 100 items are drawn in total (R5-9).
  */
-export function checkMirrorV2(msg: SessionMirrorMessageV2): void {
+export function checkMirrorV2(
+  msg: Pick<SessionMirrorMessageV2, 'served' | 'poolSectionIds' | 'draws'>,
+): void {
   const fail = (code: MirrorInvariantCode): never => {
     throw new MirrorInvariantError(code);
   };
@@ -1428,7 +1432,10 @@ export const SessionProgressMessage = z.strictObject({
   authority: SessionAuthorityMirror,
   ...M3bMirrorAlways,
   // `suspend` and `tail` only (SR2-3): no final message may ever come, and the audio needs its rows.
+  // `draws` and `poolSectionIds` come with `served`: the jobs find each row's place in its section from them.
   served: SessionMirrorMessageV2.shape.served.optional(),
+  poolSectionIds: SessionMirrorMessageV2.shape.poolSectionIds.optional(),
+  draws: SessionMirrorMessageV2.shape.draws.optional(),
   voice: M3bMirrorFinal.voice,
 });
 export type SessionProgressMessage = z.infer<typeof SessionProgressMessage>;
@@ -1451,6 +1458,28 @@ export const SessionWithdrawnMessage = z.strictObject({
   ...M3bMirrorFinal,
 });
 export type SessionWithdrawnMessage = z.infer<typeof SessionWithdrawnMessage>;
+
+/**
+ * The served rows of a progress or withdrawn message, checked as a final v2 mirror's (`checkMirrorV2`), or null when it has
+ * none with a section (a package v1 session, or a start or section message). Rows without their draws are refused: the
+ * jobs could only guess their place.
+ */
+export function servedRowsOf(
+  msg: SessionProgressMessage | SessionWithdrawnMessage,
+): Pick<SessionMirrorMessageV2, 'served' | 'poolSectionIds' | 'draws'> | null {
+  const rows = msg.served ?? [];
+  const served = rows.filter(
+    (row): row is SessionMirrorMessageV2['served'][number] => 'sectionId' in row,
+  );
+  if (served.length !== rows.length) return null;
+  if (served.length === 0 && msg.draws === undefined) return null;
+  if (msg.draws === undefined || msg.poolSectionIds === undefined) {
+    throw new MirrorInvariantError('served_missing_from_draw');
+  }
+  const found = { served, poolSectionIds: msg.poolSectionIds, draws: msg.draws };
+  checkMirrorV2(found);
+  return found;
+}
 
 /** Every message on the trace-session-mirror queue (M3a §5), and what the sweep replays from R2. */
 export const MirrorQueueMessage = z.discriminatedUnion('jobKind', [

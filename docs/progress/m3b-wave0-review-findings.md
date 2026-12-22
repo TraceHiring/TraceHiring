@@ -16,6 +16,20 @@ Kept by the lead. A finding leaves this file only as "fixed in <commit>" or "rec
 | L1 | Bidirectional marks passed the notice field check | Fixed: `notice-field.ts`; the database CHECKs follow in `m3b_candidate` |
 | L2 | A replayed declaration could change the pinned flags | Fixed in the interface: the first flags stay and are what is answered. Test owed by stream D1 |
 
+### Shared lane, spec review of `2395a1a..2899350` (Opus): PASS WITH FINDINGS (4 High, 4 Medium, 4 Low)
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| H1 | The edge and the database would have named a recording by two different positions, so the insert of most voice answers would fail | Fixed: W0-20, one key builder with a test |
+| H2 | Suspended and withdrawn messages had no draws, so the jobs could not place their rows | Fixed: W0-20, `servedRowsOf` with tests |
+| H3 | The help panel had no source for the employer's contact | Fixed: W0-21; the two readers' columns are in `m3b_candidate` |
+| H4 | W0-19 changes the wording of a default the founder approved (F-M3b-3: "skipped with reason `accommodation`") | The private value is built; the founder is asked to confirm (F-M3b-3 follow-up) |
+| M1 | A lost answer could lose the accommodation flags | Fixed in the interface: W0-22. Test owed by stream D1 |
+| M2 | W1-1 (no result for a voice test before M5) left the sweep and the report date open, and a founder should know | Fixed: both in `m3b_candidate`; FOUNDER-QUEUE row F-M3b-13 |
+| M3 | The RPC schemas escaped the rule sweep of the tests | Fixed: they are swept |
+| M4 | An assertion on rules 1 and 2 could not fail | Fixed: a complete withdrawn message, parsed alone and refused as every other kind; full fixtures for four more contracts |
+| L1 to L4 | Comments in `flow.ts`, the brief, the pre-flight's numbering, presets typed by hand in a test | Fixed; the preset test reads the seed |
+| Spec lines | 13 lines contradicted a ruling | Corrected |
+
 ### From chat C (M4 spec, `m4/spec` c00eba2) and chat A
 | Ref | Point | Outcome |
 | --- | --- | --- |

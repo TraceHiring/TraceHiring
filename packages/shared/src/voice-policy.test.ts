@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { VOICE_MIMES, VOICE_POLICY_V1, voiceChunksMax, voiceMime } from './voice-policy.js';
+import {
+  VOICE_MIMES,
+  VOICE_POLICY_V1,
+  voiceChunksMax,
+  voiceMime,
+  voiceObjectKey,
+  voicePartKey,
+} from './voice-policy.js';
 
 describe('voice policy v1 (B-16, B-19)', () => {
   it('normalises what browsers report and refuses every other type', () => {
@@ -21,6 +28,17 @@ describe('voice policy v1 (B-16, B-19)', () => {
 
   it('allows ceil(A / 5) + 2 chunks', () => {
     expect([1, 5, 6, 90, 300].map(voiceChunksMax)).toEqual([3, 3, 4, 20, 62]);
+  });
+
+  it('names the audio by its place in the section’s draw, as the database guard does (W0-20)', () => {
+    const place = { orgId: 'o', sessionId: 's', sectionId: 'c', drawPosition: 1, attempt: 2 };
+    expect(VOICE_MIMES.map((mime) => voiceObjectKey(place, mime))).toEqual([
+      'media/o/s/voice/c-1-2.webm',
+      'media/o/s/voice/c-1-2.ogg',
+      'media/o/s/voice/c-1-2.m4a',
+      'media/o/s/voice/c-1-2.m4a',
+    ]);
+    expect(voicePartKey(place, 0, 'ab')).toBe('voice-parts/o/s/c-1-2/0-ab.part');
   });
 
   it('a full answer at the asked bit rate fits: 300 s is under the assembled limit', () => {
