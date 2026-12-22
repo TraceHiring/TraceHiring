@@ -54,7 +54,11 @@ const store = async (link: string | null) =>
 const raw = () => sessionStorage.getItem(SESSION_KEY);
 
 /** Opens the page as a browser does: the fragment is in the address bar, then main.tsx reads it. */
-const open = async (fragment: string | null, next = 'start') => {
+const open = async (
+  fragment: string | null,
+  next = 'start',
+  extra: Parameters<typeof mockFetch>[0] = {},
+) => {
   history.replaceState(null, '', fragment === null ? '/i' : `/i#${fragment}`);
   const boot: Boot = { ...readBoot(), origin: ORIGIN };
   expect(location.hash).toBe('');
@@ -75,6 +79,7 @@ const open = async (fragment: string | null, next = 'start') => {
       }),
     'GET /v1/lobby/notice': () => json(200, NOTICE),
     'POST /v1/lobby/age': () => json(403, { error: 'not_eligible' }),
+    ...extra,
   });
   app = await mount(
     <StrictMode>
@@ -191,13 +196,40 @@ describe('W2-17: a page opened with a link', { timeout: 20_000 }, () => {
     );
   });
 
-  it('a damaged link opens no session either, and says so', async () => {
+  // Security re-review: whose damaged link it was is unknown, and the reload after it has no link at all.
+  it('a damaged link opens no session either and says so; nor does the reload after it', async () => {
     await store(LINK_TOKEN);
     const c = await open(OTHER_LINK.slice(1));
     await waitFor(() => c.textContent?.includes(COPY.unavailable.invalid), 'the invalid screen');
     await settle(50);
     expect(net.calls).toEqual([]);
-    expect(raw()).not.toBeNull();
+    expect(raw()).toBeNull();
+    await app?.unmount();
+    const again = await open(null);
+    await waitFor(() => again.textContent?.includes(COPY.unavailable.noLink), 'the no-link screen');
+    expect(net.calls).toEqual([]);
+  });
+
+  // Security re-review: the browser may bring a whole page back from memory, with its candidate's answers and token.
+  it('a page the browser restores from memory shows nothing, sends nothing and loads again', async () => {
+    await store(LINK_TOKEN);
+    const c = await open(null);
+    await inTest(c);
+    const reload = vi.spyOn(location, 'reload').mockImplementation(() => undefined);
+    const show = (persisted: boolean) =>
+      act(async () => {
+        const event = Object.assign(new Event('pageshow'), { persisted });
+        window.dispatchEvent(event);
+      });
+    await show(false); // the first load of every page
+    expect(reload).not.toHaveBeenCalled();
+    expect(h1Text(c)).toBe(TITLE);
+    await show(true);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(c.textContent).toBe('');
+    const sent = net.calls.length;
+    await settle(2_500);
+    expect(net.calls).toHaveLength(sent);
   });
 
   it('a start stores the SHA-256 of its link, never the link; a reload with that link finds the session', async () => {
@@ -356,6 +388,23 @@ describe('W2-17: a link that arrives in an open page', { timeout: 20_000 }, () =
     await settle(50);
     expect(raw()).toBeNull();
     expect(h1Text(c)).toBe(COPY.otp.title);
+  });
+
+  it('the same link opened again starts over on a screen that says to open it, also after a damaged one', async () => {
+    const c = await open(LINK_TOKEN.slice(1));
+    await waitFor(() => c.textContent?.includes(COPY.unavailable.invalid), 'the invalid screen');
+    await arrive(LINK_TOKEN);
+    await startsWith(c, TITLE);
+    await app?.unmount();
+
+    // "Start again from your link": the api refused the step.
+    const refused = { 'POST /v1/lobby/age': () => json(403, { error: 'step_required' }) };
+    const dead = await open(LINK_TOKEN, 'age', refused);
+    await toRules(dead);
+    await click(await waitForButton(dead, COPY.age.adult));
+    await waitFor(() => dead.textContent?.includes(COPY.error.step), 'the step error');
+    await arrive(LINK_TOKEN);
+    await startsWith(dead, TITLE);
   });
 
   it('a blocked candidate stays blocked with the same link (rule 9)', async () => {

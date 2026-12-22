@@ -37,3 +37,12 @@ The halving of a carry batch on 400 or 413 is accepted (spec review); W2-16.2 no
 | Spec L1 to L5 (Low): lost edits not told on the hold screen or receipt, clock during recovery, forgotten submit, untrue “saving” line, late timers | Fixed |
 | Writer's question: section transition ending on a screen that waits for a click | W2-20 |
 | `enqueuedSeq` ignores trailing heartbeats (narrows R5-59 d) | Accepted: follows from W2-13, harmless |
+
+## Confirming re-review of the merged wave (`c3b42b9`)
+Security: BLOCK on two leftovers of W2-17, every other security finding closed.
+| Finding | State |
+| --- | --- |
+| High (rule 5): after a damaged link the stored session stayed, so a plain reload opened it | Fixed: a damaged link clears it |
+| Medium (rule 5): the browser's back/forward cache may restore another candidate's page | Fixed: it shows nothing and loads again. Seen in happy-dom only; **a real-browser case is owed by BUILD 4** |
+| Low: a damaged link in an open page is dropped without a word | Accepted: clearing would let a stray fragment end a running test |
+| Low: the same link did nothing on a screen that asks to open it | Fixed |

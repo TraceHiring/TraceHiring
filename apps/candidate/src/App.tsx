@@ -68,12 +68,19 @@ export function App({ boot = EMPTY_BOOT, deps = SESSION_DEPS }: AppProps) {
   const taken = useRef(0);
   const stale = useRef(false);
 
+  /** The page came back from the browser's memory: it shows nothing and is loading again. */
+  const [gone, setGone] = useState(false);
+  /** Whether the running flow has ended on a screen that sends the candidate back to their link. */
+  const needsLink = useRef(false);
+
   const linkArrived = useEffectEvent(async () => {
     const { linkToken } = takeLink();
-    if (linkToken === null || linkToken === flow.boot.linkToken) return;
+    if (linkToken === null) return;
+    // The same link changes nothing, except where the screen asks for it.
+    if (linkToken === flow.boot.linkToken && !needsLink.current) return;
     taken.current += 1;
     const mine = taken.current;
-    if (flow.boot.linkToken === null) {
+    if (flow.boot.linkToken === null && !needsLink.current) {
       // This page was reloaded without a link: its session knows which one it belongs to.
       const known = loadSession()?.linkHash;
       const same = known !== undefined && known === (await linkHashOf(linkToken));
@@ -88,17 +95,38 @@ export function App({ boot = EMPTY_BOOT, deps = SESSION_DEPS }: AppProps) {
     return () => globalThis.removeEventListener('hashchange', listener);
   }, []);
 
+  // W2-17: "Back" may restore a whole page from memory, with its candidate's answers and token, after someone else used
+  // the tab. The storage of the tab decides again whose session it is, as on any load.
+  useEffect(() => {
+    const listener = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      setGone(true);
+      globalThis.location.reload();
+    };
+    globalThis.addEventListener('pageshow', listener);
+    return () => globalThis.removeEventListener('pageshow', listener);
+  }, []);
+
   useEffect(() => {
     if (stale.current) return;
     stale.current = true;
     void deps.deleteStaleStores(); // W2-12: only stores with nothing from the last 4 h
   }, [deps]);
 
-  return <Flow key={flow.run} boot={flow.boot} deps={deps} />;
+  const onNeedsLink = useCallback((needs: boolean) => {
+    needsLink.current = needs;
+  }, []);
+
+  if (gone) return null;
+  return <Flow key={flow.run} boot={flow.boot} deps={deps} onNeedsLink={onNeedsLink} />;
 }
 
 /** One link (or one stored session) from the first screen to the last. */
-function Flow({ boot, deps }: Required<AppProps>) {
+function Flow({
+  boot,
+  deps,
+  onNeedsLink,
+}: Required<AppProps> & { onNeedsLink: (needs: boolean) => void }) {
   const [state, dispatch] = useReducer(reducer, boot, initialState);
   const api = useMemo(() => (boot.origin === null ? null : createApi(boot.origin)), [boot.origin]);
   const buffers = useMemo(
@@ -199,8 +227,12 @@ function Flow({ boot, deps }: Required<AppProps>) {
   /** From the link (or a stored session) to the first interactive step. */
   const open = useCallback(async () => {
     if (api === null) return;
-    // A damaged link opens nothing, whoever's session this tab holds.
-    if (boot.badLink) return dispatch({ type: 'unavailable', why: 'invalid' });
+    // W2-17: a damaged link opens nothing, and nor may the reload after it: whose link it was is unknown. The candidate
+    // of the session comes back with their own link and code; what the device holds stays.
+    if (boot.badLink) {
+      clearSession();
+      return dispatch({ type: 'unavailable', why: 'invalid' });
+    }
     let stored = loadSession();
     if (stored !== null && boot.linkToken !== null) {
       const hash = await hashOfLink();
@@ -298,6 +330,13 @@ function Flow({ boot, deps }: Required<AppProps>) {
   useEffect(() => {
     log.info('candidate.step', { step: step.name });
   }, [step.name]);
+
+  useEffect(() => {
+    onNeedsLink(
+      step.name === 'unavailable' ||
+        (step.name === 'error' && (step.why === 'invalid' || step.why === 'step')),
+    );
+  }, [onNeedsLink, step]);
 
   const body = (() => {
     if (api === null || buffers === null) return <UnavailableStep why="config" />;
