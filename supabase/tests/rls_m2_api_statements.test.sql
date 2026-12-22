@@ -62,6 +62,9 @@ declare v_inv uuid;
 begin
   foreach v_inv in array p_inv loop
     if pg_temp.link_over(v_inv) then
+      if p_answer is not true then
+        raise exception 'cand_adult: the link of % is over, and the fallback only writes yes (rule 9)', v_inv;
+      end if;
       perform pg_temp.fixture_adult(v_inv);
     else
       perform pg_temp.cand_write(v_inv, format('update public.invitations set adult_self_declared = %L where id = %L', p_answer, v_inv));
