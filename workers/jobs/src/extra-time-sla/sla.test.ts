@@ -394,10 +394,15 @@ describe('logs', () => {
     const all = lines.join('\n');
     expect(all).toContain('extra_time.reminder_not_sent');
     expect(all).toContain('extra_time.closed');
-    for (const secret of [OWNER.email, RECRUITER.email, 'Synthetic Org', 'Pune Hiring', '75']) {
+    for (const secret of [OWNER.email, RECRUITER.email, 'Synthetic Org', 'Pune Hiring']) {
       expect(all).not.toContain(secret);
     }
     expect(all).not.toContain('accommodations');
+    // What a line may hold, by name: a percentage has no place. (A search for its digits would also find a clock time.)
+    const keys = lines.flatMap((l) => Object.keys((JSON.parse(l) as { data?: object }).data ?? {}));
+    expect([...new Set(keys)].sort()).toEqual(
+      ['badRows', 'capped', 'claimed', 'closed', 'failure', 'requestId', 'sent'].sort(),
+    );
   });
 });
 
