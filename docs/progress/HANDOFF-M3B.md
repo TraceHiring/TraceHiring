@@ -49,3 +49,25 @@ The CLOSE chat brings `main` through `m2` and `m3a`; the M3b lead merges `m3a/in
 - `supabase db reset` removes the shared database container for a moment: a script that needs it must wait.
 - The candidate app's first load may not name a camera or microphone: `media/permissions.ts` stays in lazy chunks (a built-output test checks it).
 - Commit headers and body lines at most 100 characters; the hook refuses others.
+
+## Coordination (2026-12-22, 22:10 IST)
+- M3a lead: session `local_efa9be53-b516-444f-8187-006ba141378d` ("Trace autopilot M3a fix round"). It holds the local database now; nobody on m3b touches `supabase_db_trace` before it says so. Ask it before a full verify. Until its "merged": no edit of `packages/shared/src/session-chain.ts`, `packages/shared/src/contracts-candidate.ts`, `supabase/catalog-checks/MT-16*`, `supabase/tests/rls_m3a_*`.
+- Its MT-16 will refuse our own operators, casts, domains, aggregates and quoted names, and the SQL-from-a-string functions of `pg_catalog`. The four M3b migrations have none (searched).
+- CLOSE chat: session `local_abe103eb-c4f7-4815-8b51-cd498b9af3ed`. M1 and M2 are on `main` (`05f5c21`). It brings `main` to `m3a` after the fix round and sends the tip.
+- The founder has been asked to confirm F-M3b-3 (`declined`) and F-M3b-13 (no result for voice tests before M5); no answer yet, both defaults are built.
+- Machine share of m3b: at most 2 writers and 2 reviewers at a time.
+
+## Prompt for the next chat (M3b BUILD 2 = Wave 1)
+```
+Resume Trace as the M3b lead (chat B). Task: M3b BUILD 2 = Wave 1, streams D1 (edge), D2 (api), D3 (jobs), to "merged into m3b/integration, full serial verify green, Linux CI green". Work in the worktree that has m3b/integration checked out; push only m3b/*.
+
+READ FIRST: CLAUDE.md, docs/AUTOPILOT.md (newest on main), docs/progress/HANDOFF-M3B.md, docs/progress/m3b-wave1-preflight.md (all of it), specs/m3b-candidate-experience.md sections 1.9 and 1.10 (they win), then 3, 6, 7, 8, 9, 13.3, 14, and docs/progress/m3b-wave0-review-findings.md. The repo wins over any handoff.
+
+VERIFY FIRST: trace/m3b/integration tip and its CI, clean tree, whether trace/m3a/integration has moved past c3c1842. Introduce yourself to the M3a lead (session id in the handoff) and ask whether its fix round is merged and who holds the local database.
+
+STEP 1, now, without the frozen files: pre-flight rows P4, P6, P7, P8, P9, P10, tests first, one commit each, and the three writer briefs (exact files from spec 13.3 and pre-flight 3, interfaces, rulings, the named tests of pre-flight 4).
+STEP 2, when the M3a lead says "merged": merge m3a/integration forward, solve the conflicts, compare every function body M3a changed with ours of the same name, pass the leaf key to scratch.text (P11), then P1, P2, P3, P5. Full verify.
+STEP 3: writers. At most 2 at a time: D3 first with D2, then D1. Opus for all three. Each stream gets spec, security and (SQL) database reviews as soon as it is green, one fix round, one fresh re-review of the merged result. Merge order D3, D2, D1. The two lead migrations land with D2 (notice pin to v2 with a synthetic contact in the seeds; BPO Voice template v2).
+
+RULES: CLAUDE.md rules 1-9. Draft SQL only on scratch servers (scratch.mjs). Only the lead uses the shared stack, after asking. No staging deploy, no production, no commits to main, m1/*, m2/*, m3a/*. Never force-push, never --no-verify, never read .env*. No new agent after 90% of a usage window; hand over at 80% of the context.
+```
