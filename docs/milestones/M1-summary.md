@@ -203,3 +203,9 @@ runs the catalog checks, and stops red at "Check the Hyperdrive bindings", becau
 `JOBS_ADMIN_DB` cannot exist before the migrations have created their roles (§5 row 7, FOUNDER-QUEUE 2026-10-23). No Worker and no
 page is deployed until the founder has run `scripts/ops/staging-worker-secrets.mjs` and the ids are committed; until then staging
 keeps serving the D1 code on the M1 schema.
+
+**Gates on the merged tip `fd6fd13` (2026-12-22):** every stage of `pnpm verify` exit 0 on Windows in 424 s (typecheck and lint ran
+beside `test:rls`, everything else one at a time): workspace tests 6,417 in 14 packages, scripts 2,835 passed and 2 platform skips,
+`test:rls` 52 files, rls 3,919 (floor 3,919), catalog 150, db-types current, build with the bundle, header, outbox and `scan-dist`
+checks. `pnpm audit --prod`: no known vulnerabilities. Linux CI by dispatch, run 51085659467: static, rls, security, migrations green.
+CLOSE PR: TraceHiring/TraceHiring#14, whose required checks run again on the final head.
