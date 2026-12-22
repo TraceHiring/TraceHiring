@@ -1536,6 +1536,14 @@ begin
   if not exists (select 1 from public.sections as s where s.org_id = new.org_id and s.test_version_id = new.id) then
     raise exception 'TRACE_GUARD: publish needs at least one section' using errcode = '42501';
   end if;
+  -- B-15: a spoken question always comes from a pool, so a retake can ask another one. Checked before the next rule,
+  -- which would only say that the section has no item (a voice item is never inline).
+  if exists (
+    select 1 from public.sections as s
+    where s.org_id = new.org_id and s.test_version_id = new.id and s.format = 'voice' and s.pool_id is null
+  ) then
+    raise exception 'TRACE_GUARD: a voice section draws from a pool' using errcode = '42501';
+  end if;
   -- R2-1: replaces D1's "every section has an item": an inline section has its items, a pool section has none of its
   -- own and draws from its pool.
   if exists (
@@ -1558,13 +1566,6 @@ begin
     where s.org_id = new.org_id and s.test_version_id = new.id and (p.status <> 'active' or p.format <> s.format)
   ) then
     raise exception 'TRACE_GUARD: a section draws from an active pool of its format' using errcode = '42501';
-  end if;
-  -- B-15: a spoken question always comes from a pool, so a retake can ask another one.
-  if exists (
-    select 1 from public.sections as s
-    where s.org_id = new.org_id and s.test_version_id = new.id and s.format = 'voice' and s.pool_id is null
-  ) then
-    raise exception 'TRACE_GUARD: a voice section draws from a pool' using errcode = '42501';
   end if;
   -- E4 (a pool section needs at least draw_count approved items) is checked on the written snapshot below (DB-M1-9), so
   -- a pool change committed between a check and the snapshot cannot leave a section short.

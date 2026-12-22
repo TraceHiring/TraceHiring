@@ -907,7 +907,7 @@ create function pg_temp.pub(p_tv text, p_digest text default null) returns text 
   select pg_temp.try(format('update public.test_versions set status = ''published'', content_sha256 = %L, snapshot_digest = %L where id = %L', repeat('b', 64), coalesce(p_digest, pg_temp.live_digest(p_tv)), pg_temp.id(p_tv)))
 $f$;
 select pg_temp.preset('vd', 'standard');
-select matches(pg_temp.pub('vd'), '^42501 TRACE_GUARD: (every section needs at least one item|a voice section draws from a pool)', 'publish: an inline voice section is refused');
+select is(pg_temp.pub('vd'), '42501 TRACE_GUARD: a voice section draws from a pool', 'publish: a voice section without a pool is refused, and the reason is named');
 select pg_temp.voicedraft('v2', pg_temp.id('A'), pg_temp.id('A1'), 2, 2);
 select is(pg_temp.pub('v2'), '42501 TRACE_GUARD: a voice section draws fewer items than its pool holds', 'publish (B-17): drawing the whole pool leaves no spare for a retake');
 select pg_temp.voicedraft('v6', pg_temp.id('A'), pg_temp.id('A1'), 1, 1);
@@ -961,9 +961,8 @@ $f$;
 select is(pg_temp.item('i1', 'v1', 'va', 1, 1), 'OK 1', 'items: an M3a statement stores a voice item');
 select is(pg_temp.item('i2', 'v1', 'va', 2, 2), 'OK 1', 'items: the draw is full');
 select is((select attempt || '|' || coalesce(retake_of::text, '-') || '|' || coalesce(retake_reason, '-') from public.session_items where id = pg_temp.id('i1')), '1|-|-', 'items: as attempt 1');
-select matches(pg_temp.item('x', 'v1', 'va', 3, 2, '{"served_at": null}'), '^(42501 TRACE_GUARD: the section''s draw is full|23505)', 'items: a third attempt-1 row is still refused');
-select matches(pg_temp.item('x', 'v1', 'va', 3, 1, '{"attempt": 2}'), '^23514', 'CHECK: attempt 2 names what it retakes');
-select matches(pg_temp.item('x', 'v2s', 'va', 3, 1, jsonb_build_object('retake_of', pg_temp.id('i1'))), '^(23514|23503|42501)', 'CHECK: attempt 1 retakes nothing');
+select is(pg_temp.item('x', 'v1', 'va', 3, 2, '{"served_at": null}'), '42501 TRACE_GUARD: the section''s draw is full', 'items: a third attempt-1 row is still refused');
+select matches(pg_temp.item('x', 'v1', 'va', 3, 1, '{"attempt": 2}'), '^23514.*session_items_attempt_retake_check', 'CHECK: attempt 2 names what it retakes');
 select matches(pg_temp.retake('x', 'i1', 'v1', 'va', 3, 1, '{"attempt": 3}'), '^23514', 'CHECK: there is no third attempt');
 select matches(pg_temp.retake('x', 'i1', 'v1', 'va', 3, 1, '{"retake_reason": "incomplete"}'), '^23514', 'B-17: an incomplete upload is no reason for a retake');
 select matches(pg_temp.item('x', 'v2s', 'va', 3, 1, '{"retake_reason": "corrupt"}'), '^23514.*session_items_retake_has_reason', 'CHECK: only a retake has a reason');
@@ -985,6 +984,7 @@ select is(pg_temp.retake('x', 'i1', 'v1', 'va', 3, 2), '42501 TRACE_GUARD: a ret
 select is(pg_temp.retake('x', 'i1', 'v1', 'va', 3, 1, '{"served_at": null}'), '42501 TRACE_GUARD: a retake is served after its first attempt', 'B-18: a retake is served');
 select is(pg_temp.retake('x', 'i1', 'v1', 'va', 3, 1, '{"served_at": "2026-10-14 10:00:59+00"}'), '42501 TRACE_GUARD: a retake is served after its first attempt', 'B-18: and not before its first attempt');
 select is(pg_temp.item('j1', 'v2s', 'va', 1, 1, '{"served_at": null}'), 'OK 1', 'fixture: v2s drew item 1, not served');
+select matches(pg_temp.item('x', 'v2s', 'va', 3, 2, jsonb_build_object('retake_of', pg_temp.id('j1'), 'retake_reason', 'no_audio')), '^23514.*session_items_attempt_retake_check', 'CHECK: attempt 1 retakes nothing, even with a reason and an original of its own session');
 select is(pg_temp.retake('x', 'j1', 'v2s', 'va', 3, 1), '42501 TRACE_GUARD: a retake is served after its first attempt', 'B-17: nothing to retake when the first was never served');
 select matches(pg_temp.retake('x', 'i1', 'v2s', 'va', 3, 1), '^23503', 'a retake stays in its session');
 select is(pg_temp.item('m1_i', 'm1', 'ta', 1, 1), 'OK 1', 'fixture: an MCQ item');
@@ -1007,7 +1007,7 @@ select pg_temp.w('trace_worker', pg_temp.id('A'));
 select matches(pg_temp.try('update public.session_items set attempt = 2'), '^42501 permission denied', 'U: nobody rewrites an attempt');
 select is((select count(*)::int from unnest(array['anon', 'service_role', 'authenticated', 'trace_api', 'trace_candidate', 'trace_quality_worker', 'trace_integrity_worker', 'trace_messaging_worker', 'trace_admin_worker', 'trace_authoring_worker']) as r, unnest(array['attempt', 'retake_of', 'retake_reason']) as c, unnest(array['INSERT', 'UPDATE']) as p where has_column_privilege(r, 'public.session_items', c, p)), 0, 'grants: only the mirror writes the attempt columns');
 select pg_temp.u('recruiter');
-select is((select count(*)::int from public.session_items where attempt = 2), 2, 'S: staff read the served items as in D1');
+select is((select count(*)::int from public.session_items where attempt = 2 and session_id = pg_temp.id('v1_sid')), 2, 'S: staff read the served items as in D1');
 select pg_temp.u('hm');
 select is((select count(*)::int from public.session_items), 0, 'S: a hiring manager reads none');
 select pg_temp.u('b_admin');
