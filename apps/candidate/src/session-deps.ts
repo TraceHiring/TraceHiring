@@ -45,8 +45,8 @@ const onlyAttaches: Recover = async ({ api, sessionToken, attached, mayRun }) =>
   }
   const { answer, offsetMs, sentAtMono } = got;
   const { view } = answer;
-  if (isSuspendedView(view)) return { kind: 'suspended', view };
-  if (view.receipt !== undefined) return { kind: 'receipt', receipt: view.receipt };
+  if (isSuspendedView(view)) return { kind: 'suspended', view, refused: 0 };
+  if (view.receipt !== undefined) return { kind: 'receipt', receipt: view.receipt, refused: 0 };
   return { kind: 'live', view, offsetMs, sentAtMono, refused: 0 };
 };
 

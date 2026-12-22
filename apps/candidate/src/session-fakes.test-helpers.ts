@@ -101,7 +101,8 @@ export const fakeRecover: Recover = async (deps) => {
     if (!mayRun()) return end('network');
     const buffer = deps.buffer(view.sessionId);
     const suspended = isSuspendedView(view);
-    if (!suspended && view.receipt !== undefined) return { kind: 'receipt', receipt: view.receipt };
+    if (!suspended && view.receipt !== undefined)
+      return { kind: 'receipt', receipt: view.receipt, refused };
     buffer.useKey(answer.bufferKey);
     const tails = new Map(
       ((await buffer.stored()) ?? []).map((tail) => [tail.streamId, tail.events]),
@@ -114,7 +115,7 @@ export const fakeRecover: Recover = async (deps) => {
     );
     if (todo.length === 0) {
       return suspended
-        ? { kind: 'suspended', view }
+        ? { kind: 'suspended', view, refused }
         : { kind: 'live', view, offsetMs, sentAtMono, refused };
     }
     if (!announced) deps.onCarrying?.();
