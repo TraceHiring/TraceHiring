@@ -26,6 +26,7 @@ import { MemoryEvidence, heartbeat, ndjson, paste } from '../src/integrity/world
 import { sha256Hex } from '../src/mirror/evidence.js';
 import { runMirror } from '../src/mirror/handler.js';
 import { runQuality } from '../src/quality/handler.js';
+import { startAsCandidate } from './candidate.js';
 import {
   SCHEMA_STATE_SQL,
   cleanupOrg,
@@ -336,7 +337,6 @@ interface Plan {
 /** One invitation brought to `started` the way services/api does it, plus its evidence and mirror message. */
 const startSession = async (plan: Plan): Promise<Session> => {
   const invitation = newId();
-  const session = newId();
   const consent = newId();
   await q(
     'insert into public.invitations (id, org_id, workspace_id, test_id, test_version_id, candidate_label, ' +
@@ -344,27 +344,15 @@ const startSession = async (plan: Plan): Promise<Session> => {
       "'Candidate 0', $6, $7, true, 'created', '2030-01-01 00:00:00+00')",
     [invitation, ORG, v.workspace, v.test, v.tv, `c-${hex(5)}@example.test`, hex(32)],
   );
-  await h.stage('trace_api', ORG, async (tx) => {
-    await tx.query("update public.invitations set status = 'sent' where id = $1::uuid", [
-      invitation,
-    ]);
-    await tx.query(
-      "update public.invitations set status = 'otp_verified', adult_self_declared = true where id = $1::uuid",
-      [invitation],
-    );
-    await tx.query(
-      'insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id, ' +
-        "rendered_sha256, language, event) values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, $7, 'en', 'granted')",
-      [consent, ORG, invitation, v.tv, v.ruleset, v.notice, hex(32)],
-    );
-    await tx.query('update public.invitations set session_id = $2::uuid where id = $1::uuid', [
-      invitation,
-      session,
-    ]);
-    await tx.query(
-      "update public.invitations set status = 'started', started_at = $2::timestamptz where id = $1::uuid",
-      [invitation, STARTED],
-    );
+  const session = await startAsCandidate(h, {
+    org: ORG,
+    invitation,
+    consent,
+    testVersion: v.tv,
+    ruleset: v.ruleset,
+    notice: v.notice,
+    renderedSha256: hex(32),
+    startedAt: STARTED,
   });
 
   const evidence = new MemoryEvidence();
