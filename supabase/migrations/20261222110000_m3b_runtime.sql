@@ -1223,3 +1223,442 @@ as $$
 $$;
 revoke all on function public.publish_source_v2(uuid, uuid, boolean) from public;
 grant execute on function public.publish_source_v2(uuid, uuid, boolean) to authenticated;
+
+-- ===== 5. Voice sections and package version 3 =====
+alter table public.test_versions
+  add constraint test_versions_package_version_check check (package_version in (1, 2, 3));
+-- As sections_written_forward_only: a recording is made once, so a candidate never goes back to it. A voice section has no
+-- paste rule either (sections_paste_rule_written).
+alter table public.sections add constraint sections_voice_forward_only
+  check (navigation is null or format <> 'voice' or navigation = 'forward_only');
+
+-- test_versions_guard (from 20261023020000:617-982): a voice section draws from a pool with a spare item, and a version
+-- with one is package 3.
+create or replace function private.test_versions_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+-- m3b:test_versions_guard
+declare
+  v_ws uuid;
+  v_band uuid;
+  v_uid uuid := (select auth.uid());
+  v_member uuid;
+  v_role public.org_role;
+  v_settings jsonb;
+  v_catalog text;
+  v_v2 boolean;
+  v_timed int;
+  v_sections int;
+begin
+  if tg_op = 'INSERT' then
+    -- Lock the test row: serialises version_no assignment and the one-open-draft rule with other inserts.
+    select t.workspace_id into v_ws
+    from public.tests as t where t.org_id = new.org_id and t.id = new.test_id for no key update;
+    if not found then
+      raise exception 'TRACE_GUARD: test not found' using errcode = '23503';
+    end if;
+    if new.status is distinct from 'draft' then
+      raise exception 'TRACE_GUARD: a test version starts as a draft' using errcode = '42501';
+    end if;
+    new.workspace_id := v_ws;
+    new.created_by := case when private.is_operator() then new.created_by else v_uid end;  -- as tests_guard (m-1)
+    new.published_at := null;
+    new.published_by := null;
+    if new.version_no is null then
+      select coalesce(max(v.version_no), 0) + 1 into new.version_no
+      from public.test_versions as v where v.org_id = new.org_id and v.test_id = new.test_id;
+    end if;
+    -- The M1 columns are set by test_versions_m1_insert (below), so this insert path still runs on a D1-shaped row.
+    return new;
+  end if;
+
+  -- UPDATE (DELETE has its own trigger).
+  if new.id is distinct from old.id or new.org_id is distinct from old.org_id
+    or new.workspace_id is distinct from old.workspace_id or new.test_id is distinct from old.test_id
+    or new.version_no is distinct from old.version_no or new.created_by is distinct from old.created_by
+    or new.created_at is distinct from old.created_at
+    or new.ruleset_version_id is distinct from old.ruleset_version_id
+    or new.notice_version_id is distinct from old.notice_version_id then
+    raise exception 'TRACE_GUARD: test version id, org, workspace, test, number, creator and pins are immutable'
+      using errcode = '42501';
+  end if;
+
+  if old.status = 'retired' then
+    if new is distinct from old then
+      raise exception 'TRACE_GUARD: a retired test version is terminal' using errcode = '42501';
+    end if;
+    return new;
+  end if;
+
+  if old.status = 'published' then
+    if new.status = 'published' then
+      -- Even an identical update is refused, so a second (racing) publisher gets an error, not a silent no-op.
+      raise exception 'TRACE_GUARD: a published test version is frozen' using errcode = '42501';
+    elsif new.status = 'retired' then
+      if new.total_time_seconds is distinct from old.total_time_seconds
+        or new.quality_cutoff is distinct from old.quality_cutoff
+        or new.content_sha256 is distinct from old.content_sha256
+        or new.published_at is distinct from old.published_at
+        or new.published_by is distinct from old.published_by
+        -- R5-33: the M1 columns freeze with the version.
+        or new.min_pool_ratio is distinct from old.min_pool_ratio
+        or new.package_version is distinct from old.package_version
+        or new.role_template_version_id is distinct from old.role_template_version_id then
+        raise exception 'TRACE_GUARD: a published test version is frozen' using errcode = '42501';
+      end if;
+      return new;
+    end if;
+    raise exception 'TRACE_GUARD: status change not allowed' using errcode = '42501';
+  end if;
+
+  -- old.status = 'draft'
+  new.min_pool_ratio := old.min_pool_ratio;
+  new.package_version := old.package_version;
+  new.role_template_version_id := old.role_template_version_id;
+  if new.status = 'draft' then
+    new.published_at := null;
+    new.published_by := null;
+    return new;
+  end if;
+  if new.status <> 'published' then
+    raise exception 'TRACE_GUARD: status change not allowed' using errcode = '42501';
+  end if;
+
+  -- Publish. The row lock taken before this trigger fired serialises concurrent publishes of this version; the
+  -- tests row lock also serialises against a concurrent draft insert (M0b D9 pattern).
+  perform 1 from public.tests as t where t.org_id = new.org_id and t.id = new.test_id for no key update;
+  if new.content_sha256 is null then
+    raise exception 'TRACE_GUARD: publish needs the content hash' using errcode = '42501';
+  end if;
+  if new.ruleset_version_id is null or new.notice_version_id is null then
+    raise exception 'TRACE_GUARD: publish needs the pinned ruleset and notice' using errcode = '42501';
+  end if;
+  select r.band_rule_version_id, r.settings, r.catalog_version into v_band, v_settings, v_catalog
+  from public.ruleset_versions as r where r.org_id = new.org_id and r.id = new.ruleset_version_id
+  for share;
+  if v_band is null then
+    raise exception 'TRACE_GUARD: publish needs a ruleset with a band rule version' using errcode = '42501';
+  end if;
+  if not exists (select 1 from public.sections as s where s.org_id = new.org_id and s.test_version_id = new.id) then
+    raise exception 'TRACE_GUARD: publish needs at least one section' using errcode = '42501';
+  end if;
+  -- R2-1: replaces D1's "every section has an item": an inline section has its items, a pool section has none of its
+  -- own and draws from its pool.
+  if exists (
+    select 1 from public.sections as s
+    where s.org_id = new.org_id and s.test_version_id = new.id and s.pool_id is null
+      and not exists (select 1 from public.item_versions as i where i.org_id = s.org_id and i.section_id = s.id)
+  ) then
+    raise exception 'TRACE_GUARD: every section needs at least one item' using errcode = '42501';
+  end if;
+  if exists (
+    select 1 from public.sections as s
+    where s.org_id = new.org_id and s.test_version_id = new.id and s.pool_id is not null
+      and exists (select 1 from public.item_versions as i where i.org_id = s.org_id and i.section_id = s.id)
+  ) then
+    raise exception 'TRACE_GUARD: a section either serves its own items or draws from one pool' using errcode = '42501';
+  end if;
+  if exists (
+    select 1 from public.sections as s
+    join public.pools as p on p.org_id = s.org_id and p.id = s.pool_id
+    where s.org_id = new.org_id and s.test_version_id = new.id and (p.status <> 'active' or p.format <> s.format)
+  ) then
+    raise exception 'TRACE_GUARD: a section draws from an active pool of its format' using errcode = '42501';
+  end if;
+  -- B-15: a spoken question always comes from a pool, so a retake can ask another one.
+  if exists (
+    select 1 from public.sections as s
+    where s.org_id = new.org_id and s.test_version_id = new.id and s.format = 'voice' and s.pool_id is null
+  ) then
+    raise exception 'TRACE_GUARD: a voice section draws from a pool' using errcode = '42501';
+  end if;
+  -- E4 (a pool section needs at least draw_count approved items) is checked on the written snapshot below (DB-M1-9), so
+  -- a pool change committed between a check and the snapshot cannot leave a section short.
+  if exists (
+    select 1 from public.item_versions as i
+    where i.org_id = new.org_id and i.test_version_id = new.id and i.format = 'mcq'
+      and not exists (
+        select 1
+        from public.item_answer_keys as k, jsonb_array_elements(i.options) as o
+        where k.org_id = i.org_id and k.item_version_id = i.id and o ->> 'id' = k.key ->> 'option_id'
+      )
+  ) then
+    raise exception 'TRACE_GUARD: every multiple-choice item needs a valid answer key' using errcode = '42501';
+  end if;
+  -- The same for the approved pool items a pool section can draw (each variant of a parameterised item).
+  if exists (
+    select 1 from public.sections as s
+    join public.pool_items as pi on pi.org_id = s.org_id and pi.pool_id = s.pool_id
+    join public.item_versions as i on i.org_id = pi.org_id and i.id = pi.item_version_id
+    where s.org_id = new.org_id and s.test_version_id = new.id and i.status = 'approved' and i.format = 'mcq'
+      and ((not i.is_parameterised and not exists (
+              select 1 from public.item_answer_keys as k, jsonb_array_elements(i.options) as o
+              where k.org_id = i.org_id and k.item_version_id = i.id and o ->> 'id' = k.key ->> 'option_id'))
+        or (i.is_parameterised and (
+              not exists (select 1 from public.item_variants as v where v.org_id = i.org_id and v.item_version_id = i.id)
+              or exists (
+                select 1 from public.item_variants as v
+                where v.org_id = i.org_id and v.item_version_id = i.id
+                  and not exists (select 1 from public.item_variant_keys as vk
+                                  where vk.org_id = v.org_id and vk.item_variant_id = v.id)))))
+  ) then
+    raise exception 'TRACE_GUARD: every multiple-choice item needs a valid answer key' using errcode = '42501';
+  end if;
+  if exists (
+    select 1 from public.item_versions as i
+    where i.org_id = new.org_id and i.test_version_id = new.id and i.format = 'written'
+      and i.rubric_version_id is null
+  ) or exists (
+    -- Carried Medium (defence in depth): the same for the approved written pool items a pool section can draw.
+    select 1 from public.sections as s
+    join public.pool_items as pi on pi.org_id = s.org_id and pi.pool_id = s.pool_id
+    join public.item_versions as i on i.org_id = pi.org_id and i.id = pi.item_version_id
+    where s.org_id = new.org_id and s.test_version_id = new.id and i.status = 'approved' and i.format = 'written'
+      and i.rubric_version_id is null
+  ) then
+    raise exception 'TRACE_GUARD: every written item needs a rubric' using errcode = '42501';
+  end if;
+
+  -- Package version (R3-1): v2 when the version uses any M1 feature or has settings; a v1 draft publishes as D1.
+  v_v2 := v_settings is not null
+    or exists (
+      select 1 from public.sections as s
+      where s.org_id = new.org_id and s.test_version_id = new.id
+        and (s.pool_id is not null or s.navigation is not null or s.shuffle_items or s.shuffle_options
+          or s.paste_rule is not null or s.blueprint is not null)
+    )
+    or exists (
+      select 1 from public.item_versions as i
+      where i.org_id = new.org_id and i.test_version_id = new.id and i.media is not null
+    );
+  -- R5-34: a draft without settings cannot dodge the org's admin locks.
+  if v_settings is null and exists (select 1 from public.org_integrity_locks as l where l.org_id = new.org_id) then
+    raise exception 'TRACE_GUARD: settings required while admin locks exist' using errcode = '42501';
+  end if;
+  if v_v2 and v_settings is null then
+    raise exception 'TRACE_GUARD: a version that uses M1 features needs its integrity settings' using errcode = '42501';
+  end if;
+  if v_settings is not null then
+    -- E16: a lock added after the settings were saved is enforced at publish.
+    perform private.integrity_settings_check(new.org_id, v_settings, v_catalog);
+  end if;
+
+  if v_v2 then
+    select count(*), count(s.time_limit_seconds) into v_sections, v_timed
+    from public.sections as s where s.org_id = new.org_id and s.test_version_id = new.id;
+    if exists (
+      select 1 from public.sections as s
+      where s.org_id = new.org_id and s.test_version_id = new.id and s.navigation is null
+    ) then
+      raise exception 'TRACE_GUARD: every section of a version 2 test has its navigation' using errcode = '42501';
+    end if;
+    -- DB-M1-1 (rule 3, fairness): the candidate's paste rule and the band input come from one setting. A written section
+    -- names its paste rule and it equals the settings' paste_written (a paste rule without settings is refused above).
+    if exists (
+      select 1 from public.sections as s
+      where s.org_id = new.org_id and s.test_version_id = new.id and s.format = 'written' and s.paste_rule is null
+    ) then
+      raise exception 'TRACE_GUARD: a written section of a version 2 test has its paste rule' using errcode = '42501';
+    end if;
+    if exists (
+      select 1 from public.sections as s
+      where s.org_id = new.org_id and s.test_version_id = new.id and s.format = 'written'
+        and s.paste_rule is distinct from v_settings ->> 'paste_written'
+    ) then
+      raise exception 'TRACE_GUARD: a written section''s paste rule follows the test''s paste setting'
+        using errcode = '42501';
+    end if;
+    -- R2-13 / Q26: weights sum to 100.
+    if (select sum(s.weight) from public.sections as s where s.org_id = new.org_id and s.test_version_id = new.id) <> 100 then
+      raise exception 'TRACE_GUARD: section weights must sum to 100' using errcode = '42501';
+    end if;
+    -- M1-11: every section timed or none; when timed, the total is their sum.
+    if v_timed not in (0, v_sections) then
+      raise exception 'TRACE_GUARD: either every section is timed or none is' using errcode = '42501';
+    end if;
+    if v_timed = v_sections and new.total_time_seconds <> (
+      select sum(s.time_limit_seconds) from public.sections as s where s.org_id = new.org_id and s.test_version_id = new.id
+    ) then
+      raise exception 'TRACE_GUARD: the total time is the sum of the section times' using errcode = '42501';
+    end if;
+    -- R5-9: a candidate is served at most 100 items.
+    if (select coalesce(sum(s.draw_count), 0) from public.sections as s
+        where s.org_id = new.org_id and s.test_version_id = new.id and s.pool_id is not null)
+      + (select count(*) from public.item_versions as i where i.org_id = new.org_id and i.test_version_id = new.id) > 100 then
+      raise exception 'TRACE_GUARD: a candidate is served at most 100 items' using errcode = '42501';
+    end if;
+    -- DB-M1-12 (§5 SectionDraft.blueprint, M1-10): strata quotas belong to a pool section and sum to its draw.
+    if exists (
+      select 1 from public.sections as s
+      cross join lateral (
+        select case when jsonb_typeof(s.blueprint -> 'strata') = 'array' then s.blueprint -> 'strata' else '[]'::jsonb end
+          as strata
+      ) as b
+      where s.org_id = new.org_id and s.test_version_id = new.id and s.blueprint is not null
+        and (s.pool_id is null
+          or jsonb_typeof(s.blueprint -> 'strata') is distinct from 'array'
+          or exists (
+            -- Carried Low: every quota is a whole number of at least 1.
+            select 1 from jsonb_array_elements(b.strata) as e
+            cross join lateral (
+              select case when jsonb_typeof(e -> 'count') = 'number' then (e ->> 'count')::numeric end as n
+            ) as q
+            where q.n is null or q.n < 1 or q.n <> trunc(q.n)
+          )
+          or (select coalesce(sum(case when jsonb_typeof(e -> 'count') = 'number' then (e ->> 'count')::numeric end), 0)
+              from jsonb_array_elements(b.strata) as e) <> s.draw_count)
+    ) then
+      raise exception 'TRACE_GUARD: a section''s strata quotas sum to its draw' using errcode = '42501';
+    end if;
+    -- R3-3: an item may appear in only one section of a version.
+    if exists (
+      select x.item_version_id from (
+        select pi.item_version_id
+        from public.sections as s
+        join public.pool_items as pi on pi.org_id = s.org_id and pi.pool_id = s.pool_id
+        join public.item_versions as i on i.org_id = pi.org_id and i.id = pi.item_version_id and i.status = 'approved'
+        where s.org_id = new.org_id and s.test_version_id = new.id
+        union all
+        select i.id from public.item_versions as i where i.org_id = new.org_id and i.test_version_id = new.id
+      ) as x
+      group by x.item_version_id having count(*) > 1
+    ) then
+      raise exception 'TRACE_GUARD: an item may appear in only one section' using errcode = '42501';
+    end if;
+    -- The snapshot (R3-2): what each section can serve, with the exposure frozen for the weighted draw.
+    perform set_config('trace.publishing', new.id::text, true);
+    insert into public.section_pool_snapshot (org_id, section_id, item_version_id, workspace_id, test_id, test_version_id,
+        exposure_at_publish)
+      select s.org_id, s.id, i.id, s.workspace_id, s.test_id, s.test_version_id,
+        (select count(*) from public.item_exposure_events as e where e.org_id = i.org_id and e.item_id = i.item_id)
+      from public.sections as s
+      join public.pool_items as pi on pi.org_id = s.org_id and pi.pool_id = s.pool_id
+      join public.item_versions as i on i.org_id = pi.org_id and i.id = pi.item_version_id and i.status = 'approved'
+      where s.org_id = new.org_id and s.test_version_id = new.id
+      union all
+      select s.org_id, s.id, i.id, s.workspace_id, s.test_id, s.test_version_id,
+        (select count(*) from public.item_exposure_events as e where e.org_id = i.org_id and e.item_id = i.item_id)
+      from public.sections as s
+      join public.item_versions as i on i.org_id = s.org_id and i.section_id = s.id
+      where s.org_id = new.org_id and s.test_version_id = new.id and s.pool_id is null;
+    perform set_config('trace.publishing', '', true);
+    -- E4 on the snapshot just written (DB-M1-9): a pool section holds at least draw_count items.
+    if exists (
+      select 1 from public.sections as s
+      where s.org_id = new.org_id and s.test_version_id = new.id and s.pool_id is not null
+        and s.draw_count > (
+          select count(*) from public.section_pool_snapshot as sp where sp.org_id = s.org_id and sp.section_id = s.id
+        )
+    ) then
+      raise exception 'TRACE_GUARD: the pool has fewer approved items than the section draws' using errcode = '42501';
+    end if;
+    -- B-17, B-18: a retake is served an item no draw of the session holds, so a voice pool keeps at least one spare.
+    if exists (
+      select 1 from public.sections as s
+      where s.org_id = new.org_id and s.test_version_id = new.id and s.format = 'voice'
+        and s.draw_count >= (
+          select count(*) from public.section_pool_snapshot as sp where sp.org_id = s.org_id and sp.section_id = s.id
+        )
+    ) then
+      raise exception 'TRACE_GUARD: a voice section draws fewer items than its pool holds' using errcode = '42501';
+    end if;
+    -- E22 (DB-M1-12): a package holds at most 5,000 items (R5-9), which also bounds min_pool_ratio (numeric(6, 2)).
+    if (select count(*) from public.section_pool_snapshot as sp
+        where sp.org_id = new.org_id and sp.test_version_id = new.id) > 5000 then
+      raise exception 'TRACE_GUARD: a version holds at most 5,000 items' using errcode = '42501';
+    end if;
+    new.min_pool_ratio := (
+      select min(round((select count(*) from public.section_pool_snapshot as sp
+                        where sp.org_id = s.org_id and sp.section_id = s.id)::numeric / s.draw_count, 2))
+      from public.sections as s
+      where s.org_id = new.org_id and s.test_version_id = new.id and s.pool_id is not null
+    );
+    -- TestPackageV3 = v2 plus the voice kind (B-15); a version without a voice section stays v2.
+    new.package_version := case when exists (
+      select 1 from public.sections as s
+      where s.org_id = new.org_id and s.test_version_id = new.id and s.format = 'voice'
+    ) then 3 else 2 end;
+  else
+    new.min_pool_ratio := null;
+    new.package_version := 1;
+  end if;
+
+  new.published_at := now();
+  new.published_by := v_uid;
+
+  -- The ruleset freezes with the version (Q20).
+  update public.ruleset_versions
+    set published_at = new.published_at
+    where org_id = new.org_id and id = new.ruleset_version_id and published_at is null;
+
+  -- The creator is assigned automatically so they can view evidence (R-15). as_role = the highest of
+  -- org_owner | admin | recruiter that their membership holds; skipped if the membership is no longer active, or
+  -- is scoped to another workspace than the test's (M-1). Only on the test's first publish (DB review m1 m-2): a
+  -- later version's publish never re-adds a creator that an owner or admin unassigned.
+  select m.id,
+    case
+      when 'org_owner' = any (m.roles) then 'org_owner'::public.org_role
+      when 'admin' = any (m.roles) then 'admin'::public.org_role
+      when 'recruiter' = any (m.roles) then 'recruiter'::public.org_role
+    end
+  into v_member, v_role
+  from public.tests as t
+  join public.memberships as m on m.org_id = t.org_id and m.user_id = t.created_by and m.status = 'active'
+  where t.org_id = new.org_id and t.id = new.test_id
+    and (m.workspace_id is null or m.workspace_id = t.workspace_id)
+    and not exists (
+      select 1 from public.test_versions as v
+      where v.org_id = new.org_id and v.test_id = new.test_id and v.id <> new.id and v.published_at is not null
+    );
+  if v_member is not null and v_role is not null then
+    insert into public.assignments (org_id, membership_id, test_id, as_role)
+      values (new.org_id, v_member, new.test_id, v_role)
+      on conflict (org_id, membership_id, test_id) do nothing;
+  end if;
+  return new;
+end
+$$;
+revoke execute on function private.test_versions_guard() from public, anon, authenticated, service_role;
+
+-- test_versions_snapshot_digest (from 20261023060000:13-49): package 3 has a snapshot and a digest as package 2.
+create or replace function private.test_versions_snapshot_digest()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+-- m3b:test_versions_snapshot_digest
+declare
+  v_digest text;
+begin
+  if tg_op = 'INSERT' then
+    new.snapshot_digest := null;
+    return new;
+  end if;
+  if old.status <> 'draft' then
+    if new.snapshot_digest is distinct from old.snapshot_digest then
+      raise exception 'TRACE_GUARD: a published test version is frozen' using errcode = '42501';
+    end if;
+    return new;
+  end if;
+  if new.status is distinct from 'published' or coalesce(new.package_version, 1) not in (2, 3) then
+    new.snapshot_digest := null;
+    return new;
+  end if;
+  if new.snapshot_digest is null then
+    raise exception 'TRACE_GUARD: publish needs the snapshot digest' using errcode = '42501';
+  end if;
+  select private.snapshot_digest_of(array_agg(sp.section_id::text || ':' || sp.item_version_id::text))
+    into v_digest
+  from public.section_pool_snapshot as sp
+  where sp.org_id = new.org_id and sp.test_version_id = new.id;
+  if v_digest is distinct from new.snapshot_digest then
+    raise exception 'TRACE_GUARD: the package was built from another snapshot' using errcode = '40001';
+  end if;
+  return new;
+end
+$$;
+revoke execute on function private.test_versions_snapshot_digest() from public, anon, authenticated, service_role;
