@@ -10,6 +10,7 @@
 -- 6. session_items: attempts and the retake guard; responses_guard.
 -- 7. diary_entries and nudges.
 -- 8. The quality and integrity result guards: nothing is scored or banded after a withdrawal request.
+-- 9. integrity.results.input_version: which input builder made a result (B-39).
 --
 -- extra_time_requests and withdrawal_requests are created by the next file. Only plpgsql bodies name them (resolved when
 -- the statement runs), and sessions_guard reads the first only for a row that claims extra time.
@@ -80,7 +81,7 @@ alter table public.session_items
   add column retake_of uuid null,
   add column retake_reason text null check (retake_reason in ('no_audio', 'corrupt', 'interrupted')),
   add constraint session_items_attempt_retake_check check ((retake_of is null) = (attempt = 1)),
-  add constraint session_items_reason_needs_retake_check check (retake_reason is null or retake_of is not null),
+  add constraint session_items_retake_has_reason check ((retake_of is null) = (retake_reason is null)),
   add constraint session_items_position_attempt_key unique (org_id, session_id, section_id, position, attempt),
   add constraint session_items_retake_of_key unique (retake_of),
   add constraint session_items_retake_of_fk foreign key (org_id, retake_of, session_id)
@@ -2289,3 +2290,13 @@ begin
 end
 $$;
 revoke execute on function private.integrity_results_guard() from public, anon, authenticated, service_role;
+
+-- ===== 9. integrity.results: which input builder made the result (B-39) =====
+-- A stored result keeps the builder it was computed with. ADD COLUMN is not an UPDATE, so integrity_results_guard does not
+-- fire: the rows that exist read the default, the only builder there was, and today's INSERT, which does not name the
+-- column, stores it. From then on the guard refuses any change. The table grant of trace_integrity_worker (SELECT, INSERT)
+-- covers the column; no other role reads this table.
+alter table integrity.results
+  add column input_version text not null default 'd1-input-v1' check (input_version ~ '^d1-input-v[0-9]{1,3}$');
+comment on column integrity.results.input_version is
+  'The version of the integrity input builder (B-39). Metadata like engine_version: never a score, a band or a band input.';

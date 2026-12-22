@@ -781,7 +781,7 @@ begin
   return v_r;
 end
 $f$;
-select plan(82);
+select plan(97);
 -- Fixtures: ta = a published version in org A (total_time_seconds 1800), tb in org B. s<n>, b1 = invitations started at
 -- 2026-10-14 10:00 UTC with a consent and a session id and no sessions row yet.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
@@ -887,6 +887,34 @@ select is(pg_temp.try((select q from bdq where k = 's15')), '42501 TRACE_GUARD: 
 select is(pg_temp.try((select q from bdq where k = 's1')), 'OK 1', '[cand] control: a submitted session without a request is banded');
 select pg_temp.op();
 select ok((select bool_and(p.prosrc ~ ('^\s*-- m3b:' || p.proname || '\n')) from pg_catalog.pg_proc as p where p.pronamespace = 'private'::regnamespace and p.proname in ('quality_scores_pin_cutoff', 'integrity_results_guard')), 'both result guards carry their M3b marker');
+
+-- ===== The input builder's version is stored with each result (B-39) =====
+-- s1's result above came from today's INSERT, which names no version. ivq = the same INSERT for s2 with one.
+create function pg_temp.ivq(p_v text) returns text language sql as $f$
+  select replace(replace(replace(q, pg_temp.id('s1_sid')::text, pg_temp.id('s2_sid')::text), 'computed_at)', 'computed_at, input_version)'), 'now())', format('now(), %L)', p_v))
+  from bdq where k = 's1'
+$f$;
+grant execute on function pg_temp.ivq(text) to public;
+select is((select format_type(a.atttypid, a.atttypmod) || '|' || a.attnotnull || '|' || pg_get_expr(d.adbin, d.adrelid) from pg_catalog.pg_attribute as a join pg_catalog.pg_attrdef as d on d.adrelid = a.attrelid and d.adnum = a.attnum where a.attrelid = 'integrity.results'::regclass and a.attname = 'input_version'), 'text|true|''d1-input-v1''::text', 'input_version: text, never null, d1-input-v1 when a statement does not name it');
+select is((select count(*)::int from unnest(array['anon', 'authenticated', 'service_role', 'trace_admin_worker', 'trace_api', 'trace_authoring_worker', 'trace_candidate', 'trace_candidate_gateway', 'trace_integrity_worker', 'trace_messaging_worker', 'trace_quality_worker', 'trace_worker']) as r, unnest(array['SELECT', 'INSERT', 'UPDATE', 'REFERENCES']) as p where has_column_privilege(r, 'integrity.results', 'input_version', p) is distinct from has_column_privilege(r, 'integrity.results', 'engine_version', p)), 0, 'grants: every role holds on it exactly what it holds on engine_version');
+select is((select string_agg(r || ':' || p, ' ' order by r, p) from unnest(array['anon', 'authenticated', 'service_role', 'trace_admin_worker', 'trace_api', 'trace_authoring_worker', 'trace_candidate', 'trace_candidate_gateway', 'trace_integrity_worker', 'trace_messaging_worker', 'trace_quality_worker', 'trace_worker']) as r, unnest(array['SELECT', 'INSERT', 'UPDATE', 'REFERENCES']) as p where has_column_privilege(r, 'integrity.results', 'input_version', p)), 'trace_integrity_worker:INSERT trace_integrity_worker:SELECT', 'grants: the integrity worker alone reads and inserts it, and nobody updates it');
+select pg_temp.w('trace_integrity_worker', pg_temp.id('A'));
+select is((select string_agg(input_version, ' ') from integrity.results where session_id = pg_temp.id('s1_sid')), 'd1-input-v1', '[cand] I: today''s statement stores d1-input-v1');
+select is((select count(*)::int from unnest(array['d1-input-v', 'd1-input-v1234', 'D1-input-v2', 'd1-input-v2 ', 'band-engine-1', '']) as v where pg_temp.try(pg_temp.ivq(v)) !~ '^23514'), 0, '[cand] CHECK: d1-input-v and one to three digits, nothing else');
+select matches(pg_temp.try(pg_temp.ivq(null)), '^23502', '[cand] an explicit null is refused');
+select is(pg_temp.try(pg_temp.ivq('d1-input-v2')), 'OK 1', '[cand] I: the worker names the builder it used');
+select is((select string_agg(input_version, ' ') from integrity.results where session_id = pg_temp.id('s2_sid')), 'd1-input-v2', '[cand] S: and reads it back');
+select matches(pg_temp.try('update integrity.results set input_version = ''d1-input-v3'''), '^42501 permission denied', 'U: the worker cannot change it');
+select is(pg_temp.dtry('update integrity.results set input_version = ''d1-input-v3'''), '42501 TRACE_GUARD: an integrity result is immutable', '[cand] U: nor could a DEFINER bug (the guard refuses it past the grants)');
+select pg_temp.w('trace_quality_worker', pg_temp.id('A'));
+select matches(pg_temp.try('select input_version from integrity.results'), '^42501 permission denied', 'rule 1: the quality worker cannot read it');
+select pg_temp.u('owner');
+select matches(pg_temp.try('select input_version from integrity.results'), '^42501 permission denied', 'S: nor can an org owner');
+select pg_temp.op();
+select is(pg_temp.try('update integrity.results set input_version = ''d1-input-v3'''), '42501 TRACE_GUARD: an integrity result is immutable', '[cand] U: the owner of the table cannot change it either');
+-- As the migration met them: a row that exists before the column does reads the default, and no trigger is touched.
+select is(pg_temp.try('alter table integrity.results drop column input_version') || ' ' || pg_temp.try('alter table integrity.results add column input_version text not null default ''d1-input-v1'''), 'OK 0 OK 0', 'ADD COLUMN on stored results fires no guard');
+select is((select string_agg(input_version, ' ') from integrity.results where org_id = pg_temp.id('A')), 'd1-input-v1 d1-input-v1', '[cand] and the stored results read d1-input-v1');
 
 -- ===== Who reads and writes the new columns (§5.4, DB-21) =====
 create temp table rdq as select 'select withdrawn_at, extra_time_seconds, accommodation_applied, device_policy, device_tier, input_method, monitoring_level, report_release_due_at from public.sessions where test_id = ' || quote_literal(pg_temp.id('ta_test')) as q, (select count(*) from public.sessions where test_id = pg_temp.id('ta_test')) as n;
