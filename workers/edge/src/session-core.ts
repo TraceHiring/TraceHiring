@@ -1866,6 +1866,23 @@ export class SessionCore implements SessionApi {
       const kept = nonces.get(position);
       return kept !== undefined && !constantTimeEqual(n, kept);
     };
+    /**
+     * W2-15: a carried edit was made on the text or choice its own page showed. Once a stream opened later has edited
+     * the position it is out of date: a splice would land inside newer text, a choice would put back an older one.
+     */
+    const outdated = new Map<number, boolean>();
+    const editedSince = (position: number): boolean => {
+      if (!origin) return false;
+      const found = outdated.get(position);
+      if (found !== undefined) return found;
+      const last = this.#kv.get<AnswerState>(K.answer(position));
+      const by =
+        last === undefined ? undefined : this.#kv.get<StoredEvent>(K.event(last.gseq))?.streamId;
+      const opened = by === undefined ? undefined : this.#kv.get<StreamRow>(K.stream(by))?.openedAt;
+      const newer = by !== streamId && opened !== undefined && opened > stream.openedAt;
+      outdated.set(position, newer);
+      return newer;
+    };
     const known = (position: number): boolean =>
       header === null ? (items?.has(position) ?? false) : position >= 1 && position <= header.total;
     const accepted: StoredEvent[] = [];
@@ -1922,14 +1939,14 @@ export class SessionCore implements SessionApi {
         if (regressed) counts.regressions += 1;
         else if (pastEdge(t)) counts.paused += 1;
         else if (wrongNonce(body.item, body.n)) counts.nonce += 1;
-        else if (served[String(body.item)] !== undefined) {
+        else if (!editedSince(body.item) && served[String(body.item)] !== undefined) {
           // Only a position the DO has served takes an answer, v1 and v2 alike (R5-59 b): final.json then never
           // names a position the mirror's served[] lacks.
           item = nav === null ? items?.get(body.item) : nav.answer(body.item);
           if (item === undefined) throw new BatchRejected();
         }
         if (item === 'refused') {
-          // Acknowledged and recorded, never applied (R5-20, R5-59 b, M3a A-7, A-11, A-13).
+          // Acknowledged and recorded, never applied (R5-20, R5-59 b, M3a A-7, A-11, A-13, W2-15).
           refused = true;
           refusedSet.add(seq);
           newlyRefused.push(seq);
