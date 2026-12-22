@@ -1409,6 +1409,19 @@ declare
   v_state text;
   v_withdrawn_at timestamptz;
 begin
+  if tg_op = 'UPDATE' then
+    -- The one correction (private.withdrawal_requests_follow_session): lobby to after_end, once the session row that proves it
+    -- is there. Nothing else of a request changes before M7.
+    if v_role = 'trace_worker' and old.stage = 'lobby' and new.stage = 'after_end'
+      and to_jsonb(new) - '{stage,session_id}'::text[] = to_jsonb(old) - '{stage,session_id}'::text[]
+      and exists (
+        select 1 from public.sessions as s
+        where s.org_id = new.org_id and s.invitation_id = new.invitation_id and s.id = new.session_id
+          and s.state in ('submitted', 'auto_submitted', 'suspended_awaiting_reschedule')
+      ) then
+      return new;
+    end if;
+  end if;
   if tg_op <> 'INSERT' then
     raise exception 'TRACE_GUARD: a withdrawal is recorded once and kept' using errcode = '42501';
   end if;
@@ -1503,6 +1516,37 @@ create trigger withdrawal_requests_apply after insert on public.withdrawal_reque
 alter table public.withdrawal_requests enable always trigger withdrawal_requests_guard;
 alter table public.withdrawal_requests enable always trigger withdrawal_requests_no_truncate;
 alter table public.withdrawal_requests enable always trigger withdrawal_requests_apply;
+
+-- After an outage a withdrawal from the status page can be recorded before the start and the session are known here, and is
+-- then derived as lobby. sessions_guard still stores such a session once it has ended; its row shows that the test was over,
+-- so the request is corrected (DB 2 of the Wave 0 review). The session stays unscored: the request exists. Locks: the request
+-- only (the session's insert holds the invitation FOR SHARE).
+create function private.withdrawal_requests_follow_session()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_id uuid;
+begin
+  if new.state not in ('submitted', 'auto_submitted', 'suspended_awaiting_reschedule') then
+    return null;
+  end if;
+  update public.withdrawal_requests as w set stage = 'after_end', session_id = new.id
+  where w.org_id = new.org_id and w.invitation_id = new.invitation_id and w.stage = 'lobby'
+  returning w.id into v_id;
+  if v_id is not null then
+    perform private.audit(new.org_id, 'withdrawal.stage_corrected', 'withdrawal_requests', v_id,
+      jsonb_build_object('invitation_id', new.invitation_id, 'stage', 'after_end'), new.workspace_id, 'system');
+  end if;
+  return null;
+end
+$$;
+revoke execute on function private.withdrawal_requests_follow_session() from public, anon, authenticated, service_role;
+create trigger sessions_correct_withdrawal after insert on public.sessions
+  for each row execute function private.withdrawal_requests_follow_session();
+alter table public.sessions enable always trigger sessions_correct_withdrawal;
 
 grant insert (id, org_id, invitation_id) on public.withdrawal_requests to trace_candidate;
 grant insert (id, org_id, invitation_id, requested_at) on public.withdrawal_requests to trace_worker;

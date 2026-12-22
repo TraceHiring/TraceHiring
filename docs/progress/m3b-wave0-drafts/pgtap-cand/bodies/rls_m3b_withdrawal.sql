@@ -169,6 +169,44 @@ select pg_temp.op();
 select is(pg_temp.sins('w5', '{"state": "submitted", "submit_kind": "candidate", "submitted_at": "2026-10-14 10:20:00+00"}') || ' ' || pg_temp.mw('w5', format('update public.invitations set status = ''submitted'' where id = %L', pg_temp.id('w5'))) || ' ' || pg_temp.planned('w5'), 'OK 1 OK 1 3', 'fixture: w5 submitted, three messages still planned');
 select is(pg_temp.mw('w5', pg_temp.wreq('w5')) || ' ' || pg_temp.planned('w5') || ' ' || pg_temp.opv(format('select string_agg(distinct actor_kind::text, '' '') from public.audit_log where action = ''message.cancelled'' and details ->> ''invitation_id'' = %L', pg_temp.id('w5'))), 'OK 1 0 system', 'W0-24: after the end, through the mirror too: they are cancelled, and audited');
 
+-- ===== A lobby withdrawal of a test that was over (F3) =====
+-- An outage: neither the start nor the session had reached Postgres when the candidate withdrew on the status page, so the
+-- request was derived as lobby. Then the final mirror arrives. o1 submitted, o2 suspended, o3 withdrawn in the test, o4 none.
+select pg_temp.cready('o' || n, 'ta') from generate_series(1, 4) as n;
+insert into pg_temp.ids select 'o' || n || '_sid', i.session_id from generate_series(1, 4) as n join public.invitations as i on i.id = pg_temp.id('o' || n);
+insert into pg_temp.ids select 'o' || n || '_consent', c.id from generate_series(1, 4) as n join public.consents as c on c.invitation_id = pg_temp.id('o' || n);
+create temp table ob as select '{"started_at": "2026-10-14 10:00:00+00", "server_deadline_at": "2026-10-14 10:30:00+00"}'::jsonb as t;
+create function pg_temp.wr(p_key text) returns text language sql volatile as $f$
+  select concat_ws('|', w.stage, w.session_id = i.session_id, w.status, i.status)
+  from public.withdrawal_requests as w join public.invitations as i on i.id = w.invitation_id where i.id = pg_temp.id(p_key)
+$f$;
+select is((select string_agg(pg_temp.c('o' || n, pg_temp.wreq('o' || n), 'portal') || ' ' || pg_temp.wr('o' || n), ' ' order by n) from generate_series(1, 4) as n), 'OK 1 lobby|t|recorded|withdrawn OK 1 lobby|t|recorded|withdrawn OK 1 lobby|t|recorded|withdrawn OK 1 lobby|t|recorded|withdrawn', 'fixture: four lobby withdrawals');
+select is(pg_temp.sins('o1', (select t from ob) || '{"state": "submitted", "submit_kind": "candidate", "submitted_at": "2026-10-14 10:20:00+00"}') || ' ' || pg_temp.wr('o1'), 'OK 1 after_end|t|recorded|withdrawn', 'DB-2: the final mirror is stored, and the request says after_end');
+select is(pg_temp.sins('o2', (select t from ob) || '{"state": "suspended_awaiting_reschedule", "suspended_at": "2026-10-14 10:20:00+00"}') || ' ' || pg_temp.wr('o2'), 'OK 1 after_end|t|recorded|withdrawn', 'DB-2: a suspended session too');
+select is(pg_temp.sins('o3', (select t from ob) || '{"state": "withdrawn", "withdrawn_at": "2026-10-14 10:20:00+00"}') || ' ' || pg_temp.wr('o3'), 'OK 1 lobby|t|recorded|withdrawn', 'DB-2: only for a session that had ended');
+select is((select string_agg(actor_kind || ':' || (details ->> 'stage'), ' ') from public.audit_log where action = 'withdrawal.stage_corrected' and object_id in (select id from public.withdrawal_requests where invitation_id in (pg_temp.id('o1'), pg_temp.id('o2'), pg_temp.id('o3')))), 'system:after_end system:after_end', 'audit: each correction, as the system');
+create function pg_temp.wup(p_who text, p_set text, p_key text) returns text language plpgsql as $f$
+declare v text; v_id uuid := pg_temp.id(p_key);
+begin
+  perform pg_temp.who(p_who);
+  v := pg_temp.dtry(format('update public.withdrawal_requests set %s where invitation_id = %L', p_set, v_id));
+  perform pg_temp.op();
+  return v;
+end
+$f$;
+select is((select string_agg(distinct pg_temp.wup(w, s, k), ' ; ') from (values ('trace_worker', 'stage = ''lobby''', 'o1'), ('trace_worker', 'stage = ''in_test''', 'o1'), ('trace_worker', 'status = ''done''', 'o1'), ('trace_worker', 'requested_at = now()', 'o1'), ('trace_worker', 'stage = ''after_end''', 'o4'), ('trace_worker', 'stage = ''after_end''', 'o3'), ('trace_worker', 'session_id = null', 'o1'), ('op', 'stage = ''after_end''', 'o4'), ('trace_api', 'stage = ''after_end''', 'o4'), ('trace_candidate', 'stage = ''after_end''', 'o4')) as x(w, s, k)), '42501 TRACE_GUARD: a withdrawal is recorded once and kept', 'DB-2: no other change of a request, for any role, with grants and policies out of the way');
+create temp table oswept (sid uuid, stage text);
+grant insert on oswept to public;
+select pg_temp.w('trace_worker', pg_temp.id('A'));
+insert into oswept select session_id, stage from private.sweep_pending(500);
+select pg_temp.op();
+select is((select count(*)::int from oswept where sid in (pg_temp.id('o1_sid'), pg_temp.id('o2_sid'), pg_temp.id('o3_sid'))), 0, 'I-M3b-1: and such a session is not scored, banded or replayed');
+
+-- ===== In the test, through the mirror: the seat and the messages (F10) =====
+select is(pg_temp.sins('w4') || ' ' || pg_temp.planned('w4') || ' ' || (select booked from public.slots where id = pg_temp.id('sz')), 'OK 1 3 3', 'fixture: w4 in the test, its messages planned, three seats taken (w2 expired and w3 revoked gave theirs back)');
+select is(pg_temp.wd('w4') || ' ' || pg_temp.mw('w4', pg_temp.wreq('w4')) || ' ' || pg_temp.mw('w4', pg_temp.wcons('w4')) || ' ' || pg_temp.mw('w4', format('update public.invitations set status = ''withdrawn'' where id = %L', pg_temp.id('w4'))), 'OK 1 OK 1 OK 1 OK 1', 'in_test: the mirror records the withdrawal of a drive candidate');
+select is((select booked from public.slots where id = pg_temp.id('sz')) || ' ' || pg_temp.planned('w4') || ' ' || pg_temp.wr('w4'), '2 0 in_test|t|recorded|withdrawn', 'DB-6: the seat is free again and nothing planned is sent');
+
 -- ===== Nothing runs on a withdrawn candidate (I-M3b-1) =====
 -- z1: submitted, no withdrawal (the control). l5 and l6: started, no session row, 25 percent (450 s) granted; the replay
 -- comes 1,800 + 450 + 1,800 (credit) + 60 + 900 (settle) + 900 s after the start.
