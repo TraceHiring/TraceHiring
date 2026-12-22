@@ -7,7 +7,14 @@ import { DRAFTING_NOT_IMPLEMENTED, draftingConsumer } from '../drafting/stub.js'
 import { MEMBERS_NOT_IMPLEMENTED, membersConsumer } from '../members/stub.js';
 import { MESSAGES_NOT_IMPLEMENTED, messagesConsumer } from '../messaging/stub.js';
 import { BINDING_UNAVAILABLE } from './handlers.js';
-import { ORG_ID, fakeBatch, fakeMessage, validMessage, validProgress } from './test-fixtures.js';
+import {
+  ORG_ID,
+  fakeBatch,
+  fakeMessage,
+  validMessage,
+  validProgress,
+  validWithdrawn,
+} from './test-fixtures.js';
 import type { StageDbName } from './stage-db.js';
 import {
   GRADER_UNAVAILABLE,
@@ -64,6 +71,17 @@ describe('stagesFor: progress (M3a §3.7)', () => {
       'stop_before_sql',
     );
     expect(opened).toEqual([{ stage: 'progress', orgId: ORG_ID }]);
+  });
+});
+
+// M3b W0-10: the last message of a withdrawn session, on the mirror's login as trace_worker.
+describe('stagesFor: withdrawn (M3b W0-10)', () => {
+  it('opens the withdrawn stage with the message org as the job org', async () => {
+    const { opened, open } = recorder();
+    await expect(stagesFor(env(), open).withdrawn(validWithdrawn())).rejects.toThrow(
+      'stop_before_sql',
+    );
+    expect(opened).toEqual([{ stage: 'withdrawn', orgId: ORG_ID }]);
   });
 });
 

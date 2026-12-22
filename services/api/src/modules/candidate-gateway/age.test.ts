@@ -5,7 +5,11 @@
 // write. The database is the fake of candidate.test-helpers.ts. Synthetic data only.
 import { createLogger } from '@trace/shared/log';
 import { describe, expect, it } from 'vitest';
-import { dispatchCandidateMethod, type CandidateRoutes } from '../candidate/candidate-rpc.js';
+import {
+  M3B_NOT_BUILT,
+  dispatchCandidateMethod,
+  type CandidateRoutes,
+} from '../candidate/candidate-rpc.js';
 import {
   DRIVE,
   NOTICE,
@@ -63,6 +67,7 @@ const setup = async () => {
     main: () => fail('unavailable'),
     link: () => fail('unavailable'),
     gateway: {
+      ...M3B_NOT_BUILT,
       ageDeclare: (i) => ageDeclare(env, i.lobbyToken, i.adult, rt),
       noticeGet: (i) => noticeGet(env, i.lobbyToken, rt),
       consentRecord: (i) => consentRecord(env, i.lobbyToken, i, rt),

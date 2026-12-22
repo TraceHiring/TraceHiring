@@ -7,6 +7,7 @@
 //   - `session_progress` (M3a §3.7): the progress stage alone, never mirror, quality or integrity; a failure is
 //     retried. One whose shape is wrong is retried too, never acked as invalid: it may be all that says a session was
 //     suspended, so it must reach the DLQ;
+//   - `session_withdrawn` (M3b W0-10): the withdrawn stage alone, by the same rules;
 //   - mirror fails: nothing else runs, retry();
 //   - quality fails: integrity still runs (it finds no quality card), then retry();
 //   - integrity fails: retry();
@@ -24,17 +25,22 @@ import {
   type SessionMirrorMessage,
   type SessionMirrorMessageV2,
   type SessionProgressMessage,
+  type SessionWithdrawnMessage,
 } from '@trace/shared/contracts/candidate';
 import { reportError, type ErrorReporter, type Logger } from '@trace/shared/log';
 
-export type StageName = 'mirror' | 'quality' | 'integrity' | 'progress';
+export type StageName = 'mirror' | 'quality' | 'integrity' | 'progress' | 'withdrawn';
 
-/** The stages, injected; each opens its own transaction. A message reaches either the first three or `progress`. */
+/**
+ * The stages, injected; each opens its own transaction. A message reaches either the first three, or `progress`, or
+ * `withdrawn`.
+ */
 export interface Stages {
   mirror(message: SessionMirrorMessage): Promise<void>;
   quality(message: SessionMirrorMessage): Promise<void>;
   integrity(message: SessionMirrorMessage): Promise<void>;
   progress(message: SessionProgressMessage): Promise<void>;
+  withdrawn(message: SessionWithdrawnMessage): Promise<void>;
 }
 
 /**
@@ -50,7 +56,7 @@ const errorClassOf = (err: unknown): StageErrorClass =>
   err instanceof Error && err.message === DB_UNAVAILABLE ? 'db_unavailable' : 'stage_failed';
 
 /** The shape of a constant code a stage throws: its name, then lower-case words. No other text has it. */
-export const STAGE_CODE = /^(?:mirror|progress|quality|integrity|sweep)_[a-z0-9_]{2,60}$/;
+export const STAGE_CODE = /^(?:mirror|progress|withdrawn|quality|integrity|sweep)_[a-z0-9_]{2,60}$/;
 /** The constant codes the stage database throws (queue/stage-db.ts, queue/handlers.ts). */
 const DB_CODES: ReadonlySet<string> = new Set([
   DB_UNAVAILABLE,
@@ -97,6 +103,7 @@ export const notImplementedStages: Stages = {
   quality: notImplemented,
   integrity: notImplemented,
   progress: notImplemented,
+  withdrawn: notImplemented,
 };
 
 export interface ConsumerDeps {
@@ -160,19 +167,23 @@ const invariantsHold = (message: SessionMirrorMessageV2, deps: ConsumerDeps): bo
   }
 };
 
-/** Is this body a progress message, whatever the rest of its shape? */
-const claimsProgress = (body: unknown): boolean =>
-  typeof body === 'object' &&
-  body !== null &&
-  (body as { jobKind?: unknown }).jobKind === 'session_progress';
+/** The kinds that run one stage of their own. */
+const LONE_STAGE = { session_progress: 'progress', session_withdrawn: 'withdrawn' } as const;
+type LoneStage = (typeof LONE_STAGE)[keyof typeof LONE_STAGE];
 
-/** Logs and reports a progress message that does not parse, by a constant only. Never throws. */
-const progressInvalid = (deps: ConsumerDeps): void => {
-  deps.log.error('queue.progress_invalid');
+/** The lone stage this body names, whatever the rest of its shape. */
+const claimedLoneStage = (body: unknown): LoneStage | null => {
+  const kind = typeof body === 'object' && body !== null && 'jobKind' in body ? body.jobKind : null;
+  return kind === 'session_progress' || kind === 'session_withdrawn' ? LONE_STAGE[kind] : null;
+};
+
+/** Logs and reports such a message that does not parse, by a constant only. Never throws. */
+const loneMessageInvalid = (stage: LoneStage, deps: ConsumerDeps): void => {
+  deps.log.error(`queue.${stage}_invalid`);
   if (deps.reporter !== undefined) {
     reportError(
       deps.reporter,
-      new Error('progress message invalid'),
+      new Error(`${stage} message invalid`),
       deps.release === undefined ? undefined : { release: deps.release },
     );
   }
@@ -211,8 +222,10 @@ const settle = async (
   integritySlot: <T>(fn: () => Promise<T>) => Promise<T>,
 ): Promise<void> => {
   const { stages } = deps;
-  if (message.jobKind === 'session_progress') {
-    const failed = await attempt('progress', message, deps, async () => stages.progress(message));
+  if (message.jobKind !== 'session_mirror') {
+    const failed = await attempt(LONE_STAGE[message.jobKind], message, deps, async () =>
+      message.jobKind === 'session_progress' ? stages.progress(message) : stages.withdrawn(message),
+    );
     if (failed === null) raw.ack();
     else retryWithDelay(raw);
     return;
@@ -244,8 +257,9 @@ export const processBatch = async (
   const lanes = new Map<string, { raw: Message<unknown>; message: MirrorQueueMessage }[]>();
   for (const raw of batch.messages) {
     const parsed = MirrorQueueMessage.safeParse(raw.body);
-    if (!parsed.success && claimsProgress(raw.body)) {
-      progressInvalid(deps);
+    const lone = claimedLoneStage(raw.body);
+    if (!parsed.success && lone !== null) {
+      loneMessageInvalid(lone, deps);
       retryQuietly(raw);
       continue;
     }

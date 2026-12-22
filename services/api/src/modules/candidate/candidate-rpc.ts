@@ -60,6 +60,11 @@ export const ROUTE = {
   portalSlots: 'main',
   portalReschedule: 'main',
   portalCheck: 'main',
+  // M3b: stream D2 answers these four.
+  accommodationDeclare: 'gateway',
+  extraTimeStartNow: 'gateway',
+  consentWithdraw: 'gateway',
+  statusGet: 'gateway',
 } as const satisfies Record<CandidateMethod, 'link' | 'gateway' | 'main'>;
 
 type Route = (typeof ROUTE)[CandidateMethod];
@@ -242,6 +247,15 @@ export interface CandidateGateway {
   consentRecord: typeof consentRecord;
 }
 
+const notBuilt = async (): Promise<never> => fail('unavailable');
+/** The M3b methods until stream D2 builds them: refused as an outage, which the edge and the app already know. */
+export const M3B_NOT_BUILT = {
+  accommodationDeclare: notBuilt,
+  extraTimeStartNow: notBuilt,
+  consentWithdraw: notBuilt,
+  statusGet: notBuilt,
+} as const;
+
 const GATEWAY: CandidateGateway = Object.freeze({ ageDeclare, noticeGet, consentRecord });
 
 /**
@@ -266,6 +280,7 @@ export const routesFromEnv = (
         noticeVersionId: i.noticeVersionId,
         renderedSha256: i.renderedSha256,
       }),
+    ...M3B_NOT_BUILT,
   },
 });
 
@@ -322,5 +337,17 @@ export class CandidateRpc extends WorkerEntrypoint<Env> {
   }
   portalCheck(input: unknown) {
     return this.#run('portalCheck', input);
+  }
+  accommodationDeclare(input: unknown) {
+    return this.#run('accommodationDeclare', input);
+  }
+  extraTimeStartNow(input: unknown) {
+    return this.#run('extraTimeStartNow', input);
+  }
+  consentWithdraw(input: unknown) {
+    return this.#run('consentWithdraw', input);
+  }
+  statusGet(input: unknown) {
+    return this.#run('statusGet', input);
   }
 }

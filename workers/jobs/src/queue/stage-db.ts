@@ -17,6 +17,7 @@ import postgres from 'postgres';
 export type StageDbName =
   | 'mirror'
   | 'progress'
+  | 'withdrawn'
   | 'quality'
   | 'integrity'
   | 'sweep'
@@ -58,6 +59,8 @@ export const STAGE_DB: Readonly<
   mirror: { binding: 'JOBS_MIRROR_DB', secret: 'JOBS_MIRROR_DB_URL', role: 'trace_worker' },
   // M3a §3.7: the progress mirror writes the mirror's rows, on its login and as its role.
   progress: { binding: 'JOBS_MIRROR_DB', secret: 'JOBS_MIRROR_DB_URL', role: 'trace_worker' },
+  // M3b W0-10: the last message of a withdrawn session, on the mirror's login and as its role.
+  withdrawn: { binding: 'JOBS_MIRROR_DB', secret: 'JOBS_MIRROR_DB_URL', role: 'trace_worker' },
   quality: {
     binding: 'JOBS_QUALITY_DB',
     secret: 'JOBS_QUALITY_DB_URL',

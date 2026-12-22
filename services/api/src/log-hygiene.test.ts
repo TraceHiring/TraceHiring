@@ -14,7 +14,11 @@ import { createHttpApp } from '@trace/workers-http';
 import type { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 import { createApp } from './app.js';
-import { dispatchCandidateMethod, runCandidateMethod } from './modules/candidate/candidate-rpc.js';
+import {
+  M3B_NOT_BUILT,
+  dispatchCandidateMethod,
+  runCandidateMethod,
+} from './modules/candidate/candidate-rpc.js';
 import {
   callerFor,
   fakeDelivery,
@@ -512,7 +516,7 @@ describe('api log hygiene, CandidateRpc (AT-D32)', () => {
       renderedSha256: 'ab'.repeat(32),
       accepted: true,
     };
-    const gateway = { ageDeclare: fail, noticeGet: fail, consentRecord: fail };
+    const gateway = { ...M3B_NOT_BUILT, ageDeclare: fail, noticeGet: fail, consentRecord: fail };
     await expect(
       dispatchCandidateMethod('consentRecord', input, { main: fail, link: fail, gateway }, log),
     ).rejects.toThrow('unavailable');

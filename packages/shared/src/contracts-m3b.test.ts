@@ -441,8 +441,8 @@ describe('mirrors', () => {
     expect(SessionWithdrawnMessage.parse(withdrawn)).toEqual(withdrawn);
     expect(ok(SessionWithdrawnMessage, { ...withdrawn, submittedAt: T1 })).toBe(false);
     expect(ok(SessionWithdrawnMessage, { ...withdrawn, state: 'submitted' })).toBe(false);
-    // Until the jobs know the kind (pre-flight P5), and never as a mirror that starts a result.
-    expect(ok(MirrorQueueMessage, withdrawn)).toBe(false);
+    expect(MirrorQueueMessage.parse(withdrawn)).toEqual(withdrawn);
+    // Never as a mirror that starts a result.
     for (const v of [1, 2]) {
       const asMirror = { ...withdrawn, v, jobKind: 'session_mirror' };
       expect(ok(Candidate.SessionMirrorMessage, asMirror)).toBe(false);
@@ -454,6 +454,34 @@ describe('mirrors', () => {
     ).toEqual([true, true, true, false]);
     expect(SessionWithdrawnMessage.shape.state.value).toBe('withdrawn');
     expect(ok(Candidate.SessionMirrorMessageV1.shape.state, 'withdrawn')).toBe(false);
+  });
+});
+
+describe('the edge and api (P1 to P3)', () => {
+  const ids = { invitationId: id(41), orgId: id(42) };
+  it('a portal check and mint name what the code was for; absent means a change of the test time', () => {
+    const { portalCheck, portalMint } = Candidate.CandidateRpcSchemas;
+    for (const purpose of [undefined, 'manage', 'status']) {
+      expect(ok(portalCheck.in, { ...ids, purpose })).toBe(true);
+      expect(ok(portalMint.in, { ...ids, nonce: 'N'.repeat(43), purpose })).toBe(true);
+    }
+    expect(ok(portalCheck.in, { ...ids, purpose: 'lobby' })).toBe(false);
+    expect(ok(portalMint.in, { ...ids, nonce: 'N'.repeat(43), purpose: 'lobby' })).toBe(false);
+    expect(Candidate.OtpPurpose.options).toEqual(['lobby', 'manage', 'status']);
+  });
+  it('api says what the lobby needs but never the flags, which only the edge knows (B-10)', () => {
+    const out = { lobbyToken: JWS, expiresAt: T1, next: 'consent' };
+    const flags = M3b.NO_ACCOMMODATION;
+    const rest = {
+      uses: { voice: true, microphone: true },
+      extraTimeAutoMaxPct: 25,
+      accommodationsDeclared: false,
+      extraTime: null,
+      support: { email: null, whatsapp: null },
+    };
+    expect(ok(Candidate.LobbyMintRpcOut, out)).toBe(true);
+    expect(Candidate.LobbyMintRpcOut.parse({ ...out, lobby: rest }).lobby).toEqual(rest);
+    expect(ok(Candidate.LobbyMintRpcOut, { ...out, lobby: { ...rest, flags } })).toBe(false);
   });
 });
 

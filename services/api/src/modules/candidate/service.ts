@@ -37,6 +37,7 @@ import type {
   OtpVerifyPortalRes,
   PhotoPermitRpcIn,
   PhotoPermitRpcOut,
+  PortalPurpose,
   PortalRescheduleRes,
   PortalSlotsRes,
   SessionGrantRpcIn,
@@ -96,7 +97,14 @@ export interface PortalCheckIn {
   invitationId: string;
   orgId: string;
   sessionLive?: boolean | undefined;
+  /** Absent: `manage`. */
+  purpose?: PortalPurpose | undefined;
 }
+
+/** M3b stream D2 answers `status` (B-29, W0-27); until then it is refused, never read as `manage`. */
+const refuseStatus = (purpose: PortalPurpose | undefined): void => {
+  if (purpose === 'status') fail('unavailable');
+};
 
 const isStarted = (s: InvitationStatus) => s === 'started' || s === 'submitted';
 const sec = (ms: number) => Math.floor(ms / 1000);
@@ -487,7 +495,9 @@ export const createCandidateService = (deps: CandidateDeps) => {
       orgId: string;
       nonce: string;
       sessionLive?: boolean | undefined;
+      purpose?: PortalPurpose | undefined;
     }): Promise<OtpVerifyPortalRes> {
+      refuseStatus(input.purpose);
       return inOrg(input.orgId, async (s) => {
         const inv = await s.invitation(input.invitationId);
         if (inv === null) return fail('invalid_link');
@@ -558,6 +568,7 @@ export const createCandidateService = (deps: CandidateDeps) => {
      * (allowed, unused, more than 2 h before the slot or after a missed window, no start, no live DO session).
      */
     async portalCheck(input: PortalCheckIn): Promise<{ ok: true }> {
+      refuseStatus(input.purpose);
       return inOrg(input.orgId, async (s) => {
         const inv = await s.invitation(input.invitationId);
         if (inv === null) return fail('invalid_link');

@@ -685,7 +685,7 @@ describe('CandidateRpc entrypoint', () => {
     expect(await code(rpc.sessionStarted({ invitationId: 'not-a-uuid' }))).toBe('bad_request');
   });
 
-  it('exposes exactly the nine D1 methods, the three portal methods and the manage pre-check (M2)', () => {
+  it('exposes exactly the nine D1 methods, the portal methods and pre-check (M2) and the four of M3b', () => {
     const names = Object.getOwnPropertyNames(CandidateRpc.prototype).filter(
       (n) => n !== 'constructor',
     );
@@ -704,6 +704,10 @@ describe('CandidateRpc entrypoint', () => {
         'portalSlots',
         'portalReschedule',
         'portalCheck',
+        'accommodationDeclare',
+        'extraTimeStartNow',
+        'consentWithdraw',
+        'statusGet',
       ].sort(),
     );
     expect(Object.keys(ApiRpcSchemas).sort()).toEqual(names.sort());

@@ -380,7 +380,7 @@ export const PortalStatusRes = z.strictObject({
 });
 export type PortalStatusRes = z.infer<typeof PortalStatusRes>;
 
-// ---- CandidateRpc additions (edge -> services/api; W0-9: merged into CandidateRpcSchemas with stream D2) -------------
+// ---- CandidateRpc additions (edge -> services/api; merged into CandidateRpcSchemas) ----------------------
 
 const Ciphertext = z
   .string()

@@ -3,6 +3,7 @@
 import type {
   SessionMirrorMessageV1,
   SessionProgressMessage,
+  SessionWithdrawnMessage,
 } from '@trace/shared/contracts/candidate';
 
 // Realistic (random-looking) v4 ids: the redactor treats long digit runs, such as all zeros, as numbers.
@@ -97,6 +98,31 @@ export const validProgress = (
   authority: AUTHORITY,
   ...patch,
 });
+
+/** A valid message of a withdrawn package v1 session (M3b W0-10); `patch` overrides top-level fields. */
+export const validWithdrawn = (
+  patch: Partial<SessionWithdrawnMessage> = {},
+): SessionWithdrawnMessage => {
+  const { kind, ...always } = validProgress({ mirrorSeq: 3 });
+  void kind;
+  const { served, evidence, lastEventSeq } = validMessage();
+  return {
+    ...always,
+    jobKind: 'session_withdrawn',
+    state: 'withdrawn',
+    withdrawnAt: '2026-10-15T09:20:00.000Z',
+    lastEventSeq,
+    served: served.map(({ position, itemVersionId, servedAt }) => ({
+      position,
+      itemVersionId,
+      servedAt,
+    })),
+    evidence: { eventsKey: evidence.eventsKey, eventsSha256: evidence.eventsSha256 },
+    photo: null,
+    photoSkippedReason: 'declined',
+    ...patch,
+  };
+};
 
 export interface FakeMessage extends Message<unknown> {
   readonly acked: () => number;

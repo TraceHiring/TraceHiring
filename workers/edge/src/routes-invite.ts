@@ -291,13 +291,14 @@ export const mountInviteRoutes = (
         });
         return sendJson(c, OtpVerifyPortalRes, portal);
       }
-      const minted = await rpc(c, deps, 'lobbyMint', {
+      // M3b: api's `lobby` lacks the flags, which this Worker's lobby record has; stream D4 joins them (B-43).
+      const { lobbyToken, expiresAt, next } = await rpc(c, deps, 'lobbyMint', {
         invitationId: found.invitationId,
         orgId: found.orgId,
         nonce: verified.nonce,
         ...liveField(lookup),
       });
-      return sendJson(c, OtpVerifyRes, minted);
+      return sendJson(c, OtpVerifyRes, { lobbyToken, expiresAt, next });
     }),
   );
 };

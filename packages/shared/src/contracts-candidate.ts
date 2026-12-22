@@ -9,6 +9,7 @@ import {
   LobbyContext,
   m3bEventVariants,
   m3bLineVariants,
+  M3bRpcSchemas,
   NudgeMirror,
   RetakeReason,
   SupportContact,
@@ -140,9 +141,16 @@ export const InviteResolveRes = z
 export type InviteResolveRes = z.infer<typeof InviteResolveRes>;
 
 /** M2 R5-19: the purpose is bound at issue; absent means `lobby` (the D1 app sends none). */
-export const OtpPurpose = z.enum(['lobby', 'manage']);
+export const OtpPurpose = z.enum(['lobby', 'manage', 'status']);
 export type OtpPurpose = z.infer<typeof OtpPurpose>;
-export const OtpRequestReq = z.strictObject({ token: LinkToken, purpose: OtpPurpose.optional() });
+/** `status` (M3b B-29) is refused from outside until stream D4 answers it: today's edge would mint a lobby token for it. */
+export const OtpRequestReq = z.strictObject({
+  token: LinkToken,
+  purpose: OtpPurpose.exclude(['status']).optional(),
+});
+/** What a portal token was asked for; absent means `manage`. */
+export const PortalPurpose = OtpPurpose.exclude(['lobby']);
+export type PortalPurpose = z.infer<typeof PortalPurpose>;
 export const OtpRequestRes = z.strictObject({
   resendAfterSeconds: z.int().min(0).max(3600),
   expiresInSeconds: z.int().min(1).max(3600),
@@ -1505,6 +1513,7 @@ export function servedRowsOf(
 export const MirrorQueueMessage = z.discriminatedUnion('jobKind', [
   SessionMirrorMessage,
   SessionProgressMessage,
+  SessionWithdrawnMessage,
 ]);
 export type MirrorQueueMessage = z.infer<typeof MirrorQueueMessage>;
 
@@ -1557,6 +1566,8 @@ export const LobbyMintRpcOut = z.strictObject({
   lobbyToken: Jws,
   expiresAt: Time,
   next: LobbyNext,
+  /** M3b B-43; stream D2 makes it required. The flags are not api's to know: the edge adds them from its lobby record. */
+  lobby: LobbyContext.omit({ flags: true }).optional(),
 });
 
 export const AgeDeclareRpcIn = z.strictObject({ lobbyToken: Jws, adult: z.boolean() });
@@ -1674,7 +1685,12 @@ export type SessionPeekRes = z.infer<typeof SessionPeekRes>;
  */
 export const PortalRpcSchemas = {
   portalCheck: {
-    in: z.strictObject({ invitationId: Uuid, orgId: Uuid, sessionLive: z.boolean().optional() }),
+    in: z.strictObject({
+      invitationId: Uuid,
+      orgId: Uuid,
+      sessionLive: z.boolean().optional(),
+      purpose: PortalPurpose.optional(),
+    }),
     out: OkRes,
   },
   // `sessionLive` (R5-66 c): a live DO session counts as started; the api refuses a self-reschedule while it is true.
@@ -1684,6 +1700,7 @@ export const PortalRpcSchemas = {
       orgId: Uuid,
       nonce: Nonce,
       sessionLive: z.boolean().optional(),
+      purpose: PortalPurpose.optional(),
     }),
     out: OtpVerifyPortalRes,
   },
@@ -1694,8 +1711,12 @@ export const PortalRpcSchemas = {
   },
 } as const;
 
-/** Every CandidateRpc method (D1's nine and the four M2 portal methods); the api and the edge type every method from it. */
-export const CandidateRpcSchemas = { ...D1CandidateRpcSchemas, ...PortalRpcSchemas } as const;
+/** Every CandidateRpc method (D1's nine, M2's four, M3b's four); the api and the edge type every method from it. */
+export const CandidateRpcSchemas = {
+  ...D1CandidateRpcSchemas,
+  ...PortalRpcSchemas,
+  ...M3bRpcSchemas,
+} as const;
 
 // ---- Inferred types for every exported wire schema (the edge, the api and the candidate app import types only) -------
 

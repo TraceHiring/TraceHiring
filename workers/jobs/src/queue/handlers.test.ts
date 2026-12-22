@@ -19,6 +19,7 @@ const okStages: Stages = {
   quality: () => Promise.resolve(),
   integrity: () => Promise.resolve(),
   progress: () => Promise.resolve(),
+  withdrawn: () => Promise.resolve(),
 };
 
 const pendingRow: PendingStage = {

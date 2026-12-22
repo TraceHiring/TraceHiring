@@ -2,7 +2,7 @@
 // (inviteResolve, messagingSend, lobbyMint, portalMint) open the separate link login (API_LINK_DB), the rest of the
 // service API_DB, and the gateway's three lobby steps neither; a 9th link call in flight in one isolate answers
 // `unavailable` before any database open; a call that throws gives its slot back. Also the trap of the pre-flight:
-// each of the 13 methods reaches its real handler (none answers `unavailable` for want of one). The database is a
+// each of the 17 methods reaches its real handler (none answers `unavailable` for want of one). The database is a
 // recording double behind an injected opener (no connection). Synthetic data only.
 import { createLogger } from '@trace/shared/log';
 import { describe, expect, it } from 'vitest';
@@ -131,6 +131,14 @@ const setup = async () => {
     portalReschedule: [{ portalToken: portal, toSlotId: SLOT }, 'token_invalid'],
     portalCheck: [{ invitationId: INV, orgId: ORG }, 'invalid_link'],
     // The gateway verifies before it opens its own login: a foreign key's token is refused there.
+    // M3b: refused before anything opens until stream D2 builds them.
+    accommodationDeclare: [
+      { lobbyToken: lobby, declarationId: SLOT, kinds: [], extraTime: null },
+      'unavailable',
+    ],
+    extraTimeStartNow: [{ lobbyToken: lobby }, 'unavailable'],
+    consentWithdraw: [{ token: lobby, confirm: 'withdraw' }, 'unavailable'],
+    statusGet: [{ portalToken: portal }, 'unavailable'],
     ageDeclare: [{ lobbyToken: forged, adult: true }, 'token_invalid'],
     noticeGet: [{ lobbyToken: forged }, 'token_invalid'],
     consentRecord: [
@@ -147,7 +155,7 @@ const setup = async () => {
 };
 
 describe('each method runs on its route (AT-M3a-24, A-21 (a), A-17)', () => {
-  it('the route table names every method once: four link, three gateway, six main', () => {
+  it('the route table names every method once: four link, seven gateway, six main', () => {
     expect(Object.keys(ROUTE).sort()).toEqual(Object.keys(ApiRpcSchemas).sort());
     const on = (r: string) =>
       Object.entries(ROUTE)
@@ -155,11 +163,19 @@ describe('each method runs on its route (AT-M3a-24, A-21 (a), A-17)', () => {
         .map(([k]) => k)
         .sort();
     expect(on('link')).toEqual(['inviteResolve', 'lobbyMint', 'messagingSend', 'portalMint']);
-    expect(on('gateway')).toEqual(['ageDeclare', 'consentRecord', 'noticeGet']);
+    expect(on('gateway')).toEqual([
+      'accommodationDeclare',
+      'ageDeclare',
+      'consentRecord',
+      'consentWithdraw',
+      'extraTimeStartNow',
+      'noticeGet',
+      'statusGet',
+    ]);
     expect(on('main')).toHaveLength(6);
   });
 
-  it('each of the 13 methods reaches its real handler, on the login of its route', async () => {
+  it('each of the 17 methods reaches its real handler, on the login of its route', async () => {
     const s = await setup();
     const names = Object.keys(s.cases) as CandidateMethod[];
     expect(names.sort()).toEqual(Object.keys(ApiRpcSchemas).sort());
@@ -175,6 +191,20 @@ describe('each method runs on its route (AT-M3a-24, A-21 (a), A-17)', () => {
       expect(db.closed, method).toBe(db.opened.length);
       // A service method ran a statement on that login (the token methods after verifying).
       if (ROUTE[method] !== 'gateway') expect(db.queries, method).toBeGreaterThan(0);
+    }
+  });
+
+  it('the portal check and mint refuse the purpose `status` until stream D2, never read it as `manage`', async () => {
+    const s = await setup();
+    const ids = { invitationId: INV, orgId: ORG, purpose: 'status' };
+    const calls = { portalCheck: ids, portalMint: { ...ids, nonce: NONCE } };
+    for (const method of ['portalCheck', 'portalMint'] as const) {
+      const db = recordingOpener();
+      const routes = routesFromEnv(s.env, db.open);
+      expect(await code(dispatchCandidateMethod(method, calls[method], routes, log))).toBe(
+        'unavailable',
+      );
+      expect(db.queries, method).toBe(0);
     }
   });
 

@@ -6,7 +6,11 @@
 // candidate.test-helpers.ts. Synthetic data only.
 import { createLogger } from '@trace/shared/log';
 import { describe, expect, it } from 'vitest';
-import { dispatchCandidateMethod, type CandidateRoutes } from '../candidate/candidate-rpc.js';
+import {
+  M3B_NOT_BUILT,
+  dispatchCandidateMethod,
+  type CandidateRoutes,
+} from '../candidate/candidate-rpc.js';
 import {
   NOTICE,
   NOTICE_TEXT,
@@ -345,6 +349,7 @@ describe('through the RPC dispatcher (the gateway route)', () => {
     main: () => fail('unavailable'),
     link: () => fail('unavailable'),
     gateway: {
+      ...M3B_NOT_BUILT,
       ageDeclare: (i) => ageDeclare(s.env, i.lobbyToken, i.adult, s.rt),
       noticeGet: (i) => noticeGet(s.env, i.lobbyToken, s.rt),
       consentRecord: (i) => consentRecord(s.env, i.lobbyToken, i, s.rt),

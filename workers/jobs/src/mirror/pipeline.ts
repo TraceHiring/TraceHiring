@@ -17,7 +17,7 @@
 // going-away codes (57P01 to 57P03, class 08) and the capped socket's db_connect_refused. Never an outage: any other
 // server error with a SQLSTATE, a postgres.js client programming error (UNDEFINED_VALUE, MAX_PARAMETERS_EXCEEDED,
 // NOT_TAGGED_CALL, UNSAFE_TRANSACTION), a TypeError or RangeError (our bug), and our known constant codes (bad_org,
-// stage_db_unavailable, binding_unavailable and the stage codes mirror_*, progress_*, quality_*, integrity_*,
+// stage_db_unavailable, binding_unavailable and the stage codes mirror_*, progress_*, withdrawn_*, quality_*, integrity_*,
 // sweep_*). Anything else with no code is a cut: an unknown error retries with the outage delay rather than failing
 // a stage that would have passed (A-24).
 import type { EvidenceReader, SqlParam, SqlTx } from '@trace/shared/jobs';
@@ -37,6 +37,7 @@ import { BINDING_UNAVAILABLE } from '../queue/handlers.js';
 import { STAGE_DB_UNAVAILABLE } from '../queue/stage-db.js';
 import { runMirror } from './handler.js';
 import { runProgress } from './progress.js';
+import { runWithdrawn } from './withdrawn.js';
 
 /** Opens one transaction for `stage` as its worker role with trace.job_org_id = orgId, commits if fn resolves. */
 export interface StageDb {
@@ -138,6 +139,10 @@ export const createStages = (deps: StageDeps): Stages => ({
   // M3a §3.7: the progress mirror on the mirror's login as trace_worker; it never reads R2 or grades.
   progress: async (m) => {
     await runStage(deps.db, 'progress', m.orgId, (tx) => runProgress(m, { tx }));
+  },
+  // M3b W0-10: on the mirror's login as trace_worker; no result can start from it.
+  withdrawn: async (m) => {
+    await runStage(deps.db, 'withdrawn', m.orgId, (tx) => runWithdrawn(m, { tx }));
   },
 });
 

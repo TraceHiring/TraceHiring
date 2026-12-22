@@ -468,6 +468,7 @@ export const createHarness = async (overrides: ApiImpl = {}): Promise<Harness> =
   const nowSec = () => Math.floor(clock.ms / 1000);
   const limiter = fakeLimiter(() => calls.length);
 
+  const refuseUnavailable = () => Promise.reject(new Error('unavailable'));
   const defaults: Record<FakeApiMethod, (input: Record<string, unknown>) => Promise<unknown>> = {
     inviteResolve: async () => ({
       invitationId: INVITATION,
@@ -534,6 +535,11 @@ export const createHarness = async (overrides: ApiImpl = {}): Promise<Harness> =
     }),
     // SEC-B6-1 (stream B2): a self-reschedule is still possible unless a test says otherwise.
     portalCheck: async () => ({ ok: true }),
+    // M3b: refused as api does until stream D2; a test that needs an answer overrides it.
+    accommodationDeclare: refuseUnavailable,
+    extraTimeStartNow: refuseUnavailable,
+    consentWithdraw: refuseUnavailable,
+    statusGet: refuseUnavailable,
   };
   const api = Object.fromEntries(
     (Object.keys(defaults) as FakeApiMethod[]).map((method) => [

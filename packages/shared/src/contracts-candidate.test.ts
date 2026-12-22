@@ -855,10 +855,13 @@ describe('CandidateRpc method schemas (§4.2)', () => {
   });
   // M2 Wave 2 merge (R5-23): the four portal methods joined the registry, so the api and the edge type every method
   // from this one object.
-  it('the registry names the thirteen methods and every entry is an in/out pair', () => {
+  it('the registry names the thirteen methods and the four of M3b, and every entry is an in/out pair', () => {
     expect(Object.keys(CandidateRpcSchemas).sort()).toEqual([
+      'accommodationDeclare',
       'ageDeclare',
       'consentRecord',
+      'consentWithdraw',
+      'extraTimeStartNow',
       'inviteResolve',
       'lobbyMint',
       'messagingSend',
@@ -870,6 +873,7 @@ describe('CandidateRpc method schemas (§4.2)', () => {
       'portalSlots',
       'sessionGrant',
       'sessionStarted',
+      'statusGet',
     ]);
     for (const [name, pair] of Object.entries(Candidate.PortalRpcSchemas)) {
       expect(CandidateRpcSchemas[name as keyof typeof CandidateRpcSchemas]).toBe(pair);
@@ -1136,6 +1140,7 @@ const SCALAR_EXPORTS = [
   'LobbyNext',
   'CandidateErrorCode',
   'OtpPurpose', // M2 R5-19
+  'PortalPurpose', // M3b B-29
 ];
 const candidateExports = (Object.entries(Candidate) as [string, unknown][]).filter(
   (entry): entry is [string, z.ZodType] => entry[1] instanceof z.ZodType,
@@ -2060,6 +2065,8 @@ describe('M2: OTP purpose, grant window and live session (R5-19, R5-22, R5-63, R
     expect(ok(OtpRequestReq, { token: LINK })).toBe(true);
     expect(ok(OtpRequestReq, { token: LINK, purpose: 'manage' })).toBe(true);
     expect(ok(OtpRequestReq, { token: LINK, purpose: 'portal' })).toBe(false);
+    // M3b B-29: the edge takes `status` from outside once stream D4 can answer it (it would mint a lobby token today).
+    expect(ok(OtpRequestReq, { token: LINK, purpose: 'status' })).toBe(false);
   });
   it('the grant may carry the start window, first start only', () => {
     const grant = {
@@ -2655,13 +2662,15 @@ describe('M3a: the final mirror and the mirror queue (§3.7, §5)', () => {
       expect(ok(Candidate.MirrorQueueMessage, JSON.parse(JSON.stringify(mirror)))).toBe(true);
     }
   });
-  it('the queue holds final or progress messages, told apart by jobKind', () => {
+  it('the queue holds final, progress or withdrawn messages, told apart by jobKind', () => {
     expect(Candidate.MirrorQueueMessage.parse(mirrorV1)).toEqual(mirrorV1);
     expect(Candidate.MirrorQueueMessage.parse(mirrorV2)).toEqual(mirrorV2);
     const parsed = Candidate.MirrorQueueMessage.parse(progress);
     expect(parsed).toEqual(progress);
     if (parsed.jobKind === 'session_progress') {
       expectTypeOf(parsed).toEqualTypeOf<Candidate.SessionProgressMessage>();
+    } else if (parsed.jobKind === 'session_withdrawn') {
+      expectTypeOf(parsed).toEqualTypeOf<Candidate.SessionWithdrawnMessage>();
     } else {
       expectTypeOf(parsed).toEqualTypeOf<SessionMirrorMessage>();
     }
