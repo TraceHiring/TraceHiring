@@ -24,7 +24,7 @@ import {
 import { createApi, isOffline } from './api';
 import styles from './App.module.css';
 import { attachTimed, RECOVER_AGAIN_MS } from './attach';
-import { EMPTY_BOOT, linkHashOf, takeLink, type Boot } from './boot';
+import { EMPTY_BOOT, linkHashOf, storedFor, takeLink, type Boot } from './boot';
 import type { Attached } from './buffer/types';
 import { COPY } from './copy';
 import { initialState, offsetOf, reducer, type UnavailableWhy } from './flow';
@@ -243,7 +243,7 @@ function Flow({
       clearSession();
       return dispatch({ type: 'unavailable', why: 'invalid' });
     }
-    let stored = loadSession();
+    let stored = storedFor(boot);
     if (stored !== null && boot.linkToken !== null) {
       const hash = await hashOfLink();
       if (hash === undefined || stored.linkHash !== hash) {

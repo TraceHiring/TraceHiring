@@ -56,6 +56,7 @@ const bootFromStorage = (): Boot => ({ ...readBoot(), origin: ORIGIN });
 let app: Mounted | undefined;
 
 beforeEach(() => {
+  history.replaceState(null, '', '/i'); // the app's own page: a reload with no trace of a link (FX-1)
   sessionStorage.clear();
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
 });

@@ -53,15 +53,15 @@ const store = async (link: string | null) =>
   });
 const raw = () => sessionStorage.getItem(SESSION_KEY);
 
-/** Opens the page as a browser does: the fragment is in the address bar, then main.tsx reads it. */
-const open = async (
-  fragment: string | null,
+/** Opens the page as a browser does: the address is in the address bar, then main.tsx reads it. */
+const openAt = async (
+  address: string,
   next = 'start',
   extra: Parameters<typeof mockFetch>[0] = {},
 ) => {
-  history.replaceState(null, '', fragment === null ? '/i' : `/i#${fragment}`);
+  history.replaceState(null, '', address);
   const boot: Boot = { ...readBoot(), origin: ORIGIN };
-  expect(location.hash).toBe('');
+  expect(location.href).toBe(`${location.origin}/i`);
   net = mockFetch({
     ...routesOf(edge),
     'POST /v1/invite/resolve': (req) =>
@@ -88,6 +88,9 @@ const open = async (
   );
   return app.container;
 };
+/** The same with a link's fragment, or without a link. */
+const open = (fragment: string | null, ...rest: [string?, Parameters<typeof mockFetch>[0]?]) =>
+  openAt(fragment === null ? '/i' : `/i#${fragment}`, ...rest);
 /** Someone opens a link in this very tab: the browser changes the fragment and tells the page. */
 const arrive = (fragment: string) =>
   act(async () => {
@@ -208,6 +211,47 @@ describe('W2-17: a page opened with a link', { timeout: 20_000 }, () => {
     const again = await open(null);
     await waitFor(() => again.textContent?.includes(COPY.unavailable.noLink), 'the no-link screen');
     expect(net.calls).toEqual([]);
+  });
+
+  // FX-1: only the app's own page with a well-formed link, or with nothing at all, is no damaged link.
+  it.each([
+    ['an empty fragment', '/i#'],
+    ['a query and no link', '/i?from=mail'],
+    ['an empty query', '/i?'],
+    ['another path', '/'],
+    ['a path that goes on', '/i/'],
+    ['another path with a link', `/x#${LINK_TOKEN}`],
+    ['the link in the path', `/i%23${OTHER_LINK}`],
+    ['the link in the query', `/i?${OTHER_LINK}`],
+    ['more than a link', `/i#${LINK_TOKEN}?from=mail`],
+  ])('FX-1: an address with %s opens no session, nor does the reload', async (_what, address) => {
+    await store(LINK_TOKEN);
+    const c = await openAt(address); // and leaves the address bar
+    await waitFor(() => c.textContent?.includes(COPY.unavailable.invalid), 'the invalid screen');
+    await settle(50);
+    expect(net.calls).toEqual([]);
+    expect(raw()).toBeNull();
+    await app?.unmount();
+    const again = await open(null);
+    await waitFor(() => again.textContent?.includes(COPY.unavailable.noLink), 'the no-link screen');
+    expect(net.calls).toEqual([]);
+    expect(device.log).not.toContain('wipe');
+  });
+
+  it('FX-1: a query beside a well-formed link changes nothing: the link opens, its session too', async () => {
+    const c = await openAt(`/i?from=mail#${LINK_TOKEN}`);
+    await startsWith(c, TITLE);
+    expect(resolved()).toEqual([LINK_TOKEN]);
+    await app?.unmount();
+    await store(LINK_TOKEN);
+    await inTest(await openAt(`/i?from=mail#${LINK_TOKEN}`));
+    expect(resolved()).toEqual([]);
+    await app?.unmount();
+    // The query is gone with the link, so the reload after it is a plain one.
+    await inTest(await openAt(location.pathname + location.search + location.hash));
+    await app?.unmount();
+    await startsWith(await openAt(`/i?from=mail#${OTHER_LINK}`), OTHER_TITLE);
+    expect(raw()).toBeNull();
   });
 
   // Security re-review: the browser may bring a whole page back from memory, with its candidate's answers and token.

@@ -9,7 +9,7 @@ import { loadSession, type StoredSession } from './session-store';
 export interface Boot {
   /** The raw link token, or null. */
   linkToken: string | null;
-  /** True when the URL had a fragment that is not a link token. */
+  /** True when the address was neither a link nor the bare page: a damaged link, which opens nothing (FX-1). */
   badLink: boolean;
   /** The session stored when the page opened: what the first render needs. Every kickoff reads the storage again. */
   stored: StoredSession | null;
@@ -22,28 +22,45 @@ export const LINK_TOKEN = /^[A-Za-z0-9_-]{43}$/;
 /** No link, no session, no origin: the "unavailable" screen. */
 export const EMPTY_BOOT: Boot = { linkToken: null, badLink: false, stored: null, origin: null };
 
-/** Reads the link token from the URL fragment and takes the fragment out of the address bar at once. */
+/** The app's one page. The api and the jobs worker build every link as `<origin>/i#<token>`; nothing else leads here. */
+const OWN_PATH = '/i';
+
+/**
+ * Reads the link from the address and leaves the bare page there at once (W2-17, FX-1). A link is a well-formed token in
+ * the fragment of the app's own page; a query beside it, which a mail program may add, changes nothing. The bare page has
+ * no link. Any other address is a damaged link, also with an empty fragment, another path or a query alone: whose it was
+ * is unknown.
+ */
 export const takeLink = (): Pick<Boot, 'linkToken' | 'badLink'> => {
-  const hash = globalThis.location?.hash ?? '';
-  const fragment = hash.startsWith('#') ? hash.slice(1) : hash;
-  if (hash !== '') {
-    try {
-      const { pathname, search } = globalThis.location;
-      globalThis.history.replaceState(null, '', `${pathname}${search}`);
-    } catch {
-      // keep going: the token is still only in memory from here on
-    }
+  const { href, origin, pathname, hash } = globalThis.location;
+  if (href === `${origin}${OWN_PATH}`) return { linkToken: null, badLink: false };
+  try {
+    globalThis.history.replaceState(null, '', OWN_PATH);
+  } catch {
+    // keep going: the token is still only in memory from here on
   }
-  const linkToken = LINK_TOKEN.test(fragment) ? fragment : null;
-  return { linkToken, badLink: fragment !== '' && linkToken === null };
+  const token = hash.slice(1);
+  const linkToken = pathname === OWN_PATH && LINK_TOKEN.test(token) ? token : null;
+  return { linkToken, badLink: linkToken === null };
 };
 
-/** Reads and clears the fragment, and reads the stored session. Call once, outside React. */
-export const readBoot = (): Boot => ({
-  ...takeLink(),
-  stored: loadSession(),
-  origin: EDGE_ORIGIN,
-});
+/**
+ * The session a page opened with no trace of a link goes on with. Whether it may is with the founder (F-M3a-8, rule 5);
+ * until then it is the one its tab stored, as after a plain reload. Only this function decides it.
+ */
+export const sessionOfBarePage = (): StoredSession | null => loadSession();
+
+/** The stored session this page may look at: with a link, `App` still compares the two (W2-17). */
+export const storedFor = ({ linkToken, badLink }: Pick<Boot, 'linkToken' | 'badLink'>) => {
+  if (badLink) return null;
+  return linkToken === null ? sessionOfBarePage() : loadSession();
+};
+
+/** Reads and clears the address, and reads the stored session. Call once, outside React. */
+export const readBoot = (): Boot => {
+  const link = takeLink();
+  return { ...link, stored: storedFor(link), origin: EDGE_ORIGIN };
+};
 
 /**
  * What is stored with a session instead of its link (W2-17): the token's SHA-256 in hex. Undefined where the browser
