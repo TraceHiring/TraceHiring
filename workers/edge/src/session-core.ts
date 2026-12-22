@@ -202,8 +202,8 @@ export interface SessionCoreDeps {
    * `MirrorQueueMessage`; SessionDO passes it explicitly).
    */
   progress?: MirrorQueueTransport;
-  /** M3a A-11: a new serve nonce (128 random bits, 22 base64url characters). */
-  newNonce?: () => string;
+  /** M3a A-11: a new serve nonce (128 random bits, 22 base64url characters); tests may derive it from the position. */
+  newNonce?: (position: number) => string;
 }
 
 export type PhotoRef = { key: string; sha256: string; bytes: number };
@@ -609,7 +609,7 @@ export class SessionCore implements SessionApi {
   readonly #now: () => number;
   readonly #newId: () => string;
   readonly #progressQueue: MirrorQueueTransport;
-  readonly #newNonce: () => string;
+  readonly #newNonce: (position: number) => string;
 
   constructor(deps: SessionCoreDeps) {
     this.#kv = deps.kv;
@@ -1538,7 +1538,7 @@ export class SessionCore implements SessionApi {
   #nonceFor(position: number): string {
     const kept = this.#kv.get<string>(K.nonce(position));
     if (kept !== undefined) return kept;
-    const nonce = this.#newNonce();
+    const nonce = this.#newNonce(position);
     this.#kv.put(K.nonce(position), nonce);
     return nonce;
   }

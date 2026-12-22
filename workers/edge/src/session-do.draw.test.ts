@@ -16,7 +16,7 @@ import {
   SessionViewV2,
 } from '@trace/shared/contracts/candidate';
 import { describe, expect, it } from 'vitest';
-import { objectText } from './edge.test-helpers.js';
+import { objectText, serveNonce } from './edge.test-helpers.js';
 import { evidenceKeys, GRACE_MS, type ItemResult } from './session-core.js';
 import { DRAW_PREFIX, type StoredDraw } from './session-core-v2.js';
 import type { StoredEvent } from './session-evidence.js';
@@ -625,7 +625,7 @@ describe('answers only to served positions (R5-59 b)', () => {
       seq: 99,
       t: 0,
       tServer: h.clock.ms,
-      body: { kind: 'answer.choice', item: 7, option: 'y' },
+      body: { kind: 'answer.choice', item: 7, option: 'y', n: serveNonce(7) },
     } satisfies StoredEvent);
     h.kv.put('ans:7', { kind: 'choice', choice: 'y', gseq: 1000 });
 

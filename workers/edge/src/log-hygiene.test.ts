@@ -15,6 +15,7 @@ import {
   createHarness,
   NOTICE_ID,
   NOTICE_SHA,
+  serveNonce,
   testJpeg,
   type Harness,
 } from './edge.test-helpers.js';
@@ -435,7 +436,16 @@ describe('edge log lines carry no payload, token or code (AT-D32, edge half)', (
     await serveHttp(h, token, [WRITTEN]);
     const answer = `${SECRETS.answer} ${SECRETS.email} ${SECRETS.mobile} ${SECRETS.label}`;
     const typed = await postEvents(h, token, view.streamId, [
-      { seq: 1, t: 100, kind: 'answer.text', item: WRITTEN, p: 0, d: 0, i: answer },
+      {
+        seq: 1,
+        t: 100,
+        kind: 'answer.text',
+        item: WRITTEN,
+        p: 0,
+        d: 0,
+        i: answer,
+        n: serveNonce(WRITTEN),
+      },
     ]);
     expect(typed.status).toBe(200);
     // R5-59 b: the planted answer lands (its position was served), so it reaches the final and mirror path.
