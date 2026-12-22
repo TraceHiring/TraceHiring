@@ -68,7 +68,7 @@ Rows 1 to 6 are spec §15.
 | # | Gate | Proxy that closes M3a | Owner |
 | --- | --- | --- | --- |
 | 1 | ABH-14: 20k starts within 60 s | M2 AT-M2-09/10 and AT-M3a-27 at 2k | M8 load test |
-| 2 | AT-M3a-27 on staging (the script is also still to be written) | None: it is an exit-gate item, so M3a closes without it only if the founder accepts the deferral (F-M3a-3) | Founder |
+| 2 | AT-M3a-27 on staging (the script is written there too) | None: an exit-gate item whose deferral the founder accepted on 2026-12-22 (ruling B4-4) | M8 load test |
 | 3 | Gateway and link logins through Hyperdrive on staging (DC-M3a-2) | Local twin | M3a staging dispatch after F-M3a-4; at the latest M8 |
 | 4 | Revoke `trace_api`'s age and consent grants (and the fixture helper) and `private.mirror_session` from `trace_worker` | AT-M3a-20: production code no longer issues them | M3b |
 | 5 | Daily chain roots; `retention_class` tags | Per-session chain verified (AT-M3a-08) | M7 (F-M3a-6) |
