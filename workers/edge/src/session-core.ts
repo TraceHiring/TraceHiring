@@ -20,7 +20,8 @@
 // An outage retires every older stream (A-7): its unacknowledged tail arrives by origin carry (A-13) inside a window.
 // Each served position gets a serve nonce (A-11); every stored batch and server transition is linked into a hash
 // chain in the same transaction (A-10); the browser's buffer key is held set-once (A-12); progress mirrors go out at
-// start, section close, suspension and after tails (A-14), sent by the alarm only: no route waits for one. Every connectivity counter is context only (rule 3, A-8).
+// start, section close, suspension and after tails (A-14), sent by the alarm only: no route waits for one. Every
+// connectivity counter is context only (rule 3, A-8).
 import { drawSeed } from '@trace/item-delivery';
 import { CONNECTIVITY_POLICY_V1 } from '@trace/shared/connectivity-policy';
 import type { ChainTransitionData } from '@trace/shared/session-chain';
@@ -2455,12 +2456,12 @@ export class SessionCore implements SessionApi {
   }
 
   /**
-   * M3a A-14: one progress delivery attempt when due, run by the alarm only (W1-10: no route waits for one). A suspended session's evidence (`chain.ndjson`,
-   * `events.ndjson` and `suspend.json`, the latest progress message) is rewritten first when a newer progress message
-   * exists than the one last written, so the sweep can replay it; then every pending message is sent in mirrorSeq
-   * order. A failure backs off as the final mirror does (5 s, 15 s, 60 s, then every 5 min); 24 h after the oldest
-   * pending message was built they are dropped and `session.mirror_failed` is logged (the final mirror or the sweep
-   * still carries the state). Nothing is sent once the final mirror is pending: it supersedes them.
+   * M3a A-14: one progress delivery attempt when due, run by the alarm only (W1-10: no route waits for one). A
+   * suspended session's evidence (`chain.ndjson`, `events.ndjson` and `suspend.json`, the latest progress message) is
+   * rewritten first when a newer progress message exists than the one last written, so the sweep can replay it; then
+   * every pending message is sent in mirrorSeq order. A failure backs off as the final mirror does (5 s, 15 s, 60 s,
+   * then every 5 min); 24 h after the oldest pending message was built they are dropped and `session.mirror_failed` is
+   * logged (the final mirror or the sweep still carries the state). Nothing is sent once the final mirror is pending: it supersedes them.
    */
   async #deliverProgress(): Promise<void> {
     type Attempt = {
