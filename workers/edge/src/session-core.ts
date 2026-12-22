@@ -419,8 +419,9 @@ interface Meta {
   /** M1 (package v2): section id -> the DO time of its `section.finish` (§4.6). */
   finishes?: Record<string, number>;
   /**
-   * M3a FX-2 (package v2): when the candidate last worked: the last item served, or answer applied on the active stream.
-   * An item request that itself ended an outage is left out: the page may have sent it before the network went.
+   * M3a FX-2 (package v2): when the candidate last worked: the last item served, or answer applied from a stream no
+   * outage has retired (the active one, or a carry of one an attach superseded). An item request that itself ended an
+   * outage is left out: the page may have sent it before the network went.
    */
   lastWorkAt?: number;
   /** M3a §3.2: contact, credit, suspension and the context counters; the policy id pinned at first start (A-30). */
@@ -2059,7 +2060,7 @@ export class SessionCore implements SessionApi {
             if (body.len !== state.text.length) lenMismatch = true;
           }
           answers.set(body.item, state);
-          worked ||= !origin;
+          worked ||= !retired;
         }
       } else if (body.kind === 'section.finish' && nav !== null) {
         if (!nav.finish(body.sectionId)) throw new BatchRejected();

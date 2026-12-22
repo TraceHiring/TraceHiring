@@ -438,6 +438,28 @@ describe('timed package v2: the answers of a stream an outage retired (FX-2, A-7
       }
     });
 
+    it('an answer carried from a stream that opened after the outage counts as work, whichever stream carries it', async () => {
+      const h = await timed();
+      // FORWARD's first item is served at 402 s, before the silence; the last contact is at 410 s, in POOL's grace.
+      const { t0, stream, next } = await timedUntil(h, 402 * S, [1, 2, 3]);
+      await serveCore(h, [4]);
+      h.clock.ms = t0 + 410 * S;
+      await h.core.events(AUTH, { streamId: stream, events: [heartbeat(next, 410 * S)] });
+      // Back; a second attach supersedes the first new stream, which no outage retires.
+      h.clock.ms = t0 + 700 * S;
+      const second = (await attachV2(h)).streamId;
+      const third = (await attachV2(h)).streamId;
+      expect(
+        await carry(h, third, second, [text(1, 4, 0, 0, 'section two', S)]),
+      ).not.toHaveProperty('refusedSeqs');
+      expect(answer(h, 4)).toMatchObject({ text: 'section two' });
+      expect(await carry(h, third, stream, [choice(next + 1, 1, 'a', 411 * S)])).toMatchObject({
+        ok: true,
+        refusedSeqs: [next + 1],
+      });
+      expect(answer(h, 1)).toBeUndefined();
+    });
+
     it('an old tail is refused after the session is suspended too, once the candidate had worked on', async () => {
       const { h, stream, next } = await outage(350, 1200);
       await serveCore(h, [4]);
