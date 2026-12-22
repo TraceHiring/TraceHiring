@@ -332,6 +332,11 @@ describe('mirrors', () => {
       keysMatching(SessionWithdrawnMessage, /submitted|final|score|band|coverage|gaps/i),
     ).toEqual([]);
     expect(ok(MirrorQueueMessage, { jobKind: 'session_withdrawn' })).toBe(false);
+    const v1Row = { position: 1, itemVersionId: id(101), servedAt: T0 };
+    const { served } = SessionWithdrawnMessage.shape;
+    expect(
+      [[v1Row], [row()], [], [{ ...v1Row, answer: 'x' }]].map((rows) => ok(served, rows)),
+    ).toEqual([true, true, true, false]);
     expect(SessionWithdrawnMessage.shape.state.value).toBe('withdrawn');
     expect(ok(Candidate.SessionMirrorMessageV1.shape.state, 'withdrawn')).toBe(false);
   });

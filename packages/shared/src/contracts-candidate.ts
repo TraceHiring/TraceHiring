@@ -1443,7 +1443,8 @@ export const SessionWithdrawnMessage = z.strictObject({
   state: z.literal('withdrawn'),
   withdrawnAt: Time,
   lastEventSeq: Tally,
-  served: SessionMirrorMessageV2.shape.served,
+  /** The rows of a package v1 session, which have no section, or of a later one. */
+  served: z.union([SessionMirrorMessageV2.shape.served, SessionMirrorMessageV1.shape.served]),
   evidence: SessionMirrorMessageV1.shape.evidence.omit({ finalKey: true, finalSha256: true }),
   photo: SessionMirrorMessageV1.shape.photo,
   photoSkippedReason: PhotoSkippedReason.nullable(),
