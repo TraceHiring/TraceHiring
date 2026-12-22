@@ -34,7 +34,7 @@ export const fakeDevice = () => {
         log.push(key === undefined ? 'key:own' : 'key:given');
       },
       async sync({ streamId, events }) {
-        if (!open) return;
+        if (!open || status !== 'saving') return;
         if (events.length === 0) stores.get(sessionId)?.delete(streamId);
         else storeOf(sessionId).set(streamId, events);
       },
@@ -100,7 +100,9 @@ export const fakeRecover: Recover = async (deps) => {
     const suspended = isSuspendedView(view);
     if (!suspended && view.receipt !== undefined) return { kind: 'receipt', receipt: view.receipt };
     buffer.useKey(answer.bufferKey);
-    const tails = new Map((await buffer.stored()).map((tail) => [tail.streamId, tail.events]));
+    const tails = new Map(
+      ((await buffer.stored()) ?? []).map((tail) => [tail.streamId, tail.events]),
+    );
     for (const [streamId, events] of memory) tails.set(streamId, events);
     const active = suspended ? null : view.streamId;
     const todo = [...tails].filter(

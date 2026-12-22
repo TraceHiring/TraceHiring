@@ -202,12 +202,12 @@ describe('the pause', () => {
     await type('last words');
     await tick(MIN + SEC);
     expect(status()).toBe(COPY.test.timeUp);
-    await tick(20 * SEC);
+    // Also once the 120 s are over: the pause would have begun after the deadline.
+    await tick(3 * MIN);
     expect(box()).not.toBeNull();
-    edge.net.up = true;
-    await tick(15 * SEC);
-    expect(receipts).toEqual([RECEIPT]);
-    expect(edge.texts.get(2)).toBe('last words');
+    expect(status()).toBe(COPY.test.timeUp);
+    expect(edge.routes()).not.toContain('attach');
+    expect(edge.routes()).not.toContain('submit');
   });
 
   it('a key pressed after the pause was due is not taken, even if the timer is late', async () => {
@@ -304,6 +304,21 @@ describe('after the pause', () => {
     expect(edge.texts.get(2)).toBe('before sleep');
     expect(box()?.value).toBe('before sleep');
     expect(status()).toBe('Your time was paused for 10 min');
+  });
+
+  it('a device that stores nothing: what this page still holds in memory is carried', async () => {
+    device.setStatus('off');
+    await start();
+    await toWritten();
+    await tick(3 * SEC);
+    edge.net.up = false;
+    await type('only in memory');
+    await tick(5 * MIN);
+    expect(device.events(SESSION_ID)).toEqual([]);
+    edge.net.up = true;
+    await tick(15 * SEC);
+    expect(edge.texts.get(2)).toBe('only in memory');
+    expect(box()?.value).toBe('only in memory');
   });
 
   it('a session whose time was given back is not submitted, though its clock had run out here', async () => {
