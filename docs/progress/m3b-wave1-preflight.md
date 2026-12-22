@@ -23,7 +23,7 @@
 
 ## 3. Files no stream row names
 - To **D1:** `workers/edge/src/{app,lobby-record,edge.test-helpers,token.test,log-hygiene.test}.ts`. To **D2:** `services/api/src/{app.ts,route-inventory.test.ts,log-hygiene.test.ts}` and `modules/pools/routes.ts` (`PoolRow.format` refuses a voice pool). `routes-photo.accommodation.test.ts`, AT-M3b-37 and the portal half of AT-M3b-36 are D4's.
-- Lead, at D2's merge: the notice pin to v2 with the synthetic contact in the seeds (W0-2), the BPO Voice template v2, the gateway and api SQL-drift snapshots, `docs/infra/candidate-token-keys.md:58` and `scripts/check-deploy-vars.mjs` (18,060 s).
+- Lead, at D2's merge: the notice pin to v2 with the synthetic contact in the seeds (W0-2), the BPO Voice template v2, the gateway and api SQL-drift snapshots, `docs/infra/candidate-token-keys.md:58` and `scripts/ops/candidate-key-new.mjs:41,199` (the wait of 10,860 s becomes 18,060 s).
 - Lead, after the practice page exists: the invite template with the practice link goes live.
 
 ## 4. Easy to miss inside a stream
