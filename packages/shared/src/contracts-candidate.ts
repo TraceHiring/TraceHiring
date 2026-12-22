@@ -1465,6 +1465,8 @@ export const SessionProgressMessage = z.strictObject({
   poolSectionIds: SessionMirrorMessageV2.shape.poolSectionIds.optional(),
   draws: SessionMirrorMessageV2.shape.draws.optional(),
   voice: M3bMirrorFinal.voice,
+  // Also on `suspend` and `tail` only: the status page lists every stored picture (AT-M3b-20).
+  photo: SessionMirrorMessageV1.shape.photo.optional(),
 });
 export type SessionProgressMessage = z.infer<typeof SessionProgressMessage>;
 
