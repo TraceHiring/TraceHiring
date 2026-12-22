@@ -4,6 +4,7 @@
 export type DrawErrorCode =
   | 'bad_seed'
   | 'bad_exposure'
+  | 'bad_position'
   | 'bad_difficulty'
   | 'no_items'
   | 'duplicate_item'
