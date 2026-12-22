@@ -22,5 +22,5 @@ These are contradictions found inside `docs/plan.md` (rev 39) and between the pl
 | # | Question | Default if the founder doesn't answer |
 | --- | --- | --- |
 | 13 | **Beta scope.** Build all Phase 0 formats for every role, or the wedge first? | Wedge first: role templates for BPO Voice and Customer Support only; written + MCQ + typing + voice. Item library for beta ≈ 600 reviewed items for those two roles; the 3,000-item library continues in parallel and ships before pilots. |
-| 14 | **Customer gate.** Keep building if no design partner has signed? | M4 does not start until at least one design-partner LOI (ABH-91) is signed. Building continues on M1–M3 meanwhile. |
+| 14 | **Customer gate.** Keep building if no design partner has signed? | **Amended by the founder on 2026-12-22:** M4 may start without a signed design partner; at least one design-partner LOI (ABH-91) must be signed before M8. (Until then: M4 did not start without it.) |
 | 15 | **Infrastructure.** Three clouds (Cloudflare + Supabase + AWS ECS) is heavy ops for a solo founder. | Phase 0 runs the API and workers on Cloudflare Workers + Queues consumers (Bedrock and SES called over HTTPS with SigV4). AWS is used only for Bedrock, SES, KMS/Secrets Manager. Move a job to ECS Fargate only if it breaks a Workers limit; record that as a new ADR superseding §8.1's ECS choice. |
