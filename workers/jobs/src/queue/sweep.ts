@@ -4,8 +4,11 @@
 // SessionDO at submit) and re-enqueues that message on the mirror queue. The consumer then runs the
 // same pipeline, and every stage skips what its idempotency key already records. This recovers a lost
 // enqueue, a failed queue send, a lost mirror and a quality card that arrived late.
+// M3a (spec §3.7 A-24, §4.3): a session with no mirror.json may have been suspended; the DO then keeps its latest
+// progress message in suspend.json, which is replayed instead (a MirrorQueueMessage: the consumer runs the progress
+// stage alone for it). mirror.json, the final, wins when both exist.
 // Logs carry constant event names and ids only: never the file content.
-import { SessionMirrorMessage } from '@trace/shared/contracts/candidate';
+import { MirrorQueueMessage, SessionMirrorMessage } from '@trace/shared/contracts/candidate';
 import type { Logger } from '@trace/shared/log';
 import { z } from 'zod';
 
@@ -26,8 +29,8 @@ export interface SweepDeps {
   pendingStages(limit: number): Promise<readonly PendingStage[]>;
   /** The text of an R2 evidence object, or null when the key does not exist. */
   readMirror(key: string): Promise<string | null>;
-  /** The queue producer: sends one mirror message. */
-  send(message: SessionMirrorMessage): Promise<void>;
+  /** The queue producer: sends one mirror message (a final, or a suspended session's progress). */
+  send(message: MirrorQueueMessage): Promise<void>;
   log: Logger;
   /** Rows per sweep. Defaults to DEFAULT_SWEEP_LIMIT. */
   limit?: number;
@@ -38,7 +41,7 @@ export interface SweepResult {
   pending: number;
   /** Messages sent to the queue. */
   enqueued: number;
-  /** Rows skipped: malformed row, missing, invalid or mismatching mirror.json. */
+  /** Rows skipped: malformed row, missing, invalid or mismatching mirror.json (or suspend.json). */
   skipped: number;
 }
 
@@ -60,13 +63,41 @@ export const r2TextReader =
 /** Wraps a Queue producer as the sweep's `send`. */
 export const queueSender =
   (queue: Queue) =>
-  async (message: SessionMirrorMessage): Promise<void> => {
+  async (message: MirrorQueueMessage): Promise<void> => {
     await queue.send(message, { contentType: 'json' });
   };
 
 /** The R2 key of a session's mirror message (spec §4.4). Ids are UUIDs, validated before this. */
 const mirrorKey = (row: PendingStage): string =>
   `sessions/${row.orgId}/${row.sessionId}/mirror.json`;
+
+/** The R2 key of a suspended session's latest progress message (spec m3a §3.5). */
+const suspendKey = (row: PendingStage): string =>
+  `sessions/${row.orgId}/${row.sessionId}/suspend.json`;
+
+const parseJson = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+};
+
+/** mirror.json as the final message, else suspend.json as any queue message; null when neither file exists. */
+const readStored = async (
+  deps: SweepDeps,
+  row: PendingStage,
+): Promise<{ ok: true; message: MirrorQueueMessage } | { ok: false } | null> => {
+  const final = await deps.readMirror(mirrorKey(row));
+  if (final !== null) {
+    const parsed = SessionMirrorMessage.safeParse(parseJson(final));
+    return parsed.success ? { ok: true, message: parsed.data } : { ok: false };
+  }
+  const suspended = await deps.readMirror(suspendKey(row));
+  if (suspended === null) return null;
+  const parsed = MirrorQueueMessage.safeParse(parseJson(suspended));
+  return parsed.success ? { ok: true, message: parsed.data } : { ok: false };
+};
 
 /**
  * Runs one sweep. A skipped row is logged and does not stop the others. A failed R2 read or queue
@@ -98,34 +129,28 @@ export const runSweep = async (deps: SweepDeps): Promise<SweepResult> => {
 
     const ids = { sessionId: row.sessionId, stage: row.stage };
     try {
-      const text = await deps.readMirror(mirrorKey(row));
-      if (text === null) {
+      const stored = await readStored(deps, row);
+      if (stored === null) {
         log.warn('sweep.mirror_missing', ids, { orgId: row.orgId });
         result.skipped++;
         continue;
       }
-      let json: unknown;
-      try {
-        json = JSON.parse(text);
-      } catch {
-        json = undefined;
-      }
-      const message = SessionMirrorMessage.safeParse(json);
-      if (!message.success) {
+      if (!stored.ok) {
         log.warn('sweep.mirror_invalid', ids, { orgId: row.orgId });
         result.skipped++;
         continue;
       }
+      const message = stored.message;
       if (
-        message.data.sessionId !== row.sessionId ||
-        message.data.orgId !== row.orgId ||
-        message.data.rulesetVersionId !== row.rulesetVersionId
+        message.sessionId !== row.sessionId ||
+        message.orgId !== row.orgId ||
+        message.rulesetVersionId !== row.rulesetVersionId
       ) {
         log.warn('sweep.mirror_mismatch', ids, { orgId: row.orgId });
         result.skipped++;
         continue;
       }
-      await deps.send(message.data);
+      await deps.send(message);
       result.enqueued++;
     } catch (err) {
       log.error('sweep.enqueue_failed', ids, { err, orgId: row.orgId });

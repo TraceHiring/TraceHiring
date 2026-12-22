@@ -527,3 +527,25 @@ describe('fail closed', () => {
     ).rejects.toThrow(/^integrity_session_missing$/);
   });
 });
+
+// M3a DB-1, I-M3a-4 (rules 1, 2): only a submitted session is banded. A session still running, or suspended awaiting
+// a reschedule, is refused with a constant code and nothing is written (retried, then the DLQ).
+describe('integrity stage: only a submitted session (M3a DB-1)', () => {
+  it.each(['in_progress', 'suspended_awaiting_reschedule'])(
+    'refuses a %s session and writes nothing',
+    async (state) => {
+      const w = await integrityWorld();
+      table(w.db, 'sessions')[0]!['state'] = state;
+      const before = structuredClone(w.db.tables);
+      await expect(run(w)).rejects.toThrow(/^integrity_session_not_submitted$/);
+      expect(w.db.tables).toEqual(before);
+    },
+  );
+
+  it.each(['submitted', 'auto_submitted'])('bands a %s session', async (state) => {
+    const w = await integrityWorld();
+    table(w.db, 'sessions')[0]!['state'] = state;
+    await run(w);
+    expect(table(w.db, 'integrity_cards')).toHaveLength(1);
+  });
+});

@@ -1,15 +1,18 @@
 // AT-D16 sweep case (spec d1 §5.1 "Sweep (L-18)"): a missing card or an `awaiting_quality` card is re-run from the
 // R2 mirror.json once; a second sweep is a no-op. The fake below answers private.sweep_pending with the §3.4
 // conditions over the shared fake tables (the age threshold is left out; the real function is proven in db-test/ and
-// pgTAP rls_d1_sweep).
-import type { SessionMirrorMessage } from '@trace/shared/contracts/candidate';
+// pgTAP rls_d1_sweep). M3a (§4.3, DB-1, DB-14): an in_progress row is listed for the mirror (replayed from
+// mirror.json or suspend.json), and only submitted sessions for scoring and banding, so a suspended one never is.
+import type { MirrorQueueMessage } from '@trace/shared/contracts/candidate';
 import { createLogger } from '@trace/shared/log';
 import { MockLlmGrader, type LlmGrader } from '@trace/vendors';
 import { describe, expect, it } from 'vitest';
 import { inTx, table, type FakeDb, type Handler } from '../mirror/fake-db.test-helpers.js';
 import {
   ALL_HANDLERS,
+  authority,
   fakeStages,
+  progressOf,
   sessionWorld,
   type SessionWorld,
 } from '../mirror/world.test-helpers.js';
@@ -42,7 +45,13 @@ const sweepHandler: Handler = (db: FakeDb, [limit]) => {
     }
   }
   for (const s of sessions) {
-    if (s['state'] === 'in_progress') continue;
+    const row0 = {
+      org_id: s['org_id'],
+      session_id: s['id'],
+      ruleset_version_id: s['ruleset_version_id'],
+    };
+    if (s['state'] === 'in_progress') out.push({ ...row0, stage: 'session_mirror' });
+    if (s['state'] !== 'submitted' && s['state'] !== 'auto_submitted') continue;
     const q = table(db, 'quality_cards').some((c) => c['session_id'] === s['id']);
     const card = table(db, 'integrity_cards').find((c) => c['session_id'] === s['id']);
     const row = {
@@ -61,7 +70,7 @@ const HANDLERS: Record<string, Handler> = { ...ALL_HANDLERS, [SWEEP_SQL]: sweepH
 
 /** One cron tick: sweep_pending as trace_worker (no job org), mirror.json from R2, sends collected. */
 const tick = async (w: SessionWorld) => {
-  const sent: SessionMirrorMessage[] = [];
+  const sent: MirrorQueueMessage[] = [];
   const result = await runSweep({
     pendingStages: (limit) => inTx(w.db, null, HANDLERS, (tx) => sweepPending(tx, limit)),
     readMirror: async (key) => {
@@ -80,7 +89,7 @@ const tick = async (w: SessionWorld) => {
 /** The consumer delivering what the sweep re-enqueued. */
 const deliver = async (
   w: SessionWorld,
-  messages: readonly SessionMirrorMessage[],
+  messages: readonly MirrorQueueMessage[],
   grader: LlmGrader,
 ) => {
   const raws = messages.map((m, i) => fakeMessage(m, `m${i}`));
@@ -134,6 +143,34 @@ describe('sweep (AT-D16, L-18)', () => {
     const { result, sent } = await tick(w);
     expect(result).toMatchObject({ pending: 1, enqueued: 0, skipped: 1 });
     expect(sent).toHaveLength(0);
+  });
+
+  // M3a §3.7, §4.3: the suspend progress was lost (the row stays in_progress past its cap); the DO's suspend.json
+  // replays it, the row becomes suspended, and a suspended session is then listed for no stage at all (DB-1).
+  it('a lost suspend mirror is replayed from suspend.json once; the suspended session is never scored or banded', async () => {
+    const w = await sessionWorld();
+    await fakeStages(w, new MockLlmGrader()).progress(progressOf(w));
+    w.evidence.objects.delete(`sessions/${w.message.orgId}/${w.message.sessionId}/mirror.json`);
+    const suspend = progressOf(w, {
+      mirrorSeq: 3,
+      kind: 'suspend',
+      state: 'suspended_awaiting_reschedule',
+      authority: authority({ suspendedAt: '2026-10-15T09:40:00.000Z', chainLength: 3 }),
+    });
+    w.evidence.put(
+      `sessions/${w.message.orgId}/${w.message.sessionId}/suspend.json`,
+      JSON.stringify(suspend),
+    );
+
+    const first = await tick(w);
+    expect(first.sent).toEqual([suspend]);
+    expect(await deliver(w, first.sent, new MockLlmGrader())).toEqual(['ack']);
+    expect(table(w.db, 'sessions')[0]?.['state']).toBe('suspended_awaiting_reschedule');
+
+    expect(await tick(w)).toEqual({ result: { pending: 0, enqueued: 0, skipped: 0 }, sent: [] });
+    for (const t of ['quality_cards', 'integrity_cards', 'idempotency_keys']) {
+      expect(table(w.db, t)).toHaveLength(0);
+    }
   });
 
   it('refuses a limit outside 0..MAX', async () => {

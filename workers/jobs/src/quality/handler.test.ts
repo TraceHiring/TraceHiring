@@ -310,3 +310,27 @@ describe('AT-D3: the quality result is identical whatever integrity data exists'
     expect(log.some((sql) => /integrity/i.test(sql))).toBe(false);
   });
 });
+
+// M3a DB-1, I-M3a-4 (rules 1, 2): only a submitted session is scored. A session still running, or suspended awaiting
+// a reschedule, is refused with a constant code and nothing is written (retried, then the DLQ).
+describe('quality stage: only a submitted session (M3a DB-1)', () => {
+  it.each(['in_progress', 'suspended_awaiting_reschedule'])(
+    'refuses a %s session and writes nothing',
+    async (state) => {
+      const { db, message } = qualityWorld();
+      table(db, 'sessions')[0]!['state'] = state;
+      const g = countingGrader();
+      const before = structuredClone(db.tables);
+      await expect(run(db, message, g.grader)).rejects.toThrow(/^quality_session_not_submitted$/);
+      expect(db.tables).toEqual(before);
+      expect(g.calls()).toBe(0);
+    },
+  );
+
+  it.each(['submitted', 'auto_submitted'])('scores a %s session', async (state) => {
+    const { db, message } = qualityWorld();
+    table(db, 'sessions')[0]!['state'] = state;
+    await run(db, message, new MockLlmGrader());
+    expect(table(db, 'quality_cards')).toHaveLength(1);
+  });
+});

@@ -5,7 +5,9 @@
 import type {
   EvidenceEventLine,
   FinalAnswers,
+  SessionAuthorityMirror,
   SessionMirrorMessageV1,
+  SessionProgressMessage,
 } from '@trace/shared/contracts/candidate';
 import type { LlmGrader } from '@trace/vendors';
 import { integrityHandlers } from '../integrity/fake-db.test-helpers.js';
@@ -101,6 +103,7 @@ export const sessionWorld = async (opts: SessionWorldOptions = {}): Promise<Sess
       id: W.consent,
       invitation_id: W.invitation,
       ruleset_version_id: W.ruleset,
+      rendered_sha256: 'f'.repeat(64),
     });
   }
   table(db, 'test_versions').push({
@@ -250,3 +253,67 @@ export const fakeStages = (w: SessionWorld, grader: LlmGrader): Stages =>
     evidence: w.evidence,
     grader,
   });
+
+/** A synthetic authority block (M3a §3.7): zero counters, one chain link; `patch` overrides fields. */
+export const authority = (patch: Partial<SessionAuthorityMirror> = {}): SessionAuthorityMirror => ({
+  policyId: 'conn-v1',
+  creditedSeconds: 0,
+  creditedResumes: 0,
+  reloginCount: 0,
+  amnestyRelogins: 0,
+  streamCount: 1,
+  outageCount: 0,
+  outageSecondsSum: 0,
+  outagesNearThreshold: 0,
+  pausedEditRefusals: 0,
+  nonceMismatches: 0,
+  clockRegressions: 0,
+  chainHead: 'e'.repeat(64),
+  chainLength: 1,
+  lastEventSeq: 0,
+  suspendedAt: null,
+  outages: [],
+  tails: [],
+  ...patch,
+});
+
+/** One synthetic outage of the world's session (times from its 09:00 start). */
+export const outage = (
+  fromMs: number,
+  toMs: number,
+  credited = true,
+  endedBy: 'contact' | 'suspend' = 'contact',
+): SessionAuthorityMirror['outages'][number] => {
+  const at = (ms: number) => new Date(Date.parse('2026-10-15T09:00:00.000Z') + ms).toISOString();
+  return {
+    from: at(fromMs),
+    to: at(toMs),
+    seconds: Math.floor((toMs - fromMs) / 1000),
+    credited,
+    endedBy,
+    servedBefore: [1],
+  };
+};
+
+/** A progress message of the world's session (M3a §3.7); `patch` overrides top-level fields. */
+export const progressOf = (
+  w: SessionWorld,
+  patch: Partial<SessionProgressMessage> = {},
+): SessionProgressMessage => ({
+  v: 1,
+  jobKind: 'session_progress',
+  mirrorSeq: 1,
+  kind: 'start',
+  sessionId: w.message.sessionId,
+  orgId: w.message.orgId,
+  invitationId: w.message.invitationId,
+  testVersionId: w.message.testVersionId,
+  rulesetVersionId: w.message.rulesetVersionId,
+  consentId: w.message.consentId,
+  receiptRef: w.message.receiptRef,
+  state: 'in_progress',
+  startedAt: w.message.startedAt,
+  deadlineAt: w.message.deadlineAt,
+  authority: authority(),
+  ...patch,
+});

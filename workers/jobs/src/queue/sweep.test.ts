@@ -2,7 +2,7 @@
 // missing (private.sweep_pending, injected here as pendingStages), reads each session's mirror.json
 // from R2 and re-enqueues that message. The consumer's stages are idempotent, so a re-enqueue is safe.
 import { createLogger } from '@trace/shared/log';
-import type { SessionMirrorMessage } from '@trace/shared/contracts/candidate';
+import type { MirrorQueueMessage, SessionMirrorMessage } from '@trace/shared/contracts/candidate';
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_SWEEP_LIMIT,
@@ -12,7 +12,14 @@ import {
   runSweep,
   type PendingStage,
 } from './sweep.js';
-import { mirrorKey, ORG_ID, RULESET_ID, SESSION_ID, validMessage } from './test-fixtures.js';
+import {
+  mirrorKey,
+  ORG_ID,
+  RULESET_ID,
+  SESSION_ID,
+  validMessage,
+  validProgress,
+} from './test-fixtures.js';
 
 const row = (patch: Partial<PendingStage> = {}): PendingStage => ({
   orgId: ORG_ID,
@@ -29,7 +36,7 @@ const setup = (
 ) => {
   const limits: number[] = [];
   const reads: string[] = [];
-  const sent: SessionMirrorMessage[] = [];
+  const sent: MirrorQueueMessage[] = [];
   const lines: string[] = [];
   const deps = {
     pendingStages: (limit: number) => {
@@ -40,7 +47,7 @@ const setup = (
       reads.push(key);
       return Promise.resolve(files[key] ?? null);
     },
-    send: (message: SessionMirrorMessage) => {
+    send: (message: MirrorQueueMessage) => {
       if (sendError !== undefined) return Promise.reject(sendError);
       sent.push(message);
       return Promise.resolve();
@@ -250,5 +257,83 @@ describe('r2TextReader', () => {
 
     expect(await read('a/b.json')).toBe('{"x":1}');
     expect(await read('missing.json')).toBeNull();
+  });
+});
+
+// M3a §3.7 (A-24), §4.3: a session with no mirror.json may have been suspended; its latest progress message sits in
+// suspend.json and is replayed instead. The final (mirror.json) wins when both exist.
+describe('runSweep: suspend.json (M3a)', () => {
+  const suspendKey = (orgId: string, sessionId: string): string =>
+    `sessions/${orgId}/${sessionId}/suspend.json`;
+  const suspended = validProgress({
+    mirrorSeq: 4,
+    kind: 'suspend',
+    state: 'suspended_awaiting_reschedule',
+    authority: { ...validProgress().authority, suspendedAt: '2026-10-15T09:40:00.000Z' },
+  });
+
+  it('replays suspend.json when there is no mirror.json', async () => {
+    const { deps, reads, sent } = setup([row()], {
+      [suspendKey(ORG_ID, SESSION_ID)]: JSON.stringify(suspended),
+    });
+
+    const result = await runSweep(deps);
+
+    expect(reads).toEqual([mirrorKey(ORG_ID, SESSION_ID), suspendKey(ORG_ID, SESSION_ID)]);
+    expect(sent).toEqual([suspended]);
+    expect(result).toEqual({ pending: 1, enqueued: 1, skipped: 0 });
+  });
+
+  it('mirror.json wins when both exist (suspend.json is not read)', async () => {
+    const { deps, reads, sent } = setup([row()], {
+      ...fileFor(),
+      [suspendKey(ORG_ID, SESSION_ID)]: JSON.stringify(suspended),
+    });
+
+    await runSweep(deps);
+
+    expect(reads).toEqual([mirrorKey(ORG_ID, SESSION_ID)]);
+    expect(sent).toEqual([validMessage()]);
+  });
+
+  it('an invalid suspend.json is skipped without logging its content', async () => {
+    const { deps, sent, lines } = setup([row()], {
+      [suspendKey(ORG_ID, SESSION_ID)]: JSON.stringify({ ...suspended, note: 'secret words' }),
+    });
+
+    const result = await runSweep(deps);
+
+    expect(sent).toEqual([]);
+    expect(result.skipped).toBe(1);
+    expect(JSON.parse(lines[0] ?? '')).toMatchObject({ event: 'sweep.mirror_invalid' });
+    expect(lines.join('\n')).not.toContain('secret words');
+  });
+
+  it('a suspend.json of another session, org or ruleset is skipped', async () => {
+    for (const patch of [
+      { sessionId: '3f2b8c1e-9a47-4d6b-8e15-7c0a2d94b0aa' },
+      { orgId: '3f2b8c1e-9a47-4d6b-8e15-7c0a2d94b0bb' },
+      { rulesetVersionId: '3f2b8c1e-9a47-4d6b-8e15-7c0a2d94b0cc' },
+    ]) {
+      const { deps, sent, lines } = setup([row()], {
+        [suspendKey(ORG_ID, SESSION_ID)]: JSON.stringify({ ...suspended, ...patch }),
+      });
+
+      const result = await runSweep(deps);
+
+      expect(sent).toEqual([]);
+      expect(result.skipped).toBe(1);
+      expect(JSON.parse(lines[0] ?? '')).toMatchObject({ event: 'sweep.mirror_mismatch' });
+    }
+  });
+
+  it('a row with neither file is skipped as missing', async () => {
+    const { deps, sent, lines } = setup([row()]);
+
+    const result = await runSweep(deps);
+
+    expect(sent).toEqual([]);
+    expect(result.skipped).toBe(1);
+    expect(JSON.parse(lines[0] ?? '')).toMatchObject({ event: 'sweep.mirror_missing' });
   });
 });
