@@ -1,6 +1,8 @@
 // Playwright config for the D1 end-to-end slice (specs/d1-demo-slice.md §7.2, §7.3, D1-17). Chromium only, a fake
-// camera. Three projects, one per run:
-//  - `local` (E2E_LOCAL=1, scripts/e2e-local.mjs): every spec but the m3a-chaos-*.spec.ts ones, inside 25 minutes;
+// camera. Four projects, chosen by the run:
+//  - `local` (E2E_LOCAL=1, scripts/e2e-local.mjs): every spec but the m3a-*.spec.ts ones, one at a time, then
+//    `local-m3a`: the m3a-*.spec.ts ones that are not chaos, up to three files at the same time (they mostly wait for
+//    real time to pass: a 5-minute deadline, a suspension). Both inside 25 minutes;
 //  - `m3a-chaos` (E2E_LOCAL=1 and E2E_M3A_CHAOS=1, scripts/e2e-local.mjs --pg-fault-proxy; M3a A-25): only those, with
 //    a JSON report that script reads, so a run in which no chaos spec ran cannot pass;
 //  - `staging` (E2E_STAGING=1): tests/d1-slice.spec.ts only, with no trace ever kept (no secret in an artifact).
@@ -21,6 +23,8 @@ if (CHAOS && process.env['E2E_LOCAL'] !== '1') {
 }
 /** The specs that run in real time for 20 minutes or more (specs/m3a-session-authority.md A-25). */
 const CHAOS_SPECS = /m3a-chaos-[^/\\]*\.spec\.ts$/;
+/** The other M3a specs: each file has its own recruiter, test and candidates, so files can run side by side. */
+const M3A_SPECS = /m3a-(?!chaos-)[^/\\]*\.spec\.ts$/;
 const VIEWPORT = { width: 1280, height: 720 };
 if (STAGING) {
   // SEC-W5-1: Playwright 1.63 writes an aria snapshot of the first open page into error-context.md when a test
@@ -33,7 +37,9 @@ if (STAGING) {
 
 const local: PlaywrightTestProject = {
   name: 'local',
-  testIgnore: CHAOS_SPECS,
+  testIgnore: [CHAOS_SPECS, M3A_SPECS],
+  // One serial spec runs the whole slice (D1-17), and some specs measure time.
+  workers: 1,
   use: {
     ...devices['Desktop Chrome'],
     // Traces record filled values and network bodies (passwords, TOTP codes, tokens), so they are off unless a
@@ -42,9 +48,18 @@ const local: PlaywrightTestProject = {
   },
 };
 
+const localM3a: PlaywrightTestProject = {
+  name: 'local-m3a',
+  testMatch: M3A_SPECS,
+  dependencies: ['local'],
+  workers: 3,
+  ...(local.use === undefined ? {} : { use: local.use }),
+};
+
 const chaos: PlaywrightTestProject = {
   name: 'm3a-chaos',
   testMatch: CHAOS_SPECS,
+  workers: 1,
   ...(local.use === undefined ? {} : { use: local.use }),
 };
 
@@ -69,9 +84,9 @@ const staging: PlaywrightTestProject = {
 export default defineConfig({
   testDir: './tests',
   outputDir: './test-results',
-  // One serial spec runs the whole slice (D1-17), so there is no file-level parallelism to configure.
+  // The tests of one file always run in order; only the local-m3a project runs files side by side.
   fullyParallel: false,
-  workers: 1,
+  workers: STAGING || CHAOS || RECORD ? 1 : 3,
   forbidOnly: process.env['CI'] !== undefined,
   retries: 0,
   reporter: [
@@ -91,5 +106,5 @@ export default defineConfig({
       ...(RECORD ? { slowMo: 250 } : {}),
     },
   },
-  projects: [STAGING ? staging : CHAOS ? chaos : local],
+  projects: STAGING ? [staging] : CHAOS ? [chaos] : [local, localM3a],
 });

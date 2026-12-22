@@ -22,9 +22,10 @@ const OTHER_SPECS = [
   'candidate-ui.spec.ts',
   'd1-slice.spec.ts',
   'm2-bulk-2000.spec.ts',
-  'm3a-second-device.spec.ts',
   'not-m3a-chaos-like.ts',
 ];
+/** The M3a specs that are not chaos: the local-m3a project. */
+const M3A_SPECS = ['m3a-second-device.spec.ts', 'm3a-power-cut.spec.ts'];
 
 describe('e2e/playwright.config.ts', () => {
   let saved;
@@ -66,11 +67,18 @@ describe('e2e/playwright.config.ts', () => {
     }
   });
 
-  it('local: one project named local, and the copy prompt switch is left alone', async () => {
+  it('local: the local project, then local-m3a, and the copy prompt switch is left alone', async () => {
     process.env['E2E_LOCAL'] = '1';
     const config = await load();
-    expect(config.projects).toHaveLength(1);
-    expect(config.projects[0].name).toBe('local');
+    expect(config.projects.map((p) => p.name)).toEqual(['local', 'local-m3a']);
+    // The older specs run one at a time and alone; then the M3a files, up to three at once (M3a BUILD 4).
+    expect(config.fullyParallel).toBe(false);
+    expect(config.projects.map((p) => [p.workers, p.dependencies])).toEqual([
+      [1, undefined],
+      [3, ['local']],
+    ]);
+    expect(config.workers).toBe(3);
+    expect(config.projects[1].use.trace).toBe('off');
     expect(config.projects[0].use.trace).toBe('off');
     expect(process.env['PLAYWRIGHT_NO_COPY_PROMPT']).toBeUndefined();
   });
@@ -91,27 +99,28 @@ describe('e2e/playwright.config.ts', () => {
     expect(config.expect?.timeout).toBeUndefined();
   });
 
-  it('unset: the local project (the default for a developer run)', async () => {
+  it('unset: the local projects (the default for a developer run)', async () => {
     const config = await load();
-    expect(config.projects.map((p) => p.name)).toEqual(['local']);
+    expect(config.projects.map((p) => p.name)).toEqual(['local', 'local-m3a']);
   });
 
   it.each([undefined, '1'])('local (E2E_LOCAL %s): never runs a chaos spec', async (flag) => {
     if (flag !== undefined) process.env['E2E_LOCAL'] = flag;
-    const [project] = (await load()).projects;
+    const [project, m3a] = (await load()).projects;
     expect(project.testMatch).toBeUndefined();
-    expect(project.testIgnore).toBeInstanceOf(RegExp);
+    const ignored = (file) => project.testIgnore.some((re) => re.test(file));
+    expect(m3a.testIgnore).toBeUndefined();
+    // Every spec is in exactly one of the two projects, and a chaos spec in neither.
     for (const dir of ['/repo/e2e/tests', 'C:\\repo\\e2e\\tests']) {
-      const sep = dir.startsWith('/') ? '/' : '\\';
-      for (const spec of CHAOS_SPECS)
-        expect(project.testIgnore.test(`${dir}${sep}${spec}`), spec).toBe(true);
-      for (const spec of OTHER_SPECS)
-        expect(project.testIgnore.test(`${dir}${sep}${spec}`), spec).toBe(false);
+      const at = (spec) => `${dir}${dir.startsWith('/') ? '/' : '\\'}${spec}`;
+      const where = (spec) => [!ignored(at(spec)), m3a.testMatch.test(at(spec))];
+      for (const spec of CHAOS_SPECS) expect(where(spec), spec).toEqual([false, false]);
+      for (const spec of OTHER_SPECS) expect(where(spec), spec).toEqual([true, false]);
+      for (const spec of M3A_SPECS) expect(where(spec), spec).toEqual([false, true]);
     }
     // A folder of that name (a worktree) hides nothing.
-    expect(project.testIgnore.test('/repo/m3a-chaos-x.spec.ts/e2e/tests/smoke.spec.ts')).toBe(
-      false,
-    );
+    expect(ignored('/repo/m3a-chaos-x.spec.ts/e2e/tests/smoke.spec.ts')).toBe(false);
+    expect(ignored('/repo/m3a-x.spec.ts/e2e/tests/smoke.spec.ts')).toBe(false);
   });
 
   it('chaos: one project with the chaos specs only, and the JSON report e2e-local.mjs reads', async () => {
@@ -124,8 +133,9 @@ describe('e2e/playwright.config.ts', () => {
     expect(project.use.trace).toBe('off');
     for (const spec of CHAOS_SPECS)
       expect(project.testMatch.test(`/repo/e2e/tests/${spec}`), spec).toBe(true);
-    for (const spec of OTHER_SPECS)
+    for (const spec of [...OTHER_SPECS, ...M3A_SPECS])
       expect(project.testMatch.test(`/repo/e2e/tests/${spec}`), spec).toBe(false);
+    expect(config.workers).toBe(1);
     const json = config.reporter.find(([name]) => name === 'json');
     expect(path.resolve(REPO, 'e2e', json[1].outputFile)).toBe(path.resolve(REPO, CHAOS_REPORT));
   });
