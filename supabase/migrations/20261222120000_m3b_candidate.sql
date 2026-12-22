@@ -782,9 +782,9 @@ begin
     if old.status <> 'pending' or v_changed <> array['status'] or new.status not in ('approved', 'denied') then
       raise exception 'TRACE_GUARD: a member may only approve or deny a request' using errcode = '42501';
     end if;
-    -- An approval that comes after the start would promise time nobody can use. The invitation is locked FOR SHARE after this
-    -- row, as when the decision's message is planned; the mirror's insert of a session waits for no one here, but the start
-    -- itself is refused while a request is pending (sessionGrant).
+    -- An approval after the start would promise time nobody can use. FOR SHARE, after this row (DB-15), holds back a change of
+    -- the invitation, a start included. A session row that is being inserted at this moment is not seen (it takes FOR SHARE
+    -- too); the api refuses a start while a request is pending, and a session's extra time is fixed when it is stored.
     if new.status = 'approved' then
       select i.* into v_inv from public.invitations as i
       where i.org_id = old.org_id and i.id = old.invitation_id for share;
@@ -1329,7 +1329,9 @@ begin
   if new.org_policies_version is not null or new.renderer is not null then
     raise exception 'TRACE_GUARD: the policy version and the renderer are set by the database' using errcode = '42501';
   end if;
-  -- FOR SHARE: the version recorded is the one that stays current until this commits (SEC-8).
+  -- FOR SHARE pins the version that is current now until this commits. It need not be the one the candidate read: an edit may
+  -- have landed after the text was rendered. The gateway compares the two after its insert and rolls back when they differ
+  -- (stream D2, pre-flight 4).
   select p.version, p.grievance_contact into new.org_policies_version, v_contact
   from public.org_policies as p where p.org_id = new.org_id for share;
   new.renderer := case when v_version = 1 then 'notice-v1' else 'notice-v2' end;
