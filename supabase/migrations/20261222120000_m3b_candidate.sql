@@ -1,13 +1,13 @@
 -- M3b-a, candidate side (specs/m3b-candidate-experience.md 5, W0-1 to W0-8; the founder's answers in 1.9). Runs after
 -- m3b_enums and m3b_runtime.
---  1. org_policies, org_policy_versions (B-31). 2. The v2 notices, seed_org, create_org (B-3, DB-3, W0-2).
---  3. Message purpose extra_time and the Hindi templates (B-42). 4. accommodations (B-10). 5. extra_time_requests, the SLA
---  and the reminder outbox (B-11, W0-4). 6. The reschedule for extra time (DB-8). 7. Withdrawal: consents,
---  withdrawal_requests, invitations and what follows them (3.6). 8. The two claims readers (W0-5, W0-8). 9. The sweep.
+--  1. org_policies and its history (B-31). 2. The v2 notices, seed_org, create_org (B-3, DB-3, W0-2). 3. The message purpose
+--  extra_time and the templates (B-42). 4. accommodations (B-10). 5. extra_time_requests, the SLA job and the reminder outbox
+--  (B-11, W0-4). 6. consents (B-27, W0-3). 7. withdrawal_requests (3.6). 8. invitations and what follows them. 9. The
+--  reschedule for extra time (DB-8). 10. The two claims readers (W0-5, W0-8). 11. The sweep (DB-6).
 -- Error contract as M3a: a guard refuses with 42501 'TRACE_GUARD: <reason>', an append-only table with P0001.
--- A function this file re-derives starts with the line "-- m3b:<name>" (12, rls_m3b_bodies_live).
+-- A function re-derived from an earlier migration starts with the line "-- m3b:<name>" (12, rls_m3b_bodies_live).
 
--- drop_check(table, definition): drops the one constraint of a table that has exactly this definition, or stops (the M3a
+-- m3b_drop_constraint(table, definition): drops the one constraint of a table that has exactly this definition, or stops (the M3a
 -- pattern: a constraint is replaced by what it says, never by a guessed name). Dropped at the end of this file.
 create function private.m3b_drop_constraint(p_table regclass, p_def text)
 returns void
@@ -189,7 +189,7 @@ language plpgsql
 security definer
 set search_path = ''
 as $$
-  -- m3b:seed_org
+-- m3b:seed_org
 declare
   v_notice text := 'Synthetic D1 candidate notice, version 1. This assessment records an Answer Quality score and, '
     || 'separately, integrity signals with evidence. No decision is made automatically. You may respond to any '
@@ -330,7 +330,7 @@ language plpgsql
 security definer
 set search_path = ''
 as $$
-  -- m3b:test_versions_ruleset_seed
+-- m3b:test_versions_ruleset_seed
 declare
   v_band uuid;
   v_notice uuid;
@@ -376,7 +376,7 @@ language plpgsql
 security definer
 set search_path = ''
 as $$
-  -- m3b:create_org
+-- m3b:create_org
 declare
   v_prev text := current_setting('trace.request_id', true);
   v_org uuid;
@@ -437,7 +437,7 @@ stable
 security definer
 set search_path = ''
 as $$
-  -- m3b:message_template
+-- m3b:message_template
   select t.id, t.version, t.language, t.subject_template, t.body_template, t.body_sha256
   from public.message_templates as t
   join public.orgs as o on o.id = t.org_id and o.kind = 'trace_library'
@@ -924,8 +924,9 @@ grant select (id, org_id, invitation_id, requested_pct, choice, policy_max_pct, 
   decision_due_at, decided_at) on public.extra_time_requests to trace_candidate;
 grant select on public.extra_time_requests to authenticated;
 grant update (status) on public.extra_time_requests to authenticated;
-grant select (id, org_id, invitation_id, status, granted_pct, policy_max_pct, choice, decision_due_at)
-  on public.extra_time_requests to trace_api;
+-- For sessionGrant and the candidate's own ExtraTimeState: what was asked, when, and the outcome, never who decided.
+grant select (id, org_id, invitation_id, requested_pct, requested_at, status, granted_pct, policy_max_pct, choice,
+  decision_due_at) on public.extra_time_requests to trace_api;
 create policy extra_time_requests_insert_candidate on public.extra_time_requests for insert to trace_candidate
   with check (
     org_id = (select private.cand_org_id())
@@ -1031,9 +1032,9 @@ create index extra_time_reminder_sends_due_idx on private.extra_time_reminder_se
 alter table private.extra_time_reminder_sends enable row level security;
 revoke all on private.extra_time_reminder_sends from public, anon, authenticated, service_role;
 
--- extra_time_deciders: who may decide in a workspace, by the rule of my_workspace_ids (which knows only the caller), with a
+-- extra_time_recipients: who may decide in a workspace, by the rule of my_workspace_ids (which knows only the caller), with a
 -- confirmed address. No grant: only the reminder function reads it.
-create function private.extra_time_deciders(p_org uuid, p_workspace uuid)
+create function private.extra_time_recipients(p_org uuid, p_workspace uuid)
 returns table (user_id uuid, email text)
 language sql
 stable
@@ -1049,7 +1050,7 @@ as $$
     and (m.workspace_id is null or m.workspace_id = p_workspace)
     and u.email is not null and u.email_confirmed_at is not null and u.deleted_at is null
 $$;
-revoke execute on function private.extra_time_deciders(uuid, uuid) from public, anon, authenticated, service_role;
+revoke execute on function private.extra_time_recipients(uuid, uuid) from public, anon, authenticated, service_role;
 
 -- extra_time_reminders: (1) each request pending for 24 hours gets reminded_at, once, and in the same statement's
 -- transaction one outbox row per person who may decide; (2) unsent rows are claimed for 10 minutes and given to the worker
@@ -1089,7 +1090,7 @@ begin
     insert into private.extra_time_reminder_sends (org_id, request_id, user_id)
     select r.org_id, r.id, d.user_id
     from public.extra_time_requests as r
-    cross join lateral private.extra_time_deciders(r.org_id, r.workspace_id) as d
+    cross join lateral private.extra_time_recipients(r.org_id, r.workspace_id) as d
     where r.id = any (v_ids)
     order by r.id, d.user_id;
     perform set_config('trace.extra_time_sla', 'on', true);
@@ -1111,7 +1112,7 @@ begin
     for update of s skip locked
   loop
     select d.email into v_email
-    from private.extra_time_deciders(v_row.org, v_row.workspace_id) as d where d.user_id = v_row.usr;
+    from private.extra_time_recipients(v_row.org, v_row.workspace_id) as d where d.user_id = v_row.usr;
     if v_email is null or v_row.status <> 'pending' or v_row.inv_status = 'withdrawn' then
       update private.extra_time_reminder_sends as s set closed_at = now(), claim_id = null
       where s.request_id = v_row.req and s.user_id = v_row.usr;
@@ -1163,3 +1164,1196 @@ $$;
 revoke execute on function private.extra_time_reminder_result(uuid, uuid, uuid, boolean)
   from public, anon, authenticated, service_role;
 grant execute on function private.extra_time_reminder_result(uuid, uuid, uuid, boolean) to trace_worker;
+
+-- ===== 6. Withdrawal (B-27, §3.6): consents =====
+select private.m3b_drop_constraint('public.consents', 'CHECK ((event = ''granted''::text))');
+select private.m3b_drop_constraint('public.consents', 'CHECK ((language = ''en''::text))');
+alter table public.consents
+  add constraint consents_event_check check (event in ('granted', 'withdrawn')),
+  add constraint consents_language_check check (language in ('en', 'hi')),
+  -- No default: a withdrawal copies the language of the consent, and a default would hide that nobody named one.
+  alter column language drop default,
+  -- SEC-8: which policy version and which renderer make the exact text of rendered_sha256 again. Null on older rows.
+  add column org_policies_version int null,
+  add column renderer text null check (renderer in ('notice-v1', 'notice-v2')),
+  add constraint consents_rendered_from check ((org_policies_version is null) = (renderer is null)),
+  add constraint consents_org_policy_version_fk foreign key (org_id, org_policies_version)
+    references public.org_policy_versions (org_id, version) on delete restrict;
+create index consents_org_policy_version_idx on public.consents (org_id, org_policies_version);
+
+-- withdrawal_requests: the record that the candidate withdrew, at every stage; M7 deletes from it (status). A session or an
+-- invitation that is already closed keeps its state: the row here is the marker (3.6).
+create table public.withdrawal_requests (
+  id uuid primary key default gen_random_uuid(),
+  org_id uuid not null references public.orgs (id) on delete restrict,
+  workspace_id uuid not null,
+  invitation_id uuid not null,
+  candidate_id uuid not null,
+  session_id uuid null,
+  stage text not null check (stage in ('lobby', 'in_test', 'after_end')),
+  requested_at timestamptz not null,
+  status text not null default 'recorded' check (status in ('recorded', 'processing', 'done')),
+  unique (org_id, invitation_id),
+  foreign key (org_id, invitation_id, workspace_id) references public.invitations (org_id, id, workspace_id)
+    on delete restrict,
+  foreign key (org_id, invitation_id, session_id) references public.invitations (org_id, id, session_id) on delete restrict
+);
+create index withdrawal_requests_workspace_idx on public.withdrawal_requests (org_id, workspace_id);
+create index withdrawal_requests_session_idx on public.withdrawal_requests (org_id, session_id);
+alter table public.withdrawal_requests enable row level security;
+
+-- consents_guard (from 20261222090000:156-238; new: the withdrawn branches, both v2 languages, the policy version and the
+-- renderer, W0-3). The invitation is locked FOR UPDATE as before.
+create or replace function private.consents_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+-- m3b:consents_guard
+declare
+  v_role text := current_setting('role');
+  v_status public.invitation_status;
+  v_inviter boolean;
+  v_self boolean;
+  v_ws uuid;
+  v_test uuid;
+  v_tv uuid;
+  v_candidate uuid;
+  v_expires timestamptz;
+  v_key text;
+  v_version int;
+  v_language text;
+  v_contact text;
+  v_granted public.consents;
+begin
+  if v_role = 'trace_candidate' then
+    -- A portal token may only withdraw.
+    if new.org_id is distinct from private.cand_org_id() or new.invitation_id is distinct from private.cand_invitation_id()
+      or private.cand_typ() is null
+      or not (private.cand_typ() = 'lobby' or (private.cand_typ() = 'portal' and new.event = 'withdrawn')) then
+      raise exception 'TRACE_GUARD: consent is outside the claims' using errcode = '42501';
+    end if;
+    select i.status, i.adult_confirmed_by_inviter, i.adult_self_declared, i.workspace_id, i.test_id, i.test_version_id,
+        i.candidate_id, i.expires_at
+      into v_status, v_inviter, v_self, v_ws, v_test, v_tv, v_candidate, v_expires
+    from public.invitations as i where i.org_id = new.org_id and i.id = new.invitation_id for update;
+    if not found or v_candidate is distinct from private.cand_candidate_id() then
+      raise exception 'TRACE_GUARD: consent is outside the claims' using errcode = '42501';
+    end if;
+    -- A replayed consent (double click, retry) is a no-op at any later step: the gateway re-reads the stored row.
+    if exists (
+      select 1 from public.consents as c
+      where c.org_id = new.org_id and c.invitation_id = new.invitation_id and c.event = new.event
+    ) then
+      return null;
+    end if;
+    -- No new consent once the link has expired or the grant it would mint has already ended (DB-S-4). A withdrawal has no
+    -- such limit: it is possible at any time after consent (DPDP s.6).
+    if new.event is distinct from 'withdrawn'
+      and (now() >= v_expires or private.consent_grant_exp(new.org_id, new.invitation_id) <= now()) then
+      raise exception 'TRACE_GUARD: consent is outside the claims' using errcode = '42501';
+    end if;
+  elsif v_role = 'trace_worker' then
+    -- The mirror of a withdrawal the SessionDO recorded: the session is withdrawn, or the after_end request of this same
+    -- transaction is already there (SR3-3).
+    if new.org_id is distinct from (select private.job_org_id()) or new.event is distinct from 'withdrawn' then
+      raise exception 'TRACE_GUARD: the mirror records only a withdrawal in its org' using errcode = '42501';
+    end if;
+    perform 1 from public.invitations as i where i.org_id = new.org_id and i.id = new.invitation_id for update;
+    if not found then
+      raise exception 'TRACE_GUARD: invitation not found' using errcode = '23503';
+    end if;
+    if exists (
+      select 1 from public.consents as c
+      where c.org_id = new.org_id and c.invitation_id = new.invitation_id and c.event = new.event
+    ) then
+      return null;
+    end if;
+    if not exists (
+      select 1 from public.sessions as s
+      where s.org_id = new.org_id and s.invitation_id = new.invitation_id and s.state = 'withdrawn'
+    ) and not exists (
+      select 1 from public.withdrawal_requests as w
+      where w.org_id = new.org_id and w.invitation_id = new.invitation_id and w.stage = 'after_end'
+    ) then
+      raise exception 'TRACE_GUARD: the mirror has no withdrawal for this invitation' using errcode = '42501';
+    end if;
+  else
+    if v_role is distinct from 'trace_api' then
+      raise exception 'TRACE_GUARD: consents are recorded by the api only' using errcode = '42501';
+    end if;
+    -- The org comes first: without it, the replay no-op below would tell an api call scoped to no org (or another org)
+    -- whether a consent exists (lead fix 2026-10-14, rls_d1_api "api without an api org cannot insert").
+    if new.org_id is distinct from (select private.api_org_id()) then
+      raise exception 'TRACE_GUARD: the consent is outside the api org' using errcode = '42501';
+    end if;
+    if new.event is distinct from 'granted' then
+      raise exception 'TRACE_GUARD: the api records only a granted consent' using errcode = '23514';
+    end if;
+    -- A replayed consent (double click, retry) is a no-op at any later step: the api re-reads the stored row.
+    if exists (
+      select 1 from public.consents as c
+      where c.org_id = new.org_id and c.invitation_id = new.invitation_id and c.event = new.event
+    ) then
+      return null;
+    end if;
+    -- FOR SHARE: a concurrent status change (NO KEY UPDATE) waits for this insert.
+    select i.status, i.adult_confirmed_by_inviter, i.adult_self_declared, i.workspace_id, i.test_id, i.test_version_id
+      into v_status, v_inviter, v_self, v_ws, v_test, v_tv
+    from public.invitations as i where i.org_id = new.org_id and i.id = new.invitation_id for share;
+    if not found then
+      raise exception 'TRACE_GUARD: invitation not found' using errcode = '23503';
+    end if;
+  end if;
+
+  if new.event = 'withdrawn' then
+    -- I-M3b-8: it follows a granted consent and is a copy of what that one says.
+    select c.* into v_granted from public.consents as c
+    where c.org_id = new.org_id and c.invitation_id = new.invitation_id and c.event = 'granted';
+    if not found then
+      raise exception 'TRACE_GUARD: a withdrawal needs a granted consent' using errcode = '23514';
+    end if;
+    if num_nonnulls(new.workspace_id, new.test_id, new.test_version_id, new.ruleset_version_id, new.notice_version_id,
+        new.rendered_sha256, new.language, new.org_policies_version, new.renderer) > 0 then
+      raise exception 'TRACE_GUARD: a withdrawal copies the consent it ends' using errcode = '42501';
+    end if;
+    new.workspace_id := v_granted.workspace_id;
+    new.test_id := v_granted.test_id;
+    new.test_version_id := v_granted.test_version_id;
+    new.ruleset_version_id := v_granted.ruleset_version_id;
+    new.notice_version_id := v_granted.notice_version_id;
+    new.rendered_sha256 := v_granted.rendered_sha256;
+    new.language := v_granted.language;
+    new.org_policies_version := v_granted.org_policies_version;
+    new.renderer := v_granted.renderer;
+    new.occurred_at := now();
+    return new;
+  end if;
+
+  if v_status <> 'otp_verified' then
+    raise exception 'TRACE_GUARD: consent needs an otp_verified invitation' using errcode = '42501';
+  end if;
+  if v_inviter is false or v_self is not true then
+    raise exception 'TRACE_GUARD: consent needs both adult answers' using errcode = '42501';
+  end if;
+  -- The pinned notice, in any language it exists in (DB-3): same key and version as the row the test version pins.
+  select n.notice_key, n.version into v_key, v_version
+  from public.test_versions as v
+  join public.notice_versions as n on n.org_id = v.org_id and n.id = v.notice_version_id
+  where v.org_id = new.org_id and v.id = v_tv;
+  select n.language into v_language from public.notice_versions as n
+  where n.org_id = new.org_id and n.id = new.notice_version_id and n.notice_key = v_key and n.version = v_version;
+  if not found then
+    raise exception 'TRACE_GUARD: consent uses the pinned notice of the test version' using errcode = '42501';
+  end if;
+  if new.language is distinct from v_language then
+    raise exception 'TRACE_GUARD: the consent is in the language of its notice' using errcode = '23514';
+  end if;
+  if new.org_policies_version is not null or new.renderer is not null then
+    raise exception 'TRACE_GUARD: the policy version and the renderer are set by the database' using errcode = '42501';
+  end if;
+  -- FOR SHARE: the version recorded is the one that stays current until this commits (SEC-8).
+  select p.version, p.grievance_contact into new.org_policies_version, v_contact
+  from public.org_policies as p where p.org_id = new.org_id for share;
+  new.renderer := case when v_version = 1 then 'notice-v1' else 'notice-v2' end;
+  if new.renderer = 'notice-v2' and v_contact is null then
+    raise exception 'TRACE_GUARD: the notice needs a grievance contact' using errcode = '42501';
+  end if;
+  new.workspace_id := v_ws;
+  new.test_id := v_test;
+  new.occurred_at := now();
+  return new;
+end
+$$;
+revoke execute on function private.consents_guard() from public, anon, authenticated, service_role;
+
+-- consent_mints_session (from 20261211020000:620-639; new: only a granted consent mints; a withdrawal is audited as the
+-- candidate's act whoever records it).
+create or replace function private.consent_mints_session()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+-- m3b:consent_mints_session
+declare
+  v_candidate uuid;
+begin
+  if new.event = 'withdrawn' then
+    select i.candidate_id into v_candidate
+    from public.invitations as i where i.org_id = new.org_id and i.id = new.invitation_id;
+    perform private.audit(new.org_id, 'consent.withdrawn', 'consents', new.id,
+      jsonb_build_object('invitation_id', new.invitation_id), new.workspace_id, 'candidate', p_candidate_id => v_candidate);
+    return null;
+  end if;
+  if current_setting('role') is distinct from 'trace_candidate' then
+    return null;
+  end if;
+  update public.invitations as i
+  set session_id = gen_random_uuid(), session_grant_exp = private.consent_grant_exp(new.org_id, new.invitation_id)
+  where i.org_id = new.org_id and i.id = new.invitation_id and i.session_id is null;
+  perform private.audit(new.org_id, 'consent.granted', 'consents', new.id,
+    jsonb_build_object('invitation_id', new.invitation_id, 'notice_version_id', new.notice_version_id,
+      'ruleset_version_id', new.ruleset_version_id),
+    new.workspace_id, 'candidate', p_candidate_id => private.cand_candidate_id());
+  return null;
+end
+$$;
+revoke execute on function private.consent_mints_session() from public, anon, authenticated, service_role;
+
+-- The lobby policy of M3a covers both events; this one lets a portal token (the status page) insert a withdrawal only.
+create policy consents_withdraw_candidate on public.consents for insert to trace_candidate
+  with check (
+    event = 'withdrawn'
+    and org_id = (select private.cand_org_id())
+    and invitation_id = (select private.cand_invitation_id())
+    and (select private.cand_typ()) = 'portal'
+  );
+grant insert (id, org_id, invitation_id, event) on public.consents to trace_worker;
+create policy consents_withdraw_worker on public.consents for insert to trace_worker
+  with check (event = 'withdrawn' and org_id = (select private.job_org_id()));
+
+-- ===== 7. withdrawal_requests: guard, effect, access =====
+-- The stage comes from the rows, never from the caller:
+--   candidate   lobby      never started: otp_verified, or expired after the consent; lobby or portal token.
+--               after_end  started, submitted, or a session row exists; portal token only (the app is on the status page).
+--   mirror      in_test    the session row is withdrawn.
+--               after_end  the session row is submitted or suspended (the start may never have reached invitations, §3.6).
+-- Locks: the invitation only.
+create function private.withdrawal_requests_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_role text := current_setting('role');
+  v_inv public.invitations;
+  v_state text;
+  v_withdrawn_at timestamptz;
+begin
+  if tg_op <> 'INSERT' then
+    raise exception 'TRACE_GUARD: a withdrawal is recorded once and kept' using errcode = '42501';
+  end if;
+  if v_role = 'trace_candidate' then
+    v_inv := private.cand_invitation(new.org_id, new.invitation_id, '{lobby,portal}');
+    if new.requested_at is not null then
+      raise exception 'TRACE_GUARD: the stage, scope and state of a withdrawal are set by the database' using errcode = '42501';
+    end if;
+  elsif v_role = 'trace_worker' then
+    if new.org_id is distinct from (select private.job_org_id()) then
+      raise exception 'TRACE_GUARD: not the job org' using errcode = '42501';
+    end if;
+    select i.* into v_inv from public.invitations as i
+    where i.org_id = new.org_id and i.id = new.invitation_id for no key update;
+    if not found then
+      raise exception 'TRACE_GUARD: invitation not found' using errcode = '23503';
+    end if;
+  else
+    raise exception 'TRACE_GUARD: only the candidate withdraws' using errcode = '42501';
+  end if;
+  if num_nonnulls(new.workspace_id, new.candidate_id, new.session_id, new.stage) > 0 or new.status <> 'recorded' then
+    raise exception 'TRACE_GUARD: the stage, scope and state of a withdrawal are set by the database' using errcode = '42501';
+  end if;
+  -- A repeated request (a retry, or the mirror after the gateway) is a no-op.
+  if exists (
+    select 1 from public.withdrawal_requests as w where w.org_id = new.org_id and w.invitation_id = new.invitation_id
+  ) then
+    return null;
+  end if;
+  if not exists (
+    select 1 from public.consents as c
+    where c.org_id = new.org_id and c.invitation_id = new.invitation_id and c.event = 'granted'
+  ) then
+    raise exception 'TRACE_GUARD: a withdrawal needs a granted consent' using errcode = '23514';
+  end if;
+  select s.state, s.withdrawn_at into v_state, v_withdrawn_at
+  from public.sessions as s where s.org_id = new.org_id and s.invitation_id = new.invitation_id;
+  if v_role = 'trace_candidate' then
+    if v_inv.started_at is null and v_state is null and v_inv.status in ('otp_verified', 'expired') then
+      new.stage := 'lobby';
+    elsif private.cand_typ() = 'portal' and (v_inv.started_at is not null or v_state is not null) then
+      new.stage := 'after_end';
+    end if;
+  elsif v_state = 'withdrawn' then
+    new.stage := 'in_test';
+  elsif v_state in ('submitted', 'auto_submitted', 'suspended_awaiting_reschedule') then
+    new.stage := 'after_end';
+  end if;
+  if new.stage is null then
+    raise exception 'TRACE_GUARD: no withdrawal at this stage' using errcode = '42501';
+  end if;
+  new.workspace_id := v_inv.workspace_id;
+  new.candidate_id := v_inv.candidate_id;
+  new.session_id := v_inv.session_id;
+  -- The mirror brings the DO's time; never a later one than now.
+  new.requested_at := least(coalesce(new.requested_at, v_withdrawn_at, now()), now());
+  return new;
+end
+$$;
+revoke execute on function private.withdrawal_requests_guard() from public, anon, authenticated, service_role;
+
+-- A lobby withdrawal closes the invitation here: trace_candidate holds no UPDATE of status (invitations_guard checks the
+-- request that this trigger follows). The other stages leave the status alone or to the mirror.
+create function private.withdrawal_requests_apply()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform private.audit(new.org_id, 'withdrawal.recorded', 'withdrawal_requests', new.id,
+    jsonb_build_object('invitation_id', new.invitation_id, 'stage', new.stage),
+    new.workspace_id, 'candidate', p_candidate_id => new.candidate_id);
+  if new.stage = 'lobby' then
+    update public.invitations as i set status = 'withdrawn'
+    where i.org_id = new.org_id and i.id = new.invitation_id and i.status = 'otp_verified';
+  end if;
+  return null;
+end
+$$;
+revoke execute on function private.withdrawal_requests_apply() from public, anon, authenticated, service_role;
+
+create trigger withdrawal_requests_guard before insert or update or delete on public.withdrawal_requests
+  for each row execute function private.withdrawal_requests_guard();
+create trigger withdrawal_requests_no_truncate before truncate on public.withdrawal_requests
+  for each statement execute function private.withdrawal_requests_guard();
+create trigger withdrawal_requests_apply after insert on public.withdrawal_requests
+  for each row execute function private.withdrawal_requests_apply();
+alter table public.withdrawal_requests enable always trigger withdrawal_requests_guard;
+alter table public.withdrawal_requests enable always trigger withdrawal_requests_no_truncate;
+alter table public.withdrawal_requests enable always trigger withdrawal_requests_apply;
+
+grant insert (id, org_id, invitation_id) on public.withdrawal_requests to trace_candidate;
+grant insert (id, org_id, invitation_id, requested_at) on public.withdrawal_requests to trace_worker;
+grant select (id, org_id, invitation_id, stage, status, requested_at) on public.withdrawal_requests
+  to trace_candidate, trace_worker;
+grant select (id, org_id, workspace_id, invitation_id, stage, status, requested_at) on public.withdrawal_requests
+  to authenticated;
+create policy withdrawal_requests_insert_candidate on public.withdrawal_requests for insert to trace_candidate
+  with check (
+    org_id = (select private.cand_org_id())
+    and invitation_id = (select private.cand_invitation_id())
+    and candidate_id = (select private.cand_candidate_id())
+    and (select private.cand_typ()) in ('lobby', 'portal')
+  );
+create policy withdrawal_requests_select_candidate on public.withdrawal_requests for select to trace_candidate
+  using (
+    org_id = (select private.cand_org_id())
+    and invitation_id = (select private.cand_invitation_id())
+    and candidate_id = (select private.cand_candidate_id())
+    and (select private.cand_typ()) in ('lobby', 'session', 'portal')
+  );
+create policy withdrawal_requests_insert_worker on public.withdrawal_requests for insert to trace_worker
+  with check (org_id = (select private.job_org_id()));
+create policy withdrawal_requests_select_worker on public.withdrawal_requests for select to trace_worker
+  using (org_id = (select private.job_org_id()));
+create policy withdrawal_requests_select_staff on public.withdrawal_requests for select to authenticated
+  using (workspace_id = any ((select private.my_workspace_ids('{org_owner,admin,recruiter}'))::uuid[]));
+
+-- ===== 8. invitations: withdrawn, the extra-time move, the token cap =====
+-- DB-22: a candidate who withdrew may be invited to the drive again.
+drop index public.invitations_one_live_drive_email;
+create unique index invitations_one_live_drive_email on public.invitations (org_id, drive_id, email_bidx)
+  where drive_id is not null and status not in ('revoked', 'withdrawn');
+
+-- invitations_guard (from 20261211020000:214-524; new: withdrawn is terminal, with an arm for the candidate and one for the
+-- mirror; the extra-time move; the session_grant_exp cap).
+create or replace function private.invitations_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+-- m3b:invitations_guard
+declare
+  v_role text := current_setting('role');
+  v_old_rank int;
+  v_new_rank int;
+  v_changed text[];
+  v_live_grant boolean;
+  -- The move of private.reschedule_for_extra_time: its marker, and the request it has just used up in this transaction
+  -- (extra_time_requests_guard sets that time), so the marker alone opens nothing.
+  v_extra boolean := v_role = 'trace_api' and current_setting('trace.extra_time_reschedule', true) is not distinct from 'on'
+    and exists (
+      select 1 from public.extra_time_requests as r
+      where r.org_id = old.org_id and r.invitation_id = old.id and r.choice = 'ask' and r.status <> 'pending'
+        and r.reschedule_used_at = now()
+    );
+begin
+  select coalesce(array_agg(n.key), '{}') into v_changed
+  from jsonb_each(to_jsonb(new)) as n join jsonb_each(to_jsonb(old)) as o on o.key = n.key
+  where n.value is distinct from o.value;
+  -- R5-42: callers cannot be identified inside a DEFINER, so the rule is value-based: expires_at may move forward to
+  -- exactly the drive end + 7 days (what the drives/slots trigger writes), for a drive row: alone, or (M2-REV-20) in one
+  -- write with the next plan_no that leaves reminders_stale set (already set, and so not a change, when a second
+  -- extension comes before the messaging worker's pass).
+  if v_changed @> array['expires_at'] and new.drive_id is not null and new.expires_at > old.expires_at
+    and new.expires_at = private.drive_end(new.org_id, new.drive_id) + interval '7 days'
+    and (
+      v_changed = array['expires_at']
+      or (v_changed <@ array['expires_at', 'plan_no', 'reminders_stale']
+          and new.plan_no = old.plan_no + 1 and new.reminders_stale)
+    ) then
+    return new;
+  end if;
+  -- M2-REV-20: private.replan_stale_reminders clears the mark, alone, once it has re-planned the reminders.
+  if v_changed = array['reminders_stale'] and old.reminders_stale
+    and (v_role = 'trace_messaging_worker' or private.is_operator()) then
+    return new;
+  end if;
+  if v_changed && array['id', 'org_id', 'workspace_id', 'test_id', 'test_version_id', 'candidate_id', 'candidate_label',
+      'contact_email', 'adult_confirmed_by_inviter', 'expires_at', 'created_by', 'created_at', 'drive_id', 'upload_id',
+      'upload_row_no', 'candidate_ref_id', 'email_bidx', 'phone_bidx', 'language', 'channels',
+      'shared_contact_confirmed_by', 'plan_no', 'reminders_stale']
+    or (v_role is distinct from 'trace_messaging_worker' and v_changed && array['link_token_hash', 'token_version']) then
+    raise exception 'TRACE_GUARD: invitation identity, pin, contact and inviter answer are immutable'
+      using errcode = '42501';
+  end if;
+  -- An update that changes nothing is a no-op (a retried sessionStarted with the stored started_at, L-17).
+  if v_changed = '{}' then
+    return new;
+  end if;
+  if old.status in ('submitted', 'expired', 'revoked', 'blocked_age', 'withdrawn') then
+    raise exception 'TRACE_GUARD: the invitation is in a terminal state' using errcode = '42501';
+  end if;
+  -- Set-once columns.
+  if (old.session_id is not null and new.session_id is distinct from old.session_id)
+    or (old.started_at is not null and new.started_at is distinct from old.started_at)
+    or (old.adult_self_declared is not null and new.adult_self_declared is distinct from old.adult_self_declared)
+    or (old.age_block_source is not null and new.age_block_source is distinct from old.age_block_source) then
+    raise exception 'TRACE_GUARD: session_id, started_at and the age answer are set once' using errcode = '42501';
+  end if;
+  -- session_grant_exp (R5-5, R5-41, R5-65 e, R5-66 a, b): defaulted when session_id is set alone (old code, every
+  -- fixture), else set by trace_api with or after session_id, forward only, never past now() + 18,300 s (B-14: the token
+  -- cap of 18,000 s, with 100 percent extra time, plus 300 s between the Worker's clock and this transaction's now()).
+  if old.session_id is null and new.session_id is not null and new.session_grant_exp is null then
+    new.session_grant_exp := now() + interval '16200 seconds';
+  elsif new.session_grant_exp is distinct from old.session_grant_exp then
+    if new.session_id is null then
+      raise exception 'TRACE_GUARD: session_grant_exp needs the session id' using errcode = '42501';
+    end if;
+    if v_extra then
+      -- DB2-6: the grant is computed again for the new slot, which may be the earlier one.
+      if new.session_grant_exp is distinct from private.consent_grant_exp(new.org_id, new.id) then
+        raise exception 'TRACE_GUARD: session_grant_exp follows the new slot' using errcode = '42501';
+      end if;
+    elsif old.session_grant_exp is not null
+      and (new.session_grant_exp is null or new.session_grant_exp < old.session_grant_exp) then
+      raise exception 'TRACE_GUARD: session_grant_exp moves forward only' using errcode = '42501';
+    end if;
+    if new.session_grant_exp > now() + interval '18300 seconds' then
+      raise exception 'TRACE_GUARD: session_grant_exp is past the cap' using errcode = '42501';
+    end if;
+    -- M3a (DB-3, R5-42's value rule): the candidate path sets it once, with the session id its consent mints, and only to
+    -- the formula value (null for a D1 row, so never explicitly there).
+    if v_role = 'trace_candidate' then
+      if old.session_id is not null
+        or new.session_grant_exp is distinct from private.consent_grant_exp(new.org_id, new.id) then
+        raise exception 'TRACE_GUARD: session_grant_exp follows the consent' using errcode = '42501';
+      end if;
+    elsif v_role is distinct from 'trace_api' then
+      raise exception 'TRACE_GUARD: only the api sets session_grant_exp' using errcode = '42501';
+    end if;
+    if new.drive_id is not null and old.status not in ('otp_verified', 'started') then
+      raise exception 'TRACE_GUARD: session_grant_exp moves only for a consented or started invitation'
+        using errcode = '42501';
+    end if;
+  end if;
+  -- R4-4: a grant is live while its expiry has not passed or a sessions row exists; no revoke or expiry strands it.
+  v_live_grant := old.session_id is not null and (
+    old.session_grant_exp is null or now() <= old.session_grant_exp
+    or exists (select 1 from public.sessions as s where s.org_id = old.org_id and s.invitation_id = old.id)
+  );
+  -- R4-2: every slot move bumps plan_no, so reminders planned for an earlier visit to a slot never collide.
+  if new.slot_id is distinct from old.slot_id then
+    new.plan_no := old.plan_no + 1;
+    -- M2-FIX-N1 (R2-22): lock the old and the new slot in id order here, BEFORE the row is written. The immediate FK
+    -- invitations_slot_fk check (an AFTER RI trigger that fires before invitations_book by name) takes FOR KEY SHARE on
+    -- the target slot; without this, two opposite moves (s1 -> s2 and s2 -> s1) each key-share their own target and
+    -- then deadlock on invitations_book's id-ordered FOR UPDATE. FOR UPDATE (not NO KEY UPDATE) so that a concurrent
+    -- FK check waits here instead of slipping in. Covers the staff move, reschedule_invitation and self_reschedule.
+    -- Only the invitation's own drive's slots (A-review sec F2): this runs before the role checks, so a slot of another
+    -- drive or workspace is never locked on behalf of a caller who is refused below (the FK refuses that move anyway).
+    perform 1 from public.slots as s
+    where s.org_id = new.org_id and s.drive_id = new.drive_id
+      and s.id in (old.slot_id, new.slot_id)
+    order by s.id
+    for update;
+  end if;
+
+  if v_role = 'authenticated' then
+    -- D1: revoke from created|sent; M2 drive rows also from otp_verified (R3-3), and slot moves (reschedule_invitation)
+    -- and the "Resend invite" counter (R3-1).
+    if not (v_changed <@ array['status', 'slot_id', 'invite_resend_no'])
+      or ('status' = any (v_changed) and v_changed && array['slot_id', 'invite_resend_no'])
+      or (new.drive_id is null and v_changed && array['slot_id', 'invite_resend_no']) then
+      raise exception 'TRACE_GUARD: org users may only revoke an invitation' using errcode = '42501';
+    end if;
+    if 'status' = any (v_changed) then
+      if new.status <> 'revoked' or (old.status not in ('created', 'sent')
+                                     and not (new.drive_id is not null and old.status = 'otp_verified')) then
+        raise exception 'TRACE_GUARD: org users may revoke only a created or sent invitation' using errcode = '42501';
+      end if;
+      if new.drive_id is not null and v_live_grant then
+        raise exception 'TRACE_GUARD: a live session grant blocks this change' using errcode = '42501';
+      end if;
+      return new;
+    end if;
+    -- M2-REV-1: a slot move or a resend plans and sends a message, so it needs a scheduled drive; a revoke (above) does
+    -- not (R5-59 "Revoke all invitations not yet started" runs on a cancelled drive).
+    if not exists (
+      select 1 from public.drives as d where d.org_id = new.org_id and d.id = new.drive_id and d.status = 'scheduled'
+    ) then
+      raise exception 'TRACE_GUARD: the drive is not scheduled' using errcode = '42501';
+    end if;
+    if 'slot_id' = any (v_changed) then
+      if old.status not in ('created', 'sent') then
+        raise exception 'TRACE_GUARD: only a created or sent invitation can be moved' using errcode = '42501';
+      end if;
+      if new.slot_id is null then
+        raise exception 'TRACE_GUARD: a scheduled-mode drive invitation needs a slot' using errcode = '42501';
+      end if;
+    end if;
+    if 'invite_resend_no' = any (v_changed)
+      and (new.invite_resend_no <> old.invite_resend_no + 1 or old.status not in ('created', 'sent')) then
+      raise exception 'TRACE_GUARD: a resend bumps the counter by one for a created or sent invitation'
+        using errcode = '42501';
+    end if;
+    return new;
+
+  elsif v_role = 'trace_api' then
+    -- M2 self-reschedule (private.self_reschedule, M2-11): the slot moves only with the one-time counter.
+    if v_changed && array['slot_id', 'self_reschedules_used'] and v_extra then
+      -- B-11, DB-8: does not use up the self-reschedule, and a live grant of a test that never started does not block it.
+      if v_changed <> array['slot_id'] or new.slot_id is null or old.status <> 'otp_verified' or old.started_at is not null
+        or exists (select 1 from public.sessions as s where s.org_id = old.org_id and s.invitation_id = old.id) then
+        raise exception 'TRACE_GUARD: the extra-time move is for a test that has not started' using errcode = '42501';
+      end if;
+      return new;
+    end if;
+    if v_changed && array['slot_id', 'self_reschedules_used'] then
+      if new.drive_id is null or not (v_changed <@ array['slot_id', 'self_reschedules_used'])
+        or not ('slot_id' = any (v_changed)) or new.slot_id is null
+        or old.self_reschedules_used <> 0 or new.self_reschedules_used <> 1
+        or old.status not in ('created', 'sent', 'otp_verified') then
+        raise exception 'TRACE_GUARD: the api moves a slot only through the one self-reschedule' using errcode = '42501';
+      end if;
+      -- R4-4 (Wave 2 B2 review DB-B2-3): a live session grant blocks the self-reschedule here too, not only in the api.
+      if v_live_grant then
+        raise exception 'TRACE_GUARD: a live session grant blocks this change' using errcode = '42501';
+      end if;
+      return new;
+    end if;
+    -- Rule 9: a self-declared minor always blocks, whatever status the caller sent.
+    if new.adult_self_declared is false and old.adult_self_declared is null then
+      new.status := 'blocked_age';
+      new.age_block_source := 'self_declared';
+    end if;
+    if new.age_block_source is distinct from old.age_block_source
+      and not (new.status = 'blocked_age' and new.age_block_source = 'self_declared'
+               and new.adult_self_declared is false) then
+      raise exception 'TRACE_GUARD: age_block_source follows the self-declared answer' using errcode = '42501';
+    end if;
+    if new.status is distinct from old.status then
+      v_old_rank := case old.status
+        when 'created' then 1 when 'sent' then 2 when 'otp_verified' then 3 when 'started' then 4 end;
+      v_new_rank := case new.status
+        when 'created' then 1 when 'sent' then 2 when 'otp_verified' then 3 when 'started' then 4
+        when 'submitted' then 5 end;
+      if new.status in ('sent', 'otp_verified', 'started') then
+        if v_new_rank <= v_old_rank then
+          raise exception 'TRACE_GUARD: invitation status moves forward only' using errcode = '42501';
+        end if;
+      elsif new.status = 'expired' then
+        if new.drive_id is null then
+          -- L-32: a lazy expiry lands only before consent minted the session id (D1 rows, R5-48).
+          if old.session_id is not null or new.session_id is not null then
+            raise exception 'TRACE_GUARD: an invitation with a session cannot expire' using errcode = '42501';
+          end if;
+        else
+          -- R3-3, R4-4: drive rows expire from created|sent|otp_verified, and with a session id only after the grant.
+          if old.status not in ('created', 'sent', 'otp_verified') then
+            raise exception 'TRACE_GUARD: the api cannot set this invitation status' using errcode = '42501';
+          end if;
+          if v_live_grant then
+            raise exception 'TRACE_GUARD: a live session grant blocks this change' using errcode = '42501';
+          end if;
+        end if;
+      elsif new.status = 'blocked_age' then
+        if new.adult_self_declared is not false then
+          raise exception 'TRACE_GUARD: blocked_age needs a self-declared minor' using errcode = '42501';
+        end if;
+      else
+        raise exception 'TRACE_GUARD: the api cannot set this invitation status' using errcode = '42501';
+      end if;
+      if new.status = 'started' then
+        -- L-12/L-17: only via sessionStarted after SessionDO.start acknowledged: session id, consent, adult answers
+        -- and the DO's started_at.
+        if new.session_id is null or new.started_at is null then
+          raise exception 'TRACE_GUARD: started needs the session id and the DO start time' using errcode = '42501';
+        end if;
+        if new.adult_self_declared is not true or new.adult_confirmed_by_inviter is false then
+          raise exception 'TRACE_GUARD: started needs an adult self-declaration' using errcode = '42501';
+        end if;
+        if not exists (
+          select 1 from public.consents as c where c.org_id = new.org_id and c.invitation_id = new.id
+        ) then
+          raise exception 'TRACE_GUARD: started needs a consent' using errcode = '42501';
+        end if;
+      end if;
+    end if;
+    if new.started_at is distinct from old.started_at and not (new.status = 'started' and old.status <> 'started') then
+      raise exception 'TRACE_GUARD: started_at is set only with the started transition' using errcode = '42501';
+    end if;
+    if new.session_id is distinct from old.session_id and not exists (
+      select 1 from public.consents as c where c.org_id = new.org_id and c.invitation_id = new.id
+    ) then
+      raise exception 'TRACE_GUARD: the session id is minted only after consent' using errcode = '42501';
+    end if;
+    return new;
+
+  elsif v_role = 'trace_worker' then
+    -- The mirror sets submitted only, from any non-terminal state, once the sessions row is submitted (L-35; M3a: the row
+    -- exists from the start, and a suspended one waits for its reschedule, rule 2). No sweep ever expires an invitation
+    -- (R5-6). M3b: withdrawn, once the session row is; sessionStarted can be lost, so also from otp_verified (DB2-7).
+    if new.status = 'withdrawn' and v_changed = array['status'] and old.status in ('otp_verified', 'started')
+      and exists (
+        select 1 from public.sessions as s
+        where s.org_id = new.org_id and s.invitation_id = new.id and s.state = 'withdrawn'
+      ) then
+      return new;
+    end if;
+    if new.session_id is distinct from old.session_id or new.started_at is distinct from old.started_at
+      or new.adult_self_declared is distinct from old.adult_self_declared
+      or new.age_block_source is distinct from old.age_block_source
+      or new.status is distinct from 'submitted' or v_changed && array['slot_id', 'session_grant_exp'] then
+      raise exception 'TRACE_GUARD: the mirror may only set submitted' using errcode = '42501';
+    end if;
+    if not exists (
+      select 1 from public.sessions as s
+      where s.org_id = new.org_id and s.invitation_id = new.id and s.state in ('submitted', 'auto_submitted')
+    ) then
+      raise exception 'TRACE_GUARD: submitted needs a submitted session' using errcode = '42501';
+    end if;
+    return new;
+
+  elsif v_role = 'trace_messaging_worker' then
+    -- Reached only through private.rotate_link_for_send / private.record_send (DEFINER; no UPDATE grant, R5-42):
+    -- rotate the link (token_version + 1) and move a drive row created -> sent (R2-4, R2-16, R3-6).
+    if new.drive_id is null or not (v_changed <@ array['link_token_hash', 'token_version', 'status']) then
+      raise exception 'TRACE_GUARD: the messaging worker may only rotate the link and mark a drive invitation sent'
+        using errcode = '42501';
+    end if;
+    if ('link_token_hash' = any (v_changed)) <> ('token_version' = any (v_changed))
+      or ('token_version' = any (v_changed) and new.token_version <> old.token_version + 1) then
+      raise exception 'TRACE_GUARD: a link rotation bumps token_version by one' using errcode = '42501';
+    end if;
+    if 'status' = any (v_changed) and not (old.status = 'created' and new.status = 'sent') then
+      raise exception 'TRACE_GUARD: the messaging worker may only mark a created invitation sent' using errcode = '42501';
+    end if;
+    return new;
+
+  elsif v_role = 'trace_candidate' then
+    -- M3b: withdrawn, written by private.withdrawal_requests_apply() for the lobby stage. No expiry or window check: a
+    -- candidate may withdraw at any time (DPDP s.6), also from the status page.
+    if v_changed = array['status'] and new.status = 'withdrawn' then
+      if new.org_id is distinct from private.cand_org_id() or new.id is distinct from private.cand_invitation_id()
+        or new.candidate_id is distinct from private.cand_candidate_id()
+        or private.cand_typ() is null or private.cand_typ() not in ('lobby', 'portal') then
+        raise exception 'TRACE_GUARD: the invitation is outside the claims' using errcode = '42501';
+      end if;
+      if old.status <> 'otp_verified' or old.started_at is not null or not exists (
+        select 1 from public.withdrawal_requests as w
+        where w.org_id = new.org_id and w.invitation_id = new.id and w.stage = 'lobby'
+      ) then
+        raise exception 'TRACE_GUARD: the invitation is not ready for this answer' using errcode = '42501';
+      end if;
+      return new;
+    end if;
+    -- M3a candidate gateway (A-16 to A-18, DB2-3): only the candidate's own invitation, only under a lobby token. RLS and
+    -- the column grants say so too; this also holds inside a SECURITY DEFINER function. A NULL claim refuses (DB-12).
+    if new.org_id is distinct from private.cand_org_id() or new.id is distinct from private.cand_invitation_id()
+      or new.candidate_id is distinct from private.cand_candidate_id() or private.cand_typ() is distinct from 'lobby' then
+      raise exception 'TRACE_GUARD: the invitation is outside the claims' using errcode = '42501';
+    end if;
+    -- A lobby token lives longer than its link or drive window may (DB-S-4): both end here, in the same words. A D1 row has
+    -- no window (null).
+    if now() >= new.expires_at or private.consent_grant_exp(new.org_id, new.id) <= now() then
+      raise exception 'TRACE_GUARD: the invitation is outside the claims' using errcode = '42501';
+    end if;
+    -- Both writes below come after the one-time code and before the start.
+    if old.status is distinct from 'otp_verified' or new.adult_confirmed_by_inviter is false then
+      raise exception 'TRACE_GUARD: the invitation is not ready for this answer' using errcode = '42501';
+    end if;
+    if 'adult_self_declared' = any (v_changed) and v_changed <@ array['adult_self_declared', 'status', 'age_block_source'] then
+      -- (a) The age answer, once (rule 9): a minor is blocked whatever else the statement says; an adult answer changes
+      -- nothing else.
+      if new.adult_self_declared is false then
+        new.status := 'blocked_age';
+        new.age_block_source := 'self_declared';
+        return new;
+      end if;
+      if new.adult_self_declared is true and v_changed = array['adult_self_declared'] then
+        return new;
+      end if;
+    elsif 'session_id' = any (v_changed) and v_changed <@ array['session_id', 'session_grant_exp'] then
+      -- (b) The session id, minted by private.consent_mints_session(). The set-once rule above refuses a second one; a
+      -- drive row takes the grant the formula gives, so the default above (now() + 16,200 s) is for D1 rows alone.
+      if old.session_id is null and new.adult_self_declared is true
+        and (new.drive_id is null or new.session_grant_exp is not distinct from private.consent_grant_exp(new.org_id, new.id))
+        and exists (
+          select 1 from public.consents as c
+          where c.org_id = new.org_id and c.invitation_id = new.id and c.event = 'granted'
+        ) then
+        return new;
+      end if;
+    end if;
+    raise exception 'TRACE_GUARD: the candidate may only answer the age question' using errcode = '42501';
+  end if;
+
+  raise exception 'TRACE_GUARD: this role cannot change an invitation' using errcode = '42501';
+end
+$$;
+revoke execute on function private.invitations_guard() from public, anon, authenticated, service_role;
+
+-- invitations_book (from 20261027050000:1194-1229; new: a withdrawn invitation gives its seat back).
+create or replace function private.invitations_book()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+-- m3b:invitations_book
+declare
+  v_old_live boolean;
+  v_new_live boolean := new.status not in ('revoked', 'expired', 'blocked_age', 'withdrawn');
+begin
+  if tg_op = 'INSERT' then
+    if new.slot_id is not null and v_new_live then
+      perform private.book_slot_seat(new.org_id, new.drive_id, new.slot_id);
+    end if;
+    return null;
+  end if;
+  v_old_live := old.status not in ('revoked', 'expired', 'blocked_age', 'withdrawn');
+  if new.slot_id is not distinct from old.slot_id then
+    if old.slot_id is not null and v_old_live and not v_new_live then
+      update public.slots as s set booked = s.booked - 1 where s.org_id = old.org_id and s.id = old.slot_id;
+    end if;
+    return null;
+  end if;
+  perform 1 from public.slots as s where s.org_id = new.org_id and s.id in (old.slot_id, new.slot_id)
+    order by s.id for update;
+  if old.slot_id is not null and v_old_live then
+    update public.slots as s set booked = s.booked - 1 where s.org_id = old.org_id and s.id = old.slot_id;
+  end if;
+  if new.slot_id is not null and v_new_live then
+    perform private.book_slot_seat(new.org_id, new.drive_id, new.slot_id);
+  end if;
+  return null;
+end
+$$;
+revoke execute on function private.invitations_book() from public, anon, authenticated, service_role;
+
+-- plan_messages (from 20261027060000:364-420; new: a withdrawal cancels what is planned).
+create or replace function private.plan_messages()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+-- m3b:plan_messages
+declare
+  v_event uuid;
+  v_scheduled boolean;
+begin
+  if new.drive_id is null then
+    return null;
+  end if;
+  if tg_op = 'UPDATE' and new.status in ('revoked', 'expired', 'blocked_age', 'withdrawn') then
+    if old.status is distinct from new.status then
+      update public.outbound_messages as m set status = 'cancelled'
+      where m.org_id = new.org_id and m.invitation_id = new.id and m.status = 'planned';
+    end if;
+    return null;
+  end if;
+  -- M2-REV-1: only a scheduled drive gets new messages (a closed or cancelled one plans nothing, whoever moved the row);
+  -- cancelling planned messages, above and on a slot move below, always runs.
+  select d.status = 'scheduled' into v_scheduled
+  from public.drives as d where d.org_id = new.org_id and d.id = new.drive_id;
+  v_scheduled := coalesce(v_scheduled, false);
+  if tg_op = 'INSERT' then
+    if new.status = 'created' and v_scheduled then
+      perform private.plan_one(new, 'invite', new.invite_resend_no::text);
+      perform private.plan_reminders(new);
+    end if;
+    return null;
+  end if;
+  if new.slot_id is distinct from old.slot_id then
+    update public.outbound_messages as m set status = 'cancelled'
+    where m.org_id = new.org_id and m.invitation_id = new.id and m.purpose = 'reminder' and m.status = 'planned';
+    if v_scheduled then
+      perform private.plan_reminders(new);
+      -- The reschedule event of this move (written by the invitations_reschedule_event trigger, which fires first:
+      -- triggers of one event fire in name order). R3-12: one event per move.
+      select e.id into v_event from public.reschedule_events as e
+      where e.org_id = new.org_id and e.invitation_id = new.id and e.from_slot_id = old.slot_id
+        and e.to_slot_id = new.slot_id
+      order by e.occurred_at desc, e.id desc limit 1;
+      if v_event is not null then
+        perform private.plan_one(new, 'reschedule', v_event::text);
+      end if;
+    end if;
+  end if;
+  if new.invite_resend_no is distinct from old.invite_resend_no and v_scheduled then
+    perform private.plan_one(new, 'invite', new.invite_resend_no::text);
+  end if;
+  return null;
+end
+$$;
+revoke execute on function private.plan_messages() from public, anon, authenticated, service_role;
+
+-- outbound_messages_audit (from 20261211020000:647-671; new: the mirror's withdrawal also cancels messages).
+create or replace function private.outbound_messages_audit()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+-- m3b:outbound_messages_audit
+declare
+  v_role text := current_setting('role');
+begin
+  if new.status is distinct from old.status
+    and v_role in ('trace_messaging_worker', 'trace_api', 'trace_candidate', 'trace_worker') then
+    perform private.audit(new.org_id, 'message.' || new.status, 'outbound_messages', new.id,
+      jsonb_build_object('invitation_id', new.invitation_id, 'purpose', new.purpose, 'old_status', old.status)
+        || case when new.last_error_code is not null then jsonb_build_object('error_code', new.last_error_code)
+                else '{}'::jsonb end,
+      new.workspace_id,
+      case when v_role = 'trace_candidate' then 'candidate' else 'system' end::public.actor_kind,
+      p_candidate_id => case when v_role = 'trace_candidate' then (
+        select i.candidate_id from public.invitations as i where i.org_id = new.org_id and i.id = new.invitation_id
+      ) end);
+  end if;
+  return null;
+end
+$$;
+revoke execute on function private.outbound_messages_audit() from public, anon, authenticated, service_role;
+
+-- ===== 9. The reschedule for extra time (B-11, DB-8, DB2-6) =====
+select private.m3b_drop_constraint('public.reschedule_events',
+  'CHECK ((reason_code = ANY (ARRAY[''candidate_self''::text, ''recruiter''::text, ''slot_cancelled''::text])))');
+alter table public.reschedule_events add constraint reschedule_events_reason_code_check
+  check (reason_code in ('candidate_self', 'recruiter', 'slot_cancelled', 'extra_time'));
+
+-- invitations_reschedule_event (from 20261027050000:1281-1300; new: the reason extra_time, from the marker of the function
+-- below, not from the role).
+create or replace function private.invitations_reschedule_event()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+-- m3b:invitations_reschedule_event
+declare
+  v_candidate boolean := current_setting('role') = 'trace_api';
+begin
+  if old.slot_id is not null and new.slot_id is not null and new.slot_id is distinct from old.slot_id then
+    insert into public.reschedule_events (org_id, workspace_id, invitation_id, actor_kind, actor_user_id, from_slot_id,
+        to_slot_id, reason_code)
+      values (new.org_id, new.workspace_id, new.id, case when v_candidate then 'candidate' else 'org_user' end,
+        case when v_candidate then null else (select auth.uid()) end, old.slot_id, new.slot_id,
+        case when v_candidate and current_setting('trace.extra_time_reschedule', true) is not distinct from 'on' then 'extra_time'
+             when v_candidate then 'candidate_self' else 'recruiter' end);
+  end if;
+  return null;
+end
+$$;
+revoke execute on function private.invitations_reschedule_event() from public, anon, authenticated, service_role;
+
+-- reschedule_for_extra_time: one move, after the decision of a request the candidate put to the employer, before the test
+-- starts. It is not the self-reschedule: that one stays unused, and the drive's self-reschedule setting and its two-hour rule
+-- do not apply, since the decision may come after the slot (E14). The session grant minted for the old slot does not block it
+-- and is computed again for the new one. Locks: the request, the invitation, then (in the guard) the two slots in id order.
+create function private.reschedule_for_extra_time(p_org uuid, p_invitation uuid, p_slot uuid)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_request uuid;
+  v_choice text;
+  v_decision text;
+  v_used timestamptz;
+  v_drive uuid;
+  v_old_slot uuid;
+  v_status public.invitation_status;
+  v_started timestamptz;
+begin
+  if p_org is null or p_org is distinct from private.api_org_id() then
+    raise exception 'TRACE_GUARD: not the api org' using errcode = '42501';
+  end if;
+  select r.id, r.choice, r.status, r.reschedule_used_at into v_request, v_choice, v_decision, v_used
+  from public.extra_time_requests as r where r.org_id = p_org and r.invitation_id = p_invitation
+  for update;
+  if not found or v_choice <> 'ask' or v_decision = 'pending' then
+    raise exception 'TRACE_GUARD: no decided extra-time request' using errcode = '42501';
+  end if;
+  if v_used is not null then
+    raise exception 'TRACE_GUARD: reschedule_used' using errcode = '42501';
+  end if;
+  select i.drive_id, i.slot_id, i.status, i.started_at into v_drive, v_old_slot, v_status, v_started
+  from public.invitations as i where i.org_id = p_org and i.id = p_invitation
+  for update;
+  if not found or v_drive is null or v_old_slot is null or v_status <> 'otp_verified' or v_started is not null
+    or exists (select 1 from public.sessions as s where s.org_id = p_org and s.invitation_id = p_invitation) then
+    raise exception 'TRACE_GUARD: invitation not found' using errcode = '42501';
+  end if;
+  if not exists (
+    select 1 from public.drives as d where d.org_id = p_org and d.id = v_drive and d.status = 'scheduled'
+  ) then
+    raise exception 'TRACE_GUARD: the drive is not scheduled' using errcode = '42501';
+  end if;
+  if p_slot is not distinct from v_old_slot or not exists (
+    select 1 from public.slots as s where s.org_id = p_org and s.id = p_slot and s.drive_id = v_drive
+  ) then
+    raise exception 'TRACE_GUARD: slot not in drive' using errcode = '42501';
+  end if;
+  perform set_config('trace.extra_time_reschedule', 'on', true);
+  update public.extra_time_requests as r set reschedule_used_at = now() where r.id = v_request;
+  update public.invitations as i set slot_id = p_slot where i.org_id = p_org and i.id = p_invitation;
+  -- A second statement: the formula reads the slot from the row.
+  update public.invitations as i set session_grant_exp = private.consent_grant_exp(p_org, p_invitation)
+  where i.org_id = p_org and i.id = p_invitation and i.session_id is not null;
+  perform set_config('trace.extra_time_reschedule', '', true);
+  return p_slot;
+end
+$$;
+revoke execute on function private.reschedule_for_extra_time(uuid, uuid, uuid) from public, anon, authenticated, service_role;
+grant execute on function private.reschedule_for_extra_time(uuid, uuid, uuid) to trace_api;
+
+-- ===== 10. The two claims readers (W0-5, W0-8) =====
+-- cand_lobby (from 20261211020000:143-174; DROP + CREATE, since its result type changes). The eleven M3a columns stay first
+-- and in order, so today's gateway statement reads the same. What the notice is rendered from: both languages of the pinned
+-- version (Hindi is null for v1), the employer block at its current version, the frozen settings (settings and
+-- settings_catalog_version are null for a D1 test). What the rules step needs: the automatic extra time and the state of the
+-- candidate's own request.
+drop function private.cand_lobby();
+create function private.cand_lobby()
+returns table (
+  status public.invitation_status,
+  adult_confirmed_by_inviter boolean,
+  adult_self_declared boolean,
+  expires_at timestamptz,
+  session_id uuid,
+  test_version_id uuid,
+  ruleset_version_id uuid,
+  notice_version_id uuid,
+  notice_body_template text,
+  total_time_seconds int,
+  consent_id uuid,
+  notice_version int,
+  notice_hi_id uuid,
+  notice_hi_body_template text,
+  org_policies_version int,
+  fiduciary_legal_name text,
+  grievance_contact text,
+  support_email text,
+  support_whatsapp text,
+  signal_settings jsonb,
+  extra_time_auto_max_pct smallint,
+  accommodations_declared boolean,
+  extra_time_status text,
+  extra_time_requested_pct smallint,
+  extra_time_granted_pct smallint,
+  extra_time_decision_due_at timestamptz,
+  settings jsonb,
+  settings_catalog_version text,
+  has_voice_section boolean
+)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+-- m3b:cand_lobby
+  select i.status, i.adult_confirmed_by_inviter, i.adult_self_declared, i.expires_at, i.session_id, v.id,
+    v.ruleset_version_id, n.id, n.body_template, v.total_time_seconds, c.id,
+    n.version, h.id, h.body_template,
+    p.version, p.fiduciary_legal_name, p.grievance_contact, p.support_email, p.support_whatsapp,
+    r.signal_settings, p.extra_time_auto_approve_max_pct,
+    exists (select 1 from public.accommodations as a where a.org_id = i.org_id and a.invitation_id = i.id),
+    x.status, x.requested_pct, x.granted_pct, x.decision_due_at,
+    r.settings, r.catalog_version,
+    exists (
+      select 1 from public.sections as s where s.org_id = v.org_id and s.test_version_id = v.id and s.format = 'voice'
+    )
+  from public.invitations as i
+  join public.test_versions as v on v.org_id = i.org_id and v.id = i.test_version_id
+  join public.ruleset_versions as r on r.org_id = v.org_id and r.id = v.ruleset_version_id
+  join public.notice_versions as n on n.org_id = v.org_id and n.id = v.notice_version_id
+  join public.org_policies as p on p.org_id = i.org_id
+  left join public.notice_versions as h on h.org_id = n.org_id and h.notice_key = n.notice_key and h.version = n.version
+    and h.language = 'hi'
+  left join public.consents as c on c.org_id = i.org_id and c.invitation_id = i.id and c.event = 'granted'
+  left join public.extra_time_requests as x on x.org_id = i.org_id and x.invitation_id = i.id
+  where (select private.cand_typ()) = 'lobby'
+    and i.org_id = (select private.cand_org_id())
+    and i.id = (select private.cand_invitation_id())
+    and i.candidate_id = (select private.cand_candidate_id())
+$$;
+revoke execute on function private.cand_lobby() from public, anon, authenticated, service_role;
+grant execute on function private.cand_lobby() to trace_candidate;
+
+-- cand_status (B-29): what the status page shows, for the invitation a portal token names. Nothing for a revoked or blocked
+-- invitation, or one with no granted consent. Rule 5: only the candidate's own rows; no staff id, score, band or flag is
+-- read. The receipt reference is given once the test is submitted.
+create function private.cand_status()
+returns table (
+  test_title text,
+  invitation_status public.invitation_status,
+  consent_language text,
+  session_state text,
+  submitted_at timestamptz,
+  receipt_ref text,
+  report_release_due_at timestamptz,
+  extra_time_status text,
+  extra_time_requested_pct smallint,
+  extra_time_granted_pct smallint,
+  extra_time_decision_due_at timestamptz,
+  withdrawal_status text,
+  withdrawal_requested_at timestamptz,
+  start_photo_stored boolean,
+  voice_answers jsonb
+)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select t.name, i.status, c.language, s.state, s.submitted_at,
+    case when s.state in ('submitted', 'auto_submitted') then s.receipt_ref end,
+    s.report_release_due_at,
+    x.status, x.requested_pct, x.granted_pct, x.decision_due_at,
+    w.status, w.requested_at,
+    exists (
+      select 1 from public.media_objects as m where m.org_id = s.org_id and m.session_id = s.id and m.kind = 'start_photo'
+    ),
+    coalesce((
+      select jsonb_agg(jsonb_build_object('position', si.position, 'attempt', si.attempt, 'durationMs', m.duration_ms,
+        'complete', m.complete) order by sec.position, si.position, si.attempt)
+      from public.media_objects as m
+      join public.session_items as si on si.org_id = m.org_id and si.id = m.session_item_id
+      join public.sections as sec on sec.org_id = si.org_id and sec.id = si.section_id
+      where m.org_id = s.org_id and m.session_id = s.id and m.kind = 'voice_answer_audio'
+    ), '[]'::jsonb)
+  from public.invitations as i
+  join public.tests as t on t.org_id = i.org_id and t.id = i.test_id
+  join public.consents as c on c.org_id = i.org_id and c.invitation_id = i.id and c.event = 'granted'
+  left join public.sessions as s on s.org_id = i.org_id and s.invitation_id = i.id
+  left join public.extra_time_requests as x on x.org_id = i.org_id and x.invitation_id = i.id
+  left join public.withdrawal_requests as w on w.org_id = i.org_id and w.invitation_id = i.id
+  where (select private.cand_typ()) = 'portal'
+    and i.org_id = (select private.cand_org_id())
+    and i.id = (select private.cand_invitation_id())
+    and i.candidate_id = (select private.cand_candidate_id())
+    and i.status not in ('revoked', 'blocked_age')
+$$;
+revoke execute on function private.cand_status() from public, anon, authenticated, service_role;
+grant execute on function private.cand_status() to trace_candidate;
+
+-- ===== 11. sweep_pending =====
+-- sweep_pending (from 20261222090000:75-151; new, L5 and DB-6). The mirror branches wait for the granted extra time (the
+-- session's own deadline already holds it) and for the voice settle window, 900 s after the end (B-20), in which an honest
+-- session has not sent its final mirror yet. Nothing is scored or banded for a candidate who withdrew (I-M3b-1).
+create or replace function private.sweep_pending(p_limit int)
+returns table (org_id uuid, session_id uuid, ruleset_version_id uuid, stage text)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+-- m3b:sweep_pending
+  select q.org_id, q.session_id, q.ruleset_version_id, q.stage
+  from (
+    select p.*, row_number() over (partition by p.stage order by p.age_at, p.org_id, p.session_id) as rn
+    from (
+    -- A started invitation without a sessions row has no policy yet: conn-v1, the only one, gives the credit cap.
+    select i.org_id, i.session_id, v.ruleset_version_id, 'session_mirror'::text as stage, i.started_at as age_at
+    from public.invitations as i
+    join public.test_versions as v on v.org_id = i.org_id and v.id = i.test_version_id
+    where i.status = 'started'
+      and i.session_id is not null
+      and i.started_at is not null
+      and i.started_at
+        + make_interval(secs => v.total_time_seconds + v.total_time_seconds * coalesce((
+            select x.granted_pct from public.extra_time_requests as x where x.org_id = i.org_id and x.invitation_id = i.id
+          ), 0) / 100 + (select c.credit_max_seconds from private.conn_policy('conn-v1') as c) + 60 + 900)
+        + interval '15 minutes' < now()
+      and not exists (select 1 from public.sessions as s where s.org_id = i.org_id and s.id = i.session_id)
+      and not exists (
+        select 1 from private.sweep_marks as m
+        where m.org_id = i.org_id and m.session_id = i.session_id and m.stage = 'session_mirror' and m.marked_at > now() - interval '3 hours'
+      )
+    union all
+    -- The first bound lets sessions_in_progress_deadline_idx serve the scan; the second is the exact one.
+    select s.org_id, s.id, s.ruleset_version_id, 'session_mirror'::text, s.server_deadline_at
+    from public.sessions as s
+    cross join lateral private.conn_policy(s.connectivity_policy) as c
+    where s.state = 'in_progress'
+      and s.server_deadline_at < now() - interval '31 minutes'
+      and s.server_deadline_at + make_interval(secs => c.credit_max_seconds + 60 + 900) + interval '15 minutes' < now()
+      and not exists (
+        select 1 from private.sweep_marks as m
+        where m.org_id = s.org_id and m.session_id = s.id and m.stage = 'session_mirror' and m.marked_at > now() - interval '3 hours'
+      )
+    union all
+    select s.org_id, s.id, s.ruleset_version_id, 'quality_score'::text, coalesce(s.submitted_at, s.server_deadline_at)
+    from public.sessions as s
+    where s.state in ('submitted', 'auto_submitted')
+      and coalesce(s.submitted_at, s.server_deadline_at) + interval '15 minutes' < now()
+      and not exists (
+        select 1 from public.withdrawal_requests as w where w.org_id = s.org_id and w.invitation_id = s.invitation_id
+      )
+      and not exists (select 1 from public.quality_cards as q where q.org_id = s.org_id and q.session_id = s.id)
+      and not exists (
+        select 1 from private.sweep_marks as m
+        where m.org_id = s.org_id and m.session_id = s.id and m.stage = 'quality_score' and m.marked_at > now() - interval '3 hours'
+      )
+    union all
+    select s.org_id, s.id, s.ruleset_version_id, 'integrity_band'::text, coalesce(s.submitted_at, s.server_deadline_at)
+    from public.sessions as s
+    where s.state in ('submitted', 'auto_submitted')
+      and coalesce(s.submitted_at, s.server_deadline_at) + interval '15 minutes' < now()
+      and not exists (
+        select 1 from public.withdrawal_requests as w where w.org_id = s.org_id and w.invitation_id = s.invitation_id
+      )
+      and (
+        not exists (
+          select 1 from public.integrity_cards as c
+          where c.org_id = s.org_id and c.session_id = s.id and c.ruleset_version_id = s.ruleset_version_id
+        )
+        or (
+          exists (
+            select 1 from public.integrity_cards as c
+            where c.org_id = s.org_id and c.session_id = s.id and c.review_state = 'awaiting_quality'
+          )
+          and exists (select 1 from public.quality_cards as q where q.org_id = s.org_id and q.session_id = s.id)
+        )
+      )
+      and not exists (
+        select 1 from private.sweep_marks as m
+        where m.org_id = s.org_id and m.session_id = s.id and m.stage = 'integrity_band' and m.marked_at > now() - interval '3 hours'
+      )
+    ) as p
+  ) as q
+  order by q.rn, q.stage, q.age_at, q.org_id, q.session_id
+  limit greatest(coalesce(p_limit, 0), 0)
+$$;
+revoke execute on function private.sweep_pending(int) from public, anon, authenticated, service_role;
+grant execute on function private.sweep_pending(int) to trace_worker;
+
+drop function private.m3b_drop_constraint(regclass, text);
