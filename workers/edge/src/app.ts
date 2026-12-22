@@ -8,6 +8,7 @@ import { healthBody } from '@trace/shared/health';
 import { createHttpApp, NO_STORE } from '@trace/workers-http';
 import type { Hono } from 'hono';
 import { candidateCors, noStore } from './http.js';
+import type { LinkCacheStore } from './link-cache.js';
 import type { RouteDeps } from './route-support.js';
 import { mountInviteRoutes } from './routes-invite.js';
 import { mountLobbyRoutes } from './routes-lobby.js';
@@ -23,6 +24,8 @@ export interface AppDeps {
   now?: () => Date;
   /** Where log lines go. Defaults to the logger's own sink (console). Tests inject their own. */
   sink?: (line: string) => void;
+  /** The invite negative cache's store (M3a A-21 b). Defaults to `caches.default`; tests give each app its own. */
+  linkCacheStore?: () => LinkCacheStore | undefined;
 }
 
 export const createApp = (deps: AppDeps = {}): Hono<{ Bindings: Env }> => {
@@ -51,7 +54,11 @@ export const createApp = (deps: AppDeps = {}): Hono<{ Bindings: Env }> => {
       return deps.sink;
     },
   };
-  mountInviteRoutes(app, routeDeps);
+  mountInviteRoutes(
+    app,
+    routeDeps,
+    deps.linkCacheStore === undefined ? {} : { linkCacheStore: deps.linkCacheStore },
+  );
   mountLobbyRoutes(app, routeDeps);
   mountPhotoRoute(app, routeDeps);
   mountSessionRoutes(app, routeDeps);
