@@ -9,11 +9,11 @@
 -- 5. Publish: package version 3 when a voice section exists.
 -- 6. session_items: attempts and the retake guard; responses_guard.
 -- 7. diary_entries and nudges.
--- 8. The quality and integrity result guards: nothing is scored or banded after a withdrawal request.
+-- 8. Withdrawal and results (W0-24): what the scoring workers ask, and no grader run, score or band after a withdrawal.
 -- 9. integrity.results.input_version: which input builder made a result (B-39).
 --
 -- extra_time_requests and withdrawal_requests are created by the next file. Only plpgsql bodies name them (resolved when
--- the statement runs), and sessions_guard reads the first only for a row that claims extra time.
+-- the statement runs).
 -- A body re-derived from an earlier migration starts with the line "-- m3b:<function name>" (rls_m3b_bodies_live).
 
 -- ===== 1. Columns =====
@@ -87,6 +87,14 @@ alter table public.session_items
   add constraint session_items_retake_of_fk foreign key (org_id, retake_of, session_id)
     references public.session_items (org_id, id, session_id) on delete restrict;
 grant insert (attempt, retake_of, retake_reason) on public.session_items to trace_worker;
+-- D1 granted SELECT on the whole table, so a new column would be read by everybody who had it. Now by name: staff see that
+-- an answer was retaken, never why (context, rule 3); the quality worker sees neither (rule 1; M5 asks for what it needs).
+-- trace_worker keeps the table grant: it writes these rows. The integrity worker and the api have none.
+revoke select on public.session_items from authenticated, trace_quality_worker;
+grant select (id, org_id, workspace_id, test_id, session_id, section_id, item_version_id, position, served_at,
+  item_variant_id, option_order, draw_seed_sha256, nonce_sha256) on public.session_items
+  to authenticated, trace_quality_worker;
+grant select (attempt, retake_of) on public.session_items to authenticated;
 
 -- media_objects (rule 8 allow-list, B-38): the start photo as D1 stored it, and the recorded voice answer.
 alter table public.media_objects
@@ -115,7 +123,7 @@ create index media_objects_session_idx on public.media_objects (org_id, session_
 grant insert (session_item_id, duration_ms, complete) on public.media_objects to trace_worker;
 
 -- ===== 2. sessions_guard (from 20261211010000:126-211) =====
--- INSERT: a withdrawn invitation takes only its withdrawn session; extra time is checked against the grant.
+-- INSERT: a withdrawn invitation takes its withdrawn session or, with a request, one that has ended; extra time is checked against the grant.
 -- UPDATE: in_progress may become withdrawn, which is final (I-M3b-1); the M3b columns are set once and the extra time is
 -- fixed from the insert. Both: the deadline cap includes the extra time. A suspended or submitted session never becomes
 -- withdrawn: after the end the request row is the marker (3.6).
@@ -152,8 +160,13 @@ begin
     if v_status in ('blocked_age', 'expired', 'revoked') then
       raise exception 'TRACE_GUARD: no session for a blocked, expired or revoked invitation' using errcode = '42501';
     end if;
-    -- The candidate withdrew (B-27): only the session they withdrew from is still mirrored.
-    if v_status = 'withdrawn' and new.state is distinct from 'withdrawn' then
+    -- The candidate withdrew (B-27): only the session they withdrew from is still mirrored. After an outage a withdrawal
+    -- from the status page can land before the final mirror (W0-24): with its request, a session that has ended is stored
+    -- too, because its row is how M7 finds the files to delete. It is never scored or banded (section 8).
+    if v_status = 'withdrawn' and new.state is distinct from 'withdrawn' and not coalesce(
+      new.state in ('submitted', 'auto_submitted', 'suspended_awaiting_reschedule') and exists (
+        select 1 from public.withdrawal_requests as w where w.org_id = new.org_id and w.invitation_id = new.invitation_id
+      ), false) then
       raise exception 'TRACE_GUARD: a withdrawn invitation takes no other session' using errcode = '42501';
     end if;
     -- Rule 9: both adult answers (the consent guard already required them; checked again here).
@@ -2201,7 +2214,84 @@ create policy nudges_insert_worker on public.nudges for insert to trace_worker
 create policy nudges_update_worker on public.nudges for update to trace_worker
   using (org_id = (select private.job_org_id())) with check (org_id = (select private.job_org_id()));
 
--- ===== 8. No score and no band after a withdrawal (from 20261211010000:375-451; 3.6, DB-6; rules 1 and 2) =====
+-- ===== 8. No score and no band after a withdrawal (W0-24; 3.6, DB-6; rules 1 and 2) =====
+-- Both scoring workers ask this before they load an answer. Only a boolean: no stage, no time, no person. A session the
+-- caller may not ask about raises, because "false" would mean "go on".
+create function private.session_withdrawn(p_org uuid, p_session uuid)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_state text;
+  v_invitation uuid;
+begin
+  if p_org is null or p_org is distinct from (select private.job_org_id()) then
+    raise exception 'TRACE_GUARD: not the job org' using errcode = '42501';
+  end if;
+  select s.state, s.invitation_id into v_state, v_invitation
+  from public.sessions as s where s.org_id = p_org and s.id = p_session;
+  if not found then
+    raise exception 'TRACE_GUARD: session not found' using errcode = '23503';
+  end if;
+  return v_state = 'withdrawn' or exists (
+    select 1 from public.withdrawal_requests as w where w.org_id = p_org and w.invitation_id = v_invitation
+  );
+end
+$$;
+revoke execute on function private.session_withdrawn(uuid, uuid) from public, anon, authenticated, service_role;
+-- As every other worker role: without USAGE a role cannot name the function (policies resolve job_org_id without it). It
+-- opens nothing else: these two functions are all either role may execute in the schema, and neither reads a table there.
+grant usage on schema private to trace_quality_worker, trace_integrity_worker;
+grant execute on function private.session_withdrawn(uuid, uuid) to trace_quality_worker, trace_integrity_worker;
+
+-- The same question for the three guards below, under a lock: a withdrawal that commits at the same moment is either seen
+-- here or waits for this transaction. Every withdrawal locks the invitation first, so does the mirror, and neither holds a
+-- score or band row while it waits; the guards take this one lock, in SHARE, so the two scoring workers never block each
+-- other. The request is read in a statement of its own, after the lock: a new snapshot.
+create function private.withdrawn_under_lock(p_org uuid, p_session uuid)
+returns boolean
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_state text;
+  v_invitation uuid;
+begin
+  select s.state, s.invitation_id into v_state, v_invitation
+  from public.sessions as s where s.org_id = p_org and s.id = p_session;
+  perform 1 from public.invitations as i where i.org_id = p_org and i.id = v_invitation for share;
+  return v_state is not distinct from 'withdrawn' or exists (
+    select 1 from public.withdrawal_requests as w where w.org_id = p_org and w.invitation_id = v_invitation
+  );
+end
+$$;
+revoke execute on function private.withdrawn_under_lock(uuid, uuid) from public, anon, authenticated, service_role;
+
+-- A grader run holds a raw score. An unknown session is left to the foreign key.
+create function private.grader_runs_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if private.withdrawn_under_lock(new.org_id, new.session_id) then
+    raise exception 'TRACE_GUARD: a withdrawn candidate is not graded' using errcode = '42501';
+  end if;
+  return new;
+end
+$$;
+revoke execute on function private.grader_runs_guard() from public, anon, authenticated, service_role;
+create trigger grader_runs_guard before insert on quality.grader_runs
+  for each row execute function private.grader_runs_guard();
+alter table quality.grader_runs enable always trigger grader_runs_guard;
+
+-- The two result guards (from 20261211010000:375-451).
 create or replace function private.quality_scores_pin_cutoff()
 returns trigger
 language plpgsql
@@ -2227,13 +2317,8 @@ begin
   if v_state not in ('submitted', 'auto_submitted') then
     raise exception 'TRACE_GUARD: only a submitted session is scored' using errcode = '42501';
   end if;
-  -- B-27, I-M3b-1: the candidate withdrew after the end. The mirror stores that request in the transaction that stores the
-  -- final row, so no result can slip in between.
-  if exists (
-    select 1 from public.withdrawal_requests as w
-    join public.sessions as s on s.org_id = w.org_id and s.invitation_id = w.invitation_id
-    where s.org_id = new.org_id and s.id = new.session_id
-  ) then
+  -- W0-24, I-M3b-1: the candidate withdrew after the end. The invitation is locked, so a withdrawal cannot slip in between.
+  if private.withdrawn_under_lock(new.org_id, new.session_id) then
     raise exception 'TRACE_GUARD: a withdrawn candidate is not scored' using errcode = '42501';
   end if;
   if new.test_version_id is distinct from v_tv then
@@ -2275,13 +2360,8 @@ begin
   if v_state not in ('submitted', 'auto_submitted') then
     raise exception 'TRACE_GUARD: only a submitted session is banded' using errcode = '42501';
   end if;
-  -- B-27, I-M3b-1: the candidate withdrew after the end. The mirror stores that request in the transaction that stores the
-  -- final row, so no result can slip in between.
-  if exists (
-    select 1 from public.withdrawal_requests as w
-    join public.sessions as s on s.org_id = w.org_id and s.invitation_id = w.invitation_id
-    where s.org_id = new.org_id and s.id = new.session_id
-  ) then
+  -- W0-24, I-M3b-1: the candidate withdrew after the end. The invitation is locked, so a withdrawal cannot slip in between.
+  if private.withdrawn_under_lock(new.org_id, new.session_id) then
     raise exception 'TRACE_GUARD: a withdrawn candidate is not banded' using errcode = '42501';
   end if;
   -- A null id is left to the NOT NULL constraint (23502).
