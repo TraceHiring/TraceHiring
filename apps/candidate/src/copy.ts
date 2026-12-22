@@ -20,6 +20,9 @@ export const COPY = {
     restoring: 'Saving the answers kept on this device. Keep this page open.',
   },
 
+  /** M3a W2-16: on the last screen of this page (the receipt, or on hold), about edits the edge did not take. */
+  unsaved: 'Some of your latest changes could not be saved.',
+
   unavailable: {
     title: 'This link cannot be used',
     noLink:

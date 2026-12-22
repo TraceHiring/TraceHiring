@@ -39,6 +39,8 @@ let openedMono: number;
 let receipts: Receipt[];
 let ends: TestEnd[];
 let suspended: number;
+/** Unsaved changes each end of the screen reported. */
+let lost: number[];
 
 /** Moves both clocks and runs what is due. */
 const tick = (ms: number) =>
@@ -61,9 +63,13 @@ const start = async (options: FakeSessionOptions = {}, recover: Recover = fakeRe
         buffers={buffers}
         sentAtMono={openedMono}
         recover={recover}
-        onReceipt={(r) => receipts.push(r)}
-        onSuspended={() => {
+        onReceipt={(r, refused) => {
+          receipts.push(r);
+          lost.push(refused);
+        }}
+        onSuspended={(refused) => {
           suspended += 1;
+          lost.push(refused);
         }}
         onEnd={(why) => ends.push(why)}
       />
@@ -98,6 +104,15 @@ const toWritten = async () => {
   await tick(10);
   expect(box()).not.toBeNull();
 };
+/** The recovery fake, with `count` changes of this device that the edge did not take. */
+const losing =
+  (count: () => number): Recover =>
+  async (deps) => {
+    const out = await fakeRecover(deps);
+    return out.kind === 'end' ? out : { ...out, refused: count() };
+  };
+const says = (line: string) =>
+  [...c.querySelectorAll('[role="status"]')].some((el) => el.textContent === line);
 const status = () => c.querySelector('[role="status"]')?.textContent;
 const clock = () => c.querySelector('[data-testid="timer"]')?.textContent;
 /** The `t` of the newest acknowledged event: what A-6 counts from. */
@@ -129,6 +144,7 @@ beforeEach(() => {
   receipts = [];
   ends = [];
   suspended = 0;
+  lost = [];
 });
 afterEach(async () => {
   await app?.unmount();
@@ -637,6 +653,189 @@ describe('a submit the outage interrupts', () => {
   });
 });
 
+describe('W2-18: a submit goes on only when nothing was lost', () => {
+  it('with lost changes the candidate is back at work, told, and has to confirm again', async () => {
+    let count = 1;
+    await start(
+      {},
+      losing(() => count),
+    );
+    await toWritten();
+    await type('final words');
+    sleepFor(10 * MIN);
+    await press(COPY.test.submit);
+    await press(COPY.test.confirm);
+    await tick(10 * SEC);
+    expect(edge.routes()).not.toContain('submit');
+    expect(receipts).toEqual([]);
+    expect(says(COPY.test.notRestored)).toBe(true);
+    expect(box()?.disabled).toBe(false);
+    count = 0;
+    await press(COPY.test.submit);
+    await press(COPY.test.confirm);
+    await tick(3 * SEC);
+    expect(receipts).toEqual([RECEIPT]);
+    expect(lost).toEqual([0]); // they were told before they confirmed
+  });
+
+  it('at the end of the time it goes on, and the receipt tells it', async () => {
+    await start(
+      { durationMs: 5 * MIN },
+      losing(() => 2),
+    );
+    await tick(4 * MIN + 55 * SEC);
+    // The line drops; the pause would begin after the deadline, so the time runs out.
+    edge.net.loseAnswers = true;
+    await tick(10 * SEC);
+    expect(status()).toBe(COPY.test.timeUp);
+    edge.streams.forEach((s) => (s.retiredAt = 0));
+    edge.net.loseAnswers = false;
+    await tick(20 * SEC);
+    expect(receipts).toEqual([RECEIPT]);
+    expect(lost).toEqual([2]);
+  });
+
+  it.each([
+    ['the clock had time left', 30 * MIN],
+    ['the clock ran out meanwhile', 125 * SEC],
+  ])(
+    'a confirmed submit whose flush hangs into the pause is not forgotten (%s)',
+    async (_l, durationMs) => {
+      await start({ durationMs });
+      const { events } = edge.api;
+      // A dead line: each request gives up after 30 s only.
+      edge.api.events = async (token, batch) => {
+        const res = await events(token, batch);
+        if (!res.ok && res.code === 'network') await new Promise((r) => setTimeout(r, 30 * SEC));
+        return res;
+      };
+      await tick(3 * SEC);
+      edge.net.up = false;
+      await untilAfterAck(115 * SEC);
+      await press(COPY.test.submit);
+      await press(COPY.test.confirm);
+      await untilAfterAck(121 * SEC);
+      expect(status()).toContain('Connection lost.');
+      expect(c.querySelector('[role="alert"]')).toBeNull();
+      await tick(40 * SEC); // the flush has given up by now
+      expect(c.querySelector('[role="alert"]')).toBeNull();
+      expect(status()).toContain('Connection lost.');
+      edge.net.up = true;
+      await tick(60 * SEC);
+      expect(edge.creditedSeconds()).toBeGreaterThan(120);
+      expect(receipts).toEqual([RECEIPT]);
+    },
+  );
+});
+
+describe('while recovery runs', () => {
+  /** Recovery that attaches, then waits before it goes on. */
+  const waiting = () => {
+    let release = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const recover: Recover = async (deps) => {
+      const first = await deps.api.attach(deps.sessionToken);
+      await gate;
+      if (!first.ok) throw new Error('attach');
+      return fakeRecover(deps);
+    };
+    return { recover, release: () => release() };
+  };
+
+  it('once an attach answered, the clock runs from its deadline, and nothing expires', async () => {
+    const { recover, release } = waiting();
+    await start({ durationMs: 5 * MIN }, recover);
+    await tick(3 * MIN);
+    edge.net.up = false;
+    await tick(10 * MIN);
+    const stands = clock();
+    edge.net.up = true;
+    await tick(12 * SEC);
+    expect(status()).toBe(COPY.test.reconnecting);
+    // The edge gave the outage back: about 2 min were left when it began.
+    const seconds = () => {
+      const [m = 0, s = 0] = (clock() ?? '').split(':').map(Number);
+      return m * 60 + s;
+    };
+    const left = seconds();
+    expect(clock()).not.toBe(stands);
+    expect(left).toBeGreaterThan(90);
+    expect(left).toBeLessThanOrEqual(125);
+    await tick(10 * SEC);
+    expect(left - seconds()).toBe(10);
+    await tick(3 * MIN);
+    expect(clock()).toBe('00:00');
+    expect(status()).toBe(COPY.test.reconnecting);
+    expect(edge.routes()).not.toContain('submit');
+    // Those minutes were an outage too: the edge gives them back, and the test goes on.
+    release();
+    await tick(10 * SEC);
+    expect(radios()).toHaveLength(2);
+    expect(seconds()).toBeGreaterThan(60);
+    expect(edge.routes()).not.toContain('submit');
+  });
+
+  it('what could not be saved is reported when it ends on hold, and when it ends with the receipt', async () => {
+    await start(
+      { durationMs: 60 * MIN },
+      losing(() => 3),
+    );
+    await tick(3 * SEC);
+    sleepFor(40 * MIN);
+    await tick(12 * SEC);
+    expect(suspended).toBe(1);
+    expect(lost).toEqual([3]);
+    await app?.unmount();
+    lost = [];
+    await start(
+      {},
+      losing(() => 4),
+    );
+    await tick(3 * SEC);
+    const stream = [...edge.streams.keys()].at(-1) ?? '';
+    await edge.api.submit(SESSION_TOKEN, { streamId: stream, finalSeq: 0 }); // another device submitted
+    await tick(12 * SEC);
+    expect(receipts).toEqual([RECEIPT]);
+    expect(lost).toEqual([4]);
+  });
+});
+
+describe('a pause that is due although its timer is late (a throttled tab)', () => {
+  const late = () => {
+    const real = performance.now.bind(performance);
+    vi.spyOn(performance, 'now').mockImplementation(() => real() + 5 * MIN);
+  };
+
+  it('another question is not opened', async () => {
+    await start();
+    await tick(3 * SEC);
+    late();
+    await press(COPY.test.next);
+    expect(status()).toContain(COPY.test.paused);
+    expect(c.querySelector('h2')?.textContent).toBe(COPY.test.question(1, 2));
+  });
+
+  it('no item is asked for', async () => {
+    await start();
+    const { item } = edge.api;
+    const asked = vi.fn();
+    edge.api.item = async (...args) => {
+      asked();
+      if (asked.mock.calls.length > 1) return item(...args);
+      return { ok: false, code: 'rate_limited', status: 429, retryAfterSeconds: 5 };
+    };
+    await press(COPY.test.next);
+    expect(asked).toHaveBeenCalledTimes(1);
+    await tick(3 * SEC);
+    late();
+    await tick(3 * SEC);
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(status()).toContain(COPY.test.paused);
+  });
+});
+
 describe('sections (v2)', () => {
   const timed = (limitMs: number): FakeSessionOptions => ({
     durationMs: 60 * MIN,
@@ -669,6 +868,18 @@ describe('sections (v2)', () => {
     await tick(5 * MIN);
     expect(edge.openSection()).toBe(1);
     expect(box()).not.toBeNull();
+  });
+
+  it('a section whose deadline passes when the pause was due, though its timer is late, does not close', async () => {
+    await start(timed(MIN));
+    await tick(50 * SEC);
+    edge.net.up = false; // so no answer notices the pause first
+    const real = performance.now.bind(performance);
+    vi.spyOn(performance, 'now').mockImplementation(() => real() + 5 * MIN);
+    await tick(11 * SEC);
+    expect(status()).toContain(COPY.test.paused);
+    expect(c.textContent).not.toContain(COPY.test.sectionClosed);
+    expect(edge.routes()).not.toContain('attach');
   });
 
   it('a section finished offline: the pause overtakes the transition, and the finish is carried once', async () => {

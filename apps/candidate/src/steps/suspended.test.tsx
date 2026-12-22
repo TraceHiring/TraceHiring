@@ -185,6 +185,46 @@ describe('the "on hold" screen', { timeout: 20_000 }, () => {
     expect(sessionStorage.getItem(SESSION_KEY)).toBeNull();
   });
 
+  it('says so when some of the latest changes could not be saved, and only then', async () => {
+    vi.setSystemTime(T0 + 31 * MIN);
+    const deps = fakeDeps(device);
+    const losing = (refused: number): typeof deps => ({
+      ...deps,
+      recover: async (d) => {
+        const out = await deps.recover(d);
+        return out.kind === 'suspended' ? { ...out, refused } : out;
+      },
+    });
+    for (const refused of [2, 0]) {
+      mockFetch(routesOf(edge));
+      app = await mount(<App boot={reload()} deps={losing(refused)} />);
+      const { container } = app;
+      await onHold(container);
+      expect(container.textContent?.includes(COPY.unsaved)).toBe(refused > 0);
+      expect(COPY.unsaved).toBe('Some of your latest changes could not be saved.');
+      await app.unmount();
+    }
+    app = undefined;
+  });
+
+  it('a tail grant with nothing on this device never claims to be saving answers', async () => {
+    device.stores.clear();
+    vi.setSystemTime(T0 + 31 * MIN);
+    const held = deferred<void>();
+    const { attach } = edge.api;
+    edge.api.attach = async (token) => {
+      const answer = await attach(token);
+      await held.promise;
+      return answer;
+    };
+    const { container } = await run(boot());
+    await login(container);
+    await waitFor(() => edge.routes().includes('attach'), 'the attach');
+    expect(container.textContent).not.toContain(COPY.resolving.restoring);
+    held.resolve();
+    await onHold(container);
+  });
+
   it('with nothing to carry it shows after one attach', async () => {
     device.stores.clear();
     vi.setSystemTime(T0 + 31 * MIN);

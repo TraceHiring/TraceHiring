@@ -51,9 +51,12 @@ export type Step =
       /** M3a: answer edits this device held that are not in the view. */
       refused: number;
     }
-  /** M3a (§7): the session waits for the recruiter. Nothing about an outcome (rule 2). */
-  | { name: 'suspended' }
-  | { name: 'submitted'; receipt: Receipt }
+  /**
+   * M3a (§7): the session waits for the recruiter. Nothing about an outcome (rule 2). `unsaved`, here and on the
+   * receipt: some of the latest changes on this device could not be delivered (W2-16).
+   */
+  | { name: 'suspended'; unsaved?: boolean }
+  | { name: 'submitted'; receipt: Receipt; unsaved?: boolean }
   /** `waitSeconds`: with `rate_limited`, how long "Try again" stays disabled (the edge's Retry-After). */
   | { name: 'error'; why: ErrorWhy; retry: boolean; waitSeconds?: number };
 
@@ -69,7 +72,7 @@ export interface FlowState {
 export type Action =
   | { type: 'resolving' }
   | { type: 'restoring' }
-  | { type: 'suspended' }
+  | { type: 'suspended'; refused?: number }
   | { type: 'resolved'; res: InviteResolveRes }
   | { type: 'lobby'; lobbyToken: string; next: LobbyNext }
   | { type: 'adult' }
@@ -84,7 +87,7 @@ export type Action =
       sentAtMono: number;
       refused?: number;
     }
-  | { type: 'receipt'; receipt: Receipt }
+  | { type: 'receipt'; receipt: Receipt; refused?: number }
   | { type: 'manage' }
   | { type: 'rescheduled'; slotStartsAt: string }
   | { type: 'unavailable'; why: UnavailableWhy }
@@ -164,6 +167,9 @@ const afterLogin = (next: LobbyNext): Step => {
   }
 };
 
+const unsavedOf = ({ refused = 0 }: { refused?: number }): { unsaved?: boolean } =>
+  refused > 0 ? { unsaved: true } : {};
+
 export const reducer = (state: FlowState, action: Action): FlowState => {
   // A blocked candidate stays blocked (rule 9): no later action can move past it.
   if (state.step.name === 'blocked') return state;
@@ -173,7 +179,7 @@ export const reducer = (state: FlowState, action: Action): FlowState => {
     case 'restoring':
       return { ...state, step: { name: 'resolving', restoring: true } };
     case 'suspended':
-      return { lobbyToken: null, step: { name: 'suspended' } };
+      return { lobbyToken: null, step: { name: 'suspended', ...unsavedOf(action) } };
     case 'resolved': {
       const schedule = scheduleOf(action.res);
       return {
@@ -221,7 +227,10 @@ export const reducer = (state: FlowState, action: Action): FlowState => {
         },
       };
     case 'receipt':
-      return { lobbyToken: null, step: { name: 'submitted', receipt: action.receipt } };
+      return {
+        lobbyToken: null,
+        step: { name: 'submitted', receipt: action.receipt, ...unsavedOf(action) },
+      };
     case 'unavailable':
       return { lobbyToken: null, step: { name: 'unavailable', why: action.why } };
     case 'error':

@@ -25,11 +25,12 @@ import {
   type ApiFailure,
   type CandidateApi,
 } from '../api';
-import { RECOVER_AGAIN_MS, retryAfterMs } from '../attach';
+import { attachTimed, RECOVER_AGAIN_MS, retryAfterMs } from '../attach';
 import type { Attached, Recover, StreamTail } from '../buffer/types';
 import { COPY } from '../copy';
 import { log } from '../log';
 import type { SessionBuffers } from '../session-buffers';
+import { refusedOf } from '../session-deps';
 import { updateSession } from '../session-store';
 import { ErrorSummary, Status, StepHeading, ui } from '../ui';
 import { remainingMs } from './clock';
@@ -74,9 +75,10 @@ interface Props {
   recover: Recover;
   /** Answer edits this device held on the way in that are not in `view` (W2-15). */
   refused?: number;
-  onReceipt(receipt: Receipt): void;
+  /** `refused`, at both ends: answer edits of this device the edge did not take, as far as not told before (W2-16). */
+  onReceipt(receipt: Receipt, refused: number): void;
   /** The session waits for the recruiter; everything that could be delivered is. */
-  onSuspended(): void;
+  onSuspended(refused: number): void;
   onEnd(why: TestEnd): void;
 }
 
@@ -84,6 +86,8 @@ interface Props {
 interface Halt {
   kind: 'paused' | 'recovering';
   standsAtMs: number;
+  /** An attach answered meanwhile: the test's clock shows the time from its deadline again, but nothing expires. */
+  runs?: boolean;
 }
 
 type Phase = 'working' | 'confirm' | 'submitting' | 'timeup';
@@ -195,6 +199,8 @@ export function Test({
   const submitRun = useRef(0);
   /** The candidate confirmed a submit that recovery interrupted: it goes on with the next view. */
   const confirmed = useRef(false);
+  /** Answer edits this device lost, until the candidate confirms a submit (the page told them by then). */
+  const unsaved = useRef(refused);
   const done = useRef(false);
   const streamOver = useRef(false);
 
@@ -212,7 +218,7 @@ export function Test({
     streamRef.current?.stop();
     signalsRef.current?.dispose();
     leaveFullscreen();
-    onReceipt(receipt);
+    onReceipt(receipt, unsaved.current);
   };
 
   const haltNow = (next: Halt | null) => {
@@ -275,6 +281,16 @@ export function Test({
       return res;
     };
 
+  /** An attach of recovery: its deadline is the one the clock shows from now on, while the page is still halted. */
+  const showTimeOf = ({ answer: { view: next }, offsetMs: nextOffsetMs }: Attached) => {
+    const now = haltRef.current;
+    if (now === null || isSuspendedView(next) || next.receipt !== undefined) return;
+    const nextClock = { deadlineAtMs: Date.parse(next.deadlineAt), offsetMs: nextOffsetMs };
+    clockRef.current = nextClock;
+    setClock(nextClock);
+    haltNow({ ...now, runs: true });
+  };
+
   /**
    * The stream is over but the test may not be (W2-8): stop, carry what this page still holds and what older streams
    * left on the device, and go on with the view that comes back. `attached`: an attach already made, else null.
@@ -295,11 +311,18 @@ export function Test({
     const mayRun = () => alive.current && !done.current;
     const lastSeq = () => stream?.tail().events.at(-1)?.seq ?? 0;
     let taken = 0;
+    const attach: CandidateApi['attach'] = async (token) => {
+      const res = await attachTimed(api, token);
+      if (!res.ok) return res;
+      if (mayRun()) showTimeOf(res.value);
+      return { ok: true, value: res.value.answer };
+    };
+    if (attached !== null) showTimeOf(attached);
     const again = (first: Attached | null) => {
       signalsRef.current?.flush();
       taken = lastSeq();
       return recover({
-        api: { attach: api.attach, events: carryOf(stream) },
+        api: { attach, events: carryOf(stream) },
         sessionToken,
         attached: first,
         buffer: (sessionId) => buffers.open(sessionToken, sessionId),
@@ -308,6 +331,7 @@ export function Test({
       });
     };
     let out = await again(attached);
+    let lost = refusedOf(out);
     while (mayRun()) {
       if (out.kind === 'end' && out.why === 'network') {
         // The clock may be running: it starts again by itself, never by a click.
@@ -319,19 +343,23 @@ export function Test({
         if (out.kind !== 'suspended' || lastSeq() <= taken) break;
       }
       out = await again(null);
+      lost += refusedOf(out);
     }
     if (!mayRun()) return;
+    unsaved.current = lost;
     switch (out.kind) {
       case 'live':
-        log.info('candidate.recovered', { refused: out.refused });
+        log.info('candidate.recovered', { refused: lost });
+        // W2-18: what the candidate confirmed is not what the edge has. They look at it and confirm again.
+        if (lost > 0) confirmed.current = false;
         updateSession(sessionToken, out.view);
-        setNotRestored(out.refused > 0);
+        setNotRestored(lost > 0);
         handsOver.current = 'signals';
         return applyView(out.view, out.offsetMs, out.sentAtMono);
       case 'receipt':
         return finish(out.receipt);
       case 'suspended':
-        return leave(onSuspended);
+        return leave(() => onSuspended(lost));
       case 'end':
         return leave(() => onEnd(out.why));
     }
@@ -539,6 +567,7 @@ export function Test({
   };
 
   const loadItem = useEffectEvent((position: number) => {
+    if (halted()) return; // the pause was due, though its timer is late: the view that ends it asks again
     requested.current.add(position);
     const stream = streamRef.current;
     void fetchItem(position).then((res) => {
@@ -574,6 +603,7 @@ export function Test({
     /** The screen is gone, or recovery took over (it decides what happens to this submit). */
     const isOver = () => !alive.current || done.current || submitRun.current !== run;
     confirmed.current = false;
+    if (!automatic) unsaved.current = 0;
     setError(null);
     setPhase(auto ? 'timeup' : 'submitting');
     signalsRef.current?.flush();
@@ -600,6 +630,12 @@ export function Test({
         if (res.code === 'token_invalid' || res.code === 'token_expired') return onEnd('invalid');
         signalsRef.current?.markSubmitting(false);
         if (res.code === 'out_of_order') continue;
+      }
+      if (halted()) {
+        // The pause began while this was under way. It is neither given up nor made automatic: recovery goes on with it.
+        confirmed.current ||= !auto;
+        submitting.current = null;
+        return;
       }
       if (!auto) {
         const { deadlineAtMs, offsetMs: offset } = clockRef.current;
@@ -672,7 +708,7 @@ export function Test({
   };
 
   const go = (position: number | undefined) => {
-    if (reachable(position)) setCurrent(position);
+    if (reachable(position) && !halted()) setCurrent(position);
   };
 
   /** R5-59 e: `section.finish` is queued on this stream, then the screen moves on. */
@@ -719,7 +755,7 @@ export function Test({
         <Timer
           deadlineAtMs={clock.deadlineAtMs}
           offsetMs={clock.offsetMs}
-          standsAtMs={halt?.standsAtMs ?? null}
+          standsAtMs={halt === null || halt.runs === true ? null : halt.standsAtMs}
           onExpire={() => {
             if (!halted()) setTimeUp(true);
           }}

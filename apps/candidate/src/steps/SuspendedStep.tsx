@@ -3,11 +3,13 @@
 import { COPY } from '../copy';
 import { StepHeading, ui } from '../ui';
 
-export function SuspendedStep() {
+/** `unsaved`: this device held changes that could not be delivered. */
+export function SuspendedStep({ unsaved = false }: { unsaved?: boolean | undefined }) {
   return (
     <section>
       <StepHeading>{COPY.suspended.title}</StepHeading>
       <p className={ui.text}>{COPY.suspended.body}</p>
+      {unsaved ? <p className={ui.text}>{COPY.unsaved}</p> : null}
     </section>
   );
 }

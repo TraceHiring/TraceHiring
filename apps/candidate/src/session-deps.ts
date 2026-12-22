@@ -7,6 +7,12 @@ import { isSuspendedView } from './api';
 import { attachTimed, attachWaitMs } from './attach';
 import type { DeleteStaleStores, OpenBuffer, Recover, Recovered } from './buffer/types';
 
+/**
+ * How many answer edits of this device recovery could not deliver (W2-16). `Recovered` says it for `suspended` and
+ * `receipt` too from m3a/c4-buffer on; until that is merged, nothing said counts as none.
+ */
+export const refusedOf = (out: Recovered): number => (out as { refused?: number }).refused ?? 0;
+
 export interface SessionDeps {
   openBuffer: OpenBuffer;
   deleteStaleStores: DeleteStaleStores;

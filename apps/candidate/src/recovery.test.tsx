@@ -11,6 +11,7 @@ import type { Boot } from './boot';
 import { COPY } from './copy';
 import {
   click,
+  deferred,
   h1Text,
   mockFetch,
   mount,
@@ -237,6 +238,53 @@ describe('what recovery could not do', { timeout: 20_000 }, () => {
   });
 });
 
+describe('the stored session at each start (C4b security 6)', { timeout: 20_000 }, () => {
+  it('is read again, not remembered from the boot; the app then retries by itself as long as one is stored', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const tick = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    try {
+      mockFetch(routesOf(edge));
+      edge.net.up = false;
+      reload(); // stored after the boot was read
+      app = await mount(<App boot={boot({ linkToken: null })} deps={fakeDeps(device)} />);
+      await tick(0);
+      expect(app.container.textContent).toContain(COPY.error.network);
+      for (const attaches of [2, 3]) {
+        await tick(10_000);
+        expect(edge.routes().filter((r) => r === 'attach')).toHaveLength(attaches);
+      }
+      // Gone from the tab: nothing to retry for.
+      sessionStorage.clear();
+      await tick(10_000);
+      const calls = edge.calls.length;
+      await tick(30_000);
+      expect(edge.calls).toHaveLength(calls);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a refused token forgets its own session only, not one stored meanwhile', async () => {
+    const answered = deferred<void>();
+    mockFetch({
+      'POST /v1/session/attach': async () => {
+        await answered.promise;
+        return json(401, { error: 'token_expired' });
+      },
+    });
+    app = await mount(<App boot={reload()} deps={fakeDeps(device)} />);
+    const other = 'other.session.token';
+    saveSession({ sessionToken: other, streamId: 'y', view: viewAt(Date.now()) });
+    answered.resolve();
+    const { container } = app;
+    await waitFor(() => h1Text(container) === COPY.unavailable.title, 'the end');
+    expect(sessionStorage.getItem(SESSION_KEY)).toContain(other);
+  });
+});
+
 describe('the end of a store', { timeout: 20_000 }, () => {
   it('goes at the receipt', async () => {
     const { container } = await run(reload());
@@ -246,6 +294,32 @@ describe('the end of a store', { timeout: 20_000 }, () => {
     await waitFor(() => h1Text(container) === COPY.submitted.title, 'receipt', 6_000);
     expect(device.stores.has(SESSION_ID)).toBe(false);
     expect(device.log.at(-1)).toBe('wipe');
+  });
+
+  it('the receipt says when some of the latest changes could not be saved', async () => {
+    const [stream] = [...edge.streams.keys()];
+    await edge.api.submit(SESSION_TOKEN, { streamId: stream ?? '', finalSeq: 0 });
+    const deps = fakeDeps(device);
+    for (const refused of [1, 0]) {
+      mockFetch(routesOf(edge));
+      app = await mount(
+        <App
+          boot={reload()}
+          deps={{
+            ...deps,
+            recover: async (d) => {
+              const out = await deps.recover(d);
+              return out.kind === 'receipt' ? { ...out, refused } : out;
+            },
+          }}
+        />,
+      );
+      const { container } = app;
+      await waitFor(() => h1Text(container) === COPY.submitted.title, 'receipt');
+      expect(container.textContent?.includes(COPY.unsaved)).toBe(refused > 0);
+      await app.unmount();
+    }
+    app = undefined;
   });
 
   it('goes when an attach answers a finished session', async () => {

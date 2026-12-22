@@ -32,7 +32,7 @@ import { log } from './log';
 import { RescheduledStep, RescheduleStep } from './reschedule/RescheduleStep';
 import { ScheduleStep } from './schedule/ScheduleStep';
 import { createSessionBuffers } from './session-buffers';
-import { SESSION_DEPS, type SessionDeps } from './session-deps';
+import { refusedOf, SESSION_DEPS, type SessionDeps } from './session-deps';
 import { clearSession, loadSession, saveSession, updateSession } from './session-store';
 import { AgeStep } from './steps/AgeStep';
 import { ConsentStep } from './steps/ConsentStep';
@@ -114,16 +114,19 @@ function Flow({ boot, deps }: Required<AppProps>) {
   const { step, lobbyToken, schedule } = state;
 
   const toReceipt = useCallback(
-    (receipt: Receipt) => {
+    (receipt: Receipt, refused = 0) => {
       void buffers?.wipe(); // W2-12
-      dispatch({ type: 'receipt', receipt });
+      dispatch({ type: 'receipt', receipt, refused });
     },
     [buffers],
   );
-  const toSuspended = useCallback(() => {
-    buffers?.close();
-    dispatch({ type: 'suspended' });
-  }, [buffers]);
+  const toSuspended = useCallback(
+    (refused = 0) => {
+      buffers?.close();
+      dispatch({ type: 'suspended', refused });
+    },
+    [buffers],
+  );
 
   /**
    * From an answered start or attach to the next screen (M3a W2-8): what older streams still hold on this device is
@@ -158,12 +161,12 @@ function Flow({ boot, deps }: Required<AppProps>) {
       if (out.kind === 'receipt') {
         // The store of a session that turns out finished goes too, whether or not recovery opened it.
         if (attached !== null) buffer(attached.answer.view.sessionId);
-        return toReceipt(out.receipt);
+        return toReceipt(out.receipt, refusedOf(out));
       }
       // A tail grant is only given to a suspended session, so its carry can end no other way.
-      if (out.kind === 'suspended' || attached === null) return toSuspended();
+      if (out.kind === 'suspended' || attached === null) return toSuspended(refusedOf(out));
       buffers.close();
-      if (out.why === 'invalid') clearSession();
+      if (out.why === 'invalid') clearSession(sessionToken);
       dispatch({ type: 'error', why: out.why });
     },
     [api, buffers, deps, toReceipt, toSuspended],
@@ -182,7 +185,6 @@ function Flow({ boot, deps }: Required<AppProps>) {
       if ('receipt' in answer) return toReceipt(answer.receipt);
       if ('tail' in answer) {
         if (answer.tail === null) return toSuspended();
-        dispatch({ type: 'restoring' });
         return enter(answer.tail.sessionToken, null);
       }
       const { sessionToken, view, bufferKey } = answer;
@@ -272,10 +274,10 @@ function Flow({ boot, deps }: Required<AppProps>) {
 
   // A stored session's clock may be running, so after a failure to reach the edge the app also tries by itself.
   useEffect(() => {
-    if (boot.stored === null || step.name !== 'error' || step.why !== 'network') return;
+    if (step.name !== 'error' || step.why !== 'network' || loadSession() === null) return;
     const timer = setTimeout(() => void kickoff(), RECOVER_AGAIN_MS);
     return () => clearTimeout(timer);
-  }, [boot.stored, step, kickoff]);
+  }, [step, kickoff]);
 
   const toUnavailable = useCallback(
     (why: UnavailableWhy) => dispatch({ type: 'unavailable', why }),
@@ -285,10 +287,10 @@ function Flow({ boot, deps }: Required<AppProps>) {
   const toStepError = useCallback(() => dispatch({ type: 'error', why: 'step' }), []);
   const toManage = useCallback(() => dispatch({ type: 'manage' }), []);
   const testEnded = useCallback(
-    (why: TestEnd) => {
+    (why: TestEnd, sessionToken: string) => {
       buffers?.close();
-      if (why === 'invalid') clearSession();
-      dispatch({ type: 'error', why });
+      if (why === 'invalid') clearSession(sessionToken);
+      dispatch({ type: 'error', why, retry: why === 'network' });
     },
     [buffers],
   );
@@ -315,9 +317,9 @@ function Flow({ boot, deps }: Required<AppProps>) {
           />
         );
       case 'submitted':
-        return <SubmittedStep receipt={step.receipt} />;
+        return <SubmittedStep receipt={step.receipt} unsaved={step.unsaved} />;
       case 'suspended':
-        return <SuspendedStep />;
+        return <SuspendedStep unsaved={step.unsaved} />;
       case 'rescheduled':
         return <RescheduledStep slotStartsAt={step.slotStartsAt} />;
       case 'schedule':
@@ -377,7 +379,7 @@ function Flow({ boot, deps }: Required<AppProps>) {
               recover={deps.recover}
               onSuspended={toSuspended}
               onReceipt={toReceipt}
-              onEnd={testEnded}
+              onEnd={(why) => testEnded(why, step.sessionToken)}
             />
           </Suspense>
         );
