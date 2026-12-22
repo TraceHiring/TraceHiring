@@ -31,7 +31,7 @@
 import type { ClientEvent, ClientSignal, SessionState } from '@trace/shared/contracts/candidate';
 import type { SessionBuffer, StreamTail } from '../buffer/types';
 import { isOffline, type ApiFailure, type CandidateApi } from '../api';
-import { retryAfterMs } from '../attach';
+import { retryAfterMs } from '../buffer/retry-after';
 import { OFFLINE_MESSAGE } from '../copy';
 import { isStorableText } from '../text';
 import { applySplice, spliceOf } from './splice';

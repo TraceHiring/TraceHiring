@@ -4,7 +4,7 @@
 // storage: the URL lives in component state only and goes with the screen. A 404 or bad media shows one neutral line
 // with the item's alt text; a network failure, 429 or 503 is retried first (R5-68 c). Nothing here logs.
 import { ITEM_IMAGE_TYPES, type CandidateApi } from '../api';
-import { retryAfterMs } from '../attach';
+import { retryAfterMs } from '../buffer/retry-after';
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 

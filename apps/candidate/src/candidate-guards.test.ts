@@ -179,8 +179,9 @@ describe('candidate sources', () => {
   // only: it never names an event, an answer or the key. Local storage and the cache API stay banned everywhere.
   it('never write an image or an answer to local storage or the cache API; IndexedDB only in the sealed buffer store', () => {
     expect(where(/localStorage|caches\s*\./)).toEqual([]);
-    expect(where(/indexedDB|\bIDB[A-Z]/).filter((f) => f !== BUFFER_STORE)).toEqual([]);
-    expect(all[BUFFER_STORE] ?? '').not.toMatch(/ClientEvent|answer|bufferKey|CryptoKey/i);
+    expect(all[BUFFER_STORE]).toBeDefined();
+    expect(where(/indexedDB|\bIDB[A-Z]/)).toEqual([BUFFER_STORE]);
+    expect(all[BUFFER_STORE]).not.toMatch(/ClientEvent|answer|bufferKey|CryptoKey/i);
     expect(all['./test/media.ts']).toBeDefined();
     expect(all['./test/media.ts']).not.toMatch(/sessionStorage/);
   });
@@ -229,15 +230,11 @@ describe('candidate sources', () => {
   it('import @trace/shared only as the logger, the candidate contracts and the connectivity policy, and no zod', () => {
     const imported = sources.flatMap(([, text]) => specifiers(text));
     const shared = imported.filter((s) => s === '@trace/shared' || s.startsWith('@trace/shared/'));
-    const allowed = [
-      '@trace/shared/log',
-      '@trace/shared/contracts/candidate',
+    expect([...new Set(shared)].sort()).toEqual([
       '@trace/shared/connectivity-policy',
-    ];
-    expect([...new Set(shared)].filter((s) => !allowed.includes(s))).toEqual([]);
-    expect(shared).toEqual(
-      expect.arrayContaining(['@trace/shared/log', '@trace/shared/contracts/candidate']),
-    );
+      '@trace/shared/contracts/candidate',
+      '@trace/shared/log',
+    ]);
     expect(imported.filter((s) => /^zod(\/|$)/.test(s))).toEqual([]);
   });
 

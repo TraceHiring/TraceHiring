@@ -25,7 +25,8 @@ import {
   type ApiFailure,
   type CandidateApi,
 } from '../api';
-import { attachTimed, RECOVER_AGAIN_MS, retryAfterMs } from '../attach';
+import { attachTimed, RECOVER_AGAIN_MS } from '../attach';
+import { retryAfterMs } from '../buffer/retry-after';
 import type { Attached, Recover, StreamTail } from '../buffer/types';
 import { COPY } from '../copy';
 import { log } from '../log';

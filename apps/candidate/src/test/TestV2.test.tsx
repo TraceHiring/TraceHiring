@@ -15,7 +15,8 @@ import type {
 } from '@trace/shared/contracts/candidate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiFailure, ApiResult, CandidateApi, Served } from '../api';
-import { attachWaitMs, retryAfterMs } from '../attach';
+import { attachWaitMs } from '../attach';
+import { retryAfterMs } from '../buffer/retry-after';
 import { COPY } from '../copy';
 import {
   buttonByText,
