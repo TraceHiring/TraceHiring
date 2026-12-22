@@ -17,6 +17,7 @@ import {
   buttonByText,
   click,
   h1Text,
+  loadedBy,
   mockFetch,
   mount,
   typeInto,
@@ -148,6 +149,7 @@ let pages: Mounted[];
 /** Loads the page as a browser does; without a link it is a reload. */
 const load = async (link: string | null = null): Promise<HTMLElement> => {
   history.replaceState(null, '', link === null ? '/i' : `/i#${link}`);
+  loadedBy(link === null ? 'reload' : 'navigate');
   const boot: Boot = { ...readBoot(), origin: ORIGIN };
   const page = await mount(
     <StrictMode>

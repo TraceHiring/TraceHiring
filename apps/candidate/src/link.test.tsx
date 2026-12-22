@@ -12,6 +12,7 @@ import {
   click,
   deferred,
   h1Text,
+  loadedBy,
   mockFetch,
   mount,
   settle,
@@ -32,6 +33,7 @@ import {
 } from './fixtures.test-helpers';
 import { driveResolve, scheduled } from './schedule/fixtures.test-helpers';
 import { fakeDeps, fakeDevice, type FakeDevice } from './session-fakes.test-helpers';
+import type { SessionDeps } from './session-deps';
 import { saveSession, SESSION_KEY } from './session-store';
 
 const ORIGIN = 'https://trace-edge-staging.example-sub.workers.dev';
@@ -41,6 +43,8 @@ const OTHER_TITLE = 'Another synthetic test';
 
 let app: Mounted | undefined;
 let device: FakeDevice;
+/** In the place of the fake recovery, if set. */
+let recovery: SessionDeps['recover'] | undefined;
 let edge: FakeSession;
 let net: ReturnType<typeof mockFetch>;
 
@@ -84,7 +88,7 @@ const openAt = async (
   });
   app = await mount(
     <StrictMode>
-      <App boot={boot} deps={fakeDeps(device)} />
+      <App boot={boot} deps={{ ...fakeDeps(device), ...(recovery && { recover: recovery }) }} />
     </StrictMode>,
   );
   return app.container;
@@ -131,8 +135,10 @@ const resolved = () =>
 
 beforeEach(() => {
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  loadedBy('reload'); // the load that may go on with the stored session, so nothing below passes for want of it
   sessionStorage.clear();
   device = fakeDevice();
+  recovery = undefined;
   edge = createFakeSession();
 });
 afterEach(async () => {
@@ -275,6 +281,10 @@ describe('W2-17: a page opened with a link', { timeout: 20_000 }, () => {
     const sent = net.calls.length;
     await settle(2_500);
     expect(net.calls).toHaveLength(sent);
+    // The browser calls that load a reload: the session of the tab, if it is still there, goes on.
+    await app?.unmount();
+    loadedBy('reload');
+    await inTest(await open(null));
   });
 
   it('a start stores the SHA-256 of its link, never the link; a reload with that link finds the session', async () => {
@@ -289,6 +299,87 @@ describe('W2-17: a page opened with a link', { timeout: 20_000 }, () => {
     const again = await open(LINK_TOKEN);
     await inTest(again);
     expect(resolved()).toEqual([]);
+  });
+});
+
+describe('FX-1, F-M3a-8: a page opened with nothing in its address', { timeout: 20_000 }, () => {
+  const asksForLink = (c: HTMLElement) =>
+    waitFor(() => c.textContent?.includes(COPY.unavailable.noLink), 'the no-link screen');
+
+  it.each(['reload', 'back_forward'] as const)(
+    'goes on with the session of its tab when the browser says "%s"',
+    async (type) => {
+      await store(LINK_TOKEN);
+      loadedBy(type);
+      await inTest(await open(null));
+      expect(attaches()).toBe(1);
+    },
+  );
+
+  it.each(['navigate', 'prerender', undefined] as const)(
+    'opens nothing when it says "%s", nor does the reload after it; the device keeps its store',
+    async (type) => {
+      await store(LINK_TOKEN);
+      loadedBy(type);
+      const c = await open(null);
+      await asksForLink(c);
+      expect(raw()).toBeNull();
+      await app?.unmount();
+      loadedBy('reload');
+      await asksForLink(await open(null));
+      expect(net.calls).toEqual([]);
+      expect(device.log.filter((l) => /^(?:wipe|drop)/.test(l))).toEqual([]);
+    },
+  );
+
+  it('opens nothing in a browser that cannot be asked', async () => {
+    await store(LINK_TOKEN);
+    vi.spyOn(performance, 'getEntriesByType').mockImplementation(() => {
+      throw new TypeError('not there');
+    });
+    await asksForLink(await open(null));
+    expect(raw()).toBeNull();
+  });
+
+  it('a link keeps its own rule, however the page was loaded', async () => {
+    await store(LINK_TOKEN);
+    loadedBy('navigate');
+    await inTest(await open(LINK_TOKEN));
+    expect(resolved()).toEqual([]);
+  });
+
+  it('is asked once: a page that restored its session tries again by itself and goes on', async () => {
+    await store(LINK_TOKEN);
+    edge.net.up = false;
+    const c = await open(null);
+    const again = await waitForButton(c, COPY.error.retry);
+    loadedBy('navigate');
+    edge.net.up = true;
+    await click(again);
+    await inTest(c);
+    expect(raw()).not.toBeNull();
+  });
+
+  it('a page that started its session itself goes on after a network error', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    loadedBy('navigate');
+    const { recover } = fakeDeps(device);
+    let gaveUp = false;
+    recovery = async (d) => {
+      if (gaveUp) return recover(d);
+      gaveUp = true;
+      return { kind: 'end', why: 'network', refused: 0 };
+    };
+    const c = await open(null);
+    await asksForLink(c);
+    await arrive(LINK_TOKEN);
+    await startsWith(c, TITLE);
+    await toRules(c);
+    await pressStart(c);
+    await waitFor(() => gaveUp, 'the network error');
+    expect(raw()).not.toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    await inTest(c);
   });
 });
 

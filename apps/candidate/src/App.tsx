@@ -25,7 +25,7 @@ import {
 import { createApi, isOffline } from './api';
 import styles from './App.module.css';
 import { attachTimed, RECOVER_AGAIN_MS } from './attach';
-import { EMPTY_BOOT, linkHashOf, storedFor, takeLink, type Boot } from './boot';
+import { EMPTY_BOOT, linkHashOf, takeLink, type Boot } from './boot';
 import { heldEdits } from './buffer/recover';
 import type { Attached } from './buffer/types';
 import { COPY } from './copy';
@@ -313,7 +313,7 @@ function Flow({
       clearSession();
       return dispatch({ type: 'unavailable', why: 'invalid' });
     }
-    let stored = storedFor(boot);
+    let stored = loadSession();
     onDamagedNow(stored === null ? 'end' : 'wait');
     if (stored !== null && boot.linkToken !== null) {
       const hash = await hashOfLink();

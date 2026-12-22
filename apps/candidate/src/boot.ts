@@ -4,7 +4,7 @@
 // M3a W2-17 (rule 5): a link that arrives later, in an open page, is taken the same way, and a link is compared with
 // the stored session by its SHA-256.
 import { EDGE_ORIGIN } from './config';
-import { loadSession, type StoredSession } from './session-store';
+import { clearSession, loadSession, type StoredSession } from './session-store';
 
 export interface Boot {
   /** The raw link token, or null. */
@@ -44,22 +44,33 @@ export const takeLink = (): Pick<Boot, 'linkToken' | 'badLink'> => {
   return { linkToken, badLink: linkToken === null };
 };
 
-/**
- * The session a page opened with no trace of a link goes on with. Whether it may is with the founder (F-M3a-8, rule 5);
- * until then it is the one its tab stored, as after a plain reload. Only this function decides it.
- */
-export const sessionOfBarePage = (): StoredSession | null => loadSession();
+/** Whether the browser says that this load is a reload, or "Back" or "Forward". */
+const cameBack = (): boolean => {
+  try {
+    const [load] = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[];
+    return load?.type === 'reload' || load?.type === 'back_forward';
+  } catch {
+    return false;
+  }
+};
 
-/** The stored session this page may look at: with a link, `App` still compares the two (W2-17). */
-export const storedFor = ({ linkToken, badLink }: Pick<Boot, 'linkToken' | 'badLink'>) => {
-  if (badLink) return null;
-  return linkToken === null ? sessionOfBarePage() : loadSession();
+/**
+ * The session a page opened with no trace of a link goes on with (rule 5; founder, F-M3a-8): the one its tab stored, but
+ * only after a reload, "Back" or "Forward". Any other visit may be a link that lost its ending, so the stored session is
+ * forgotten and the reload after it opens nothing either; what the device's encrypted store holds stays. Only this
+ * function decides it, once, at the load: what the page itself starts or restores later is its own.
+ */
+const sessionOfBarePage = (): StoredSession | null => {
+  if (cameBack()) return loadSession();
+  clearSession();
+  return null;
 };
 
 /** Reads and clears the address, and reads the stored session. Call once, outside React. */
 export const readBoot = (): Boot => {
   const link = takeLink();
-  return { ...link, stored: storedFor(link), origin: EDGE_ORIGIN };
+  const bare = link.linkToken === null && !link.badLink;
+  return { ...link, stored: bare ? sessionOfBarePage() : loadSession(), origin: EDGE_ORIGIN };
 };
 
 /**

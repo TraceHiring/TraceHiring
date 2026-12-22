@@ -4,6 +4,7 @@
 //    own first step, whether the page loads again or stays open, and a plain reload after it opens nobody's test;
 //  - rule 5, FX-1: an address that is neither a link nor the app's bare page opens no test, and nor does the reload;
 //    in an open page, before the test, it ends the flow that was open (FX-4);
+//  - rule 5, F-M3a-8: a new visit without a link opens no test, and nor does the reload after it; a real reload goes on;
 //  - W2-17: a page the browser brings back from its memory ("Back") never shows the candidate who used the tab before;
 //  - W2-10, W2-19: a browser that refuses storage loses nothing as long as the page stays open, also over an outage;
 //  - two consents of one candidate at the same moment (a double click) leave one consent.
@@ -145,6 +146,27 @@ test('a damaged link opens no test, nor does the reload, and it ends an open lob
   await expect(ui.heading(NO_LINK_TITLE)).toBeVisible();
   expect(await page.evaluate(() => location.href)).toBe(new URL('/i', candidate).href);
   await expect(ui.button('Email me a code')).toHaveCount(0);
+});
+
+test('without a link only a real reload goes on with the test of the tab (rule 5, F-M3a-8)', async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const { ui, text } = await inTest(page, 'before-visit');
+  await page.reload();
+  await ui.button('Next question').click();
+  await expect.poll(() => shows(page, text)).toBe(true);
+  expect(await storedSession(page)).toBe(true);
+  const attaches = ui.net.attaches.length;
+
+  await page.goto(new URL('/i', env('E2E_CANDIDATE_URL')).href);
+  await expect(ui.heading(NO_LINK_TITLE)).toBeVisible();
+  expect(await shows(page, text)).toBe(false);
+  expect(await storedSession(page)).toBe(false);
+  await page.reload();
+  await expect(ui.heading(NO_LINK_TITLE)).toBeVisible();
+  expect(await shows(page, text)).toBe(false);
+  expect(ui.net.attaches.length).toBe(attaches);
 });
 
 test('a page the browser restores from memory shows nothing of the candidate before (W2-17)', async () => {
