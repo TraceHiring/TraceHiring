@@ -865,12 +865,15 @@ export class SessionCore implements SessionApi {
    * What the passage of time alone does by `now` (both the alarm and the start of every request, §3.2): a paused
    * session past S is suspended; a session that is not paused and past `deadline + 60 s` is auto-submitted (the alarm
    * at `>=`, a request at `>`, as D1); a suspended session's tail window closes after its end, and its debounced tail
-   * mirror is built when due.
+   * mirror is built when due. Both in one step when the alarm never came and the window is over too: nothing is granted
+   * after it, whatever comes first (FX-12).
    */
   #settle(meta: Meta, now: number, alarm: boolean): Meta {
     if (suspended(meta)) return this.#settleSuspended(meta, now);
     const out = settleAt(meta, now, this.#policy(meta), GRACE_MS, alarm);
-    if (out.kind === 'suspend') return this.#suspend(meta, now, out.at);
+    if (out.kind === 'suspend') {
+      return this.#settleSuspended(this.#suspend(meta, now, out.at), now);
+    }
     if (out.kind === 'finalise') return this.#finalise(meta, 'auto_submitted', now);
     return meta;
   }

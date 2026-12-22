@@ -10,6 +10,7 @@ import { verifyChain, verifyEventLines } from '@trace/shared/session-chain';
 import { SessionProgressMessage } from '@trace/shared/contracts/candidate';
 import { describe, expect, it } from 'vitest';
 import { objectText } from './edge.test-helpers.js';
+import { suspendAt, tailWindowEndOf, type Conn } from './session-connectivity.js';
 import { evidenceKeys, MIRROR_GIVE_UP_MS } from './session-core.js';
 import {
   AUTH,
@@ -279,6 +280,94 @@ describe('a suspended session (A-4, §3.4)', () => {
     expect(attached).toMatchObject({ ok: true, kind: 'suspended' });
     expect(attached).not.toHaveProperty('bufferKey');
     // Nothing is left for the alarm but nothing at all.
+    expect(h.alarm.at).toBeNull();
+  });
+});
+
+// FX-12: the alarm normally suspends the session and closes its tail window. If it never fired, whatever comes first
+// does both, so nothing depends on which of them came, or how late.
+describe('the first request after a missed alarm (FX-12)', () => {
+  /** Started, one edit acknowledged, the key posted, then silence with no alarm; `end` is the tail window's end. */
+  const silent = async () => {
+    const h = await coreHarness();
+    const { view } = await startCore(h);
+    await serveCore(h, [WRITTEN]);
+    h.clock.ms += S;
+    await h.core.events(AUTH, {
+      streamId: view.streamId,
+      events: [text(1, WRITTEN, 0, 0, 'a', 5_000)],
+    });
+    await h.core.bufferKey(AUTH, KEY);
+    const s = suspendAt(meta(h).conn as Conn, P);
+    return { h, a: view.streamId, end: tailWindowEndOf(meta(h).conn as Conn, P, s) };
+  };
+  const closed = (h: CoreHarness) => {
+    expect(meta(h).state).toBe('suspended_awaiting_reschedule');
+    expect(h.kv.get<{ tailClosed: boolean }>('meta')?.tailClosed).toBe(true);
+    expect(h.kv.get('bufkey')).toBeUndefined();
+    const kinds = [...h.kv.list<string>({ prefix: 'chain:' })].map(
+      ([, line]) => (JSON.parse(line) as { kind: string }).kind,
+    );
+    expect(kinds.slice(-2)).toEqual(['suspend', 'tail_close']);
+  };
+  const login = (h: CoreHarness) => h.core.start(startInput(h.sha256, { nonce: nonce(2) }));
+
+  it('a login at the last millisecond of the tail window gets its grant and the key', async () => {
+    const { h, end } = await silent();
+    h.clock.ms = end;
+    expect(await login(h)).toMatchObject({ kind: 'suspended', tail: true, bufferKey: KEY });
+    expect(meta(h).conn.tailWindowEnd).toBe(end);
+  });
+
+  it('a login after it gets no grant and no key, one ms or three hours late', async () => {
+    for (const late of [1, 180 * MIN]) {
+      const { h, a, end } = await silent();
+      h.clock.ms = end + late;
+      const out = await login(h);
+      expect(out).toMatchObject({ ok: true, kind: 'suspended', sessionId: SESSION, tail: false });
+      expect(out).not.toHaveProperty('bufferKey');
+      closed(h);
+      expect(h.kv.get('meta')).not.toHaveProperty('tailNonces');
+      expect(
+        await h.core.events(auth(2), {
+          streamId: a,
+          origin: { streamId: a },
+          events: [heartbeat(2, 6_000)],
+        }),
+      ).toEqual({ ok: false, error: 'superseded' });
+    }
+  });
+
+  it('every other first request, and the alarm itself, close the window in the same step', async () => {
+    const firsts: ((h: CoreHarness, a: string) => Promise<unknown>)[] = [
+      (h) => h.core.alarm(),
+      (h) => h.core.item(AUTH, WRITTEN),
+      (h) => h.core.bufferKey(AUTH, KEY),
+      (h, a) => h.core.submit(AUTH, { streamId: a, finalSeq: 1 }),
+      (h, a) =>
+        h.core.events(AUTH, {
+          streamId: a,
+          origin: { streamId: a },
+          events: [heartbeat(2, 6_000)],
+        }),
+    ];
+    for (const first of firsts) {
+      const { h, a, end } = await silent();
+      h.clock.ms = end + 1;
+      await first(h, a);
+      closed(h);
+      expect(h.kv.get(`stream:${a}`)).toMatchObject({ hw: 1 });
+    }
+    const { h, end } = await silent();
+    h.clock.ms = end + 1;
+    const attached = await h.core.attach(AUTH);
+    expect(attached).toMatchObject({ ok: true, kind: 'suspended' });
+    expect(attached).not.toHaveProperty('bufferKey');
+    closed(h);
+    // Both messages go out, and the evidence ends with the closed window.
+    await fireDue(h);
+    expect(h.progress.map((p) => p.kind)).toEqual(['start', 'suspend', 'tail']);
+    expect(JSON.parse(objectText(h.evidence, KEYS.suspend))).toEqual(h.progress.at(-1));
     expect(h.alarm.at).toBeNull();
   });
 });
