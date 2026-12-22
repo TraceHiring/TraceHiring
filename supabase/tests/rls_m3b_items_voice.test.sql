@@ -781,7 +781,7 @@ begin
   return v_r;
 end
 $f$;
-select plan(96);
+select plan(98);
 -- Fixtures: org A pool va (6 voice items, 2 drawn), published; vr = a draft voice bank item written by the recruiter.
 select pg_temp.voicetv('va', pg_temp.id('A'), pg_temp.id('A1'), 6, 2);
 select pg_temp.voicetv('vb', pg_temp.id('B'), pg_temp.id('BW'));
@@ -796,6 +796,19 @@ begin
   return pg_temp.try(pg_temp.wsql('public.item_versions', jsonb_build_object('org_id', pg_temp.id('A'), 'item_id', v_item,
     'format', 'voice', 'stem', '[synthetic] Speak about your day', 'skill_key', 'spoken_english', 'difficulty', 0.5,
     'prep_seconds', 30, 'max_answer_seconds', 90, 'content_sha256', repeat('c', 64)), p_over));
+end
+$f$;
+
+-- reworded(key, item key, pool key): a second approved version of a voice bank item, added to a pool.
+create function pg_temp.reworded(p_key text, p_of text, p_pool text) returns void language plpgsql as $f$
+declare v_id uuid := gen_random_uuid();
+begin
+  insert into public.item_versions (id, org_id, item_id, format, stem, skill_key, difficulty, prep_seconds, max_answer_seconds, content_sha256)
+    values (v_id, pg_temp.id('A'), pg_temp.id(p_of || '_item'), 'voice', '[synthetic] The same question, reworded', 'spoken_english', 0.5, 30, 90, repeat('e', 64));
+  update public.item_versions set status = 'in_review' where id = v_id;
+  update public.item_versions set status = 'approved', approved_by = pg_temp.id('owner') where id = v_id;
+  insert into public.pool_items (org_id, pool_id, item_version_id) values (pg_temp.id('A'), pg_temp.id(p_pool), v_id);
+  insert into pg_temp.ids values (p_key, v_id);
 end
 $f$;
 
@@ -954,19 +967,17 @@ select matches(pg_temp.item('x', 'v2s', 'va', 3, 1, '{"retake_reason": "corrupt"
 select matches(pg_temp.retake('x', 'i1', 'v1', 'va', 3, 1, '{"retake_reason": null}'), '^23514.*session_items_retake_has_reason', 'CHECK: and every retake has one');
 select matches(pg_temp.retake('x', 'i1', 'v1', 'va', 1, 1), '^23505', 'I-M3b-6: not the same item version');
 select matches(pg_temp.retake('x', 'i1', 'v1', 'va', 2, 1), '^23505', 'I-M3b-6: nor one this session already drew');
--- vq: a pool that holds two approved versions of the same bank item (vq_i1 and vq_i4).
+-- vq: a pool with two approved versions of one bank item (vq_i1 and vq_i4), 2 of its 3 questions drawn.
 select pg_temp.op();
-select pg_temp.voicedraft('vq', pg_temp.id('A'), pg_temp.id('A1'), 3, 1);
-insert into pg_temp.ids values ('vq_i4', gen_random_uuid());
-insert into public.item_versions (id, org_id, item_id, format, stem, skill_key, difficulty, prep_seconds, max_answer_seconds, content_sha256) values (pg_temp.id('vq_i4'), pg_temp.id('A'), pg_temp.id('vq_i1_item'), 'voice', '[synthetic] The same question, reworded', 'spoken_english', 0.5, 30, 90, repeat('e', 64));
-update public.item_versions set status = 'in_review' where id = pg_temp.id('vq_i4');
-update public.item_versions set status = 'approved', approved_by = pg_temp.id('owner') where id = pg_temp.id('vq_i4');
-insert into public.pool_items (org_id, pool_id, item_version_id) values (pg_temp.id('A'), pg_temp.id('vq_pool'), pg_temp.id('vq_i4'));
+select pg_temp.voicedraft('vq', pg_temp.id('A'), pg_temp.id('A1'), 3, 2);
+select pg_temp.reworded('vq_i4', 'vq_i1', 'vq_pool');
 select pg_temp.publish('vq');
 select pg_temp.started('q1', 'vq');
 select pg_temp.sins('q1');
-select is(pg_temp.item('q1_i', 'q1', 'vq', 1, 1), 'OK 1', 'fixture: q1 was served version 1 of a bank item');
-select is(pg_temp.retake('x', 'q1_i', 'q1', 'vq', 4, 1), '42501 TRACE_GUARD: a retake asks a new question', 'I-M3b-6: nor another version of the same bank item');
+select is(pg_temp.item('q1_i', 'q1', 'vq', 1, 1) || ' ' || pg_temp.item('q1_j', 'q1', 'vq', 2, 2), 'OK 1 OK 1', 'fixture: q1 was served bank items 1 and 2');
+select is(pg_temp.retake('x', 'q1_i', 'q1', 'vq', 4, 1), '42501 TRACE_GUARD: a retake asks a new question', 'I-M3b-6, W0-16: not another version of the item it replaces');
+select is(pg_temp.retake('x', 'q1_j', 'q1', 'vq', 4, 2), '42501 TRACE_GUARD: a retake asks a new question', 'W0-16: nor another version of any other item of the session');
+select is(pg_temp.retake('q1_r', 'q1_j', 'q1', 'vq', 3, 2), 'OK 1', 'control: a question the session never drew');
 select is(pg_temp.retake('x', 'i1', 'v1', 'va', 3, 2), '42501 TRACE_GUARD: a retake takes the section and position of its first attempt', 'B-18: the same position');
 select is(pg_temp.retake('x', 'i1', 'v1', 'va', 3, 1, '{"served_at": null}'), '42501 TRACE_GUARD: a retake is served after its first attempt', 'B-18: a retake is served');
 select is(pg_temp.retake('x', 'i1', 'v1', 'va', 3, 1, '{"served_at": "2026-10-14 10:00:59+00"}'), '42501 TRACE_GUARD: a retake is served after its first attempt', 'B-18: and not before its first attempt');

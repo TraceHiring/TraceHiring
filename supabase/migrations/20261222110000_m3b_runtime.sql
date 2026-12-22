@@ -1983,10 +1983,9 @@ declare
   v_attempt smallint;
   v_served timestamptz;
   v_format public.section_format;
-  v_item uuid;
 begin
-  select o.section_id, o.position, o.attempt, o.served_at, i.format, i.item_id
-    into v_section, v_position, v_attempt, v_served, v_format, v_item
+  select o.section_id, o.position, o.attempt, o.served_at, i.format
+    into v_section, v_position, v_attempt, v_served, v_format
   from public.session_items as o
   join public.item_versions as i on i.org_id = o.org_id and i.id = o.item_version_id
   where o.org_id = new.org_id and o.id = new.retake_of and o.session_id = new.session_id;
@@ -2002,9 +2001,14 @@ begin
   if v_served is null or new.served_at is null or new.served_at < v_served then
     raise exception 'TRACE_GUARD: a retake is served after its first attempt' using errcode = '42501';
   end if;
-  -- Another version of the same bank item would be the same question.
-  if v_item is not distinct from (
-    select i.item_id from public.item_versions as i where i.org_id = new.org_id and i.id = new.item_version_id
+  -- W0-16: another version of a bank item this session already drew, served or not, is no new question. session_items_guard
+  -- holds the session row, so no concurrent insert can add one unseen.
+  if exists (
+    select 1
+    from public.item_versions as n
+    join public.item_versions as u on u.org_id = n.org_id and u.item_id = n.item_id
+    join public.session_items as si on si.org_id = u.org_id and si.item_version_id = u.id
+    where n.org_id = new.org_id and n.id = new.item_version_id and si.session_id = new.session_id and si.id <> new.id
   ) then
     raise exception 'TRACE_GUARD: a retake asks a new question' using errcode = '42501';
   end if;
