@@ -265,6 +265,132 @@ describe('the pause', () => {
   );
 });
 
+describe('W2-19: honest wording', () => {
+  /** An outage of `ms` that the edge gives back. */
+  const outage = async (ms: number) => {
+    edge.net.up = false;
+    await tick(ms);
+    edge.net.up = true;
+    await tick(20 * SEC);
+    expect(status()).toMatch(/^Your time was paused for|^Back online/);
+  };
+
+  it('"your time is paused" goes once the outage has outlasted the credit', async () => {
+    await start({ durationMs: 90 * MIN });
+    await tick(3 * SEC);
+    await outage(20 * MIN);
+    const left = 30 * 60 - edge.creditedSeconds();
+    expect(left).toBeGreaterThan(8 * 60);
+    edge.net.up = false;
+    await untilAfterAck(left * SEC - 5 * SEC);
+    expect(status()).toBe(`${COPY.test.paused} ${COPY.test.savedHere}`);
+    await tick(10 * SEC);
+    expect(status()).toBe('Connection lost. Your answers are saved on this device.');
+    await act(async () => device.setStatus('off'));
+    expect(status()).toBe('Connection lost.');
+  });
+
+  it('it is never shown when no resume is left', async () => {
+    await start({ durationMs: 90 * MIN });
+    await tick(3 * SEC);
+    for (let k = 0; k < 3; k += 1) await outage(4 * MIN);
+    edge.net.up = false;
+    await untilAfterAck(121 * SEC);
+    expect(box() ?? radios().length).toBe(0);
+    expect(status()).toBe(`${COPY.test.connectionLost} ${COPY.test.savedHere}`);
+  });
+
+  it('the credit an ack reports counts, not only the one of the view', async () => {
+    await start({ durationMs: 90 * MIN });
+    const { events } = edge.api;
+    edge.api.events = async (...args) => {
+      const res = await events(...args);
+      if (!res.ok) return res;
+      const connectivity = { creditedSeconds: 1_790, creditedResumes: 1 };
+      return { ok: true, value: { ...res.value, connectivity } };
+    };
+    await tick(3 * SEC);
+    edge.net.up = false;
+    await untilAfterAck(121 * SEC);
+    expect(status()).toBe(`${COPY.test.connectionLost} ${COPY.test.savedHere}`);
+  });
+
+  it.each(['waiting', 'off', 'full', 'saving'] as const)(
+    'offline before the pause, with the device %s',
+    async (state) => {
+      await start();
+      await tick(3 * SEC);
+      await act(async () => device.setStatus(state));
+      edge.net.up = false;
+      await tick(30 * SEC);
+      const kept = state === 'saving';
+      expect(status()).toBe(kept ? COPY.test.offline : COPY.test.offlineNotSaving);
+      // The same promise in the submit's own error.
+      await press(COPY.test.submit);
+      await press(COPY.test.confirm);
+      await tick(15 * SEC);
+      const alert = c.querySelector('[role="alert"]')?.textContent ?? '';
+      expect(alert).toContain('is not submitted yet');
+      expect(alert.includes('kept on this device')).toBe(kept);
+    },
+  );
+});
+
+describe('keyboard focus around the pause', () => {
+  const heading = () => c.querySelector('h2');
+  const cut = async () => {
+    await tick(3 * SEC);
+    edge.net.up = false;
+    await untilAfterAck(121 * SEC);
+  };
+  const back = async () => {
+    edge.net.up = true;
+    await tick(20 * SEC);
+  };
+
+  it('goes from the answer to the question heading, and back to the same place in the answer', async () => {
+    await start();
+    await toWritten();
+    await type('some words');
+    box()?.focus();
+    box()?.setSelectionRange(4, 6);
+    await cut();
+    expect(box()).toBeNull();
+    expect(document.activeElement).toBe(heading());
+    await back();
+    expect(box()).not.toBeNull();
+    expect(document.activeElement).toBe(box());
+    expect([box()?.selectionStart, box()?.selectionEnd]).toEqual([4, 6]);
+  });
+
+  it('goes back to the same choice', async () => {
+    await start();
+    const option = () => c.querySelector<HTMLInputElement>('input[value="b"]');
+    option()?.focus();
+    await cut();
+    expect(document.activeElement).toBe(heading());
+    await back();
+    expect(document.activeElement).toBe(option());
+  });
+
+  it('is left alone when it was elsewhere, before or meanwhile', async () => {
+    await start();
+    await toWritten();
+    const h1 = c.querySelector('h1');
+    h1?.focus();
+    await cut();
+    expect(document.activeElement).toBe(h1);
+    await back();
+    expect(document.activeElement).toBe(h1);
+    box()?.focus();
+    await cut();
+    expect(document.activeElement).toBe(heading());
+    h1?.focus(); // the candidate goes to read the clock
+    await back();
+    expect(document.activeElement).toBe(h1);
+  });
+});
+
 describe('after the pause', () => {
   it('20 min offline: attach, carry, attach, then the item is back and typing goes on (AT-M3a-01)', async () => {
     await start();
@@ -928,6 +1054,26 @@ describe('sections (v2)', () => {
     expect(edge.choices.get(1)).toBe('b');
     expect(edge.creditedSeconds()).toBeGreaterThan(120);
     expect(status()).toMatch(/^Your time was paused for \d min$/);
+  });
+
+  it('W2-20: a transition whose attach fits no contract recovers by itself, with the finish in it', async () => {
+    await start(timed(30 * MIN));
+    await tick(3 * SEC);
+    await choose('b');
+    const { attach } = edge.api;
+    let count = 0;
+    edge.api.attach = async (token) => {
+      count += 1;
+      return count === 1 ? { ok: false, code: 'unexpected', status: 200 } : attach(token);
+    };
+    await press(COPY.test.finishSection);
+    await press(COPY.test.finishConfirm);
+    await tick(5 * SEC);
+    expect(ends).toEqual([]);
+    expect(count).toBe(2);
+    expect(edge.openSection()).toBe(1);
+    expect(edge.choices.get(1)).toBe('b');
+    expect(box()?.disabled).toBe(false);
   });
 
   it('a transition that finds the session suspended ends on hold, not with an error', async () => {

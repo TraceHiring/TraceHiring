@@ -683,7 +683,6 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
       [fail('not_eligible', 403), 'invalid'],
       [fail('bad_request', 400), 'invalid'],
       [fail('closed', 410), 'invalid'],
-      [fail('unexpected', 500), 'network'],
     ] as const) {
       ends = [];
       const fake = fakeApi(viewV2At(Date.now()));
@@ -697,6 +696,17 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
       await app?.unmount();
       app = undefined;
     }
+  });
+
+  it('W2-20: an attach that fits no contract goes through recovery, not to an error screen', async () => {
+    const fake = fakeApi(viewV2At(Date.now()));
+    fake.item.mockImplementationOnce(async () => fail('section_closed', 410));
+    fake.attach.mockImplementationOnce(async () => fail('unexpected', 500));
+    fake.state.next.push(afterFirstCloses());
+    const container = await render(fake.state.view, fake);
+    await textarea(container);
+    expect(fake.attach).toHaveBeenCalledTimes(2);
+    expect(ends).toEqual([]);
   });
 
   it('R5-68 g: an attach 429 waits for its Retry-After, a 503 backs off, then the screen continues', async () => {

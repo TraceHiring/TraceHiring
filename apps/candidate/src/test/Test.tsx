@@ -14,7 +14,7 @@
 // runs, after a pause or once the edge retired the stream or suspended the session. Recovery carries this page's
 // unacknowledged events and gives a new view; then the same page goes on, with a submit the candidate had confirmed.
 import type { Receipt } from '@trace/shared/contracts/candidate';
-import { CONNECTIVITY_POLICY_V1 } from '@trace/shared/connectivity-policy';
+import { CONNECTIVITY_POLICY_V1 as POLICY } from '@trace/shared/connectivity-policy';
 import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   creditedSecondsOf,
@@ -59,7 +59,7 @@ const SECTION_DEADLINE_SLACK_MS = 250;
 /** Item GETs per position after a 409 `out_of_order` (each after a successful flush). */
 const ITEM_TRIES = 3;
 /** The pause starts this long after the newest acknowledged event (A-6). */
-const PAUSE_MS = CONNECTIVITY_POLICY_V1.pauseAfterSeconds * 1_000;
+const PAUSE_MS = POLICY.pauseAfterSeconds * 1_000;
 
 export type TestEnd = 'superseded' | 'invalid' | 'network';
 
@@ -86,9 +86,45 @@ interface Props {
 interface Halt {
   kind: 'paused' | 'recovering';
   standsAtMs: number;
+  /** Paused: the edge can still give this outage back. Then only is it true that the time is paused (W2-19). */
+  creditable?: boolean;
   /** An attach answered meanwhile: the test's clock shows the time from its deadline again, but nothing expires. */
   runs?: boolean;
 }
+
+/** What was given back so far, and the most that can be (M3a §5). */
+interface Credit {
+  seconds: number;
+  resumes: number;
+  maxSeconds: number;
+  maxResumes: number;
+}
+const creditOf = ({ connectivity: c }: AnyView): Credit => ({
+  seconds: c?.creditedSeconds ?? 0,
+  resumes: c?.creditedResumes ?? 0,
+  maxSeconds: c?.creditMaxSeconds ?? POLICY.creditMaxSeconds,
+  maxResumes: c?.resumesMax ?? POLICY.resumesMax,
+});
+
+/** Where the keyboard focus was in the question when the pause took it away. */
+interface FocusPlace {
+  position: number | null;
+  /** Among the question's fields and buttons, in document order. */
+  index: number;
+  tag: string;
+  selection: [number, number] | null;
+}
+const fieldsOf = (item: HTMLElement | null) => [
+  ...(item?.querySelectorAll<HTMLElement>('textarea, input, button') ?? []),
+];
+const focusPlaceIn = (item: HTMLElement | null, position: number | null): FocusPlace | null => {
+  const el = document.activeElement;
+  const index = fieldsOf(item).findIndex((field) => field === el);
+  if (el === null || index < 0) return null;
+  const selection: FocusPlace['selection'] =
+    el instanceof HTMLTextAreaElement ? [el.selectionStart, el.selectionEnd] : null;
+  return { position, index, tag: el.tagName, selection };
+};
 
 type Phase = 'working' | 'confirm' | 'submitting' | 'timeup';
 
@@ -173,6 +209,11 @@ export function Test({
   const contact = useRef<{ mono: number; pausesAtMs: number } | null>(null);
   const pauseTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const credited = useRef(creditedSecondsOf(initialView));
+  /** From the newest view or ack. */
+  const credit = useRef(creditOf(initialView));
+  const itemRef = useRef<HTMLDivElement>(null);
+  const questionRef = useRef<HTMLHeadingElement>(null);
+  const focusBack = useRef<FocusPlace | null>(null);
 
   /** The stream that takes new events, or null between two streams. */
   const outboxRef = useRef<Outbox | null>(null);
@@ -222,6 +263,9 @@ export function Test({
   };
 
   const haltNow = (next: Halt | null) => {
+    if (haltRef.current === null && next !== null) {
+      focusBack.current = focusPlaceIn(itemRef.current, currentRef.current);
+    }
     haltRef.current = next;
     setHalt(next);
   };
@@ -246,7 +290,17 @@ export function Test({
     if (done.current || c === null || performance.now() <= c.mono + PAUSE_MS) return false;
     if (c.pausesAtMs >= clockRef.current.deadlineAtMs) return false;
     log.info('candidate.paused');
-    haltNow({ kind: 'paused', standsAtMs: c.pausesAtMs });
+    const { seconds, resumes, maxSeconds, maxResumes } = credit.current;
+    const left =
+      resumes < maxResumes ? c.mono + (maxSeconds - seconds) * 1_000 - performance.now() : 0;
+    haltNow({ kind: 'paused', standsAtMs: c.pausesAtMs, creditable: left > 0 });
+    clearTimeout(pauseTimer.current);
+    if (left > 0) {
+      pauseTimer.current = setTimeout(() => {
+        const now = haltRef.current;
+        if (now?.kind === 'paused') haltNow({ ...now, creditable: false });
+      }, left);
+    }
     return true;
   };
 
@@ -379,6 +433,8 @@ export function Test({
     const next = { deadlineAtMs: info.deadlineAtMs, offsetMs: info.offsetMs };
     clockRef.current = next;
     setClock(next);
+    const { creditedSeconds, creditedResumes } = info.connectivity;
+    credit.current = { ...credit.current, seconds: creditedSeconds, resumes: creditedResumes };
     // The first answer after a pause: the page goes on only through recovery (§7).
     if (haltRef.current?.kind === 'paused') return void startRecovery(null);
     const mono = contact.current?.mono ?? -Infinity;
@@ -410,6 +466,7 @@ export function Test({
     haltNow(null);
     const given = creditedSecondsOf(next) - credited.current;
     credited.current = creditedSecondsOf(next);
+    credit.current = creditOf(next);
     if (given > 0) setStatus(COPY.test.pausedFor(Math.max(1, Math.round(given / 60))));
     else
       setStatus((line) => (wasHalted || line === COPY.test.offline ? COPY.test.backOnline : line));
@@ -434,6 +491,7 @@ export function Test({
     hold: () => {
       handsOver.current = 'held';
     },
+    lost: () => void startRecovery(null),
     end: (why) => onEnd(why),
   });
 
@@ -513,6 +571,25 @@ export function Test({
     pasteAllowedRef.current =
       v2 && section?.state === 'open' && section.pasteRule === 'allowed_logged';
   }, [current, v2, section]);
+
+  // The pause takes the question out of the page. Keyboard focus that was in it waits on the question's heading, and goes
+  // back to the same field afterwards, unless the candidate moved it meanwhile.
+  const isHalted = halt !== null;
+  useEffect(() => {
+    const place = focusBack.current;
+    if (place === null) return;
+    const heading = questionRef.current;
+    if (isHalted) return heading?.focus();
+    focusBack.current = null;
+    const active = document.activeElement;
+    if (active !== null && active !== heading && active !== document.body) return;
+    const field = fieldsOf(itemRef.current)[place.index];
+    if (place.position !== currentRef.current || field?.tagName !== place.tag) return;
+    field.focus();
+    if (field instanceof HTMLTextAreaElement && place.selection !== null) {
+      field.setSelectionRange(...place.selection);
+    }
+  }, [isHalted]);
 
   const sectionEnded = useEffectEvent((sectionId: string) => {
     if (!halted()) closeHere(sectionId); // W2-11: no section closes while the test is paused
@@ -728,8 +805,9 @@ export function Test({
     }
   };
 
-  const pausedLine =
-    saving === 'saving' ? `${COPY.test.paused} ${COPY.test.savedHere}` : COPY.test.paused;
+  // W2-10, W2-19: each line promises only what is true now.
+  const lostLine = halt?.creditable === true ? COPY.test.paused : COPY.test.connectionLost;
+  const pausedLine = saving === 'saving' ? `${lostLine} ${COPY.test.savedHere}` : lostLine;
   const statusLine =
     halt?.kind === 'paused'
       ? pausedLine
@@ -741,7 +819,13 @@ export function Test({
             ? COPY.test.submitting
             : moving
               ? COPY.test.moving
-              : status;
+              : status === COPY.test.offline && saving !== 'saving'
+                ? COPY.test.offlineNotSaving
+                : status;
+  const errorLine =
+    error === COPY.test.submitOffline && saving !== 'saving'
+      ? COPY.test.submitOfflineNotSaving
+      : error;
   /** W2-10: nothing newer than what the edge has is safe on this device. */
   const notSaving =
     saving === 'off' ||
@@ -764,7 +848,7 @@ export function Test({
       <Status message={statusLine} />
       <Status message={notSaving ? COPY.test.keepOpen : ''} />
       <Status message={notRestored ? COPY.test.notRestored : ''} />
-      <ErrorSummary message={error} />
+      <ErrorSummary message={errorLine} />
       {!fullscreen && typeof document.documentElement.requestFullscreen === 'function' ? (
         <div className={ui.actions}>
           <button type="button" className={ui.secondary} onClick={backToFullscreen}>
@@ -816,8 +900,10 @@ export function Test({
         </ol>
       </nav>
 
-      <div className={styles.item}>
-        <h2 className={ui.h2}>{COPY.test.question(index + 1, positions.length)}</h2>
+      <div className={styles.item} ref={itemRef}>
+        <h2 className={ui.h2} ref={questionRef} tabIndex={-1}>
+          {COPY.test.question(index + 1, positions.length)}
+        </h2>
         {halt === null ? (
           <ItemPane
             api={api}

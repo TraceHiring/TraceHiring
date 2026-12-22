@@ -9,10 +9,10 @@
 //     a signal (R5-68 b, SR-4): the outbox hands its unsent signals and `section.finish` over, each with the moment it
 //     was raised, and the screen sends them first on the new stream.
 //   - Only an attach that fails for the network, a 503 or a 429 is retried (1, 2, 4, 8, then every 10 s; Retry-After
-//     wins, at most 60 s). Any other answer goes once to the screen D1 shows for it (R5-68 g): `superseded` to "open in another
-//     window", an answer that fits no contract to the network error, every other code to "can no longer be used here"
-//     (D1 forgets a stored session the edge refuses and sends the candidate back to the link). A finished session
-//     shows its receipt.
+//     wins, 1 to 60 s). An answer that fits no contract goes through recovery, like a lost connection (M3a W2-20). Any
+//     other answer goes once to the screen D1 shows for it (R5-68 g): `superseded` to "open in another window", every
+//     other code to "can no longer be used here" (D1 forgets a stored session the edge refuses and sends the candidate
+//     back to the link). A finished session shows its receipt.
 //   - It never runs twice at once, and never after the test began submitting (a submit on the old stream would
 //     race the attach).
 // M3a (W2-8, W2-11): the screen reads the attach answer itself, since the session may be suspended by then. `cancel` ends
@@ -37,7 +37,9 @@ export interface TransitionDeps {
   attached(answer: Attached): void;
   /** Events the stopped stream (`streamId`) handed over, to send first on the next one (R5-68 b). */
   hold(events: Held[], streamId: string): void;
-  end(why: 'superseded' | 'invalid' | 'network'): void;
+  /** The attach answered nothing usable: recovery goes on from here (W2-20). */
+  lost(): void;
+  end(why: 'superseded' | 'invalid'): void;
 }
 
 export const useSectionTransition = (deps: TransitionDeps) => {
@@ -71,8 +73,9 @@ export const useSectionTransition = (deps: TransitionDeps) => {
       const now = depsRef.current;
       if (res.ok) return now.attached(res.value);
       if (res.code === 'superseded') return now.end('superseded');
+      if (res.code === 'unexpected') return now.lost();
       const retried = res.code === 'network' || res.status === 503 || res.status === 429;
-      if (!retried) return now.end(res.code === 'unexpected' ? 'network' : 'invalid');
+      if (!retried) return now.end('invalid');
       await sleep(attachWaitMs(res, failures));
     }
   };

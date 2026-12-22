@@ -211,8 +211,14 @@ export const COPY = {
     offline: OFFLINE_MESSAGE,
     /** M3a §7, W2-10: this device cannot store the latest answers. */
     keepOpen: 'Keep this page open',
-    /** M3a §7: the outage pause. The second sentence only while the device really is saving (W2-10). */
+    /** W2-19: the same while this device is not saving. */
+    offlineNotSaving: 'Offline: keep this page open so your answers can be sent.',
+    /**
+     * M3a §7: the outage pause. `paused` only while the outage can still be given back, else `connectionLost` (W2-19);
+     * `savedHere` after either only while the device really is saving (W2-10).
+     */
     paused: 'Connection lost. Your time is paused.',
+    connectionLost: 'Connection lost.',
     savedHere: 'Your answers are saved on this device.',
     reconnecting: 'Reconnecting and saving your answers…',
     /** W2-15: an answer edit this device held is not in the answers shown. */
@@ -228,6 +234,9 @@ export const COPY = {
     timeUp: 'Time is up. Your answers are being submitted.',
     submitOffline:
       'We could not reach the test service, so your test is not submitted yet. Your answers are kept on this device. Check your connection and try again.',
+    /** W2-19: the same while this device is not saving. */
+    submitOfflineNotSaving:
+      'We could not reach the test service, so your test is not submitted yet. Keep this page open, check your connection and try again.',
     fullscreen: 'Return to full screen',
 
     // M1 sections (R5-9, R5-20, R5-24, R5-59 e, R5-66). Neutral: a closed section is a matter of time or choice.

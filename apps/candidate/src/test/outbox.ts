@@ -77,6 +77,8 @@ export interface AckInfo {
   /** `serverNow − midpoint(send, receive)`: add to Date.now() to read the server clock. */
   offsetMs: number;
   state: SessionState;
+  /** M3a §5: what the edge gave back so far. */
+  connectivity: { creditedSeconds: number; creditedResumes: number };
   /** Monotonic time the newest event acknowledged on this stream was raised (A-6 `tMaxAcked`); null before one. */
   ackedMono: number | null;
 }
@@ -519,6 +521,7 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
         deadlineAtMs: Date.parse(res.value.deadlineAt),
         offsetMs: Math.round(serverNowMs - (sentAt + receivedAt) / 2),
         state: res.value.state,
+        connectivity: res.value.connectivity,
         ackedMono,
       });
       settleWaiters(null);

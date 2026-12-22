@@ -27,7 +27,7 @@ const setup = async () => {
     handOver: () => handOver.promise,
   } as unknown as Outbox;
   const attach = vi.fn(async () => ({ ok: true, value: { view: viewAt(Date.now()) } }) as const);
-  const calls = { attached: vi.fn(), hold: vi.fn(), end: vi.fn() };
+  const calls = { attached: vi.fn(), hold: vi.fn(), lost: vi.fn(), end: vi.fn() };
   const out: { hook?: ReturnType<typeof useSectionTransition> } = {};
   const report = (hook: ReturnType<typeof useSectionTransition>) => {
     out.hook = hook;

@@ -20,6 +20,12 @@ describe('M3a copy', () => {
     expect(`${COPY.test.paused} ${COPY.test.savedHere}`).toBe(
       'Connection lost. Your time is paused. Your answers are saved on this device.',
     );
+    expect(`${COPY.test.connectionLost} ${COPY.test.savedHere}`).toBe(
+      'Connection lost. Your answers are saved on this device.',
+    );
+    expect(COPY.test.offlineNotSaving).toBe(
+      'Offline: keep this page open so your answers can be sent.',
+    );
     expect(COPY.test.pausedFor(20)).toBe('Your time was paused for 20 min');
     expect(COPY.test.keepOpen).toBe('Keep this page open');
     expect(COPY.suspended.body).toBe(
