@@ -239,6 +239,196 @@ end
 $$;
 revoke execute on function private.sessions_guard() from public, anon, authenticated, service_role;
 
+-- ===== 3. Media: voice audio, hidden from every org role until M6 (B-38, DB-10) =====
+-- media_objects_guard (from 20261014094801:706-735): the key of a voice answer is built from its session item.
+create or replace function private.media_objects_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+-- m3b:media_objects_guard
+declare
+  v_ws uuid;
+  v_test uuid;
+  v_key text;
+begin
+  if tg_op = 'UPDATE' then
+    raise exception 'TRACE_GUARD: media objects are insert-only' using errcode = '42501';
+  end if;
+  if current_setting('role') is distinct from 'trace_worker' then
+    raise exception 'TRACE_GUARD: media objects are written by the mirror only' using errcode = '42501';
+  end if;
+  select s.workspace_id, s.test_id into v_ws, v_test
+  from public.sessions as s where s.org_id = new.org_id and s.id = new.session_id;
+  if not found then
+    raise exception 'TRACE_GUARD: session not found' using errcode = '23503';
+  end if;
+  if new.kind = 'voice_answer_audio' then
+    -- The item row names the attempt, so the key does too; only an item that was served and asks for speech has audio. A
+    -- type outside the allow-list has no extension, so its key never matches.
+    select 'media/' || new.org_id::text || '/' || new.session_id::text || '/voice/' || si.section_id::text || '-'
+        || si.position::text || '-' || si.attempt::text || case new.mime
+          when 'audio/webm;codecs=opus' then '.webm'
+          when 'audio/ogg;codecs=opus' then '.ogg'
+          when 'audio/mp4;codecs=mp4a.40.2' then '.m4a'
+          when 'audio/mp4' then '.m4a'
+        end
+      into v_key
+    from public.session_items as si
+    join public.item_versions as i on i.org_id = si.org_id and i.id = si.item_version_id
+    where si.org_id = new.org_id and si.id = new.session_item_id and si.session_id = new.session_id
+      and si.served_at is not null and i.format = 'voice';
+    if not found then
+      raise exception 'TRACE_GUARD: served voice item not found' using errcode = '23503';
+    end if;
+  else
+    v_key := 'media/' || new.org_id::text || '/' || new.session_id::text || '/start_photo.jpg';
+  end if;
+  if new.r2_key is distinct from v_key then
+    raise exception 'TRACE_GUARD: the media key does not match its org, session and kind' using errcode = '42501';
+  end if;
+  new.workspace_id := v_ws;
+  new.test_id := v_test;
+  return new;
+end
+$$;
+revoke execute on function private.media_objects_guard() from public, anon, authenticated, service_role;
+
+-- Only an api filter would keep voice rows out otherwise.
+alter policy media_objects_select_staff on public.media_objects
+  using (kind = 'start_photo'
+    and workspace_id = any ((select private.my_workspace_ids('{org_owner,admin,recruiter}'))::uuid[]));
+alter policy media_objects_select_reviewer on public.media_objects
+  using (kind = 'start_photo' and test_id = any ((select private.my_assigned_test_ids('{reviewer}'))::uuid[]));
+
+-- The three media functions (from 20261014175327): the check, and each grant's own read of the row. A voice row is refused
+-- with the message of every other refusal, so the api learns nothing about it.
+create or replace function private.media_viewer_check(p_media_id uuid, p_viewer uuid, p_aal text, p_amr text[])
+returns public.org_role[]
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+-- m3b:media_viewer_check
+declare
+  v_roles public.org_role[];
+begin
+  select m.roles into v_roles
+  from public.media_objects as mo
+  join public.orgs as o on o.id = mo.org_id
+  join public.memberships as m on m.org_id = mo.org_id
+  join public.assignments as a
+    on a.org_id = mo.org_id and a.membership_id = m.id and a.test_id = mo.test_id
+  where mo.id = p_media_id
+    and mo.org_id = private.api_org_id()
+    -- B-38: no org role hears a voice answer before M6.
+    and mo.kind = 'start_photo'
+    and p_viewer is not null
+    and m.user_id = p_viewer
+    and m.status = 'active'
+    and o.status = 'active'
+    and (m.workspace_id is null or m.workspace_id = mo.workspace_id)
+    and a.as_role = any (m.roles)
+    and private.membership_counts_for(p_viewer, m.roles, p_aal, p_amr);
+  if not found then
+    raise exception 'TRACE_GUARD: media access denied' using errcode = '42501';
+  end if;
+  return v_roles;
+end
+$$;
+revoke execute on function private.media_viewer_check(uuid, uuid, text, text[])
+  from public, anon, authenticated, service_role;
+create or replace function private.media_link_grant(p_media_id uuid, p_viewer uuid, p_aal text, p_amr text[], p_link_id uuid)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+-- m3b:media_link_grant
+declare
+  v_roles public.org_role[];
+  v_org uuid;
+  v_ws uuid;
+  v_session uuid;
+begin
+  if p_link_id is null then
+    raise exception 'TRACE_GUARD: media access denied' using errcode = '42501';
+  end if;
+  v_roles := private.media_viewer_check(p_media_id, p_viewer, p_aal, p_amr);
+  select mo.org_id, mo.workspace_id, mo.session_id into v_org, v_ws, v_session
+  from public.media_objects as mo where mo.id = p_media_id and mo.kind = 'start_photo';
+  if not found then
+    raise exception 'TRACE_GUARD: media access denied' using errcode = '42501';
+  end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('media_link:' || p_link_id::text, 0));
+  if exists (
+    select 1 from public.audit_log as l
+    where l.org_id = v_org and l.occurred_at >= now() - interval '330 seconds'
+      and l.action in ('media.link_issued', 'media.view') and l.details ->> 'link_id' = p_link_id::text
+  ) then
+    raise exception 'TRACE_GUARD: media access denied' using errcode = '42501';
+  end if;
+  perform private.audit(
+    v_org, 'media.link_issued', 'media_objects', p_media_id,
+    jsonb_build_object('media_id', p_media_id, 'session_id', v_session, 'link_id', p_link_id, 'ttl_seconds', 300),
+    p_workspace_id => v_ws, p_actor_kind => 'org_user', p_actor_user_id => p_viewer, p_actor_roles => v_roles
+  );
+  return v_session;
+end
+$$;
+revoke execute on function private.media_link_grant(uuid, uuid, text, text[], uuid)
+  from public, anon, authenticated, service_role;
+grant execute on function private.media_link_grant(uuid, uuid, text, text[], uuid) to trace_api;
+create or replace function private.media_view_grant(p_media_id uuid, p_viewer uuid, p_aal text, p_amr text[], p_link_id uuid)
+returns text
+language plpgsql
+security definer
+set search_path = ''
+as $$
+-- m3b:media_view_grant
+declare
+  v_roles public.org_role[];
+  v_org uuid;
+  v_ws uuid;
+  v_session uuid;
+  v_key text;
+begin
+  if p_link_id is null then
+    raise exception 'TRACE_GUARD: media access denied' using errcode = '42501';
+  end if;
+  v_roles := private.media_viewer_check(p_media_id, p_viewer, p_aal, p_amr);
+  select mo.org_id, mo.workspace_id, mo.session_id, mo.r2_key into v_org, v_ws, v_session, v_key
+  from public.media_objects as mo where mo.id = p_media_id and mo.kind = 'start_photo';
+  if not found then
+    raise exception 'TRACE_GUARD: media access denied' using errcode = '42501';
+  end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('media_link:' || p_link_id::text, 0));
+  if not exists (
+    select 1 from public.audit_log as l
+    where l.org_id = v_org and l.occurred_at >= now() - interval '330 seconds'
+      and l.action = 'media.link_issued' and l.object_id = p_media_id and l.actor_user_id = p_viewer
+      and l.details ->> 'link_id' = p_link_id::text
+  ) or exists (
+    select 1 from public.audit_log as l
+    where l.org_id = v_org and l.occurred_at >= now() - interval '330 seconds'
+      and l.action = 'media.view' and l.details ->> 'link_id' = p_link_id::text
+  ) then
+    raise exception 'TRACE_GUARD: media access denied' using errcode = '42501';
+  end if;
+  perform private.audit(
+    v_org, 'media.view', 'media_objects', p_media_id,
+    jsonb_build_object('media_id', p_media_id, 'session_id', v_session, 'link_id', p_link_id),
+    p_workspace_id => v_ws, p_actor_kind => 'org_user', p_actor_user_id => p_viewer, p_actor_roles => v_roles
+  );
+  return v_key;
+end
+$$;
+revoke execute on function private.media_view_grant(uuid, uuid, text, text[], uuid)
+  from public, anon, authenticated, service_role;
+grant execute on function private.media_view_grant(uuid, uuid, text, text[], uuid) to trace_api;
+
 -- ===== 4. Voice items in the bank (B-15, B-41, DB-16) =====
 do $$
 declare
