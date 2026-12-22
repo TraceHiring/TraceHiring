@@ -219,7 +219,7 @@ Linear is not connected, so the changes are listed here for the lead to apply (A
 | Condition | State |
 | --- | --- |
 | 1. M2-REV-1 to -9 fixed and re-reviewed | Met: M2 FIX, commits per finding in the `M2.md` addendum; confirming Opus re-reviews A PASS, B PASS WITH FINDINGS (Lows), C PASS, D PASS WITH FINDINGS (Lows) |
-| 2. D1 and M1 CLOSE merged, `main` merged into `m2/integration`, migrations settled, full verify, Linux CI | D1 closed (`dcf2ac6`); migrations settled by R6-12; M1 CLOSE, verify and CI: see the record at the end |
+| 2. D1 and M1 CLOSE merged, `main` merged into `m2/integration`, migrations settled, full verify, Linux CI | Met for the merges: D1 closed (`dcf2ac6`), M1 closed (`006421f`, `m1-reviewed`), `main` merged in; migrations settled by R6-12. Verify and CI: the gates record at the end |
 | 3. Founder go-ahead | Asked in chat with the PR and the commit |
 | Every open Medium has an owner | M2-FIX-N2 (a deadline extension times out between 10,000 and 20,000 live invitations) and DB-H-6 (load-sim event race) → **M8** |
 
