@@ -2325,8 +2325,9 @@ set search_path = ''
 as $$
   select t.name, i.status, c.language, s.state, s.submitted_at,
     case when s.state in ('submitted', 'auto_submitted') then s.receipt_ref end,
-    -- W1-1: until M5 scores speech, a test with a voice section has no Answer Quality result, so no date is promised.
-    case when not exists (
+    -- W1-1: until M5 scores speech, a test with a voice section has no Answer Quality result, so no date is promised. Nor is
+    -- one after a withdrawal: no result is produced then.
+    case when w.id is null and not exists (
       select 1 from public.sections as v where v.org_id = i.org_id and v.test_version_id = i.test_version_id and v.format = 'voice'
     ) then s.report_release_due_at end,
     x.status, x.requested_pct, x.granted_pct, x.decision_due_at,

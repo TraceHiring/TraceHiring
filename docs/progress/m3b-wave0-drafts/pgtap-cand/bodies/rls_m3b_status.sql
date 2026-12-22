@@ -68,9 +68,12 @@ select is(pg_temp.st('a2', 's.invitation_status, s.withdrawal_status, s.withdraw
 -- A submitted session with its start photo, a suspended one, a revoked and a blocked invitation.
 select pg_temp.started('s1', 'ta');
 select pg_temp.started('s2', 'ta');
+select pg_temp.started('s3', 'ta');
+select pg_temp.sins('s3', '{"state": "submitted", "submit_kind": "candidate", "submitted_at": "2026-10-14 10:20:00+00"}');
 select is(pg_temp.sins('s1', '{"state": "submitted", "submit_kind": "candidate", "submitted_at": "2026-10-14 10:20:00+00"}') || ' ' || pg_temp.sins('s2', '{"state": "suspended_awaiting_reschedule", "suspended_at": "2026-10-14 10:20:00+00"}'), 'OK 1 OK 1', 'fixture: a submitted and a suspended session');
 select is(pg_temp.mw('s1', format('insert into public.media_objects (org_id, session_id, kind, r2_key, sha256, bytes, mime, blurred_on_device) values (%L, %L, ''start_photo'', %L, repeat(''a'', 64), 1000, ''image/jpeg'', true)', pg_temp.id('A'), pg_temp.id('s1_sid'), 'media/' || pg_temp.id('A') || '/' || pg_temp.id('s1_sid') || '/start_photo.jpg')), 'OK 1', 'fixture: the start photo');
 select is(pg_temp.st('s1', 's.session_state, s.submitted_at = ''2026-10-14 10:20:00+00'', s.receipt_ref, s.report_release_due_at = ''2026-10-21 10:20:00+00'', s.start_photo_stored, s.voice_answers'), 'submitted|t|RC' || upper(substr(pg_temp.h('s1'), 1, 10)) || '|t|t|[]', 'status: submitted: time, reference, report date (7 days), the stored photo');
+select is(pg_temp.c('s3', pg_temp.wreq('s3'), 'portal') || ' ' || pg_temp.st('s3', 's.invitation_status, s.session_state, s.submitted_at is not null, s.receipt_ref is not null, s.withdrawal_status, s.report_release_due_at is null'), 'OK 1 started|submitted|t|t|recorded|t', '§3.6: after a withdrawal no result is produced, so no report date is shown');
 select is(pg_temp.st('s2', 's.invitation_status, s.session_state, s.receipt_ref is null, s.report_release_due_at is null, s.start_photo_stored'), 'started|suspended_awaiting_reschedule|t|t|f', 'status: on hold: no reference and no date yet');
 alter table public.invitations disable trigger invitations_guard;
 update public.invitations set status = 'revoked' where id = pg_temp.id('a3');
