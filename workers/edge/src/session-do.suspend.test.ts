@@ -459,6 +459,37 @@ describe('evidence and mirrors of a suspended session (§3.5, A-14)', () => {
     agree();
   });
 
+  it('an evidence line the contract no longer takes is a failed attempt, never a dead alarm', async () => {
+    const h = await coreHarness();
+    const { view } = await startCore(h);
+    await fireDue(h);
+    h.clock.ms += S;
+    await h.core.events(AUTH, { streamId: view.streamId, events: [heartbeat(1, 100)] });
+    const [key, event] = [...h.kv.list<Record<string, unknown>>({ prefix: 'ev:' })][0] ?? [];
+    if (key === undefined) throw new Error('no event');
+    h.kv.put(key, { ...event, body: { kind: 'signal', sig: 'retired_kind', item: null } });
+    const outbox = () =>
+      h.kv.get<{ progress: { pending: number[]; attempts: number } }>('meta')?.progress;
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      h.clock.ms = h.alarm.at ?? 0;
+      await h.core.alarm();
+      expect(outbox()).toMatchObject({ pending: [2], attempts: attempt });
+      expect(h.alarm.at).toBeGreaterThan(h.clock.ms);
+    }
+    // Later alarms still close the tail window.
+    h.clock.ms = (meta(h).conn.tailWindowEnd ?? 0) + 1;
+    await h.core.alarm();
+    expect(h.kv.get<{ tailClosed: boolean }>('meta')?.tailClosed).toBe(true);
+    expect(h.alarm.at).toBeGreaterThan(h.clock.ms);
+    // The shape is known again: the evidence and every message go out.
+    h.kv.put(key, event);
+    h.clock.ms = h.alarm.at ?? 0;
+    await fireDue(h);
+    expect(outbox()?.pending).toEqual([]);
+    expect(h.progress.map((p) => p.kind)).toEqual(['start', 'suspend', 'tail']);
+    expect(JSON.parse(objectText(h.evidence, KEYS.suspend))).toEqual(h.progress.at(-1));
+  });
+
   it('giving up after 24 h never marks evidence as written: the next message rewrites it, and nothing loops', async () => {
     const { h, a, who } = await suspend();
     const stored = () => {

@@ -2461,7 +2461,9 @@ export class SessionCore implements SessionApi {
    * rewritten first when a newer progress message exists than the one last written, so the sweep can replay it; then
    * every pending message is sent in mirrorSeq order. A failure backs off as the final mirror does (5 s, 15 s, 60 s,
    * then every 5 min); 24 h after the oldest pending message was built they are dropped and `session.mirror_failed` is
-   * logged (the final mirror or the sweep still carries the state). Nothing is sent once the final mirror is pending: it supersedes them.
+   * logged. A running session's final mirror still carries the state; a suspended session's the sweep replays from
+   * `suspend.json`, and if R2 was down for those 24 h too an operator has to (W1-19), as for a `failed` final
+   * mirror. Nothing is sent once the final mirror is pending: it supersedes them.
    */
   async #deliverProgress(): Promise<void> {
     type Attempt = {
@@ -2469,13 +2471,8 @@ export class SessionCore implements SessionApi {
       messages: { seq: number; message: SessionProgressMessage }[];
       /** Pending seqs with no stored message (never expected): dropped, so they cannot hold the outbox. */
       missing: number[];
-      evidence: {
-        seq: number;
-        chain: string;
-        events: string;
-        suspend: string;
-        orgId: string;
-      } | null;
+      /** The latest message, when R2 does not hold it yet. */
+      evidence: { seq: number; latest: SessionProgressMessage; orgId: string } | null;
     };
     const taken = this.#tx((): Attempt | { gaveUp: number; sessionId: string } | null => {
       const meta = this.#meta();
@@ -2486,7 +2483,7 @@ export class SessionCore implements SessionApi {
       if (outbox.leaseUntil !== null && outbox.leaseUntil > now) return null;
       if (outbox.nextAt !== null && outbox.nextAt > now) return null;
       if (outbox.since !== null && now - outbox.since >= MIRROR_GIVE_UP_MS) {
-        // `evidenceSeq` stays at what R2 really holds, so the next message rewrites the evidence.
+        // `evidenceSeq` stays at what R2 really holds: a later message, if one still comes, rewrites the evidence.
         this.#save({ ...meta, progress: EMPTY_OUTBOX });
         return { gaveUp: outbox.attempts, sessionId: meta.sessionId };
       }
@@ -2504,14 +2501,7 @@ export class SessionCore implements SessionApi {
       const latest = this.#kv.get<SessionProgressMessage>(K.pmirror(meta.mirrorSeq));
       const evidence =
         suspended(meta) && meta.evidenceSeq < meta.mirrorSeq && latest !== undefined
-          ? {
-              seq: meta.mirrorSeq,
-              // Only what this message says: a tail accepted since (its own mirror debounced) is not in it yet.
-              chain: chainNdjson(this.#kv, latest.authority.chainLength),
-              events: eventsNdjson(this.#events(latest.authority.lastEventSeq)),
-              suspend: JSON.stringify(latest),
-              orgId: meta.orgId,
-            }
+          ? { seq: meta.mirrorSeq, latest, orgId: meta.orgId }
           : null;
       return { sessionId: meta.sessionId, messages, missing, evidence };
     });
@@ -2529,10 +2519,15 @@ export class SessionCore implements SessionApi {
     let written = false;
     try {
       if (taken.evidence !== null) {
-        const keys = evidenceKeys(taken.evidence.orgId, taken.sessionId);
-        await this.#evidence.put(keys.chain, taken.evidence.chain, 'application/x-ndjson');
-        await this.#evidence.put(keys.events, taken.evidence.events, 'application/x-ndjson');
-        await this.#evidence.put(keys.suspend, taken.evidence.suspend, 'application/json');
+        const { latest, orgId } = taken.evidence;
+        const keys = evidenceKeys(orgId, taken.sessionId);
+        // Only what this message says: a tail accepted since (its own mirror debounced) is not in it yet. Built here,
+        // not in the transaction above: a line that cannot be written is a failed attempt, never a dead alarm.
+        const chain = chainNdjson(this.#kv, latest.authority.chainLength);
+        const events = eventsNdjson(this.#events(latest.authority.lastEventSeq));
+        await this.#evidence.put(keys.chain, chain, 'application/x-ndjson');
+        await this.#evidence.put(keys.events, events, 'application/x-ndjson');
+        await this.#evidence.put(keys.suspend, JSON.stringify(latest), 'application/json');
         written = true;
       }
       for (const { seq, message } of taken.messages) {

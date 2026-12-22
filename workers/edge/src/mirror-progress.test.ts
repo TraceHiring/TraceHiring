@@ -2,7 +2,8 @@
 // transition's transaction (start, a package v2 section close, suspension, tails) and sent by the alarm it arms;
 // `mirrorSeq` is one counter across progress and final mirrors and the final takes the next; once the final is pending,
 // unsent progress mirrors are dropped; a failed send backs off as the final does and gives up after 24 h. That no route
-// waits for one is proved in session-do.no-wait.test.ts (W1-10). Ids, times and counts only: no answer, event, nonce or key. The consumer half is in workers/jobs.
+// waits for one is proved in session-do.no-wait.test.ts (W1-10). Ids, times and counts only: no answer, event, nonce or
+// key. The consumer half is in workers/jobs.
 import { SessionMirrorMessage, SessionProgressMessage } from '@trace/shared/contracts/candidate';
 import { describe, expect, it } from 'vitest';
 import { progressMessage, type MirrorSource } from './mirror-progress.js';
