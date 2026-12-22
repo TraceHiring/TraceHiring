@@ -11,7 +11,7 @@
 // (`d1-scoring-v1`). Each path requires the version's package to be its own (v1 = 1, v2 = 2 or, since M3b, 3), else
 // `quality_bad_package`.
 // M3b: two sessions end the stage without a run, score, card or key, each with a reason code and before any answer is
-// read: one whose candidate withdrew (W0-24) and one of a test with a voice section, which nothing can score before M5
+// read: one whose candidate withdrew (W0-24; asked again before each answer goes to the grader) and one of a test with a voice section, which nothing can score before M5
 // (W1-1). The sweep lists neither again. The scratchpad is an R2 object of its own; this stage has no R2 reader (Q49).
 // Rule 1: nothing here reads or receives integrity data; the score function has no such parameter.
 // Errors are constant codes; no answer text, score or id reaches a thrown message.
@@ -49,7 +49,7 @@ import {
 } from './store.js';
 import { QUALITY_LAYOUT_CODES, checkServedLayout, type LayoutMessage } from './layout.js';
 import { mcqKeyOf, planScoredItems, type PlanEntry, type PlanItem } from './v2.js';
-import { gradeWritten, rubricSnapshot } from './written.js';
+import { gradeWritten, isEmptyAnswer, rubricSnapshot } from './written.js';
 
 export interface QualityDeps {
   tx: SqlTx;
@@ -205,6 +205,10 @@ const runQualityUnsafe = async (
       usedRubrics.set(rubricId, rubric.content_sha256);
       if (answer !== undefined && answer.answer_kind !== 'text')
         return fail('quality_bad_response');
+      // Grading takes time: the candidate may have withdrawn since the last answer (D3-SEC-3). Nothing is written yet.
+      if (!isEmptyAnswer(answer?.final_text) && (await sessionWithdrawn(tx, orgId, sessionId))) {
+        return 'quality_withdrawn';
+      }
       const graded = await gradeWritten(
         grader,
         rubricSnapshot(rubricId, rubric.criteria),

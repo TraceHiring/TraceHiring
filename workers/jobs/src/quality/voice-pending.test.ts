@@ -4,10 +4,12 @@
 // score that a cutoff could use, no card, no key. The real statements: db-test/m3b-mirror.db.test.ts.
 import { MockLlmGrader, type LlmGrader } from '@trace/vendors';
 import { describe, expect, it } from 'vitest';
-import { inTx, qualityHandlers, table, type FakeDb } from './fake-db.test-helpers.js';
+import { inTx, qualityHandlers, shared, table, type FakeDb } from './fake-db.test-helpers.js';
 import { runQuality } from './handler.js';
+import { QUALITY_LAYOUT_CODES, checkServedLayout } from './layout.js';
 import { SQL } from './store.js';
 import { Q2, qualityWorldV2 } from './world-v2.test-helpers.js';
+import { IDS, qualityWorld } from './world.test-helpers.js';
 
 const WRITES = ['grader_runs', 'scores', 'quality_cards', 'idempotency_keys'];
 const ANSWERS: readonly string[] = [SQL.served, SQL.responses, SQL.drawn, SQL.items];
@@ -85,6 +87,47 @@ describe('a candidate who withdrew is not scored (W0-24)', () => {
     expectNothing(w.db);
   });
 
+  it('a withdrawal while the first answer is graded: no other answer reaches the grader (D3-SEC-3)', async () => {
+    const { db, message } = qualityWorld();
+    table(db, 'sessions')[0]!['invitation_id'] = IDS.invitation;
+    // A second written answer (item 4, never served in this world).
+    table(db, 'session_items').push({
+      ...{ org_id: IDS.org, id: IDS.r4, session_id: IDS.session },
+      ...{ item_version_id: IDS.i4, position: 4 },
+    });
+    table(db, 'responses').push({
+      ...{ org_id: IDS.org, session_id: IDS.session, session_item_id: IDS.r4 },
+      ...{ answer_kind: 'text', final_text: 'An index answers it.' },
+    });
+    const graded: string[] = [];
+    const mock = new MockLlmGrader();
+    const run = (withdrawAfter: number) =>
+      shared(db, IDS.org, qualityHandlers, (tx) =>
+        runQuality(message, {
+          tx,
+          grader: {
+            grade: (r) => {
+              graded.push(r.item.id);
+              if (graded.length === withdrawAfter) {
+                table(db, 'withdrawal_requests').push({
+                  ...{ org_id: IDS.org, invitation_id: IDS.invitation },
+                });
+              }
+              return mock.grade(r);
+            },
+          },
+        }),
+      );
+    expect(await run(1)).toBe('quality_withdrawn');
+    expect(graded).toEqual([IDS.i3]);
+    expectNothing(db);
+    // Without the withdrawal both are graded.
+    table(db, 'withdrawal_requests').length = 0;
+    graded.length = 0;
+    expect(await run(0)).toBe('scored');
+    expect(graded).toEqual([IDS.i3, IDS.i4]);
+  });
+
   it('an answer other than yes or no stops the stage', async () => {
     const w = qualityWorldV2();
     const handlers = { ...qualityHandlers, [SQL.withdrawn]: () => [] };
@@ -94,5 +137,38 @@ describe('a candidate who withdrew is not scored (W0-24)', () => {
       ),
     ).rejects.toThrow(/^quality_bad_withdrawal$/);
     expectNothing(w.db);
+  });
+});
+
+describe('the place of a retake (B-18; D3-SEC-4)', () => {
+  const [INLINE, POOL] = [Q2.sA, Q2.sP];
+  const check = (served: Parameters<typeof checkServedLayout>[2]['served']) =>
+    checkServedLayout(
+      [
+        { id: INLINE, drawCount: null },
+        { id: POOL, drawCount: 1 },
+      ],
+      [
+        { itemVersionId: Q2.iA1, sectionId: INLINE },
+        { itemVersionId: Q2.iA2, sectionId: INLINE },
+      ],
+      { poolSectionIds: [POOL], draws: [{ sectionId: POOL, itemVersionIds: [Q2.b1] }], served },
+      QUALITY_LAYOUT_CODES,
+    );
+
+  it('is that of the drawn item it replaces', () => {
+    const first = { position: 3, itemVersionId: Q2.b1, sectionId: POOL };
+    const retake = { ...first, itemVersionId: Q2.b2, attempt: 2 as const, retakeOf: Q2.b1 };
+    expect(() => check([first, retake])).not.toThrow();
+    expect(() => check([first, { ...retake, position: 2 }])).toThrow(
+      /^quality_bad_served_position$/,
+    );
+    expect(() => check([first, { ...retake, retakeOf: Q2.b3 }])).toThrow(/^quality_bad_draws$/);
+  });
+
+  it('is never in an inline section, not even for an item of that section', () => {
+    const first = { position: 1, itemVersionId: Q2.iA1, sectionId: INLINE };
+    const retake = { ...first, itemVersionId: Q2.iA2, attempt: 2 as const, retakeOf: Q2.iA1 };
+    expect(() => check([first, retake])).toThrow(/^quality_bad_served_position$/);
   });
 });
