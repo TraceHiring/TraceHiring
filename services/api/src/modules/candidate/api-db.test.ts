@@ -15,11 +15,23 @@ const REQ = '99999999-9999-4999-8999-999999999999';
 const recordingBegin = () => {
   const statements: { text: string; params: readonly SqlParam[] }[] = [];
   const state = { committed: 0, rolledBack: 0 };
+  const run = async (text: string, params: readonly SqlParam[]) => {
+    statements.push({ text, params });
+    if (text === 'fail') throw new Error('refused');
+    return [{ ok: 1 }];
+  };
   const begin: BeginTx = async (cb) => {
     try {
-      const out = await cb(async (text, params) => {
-        statements.push({ text, params });
-        return [{ ok: 1 }];
+      const out = await cb(run, async (fn) => {
+        statements.push({ text: 'savepoint', params: [] });
+        try {
+          const r = await fn(run);
+          statements.push({ text: 'release', params: [] });
+          return r;
+        } catch (err) {
+          statements.push({ text: 'rollback to savepoint', params: [] });
+          throw err;
+        }
       });
       state.committed += 1;
       return out;
@@ -68,6 +80,27 @@ describe('createApiDb', () => {
       }),
     ).rejects.toThrow('boom');
     expect(state).toEqual({ committed: 0, rolledBack: 1 });
+  });
+
+  it('a savepoint runs its statements through the driver savepoint; a handled throw keeps the transaction (M2-REV-10)', async () => {
+    const { statements, begin, state } = recordingBegin();
+    const out = await createApiDb(begin, () => REQ).withOrg(ORG, async (tx) => {
+      if (tx.savepoint === undefined) throw new Error('no savepoint');
+      const caught = await tx.savepoint((sp) => sp.query('fail', [])).catch(() => 'caught');
+      expect(await tx.savepoint((sp) => sp.query('select 2', [7]))).toEqual([{ ok: 1 }]);
+      return caught;
+    });
+    expect(out).toBe('caught');
+    expect(statements.slice(2).map((l) => l.text)).toEqual([
+      'savepoint',
+      'fail',
+      'rollback to savepoint',
+      'savepoint',
+      'select 2',
+      'release',
+    ]);
+    expect(statements[6]?.params).toEqual([7]);
+    expect(state).toEqual({ committed: 1, rolledBack: 0 });
   });
 
   it('uses a fresh request id per transaction', async () => {

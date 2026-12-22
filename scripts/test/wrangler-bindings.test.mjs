@@ -18,6 +18,21 @@ const CONFIGS = {
 const ENVS = ['dev', 'staging'];
 const STAGING_SUBDOMAIN = 'abhayraj.workers.dev';
 
+/**
+ * M2 messaging and key vars on api and jobs (specs/m2-scheduling-invites.md M2-2, M2-3, §6.4, R5-27; names fixed by the
+ * build-notes row "M2 BUILD 2, Wave 1 lead part" g). The api also holds SES_SNS_TOPIC_ARN (the webhook's allow-list).
+ */
+const M2_MESSAGING_VARS = [
+  'MESSAGING_EMAIL_PROVIDER',
+  'MESSAGING_SMS_ENABLED',
+  'MESSAGING_WHATSAPP_ENABLED',
+  'SES_FROM_ADDRESS',
+  'SES_CONFIGURATION_SET',
+  'SES_ALLOWED_TEST_RECIPIENT_HMAC',
+  'KEY_MANAGER_PROVIDER',
+  'KMS_KEY_ARN',
+];
+
 /** §4.2 table, per Worker. `<env>` is substituted per env block. */
 const EXPECTED = {
   edge: {
@@ -63,6 +78,8 @@ const EXPECTED = {
       'SENTRY_DSN_WORKERS',
       'SUPABASE_URL',
       'SUPABASE_PUBLISHABLE_KEY',
+      ...M2_MESSAGING_VARS,
+      'SES_SNS_TOPIC_ARN',
     ],
     crons: undefined,
     // M1 R5-56 g: the per-user library read limit (60 a minute), shared by GET …/library/items and
@@ -75,7 +92,11 @@ const EXPECTED = {
     durableObjects: {},
     migrations: undefined,
     r2: { EVIDENCE: 'trace-evidence-<env>' },
-    producers: { MIRROR_QUEUE: 'trace-session-mirror-<env>' },
+    // M2 R5-9: the cron claim stage enqueues ids to trace-messages-<env>; the same Worker consumes them.
+    producers: {
+      MIRROR_QUEUE: 'trace-session-mirror-<env>',
+      MESSAGES_QUEUE: 'trace-messages-<env>',
+    },
     consumers: [
       {
         queue: 'trace-session-mirror-<env>',
@@ -96,12 +117,38 @@ const EXPECTED = {
         max_retries: 5,
         dead_letter_queue: 'trace-admin-dlq-<env>',
       },
+      // M2 R5-9: max_retries 7 = 8 attempts (spec §6.3), then the DLQ. BUILD 4 lead decision L4: one consumer
+      // invocation at a time, the premise of the per-isolate send limiter (workers/jobs/src/messaging/rate-limit.ts).
+      // L11: batches of 50 (the claim stage's ENQUEUE_BATCH), so the per-invocation cost is spread over 50 messages.
+      {
+        queue: 'trace-messages-<env>',
+        max_batch_size: 50,
+        max_retries: 7,
+        max_concurrency: 1,
+        dead_letter_queue: 'trace-messages-dlq-<env>',
+      },
     ],
     services: [],
-    vars: ['VERSION', 'TRACE_ENV', 'SENTRY_DSN_WORKERS'],
+    // M2 Wave 2 (lead decision d, 2026-11-28): CANDIDATE_APP_ORIGIN builds the invite link `${origin}/i#<token>`.
+    vars: [
+      'VERSION',
+      'TRACE_ENV',
+      'SENTRY_DSN_WORKERS',
+      ...M2_MESSAGING_VARS,
+      'CANDIDATE_APP_ORIGIN',
+    ],
     crons: ['* * * * *'],
     ratelimits: [],
   },
+};
+
+/**
+ * Amended decision (d) (build-notes 2026-11-28): the jobs candidate origin per env. An https origin everywhere;
+ * dev also accepts http://localhost:<port> and http://127.0.0.1:<port> (loopback only) for the local loadsim run.
+ */
+const JOBS_CANDIDATE_ORIGIN = {
+  dev: /^(https:\/\/[a-z0-9.-]+(:[0-9]{1,5})?|http:\/\/(localhost|127\.0\.0\.1):[0-9]{1,5})$/,
+  staging: /^https:\/\/[a-z0-9.-]+(:[0-9]{1,5})?$/,
 };
 
 /** ADR-032: the LINK_LIMITER namespace id per env (unique, so dev and staging never share counters). */
@@ -226,8 +273,15 @@ describe.each(Object.keys(EXPECTED))('%s wrangler.jsonc (spec §4.2)', (worker) 
     const SECRET_NAME = /PRIVATE|SECRET|PASSWORD|HMAC|DB_URL|SERVICE_ROLE|(?<!PUBLISHABLE)_KEY$/;
     const SECRET_VALUE =
       /postgres(ql)?:\/\/|sb_secret_|"d"\s*:|BEGIN [A-Z ]*PRIVATE KEY|eyJ[\w-]{20,}/;
+    // The one exact exemption (M2 R5-27): the SES test-inbox digest is a keyed HMAC of an address, public by design
+    // (the key is the Worker secret SES_TEST_RECIPIENT_HMAC_KEY); its value must still be empty or 64 hex.
+    const PUBLIC_DIGEST_VARS = new Set(['SES_ALLOWED_TEST_RECIPIENT_HMAC']);
     for (const scope of [CONFIGS[worker], ...ENVS.map((e) => block(worker, e))]) {
       for (const [name, value] of Object.entries(scope.vars ?? {})) {
+        if (PUBLIC_DIGEST_VARS.has(name)) {
+          expect(String(value), `value of ${name}`).toMatch(/^(?:|[0-9a-f]{64})$/);
+          continue;
+        }
         expect(name, `var ${name}`).not.toMatch(SECRET_NAME);
         expect(String(value), `value of ${name}`).not.toMatch(SECRET_VALUE);
       }
@@ -267,7 +321,10 @@ describe('cross-Worker wiring', () => {
   it.each(ENVS)('env %s: producers and the consumer share one queue and one DLQ', (env) => {
     const queue = `trace-session-mirror-${env}`;
     expect(block('edge', env).queues.producers).toEqual([{ binding: 'MIRROR_QUEUE', queue }]);
-    expect(block('jobs', env).queues.producers).toEqual([{ binding: 'MIRROR_QUEUE', queue }]);
+    expect(block('jobs', env).queues.producers).toEqual([
+      { binding: 'MIRROR_QUEUE', queue },
+      { binding: 'MESSAGES_QUEUE', queue: `trace-messages-${env}` },
+    ]);
     expect(block('jobs', env).queues.consumers[0]).toEqual({
       queue,
       max_batch_size: 10,
@@ -297,6 +354,27 @@ describe('cross-Worker wiring', () => {
     },
   );
 
+  // M2 R5-9: jobs alone produces (the cron claim) and consumes trace-messages-<env>; 8 attempts, then the DLQ.
+  // BUILD 4 lead decision L4: max_concurrency 1 in every env, so the per-isolate send limiter is the global one
+  // (rate-limit.ts ASSUMPTION B3-SR-5, DB-B3-9). L11 (AT-M2-01 run 2: batches of 10 left a retry 9.5 min behind the
+  // backlog): batches of 50 in every env.
+  it.each(ENVS)('env %s: only jobs produces and consumes the messages queue', (env) => {
+    const queue = `trace-messages-${env}`;
+    expect(block('jobs', env).queues.consumers.filter((c) => c.queue === queue)).toEqual([
+      {
+        queue,
+        max_batch_size: 50,
+        max_retries: 7,
+        max_concurrency: 1,
+        dead_letter_queue: `trace-messages-dlq-${env}`,
+      },
+    ]);
+    for (const worker of ['edge', 'api']) {
+      expect(names(block(worker, env).queues?.producers, 'queue')).not.toContain(queue);
+      expect(names(block(worker, env).queues?.consumers, 'queue')).not.toContain(queue);
+    }
+  });
+
   it.each(ENVS)('env %s: the same packages and evidence buckets back edge, api and jobs', (env) => {
     for (const worker of ['edge', 'api']) {
       const buckets = Object.fromEntries(
@@ -317,13 +395,26 @@ describe('cross-Worker wiring', () => {
     ]);
   });
 
+  // L4: the messages consumer is the only one pinned to one invocation at a time; L3: the load-sim profile is never
+  // a repo var (only the local harness sets it, in the jobs .dev.vars).
+  it('pins max_concurrency 1 on the messages consumer only, and no MESSAGING_LOADSIM_PROFILE var (L3, L4)', () => {
+    for (const env of ENVS) {
+      const pinned = block('jobs', env)
+        .queues.consumers.filter((c) => c.max_concurrency !== undefined)
+        .map((c) => [c.queue, c.max_concurrency]);
+      expect(pinned).toEqual([[`trace-messages-${env}`, 1]]);
+      expect(block('jobs', env).vars).not.toHaveProperty('MESSAGING_LOADSIM_PROFILE');
+    }
+    expect(CONFIGS.jobs.vars ?? {}).not.toHaveProperty('MESSAGING_LOADSIM_PROFILE');
+  });
+
   it('runs the jobs cron every minute in both envs (L-18)', () => {
     for (const env of ENVS) expect(block('jobs', env).triggers).toEqual({ crons: ['* * * * *'] });
   });
 
   it('staging origins live on the abhayraj.workers.dev or pages.dev hosts only', () => {
     const origin = /^https:\/\/trace-[a-z-]+-staging\.(abhayraj\.workers\.dev|pages\.dev)$/;
-    for (const worker of ['edge', 'api']) {
+    for (const worker of ['edge', 'api', 'jobs']) {
       expect(block(worker, 'staging').vars.CANDIDATE_APP_ORIGIN).toMatch(origin);
     }
     for (const origin_ of block('api', 'staging').vars.ALLOWED_ORIGINS.split(',')) {
@@ -332,12 +423,86 @@ describe('cross-Worker wiring', () => {
     expect(STAGING_SUBDOMAIN).toBe('abhayraj.workers.dev');
   });
 
+  // M2 Wave 2 (lead decision d, 2026-11-28): the messaging consumer writes the same invite link the api returns
+  // (services/api/src/modules/invitations/routes.ts), so jobs carries the api's candidate origin in every env.
+  it('jobs carries the same CANDIDATE_APP_ORIGIN as the api in each env', () => {
+    for (const env of ENVS) {
+      const origin = block('jobs', env).vars.CANDIDATE_APP_ORIGIN;
+      expect(origin, env).toBe(block('api', env).vars.CANDIDATE_APP_ORIGIN);
+      expect(origin, env).toMatch(JOBS_CANDIDATE_ORIGIN[env]);
+    }
+    expect(CONFIGS.jobs.vars?.CANDIDATE_APP_ORIGIN).toBeUndefined();
+  });
+
+  // Amended decision (d) (build-notes 2026-11-28; SEC-W2L-1, W2L-1, DB-3): https everywhere; loopback http with a
+  // port only in dev, so a staging invite link is never plain http.
+  it('jobs CANDIDATE_APP_ORIGIN is https in staging and https or loopback http in dev (amended decision d)', () => {
+    expect(block('jobs', 'staging').vars.CANDIDATE_APP_ORIGIN).toMatch(/^https:\/\//);
+    for (const env of ENVS) {
+      expect(block('jobs', env).vars.CANDIDATE_APP_ORIGIN, env).toMatch(JOBS_CANDIDATE_ORIGIN[env]);
+    }
+  });
+
+  it('the jobs origin rule refuses http outside dev loopback (amended decision d)', () => {
+    for (const ok of [
+      'http://localhost:5173',
+      'http://127.0.0.1:8788',
+      'https://trace-candidate-dev.pages.dev',
+    ]) {
+      expect(ok).toMatch(JOBS_CANDIDATE_ORIGIN.dev);
+    }
+    expect('https://trace-candidate-staging.pages.dev').toMatch(JOBS_CANDIDATE_ORIGIN.staging);
+    for (const bad of [
+      'http://localhost:5173',
+      'http://127.0.0.1:5173',
+      'http://trace-candidate-staging.pages.dev',
+    ]) {
+      expect(bad).not.toMatch(JOBS_CANDIDATE_ORIGIN.staging);
+    }
+    for (const bad of [
+      'http://localhost',
+      'http://127.0.0.1',
+      'http://example.test:5173',
+      'http://127.0.0.2:5173',
+      'http://localhost.example.test:5173',
+      'http://[::1]:5173',
+      'http://localhost:5173/i',
+      'https://localhost:5173/',
+    ]) {
+      expect(bad).not.toMatch(JOBS_CANDIDATE_ORIGIN.dev);
+    }
+  });
+
   it('api keeps DEMO_OUTBOX off the production value and sets TRACE_ENV per env', () => {
     expect(block('api', 'dev').vars.TRACE_ENV).toBe('dev');
     expect(block('api', 'staging').vars.TRACE_ENV).toBe('staging');
     expect(block('jobs', 'dev').vars.TRACE_ENV).toBe('dev');
     expect(block('jobs', 'staging').vars.TRACE_ENV).toBe('staging');
     for (const env of ENVS) expect(block('api', env).vars.DEMO_OUTBOX).toBe('1');
+  });
+
+  // M2 (M2-2, M2-3, §6.4; build-notes "Wave 1 lead part" g): email goes to the demo outbox until the founder's SES
+  // gates, SMS and WhatsApp stay off, dev wraps keys with DevKeyManager and staging fails closed on KMS until F-2.
+  it('api and jobs carry the M2 messaging and key vars with safe values', () => {
+    for (const worker of ['api', 'jobs']) {
+      for (const env of ENVS) {
+        const vars = block(worker, env).vars;
+        expect(vars.MESSAGING_EMAIL_PROVIDER, `${worker} ${env}`).toBe('outbox');
+        expect(vars.MESSAGING_SMS_ENABLED, `${worker} ${env}`).toBe('0');
+        expect(vars.MESSAGING_WHATSAPP_ENABLED, `${worker} ${env}`).toBe('0');
+        expect(vars.KEY_MANAGER_PROVIDER, `${worker} ${env}`).toBe(env === 'dev' ? 'dev' : 'kms');
+        for (const name of [
+          'SES_FROM_ADDRESS',
+          'SES_CONFIGURATION_SET',
+          'SES_ALLOWED_TEST_RECIPIENT_HMAC',
+          'KMS_KEY_ARN',
+        ]) {
+          expect(vars[name], `${worker} ${env} ${name}`).toBe('');
+        }
+      }
+      for (const name of M2_MESSAGING_VARS) expect(CONFIGS[worker].vars?.[name]).toBeUndefined();
+    }
+    for (const env of ENVS) expect(block('api', env).vars.SES_SNS_TOPIC_ARN).toBe('');
   });
 
   it('every Worker has exactly the dev and staging env blocks and no top-level DEMO_OUTBOX (D1-SPEC-4)', () => {

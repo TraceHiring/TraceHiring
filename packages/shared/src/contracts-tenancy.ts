@@ -2,6 +2,28 @@
 // shell reads, and the exact audit `details` keys per action. Every object schema is strict: an unknown key fails.
 import { z } from 'zod';
 
+/** 0001-01-01T00:00:00.000Z and 9999-12-31T23:59:59.999Z: the UTC instants a stored time may take. */
+const PG_TIME_MIN_MS = Date.parse('0001-01-01T00:00:00.000Z');
+const PG_TIME_MAX_MS = Date.parse('9999-12-31T23:59:59.999Z');
+/**
+ * True when an ISO datetime zod already accepted is also one Postgres stores as timestamptz (M2-REV-12, CF-R-2):
+ * zod's `z.iso.datetime({ offset: true })` also takes year 0000 and offsets up to ±23:59; Postgres refuses year 0
+ * (22008) and offsets beyond ±15:59 (22009). The same rule as services/api tests/pg-time.ts. Used by every contract
+ * file's `time()` and by the upload row check. It lives here, not in contracts-m2.ts, because plain-node scripts load this
+ * file directly and cannot resolve a relative import (scripts/test/plain-node-imports.test.mjs).
+ */
+export const pgTimeInRange = (iso: string): boolean => {
+  if (iso.startsWith('0000')) return false;
+  const offset = /[+-](\d{2}):\d{2}$/.exec(iso);
+  if (offset !== null && Number(offset[1]) > 15) return false;
+  // db review F1: the stored UTC instant must also be a four-digit year AD, or it is stored as year 10000 or 1 BC and
+  // read back as a different (or unparsable) time. Date.parse keeps milliseconds; more than six fraction digits at the
+  // last millisecond may round up into the year 10000 in Postgres, so that edge is refused too.
+  const ms = Date.parse(iso);
+  if (!(ms >= PG_TIME_MIN_MS && ms <= PG_TIME_MAX_MS)) return false;
+  return !(ms === PG_TIME_MAX_MS && /\.\d{7,}/.test(iso));
+};
+
 export const OrgRole = z.enum(['org_owner', 'admin', 'recruiter', 'reviewer', 'hiring_manager']);
 export type OrgRole = z.infer<typeof OrgRole>;
 export const OrgKind = z.enum(['customer', 'trace_library', 'trace_internal']);
@@ -235,7 +257,11 @@ export const AuditDetails = {
     .strict(),
   'membership.remove': z.object({ old_status: MembershipStatus }).strict(),
   'staff_grant.create': z
-    .object({ scope: z.enum(['support_read']), expires_at: z.iso.datetime({ offset: true }) })
+    .object({
+      scope: z.enum(['support_read']),
+      // sec F3 (M2-REV-12): only a time Postgres stores.
+      expires_at: z.iso.datetime({ offset: true }).refine(pgTimeInRange),
+    })
     .strict(),
   'staff_grant.revoke': empty,
   'auth.sign_in': z.object({ aal: Aal }).strict(),

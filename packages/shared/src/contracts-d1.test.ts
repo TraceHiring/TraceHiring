@@ -1,5 +1,7 @@
 // D1 org-endpoint contracts (specs/d1-demo-slice.md §6.2) and the card rows the api reads (migration 3).
 // Rule 1 (AT-D3): two results, never blended. Rule 7: nothing of the never-build list. Synthetic values only.
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import * as D1 from './contracts-d1.js';
@@ -22,12 +24,15 @@ import {
   QualityCardRow,
   ReportMetaResponse,
   ResultRow,
+  ResultsListQuery,
   ResultsListResponse,
+  ReviewQueueQuery,
   ReviewQueueResponse,
   TestDetailResponse,
   TestListResponse,
   UpdateTestDraftRequest,
 } from './contracts-d1.js';
+import { PageQuery } from './contracts-m2.js';
 import {
   allObjectsStrict,
   keysMatching,
@@ -429,7 +434,7 @@ describe('results list and review queue: Answer Quality only', () => {
     ]);
   });
   it('ResultsListResponse: the pinned cutoff plus rows', () => {
-    const list = { cutoff: 40, rows: [row] };
+    const list = { cutoff: 40, rows: [row], nextCursor: null };
     expect(ResultsListResponse.parse(list)).toEqual(list);
     expect(ok(ResultsListResponse, { ...list, cutoff: null })).toBe(false);
     expect(ok(ResultsListResponse, { ...list, cutoff: 101 })).toBe(false);
@@ -438,15 +443,72 @@ describe('results list and review queue: Answer Quality only', () => {
   it('ReviewQueueResponse rows are quality only', () => {
     const queue = {
       reports: [{ ...row, testId: id(1), testName: 'Sample test' }],
+      nextCursor: null,
     };
     expect(ReviewQueueResponse.parse(queue)).toEqual(queue);
-    expect(ok(ReviewQueueResponse, { reports: [{ ...row, band: 'review' }] })).toBe(false);
+    expect(
+      ok(ReviewQueueResponse, { reports: [{ ...row, band: 'review' }], nextCursor: null }),
+    ).toBe(false);
     expect(
       keysMatching(
         ReviewQueueResponse,
         /integrity|band|flag|signal|coverage|evidence|timeline|photo/i,
       ),
     ).toEqual([]);
+  });
+});
+
+describe('results list and review queue pages (M2 R5-31, R5-44, R5-64 g; Wave 2 lead part)', () => {
+  const queueRow = { ...row, testId: id(1), testName: 'Sample test' };
+  // DB-9 (Wave 2 merge): nextCursor is required (null on the last page), so a response that leaves it out can never be
+  // read as 'last page' and hide lower-ranked candidates (rule 6).
+  it('both lists require nextCursor (null on the last page)', () => {
+    const list = { cutoff: 40, rows: [row] };
+    expect(ok(ResultsListResponse, list)).toBe(false);
+    expect(ResultsListResponse.parse({ ...list, nextCursor: null })).toEqual({
+      ...list,
+      nextCursor: null,
+    });
+    expect(ResultsListResponse.parse({ ...list, nextCursor: 'eyJzIjo3Mn0' }).nextCursor).toBe(
+      'eyJzIjo3Mn0',
+    );
+    const queue = { reports: [queueRow] };
+    expect(ok(ReviewQueueResponse, queue)).toBe(false);
+    expect(ReviewQueueResponse.parse({ ...queue, nextCursor: null }).nextCursor).toBeNull();
+    expect(ReviewQueueResponse.parse({ ...queue, nextCursor: 'abc_-09' }).nextCursor).toBe(
+      'abc_-09',
+    );
+  });
+  it('the cursor is the M2 opaque cursor: url-safe text of at most 256 characters', () => {
+    for (const bad of ['', 'a b', 'a/b', 'a=b', 'x'.repeat(257), 7]) {
+      expect(ok(ResultsListResponse, { cutoff: 40, rows: [], nextCursor: bad }), String(bad)).toBe(
+        false,
+      );
+      expect(ok(ReviewQueueResponse, { reports: [], nextCursor: bad }), String(bad)).toBe(false);
+    }
+  });
+  it('ResultsListQuery and ReviewQueueQuery are the PageQuery shape: an optional cursor and nothing else', () => {
+    for (const Q of [ResultsListQuery, ReviewQueueQuery]) {
+      expect(Q.parse({})).toEqual({});
+      expect(Q.parse({ cursor: 'abc_-09' })).toEqual({ cursor: 'abc_-09' });
+      expect(schemaKeys(Q)).toEqual(schemaKeys(PageQuery));
+      for (const cursor of ['', 'a b', 'x'.repeat(257)])
+        expect(ok(Q, { cursor }), cursor).toBe(false);
+      // No page size, sort or filter from the caller: the server orders score first (rule 6) and caps pages at 200.
+      for (const extra of [
+        { limit: '10' },
+        { sort: 'score' },
+        { band: 'clear' },
+        { order: 'asc' },
+      ]) {
+        expect(ok(Q, extra), JSON.stringify(extra)).toBe(false);
+      }
+    }
+  });
+  it('a page adds no integrity or ordering key (rule 1)', () => {
+    for (const schema of [ResultsListResponse, ReviewQueueResponse]) {
+      expect(keysMatching(schema, /integrity|band|flag|signal|sort|order/i)).toEqual([]);
+    }
   });
 });
 
@@ -744,9 +806,27 @@ describe('MediaLinkResponse and OutboxListResponse and ApiError', () => {
     };
     expect(OutboxListResponse.parse(list)).toEqual(list);
     expect(ok(OutboxListResponse, { entries: [{ ...list.entries[0], kind: 'sms' }] })).toBe(false);
+    // Messaging v2 purposes (M2 R5-22; build-notes 2026-10-31 B1 row a): the demo outbox holds all four.
+    for (const kind of ['invite', 'otp', 'reminder', 'reschedule']) {
+      expect(ok(OutboxListResponse, { entries: [{ ...list.entries[0], kind }] }), kind).toBe(true);
+    }
+    for (const kind of ['whatsapp', 'email', 'Invite', '']) {
+      expect(ok(OutboxListResponse, { entries: [{ ...list.entries[0], kind }] }), kind).toBe(false);
+    }
     expect(
       ok(OutboxListResponse, { entries: [{ ...list.entries[0], to: 'a@example.test' }] }),
     ).toBe(false);
+  });
+  it('the e2e outbox reader hand-types the same kinds (e2e imports nothing from @trace/shared)', () => {
+    const src = readFileSync(
+      resolve(import.meta.dirname, '../../..', 'e2e/support/outbox.ts'),
+      'utf8',
+    );
+    const union = /\bkind: ((?:'[a-z]+'(?: \| )?)+);/.exec(src)?.[1];
+    expect(union, 'OutboxEntry.kind in e2e/support/outbox.ts').toBeDefined();
+    const kinds = [...(union ?? '').matchAll(/'([a-z]+)'/g)].map((m) => m[1]);
+    const entry = OutboxListResponse.shape.entries.element;
+    expect(kinds).toEqual(entry.shape.kind.options);
   });
   it('ApiError is {error:{code}} and never echoes input', () => {
     expect(ApiError.parse({ error: { code: 'cutoff_required' } })).toEqual({
@@ -917,6 +997,8 @@ describe('every D1 schema', () => {
       'CreateInvitationResponse',
       'InvitationListResponse',
       'ResultsListResponse',
+      'ResultsListQuery',
+      'ReviewQueueQuery',
       'ResultRow',
       'ReportMetaResponse',
       'QualityCard',

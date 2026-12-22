@@ -1,0 +1,31 @@
+/* The self-reschedule slot list (specs/m2-scheduling-invites.md §6.6): one radio per time, targets of at least
+   24 px like the other steps, and a layout that works at 320 px. */
+.slots {
+  margin: 0 0 var(--space-16);
+  padding: 0;
+  border: 0;
+}
+
+.legend {
+  margin-bottom: var(--space-8);
+  padding: 0;
+  font-weight: var(--type-body-strong-weight);
+}
+
+.slot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: var(--component-touch-target-min);
+}
+
+.slot input {
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  flex: none;
+}
+
+.slot input:disabled + label {
+  color: var(--color-text-secondary);
+}

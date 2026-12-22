@@ -1009,7 +1009,9 @@ test.describe('the D1 slice (spec §7.2 steps 1-10)', () => {
 
     await step(page, 'Step 7: the results list (Answer Quality only)', async () => {
       const list = await recruiterApi(request).results(t.testId);
-      expect(keysOf(list)).toEqual(['cutoff', 'rows']);
+      // M2 R5-61: the page carries nextCursor (required); four rows fit one page, so it is null.
+      expect(keysOf(list)).toEqual(['cutoff', 'nextCursor', 'rows']);
+      expect((list as unknown as Record<string, unknown>)['nextCursor']).toBeNull();
       expect(list.cutoff).toBe(DEFAULT_CUTOFF);
       for (const row of list.rows) {
         expect(keysOf(row)).toEqual(['label', 'quality', 'reportId', 'submittedAt']);

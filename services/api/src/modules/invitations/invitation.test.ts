@@ -330,4 +330,31 @@ describe('GET …/invitations and revoke', () => {
       (await call('POST', `${path()}/41000000-0000-4000-8000-000000000001/revoke`)).status,
     ).toBe(404);
   });
+
+  // R5-56 (AT-M2-29): drive rows are listed on the drive page; 2,000 of them never push this list to its cap.
+  it('lists and revokes D1 rows only: drive invitations of the same test are left out (R5-56)', async () => {
+    const { db, call } = invitationsApp('rec');
+    await call('POST', path(), invite());
+    const rows = db.tables.invitations ?? [];
+    const first = rows[0];
+    if (first === undefined) throw new Error('fixture: no invitation');
+    const drive = 'd9000000-0000-4000-8000-000000000001';
+    const hex = (n: number) => n.toString(16).padStart(12, '0');
+    for (let n = 1; n <= 2000; n += 1) {
+      rows.push({
+        ...first,
+        id: `c8000000-0000-4000-8000-${hex(n)}`,
+        drive_id: drive,
+        contact_email: null,
+        status: 'sent',
+      });
+    }
+    const res = await call('GET', path());
+    expect(res.status).toBe(200);
+    const list = InvitationListResponse.parse(await res.json()).invitations;
+    expect(list.map((i) => i.id)).toEqual([first.id]);
+    const revoke = await call('POST', `${path()}/c8000000-0000-4000-8000-${hex(1)}/revoke`);
+    expect(revoke.status).toBe(404);
+    expect(rows.find((r) => r.id === `c8000000-0000-4000-8000-${hex(1)}`)?.status).toBe('sent');
+  });
 });

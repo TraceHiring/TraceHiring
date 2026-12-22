@@ -69,7 +69,7 @@ export const SQL = {
     'and session_id = $2::uuid',
   insertKey:
     'insert into public.idempotency_keys (org_id, scope, key, result_ref, expires_at) ' +
-    "values ($1::uuid, 'integrity_band', $2, $3, $4::timestamptz + interval '90 days') on conflict do nothing",
+    "values ($1::uuid, 'integrity_band', $2, $3, $4::text::timestamptz + interval '90 days') on conflict do nothing",
 } as const;
 
 /** Signal rows per INSERT statement. */

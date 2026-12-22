@@ -7,8 +7,25 @@ import { CandidateTokenClaims } from '@trace/shared/contracts/candidate';
 import { z } from 'zod';
 import { base64UrlDecode, base64UrlEncode, utf8 } from './encoding.js';
 
+/** The lobby token lifetime minted for D1 rows and resumes (ADR-030; M2 R5-66 f: a mint-side rule). */
 export const LOBBY_TTL_SECONDS = 1800;
+/**
+ * M2 (R5-63, R5-66 f): the verifier cap for `typ = lobby`. A drive row's lobby token minted before its start lives
+ * until `min(iat + 5,460 s, na + 60 s)` (lobby up to 60 min early + window up to 30 min + 60 s); no claim tells the
+ * verifier the row kind, so the shorter D1 limit is applied where the token is minted (service.ts lobbyMint).
+ */
+export const LOBBY_VERIFY_CAP_SECONDS = 5460;
+/** M2 (R5-19, R5-21): the portal token, minted after an OTP with purpose `manage` and accepted on the portal only. */
+export const PORTAL_TTL_SECONDS = 1800;
 export const SESSION_TTL_CAP_SECONDS = 10_800;
+
+export type CandidateTokenTyp = 'lobby' | 'session' | 'portal';
+
+const VERIFY_CAP: Readonly<Record<CandidateTokenTyp, number>> = {
+  lobby: LOBBY_VERIFY_CAP_SECONDS,
+  session: SESSION_TTL_CAP_SECONDS,
+  portal: PORTAL_TTL_SECONDS,
+};
 /** Allowed clock skew on `iat` (spec §4.3). */
 export const IAT_SKEW_SECONDS = 60;
 
@@ -122,13 +139,14 @@ const invalid = (): never => {
 
 /**
  * Re-verifies a candidate token (spec §4.3 order): `alg` is ES256 before anything else, the `kid` is known, the
- * signature, the strict claim shape, `typ` for this method, the lifetime cap, `exp > now`, `iat <= now + 60 s`.
+ * signature, the strict claim shape, `typ` for this method (a `portal` token only where `portal` is asked for: the
+ * portal methods, M2 R5-19), the lifetime cap of that typ, `exp > now`, `iat <= now + 60 s`.
  * Throws `token_invalid` or `token_expired`; `now` is in seconds.
  */
 export const verifyCandidateToken = async (
   token: string,
   keys: VerifyKeys,
-  typ: 'lobby' | 'session',
+  typ: CandidateTokenTyp,
   now: number,
 ): Promise<CandidateTokenClaims> => {
   const parts = token.split('.');
@@ -150,8 +168,7 @@ export const verifyCandidateToken = async (
   const claims = CandidateTokenClaims.safeParse(decodeJson(p));
   if (!claims.success || claims.data.typ !== typ) return invalid();
   const { iat, exp } = claims.data;
-  const cap = typ === 'lobby' ? LOBBY_TTL_SECONDS : SESSION_TTL_CAP_SECONDS;
-  if (exp - iat > cap) return invalid();
+  if (exp - iat > VERIFY_CAP[typ]) return invalid();
   if (iat > now + IAT_SKEW_SECONDS) return invalid();
   if (exp <= now) throw new Error('token_expired');
   return claims.data;

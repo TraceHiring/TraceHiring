@@ -62,4 +62,35 @@ describe('DemoOutboxDO (real class, SQLite-backed storage)', () => {
     });
     expect(listed).toEqual([]);
   });
+
+  // DB-8: the real object accepts each of the four purposes and lists it as itself, and refuses any other kind.
+  it.each(['invite', 'reminder', 'reschedule', 'otp'] as const)(
+    'appends and lists a %s entry',
+    async (kind) => {
+      const stub = outbox();
+      const first = await stub.append({
+        kind,
+        candidateLabel: 'Candidate 5',
+        bodyText: `Synthetic ${kind} body.`,
+        idempotencyKey: `${kind}:${crypto.randomUUID()}`,
+      });
+      expect(first.created).toBe(true);
+      expect((await stub.list()).map((e) => e.kind)).toEqual([kind]);
+    },
+  );
+
+  it('refuses a kind outside the four purposes', async () => {
+    const listed = await runInDurableObject(outbox(), (instance) => {
+      expect(() =>
+        instance.append({
+          kind: 'sms' as unknown as 'otp',
+          candidateLabel: 'Candidate 6',
+          bodyText: 'Synthetic body.',
+          idempotencyKey: `sms:${crypto.randomUUID()}`,
+        }),
+      ).toThrow('bad_request');
+      return instance.list();
+    });
+    expect(listed).toEqual([]);
+  });
 });

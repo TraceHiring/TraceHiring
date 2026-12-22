@@ -7,7 +7,8 @@ import { jsonOf, poll } from './http.js';
 export interface OutboxEntry {
   id: string;
   createdAt: string;
-  kind: 'invite' | 'otp';
+  // Messaging v2 purposes (M2 R5-22), hand-typed from OutboxListResponse; contracts-d1.test.ts pins the copy.
+  kind: 'invite' | 'otp' | 'reminder' | 'reschedule';
   candidateLabel: string;
   bodyText: string;
 }

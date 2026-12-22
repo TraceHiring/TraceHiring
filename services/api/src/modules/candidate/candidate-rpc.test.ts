@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { createDemoOutbox } from '../outbox/outbox-writer.js';
 import { fakeOutboxNamespace } from '../outbox/outbox.test-helpers.js';
 import {
+  ApiRpcSchemas,
   CandidateRpc,
   depsFromEnv,
   runCandidateMethod,
@@ -780,7 +781,7 @@ describe('CandidateRpc entrypoint', () => {
     expect(await code(rpc.sessionStarted({ invitationId: 'not-a-uuid' }))).toBe('bad_request');
   });
 
-  it('exposes exactly the nine contract methods', () => {
+  it('exposes exactly the nine D1 methods, the three portal methods and the manage pre-check (M2)', () => {
     const names = Object.getOwnPropertyNames(CandidateRpc.prototype).filter(
       (n) => n !== 'constructor',
     );
@@ -795,7 +796,12 @@ describe('CandidateRpc entrypoint', () => {
         'photoPermit',
         'sessionGrant',
         'sessionStarted',
+        'portalMint',
+        'portalSlots',
+        'portalReschedule',
+        'portalCheck',
       ].sort(),
     );
+    expect(Object.keys(ApiRpcSchemas).sort()).toEqual(names.sort());
   });
 });

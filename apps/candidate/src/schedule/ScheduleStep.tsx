@@ -1,0 +1,95 @@
+// M2 drive invitation outside its lobby (specs/m2-scheduling-invites.md §6.5, R5-23; lead decisions g, h): before the
+// lobby opens (`wait_lobby`: the times, "Check again", no code is sent), or after the start window without a start
+// (`window_missed`, `reschedule_offer`). The phase is the server's; this screen only prints it. "Can't make this
+// time?" leads to the self-reschedule; `closed` never reaches this screen. No count and nothing about another
+// candidate (rule 5).
+import type { CandidateSchedule } from '@trace/shared/contracts/candidate';
+import { COPY } from '../copy';
+import { StepHeading, ui } from '../ui';
+import { When } from './time';
+
+interface Props {
+  schedule: CandidateSchedule;
+  title: string | undefined;
+  durationMinutes: number | undefined;
+  /** Resolve the link again (the phase may have moved on). */
+  onCheckAgain(): void;
+  onManage(): void;
+}
+
+/**
+ * The "Can't make this time?" entry (lead decision g): shown on every phase but `closed`. Disabled while the screen
+ * waits on a call (a lobby code being checked, B6-3), so that answer cannot land after the candidate moved on.
+ */
+export function ManageEntry({
+  onManage,
+  disabled = false,
+}: {
+  onManage(): void;
+  disabled?: boolean;
+}) {
+  return (
+    <button type="button" className={ui.secondary} onClick={onManage} disabled={disabled}>
+      {COPY.manage.entry}
+    </button>
+  );
+}
+
+/** The times the edge sent. After the start window (`missed`) only the slot's own time is still useful. */
+function Times({ schedule, missed = false }: { schedule: CandidateSchedule; missed?: boolean }) {
+  const rows: [string, string][] = [];
+  if (schedule.mode === 'scheduled' && schedule.slotStartsAt !== undefined)
+    rows.push([COPY.schedule.testTime, schedule.slotStartsAt]);
+  if (!missed) {
+    if (schedule.lobbyOpensAt !== undefined)
+      rows.push([
+        schedule.mode === 'scheduled' ? COPY.schedule.enterFrom : COPY.schedule.startFrom,
+        schedule.lobbyOpensAt,
+      ]);
+    if (schedule.startWindowEndsAt !== undefined)
+      rows.push([COPY.schedule.startBy, schedule.startWindowEndsAt]);
+  }
+  if (rows.length === 0) return null;
+  return (
+    <dl>
+      {rows.map(([label, iso]) => (
+        <div key={label}>
+          <dt className={ui.label}>{label}</dt>
+          <dd className={ui.text}>
+            <When iso={iso} />
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+export function ScheduleStep({ schedule, title, durationMinutes, onCheckAgain, onManage }: Props) {
+  if (schedule.phase === 'wait_lobby') {
+    return (
+      <section>
+        <StepHeading>{COPY.schedule.waitTitle}</StepHeading>
+        <p className={ui.text}>{COPY.otp.intro(title, durationMinutes)}</p>
+        <Times schedule={schedule} />
+        <p className={ui.text}>{COPY.schedule.wait}</p>
+        <div className={ui.actions}>
+          <button type="button" className={ui.button} onClick={onCheckAgain}>
+            {COPY.schedule.checkAgain}
+          </button>
+          <ManageEntry onManage={onManage} />
+        </div>
+      </section>
+    );
+  }
+  const offer = schedule.phase === 'reschedule_offer';
+  return (
+    <section>
+      <StepHeading>{COPY.schedule.missedTitle}</StepHeading>
+      <p className={ui.text}>{offer ? COPY.schedule.offer : COPY.schedule.missed}</p>
+      <Times schedule={schedule} missed />
+      <div className={ui.actions}>
+        <ManageEntry onManage={onManage} />
+      </div>
+    </section>
+  );
+}

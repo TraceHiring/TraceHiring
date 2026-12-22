@@ -19,6 +19,9 @@ declare global {
     JOBS_AUTHORING_DB?: Hyperdrive;
     /** jobs_admin_login through Hyperdrive (member provisioning job). */
     JOBS_ADMIN_DB?: Hyperdrive;
+    // M2 R5-9: bound in env.staging once the founder has created its config (PENDING_BINDINGS), as the M1 two.
+    /** jobs_messaging_login through Hyperdrive (messaging claim stage and trace-messages consumer). */
+    JOBS_MESSAGING_DB?: Hyperdrive;
     /** Login role jobs_mirror_login; every use runs `SET LOCAL ROLE trace_worker` (mirror stage and sweep). */
     JOBS_MIRROR_DB_URL?: string;
     /** Login role jobs_quality_login; every use runs `SET LOCAL ROLE trace_quality_worker`. */
@@ -29,6 +32,8 @@ declare global {
     JOBS_AUTHORING_DB_URL?: string;
     /** Login role jobs_admin_login; every use runs `SET LOCAL ROLE trace_admin_worker`. Local only. */
     JOBS_ADMIN_DB_URL?: string;
+    /** Login role jobs_messaging_login; every use runs `SET LOCAL ROLE trace_messaging_worker`. Local only. */
+    JOBS_MESSAGING_DB_URL?: string;
     // M1-20, R5-12 (DC-M1-5): member provisioning (the admin job only). The pepper checks the invite's email HMAC;
     // the secret key and URL reach the Supabase Auth admin API outside any transaction. Never logged.
     /** HMAC pepper of member_invites.email_hmac (same value on trace-api). */
@@ -37,5 +42,21 @@ declare global {
     SUPABASE_SECRET_KEY_JOBS?: string;
     /** The Supabase project URL of this environment (the Auth admin API base). */
     SUPABASE_URL?: string;
+    // M2 (specs/m2-scheduling-invites.md R5-27; build-notes "Wave 1 lead part" g): the messaging consumer's AWS pair
+    // (F-2), the SES test-inbox HMAC key, DevKeyManager's key-encryption key and the SES smoke-route token.
+    /** F-2 access key id of the Workers IAM user (SES SendEmail, KMS Decrypt). */
+    AWS_WORKERS_ACCESS_KEY_ID?: string;
+    /** F-2 secret access key of the Workers IAM user. */
+    AWS_WORKERS_SECRET_ACCESS_KEY?: string;
+    /** HMAC key of the SES test-inbox allow-list (the var SES_ALLOWED_TEST_RECIPIENT_HMAC holds the digest). */
+    SES_TEST_RECIPIENT_HMAC_KEY?: string;
+    /** DevKeyManager's key-encryption key: base64 of at least 32 bytes (dev and staging only; refused in production). */
+    KEY_MANAGER_DEV_KEK?: string;
+    /** The bearer token of the staging SES smoke route (R2-9); set only with the staging go-ahead. */
+    JOBS_SMOKE_TOKEN?: string;
+    // M2 BUILD 4 lead decision L3: not a secret, but never in wrangler.jsonc either. Only the local harness sets it
+    // (scripts/e2e-local.mjs, through the jobs .dev.vars in its temporary state folder), so it is declared here.
+    /** The load-sim's failure profile: `transient_only` (dev only, see messaging/wiring.ts) or anything else = default. */
+    MESSAGING_LOADSIM_PROFILE?: string;
   }
 }

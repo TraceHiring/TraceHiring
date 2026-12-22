@@ -3,6 +3,8 @@
 // consent call succeeded), no third-party telemetry and no error reporting (rule 8, build-notes Q17). A stored
 // session token is attached once on load (a reload restores answers and the timer, AT-D36); the guard keeps a React
 // StrictMode double effect from attaching twice (two attaches would supersede each other).
+// M2 (specs/m2-scheduling-invites.md §6.5, §6.6): a drive invitation's schedule screens, "Can’t make this time?"
+// (every phase but `closed`, lead decision g) and the self-reschedule, whose portal token stays inside that screen.
 import type { Receipt } from '@trace/shared/contracts/candidate';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
 import { createApi, isOffline, type AnyView } from './api';
@@ -11,6 +13,8 @@ import { EMPTY_BOOT, type Boot } from './boot';
 import { COPY } from './copy';
 import { initialState, offsetOf, reducer, type UnavailableWhy } from './flow';
 import { log } from './log';
+import { RescheduledStep, RescheduleStep } from './reschedule/RescheduleStep';
+import { ScheduleStep } from './schedule/ScheduleStep';
 import { clearSession, saveSession } from './session-store';
 import { AgeStep } from './steps/AgeStep';
 import { ConsentStep } from './steps/ConsentStep';
@@ -36,7 +40,7 @@ export function App({ boot = EMPTY_BOOT }: { boot?: Boot }) {
   const [state, dispatch] = useReducer(reducer, boot, initialState);
   const api = useMemo(() => (boot.origin === null ? null : createApi(boot.origin)), [boot.origin]);
   const started = useRef(false);
-  const { step, lobbyToken } = state;
+  const { step, lobbyToken, schedule } = state;
 
   /** From the link (or a stored session) to the first interactive step. */
   const kickoff = useCallback(async () => {
@@ -108,6 +112,7 @@ export function App({ boot = EMPTY_BOOT }: { boot?: Boot }) {
       dispatch({ type: 'session', sessionToken, view, offsetMs }),
     [],
   );
+  const toManage = useCallback(() => dispatch({ type: 'manage' }), []);
   const testEnded = useCallback((why: TestEnd) => {
     if (why === 'invalid') clearSession();
     dispatch({ type: 'error', why });
@@ -136,6 +141,34 @@ export function App({ boot = EMPTY_BOOT }: { boot?: Boot }) {
         );
       case 'submitted':
         return <SubmittedStep receipt={step.receipt} />;
+      case 'rescheduled':
+        return <RescheduledStep slotStartsAt={step.slotStartsAt} />;
+      case 'schedule':
+        return schedule === undefined ? (
+          <ErrorStep why="step" onRetry={null} />
+        ) : (
+          <ScheduleStep
+            schedule={schedule}
+            title={step.title}
+            durationMinutes={step.durationMinutes}
+            onCheckAgain={retry}
+            onManage={toManage}
+          />
+        );
+      case 'manage':
+        return boot.linkToken === null || schedule === undefined ? (
+          <UnavailableStep why="no_link" />
+        ) : (
+          <RescheduleStep
+            api={api}
+            linkToken={boot.linkToken}
+            schedule={schedule}
+            onBack={retry}
+            onDone={(slotStartsAt) => dispatch({ type: 'rescheduled', slotStartsAt })}
+            onBlocked={toBlocked}
+            onUnavailable={toUnavailable}
+          />
+        );
       case 'otp':
         return boot.linkToken === null ? (
           <UnavailableStep why="no_link" />
@@ -148,6 +181,9 @@ export function App({ boot = EMPTY_BOOT }: { boot?: Boot }) {
             onVerified={(token, next) => dispatch({ type: 'lobby', lobbyToken: token, next })}
             onBlocked={toBlocked}
             onUnavailable={toUnavailable}
+            schedule={schedule}
+            onManage={schedule === undefined || schedule.phase === 'closed' ? undefined : toManage}
+            onLobbyClosed={retry}
           />
         );
       case 'test':
@@ -210,6 +246,7 @@ export function App({ boot = EMPTY_BOOT }: { boot?: Boot }) {
             onBlocked={toBlocked}
             onUnavailable={toUnavailable}
             onStepError={toStepError}
+            schedule={schedule}
           />
         );
     }

@@ -10,12 +10,21 @@
 // inside the local stack's Postgres container. Each scenario creates its own org with two fixed-shape
 // synthetic users (random ids), so a re-run never collides. Output: one line per scenario, OK or the
 // failed step; never SQL text, server output, a URL or an id.
+// M2 (AT-M2-08): two bookings on the last seat of a one-seat slot; the second waits and is refused as full.
+// M2 (DC-M2-4): two messaging-worker claims at once; the second skips the rows the first holds, without waiting.
+// M2 (R2-22, M2-REV-8): a phone duplicate across two concurrent uploads (the second waits on the drive's tests row
+// lock, invitation_seq, which serializes before the phone advisory lock, and is held as phone_shared) and opposite
+// reschedules A->B and B->A, both blocked behind a holder's row locks on the slots and released together, repeated
+// (no deadlock).
 // Rows are committed and left behind until the next db reset: per run a running count-1 drafting job with
-// one in_review AI draft, and a cancelled import job, each in its own org-conc-* org. Nothing later in
+// one in_review AI draft, a cancelled import job, and a seat drive with one invitation and its planned messages,
+// each in its own org-conc-* org; the two R2-22 scenarios add two more orgs (seat drives with open uploads, one held
+// error row, two candidates with invitations) and every run leaves due invite messages that the global
+// claim_due_messages(now(), 1000) of a later run takes. Nothing later in
 // scripts/test-rls.mjs reads them; a future sweep over running drafting jobs across orgs must skip
 // org-conc-* orgs (database review Info 5).
 import { spawn, spawnSync } from 'node:child_process';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { isEntryPoint } from './lib/cli.mjs';
 import { LOCAL_DB_CONTAINER, isUuid } from './ops/lib.mjs';
 
@@ -309,6 +318,336 @@ export function draftVerdict({ waited, firstErrored, secondErrored, state }) {
   return null;
 }
 
+// M2 (specs/m2-scheduling-invites.md AT-M2-08, I-M2-3, R2-15): two connections book the last seat of a one-seat slot
+// at once. The first holds its row locks open; the second must wait and, once the first commits, be refused with
+// "slot full", so the slot never holds more bookings than seats. The setup builds what a scheduled-mode drive needs
+// on the operator path (a published version drawing 1 item from a 10-item pool, R5-10), as the pgTAP preamble does.
+
+/** M2 setup, operator part: the org, a 10x pool version, a scheduled drive with a one-seat slot, two candidates. */
+export function seatSetupSql({ owner, suffix }) {
+  const ct = (s) => `'v1.1.${Buffer.from(s).toString('base64url')}'`;
+  const cand = (k) => [
+    'insert into public.candidates (org_id, workspace_id, full_name_ct, key_version, contact_fingerprint)',
+    `  values (:'org_id', :'ws_id', ${ct(`n-${k}`)}, 1, encode(sha256(convert_to('e-${k}-' || :'org_id', 'UTF8')), 'hex'))`,
+    `  returning id as cand_${k} \\gset`,
+    'insert into public.candidate_contacts (org_id, candidate_id, workspace_id, email_ct, email_bidx, email_hint,',
+    '    key_version)',
+    `  values (:'org_id', :'cand_${k}', :'ws_id', ${ct(`e-${k}`)},`,
+    `    encode(sha256(convert_to('e-${k}-' || :'org_id', 'UTF8')), 'hex'), 'c•••@example.test', 1);`,
+  ];
+  return [
+    orgSetupSql({ owner, suffix, kind: 'seat' }),
+    'insert into public.items (org_id, workspace_id, format, skill_key, created_by)',
+    `  select :'org_id', :'ws_id', 'mcq', 'verbal', ${uuid(owner)} from generate_series(1, 10);`,
+    'insert into public.item_versions (org_id, item_id, format, stem, options, skill_key, difficulty, content_sha256,',
+    '    created_by)',
+    '  select i.org_id, i.id, \'mcq\', \'[synthetic] Seat item\', \'[{"id": "o1", "text": "One"}, {"id": "o2", "text": "Two"}]\',',
+    `    'verbal', 0.50, repeat('c', 64), ${uuid(owner)} from public.items as i where i.org_id = :'org_id';`,
+    'insert into public.item_answer_keys (org_id, item_version_id, format, key)',
+    "  select v.org_id, v.id, 'mcq', '{\"option_id\": \"o1\"}' from public.item_versions as v where v.org_id = :'org_id';",
+    "update public.item_versions set status = 'in_review' where org_id = :'org_id';",
+    `update public.item_versions set status = 'approved', approved_by = ${uuid(owner)} where org_id = :'org_id';`,
+    "insert into public.pools (org_id, workspace_id, name, format) values (:'org_id', :'ws_id', 'Seat pool', 'mcq')",
+    '  returning id as pool_id \\gset',
+    'insert into public.pool_items (org_id, pool_id, item_version_id)',
+    "  select v.org_id, :'pool_id', v.id from public.item_versions as v where v.org_id = :'org_id';",
+    "insert into public.tests (org_id, workspace_id, name) values (:'org_id', :'ws_id', 'Seat test') returning id as test_id \\gset",
+    'insert into public.test_versions (org_id, test_id, total_time_seconds, quality_cutoff)',
+    "  values (:'org_id', :'test_id', 1800, 40) returning id as tv_id \\gset",
+    'insert into public.sections (org_id, test_version_id, position, name, format, weight, pool_id, draw_count, navigation)',
+    "  values (:'org_id', :'tv_id', 1, 'Seat section', 'mcq', 100, :'pool_id', 1, 'free') returning id as sec_id \\gset",
+    "update public.ruleset_versions as r set preset_key = 'standard', settings = (select p.preset_values",
+    "  from public.integrity_presets as p where p.preset_key = 'standard' and p.version = 1)",
+    "  where r.id = (select v.ruleset_version_id from public.test_versions as v where v.id = :'tv_id');",
+    "update public.test_versions set status = 'published', content_sha256 = repeat('b', 64), snapshot_digest = (",
+    "  select encode(sha256(convert_to(string_agg(:'sec_id' || ':' || pi.item_version_id::text, E'\\n'",
+    "    order by :'sec_id' || ':' || pi.item_version_id::text collate \"C\"), 'UTF8')), 'hex')",
+    "  from public.pool_items as pi where pi.pool_id = :'pool_id') where id = :'tv_id';",
+    'insert into public.drives (org_id, test_id, default_test_version_id, name, mode, status, opens_at, deadline_at)',
+    "  values (:'org_id', :'test_id', :'tv_id', 'Seat drive', 'scheduled', 'draft', now() - interval '1 day',",
+    "    now() + interval '30 days') returning id as drive_id \\gset",
+    "insert into public.slots (org_id, drive_id, starts_at, capacity) values (:'org_id', :'drive_id', now() + interval '2 days', 1)",
+    '  returning id as slot_id \\gset',
+    "update public.drives set status = 'scheduled' where id = :'drive_id';",
+    ...cand('a'),
+    ...cand('b'),
+    "select 'ORG ' || :'org_id';",
+    "select 'DRIVE ' || :'drive_id';",
+    "select 'SLOT ' || :'slot_id';",
+    "select 'CANDA ' || :'cand_a';",
+    "select 'CANDB ' || :'cand_b';",
+  ].join('\n');
+}
+
+/** M2: one booking (a drive invitation on the slot) by the org owner, left open after the marker. */
+export function bookSql({ owner, orgId, driveId, slotId, candidateId, marker: m }) {
+  return [
+    'begin isolation level read committed;',
+    asOwnerSql(owner),
+    'insert into public.invitations (org_id, test_id, test_version_id, drive_id, slot_id, candidate_ref_id,',
+    '    link_token_hash, adult_confirmed_by_inviter, expires_at)',
+    `  select d.org_id, d.test_id, d.default_test_version_id, d.id, ${uuid(slotId)}, ${uuid(candidateId)},`,
+    `    encode(sha256(convert_to(${uuid(candidateId)}, 'UTF8')), 'hex'), true, now() + interval '1 day'`,
+    `  from public.drives as d where d.org_id = ${uuid(orgId)} and d.id = ${uuid(driveId)};`,
+    `\\echo ${marker(m)}`,
+  ].join('\n');
+}
+
+// M2 DC-M2-4 (specs/m2-scheduling-invites.md §8, R5-9; ADR-031 amendment 1): two cron claims at once. The first
+// holds its claim open; the second, run meanwhile under a statement timeout, must take none of the org's due rows and
+// must not wait (FOR UPDATE SKIP LOCKED), so overlapping ticks never double-send. Each claim is one transaction of
+// simple-protocol statements (psql sends no prepared statement), the shape postgres.js uses with prepare: false through
+// Hyperdrive. It connects as WORKER_USER only to SET ROLE to trace_messaging_worker (as jobs_messaging_login does).
+
+/** M2 claim: one committed booking on the seat drive, so the planner leaves the org one due invite message. */
+export function claimBookSql(ids) {
+  return [bookSql({ ...ids, marker: 'BOOKED' }), 'commit;'].join('\n');
+}
+
+/** The first claim, as the messaging worker, left open after the marker; prints HELD <rows of the org>. */
+export function claimHoldSql({ orgId, marker: m }) {
+  return [
+    'begin isolation level read committed;',
+    'set local role trace_messaging_worker;',
+    "select 'HELD ' || count(*) from private.claim_due_messages(now(), 1000) as c",
+    `  where c.org_id = ${uuid(orgId)};`,
+    `\\echo ${marker(m)}`,
+  ].join('\n');
+}
+
+/** The second claim while the first holds: a wait would hit the statement timeout. Prints PROBE <rows>. */
+export function claimProbeSql({ orgId }) {
+  return [
+    "set statement_timeout = '5s';",
+    'begin isolation level read committed;',
+    'set local role trace_messaging_worker;',
+    "select 'PROBE ' || count(*) from private.claim_due_messages(now(), 1000) as c",
+    `  where c.org_id = ${uuid(orgId)};`,
+    'commit;',
+  ].join('\n');
+}
+
+/** due planned|queued|distinct claim ids of the org's messages, read as the operator. */
+export const claimStateSql = (orgId) =>
+  [
+    "select count(*) filter (where m.status = 'planned' and m.scheduled_for <= now()) || '|' ||",
+    "  count(*) filter (where m.status = 'queued') || '|' || count(distinct m.claim_id)",
+    `from public.outbound_messages as m where m.org_id = ${uuid(orgId)};`,
+  ].join('\n');
+
+/** DC-M2-4 verdict: the first claim took every due row, the second none and did not wait; one claim id per row. */
+export function claimVerdict({ dueBefore, held, probe, probeErrored, state }) {
+  if (!(Number(dueBefore) >= 1)) return 'the booking planned no due message';
+  if (probeErrored) return 'the second claim waited or failed';
+  if (String(held) !== String(dueBefore))
+    return `the first claim took ${held} of ${dueBefore} due messages`;
+  if (String(probe) !== '0') return `the second claim took ${probe} messages the first held`;
+  const [due, queued, claims] = String(state).split('|');
+  if (due !== '0' || queued !== String(held) || claims !== String(held))
+    return `after both claims: due ${due}, queued ${queued}, claim ids ${claims}`;
+  return null;
+}
+
+/** booked|live invitations of the slot, read as the operator. */
+export const seatsSql = (slotId) =>
+  [
+    "select s.booked || '|' || (select count(*) from public.invitations as i where i.slot_id = s.id",
+    "  and i.status not in ('revoked', 'expired', 'blocked_age'))",
+    `from public.slots as s where s.id = ${uuid(slotId)};`,
+  ].join('\n');
+
+/** M2 verdict: the second booking waited and was refused as full; the slot holds exactly one booking. */
+export function seatVerdict({ waited, firstErrored, secondRefusedFull, seats }) {
+  if (firstErrored) return 'the first booking failed';
+  if (!waited) return 'the second booking did not wait for the first';
+  if (!secondRefusedFull) return 'the second booking was not refused as full';
+  const [booked, invitations] = String(seats).split('|');
+  if (booked !== '1' || invitations !== '1')
+    return `the slot has booked ${booked}, invitations ${invitations}, not 1 and 1`;
+  return null;
+}
+
+// M2 R2-22 (specs/m2-scheduling-invites.md R2-22, AT-M2-03; M2-REV-8): two more two-connection scenarios.
+// (1) A phone duplicate across two concurrent uploads: both rows carry the same phone and different emails. The first
+// ingest holds the drive's tests row (invitations_label bumps invitation_seq, m2_drives.sql:771-774, before the
+// drive+phone advisory lock at :834) until it commits; the second waits on that row, then sees the first's invitation
+// and is held as phone_shared (no confirmation), so exactly one of the two is invited (the R2-22 outcome). The wait is
+// on the tests row, not on the advisory lock; either serializes the pair.
+// (2) Opposite reschedules A->B and B->A: a third session holds FOR NO KEY UPDATE on both slots, the two moves start
+// and both block on a slot lock (waiting is checked in pg_stat_activity), then the holder commits; repeated
+// RACE_ROUNDS times (A and B swap back each round). On the old guard each move gets the FK's FOR KEY SHARE on its
+// own target slot (compatible with NO KEY UPDATE) and then blocks on the id-ordered FOR UPDATE of invitations_book,
+// so the release deadlocks (40P01) every round; with the slots locked in id order before the FK check both wait on
+// the first slot and run in turn. Any deadlock or error fails the scenario. The moves are raw SQL: no retry on 40P01
+// (an app-level retry would sit in the API client) can hide a deadlock here.
+
+/** The api-side blind index and fingerprint: a stable synthetic sha256 hex per key and run. */
+const blind = (k, suffix) =>
+  createHash('sha256')
+    .update(`${k}-${suffixOf(suffix)}`)
+    .digest('hex');
+
+/** One pre-encrypted upload row as the api sends it (synthetic values; the shapes the CHECKs require). */
+export function ingestRowJson({ suffix, person, phone, rowNo = 1 }) {
+  if (!/^[a-z0-9]{1,8}$/.test(person) || !/^[a-z0-9]{1,8}$/.test(phone)) throw new Error('bad key');
+  if (!Number.isInteger(rowNo) || rowNo < 1 || rowNo > 200) throw new Error('bad row number');
+  const ct = (s) => `v1.1.${Buffer.from(s).toString('base64url')}`;
+  return JSON.stringify({
+    rowNo,
+    fullNameCt: ct(`n-${person}`),
+    fingerprint: blind(`e-${person}`, suffix),
+    keyVersion: 1,
+    emailCt: ct(`e-${person}`),
+    emailBidx: blind(`e-${person}`, suffix),
+    emailHint: 'c•••@example.test',
+    phoneCt: ct(`p-${phone}`),
+    phoneBidx: blind(`p-${phone}`, suffix),
+    phoneHint: '••••1234',
+    adult: true,
+    language: 'en',
+    linkTokenHash: blind(`l-${person}-${rowNo}`, suffix),
+    confirmPhoneDuplicate: false,
+  });
+}
+
+/** Phone setup, operator part: the seat drive with room for both rows, and two open uploads on it. */
+export function dupSetupSql({ owner, suffix }) {
+  return [
+    seatSetupSql({ owner, suffix }),
+    "update public.slots set capacity = 5 where id = :'slot_id';",
+    'insert into public.invite_uploads (org_id, drive_id, file_sha256, rows_total)',
+    "  values (:'org_id', :'drive_id', repeat('a', 64), 1) returning id as up_a \\gset",
+    'insert into public.invite_uploads (org_id, drive_id, file_sha256, rows_total)',
+    "  values (:'org_id', :'drive_id', repeat('b', 64), 1) returning id as up_b \\gset",
+    "select 'UPA ' || :'up_a';",
+    "select 'UPB ' || :'up_b';",
+  ].join('\n');
+}
+
+/** One upload's ingest by the org owner, left open after the marker; prints RES<tag> <reason or invited>|<held>. */
+export function ingestSql({ owner, uploadId, rowJson, tag, marker: m }) {
+  if (!/^[AB]$/.test(tag)) throw new Error('bad tag');
+  if (/'/.test(rowJson)) throw new Error('bad row');
+  return [
+    'begin isolation level read committed;',
+    asOwnerSql(owner),
+    `select 'RES${tag} ' || coalesce(e ->> 'reason', 'invited') || '|' || coalesce(e ->> 'held', 'false')`,
+    `  from jsonb_array_elements(public.ingest_invite_batch(${uuid(uploadId)}, '[${rowJson}]'::jsonb)) as e;`,
+    `\\echo ${marker(m)}`,
+  ].join('\n');
+}
+
+/** invitations|held error rows of the drive, read as the operator. */
+export const dupStateSql = (driveId) =>
+  [
+    "select (select count(*) from public.invitations as i where i.phone_bidx is not null and i.status <> 'revoked'",
+    `  and i.drive_id = ${uuid(driveId)}) || '|' ||`,
+    '  (select count(*) from public.invite_upload_errors as e join public.invite_uploads as u',
+    `    on u.org_id = e.org_id and u.id = e.upload_id where u.drive_id = ${uuid(driveId)} and e.held);`,
+  ].join('\n');
+
+/**
+ * R2-22 verdict (phone): the second ingest waited for the first's lock on the drive's tests row, neither errored, the first was
+ * invited, the second was held as phone_shared, and the drive holds one live invitation for the phone and one held row.
+ */
+export function dupVerdict({ waited, firstErrored, secondErrored, first, second, state }) {
+  if (firstErrored) return 'the first upload failed';
+  if (!waited) return 'the second upload did not wait for the first';
+  if (secondErrored) return 'the second upload failed';
+  if (first !== 'invited|false') return `the first upload row was ${first}, not invited`;
+  if (second !== 'phone_shared|true')
+    return `the second upload row was ${second}, not held as phone_shared`;
+  const [invitations, held] = String(state).split('|');
+  if (invitations !== '1' || held !== '1')
+    return `the drive has ${invitations} live phone invitations and ${held} held rows, not 1 and 1`;
+  return null;
+}
+
+/** Reschedule setup, operator part: two slots of two seats, one invitation on each (the seat drive's candidates). */
+export function swapSetupSql({ owner, suffix }) {
+  return [
+    seatSetupSql({ owner, suffix }),
+    "update public.slots set capacity = 2 where id = :'slot_id';",
+    'insert into public.slots (org_id, drive_id, starts_at, capacity)',
+    "  values (:'org_id', :'drive_id', now() + interval '3 days', 2) returning id as slot2_id \\gset",
+    'insert into public.invitations (org_id, test_id, test_version_id, drive_id, slot_id, candidate_ref_id,',
+    '    link_token_hash, adult_confirmed_by_inviter, expires_at)',
+    "  select d.org_id, d.test_id, d.default_test_version_id, d.id, :'slot_id', :'cand_a',",
+    "    encode(sha256(convert_to(:'cand_a', 'UTF8')), 'hex'), true, now() + interval '1 day'",
+    "  from public.drives as d where d.id = :'drive_id' returning id as inv_a \\gset",
+    'insert into public.invitations (org_id, test_id, test_version_id, drive_id, slot_id, candidate_ref_id,',
+    '    link_token_hash, adult_confirmed_by_inviter, expires_at)',
+    "  select d.org_id, d.test_id, d.default_test_version_id, d.id, :'slot2_id', :'cand_b',",
+    "    encode(sha256(convert_to(:'cand_b', 'UTF8')), 'hex'), true, now() + interval '1 day'",
+    "  from public.drives as d where d.id = :'drive_id' returning id as inv_b \\gset",
+    "select 'ORG ' || :'org_id';",
+    "select 'SLOT1 ' || :'slot_id';",
+    "select 'SLOT2 ' || :'slot2_id';",
+    "select 'INVA ' || :'inv_a';",
+    "select 'INVB ' || :'inv_b';",
+  ].join('\n');
+}
+
+export const RACE_ROUNDS = 5;
+
+/** The holder: a third session takes FOR NO KEY UPDATE on both slots (id order) and keeps the transaction open. */
+export const holdSlotsSql = ({ slot1, slot2, marker: m }) =>
+  [
+    'begin;',
+    `select id from public.slots where id in (${uuid(slot1)}, ${uuid(slot2)}) order by id for no key update;`,
+    `\\echo ${marker(m)}`,
+  ].join('\n');
+export const releaseHoldSql = () => 'commit;';
+/**
+ * How many moves are blocked on a row lock inside reschedule_invitation (both must be, before the holder releases).
+ * Old guard: blocked on the id-ordered FOR UPDATE after the FK key-share; fixed guard: blocked on the first slot's
+ * FOR UPDATE before the FK check. Either way the wait is a tuple or transactionid lock.
+ */
+export const movesWaitingSql = () =>
+  "select count(*) from pg_stat_activity where wait_event_type = 'Lock' and wait_event in ('transactionid', 'tuple') and query like 'select public.reschedule_invitation(%';";
+
+/** One staff move (reschedule_invitation) by the org owner, then committed. */
+export function raceMoveSql({ owner, invitationId, toSlotId, marker: m }) {
+  return [
+    'begin isolation level read committed;',
+    asOwnerSql(owner),
+    `select public.reschedule_invitation(${uuid(invitationId)}, ${uuid(toSlotId)}) is not null;`,
+    'commit;',
+    `\\echo ${marker(m)}`,
+  ].join('\n');
+}
+
+/** booked(slot1)|booked(slot2)|A on slot2|B on slot1|reschedule events of both, read as the operator. */
+export const swapStateSql = ({ slot1, slot2, invA, invB }) =>
+  [
+    `select (select booked from public.slots where id = ${uuid(slot1)}) || '|' ||`,
+    `  (select booked from public.slots where id = ${uuid(slot2)}) || '|' ||`,
+    `  (select count(*) from public.invitations where id = ${uuid(invA)} and slot_id = ${uuid(slot2)}) || '|' ||`,
+    `  (select count(*) from public.invitations where id = ${uuid(invB)} and slot_id = ${uuid(slot1)}) || '|' ||`,
+    `  (select count(*) from public.reschedule_events where invitation_id in (${uuid(invA)}, ${uuid(invB)}));`,
+  ].join('\n');
+
+/**
+ * R2-22 verdict (opposite reschedules, blocked then released together, RACE_ROUNDS times): no round deadlocked (40P01), no other
+ * error, every round ran, each invitation ended on the other slot (an odd number of swaps), each slot still holds one
+ * seat, and two reschedule events were written per round.
+ */
+export function swapVerdict({ rounds, deadlocks, errored, state }) {
+  if (deadlocks > 0)
+    return `${deadlocks} deadlock(s) in ${rounds} round(s) of opposite reschedules (40P01)`;
+  if (errored) return `a reschedule failed in round ${rounds}`;
+  if (rounds !== RACE_ROUNDS) return `only ${rounds} of ${RACE_ROUNDS} rounds ran`;
+  const [booked1, booked2, aMoved, bMoved, events] = String(state).split('|');
+  const swapped = rounds % 2 === 1 ? '1' : '0';
+  if (aMoved !== swapped || bMoved !== swapped)
+    return `the invitations are not where ${rounds} swaps leave them (${aMoved}, ${bMoved})`;
+  if (booked1 !== '1' || booked2 !== '1')
+    return `the slots hold ${booked1} and ${booked2} seats, not 1 and 1`;
+  if (events !== String(2 * rounds))
+    return `${events} reschedule events were written, not ${2 * rounds}`;
+  return null;
+}
+
 const psql = (user) => {
   if (user !== 'postgres' && user !== WORKER_USER) throw new Error('unknown database user');
   return [
@@ -426,7 +765,7 @@ async function race({ aSql, aMarker, bSql, waitKey, user = 'postgres' }) {
   } finally {
     await Promise.all([a.close(), b.close()]);
   }
-  return { ...result, aErr: a.err, bErr: b.err };
+  return { ...result, aErr: a.err, bErr: b.err, aOut: a.out, bOut: b.out };
 }
 
 async function importCancelScenario() {
@@ -513,6 +852,166 @@ export const M1_SCENARIOS = Object.freeze([
   },
 ]);
 
+async function seatScenario() {
+  const owner = randomUUID();
+  const setup = runOnce(seatSetupSql({ owner, suffix: randomBytes(4).toString('hex') }));
+  const pick = (k) => (setup.out.match(new RegExp(`^${k} (\\S+)$`, 'm')) || [])[1] ?? '';
+  const [orgId, driveId, slotId, candA, candB] = ['ORG', 'DRIVE', 'SLOT', 'CANDA', 'CANDB'].map(
+    pick,
+  );
+  if (setup.status !== 0 || ![orgId, driveId, slotId, candA, candB].every(isUuid))
+    return 'setup failed';
+  const ids = { owner, orgId, driveId, slotId };
+  const r = await race({
+    aSql: bookSql({ ...ids, candidateId: candA, marker: 'A_BOOKED' }),
+    aMarker: 'A_BOOKED',
+    bSql: bookSql({ ...ids, candidateId: candB, marker: 'B_BOOKED' }),
+    waitKey: candB,
+  });
+  if (r.problem) return r.problem;
+  return seatVerdict({
+    waited: r.waited,
+    firstErrored: /ERROR/.test(r.aErr),
+    secondRefusedFull: /TRACE_GUARD: slot full/.test(r.bErr),
+    seats: runOnce(seatsSql(slotId)).out,
+  });
+}
+
+async function claimScenario() {
+  const owner = randomUUID();
+  const setup = runOnce(seatSetupSql({ owner, suffix: randomBytes(4).toString('hex') }));
+  const pick = (k) => (setup.out.match(new RegExp(`^${k} (\\S+)$`, 'm')) || [])[1] ?? '';
+  const [orgId, driveId, slotId, candA] = ['ORG', 'DRIVE', 'SLOT', 'CANDA'].map(pick);
+  if (setup.status !== 0 || ![orgId, driveId, slotId, candA].every(isUuid)) return 'setup failed';
+  const booked = runOnce(claimBookSql({ owner, orgId, driveId, slotId, candidateId: candA }));
+  if (booked.status !== 0) return 'the booking failed';
+  const dueBefore = runOnce(claimStateSql(orgId)).out.split('|')[0];
+  const a = openSession(WORKER_USER);
+  try {
+    a.send(claimHoldSql({ orgId, marker: 'A_CLAIMED' }));
+    if (!(await until(() => a.out.includes('A_CLAIMED') || /ERROR/.test(a.err))))
+      return 'the first claim did not run';
+    if (/ERROR/.test(a.err)) return 'the first claim failed';
+    const b = runOnce(claimProbeSql({ orgId }), WORKER_USER);
+    a.send('commit;\n\\echo A_DONE');
+    if (!(await until(() => a.out.includes('A_DONE')))) return 'the first commit did not finish';
+    const held = (a.out.match(/^HELD (\d+)$/m) || [])[1];
+    const probe = (b.out.match(/^PROBE (\d+)$/m) || [])[1];
+    return claimVerdict({
+      dueBefore,
+      held,
+      probe,
+      probeErrored: b.status !== 0 || probe === undefined,
+      state: runOnce(claimStateSql(orgId)).out,
+    });
+  } finally {
+    await a.close();
+  }
+}
+
+async function phoneDuplicateScenario() {
+  const owner = randomUUID();
+  const suffix = randomBytes(4).toString('hex');
+  const setup = runOnce(dupSetupSql({ owner, suffix }));
+  const pick = (k) => (setup.out.match(new RegExp(`^${k} (\\S+)$`, 'm')) || [])[1] ?? '';
+  const [orgId, driveId, upA, upB] = ['ORG', 'DRIVE', 'UPA', 'UPB'].map(pick);
+  if (setup.status !== 0 || ![orgId, driveId, upA, upB].every(isUuid)) return 'setup failed';
+  const r = await race({
+    aSql: ingestSql({
+      owner,
+      uploadId: upA,
+      rowJson: ingestRowJson({ suffix, person: 'p1', phone: 'ph1' }),
+      tag: 'A',
+      marker: 'A_INGESTED',
+    }),
+    aMarker: 'A_INGESTED',
+    bSql: ingestSql({
+      owner,
+      uploadId: upB,
+      rowJson: ingestRowJson({ suffix, person: 'p2', phone: 'ph1' }),
+      tag: 'B',
+      marker: 'B_INGESTED',
+    }),
+    waitKey: upB,
+  });
+  if (r.problem) return r.problem;
+  const res = (out, tag) => (out.match(new RegExp(`^RES${tag} (\\S+)$`, 'm')) || [])[1] ?? 'none';
+  return dupVerdict({
+    waited: r.waited,
+    firstErrored: /ERROR/.test(r.aErr),
+    secondErrored: /ERROR/.test(r.bErr),
+    first: res(r.aOut, 'A'),
+    second: res(r.bOut, 'B'),
+    state: runOnce(dupStateSql(driveId)).out,
+  });
+}
+
+async function oppositeRescheduleScenario() {
+  const owner = randomUUID();
+  const setup = runOnce(swapSetupSql({ owner, suffix: randomBytes(4).toString('hex') }));
+  const pick = (k) => (setup.out.match(new RegExp(`^${k} (\\S+)$`, 'm')) || [])[1] ?? '';
+  const [slot1, slot2, invA, invB] = ['SLOT1', 'SLOT2', 'INVA', 'INVB'].map(pick);
+  if (setup.status !== 0 || ![slot1, slot2, invA, invB].every(isUuid)) return 'setup failed';
+  // Each round: C locks both slots FOR NO KEY UPDATE, A (slot 1 -> 2) and B (slot 2 -> 1) start and both block,
+  // C commits; the next round swaps them back. A and B stay open between rounds.
+  const a = openSession();
+  const b = openSession();
+  const c = openSession();
+  const count = (s, m) => (s.out.match(new RegExp(`^${m}$`, 'gm')) || []).length;
+  let rounds = 0;
+  let deadlocks = 0;
+  let errored = false;
+  try {
+    for (let i = 0; i < RACE_ROUNDS && !errored; i += 1) {
+      c.send(holdSlotsSql({ slot1, slot2, marker: 'C_HELD' }));
+      if (!(await until(() => count(c, 'C_HELD') === i + 1)))
+        return 'the slot locks were not taken';
+      const [toA, toB] = i % 2 === 0 ? [slot2, slot1] : [slot1, slot2];
+      a.send(raceMoveSql({ owner, invitationId: invA, toSlotId: toA, marker: 'A_DONE' }));
+      b.send(raceMoveSql({ owner, invitationId: invB, toSlotId: toB, marker: 'B_DONE' }));
+      if (!(await until(() => runOnce(movesWaitingSql()).out === '2')))
+        return 'both moves did not block on the held slots';
+      c.send(releaseHoldSql());
+      if (!(await until(() => count(a, 'A_DONE') === i + 1 && count(b, 'B_DONE') === i + 1)))
+        return 'a move did not finish';
+      rounds = i + 1;
+      deadlocks = (`${a.err}${b.err}`.match(/deadlock detected/g) || []).length;
+      errored = /ERROR/.test(`${a.err}${b.err}`);
+    }
+  } finally {
+    await Promise.all([a.close(), b.close(), c.close()]);
+  }
+  return swapVerdict({
+    rounds,
+    deadlocks,
+    errored: errored && deadlocks === 0,
+    state: runOnce(swapStateSql({ slot1, slot2, invA, invB })).out,
+  });
+}
+
+export const M2_SCENARIOS = Object.freeze([
+  {
+    name: 'last seat of a slot',
+    run: seatScenario,
+    ok: 'the second booking waited and was refused as full',
+  },
+  {
+    name: 'two messaging claims at once',
+    run: claimScenario,
+    ok: 'the second claim skipped the held rows without waiting',
+  },
+  {
+    name: 'phone duplicate across two uploads',
+    run: phoneDuplicateScenario,
+    ok: 'the second upload waited and was held as phone_shared',
+  },
+  {
+    name: 'opposite reschedules at once',
+    run: oppositeRescheduleScenario,
+    ok: 'the moves started together, no deadlock, both slots swapped each round',
+  },
+]);
+
 export async function main({ out = process.stdout } = {}) {
   let failed = false;
   const report = (name, problem, ok) => {
@@ -534,7 +1033,7 @@ export async function main({ out = process.stdout } = {}) {
         : 'refused up front, both owners stay',
     );
   }
-  for (const s of M1_SCENARIOS) {
+  for (const s of [...M1_SCENARIOS, ...M2_SCENARIOS]) {
     let problem;
     try {
       problem = await s.run();
