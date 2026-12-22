@@ -118,3 +118,58 @@ create function pg_temp.privs(p_table text, p_role text) returns text language s
       and has_column_privilege(p_role, a.attrelid, a.attnum, p.priv)) as x
   where cols is not null
 $f$;
+-- decl(key, changes): the accommodations INSERT of an invitation as the gateway sends it; xt(key, percent, choice, changes):
+-- its extra-time request. Read on the operator path, run by c() or d() under the claims.
+create function pg_temp.ins(p_table text, p_cols jsonb) returns text language sql as $f$
+  select format('insert into %s (%s) values (%s)', p_table, string_agg(quote_ident(e.key), ', ' order by e.key),
+    string_agg(quote_nullable(e.value), ', ' order by e.key))
+  from jsonb_each_text(p_cols) as e
+$f$;
+create function pg_temp.decl(p_key text, p_over jsonb default '{}') returns text language sql as $f$
+  select pg_temp.ins('public.accommodations', jsonb_build_object('org_id', i.org_id, 'invitation_id', i.id,
+    'payload_ct', pg_temp.ct('acc-' || p_key), 'key_version', 1, 'declaration_id', md5('decl-' || p_key)::uuid,
+    'kinds_count', 2) || p_over)
+  from public.invitations as i where i.id = pg_temp.id(p_key)
+$f$;
+create function pg_temp.xt(p_key text, p_pct int, p_choice text, p_over jsonb default '{}') returns text language sql as $f$
+  select pg_temp.ins('public.extra_time_requests', jsonb_build_object('org_id', i.org_id, 'invitation_id', i.id,
+    'requested_pct', p_pct, 'choice', p_choice) || p_over)
+  from public.invitations as i where i.id = pg_temp.id(p_key)
+$f$;
+-- ask(key, percent): a pending request of that invitation. rid(key): its id. older(key, interval): moves the request's own
+-- times back (the guard sets now(), so the operator turns it off for the one statement).
+create function pg_temp.ask(p_key text, p_pct int default 50) returns void language plpgsql as $f$
+declare v_r text;
+begin
+  v_r := pg_temp.c(p_key, pg_temp.xt(p_key, p_pct, 'ask'));
+  if v_r <> 'OK 1' then
+    raise exception 'ask(%): %', p_key, v_r;
+  end if;
+end
+$f$;
+create function pg_temp.rid(p_key text) returns uuid language sql stable security definer as $f$
+  select r.id from public.extra_time_requests as r where r.invitation_id = pg_temp.id(p_key)
+$f$;
+create function pg_temp.older(p_key text, p_by interval) returns void language plpgsql as $f$
+begin
+  perform pg_temp.op();
+  alter table public.extra_time_requests disable trigger extra_time_requests_guard;
+  update public.extra_time_requests as r
+  set requested_at = r.requested_at - p_by, decision_due_at = r.decision_due_at - p_by where r.id = pg_temp.rid(p_key);
+  alter table public.extra_time_requests enable always trigger extra_time_requests_guard;
+end
+$f$;
+-- xr(key): the request as one line (VOLATILE, so it sees what the same statement just did; opv(sql) is the same for any
+-- one value). sla(limit), rem(limit): the two job functions as trace_worker, how many rows they gave.
+create function pg_temp.xr(p_key text) returns text language sql volatile security definer as $f$
+  select concat_ws('|', r.status, r.choice, r.requested_pct, r.policy_max_pct, coalesce(r.granted_pct::text, '-'),
+    coalesce(r.decided_by_kind, '-'), coalesce(r.decided_by::text, '-'), r.decided_at is not null)
+  from public.extra_time_requests as r where r.invitation_id = pg_temp.id(p_key)
+$f$;
+create function pg_temp.opv(p_sql text) returns text language sql volatile as $f$ select pg_temp.av('op', p_sql) $f$;
+create function pg_temp.sla(p_limit int default 100) returns text language sql as $f$
+  select pg_temp.av('trace_worker', format('select count(*)::text from private.extra_time_sla(%s)', coalesce(p_limit::text, 'null')))
+$f$;
+create function pg_temp.rem(p_limit int default 100) returns text language sql as $f$
+  select pg_temp.av('trace_worker', format('select coalesce(string_agg(split_part(r.email, ''@'', 1), '' '' order by split_part(r.email, ''@'', 1) collate "C"), ''none'') from private.extra_time_reminders(%s) as r', p_limit))
+$f$;
