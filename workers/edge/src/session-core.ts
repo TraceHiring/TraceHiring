@@ -547,6 +547,11 @@ interface StreamRow {
    * clocks of its carried answers are read from here, not at their arrival.
    */
   retiredL?: number;
+  /**
+   * M3a FX-2 (N-2): the smallest `tServer - t` over the events acknowledged before the retirement, ms: the page clock's
+   * offset from the object's, plus the shortest delivery. `minLag + t` is the latest a stamp `t` can have been made.
+   */
+  minLag?: number;
 }
 
 /** A-7: a retired stream whose carry window has ended takes nothing more. */
@@ -1886,8 +1891,8 @@ export class SessionCore implements SessionApi {
    * `tMaxAcked + pauseAfter + tolerance` (`tMaxAcked` is the first carried stamp when the stream was retired with
    * nothing acknowledged) is refused and counted (`paused_edit_refusals`, A-7); an answer whose `n` is
    * not the position's serve nonce is refused and counted (`nonce_mismatches`, A-11). A retired stream's answer meets the
-   * section clocks at the time its stamp stands for, `min(L + (t - tMaxAcked), L + pauseAfter)` with `L` the last
-   * contact before that outage (FX-2): what was typed before a section closed is kept, however late it arrives, until
+   * section clocks at the time its stamp stands for, `min(L + (t - tMaxAcked), minLag + t)` kept between `L` and
+   * `L + pauseAfter`, with `L` the last contact before that outage (FX-2): what was typed before a section closed is kept, however late it arrives, until
    * the candidate works on (`lastWorkAt`); from then on it is checked when it arrives, as any other batch. Only
    * refused answers are listed in `refusedSeqs` (W1-6). `tLast` moves with every
    * acknowledged event, stored or not (SEC2-5). The stored events are linked into the chain as one batch entry in this
@@ -1916,15 +1921,19 @@ export class SessionCore implements SessionApi {
       tMaxAcked !== undefined &&
       t > tMaxAcked + (policy.pauseAfterSeconds + policy.pausedEditToleranceSeconds) * 1000;
     const { retiredL } = stream;
+    let { minLag } = stream;
     const workedOn = (meta.lastWorkAt ?? 0) >= (stream.retiredAt ?? Number.POSITIVE_INFINITY);
     /**
      * When an answer stamped `t` meets the section clocks (FX-2): only a retired stream's is dated by its stamp, and only
-     * while nothing was worked on since its outage.
+     * while nothing was worked on since its outage. Two estimates, and the earlier counts: on from the last contact, which
+     * is late when that contact brought only the start of a backlog, and by the page clock's offset. Never before the
+     * last contact (a section past its grace by then stays closed) nor after the pause.
      */
-    const answeredAt = (t: number): number =>
-      workedOn || retiredL === undefined || tMaxAcked === undefined
-        ? clock
-        : retiredL + Math.min(t - tMaxAcked, policy.pauseAfterSeconds * 1000);
+    const answeredAt = (t: number): number => {
+      if (workedOn || retiredL === undefined || tMaxAcked === undefined) return clock;
+      const at = Math.min(retiredL + (t - tMaxAcked), (minLag ?? Number.POSITIVE_INFINITY) + t);
+      return Math.min(Math.max(at, retiredL), retiredL + policy.pauseAfterSeconds * 1000);
+    };
     // Every refused seq of this batch once, newly stored or resent after a lost ack (R5-67).
     const refusedSet = new Set<number>();
     const earlier = new Set(stream.refused ?? []);
@@ -1983,6 +1992,8 @@ export class SessionCore implements SessionApi {
         break;
       }
       const { seq, t, ...body } = event;
+      // Frozen at the retirement, as `tMaxAcked`: what a carry says late says nothing about the page's clock.
+      if (!retired) minLag = Math.min(minLag ?? Number.POSITIVE_INFINITY, now - t);
       // Retired with nothing acknowledged: its first carried heartbeat or answer, whatever becomes of it, anchors the edge
       // for good. A held signal does not: it goes first with the time it was raised, before the stream opened (W2-13).
       if (retired && (isAnswer(body) || body.kind === 'heartbeat')) tMaxAcked ??= t;
@@ -2085,6 +2096,7 @@ export class SessionCore implements SessionApi {
         ...(stream.carryUntil === undefined ? {} : { carryUntil: stream.carryUntil }),
         ...(tMaxAcked === undefined ? {} : { tMaxAcked }),
         ...(retiredL === undefined ? {} : { retiredL }),
+        ...(minLag === undefined ? {} : { minLag }),
         ...(refusedKept.length === 0 ? {} : { refused: refusedKept }),
       });
       let conn: Conn = {

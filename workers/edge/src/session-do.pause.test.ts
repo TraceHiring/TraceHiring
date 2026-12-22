@@ -299,6 +299,50 @@ describe('timed package v2: the answers of a stream an outage retired (FX-2, A-7
     expect(answer(h, 2)).toBeUndefined();
   });
 
+  // N-2: the first contact may bring only the start of what was typed offline. The last acknowledged stamp is then well
+  // before the last contact, and counting on from there would date what follows too late.
+  describe('a backlog the network cut off (N-2)', () => {
+    /** Online until 300 s, offline to `back` s; one small batch gets through, with stamps to 310 s; then nothing. */
+    const cutOff = async (back: number) => {
+      const h = await timed();
+      const { t0, stream, next } = await timedUntil(h, 300 * S, [1, 2, 3]);
+      h.clock.ms = t0 + back * S;
+      const batch = [heartbeat(next, 305 * S), heartbeat(next + 1, 310 * S)];
+      expect(await h.core.events(AUTH, { streamId: stream, events: batch })).toMatchObject({
+        ok: true,
+      });
+      h.clock.ms = t0 + 1000 * S;
+      const fresh = (await attachV2(h)).streamId;
+      return { h, t0, stream, next: next + 2, fresh };
+    };
+
+    it('an edit typed in time after the acknowledged part is kept, in a second carry too', async () => {
+      const { h, stream, next, fresh } = await cutOff(410);
+      for (const event of [choice(next, 1, 'a', 398 * S), choice(next + 1, 2, 'b', 399 * S)]) {
+        const out = await carry(h, fresh, stream, [event]);
+        expect(out).toMatchObject({ ok: true });
+        expect(out).not.toHaveProperty('refusedSeqs');
+      }
+      expect(answer(h, 1)).toMatchObject({ choice: 'a' });
+      expect(answer(h, 2)).toMatchObject({ choice: 'b' });
+    });
+
+    it('never before the last contact: a section past its grace by then takes nothing, whatever the stamp', async () => {
+      // POOL's grace ends at 460 s; the last contact, at 461 s, brings a stamp of 351 s.
+      const h = await timed();
+      const { t0, stream, next } = await timedUntil(h, 350 * S, [1, 2, 3]);
+      h.clock.ms = t0 + 461 * S;
+      await h.core.events(AUTH, { streamId: stream, events: [heartbeat(next, 351 * S)] });
+      h.clock.ms = t0 + 1000 * S;
+      const fresh = (await attachV2(h)).streamId;
+      expect(await carry(h, fresh, stream, [choice(next + 1, 1, 'a', 352 * S)])).toMatchObject({
+        ok: true,
+        refusedSeqs: [next + 1],
+      });
+      expect(answer(h, 1)).toBeUndefined();
+    });
+  });
+
   // N-1: the time of a stamp counts only until the candidate works on after the outage.
   describe('until the candidate works on', () => {
     /** Past POOL's end, back at 600 s: FORWARD is open. `at` is when (s) the old edit is carried. */
