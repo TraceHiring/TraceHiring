@@ -167,6 +167,15 @@ describe('splitNotice', () => {
 });
 
 describe('the v2 texts', () => {
+  it.each(LANGUAGES)('%s: the migration seeds this text, letter for letter', (l) => {
+    const dir = resolve(import.meta.dirname, '../../..', 'supabase/migrations');
+    const files = readdirSync(dir).filter((f) => f.endsWith('_m3b_candidate.sql'));
+    expect(files).toHaveLength(1);
+    const sql = readFileSync(resolve(dir, files[0] ?? ''), 'utf8').replaceAll('\r\n', '\n');
+    const quoted = ['$notice$', template(l), '$notice$'].join('');
+    expect(sql.includes(quoted)).toBe(true);
+  });
+
   it('both languages have the same shape', () => {
     const shape = (l: NoticeLanguage) =>
       template(l)

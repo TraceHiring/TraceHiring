@@ -71,7 +71,7 @@ Kept by the lead. A finding leaves this file only as "fixed in <commit>" or "rec
 | --- | --- | --- |
 | M1 | The pre-flight did not carry the fixes that exist in an interface only | Fixed: a table with a named test for each (pre-flight §4) |
 | M2 | An open-book test would have stored full-screen exits as nudges, which its notice does not say | Ruling W0-25, streams D1 and D7 |
-| M3 | A candidate whose invitation was revoked could not withdraw the consent | Ruling W0-27; SQL in the last fix round |
+| M3 | A candidate whose invitation was revoked could not withdraw the consent | Ruling W0-27, fixed `8c49334` |
 | M4 | The notice left out two voice timings, and the device check sent a value worked out from camera frames | Fixed: both texts; `lowLight` is off the wire (W0-26) |
 | L1 | A damaged link in an open page leaves the page's flow running, also for a second person | M3a's ruling W2-17 decides this on purpose (a stray address must not end a running test). Passed to chat A for the M3a REVIEW |
 | L2 | `over` did not say that a portal token is needed | Fixed in the interface and the pre-flight |
@@ -81,14 +81,20 @@ Kept by the lead. A finding leaves this file only as "fixed in <commit>" or "rec
 | Ref | Finding | Outcome |
 | --- | --- | --- |
 | 1 | The jobs' own statements would still refuse the late ended session that the guard now accepts | Stream D3: pre-flight §4, with a test through the real statements |
-| 2, 3 | A withdrawal in the test whose messages were all lost could never be recorded once the invitation expired; its stage could stay `lobby` | Last round, `m3b/w0-last` |
-| 4 | Staff were reminded about a request on an expired invitation | Last round |
-| 5 | The fixture helper turned a "no" into a "yes" for an invitation whose link is over | Last round |
+| 2, 3 | A withdrawal in the test whose messages were all lost could never be recorded once the invitation expired; its stage could stay `lobby` | Fixed `406de41`, `0ea08e9`, `7b7ab1b` |
+| 4 | Staff were reminded about a request on an expired invitation | Fixed `703f0e4` |
+| 5 | The fixture helper turned a "no" into a "yes" for an invitation whose link is over | Fixed `072fc40`: it raises |
 | 6 | `reschedule_for_extra_time` shares the known slot deadlock | Stream D2: pre-flight §4 |
 | Note | The files take exclusive locks on `sessions`, `invitations` and `consents` | Apply in a quiet window with a `lock_timeout`; owner lead, with the first staging deploy after Wave 3 |
 
 ### Left in place after the revokes of B-30 (no finding)
 `trace_api` still reads six `invitations` columns and most `consents` columns that no statement uses; the policy `consents_insert_api`, two guard arms and `private.mirror_session` have no caller left. Harmless; owner lead, M3b FIX or M7.
+
+## What no reviewer has seen (for the M3b REVIEW)
+| Commits | What | Checked by |
+| --- | --- | --- |
+| `a1f8923` | the fixes of the security re-review: notice wording, `lowLight` off the wire, the pre-flight table | the lead, tests |
+| `8c49334` to `072fc40` | the SQL of the last round: revoked and expired invitations, the stage helper, the fixture helper | the lead read the SQL; full pgTAP and races green |
 
 ## Unproven until later (not findings)
 | What | Why | Owner, when |
