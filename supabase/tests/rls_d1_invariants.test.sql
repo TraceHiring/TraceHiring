@@ -339,8 +339,9 @@ $q$, 'I-7: only booleans and a source are stored about age: no age, date-of-birt
 -- ===== I-8 (rule 8): media allow-list =====
 select is((select count(*)::int from pg_catalog.pg_constraint as k
             where k.conrelid = 'public.media_objects'::regclass and k.contype = 'c' and k.convalidated
-              and pg_get_constraintdef(k.oid) in ($d$CHECK ((kind = 'start_photo'::text))$d$, 'CHECK (blurred_on_device)')), 2,
-  'I-8: media_objects admits only kind start_photo and only blurred_on_device = true');
+              and (pg_get_constraintdef(k.oid) = $d$CHECK ((kind = ANY (ARRAY['start_photo'::text, 'voice_answer_audio'::text])))$d$
+                or (k.conname = 'media_objects_start_photo_check' and pg_get_constraintdef(k.oid) ~ '\(blurred_on_device IS TRUE\)'))), 2,
+  'I-8, I-M3b-5: media_objects admits only the kinds start_photo and voice_answer_audio, and a start photo only with blurred_on_device = true');
 select is((select count(*)::int from unnest(array['r2_key', 'sha256']) as c(n)
             where has_column_privilege('authenticated', 'public.media_objects'::regclass, c.n, 'SELECT')), 0,
   'I-8: authenticated cannot select media_objects.r2_key or sha256 (bytes are reached only through the audited grant functions)');
