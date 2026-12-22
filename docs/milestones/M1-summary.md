@@ -1,6 +1,6 @@
-# M1 summary: test authoring (DRAFT — end of BUILD; completed at CLOSE)
+# M1 summary: test authoring
 
-Drafted 2026-10-27 at the end of M1 BUILD 5 from `m1/integration` (a read-only agent's evidence map, checked and
+Completed at the M1 CLOSE (2026-12-22; close record in §9). Drafted 2026-10-27 at the end of M1 BUILD 5 from `m1/integration` (a read-only agent's evidence map, checked and
 updated by the lead); the REVIEW session reads it with `docs/reviews/M1.md`, and the lead completes it at CLOSE. Sections follow `docs/AUTOPILOT.md` §2 CLOSE (built, deferred and why, Deferred gates table, autopilot decisions, how to demo), in the house format of `docs/milestones/M0b-summary.md`. Evidence rule: every claim cites a path, a commit SHA or a CI run id. Nothing was run while writing; test names were read, not executed. All data is synthetic.
 
 ## 0. Gaps the lead must look at first (judged "partial" or "not found")
@@ -15,7 +15,7 @@ updated by the lead); the REVIEW session reads it with `docs/reviews/M1.md`, and
 | G7 | Plan "Done when" ABH-6 (every item expert-reviewed), ABH-10 (10x enforced at scheduling) | Constraints and function covered (AT-M1-02/03/12); real library content (ABH-84) and the M2 drive-trigger call (M2 AT-M2-14) are deferred. |
 | G8 | Day-one checks (spec §8) | DC-M1-1 local PASS (`scripts/test-auth-local.mjs` step 5); `trace-dev` half not run. DC-M1-2: no recorded result (indirect: AT-M1-10 runs the worker path in the built app). DC-M1-3: `workers/edge/src/session-do.package-v2.real.test.ts` proves a ~5 MB / 5,000-item package stores, draws and serves on the real DO; the "<200 ms from R2" figure is not measured. DC-M1-4 (Workers CPU): no local measurement recorded. DC-M1-5, DC-M1-6: not run (need staging). |
 | G9 | Carried items of spec §1.5 | FR-1 (MT-11) done (`b811408`); D1-LEAD-1 done (`1d44139`); B2-SEC-1/-4/-5 pinned by `apps/recruiter/src/auth/carried-m1.test.tsx`. Partial or not found: D1-SEC-3 (c) pin test and (d) failing-on-purpose fixture (only `scripts/test/e2e-playwright-config.test.mjs` found); `newOtp` exists (`e2e/support/outbox.ts:40`) but `e2e/tests/candidate-store.spec.ts:327,525,560` still call `nextOtp`; "no flake seen" for the `concurrency: deploy-staging` race cannot be stated (no M1 staging dispatch happened). |
-| G10 | Review and merge state | `docs/reviews/M1.md` (`e25b12f`): PASS WITH CONDITIONS; M1 FIX fixed M1-REV-1, -2, -6, -7, -8 and carried -3 (M10), -4 and -5 (M5) (spec R5-72). M1 migrations carry provisional timestamps until the D1 CLOSE is merged into `m1/integration` (R5-30); at that merge they are re-timestamped and the seven replaced guards re-derived. No `staging-applied-*` tag for M1. |
+| G10 | Review and merge state | `docs/reviews/M1.md` (`e25b12f`): PASS WITH CONDITIONS; M1 FIX fixed M1-REV-1, -2, -6, -7, -8 and carried -3 (M10), -4 and -5 (M5) (spec R5-72). **Resolved at CLOSE (R5-73):** the D1 CLOSE changed no file under `supabase/`, so the 22 migrations keep their names (they already sort after the newest D1 file) and the seven replaced guards already derive from the newest D1 bodies. No `staging-applied-*` tag for M1 yet. |
 
 ## 1. Header
 | Field | Value |
@@ -107,7 +107,7 @@ M1 stays within the build-order exit gate. The items below are deferred with an 
 | 4 | ABH-10: 10x rule when a drive is scheduled | M2's drive trigger calls `private.assert_drive_pool_ratio` | M2 (AT-M2-14) | spec §13, R5-27 |
 | 5 | ABH-6: every library item expert-reviewed (real content) | Content is a human task (ABH-84) | <= M8 | spec §13 |
 | 6 | Real Bedrock drafting adapter | Model picked at M5 (ABH-87) | M5 | spec §13, R5-3 |
-| 7 | Staging halves: DC-M1-1 (`trace-dev`), DC-M1-5, DC-M1-6, DC-M1-4 CPU, AT-M1-10 on staging (Hyperdrive, Workers limits) | Need a founder-approved staging dispatch after the D1 CLOSE; M1 migrations are provisional until then (R5-30) | Founder item "M1 staging" | FOUNDER-QUEUE 2026-10-23 (two Hyperdrive configs, `MEMBER_INVITE_PEPPER` >= 32 bytes on api and jobs, `SUPABASE_SECRET_KEY_JOBS`, jobs `SUPABASE_URL`) |
+| 7 | Staging halves: DC-M1-1 (`trace-dev`), DC-M1-5, DC-M1-6, DC-M1-4 CPU, AT-M1-10 on staging (Hyperdrive, Workers limits) | Need a founder-approved staging dispatch after the D1 CLOSE; the first deploy of M1 is the push to `main` at CLOSE, which stops at "Check the Hyperdrive bindings" (§9) | Founder item "M1 staging" | FOUNDER-QUEUE 2026-10-23 (two Hyperdrive configs, `MEMBER_INVITE_PEPPER` >= 32 bytes on api and jobs, `SUPABASE_SECRET_KEY_JOBS`, jobs `SUPABASE_URL`) |
 | 8 | A2b Low 2: staging check that R2 `uploadedBefore` / `onlyIf` behaves as the fake assumes on a missing object | Needs staging | Same staging dispatch | `docs/reviews/M1-wave2-first-reviews.md`; HANDOFF "Next step" 5 |
 | 9 | E2E library seeding (BUILD 5 decision 2d) | A local seeding route would add an api write surface for a test; copy path is covered by `rls_m1_rpcs`, `rls_m1_templates_jobs`, api from-template tests | Staging E2E with seeded library content | `docs/reviews/M1-build5-reviews.md`; spec §8 known limit |
 | 10 | Browser `.docx/.xlsx` zip reader hardening (crafted archive can show a different part than Office) | Failed three Sonnet security re-reviews (AUTOPILOT §3.5); founder answered (b) in chat 2026-10-23: accept residual risk for M1; only the recruiter's own upload is affected | M8, before real candidate data | FOUNDER-QUEUE 2026-10-23; unmerged `m1/a5a-fix-2/-3/-4` |
@@ -118,8 +118,8 @@ M1 stays within the build-order exit gate. The items below are deferred with an 
 | 15 | Abandoned open import has no sweep; no `open -> failed` route; no pool archive route | Spec R5-64 k | M1 REVIEW / later | R5-64 k |
 | 16 | A2a security notes: advisory hash/variant checks in INVOKER RPCs, header-only image sniff, no per-job image cap, no ai-drafts rate limit (cost exposure once a real LLM lands) | Notes | Before ABH-87 lands (M5) | `docs/reviews/M1-wave2-first-reviews.md` (A2a) |
 | 17 | DLQ retention of admin messages carrying the plaintext address | Retention and deletion work | M7 retention | A3b security note |
-| 18 | Dependency bumps: vitest 4.1.12 + undici 7.30.1 on/after 2026-10-29; fast-uri 3.1.9 on/after 2026-11-02; happy-dom 21.x before 2026-11-23, then delete the osv ignores | Two-week release-age rule | Lead | `docs/build-notes.md` Autopilot changes 2026-10-24; HANDOFF |
-| 19 | M1 CLOSE PR | M1 merges only after the D1 CLOSE; `main` is merged into `m1/integration` first, migrations re-timestamped, full verify, founder go-ahead | Founder + lead | R5-1, R5-30 |
+| 18 | Dependency bumps: vitest, undici, fast-uri, happy-dom | **Done** (2026-10-31, 2026-11-27, 2026-12-05, 2026-12-22); no osv ignore is left | Lead | `docs/build-notes.md` Autopilot changes 2026-10-24; HANDOFF |
+| 19 | M1 CLOSE PR | **Done up to the founder's yes:** D1 closed 2026-12-22, `main` merged in, R5-30 settled by R5-73; see §9 | Founder + lead | R5-1, R5-30, R5-73 |
 | 20a | Database check that a named preset carries exactly its catalog values (M1-q security review 1) | Pre-existing gap; the api refuses a mislabelled preset on every path; the check would rewrite 23 settings fixtures | M1 REVIEW | `docs/reviews/M1-build5-reviews.md` |
 | 20b | A direct PostgREST section write reads the settings without a lock (M1-p re-review N1) | Fails closed at publish (DB-M1-1); a lock would bring back a deadlock with `save_test_draft`; the api never writes sections directly | Accepted; M1 REVIEW | `docs/reviews/M1-build5-reviews.md` |
 | 20c | The largest from-template call under the 8 s statement timeout (M1-q database review 2) | Needs staging (locally 1,200 copies + 2,000 pool items took 2.6 s; calls capped at 2,000 ids) | Staging dispatch | `docs/reviews/M1-build5-reviews.md` |
@@ -172,8 +172,40 @@ No M1 build is on staging: `https://trace-recruiter-staging.pages.dev` still ser
 | M1 staging: Hyperdrive configs, `MEMBER_INVITE_PEPPER`, `SUPABASE_SECRET_KEY_JOBS`, jobs `SUPABASE_URL`; DC-M1-1/5/6 | After D1 CLOSE and a staging go-ahead | FOUNDER-QUEUE 2026-10-23 |
 | Zip reader residual risk | Answered (b), owner M8 | FOUNDER-QUEUE 2026-10-23 |
 | OPEN-8a Workers Paid (DC-M1-4 CPU failure would be a founder gate) | "not yet" (2026-10-22) | FOUNDER-QUEUE 2026-10-14 |
-| D1 CLOSE (AT-D2 capture, D1 summary) and the go-ahead for the M1 CLOSE PR | D1 paused | HANDOFF "Paused: D1"; R5-1 |
+| The go-ahead for the M1 CLOSE PR | D1 closed 2026-12-22 (`dcf2ac6`, `d1-reviewed`) | §9; R5-1 |
 | Answer Quality cutoff location (rule 6), validated signals beyond D1 | Not changed by M1 (§6.8) | FOUNDER-QUEUE 2026-10-15 recs 2, 5 |
 
 ## 9. Linear and close record
 Linear is not connected (as in M0b). Changes to list at CLOSE: ABH-5, 6, 7, 8, 9, 10 built with the deferred gates above; ABH-84 (content) and ABH-87 (Bedrock) stay open. Close record to fill: review verdict, final CI run id on the PR head, full `pnpm verify` on the merge tip, merge commit and tag `m1-reviewed` (after PASS or PASS WITH CONDITIONS with an owner for each Medium; `docs/AUTOPILOT.md` §2).
+
+## 9. Close record (2026-12-22)
+**Conditions of the review** (`docs/reviews/M1.md`, PASS WITH CONDITIONS):
+| Condition | State |
+| --- | --- |
+| 1. M1-REV-1 and -2 fixed and re-reviewed | Met: `1a61e89`, `2817949`; both CONFIRMED by two fresh Opus re-reviews (`M1.md` "M1 FIX") |
+| 2. D1 CLOSE merged, `main` merged into `m1/integration` | Met: `main` = `dcf2ac6` merged in `26a5b57`; R5-30 settled by R5-73 |
+| 3. Founder go-ahead | Asked in chat with the PR and the commit |
+| Every open Medium has an owner | M1-REV-3 → M10 (ABH-39). Lows: M1-REV-4, -5 and the re-review Lows → M5 |
+
+**Code since the reviewed FIX tip `3cfbea8`:** dependency versions (`pnpm-workspace.yaml`, `pnpm-lock.yaml`, `osv-scanner.toml`) and D1's
+gitleaks test-fixture fix only (`git diff --stat 3cfbea8 26a5b57 -- . ':(exclude)docs'`: 5 files). No product code, migration or
+workflow changed, so the review still covers the tip.
+
+**Known Highs that come from D1 and are already on `main`** (M1 neither adds nor fixes them; staging holds synthetic data only and
+no real candidate comes before M8):
+| Finding | Rule | Owner |
+| --- | --- | --- |
+| W2-17: a stored session wins over another candidate's link in the same tab | 5 | M3a: fixed on `m3a/integration`, reaches `main` with the M3a CLOSE |
+| A-001 (audit 2026-11-28): the api and `private.media_viewer_check` give an assigned viewer the start photo of a candidate whose integrity card is not reviewed (below the cutoff, or waiting); only the recruiter app hides it. Every view is audited | 6 | M4: spec row M4-32 (`m4/spec`). The D1 close record does not name it |
+
+**What the merge into `main` does.** The push runs CI and then `deploy-staging`: it builds, applies the 22 M1 migrations to staging,
+runs the catalog checks, and stops red at "Check the Hyperdrive bindings", because the ids of `JOBS_AUTHORING_DB` and
+`JOBS_ADMIN_DB` cannot exist before the migrations have created their roles (§5 row 7, FOUNDER-QUEUE 2026-10-23). No Worker and no
+page is deployed until the founder has run `scripts/ops/staging-worker-secrets.mjs` and the ids are committed; until then staging
+keeps serving the D1 code on the M1 schema.
+
+**Gates on the merged tip `fd6fd13` (2026-12-22):** every stage of `pnpm verify` exit 0 on Windows in 424 s (typecheck and lint ran
+beside `test:rls`, everything else one at a time): workspace tests 6,417 in 14 packages, scripts 2,835 passed and 2 platform skips,
+`test:rls` 52 files, rls 3,919 (floor 3,919), catalog 150, db-types current, build with the bundle, header, outbox and `scan-dist`
+checks. `pnpm audit --prod`: no known vulnerabilities. Linux CI by dispatch, run 51085659467: static, rls, security, migrations green.
+CLOSE PR: TraceHiring/TraceHiring#14, whose required checks run again on the final head.
