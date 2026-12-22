@@ -4,7 +4,7 @@
 // client's own clock (`t`) is carried as context and never feeds a deadline, coverage or gap (AT-D37).
 import {
   isStorableText,
-  type ClientEvent,
+  type ClientEventV3,
   type FinalAnswers,
   type TestPackage,
 } from '@trace/shared/contracts/candidate';
@@ -21,7 +21,7 @@ export const DEFAULT_MAX_CHARS = 10_000;
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
 /** A client event without its stream envelope (`seq`, `t`): what the DO keeps as the event's content. */
-export type EventBody = DistributiveOmit<ClientEvent, 'seq' | 't'>;
+export type EventBody = DistributiveOmit<ClientEventV3, 'seq' | 't'>;
 export type AnswerBody = Extract<EventBody, { kind: 'answer.text' | 'answer.choice' }>;
 
 /** One accepted event as stored in the DO. `tServer` is the DO's clock (epoch ms) when it accepted the event. */
@@ -46,7 +46,9 @@ export type AnswerState =
 
 export type PackageItem = TestPackage['items'][number];
 /** What an answer edit is checked against: a v1 package item, or a v2 slot (the served variant's options). */
-export type AnswerItem = Pick<PackageItem, 'kind' | 'options' | 'maxChars'>;
+export type AnswerItem = Pick<PackageItem, 'options' | 'maxChars'> & {
+  kind: PackageItem['kind'] | 'voice';
+};
 
 export const isAnswer = (body: EventBody): body is AnswerBody =>
   body.kind === 'answer.text' || body.kind === 'answer.choice';

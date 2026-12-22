@@ -4,11 +4,14 @@
 // only; tokens and keys are made at run time.
 import {
   SessionViewV2,
+  SessionViewV3,
   type ClientEvent,
+  type ClientEventV3,
   type SessionProgressMessage,
   type SessionView,
   type TestPackage,
   type TestPackageV2,
+  type TestPackageV3,
 } from '@trace/shared/contracts/candidate';
 import { CONNECTIVITY_POLICY_V1 } from '@trace/shared/connectivity-policy';
 import { createLogger } from '@trace/shared/log';
@@ -27,13 +30,7 @@ import {
   type Clock,
   type Harness,
 } from './edge.test-helpers.js';
-import {
-  SessionCore,
-  type AttachResult,
-  type StartInput,
-  type View,
-  type ViewV2,
-} from './session-core.js';
+import { SessionCore, type AttachResult, type StartInput, type AnyView } from './session-core.js';
 import { CANDIDATE, INVITATION, ORG, SESSION, signToken } from './token.test-helpers.js';
 
 export const TEST_VERSION = '77777777-7777-4777-8777-777777777777';
@@ -311,6 +308,71 @@ export const makeLargePackageV2 = (): TestPackageV2 => {
   );
 };
 
+// ---- package v3 (M3b B-15) -----------------------------------------------------------------------------------------
+//
+// makePackageV2 with its written section replaced by a voice one:
+//   S2 `VOICE`   voice, pool: draws 2 of 5, forward-only; 30 s to prepare, 90 s to answer; items 1 to 3 share a skill and
+//                difficulty, 4 and 5 another.
+// Candidate positions: S1 1-3, S2 4-5 (draw places 1-2), S3 6-7.
+
+export const VOICE = 'cccccccc-cccc-4ccc-8ccc-000000000004';
+export const VOICE_POSITIONS = [4, 5] as const;
+export const VOICE_SECONDS = 90;
+
+export const makePackageV3 = (
+  options: { timed?: boolean; voiceItems?: number } = {},
+  overrides: Partial<TestPackageV3> = {},
+): TestPackageV3 => {
+  const v2 = makePackageV2(options);
+  const voice: TestPackageV3['items'] = Array.from({ length: options.voiceItems ?? 5 }, (_, k) => ({
+    sectionId: VOICE,
+    itemVersionId: v2ItemVersion(4, k + 1),
+    itemId: v2ItemId(4, k + 1),
+    kind: 'voice',
+    prompt: `[synthetic] spoken question ${k + 1}.`,
+    prepSeconds: 30,
+    maxAnswerSeconds: VOICE_SECONDS,
+    skillKey: k < 3 ? 'spoken_english' : 'customer_handling',
+    difficultyBand: 1,
+    exposureAtPublish: 0,
+  }));
+  return {
+    ...v2,
+    v: 3,
+    title: '[synthetic] Assessment v3',
+    sections: v2.sections.map((section) =>
+      section.id === FORWARD
+        ? {
+            id: VOICE,
+            title: '[synthetic] Speaking',
+            position: section.position,
+            format: 'voice',
+            ...(section.timeLimitSeconds === undefined
+              ? {}
+              : { timeLimitSeconds: section.timeLimitSeconds }),
+            navigation: 'forward_only',
+            shuffleItems: false,
+            shuffleOptions: false,
+            draw: { count: 2, strata: [] },
+          }
+        : section,
+    ),
+    items: [...v2.items.filter((i) => i.sectionId !== FORWARD), ...voice],
+    ...overrides,
+  };
+};
+
+/** startCoreV2 on a package v3. */
+export const startCoreV3 = async (
+  h: CoreHarness,
+  overrides: Partial<StartInput> = {},
+): Promise<{ view: SessionViewV3; startedAt: string }> => {
+  const out = await h.core.start(startInput(h.sha256, overrides));
+  if (!out.ok || out.kind !== 'live') throw new Error(`start refused: ${JSON.stringify(out)}`);
+  await fireDue(h);
+  return { view: SessionViewV3.parse(out.view), startedAt: out.startedAt };
+};
+
 /** Starts the bare core on a v2 package, fires the alarm it armed, and returns the v2 view (throws on a refusal). */
 export const startCoreV2 = async (
   h: CoreHarness,
@@ -491,7 +553,7 @@ export const progressOf = (sent: readonly unknown[]): SessionProgressMessage[] =
   );
 
 /** The live view of an attach (throws on a refusal or a suspended session). */
-export const liveView = (out: AttachResult): View | ViewV2 => {
+export const liveView = (out: AttachResult): AnyView => {
   if (!out.ok || out.kind !== 'live') throw new Error(`attach: ${JSON.stringify(out)}`);
   return out.view;
 };
@@ -866,6 +928,6 @@ export const postEvents = (
   h: Harness,
   token: string,
   streamId: string,
-  events: ClientEvent[],
+  events: ClientEventV3[],
 ): Promise<Response> =>
   h.request('POST', '/v1/session/events', { token, json: { streamId, events } });

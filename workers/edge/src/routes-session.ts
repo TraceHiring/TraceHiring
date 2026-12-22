@@ -28,20 +28,22 @@ import {
   BufferKeyReq,
   BufferKeyRes,
   EventBatchAck,
-  EventBatchReq,
+  EventBatchReqV3,
   ItemGetQuery,
   Receipt,
   ServedItem,
-  ServedItemV2,
+  ServedItemV3,
   SessionAttachRes,
   SessionAttachResV2,
   SessionStartReq,
-  SessionStartRes,
-  SessionStartResV2,
+  SessionStartResM3b,
+  SessionViewV3,
   SubmitReq,
   type CandidateTokenClaims,
+  type SuspendedSessionViewV3,
 } from '@trace/shared/contracts/candidate';
 import type { Hono } from 'hono';
+import { z } from 'zod';
 import {
   bearer,
   capBody,
@@ -70,15 +72,7 @@ import {
   type RouteDeps,
 } from './route-support.js';
 import { mountItemMediaRoute } from './item-media.js';
-import type {
-  PhotoRef,
-  Refusal,
-  SessionApi,
-  SessionAuth,
-  SuspendedView,
-  View,
-  ViewV2,
-} from './session-core.js';
+import type { PhotoRef, Refusal, SessionApi, SessionAuth, ViewV3 } from './session-core.js';
 import { verifyCandidateToken } from './token.js';
 
 /** Answers a refusal of the SessionDO with its constant code (409 with `ackSeq`, 429 with `Retry-After`). */
@@ -92,8 +86,14 @@ const refuseSession = (result: Refusal): never => {
   return fail(result.error, result.retryAfterSeconds);
 };
 
-const isV2 = <V extends View | ViewV2 | SuspendedView>(view: V): view is Extract<V, { v: 2 }> =>
-  'v' in view && view.v === 2;
+/** The attach answer of a session on a package v3, beside the contract's v1 and v2 ones. */
+const SessionAttachResV3 = z.strictObject({
+  view: SessionViewV3 as unknown as z.ZodType<
+    z.infer<typeof SessionViewV3> | SuspendedSessionViewV3,
+    ViewV3 | SuspendedSessionViewV3
+  >,
+  bufferKey: BufferKeyRes.shape.key.optional(),
+});
 
 /**
  * M3a A-5, A-20 (R3 SR2-5): an operator amnesty is in force while the request's time (seconds) is before
@@ -306,7 +306,7 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
       // uploaded and then declined on the skip path (rule 8: no face photo kept after declining; re-review note 1).
       await dropWorkingPhoto(c, claims.org_id, grant.sessionId);
       if (started.kind === 'submitted') {
-        return sendJson(c, SessionStartRes, {
+        return sendJson(c, SessionStartResM3b, {
           state: 'submitted',
           sessionId: started.sessionId,
           receipt: started.receipt,
@@ -315,7 +315,7 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
       const expiresAt = new Date(granted.exp * 1000).toISOString();
       if (started.kind === 'suspended') {
         // §3.3: the tail grant (this token, usable for carry and buffer-key only) inside the tail window; no view.
-        return sendJson(c, SessionStartRes, {
+        return sendJson(c, SessionStartResM3b, {
           state: 'suspended_awaiting_reschedule',
           sessionId: started.sessionId,
           tail: started.tail
@@ -327,21 +327,11 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
             : null,
         });
       }
-      const view = started.view;
-      const key = started.bufferKey === undefined ? {} : { bufferKey: started.bufferKey };
-      if (isV2(view)) {
-        return sendJson(c, SessionStartResV2, {
-          sessionToken: grant.sessionToken,
-          expiresAt,
-          view,
-          ...key,
-        });
-      }
-      return sendJson(c, SessionStartRes, {
+      return sendJson(c, SessionStartResM3b, {
         sessionToken: grant.sessionToken,
         expiresAt,
-        view,
-        ...key,
+        view: started.view,
+        ...(started.bufferKey === undefined ? {} : { bufferKey: started.bufferKey }),
       });
     }),
   );
@@ -355,7 +345,11 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
       if (!out.ok) return refuseSession(out);
       const view = out.view;
       const key = out.bufferKey === undefined ? {} : { bufferKey: out.bufferKey };
-      if (isV2(view)) return sendJson(c, SessionAttachResV2, { view, ...key });
+      if ('v' in view) {
+        return view.v === 3
+          ? sendJson(c, SessionAttachResV3, { view, ...key })
+          : sendJson(c, SessionAttachResV2, { view, ...key });
+      }
       return sendJson(c, SessionAttachRes, { view, ...key });
     }),
   );
@@ -373,7 +367,7 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
       const afterSeq = query.data.afterSeq;
       const out = await otpCall(() => session.item(auth, Number(raw), afterSeq));
       if (!out.ok) return refuseSession(out);
-      if ('v2' in out) return sendJson(c, ServedItemV2, out.v2);
+      if ('v2' in out) return sendJson(c, ServedItemV3, out.v2);
       return sendJson(c, ServedItem, out.item);
     }),
   );
@@ -383,7 +377,7 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
     capBody(EVENTS_BODY_LIMIT),
     handle(async (c) => {
       const { session, auth } = await sessionAuth(c, deps);
-      const batch = await readJson(c, EventBatchReq);
+      const batch = await readJson(c, EventBatchReqV3);
       const out = await otpCall(() => session.events(auth, batch));
       if (!out.ok) return refuseSession(out);
       return sendJson(c, EventBatchAck, {

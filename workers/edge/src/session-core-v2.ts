@@ -22,7 +22,7 @@
 // state is computed from the DO's own clock and the stored finish times; the client's clock never decides. A section
 // is drawn when it opens and the draw is stored before its first serve; one never opened is never drawn.
 import { drawSection, type DrawnItem } from '@trace/item-delivery';
-import type { TestPackageV2 } from '@trace/shared/contracts/candidate';
+import type { TestPackageV2, TestPackageV3 } from '@trace/shared/contracts/candidate';
 
 /** The R2 object of a package v2 is at most 5 MB (§5; E22 refuses larger ones at publish). */
 export const PACKAGE_V2_MAX_BYTES = 5 * 1024 * 1024;
@@ -31,9 +31,10 @@ export const VALUE_BUDGET_UNITS = 256 * 1024;
 /** Every stored draw's key starts with this. */
 export const DRAW_PREFIX = 'draw:';
 
-export type PackageV2 = TestPackageV2;
-export type PackageV2Section = TestPackageV2['sections'][number];
-export type PackageV2Item = TestPackageV2['items'][number];
+/** A package v3 (M3b B-15) is a v2 with voice sections: stored, drawn and clocked the same way. */
+export type PackageV2 = TestPackageV2 | TestPackageV3;
+export type PackageV2Section = TestPackageV3['sections'][number];
+export type PackageV2Item = TestPackageV3['items'][number];
 
 /** The minimal synchronous KV these helpers use (the object's `ctx.storage.kv`). */
 export interface V2Kv {

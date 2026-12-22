@@ -30,20 +30,23 @@ import {
   SessionMirrorMessage,
   TestPackage,
   TestPackageV2,
+  TestPackageV3,
   type CandidateErrorCode,
-  type ClientEvent,
+  type ClientEventV3,
   type MirrorQueueMessage,
   type PhotoSkippedReason,
   type Receipt,
   type ServedItem,
-  type ServedItemV2,
+  type ServedItemV3,
   type SessionPeekRes,
   type SessionProgressMessage,
   type SessionState,
   type SessionView,
   type SessionViewV2,
+  type SessionViewV3,
   type SuspendedSessionView,
   type SuspendedSessionViewV2,
+  type SuspendedSessionViewV3,
 } from '@trace/shared/contracts/candidate';
 import type { Logger } from '@trace/shared/log';
 import type { z } from 'zod';
@@ -284,8 +287,11 @@ export type Refusal = {
 
 export type View = z.input<typeof SessionView>;
 export type ViewV2 = z.input<typeof SessionViewV2>;
+/** The view of a session on a package v3 (M3b B-15). */
+export type ViewV3 = z.input<typeof SessionViewV3>;
+export type AnyView = View | ViewV2 | ViewV3;
 /** M3a §3.4: what attach shows of a suspended session: no stream, items, answers or receipt. */
-export type SuspendedView = SuspendedSessionView | SuspendedSessionViewV2;
+export type SuspendedView = SuspendedSessionView | SuspendedSessionViewV2 | SuspendedSessionViewV3;
 
 export type StartResult =
   | {
@@ -293,7 +299,7 @@ export type StartResult =
       kind: 'live';
       startedAt: string;
       photoSha256: string | null;
-      view: View | ViewV2;
+      view: AnyView;
       /** M3a A-12: the escrowed buffer key, beside the view (never inside it). */
       bufferKey?: string;
     }
@@ -320,20 +326,20 @@ export type StartResult =
     }
   | Refusal;
 export type AttachResult =
-  | { ok: true; kind: 'live'; view: View | ViewV2; bufferKey?: string }
+  | { ok: true; kind: 'live'; view: AnyView; bufferKey?: string }
   | { ok: true; kind: 'suspended'; view: SuspendedView; bufferKey?: string }
   | Refusal;
 export type BufferKeyResult = { ok: true; key: string } | Refusal;
 /** An events batch as the route passes it (`origin`: an origin carry, A-13). */
 export interface EventBatch {
   streamId: string;
-  events: ClientEvent[];
+  events: ClientEventV3[];
   origin?: { streamId: string } | undefined;
 }
-/** A v1 session answers `item` (ServedItem); a package v2 session answers `v2` (ServedItemV2). */
+/** A v1 session answers `item` (ServedItem); a session on a later package answers `v2` (ServedItemV3). */
 export type ItemResult =
   | { ok: true; item: z.input<typeof ServedItem> }
-  | { ok: true; v2: z.input<typeof ServedItemV2> }
+  | { ok: true; v2: z.input<typeof ServedItemV3> }
   | Refusal;
 export type EventsResult =
   | {
@@ -414,8 +420,8 @@ interface Meta {
   stored?: { events: number; bytes: number };
   /** The heartbeat bucket (SEC-C1b-2): tokens left at `at`; absent means a full bucket. */
   heartbeats?: { tokens: number; at: number };
-  /** M1: 2 for a package v2 session (stored as a header and items, session-core-v2.ts); absent for v1. */
-  pkgV?: 2;
+  /** M1, M3b: a session whose package is stored as a header and items (session-core-v2.ts); absent for v1. */
+  pkgV?: 2 | 3;
   /** M1 (package v2): section id -> the DO time of its `section.finish` (§4.6). */
   finishes?: Record<string, number>;
   /**
@@ -499,7 +505,7 @@ type Who = 'live' | 'tail' | 'final';
 
 /** A checked package: v1 as D1 stores it, or v2 with its header and draw seeds. */
 type ReadPackage =
-  { v: 1; pkg: TestPackage } | { v: 2; pkg: PackageV2; header: V2Header; seeds: StoredSeeds };
+  { v: 1; pkg: TestPackage } | { v: 2 | 3; pkg: PackageV2; header: V2Header; seeds: StoredSeeds };
 
 /** What the answer paths read: every position of the session and the item an edit is checked against. */
 interface Delivery {
@@ -528,6 +534,25 @@ const answerItemOf = (content: SlotContent): AnswerItem => ({
   ...(content.options === undefined ? {} : { options: content.options }),
   ...(content.item.maxChars === undefined ? {} : { maxChars: content.item.maxChars }),
 });
+
+/** The section rows of a view: states and deadlines from the object's clocks. */
+const viewSections = (
+  header: V2Header,
+  clocks: readonly SectionClock[],
+): SuspendedSessionViewV3['sections'] =>
+  header.sections.map(({ section }, s) => {
+    const clock = clocks[s];
+    return {
+      id: section.id,
+      title: section.title,
+      position: section.position,
+      format: section.format,
+      navigation: section.navigation,
+      ...(section.pasteRule === undefined ? {} : { pasteRule: section.pasteRule }),
+      state: clock?.state ?? 'not_entered',
+      ...(clock?.deadlineAt == null ? {} : { deadlineAt: iso(clock.deadlineAt) }),
+    };
+  });
 
 interface StreamRow {
   hw: number;
@@ -614,6 +639,9 @@ const streamClosed = (streamId: string, stream: StreamRow): Refusal =>
 
 /** A batch with an event that is not valid for the session (unknown item, bad splice, over `maxChars`). */
 class BatchRejected extends Error {}
+const M3A_KINDS: ReadonlySet<string> = new Set([
+  ...['answer.text', 'answer.choice', 'signal', 'heartbeat', 'section.finish'],
+]);
 
 /**
  * A submitted or auto-submitted session (its receipt exists). M3a: a suspended session is NOT finished: it has no
@@ -741,7 +769,7 @@ export class SessionCore implements SessionApi {
 
   /** The session's positions and answer items: the v1 package items, or the drawn slots of a v2 session. */
   #delivery(meta: Meta): Delivery {
-    if (meta.pkgV !== 2) {
+    if (meta.pkgV === undefined) {
       const items = this.#items(this.#pkg());
       return { positions: [...items.keys()], item: (position) => items.get(position) };
     }
@@ -1004,7 +1032,7 @@ export class SessionCore implements SessionApi {
    * own limit. A section whose deadline fell before the pause closed normally and gets nothing (E31).
    */
   #sectionCredit(meta: Meta, now: number, seconds: number): { id: string; seconds: number } | null {
-    if (meta.pkgV !== 2) return null;
+    if (meta.pkgV === undefined) return null;
     const header = readHeader(this.#kv);
     if (!header.timed) return null;
     const at = pauseAt(meta.conn, this.#policy(meta));
@@ -1098,7 +1126,7 @@ export class SessionCore implements SessionApi {
    */
   #noteSections(now: number): void {
     const meta = this.#meta();
-    if (meta === undefined || meta.pkgV !== 2 || meta.state !== 'in_progress') return;
+    if (meta === undefined || meta.pkgV === undefined || meta.state !== 'in_progress') return;
     const header = readHeader(this.#kv);
     const clocks = sectionClocks(header, this.#times(meta), this.#clockNow(meta, now));
     const known = new Set(meta.closedSections);
@@ -1160,8 +1188,8 @@ export class SessionCore implements SessionApi {
   }
 
   /** The view of a session that is not suspended (running or finished). */
-  #view(meta: Meta, now: number): View | ViewV2 {
-    if (meta.pkgV === 2) return this.#viewV2(meta, now);
+  #view(meta: Meta, now: number): AnyView {
+    if (meta.pkgV !== undefined) return this.#viewV2(meta, now);
     const pkg = this.#pkg();
     const served = this.#served();
     const viewAnswers = this.#viewAnswers(meta, this.#delivery(meta));
@@ -1195,10 +1223,10 @@ export class SessionCore implements SessionApi {
    * The v2 view (§4.6): section states and deadlines from the DO clock, every position with its section and served
    * time. Nothing in it names an item version, a variant, an answer key, an image path or a seed (AT-M1-20).
    */
-  #viewV2(meta: Meta, now: number): ViewV2 {
+  #viewV2(meta: Meta, now: number): ViewV2 | ViewV3 {
     const { header, clocks } = this.#sync(meta, this.#clockNow(meta, now));
     const served = this.#served();
-    const items: ViewV2['items'] = [];
+    const items: ViewV3['items'] = [];
     for (const { section, first, slots } of header.sections) {
       for (let position = first; position < first + slots; position += 1) {
         const at = served[String(position)];
@@ -1210,8 +1238,7 @@ export class SessionCore implements SessionApi {
         });
       }
     }
-    return {
-      v: 2,
+    const view = {
       sessionId: meta.sessionId,
       state: meta.state,
       serverNow: iso(now),
@@ -1219,25 +1246,17 @@ export class SessionCore implements SessionApi {
       deadlineAt: iso(meta.deadlineAt),
       connectivity: this.#connectivityView(meta),
       streamId: meta.activeStreamId ?? '',
-      heartbeatSeconds: 10,
+      heartbeatSeconds: 10 as const,
       title: header.title,
-      sections: header.sections.map(({ section }, s) => {
-        const clock = clocks[s];
-        return {
-          id: section.id,
-          title: section.title,
-          position: section.position,
-          format: section.format,
-          navigation: section.navigation,
-          ...(section.pasteRule === undefined ? {} : { pasteRule: section.pasteRule }),
-          state: clock?.state ?? 'not_entered',
-          ...(clock?.deadlineAt == null ? {} : { deadlineAt: iso(clock.deadlineAt) }),
-        };
-      }),
+      sections: viewSections(header, clocks),
       items,
       answers: this.#viewAnswers(meta, this.#delivery(meta)),
       ...(finished(meta) ? { receipt: this.#receipt(meta) } : {}),
     };
+    // A package v2 has no voice section (TestPackageV2), so its rows fit the v2 view.
+    return meta.pkgV === 3
+      ? { v: 3, ...view, voice: [] }
+      : ({ v: 2, ...view } as z.input<typeof SessionViewV2>);
   }
 
   /**
@@ -1254,30 +1273,14 @@ export class SessionCore implements SessionApi {
       connectivity: this.#connectivityView(meta),
       heartbeatSeconds: 10 as const,
     };
-    if (meta.pkgV !== 2) {
+    if (meta.pkgV === undefined) {
       const pkg = this.#pkg();
       return { ...base, pasteBlocked: pkg.pasteBlocked, title: pkg.title, sections: pkg.sections };
     }
     const header = readHeader(this.#kv);
     const clocks = sectionClocks(header, this.#times(meta), this.#clockNow(meta, now));
-    return {
-      v: 2,
-      ...base,
-      title: header.title,
-      sections: header.sections.map(({ section }, s) => {
-        const clock = clocks[s];
-        return {
-          id: section.id,
-          title: section.title,
-          position: section.position,
-          format: section.format,
-          navigation: section.navigation,
-          ...(section.pasteRule === undefined ? {} : { pasteRule: section.pasteRule }),
-          state: clock?.state ?? 'not_entered',
-          ...(clock?.deadlineAt == null ? {} : { deadlineAt: iso(clock.deadlineAt) }),
-        };
-      }),
-    };
+    const view = { ...base, title: header.title, sections: viewSections(header, clocks) };
+    return meta.pkgV === 3 ? { v: 3, ...view } : ({ v: 2, ...view } as SuspendedSessionViewV2);
   }
 
   // ---- package ---------------------------------------------------------------------------------------------------
@@ -1313,9 +1316,11 @@ export class SessionCore implements SessionApi {
         pkg: bytes.length > PACKAGE_MAX_BYTES ? 'too_large' : 'schema',
       });
     }
-    const v2 = typeof raw === 'object' && raw !== null && (raw as { v?: unknown }).v === 2;
-    if (!v2 && bytes.length > PACKAGE_MAX_BYTES) return refuse('unavailable', { pkg: 'too_large' });
-    const parsed = v2 ? TestPackageV2.safeParse(raw) : TestPackage.safeParse(raw);
+    const v = typeof raw === 'object' && raw !== null ? (raw as { v?: unknown }).v : undefined;
+    if (v !== 2 && v !== 3 && bytes.length > PACKAGE_MAX_BYTES) {
+      return refuse('unavailable', { pkg: 'too_large' });
+    }
+    const parsed = (v === 3 ? TestPackageV3 : v === 2 ? TestPackageV2 : TestPackage).safeParse(raw);
     if (!parsed.success) return refuse('unavailable', { pkg: 'schema' });
     const pkg = parsed.data;
     if (
@@ -1336,7 +1341,7 @@ export class SessionCore implements SessionApi {
       // drawSeed takes lower-case uuids only (R5-52 b).
       return refuse('unavailable', { pkg: 'schema' });
     }
-    return { v: 2, pkg, header: headerOf(pkg), seeds };
+    return { v: pkg.v, pkg, header: headerOf(pkg), seeds };
   }
 
   // ---- start / attach / item -------------------------------------------------------------------------------------
@@ -1457,7 +1462,7 @@ export class SessionCore implements SessionApi {
           coverage: null,
           gaps: [],
           mirror: { state: 'none', attempts: 0, nextAt: null, leaseUntil: null },
-          ...(pkg.v === 2 ? { pkgV: 2 as const, finishes: {} } : {}),
+          ...(pkg.v === 1 ? {} : { pkgV: pkg.v, finishes: {} }),
           conn: initialConn(CURRENT_POLICY, now),
           chain: chainStart(input.sessionId),
           mirrorSeq: 0,
@@ -1637,7 +1642,7 @@ export class SessionCore implements SessionApi {
       if (finished(meta) || now > meta.deadlineAt) return refuse('closed');
       const limited = this.#limit('items', now);
       if (limited !== null) return this.#done(limited, now);
-      if (meta.pkgV === 2) {
+      if (meta.pkgV !== undefined) {
         const out = this.#itemV2(meta, position, afterSeq ?? 0, now);
         if (out.ok && !credited) this.#save({ ...meta, lastWorkAt: now });
         return this.#done(out, now);
@@ -1706,21 +1711,32 @@ export class SessionCore implements SessionApi {
       this.#kv.put(K.served, { ...served, [String(position)]: at });
     }
     const { item, options, prompt, drawn } = slot.content;
+    const { kind, prepSeconds, maxAnswerSeconds } = item;
+    const common = {
+      position,
+      sectionId: section.section.id,
+      prompt,
+      ...(item.media === undefined
+        ? {}
+        : { media: item.media.map((m) => ({ hash: m.hash, alt: m.alt })) }),
+      servedAt: iso(at),
+      nonce: this.#nonceFor(position),
+    };
+    if (kind === 'voice') {
+      // TestPackageV3 gives every voice item its two times (B-15).
+      if (prepSeconds === undefined || maxAnswerSeconds === undefined) {
+        throw new Error('session_package_missing');
+      }
+      return { ok: true, v2: { ...common, kind, prepSeconds, maxAnswerSeconds, attempt: 1 } };
+    }
     return {
       ok: true,
       v2: {
-        position,
-        kind: item.kind,
-        sectionId: section.section.id,
-        prompt,
+        ...common,
+        kind,
         ...(options === undefined ? {} : { options }),
         ...(item.maxChars === undefined ? {} : { maxChars: item.maxChars }),
-        ...(item.media === undefined
-          ? {}
-          : { media: item.media.map((m) => ({ hash: m.hash, alt: m.alt })) }),
         ...(drawn.variantId === null ? {} : { variantId: drawn.variantId }),
-        servedAt: iso(at),
-        nonce: this.#nonceFor(position),
       },
     };
   }
@@ -1741,7 +1757,7 @@ export class SessionCore implements SessionApi {
       if (finished(meta) || suspended(meta) || now > meta.deadlineAt) return refuse('invalid_link');
       const limited = this.#limit('media', now);
       if (limited !== null) return limited;
-      if (meta.pkgV !== 2 || !SHA256_HEX.test(hash)) return refuse('invalid_link');
+      if (meta.pkgV === undefined || !SHA256_HEX.test(hash)) return refuse('invalid_link');
       const { header, clocks } = this.#sync(meta, now);
       const served = this.#served();
       for (const key of Object.keys(served)) {
@@ -1887,7 +1903,7 @@ export class SessionCore implements SessionApi {
     meta: Meta,
     streamId: string,
     stream: StreamRow,
-    events: ClientEvent[],
+    events: ClientEventV3[],
     origin: boolean,
     now: number,
   ): EventsResult {
@@ -1918,16 +1934,16 @@ export class SessionCore implements SessionApi {
     meta: Meta,
     streamId: string,
     stream: StreamRow,
-    events: ClientEvent[],
+    events: ClientEventV3[],
     origin: boolean,
     now: number,
   ): EventsResult {
     const policy = this.#policy(meta);
     // A suspended session's clocks stand at the pause (§3.1), so its tail is checked against them as they were.
     const clock = this.#clockNow(meta, now);
-    const nav = meta.pkgV === 2 ? this.#navigator(meta, clock) : null;
-    const items = meta.pkgV === 2 ? null : this.#items(this.#pkg());
-    const header = meta.pkgV === 2 ? readHeader(this.#kv) : null;
+    const nav = meta.pkgV !== undefined ? this.#navigator(meta, clock) : null;
+    const items = meta.pkgV !== undefined ? null : this.#items(this.#pkg());
+    const header = meta.pkgV !== undefined ? readHeader(this.#kv) : null;
     const served = this.#served();
     const retired = stream.retiredAt !== undefined;
     let tMaxAcked = stream.tMaxAcked;
@@ -2007,6 +2023,7 @@ export class SessionCore implements SessionApi {
         break;
       }
       const { seq, t, ...body } = event;
+      if (!M3A_KINDS.has(body.kind)) throw new BatchRejected();
       // Frozen at the retirement, as `tMaxAcked`: what a carry says late says nothing about the page's clock.
       if (!retired) minLag = Math.min(minLag ?? Number.POSITIVE_INFINITY, now - t);
       // Retired with nothing acknowledged: its first carried heartbeat or answer, whatever becomes of it, anchors the edge
@@ -2291,7 +2308,7 @@ export class SessionCore implements SessionApi {
       const meta = this.#settle(stored, now, true);
       if (
         meta.state === 'in_progress' &&
-        meta.pkgV === 2 &&
+        meta.pkgV !== undefined &&
         !isPaused(meta, now, this.#policy(meta))
       ) {
         this.#sync(meta, now);
@@ -2318,7 +2335,7 @@ export class SessionCore implements SessionApi {
    */
   #finalise(meta: Meta, kind: 'submitted' | 'auto_submitted', now: number): Meta {
     // v2: every section entered by now is drawn first, so the mirror's draws are complete (R5-19).
-    if (meta.pkgV === 2) this.#sync(meta, now);
+    if (meta.pkgV !== undefined) this.#sync(meta, now);
     const delivery = this.#delivery(meta);
     const items = new Map<number, AnswerItem>();
     for (const position of delivery.positions) {
@@ -2387,7 +2404,7 @@ export class SessionCore implements SessionApi {
       const sha = nonceSha.get(row.position);
       return sha === undefined ? row : { ...row, nonceSha256: sha };
     };
-    const v2 = meta.pkgV === 2 ? this.#mirrorV2(served) : null;
+    const v2 = meta.pkgV !== undefined ? this.#mirrorV2(served) : null;
     const itemVersion =
       v2 === null
         ? new Map(this.#pkg().items.map((item) => [item.position, item.itemVersionId]))
@@ -2720,7 +2737,7 @@ export class SessionCore implements SessionApi {
       const pause = pauseAt(meta.conn, policy);
       const pausable = pause < meta.deadlineAt;
       earliest(pausable ? suspendAt(meta.conn, policy) + 1 : meta.deadlineAt + GRACE_MS);
-      if (meta.pkgV === 2) {
+      if (meta.pkgV !== undefined) {
         const now = this.#now();
         const clocks = sectionClocks(readHeader(this.#kv), this.#times(meta), now);
         for (const clock of clocks) {
