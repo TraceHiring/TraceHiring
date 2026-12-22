@@ -5,6 +5,9 @@
 // decides every deadline; `section.finish` closes a section for good. No batch is refused for navigation: an answer for
 // a closed section, or below the highest served position of a forward-only section, is acknowledged and listed in
 // `refusedSeqs` and never changes the final answer. A package v1 is still served as D1. Synthetic data only.
+// M3a: a silence over 120 s pauses the session and freezes its section clocks (specs/m3a-session-authority.md §3.1),
+// so the cases that move the clock to watch sections run keep the session in contact with heartbeats; the credit
+// cases of timed sections are in session-do.pause.test.ts. Every serve carries the position's nonce (A-11).
 import { drawSection, drawSeed } from '@trace/item-delivery';
 import {
   checkMirrorV2,
@@ -25,6 +28,8 @@ import {
   finish,
   FORWARD,
   heartbeat,
+  keepAlive,
+  suspendAlarm,
   INLINE,
   makePackage,
   makePackageV2,
@@ -106,6 +111,7 @@ describe('the draw (AT-M1-19, §6.5)', () => {
         media: source.media?.map((m) => ({ hash: m.hash, alt: m.alt })),
         ...(drawn.variantId === null ? {} : { variantId: drawn.variantId }),
         servedAt: new Date(h.clock.ms).toISOString(),
+        nonce: expect.stringMatching(/^[A-Za-z0-9_-]{22}$/),
       });
     }
     const written = served(await h.core.item(AUTH, POSITIONS[FORWARD][0]));
@@ -187,7 +193,10 @@ describe('the session view v2 (§4.6)', () => {
       ['not_entered', undefined],
       ['not_entered', undefined],
     ]);
-    // The alarm is the earlier of the next section deadline and the test deadline (+ grace).
+    // M3a: right after start a pause (at t0 + 120 s) would come before the section deadline, so the alarm is the
+    // suspension; in contact, the alarm is the earlier of the next section deadline and the test deadline (+ grace).
+    expect(h.alarm.at).toBe(suspendAlarm(t0));
+    await keepAlive(h, v.streamId, 1, t0 + SECTION_SECONDS * 1000 - 1);
     expect(h.alarm.at).toBe(t0 + SECTION_SECONDS * 1000);
 
     // The section deadline passes: the next section opens then, and is drawn by the alarm before any serve.
@@ -200,14 +209,17 @@ describe('the session view v2 (§4.6)', () => {
       ['open', new Date(t0 + 2 * SECTION_SECONDS * 1000).toISOString()],
       ['not_entered', undefined],
     ]);
+    // `view` attached: a new stream. In contact again until just before the next section deadline.
+    await keepAlive(h, later.streamId, 1, t0 + 2 * SECTION_SECONDS * 1000 - 1);
     expect(h.alarm.at).toBe(t0 + 2 * SECTION_SECONDS * 1000);
   });
 
   it('a section that opened and closed while no request came is still drawn (it was entered)', async () => {
     const h = await coreHarness(pkgOf(true));
     const t0 = h.clock.ms;
-    await startCoreV2(h);
-    h.clock.ms = t0 + 2 * SECTION_SECONDS * 1000 + 5_000;
+    const { view: started } = await startCoreV2(h);
+    // Heartbeats only (no item or view request); the sections run on the DO clock meanwhile.
+    await keepAlive(h, started.streamId, 1, t0 + 2 * SECTION_SECONDS * 1000 + 5_000);
     const v = await view(h);
     expect(v.sections.map((s) => s.state)).toEqual(['closed', 'closed', 'open']);
     expect(draws(h).map((d) => d.sectionId)).toEqual([POOL, FORWARD, INLINE]);
@@ -302,16 +314,19 @@ describe('section.finish and section deadlines (§4.6, R5-20)', () => {
     served(await h.core.item(AUTH, 1));
     served(await h.core.item(AUTH, 2));
 
-    h.clock.ms = deadline + 1;
+    const seq = await keepAlive(h, v.streamId, 1, deadline + 1);
     expect(await h.core.item(AUTH, 1)).toMatchObject({ ok: false, error: 'section_closed' });
     h.clock.ms = deadline + GRACE_MS;
     expect(
-      await h.core.events(AUTH, { streamId: v.streamId, events: [choice(1, 1, 'a')] }),
+      await h.core.events(AUTH, { streamId: v.streamId, events: [choice(seq, 1, 'a', seq * 100)] }),
     ).toEqual(expect.not.objectContaining({ refusedSeqs: expect.anything() }));
     h.clock.ms = deadline + GRACE_MS + 1;
     expect(
-      await h.core.events(AUTH, { streamId: v.streamId, events: [choice(2, 2, 'a')] }),
-    ).toMatchObject({ ok: true, ackSeq: 2, refusedSeqs: [2] });
+      await h.core.events(AUTH, {
+        streamId: v.streamId,
+        events: [choice(seq + 1, 2, 'a', seq * 100 + 100)],
+      }),
+    ).toMatchObject({ ok: true, ackSeq: seq + 1, refusedSeqs: [seq + 1] });
 
     const after = await view(h);
     expect(after.answers.map((a) => a.position)).toEqual([1]);
@@ -454,6 +469,7 @@ describe('the final answer and the mirror v2 (R5-19, R5-20, R5-42)', () => {
         ...(firstPool?.variantId === null ? {} : { itemVariantId: firstPool?.variantId }),
         optionOrder: firstPool?.optionOrder,
         drawSeedSha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+        nonceSha256: expect.stringMatching(/^[0-9a-f]{64}$/),
       },
       expect.objectContaining({ position: first, sectionId: FORWARD }),
       expect.objectContaining({ position: second, sectionId: FORWARD }),
@@ -503,7 +519,9 @@ describe('package v1 sessions are unchanged (R5-9)', () => {
     const item = await h.core.item(AUTH, 1);
     expect(item).toMatchObject({ ok: true, item: { position: 1, kind: 'mcq' } });
     expect(draws(h)).toEqual([]);
-    expect(h.alarm.at).toBe(h.clock.ms + DURATION_SECONDS * 1000 + GRACE_MS);
+    // M3a A-31: the first alarm is the suspension a silence would reach (no contact since start).
+    expect(h.alarm.at).toBe(suspendAlarm(h.clock.ms));
+    expect(DURATION_SECONDS * 1000 + GRACE_MS).toBeLessThan(suspendAlarm(0));
   });
 });
 

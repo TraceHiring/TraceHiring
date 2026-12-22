@@ -14,6 +14,7 @@ import {
   AUTH,
   CONSENT,
   coreHarness,
+  finalsOf,
   heartbeat,
   MCQ,
   choice,
@@ -66,7 +67,8 @@ describe('exactly one mirror message (AT-D27)', () => {
     expect(message).toMatchObject({
       v: 1,
       jobKind: 'session_mirror',
-      mirrorSeq: 1,
+      // M3a A-14: one counter across both kinds; the start progress mirror took 1.
+      mirrorSeq: 2,
       jobKey: `${SESSION}:session_mirror:${RULESET}`,
       sessionId: SESSION,
       orgId: ORG,
@@ -86,8 +88,22 @@ describe('exactly one mirror message (AT-D27)', () => {
       signalCatalogVersion: 'd1-signals-v1',
       photo: null,
       photoSkippedReason: 'declined',
-      evidence: { finalKey: KEYS.final, eventsKey: KEYS.events },
+      evidence: { finalKey: KEYS.final, eventsKey: KEYS.events, chainKey: KEYS.chain },
+      // M3a §3.7: what the DO decided about time; the chain is start, one batch and finalise.
+      authority: {
+        policyId: 'conn-v1',
+        creditedSeconds: 0,
+        creditedResumes: 0,
+        streamCount: 1,
+        chainLength: 3,
+        lastEventSeq: 4,
+        suspendedAt: null,
+        outages: [],
+        tails: [],
+      },
     });
+    expect(h.progress.map((p) => [p.kind, p.mirrorSeq])).toEqual([['start', 1]]);
+    expect(message.evidence.chainSha256).toBe(await sha256Hex(objectText(h.evidence, KEYS.chain)));
     expect(receipt.receiptRef).toBe(await receiptRefOf(SESSION));
     expect(message.evidence.finalSha256).toBe(await sha256Hex(objectText(h.evidence, KEYS.final)));
     expect(message.evidence.eventsSha256).toBe(
@@ -103,8 +119,10 @@ describe('exactly one mirror message (AT-D27)', () => {
     await runAndSubmit(h);
 
     expect(h.ops).toEqual([
+      'progress',
       `put:${KEYS.final}`,
       `put:${KEYS.events}`,
+      `put:${KEYS.chain}`,
       `put:${KEYS.mirror}`,
       'send',
     ]);
@@ -127,9 +145,15 @@ describe('exactly one mirror message (AT-D27)', () => {
       json: { streamId: view.streamId, finalSeq: 0 },
     });
 
-    const message = SessionMirrorMessage.parse(h.queue.sent[0]);
+    const message = SessionMirrorMessage.parse(finalsOf(h.queue.sent)[0]);
     expect(message.served).toEqual([
-      { position: WRITTEN, itemVersionId: expect.any(String), servedAt },
+      {
+        position: WRITTEN,
+        itemVersionId: expect.any(String),
+        servedAt,
+        // M3a A-11: the serve nonce as sha256 only.
+        nonceSha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+      },
     ]);
   });
 
@@ -148,7 +172,7 @@ describe('exactly one mirror message (AT-D27)', () => {
       json: { streamId: view.streamId, finalSeq: 0 },
     });
 
-    const message = SessionMirrorMessage.parse(h.queue.sent[0]);
+    const message = SessionMirrorMessage.parse(finalsOf(h.queue.sent)[0]);
     expect(message.photo).toEqual({
       key,
       sha256,
@@ -157,6 +181,43 @@ describe('exactly one mirror message (AT-D27)', () => {
       blurredOnDevice: true,
     });
     expect(message.photoSkippedReason).toBeNull();
+  });
+});
+
+describe('the final after progress mirrors (M3a §3.7)', () => {
+  it('once a progress mirror was sent the final always carries the authority block, counters and chain never lower', async () => {
+    const h = await coreHarness();
+    const { view } = await startCore(h);
+    // A credited outage and a re-login, so the progress mirror and the final both have something to count.
+    h.clock.ms += 5 * 60_000;
+    await startCore(h, { nonce: 'session-nonce-0002-abcdef' });
+    const progress = h.progress[h.progress.length - 1];
+    if (progress === undefined) throw new Error('no progress mirror sent');
+    h.clock.ms += 1000;
+    const attached = await h.core.attach({ ...AUTH, nonce: 'session-nonce-0002-abcdef' });
+    if (!attached.ok || attached.kind !== 'live') throw new Error('attach refused');
+    await h.core.submit(
+      { ...AUTH, nonce: 'session-nonce-0002-abcdef' },
+      { streamId: attached.view.streamId, finalSeq: 0 },
+    );
+    const final = SessionMirrorMessage.parse(h.queue.sent[0]);
+    const authority = final.authority;
+    if (authority === undefined) throw new Error('final without authority');
+    expect(final.mirrorSeq).toBeGreaterThan(progress.mirrorSeq);
+    for (const key of [
+      'creditedSeconds',
+      'creditedResumes',
+      'reloginCount',
+      'outageCount',
+      'chainLength',
+    ] as const) {
+      expect(authority[key]).toBeGreaterThanOrEqual(progress.authority[key]);
+    }
+    expect(authority).toMatchObject({ creditedSeconds: 300, creditedResumes: 1, reloginCount: 1 });
+    expect(authority.outages).toEqual([
+      expect.objectContaining({ seconds: 300, credited: true, endedBy: 'contact' }),
+    ]);
+    expect(view.streamId).not.toBe(attached.view.streamId);
   });
 });
 
@@ -213,15 +274,18 @@ describe('delivery retries (AT-D27)', () => {
     h.evidence.state.failPuts = 1;
     await runAndSubmit(h);
 
+    // The start progress mirror (M3a A-14) went out at start; nothing of the final did.
     expect(h.queue.sent).toEqual([]);
-    expect(h.ops).toEqual([]);
+    expect(h.ops).toEqual(['progress']);
     const at = h.alarm.at;
     if (at === null) throw new Error('no retry alarm');
     h.clock.ms = at;
     await h.core.alarm();
     expect(h.ops).toEqual([
+      'progress',
       `put:${KEYS.final}`,
       `put:${KEYS.events}`,
+      `put:${KEYS.chain}`,
       `put:${KEYS.mirror}`,
       'send',
     ]);
@@ -249,8 +313,8 @@ describe('delivery retries (AT-D27)', () => {
     expect(failed[0]).toMatchObject({ level: 'error', event: 'session.mirror_failed' });
     // Ids and counts only (the redactor may still mask digit runs of the synthetic id).
     const data = failed[0]?.data as Record<string, unknown>;
-    expect(Object.keys(data).sort()).toEqual(['n', 'sessionId']);
-    expect(data.n).toBe(mirrorState(h)?.attempts);
+    expect(Object.keys(data).sort()).toEqual(['failures', 'sessionId']);
+    expect(data.failures).toBe(mirrorState(h)?.attempts);
     expect(typeof data.sessionId).toBe('string');
   });
 
@@ -291,8 +355,8 @@ describe('delivery retries (AT-D27)', () => {
     expect(logged).toHaveLength(1);
     expect(logged[0]).toMatchObject({ level: 'error', event: 'session.mirror_failed' });
     const data = logged[0]?.data as Record<string, unknown>;
-    expect(Object.keys(data).sort()).toEqual(['n', 'sessionId']);
-    expect(data.n).toBe(lease()?.attempts);
+    expect(Object.keys(data).sort()).toEqual(['failures', 'sessionId']);
+    expect(data.failures).toBe(lease()?.attempts);
   });
 
   it('a submit while a delivery is in flight does not send a second time (lease)', async () => {

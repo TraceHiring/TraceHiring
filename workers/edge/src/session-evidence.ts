@@ -5,10 +5,10 @@
 import {
   isStorableText,
   type ClientEvent,
-  type EvidenceEventLine,
   type FinalAnswers,
   type TestPackage,
 } from '@trace/shared/contracts/candidate';
+import { evidenceLineOf } from '@trace/shared/session-chain';
 import { sha256Hex, utf8 } from './encoding.js';
 
 /** Coverage windows (§4.4): 10 s from `started_at`; three uncovered windows in a row are a connectivity gap. */
@@ -199,7 +199,8 @@ export const receiptRefOf = async (sessionId: string): Promise<string> => {
 export const iso = (ms: number): string => new Date(ms).toISOString();
 
 /**
- * One `events.ndjson` line per accepted signal or heartbeat event, in `gseq` order, each ending with a newline.
+ * One `events.ndjson` line per accepted signal or heartbeat event, in `gseq` order, each ending with a newline. The line
+ * is `evidenceLineOf`, the form the chain's leaves attest (M3a §3.5); it throws on a field the contract does not know.
  * Answer edits are never written here (L-21): no `answer.*` kind and no text field.
  */
 export const eventsNdjson = (events: Iterable<StoredEvent>): string => {
@@ -207,15 +208,7 @@ export const eventsNdjson = (events: Iterable<StoredEvent>): string => {
   for (const event of events) {
     const { body } = event;
     if (body.kind !== 'signal' && body.kind !== 'heartbeat') continue;
-    const envelope = {
-      gseq: event.gseq,
-      streamId: event.streamId,
-      t: event.t,
-      tServer: iso(event.tServer),
-    };
-    const line: EvidenceEventLine =
-      body.kind === 'heartbeat' ? { ...envelope, kind: 'heartbeat' } : { ...envelope, ...body };
-    out += `${JSON.stringify(line)}\n`;
+    out += `${JSON.stringify(evidenceLineOf(event))}\n`;
   }
   return out;
 };

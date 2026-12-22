@@ -34,7 +34,7 @@ const withSessionB = async (h: SessionRouteHarness) => {
   if (!started.ok || started.kind !== 'live') throw new Error('B did not start');
   // The fakes number stream ids per object; one attach gives B a stream id that A's object never issued.
   const attached = await b.core.attach({ nonce: NONCE_B, orgId: ORG });
-  if (!attached.ok) throw new Error('B did not attach');
+  if (!attached.ok || attached.kind !== 'live') throw new Error('B did not attach');
   h.session.sessions.set(OTHER_INVITATION, b);
   const snapshot = () => JSON.stringify([...b.kv.map.entries()]);
   return { b, streamB: attached.view.streamId, snapshot };
