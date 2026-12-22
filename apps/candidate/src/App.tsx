@@ -35,7 +35,7 @@ import { createSessionBuffers } from './session-buffers';
 import { SESSION_DEPS, type SessionDeps } from './session-deps';
 import { clearSession, loadSession, saveSession, updateSession } from './session-store';
 import { AgeStep } from './steps/AgeStep';
-import { proofFromConsent, proofFromLobby, type ConsentProof } from './media/consent';
+import { dropConsent, proofFromConsent, proofFromLobby, type ConsentProof } from './media/consent';
 import { ConsentStep } from './steps/ConsentStep';
 import { BlockedStep, ErrorStep, ResolvingStep, UnavailableStep } from './steps/Message';
 import { OtpStep } from './steps/OtpStep';
@@ -88,6 +88,7 @@ export function App({ boot = EMPTY_BOOT, deps = SESSION_DEPS }: AppProps) {
       if (same || taken.current !== mine) return;
     }
     const next: Boot = { ...flow.boot, linkToken, badLink: false, stored: null };
+    dropConsent(); // the next candidate's consent is their own (rule 5, M3b B-22)
     setFlow((f) => ({ boot: next, run: f.run + 1 }));
   });
   useEffect(() => {

@@ -30,6 +30,22 @@
 - D2: `candidate-gateway/sql.ts:17` selects five `cand_lobby` columns, `:26` hard-codes `'en'`, `candidate-rpc.ts:263` drops `language`.
 - D3: a package 3 session mirrors as `v: 2`, and `quality/store.ts:178-187` wants the same number (`quality_bad_package`): accept 3. `messaging/store.ts:13,159` and `render.ts:21` learn `extra_time`; the database already plans those messages.
 
+- D2, from the runtime writer: `save_bank_draft` takes `prep_seconds`, `max_answer_seconds`, `language`; import rows take `prepSeconds`, `maxAnswerSeconds`, `language`, both times required (the api fills 30 and 90 before it hashes) and import errors gain the three names; `publish_source_v2` adds the times for voice items only and `language` only when it is not `en`; `library_browse` does not return the times.
+- D3, from the runtime writer: `mirror/progress.ts` treats a `withdrawn` invitation as a no-op, like `submitted`, else a late progress message is retried until it reaches the dead-letter queue.
+
+### The lead migration at D2's merge: BPO Voice template v2 (tried on scratch)
+In `private.blueprint_valid`, `not in ('mcq', 'written')` for an available section becomes `not in ('mcq', 'written', 'voice')`, then:
+```sql
+insert into public.role_templates (org_id, template_key, version, name, keywords, blueprint, preset_key, status, published_at)
+  select t.org_id, t.template_key, 2, t.name, t.keywords,
+    jsonb_set(t.blueprint, '{sections,3,available}', 'true'), t.preset_key, 'published', now()
+  from public.role_templates as t
+  where t.org_id = private.library_org_id() and t.template_key = 'bpo_voice' and t.version = 1;
+update public.role_templates set status = 'retired'
+  where org_id = private.library_org_id() and template_key = 'bpo_voice' and version = 1;
+```
+Two assertions of `rls_m1_templates_jobs` change with it: line 368 (the list gains the retired v1) and line 375 (an available voice section is valid; add that an available `typing` one is not).
+
 ## 5. Tests that go red by design
 Edge: `route-inventory.test.ts:9`, `token.test.ts:142,169`. Api: `candidate-rpc.test.ts:688` (13 methods), `token.test.ts:266,512`, `candidate.test-helpers.ts:225,380`, `schedule.test.ts:321`, the route inventory, `log-hygiene.test.ts:263`, both SQL-drift tests.
 
