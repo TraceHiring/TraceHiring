@@ -29,7 +29,7 @@ SPEC → BUILD (may take several sessions) → REVIEW → FIX (repeat REVIEW and
 1. A credential, account, domain, payment method or paid plan is needed. Give the exact variable name, where to get it and which account type. Never ask for a value in chat; the founder puts it in .env.local or Doppler.
 2. An action outside the repo that costs money, can't be undone, or touches real people or production: prod deploys, DNS changes, enabling paid plans, deleting cloud resources, real SMS/WhatsApp/email to real people, a live Razorpay mode.
 3. Anything that would break CLAUDE.md rules 1–9 or a founder answer.
-4. The milestone gates: M4 does not start until a design-partner LOI is confirmed (plan-conflicts #14); M8 and M13 need explicit founder sign-off; no real candidate data before M8.
+4. The milestone gates: M8 does not start until a design-partner LOI is signed (plan-conflicts #14, amended by the founder on 2026-12-22; M4 may start without it); M8 and M13 need explicit founder sign-off; no real candidate data before M8.
 5. The same problem has failed after 3 different attempts.
 When blocked on a gate: add it to docs/progress/FOUNDER-QUEUE.md (what, why, exact steps for the founder), keep working on everything not blocked (use mocks or adapters), and stop only when nothing unblocked is left.
 
