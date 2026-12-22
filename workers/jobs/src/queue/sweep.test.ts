@@ -243,6 +243,85 @@ describe('runSweep', () => {
   });
 });
 
+// M3a W1-19: private.sweep_pending lists a session only long after its last possible moment, so one with nothing usable
+// in R2 is lost unless a person acts: the session's own object still holds it.
+describe('runSweep: a session with nothing to replay reaches a person (M3a W1-19)', () => {
+  const other = '3f2b8c1e-9a47-4d6b-8e15-7c0a2d94b0aa';
+  const reported = async (rows: readonly unknown[], files: Record<string, string> = {}) => {
+    const errors: string[] = [];
+    const { deps, sent, marks } = setup(rows, files);
+    await runSweep({ ...deps, report: (e) => errors.push(`${e.name}:${e.message}`) });
+    return { errors, sent, marks };
+  };
+
+  it.each([
+    ['neither file', {}],
+    ['a file that is no message', { [mirrorKey(ORG_ID, SESSION_ID)]: '{not json' }],
+    [
+      "another session's message",
+      { [mirrorKey(ORG_ID, SESSION_ID)]: JSON.stringify(validMessage({ sessionId: other })) },
+    ],
+  ])('%s: one report, which names nobody, and the row is still marked', async (_label, files) => {
+    const { errors, marks } = await reported([row()], files);
+    expect(errors).toEqual(['SessionStrandedError:']);
+    expect(marks).toEqual([[row()]]);
+  });
+
+  it('one report for a whole sweep, however many sessions it is about, and the others are still sent', async () => {
+    const ids = ['a1', 'a2', 'a3'].map((end) => `3f2b8c1e-9a47-4d6b-8e15-7c0a2d94b0${end}`);
+    const message = validMessage();
+    const { errors, sent } = await reported(
+      [...ids.map((sessionId) => row({ sessionId })), row()],
+      fileFor(message),
+    );
+    expect(errors).toEqual(['SessionStrandedError:']);
+    expect(sent).toEqual([message]);
+  });
+
+  it('is reported before the rows are marked: a run cut short in between must not hide the session for 3 hours', async () => {
+    const order: string[] = [];
+    const { deps } = setup([row()]);
+    await runSweep({
+      ...deps,
+      report: () => order.push('report'),
+      mark: () => {
+        order.push('mark');
+        return Promise.resolve();
+      },
+    });
+    expect(order).toEqual(['report', 'mark']);
+  });
+
+  it('a failed read or send and a failed mark have names of their own: a message never reaches Sentry', async () => {
+    const { deps } = setup([row()], fileFor(validMessage()));
+    const failed = { ...deps, send: () => Promise.reject(new Error('queue down')) };
+    await expect(runSweep(failed)).rejects.toMatchObject({
+      name: 'SweepEnqueueError',
+      message: 'sweep_enqueue_failed',
+    });
+    const unmarked = { ...deps, mark: () => Promise.reject(new Error('db down')) };
+    await expect(runSweep(unmarked)).rejects.toMatchObject({
+      name: 'SweepMarkError',
+      message: 'sweep_mark_failed',
+    });
+  });
+
+  it('no report when everything was sent, nothing was listed, or a read failed (that has its own error)', async () => {
+    expect((await reported([row()], fileFor(validMessage()))).errors).toEqual([]);
+    expect((await reported([])).errors).toEqual([]);
+    const { deps } = setup([row()]);
+    const errors: string[] = [];
+    await expect(
+      runSweep({
+        ...deps,
+        readMirror: () => Promise.reject(new Error('r2 down')),
+        report: (e) => errors.push(`${e.name}:${e.message}`),
+      }),
+    ).rejects.toThrow('sweep_enqueue_failed');
+    expect(errors).toEqual([]);
+  });
+});
+
 describe('notImplementedPendingStages', () => {
   it('rejects with a constant error until stream R2 backs it with private.sweep_pending', async () => {
     await expect(notImplementedPendingStages(10)).rejects.toThrow(NOT_IMPLEMENTED_SWEEP);

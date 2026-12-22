@@ -18,6 +18,7 @@ export const sentryReporter = createSentryReporter((event, hint) => {
 
 /** Worker options: the shared ones, plus SDK metadata telling Sentry never to infer an IP or user agent. */
 type WorkerSentryOptions = SentryOptions & {
+  cacheClient: false;
   _metadata: { sdk: { settings: { infer_ip: 'never'; infer_user_agent: 'never' } } };
 };
 
@@ -41,6 +42,10 @@ export const workerSentryOptions = (env: Env): WorkerSentryOptions | undefined =
     return (
       options && {
         ...options,
+        // A client per invocation (M3a W1-19). The SDK drops an event equal to the last one its client sent, and a client
+        // kept for the isolate's life would report one stranded session and then none of the next. The jobs Worker
+        // runs once a minute and per queue batch, so the cost is small and so is the most it can send.
+        cacheClient: false,
         // The Cloudflare client sets no sdk.settings itself (AT-D22 re-review N-1).
         _metadata: { sdk: { settings: { infer_ip: 'never', infer_user_agent: 'never' } } },
       }

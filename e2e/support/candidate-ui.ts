@@ -45,6 +45,30 @@ export interface StartAnswer {
   sessionToken: string;
   view: { sessionId: string; streamId: string; startedAt: string; deadlineAt: string };
 }
+/** One event batch the edge answered 200 (M3a A-13). An `answer.*` whose `seq` is in `refusedSeqs` was not applied. */
+export interface Batch {
+  at: number;
+  /** The stream the request named, and the older stream it carried events of, if any. */
+  streamId: string;
+  originId: string | null;
+  events: (AckedEvent & { seq: number; t?: string })[];
+  ackSeq: number;
+  ackStreamId: string;
+  refusedSeqs: number[];
+  deadlineAt: string;
+  connectivity: { creditedSeconds: number; creditedResumes: number };
+}
+/** What `POST /v1/session/attach` answered; a suspended view has no stream. */
+export interface AttachAnswer {
+  at: number;
+  view: {
+    sessionId: string;
+    state: string;
+    streamId?: string;
+    deadlineAt: string;
+    connectivity?: { creditedSeconds: number; creditedResumes: number };
+  };
+}
 export interface ReceiptAnswer {
   receiptRef: string;
   submittedAt: string;
@@ -90,11 +114,26 @@ export const cameraRecord = (page: Page): Promise<MediaRecord> =>
     };
   });
 
+/** Forgets the camera calls so far, for a second candidate on a page that was not loaded again. */
+export const forgetCamera = (page: Page): Promise<void> =>
+  page.evaluate(() => {
+    const store = globalThis as unknown as {
+      __e2eCamera?: { calls: unknown[]; tracks: unknown[] };
+    };
+    store.__e2eCamera?.calls.splice(0);
+    store.__e2eCamera?.tracks.splice(0);
+  });
+
 /** Everything the page sends and receives that the assertions need, collected from page events. */
 export const watchNetwork = (page: Page) => {
   const seen: Seen[] = [];
   const sockets: string[] = [];
+  /** Every event of an accepted batch. No proof of storage: a refused or carried event is in here too (`batches`). */
   const acked: AckedEvent[] = [];
+  const batches: Batch[] = [];
+  const attaches: AttachAnswer[] = [];
+  /** What the edge refused on the session routes: path, status and constant code. */
+  const refusals: { path: string; status: number; code: string | null }[] = [];
   const state: {
     consentResponseAt: number | null;
     consentStatus: number | null;
@@ -137,7 +176,24 @@ export const watchNetwork = (page: Page) => {
     } catch {
       return;
     }
+    if (path.startsWith('/v1/session/') && res.status() >= 400) {
+      const status = res.status();
+      void res
+        .json()
+        .then((body: unknown) => (body as { error?: unknown }).error)
+        .catch(() => null)
+        .then((code) =>
+          refusals.push({ path, status, code: typeof code === 'string' ? code : null }),
+        );
+    }
     if (req.method() !== 'POST') return;
+    if (path === '/v1/session/attach' && res.status() === 200) {
+      const at = Date.now();
+      void res
+        .json()
+        .then((body: unknown) => attaches.push({ at, view: (body as AttachAnswer).view }))
+        .catch(() => undefined);
+    }
     if (path === '/v1/lobby/consent') {
       state.consentResponseAt = Date.now();
       state.consentStatus = res.status();
@@ -146,6 +202,27 @@ export const watchNetwork = (page: Page) => {
       try {
         const sent = req.postDataJSON() as { events?: AckedEvent[] } | null;
         acked.push(...(sent?.events ?? []));
+        const at = Date.now();
+        const batch = sent as unknown as Pick<Batch, 'streamId' | 'events'> & {
+          origin?: { streamId: string };
+        };
+        void res
+          .json()
+          .then((body: unknown) => {
+            const ack = body as Omit<Batch, 'refusedSeqs'> & { refusedSeqs?: number[] };
+            batches.push({
+              at,
+              streamId: batch.streamId,
+              originId: batch.origin?.streamId ?? null,
+              events: batch.events,
+              ackSeq: ack.ackSeq,
+              ackStreamId: ack.ackStreamId,
+              refusedSeqs: ack.refusedSeqs ?? [],
+              deadlineAt: ack.deadlineAt,
+              connectivity: ack.connectivity,
+            });
+          })
+          .catch(() => undefined);
       } catch {
         // a body that is not JSON is not an event batch
       }
@@ -171,7 +248,7 @@ export const watchNetwork = (page: Page) => {
         .catch(() => undefined);
     }
   });
-  return { seen, sockets, acked, state };
+  return { seen, sockets, acked, batches, attaches, refusals, state };
 };
 export type NetworkWatch = ReturnType<typeof watchNetwork>;
 
@@ -286,13 +363,18 @@ export class CandidateUi {
    * the request (strict: a second new entry for that label fails the step).
    */
   async enterCode(outbox: OutboxReader, label: string): Promise<void> {
+    await this.sendCode(outbox, label);
+    await expect(this.heading('Your age')).toBeVisible();
+  }
+
+  /** The same without the step that follows: a candidate who comes back goes to the rules, not to the age step. */
+  async sendCode(outbox: OutboxReader, label: string): Promise<void> {
     const baseline = await outbox.ids();
     await this.button('Email me a code').click();
     await expect(this.page.getByText(/We sent a 6-digit code to your email/)).toBeVisible();
     const otp = await outbox.newOtp(label, baseline);
     await typeQuietly(this.page.getByLabel('6-digit code'), otp.code);
     await this.button('Continue').click();
-    await expect(this.heading('Your age')).toBeVisible();
   }
 
   /** "I am 18 or older": returns the notice the edge sent, after checking the screen shows exactly that text. */
@@ -320,6 +402,8 @@ export class CandidateUi {
 
   /** Agrees to the notice; the consent request names it; no camera call before its response. */
   async consent(notice: Notice): Promise<void> {
+    // One page can walk a second candidate through (M3a W2-17): only this walk's answer counts.
+    this.net.state.consentStatus = null;
     const consentRequest = this.page.waitForRequest(
       (r) => new URL(r.url()).pathname === '/v1/lobby/consent' && r.method() === 'POST',
     );
@@ -374,6 +458,7 @@ export class CandidateUi {
   /** Reads the rules and starts; the timer runs and question 1 is shown. Waits for the start answer. */
   async startTest(items: number): Promise<StartAnswer> {
     await this.page.getByLabel('I have read the rules').check();
+    this.net.state.start = null;
     await this.button('Start test').click();
     await expect(this.page.getByTestId('timer')).toBeVisible();
     await expect(this.question(1, items)).toBeVisible();
@@ -381,6 +466,13 @@ export class CandidateUi {
     const start = this.net.state.start;
     if (start === null) throw new Error('no session start answer');
     return start;
+  }
+
+  /** The same for a candidate who comes back: whatever the start opens (a question, the hold screen, a receipt). */
+  async pressStart(): Promise<void> {
+    await expect(this.heading('Test rules')).toBeVisible();
+    await this.page.getByLabel('I have read the rules').check();
+    await this.button('Start test').click();
   }
 
   /** Picks one option per choice item (in order), then types the written answer on the last item. */
