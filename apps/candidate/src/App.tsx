@@ -35,7 +35,14 @@ import { RescheduledStep, RescheduleStep } from './reschedule/RescheduleStep';
 import { ScheduleStep } from './schedule/ScheduleStep';
 import { createSessionBuffers } from './session-buffers';
 import { SESSION_DEPS, type SessionDeps } from './session-deps';
-import { clearSession, loadSession, saveSession, updateSession } from './session-store';
+import {
+  addLost,
+  clearSession,
+  loadSession,
+  lostOf,
+  saveSession,
+  updateSession,
+} from './session-store';
 import { AgeStep } from './steps/AgeStep';
 import { ConsentStep } from './steps/ConsentStep';
 import { BlockedStep, ErrorStep, ResolvingStep, UnavailableStep } from './steps/Message';
@@ -239,9 +246,11 @@ function Flow({
           memory: [],
           mayRun: () => alive.current,
           onCarrying: () => dispatch({ type: 'restoring' }),
+          onLost: (count) => addLost(sessionToken, count),
         });
+      const before = lostOf(sessionToken); // told by an earlier page, until a submit is confirmed (FX-7)
       let out = await recover(attached);
-      let lost = out.refused;
+      let lost = before + out.refused;
       // The session's clock may be running: it starts again by itself, never by a click.
       while (alive.current && out.kind === 'end' && out.why === 'network') {
         await new Promise((resolve) => setTimeout(resolve, RECOVER_AGAIN_MS));

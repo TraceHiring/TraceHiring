@@ -241,6 +241,77 @@ describe('what recovery could not do', { timeout: 20_000 }, () => {
   });
 });
 
+describe(
+  'FX-7: the number of lost edits stays with the stored session',
+  { timeout: 20_000 },
+  () => {
+    const says = (c: HTMLElement) => c.textContent?.includes(COPY.test.notRestored);
+    const stored = () =>
+      JSON.parse(sessionStorage.getItem(SESSION_KEY) ?? '{}') as { lost?: number };
+    /** An earlier page left an edit the edge will refuse: it has the nonce of another position. */
+    const leaveRefused = async (i: string) => {
+      const stream = [...edge.streams.keys()].at(-1) ?? '';
+      const events: ClientEvent[] = [
+        { seq: 1, t: 1_000, kind: 'heartbeat' },
+        { seq: 2, t: 3_000, kind: 'answer.text', item: 2, p: 0, d: 0, i, n: nonceOf(1) },
+      ];
+      await device
+        .openBuffer({ api: edge.api, sessionToken: SESSION_TOKEN, sessionId: SESSION_ID })
+        .sync({ streamId: stream, events });
+    };
+    /** The next page of this tab: the storage is as the last one left it. */
+    const next = async () => {
+      await app?.unmount();
+      return (await run(boot({ linkToken: null }))).container;
+    };
+
+    it('a reload says it again, losses add up, and a confirmed submit ends it', async () => {
+      await leaveRefused('first loss');
+      const { container } = await run(reload());
+      await inTest(container);
+      expect(says(container)).toBe(true);
+      expect(stored().lost).toBe(1);
+      expect(sessionStorage.getItem(SESSION_KEY)).not.toContain('first loss');
+
+      const second = await next();
+      await inTest(second);
+      expect(says(second)).toBe(true);
+      await app?.unmount();
+      app = undefined;
+      await leaveRefused('second loss');
+      const third = await next();
+      await inTest(third);
+      expect(says(third)).toBe(true);
+      expect(stored().lost).toBe(2);
+
+      await click(await waitForButton(third, COPY.test.submit));
+      expect(stored().lost).toBe(2); // asked, not confirmed
+      await click(await waitForButton(third, COPY.test.confirm));
+      await waitFor(() => h1Text(third) === COPY.submitted.title, 'receipt', 6_000);
+      expect(third.textContent).not.toContain(COPY.unsaved);
+      expect(stored().lost).toBeUndefined();
+      const receipt = await next();
+      await waitFor(() => h1Text(receipt) === COPY.submitted.title, 'receipt');
+      expect(receipt.textContent).not.toContain(COPY.unsaved);
+    });
+
+    it('a session that ends without a confirmed submit says it on its last screen, also after a reload', async () => {
+      await leaveRefused('lost');
+      const { container } = await run(reload());
+      await inTest(container);
+      await app?.unmount();
+      app = undefined;
+      const streamId = [...edge.streams.keys()].at(-1) ?? '';
+      await edge.api.submit(SESSION_TOKEN, { streamId, finalSeq: 0 }); // by the end of the time
+      for (let k = 0; k < 2; k += 1) {
+        const c = await next();
+        await waitFor(() => h1Text(c) === COPY.submitted.title, 'receipt');
+        expect(c.textContent).toContain(COPY.unsaved);
+      }
+    });
+  },
+);
+
 describe('the stored session at each start (C4b security 6)', { timeout: 20_000 }, () => {
   it('is read again, not remembered from the boot; the app then retries by itself as long as one is stored', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });

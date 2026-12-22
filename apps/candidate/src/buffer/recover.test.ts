@@ -999,6 +999,50 @@ describe('what is lost when the session is over (W2-16.3)', () => {
     }
   });
 
+  // FX-7: whoever keeps the count has it before the records it speaks of are gone, however the page ends.
+  it('tells every loss as it happens, in all as many as the result, before the device forgets it', async () => {
+    vi.spyOn(log, 'warn').mockImplementation(() => undefined);
+    const edge = createFakeEdge();
+    const old = await firstPage(edge);
+    old.push({ kind: 'answer.text', item: 2, p: 50, d: 0, i: 'x', n: nonceOf(2) }); // no such place
+    old.push({ kind: 'answer.choice', item: 1, option: 'a', n: nonceOf(2) }); // not its nonce
+    await old.kill();
+    const page = new Page(edge);
+    const told: number[] = [];
+    const drops: number[] = [];
+    const drop = page.buffer.dropStream;
+    page.buffer.dropStream = (streamId) => {
+      drops.push(told.length);
+      return drop(streamId);
+    };
+    const got = await settle(page.recover({ onLost: (count) => told.push(count) }));
+    expect(got).toMatchObject({ kind: 'live', refused: 2 });
+    expect(told).toEqual([1, 1]);
+    expect(drops[0]).toBe(2);
+    await page.kill();
+    // The next page finds nothing any more: without the kept count the loss would be forgotten.
+    expect(await settle(new Page(edge).recover())).toMatchObject({ kind: 'live', refused: 0 });
+  });
+
+  it('edits nobody can open are told with the receipt, which wipes them; on hold they stay and are counted again', async () => {
+    for (const ends of ['receipt', 'suspended'] as const) {
+      globalThis.indexedDB = new IDBFactory();
+      const edge = createFakeEdge();
+      const old = await firstPage(edge);
+      await old.send();
+      old.type('typed offline');
+      await old.kill();
+      if (ends === 'receipt') {
+        await edge.api.submit(edge.token(), { streamId: old.streamId, finalSeq: old.acked });
+      } else await pass(50 * MIN);
+      const told: number[] = [];
+      const onLost = (count: number) => told.push(count);
+      const got = await settle(new Page(edge).recover({ onLost }));
+      expect(got).toMatchObject({ kind: ends, refused: 1 });
+      expect(told).toEqual(ends === 'receipt' ? [1] : []);
+    }
+  });
+
   it('a suspended session with nothing to carry counts nothing', async () => {
     const edge = createFakeEdge();
     await firstPage(edge);

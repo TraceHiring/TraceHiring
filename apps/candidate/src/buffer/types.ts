@@ -101,6 +101,11 @@ export interface RecoverDeps {
   mayRun: () => boolean;
   /** The first time there is something to carry. */
   onCarrying?: () => void;
+  /**
+   * Every loss as it is counted, before its records leave the device: in all the `refused` of the result. Not told: edits
+   * nobody can open on a suspended session, which stay on the device and are counted anew by the next page.
+   */
+  onLost?: (count: number) => void;
 }
 
 export type Recovered =

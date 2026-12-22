@@ -12,8 +12,11 @@ import {
   viewV2At,
 } from './fixtures.test-helpers';
 import {
+  addLost,
+  clearLost,
   clearSession,
   loadSession,
+  lostOf,
   saveSession,
   SESSION_KEY,
   updateSession,
@@ -74,6 +77,36 @@ describe('session-store', () => {
     expect(loadSession()).toMatchObject({ streamId: STREAM_ID_2, linkHash });
     saveSession({ ...session, linkHash: 'A' });
     expect(loadSession()).toEqual(session);
+  });
+
+  it('FX-7: keeps how many edits were lost beside them: adds up, survives a new view, goes when cleared', () => {
+    const session = { sessionToken: SESSION_TOKEN, streamId: STREAM_ID, view: viewAt(NOW) };
+    saveSession(session); // as stored before the count existed
+    expect(loadSession()).toEqual(session);
+    expect(lostOf(SESSION_TOKEN)).toBe(0);
+    addLost(SESSION_TOKEN, 2);
+    updateSession(SESSION_TOKEN, viewAt(NOW, { streamId: STREAM_ID_2 }));
+    addLost(SESSION_TOKEN, 1);
+    expect(loadSession()).toMatchObject({ streamId: STREAM_ID_2, lost: 3 });
+    expect(lostOf(SESSION_TOKEN)).toBe(3);
+    // Only the page of that session reads, adds or clears it.
+    addLost('an.older.token', 5);
+    clearLost('an.older.token');
+    expect(lostOf('an.older.token')).toBe(0);
+    expect(lostOf(SESSION_TOKEN)).toBe(3);
+    clearLost(SESSION_TOKEN);
+    expect(loadSession()).toEqual({ ...session, streamId: STREAM_ID_2, view: loadSession()?.view });
+    clearSession();
+    addLost(SESSION_TOKEN, 1);
+    expect(loadSession()).toBeNull();
+  });
+
+  it('FX-7: a stored count that is no count is ignored, the session is not', () => {
+    const session = { sessionToken: SESSION_TOKEN, streamId: STREAM_ID, view: viewAt(NOW) };
+    for (const lost of [0, -1, 1.5, '2', 'words', null, {}]) {
+      sessionStorage.setItem(SESSION_KEY, JSON.stringify({ ...session, lost }));
+      expect(loadSession(), String(lost)).toEqual(session);
+    }
   });
 
   it('W2-17: a page updates or forgets only its own session, never one that replaced it', () => {

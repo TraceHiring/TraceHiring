@@ -112,6 +112,10 @@ export const recover: Recover = async (deps) => {
   const settled = new Map<string, number>();
   /** Answer edits that will not be in the view. Each is counted when it is settled or replaced, so once. */
   let refused = 0;
+  const lose = (count: number) => {
+    refused += count;
+    if (count > 0) deps.onLost?.(count);
+  };
   let told = false;
   let lastSentAt = -Infinity;
   let failures = 0;
@@ -134,7 +138,7 @@ export const recover: Recover = async (deps) => {
       if (isEdit(e)) count += 1;
       return { seq: e.seq, t: e.t, kind: 'heartbeat' };
     });
-    refused += count;
+    lose(count);
     log.warn('candidate.carry_dropped', { why: 'invalid', count });
   };
 
@@ -212,7 +216,7 @@ export const recover: Recover = async (deps) => {
         if (ackSeq >= first.seq) {
           failures = 0;
           odd = 0;
-          refused += refusedSeqs.length;
+          lose(refusedSeqs.length);
           settled.set(streamId, ackSeq);
           await keep(left(tail));
           continue;
@@ -300,7 +304,7 @@ export const recover: Recover = async (deps) => {
     if (!isSuspended && view.receipt !== undefined) {
       // Nothing more is taken: what this device still holds without an answer from the edge counts as lost.
       const held = merge((await read(buffer, false)) ?? [], work).map(left);
-      refused += held.flatMap((tail) => tail.events.filter(isEdit)).length + (await locked());
+      lose(held.flatMap((tail) => tail.events.filter(isEdit)).length + (await locked()));
       await buffer.wipe();
       return { kind: 'receipt', receipt: view.receipt, refused };
     }
@@ -326,7 +330,7 @@ export const recover: Recover = async (deps) => {
     const active = isSuspended ? null : view.streamId;
     const drop = async (tail: StreamTail, why: string) => {
       const { streamId, events } = left(tail);
-      refused += events.filter(isEdit).length;
+      lose(events.filter(isEdit).length);
       settled.set(streamId, Infinity);
       log.warn('candidate.carry_dropped', { why, count: events.length });
       await buffer.dropStream(streamId);

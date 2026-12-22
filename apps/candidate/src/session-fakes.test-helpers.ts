@@ -148,7 +148,9 @@ export const fakeRecover: Recover = async (deps) => {
         });
         if (res.ok) {
           failures = 0;
-          refused += res.value.refusedSeqs?.length ?? 0;
+          const lost = res.value.refusedSeqs?.length ?? 0;
+          refused += lost;
+          deps.onLost?.(lost);
           await keep(events.filter((e) => e.seq > res.value.ackSeq));
         } else if (res.code === 'out_of_order') {
           const rest = events.filter((e) => e.seq > (res.ackSeq ?? 0));

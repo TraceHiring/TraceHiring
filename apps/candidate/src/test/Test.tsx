@@ -31,7 +31,7 @@ import type { Attached, Recover, StreamTail } from '../buffer/types';
 import { COPY } from '../copy';
 import { log } from '../log';
 import type { SessionBuffers } from '../session-buffers';
-import { updateSession } from '../session-store';
+import { addLost, clearLost, updateSession } from '../session-store';
 import { ErrorSummary, Status, StepHeading, ui } from '../ui';
 import { remainingMs } from './clock';
 import { DEFAULT_MAX_CHARS, ItemPane, type Missing } from './ItemPane';
@@ -382,6 +382,7 @@ export function Test({
         buffer: (sessionId) => buffers.open(sessionToken, sessionId),
         memory: stream === null ? [] : [tailOf(stream)],
         mayRun,
+        onLost: (count) => addLost(sessionToken, count),
       });
     };
     let out = await again(attached);
@@ -682,6 +683,7 @@ export function Test({
     confirmed.current = false;
     if (!automatic) {
       unsaved.current = 0;
+      clearLost(sessionToken);
       setNotRestored(false);
     }
     setError(null);
