@@ -813,7 +813,7 @@ begin
 end
 $f$;
 grant execute on function pg_temp.v(text) to public;
-select plan(97);
+select plan(106);
 -- Fixtures: ta = a published version in org A (total_time_seconds 1800), tb in org B. s<n>, b1 = invitations started at
 -- 2026-10-14 10:00 UTC with a consent and a session id and no sessions row yet.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
@@ -947,6 +947,26 @@ select is(pg_temp.try('update integrity.results set input_version = ''d1-input-v
 -- As the migration met them: a row that exists before the column does reads the default, and no trigger is touched.
 select is(pg_temp.try('alter table integrity.results drop column input_version') || ' ' || pg_temp.try('alter table integrity.results add column input_version text not null default ''d1-input-v1'''), 'OK 0 OK 0', 'ADD COLUMN on stored results fires no guard');
 select is((select string_agg(input_version, ' ') from integrity.results where org_id = pg_temp.id('A')), 'd1-input-v1 d1-input-v1', '[cand] and the stored results read d1-input-v1');
+
+-- ===== private.session_withdrawn: what both scoring workers ask before they load an answer (W0-24) =====
+-- s1 submitted; s15 submitted with a request; s4 withdrawn without a request row; b1 is org B's.
+create function pg_temp.sw(p_org text, p_sess text) returns text language sql as $f$
+  select pg_temp.val(format('select private.session_withdrawn(%L, %L)::text', pg_temp.id(p_org), pg_temp.id(p_sess || '_sid')))
+$f$;
+grant execute on function pg_temp.sw(text, text) to public;
+select is(pg_temp.sins('b1'), 'OK 1', 'fixture: a session of org B');
+select pg_temp.w('trace_quality_worker', pg_temp.id('A'));
+select is(pg_temp.sw('A', 's1') || ' ' || pg_temp.sw('A', 's15') || ' ' || pg_temp.sw('A', 's4'), 'false true true', 'the quality worker learns: not withdrawn, a request, a withdrawn session');
+select is(pg_temp.sw('B', 'b1'), '42501 TRACE_GUARD: not the job org', 'another org is refused, never answered "false"');
+select is(pg_temp.sw('A', 'b1'), '23503 TRACE_GUARD: session not found', 'so is another org''s session under the job''s org');
+select is(pg_temp.val('select private.session_withdrawn(null, null)::text'), '42501 TRACE_GUARD: not the job org', 'and a null');
+select pg_temp.w('trace_quality_worker', null);
+select is(pg_temp.sw('A', 's1'), '42501 TRACE_GUARD: not the job org', 'without a job org nothing is answered');
+select pg_temp.w('trace_integrity_worker', pg_temp.id('A'));
+select is(pg_temp.sw('A', 's1') || ' ' || pg_temp.sw('A', 's15') || ' ' || pg_temp.sw('A', 's4'), 'false true true', 'the integrity worker learns the same');
+select pg_temp.op();
+select is((select string_agg(r, ' ' order by r) from unnest(array['anon', 'authenticated', 'service_role', 'trace_admin_worker', 'trace_api', 'trace_authoring_worker', 'trace_candidate', 'trace_candidate_gateway', 'trace_integrity_worker', 'trace_messaging_worker', 'trace_quality_worker', 'trace_worker']) as r where has_function_privilege(r, 'private.session_withdrawn(uuid, uuid)', 'EXECUTE')), 'trace_integrity_worker trace_quality_worker', 'EXECUTE: the two scoring workers only');
+select is((select p.prosecdef::text || '|' || p.provolatile::text || '|' || array_to_string(p.proconfig, ',') || '|' || format_type(p.prorettype, null) from pg_catalog.pg_proc as p where p.oid = 'private.session_withdrawn(uuid, uuid)'::regprocedure), 'true|s|search_path=""|boolean', 'DEFINER, stable, search_path pinned, a boolean and nothing else');
 
 -- ===== Who reads and writes the new columns (§5.4, DB-21) =====
 create temp table rdq as select 'select withdrawn_at, extra_time_seconds, accommodation_applied, device_policy, device_tier, input_method, monitoring_level, report_release_due_at from public.sessions where test_id = ' || quote_literal(pg_temp.id('ta_test')) as q, (select count(*) from public.sessions where test_id = pg_temp.id('ta_test')) as n;

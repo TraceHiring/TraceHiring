@@ -9,11 +9,11 @@
 -- 5. Publish: package version 3 when a voice section exists.
 -- 6. session_items: attempts and the retake guard; responses_guard.
 -- 7. diary_entries and nudges.
--- 8. The quality and integrity result guards: nothing is scored or banded after a withdrawal request.
+-- 8. Withdrawal and results (W0-24): what the scoring workers ask, and no grader run, score or band after a withdrawal.
 -- 9. integrity.results.input_version: which input builder made a result (B-39).
 --
 -- extra_time_requests and withdrawal_requests are created by the next file. Only plpgsql bodies name them (resolved when
--- the statement runs), and sessions_guard reads the first only for a row that claims extra time.
+-- the statement runs).
 -- A body re-derived from an earlier migration starts with the line "-- m3b:<function name>" (rls_m3b_bodies_live).
 
 -- ===== 1. Columns =====
@@ -2201,7 +2201,37 @@ create policy nudges_insert_worker on public.nudges for insert to trace_worker
 create policy nudges_update_worker on public.nudges for update to trace_worker
   using (org_id = (select private.job_org_id())) with check (org_id = (select private.job_org_id()));
 
--- ===== 8. No score and no band after a withdrawal (from 20261211010000:375-451; 3.6, DB-6; rules 1 and 2) =====
+-- ===== 8. No score and no band after a withdrawal (W0-24; 3.6, DB-6; rules 1 and 2) =====
+-- Both scoring workers ask this before they load an answer. Only a boolean: no stage, no time, no person. A session the
+-- caller may not ask about raises, because "false" would mean "go on".
+create function private.session_withdrawn(p_org uuid, p_session uuid)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_state text;
+  v_invitation uuid;
+begin
+  if p_org is null or p_org is distinct from (select private.job_org_id()) then
+    raise exception 'TRACE_GUARD: not the job org' using errcode = '42501';
+  end if;
+  select s.state, s.invitation_id into v_state, v_invitation
+  from public.sessions as s where s.org_id = p_org and s.id = p_session;
+  if not found then
+    raise exception 'TRACE_GUARD: session not found' using errcode = '23503';
+  end if;
+  return v_state = 'withdrawn' or exists (
+    select 1 from public.withdrawal_requests as w where w.org_id = p_org and w.invitation_id = v_invitation
+  );
+end
+$$;
+revoke execute on function private.session_withdrawn(uuid, uuid) from public, anon, authenticated, service_role;
+grant execute on function private.session_withdrawn(uuid, uuid) to trace_quality_worker, trace_integrity_worker;
+
+-- The two result guards (from 20261211010000:375-451).
 create or replace function private.quality_scores_pin_cutoff()
 returns trigger
 language plpgsql
