@@ -10,6 +10,7 @@ import {
 import type { ChainHead } from './session-chain-do.js';
 import type { Conn } from './session-connectivity.js';
 import { iso } from './session-evidence.js';
+import { extrasMirror, type Extras } from './session-extras.js';
 
 /** What the mirrors read from the session's meta. */
 export interface MirrorSource {
@@ -28,6 +29,7 @@ export interface MirrorSource {
   gseqHw: number;
   conn: Conn;
   chain: ChainHead;
+  extras?: Extras;
 }
 
 export type ProgressKind = 'start' | 'section' | 'suspend' | 'tail';
@@ -89,5 +91,6 @@ export const progressMessage = (
     startedAt: iso(source.startedAt),
     deadlineAt: iso(source.deadlineAt),
     authority: authorityOf(source),
+    ...extrasMirror(source.extras),
   });
 };

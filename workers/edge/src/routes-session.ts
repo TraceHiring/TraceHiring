@@ -42,6 +42,7 @@ import {
   type CandidateTokenClaims,
   type SuspendedSessionViewV3,
 } from '@trace/shared/contracts/candidate';
+import { DEVICE_CHECK_UNKNOWN, NO_ACCOMMODATION } from '@trace/shared/contracts/m3b';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import {
@@ -276,6 +277,14 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
           sw,
           amnesty: amnestyAt(c.env.RELOGIN_AMNESTY_UNTIL, nowSec(deps)),
           grantIat: granted.iat,
+          extras: {
+            // B-12: from the decided request in the database, never from the client.
+            grantedPct: grant.grantedPct ?? 0,
+            extraTimeSeconds: grant.extraTimeSeconds ?? 0,
+            flags: NO_ACCOMMODATION,
+            device: body.device ?? DEVICE_CHECK_UNKNOWN,
+            support: { email: null, whatsapp: null },
+          },
         }),
       );
       if (!started.ok) {

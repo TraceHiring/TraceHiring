@@ -83,6 +83,13 @@ import {
 } from './session-connectivity.js';
 import type { SyncKvLike } from './otp-core.js';
 import {
+  extrasMirror,
+  extrasView,
+  extraTimeOf,
+  scaledHeader,
+  type Extras,
+} from './session-extras.js';
+import {
   applyAnswer,
   computeCoverage,
   eventsNdjson,
@@ -253,6 +260,8 @@ export interface StartInput {
    * (`unavailable`, retried with a fresh grant) if `started_at - grantIat > 60 s`, so the token outlives the deadline.
    */
   grantIat: number;
+  /** M3b (§3.4): what the first start pins; a resume ignores it. */
+  extras: Extras;
 }
 
 /** A-9's δ: the most a first start may lag the grant that minted its token. */
@@ -430,6 +439,8 @@ interface Meta {
    * outage is left out: the page may have sent it before the network went.
    */
   lastWorkAt?: number;
+  /** M3b (§3.4): pinned at the first start; absent on a session stored before M3b. */
+  extras?: Extras;
   /** M3a §3.2: contact, credit, suspension and the context counters; the policy id pinned at first start (A-30). */
   conn: Conn;
   /** M3a A-10: the hash chain's head and length (`chain:<n>` holds each line). */
@@ -1216,6 +1227,7 @@ export class SessionCore implements SessionApi {
       }),
       answers: viewAnswers,
       ...(finished(meta) ? { receipt: this.#receipt(meta) } : {}),
+      ...extrasView(meta.extras, finished(meta)),
     };
   }
 
@@ -1252,6 +1264,7 @@ export class SessionCore implements SessionApi {
       items,
       answers: this.#viewAnswers(meta, this.#delivery(meta)),
       ...(finished(meta) ? { receipt: this.#receipt(meta) } : {}),
+      ...extrasView(meta.extras, finished(meta)),
     };
     // A package v2 has no voice section (TestPackageV2), so its rows fit the v2 view.
     return meta.pkgV === 3
@@ -1272,6 +1285,7 @@ export class SessionCore implements SessionApi {
       deadlineAt: iso(meta.deadlineAt),
       connectivity: this.#connectivityView(meta),
       heartbeatSeconds: 10 as const,
+      ...extrasView(meta.extras, finished(meta)),
     };
     if (meta.pkgV === undefined) {
       const pkg = this.#pkg();
@@ -1326,7 +1340,9 @@ export class SessionCore implements SessionApi {
     if (
       pkg.testVersionId !== input.testVersionId ||
       pkg.rulesetVersionId !== input.rulesetVersionId ||
-      pkg.durationSeconds !== input.durationSeconds
+      pkg.durationSeconds !== input.durationSeconds ||
+      // The token's lifetime and the database's cap hold for api's number (B-13, B-14): never give more.
+      extraTimeOf(pkg, input.extras.grantedPct) > input.extras.extraTimeSeconds
     ) {
       return refuse('unavailable', { pkg: 'mismatch' });
     }
@@ -1427,12 +1443,17 @@ export class SessionCore implements SessionApi {
       if (!(startedAt - input.grantIat * 1000 <= START_GRANT_SKEW_MS)) {
         return refuse('unavailable');
       }
-      const deadlineAt = startedAt + input.durationSeconds * 1000;
+      const { flags, grantedPct } = input.extras;
+      const extras: Extras = {
+        ...input.extras,
+        extraTimeSeconds: extraTimeOf(pkg.pkg, grantedPct),
+      };
+      const deadlineAt = startedAt + (input.durationSeconds + extras.extraTimeSeconds) * 1000;
       if (now > deadlineAt + GRACE_MS) return refuse('closed');
       if (pkg.v === 1) {
         this.#kv.put(K.pkg, pkg.pkg);
       } else {
-        storePackageV2(this.#kv, pkg.pkg, pkg.header);
+        storePackageV2(this.#kv, pkg.pkg, scaledHeader(pkg.header, grantedPct));
         this.#kv.put(K2.seeds, pkg.seeds);
       }
       this.#leafKey();
@@ -1455,8 +1476,14 @@ export class SessionCore implements SessionApi {
           streamCount: 0,
           gseqHw: 0,
           receiptRef,
-          photo: input.photo,
-          photoSkippedReason: input.photo === null ? input.photoSkippedReason : null,
+          // B-9, W0-19: with the camera off there is no photo, and the reason says no more than that.
+          photo: flags.cameraOff ? null : input.photo,
+          photoSkippedReason: flags.cameraOff
+            ? 'declined'
+            : input.photo === null
+              ? input.photoSkippedReason
+              : null,
+          extras,
           lenMismatch: false,
           replay: null,
           coverage: null,
@@ -2458,6 +2485,7 @@ export class SessionCore implements SessionApi {
       photo:
         meta.photo === null ? null : { ...meta.photo, mime: 'image/jpeg', blurredOnDevice: true },
       photoSkippedReason: meta.photo === null ? meta.photoSkippedReason : null,
+      ...extrasMirror(meta.extras),
     });
     if (message.v === 2) checkMirrorV2(message);
     this.#kv.put(K.mirror, message);

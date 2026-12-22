@@ -14,6 +14,7 @@ import {
   type TestPackageV3,
 } from '@trace/shared/contracts/candidate';
 import { CONNECTIVITY_POLICY_V1 } from '@trace/shared/connectivity-policy';
+import { DEVICE_CHECK_UNKNOWN, NO_ACCOMMODATION } from '@trace/shared/contracts/m3b';
 import { createLogger } from '@trace/shared/log';
 import { sha256HexBytes } from './encoding.js';
 import {
@@ -31,6 +32,7 @@ import {
   type Harness,
 } from './edge.test-helpers.js';
 import { SessionCore, type AttachResult, type StartInput, type AnyView } from './session-core.js';
+import type { Extras } from './session-extras.js';
 import { CANDIDATE, INVITATION, ORG, SESSION, signToken } from './token.test-helpers.js';
 
 export const TEST_VERSION = '77777777-7777-4777-8777-777777777777';
@@ -391,6 +393,16 @@ export const finish = (seq: number, sectionId: string, t = seq * 100) =>
 /** The clock of the test's latest coreHarness; none in the real-object tests, which run on the real clock. */
 let harnessClock: Clock | undefined;
 
+/** What a first start pins (M3b §3.4): nothing granted, nothing declared, no device check. */
+export const extras = (overrides: Partial<Extras> = {}): Extras => ({
+  grantedPct: 0,
+  extraTimeSeconds: 0,
+  flags: NO_ACCOMMODATION,
+  device: DEVICE_CHECK_UNKNOWN,
+  support: { email: null, whatsapp: null },
+  ...overrides,
+});
+
 /** A grant input as the route builds it, for the bare-core tests: granted just now (the route asks api for it first). */
 export const startInput = (sha256: string, overrides: Partial<StartInput> = {}): StartInput => ({
   sessionId: SESSION,
@@ -409,6 +421,7 @@ export const startInput = (sha256: string, overrides: Partial<StartInput> = {}):
   photoSkippedReason: 'declined',
   amnesty: false,
   grantIat: Math.floor((harnessClock?.ms ?? Date.now()) / 1000),
+  extras: extras(),
   ...overrides,
 });
 
@@ -690,7 +703,13 @@ export interface SessionRouteHarness extends Harness {
 }
 
 export const sessionHarness = async (
-  options: { pkg?: unknown; sessionStarted?: () => Promise<unknown>; overrides?: ApiImpl } = {},
+  options: {
+    pkg?: unknown;
+    /** Fields api adds to its grant (M3b B-12). */
+    grant?: object;
+    sessionStarted?: () => Promise<unknown>;
+    overrides?: ApiImpl;
+  } = {},
 ): Promise<SessionRouteHarness> => {
   const api: FakeApiState = { startedAt: null, grants: 0, window: null, checkWindow: true };
   const ref: { h?: Harness } = {};
@@ -736,6 +755,7 @@ export const sessionHarness = async (
         adultConfirmed: true,
         sessionId: SESSION,
         ...(window === null ? {} : { sw: { nb: window.nb, na: window.na } }),
+        ...options.grant,
       };
     },
     sessionStarted:
