@@ -15,6 +15,7 @@ import type { ClientEvent, SessionAttachAnswer } from '@trace/shared/contracts/c
 import { isOffline, type ApiFailure } from '../api';
 import { offsetOf } from '../flow';
 import { log } from '../log';
+import { retryAfterMs } from './retry-after';
 import type { Attached, Recover, Recovered, SessionBuffer, StreamTail } from './types';
 
 const CARRY = {
@@ -24,12 +25,10 @@ const CARRY = {
   /** The edge refuses a body over 64 KiB. */
   maxBodyBytes: 60_000,
   backoffMs: [1_000, 2_000, 4_000, 8_000, 10_000],
-  /** A 429 without a Retry-After. */
-  limitedMs: 10_000,
   /** A store that cannot be read now may hold edits: this long, in all, is waited for it (W2-16.1). */
   readMs: 10_000,
   readAgainMs: { first: 250, most: 2_000 },
-  /** Answers in a row that make no sense before this gives up and keeps everything. */
+  /** Answers in a row that contradict each other before this gives up and keeps everything. */
   maxOdd: 10,
 } as const;
 
@@ -142,16 +141,14 @@ export const recover: Recover = async (deps) => {
     return wait(CARRY.backoffMs[Math.min(failures, CARRY.backoffMs.length) - 1] ?? 10_000);
   };
 
-  /** Waits out a failure that may pass and says true; false for any other. Null: it did not pass for too long. */
-  const passes = async (failure: ApiFailure): Promise<boolean | null> => {
+  /** Waits out a failure that may pass and says true; false for any other. */
+  const passes = async (failure: ApiFailure): Promise<boolean> => {
     if (failure.status === 429) {
-      const seconds = failure.retryAfterSeconds;
-      await wait(seconds === undefined ? CARRY.limitedMs : seconds * 1_000);
+      await wait(retryAfterMs(failure.retryAfterSeconds));
       return true;
     }
     if (!isOffline(failure)) return false;
-    if (failure.code !== 'unexpected') odd = 0;
-    else if (++odd >= CARRY.maxOdd) return null;
+    odd = 0;
     await backOff();
     return true;
   };
@@ -166,9 +163,7 @@ export const recover: Recover = async (deps) => {
         const offsetMs = offsetOf(res.value.view.serverNow, sentAt, Date.now());
         return { answer: res.value, offsetMs, sentAtMono };
       }
-      const again = await passes(res);
-      if (again === null) return STOPPED;
-      if (!again) {
+      if (!(await passes(res))) {
         return { kind: 'end', why: res.code === 'superseded' ? 'superseded' : 'invalid' };
       }
     }
@@ -258,9 +253,7 @@ export const recover: Recover = async (deps) => {
         if (odd >= CARRY.maxOdd) return STOPPED;
         return 'attach';
       }
-      const again = await passes(res);
-      if (again === null) return STOPPED;
-      if (!again) {
+      if (!(await passes(res))) {
         return { kind: 'end', why: res.code === 'superseded' ? 'superseded' : 'invalid' };
       }
     }

@@ -629,6 +629,24 @@ describe('the answers to a carry', () => {
     expect(at).toHaveLength(5);
   });
 
+  it.each([
+    [0, 1_000, 1_100],
+    [86_400, 60_000, 60_100],
+  ])('429 with Retry-After %i: waits at least 1 s and at most 60 s', async (after, from, to) => {
+    const edge = createFakeEdge();
+    await dead(edge);
+    edge.faults.push({
+      ok: false,
+      code: 'rate_limited',
+      status: 429,
+      retryAfterSeconds: after,
+    });
+    expect((await settle(new Page(edge).recover())).kind).toBe('live');
+    const [first = 0, second = 0] = edge.calls.map((c) => c.at);
+    expect(second - first).toBeGreaterThanOrEqual(from);
+    expect(second - first).toBeLessThanOrEqual(to);
+  });
+
   it('waits out the attach limit of the edge', async () => {
     const edge = createFakeEdge();
     await dead(edge);
@@ -667,6 +685,23 @@ describe('the answers to a carry', () => {
   const TOO_LARGE: ApiFailure = { ok: false, code: 'too_large', status: 413 };
   const only = (seq: number) => (events: readonly ClientEvent[]) =>
     events.some((e) => e.seq === seq && e.kind !== 'heartbeat');
+
+  it('answers that fit no contract, for as long as the page is open: tried again every 10 s', async () => {
+    const edge = createFakeEdge();
+    await dead(edge);
+    const odd: ApiFailure = { ok: false, code: 'unexpected', status: 502 };
+    edge.faults.push(...Array.from({ length: 15 }, () => odd));
+    let carried = 0;
+    edge.onCall = (c) => {
+      if (c.route === 'events' && carried++ < 15) edge.faults.push(odd);
+    };
+    const page = new Page(edge);
+    page.open(await settle(page.recover()));
+    expect(page.text).toBe('abc');
+    const at = edge.calls.map((c) => c.at);
+    expect((at[14] ?? 0) - (at[13] ?? 0)).toBeGreaterThanOrEqual(10_000);
+    expect((at[14] ?? 0) - (at[13] ?? 0)).toBeLessThanOrEqual(10_100);
+  });
 
   it('400: a heartbeat takes the place of the bad edit and of later ones of its item; the rest arrives', async () => {
     const warn = vi.spyOn(log, 'warn').mockImplementation(() => undefined);

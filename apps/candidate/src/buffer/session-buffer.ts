@@ -7,6 +7,7 @@
 // queueing again, so fast typing costs one write at a time. Nothing here throws, and nothing here is logged.
 import type { ClientEvent } from '@trace/shared/contracts/candidate';
 import { isOffline } from '../api';
+import { retryAfterMs } from './retry-after';
 import { encodeEvent, importKey, newRawKey, sealedSize, sealEvent, unsealEvent } from './seal';
 import { createSealedStore, recordSize, type SealedRecord, type Usage } from './store';
 import type { BufferStatus, DeleteStaleStores, OpenBuffer, StreamTail } from './types';
@@ -16,6 +17,8 @@ export const BUFFER_CAP: Usage = { bytes: 5 * 1024 * 1024, events: 20_000 };
 
 /** The session cap of 3 h, the credit cap and the tail window, rounded up (R3 SEC2-2). */
 const STALE_AFTER_MS = 4 * 60 * 60_000;
+/** A session stamped further ahead than this was stored under a wrong clock: its age is not known. */
+const AHEAD_MS = 5 * 60_000;
 const KEY_BACKOFF_MS = [1_000, 2_000, 4_000, 8_000, 10_000];
 /** A write that takes longer shows the device as not saving until it is done (W2-10). */
 const SLOW_MS = 1_000;
@@ -256,7 +259,7 @@ export const openBuffer: OpenBuffer = ({ api, sessionToken, sessionId }) => {
     posting = false;
     if (adopting || key !== null || closed || wiped) return;
     if (res.ok) return adopt(res.value.key);
-    if (res.status === 429) return later((res.retryAfterSeconds ?? 10) * 1_000);
+    if (res.status === 429) return later(retryAfterMs(res.retryAfterSeconds));
     if (isOffline(res)) {
       keyFailures += 1;
       return later(KEY_BACKOFF_MS[Math.min(keyFailures, KEY_BACKOFF_MS.length) - 1] ?? 10_000);
@@ -359,6 +362,6 @@ export const openBuffer: OpenBuffer = ({ api, sessionToken, sessionId }) => {
 
 export const deleteStaleStores: DeleteStaleStores = async () => {
   const store = createSealedStore();
-  await store.sweep(STALE_AFTER_MS);
+  await store.sweep(STALE_AFTER_MS, AHEAD_MS);
   store.close();
 };

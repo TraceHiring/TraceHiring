@@ -385,6 +385,28 @@ describe('the caps with a second tab', () => {
   });
 });
 
+describe('room that another tab made', () => {
+  it('is used in the same call: the store is asked once more when it has more room than was known', async () => {
+    const key = newRawKey();
+    const a = open();
+    const b = open();
+    a.useKey(key);
+    b.useKey(key);
+    await a.stored();
+    await a.sync({ streamId: S1, events: run(1, 1) });
+    await edit('streams', (store) => {
+      const r = store.get([SESSION, S1]);
+      r.onsuccess = () => store.put({ ...(r.result as Row), events: 19_997 });
+    });
+    const events = run(1, 6);
+    await a.sync({ streamId: S2, events: events.slice(0, 1) }); // learns how full it is
+    await b.dropStream(S1);
+    await a.sync({ streamId: S2, events });
+    expect(a.status()).toBe('saving');
+    expect(await b.stored()).toEqual([{ streamId: S2, events }]);
+  });
+});
+
 describe('the end of a session', () => {
   it('wipes the store at the receipt and stores nothing afterwards', async () => {
     const buffer = open();
@@ -433,6 +455,25 @@ describe('the end of a session', () => {
     const left = await raw();
     expect(left.records.map((r) => r.sessionId)).toEqual([SESSION_2]);
     expect(left.streams.map((r) => r.sessionId)).toEqual([SESSION_2]);
+  });
+
+  it('deletes a session stamped more than 5 minutes ahead: the clock was wrong, its age is unknown', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-12-23T06:00:00.000Z') });
+    const wrong = open();
+    wrong.useKey(newRawKey());
+    await wrong.stored();
+    await wrong.sync({ streamId: S1, events: run(1, 1) });
+    vi.setSystemTime(Date.parse('2026-12-22T06:05:00.000Z'));
+    const near = open(never, SESSION_2);
+    near.useKey(newRawKey());
+    await near.stored();
+    await near.sync({ streamId: S2, events: run(1, 1) });
+    vi.setSystemTime(Date.parse('2026-12-22T06:00:00.000Z')); // set back by 5 minutes, not more
+    await deleteStaleStores();
+    expect((await raw()).records.map((r) => r.sessionId)).toEqual([SESSION_2]);
+    vi.setSystemTime(Date.parse('2026-12-22T05:59:59.000Z'));
+    await deleteStaleStores();
+    expect(await raw()).toEqual({ streams: [], records: [] });
   });
 
   it('judges a session by its newest record, not by its oldest stream', async () => {
@@ -509,6 +550,23 @@ describe('the key (A-12, W2-10, E25)', () => {
     expect(posted).toHaveLength(4);
     expect(new Set(posted).size).toBe(4);
     await until(() => buffer.status() === 'saving');
+  });
+
+  it.each([
+    [0, 1_000],
+    [86_400, 60_000],
+  ])('a 429 with Retry-After %i posts again after %i ms', async (after, ms) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const post = vi.fn<KeyApi>(() =>
+      Promise.resolve({ ok: false, code: 'rate_limited', status: 429, retryAfterSeconds: after }),
+    );
+    const buffer = open(post);
+    buffer.useKey(undefined);
+    await tick();
+    await vi.advanceTimersByTimeAsync(ms - 1);
+    expect(post).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(post).toHaveBeenCalledTimes(2);
   });
 
   it('takes the key of a later attach instead of waiting for its own post', async () => {
@@ -597,7 +655,7 @@ describe('a browser that refuses storage', () => {
       const synced = buffer.sync({ streamId: S1, events: run(1, 2) });
       let stored: StreamTail[] | null | undefined;
       void buffer.stored().then((tails) => (stored = tails));
-      for (let k = 0; k < 40 && stored === undefined; k += 1) {
+      for (let k = 0; k < 400 && stored === undefined; k += 1) {
         await vi.advanceTimersByTimeAsync(250);
         await tick();
       }
@@ -616,7 +674,7 @@ describe('a browser that refuses storage', () => {
   const deleteStaleStoresWithClock = async (): Promise<void> => {
     let done = false;
     void deleteStaleStores().then(() => (done = true));
-    for (let k = 0; k < 40 && !done; k += 1) {
+    for (let k = 0; k < 400 && !done; k += 1) {
       await vi.advanceTimersByTimeAsync(250);
       await tick();
     }
@@ -640,6 +698,57 @@ describe('a browser that refuses storage', () => {
     await buffer.sync({ streamId: S1, events: run(1, 4) });
     await until(() => buffer.status() === 'saving');
     expect(seqs(await held(buffer))).toEqual([[S1, [1, 2, 3, 4]]]);
+  });
+
+  it('while off, sync does not make the caller wait for the disk', async () => {
+    const buffer = open();
+    buffer.useKey(newRawKey());
+    await buffer.stored();
+    const put = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    await buffer.sync({ streamId: S1, events: run(1, 1) });
+    expect(buffer.status()).toBe('off');
+    put.mockRestore();
+    // The next write hangs in the browser.
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const encrypt = crypto.subtle.encrypt.bind(crypto.subtle);
+    const sealing = vi.spyOn(crypto.subtle, 'encrypt').mockImplementation(async (...args) => {
+      await gate;
+      return encrypt(...args);
+    });
+    vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 5_000);
+    let resolved = false;
+    void buffer.sync({ streamId: S1, events: run(1, 2) }).then(() => (resolved = true));
+    await until(() => sealing.mock.calls.length > 0);
+    expect(resolved).toBe(true);
+    release();
+    await until(() => buffer.status() === 'saving');
+  });
+
+  it('after a failed write waits 5 s before it writes again, and then stores everything', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    const buffer = open();
+    buffer.useKey(newRawKey());
+    await buffer.stored();
+    const put = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    const events = run(1, 6);
+    await buffer.sync({ streamId: S1, events: events.slice(0, 1) });
+    expect(put).toHaveBeenCalledTimes(1);
+    for (let k = 2; k < 6; k += 1) {
+      vi.advanceTimersByTime(1_000);
+      await buffer.sync({ streamId: S1, events: events.slice(0, k) });
+      await buffer.stored(); // the sync is over
+    }
+    expect(put).toHaveBeenCalledTimes(1);
+    put.mockRestore();
+    vi.advanceTimersByTime(1_000);
+    await buffer.sync({ streamId: S1, events });
+    await until(() => buffer.status() === 'saving');
+    expect(await buffer.stored()).toEqual([{ streamId: S1, events }]);
   });
 
   it('never leaves a changed event stored under its old text when the new one does not fit', async () => {

@@ -83,8 +83,8 @@ export interface SealedStore {
   /** Deletes a stream's records and marks it as dropped. */
   drop(sessionId: string, streamId: string): Promise<true | null>;
   wipe(sessionId: string): Promise<true | null>;
-  /** Deletes every session whose newest record is older than `maxAgeMs`. */
-  sweep(maxAgeMs: number): Promise<true | null>;
+  /** Deletes every session whose newest record is older than `maxAgeMs`, or stamped more than `maxAheadMs` ahead. */
+  sweep(maxAgeMs: number, maxAheadMs: number): Promise<true | null>;
   /** Closes the connection; a later call opens it again. */
   close(): void;
 }
@@ -323,7 +323,7 @@ export const createSealedStore = (): SealedStore => {
         return Promise.resolve(true);
       }),
 
-    sweep: (maxAgeMs) =>
+    sweep: (maxAgeMs, maxAheadMs) =>
       run<true>('readwrite', async (streams, records) => {
         const newest = new Map<string, number>();
         for (const row of await result(streams.getAll() as IDBRequest<StreamRow[]>)) {
@@ -331,7 +331,8 @@ export const createSealedStore = (): SealedStore => {
         }
         const now = Date.now();
         for (const [sessionId, touched] of newest) {
-          if (now - touched <= maxAgeMs) continue;
+          const age = now - touched;
+          if (age <= maxAgeMs && age >= -maxAheadMs) continue;
           streams.delete(ofSession(sessionId));
           records.delete(ofSession(sessionId));
         }
