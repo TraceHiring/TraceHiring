@@ -120,7 +120,8 @@ export const COPY = {
       'Answer on your own. Where you type an answer, the screen shows whether pasting text is allowed. Dropping text is turned off. Paste and drop attempts are recorded.',
       'We record your start photo, your answers and every edit, paste and drop attempts, when you leave this tab, when you leave full screen, and a regular signal that the page is still connected.',
       'We never record camera video, sound or your screen.',
-      'The timer starts when you press Start test and keeps running even if you lose your connection or close the page. Your answers are saved as you type.',
+      // M3a W2-14: the wording of the connectivity rule (policy conn-v1: 2 minutes, 3 times, 30 minutes).
+      'The timer starts when you press Start test. If your connection is lost or this page is closed for more than 2 minutes, your time is paused until you are back: up to 3 times, and up to 30 minutes in all. After that your test is put on hold and the recruiter will contact you. Your answers are saved as you type.',
       'When the time is up, your answers are submitted for you.',
       'The people who invited you see your answers and this record. To ask for your data to be deleted, contact the person who invited you.',
     ],
@@ -207,6 +208,11 @@ export const COPY = {
     offline: OFFLINE_MESSAGE,
     /** M3a §7, W2-10: this device cannot store the latest answers. */
     keepOpen: 'Keep this page open',
+    /** M3a §7: the outage pause. The second sentence only while the device really is saving (W2-10). */
+    paused: 'Connection lost. Your time is paused.',
+    savedHere: 'Your answers are saved on this device.',
+    reconnecting: 'Reconnecting and saving your answers…',
+    pausedFor: (n: number) => `Your time was paused for ${n} min`,
     backOnline: 'Back online. Your answers are being saved.',
     submit: 'Submit test',
     confirmTitle: 'Submit your test?',
