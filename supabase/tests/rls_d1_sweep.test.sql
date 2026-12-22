@@ -2,6 +2,118 @@
 -- RED first: targets migration <ts3>_d1_results.sql (fixtures also need <ts1>, <ts2>). Personas are not needed: the sweep is a worker-side function.
 -- "Old" rows carry 2020 timestamps; "fresh" rows carry now(). The age threshold is a constant in the function body (spec), so only clearly old and clearly fresh rows are asserted.
 begin;
+-- ===== The candidate's own writes (B-30, DB-12): the age answer and the consent, as trace_candidate under the claims of
+-- that invitation, as the candidate gateway writes them. Every helper puts the caller's role and settings back. =====
+grant trace_candidate to postgres with inherit false, set true;
+create function pg_temp.cand_write(p_inv uuid, p_sql text) returns void language plpgsql as $f$
+declare
+  v_role text := current_setting('role');
+  v_claims text := coalesce(current_setting('request.jwt.claims', true), '');
+  v_mine text;
+begin
+  perform set_config('role', 'none', true);
+  select jsonb_build_object('sub', i.candidate_id, 'org_id', i.org_id, 'invitation_id', i.id, 'candidate_id', i.candidate_id,
+    'typ', 'lobby')::text into v_mine from public.invitations as i where i.id = p_inv;
+  if v_mine is null then
+    raise exception 'unknown invitation %', p_inv;
+  end if;
+  perform set_config('request.jwt.claims', v_mine, true);
+  perform set_config('role', 'trace_candidate', true);
+  execute p_sql;
+  perform set_config('role', 'none', true);
+  perform set_config('request.jwt.claims', v_claims, true);
+  perform set_config('role', v_role, true);
+end
+$f$;
+-- link_over(invitation): its link or its slot has ended, so the candidate's path refuses it (DB-S-4). fixture_adult = the 18+
+-- answer of such an invitation, a test-only fallback like the two below.
+create function pg_temp.link_over(p_inv uuid) returns boolean language plpgsql as $f$
+declare v_role text := current_setting('role'); v boolean;
+begin
+  perform set_config('role', 'none', true);
+  select now() >= i.expires_at or coalesce(private.consent_grant_exp(i.org_id, i.id) <= now(), false) into v
+  from public.invitations as i where i.id = p_inv;
+  perform set_config('role', v_role, true);
+  return v;
+end
+$f$;
+create function pg_temp.fixture_adult(p_inv uuid) returns void language plpgsql as $f$
+declare v_role text := current_setting('role');
+begin
+  perform set_config('role', 'none', true);
+  alter table public.invitations disable trigger invitations_guard;
+  update public.invitations set adult_self_declared = true where id = p_inv;
+  alter table public.invitations enable always trigger invitations_guard;
+  perform set_config('role', v_role, true);
+end
+$f$;
+create function pg_temp.cand_adult(p_answer boolean, variadic p_inv uuid[]) returns void language plpgsql as $f$
+declare v_inv uuid;
+begin
+  foreach v_inv in array p_inv loop
+    if pg_temp.link_over(v_inv) then
+      perform pg_temp.fixture_adult(v_inv);
+    else
+      perform pg_temp.cand_write(v_inv, format('update public.invitations set adult_self_declared = %L where id = %L', p_answer, v_inv));
+    end if;
+  end loop;
+end
+$f$;
+-- Test-only fallbacks, for a state the candidate's path cannot make: fixture_session = a session id the test chose, one
+-- with an expiry it chose, or none (a consent from before M3a); fixture_consent = a consent whose link or slot is over.
+-- Each turns off the one guard for its one statement.
+create function pg_temp.fixture_session(p_inv uuid, p_sid uuid, p_exp timestamptz default now() + interval '16200 seconds')
+returns void language plpgsql as $f$
+declare v_role text := current_setting('role');
+begin
+  perform set_config('role', 'none', true);
+  alter table public.invitations disable trigger invitations_guard;
+  update public.invitations set session_id = p_sid, session_grant_exp = case when p_sid is not null then p_exp end where id = p_inv;
+  alter table public.invitations enable always trigger invitations_guard;
+  perform set_config('role', v_role, true);
+end
+$f$;
+create function pg_temp.fixture_consent(p_id uuid, p_inv uuid, p_sha text) returns void language plpgsql as $f$
+declare v_role text := current_setting('role');
+begin
+  perform set_config('role', 'none', true);
+  alter table public.consents disable trigger consents_guard;
+  insert into public.consents (id, org_id, workspace_id, test_id, invitation_id, test_version_id, ruleset_version_id,
+      notice_version_id, rendered_sha256, language, event, org_policies_version, renderer, occurred_at)
+    select p_id, i.org_id, i.workspace_id, i.test_id, i.id, i.test_version_id, v.ruleset_version_id, v.notice_version_id, p_sha,
+      'en', 'granted', p.version, 'notice-v1', now()
+    from public.invitations as i
+    join public.test_versions as v on v.org_id = i.org_id and v.id = i.test_version_id
+    join public.org_policies as p on p.org_id = i.org_id
+    where i.id = p_inv;
+  alter table public.consents enable always trigger consents_guard;
+  perform set_config('role', v_role, true);
+end
+$f$;
+-- cand_consent(consent id, invitation, hash): the consent with the pinned English notice; it mints the session id.
+create function pg_temp.cand_consent(p_id uuid, p_inv uuid, p_sha text default repeat('d', 64)) returns void
+language plpgsql as $f$
+declare v_role text := current_setting('role'); v_sql text;
+begin
+  perform set_config('role', 'none', true);
+  select format('insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id,
+      rendered_sha256, language, event) values (%L, %L, %L, %L, %L, %L, %L, ''en'', ''granted'')', p_id, i.org_id, i.id,
+      i.test_version_id, v.ruleset_version_id, v.notice_version_id, p_sha)
+    into v_sql
+  from public.invitations as i join public.test_versions as v on v.org_id = i.org_id and v.id = i.test_version_id
+  where i.id = p_inv;
+  perform set_config('role', v_role, true);
+  if pg_temp.link_over(p_inv) then
+    perform pg_temp.fixture_consent(p_id, p_inv, p_sha);
+    perform pg_temp.fixture_session(p_inv, gen_random_uuid());
+  else
+    perform pg_temp.cand_write(p_inv, v_sql);
+  end if;
+end
+$f$;
+grant execute on function pg_temp.link_over(uuid), pg_temp.fixture_adult(uuid), pg_temp.cand_write(uuid, text), pg_temp.cand_adult(boolean, uuid[]),
+  pg_temp.fixture_session(uuid, uuid, timestamptz), pg_temp.fixture_consent(uuid, uuid, text),
+  pg_temp.cand_consent(uuid, uuid, text) to public;
 -- Helpers live in pg_temp (rolled back with the transaction). try() runs one statement as the current
 -- role and returns 'OK <rows>' or '<sqlstate> <message>', so a denial is an assertion, not an abort.
 create function pg_temp.try(p_sql text) returns text language plpgsql as $f$
@@ -107,23 +219,23 @@ set local role trace_api;
 set local trace.api_org_id = 'a1000000-0000-4000-8000-000000000001';
 update public.invitations set status = 'sent' where id in ('a2000000-0000-4000-8000-000000000011', 'a2000000-0000-4000-8000-000000000012', 'a2000000-0000-4000-8000-000000000001', 'a2000000-0000-4000-8000-000000000002', 'a2000000-0000-4000-8000-000000000003', 'a2000000-0000-4000-8000-000000000004', 'a2000000-0000-4000-8000-000000000005', 'a2000000-0000-4000-8000-000000000006');
 update public.invitations set status = 'otp_verified' where id in ('a2000000-0000-4000-8000-000000000011', 'a2000000-0000-4000-8000-000000000012', 'a2000000-0000-4000-8000-000000000001', 'a2000000-0000-4000-8000-000000000002', 'a2000000-0000-4000-8000-000000000003', 'a2000000-0000-4000-8000-000000000004', 'a2000000-0000-4000-8000-000000000005', 'a2000000-0000-4000-8000-000000000006');
-update public.invitations set adult_self_declared = true where id in ('a2000000-0000-4000-8000-000000000011', 'a2000000-0000-4000-8000-000000000012', 'a2000000-0000-4000-8000-000000000001', 'a2000000-0000-4000-8000-000000000002', 'a2000000-0000-4000-8000-000000000003', 'a2000000-0000-4000-8000-000000000004', 'a2000000-0000-4000-8000-000000000005', 'a2000000-0000-4000-8000-000000000006');
-insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id, rendered_sha256, language, event) values ('a3000000-0000-4000-8000-000000000011', 'a1000000-0000-4000-8000-000000000001', 'a2000000-0000-4000-8000-000000000011', 'f1000000-0000-4000-8000-000000000001', pg_temp.rs('f1000000-0000-4000-8000-000000000001'), pg_temp.nt('f1000000-0000-4000-8000-000000000001'), repeat('a', 64), 'en', 'granted');
-insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id, rendered_sha256, language, event) values ('a3000000-0000-4000-8000-000000000012', 'a1000000-0000-4000-8000-000000000001', 'a2000000-0000-4000-8000-000000000012', 'f1000000-0000-4000-8000-000000000001', pg_temp.rs('f1000000-0000-4000-8000-000000000001'), pg_temp.nt('f1000000-0000-4000-8000-000000000001'), repeat('a', 64), 'en', 'granted');
-insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id, rendered_sha256, language, event) values ('a3000000-0000-4000-8000-000000000001', 'a1000000-0000-4000-8000-000000000001', 'a2000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', pg_temp.rs('f1000000-0000-4000-8000-000000000001'), pg_temp.nt('f1000000-0000-4000-8000-000000000001'), repeat('a', 64), 'en', 'granted');
-insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id, rendered_sha256, language, event) values ('a3000000-0000-4000-8000-000000000002', 'a1000000-0000-4000-8000-000000000001', 'a2000000-0000-4000-8000-000000000002', 'f1000000-0000-4000-8000-000000000001', pg_temp.rs('f1000000-0000-4000-8000-000000000001'), pg_temp.nt('f1000000-0000-4000-8000-000000000001'), repeat('a', 64), 'en', 'granted');
-insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id, rendered_sha256, language, event) values ('a3000000-0000-4000-8000-000000000003', 'a1000000-0000-4000-8000-000000000001', 'a2000000-0000-4000-8000-000000000003', 'f1000000-0000-4000-8000-000000000001', pg_temp.rs('f1000000-0000-4000-8000-000000000001'), pg_temp.nt('f1000000-0000-4000-8000-000000000001'), repeat('a', 64), 'en', 'granted');
-insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id, rendered_sha256, language, event) values ('a3000000-0000-4000-8000-000000000004', 'a1000000-0000-4000-8000-000000000001', 'a2000000-0000-4000-8000-000000000004', 'f1000000-0000-4000-8000-000000000001', pg_temp.rs('f1000000-0000-4000-8000-000000000001'), pg_temp.nt('f1000000-0000-4000-8000-000000000001'), repeat('a', 64), 'en', 'granted');
-insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id, rendered_sha256, language, event) values ('a3000000-0000-4000-8000-000000000005', 'a1000000-0000-4000-8000-000000000001', 'a2000000-0000-4000-8000-000000000005', 'f1000000-0000-4000-8000-000000000001', pg_temp.rs('f1000000-0000-4000-8000-000000000001'), pg_temp.nt('f1000000-0000-4000-8000-000000000001'), repeat('a', 64), 'en', 'granted');
-insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id, rendered_sha256, language, event) values ('a3000000-0000-4000-8000-000000000006', 'a1000000-0000-4000-8000-000000000001', 'a2000000-0000-4000-8000-000000000006', 'f1000000-0000-4000-8000-000000000001', pg_temp.rs('f1000000-0000-4000-8000-000000000001'), pg_temp.nt('f1000000-0000-4000-8000-000000000001'), repeat('a', 64), 'en', 'granted');
-update public.invitations set session_id = 'a4000000-0000-4000-8000-000000000011' where id = 'a2000000-0000-4000-8000-000000000011';
-update public.invitations set session_id = 'a4000000-0000-4000-8000-000000000012' where id = 'a2000000-0000-4000-8000-000000000012';
-update public.invitations set session_id = 'a4000000-0000-4000-8000-000000000001' where id = 'a2000000-0000-4000-8000-000000000001';
-update public.invitations set session_id = 'a4000000-0000-4000-8000-000000000002' where id = 'a2000000-0000-4000-8000-000000000002';
-update public.invitations set session_id = 'a4000000-0000-4000-8000-000000000003' where id = 'a2000000-0000-4000-8000-000000000003';
-update public.invitations set session_id = 'a4000000-0000-4000-8000-000000000004' where id = 'a2000000-0000-4000-8000-000000000004';
-update public.invitations set session_id = 'a4000000-0000-4000-8000-000000000005' where id = 'a2000000-0000-4000-8000-000000000005';
-update public.invitations set session_id = 'a4000000-0000-4000-8000-000000000006' where id = 'a2000000-0000-4000-8000-000000000006';
+select pg_temp.cand_adult(true, 'a2000000-0000-4000-8000-000000000011', 'a2000000-0000-4000-8000-000000000012', 'a2000000-0000-4000-8000-000000000001', 'a2000000-0000-4000-8000-000000000002', 'a2000000-0000-4000-8000-000000000003', 'a2000000-0000-4000-8000-000000000004', 'a2000000-0000-4000-8000-000000000005', 'a2000000-0000-4000-8000-000000000006');
+select pg_temp.cand_consent('a3000000-0000-4000-8000-000000000011', 'a2000000-0000-4000-8000-000000000011', repeat('a', 64));
+select pg_temp.cand_consent('a3000000-0000-4000-8000-000000000012', 'a2000000-0000-4000-8000-000000000012', repeat('a', 64));
+select pg_temp.cand_consent('a3000000-0000-4000-8000-000000000001', 'a2000000-0000-4000-8000-000000000001', repeat('a', 64));
+select pg_temp.cand_consent('a3000000-0000-4000-8000-000000000002', 'a2000000-0000-4000-8000-000000000002', repeat('a', 64));
+select pg_temp.cand_consent('a3000000-0000-4000-8000-000000000003', 'a2000000-0000-4000-8000-000000000003', repeat('a', 64));
+select pg_temp.cand_consent('a3000000-0000-4000-8000-000000000004', 'a2000000-0000-4000-8000-000000000004', repeat('a', 64));
+select pg_temp.cand_consent('a3000000-0000-4000-8000-000000000005', 'a2000000-0000-4000-8000-000000000005', repeat('a', 64));
+select pg_temp.cand_consent('a3000000-0000-4000-8000-000000000006', 'a2000000-0000-4000-8000-000000000006', repeat('a', 64));
+select pg_temp.fixture_session('a2000000-0000-4000-8000-000000000011', 'a4000000-0000-4000-8000-000000000011');
+select pg_temp.fixture_session('a2000000-0000-4000-8000-000000000012', 'a4000000-0000-4000-8000-000000000012');
+select pg_temp.fixture_session('a2000000-0000-4000-8000-000000000001', 'a4000000-0000-4000-8000-000000000001');
+select pg_temp.fixture_session('a2000000-0000-4000-8000-000000000002', 'a4000000-0000-4000-8000-000000000002');
+select pg_temp.fixture_session('a2000000-0000-4000-8000-000000000003', 'a4000000-0000-4000-8000-000000000003');
+select pg_temp.fixture_session('a2000000-0000-4000-8000-000000000004', 'a4000000-0000-4000-8000-000000000004');
+select pg_temp.fixture_session('a2000000-0000-4000-8000-000000000005', 'a4000000-0000-4000-8000-000000000005');
+select pg_temp.fixture_session('a2000000-0000-4000-8000-000000000006', 'a4000000-0000-4000-8000-000000000006');
 update public.invitations set status = 'started', started_at = '2020-01-01 10:00:00+00' where id = 'a2000000-0000-4000-8000-000000000011';
 update public.invitations set status = 'started', started_at = now() where id = 'a2000000-0000-4000-8000-000000000012';
 update public.invitations set status = 'started', started_at = '2020-01-01 10:00:00+00' where id = 'a2000000-0000-4000-8000-000000000001';
@@ -140,11 +252,11 @@ set local role trace_api;
 set local trace.api_org_id = 'a1000000-0000-4000-8000-000000000003';
 update public.invitations set status = 'sent' where id in ('a2000000-0000-4000-8000-000000000013', 'a2000000-0000-4000-8000-000000000040');
 update public.invitations set status = 'otp_verified' where id in ('a2000000-0000-4000-8000-000000000013', 'a2000000-0000-4000-8000-000000000040');
-update public.invitations set adult_self_declared = true where id in ('a2000000-0000-4000-8000-000000000013', 'a2000000-0000-4000-8000-000000000040');
-insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id, rendered_sha256, language, event) values ('a3000000-0000-4000-8000-000000000013', 'a1000000-0000-4000-8000-000000000003', 'a2000000-0000-4000-8000-000000000013', 'f1000000-0000-4000-8000-00000000000b', pg_temp.rs('f1000000-0000-4000-8000-00000000000b'), pg_temp.nt('f1000000-0000-4000-8000-00000000000b'), repeat('a', 64), 'en', 'granted');
-insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id, rendered_sha256, language, event) values ('a3000000-0000-4000-8000-000000000040', 'a1000000-0000-4000-8000-000000000003', 'a2000000-0000-4000-8000-000000000040', 'f1000000-0000-4000-8000-00000000000b', pg_temp.rs('f1000000-0000-4000-8000-00000000000b'), pg_temp.nt('f1000000-0000-4000-8000-00000000000b'), repeat('a', 64), 'en', 'granted');
-update public.invitations set session_id = 'a4000000-0000-4000-8000-000000000013' where id = 'a2000000-0000-4000-8000-000000000013';
-update public.invitations set session_id = 'a4000000-0000-4000-8000-000000000040' where id = 'a2000000-0000-4000-8000-000000000040';
+select pg_temp.cand_adult(true, 'a2000000-0000-4000-8000-000000000013', 'a2000000-0000-4000-8000-000000000040');
+select pg_temp.cand_consent('a3000000-0000-4000-8000-000000000013', 'a2000000-0000-4000-8000-000000000013', repeat('a', 64));
+select pg_temp.cand_consent('a3000000-0000-4000-8000-000000000040', 'a2000000-0000-4000-8000-000000000040', repeat('a', 64));
+select pg_temp.fixture_session('a2000000-0000-4000-8000-000000000013', 'a4000000-0000-4000-8000-000000000013');
+select pg_temp.fixture_session('a2000000-0000-4000-8000-000000000040', 'a4000000-0000-4000-8000-000000000040');
 update public.invitations set status = 'started', started_at = '2020-01-01 10:00:00+00' where id = 'a2000000-0000-4000-8000-000000000013';
 update public.invitations set status = 'started', started_at = '2020-01-01 10:00:00+00' where id = 'a2000000-0000-4000-8000-000000000040';
 reset role;
@@ -155,8 +267,8 @@ set local role trace_api;
 set local trace.api_org_id = 'a1000000-0000-4000-8000-000000000001';
 update public.invitations set status = 'sent' where id in ('a2000000-0000-4000-8000-000000000015');
 update public.invitations set status = 'otp_verified' where id in ('a2000000-0000-4000-8000-000000000015');
-update public.invitations set adult_self_declared = true where id in ('a2000000-0000-4000-8000-000000000015');
-insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id, rendered_sha256, language, event) values ('a3000000-0000-4000-8000-000000000015', 'a1000000-0000-4000-8000-000000000001', 'a2000000-0000-4000-8000-000000000015', 'f1000000-0000-4000-8000-000000000001', pg_temp.rs('f1000000-0000-4000-8000-000000000001'), pg_temp.nt('f1000000-0000-4000-8000-000000000001'), repeat('a', 64), 'en', 'granted');
+select pg_temp.cand_adult(true, 'a2000000-0000-4000-8000-000000000015');
+select pg_temp.cand_consent('a3000000-0000-4000-8000-000000000015', 'a2000000-0000-4000-8000-000000000015', repeat('a', 64));
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;

@@ -1,5 +1,117 @@
 -- rls_m2_invitations (spec specs/m2-scheduling-invites.md revision 5 §10 row rls_m2_invitations; §3.2 invitations; §3.3; §3.4 row invitations; §4 Invitation; I-M2-2, I-M2-5; M2-5, M2-18, R2-1, R2-15, R2-19, R3-3, R3-9, R4-4, R5-5, R5-11, R5-12, R5-17, R5-41, R5-42, R5-47, R5-48, R5-51, R5-64, R5-65, R5-66; AT-M2-03, AT-M2-04, AT-M2-17, AT-M2-27, AT-M2-28). RED first: written from the spec before migration M2-b. Synthetic data.
 begin;
+-- ===== The candidate's own writes (B-30, DB-12): the age answer and the consent, as trace_candidate under the claims of
+-- that invitation, as the candidate gateway writes them. Every helper puts the caller's role and settings back. =====
+grant trace_candidate to postgres with inherit false, set true;
+create function pg_temp.cand_write(p_inv uuid, p_sql text) returns void language plpgsql as $f$
+declare
+  v_role text := current_setting('role');
+  v_claims text := coalesce(current_setting('request.jwt.claims', true), '');
+  v_mine text;
+begin
+  perform set_config('role', 'none', true);
+  select jsonb_build_object('sub', i.candidate_id, 'org_id', i.org_id, 'invitation_id', i.id, 'candidate_id', i.candidate_id,
+    'typ', 'lobby')::text into v_mine from public.invitations as i where i.id = p_inv;
+  if v_mine is null then
+    raise exception 'unknown invitation %', p_inv;
+  end if;
+  perform set_config('request.jwt.claims', v_mine, true);
+  perform set_config('role', 'trace_candidate', true);
+  execute p_sql;
+  perform set_config('role', 'none', true);
+  perform set_config('request.jwt.claims', v_claims, true);
+  perform set_config('role', v_role, true);
+end
+$f$;
+-- link_over(invitation): its link or its slot has ended, so the candidate's path refuses it (DB-S-4). fixture_adult = the 18+
+-- answer of such an invitation, a test-only fallback like the two below.
+create function pg_temp.link_over(p_inv uuid) returns boolean language plpgsql as $f$
+declare v_role text := current_setting('role'); v boolean;
+begin
+  perform set_config('role', 'none', true);
+  select now() >= i.expires_at or coalesce(private.consent_grant_exp(i.org_id, i.id) <= now(), false) into v
+  from public.invitations as i where i.id = p_inv;
+  perform set_config('role', v_role, true);
+  return v;
+end
+$f$;
+create function pg_temp.fixture_adult(p_inv uuid) returns void language plpgsql as $f$
+declare v_role text := current_setting('role');
+begin
+  perform set_config('role', 'none', true);
+  alter table public.invitations disable trigger invitations_guard;
+  update public.invitations set adult_self_declared = true where id = p_inv;
+  alter table public.invitations enable always trigger invitations_guard;
+  perform set_config('role', v_role, true);
+end
+$f$;
+create function pg_temp.cand_adult(p_answer boolean, variadic p_inv uuid[]) returns void language plpgsql as $f$
+declare v_inv uuid;
+begin
+  foreach v_inv in array p_inv loop
+    if pg_temp.link_over(v_inv) then
+      perform pg_temp.fixture_adult(v_inv);
+    else
+      perform pg_temp.cand_write(v_inv, format('update public.invitations set adult_self_declared = %L where id = %L', p_answer, v_inv));
+    end if;
+  end loop;
+end
+$f$;
+-- Test-only fallbacks, for a state the candidate's path cannot make: fixture_session = a session id the test chose, one
+-- with an expiry it chose, or none (a consent from before M3a); fixture_consent = a consent whose link or slot is over.
+-- Each turns off the one guard for its one statement.
+create function pg_temp.fixture_session(p_inv uuid, p_sid uuid, p_exp timestamptz default now() + interval '16200 seconds')
+returns void language plpgsql as $f$
+declare v_role text := current_setting('role');
+begin
+  perform set_config('role', 'none', true);
+  alter table public.invitations disable trigger invitations_guard;
+  update public.invitations set session_id = p_sid, session_grant_exp = case when p_sid is not null then p_exp end where id = p_inv;
+  alter table public.invitations enable always trigger invitations_guard;
+  perform set_config('role', v_role, true);
+end
+$f$;
+create function pg_temp.fixture_consent(p_id uuid, p_inv uuid, p_sha text) returns void language plpgsql as $f$
+declare v_role text := current_setting('role');
+begin
+  perform set_config('role', 'none', true);
+  alter table public.consents disable trigger consents_guard;
+  insert into public.consents (id, org_id, workspace_id, test_id, invitation_id, test_version_id, ruleset_version_id,
+      notice_version_id, rendered_sha256, language, event, org_policies_version, renderer, occurred_at)
+    select p_id, i.org_id, i.workspace_id, i.test_id, i.id, i.test_version_id, v.ruleset_version_id, v.notice_version_id, p_sha,
+      'en', 'granted', p.version, 'notice-v1', now()
+    from public.invitations as i
+    join public.test_versions as v on v.org_id = i.org_id and v.id = i.test_version_id
+    join public.org_policies as p on p.org_id = i.org_id
+    where i.id = p_inv;
+  alter table public.consents enable always trigger consents_guard;
+  perform set_config('role', v_role, true);
+end
+$f$;
+-- cand_consent(consent id, invitation, hash): the consent with the pinned English notice; it mints the session id.
+create function pg_temp.cand_consent(p_id uuid, p_inv uuid, p_sha text default repeat('d', 64)) returns void
+language plpgsql as $f$
+declare v_role text := current_setting('role'); v_sql text;
+begin
+  perform set_config('role', 'none', true);
+  select format('insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id,
+      rendered_sha256, language, event) values (%L, %L, %L, %L, %L, %L, %L, ''en'', ''granted'')', p_id, i.org_id, i.id,
+      i.test_version_id, v.ruleset_version_id, v.notice_version_id, p_sha)
+    into v_sql
+  from public.invitations as i join public.test_versions as v on v.org_id = i.org_id and v.id = i.test_version_id
+  where i.id = p_inv;
+  perform set_config('role', v_role, true);
+  if pg_temp.link_over(p_inv) then
+    perform pg_temp.fixture_consent(p_id, p_inv, p_sha);
+    perform pg_temp.fixture_session(p_inv, gen_random_uuid());
+  else
+    perform pg_temp.cand_write(p_inv, v_sql);
+  end if;
+end
+$f$;
+grant execute on function pg_temp.link_over(uuid), pg_temp.fixture_adult(uuid), pg_temp.cand_write(uuid, text), pg_temp.cand_adult(boolean, uuid[]),
+  pg_temp.fixture_session(uuid, uuid, timestamptz), pg_temp.fixture_consent(uuid, uuid, text),
+  pg_temp.cand_consent(uuid, uuid, text) to public;
 -- Helpers live in pg_temp (rolled back with the transaction). try() runs one statement as the current role and returns
 -- 'OK <rows>' or '<sqlstate> <message>', so a denial is an assertion, not an abort.
 create function pg_temp.try(p_sql text) returns text language plpgsql as $f$
@@ -13,6 +125,28 @@ exception when others then
 end
 $f$;
 grant execute on function pg_temp.try(text) to public;
+-- For the rules behind the grants B-30 took away. cand_try(invitation, sql) = try() on the candidate's own path.
+-- past_grants(sql) = try() with the caller's role setting but without grants and RLS, as a SECURITY DEFINER function with a
+-- bug would write: only the guards and the CHECKs answer.
+create function pg_temp.cand_try(p_inv uuid, p_sql text) returns text language plpgsql as $f$
+declare v_r text;
+begin
+  perform pg_temp.cand_write(p_inv, format('select set_config(''pgtap.r'', pg_temp.try(%L), true)', p_sql));
+  v_r := current_setting('pgtap.r');
+  return v_r;
+end
+$f$;
+create function pg_temp.past_grants(p_sql text) returns text language plpgsql security definer as $f$
+declare n bigint;
+begin
+  execute p_sql;
+  get diagnostics n = row_count;
+  return 'OK ' || n;
+exception when others then
+  return sqlstate || ' ' || sqlerrm;
+end
+$f$;
+grant execute on function pg_temp.cand_try(uuid, text), pg_temp.past_grants(text) to public;
 -- keys() lists the top-level keys of an audit details object, sorted and comma-joined.
 create function pg_temp.keys(p_details jsonb) returns text language sql as $f$
   select coalesce(string_agg(k, ',' order by k), '') from jsonb_object_keys(p_details) as k
@@ -286,11 +420,10 @@ begin
       encode(sha256(convert_to('m1-session-' || p_key, 'UTF8')), 'hex'), true, 'created', '2030-01-01 00:00:00+00');
   perform pg_temp.api(v_org);
   update public.invitations set status = 'sent' where id = v_inv;
-  update public.invitations set status = 'otp_verified', adult_self_declared = true where id = v_inv;
-  insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id,
-      rendered_sha256, language, event)
-    values (v_cons, v_org, v_inv, pg_temp.id(p_tv), v_rs, v_nv, repeat('d', 64), 'en', 'granted');
-  update public.invitations set session_id = v_sid where id = v_inv;
+  update public.invitations set status = 'otp_verified' where id = v_inv;
+  perform pg_temp.cand_adult(true, v_inv);
+  perform pg_temp.cand_consent(v_cons, v_inv);
+  select i.session_id into v_sid from public.invitations as i where i.id = v_inv;
   update public.invitations set status = 'started', started_at = '2026-10-14 10:00:00+00' where id = v_inv;
   perform pg_temp.w('trace_worker', v_org);
   insert into public.sessions (id, org_id, test_version_id, ruleset_version_id, invitation_id, consent_id, state,
@@ -451,23 +584,28 @@ begin
   return v_id;
 end
 $f$;
--- consent(invitation key): trace_api moves the invitation to otp_verified with an adult self-declaration and records the
--- consent (D1 order); the caller then sets session_id. Records <key>_consent.
-create function pg_temp.consent(p_inv text) returns void language plpgsql as $f$
-declare v_org uuid; v_tv uuid; v_rs uuid; v_nv uuid; v_c uuid := gen_random_uuid();
+-- consented(invitation key): trace_api sends and verifies the invitation, the candidate answers 18+ and consents, and the
+-- consent mints the session id. Records <key>_consent. consent(key): the same without a session id (the state before M3a,
+-- fixture_session); the caller sets its own.
+create function pg_temp.consented(p_inv text) returns void language plpgsql as $f$
+declare v_org uuid; v_c uuid := gen_random_uuid();
 begin
   perform pg_temp.op();
-  select i.org_id, i.test_version_id, v.ruleset_version_id, v.notice_version_id into v_org, v_tv, v_rs, v_nv
-  from public.invitations as i join public.test_versions as v on v.org_id = i.org_id and v.id = i.test_version_id
-  where i.id = pg_temp.id(p_inv);
+  select i.org_id into v_org from public.invitations as i where i.id = pg_temp.id(p_inv);
   perform pg_temp.api(v_org);
   update public.invitations set status = 'sent' where id = pg_temp.id(p_inv) and status = 'created';
-  update public.invitations set status = 'otp_verified', adult_self_declared = true where id = pg_temp.id(p_inv);
-  insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id,
-      rendered_sha256, language, event)
-    values (v_c, v_org, pg_temp.id(p_inv), v_tv, v_rs, v_nv, repeat('d', 64), 'en', 'granted');
+  update public.invitations set status = 'otp_verified' where id = pg_temp.id(p_inv);
   perform pg_temp.op();
+  perform pg_temp.cand_adult(true, pg_temp.id(p_inv));
+  perform pg_temp.cand_consent(v_c, pg_temp.id(p_inv));
   insert into pg_temp.ids values (p_inv || '_consent', v_c);
+end
+$f$;
+grant execute on function pg_temp.consented(text) to public;
+create function pg_temp.consent(p_inv text) returns void language plpgsql as $f$
+begin
+  perform pg_temp.consented(p_inv);
+  perform pg_temp.fixture_session(pg_temp.id(p_inv), null);
 end
 $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
@@ -585,10 +723,10 @@ select pg_temp.consent('i4');
 select pg_temp.consent('i5');
 select pg_temp.consent('i6');
 select pg_temp.api(pg_temp.id('A'));
-select is(pg_temp.try(format($$update public.invitations set session_id = gen_random_uuid() where id = %L$$, pg_temp.id('i4'))), 'OK 1', 'R5-41: trace_api sets session_id alone (D1 code)');
+select is(pg_temp.past_grants(format($$update public.invitations set session_id = gen_random_uuid() where id = %L$$, pg_temp.id('i4'))), 'OK 1', 'R5-41: the guard''s api arm takes session_id alone (D1 code; trace_api lost the grant, B-30)');
 select is((select session_grant_exp between now() + interval '16199 seconds' and now() + interval '16201 seconds' from public.invitations where id = pg_temp.id('i4')), true, 'R5-41: the guard defaults session_grant_exp to now() + 16,200 s');
-select is(pg_temp.try(format($$update public.invitations set session_id = gen_random_uuid(), session_grant_exp = now() - interval '1 minute' where id = %L$$, pg_temp.id('i5'))), 'OK 1', 'R5-66 a: an explicit session_grant_exp with session_id wins');
-select matches(pg_temp.try(format($$update public.invitations set session_id = gen_random_uuid(), session_grant_exp = now() + interval '18400 seconds' where id = %L$$, pg_temp.id('i6'))), '^42501 TRACE_GUARD: session_grant_exp is past the cap', 'R5-65 e: an explicit value past now() + 18,300 s is refused (M3b B-14)');
+select is(pg_temp.past_grants(format($$update public.invitations set session_id = gen_random_uuid(), session_grant_exp = now() - interval '1 minute' where id = %L$$, pg_temp.id('i5'))), 'OK 1', 'R5-66 a: an explicit session_grant_exp with session_id wins');
+select matches(pg_temp.past_grants(format($$update public.invitations set session_id = gen_random_uuid(), session_grant_exp = now() + interval '18400 seconds' where id = %L$$, pg_temp.id('i6'))), '^42501 TRACE_GUARD: session_grant_exp is past the cap', 'R5-65 e: an explicit value past now() + 18,300 s is refused (M3b B-14)');
 select matches(pg_temp.try(format($$update public.invitations set session_grant_exp = now() where id = %L$$, pg_temp.id('i4'))), '^42501 TRACE_GUARD: session_grant_exp moves forward only', 'R5-5: session_grant_exp moves forward only');
 select matches(pg_temp.try(format($$update public.invitations set session_grant_exp = now() + interval '1 hour' where id = %L$$, pg_temp.id('i3'))), '^42501 TRACE_GUARD: session_grant_exp needs the session id', 'R5-5: never before session_id');
 select pg_temp.u('recruiter');
@@ -618,7 +756,7 @@ select pg_temp.op();
 insert into pg_temp.ids select 'i8_rs', ruleset_version_id from public.test_versions where id = pg_temp.id('ta');
 insert into pg_temp.ids values ('i8_sid', gen_random_uuid());
 select pg_temp.api(pg_temp.id('A'));
-update public.invitations set session_id = pg_temp.id('i8_sid'), session_grant_exp = now() - interval '1 minute' where id = pg_temp.id('i8');
+select pg_temp.fixture_session(pg_temp.id('i8'), pg_temp.id('i8_sid'), now() - interval '1 minute');
 select pg_temp.w('trace_worker', pg_temp.id('A'));
 insert into public.sessions (id, org_id, test_version_id, ruleset_version_id, invitation_id, consent_id, state,
     adult_confirmed_at_start, started_at, server_deadline_at, mirror_seq, receipt_ref)
@@ -642,7 +780,7 @@ insert into public.invitations (id, org_id, test_id, test_version_id, contact_em
 insert into pg_temp.ids values ('d1b', '42000000-0000-4000-8000-000000000001');
 select pg_temp.consent('d1b');
 select pg_temp.api(pg_temp.id('A'));
-update public.invitations set session_id = gen_random_uuid(), session_grant_exp = now() - interval '1 minute' where id = pg_temp.id('d1b');
+select pg_temp.fixture_session(pg_temp.id('d1b'), gen_random_uuid(), now() - interval '1 minute');
 select matches(pg_temp.try(format($$update public.invitations set status = 'expired' where id = %L$$, pg_temp.id('d1b'))), '^42501 TRACE_GUARD: an invitation with a session cannot expire', 'R5-48: a D1 row with a session id keeps L-32, whatever session_grant_exp says');
 select pg_temp.u('recruiter');
 select matches(pg_temp.try(format($$update public.invitations set status = 'revoked' where id = %L$$, pg_temp.id('d1b'))), '^(42501|OK 0)', 'R5-48: staff revoke a D1 row only from created or sent');
