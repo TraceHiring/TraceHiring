@@ -657,7 +657,7 @@ grant execute on function pg_temp.claims(text, text, jsonb), pg_temp.clraw(text)
   pg_temp.d1inv(text, text), pg_temp.otp(text), pg_temp.csql(text, jsonb), pg_temp.cconsent(text, text, jsonb),
   pg_temp.cage(text, boolean, text), pg_temp.started(text, text, timestamptz), pg_temp.ssql(text, jsonb),
   pg_temp.sorg(text), pg_temp.sins(text, jsonb), pg_temp.supd(text, jsonb) to public;
-select plan(199);
+select plan(207);
 -- Fixtures: ta = a published version of org A, tb of org B. D1 rows (no drive): see each section. Drives of ta:
 --   ds scheduled mode, slots near (+30 min: last start +45 min) and far (+48 h); dw open window, 30 days; dn open window,
 --   deadline in 40 min.
@@ -1052,8 +1052,13 @@ insert into pg_temp.gvals
   select x.k, pg_temp.gclaims(x.inv, x.typ) from (values ('g1', 'g1', 'lobby'), ('g2', 'g2', 'lobby'), ('x1', 'x1', 'lobby'),
     ('x2', 'x2', 'lobby'), ('g4s', 'g4', 'session')) as x(k, inv, typ);
 insert into pg_temp.gvals
+  select 'g4c', (pg_temp.gclaims('g4', 'lobby')::jsonb || jsonb_build_object('sub', i.candidate_id, 'candidate_id', i.candidate_id))::text
+  from public.invitations as i where i.id = pg_temp.id('g1');
+insert into pg_temp.gvals
   select x.k, x.v from public.test_versions as t cross join lateral (values ('tv', t.id::text),
     ('rv', t.ruleset_version_id::text), ('nv', t.notice_version_id::text)) as x(k, v) where t.id = pg_temp.id('ta');
+-- Prepared as the role that runs them, so the parse-time privilege checks are the driver's too.
+set local role trace_candidate;
 prepare "SQL.setClaims" as select set_config('request.jwt.claims', $1, true);
 prepare "SQL.invitation" as select id, org_id, candidate_id, status::text as status, adult_confirmed_by_inviter, adult_self_declared, session_id, test_version_id, to_char(expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as expires_at, drive_id from public.invitations where org_id = $1 and id = $2;
 prepare "SQL.lobby" as select test_version_id, ruleset_version_id, notice_version_id, notice_body_template, consent_id from private.cand_lobby();
@@ -1086,6 +1091,21 @@ select pg_temp.op();
 select is((select string_agg(concat_ws('|', c.id = pg_temp.id('g_c1'), c.rendered_sha256 = repeat('d', 64), c.language, c.event, i.session_id::text = current_setting('trace_test.g1_session')), ' ') from public.consents as c join public.invitations as i on i.id = c.invitation_id where i.id = pg_temp.id('g1')), 't|t|en|granted|t', 'SQL.insertConsent: and changes nothing: one consent, the first hash (rule 4), the first session id');
 select pg_temp.op();
 set local role trace_candidate;
+execute "SQL.setClaims"(pg_temp.gc('g4c'));
+select is(pg_temp.g('SQL.invitation', pg_temp.id('A')::text, pg_temp.id('g4')::text), 'OK 0', 'SQL.invitation: denied: the invitation named with another candidate''s id');
+select is(pg_temp.g('SQL.declareAge', pg_temp.id('A')::text, pg_temp.id('g4')::text, 'true'), 'OK 0', 'SQL.declareAge: denied: the invitation named with another candidate''s id');
+select is(pg_temp.g('SQL.insertConsent', pg_temp.id('g_c3')::text, pg_temp.id('A')::text, pg_temp.id('g4')::text, pg_temp.gv('tv'), pg_temp.gv('rv'), pg_temp.gv('nv'), repeat('d', 64)), '42501 TRACE_GUARD: consent is outside the claims', 'SQL.insertConsent: denied: the invitation named with another candidate''s id');
+select pg_temp.op();
+-- After the start a replayed step is answered from these two reads (steps.ts).
+select pg_temp.api(pg_temp.id('A'));
+update public.invitations set status = 'started', started_at = now() where id = pg_temp.id('g1');
+select pg_temp.op();
+set local role trace_candidate;
+execute "SQL.setClaims"(pg_temp.gc('g1'));
+select is(pg_temp.gj('SQL.invitation', pg_temp.id('A')::text, pg_temp.id('g1')::text) ->> 'status', 'started', 'SQL.invitation: a started candidate still reads their row');
+select is(pg_temp.gj('SQL.lobby') ->> 'consent_id', pg_temp.id('g_c1')::text, 'SQL.lobby: and their consent');
+select pg_temp.op();
+set local role trace_candidate;
 execute "SQL.setClaims"(pg_temp.gc('g2'));
 select is(pg_temp.gj('SQL.declareAge', pg_temp.id('A')::text, pg_temp.id('g2')::text, 'false'), '{"status": "blocked_age"}'::jsonb, 'SQL.declareAge: a minor is blocked in the same statement (rule 9, AT-M3a-17)');
 select is(pg_temp.g('SQL.declareAge', pg_temp.id('A')::text, pg_temp.id('g2')::text, 'true'), 'OK 0', 'SQL.declareAge: the block is not undone by a later answer');
@@ -1105,7 +1125,7 @@ execute "SQL.setClaims"(pg_temp.gc('g4s'));
 select is(pg_temp.g('SQL.lobby'), 'OK 0', 'SQL.lobby: denied: a session token');
 select is(pg_temp.g('SQL.declareAge', pg_temp.id('A')::text, pg_temp.id('g4')::text, 'true'), 'OK 0', 'SQL.declareAge: denied: a session token');
 select pg_temp.op();
-select is((select string_agg(concat_ws('|', i.status, coalesce(i.adult_self_declared::text, 'null'), coalesce(i.session_id::text, 'null'), (select count(*) from public.consents as c where c.invitation_id = i.id)), ' ' order by i.id = pg_temp.id('g4')) from public.invitations as i where i.id in (pg_temp.id('g2'), pg_temp.id('g4'))), 'blocked_age|false|null|0 otp_verified|null|null|0', 'gateway statements: nothing above wrote to the minor or to the other candidate');
+select is((select string_agg(concat_ws('|', i.status, coalesce(i.adult_self_declared::text, 'null'), coalesce(i.session_id::text, 'null'), (select count(*) from public.consents as c where c.invitation_id = i.id)), ' ' order by k.n) from unnest(array['g2', 'g4', 'b1']) with ordinality as k(key, n) join public.invitations as i on i.id = pg_temp.id(k.key)), 'blocked_age|false|null|0 otp_verified|null|null|0 otp_verified|null|null|0', 'gateway statements: nothing above wrote to the minor, to the other candidate or to the other org');
 
 -- ===== consent_grant_exp: a drive row without a window raises (§4.3, DB-SR-3) =====
 -- The guards never leave a scheduled-mode invitation without its slot, so this takes them off (last: rolled back with all).
@@ -1114,5 +1134,17 @@ set constraints all immediate;
 alter table public.invitations disable trigger user;
 update public.invitations set slot_id = null where id = pg_temp.id('w2');
 select is(pg_temp.val(format('select private.consent_grant_exp(%L, %L)::text', pg_temp.id('A'), pg_temp.id('w2'))), '42501 TRACE_GUARD: the invitation has no start window', 'DB-SR-3: a scheduled-mode invitation without a slot has no grant');
+-- The INSERT policy on its own (the guard, which answers first, is off): gq's plain inserts for the foreign rows, since
+-- ON CONFLICT also applies the SELECT policy to the new row and would hide a weak INSERT policy.
+alter table public.consents disable trigger consents_guard;
+set local role trace_candidate;
+execute "SQL.setClaims"(pg_temp.gc('g1'));
+select is(pg_temp.try((select a4 from gq)), '42501 new row violates row-level security policy for table "consents"', 'consents_insert_candidate: alone refuses another candidate');
+select is(pg_temp.try((select b1 from gq)), '42501 new row violates row-level security policy for table "consents"', 'consents_insert_candidate: alone refuses another org');
+select pg_temp.op();
+set local role trace_candidate;
+execute "SQL.setClaims"(pg_temp.gc('g4s'));
+select is(pg_temp.g('SQL.insertConsent', pg_temp.id('g_c3')::text, pg_temp.id('A')::text, pg_temp.id('g4')::text, pg_temp.gv('tv'), pg_temp.gv('rv'), pg_temp.gv('nv'), repeat('d', 64)), '42501 new row violates row-level security policy for table "consents"', 'consents_insert_candidate: alone refuses a session token');
+select pg_temp.op();
 select * from finish();
 rollback;

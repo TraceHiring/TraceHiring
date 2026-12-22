@@ -48,9 +48,15 @@ const problems = (section, wanted) => {
   for (const i of claims) {
     if (lines[i - 1] !== `${wanted[SET_ROLE]};`) out.push(`line ${i}: no verbatim SQL.setRole`);
   }
-  if (lines.some((l) => /^set local role\b/i.test(l) && l !== `${wanted[SET_ROLE]};`)) {
-    out.push('another SET ROLE');
-  }
+  // Nothing else may change the role, drop a statement or prepare one out of sight (mid-line or indented).
+  const code = lines.filter((l) => !l.startsWith('--'));
+  const otherRole = (l) =>
+    /\b(reset\s+(role|all)|discard\b|set\s+(local\s+|session\s+)?(role|session\s+authorization))\b/i.test(
+      l,
+    ) && l !== `${wanted[SET_ROLE]};`;
+  if (code.some(otherRole)) out.push('another SET ROLE');
+  if (code.some((l) => /\bdeallocate\b/i.test(l))) out.push('a DEALLOCATE');
+  if (code.some((l) => /\S.*\bprepare\s+"/i.test(l))) out.push('a prepare inside a line');
   for (const { name } of expected) {
     if (name === 'SQL.setClaims') continue;
     const run = lines.some(
@@ -87,8 +93,24 @@ describe('the gateway statements in rls_m3a_gateway.test.sql', () => {
       .filter((l) => !l.includes("'SQL.declareAge'"))
       .join('\n');
     expect(problems(uncalled, statements)).toEqual(['SQL.declareAge: no assertion runs it']);
-    expect(problems(`${section}\nset local role trace_api;`, statements)).toEqual([
-      'another SET ROLE',
+  });
+
+  it.each([
+    'set local role trace_api;',
+    '  set local role trace_api;',
+    'set role trace_api;',
+    'reset role;',
+    'select 1; RESET ROLE;',
+    'set session authorization trace_api;',
+  ])('another role change fails: %s', (line) => {
+    expect(problems(`${section}\n${line}`, statements)).toEqual(['another SET ROLE']);
+  });
+
+  it('a statement swapped under its name fails', () => {
+    const swap = 'deallocate "SQL.lobby"; prepare "SQL.lobby" as select 1;';
+    expect(problems(`${section}\n${swap}`, statements)).toEqual([
+      'a DEALLOCATE',
+      'a prepare inside a line',
     ]);
   });
 });
