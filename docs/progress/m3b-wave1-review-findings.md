@@ -21,3 +21,19 @@ Kept by the lead. A finding leaves this file only as "fixed in <commit>" or "rec
 | D3-SEC-3 | A withdrawal while the grader runs stops the result, but the answers after it still go to the grader | Fix round: ask again before each answer |
 | D3-SEC-4 | Twelve checks that no unit test pins (session of the invitation, consent, adult answers, layout, voice place, attempt) | Fix round: one refusal case each |
 | D3-SEC-5 | A test that proves nothing, and one that can fail by the clock | Fix round |
+
+## D3 jobs, spec review of `1e464596`: PASS WITH FINDINGS (2 Medium, 5 Low)
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| D3-SPEC-1 | "No quality row or grader call after a withdrawal" is only proved on voice tests, which are never graded anyway | Fix round: a session with a written answer, through the pipeline and in the db-test |
+| D3-SPEC-2 | "Exactly once" for diary entries is asserted but not exercised | Fix round |
+| D3-SPEC-3 | The adult check of the withdrawn stage has no test | Fix round (with D3-SEC-4) |
+| D3-SPEC-4 | A help window can stay open over a reload | Fix round: a new stream closes it (the evidence line has `streamId`) |
+| D3-SPEC-5 | The outcome code of the quality stage is thrown away, so an operator cannot tell "voice pending" from "scored" | Fix round: one log line with ids and the code |
+| D3-SPEC-6 | 100 % extra time runs only against the fake | Fix round: one db-test |
+| D3-SPEC-7 | As D3-DB-5 | Fix round |
+| Opinion 2 | After a withdrawal the final mirror makes no report row, but one that came before the withdrawal has it | Ruling W1-12 |
+| Opinion 4 | A long outage of the mail provider shows only as warnings | Recorded, owner M8: an alert on `extra_time.reminder_not_sent` |
+
+## Lead SQL `20261222140000_m3b_late_withdrawal.sql` (W1-11)
+Tried on the scratch server; full pgTAP green there. Not reviewed yet: it goes to the fresh re-review of the merged result.

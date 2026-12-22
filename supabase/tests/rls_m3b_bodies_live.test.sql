@@ -15,7 +15,7 @@ insert into m3b_expected select 'm3b_runtime', unnest(array[
 insert into m3b_expected select 'm3b_candidate', unnest(array[
   'private.cand_lobby', 'private.consent_mints_session', 'private.consents_guard', 'private.create_org',
   'private.invitations_book', 'private.invitations_guard', 'private.invitations_reschedule_event',
-  'private.outbound_messages_audit', 'private.plan_messages', 'private.plan_one', 'private.plan_reminders', 'private.replan_stale_reminders', 'private.seed_org', 'private.sweep_pending',
+  'private.message_send_context', 'private.outbound_messages_audit', 'private.plan_messages', 'private.plan_one', 'private.plan_reminders', 'private.replan_stale_reminders', 'private.seed_org', 'private.sweep_pending',
   'private.test_versions_ruleset_seed']);
 -- live: every function of the four schemas, whether its body starts with its own marker, and whether it holds any marker.
 create temp table m3b_live as
