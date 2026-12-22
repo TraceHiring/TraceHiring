@@ -173,3 +173,42 @@ $f$;
 create function pg_temp.rem(p_limit int default 100) returns text language sql as $f$
   select pg_temp.av('trace_worker', format('select coalesce(string_agg(split_part(r.email, ''@'', 1), '' '' order by split_part(r.email, ''@'', 1) collate "C"), ''none'') from private.extra_time_reminders(%s) as r', p_limit))
 $f$;
+-- pin2(on): new test versions pin notice v2 (as they will once stream D2 lands) or v1 again (W0-2).
+create function pg_temp.pin2(p_on boolean) returns void language plpgsql as $f$
+begin
+  execute replace(pg_get_functiondef('private.test_versions_ruleset_seed()'::regprocedure),
+    case when p_on then 'n.version = 1' else 'n.version = 2' end, case when p_on then 'n.version = 2' else 'n.version = 1' end);
+end
+$f$;
+-- wcons(key) and wreq(key): the withdrawal's two INSERTs. notice(key, language): the changes to csql() for that language.
+create function pg_temp.wcons(p_key text, p_over jsonb default '{}') returns text language sql as $f$
+  select pg_temp.ins('public.consents', jsonb_build_object('org_id', i.org_id, 'invitation_id', i.id, 'event', 'withdrawn') || p_over)
+  from public.invitations as i where i.id = pg_temp.id(p_key)
+$f$;
+create function pg_temp.wreq(p_key text, p_over jsonb default '{}') returns text language sql as $f$
+  select pg_temp.ins('public.withdrawal_requests', jsonb_build_object('org_id', i.org_id, 'invitation_id', i.id) || p_over)
+  from public.invitations as i where i.id = pg_temp.id(p_key)
+$f$;
+create function pg_temp.notice(p_key text, p_lang text) returns jsonb language sql as $f$
+  select jsonb_build_object('language', p_lang, 'notice_version_id', h.id)
+  from public.invitations as i
+  join public.test_versions as v on v.id = i.test_version_id
+  join public.notice_versions as n on n.id = v.notice_version_id
+  join public.notice_versions as h on h.org_id = n.org_id and h.notice_key = n.notice_key and h.version = n.version and h.language = p_lang
+  where i.id = pg_temp.id(p_key)
+$f$;
+-- mw(key, sql): one statement as trace_worker of the invitation's org. wd(key): its session becomes withdrawn, as the
+-- final mirror writes it.
+create function pg_temp.mw(p_key text, p_sql text) returns text language plpgsql as $f$
+declare v_org uuid := pg_temp.sorg(p_key); v text;
+begin
+  perform pg_temp.w('trace_worker', v_org);
+  v := pg_temp.try(p_sql);
+  perform pg_temp.op();
+  return v;
+end
+$f$;
+create function pg_temp.wd(p_key text) returns text language sql as $f$
+  select pg_temp.supd(p_key, jsonb_build_object('state', 'withdrawn', 'withdrawn_at', '2026-10-14 10:05:00+00', 'mirror_seq', 9))
+$f$;
+grant execute on function pg_temp.rid(text) to public;

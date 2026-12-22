@@ -833,7 +833,46 @@ $f$;
 create function pg_temp.rem(p_limit int default 100) returns text language sql as $f$
   select pg_temp.av('trace_worker', format('select coalesce(string_agg(split_part(r.email, ''@'', 1), '' '' order by split_part(r.email, ''@'', 1) collate "C"), ''none'') from private.extra_time_reminders(%s) as r', p_limit))
 $f$;
-select plan(74);
+-- pin2(on): new test versions pin notice v2 (as they will once stream D2 lands) or v1 again (W0-2).
+create function pg_temp.pin2(p_on boolean) returns void language plpgsql as $f$
+begin
+  execute replace(pg_get_functiondef('private.test_versions_ruleset_seed()'::regprocedure),
+    case when p_on then 'n.version = 1' else 'n.version = 2' end, case when p_on then 'n.version = 2' else 'n.version = 1' end);
+end
+$f$;
+-- wcons(key) and wreq(key): the withdrawal's two INSERTs. notice(key, language): the changes to csql() for that language.
+create function pg_temp.wcons(p_key text, p_over jsonb default '{}') returns text language sql as $f$
+  select pg_temp.ins('public.consents', jsonb_build_object('org_id', i.org_id, 'invitation_id', i.id, 'event', 'withdrawn') || p_over)
+  from public.invitations as i where i.id = pg_temp.id(p_key)
+$f$;
+create function pg_temp.wreq(p_key text, p_over jsonb default '{}') returns text language sql as $f$
+  select pg_temp.ins('public.withdrawal_requests', jsonb_build_object('org_id', i.org_id, 'invitation_id', i.id) || p_over)
+  from public.invitations as i where i.id = pg_temp.id(p_key)
+$f$;
+create function pg_temp.notice(p_key text, p_lang text) returns jsonb language sql as $f$
+  select jsonb_build_object('language', p_lang, 'notice_version_id', h.id)
+  from public.invitations as i
+  join public.test_versions as v on v.id = i.test_version_id
+  join public.notice_versions as n on n.id = v.notice_version_id
+  join public.notice_versions as h on h.org_id = n.org_id and h.notice_key = n.notice_key and h.version = n.version and h.language = p_lang
+  where i.id = pg_temp.id(p_key)
+$f$;
+-- mw(key, sql): one statement as trace_worker of the invitation's org. wd(key): its session becomes withdrawn, as the
+-- final mirror writes it.
+create function pg_temp.mw(p_key text, p_sql text) returns text language plpgsql as $f$
+declare v_org uuid := pg_temp.sorg(p_key); v text;
+begin
+  perform pg_temp.w('trace_worker', v_org);
+  v := pg_temp.try(p_sql);
+  perform pg_temp.op();
+  return v;
+end
+$f$;
+create function pg_temp.wd(p_key text) returns text language sql as $f$
+  select pg_temp.supd(p_key, jsonb_build_object('state', 'withdrawn', 'withdrawn_at', '2026-10-14 10:05:00+00', 'mirror_seq', 9))
+$f$;
+grant execute on function pg_temp.rid(text) to public;
+select plan(93);
 -- Org A's policy: 10 percent is automatic. ds: a scheduled-mode drive in workspace A1; w2: the workspace A2 version.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
 select pg_temp.pooltv('t2', pg_temp.id('A'), pg_temp.id('A2'));
@@ -856,7 +895,7 @@ update auth.users set email_confirmed_at = now() where id <> '00000000-0000-4000
 select is(pg_temp.policies('public.extra_time_requests') || ' ' || (select relrowsecurity from pg_catalog.pg_class where oid = 'public.extra_time_requests'::regclass), 'extra_time_requests_insert_candidate:a:trace_candidate extra_time_requests_select_api:r:trace_api extra_time_requests_select_candidate:r:trace_candidate extra_time_requests_select_staff:r:authenticated extra_time_requests_update_candidate:w:trace_candidate extra_time_requests_update_staff:w:authenticated true', 'RLS on, one policy per role and operation, no DELETE');
 select is(pg_temp.privs('public.extra_time_requests', 'trace_candidate'), 'INSERT(choice,id,invitation_id,org_id,requested_pct) SELECT(choice,decided_at,decision_due_at,granted_pct,id,invitation_id,org_id,policy_max_pct,requested_at,requested_pct,status) UPDATE(choice)', 'DB-20: the candidate reads its request without who decided it, and writes the percentage and the choice');
 select is(pg_temp.privs('public.extra_time_requests', 'authenticated'), 'SELECT(candidate_id,choice,decided_at,decided_by,decided_by_kind,decision_due_at,drive_id,granted_pct,id,invitation_id,org_id,policy_max_pct,reminded_at,requested_at,requested_pct,reschedule_used_at,status,workspace_id) UPDATE(status)', 'members read the request and write the decision only');
-select is(pg_temp.privs('public.extra_time_requests', 'trace_api'), 'SELECT(choice,decision_due_at,granted_pct,id,invitation_id,org_id,policy_max_pct,status)', 'the api reads what sessionGrant needs');
+select is(pg_temp.privs('public.extra_time_requests', 'trace_api'), 'SELECT(choice,decision_due_at,granted_pct,id,invitation_id,org_id,policy_max_pct,requested_at,requested_pct,status)', 'the api reads what sessionGrant and the candidate''s own state need');
 select is((select string_agg(r, ' ') from unnest(array['anon', 'service_role', 'trace_worker', 'trace_quality_worker', 'trace_integrity_worker', 'trace_messaging_worker', 'trace_candidate_gateway', 'trace_authoring_worker', 'trace_admin_worker']) as r where pg_temp.privs('public.extra_time_requests', r) is not null), null, 'DB2-16: no other role, the worker included, has a privilege of its own');
 select is((select string_agg(tgname || ':' || tgenabled::text, ' ' order by tgname) from pg_catalog.pg_trigger where not tgisinternal and tgrelid = 'public.extra_time_requests'::regclass), 'extra_time_requests_after:A extra_time_requests_guard:A extra_time_requests_no_truncate:A', 'triggers: ENABLE ALWAYS');
 select is((select string_agg(r || ':' || p.proname, ' ' order by r, p.proname) from pg_catalog.pg_proc as p cross join unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_worker', 'trace_quality_worker', 'trace_integrity_worker', 'trace_messaging_worker', 'trace_candidate', 'trace_candidate_gateway', 'trace_authoring_worker', 'trace_admin_worker']) as r where p.pronamespace = 'private'::regnamespace and p.proname like 'extra\_time\_%' and has_function_privilege(r, p.oid, 'EXECUTE')), 'trace_worker:extra_time_reminder_result trace_worker:extra_time_reminders trace_worker:extra_time_sla', 'EXECUTE: the three job functions, for trace_worker only');
@@ -919,6 +958,7 @@ select is(pg_temp.each(array['owner', 'admin', 'recruiter', 'ws_recruiter', 'rev
 select is((select string_agg(pg_temp.c('a1', 'select id, org_id, invitation_id, requested_pct, choice, policy_max_pct, status, granted_pct, requested_at, decision_due_at, decided_at from public.extra_time_requests', t), ' ') from unnest(array['lobby', 'session', 'portal']) as t) || ' ' || pg_temp.c('a4', 'select id from public.extra_time_requests') || ' ' || pg_temp.c('a1', 'select id from public.extra_time_requests', 'lobby', '{"typ": null}') || ' ' || pg_temp.c('a1', 'select id from public.extra_time_requests', 'lobby', '{"candidate_id": null}') || ' ' || pg_temp.c('a1', 'select id from public.extra_time_requests', 'lobby', jsonb_build_object('org_id', pg_temp.id('B'))) || ' ' || pg_temp.a('trace_candidate', 'select id from public.extra_time_requests'), 'OK 1 OK 1 OK 1 OK 0 OK 0 OK 0 OK 0 OK 0', 'S: the candidate reads its own only');
 select is((select string_agg(left(pg_temp.c('a1', format('select %I from public.extra_time_requests', c)), 23), ' ; ') from unnest(array['decided_by', 'decided_by_kind', 'reminded_at']) as c), '42501 permission denied ; 42501 permission denied ; 42501 permission denied', 'SEC-11: and never who decided it');
 select is(pg_temp.av('trace_api', format('select status || granted_pct from public.extra_time_requests where org_id = %L and invitation_id = %L', pg_temp.id('A'), pg_temp.id('a1'))) || ' ' || pg_temp.a('trace_api', 'select status from public.extra_time_requests where org_id <> ' || quote_literal(pg_temp.id('A'))), 'approved25 OK 0', 'S: the api reads its own org''s');
+select is(pg_temp.a('trace_api', 'select requested_pct, requested_at from public.extra_time_requests') || ' ' || (select string_agg(left(pg_temp.a('trace_api', format('select %I from public.extra_time_requests', c)), 23), ' ') from unnest(array['decided_by', 'decided_by_kind', 'decided_at', 'candidate_id', 'workspace_id', 'drive_id', 'reminded_at', 'reschedule_used_at']) as c), 'OK 5 ' || (select string_agg('42501 permission denied', ' ') from generate_series(1, 8)), 'S: the api reads what was asked and when, and not who decided or any other column');
 select is(pg_temp.each(array['owner', 'trace_api', 'trace_worker', 'trace_candidate'], 'delete from public.extra_time_requests') || ' ' || pg_temp.dwho('owner', 'delete from public.extra_time_requests') || ' ; ' || pg_temp.a('op', 'truncate public.extra_time_requests cascade'), 'owner:denied trace_api:denied trace_worker:denied trace_candidate:denied 42501 TRACE_GUARD: an extra-time request is never deleted ; 42501 TRACE_GUARD: an extra-time request is never deleted', 'D: nobody');
 
 -- ===== The SLA job =====
@@ -990,5 +1030,64 @@ select is(pg_temp.rem() || ' ' || pg_temp.opv('select string_agg((sent_at is not
 select is(pg_temp.dwho('trace_worker', format('update public.extra_time_requests set reminded_at = now() where id = %L', pg_temp.rid('x2')), true), '42501 TRACE_GUARD: the job may only close a due request or record its reminder', 'W0-4: no reminder before 24 hours, whatever the job asks');
 select pg_temp.older('x2', interval '25 hours');
 select is(pg_temp.av('trace_worker', 'select string_agg(split_part(email, ''@'', 1) || '':'' || org_name || '':'' || workspace_name || '':'' || (decision_due_at > now()), '' '' order by email) from private.extra_time_reminders(100)'), 'p-admin:Org A:Client A2:true p-owner-admin:Org A:Client A2:true p-recruiter-otp:Org A:Client A2:true p-ws-recruiter:Org A:Client A2:true', 'W0-4: a client workspace''s own recruiter is reminded of its request');
+
+-- ===== The reschedule that is not the self-reschedule (B-11, DB-8, DB2-6) =====
+-- dr: a drive with a slot near, one far, one full and one of another drive. r1 to r5 hold the near slot.
+select pg_temp.drive('dr', 'ta', 'scheduled');
+select pg_temp.slot('near', 'dr', 0.5, 20);
+select pg_temp.slot('far', 'dr', 48, 20);
+select pg_temp.slot('soon', 'dr', 0.25, 20);
+select pg_temp.slot('full', 'dr', 49, 1);
+update public.drives set status = 'scheduled', self_reschedule_allowed = false where id = pg_temp.id('dr');
+select pg_temp.drive('dq', 'ta', 'scheduled');
+select pg_temp.slot('other', 'dq', 48, 20);
+select pg_temp.cand('q' || n, pg_temp.id('A'), pg_temp.id('A1')) from generate_series(1, 6) as n;
+select pg_temp.dinv('r' || n, 'dr', case n when 6 then 'full' else 'near' end, 'q' || n) from generate_series(1, 6) as n;
+select pg_temp.agree('r' || n) from generate_series(1, 6) as n;
+select pg_temp.ask('r' || n, 50) from generate_series(1, 4) as n;
+create function pg_temp.mv(p_key text, p_slot text, p_org text default 'A', p_as text default 'A') returns text language plpgsql as $f$
+declare v text;
+begin
+  perform pg_temp.api(pg_temp.id(p_as));
+  v := pg_temp.val(format('select (private.reschedule_for_extra_time(%L, %L, %L) = %L)::text', pg_temp.id(p_org), pg_temp.id(p_key), pg_temp.id(p_slot), pg_temp.id(p_slot)));
+  perform pg_temp.op();
+  return v;
+end
+$f$;
+select is((select string_agg(r, ' ') from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_worker', 'trace_messaging_worker', 'trace_candidate']) as r where has_function_privilege(r, 'private.reschedule_for_extra_time(uuid, uuid, uuid)', 'EXECUTE')), 'trace_api', 'reschedule: the caller role of the self-reschedule');
+select is(pg_temp.mv('r1', 'far') || ' ; ' || pg_temp.mv('r5', 'far'), '42501 TRACE_GUARD: no decided extra-time request ; 42501 TRACE_GUARD: no decided extra-time request', 'reschedule: not while the request is pending, nor without one');
+select pg_temp.a('owner', format('update public.extra_time_requests set status = ''approved'' where id = %L', pg_temp.rid('r1')));
+select pg_temp.a('owner', format('update public.extra_time_requests set status = ''denied'' where id = %L', pg_temp.rid('r2')));
+select pg_temp.c('r3', 'update public.extra_time_requests set choice = ''start_now''');
+select is(pg_temp.mv('r3', 'far'), '42501 TRACE_GUARD: no decided extra-time request', 'reschedule: not after "start now"');
+select is(pg_temp.mv('r1', 'far', 'A', 'B') || ' ; ' || pg_temp.mv('r1', 'far', 'B', 'B') || ' ; ' || pg_temp.mv('r1', 'other') || ' ; ' || pg_temp.mv('r1', 'near') || ' ; ' || pg_temp.mv('r1', 'full'), '42501 TRACE_GUARD: not the api org ; 42501 TRACE_GUARD: no decided extra-time request ; 42501 TRACE_GUARD: slot not in drive ; 42501 TRACE_GUARD: slot not in drive ; 42501 TRACE_GUARD: slot full', 'reschedule: its own org, an open slot of its own drive with space');
+select is((select concat_ws('|', r.reschedule_used_at is null, i.slot_id = pg_temp.id('near')) from public.extra_time_requests as r join public.invitations as i on i.id = r.invitation_id where i.id = pg_temp.id('r1')), 't|t', 'reschedule: a refused move uses nothing up');
+create temp table before as select id, session_id, session_grant_exp, plan_no from public.invitations where id in (pg_temp.id('r1'), pg_temp.id('r2'));
+select is(pg_temp.mv('r1', 'far'), 'true', 'reschedule: moved, although the session grant is live and the slot starts in 30 minutes');
+select is((select concat_ws('|', i.slot_id = pg_temp.id('far'), i.self_reschedules_used, i.plan_no = b.plan_no + 1, i.session_id = b.session_id, i.status, i.session_grant_exp = now() + interval '5460 seconds', b.session_grant_exp = now() + interval '45 minutes 60 seconds') from public.invitations as i join before as b on b.id = i.id where i.id = pg_temp.id('r1')), 't|0|t|t|otp_verified|t|t', 'DB2-6: the self-reschedule is not used, the session id stays, the grant follows the new slot');
+select is((select concat_ws('|', e.actor_kind, e.reason_code, e.actor_user_id is null) from public.reschedule_events as e where e.invitation_id = pg_temp.id('r1')) || ' ' || (select booked from public.slots where id = pg_temp.id('near')) || ' ' || (select booked from public.slots where id = pg_temp.id('far')) || ' ' || (select count(*) from public.outbound_messages where invitation_id = pg_temp.id('r1') and purpose = 'reschedule' and status = 'planned'), 'candidate|extra_time|t 4 1 1', 'DB-8: the event says extra_time, the seat moved, the new time is sent');
+select is(pg_temp.mv('r1', 'near'), '42501 TRACE_GUARD: reschedule_used', 'reschedule: once');
+select is(pg_temp.mv('r2', 'soon') || ' ' || pg_temp.opv(format('select (i.session_grant_exp = now() + interval ''31 minutes'' and i.session_grant_exp < b.session_grant_exp)::text from public.invitations as i join pg_temp.before as b on b.id = i.id where i.id = %L', pg_temp.id('r2'))), 'true true', 'DB2-6: to an earlier slot too: the grant ends with that slot');
+select is(current_setting('trace.extra_time_reschedule', true), '', 'reschedule: the marker does not outlive the call');
+-- The guards alone: neither the marker nor a used request opens a move by itself.
+select pg_temp.api(pg_temp.id('A'));
+select set_config('trace.extra_time_reschedule', 'on', true) is not null as marker_set;
+select is(pg_temp.dtry(format('update public.invitations set slot_id = %L where id = %L', pg_temp.id('far'), pg_temp.id('r3'))), '42501 TRACE_GUARD: the api moves a slot only through the one self-reschedule', 'DB-8: the marker without a used request moves nothing');
+select is(pg_temp.dtry(format('update public.invitations set session_grant_exp = now() + interval ''1 minute'' where id = %L', pg_temp.id('r2'))), '42501 TRACE_GUARD: session_grant_exp follows the new slot', 'DB2-6: and the grant takes the formula value only');
+select is(pg_temp.dtry(format('update public.extra_time_requests set granted_pct = 50 where id = %L', pg_temp.rid('r2'))) || ' ; ' || pg_temp.dtry(format('update public.extra_time_requests set reschedule_used_at = now() where id = %L', pg_temp.rid('r4'))), '42501 TRACE_GUARD: this role cannot change an extra-time request ; 23514 new row for relation "extra_time_requests" violates check constraint "extra_time_reschedule"', 'DB-8: nor does the api change a grant, or use up an undecided request');
+select set_config('trace.extra_time_reschedule', '', true) is not null as marker_cleared;
+select pg_temp.op();
+-- After the start, and on a cancelled drive.
+select pg_temp.older('r4', interval '48 hours');
+select is(pg_temp.sla(), '1', 'fixture: r4 is closed by the job');
+select pg_temp.api(pg_temp.id('A'));
+update public.invitations set status = 'started', started_at = now() where id = pg_temp.id('r4');
+select pg_temp.op();
+select is(pg_temp.mv('r4', 'far'), '42501 TRACE_GUARD: invitation not found', 'reschedule: not once the test has started');
+select pg_temp.ask('r5', 50);
+select pg_temp.a('owner', format('update public.extra_time_requests set status = ''denied'' where id = %L', pg_temp.rid('r5')));
+update public.drives set status = 'cancelled' where id = pg_temp.id('dr');
+select is(pg_temp.mv('r5', 'far'), '42501 TRACE_GUARD: the drive is not scheduled', 'reschedule: nor on a cancelled drive');
+select is(pg_temp.a('trace_api', format('update public.invitations set session_grant_exp = now() + interval ''18301 seconds'' where id = %L', pg_temp.id('r3'))) || ' ; ' || pg_temp.a('trace_api', format('update public.invitations set session_grant_exp = now() + interval ''18300 seconds'' where id = %L', pg_temp.id('r3'))), '42501 TRACE_GUARD: session_grant_exp is past the cap ; OK 1', 'B-14: a token for 120 minutes with 100 percent extra time fits under the cap of 18,300 s, and no longer one');
 select * from finish();
 rollback;
