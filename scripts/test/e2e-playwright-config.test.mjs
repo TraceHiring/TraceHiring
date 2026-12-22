@@ -26,7 +26,7 @@ const OTHER_SPECS = [
   'not-m3a-chaos-like.ts',
 ];
 /** The M3a specs that are not chaos: the local-m3a project. */
-const M3A_SPECS = ['m3a-second-device.spec.ts', 'm3a-power-cut.spec.ts'];
+const M3A_SPECS = ['m3a-second-device.spec.ts', 'm3a-power-cut.spec.ts', 'm3b-axe.spec.ts'];
 
 describe('e2e/playwright.config.ts', () => {
   let saved;

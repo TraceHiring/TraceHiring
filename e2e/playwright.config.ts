@@ -27,8 +27,8 @@ const CHAOS_REPORT =
     : './test-results/m3a-chaos.json';
 /** The specs that run in real time for 20 minutes or more (specs/m3a-session-authority.md A-25). */
 const CHAOS_SPECS = /m3a-chaos-[^/\\]*\.spec\.ts$/;
-/** The other M3a specs: each file has its own recruiter, test and candidates, so files can run side by side. */
-const M3A_SPECS = /m3a-(?!chaos-)[^/\\]*\.spec\.ts$/;
+/** The other M3a specs and the M3b ones: each file has its own recruiter, test and candidates, so files can run side by side. */
+const M3A_SPECS = /(?:m3a-(?!chaos-)|m3b-)[^/\\]*\.spec\.ts$/;
 const VIEWPORT = { width: 1280, height: 720 };
 if (STAGING) {
   // SEC-W5-1: Playwright 1.63 writes an aria snapshot of the first open page into error-context.md when a test

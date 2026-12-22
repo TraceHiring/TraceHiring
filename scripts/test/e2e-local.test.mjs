@@ -758,6 +758,7 @@ describe('main', () => {
       'M3A_LINKS',
       'M3A_CHAOS_NETWORK',
       'M3A_CHAOS_POSTGRES',
+      'M3B_AXE',
     ]);
     const org = h.operators.find((o) => o.name === 'createOrg');
     expect(org.argv).toEqual(expect.arrayContaining(['--slug', 'e2e-local', '--kind', 'customer']));

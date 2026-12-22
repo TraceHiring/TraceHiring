@@ -482,7 +482,7 @@ Recruiter api (rev 2): `GET /v1/orgs/:orgId/workspaces/:workspaceId/extra-time-r
 | --- | --- |
 | DC-M3b-1 | **Pass.** `Network.emulateNetworkConditions` still works and covers `fetch` bodies: 1 MiB took 16.4 s at 64,000 B/s. No proxy is needed. To repeat against the local edge with the E2E |
 | DC-M3b-2 | **Pass.** Chunks at 5.0, 10.1 and 12.5 s (19, 21 and 10 KB at a 32 kbps hint), WebM signature `1A 45 DF A3`, the concatenation decodes, `energy-v1` finds the onset 17 ms from the first loud sample. The fake microphone plays from `getUserMedia` on, about 0.3 s before the recorder starts: a fixture's onset is never its place in the file |
-| DC-M3b-4 | Waits for `e2e/**` (M3a BUILD 4) |
+| DC-M3b-4 | **Pass.** `e2e/tests/m3b-axe.spec.ts`: 13 states of today's screens, from the link to the receipt and the under-18 screen, no finding with B-33's tags and `target-size`; a control page proves that the scan reports an unnamed button, pale text and a small target. AT-M3b-06 grows from this spec |
 | DC-M3b-5 | **Pass with a tighter subset.** The published subset is 157 KB for two weights; without hinting and the Vedic blocks it is 103 KB, with the same word widths (ADR-035) |
 | DC-M3b-6 | **Pass.** `packages/item-delivery/src/draw-replacement.test.ts`: property test over pools of 2 to 60 items, no repeat of an item, a version or a pick |
 
