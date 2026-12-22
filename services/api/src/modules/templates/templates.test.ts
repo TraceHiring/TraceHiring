@@ -3,7 +3,7 @@
 // as trace_api through the injected ReferenceSource; the JD is matched deterministically (normalised token overlap with
 // the template's keywords) and never stored, logged or returned (only its SHA-256 and the permille). A template creates
 // the job, the test and its draft: one pool per available blueprint section, filled with library copies (up to 10x the
-// draw), Standard (or the template's preset) with the org's locks, weights summing to 100; voice and typing sections
+// draw), Standard (or the template's preset) with the org's locks, weights summing to 100; unavailable and typing sections
 // are skipped with a note. R5-71 d / R5-63 f: the writes are one call of `public.create_test_from_template` (atomic);
 // the template list pages by 50 over the whole merged catalogue. Synthetic data only.
 import {
@@ -442,17 +442,17 @@ describe('POST …/tests/from-template', () => {
 
   it.each([
     [
-      'only a voice section',
+      'only a typing section',
       [
         {
-          title: 'Spoken English',
-          format: 'voice',
-          skillKey: 'spoken_english',
+          title: 'Typing',
+          format: 'typing',
+          skillKey: 'typing_speed',
           drawCount: 1,
           available: true,
         },
       ],
-      [{ title: 'Spoken English', format: 'voice' }],
+      [{ title: 'Typing', format: 'typing' }],
     ],
     // R5-71 i (a8 fix round lead ask): an unavailable mcq or written section is skipped and listed too.
     [
@@ -483,6 +483,44 @@ describe('POST …/tests/from-template', () => {
       expect(rowsOf(s.db, 'pools')).toEqual([]);
     },
   );
+
+  it('an available voice section is created with its library pool, forward-only and in order (M3b B-15)', async () => {
+    const spoken = (n: number): LibraryItemRef => ({
+      libraryItemVersionId: `b3000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
+      format: 'voice',
+      skillKey: 'spoken_english',
+      difficulty: 0.45,
+      createdAt: `2026-10-01T00:00:00.${String(100000 + n)}+00:00`,
+    });
+    const section = {
+      title: 'Spoken English',
+      format: 'voice',
+      skillKey: 'spoken_english',
+      drawCount: 1,
+      available: true,
+    };
+    const own = ownTemplateRow(7, { blueprint: { sections: [section], totalTimeSeconds: 900 } });
+    const s = setup({ own: [own], library: [spoken(1), spoken(2)] });
+    const res = await s.call('POST', '/tests/from-template', {
+      jobTitle: 'Synthetic Voice Agent',
+      templateKey: 'role_0007',
+      templateVersion: 1,
+    });
+    expect(res.status).toBe(201);
+    const body = CreateTestFromTemplateResponse.parse(await res.json());
+    expect(body.skippedSections).toEqual([]);
+    expect(body.draft.version.sections).toMatchObject([
+      { format: 'voice', mode: 'pool', drawCount: 1, navigation: 'forward_only' },
+    ]);
+    const sent = (s.rpc.payloads[0]?.p_payload as { sections: unknown[] }).sections[0];
+    expect(sent).toMatchObject({
+      format: 'voice',
+      shuffleItems: false,
+      shuffleOptions: false,
+      navigation: 'forward_only',
+      libraryItemVersionIds: [spoken(1), spoken(2)].map((x) => x.libraryItemVersionId),
+    });
+  });
 
   it('an unknown template is 404; a reviewer is 404 before any write', async () => {
     const s = setup();

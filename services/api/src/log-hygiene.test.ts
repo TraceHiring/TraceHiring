@@ -8,6 +8,7 @@
 //    token or code: invitations (token, inviteUrl, contact), the demo outbox (OTP, body) and /media/:jti (jti, sig,
 //    key) (spec review R3 reports, finding 5).
 // Synthetic values are built at run time (no literal PII-shaped fixture sits in the repo).
+import { AccommodationKind } from '@trace/shared/contracts/m3b';
 import type { SerializedError } from '@trace/shared/log';
 import { createLogger, type ErrorReporter } from '@trace/shared/log';
 import { createHttpApp } from '@trace/workers-http';
@@ -533,6 +534,40 @@ describe('api log hygiene, CandidateRpc (AT-D32)', () => {
     expect(c.lines[0]).toContain('57P01');
     for (const secret of [claims, lobbyToken, ...ids, 'request.jwt', 'invitation_id']) {
       expect(c.lines[0]).not.toContain(secret);
+    }
+  });
+
+  it('no M3b method logs an accommodation kind, a token or an id when it fails (AT-M3b-28, W0-19)', async () => {
+    const token = 'eyJhbGciOiJFUzI1NiJ9.synthetic-token.synthetic-signature';
+    const declarationId = 'a1000000-0000-4000-8000-00000000d2d2';
+    const kinds = AccommodationKind.options;
+    const secrets = [...kinds, token, declarationId, ...planted];
+    const fail = () => {
+      throw Object.assign(new Error(`failed for ${secrets.join(' ')}`), { code: '57P01' });
+    };
+    const inputs = {
+      accommodationDeclare: { lobbyToken: token, declarationId, kinds, extraTime: null },
+      extraTimeStartNow: { lobbyToken: token },
+      consentWithdraw: { token, confirm: 'withdraw' },
+      statusGet: { portalToken: token },
+    };
+    const gateway = {
+      ageDeclare: fail,
+      noticeGet: fail,
+      consentRecord: fail,
+      extraTimeStartNow: fail,
+      consentWithdraw: fail,
+      statusGet: fail,
+    };
+    for (const [method, input] of Object.entries(inputs)) {
+      const c = capture();
+      const log = createLogger({ service: 'api', version: 'dev', sink: c.sink });
+      const routes = { main: fail, link: fail, gateway };
+      const call = dispatchCandidateMethod(method as keyof typeof inputs, input, routes, log);
+      await expect(call, method).rejects.toThrow(/^unavailable$/);
+      expect(c.lines, method).toHaveLength(1);
+      expect(c.lines[0], method).toContain('57P01');
+      for (const secret of secrets) expect(c.lines[0], method).not.toContain(secret);
     }
   });
 });

@@ -17,8 +17,10 @@ import {
   BankItemListResponse,
   BankStatsResponse,
   KeyReviewItemRequest,
+  type ItemFormat,
   type ParamSpec,
 } from '@trace/shared/contracts/m1';
+import type { Language } from '@trace/shared/contracts/m3b';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { parseRows } from '../tests/authoring.js';
@@ -47,6 +49,7 @@ import {
   keysOf,
   latestVersion,
   mediaInOrg,
+  storedHashOf,
   summaryOf,
   VERSION_COLS,
   VersionRow,
@@ -72,7 +75,7 @@ export const BANK_STATS_PATH = '/v1/orgs/:orgId/bank/stats';
 
 /** The DB shape of a draft's content (item_versions columns; option `text` as stored, D1). */
 interface DbContent {
-  format: 'mcq' | 'written';
+  format: ItemFormat;
   stem: string;
   options: { id: string; text: string }[] | null;
   rubric_version_id: string | null;
@@ -82,6 +85,11 @@ interface DbContent {
   param_spec: Record<string, unknown> | null;
   media: { key: string; alt: string }[] | null;
   content_sha256: string;
+  /** M3b B-15: a voice item's two times; no other format names them. */
+  prep_seconds?: number;
+  max_answer_seconds?: number;
+  /** M3b B-41: absent is English for a new version and unchanged for an edited draft (`save_bank_draft`). */
+  language?: Language;
 }
 
 /**
@@ -94,9 +102,27 @@ const contentOf = async (
   engine: VariantEngine | null,
 ): Promise<DbContent> => {
   if (!mediaInOrg(draft.media, orgId)) return orgFail('bad_request');
-  // M3b stream D2 stores voice items and languages; until then neither may be dropped without a word.
-  if (draft.format === 'voice' || draft.language !== undefined) return orgFail('bad_request');
   const media = draft.media ?? null;
+  const language = draft.language === undefined ? {} : { language: draft.language };
+  if (draft.format === 'voice') {
+    const { stem, prepSeconds, maxAnswerSeconds } = draft;
+    const content = { stem, options: null, media, paramSpec: null, prepSeconds, maxAnswerSeconds };
+    return {
+      format: 'voice',
+      stem,
+      options: null,
+      rubric_version_id: null,
+      skill_key: draft.skillKey,
+      difficulty: draft.difficulty,
+      is_parameterised: false,
+      param_spec: null,
+      media,
+      content_sha256: await contentHashOf({ format: 'voice', ...content }),
+      prep_seconds: prepSeconds,
+      max_answer_seconds: maxAnswerSeconds,
+      ...language,
+    };
+  }
   if (draft.format === 'written') {
     return {
       format: 'written',
@@ -115,6 +141,7 @@ const contentOf = async (
         media,
         paramSpec: null,
       }),
+      ...language,
     };
   }
   const spec = draft.paramSpec;
@@ -142,6 +169,7 @@ const contentOf = async (
       media,
       paramSpec: spec ?? null,
     }),
+    ...language,
   };
 };
 
@@ -369,13 +397,10 @@ export const createBankRoutes = (deps: BankDeps): Hono<{ Bindings: Env }> => {
         is_parameterised: v.is_parameterised,
         param_spec: v.param_spec,
         media: v.media,
-        content_sha256: await contentHashOf({
-          format: v.format,
-          stem: v.stem,
-          options: v.options,
-          media: v.media,
-          paramSpec: v.param_spec,
-        }),
+        content_sha256: await storedHashOf(v),
+        ...(v.prep_seconds === null ? {} : { prep_seconds: v.prep_seconds }),
+        ...(v.max_answer_seconds === null ? {} : { max_answer_seconds: v.max_answer_seconds }),
+        ...(v.language === 'en' ? {} : { language: v.language }),
       };
       // The new version and its key in one write; a second open version is the index's 23505 (409, R5-64 a).
       const id =
