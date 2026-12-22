@@ -653,20 +653,159 @@ describe('the answers to a carry', () => {
     expect((at[2] ?? 0) - (at[1] ?? 0)).toBeGreaterThanOrEqual(2_000);
   });
 
-  it('400: delivers what comes before the bad event, drops the rest of that stream, logs a count only', async () => {
+  /** The edge answers `failure` to every batch that `when` holds for. */
+  const refuse = (
+    edge: FakeEdge,
+    failure: ApiFailure,
+    when: (events: readonly ClientEvent[]) => boolean,
+  ) => {
+    edge.onCall = (c) => {
+      if (c.route === 'events' && when(c.body.events)) edge.faults.push(failure);
+    };
+  };
+  const BAD: ApiFailure = { ok: false, code: 'bad_request', status: 400 };
+  const TOO_LARGE: ApiFailure = { ok: false, code: 'too_large', status: 413 };
+  const only = (seq: number) => (events: readonly ClientEvent[]) =>
+    events.some((e) => e.seq === seq && e.kind !== 'heartbeat');
+
+  it('400: a heartbeat takes the place of the bad edit and of later ones of its item; the rest arrives', async () => {
     const warn = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
     const edge = createFakeEdge();
     const page = await firstPage(edge);
     for (let k = 0; k < 40; k += 1) page.type(`${page.text}w`);
+    const bad = page.seq + 1;
     page.push({ kind: 'answer.text', item: 2, p: 5_000, d: 0, i: 'SECRETWORDS', n: nonceOf(2) });
+    page.choose('b');
+    // It fits the edge's text, but it was typed on a text the edge never had.
+    page.push({ kind: 'answer.text', item: 2, p: 0, d: 0, i: 'x', n: nonceOf(2) });
     for (let k = 0; k < 40; k += 1) page.push({ kind: 'heartbeat' });
-    const old = page.streamId;
+    const { streamId, events, seq } = page;
+    const got = await settle(page.recover());
+    expect(got).toMatchObject({ kind: 'live', refused: 2 });
+    page.open(got);
+    expect([page.text, page.choice]).toEqual(['w'.repeat(40), 'b']);
+    expect(edge.applied()).toHaveLength(41);
+    expect(edge.hw(streamId)).toBe(seq);
+    const sent = carries(edge).flatMap((c) => c.body.events);
+    for (const n of [bad, bad + 2]) {
+      const { t } = events[n - 1] ?? {};
+      expect(sent.filter((e) => e.seq === n).at(-1)).toEqual({ seq: n, t, kind: 'heartbeat' });
+    }
+    expect((await settle(held(page.buffer))).map((tail) => tail.streamId)).not.toContain(streamId);
+    expect(warn.mock.calls).toEqual([['candidate.carry_dropped', { why: 'invalid', count: 2 }]]);
+  });
+
+  it('400 on an event that is no edit: only that one is replaced, and nothing is counted', async () => {
+    const edge = createFakeEdge();
+    const page = await firstPage(edge);
+    page.type('a');
+    page.push({ kind: 'signal', sig: 'fullscreen_exit', item: 2 });
+    page.type('ab');
+    refuse(edge, BAD, only(3));
     page.open(await settle(page.recover()));
-    expect(page.text).toBe('w'.repeat(40));
-    expect(edge.applied()).toHaveLength(40);
-    expect((await settle(held(page.buffer))).map((t) => t.streamId)).not.toContain(old);
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn.mock.calls[0]).toEqual(['candidate.carry_dropped', { why: 'refused', count: 41 }]);
+    expect(page.text).toBe('ab');
+    expect(edge.applied()).toHaveLength(2);
+  });
+
+  it('400: the device keeps the heartbeats too, so a page that dies there cannot misplace an edit', async () => {
+    const edge = createFakeEdge();
+    const page = await firstPage(edge);
+    page.type('good');
+    page.push({ kind: 'answer.text', item: 2, p: 5_000, d: 0, i: 'bad', n: nonceOf(2) });
+    for (let k = 0; k < 120; k += 1) page.push({ kind: 'heartbeat' });
+    page.push({
+      kind: 'answer.text',
+      item: 2,
+      p: 0,
+      d: 0,
+      i: 'typed on the bad one',
+      n: nonceOf(2),
+    });
+    // It dies with the first carry that gets past the bad edit.
+    const past = () => edge.hw(page.streamId) > 3;
+    await settle(page.recover({ mayRun: () => !past() }));
+    expect(past()).toBe(true);
+    await page.kill();
+    const next = new Page(edge);
+    next.open(await settle(next.recover()));
+    expect(next.text).toBe('good');
+  });
+
+  it('400 on a heartbeat: the stream is dropped, its edits are counted, the next stream goes on', async () => {
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
+    const edge = createFakeEdge();
+    const old = await dead(edge);
+    refuse(edge, BAD, (events) => events[0]?.seq === 2);
+    const page = new Page(edge);
+    const got = await settle(page.recover());
+    expect(got).toMatchObject({ kind: 'live', refused: 3 });
+    expect(edge.hw(old.streamId)).toBe(1);
+    expect(await settle(page.buffer.stored())).toEqual([]);
+    expect(warn.mock.calls.map(([, extra]) => extra)).toEqual([
+      { why: 'invalid', count: 3 },
+      { why: 'refused', count: 3 },
+    ]);
+  });
+
+  it('413: smaller batches, and everything arrives', async () => {
+    const edge = createFakeEdge();
+    const page = await firstPage(edge);
+    for (let k = 0; k < 60; k += 1) page.type(`${page.text}w`);
+    refuse(edge, TOO_LARGE, (events) => events.length > 20);
+    const got = await settle(page.recover());
+    expect(got).toMatchObject({ kind: 'live', refused: 0 });
+    expect(edge.text()).toBe('w'.repeat(60));
+  });
+
+  it('413 on a single event: drops that stream, counts its edits and goes on with the next', async () => {
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
+    const edge = createFakeEdge();
+    const page = await firstPage(edge);
+    page.type('a');
+    page.type('ab');
+    page.push({ kind: 'heartbeat' });
+    page.type('abc');
+    const res = await edge.api.attach(edge.token());
+    if (!res.ok || res.value.view.state === 'suspended_awaiting_reschedule') throw new Error('x');
+    const next: StreamTail = {
+      streamId: res.value.view.streamId,
+      events: [{ seq: 1, t: 1, kind: 'answer.choice', item: 1, option: 'b', n: nonceOf(1) }],
+    };
+    refuse(edge, TOO_LARGE, only(3));
+    const memory = [{ streamId: page.streamId, events: page.events }, next];
+    const got = await settle(page.recover({ memory }));
+    expect(got).toMatchObject({ kind: 'live', refused: 2 });
+    expect([edge.text(), edge.choice()]).toEqual(['a', 'b']);
+    expect(warn.mock.calls).toEqual([['candidate.carry_dropped', { why: 'refused', count: 3 }]]);
+  });
+
+  it('counts the edits dropped with a stream: those the edge does not have', async () => {
+    const edge = createFakeEdge();
+    // Closed: the edge has two of the three; their answer was lost.
+    const page = await firstPage(edge);
+    page.type('a');
+    page.type('ab');
+    edge.faults.push('lost_answer');
+    expect(await page.send()).toBe('network');
+    page.type('abc');
+    await page.kill();
+    await pass(10 * MIN);
+    for (let k = 0; k < 17; k += 1) {
+      await edge.api.attach(edge.token());
+      await pass(MIN);
+    }
+    const next = new Page(edge);
+    // A gap: nothing after it can be taken.
+    const lost: StreamTail = {
+      streamId: edge.activeStream() ?? '',
+      events: [
+        { seq: 5, t: 5, kind: 'heartbeat' },
+        { seq: 6, t: 6, kind: 'answer.choice', item: 1, option: 'b', n: nonceOf(1) },
+      ],
+    };
+    expect(await settle(next.recover())).toMatchObject({ kind: 'live', refused: 1 });
+    expect(await settle(next.recover({ memory: [lost] }))).toMatchObject({ refused: 1 });
+    expect(edge.text()).toBe('ab');
   });
 
   it('a token that no longer counts: ends as invalid and keeps the store', async () => {

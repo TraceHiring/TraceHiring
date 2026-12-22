@@ -7,6 +7,9 @@
 // again. An event leaves this device only when the edge acknowledged it or can no longer take it; when this page has to
 // stop for any other reason, the stored copy stays for the next one.
 //
+// Nothing goes in silence (W2-16). One event the edge refuses as invalid does not take the rest of its stream with it: a
+// heartbeat goes in its place. Every edit this device held that the edge refused or can no longer take is counted.
+//
 // Nothing here logs an event: a dropped stream logs why and how many.
 import type { ClientEvent, SessionAttachAnswer } from '@trace/shared/contracts/candidate';
 import { isOffline, type ApiFailure } from '../api';
@@ -106,8 +109,8 @@ export const recover: Recover = async (deps) => {
   let work: StreamTail[] = [...deps.memory];
   /** Per stream the last `seq` the edge has, or Infinity once it takes no more of it. */
   const settled = new Map<string, number>();
-  /** Refused edits, once each: a resent batch lists them again. */
-  const refused = new Set<string>();
+  /** Answer edits that will not be in the view. Each is counted when it is settled or replaced, so once. */
+  let refused = 0;
   let told = false;
   let lastSentAt = -Infinity;
   let failures = 0;
@@ -116,6 +119,22 @@ export const recover: Recover = async (deps) => {
   const left = (tail: StreamTail): StreamTail => {
     const upTo = settled.get(tail.streamId) ?? 0;
     return { streamId: tail.streamId, events: tail.events.filter((e) => e.seq > upTo) };
+  };
+
+  /**
+   * Puts a heartbeat with the same `seq` and `t` in the place of an event the edge refuses and, when it is an edit, of
+   * every later edit of its item: those were typed on a text the edge will never have.
+   */
+  const replace = (tail: StreamTail, bad: ClientEvent) => {
+    let count = 0;
+    tail.events = tail.events.map((e) => {
+      const builtOn = isEdit(bad) && isEdit(e) && e.item === bad.item && e.seq > bad.seq;
+      if (e.seq !== bad.seq && !builtOn) return e;
+      if (isEdit(e)) count += 1;
+      return { seq: e.seq, t: e.t, kind: 'heartbeat' };
+    });
+    refused += count;
+    log.warn('candidate.carry_dropped', { why: 'invalid', count });
   };
 
   const backOff = () => {
@@ -164,7 +183,7 @@ export const recover: Recover = async (deps) => {
   const carry = async (
     tail: StreamTail,
     active: string | null,
-    drop: (streamId: string, why: string, count: number) => Promise<void>,
+    drop: (tail: StreamTail, why: string) => Promise<void>,
     keep: (rest: StreamTail) => Promise<void>,
   ): Promise<'next' | 'attach' | 'over' | Recovered> => {
     const { streamId } = tail;
@@ -190,14 +209,14 @@ export const recover: Recover = async (deps) => {
         if (ackSeq >= first.seq) {
           failures = 0;
           odd = 0;
-          for (const seq of refusedSeqs) refused.add(`${streamId}|${seq}`);
+          refused += refusedSeqs.length;
           settled.set(streamId, ackSeq);
           await keep(left(tail));
           continue;
         }
         if (inOrder && ackSeq >= 0 && ackSeq + 1 < first.seq) {
           // The edge misses events this device does not have: nothing after them can be taken.
-          await drop(streamId, 'gap', events.length);
+          await drop(tail, 'gap');
           return 'next';
         }
         odd += 1;
@@ -207,17 +226,24 @@ export const recover: Recover = async (deps) => {
       }
 
       if (res.code === 'bad_request' || res.code === 'too_large' || res.code === 'bad_media') {
-        // Nothing of the batch was stored. What comes before the event the edge refuses can still be delivered, so
-        // the batch gets smaller until that event stands alone; the stream cannot go past it.
+        // Nothing of the batch was stored. It gets smaller until the event the edge refuses stands alone.
         if (batch.length > 1) {
           max = Math.floor(batch.length / 2);
           continue;
         }
-        await drop(streamId, 'refused', events.length);
+        if (res.code === 'bad_request' && first.kind !== 'heartbeat') {
+          replace(tail, first);
+          await keep(left(tail));
+          max = CARRY.maxEvents;
+          continue;
+        }
+        await drop(tail, 'refused');
         return 'next';
       }
       if (res.code === 'stream_closed' && res.streamId === streamId) {
-        await drop(streamId, 'closed', events.length);
+        // What the edge has of it was delivered, though the answer to that was lost.
+        settled.set(streamId, Math.max(first.seq - 1, res.ackSeq ?? 0));
+        await drop(tail, 'closed');
         return 'next';
       }
       if (res.code === 'suspended' && active === null) return 'over';
@@ -283,7 +309,7 @@ export const recover: Recover = async (deps) => {
     if (work.length === 0) {
       if (isSuspended) return { kind: 'suspended', view };
       const { offsetMs, sentAtMono } = here;
-      return { kind: 'live', view, offsetMs, sentAtMono, refused: refused.size };
+      return { kind: 'live', view, offsetMs, sentAtMono, refused };
     }
     if (!told) {
       told = true;
@@ -291,9 +317,11 @@ export const recover: Recover = async (deps) => {
     }
 
     const active = isSuspended ? null : view.streamId;
-    const drop = async (streamId: string, why: string, count: number) => {
+    const drop = async (tail: StreamTail, why: string) => {
+      const { streamId, events } = left(tail);
+      refused += events.filter(isEdit).length;
       settled.set(streamId, Infinity);
-      log.warn('candidate.carry_dropped', { why, count });
+      log.warn('candidate.carry_dropped', { why, count: events.length });
       await buffer.dropStream(streamId);
     };
     const keep = (rest: StreamTail) =>
@@ -305,8 +333,8 @@ export const recover: Recover = async (deps) => {
       if (out === 'next') continue;
       if (out === 'attach') break;
       if (out !== 'over') return out;
-      for (const { streamId, events } of work.map(left)) {
-        if (events.length > 0) await drop(streamId, 'window', events.length);
+      for (const rest of work.map(left)) {
+        if (rest.events.length > 0) await drop(rest, 'window');
       }
       break;
     }
