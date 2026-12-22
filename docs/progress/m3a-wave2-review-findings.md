@@ -46,3 +46,14 @@ Security: BLOCK on two leftovers of W2-17, every other security finding closed.
 | Medium (rule 5): the browser's back/forward cache may restore another candidate's page | Fixed: it shows nothing and loads again. Seen in happy-dom only; **a real-browser case is owed by BUILD 4** |
 | Low: a damaged link in an open page is dropped without a word | Accepted: clearing would let a stray fragment end a running test |
 | Low: the same link did nothing on a screen that asks to open it | Fixed |
+
+Spec: PASS WITH FINDINGS (2 Medium, 3 Low), all fixed test first after `15f5e68`:
+| Finding | State |
+| --- | --- |
+| Medium: a page loaded after the edge deleted the key counts no lost edits | Fixed: a stored record says whether it holds an edit; `lockedEdits` |
+| Medium: a second clean recovery erases the first one's loss | Fixed (W2-16.4) |
+| Low: a held signal anchors a stream that got no ack, so honest edits are refused | Fixed at the edge (W1-17 amended) |
+| Low: what was refused is forgotten when recovery ends as `network` | Fixed: `refused` on `end`, added up |
+| Low: two test gaps (`lost +=`, the time clause of W2-15) | Fixed |
+
+These last fixes (`15f5e68` and after) were checked by the lead's tests and mutations, not by another reviewer: M3a REVIEW covers them.

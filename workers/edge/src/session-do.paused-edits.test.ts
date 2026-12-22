@@ -244,6 +244,21 @@ describe('a retired stream with nothing acknowledged (A-7: no tMaxAcked to ancho
     expect(frozenEdge(h, empty)).toBe(4_000);
   });
 
+  // Re-review 3: held signals go first on a new stream with the time they were raised (W2-13), which may be long before
+  // the page could type. The stream's first heartbeat or answer says when it opened.
+  it('a signal raised before the stream opened does not anchor it: honest edits after it are kept', async () => {
+    const { h, empty, carry } = await emptyStream();
+    const out = await carry([
+      paste(1, WRITTEN, 3, 10_000),
+      heartbeat(2, 301_000),
+      text(3, WRITTEN, 0, 0, 'a', 303_000),
+      text(4, WRITTEN, 1, 0, 'X', 301_000 + EDGE_AFTER + 1),
+    ]);
+    expect(out).toMatchObject({ ok: true, ackSeq: 4, refusedSeqs: [4] });
+    expect(frozenEdge(h, empty)).toBe(301_000);
+    expect(conn(h).pausedEditRefusals).toBe(1);
+  });
+
   it('freezes the anchor at the first carry: a later batch or a resend cannot move the edge', async () => {
     const { h, empty, carry } = await emptyStream();
     expect(await carry([heartbeat(1, 1_000)])).toMatchObject({ ok: true, ackSeq: 1 });

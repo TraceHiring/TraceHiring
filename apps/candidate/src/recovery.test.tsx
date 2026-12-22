@@ -211,7 +211,7 @@ describe('what recovery could not do', { timeout: 20_000 }, () => {
       const deps = fakeDeps(device);
       const recover: typeof deps.recover = async (d) => {
         gaveUp += 1;
-        return gaveUp === 1 ? { kind: 'end', why: 'network' } : deps.recover(d);
+        return gaveUp === 1 ? { kind: 'end', why: 'network', refused: 2 } : deps.recover(d);
       };
       mockFetch(routesOf(edge));
       edge.net.up = false;
@@ -234,7 +234,10 @@ describe('what recovery could not do', { timeout: 20_000 }, () => {
     } finally {
       vi.useRealTimers();
     }
-    await inTest((app as Mounted).container);
+    const { container } = app as Mounted;
+    await inTest(container);
+    // What the first round lost is told, though the second lost nothing.
+    expect(container.textContent).toContain(COPY.test.notRestored);
   });
 });
 

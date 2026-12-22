@@ -604,7 +604,7 @@ describe('the answers to a carry', () => {
         void edge.api.attach(edge.token()); // another tab
       }
     };
-    expect(await settle(page.recover())).toEqual({ kind: 'end', why: 'superseded' });
+    expect(await settle(page.recover())).toEqual({ kind: 'end', why: 'superseded', refused: 0 });
     expect((await settle(held(page.buffer))).map((t) => t.streamId)).toEqual([old.streamId]);
   });
 
@@ -884,12 +884,36 @@ describe('the answers to a carry', () => {
     edge.onCall = (c) => {
       if (c.route === 'events') edge.faults.push({ ok: false, code: 'token_expired', status: 401 });
     };
-    expect(await settle(page.recover())).toEqual({ kind: 'end', why: 'invalid' });
+    expect(await settle(page.recover())).toEqual({ kind: 'end', why: 'invalid', refused: 0 });
     expect((await settle(held(page.buffer))).map((t) => t.streamId)).toEqual([old.streamId]);
     expect(await settle(new Page(edge, 'a.b.c').recover())).toEqual({
       kind: 'end',
       why: 'invalid',
+      refused: 0,
     });
+  });
+
+  it('what was refused before recovery gave up is in its result', async () => {
+    const edge = createFakeEdge();
+    const old = await dead(edge);
+    const first = old.events.find((e) => e.kind === 'answer.text')?.seq ?? 0;
+    const page = new Page(edge);
+    let carried = 0;
+    edge.onCall = (c) => {
+      if (c.route !== 'events') return;
+      carried += 1;
+      if (carried === 1) {
+        // The first event is taken and refused; after that the answers make no sense.
+        edge.faults.push({
+          ok: false,
+          code: 'out_of_order',
+          status: 409,
+          ackSeq: first,
+          refusedSeqs: [first],
+        });
+      } else edge.faults.push({ ok: false, code: 'out_of_order', status: 409, ackSeq: first });
+    };
+    expect(await settle(page.recover())).toEqual({ kind: 'end', why: 'network', refused: 1 });
   });
 
   it('an edge that makes no sense for long ends as network, with the store kept', async () => {
@@ -900,7 +924,7 @@ describe('the answers to a carry', () => {
       if (c.route === 'events')
         edge.faults.push({ ok: false, code: 'out_of_order', status: 409, ackSeq: 1 });
     };
-    expect(await settle(page.recover())).toEqual({ kind: 'end', why: 'network' });
+    expect(await settle(page.recover())).toEqual({ kind: 'end', why: 'network', refused: 0 });
     expect((await settle(held(page.buffer))).map((t) => t.streamId)).toEqual([old.streamId]);
   });
 });
@@ -952,6 +976,27 @@ describe('what is lost when the session is over (W2-16.3)', () => {
     await pass(37 * MIN);
     expect(await settle(other.recover())).toMatchObject({ kind: 'suspended', refused: 1 });
     expect(inTime.text()).toBe('in time');
+  });
+
+  // Re-review 1: the edge deletes the key when a session ends, so a page loaded later cannot open the records.
+  it('a page loaded after the key is gone still counts the edits left on the disk, and only edits', async () => {
+    for (const ends of ['receipt', 'suspended'] as const) {
+      globalThis.indexedDB = new IDBFactory();
+      const edge = createFakeEdge();
+      const old = await firstPage(edge);
+      await old.send(); // heartbeats and the first text are delivered
+      old.type('typed offline');
+      old.push({ kind: 'heartbeat' }); // stored too, and no loss
+      old.choose('a');
+      await old.kill();
+      if (ends === 'receipt') {
+        const { streamId, acked } = old;
+        await edge.api.submit(edge.token(), { streamId, finalSeq: acked });
+      } else await pass(50 * MIN);
+      const page = new Page(edge);
+      expect(await settle(page.recover())).toMatchObject({ kind: ends, refused: 2 });
+      expect(await settle(page.buffer.lockedEdits())).toBe(ends === 'receipt' ? 0 : 2);
+    }
   });
 
   it('a suspended session with nothing to carry counts nothing', async () => {
@@ -1187,7 +1232,7 @@ describe('a store that is slow or failing (W2-16.1)', () => {
     await pass(4_000);
     here = false;
     const began = performance.now();
-    expect(await settle(work)).toEqual({ kind: 'end', why: 'network' });
+    expect(await settle(work)).toEqual({ kind: 'end', why: 'network', refused: 0 });
     expect(performance.now() - began).toBeLessThanOrEqual(2_100);
   });
 });
@@ -1202,7 +1247,7 @@ describe('leaving', () => {
     const work = page.recover({ mayRun: () => here });
     await pass(5_000);
     here = false;
-    expect(await settle(work)).toEqual({ kind: 'end', why: 'network' });
+    expect(await settle(work)).toEqual({ kind: 'end', why: 'network', refused: 0 });
     const sent = edge.calls.length;
     await pass(MIN);
     expect(edge.calls).toHaveLength(sent);

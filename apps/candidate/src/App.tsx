@@ -32,7 +32,7 @@ import { log } from './log';
 import { RescheduledStep, RescheduleStep } from './reschedule/RescheduleStep';
 import { ScheduleStep } from './schedule/ScheduleStep';
 import { createSessionBuffers } from './session-buffers';
-import { refusedOf, SESSION_DEPS, type SessionDeps } from './session-deps';
+import { SESSION_DEPS, type SessionDeps } from './session-deps';
 import { clearSession, loadSession, saveSession, updateSession } from './session-store';
 import { AgeStep } from './steps/AgeStep';
 import { ConsentStep } from './steps/ConsentStep';
@@ -175,24 +175,34 @@ function Flow({
           onCarrying: () => dispatch({ type: 'restoring' }),
         });
       let out = await recover(attached);
+      let lost = out.refused;
       // The session's clock may be running: it starts again by itself, never by a click.
       while (alive.current && out.kind === 'end' && out.why === 'network') {
         await new Promise((resolve) => setTimeout(resolve, RECOVER_AGAIN_MS));
-        if (alive.current) out = await recover(null);
+        if (!alive.current) return;
+        out = await recover(null);
+        lost += out.refused;
       }
       if (!alive.current) return;
       if (out.kind === 'live') {
-        const { view, offsetMs, sentAtMono, refused } = out;
+        const { view, offsetMs, sentAtMono } = out;
         updateSession(sessionToken, view);
-        return dispatch({ type: 'session', sessionToken, view, offsetMs, sentAtMono, refused });
+        return dispatch({
+          type: 'session',
+          sessionToken,
+          view,
+          offsetMs,
+          sentAtMono,
+          refused: lost,
+        });
       }
       if (out.kind === 'receipt') {
         // The store of a session that turns out finished goes too, whether or not recovery opened it.
         if (attached !== null) buffer(attached.answer.view.sessionId);
-        return toReceipt(out.receipt, refusedOf(out));
+        return toReceipt(out.receipt, lost);
       }
       // A tail grant is only given to a suspended session, so its carry can end no other way.
-      if (out.kind === 'suspended' || attached === null) return toSuspended(refusedOf(out));
+      if (out.kind === 'suspended' || attached === null) return toSuspended(lost);
       buffers.close();
       if (out.why === 'invalid') clearSession(sessionToken);
       dispatch({ type: 'error', why: out.why });

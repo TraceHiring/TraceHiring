@@ -538,17 +538,54 @@ describe('after the pause', () => {
     expect(COPY.test.notRestored).toBe(
       'Some of your latest changes could not be restored. Please check your answers.',
     );
+    // W2-16.4: a later recovery that loses nothing does not take it back; the receipt still counts the first loss.
     refused = 0;
     sleepFor(5 * MIN);
     await tick(15 * SEC);
-    expect(c.textContent).not.toContain(COPY.test.notRestored);
+    expect(line?.textContent).toBe(COPY.test.notRestored);
+    refused = 1;
+    sleepFor(5 * MIN);
+    await tick(15 * SEC);
+    sleepFor(60 * MIN); // the time runs out
+    await tick(20 * SEC);
+    expect(lost.at(-1)).toBe(3);
+  });
+
+  it('W2-16.4: the notice goes, and the count starts again, once the candidate has confirmed a submit', async () => {
+    await start({}, async (deps) => {
+      const out = await fakeRecover(deps);
+      return out.kind === 'live' ? { ...out, refused: 2 } : out;
+    });
+    await tick(3 * SEC);
+    sleepFor(5 * MIN);
+    await tick(15 * SEC);
+    expect(c.textContent).toContain(COPY.test.notRestored);
+    await press(COPY.test.submit);
+    await press(COPY.test.confirm);
+    await tick(5 * SEC);
+    expect(lost).toEqual([0]);
+  });
+
+  it('counts every round of one recovery', async () => {
+    let round = 0;
+    await start({}, async (deps) => {
+      round += 1;
+      if (round === 1) return { kind: 'end', why: 'network', refused: 2 };
+      const out = await fakeRecover(deps);
+      return out.kind === 'live' ? { ...out, refused: 0 } : out;
+    });
+    await tick(3 * SEC);
+    sleepFor(5 * MIN);
+    await tick(30 * SEC);
+    expect(round).toBe(2);
+    expect(c.textContent).toContain(COPY.test.notRestored);
   });
 
   it('recovery that gives up for the network starts again by itself after 10 s', async () => {
     const at: number[] = [];
     await start({}, async (deps) => {
       at.push(performance.now());
-      return at.length === 1 ? { kind: 'end', why: 'network' } : fakeRecover(deps);
+      return at.length === 1 ? { kind: 'end', why: 'network', refused: 0 } : fakeRecover(deps);
     });
     await toWritten();
     await type('kept');

@@ -326,6 +326,14 @@ export const openBuffer: OpenBuffer = ({ api, sessionToken, sessionId }) => {
         return out;
       });
     },
+    async lockedEdits() {
+      await importing;
+      return queue(async () => {
+        if (key !== null || wiped) return 0;
+        const streams = (await store.list(sessionId)) ?? [];
+        return streams.flatMap(({ records }) => records.filter((r) => r.edit)).length;
+      });
+    },
     dropStream(streamId) {
       forget(streamId);
       return queue(async () => {

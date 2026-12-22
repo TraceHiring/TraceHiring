@@ -44,6 +44,12 @@ export const importKey = async (raw: string): Promise<CryptoKey | null> => {
 const placeOf = (sessionId: string, streamId: string, seq: number) =>
   encoder.encode(`${sessionId}|${streamId}|${seq}`);
 
+/** An edit of an answer, as opposed to a signal, a heartbeat or a finished section. */
+export const isEdit = (
+  e: ClientEvent,
+): e is Extract<ClientEvent, { kind: 'answer.text' | 'answer.choice' }> =>
+  e.kind === 'answer.text' || e.kind === 'answer.choice';
+
 export const encodeEvent = (event: ClientEvent): Uint8Array<ArrayBuffer> =>
   encoder.encode(JSON.stringify(event));
 
@@ -63,7 +69,7 @@ export const sealEvent = async (
     key,
     encodeEvent(event),
   );
-  return { seq: event.seq, iv, data };
+  return { seq: event.seq, iv, data, edit: isEdit(event) };
 };
 
 /** The event, or null when the record was not sealed with this key for this place, or was changed since. */

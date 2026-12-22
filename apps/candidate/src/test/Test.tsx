@@ -31,7 +31,6 @@ import type { Attached, Recover, StreamTail } from '../buffer/types';
 import { COPY } from '../copy';
 import { log } from '../log';
 import type { SessionBuffers } from '../session-buffers';
-import { refusedOf } from '../session-deps';
 import { updateSession } from '../session-store';
 import { ErrorSummary, Status, StepHeading, ui } from '../ui';
 import { remainingMs } from './clock';
@@ -386,7 +385,7 @@ export function Test({
       });
     };
     let out = await again(attached);
-    let lost = refusedOf(out);
+    let lost = out.refused;
     while (mayRun()) {
       if (out.kind === 'end' && out.why === 'network') {
         // The clock may be running: it starts again by itself, never by a click.
@@ -398,23 +397,23 @@ export function Test({
         if (out.kind !== 'suspended' || lastSeq() <= taken) break;
       }
       out = await again(null);
-      lost += refusedOf(out);
+      lost += out.refused;
     }
     if (!mayRun()) return;
-    unsaved.current = lost;
+    unsaved.current += lost; // W2-16.4: every loss counts until the candidate confirms a submit
     switch (out.kind) {
       case 'live':
         log.info('candidate.recovered', { refused: lost });
         // W2-18: what the candidate confirmed is not what the edge has. They look at it and confirm again.
         if (lost > 0) confirmed.current = false;
         updateSession(sessionToken, out.view);
-        setNotRestored(lost > 0);
+        if (lost > 0) setNotRestored(true);
         handsOver.current = 'signals';
         return applyView(out.view, out.offsetMs, out.sentAtMono);
       case 'receipt':
         return finish(out.receipt);
       case 'suspended':
-        return leave(() => onSuspended(lost));
+        return leave(() => onSuspended(unsaved.current));
       case 'end':
         return leave(() => onEnd(out.why));
     }
@@ -681,7 +680,10 @@ export function Test({
     /** The screen is gone, or recovery took over (it decides what happens to this submit). */
     const isOver = () => !alive.current || done.current || submitRun.current !== run;
     confirmed.current = false;
-    if (!automatic) unsaved.current = 0;
+    if (!automatic) {
+      unsaved.current = 0;
+      setNotRestored(false);
+    }
     setError(null);
     setPhase(auto ? 'timeup' : 'submitting');
     signalsRef.current?.flush();

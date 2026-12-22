@@ -26,6 +26,8 @@ export interface SealedRecord {
   seq: number;
   iv: Uint8Array<ArrayBuffer>;
   data: ArrayBuffer;
+  /** Whether it holds an edit: what is lost can then be counted when the key is gone (W2-16.3). Not what it says. */
+  edit: boolean;
 }
 
 export interface SealedStream {
@@ -265,6 +267,7 @@ export const createSealedStore = (): SealedStore => {
             seq: record.seq,
             iv: record.iv,
             data: record.data,
+            edit: record.edit,
           };
           records.put(row);
           events += 1;
@@ -292,7 +295,12 @@ export const createSealedStore = (): SealedStore => {
           const all = records.getAll(ofStream(sessionId, streamId)) as IDBRequest<RecordRow[]>;
           out.push({
             streamId,
-            records: (await result(all)).map(({ seq, iv, data }) => ({ seq, iv, data })),
+            records: (await result(all)).map(({ seq, iv, data, edit }) => ({
+              seq,
+              iv,
+              data,
+              edit,
+            })),
           });
         }
         return out;

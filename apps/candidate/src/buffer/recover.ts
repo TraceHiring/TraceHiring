@@ -16,6 +16,7 @@ import { isOffline, type ApiFailure } from '../api';
 import { offsetOf } from '../flow';
 import { log } from '../log';
 import { retryAfterMs } from './retry-after';
+import { isEdit } from './seal';
 import type { Attached, Recover, Recovered, SessionBuffer, StreamTail } from './types';
 
 const CARRY = {
@@ -31,8 +32,6 @@ const CARRY = {
   /** Answers in a row that contradict each other before this gives up and keeps everything. */
   maxOdd: 10,
 } as const;
-
-const STOPPED: Recovered = { kind: 'end', why: 'network' };
 
 type AnyAttachView = SessionAttachAnswer['view'];
 type SuspendedView = Extract<Recovered, { kind: 'suspended' }>['view'];
@@ -69,10 +68,6 @@ const merge = (stored: readonly StreamTail[], memory: readonly StreamTail[]): St
   }
   return out;
 };
-
-type Edit = Extract<ClientEvent, { kind: 'answer.text' | 'answer.choice' }>;
-const isEdit = (e: ClientEvent): e is Edit =>
-  e.kind === 'answer.text' || e.kind === 'answer.choice';
 
 /**
  * The order to carry in: oldest first (W2-8), so every edit meets the text it was typed on. Two streams that both edit
@@ -136,6 +131,12 @@ export const recover: Recover = async (deps) => {
     log.warn('candidate.carry_dropped', { why: 'invalid', count });
   };
 
+  const end = (why: 'superseded' | 'invalid' | 'network'): Recovered => ({
+    kind: 'end',
+    why,
+    refused,
+  });
+
   const backOff = () => {
     failures += 1;
     return wait(CARRY.backoffMs[Math.min(failures, CARRY.backoffMs.length) - 1] ?? 10_000);
@@ -164,10 +165,10 @@ export const recover: Recover = async (deps) => {
         return { answer: res.value, offsetMs, sentAtMono };
       }
       if (!(await passes(res))) {
-        return { kind: 'end', why: res.code === 'superseded' ? 'superseded' : 'invalid' };
+        return end(res.code === 'superseded' ? 'superseded' : 'invalid');
       }
     }
-    return STOPPED;
+    return end('network');
   };
 
   /**
@@ -192,7 +193,7 @@ export const recover: Recover = async (deps) => {
       if (first === undefined || last === undefined) return 'next';
       const gap = lastSentAt + CARRY.minGapMs - performance.now();
       if (gap > 0) await wait(gap);
-      if (!mayRun()) return STOPPED;
+      if (!mayRun()) return end('network');
       lastSentAt = performance.now();
       const batch = firstBatch(events, max, envelope);
       const res = await api.events(sessionToken, { ...head, events: batch });
@@ -215,7 +216,7 @@ export const recover: Recover = async (deps) => {
           return 'next';
         }
         odd += 1;
-        if (odd >= CARRY.maxOdd) return STOPPED;
+        if (odd >= CARRY.maxOdd) return end('network');
         await backOff();
         continue;
       }
@@ -250,11 +251,11 @@ export const recover: Recover = async (deps) => {
         (res.code === 'stream_closed' && res.streamId === active);
       if (changed || res.code === 'stream_closed') {
         odd += 1;
-        if (odd >= CARRY.maxOdd) return STOPPED;
+        if (odd >= CARRY.maxOdd) return end('network');
         return 'attach';
       }
       if (!(await passes(res))) {
-        return { kind: 'end', why: res.code === 'superseded' ? 'superseded' : 'invalid' };
+        return end(res.code === 'superseded' ? 'superseded' : 'invalid');
       }
     }
   };
@@ -283,14 +284,17 @@ export const recover: Recover = async (deps) => {
     const here = given ?? (await attach());
     given = null;
     if ('kind' in here) return here;
-    if (!mayRun()) return STOPPED;
+    if (!mayRun()) return end('network');
     const { view, bufferKey } = here.answer;
     const buffer = deps.buffer(view.sessionId);
     const isSuspended = isSuspendedView(view);
+    // A session that is over or past its window answers without its key: what it cannot open here is lost.
+    const locked = async () =>
+      bufferKey === undefined ? ((await within(buffer.lockedEdits(), CARRY.readMs)) ?? 0) : 0;
     if (!isSuspended && view.receipt !== undefined) {
       // Nothing more is taken: what this device still holds without an answer from the edge counts as lost.
       const held = merge((await read(buffer, false)) ?? [], work).map(left);
-      refused += held.flatMap((tail) => tail.events.filter(isEdit)).length;
+      refused += held.flatMap((tail) => tail.events.filter(isEdit)).length + (await locked());
       await buffer.wipe();
       return { kind: 'receipt', receipt: view.receipt, refused };
     }
@@ -302,9 +306,9 @@ export const recover: Recover = async (deps) => {
     work = merge(stored ?? [], work)
       .map(left)
       .filter((tail) => tail.events.length > 0);
-    if (!mayRun()) return STOPPED;
+    if (!mayRun()) return end('network');
     if (work.length === 0) {
-      if (isSuspended) return { kind: 'suspended', view, refused };
+      if (isSuspended) return { kind: 'suspended', view, refused: refused + (await locked()) };
       const { offsetMs, sentAtMono } = here;
       return { kind: 'live', view, offsetMs, sentAtMono, refused };
     }
@@ -337,7 +341,7 @@ export const recover: Recover = async (deps) => {
     }
     // Suspended: its view holds no answers, so it is not read again. Else attach for the text with the tails in it.
     if (isSuspended && work.every((tail) => left(tail).events.length === 0)) {
-      return { kind: 'suspended', view, refused };
+      return { kind: 'suspended', view, refused: refused + (await locked()) };
     }
   }
 };

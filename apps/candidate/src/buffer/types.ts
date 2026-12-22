@@ -57,6 +57,11 @@ export interface SessionBuffer {
    * that refuses storage outright has nothing stored: an empty list.
    */
   stored(): Promise<StreamTail[] | null>;
+  /**
+   * How many answer edits are stored that nobody can open any more, because the edge deleted the key with the session's
+   * end; 0 while this buffer has a key. They are lost, and the candidate is told (W2-16.3).
+   */
+  lockedEdits(): Promise<number>;
   dropStream(streamId: string): Promise<void>;
   /** Deletes the session's store (receipt, finished attach) and stops storing. */
   wipe(): Promise<void>;
@@ -118,7 +123,8 @@ export type Recovered =
       refused: number;
     }
   | { kind: 'receipt'; receipt: Receipt; refused: number }
-  | { kind: 'end'; why: 'superseded' | 'invalid' | 'network' };
+  /** `refused`: what was lost before recovery ended; a caller that starts it again adds the rounds up. */
+  | { kind: 'end'; why: 'superseded' | 'invalid' | 'network'; refused: number };
 
 /** `recover` in `buffer/recover.ts` (W2-8). It retries the network, 503 and 429 for as long as `mayRun` allows. */
 export type Recover = (deps: RecoverDeps) => Promise<Recovered>;

@@ -283,6 +283,7 @@ describe('what is on the disk', () => {
     expect(text).not.toContain(Buffer.from(key, 'base64url').toString('latin1'));
     expect(Object.keys(records[0] ?? {}).sort()).toEqual([
       'data',
+      'edit', // whether it is one, never what it says (W2-2)
       'iv',
       'seq',
       'sessionId',

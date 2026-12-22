@@ -43,6 +43,7 @@ export const fakeDevice = () => {
           ([streamId, events]): StreamTail => ({ streamId, events }),
         );
       },
+      lockedEdits: () => Promise.resolve(0),
       async dropStream(streamId) {
         log.push(`drop:${streamId}`);
         stores.get(sessionId)?.delete(streamId);
@@ -80,7 +81,11 @@ const retried = (f: ApiFailure) => f.code === 'network' || f.status === 503 || f
  */
 export const fakeRecover: Recover = async (deps) => {
   const { api, sessionToken, mayRun } = deps;
-  const end = (why: 'superseded' | 'invalid' | 'network'): Recovered => ({ kind: 'end', why });
+  const end = (why: 'superseded' | 'invalid' | 'network'): Recovered => ({
+    kind: 'end',
+    why,
+    refused: 0,
+  });
   const endOf = (f: ApiFailure) =>
     end(f.code === 'superseded' ? 'superseded' : f.code === 'unexpected' ? 'network' : 'invalid');
   let memory: Map<string, readonly ClientEvent[]> | undefined;

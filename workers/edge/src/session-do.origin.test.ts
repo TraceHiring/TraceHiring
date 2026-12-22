@@ -240,6 +240,18 @@ describe('a carried edit never changes an answer another stream changed since it
     expect(answer(h)).toBe('abxy');
   });
 
+  it('an edit made on what an older stream had already delivered is taken: the page showed that text', async () => {
+    const { h, a, b } = await reloaded(); // "ab" came from a before b opened
+    h.clock.ms += 1000;
+    const third = await h.core.attach(AUTH);
+    if (!third.ok || third.kind !== 'live') throw new Error('attach refused');
+    expect(await carry(h, third.view.streamId, b, [[1, WRITTEN, 2, 0, 'c']])).not.toHaveProperty(
+      'refusedSeqs',
+    );
+    expect(answer(h)).toBe('abc');
+    expect(a).not.toBe(b);
+  });
+
   it('two older streams that edited different positions are both applied, in either order', async () => {
     for (const newerFirst of [false, true]) {
       const { h, a, b } = await reloaded();

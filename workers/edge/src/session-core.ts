@@ -1906,8 +1906,9 @@ export class SessionCore implements SessionApi {
         break;
       }
       const { seq, t, ...body } = event;
-      // Retired with nothing acknowledged: its first carried event, whatever becomes of it, anchors the edge for good.
-      if (retired) tMaxAcked ??= t;
+      // Retired with nothing acknowledged: its first carried heartbeat or answer, whatever becomes of it, anchors the edge
+      // for good. A held signal does not: it goes first with the time it was raised, before the stream opened (W2-13).
+      if (retired && (isAnswer(body) || body.kind === 'heartbeat')) tMaxAcked ??= t;
       const regressed = tLast !== undefined && t < tLast;
       if (!regressed) tLast = t;
       if (regressed && !isAnswer(body)) {

@@ -289,7 +289,7 @@ export const createFakeEdge = ({ durationMs = 60 * 60_000 }: { durationMs?: numb
         gap = true;
         break;
       }
-      if (retired) tMaxAcked ??= e.t;
+      if (retired && (isAnswer(e) || e.kind === 'heartbeat')) tMaxAcked ??= e.t;
       const regressed = tLast !== undefined && e.t < tLast;
       if (!regressed) tLast = e.t;
       hw = e.seq;
