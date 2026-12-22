@@ -2,7 +2,7 @@
 // table (d1-v1), an in-memory evidence bucket with events.ndjson and the start photo, and the matching mirror message.
 // Synthetic data only. Of quality data it can add one row with meets_cutoff (the only field the stage may read).
 import rules from '@trace/band-engine/rules/d1-v1.json';
-import type { EvidenceEventLine, SessionMirrorMessage } from '@trace/shared/contracts/candidate';
+import type { EvidenceEventLine, SessionMirrorMessageV1 } from '@trace/shared/contracts/candidate';
 import type { EvidenceHead, EvidenceObject, EvidenceReader } from '@trace/shared/jobs';
 import { newDb, table, type FakeDb } from './fake-db.test-helpers.js';
 import { sha256HexBytes } from './load.js';
@@ -113,20 +113,31 @@ export const fullscreenExit = (gseq: number, offsetMs: number): Line => ({
 export const ndjson = (lines: readonly Line[]): string =>
   lines.map((l) => `${JSON.stringify(l)}\n`).join('');
 
+/** ruleset_versions.signal_settings with every D1 kind enabled (the shape private.signal_settings_valid accepts). */
+export const ALL_SIGNALS_ENABLED: Readonly<Record<string, { enabled: boolean }>> = Object.freeze({
+  drop: { enabled: true },
+  fullscreen_exit: { enabled: true },
+  paste: { enabled: true },
+  tab_hidden: { enabled: true },
+  untrusted_input: { enabled: true },
+});
+
 export interface IntegrityWorldOptions {
   lines?: readonly Line[];
   /** null: no quality card yet; otherwise its meets_cutoff. */
   meetsCutoff?: boolean | null;
   coverage?: { activeMs: number; coveredMs: number };
+  /** The pinned ruleset's signal_settings (R5-52 f); default: the five D1 kinds, all enabled. */
+  signalSettings?: Record<string, { enabled: boolean }>;
   photo?: 'ok' | 'none' | 'missing_object' | 'other_sha';
-  gaps?: SessionMirrorMessage['gaps'];
+  gaps?: SessionMirrorMessageV1['gaps'];
   lastEventSeq?: number;
 }
 
 export interface IntegrityWorld {
   db: FakeDb;
   evidence: MemoryEvidence;
-  message: SessionMirrorMessage;
+  message: SessionMirrorMessageV1;
 }
 
 export const integrityWorld = async (opts: IntegrityWorldOptions = {}): Promise<IntegrityWorld> => {
@@ -142,6 +153,7 @@ export const integrityWorld = async (opts: IntegrityWorldOptions = {}): Promise<
     org_id: org,
     id: IDS.ruleset,
     band_rule_version_id: IDS.bandRules,
+    signal_settings: opts.signalSettings ?? ALL_SIGNALS_ENABLED,
   });
   table(db, 'band_rule_versions').push({
     org_id: org,
@@ -175,7 +187,7 @@ export const integrityWorld = async (opts: IntegrityWorldOptions = {}): Promise<
     evidence.put(photoKey, new Uint8Array(PHOTO_BYTES), { sha256: 'a'.repeat(64), blurred: '1' });
   }
   const maxSeq = lines.reduce((m, l) => Math.max(m, l.gseq), 0);
-  const message: SessionMirrorMessage = {
+  const message: SessionMirrorMessageV1 = {
     v: 1,
     jobKind: 'session_mirror',
     mirrorSeq: 1,

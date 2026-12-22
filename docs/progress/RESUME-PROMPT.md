@@ -8,7 +8,107 @@ earlier chats is available or needed. Updated 2026-10-12 12:35 IST: M0b spec app
   the 9 non-negotiable product rules (a violation is a blocking bug) and the engineering rules.
 - Build: milestones M0a → M13 in `docs/build-order.md`. Each milestone goes SPEC → BUILD → REVIEW → FIX → CLOSE
   (`docs/AUTOPILOT.md` §2, exactly ONE phase per session).
-- **Update 2026-10-22 21:10 IST, D1 REVIEW of the remainder (newest; wins over the lines below):** `ceb0837..f226950` reviewed (Opus spec PASS WITH FIXES, Opus database/security APPROVE WITH FIXES); D1R-DB-1 (Medium, 3 integrity stages at once vs 128 MB) fixed test first in `1d36151` + `7c7ef4c` (Sonnet re-review CONFIRMED WITH NOTES); spec **revision 4p** (`d658b83`); `docs/reviews/D1.md` "Review of the remainder" (`a395c24`): AT-D1 PASS on `f226950`, AT-D17 within gate (30 s target → M5), DC-D8 FAIL vs Free, OPEN-8a founder gate. Next: the founder's AT-D2 capture and Workers Paid answer, a staging re-run on the final tip, then D1 CLOSE by PR with the founder's go-ahead. HANDOFF "Next step".
+- **Update 2026-12-22 17:25 IST (newest), M3a BUILD 3 = Wave 2 DONE:** the sweep marks and C4 (candidate app) merged, full verify
+  green on `83f42a1`, `m3a/integration` = `m3a/w2-merge` = `83f42a1`, CI on TraceHiring/TraceHiring#20 (see HANDOFF).
+  Next: **M3a BUILD 4 (E2E and chaos)** in a fresh chat; its prompt is in HANDOFF.
+- **Update 2026-12-22 15:03 IST, M3a BUILD 2 = Wave 1 DONE:** C1, C2, C3, C5 merged, full verify green on `3701a3d`,
+  `m3a/integration` = `m3a/w1-merge` = `3701a3d`, CI on TraceHiring/TraceHiring#20 (see HANDOFF). Overdue dependency fixes
+  done on m1, m2 and m3a. Next: **M3a BUILD 3 = Wave 2 (C4, candidate app)** in a fresh chat; its prompt is in HANDOFF.
+- **Update 2026-12-13 00:10 IST, M3a BUILD 1 = Wave 0 DONE:** full verify green on `167fb13`, `m3a/integration`
+  ff and then `1651d18` (DC-M3a-5 local half PASS, spec §10), draft CI PR TraceHiring/TraceHiring#20 green. Next: the
+  dated cross-spawn task (04:39–05:30 IST 2026-12-13) if not done, then **M3a BUILD 2 = Wave 1** in a fresh chat (HANDOFF).
+- **Update 2026-12-12 11:35 IST, M3a BUILD 1 = Wave 0 stopped cleanly:** four streams built, reviewed and merged
+  on staging `m3a/w0-merge` (pushed); full verify red only in AT-D16 (PC slept; green alone). Next: HANDOFF "Next step"
+  1-5 (verify, ff `m3a/integration`, DC-M3a-5, draft CI PR) in a fresh chat; then Wave 1. Dated cross-spawn task due 2026-12-13.
+- **Update 2026-12-10 afternoon, M2 FIX DONE:** all four streams fixed, confirmed by Opus re-reviews and merged;
+  `m2/integration` = `m2/fix-merge` = `861bbf4`, full `pnpm verify` exit 0, CI on TraceHiring/TraceHiring#16 (see HANDOFF).
+  M2 CLOSE waits for the D1 and M1 CLOSEs and the founder. Next: **M3a** in a fresh chat (HANDOFF "Next step").
+- **Update 2026-12-10 01:45 IST, M2 FIX part 1:** four fix streams built from `f9010f3` (A `m2/fix-lifecycle`, B
+  `m2/fix-send`, C `m2/fix-tests`, D `m2/fix-edge`), all first-reviewed (PASS WITH FINDINGS); fix rounds 1 for A/B/D running
+  at handoff; lead spec rows on staging `m2/fix-merge` `7793dbc`. Next: **M2 FIX part 2** in a fresh chat (HANDOFF "Next step":
+  confirming re-reviews, merge A,B,D,C into `m2/fix-merge`, lead items, test:rls + full verify, ff `m2/integration`, CI #16).
+- **Update 2026-12-10 00:15 IST, M2 REVIEW DONE:** `docs/reviews/M2.md` on `m2/integration` `f9010f3`,
+  **PASS WITH CONDITIONS** (0 Critical/High; 9 Mediums M2-REV-1..9 owned by M2 FIX; 16 Lows). Next: **M2 FIX** in a
+  fresh chat (fix each Medium test first, confirming Opus re-review); HANDOFF "Next step". M3a BUILD 1 not alongside it.
+- **Update 2026-12-09 23:45 IST, M2 BUILD 4 DONE:** `m2/integration` `784054a` (cursor fix + fix round
+  reviewed, AT-M2-01 on Linux CI 377 s, full serial verify green). Next: **M2 REVIEW** in a fresh chat
+  (`trace-milestone-review`), started by the lead; HANDOFF "Next step". M3a BUILD 1 not alongside it.
+- **Update 2026-12-09 21:30 IST, M2 BUILD 4 part 3:** the list failure was a product bug (postgres.js cuts µs
+  cursor timestamps to ms); fix `m2/b4-cursor-fix` `d363941` awaits its Opus review; `m2/b4-merge` `2c8bb94` (with the
+  GHSA-w3gc ignore). Next: HANDOFF top block "Next (in order)" (a)-(e); the lead starts M2 REVIEW after BUILD 4.
+- **Update 2026-12-08 19:00 IST, M2 BUILD 4 part 2 stopped on request:** both streams reviewed and fixed,
+  staged on `m2/b4-merge` `e1c7087` (pushed); `m2/integration` still `fa78ab2`. AT-M2-01 local gate met (442 s) but
+  the spec is red on a 100-page list cap; CI security red on GHSA-w3gc-668g-rf8f. Next: HANDOFF "Next step" 1-5.
+- **Update 2026-11-28 23:05 IST, M2 BUILD 3 = Wave 2 DONE (merged locally):** local `m2/integration` `e139b64`
+  (fast-forward of `m2/w2-merge`: lead part, B6, B3, B2, lead merge work); full serial gate green (rls 4517). NOT yet on
+  trace (`trace/m2/integration` `b322147`): the gh token is invalid; founder refreshes it, then push and read CI on #16.
+  m1 `9116d5c` (dependency bumps, #14 green). M3a SPEC approved on `m3a/spec` `62bac6b`. Next: push + CI, then M2
+  BUILD 4 (E2E and measurement), M3a BUILD 1 (HANDOFF "Next step").
+- **Update 2026-10-31 22:05 IST, M2 BUILD 2 = Wave 1 DONE:** `m2/integration` tip `5977902` on trace
+  (fast-forward of `m2/w1-merge`): lead part `40e5635` (pii-crypto skeleton, aws4fetch, decisions), `1d58963` (portal
+  stub, manage-OTP and reschedule wire shapes), `7553f8f` (recruiter drive API surface, routes, nav), `970436c` (M2
+  vars and Env types), decision rows `15bcdbe`, `bb155fd` (sessionLive contract), `afa94f5`, `ba0d030`; streams
+  merged after Opus first reviews, fix rounds and confirming re-reviews: B1 `m2/b1-fix-1` `2207566`, B4
+  `m2/b4-fix-1` `b4fb901`, B5 `m2/b5-fix-1` `0ebcc96`; full serial gate green. Next chat: CI on #16 for `5977902`,
+  DC-M2-5, then **BUILD 3 = Wave 2** (pre-flight, lead part, writers B2, B3, B6; HANDOFF "Next step").
+- **Update 2026-10-31 18:10 IST, M2 BUILD 1 = Wave 0 DONE:** on `m2/integration` (tip `fa0e7cf`): db-types
+  for M2-c `498e35d`; R5-9 wiring `69b58fb`; R5-27 `ddfa1d8`; R5-36/R5-22 `9b1ae14`; R5-37 `ae94348`; R5-28 +
+  DC-M2-6 `ac1ebec`; DC-M2-4 + Wave 1 pre-flight `fa0e7cf`. Deps advisory fix `208e5ae` on `m1/integration` (merged into
+  m2). Port block gone. Next chat: **BUILD 2 = Wave 1**, lead part first from `docs/progress/m2-wave1-preflight.md`
+  (HANDOFF "Next step" 2), then writers B1, B4, B5.
+- **Update 2026-10-31 07:55 IST:** candidate contract changes `937da1b` (R5-23) on `m2/integration` (tip
+  `937da1b`); the winnat restart did not free 54282-54381 (see HANDOFF). **Update 2026-10-31 00:35 IST, Wave 0b
+  part 1:** on `m2/integration` (tip `e9df567`): red pgTAP
+  `0387440`, migration M2-c `83185ff` (wip: pgTAP green via docker exec; `db-types` not regenerated, `.claude/allow-red`),
+  AT-M2-08 race `494ab5a`, `contracts-m2.ts` `c3c00e2`, build-notes `e9df567`. Local blocker: Windows reserved TCP
+  54282-54381 (the stack's host ports); founder frees it with `net stop winnat` / `net start winnat` (admin). Next chat:
+  HANDOFF "Next step" 1 (db-types, test:rls) then the Wave 0b remainder.
+- **Update 2026-10-27 12:55 IST, M2 BUILD 1 Wave 0a done:** on `m2/integration` (tip `2d5d98a`): red pgTAP
+  first, migrations M2-a (`20261027040000_m2_contacts.sql`) and M2-b (`20261027050000_m2_drives.sql`), MT-15, floors
+  catalog 153 / rls 4249, ADR-034 (`aws4fetch`), ADR-030 amendment 1; local serial gate green; draft CI PR
+  TraceHiring/TraceHiring#16 (`m2/integration` → `main`, never merge) opened, CI pending at handoff. Next chat:
+  **Wave 0b** (M2-c messaging, contracts, wiring, CI job, day-one checks), HANDOFF "Next step".
+- **Update 2026-10-27 11:30 IST, M2 SPEC refresh done:** `specs/m2-scheduling-invites.md` revision 5 is
+  **approved by autopilot reviewers** (binding rows R5-1…R5-66; three Opus audits + three Opus review rounds) on the new
+  branch **`m2/integration`** (cut from `m1/integration` @ `7c33f48`, tip `7b73de0`). Key choices: D1's start path
+  kept plus a start-window check (R5-63); CSV-only invites until founder Q-M2-4; `aws4fetch` = ADR-034; M2
+  migrations provisional. M1 CLOSE still waits for the D1 CLOSE + go-ahead. Next chat: **M2 BUILD 1 = Wave 0** on
+  `m2/integration` (M2 spec §11.2). HANDOFF "Next step".
+- **Update 2026-10-27 09:05 IST, M1 FIX done:** M1-REV-1, -2, -6, -7, -8 fixed one commit each, red first
+  (migrations M1-t, M1-u, M1-v; spec R5-72); M1-REV-3 → M10, M1-REV-4/-5 and two re-review Lows → M5; Opus database +
+  security re-reviews all CONFIRMED; serial gate green on `3cfbea8` (rls 3919 = floor); CI 40443964937 green. **M1
+  CLOSE waits for the D1 CLOSE and the founder's go-ahead.** Next unblocked chat: **M2 SPEC refresh** (R5-1) on a new
+  `m2/integration` cut from `m1/integration`. HANDOFF "Next step".
+- **Update 2026-10-27 08:20 IST, M1 REVIEW done = PASS WITH CONDITIONS:** `docs/reviews/M1.md` (`e25b12f`):
+  all gates green (verify:fast, test:rls rls 3893, build, audit, gitleaks; CI 40436871364 + 40436931164 on `acceb02`,
+  AT-M1-10 11,700 ms); no Critical/High, no rule 1-9 breach. Mediums M1-REV-1 (authoring worker reads variant keys)
+  and M1-REV-2 (retired library copy blocks from-template) are M1 FIX; M1-REV-3 (option ids) is M10; five Lows.
+  Next: **M1 FIX in a fresh session**, then CLOSE after the D1 CLOSE + founder go-ahead. HANDOFF "Next step".
+- **Update 2026-10-27 07:45 IST, M1 BUILD 5 done = BUILD complete:** the lead's owed items merged and
+  reviewed: migrations M1-p (D1 shape under the row lock, derived paste rule, no client job ids), M1-q (atomic
+  `create_test_from_template`, `save_bank_draft`), M1-r (one lock order), M1-s (review fixes); api streams a8
+  (from-template one RPC, template paging) and a9 (bank RPC); spec R5-71 a-i; full serial gate green on `5d6f37b`
+  (rls 3893 = floor). `docs/milestones/M1-summary.md` drafted. Next: read CI on `acceb02` + dispatch 40436931164 (`static` on `5d6f37b` failed, fixed `acceb02`),
+  then **M1 REVIEW in a fresh session** (`trace-milestone-review`). HANDOFF "Next step".
+- **Update 2026-10-26 23:45 IST, M1 BUILD 4 = Wave 3 merged:** A7 candidate app v2 merged (two fix rounds,
+  re-reviews CONFIRMED); new stream A5d (R5-69/R5-70) wired the recruiter wizard steps 2-4 and v2 save/publish, merged;
+  E2E specs merged; AT-M1-01 170.9 s, AT-M1-30 133.4 s, AT-M1-10 10.0 s green on Linux CI (spec §8); two api bugs the
+  E2E found fixed (`062e0b8` jsonb `amr`, `0a7199f` REST name check). Next: the lead's owed items before the M1 exit,
+  then the M1 REVIEW in a fresh session. HANDOFF "Next step"; RAM gotcha: run the gate serially.
+- **Update 2026-10-24 10:00 IST, M1 BUILD 4 = Wave 3 started:** CI security green again (zod 4.6.6, dated dev-tooling osv ignores); A2a merged `ae19cbf` + mounts `d973099`; M1-o `publish_source_v2` + one-call package source (R5-65); full serial verify + CI green on `d973099` (rls 3784); R5-66 A7 decisions; A7 built on `m1/a7-candidate` @ `b89e2ea`, **Opus first reviews owed first**. HANDOFF "In flight" and "Next step".
+- **Update 2026-10-24 01:00 IST, M1 BUILD 3 = Wave 2 part 6:** A2a spec review PASS WITH FIXES (R5-64); lead migrations M1-m (`09bb62b`: D1, D2 view, D4, D6, D7) and M1-n (`d510bd6`: stranded drafting-job sweep) + jobs cron sweep (`134ca37`); A2a fix round 1 on `m1/a2a-fix-1` @ `c8c4f60` (8 of 9 items; the library key-review route is left); then one confirming re-review, merge with mounts, full verify, CI. HANDOFF "In flight" and "Next step".
+- **Update 2026-10-23 21:50 IST, M1 BUILD 3 = Wave 2 part 5 (newest):** A2b merged `f9a6ad4` with mounts + `LIBRARY_LIMITER` (`fca81ee`); M1-k → M1-l (`4fca331`, D1 pin kept); full serial verify + CI green on `4fca331`; A2a built (`m1/a2a-api-bank` `08b27ce`, pushed), security + database first reviews WITH FIXES, spec review owed. HANDOFF "Next step".
+- **Update 2026-10-23 20:20 IST, M1 BUILD 3 = Wave 2 part 4:** A3a fix-2 merged `aefbdc6`; A2b reviewed (R5-63) and its fix round on `m1/a2b-fix-1` (in flight at stop); M1-j migration; any-account §4 prompt. HANDOFF "In flight".
+- **Update 2026-10-23 18:45 IST, M1 BUILD 3 = Wave 2 part 3:** A4 `a246771`, A3a `29a063c`, A3b `b6cc5d1` merged after Opus first reviews, fix rounds and confirming re-reviews; lead migrations M1-f…M1-i (spec R5-58…R5-62); full serial verify green on `b2c7e15`, rls 3706 on `dd59212`. A2b built, unreviewed (`m1/a2b-api-tests` `8f7b52c`); A2a not started. HANDOFF "Next step".
+- **Update 2026-10-23 16:20 IST, M1 BUILD 3 = Wave 2 part 2:** lead migration M1-e merged `8050482` (spec R5-57; CI green; Opus DB review owed). A4 built on `m1/a4-edge-delivery` `7f2fb9c` (unreviewed); zip reader fix rounds 2-4 all NOT CONFIRMED → FOUNDER-QUEUE (none merged). Writers A3a, A3b, A2b, A2a not started (reset to `a3e9123`). HANDOFF "In flight" and "Next step".
+- **Update 2026-10-23 15:35 IST, M1 BUILD 3 = Wave 2 started:** Wave 2 pre-flight done, lead scaffolding `03693fb` (spec R5-56). Writers A4, A3a, A3b, A2b, then A2a not started; lead migration M1-e (snapshot_digest, library cursor) not started. **Two Claude Code accounts now alternate** (founder, 2026-10-23): each session works to 95% of its 5-hour window, wraps up and prints §4 for the other account. HANDOFF "Next step".
+- **Update 2026-10-23 14:40 IST, M1 BUILD 2 = Wave 1 done:** A1 (+ jobs signalSettings patch, R5-52 f amended) `74b6b2c`, A5a `4364a33`, A5b `8e2a75b`, A5c `03a56c8` merged after Opus first reviews, fixes test first and confirming re-reviews; full serial verify green on `4364a33`; test:rls rls 3638 / catalog 150. Next chat: HANDOFF "Next step" (CI on PR #14, then **BUILD 3 = Wave 2**: A2, A3, A4).
+- **Update 2026-10-23 13:20 IST, M1 BUILD 2 = Wave 1 part 1:** Wave 0 tail done (`60fa656`, `0fd37fe`; DC-M1-1 local PASS). Wave 1: lead scaffolding `240f102` (R5-52); merged A6 `6819874`, contracts `7edae27`, A5-0 `72ca88e` (spec R5-53…R5-55); code tip `f860a6c`, verify:fast green. Open stream branches: `m1/a1-packages` (fix round 2 for the CPU-DoS meter), `m1/a5a-import` (no reviews yet), `m1/a5b-bank-library` (fix round pending), `m1/a5c-fix-1` (Opus fix round). Next chat: HANDOFF "Next step" 1-5 (finish and merge A1 with the jobs signalSettings patch, then A5a/A5b/A5c), then BUILD 3 = Wave 2.
+- **Update 2026-10-23 10:25 IST, M1 BUILD 1 part 3:** M1-c and M1-d placed (`2250ccc`), the carried M1-a/M1-b notes fixed (R5-49), `renderCandidateSummary` merged (`66555a1`); Opus first reviews fixed test first (R5-50, R5-51), Sonnet confirming re-review CONFIRMED WITH NOTES; rls 3632 / catalog 150, full verify green on `45a19cc`. Next chat: the **Wave 0 tail** (HANDOFF "Next step" 1: CI on the head, an owner-accept case, a two-connection test for DB H1/M1, DC-M1-1), then **BUILD 2 = Wave 1** (A1, A6, A5).
+- **Update 2026-10-23 07:45 IST, M1 BUILD 1 part 2:** M1-b placed; the four Wave 0 writer branches (contracts, infra, ADR-033/vendors/carried, MT-11 FR-1) and the M1-a/M1-b review fixes are merged on `m1/integration` (code tip `018d856`; rls 3262, catalog 150). Parallel writers on disjoint files are allowed (founder, chat 2026-10-23); the lead still owns migrations, `supabase test db`, db reset and verify. Next chat: **M1 BUILD 1 part 3** (HANDOFF "Next step": carried review notes, then M1-c/M1-d from `docs/progress/m1-wave0-drafts/m1cd/`). Then CHAT 3 = BUILD 2 = Wave 1.
+- **Update 2026-10-23 01:50 IST, M1 BUILD 1 part 1:** Wave 0 split at the migration boundary: migration M1-a and `rls_m1_bank/keys/variants/pools` are placed and green on `m1/integration`; the M1-b draft and the pgTAP generator are in `docs/progress/m1-wave0-drafts/`. Next chat: **M1 BUILD 1 part 2** (HANDOFF "Next step": M1-b…d with their pgTAP red first, contracts and the rest of §11.2, Opus reviews, full verify, draft PR for CI). Then CHAT 3 = BUILD 2 = Wave 1.
+- **Update 2026-10-22 night, M1 SPEC (wins over every line below it):** the live branch is now **`m1/integration`** (worktree `.claude/worktrees/m1-integration`, cut from `d1/integration` @ `1547fd0`). Wherever this file names `d1/integration` as the working branch, read `m1/integration`. **D1 is PAUSED, not closed (founder, 2026-10-22):** its remaining steps (staging re-run on the final tip, AT-D2 capture, D1 summary, CLOSE PR) stay on `d1/integration` and are copied into HANDOFF "Paused: D1"; nothing is committed to `d1/integration` or `main` meanwhile, and M1 merges to `main` only after the D1 CLOSE with the founder's go-ahead. M1 spec `specs/m1-test-authoring.md` revision 5; next: M1 BUILD in the order of its §11.4.
+- **Update 2026-10-22 21:10 IST, D1 REVIEW of the remainder:** `ceb0837..f226950` reviewed (Opus spec PASS WITH FIXES, Opus database/security APPROVE WITH FIXES); D1R-DB-1 (Medium, 3 integrity stages at once vs 128 MB) fixed test first in `1d36151` + `7c7ef4c` (Sonnet re-review CONFIRMED WITH NOTES); spec **revision 4p** (`d658b83`); `docs/reviews/D1.md` "Review of the remainder" (`a395c24`): AT-D1 PASS on `f226950`, AT-D17 within gate (30 s target → M5), DC-D8 FAIL vs Free, OPEN-8a founder gate. Next: the founder's AT-D2 capture and Workers Paid answer, a staging re-run on the final tip, then D1 CLOSE by PR with the founder's go-ahead. HANDOFF "Next step".
 - **Update 2026-10-22 20:45 IST, Chat E3 part 3:** e2e-staging (AT-D1) **green** on staging (dispatch 39797279887 on `f226950`, AT-D17 max 57.5 s) after three fixes (staging expect timeout, parallel e2e cleanup, jobs consumer runs 3 sessions side by side; Sonnet database review fixed). DC-D8 recorded: exceeds Workers Free (founder: "decide later"). **`cp/d1-10` = `f226950`**. Next chat: **D1 REVIEW of the remainder** (`ceb0837..f226950`, `docs/reviews/D1.md` staging half, full verify), then AT-D2 capture and D1 CLOSE by PR with the founder's go-ahead. HANDOFF "Next step".
 - **Update 2026-10-22 18:40 IST, M0a/M0b CLOSE:** **M0a and M0b are closed**: PR #6 → `main` `3667678` = `m0a-reviewed`, PR #13 → `main` `da5380d` = `m0b-reviewed` (Opus re-reviews PASS, H11 met, full verify green). `main` is protected by ruleset 25633431: **never push or commit to `main`**; it moves only by a CLOSE PR (AUTOPILOT §2, §6). `d1/integration` = `74ddc51` + handoff. Next chat: **E3 part 3** (e2e-staging expect timeout, re-dispatch, DC-D8, AT-D2, `cp/d1-10`), then D1 CLOSE by PR. HANDOFF "Next step"; founder items there (Dependabot PRs #7-#12, `e2e-local` back on the ruleset after D1).
 - **Update 2026-10-22 16:35 IST, Chat E3 part 2:** Hyperdrive live on staging: writer branch merged, ADR-031 amendment 1 + spec 4o, Opus security/database reviews fixed, full verify green, founder ops run done, ids committed; dispatch 39762460219 deploy-staging green, **e2e-staging red at steps 5-6** (candidate invite/OTP path); `staging-applied-39762460219` = `df85dd4`. **Repo is PUBLIC** (Actions billing). Next chats: E3 part 3 (fix e2e-staging, DC-D8, AT-D2, `cp/d1-10`) and, with the founder's go-ahead, M0a/M0b CLOSE. HANDOFF "Next step" and "M0a/M0b CLOSE".
@@ -84,11 +184,11 @@ with `--no-ff`, tag `m<X>-reviewed`.
 ## 3. Steps
 STEP 1 — Read CLAUDE.md and docs/AUTOPILOT.md in full. Then `git fetch trace` (if it hangs on credentials, as on
 2026-10-12: `git -c credential.helper= -c "credential.helper=!gh auth git-credential" fetch trace`) and read
-`git show d1/integration:docs/progress/HANDOFF.md` and the review reports it names. Since `d9bf35a` the SessionStart
+`git show m1/integration:docs/progress/HANDOFF.md` (since 2026-10-22 night; `d1/integration` only for a D1 chat) and the review reports it names. Since `d9bf35a` the SessionStart
 hook injects the handoff from the newest `*/integration` branch (older sessions injected a stale copy from `main`);
 the branch still wins over anything injected.
 
-STEP 2 — Get onto `d1/integration` without losing anyone's work
+STEP 2 — Get onto `m1/integration` (worktree `.claude/worktrees/m1-integration`; a D1 chat uses `d1/integration`) without losing anyone's work
 - `git worktree list ; git branch --show-current ; git status --porcelain`
 - If the tree is dirty: do not discard anything. Create `rescue/<YYYYMMDD-HHMM>` from HEAD, commit as wip
   there, and tell the founder (AUTOPILOT §6).
@@ -151,50 +251,78 @@ STEP 5 — Wrap-up, always (AUTOPILOT §6; the trace-handoff skill)
 
 ## 4. Paste prompt (the founder pastes this into a new session, a new Claude Code install or a new account)
 ```
-Resume the Trace autopilot from exactly where the last session stopped. You are probably a new Claude Code on a
-different account connected to this folder: the git repo is the only source of truth, and no earlier chat is
-needed or available. Do not trust your own memory; trust the repo.
+Resume the Trace autopilot on M1. The git repo is the only source of truth; trust it over memory, over any
+injected handoff text and over this prompt. This prompt works on any Claude Code account (Pro or Max) and any
+machine that has the repo.
 
 First run (the plain fetch can hang on credentials; use this form):
   git -c credential.helper= -c "credential.helper=!gh auth git-credential" fetch trace
-  git show d1/integration:docs/progress/RESUME-PROMPT.md
-(on a fresh clone use trace/d1/integration) and follow that file exactly, step by step (sections 1-3), then read
-CLAUDE.md, docs/AUTOPILOT.md, docs/progress/HANDOFF.md and the last 3 rows of docs/progress/LOG.md on d1/integration.
-d1/integration is checked out in the worktree .claude/worktrees/d1-integration: enter it with the EnterWorktree tool
-(path from `git worktree list`) as RESUME-PROMPT STEP 2 says; never `git switch` another worktree's branch.
-Ignore any handoff text injected at session start wherever it disagrees with branch d1/integration.
+  git show trace/m1/integration:docs/progress/RESUME-PROMPT.md
+and follow its §3 STEP 1-3: read CLAUDE.md and docs/AUTOPILOT.md in full, then docs/progress/HANDOFF.md and the last
+3 rows of docs/progress/LOG.md on trace/m1/integration. Get onto m1/integration without losing anyone's work:
+- If `git worktree list` shows .claude/worktrees/m1-integration, enter it with the EnterWorktree tool (path from
+  that list); never `git switch` a branch checked out in another worktree.
+- If it does not exist (new machine): `git worktree add .claude/worktrees/m1-integration m1/integration` (or, with
+  no local branch, `git worktree add -b m1/integration .claude/worktrees/m1-integration trace/m1/integration`),
+  enter it, then `pnpm install --frozen-lockfile`.
+- If the local branch is behind trace/m1/integration, fast-forward with `git merge --ff-only trace/m1/integration`
+  (never reset, never force). If the tree is dirty, do not discard anything: follow RESUME-PROMPT §3 STEP 2.
+- If docker's supabase_db_trace is down: `pnpm exec supabase start -x realtime,storage-api,imgproxy,mailpit,studio,
+  edge-runtime,logflare,vector,supavisor,postgres-meta` (write output to a file), then
+  `pnpm exec supabase migration up --local`.
+Report in 5 lines whether the repo matches HANDOFF "Verify first" (m1/integration tip = trace's, d1/integration and
+main tips unchanged, clean tree, pnpm -s verify:fast green, docker up). Stop if it does not match.
 
-Before changing anything, run HANDOFF "Verify first" and report in 5 lines whether the repo matches the handoff
-(tip commit, clean tree, verify:fast, the stream branch tip, PR TraceHiring/TraceHiring#4 CI). If it does not match,
-stop and tell me what differs.
+USAGE (founder, 2026-10-23 18:30 IST): work until the 5-hour window reaches 95% or this chat's work is done,
+whichever comes first; do not stop for the weekly limit or for context percentage (wrap up before an auto-compaction
+would lose state). Check get_usage at the start, after every agent result and before starting any agent. Pro: at
+most 2 agents at once, one Opus agent at a time, no new agent after 85% of the 5-hour window. Max: up to 4 writers
+and 6 read-only reviewers, no new agent after 90%. From 90% (Pro: 85%) do only lead work that ends in a commit; at
+95% stop and wrap up. Never leave a writer running at wrap-up without recording its branch and state in HANDOFF
+"In flight". Accounts may alternate: every session leaves trace resumable.
 
-We are on Claude Max: ONE CHAT = ONE BIG TASK (docs/progress/SESSION-PLAN.md, AUTOPILOT §6 first bullet). This chat's
-task is the one HANDOFF names under "Next chat" (Chat E2: the staging half of Chat E; spec specs/d1-demo-slice.md §7,
-revisions 4k-4l; scripts/ops/README.md "First staging deploy"). Founder gate part (a) is done and the 11 migrations are
-on staging. Do HANDOFF "Next step" in order: the MT-9 hosted allow-list (tests first, Opus security + database review),
-full verify, CI; re-dispatch from d1/integration with run_e2e=false, smoke; then ask me for part (b) (private key
-secret, staging-worker-secrets.mjs, the two smoke users); dispatch with E2E; e2e-staging green; DC-D8; record
-results; tag cp/d1-10. Do not ask me to delete anything else on staging. The task is done when cp/d1-10 is pushed;
-then wrap up and print the prompt for the next chat in SESSION-PLAN.md. Every reviewer brief says: read other
-revisions with git show / git diff only, never checkout. Founder gate part (a) is DONE (2026-10-20: Cloudflare token
-widened with R2 + Queues; CANDIDATE_TOKEN_KID, CANDIDATE_TOKEN_PUBLIC_JWK, API_STAGING_ORIGIN set; check them by name
-only), so staging dispatches from d1/integration are approved; ask me only for part (b), per HANDOFF and
-scripts/ops/README.md. Production stays forbidden. M0a and M0b are built and reviewed but NOT closed; merging into
-main needs my explicit go-ahead. This machine is short of RAM: run pnpm verify / verify:fast with
-npm_config_workspace_concurrency=1.
+D1 is PAUSED, not closed (founder, 2026-10-22): its remaining steps are in HANDOFF "Paused: D1" and belong to a D1
+chat, not this one. Never commit to d1/integration or main. M1 merges to main only after the D1 CLOSE and with the
+founder's go-ahead.
 
-Safety rules (never break these): never commit on or move main; never force-push; never delete or move branches,
-tags (cp/*) or worktrees (.claude/worktrees/agent-* hold earlier work); never rewrite pushed history; never deploy
-to production; never read .env* files or secret values (check GitHub secrets by name only); never re-enable
-.git/hooks/post-commit.disabled. Only the lead runs supabase start/stop, db reset, test db, gen types, pnpm verify
-and pnpm test:rls, and it warns running agents before a db reset. Stop to ask me only for the founder gates in
-docs/AUTOPILOT.md §3. The founder-queue walkthrough is finished (2026-10-15); ask me about a remaining
-FOUNDER-QUEUE item only when HANDOFF says it is due.
+THIS CHAT = HANDOFF "In flight" first, then HANDOFF "Next step" in order (as of 2026-10-31 22:05 IST: M1 CLOSE
+waits for the D1 CLOSE and the founder's go-ahead; M2 BUILD 2 = Wave 1 is DONE and merged on m2/integration (tip
+5977902; draft CI PR TraceHiring/TraceHiring#16, check its CI first); the next steps are DC-M2-5 (lead, local, with
+packages/pii-crypto) and M2 BUILD 3 (Wave 2): a read-only pre-flight agent for streams B2 (api), B3 (jobs), B6
+(candidate app), then the lead part it lists (tests first; owed items in the docs/build-notes.md rows dated
+2026-10-31), then writers B2, B3, B6 (all Opus), on m2/integration (worktree .claude/worktrees/m2-integration, enter
+it with EnterWorktree; on a new machine `git worktree add -b m2/integration .claude/worktrees/m2-integration
+trace/m2/integration`), per specs/m2-scheduling-invites.md §11.3-§11.4 and binding rows §1.8 R5-1…R5-66). Writers
+need their OWN worktree: launch each with Agent isolation "worktree"; never resume a writer with SendMessage after an
+error (a resumed agent loses its worktree): relaunch it fresh.
+M2 writers (later waves) use the common brief docs/progress/m1-writer-brief-common.md adapted to m2 (branches
+m2/<stream>) plus a self-contained stream brief, their own worktree (Agent isolation "worktree") and
+`git reset --hard <exact SHA>`; each stream gets Opus first reviews (spec, security, database), fixes test first, a
+confirming re-review, a merge with the lead mounts, test:rls, a full verify and Linux CI on a draft PR
+m2/integration → main (TraceHiring/TraceHiring#16, opened in Wave 0, never merged). M1 CI stays on PR #14 (TraceHiring/TraceHiring#14, draft).
 
-Stop when this chat's task is done, or context passes ~50%, or the 5-hour window passes 90% (no new agent after
-80%); then the STEP 5 wrap-up (trace-handoff: handoff, log, backup, gitleaks via the pre-push hook, push) and print
-the next chat's prompt. Work multi-agent: up to 3 writers and 3 read-only reviewers at once; each writer works in its
-own worktree reset to an exact SHA with strict directories; lead-only files are reviewed, placed and verified by the
-lead, and the lead re-runs verify:fast after every placement. Check usage after every agent result (log the weekly
-figure), and keep every quality gate (tests first, Opus reviews, full pnpm verify, Linux CI) before any merge.
+RULES (never break): CLAUDE.md rules 1-9; tests first; Opus first reviews, fixes test first, a confirming
+re-review, full pnpm verify (pnpm -r --workspace-concurrency=1 test plus vitest run --root scripts; this machine may
+be short of RAM; never run workspace tests while writers run) and Linux CI before any merge into m1/integration or
+m2/integration. If
+something touching rules 1-9 is ambiguous, do not guess: add a FOUNDER-QUEUE row, leave that part out, keep working
+on the rest. Founder gates (AUTOPILOT §3) go to FOUNDER-QUEUE; do not wait. No staging dispatch unless HANDOFF says
+the founder approved it. Never force-push; never move or delete branches, tags (cp/*, m*-reviewed,
+staging-applied-*) or worktrees; never rewrite pushed history; never deploy to production; never read .env* or
+secret values; never merge Dependabot PRs #7-#12; never re-enable .git/hooks/post-commit.disabled. Only the lead runs
+supabase start/stop, db reset, test:rls, gen types (scripts/db-types.mjs and test:rls RESET the local database:
+never while a writer runs db-tests) and pnpm verify. Commit at every green step (conventional commits, lowercase
+subject, body lines <= 100 chars, messages via git commit -F <uniquely named scratchpad file>, merges
+`chore: merge …`; one plain git command per shell call, the worktree guard refuses compound ones). Push
+m1/integration, m2/integration and every stream branch after each merge or green lead step, so any account can
+resume from trace.
+
+Wrap-up (trace-handoff skill, on m1/integration): commit everything (a partial step as `wip(...)` with
+.claude/allow-red and a note); overwrite HANDOFF.md (< 150 lines, keep its "Paused: D1" section, exact SHAs, every
+stream branch and its state, an "In flight" list, the exact next action); append a LOG row; update RESUME-PROMPT §1
+with a dated line; scripts/backup.sh; plain push of m1/integration, m2/integration, every stream branch with new
+commits, and tags
+(the pre-push hook runs the full-history gitleaks scan; it must pass). Do not start another session or a scheduled
+task. Last, print this §4 prompt exactly as it stands in docs/progress/RESUME-PROMPT.md on trace/m1/integration, for
+the founder to paste into any account.
 ```

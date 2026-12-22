@@ -43,6 +43,8 @@ export type EnvHoldsOnlyD1Bindings = Assert<
     | 'OTP'
     | 'PACKAGES'
     | 'EVIDENCE'
+    // M1 R5-10: item images, get/head only (check-boundaries rule 11).
+    | 'ITEM_MEDIA'
     | 'MIRROR_QUEUE'
     | 'API'
     | 'LINK_LIMITER'
@@ -80,6 +82,7 @@ const POOL_BINDINGS: Record<'top' | 'do', string[]> = {
   top: ['VERSION'],
   do: [
     'EVIDENCE',
+    'ITEM_MEDIA',
     'LINK_LIMITER',
     'MIRROR_QUEUE',
     'MIRROR_TRANSPORT',

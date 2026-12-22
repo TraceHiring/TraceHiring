@@ -29,7 +29,7 @@
 //    app (5173) and the recruiter app (5174), the ports the Workers' dev origins name.
 // 4. Waits for each /health or /version.json, checks that each session started its Workers, and
 //    runs Playwright (`e2e/`, E2E_LOCAL=1) against the stack.
-// 5. Always stops every process it started, drops the four login roles and removes the state
+// 5. Always stops every process it started, drops the six login roles and removes the state
 //    folder (with the generated files); writes the per-phase
 //    timings to e2e/test-results/dc-d9.json and the redacted process logs next to it. Fails when a
 //    step fails or the whole run takes longer than the 25-minute CI job limit.
@@ -121,6 +121,19 @@ export const USERS = Object.freeze(
       email: 'e2e-ui-recruiter@example.test',
       roles: 'recruiter',
       name: 'E2E UI recruiter',
+    },
+    // The M1 specs' own recruiters (each enrols its TOTP): AT-M1-01/30 and AT-M1-10.
+    {
+      key: 'M1_TEMPLATE',
+      email: 'e2e-template-recruiter@example.test',
+      roles: 'recruiter',
+      name: 'E2E template recruiter',
+    },
+    {
+      key: 'M1_IMPORT',
+      email: 'e2e-import-recruiter@example.test',
+      roles: 'recruiter',
+      name: 'E2E import recruiter',
     },
   ].map((u) => Object.freeze(u)),
 );
@@ -644,14 +657,24 @@ export async function main(options) {
       if (!local.ok) return local.problems;
 
       const ts = now();
-      for (const spec of specs) {
-        log(`${TOOL}: starting ${spec.name}`);
-        handles.push(start(spec, root));
+      // The api first and alone: two wrangler sessions opening the one --persist-to folder at the
+      // same moment can fail with SQLITE_BUSY (dispatch run 40328678565, attempt 1).
+      const [first, ...rest] = specs;
+      log(`${TOOL}: starting ${first.name}`);
+      handles.push(start(first, root));
+      const waits = [await waitReady(handles[0], first.ready, { fetch, now, sleep })];
+      if (waits[0] === '') {
+        for (const spec of rest) {
+          log(`${TOOL}: starting ${spec.name}`);
+          handles.push(start(spec, root));
+        }
+        waits.push(
+          ...(await Promise.all(
+            rest.map((spec, i) => waitReady(handles[i + 1], spec.ready, { fetch, now, sleep })),
+          )),
+        );
       }
-      const waits = await Promise.all(
-        specs.map((spec, i) => waitReady(handles[i], spec.ready, { fetch, now, sleep })),
-      );
-      specs.forEach((spec, i) => {
+      specs.slice(0, handles.length).forEach((spec, i) => {
         const out = handles[i].output();
         const missing = spec.names.filter((n) => !out.includes(n));
         if (waits[i] !== '') problems.push(waits[i], ...tail(out));

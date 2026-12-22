@@ -6,6 +6,7 @@
 // with scripts/ops/staging-worker-secrets.mjs on 2026-10-22); the local stack instead gets the
 // API_DB_URL secret on a loopback host (scripts/e2e-local.mjs). env.dev has no Hyperdrive binding.
 // The Supabase URL and publishable key are public vars (L-10); empty here, the deploy sets them.
+// M1 R5-13: producer of the AI drafting and member invite queues (trace-authoring-<env>, trace-admin-<env>).
 // Deploy order: services/api first (the edge service binding targets it).
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
@@ -68,6 +69,24 @@
         // PACKAGES is written at publish; EVIDENCE is read for media fetch (spec §4.2).
         { "binding": "PACKAGES", "bucket_name": "trace-packages-dev" },
         { "binding": "EVIDENCE", "bucket_name": "trace-evidence-dev" },
+        // M1 Wave 2 (§6.9): import images, content-addressed item-media/{org}/{sha256}.{ext}.
+        { "binding": "ITEM_MEDIA", "bucket_name": "trace-item-media-dev" },
+      ],
+      // M1 R5-13: the api enqueues AI drafting jobs and member invite jobs; workers/jobs consumes them.
+      "queues": {
+        "producers": [
+          { "binding": "AUTHORING_QUEUE", "queue": "trace-authoring-dev" },
+          { "binding": "ADMIN_QUEUE", "queue": "trace-admin-dev" },
+        ],
+      },
+      // M1 R5-56 g: the per-user library read limit (60 a minute, key = user id), shared by
+      // GET …/library/items and POST …/tests/from-template. One namespace per env.
+      "ratelimits": [
+        {
+          "name": "LIBRARY_LIMITER",
+          "namespace_id": "1201",
+          "simple": { "limit": 60, "period": 60 },
+        },
       ],
     },
     "staging": {
@@ -97,6 +116,21 @@
       "r2_buckets": [
         { "binding": "PACKAGES", "bucket_name": "trace-packages-staging" },
         { "binding": "EVIDENCE", "bucket_name": "trace-evidence-staging" },
+        // M1 Wave 2 (§6.9): import images, content-addressed item-media/{org}/{sha256}.{ext}.
+        { "binding": "ITEM_MEDIA", "bucket_name": "trace-item-media-staging" },
+      ],
+      "queues": {
+        "producers": [
+          { "binding": "AUTHORING_QUEUE", "queue": "trace-authoring-staging" },
+          { "binding": "ADMIN_QUEUE", "queue": "trace-admin-staging" },
+        ],
+      },
+      "ratelimits": [
+        {
+          "name": "LIBRARY_LIMITER",
+          "namespace_id": "1202",
+          "simple": { "limit": 60, "period": 60 },
+        },
       ],
       // Config trace-staging-api-login (scripts/lib/hyperdrive.mjs); the id is public and works only in this account.
       "hyperdrive": [{ "binding": "API_DB", "id": "1063006219694669b2a7417f307164fd" }],

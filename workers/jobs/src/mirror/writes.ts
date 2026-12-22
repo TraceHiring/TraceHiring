@@ -5,9 +5,15 @@
 // parameter: postgres.js would otherwise JSON-encode a string bound to an inferred jsonb parameter a second time).
 //
 // The invitation row is locked first (FOR UPDATE), as private.mirror_session does, so two connections mirroring the
-// same message serialise: the second waits, then (READ COMMITTED) finds the committed key and stops. Every insert is
-// ON CONFLICT DO NOTHING followed by a re-read, so a replay returns the same ids.
+// same message serialise: the second waits, then (READ COMMITTED) finds the committed key and stops. A replay therefore
+// never reaches these inserts: the key check under the invitation lock returns first, and the whole stage is one
+// transaction, so no row exists without its key. The D1 inserts keep ON CONFLICT DO NOTHING followed by a re-read as
+// defence in depth. Package v2 session_items are different: in Postgres the session_items guard (BEFORE INSERT) runs
+// before ON CONFLICT is resolved, so a replayed pool row of a full draw raises 42501 ("the section's draw is full")
+// rather than being skipped; a partial replay fails at the guard and nothing commits.
 import type { SqlTx } from '@trace/shared/jobs';
+import type { SessionItemInsert } from './draws.js';
+import type { LayoutItem, LayoutSection } from '../quality/layout.js';
 
 export const SQL = {
   lockInvitation:
@@ -18,6 +24,15 @@ export const SQL = {
   consent:
     'select 1 as one from public.consents where org_id = $1::uuid and id = $2::uuid and invitation_id = $3::uuid ' +
     'and ruleset_version_id = $4::uuid',
+  // Migration M1-i (spec m1 R5-62 b): the pinned version's layout, column-level grants only (no names, stems,
+  // options, keys or weights), bound to the job org. Sections in `position` order with their draw count; the items
+  // placed inline in a section of the version.
+  layoutSections:
+    'select id::text as id, draw_count::int as draw_count from public.sections ' +
+    'where org_id = $1::uuid and test_version_id = $2::uuid order by position',
+  layoutItems:
+    'select id::text as id, section_id::text as section_id from public.item_versions ' +
+    'where org_id = $1::uuid and test_version_id = $2::uuid and section_id is not null',
   insertSession:
     'insert into public.sessions (id, org_id, test_version_id, ruleset_version_id, invitation_id, consent_id, state, ' +
     'submit_kind, adult_confirmed_at_start, started_at, server_deadline_at, submitted_at, mirror_seq, receipt_ref) ' +
@@ -32,6 +47,20 @@ export const SQL = {
     'as x(item_version_id uuid, position int, served_at timestamptz) on conflict do nothing',
   items:
     'select id::text as id, item_version_id::text as item_version_id, position::int as position ' +
+    'from public.session_items where org_id = $1::uuid and session_id = $2::uuid',
+  // Package v2 (spec m1 R5-19, R5-39 a, R5-42): the section, variant, option order and draw seed hash are written; a
+  // drawn item never served has served_at null. One statement per session, so every row is inserted exactly once. A
+  // replay never gets here (the key check under the invitation lock returns first); ON CONFLICT DO NOTHING does not
+  // make a replay pass, since the guard refuses a pool row of a full draw (42501) before the conflict is seen.
+  insertItemsV2:
+    'insert into public.session_items (org_id, session_id, section_id, item_version_id, position, served_at, ' +
+    'item_variant_id, option_order, draw_seed_sha256) select $1::uuid, $2::uuid, x.section_id, x.item_version_id, ' +
+    'x.position, x.served_at, x.item_variant_id, x.option_order, x.draw_seed_sha256 ' +
+    'from jsonb_to_recordset($3::text::jsonb) as x(section_id uuid, item_version_id uuid, position int, ' +
+    'served_at timestamptz, item_variant_id uuid, option_order jsonb, draw_seed_sha256 text) on conflict do nothing',
+  itemsV2:
+    'select id::text as id, item_version_id::text as item_version_id, section_id::text as section_id, ' +
+    'position::int as position, (served_at is not null) as served ' +
     'from public.session_items where org_id = $1::uuid and session_id = $2::uuid',
   insertResponses:
     'insert into public.responses (org_id, session_id, session_item_id, answer_kind, final_text, final_choice, ' +
@@ -107,6 +136,26 @@ export const consentExists = async (
 ): Promise<boolean> =>
   (await tx.query(SQL.consent, [orgId, consentId, invitationId, rulesetVersionId])).length > 0;
 
+/** The pinned version's layout (M1-i reads): sections in `position` order, and the inline item placements. */
+export const loadLayout = async (
+  tx: SqlTx,
+  orgId: string,
+  testVersionId: string,
+): Promise<{ sections: LayoutSection[]; inline: LayoutItem[] }> => {
+  const sections = await tx.query<{ id: string; draw_count: number | null }>(SQL.layoutSections, [
+    orgId,
+    testVersionId,
+  ]);
+  const inline = await tx.query<{ id: string; section_id: string }>(SQL.layoutItems, [
+    orgId,
+    testVersionId,
+  ]);
+  return {
+    sections: sections.map((r) => ({ id: r.id, drawCount: r.draw_count })),
+    inline: inline.map((r) => ({ itemVersionId: r.id, sectionId: r.section_id })),
+  };
+};
+
 /** Inserts the session (once) and checks the stored row is this invitation's. */
 export const upsertSession = async (tx: SqlTx, orgId: string, s: SessionInsert): Promise<void> => {
   await tx.query(SQL.insertSession, [
@@ -152,6 +201,44 @@ export const upsertItems = async (
   for (const s of served)
     if (!byItem.has(s.item_version_id)) throw new Error('mirror_items_not_stored');
   return byItem;
+};
+
+/**
+ * Package v2: inserts the session's rows (once) and returns session_item ids by item version id. The stored rows
+ * must be exactly the ones built from the message (same section, position and served state), else nothing commits.
+ * It runs only for a session without its mirror key (checked first, under the invitation lock), so it never re-reads
+ * rows of an earlier delivery: a partial replay is refused by the guard (42501), never compared here.
+ */
+export const upsertItemsV2 = async (
+  tx: SqlTx,
+  orgId: string,
+  sessionId: string,
+  rows: readonly SessionItemInsert[],
+): Promise<Map<string, string>> => {
+  if (rows.length > 0) {
+    await tx.query(SQL.insertItemsV2, [orgId, sessionId, JSON.stringify(rows)]);
+  }
+  const stored = await tx.query<{
+    id: string;
+    item_version_id: string;
+    section_id: string;
+    position: number;
+    served: boolean;
+  }>(SQL.itemsV2, [orgId, sessionId]);
+  const byItem = new Map(stored.map((r) => [r.item_version_id, r]));
+  if (stored.length !== rows.length) throw new Error('mirror_items_mismatch');
+  for (const row of rows) {
+    const s = byItem.get(row.item_version_id);
+    if (s === undefined) throw new Error('mirror_items_not_stored');
+    if (
+      s.section_id !== row.section_id ||
+      s.position !== row.position ||
+      s.served !== (row.served_at !== null)
+    ) {
+      throw new Error('mirror_items_mismatch');
+    }
+  }
+  return new Map(stored.map((r) => [r.item_version_id, r.id]));
 };
 
 export const insertResponses = async (

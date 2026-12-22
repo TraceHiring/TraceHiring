@@ -5,7 +5,33 @@ export type Database = {
   
   "public": {
           Tables: {
-            "assignments": {
+            "ai_draft_jobs": {
+                  Row: {
+                    "completed_at": string | null,"count": number,"created_at": string,"difficulty": number,"drafts_created": number,"drafts_discarded": number,"error_code": string | null,"format": Database["public"]['Enums']["section_format"],"id": string,"model_id": string,"org_id": string,"prompt_version": string,"provider": string,"requested_by": string | null,"skill_key": string,"status": string,"topic_sha256": string,"workspace_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "completed_at"?: string | null,"count": number,"created_at"?: string,"difficulty": number,"drafts_created"?: number,"drafts_discarded"?: number,"error_code"?: string | null,"format": Database["public"]['Enums']["section_format"],"id"?: string,"model_id": string,"org_id": string,"prompt_version": string,"provider": string,"requested_by"?: string | null,"skill_key": string,"status"?: string,"topic_sha256": string,"workspace_id": string
+                  }
+                  Update: {
+                    "completed_at"?: string | null,"count"?: number,"created_at"?: string,"difficulty"?: number,"drafts_created"?: number,"drafts_discarded"?: number,"error_code"?: string | null,"format"?: Database["public"]['Enums']["section_format"],"id"?: string,"model_id"?: string,"org_id"?: string,"prompt_version"?: string,"provider"?: string,"requested_by"?: string | null,"skill_key"?: string,"status"?: string,"topic_sha256"?: string,"workspace_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "ai_draft_jobs_org_id_fkey"
+      columns: ["org_id"]
+isOneToOne: false
+      referencedRelation: "orgs"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "ai_draft_jobs_org_id_workspace_id_fkey"
+      columns: ["org_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "workspaces"
+      referencedColumns: ["org_id","id"]
+    }
+                  ]
+                },"assignments": {
                   Row: {
                     "as_role": Database["public"]['Enums']["org_role"],"created_at": string,"created_by": string | null,"id": string,"membership_id": string,"org_id": string,"scope": string,"test_id": string,"workspace_id": string
                   }
@@ -357,6 +383,64 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"import_jobs": {
+                  Row: {
+                    "completed_at": string | null,"created_at": string,"created_by": string | null,"error_code": string | null,"id": string,"images_ok": number,"org_id": string,"rows_error": number,"rows_ok": number,"rows_total": number,"source_kind": string,"status": string,"template_version": string,"workspace_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "completed_at"?: string | null,"created_at"?: string,"created_by"?: string | null,"error_code"?: string | null,"id"?: string,"images_ok"?: number,"org_id": string,"rows_error"?: number,"rows_ok"?: number,"rows_total"?: number,"source_kind": string,"status"?: string,"template_version": string,"workspace_id": string
+                  }
+                  Update: {
+                    "completed_at"?: string | null,"created_at"?: string,"created_by"?: string | null,"error_code"?: string | null,"id"?: string,"images_ok"?: number,"org_id"?: string,"rows_error"?: number,"rows_ok"?: number,"rows_total"?: number,"source_kind"?: string,"status"?: string,"template_version"?: string,"workspace_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "import_jobs_org_id_fkey"
+      columns: ["org_id"]
+isOneToOne: false
+      referencedRelation: "orgs"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "import_jobs_org_id_workspace_id_fkey"
+      columns: ["org_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "workspaces"
+      referencedColumns: ["org_id","id"]
+    }
+                  ]
+                },"import_row_errors": {
+                  Row: {
+                    "created_at": string,"error_code": string,"field": string,"import_job_id": string,"org_id": string,"row_no": number,"workspace_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"error_code": string,"field": string,"import_job_id": string,"org_id": string,"row_no": number,"workspace_id": string
+                  }
+                  Update: {
+                    "created_at"?: string,"error_code"?: string,"field"?: string,"import_job_id"?: string,"org_id"?: string,"row_no"?: number,"workspace_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "import_row_errors_org_id_fkey"
+      columns: ["org_id"]
+isOneToOne: false
+      referencedRelation: "orgs"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "import_row_errors_org_id_import_job_id_workspace_id_fkey"
+      columns: ["org_id","import_job_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "import_jobs"
+      referencedColumns: ["org_id","id","workspace_id"]
+    },{
+      foreignKeyName: "import_row_errors_org_id_workspace_id_fkey"
+      columns: ["org_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "workspaces"
+      referencedColumns: ["org_id","id"]
+    }
+                  ]
                 },"integrity_cards": {
                   Row: {
                     "band": string,"band_rule_version_id": string,"computed_at": string,"coverage_floor_permille": number,"coverage_permille": number,"engine_version": string,"evidence_strength": number,"id": string,"integrity_result_id": string,"org_id": string,"photo_missing": boolean,"review_state": string,"rule_table_version": string,"ruleset_version_id": string,"session_id": string,"test_id": string,"workspace_id": string
@@ -399,6 +483,46 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "workspaces"
       referencedColumns: ["org_id","id"]
+    }
+                  ]
+                },"integrity_presets": {
+                  Row: {
+                    "catalog_version": string,"org_id": string,"preset_key": string,"preset_values": NonNullable<Json>,"version": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "catalog_version": string,"org_id": string,"preset_key": string,"preset_values": NonNullable<Json>,"version": number
+                  }
+                  Update: {
+                    "catalog_version"?: string,"org_id"?: string,"preset_key"?: string,"preset_values"?: NonNullable<Json>,"version"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "integrity_presets_org_id_fkey"
+      columns: ["org_id"]
+isOneToOne: false
+      referencedRelation: "orgs"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"integrity_setting_defs": {
+                  Row: {
+                    "allowed_values": (string)[],"always_locked": boolean,"available_from": string,"catalog_version": string,"default_value": string,"maps_to_signals": (string)[],"org_id": string,"setting_key": string,"value_kind": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "allowed_values": (string)[],"always_locked": boolean,"available_from": string,"catalog_version": string,"default_value": string,"maps_to_signals"?: (string)[],"org_id": string,"setting_key": string,"value_kind": string
+                  }
+                  Update: {
+                    "allowed_values"?: (string)[],"always_locked"?: boolean,"available_from"?: string,"catalog_version"?: string,"default_value"?: string,"maps_to_signals"?: (string)[],"org_id"?: string,"setting_key"?: string,"value_kind"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "integrity_setting_defs_org_id_fkey"
+      columns: ["org_id"]
+isOneToOne: false
+      referencedRelation: "orgs"
+      referencedColumns: ["id"]
     }
                   ]
                 },"integrity_timeline_entries": {
@@ -479,14 +603,14 @@ isOneToOne: false
                   ]
                 },"item_answer_keys": {
                   Row: {
-                    "created_at": string,"created_by": string | null,"format": Database["public"]['Enums']["section_format"],"item_version_id": string,"key": NonNullable<Json>,"org_id": string,"test_id": string,"workspace_id": string
+                    "created_at": string,"created_by": string | null,"format": Database["public"]['Enums']["section_format"],"item_version_id": string,"key": NonNullable<Json>,"library_sourced": boolean,"org_id": string,"test_id": string | null,"workspace_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "created_at"?: string,"created_by"?: string | null,"format"?: Database["public"]['Enums']["section_format"],"item_version_id": string,"key": NonNullable<Json>,"org_id": string,"test_id": string,"workspace_id": string
+                    "created_at"?: string,"created_by"?: string | null,"format"?: Database["public"]['Enums']["section_format"],"item_version_id": string,"key": NonNullable<Json>,"library_sourced"?: boolean,"org_id": string,"test_id"?: string | null,"workspace_id": string
                   }
                   Update: {
-                    "created_at"?: string,"created_by"?: string | null,"format"?: Database["public"]['Enums']["section_format"],"item_version_id"?: string,"key"?: NonNullable<Json>,"org_id"?: string,"test_id"?: string,"workspace_id"?: string
+                    "created_at"?: string,"created_by"?: string | null,"format"?: Database["public"]['Enums']["section_format"],"item_version_id"?: string,"key"?: NonNullable<Json>,"library_sourced"?: boolean,"org_id"?: string,"test_id"?: string | null,"workspace_id"?: string
                   }
                   Relationships: [
                     {
@@ -515,19 +639,127 @@ isOneToOne: false
       referencedColumns: ["org_id","id"]
     }
                   ]
-                },"item_versions": {
+                },"item_exposure_events": {
                   Row: {
-                    "content_sha256": string,"created_at": string,"created_by": string | null,"format": Database["public"]['Enums']["section_format"],"id": string,"item_id": string,"options": Json | null,"org_id": string,"origin": string,"position": number,"rubric_version_id": string | null,"section_id": string,"stem": string,"test_id": string,"test_version_id": string,"version_no": number,"workspace_id": string
+                    "id": string,"item_id": string,"org_id": string,"served_at": string,"session_item_id": string,"source_item_id": string | null,"workspace_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "content_sha256": string,"created_at"?: string,"created_by"?: string | null,"format": Database["public"]['Enums']["section_format"],"id"?: string,"item_id"?: string,"options"?: Json | null,"org_id": string,"origin"?: string,"position": number,"rubric_version_id"?: string | null,"section_id": string,"stem": string,"test_id": string,"test_version_id": string,"version_no"?: number,"workspace_id": string
+                    "id"?: string,"item_id": string,"org_id": string,"served_at": string,"session_item_id": string,"source_item_id"?: string | null,"workspace_id": string
                   }
                   Update: {
-                    "content_sha256"?: string,"created_at"?: string,"created_by"?: string | null,"format"?: Database["public"]['Enums']["section_format"],"id"?: string,"item_id"?: string,"options"?: Json | null,"org_id"?: string,"origin"?: string,"position"?: number,"rubric_version_id"?: string | null,"section_id"?: string,"stem"?: string,"test_id"?: string,"test_version_id"?: string,"version_no"?: number,"workspace_id"?: string
+                    "id"?: string,"item_id"?: string,"org_id"?: string,"served_at"?: string,"session_item_id"?: string,"source_item_id"?: string | null,"workspace_id"?: string
                   }
                   Relationships: [
                     {
+      foreignKeyName: "item_exposure_events_org_id_fkey"
+      columns: ["org_id"]
+isOneToOne: false
+      referencedRelation: "orgs"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "item_exposure_events_org_id_session_item_id_fkey"
+      columns: ["org_id","session_item_id"]
+isOneToOne: false
+      referencedRelation: "session_items"
+      referencedColumns: ["org_id","id"]
+    },{
+      foreignKeyName: "item_exposure_events_org_id_workspace_id_fkey"
+      columns: ["org_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "workspaces"
+      referencedColumns: ["org_id","id"]
+    }
+                  ]
+                },"item_variant_keys": {
+                  Row: {
+                    "created_at": string,"created_by": string | null,"item_variant_id": string,"key": NonNullable<Json>,"library_sourced": boolean,"org_id": string,"workspace_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"created_by"?: string | null,"item_variant_id": string,"key": NonNullable<Json>,"library_sourced"?: boolean,"org_id": string,"workspace_id": string
+                  }
+                  Update: {
+                    "created_at"?: string,"created_by"?: string | null,"item_variant_id"?: string,"key"?: NonNullable<Json>,"library_sourced"?: boolean,"org_id"?: string,"workspace_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "item_variant_keys_org_id_fkey"
+      columns: ["org_id"]
+isOneToOne: false
+      referencedRelation: "orgs"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "item_variant_keys_org_id_item_variant_id_fkey"
+      columns: ["org_id","item_variant_id"]
+isOneToOne: true
+      referencedRelation: "item_variants"
+      referencedColumns: ["org_id","id"]
+    },{
+      foreignKeyName: "item_variant_keys_org_id_workspace_id_fkey"
+      columns: ["org_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "workspaces"
+      referencedColumns: ["org_id","id"]
+    }
+                  ]
+                },"item_variants": {
+                  Row: {
+                    "content_sha256": string,"difficulty": number,"id": string,"item_version_id": string,"options": NonNullable<Json>,"org_id": string,"params": NonNullable<Json>,"stem": string,"variant_no": number,"workspace_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "content_sha256": string,"difficulty": number,"id"?: string,"item_version_id": string,"options": NonNullable<Json>,"org_id": string,"params": NonNullable<Json>,"stem": string,"variant_no": number,"workspace_id": string
+                  }
+                  Update: {
+                    "content_sha256"?: string,"difficulty"?: number,"id"?: string,"item_version_id"?: string,"options"?: NonNullable<Json>,"org_id"?: string,"params"?: NonNullable<Json>,"stem"?: string,"variant_no"?: number,"workspace_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "item_variants_org_id_fkey"
+      columns: ["org_id"]
+isOneToOne: false
+      referencedRelation: "orgs"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "item_variants_org_id_item_version_id_workspace_id_fkey"
+      columns: ["org_id","item_version_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "item_versions"
+      referencedColumns: ["org_id","id","workspace_id"]
+    },{
+      foreignKeyName: "item_variants_org_id_workspace_id_fkey"
+      columns: ["org_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "workspaces"
+      referencedColumns: ["org_id","id"]
+    }
+                  ]
+                },"item_versions": {
+                  Row: {
+                    "ai_draft_job_id": string | null,"approved_at": string | null,"approved_by": string | null,"content_sha256": string,"created_at": string,"created_by": string | null,"difficulty": number | null,"format": Database["public"]['Enums']["section_format"],"id": string,"import_job_id": string | null,"import_row_no": number | null,"is_parameterised": boolean,"item_id": string,"key_reviewed_by": string | null,"language": string,"media": Json | null,"options": Json | null,"org_id": string,"origin": string,"param_spec": Json | null,"position": number | null,"reviewed_by": string | null,"rubric_version_id": string | null,"section_id": string | null,"skill_key": string | null,"source_item_version_id": string | null,"status": Database["public"]['Enums']["item_status"],"stem": string,"test_id": string | null,"test_version_id": string | null,"version_no": number,"workspace_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "ai_draft_job_id"?: string | null,"approved_at"?: string | null,"approved_by"?: string | null,"content_sha256": string,"created_at"?: string,"created_by"?: string | null,"difficulty"?: number | null,"format": Database["public"]['Enums']["section_format"],"id"?: string,"import_job_id"?: string | null,"import_row_no"?: number | null,"is_parameterised"?: boolean,"item_id"?: string,"key_reviewed_by"?: string | null,"language"?: string,"media"?: Json | null,"options"?: Json | null,"org_id": string,"origin"?: string,"param_spec"?: Json | null,"position"?: number | null,"reviewed_by"?: string | null,"rubric_version_id"?: string | null,"section_id"?: string | null,"skill_key"?: string | null,"source_item_version_id"?: string | null,"status"?: Database["public"]['Enums']["item_status"],"stem": string,"test_id"?: string | null,"test_version_id"?: string | null,"version_no"?: number,"workspace_id": string
+                  }
+                  Update: {
+                    "ai_draft_job_id"?: string | null,"approved_at"?: string | null,"approved_by"?: string | null,"content_sha256"?: string,"created_at"?: string,"created_by"?: string | null,"difficulty"?: number | null,"format"?: Database["public"]['Enums']["section_format"],"id"?: string,"import_job_id"?: string | null,"import_row_no"?: number | null,"is_parameterised"?: boolean,"item_id"?: string,"key_reviewed_by"?: string | null,"language"?: string,"media"?: Json | null,"options"?: Json | null,"org_id"?: string,"origin"?: string,"param_spec"?: Json | null,"position"?: number | null,"reviewed_by"?: string | null,"rubric_version_id"?: string | null,"section_id"?: string | null,"skill_key"?: string | null,"source_item_version_id"?: string | null,"status"?: Database["public"]['Enums']["item_status"],"stem"?: string,"test_id"?: string | null,"test_version_id"?: string | null,"version_no"?: number,"workspace_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "item_versions_ai_draft_job_fk"
+      columns: ["org_id","ai_draft_job_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "ai_draft_jobs"
+      referencedColumns: ["org_id","id","workspace_id"]
+    },{
+      foreignKeyName: "item_versions_import_job_fk"
+      columns: ["org_id","import_job_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "import_jobs"
+      referencedColumns: ["org_id","id","workspace_id"]
+    },{
       foreignKeyName: "item_versions_org_id_fkey"
       columns: ["org_id"]
 isOneToOne: false
@@ -559,6 +791,84 @@ isOneToOne: false
       referencedColumns: ["org_id","id"]
     },{
       foreignKeyName: "item_versions_org_id_workspace_id_fkey"
+      columns: ["org_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "workspaces"
+      referencedColumns: ["org_id","id"]
+    }
+                  ]
+                },"items": {
+                  Row: {
+                    "archived_at": string | null,"created_at": string,"created_by": string | null,"format": Database["public"]['Enums']["section_format"],"id": string,"org_id": string,"skill_key": string,"workspace_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "archived_at"?: string | null,"created_at"?: string,"created_by"?: string | null,"format": Database["public"]['Enums']["section_format"],"id"?: string,"org_id": string,"skill_key": string,"workspace_id": string
+                  }
+                  Update: {
+                    "archived_at"?: string | null,"created_at"?: string,"created_by"?: string | null,"format"?: Database["public"]['Enums']["section_format"],"id"?: string,"org_id"?: string,"skill_key"?: string,"workspace_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "items_org_id_fkey"
+      columns: ["org_id"]
+isOneToOne: false
+      referencedRelation: "orgs"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "items_org_id_workspace_id_fkey"
+      columns: ["org_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "workspaces"
+      referencedColumns: ["org_id","id"]
+    }
+                  ]
+                },"jobs": {
+                  Row: {
+                    "archived_at": string | null,"created_at": string,"created_by": string | null,"id": string,"jd_sha256": string | null,"org_id": string,"role_template_version_id": string | null,"template_match_permille": number | null,"title": string,"workspace_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "archived_at"?: string | null,"created_at"?: string,"created_by"?: string | null,"id"?: string,"jd_sha256"?: string | null,"org_id": string,"role_template_version_id"?: string | null,"template_match_permille"?: number | null,"title": string,"workspace_id": string
+                  }
+                  Update: {
+                    "archived_at"?: string | null,"created_at"?: string,"created_by"?: string | null,"id"?: string,"jd_sha256"?: string | null,"org_id"?: string,"role_template_version_id"?: string | null,"template_match_permille"?: number | null,"title"?: string,"workspace_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "jobs_org_id_fkey"
+      columns: ["org_id"]
+isOneToOne: false
+      referencedRelation: "orgs"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "jobs_org_id_workspace_id_fkey"
+      columns: ["org_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "workspaces"
+      referencedColumns: ["org_id","id"]
+    }
+                  ]
+                },"library_copy_requests": {
+                  Row: {
+                    "created_at": string,"id": string,"library_item_version_ids": (string)[],"org_id": string,"requested_by": string | null,"result_item_version_ids": (string)[] | null,"workspace_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"id"?: string,"library_item_version_ids": (string)[],"org_id": string,"requested_by"?: string | null,"result_item_version_ids"?: (string)[] | null,"workspace_id": string
+                  }
+                  Update: {
+                    "created_at"?: string,"id"?: string,"library_item_version_ids"?: (string)[],"org_id"?: string,"requested_by"?: string | null,"result_item_version_ids"?: (string)[] | null,"workspace_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "library_copy_requests_org_id_fkey"
+      columns: ["org_id"]
+isOneToOne: false
+      referencedRelation: "orgs"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "library_copy_requests_org_id_workspace_id_fkey"
       columns: ["org_id","workspace_id"]
 isOneToOne: false
       referencedRelation: "workspaces"
@@ -597,6 +907,38 @@ isOneToOne: false
       referencedColumns: ["org_id","id"]
     },{
       foreignKeyName: "media_objects_org_id_workspace_id_fkey"
+      columns: ["org_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "workspaces"
+      referencedColumns: ["org_id","id"]
+    }
+                  ]
+                },"member_invites": {
+                  Row: {
+                    "created_at": string,"email_hmac": string,"id": string,"invited_by": string | null,"membership_id": string | null,"org_id": string,"roles": (Database["public"]['Enums']["org_role"])[],"status": string,"workspace_id": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"email_hmac": string,"id"?: string,"invited_by"?: string | null,"membership_id"?: string | null,"org_id": string,"roles": (Database["public"]['Enums']["org_role"])[],"status"?: string,"workspace_id"?: string | null
+                  }
+                  Update: {
+                    "created_at"?: string,"email_hmac"?: string,"id"?: string,"invited_by"?: string | null,"membership_id"?: string | null,"org_id"?: string,"roles"?: (Database["public"]['Enums']["org_role"])[],"status"?: string,"workspace_id"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "member_invites_org_id_fkey"
+      columns: ["org_id"]
+isOneToOne: false
+      referencedRelation: "orgs"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "member_invites_org_id_membership_id_fkey"
+      columns: ["org_id","membership_id"]
+isOneToOne: false
+      referencedRelation: "memberships"
+      referencedColumns: ["org_id","id"]
+    },{
+      foreignKeyName: "member_invites_org_id_workspace_id_fkey"
       columns: ["org_id","workspace_id"]
 isOneToOne: false
       referencedRelation: "workspaces"
@@ -655,6 +997,26 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"org_integrity_locks": {
+                  Row: {
+                    "id": string,"locked_at": string,"locked_by": string | null,"locked_value": string,"org_id": string,"setting_key": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "id"?: string,"locked_at"?: string,"locked_by"?: string | null,"locked_value": string,"org_id": string,"setting_key": string
+                  }
+                  Update: {
+                    "id"?: string,"locked_at"?: string,"locked_by"?: string | null,"locked_value"?: string,"org_id"?: string,"setting_key"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "org_integrity_locks_org_id_fkey"
+      columns: ["org_id"]
+isOneToOne: false
+      referencedRelation: "orgs"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"orgs": {
                   Row: {
                     "created_at": string,"data_residency": Database["public"]['Enums']["data_residency"],"id": string,"kind": Database["public"]['Enums']["org_kind"],"name": string,"org_id": string,"slug": string,"status": Database["public"]['Enums']["org_status"]
@@ -687,6 +1049,64 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "orgs"
       referencedColumns: ["id"]
+    }
+                  ]
+                },"pool_items": {
+                  Row: {
+                    "added_at": string,"added_by": string | null,"item_version_id": string,"org_id": string,"pool_id": string,"workspace_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "added_at"?: string,"added_by"?: string | null,"item_version_id": string,"org_id": string,"pool_id": string,"workspace_id": string
+                  }
+                  Update: {
+                    "added_at"?: string,"added_by"?: string | null,"item_version_id"?: string,"org_id"?: string,"pool_id"?: string,"workspace_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "pool_items_org_id_fkey"
+      columns: ["org_id"]
+isOneToOne: false
+      referencedRelation: "orgs"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "pool_items_org_id_item_version_id_workspace_id_fkey"
+      columns: ["org_id","item_version_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "item_versions"
+      referencedColumns: ["org_id","id","workspace_id"]
+    },{
+      foreignKeyName: "pool_items_org_id_pool_id_workspace_id_fkey"
+      columns: ["org_id","pool_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "pools"
+      referencedColumns: ["org_id","id","workspace_id"]
+    }
+                  ]
+                },"pools": {
+                  Row: {
+                    "created_at": string,"created_by": string | null,"format": Database["public"]['Enums']["section_format"],"id": string,"name": string,"org_id": string,"skill_key": string | null,"status": string,"workspace_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"created_by"?: string | null,"format": Database["public"]['Enums']["section_format"],"id"?: string,"name": string,"org_id": string,"skill_key"?: string | null,"status"?: string,"workspace_id": string
+                  }
+                  Update: {
+                    "created_at"?: string,"created_by"?: string | null,"format"?: Database["public"]['Enums']["section_format"],"id"?: string,"name"?: string,"org_id"?: string,"skill_key"?: string | null,"status"?: string,"workspace_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "pools_org_id_fkey"
+      columns: ["org_id"]
+isOneToOne: false
+      referencedRelation: "orgs"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "pools_org_id_workspace_id_fkey"
+      columns: ["org_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "workspaces"
+      referencedColumns: ["org_id","id"]
     }
                   ]
                 },"quality_cards": {
@@ -809,6 +1229,26 @@ isOneToOne: false
       referencedColumns: ["org_id","id","session_id"]
     }
                   ]
+                },"role_templates": {
+                  Row: {
+                    "blueprint": NonNullable<Json>,"created_at": string,"created_by": string | null,"id": string,"keywords": (string)[],"name": string,"org_id": string,"preset_key": string,"published_at": string | null,"status": string,"template_key": string,"version": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "blueprint": NonNullable<Json>,"created_at"?: string,"created_by"?: string | null,"id"?: string,"keywords": (string)[],"name": string,"org_id": string,"preset_key": string,"published_at"?: string | null,"status"?: string,"template_key": string,"version": number
+                  }
+                  Update: {
+                    "blueprint"?: NonNullable<Json>,"created_at"?: string,"created_by"?: string | null,"id"?: string,"keywords"?: (string)[],"name"?: string,"org_id"?: string,"preset_key"?: string,"published_at"?: string | null,"status"?: string,"template_key"?: string,"version"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "role_templates_org_id_fkey"
+      columns: ["org_id"]
+isOneToOne: false
+      referencedRelation: "orgs"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"rubric_versions": {
                   Row: {
                     "content_sha256": string,"created_at": string,"created_by": string | null,"criteria": NonNullable<Json>,"id": string,"org_id": string,"rubric_key": string,"version_no": number
@@ -831,14 +1271,14 @@ isOneToOne: false
                   ]
                 },"ruleset_versions": {
                   Row: {
-                    "band_rule_version_id": string | null,"content_sha256": string | null,"id": string,"org_id": string,"published_at": string | null,"signal_settings": NonNullable<Json>,"test_id": string,"version_no": number,"workspace_id": string
+                    "band_rule_version_id": string | null,"catalog_version": string | null,"content_sha256": string | null,"id": string,"org_id": string,"preset_key": string | null,"preset_version": number | null,"published_at": string | null,"settings": Json | null,"signal_settings": NonNullable<Json>,"test_id": string,"version_no": number,"workspace_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "band_rule_version_id"?: string | null,"content_sha256"?: string | null,"id"?: string,"org_id": string,"published_at"?: string | null,"signal_settings": NonNullable<Json>,"test_id": string,"version_no": number,"workspace_id": string
+                    "band_rule_version_id"?: string | null,"catalog_version"?: string | null,"content_sha256"?: string | null,"id"?: string,"org_id": string,"preset_key"?: string | null,"preset_version"?: number | null,"published_at"?: string | null,"settings"?: Json | null,"signal_settings": NonNullable<Json>,"test_id": string,"version_no": number,"workspace_id": string
                   }
                   Update: {
-                    "band_rule_version_id"?: string | null,"content_sha256"?: string | null,"id"?: string,"org_id"?: string,"published_at"?: string | null,"signal_settings"?: NonNullable<Json>,"test_id"?: string,"version_no"?: number,"workspace_id"?: string
+                    "band_rule_version_id"?: string | null,"catalog_version"?: string | null,"content_sha256"?: string | null,"id"?: string,"org_id"?: string,"preset_key"?: string | null,"preset_version"?: number | null,"published_at"?: string | null,"settings"?: Json | null,"signal_settings"?: NonNullable<Json>,"test_id"?: string,"version_no"?: number,"workspace_id"?: string
                   }
                   Relationships: [
                     {
@@ -861,16 +1301,66 @@ isOneToOne: false
       referencedColumns: ["org_id","id"]
     }
                   ]
-                },"sections": {
+                },"section_pool_snapshot": {
                   Row: {
-                    "created_at": string,"format": Database["public"]['Enums']["section_format"],"id": string,"name": string,"org_id": string,"position": number,"test_id": string,"test_version_id": string,"time_limit_seconds": number | null,"weight": number,"workspace_id": string
+                    "exposure_at_publish": number,"item_version_id": string,"org_id": string,"section_id": string,"test_id": string,"test_version_id": string,"workspace_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "created_at"?: string,"format": Database["public"]['Enums']["section_format"],"id"?: string,"name": string,"org_id": string,"position": number,"test_id": string,"test_version_id": string,"time_limit_seconds"?: number | null,"weight": number,"workspace_id": string
+                    "exposure_at_publish": number,"item_version_id": string,"org_id": string,"section_id": string,"test_id": string,"test_version_id": string,"workspace_id": string
                   }
                   Update: {
-                    "created_at"?: string,"format"?: Database["public"]['Enums']["section_format"],"id"?: string,"name"?: string,"org_id"?: string,"position"?: number,"test_id"?: string,"test_version_id"?: string,"time_limit_seconds"?: number | null,"weight"?: number,"workspace_id"?: string
+                    "exposure_at_publish"?: number,"item_version_id"?: string,"org_id"?: string,"section_id"?: string,"test_id"?: string,"test_version_id"?: string,"workspace_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "section_pool_snapshot_org_id_fkey"
+      columns: ["org_id"]
+isOneToOne: false
+      referencedRelation: "orgs"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "section_pool_snapshot_org_id_item_version_id_fkey"
+      columns: ["org_id","item_version_id"]
+isOneToOne: false
+      referencedRelation: "item_versions"
+      referencedColumns: ["org_id","id"]
+    },{
+      foreignKeyName: "section_pool_snapshot_org_id_section_id_fkey"
+      columns: ["org_id","section_id"]
+isOneToOne: false
+      referencedRelation: "sections"
+      referencedColumns: ["org_id","id"]
+    },{
+      foreignKeyName: "section_pool_snapshot_org_id_test_id_fkey"
+      columns: ["org_id","test_id"]
+isOneToOne: false
+      referencedRelation: "tests"
+      referencedColumns: ["org_id","id"]
+    },{
+      foreignKeyName: "section_pool_snapshot_org_id_test_version_id_fkey"
+      columns: ["org_id","test_version_id"]
+isOneToOne: false
+      referencedRelation: "test_versions"
+      referencedColumns: ["org_id","id"]
+    },{
+      foreignKeyName: "section_pool_snapshot_org_id_workspace_id_fkey"
+      columns: ["org_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "workspaces"
+      referencedColumns: ["org_id","id"]
+    }
+                  ]
+                },"sections": {
+                  Row: {
+                    "blueprint": Json | null,"created_at": string,"draw_count": number | null,"format": Database["public"]['Enums']["section_format"],"id": string,"name": string,"navigation": string | null,"org_id": string,"paste_rule": string | null,"pool_id": string | null,"position": number,"shuffle_items": boolean,"shuffle_options": boolean,"test_id": string,"test_version_id": string,"time_limit_seconds": number | null,"weight": number,"workspace_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "blueprint"?: Json | null,"created_at"?: string,"draw_count"?: number | null,"format": Database["public"]['Enums']["section_format"],"id"?: string,"name": string,"navigation"?: string | null,"org_id": string,"paste_rule"?: string | null,"pool_id"?: string | null,"position": number,"shuffle_items"?: boolean,"shuffle_options"?: boolean,"test_id": string,"test_version_id": string,"time_limit_seconds"?: number | null,"weight": number,"workspace_id": string
+                  }
+                  Update: {
+                    "blueprint"?: Json | null,"created_at"?: string,"draw_count"?: number | null,"format"?: Database["public"]['Enums']["section_format"],"id"?: string,"name"?: string,"navigation"?: string | null,"org_id"?: string,"paste_rule"?: string | null,"pool_id"?: string | null,"position"?: number,"shuffle_items"?: boolean,"shuffle_options"?: boolean,"test_id"?: string,"test_version_id"?: string,"time_limit_seconds"?: number | null,"weight"?: number,"workspace_id"?: string
                   }
                   Relationships: [
                     {
@@ -897,18 +1387,24 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "workspaces"
       referencedColumns: ["org_id","id"]
+    },{
+      foreignKeyName: "sections_pool_fk"
+      columns: ["org_id","pool_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "pools"
+      referencedColumns: ["org_id","id","workspace_id"]
     }
                   ]
                 },"session_items": {
                   Row: {
-                    "id": string,"item_version_id": string,"org_id": string,"position": number,"section_id": string,"served_at": string,"session_id": string,"test_id": string,"workspace_id": string
+                    "draw_seed_sha256": string | null,"id": string,"item_variant_id": string | null,"item_version_id": string,"option_order": Json | null,"org_id": string,"position": number,"section_id": string,"served_at": string | null,"session_id": string,"test_id": string,"workspace_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "id"?: string,"item_version_id": string,"org_id": string,"position": number,"section_id": string,"served_at": string,"session_id": string,"test_id": string,"workspace_id": string
+                    "draw_seed_sha256"?: string | null,"id"?: string,"item_variant_id"?: string | null,"item_version_id": string,"option_order"?: Json | null,"org_id": string,"position": number,"section_id": string,"served_at"?: string | null,"session_id": string,"test_id": string,"workspace_id": string
                   }
                   Update: {
-                    "id"?: string,"item_version_id"?: string,"org_id"?: string,"position"?: number,"section_id"?: string,"served_at"?: string,"session_id"?: string,"test_id"?: string,"workspace_id"?: string
+                    "draw_seed_sha256"?: string | null,"id"?: string,"item_variant_id"?: string | null,"item_version_id"?: string,"option_order"?: Json | null,"org_id"?: string,"position"?: number,"section_id"?: string,"served_at"?: string | null,"session_id"?: string,"test_id"?: string,"workspace_id"?: string
                   }
                   Relationships: [
                     {
@@ -947,6 +1443,12 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "workspaces"
       referencedColumns: ["org_id","id"]
+    },{
+      foreignKeyName: "session_items_variant_fk"
+      columns: ["org_id","item_variant_id","item_version_id"]
+isOneToOne: false
+      referencedRelation: "item_variants"
+      referencedColumns: ["org_id","id","item_version_id"]
     }
                   ]
                 },"sessions": {
@@ -1005,6 +1507,26 @@ isOneToOne: false
       referencedColumns: ["org_id","id"]
     }
                   ]
+                },"skill_taxonomy": {
+                  Row: {
+                    "format_hint": Database["public"]['Enums']["section_format"] | null,"id": string,"label": string,"org_id": string,"retired_at": string | null,"skill_key": string,"version": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "format_hint"?: Database["public"]['Enums']["section_format"] | null,"id"?: string,"label": string,"org_id": string,"retired_at"?: string | null,"skill_key": string,"version"?: number
+                  }
+                  Update: {
+                    "format_hint"?: Database["public"]['Enums']["section_format"] | null,"id"?: string,"label"?: string,"org_id"?: string,"retired_at"?: string | null,"skill_key"?: string,"version"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "skill_taxonomy_org_id_fkey"
+      columns: ["org_id"]
+isOneToOne: false
+      referencedRelation: "orgs"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"staff_access_grants": {
                   Row: {
                     "approved_by": string,"expires_at": string,"granted_at": string,"id": string,"org_id": string,"revoked_at": string | null,"revoked_by": string | null,"scope": Database["public"]['Enums']["staff_grant_scope"],"staff_user_id": string,"ticket_ref": string
@@ -1059,14 +1581,14 @@ isOneToOne: false
                   ]
                 },"test_versions": {
                   Row: {
-                    "content_sha256": string | null,"created_at": string,"created_by": string | null,"id": string,"notice_version_id": string | null,"org_id": string,"published_at": string | null,"published_by": string | null,"quality_cutoff": number,"ruleset_version_id": string | null,"status": Database["public"]['Enums']["test_version_status"],"test_id": string,"total_time_seconds": number,"version_no": number,"workspace_id": string
+                    "content_sha256": string | null,"created_at": string,"created_by": string | null,"id": string,"min_pool_ratio": number | null,"notice_version_id": string | null,"org_id": string,"package_version": number,"published_at": string | null,"published_by": string | null,"quality_cutoff": number,"role_template_version_id": string | null,"ruleset_version_id": string | null,"snapshot_digest": string | null,"status": Database["public"]['Enums']["test_version_status"],"test_id": string,"total_time_seconds": number,"version_no": number,"workspace_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "content_sha256"?: string | null,"created_at"?: string,"created_by"?: string | null,"id"?: string,"notice_version_id"?: string | null,"org_id": string,"published_at"?: string | null,"published_by"?: string | null,"quality_cutoff": number,"ruleset_version_id"?: string | null,"status"?: Database["public"]['Enums']["test_version_status"],"test_id": string,"total_time_seconds": number,"version_no": number,"workspace_id": string
+                    "content_sha256"?: string | null,"created_at"?: string,"created_by"?: string | null,"id"?: string,"min_pool_ratio"?: number | null,"notice_version_id"?: string | null,"org_id": string,"package_version"?: number,"published_at"?: string | null,"published_by"?: string | null,"quality_cutoff": number,"role_template_version_id"?: string | null,"ruleset_version_id"?: string | null,"snapshot_digest"?: string | null,"status"?: Database["public"]['Enums']["test_version_status"],"test_id": string,"total_time_seconds": number,"version_no": number,"workspace_id": string
                   }
                   Update: {
-                    "content_sha256"?: string | null,"created_at"?: string,"created_by"?: string | null,"id"?: string,"notice_version_id"?: string | null,"org_id"?: string,"published_at"?: string | null,"published_by"?: string | null,"quality_cutoff"?: number,"ruleset_version_id"?: string | null,"status"?: Database["public"]['Enums']["test_version_status"],"test_id"?: string,"total_time_seconds"?: number,"version_no"?: number,"workspace_id"?: string
+                    "content_sha256"?: string | null,"created_at"?: string,"created_by"?: string | null,"id"?: string,"min_pool_ratio"?: number | null,"notice_version_id"?: string | null,"org_id"?: string,"package_version"?: number,"published_at"?: string | null,"published_by"?: string | null,"quality_cutoff"?: number,"role_template_version_id"?: string | null,"ruleset_version_id"?: string | null,"snapshot_digest"?: string | null,"status"?: Database["public"]['Enums']["test_version_status"],"test_id"?: string,"total_time_seconds"?: number,"version_no"?: number,"workspace_id"?: string
                   }
                   Relationships: [
                     {
@@ -1103,17 +1625,23 @@ isOneToOne: false
                   ]
                 },"tests": {
                   Row: {
-                    "archived_at": string | null,"created_at": string,"created_by": string | null,"id": string,"invitation_seq": number,"name": string,"org_id": string,"workspace_id": string
+                    "archived_at": string | null,"created_at": string,"created_by": string | null,"id": string,"invitation_seq": number,"job_id": string | null,"name": string,"org_id": string,"workspace_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "archived_at"?: string | null,"created_at"?: string,"created_by"?: string | null,"id"?: string,"invitation_seq"?: number,"name": string,"org_id": string,"workspace_id": string
+                    "archived_at"?: string | null,"created_at"?: string,"created_by"?: string | null,"id"?: string,"invitation_seq"?: number,"job_id"?: string | null,"name": string,"org_id": string,"workspace_id": string
                   }
                   Update: {
-                    "archived_at"?: string | null,"created_at"?: string,"created_by"?: string | null,"id"?: string,"invitation_seq"?: number,"name"?: string,"org_id"?: string,"workspace_id"?: string
+                    "archived_at"?: string | null,"created_at"?: string,"created_by"?: string | null,"id"?: string,"invitation_seq"?: number,"job_id"?: string | null,"name"?: string,"org_id"?: string,"workspace_id"?: string
                   }
                   Relationships: [
                     {
+      foreignKeyName: "tests_job_fk"
+      columns: ["org_id","job_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "jobs"
+      referencedColumns: ["org_id","id","workspace_id"]
+    },{
       foreignKeyName: "tests_org_id_fkey"
       columns: ["org_id"]
 isOneToOne: false
@@ -1150,13 +1678,90 @@ isOneToOne: false
                 }
           }
           Views: {
-            [_ in never]: never
+            "v_item_bank_quant_share": {
+                  Row: {
+                    "org_id": string | null,"quant_items_approved": number | null,"quant_items_parameterised": number | null,"workspace_id": string | null
+                  }
+                  ComputedFields: never
+                  Relationships: [
+                    {
+      foreignKeyName: "item_versions_org_id_fkey"
+      columns: ["org_id"]
+isOneToOne: false
+      referencedRelation: "orgs"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "item_versions_org_id_workspace_id_fkey"
+      columns: ["org_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "workspaces"
+      referencedColumns: ["org_id","id"]
+    }
+                  ]
+                },"v_item_exposure": {
+                  Row: {
+                    "item_id": string | null,"org_id": string | null,"served_count": number | null,"workspace_id": string | null
+                  }
+                  ComputedFields: never
+                  Relationships: [
+                    {
+      foreignKeyName: "item_exposure_events_org_id_fkey"
+      columns: ["org_id"]
+isOneToOne: false
+      referencedRelation: "orgs"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "item_exposure_events_org_id_workspace_id_fkey"
+      columns: ["org_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "workspaces"
+      referencedColumns: ["org_id","id"]
+    }
+                  ]
+                },"v_pool_item_counts": {
+                  Row: {
+                    "approved_count": number | null,"item_count": number | null,"org_id": string | null,"pool_id": string | null,"workspace_id": string | null
+                  }
+                  ComputedFields: never
+                  Relationships: [
+                    {
+      foreignKeyName: "pool_items_org_id_fkey"
+      columns: ["org_id"]
+isOneToOne: false
+      referencedRelation: "orgs"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "pool_items_org_id_pool_id_workspace_id_fkey"
+      columns: ["org_id","pool_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "pools"
+      referencedColumns: ["org_id","id","workspace_id"]
+    }
+                  ]
+                }
           }
           Functions: {
-            [_ in never]: never
+            "create_test_from_template":
+{ Args: { "p_org": string,"p_payload": Json }; Returns: Json
+                           },
+"import_item_batch":
+{ Args: { "p_job": string,"p_rows": Json }; Returns: Json
+                           },
+"publish_source_v2":
+{ Args: { "p_frozen": boolean,"p_org_id": string,"p_test_version_id": string }; Returns: Json
+                           },
+"save_bank_draft":
+{ Args: { "p_org": string,"p_payload": Json }; Returns: string
+                           },
+"save_item_variants":
+{ Args: { "p_item_version": string,"p_variants": Json }; Returns: number
+                           },
+"save_test_draft":
+{ Args: { "p_payload": Json,"p_test_version": string }; Returns: Json
+                           }
           }
           Enums: {
-            "actor_kind": "org_user"|"candidate"|"staff"|"system","data_residency": "r2_apac"|"s3_mumbai","invitation_status": "created"|"sent"|"otp_verified"|"started"|"submitted"|"expired"|"revoked"|"blocked_age","membership_status": "invited"|"active"|"suspended"|"removed","org_kind": "customer"|"trace_library"|"trace_internal","org_role": "org_owner"|"admin"|"recruiter"|"reviewer"|"hiring_manager","org_status": "active"|"suspended","section_format": "written"|"mcq","staff_grant_scope": "support_read","test_version_status": "draft"|"published"|"retired","workspace_kind": "default"|"client"
+            "actor_kind": "org_user"|"candidate"|"staff"|"system","data_residency": "r2_apac"|"s3_mumbai","invitation_status": "created"|"sent"|"otp_verified"|"started"|"submitted"|"expired"|"revoked"|"blocked_age","item_status": "draft"|"in_review"|"approved"|"not_approved"|"retired","membership_status": "invited"|"active"|"suspended"|"removed","org_kind": "customer"|"trace_library"|"trace_internal","org_role": "org_owner"|"admin"|"recruiter"|"reviewer"|"hiring_manager","org_status": "active"|"suspended","section_format": "written"|"mcq","staff_grant_scope": "support_read","test_version_status": "draft"|"published"|"retired","workspace_kind": "default"|"client"
           }
           CompositeTypes: {
             [_ in never]: never
@@ -1272,7 +1877,7 @@ export type CompositeTypes<
 export const Constants = {
   "public": {
           Enums: {
-            "actor_kind": ["org_user", "candidate", "staff", "system"],"data_residency": ["r2_apac", "s3_mumbai"],"invitation_status": ["created", "sent", "otp_verified", "started", "submitted", "expired", "revoked", "blocked_age"],"membership_status": ["invited", "active", "suspended", "removed"],"org_kind": ["customer", "trace_library", "trace_internal"],"org_role": ["org_owner", "admin", "recruiter", "reviewer", "hiring_manager"],"org_status": ["active", "suspended"],"section_format": ["written", "mcq"],"staff_grant_scope": ["support_read"],"test_version_status": ["draft", "published", "retired"],"workspace_kind": ["default", "client"]
+            "actor_kind": ["org_user", "candidate", "staff", "system"],"data_residency": ["r2_apac", "s3_mumbai"],"invitation_status": ["created", "sent", "otp_verified", "started", "submitted", "expired", "revoked", "blocked_age"],"item_status": ["draft", "in_review", "approved", "not_approved", "retired"],"membership_status": ["invited", "active", "suspended", "removed"],"org_kind": ["customer", "trace_library", "trace_internal"],"org_role": ["org_owner", "admin", "recruiter", "reviewer", "hiring_manager"],"org_status": ["active", "suspended"],"section_format": ["written", "mcq"],"staff_grant_scope": ["support_read"],"test_version_status": ["draft", "published", "retired"],"workspace_kind": ["default", "client"]
           }
         }
 } as const

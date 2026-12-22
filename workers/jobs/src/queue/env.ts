@@ -13,11 +13,29 @@ declare global {
     JOBS_QUALITY_DB?: Hyperdrive;
     /** jobs_integrity_login through Hyperdrive. */
     JOBS_INTEGRITY_DB?: Hyperdrive;
+    // M1 R5-11 (DC-M1-6): bound in env.staging once the founder has created their configs (PENDING_BINDINGS in
+    // scripts/lib/hyperdrive.mjs); until then absent, and their jobs fail closed.
+    /** jobs_authoring_login through Hyperdrive (AI drafting job). */
+    JOBS_AUTHORING_DB?: Hyperdrive;
+    /** jobs_admin_login through Hyperdrive (member provisioning job). */
+    JOBS_ADMIN_DB?: Hyperdrive;
     /** Login role jobs_mirror_login; every use runs `SET LOCAL ROLE trace_worker` (mirror stage and sweep). */
     JOBS_MIRROR_DB_URL?: string;
     /** Login role jobs_quality_login; every use runs `SET LOCAL ROLE trace_quality_worker`. */
     JOBS_QUALITY_DB_URL?: string;
     /** Login role jobs_integrity_login; every use runs `SET LOCAL ROLE trace_integrity_worker`. */
     JOBS_INTEGRITY_DB_URL?: string;
+    /** Login role jobs_authoring_login; every use runs `SET LOCAL ROLE trace_authoring_worker`. Local only. */
+    JOBS_AUTHORING_DB_URL?: string;
+    /** Login role jobs_admin_login; every use runs `SET LOCAL ROLE trace_admin_worker`. Local only. */
+    JOBS_ADMIN_DB_URL?: string;
+    // M1-20, R5-12 (DC-M1-5): member provisioning (the admin job only). The pepper checks the invite's email HMAC;
+    // the secret key and URL reach the Supabase Auth admin API outside any transaction. Never logged.
+    /** HMAC pepper of member_invites.email_hmac (same value on trace-api). */
+    MEMBER_INVITE_PEPPER?: string;
+    /** The Supabase secret key of this environment, for the Auth admin API only. */
+    SUPABASE_SECRET_KEY_JOBS?: string;
+    /** The Supabase project URL of this environment (the Auth admin API base). */
+    SUPABASE_URL?: string;
   }
 }

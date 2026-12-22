@@ -1,5 +1,7 @@
 // The candidate path's reads and writes as trace_api (spec §3.3 trace_api column, §3.4, §4.1). Each statement is
-// constant text with bound parameters and names the org itself (`org_id = $1`) on top of RLS (`api_org_id()`).
+// constant text with bound parameters and names the org itself (`org_id = $1`) on top of RLS (`api_org_id()`),
+// except `testTitle`: `private.api_test_title` is bound only by `api_org_id()`, so it must run inside `inOrg` (an
+// unset binding returns no title; M1-l).
 // Status moves are conditional updates, so a lost race changes nothing; the invitations guard trigger is the
 // database's own check of every move (L-1, L-12, L-17, L-31, L-32).
 import type { ApiDb, SqlTx } from './api-db.js';
@@ -70,6 +72,8 @@ export interface NewConsent {
 export interface OrgStore {
   invitation(id: string): Promise<InvitationRow | null>;
   testVersion(id: string): Promise<TestVersionRow | null>;
+  /** The name of the version's test (the invite page title), or null when the org has no such version. */
+  testTitle(testVersionId: string): Promise<string | null>;
   notice(id: string): Promise<NoticeRow | null>;
   consent(invitationId: string): Promise<ConsentRow | null>;
   insertConsent(row: NewConsent): Promise<void>;
@@ -103,6 +107,9 @@ export const SQL = {
   invitation: `select id, org_id, status::text as status, candidate_id, session_id, ${iso('started_at')} as started_at, test_version_id, candidate_label, contact_email, adult_confirmed_by_inviter, adult_self_declared, ${iso('expires_at')} as expires_at from public.invitations where org_id = $1 and id = $2`,
   testVersion:
     'select id, status::text as status, total_time_seconds, ruleset_version_id, notice_version_id, content_sha256 from public.test_versions where org_id = $1 and id = $2',
+  // Fix round 1 #8: the invite page title is the test's name, never read from the package. trace_api holds no SELECT
+  // on public.tests (D1 pin); migration M1-l's definer function returns the name, bound to private.api_org_id().
+  testTitle: 'select private.api_test_title($1::uuid) as name',
   notice: 'select id, body_template from public.notice_versions where org_id = $1 and id = $2',
   consent:
     "select id from public.consents where org_id = $1 and invitation_id = $2 and event = 'granted'",
@@ -177,6 +184,10 @@ const orgStore = (tx: SqlTx, orgId: string): OrgStore => ({
       noticeVersionId: r.notice_version_id,
       contentSha256: r.content_sha256,
     };
+  },
+  async testTitle(testVersionId) {
+    const [r] = await tx.query<{ name: string | null }>(SQL.testTitle, [testVersionId]);
+    return r?.name ?? null;
   },
   async notice(id) {
     const [r] = await tx.query<{ id: string; body_template: string }>(SQL.notice, [orgId, id]);
