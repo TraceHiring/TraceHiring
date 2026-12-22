@@ -1,5 +1,0 @@
-// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
-
-exports[`renderNoticeV2 (B-3, W0-8, AT-M3b-12) > en: vector: the stored hash of the notice with every signal on 1`] = `"7ce38c0af18a2cfd00a6c70a597cedb9ee8d2e23afc1fcc729d0c64def3878d0"`;
-
-exports[`renderNoticeV2 (B-3, W0-8, AT-M3b-12) > hi: vector: the stored hash of the notice with every signal on 1`] = `"34dc50b9831885a90e655a4884faff63afc0c216978d4f01aa914f76fb4ee65d"`;

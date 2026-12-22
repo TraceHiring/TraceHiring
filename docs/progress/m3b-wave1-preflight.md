@@ -13,7 +13,6 @@
 | P6 | A stub `extra-time-sla` export and its cron task | `queue/{handlers,wiring}.ts`, `index.ts` |
 | P7 | Messaging purposes `extra_time` and `extra_time_reminder` (the reminder has no message row, so no `outboundMessageId`); `RECRUITER_APP_ORIGIN` in `workers/jobs/wrangler.jsonc` and the env typing | `packages/vendors/src/{messaging-v2.ts:13,messaging-ses.ts:165}`, `contracts-m2.ts:45`, `contracts-d1.ts:454` |
 | P8 | Voice authoring contracts: item format, draft, detail, import row, item language; `item-hash.ts` hashes the two times of a voice item | `contracts-m1.ts:115,~310,940`, `contracts-tenancy.ts:131`, `item-hash.ts:15` |
-| P9 | The name of D2's late-withdrawal verifier in `VERIFIER_NAMES` | `packages/config/eslint/gateway.js:28-37` |
 | P10 | The 3-day lifecycle rule on `voice-parts/` | `scripts/ensure-staging-resources.mjs` |
 | P11 | The extra-time grant answers `ExtraTimeRequestRow` | `m3b` |
 

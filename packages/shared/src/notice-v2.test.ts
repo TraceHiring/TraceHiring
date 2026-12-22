@@ -43,12 +43,13 @@ describe('renderNoticeV2 (B-3, W0-8, AT-M3b-12)', () => {
     expect([...CAPTURED_SIGNALS_V1].sort()).toEqual(Object.keys(SIGNAL_CATALOG.signals).sort());
   });
 
-  it.each(LANGUAGES)(
-    '%s: vector: the stored hash of the notice with every signal on',
-    async (l) => {
-      expect(await noticeSha256(renderNoticeV2(input(l)))).toMatchSnapshot();
-    },
-  );
+  // A change here means a new renderer version, not a new vector, once a consent has been stored (W0-2: not before Wave 1).
+  it.each([
+    ['en', '68d5aab7922158ae71890a842c198a731f882c8aef76fe067cc6541affd3d26f'],
+    ['hi', 'e9cc2c8d6480fc4265f3a0e3042082d5530d9eca0bd122fdc2c38eb0677c02e6'],
+  ] as const)('%s: vector: the hash of the notice with every signal on', async (l, hash) => {
+    expect(await noticeSha256(renderNoticeV2(input(l)))).toBe(hash);
+  });
 
   // Every combination of stored and used: 3^5 (used, stored only, not stored).
   it.each(LANGUAGES)('%s: names exactly what is stored, and says what is not used', (l) => {
@@ -109,10 +110,17 @@ describe('renderNoticeV2 (B-3, W0-8, AT-M3b-12)', () => {
 
   it('refuses a field that could forge a line, a section or a placeholder', () => {
     const bad = ['', ' ', 'A\nB', 'A\rB', 'A\u2028B', 'A\u0000B', '[[never]] x', '{{x}}', 'a ]] b'];
+    // Marks nobody sees that would reverse the rest of the line.
+    for (const mark of '\u061c\u200b\u200e\u200f\u202a\u202e\u2066\u2069\ufeff')
+      bad.push(`A${mark} Ltd`);
     for (const value of bad) {
       expect(() => renderNoticeV2(input('en', { fiduciaryName: value }))).toThrow(/field refused/);
       expect(() => renderNoticeV2(input('en', { grievanceContact: value }))).toThrow(/refused/);
     }
+    // Hindi needs the two joiners.
+    expect(renderNoticeV2(input('en', { fiduciaryName: 'क्\u200dष\u200c' }))).toContain(
+      'क्\u200dष\u200c',
+    );
   });
 
   it('a value is never expanded again, and is the same text in both forms of Unicode', () => {
@@ -165,6 +173,10 @@ describe('the v2 texts', () => {
     );
     expect(en).toContain('create a face or voice template');
     expect(en).toContain('for 90 days at most');
+    // What a candidate would not expect (security review H1).
+    expect(en).toMatch(/sound check that stays on your device/);
+    expect(en).toMatch(/log in to it again/);
+    expect(en).toMatch(/phone number/);
     expect(en).not.toMatch(/look away|gaze|closing the test|18\+/i);
     for (const l of LANGUAGES) expect(template(l)).toBe(template(l).normalize('NFC').trim());
   });

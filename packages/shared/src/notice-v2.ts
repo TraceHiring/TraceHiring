@@ -4,6 +4,7 @@
 // cards by splitNotice), and the hash covers all of it. Texts here are part of the renderer's version: a change of a
 // line, or of CAPTURED_SIGNALS_V1, is a new renderer (M4: `notice-v3`), never an edit.
 import { canonicalNoticeText } from './canonical-notice.js';
+import { fitsNotice } from './notice-field.js';
 import type { CatalogSignal } from './signal-catalog.js';
 
 export const NOTICE_RENDERER_V2 = 'notice-v2';
@@ -70,16 +71,8 @@ export interface NoticeV2Input {
   signalSettings: Readonly<Record<string, unknown>>;
 }
 
-const CONTROL = /[\p{Cc}\p{Zl}\p{Zp}]/u;
-/** An org value stands in the text as typed: one line, and nothing a template or a section marker is made of. */
 const field = (value: string): string => {
-  if (
-    value.trim() === '' ||
-    CONTROL.test(value) ||
-    ['{{', '}}', '[[', ']]'].some((mark) => value.includes(mark))
-  ) {
-    throw new Error('notice field refused');
-  }
+  if (!fitsNotice(value)) throw new Error('notice field refused');
   return value;
 };
 

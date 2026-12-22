@@ -157,7 +157,7 @@ accepts decisions 3 and 5, rewrites decision 4, and settles key custody and the 
 
 ## Amendment 3 (M3b, Accepted (autopilot), 2026-12-22)
 From `specs/m3b-candidate-experience.md` B-14 and W0-14. It settles decision 6's open question (what happens to the session
-token when the deadline moves) and gives withdrawal a way through an outage.
+token when the deadline moves) and says how a withdrawal gets through an outage.
 - **No re-issue is built.** Extra time is fixed before the start, so api mints the session token with
   `exp = iat + min(duration + extraTimeSeconds + 3,600, 18,000)`. Only M3a's credit moves a deadline later, and the hour of
   slack covers it: `exp − (D_max + 60 + 900) ≥ 780 s` for every duration up to 7,200 s and every grant up to 100 %.
@@ -167,9 +167,9 @@ token when the deadline moves) and gives withdrawal a way through an outage.
 - **Key rotation waits at least 18,060 s** (amendment 2, step 4) before the old key leaves the list:
   `scripts/check-deploy-vars.mjs` and `docs/infra/candidate-token-keys.md` follow with the constants. Accepted for Phase 0
   (OPEN-M3b-5); the emergency order is unchanged.
-- **`consentWithdraw` accepts a token up to 7 days past its `exp`**, with everything else checked as always, because the
-  edge object repeats a withdrawal the database could not take during an outage, and a lobby token lives 30 minutes. It can
-  only end that candidate's own participation. No other method does this, and the edge's public routes still refuse an
-  expired token.
+- **No expired token is ever accepted, not even for a withdrawal.** When the database cannot take a withdrawal at once, the
+  edge object repeats it later with a **fresh** portal token: it asks `portalMint` (purpose `status`), as after any OTP, with a
+  random nonce that it does not keep, so that token is good for `consentWithdraw` over the service binding and for nothing at
+  the edge. A stored token would have died with its 30 minutes or with a key rotation (security review M1).
 - **Portal tokens get no purpose claim.** The edge keeps the purpose (`manage` or `status`) in the invitation's nonce record,
   and `private.cand_status()` returns only the caller's own row.

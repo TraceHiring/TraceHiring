@@ -57,6 +57,27 @@ describe('accommodations and extra time', () => {
       micMonitoringOff: true,
     });
   });
+  it('the encrypted text has one length whatever was declared, and reads back (security review M4)', () => {
+    const at = new Date(T0);
+    const all = Array.from({ length: 16 }, (_v, n) =>
+      M3b.AccommodationKind.options.filter((_k, i) => (n >> i) & 1),
+    );
+    const texts = all.map((kinds) => M3b.encodeDeclaration(kinds, at));
+    expect(new Set(texts).size).toBe(16);
+    expect(new Set(texts.map((t) => t.length))).toEqual(new Set([31]));
+    expect(texts.map((t) => M3b.decodeDeclaration(t)?.kinds)).toEqual(all);
+    expect(M3b.decodeDeclaration(texts[3]!)?.declaredAt).toBe(T0);
+    for (const bad of ['', '["no_camera"]', texts[0]!.slice(1), `${texts[0]!} `]) {
+      expect(M3b.decodeDeclaration(bad)).toBeNull();
+    }
+  });
+  it('nothing but the declare request can name an accommodation (B-10, W0-19)', () => {
+    const { PhotoSkippedReason, EvidenceEventLineV3 } = Candidate;
+    expect(PhotoSkippedReason.options).toEqual(['camera_denied', 'no_camera', 'declined']);
+    const skip = { kind: 'voice.skip', item: 1, gseq: 1, streamId: id(8), t: 1, tServer: T0 };
+    expect(ok(EvidenceEventLineV3, { ...skip, nSha256: HEX })).toBe(true);
+    expect(ok(EvidenceEventLineV3, { ...skip, nSha256: HEX, reason: 'accommodation' })).toBe(false);
+  });
   const req = { declarationId: id(1), kinds: ['no_camera'], extraTime: { pct: 50, choice: 'ask' } };
   it('a declaration names each kind once, and one of four amounts', () => {
     expect(ok(M3b.AccommodationsReq, req)).toBe(true);
@@ -155,6 +176,7 @@ describe('events', () => {
       const none = event.kind === 'answer.voice' || event.kind === 'scratch.text';
       expect(line === null, event.kind).toBe(none);
       expect(JSON.stringify(line)).not.toContain(NONCE);
+      expect(JSON.stringify(line)).not.toMatch(/accommodation|mic_unavailable/);
       expect(eventLeaf(stored(event))).toMatch(/^[0-9a-f]{64}$/);
       if (line !== null) expect(Candidate.EvidenceEventLineV3.parse(line)).toEqual(line);
     }
@@ -362,6 +384,7 @@ describe('withdrawal, status and org policies', () => {
       { fiduciaryName: '[[never]] A' },
       { fiduciaryName: '{{grievanceContact}}' },
       { fiduciaryName: ' ' },
+      { fiduciaryName: 'A\u202e Ltd' },
       { grievanceContact: 'a?subject=x@example.test' },
       { supportEmail: 'not an address' },
       { supportWhatsapp: '+91 12345' },

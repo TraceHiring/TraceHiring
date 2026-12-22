@@ -3,7 +3,18 @@
 Kept by the lead. A finding leaves this file only as "fixed in <commit>" or "recorded, owner <who>".
 
 ## Findings
-_None yet: the first reviews start when the two database branches are green._
+
+### Shared lane, security review of `2395a1a..a6689e9` (Opus): PASS WITH FINDINGS
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| H1 | The notice left out the sound check of the device check, the phone number an employer may upload, and repeated logins | Fixed: three phrases per language, pinned by a test |
+| H2 | `voice.skip.reason` in `events.ndjson` and the photo-skip reason in the mirrors named the accommodation | Fixed: W0-19; the reason stays in the session object, there is no `accommodation` skip reason |
+| M1 | A stored withdrawal token could outlive its verification key | Fixed by design: W0-14 asks for a fresh token at each try and stores none |
+| M2 | While a withdrawal is pending, a new login could open the camera again | Fixed in the interface (`lobby-record.ts`): every lobby route and a lobby OTP answer 409. Test owed by stream D1 |
+| M3 | A client could claim the `accommodation` skip reason | Fixed with H2 |
+| M4 | The ciphertext's length gave the kinds away | Fixed: `encodeDeclaration`, always 31 characters, with a test. Stream D2 uses it |
+| L1 | Bidirectional marks passed the notice field check | Fixed: `notice-field.ts`; the database CHECKs follow in `m3b_candidate` |
+| L2 | A replayed declaration could change the pinned flags | Fixed in the interface: the first flags stay and are what is answered. Test owed by stream D1 |
 
 ## Unproven until later (not findings)
 | What | Why | Owner, when |

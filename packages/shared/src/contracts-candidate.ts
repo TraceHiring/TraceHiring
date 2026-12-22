@@ -83,8 +83,7 @@ export type SessionStateV3 = z.infer<typeof SessionStateV3>;
 export const PhotoSkippedReason = z.enum([
   'camera_denied',
   'no_camera',
-  'declined',
-  'accommodation', // M3b B-9
+  'declined', // M3b W0-19: also what a no-camera accommodation says, so nothing names the accommodation
 ]);
 export const LobbyNext = z.enum([
   'age',
@@ -479,6 +478,7 @@ export const EvidenceEventLineV3 = z.discriminatedUnion('kind', [
   ...m3bLineVariants(
     { gseq: Position, streamId: Uuid, t: z.int().min(0), tServer: Time },
     { nSha256: Sha256Hex },
+    {},
   ),
 ]);
 export type EvidenceEventLineV3 = z.infer<typeof EvidenceEventLineV3>;
