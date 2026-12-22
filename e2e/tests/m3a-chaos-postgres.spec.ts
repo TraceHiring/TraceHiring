@@ -177,9 +177,11 @@ class Sitting {
 
   async submit(): Promise<void> {
     const ref = await this.ui.submit();
-    const receipt = this.ui.net.state.receipt;
-    if (receipt === null) throw new Error('no receipt answer');
-    expect(receipt.receiptRef === ref).toBe(true);
+    const receipt = await poll('the receipt answer', { timeoutMs: 10_000, everyMs: 100 }, () =>
+      Promise.resolve(this.ui.net.state.receipt ?? undefined),
+    );
+    // The screen puts "TR-" before the number (apps/candidate/src/text.ts receiptLabel).
+    expect(ref).toBe(`TR-${receipt.receiptRef}`);
     this.submittedAt = Date.parse(receipt.submittedAt);
   }
 }
