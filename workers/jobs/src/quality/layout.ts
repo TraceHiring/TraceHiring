@@ -20,7 +20,14 @@ export interface LayoutItem {
 export interface LayoutMessage {
   poolSectionIds: readonly string[];
   draws: readonly { sectionId: string; itemVersionIds: readonly string[] }[];
-  served: readonly { position: number; itemVersionId: string; sectionId: string }[];
+  served: readonly {
+    position: number;
+    itemVersionId: string;
+    sectionId: string;
+    /** M3b B-17: 2 for a retake, which is in no draw and sits where `retakeOf` was served. */
+    attempt?: 1 | 2 | undefined;
+    retakeOf?: string | undefined;
+  }[];
 }
 
 /** The constant codes a stage throws for a refused layout. */
@@ -54,7 +61,8 @@ const fail = (code: string): never => {
  *     section's first slot + k; an inline section takes one slot per item. A served pool row must sit exactly at its
  *     slot; a served inline row must be an item of its section and sit inside the section's slot range (the inline
  *     order inside a section may be shuffled by the edge, so its exact slot is not derivable from the database);
- *     a row naming a section outside the version is out of place too; else `codes.badServedPosition`.
+ *     a row naming a section outside the version is out of place too; else `codes.badServedPosition`. A retake (M3b)
+ *     belongs to a pool section and sits at the slot of the drawn item it replaces.
  */
 export const checkServedLayout = (
   sections: readonly LayoutSection[],
@@ -98,11 +106,12 @@ export const checkServedLayout = (
     const r = range.get(row.sectionId);
     if (r === undefined) return fail(codes.badServedPosition);
     if (pool.has(row.sectionId)) {
-      const k = drawOf.get(row.sectionId)?.indexOf(row.itemVersionId) ?? -1;
+      const drawn = row.attempt === 2 ? (row.retakeOf ?? '') : row.itemVersionId;
+      const k = drawOf.get(row.sectionId)?.indexOf(drawn) ?? -1;
       if (k < 0) return fail(codes.badDraws);
       if (row.position !== r.first + k) return fail(codes.badServedPosition);
     } else {
-      if (inlineOf.get(row.sectionId)?.has(row.itemVersionId) !== true) {
+      if (row.attempt === 2 || inlineOf.get(row.sectionId)?.has(row.itemVersionId) !== true) {
         return fail(codes.badServedPosition);
       }
       if (row.position < r.first || row.position >= r.first + r.slots) {
