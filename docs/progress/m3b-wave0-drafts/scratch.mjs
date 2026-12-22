@@ -1,14 +1,15 @@
 // Scratch Postgres servers for M3b Wave 0. The local Supabase stack is shared by every chat, so nobody tests a
 // draft migration in it: each name here is a throwaway server of its own (same image, no network, no port).
 //   node scratch.mjs base <name>              lead only: (re)create server m3b_<name>; only the `auth`
-//                                             schema is copied from the shared database (read only, no rows)
+//                                             and `storage` schemas are copied from the shared database (read only, no rows)
 //   node scratch.mjs reset <name>             fresh database, then every migration of this checkout and the seed file
 //   node scratch.mjs test <name[,name]> [file ...]   run pgTAP files (all of supabase/tests by default),
 //                                             one at a time per server: two servers take about half the time
 //   node scratch.mjs psql <name>              run stdin as postgres
 //   node scratch.mjs drop <name>              remove the server
 import { spawn, spawnSync } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 const SHARED = 'supabase_db_trace';
@@ -44,7 +45,7 @@ const access = (db) =>
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 if (cmd === 'base') {
   docker(['rm', '-f', CONTAINER]);
-  const image = run(['inspect', SHARED, '--format', '{{.Config.Image}}']).trim();
+  const image = 'public.ecr.aws/supabase/postgres:17.11.0.004'; // the CLI's, as supabase_db_trace runs it
   run([
     ...['run', '-d', '--name', CONTAINER, '--network', 'none', '--memory', '700m'],
     ...['-e', 'POSTGRES_PASSWORD=scratch', '-e', 'POSTGRES_HOST=/var/run/postgresql', image],
@@ -64,13 +65,20 @@ if (cmd === 'base') {
 select count(pg_terminate_backend(pid)) from pg_stat_activity where datname = 'postgres';`);
   await sleep(500);
   admin(`create database ${BASE} template postgres owner postgres;`);
-  const auth = run([
-    ...['exec', SHARED, 'pg_dump', '-U', 'supabase_admin', '-d', 'postgres'],
-    ...['--schema-only', '--schema=auth'],
-  ]);
+  // Kept in the OS temp folder: another chat's `db reset` removes the shared container for a while.
+  const cache = path.join(tmpdir(), 'trace-m3b-scratch-auth-storage.sql');
+  if (!existsSync(cache)) {
+    const dump = run([
+      ...['exec', SHARED, 'pg_dump', '-U', 'supabase_admin', '-d', 'postgres'],
+      ...['--schema-only', '--schema=auth', '--schema=storage'],
+    ]);
+    if (!dump.includes('auth.jwt()')) fail('the shared stack is not ready: try again');
+    writeFileSync(cache, dump);
+  }
+  const auth = readFileSync(cache, 'utf8');
   const r = docker(
     ['exec', '-i', CONTAINER, 'psql', '-U', 'supabase_admin', '-d', BASE, '-X', '-q'],
-    `drop schema if exists auth cascade;\n${auth}`,
+    `drop schema if exists auth cascade; drop schema if exists storage cascade;\n${auth}`,
   );
   console.log((r.stderr.match(/ERROR.*/g) ?? ['auth copied without an error']).join('\n'));
   admin(access(BASE));
@@ -88,7 +96,7 @@ select count(pg_terminate_backend(pid)) from pg_stat_activity where datname = 'p
   // The CLI's own table (the catalog checks name its schema).
   run(
     psqlArgs(),
-    `create schema supabase_migrations;
+    `create schema supabase_migrations; create schema if not exists _realtime;
 create table supabase_migrations.schema_migrations (version text primary key, statements text[], name text);`,
   );
   console.log('migrations applied');
