@@ -238,3 +238,988 @@ begin
 end
 $$;
 revoke execute on function private.sessions_guard() from public, anon, authenticated, service_role;
+
+-- ===== 4. Voice items in the bank (B-15, B-41, DB-16) =====
+do $$
+declare
+  v_row record;
+  v_names name[];
+begin
+  for v_row in
+    select x.tbl::regclass as tbl, x.def from (values
+      ('public.item_versions', 'CHECK ((language = ''en''::text))'),
+      ('public.item_versions', 'CHECK ((((format = ''mcq''::section_format) AND (options IS NOT NULL) AND private.mcq_options_valid(options) AND (rubric_version_id IS NULL)) OR ((format = ''written''::section_format) AND (options IS NULL) AND (rubric_version_id IS NOT NULL))))'),
+      ('public.import_row_errors', 'CHECK ((field = ANY (ARRAY[''row''::text, ''format''::text, ''skill''::text, ''difficulty''::text, ''stem''::text, ''options''::text, ''option_a''::text, ''option_b''::text, ''option_c''::text, ''option_d''::text, ''option_e''::text, ''option_f''::text, ''correct''::text, ''rubric_key''::text, ''image_file''::text, ''image_alt''::text, ''param_spec_json''::text])))'),
+      ('public.test_versions', 'CHECK ((package_version = ANY (ARRAY[1, 2])))')
+    ) as x(tbl, def)
+  loop
+    select coalesce(array_agg(c.conname), '{}') into v_names
+    from pg_catalog.pg_constraint as c
+    where c.conrelid = v_row.tbl and c.contype = 'c' and pg_get_constraintdef(c.oid) = v_row.def;
+    if cardinality(v_names) <> 1 then
+      raise exception 'M3b-a: expected one % constraint %, found %', v_row.tbl, v_row.def, v_names;
+    end if;
+    execute format('alter table %s drop constraint %I', v_row.tbl, v_names[1]);
+  end loop;
+end
+$$;
+
+alter table public.item_versions
+  add column prep_seconds smallint null check (prep_seconds between 0 and 120),
+  add column max_answer_seconds smallint null check (max_answer_seconds between 15 and 300),
+  add constraint item_versions_language_check check (language in ('en', 'hi')),
+  -- D1's shape CHECK under its name (import_item_batch reads it), with the voice shape: a prompt of at most 2,000
+  -- characters, no options and no rubric (M5 decides how speech is scored).
+  add constraint item_versions_check check (
+    (format = 'mcq' and options is not null and private.mcq_options_valid(options) and rubric_version_id is null)
+    or (format = 'written' and options is null and rubric_version_id is not null)
+    or (format = 'voice' and options is null and rubric_version_id is null and char_length(stem) <= 2000)
+  ),
+  -- Both times for a voice item, neither for any other.
+  add constraint item_versions_voice_times
+    check (num_nonnulls(prep_seconds, max_answer_seconds) = case when format = 'voice' then 2 else 0 end),
+  -- A voice item lives in the bank only: a voice section draws from a pool, which holds the spare a retake needs.
+  add constraint item_versions_voice_bank check (format <> 'voice' or section_id is null);
+grant insert (prep_seconds, max_answer_seconds), update (prep_seconds, max_answer_seconds)
+  on public.item_versions to authenticated;
+
+alter table public.import_row_errors add constraint import_row_errors_field_check check (field in (
+  'row', 'format', 'skill', 'difficulty', 'stem', 'options', 'option_a', 'option_b', 'option_c', 'option_d', 'option_e',
+  'option_f', 'correct', 'rubric_key', 'image_file', 'image_alt', 'param_spec_json', 'prep_seconds', 'max_answer_seconds',
+  'language'));
+
+-- item_versions_guard (from 20261023010000:656-985): the two times are content like the prompt, so they freeze when a
+-- version leaves draft (I-M1-3). Its locks are unchanged.
+create or replace function private.item_versions_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+-- m3b:item_versions_guard
+declare
+  v_status public.test_version_status;
+  v_tv uuid;
+  v_test uuid;
+  v_ws uuid;
+  v_item_ws uuid;
+  v_item_format public.section_format;
+  v_item_skill text;
+  v_role text := current_setting('role');
+  v_op boolean := private.is_operator();
+  v_uid uuid := (select auth.uid());
+  v_lib uuid := private.library_org_id();
+  v_content boolean;
+  v_approval boolean;
+begin
+  -- ===== Inline rows: D1's path (20261014065417_d1_authoring.sql), unchanged in substance ==========================
+  if (tg_op = 'INSERT' and new.section_id is not null) or (tg_op <> 'INSERT' and old.section_id is not null) then
+    if tg_op = 'INSERT' then
+      select s.test_version_id, s.test_id, s.workspace_id into v_tv, v_test, v_ws
+      from public.sections as s where s.org_id = new.org_id and s.id = new.section_id for share;
+      if not found then
+        raise exception 'TRACE_GUARD: section not found' using errcode = '23503';
+      end if;
+      select v.status into v_status
+      from public.test_versions as v where v.org_id = new.org_id and v.id = v_tv for share;
+      if v_status <> 'draft' then
+        raise exception 'TRACE_GUARD: the test version is frozen' using errcode = '42501';
+      end if;
+      new.test_version_id := v_tv;
+      new.test_id := v_test;
+      new.workspace_id := v_ws;
+      new.created_by := (select auth.uid());
+      if new.rubric_version_id is not null then
+        perform 1 from public.rubric_versions as r
+          where r.org_id = new.org_id and r.id = new.rubric_version_id for share;
+      end if;
+      -- M1: an inline item is human-written and published by its author (R2-1). A value outside the origin CHECK is
+      -- left for the CHECK to refuse (23514, rls_d1_tests); any value inside it is the editor's 'human' (carried n-3).
+      if not v_op and new.origin in ('human', 'import', 'ai_draft', 'library') then
+        new.origin := 'human';
+      end if;
+      if new.ai_draft_job_id is not null or new.import_job_id is not null or new.source_item_version_id is not null
+        or new.is_parameterised then
+        raise exception 'TRACE_GUARD: an inline item has no bank provenance or variants' using errcode = '42501';
+      end if;
+      if exists (select 1 from public.items as i where i.org_id = new.org_id and i.id = new.item_id) then
+        raise exception 'TRACE_GUARD: an inline item cannot take a bank item identity' using errcode = '42501';
+      end if;
+      if not private.item_media_in_org(new.media, new.org_id, false) then
+        raise exception 'TRACE_GUARD: an item image belongs to the item''s org' using errcode = '42501';
+      end if;
+      new.status := 'approved';
+      new.approved_by := null;
+      new.approved_at := null;
+      new.reviewed_by := null;
+      new.key_reviewed_by := null;
+      return new;
+    end if;
+
+    select v.status into v_status
+    from public.test_versions as v where v.org_id = old.org_id and v.id = old.test_version_id for share;
+    if v_status <> 'draft' then
+      raise exception 'TRACE_GUARD: the test version is frozen' using errcode = '42501';
+    end if;
+    if tg_op = 'DELETE' then
+      return old;
+    end if;
+    if new.id is distinct from old.id or new.org_id is distinct from old.org_id
+      or new.workspace_id is distinct from old.workspace_id or new.test_id is distinct from old.test_id
+      or new.test_version_id is distinct from old.test_version_id or new.section_id is distinct from old.section_id
+      or new.format is distinct from old.format or new.item_id is distinct from old.item_id
+      or new.version_no is distinct from old.version_no or new.origin is distinct from old.origin
+      or new.created_by is distinct from old.created_by or new.created_at is distinct from old.created_at then
+      raise exception 'TRACE_GUARD: item id, org, scope, section, format and identity are immutable'
+        using errcode = '42501';
+    end if;
+    if new.status is distinct from old.status or new.is_parameterised is distinct from old.is_parameterised
+      or new.param_spec is distinct from old.param_spec or new.language is distinct from old.language
+      or new.key_reviewed_by is distinct from old.key_reviewed_by or new.approved_by is distinct from old.approved_by
+      or new.approved_at is distinct from old.approved_at or new.reviewed_by is distinct from old.reviewed_by
+      or new.ai_draft_job_id is distinct from old.ai_draft_job_id or new.import_job_id is distinct from old.import_job_id
+      or new.import_row_no is distinct from old.import_row_no
+      or new.source_item_version_id is distinct from old.source_item_version_id then
+      raise exception 'TRACE_GUARD: an inline item has no review state, variants or provenance' using errcode = '42501';
+    end if;
+    if new.media is distinct from old.media and not private.item_media_in_org(new.media, new.org_id, false) then
+      raise exception 'TRACE_GUARD: an item image belongs to the item''s org' using errcode = '42501';
+    end if;
+    if new.rubric_version_id is not null and new.rubric_version_id is distinct from old.rubric_version_id then
+      perform 1 from public.rubric_versions as r
+        where r.org_id = new.org_id and r.id = new.rubric_version_id for share;
+    end if;
+    return new;
+  end if;
+
+  -- ===== Bank rows (section_id null): §4.1 ==========================================================================
+  if tg_op = 'INSERT' then
+    if not v_op and v_role not in ('authenticated', 'trace_authoring_worker') then
+      raise exception 'TRACE_GUARD: bank items are written by org users and the authoring worker only'
+        using errcode = '42501';
+    end if;
+    -- The items row is locked: version numbers are assigned in order and the item cannot be deleted meanwhile.
+    select i.workspace_id, i.format, i.skill_key into v_item_ws, v_item_format, v_item_skill
+    from public.items as i where i.org_id = new.org_id and i.id = new.item_id for no key update;
+    if not found then
+      raise exception 'TRACE_GUARD: item not found' using errcode = '23503';
+    end if;
+    if new.format is distinct from v_item_format then
+      raise exception 'TRACE_GUARD: the version format differs from its item' using errcode = '42501';
+    end if;
+    new.workspace_id := v_item_ws;
+    new.skill_key := coalesce(new.skill_key, v_item_skill);
+    if not private.skill_key_exists(new.skill_key) then
+      raise exception 'TRACE_GUARD: skill not found' using errcode = '23503';
+    end if;
+    select coalesce(max(v.version_no), 0) + 1 into new.version_no
+    from public.item_versions as v where v.org_id = new.org_id and v.item_id = new.item_id and v.section_id is null;
+    -- The origin comes from the write path (carried n-3); a value outside the CHECK is left for the CHECK.
+    if not v_op and new.origin in ('human', 'import', 'ai_draft', 'library') then
+      new.origin := case
+        when v_role = 'trace_authoring_worker' then 'ai_draft'
+        when new.source_item_version_id is not null then 'library'
+        when new.import_job_id is not null then 'import'
+        else 'human'
+      end;
+    end if;
+    if new.origin = 'ai_draft' then
+      if new.is_parameterised then
+        raise exception 'TRACE_GUARD: an AI draft is not parameterised' using errcode = '42501';
+      end if;
+      -- R5-35: the authoring worker writes only for a running drafting job of the same org and workspace.
+      if not v_op and not (private.ai_draft_job_running(new.org_id, new.workspace_id, new.ai_draft_job_id)
+                           and private.ai_draft_job_has_room(new.org_id, new.ai_draft_job_id)) then
+        raise exception 'TRACE_GUARD: an AI draft needs its running drafting job' using errcode = '42501';
+      end if;
+      new.status := 'in_review';
+    else
+      if new.ai_draft_job_id is not null then
+        raise exception 'TRACE_GUARD: only an AI draft names a drafting job' using errcode = '42501';
+      end if;
+      new.status := 'draft';
+    end if;
+    if new.import_job_id is not null and not v_op
+      and not private.import_job_open(new.org_id, new.workspace_id, new.import_job_id) then
+      raise exception 'TRACE_GUARD: the import job is not open' using errcode = '42501';
+    end if;
+    if new.source_item_version_id is not null and not exists (
+      select 1 from public.item_versions as s
+      where s.org_id = v_lib and s.id = new.source_item_version_id and s.section_id is null and s.status = 'approved'
+    ) then
+      raise exception 'TRACE_GUARD: a library copy names an approved library item' using errcode = '42501';
+    end if;
+    if not private.item_media_in_org(new.media, new.org_id, new.origin = 'library') then
+      raise exception 'TRACE_GUARD: an item image belongs to the item''s org' using errcode = '42501';
+    end if;
+    new.approved_by := null;
+    new.approved_at := null;
+    new.reviewed_by := null;
+    new.key_reviewed_by := null;
+    new.created_by := case when v_op then new.created_by else v_uid end;
+    new.created_at := now();
+    if new.rubric_version_id is not null then
+      perform 1 from public.rubric_versions as r
+        where r.org_id = new.org_id and r.id = new.rubric_version_id for share;
+    end if;
+    return new;
+  end if;
+
+  if tg_op = 'DELETE' then
+    if old.status <> 'draft' then
+      raise exception 'TRACE_GUARD: only a draft item version can be deleted' using errcode = '42501';
+    end if;
+    return old;
+  end if;
+
+  -- UPDATE of a bank row.
+  if new.id is distinct from old.id or new.org_id is distinct from old.org_id
+    or new.workspace_id is distinct from old.workspace_id or new.test_id is distinct from old.test_id
+    or new.test_version_id is distinct from old.test_version_id or new.section_id is distinct from old.section_id
+    or new.position is distinct from old.position or new.format is distinct from old.format
+    or new.item_id is distinct from old.item_id or new.version_no is distinct from old.version_no
+    or new.origin is distinct from old.origin or new.created_by is distinct from old.created_by
+    or new.created_at is distinct from old.created_at or new.ai_draft_job_id is distinct from old.ai_draft_job_id
+    or new.import_job_id is distinct from old.import_job_id or new.import_row_no is distinct from old.import_row_no
+    or new.source_item_version_id is distinct from old.source_item_version_id then
+    raise exception 'TRACE_GUARD: item version identity and provenance are immutable' using errcode = '42501';
+  end if;
+  v_content := new.stem is distinct from old.stem or new.options is distinct from old.options
+    or new.rubric_version_id is distinct from old.rubric_version_id or new.content_sha256 is distinct from old.content_sha256
+    or new.skill_key is distinct from old.skill_key or new.difficulty is distinct from old.difficulty
+    or new.language is distinct from old.language or new.is_parameterised is distinct from old.is_parameterised
+    or new.param_spec is distinct from old.param_spec or new.media is distinct from old.media
+    or new.prep_seconds is distinct from old.prep_seconds or new.max_answer_seconds is distinct from old.max_answer_seconds;
+  v_approval := new.approved_by is distinct from old.approved_by or new.approved_at is distinct from old.approved_at
+    or new.reviewed_by is distinct from old.reviewed_by or new.key_reviewed_by is distinct from old.key_reviewed_by;
+
+  if new.status = old.status then
+    -- SEC-M1-4 (ABH-6, M1-3): in the library the answer-key review is an attested action of its own: a library member
+    -- other than the author records it on the in-review version by setting key_reviewed_by from null to themselves,
+    -- changing nothing else. The approval then requires it and cannot set it.
+    if old.status = 'in_review' and new.org_id = v_lib and not v_content
+      and old.key_reviewed_by is null and new.key_reviewed_by is not null
+      and new.approved_by is not distinct from old.approved_by and new.approved_at is not distinct from old.approved_at
+      and new.reviewed_by is not distinct from old.reviewed_by then
+      if not v_op then
+        if new.key_reviewed_by is distinct from v_uid then
+          raise exception 'TRACE_GUARD: the key reviewer records their own review' using errcode = '42501';
+        end if;
+        if not (new.workspace_id = any (private.my_workspace_ids('{org_owner,admin,recruiter,reviewer}'))) then
+          raise exception 'TRACE_GUARD: an approver role in the item workspace is required' using errcode = '42501';
+        end if;
+      end if;
+      if new.key_reviewed_by is not distinct from old.created_by then
+        raise exception 'TRACE_GUARD: a library item needs a reviewer and a key reviewer other than its author'
+          using errcode = '42501';
+      end if;
+      if not exists (
+        select 1 from public.memberships as m
+        where m.org_id = v_lib and m.user_id = new.key_reviewed_by and m.status = 'active'
+          and m.roles && '{org_owner,admin,recruiter,reviewer}'::public.org_role[]
+      ) then
+        raise exception 'TRACE_GUARD: the key reviewer is an active library member' using errcode = '42501';
+      end if;
+      return new;
+    end if;
+    -- I-M1-3: content is immutable once a version leaves draft; an edit is a new version (Q23).
+    if old.status <> 'draft' and (v_content or v_approval) then
+      raise exception 'TRACE_GUARD: an item version is frozen once it leaves draft' using errcode = '42501';
+    end if;
+    if v_approval and not v_op then
+      raise exception 'TRACE_GUARD: approval columns are set by the approval only' using errcode = '42501';
+    end if;
+    if new.skill_key is distinct from old.skill_key and not private.skill_key_exists(new.skill_key) then
+      raise exception 'TRACE_GUARD: skill not found' using errcode = '23503';
+    end if;
+    if new.media is distinct from old.media
+      and not private.item_media_in_org(new.media, new.org_id, new.origin = 'library') then
+      raise exception 'TRACE_GUARD: an item image belongs to the item''s org' using errcode = '42501';
+    end if;
+    if new.rubric_version_id is not null and new.rubric_version_id is distinct from old.rubric_version_id then
+      perform 1 from public.rubric_versions as r
+        where r.org_id = new.org_id and r.id = new.rubric_version_id for share;
+    end if;
+    return new;
+  end if;
+
+  if v_content then
+    raise exception 'TRACE_GUARD: content and status change in separate updates' using errcode = '42501';
+  end if;
+
+  if old.status = 'draft' and new.status = 'in_review' then
+    if v_approval and not v_op then
+      raise exception 'TRACE_GUARD: approval columns are set by the approval only' using errcode = '42501';
+    end if;
+    perform private.item_version_ready(new.org_id, new.id, new.format, new.is_parameterised, new.difficulty);
+    return new;
+  end if;
+
+  if (old.status = 'in_review' and new.status in ('approved', 'not_approved'))
+    or (old.status = 'draft' and new.status = 'approved' and old.origin in ('import', 'library')) then
+    -- R5-37: library imports keep expert review; Q23: imports and library copies are approved by the importer / copier.
+    if old.status = 'draft' and new.org_id = v_lib then
+      raise exception 'TRACE_GUARD: a library item is approved by an expert review' using errcode = '42501';
+    end if;
+    -- M1-3, R5-38, R5-40: an approver is an owner, admin, recruiter or reviewer of the item's workspace whose membership
+    -- counts at its aal. The policies check it too; the library copy trigger writes as the owner, so it is checked here.
+    if not v_op and not (new.workspace_id = any (private.my_workspace_ids('{org_owner,admin,recruiter,reviewer}'))) then
+      raise exception 'TRACE_GUARD: an approver role in the item workspace is required' using errcode = '42501';
+    end if;
+    if new.status = 'not_approved' then
+      if v_approval and not v_op then
+        raise exception 'TRACE_GUARD: approval columns are set by the approval only' using errcode = '42501';
+      end if;
+      return new;
+    end if;
+    perform private.item_version_ready(new.org_id, new.id, new.format, new.is_parameterised, new.difficulty);
+    if not v_op then
+      -- SEC-M1-4: the key review is recorded by its reviewer in an update of its own, before the approval.
+      if new.key_reviewed_by is distinct from old.key_reviewed_by then
+        raise exception 'TRACE_GUARD: the key review is recorded in its own update' using errcode = '42501';
+      end if;
+      new.approved_by := v_uid;
+      new.approved_at := now();
+      if new.org_id = v_lib then
+        new.reviewed_by := v_uid;
+      else
+        new.reviewed_by := null;
+        new.key_reviewed_by := null;
+      end if;
+    else
+      new.approved_at := coalesce(new.approved_at, now());
+    end if;
+    -- ABH-6 expert review in the library: the reviewer and the key reviewer are active library members other than the
+    -- author (the key reviewer recorded before the approval, SEC-M1-4).
+    if new.org_id = v_lib then
+      if new.reviewed_by is null or new.key_reviewed_by is null
+        or new.reviewed_by is not distinct from old.created_by or new.key_reviewed_by is not distinct from old.created_by then
+        raise exception 'TRACE_GUARD: a library item needs a reviewer and a key reviewer other than its author'
+          using errcode = '42501';
+      end if;
+      if not exists (
+        select 1 from public.memberships as m
+        where m.org_id = v_lib and m.user_id = new.key_reviewed_by and m.status = 'active'
+          and m.roles && '{org_owner,admin,recruiter,reviewer}'::public.org_role[]
+      ) then
+        raise exception 'TRACE_GUARD: the key reviewer is an active library member' using errcode = '42501';
+      end if;
+    end if;
+    return new;
+  end if;
+
+  if old.status = 'approved' and new.status = 'retired' then
+    if v_approval then
+      raise exception 'TRACE_GUARD: an item version is frozen once it leaves draft' using errcode = '42501';
+    end if;
+    if not v_op and not (new.workspace_id = any (private.my_workspace_ids('{org_owner,admin,recruiter}'))) then
+      raise exception 'TRACE_GUARD: retiring an item needs an owner, admin or recruiter' using errcode = '42501';
+    end if;
+    return new;
+  end if;
+
+  raise exception 'TRACE_GUARD: item status change not allowed' using errcode = '42501';
+end
+$$;
+revoke execute on function private.item_versions_guard() from public, anon, authenticated, service_role;
+
+-- item_version_ready (from 20261024010000:15-62): the voice rule.
+create or replace function private.item_version_ready(p_org uuid, p_id uuid, p_format public.section_format,
+  p_param boolean, p_difficulty numeric)
+returns void
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+-- m3b:item_version_ready
+begin
+  if p_format = 'mcq' and not p_param and not exists (
+    select 1
+    from public.item_answer_keys as k
+    join public.item_versions as i on i.org_id = k.org_id and i.id = k.item_version_id
+    where k.org_id = p_org and k.item_version_id = p_id
+      and jsonb_typeof(i.options) = 'array'
+      and exists (select 1 from jsonb_array_elements(i.options) as o where o ->> 'id' = k.key ->> 'option_id')
+  ) then
+    raise exception 'TRACE_GUARD: a multiple-choice item needs its answer key' using errcode = '42501';
+  end if;
+  -- Carried Medium (defence in depth behind D1's shape CHECK): a written item reaches review, approval and a pool only
+  -- with its rubric. The stored row is read: content (the rubric) and status never change in the same update.
+  if p_format = 'written' and exists (
+    select 1 from public.item_versions as i where i.org_id = p_org and i.id = p_id and i.rubric_version_id is null
+  ) then
+    raise exception 'TRACE_GUARD: a written item needs its rubric' using errcode = '42501';
+  end if;
+  -- B-15 (defence in depth behind the CHECKs, like the rubric above): a voice item reaches review only with its two times
+  -- and a prompt the candidate can read in them.
+  if p_format = 'voice' and exists (
+    select 1 from public.item_versions as i
+    where i.org_id = p_org and i.id = p_id
+      and (p_param or i.prep_seconds is null or i.max_answer_seconds is null or char_length(i.stem) > 2000)
+  ) then
+    raise exception 'TRACE_GUARD: a voice item needs its preparation and answer times' using errcode = '42501';
+  end if;
+  if p_param then
+    if not exists (select 1 from public.item_variants as v where v.org_id = p_org and v.item_version_id = p_id) then
+      raise exception 'TRACE_GUARD: a parameterised item needs its variants' using errcode = '42501';
+    end if;
+    if exists (
+      select 1 from public.item_variants as v
+      where v.org_id = p_org and v.item_version_id = p_id
+        and not exists (select 1 from public.item_variant_keys as k where k.org_id = v.org_id and k.item_variant_id = v.id)
+    ) then
+      raise exception 'TRACE_GUARD: every variant needs its answer key' using errcode = '42501';
+    end if;
+    if p_difficulty is null or exists (
+      select 1 from public.item_variants as v
+      where v.org_id = p_org and v.item_version_id = p_id and abs(v.difficulty - p_difficulty) > 0.10
+    ) then
+      raise exception 'TRACE_GUARD: a variant difficulty must be within 0.10 of its item' using errcode = '23514';
+    end if;
+  end if;
+end
+$$;
+revoke execute on function private.item_version_ready(uuid, uuid, public.section_format, boolean, numeric)
+  from public, anon, authenticated, service_role;
+
+-- library_copy (from 20261027020000): the copy of a voice item keeps its two times.
+create or replace function private.library_copy()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+-- m3b:library_copy
+declare
+  v_lib uuid := private.library_org_id();
+  v_uid uuid := (select auth.uid());
+  v_src record;
+  v_var record;
+  v_new uuid;
+  v_item uuid;
+  v_rubric uuid;
+  v_newvar uuid;
+  v_out uuid[] := '{}';
+  v_needed int;
+  v_today int;
+begin
+  if tg_op <> 'INSERT' then
+    raise exception 'TRACE_GUARD: library copy requests are immutable' using errcode = '42501';
+  end if;
+  if v_lib is null or new.org_id = v_lib then
+    raise exception 'TRACE_GUARD: a copy goes from the library into a customer org' using errcode = '42501';
+  end if;
+  -- The insert policy checks staff of the workspace too; this trigger writes as the owner, so it checks again.
+  if not (new.workspace_id = any (private.my_workspace_ids('{org_owner,admin,recruiter}'))) then
+    raise exception 'TRACE_GUARD: staff of the workspace required' using errcode = '42501';
+  end if;
+  if (select count(distinct u) from unnest(new.library_item_version_ids) as u) <> cardinality(new.library_item_version_ids) then
+    raise exception 'TRACE_GUARD: a library item is named twice' using errcode = '42501';
+  end if;
+  if (select count(*) from public.item_versions as v
+      where v.org_id = v_lib and v.id = any (new.library_item_version_ids)
+        and v.section_id is null and v.status = 'approved') <> cardinality(new.library_item_version_ids) then
+    raise exception 'TRACE_GUARD: only approved library items can be copied' using errcode = '42501';
+  end if;
+  new.requested_by := v_uid;
+  new.created_at := now();
+  -- R3-8: one copier per org at a time, so the daily cap cannot be raced.
+  perform pg_advisory_xact_lock(hashtextextended('library_copy:' || new.org_id::text, 0));
+  -- M1-u: a retired copy is not reused, so its library version needs a new copy (and counts for the cap).
+  select count(*) into v_needed from unnest(new.library_item_version_ids) as u(id)
+  where not exists (
+    select 1 from public.item_versions as c
+    where c.org_id = new.org_id and c.workspace_id = new.workspace_id and c.source_item_version_id = u.id
+      and c.status <> 'retired'
+  );
+  select count(*) into v_today from public.item_versions as c
+  where c.org_id = new.org_id and c.origin = 'library'
+    and c.created_at >= (date_trunc('day', now() at time zone 'UTC') at time zone 'UTC');
+  if v_today + v_needed > 2000 then
+    raise exception 'TRACE_GUARD: library copy cap reached' using errcode = '42501';
+  end if;
+
+  for v_src in
+    select v.* from unnest(new.library_item_version_ids) with ordinality as u(id, n)
+    join public.item_versions as v on v.org_id = v_lib and v.id = u.id
+    order by u.n
+  loop
+    -- Reuse (R3-8): one live copy per org, workspace and library version (M1-u: never a retired one).
+    select c.id into v_new from public.item_versions as c
+    where c.org_id = new.org_id and c.workspace_id = new.workspace_id and c.source_item_version_id = v_src.id
+      and c.status <> 'retired';
+    if found then
+      v_out := v_out || v_new;
+      continue;
+    end if;
+    v_rubric := null;
+    if v_src.rubric_version_id is not null then
+      -- The library rubric becomes the customer's own frozen copy (key prefixed 'library-').
+      insert into public.rubric_versions (org_id, rubric_key, version_no, criteria, content_sha256)
+        select new.org_id, left('library-' || r.rubric_key, 64), r.version_no, r.criteria, r.content_sha256
+        from public.rubric_versions as r where r.org_id = v_lib and r.id = v_src.rubric_version_id
+        on conflict (org_id, rubric_key, version_no) do nothing;
+      select c.id into v_rubric
+      from public.rubric_versions as r
+      join public.rubric_versions as c
+        on c.org_id = new.org_id and c.rubric_key = left('library-' || r.rubric_key, 64) and c.version_no = r.version_no
+      where r.org_id = v_lib and r.id = v_src.rubric_version_id and c.content_sha256 = r.content_sha256;
+      if v_rubric is null then
+        raise exception 'TRACE_GUARD: the library rubric copy differs from its source' using errcode = '42501';
+      end if;
+    end if;
+    insert into public.items (org_id, workspace_id, format, skill_key)
+      values (new.org_id, new.workspace_id, v_src.format, v_src.skill_key)
+      returning id into v_item;
+    -- SEC-M1-1 (I-M1-5): the spec is copied without correctOptionId, the key of every variant; the variant keys arrive
+    -- library_sourced, readable by the quality worker only.
+    insert into public.item_versions (org_id, item_id, format, stem, options, rubric_version_id, skill_key, difficulty,
+        language, is_parameterised, param_spec, media, source_item_version_id, origin, content_sha256, prep_seconds,
+        max_answer_seconds)
+      values (new.org_id, v_item, v_src.format, v_src.stem, v_src.options, v_rubric, v_src.skill_key, v_src.difficulty,
+        v_src.language, v_src.is_parameterised, v_src.param_spec - 'correctOptionId', v_src.media, v_src.id, 'library',
+        v_src.content_sha256, v_src.prep_seconds, v_src.max_answer_seconds)
+      returning id into v_new;
+    insert into public.item_answer_keys (org_id, item_version_id, format, key, library_sourced)
+      select new.org_id, v_new, k.format, k.key, true
+      from public.item_answer_keys as k where k.org_id = v_lib and k.item_version_id = v_src.id;
+    for v_var in
+      select lv.* from public.item_variants as lv where lv.org_id = v_lib and lv.item_version_id = v_src.id
+      order by lv.variant_no
+    loop
+      insert into public.item_variants (org_id, item_version_id, variant_no, params, stem, options, difficulty,
+          content_sha256)
+        values (new.org_id, v_new, v_var.variant_no, v_var.params, v_var.stem, v_var.options, v_var.difficulty,
+          v_var.content_sha256)
+        returning id into v_newvar;
+      insert into public.item_variant_keys (org_id, item_variant_id, key, library_sourced)
+        select new.org_id, v_newvar, k.key, true
+        from public.item_variant_keys as k where k.org_id = v_lib and k.item_variant_id = v_var.id;
+    end loop;
+    update public.item_versions set status = 'approved' where org_id = new.org_id and id = v_new;
+    v_out := v_out || v_new;
+  end loop;
+  new.result_item_version_ids := v_out;
+  perform private.audit(new.org_id, 'library.copy', 'library_copy_requests', new.id,
+    jsonb_build_object('count', v_needed, 'reused', cardinality(v_out) - v_needed), new.workspace_id);
+  return new;
+end
+$$;
+revoke execute on function private.library_copy() from public, anon, authenticated, service_role;
+
+-- save_bank_draft (from 20261026210000): content may carry prep_seconds, max_answer_seconds and language. A payload
+-- without them means what it meant (English; an update keeps the stored language).
+create or replace function public.save_bank_draft(p_org uuid, p_payload jsonb)
+returns uuid
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+-- m3b:save_bank_draft
+declare
+  v_mode text := p_payload ->> 'mode';
+  v_c jsonb := p_payload -> 'content';
+  v_key text := p_payload ->> 'keyOptionId';
+  v_item uuid;
+  v_ver uuid;
+begin
+  if p_org is null or jsonb_typeof(p_payload) is distinct from 'object' or jsonb_typeof(v_c) is distinct from 'object'
+    or v_mode is null or v_mode not in ('create', 'update', 'clone') then
+    raise exception 'TRACE_BAD_INPUT: a bank draft names its mode and its content' using errcode = '22023';
+  end if;
+
+  if v_mode = 'update' then
+    -- I-M1-3: only a draft is edited; the format and the item never change (the item_versions guard too).
+    update public.item_versions
+      set stem = v_c ->> 'stem', options = nullif(v_c -> 'options', 'null'::jsonb),
+        rubric_version_id = (v_c ->> 'rubric_version_id')::uuid, skill_key = v_c ->> 'skill_key',
+        difficulty = (v_c ->> 'difficulty')::numeric, is_parameterised = coalesce((v_c ->> 'is_parameterised')::boolean, false),
+        param_spec = nullif(v_c -> 'param_spec', 'null'::jsonb), media = nullif(v_c -> 'media', 'null'::jsonb),
+        content_sha256 = v_c ->> 'content_sha256', prep_seconds = (v_c ->> 'prep_seconds')::smallint,
+        max_answer_seconds = (v_c ->> 'max_answer_seconds')::smallint, language = coalesce(v_c ->> 'language', language)
+      where org_id = p_org and id = (p_payload ->> 'versionId')::uuid and item_id = (p_payload ->> 'itemId')::uuid
+        and section_id is null and status = 'draft'
+      returning id into v_ver;
+    if v_ver is null then
+      return null;
+    end if;
+    delete from public.item_answer_keys where org_id = p_org and item_version_id = v_ver;
+  else
+    if v_mode = 'create' then
+      insert into public.items (org_id, workspace_id, format, skill_key)
+        values (p_org, (p_payload ->> 'workspaceId')::uuid, (v_c ->> 'format')::public.section_format,
+          v_c ->> 'skill_key')
+        returning id into v_item;
+    else
+      v_item := (p_payload ->> 'itemId')::uuid;
+    end if;
+    -- The guard numbers the version and sets its origin (human), status (draft) and workspace.
+    insert into public.item_versions (org_id, item_id, format, stem, options, rubric_version_id, skill_key, difficulty,
+        is_parameterised, param_spec, media, content_sha256, prep_seconds, max_answer_seconds, language)
+      values (p_org, v_item, (v_c ->> 'format')::public.section_format, v_c ->> 'stem',
+        nullif(v_c -> 'options', 'null'::jsonb), (v_c ->> 'rubric_version_id')::uuid, v_c ->> 'skill_key',
+        (v_c ->> 'difficulty')::numeric, coalesce((v_c ->> 'is_parameterised')::boolean, false),
+        nullif(v_c -> 'param_spec', 'null'::jsonb), nullif(v_c -> 'media', 'null'::jsonb), v_c ->> 'content_sha256',
+        (v_c ->> 'prep_seconds')::smallint, (v_c ->> 'max_answer_seconds')::smallint, coalesce(v_c ->> 'language', 'en'))
+      returning id into v_ver;
+  end if;
+  if v_key is not null then
+    insert into public.item_answer_keys (org_id, item_version_id, format, key)
+      values (p_org, v_ver, 'mcq', jsonb_build_object('option_id', v_key));
+  end if;
+  return v_ver;
+end
+$$;
+revoke execute on function public.save_bank_draft(uuid, jsonb) from public, anon, authenticated, service_role;
+grant execute on function public.save_bank_draft(uuid, jsonb) to authenticated;
+
+-- import_item_batch (from 20261023030000): rows of format 'voice' with prepSeconds and maxAnswerSeconds, and an optional
+-- language on every row. Row errors: missing_field, or bad_format for a value outside its range.
+create or replace function public.import_item_batch(p_job uuid, p_rows jsonb)
+returns jsonb
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+-- m3b:import_item_batch
+declare
+  v_org uuid;
+  v_ws uuid;
+  v_status text;
+  v_lib boolean;
+  v_row jsonb;
+  v_no int;
+  v_nos int[] := '{}';
+  v_errs jsonb;
+  v_format text;
+  v_skill text;
+  v_diff numeric;
+  v_stem text;
+  v_opts jsonb;
+  v_correct text;
+  v_media jsonb;
+  v_param jsonb;
+  v_rubric uuid;
+  v_sha text;
+  v_lang text;
+  v_prep smallint;
+  v_max smallint;
+  v_item uuid;
+  v_ver uuid;
+  v_var jsonb;
+  v_var_id uuid;
+  v_msg text;
+  v_constraint text;
+begin
+  if p_job is null or jsonb_typeof(p_rows) is distinct from 'array' or jsonb_array_length(p_rows) not between 1 and 100 then
+    raise exception 'TRACE_BAD_INPUT: 1 to 100 rows per batch' using errcode = '22023';
+  end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('import:' || p_job::text, 0));
+  select j.org_id, j.workspace_id, j.status into v_org, v_ws, v_status
+  from public.import_jobs as j where j.id = p_job;
+  if not found then
+    raise exception 'TRACE_GUARD: import job not found' using errcode = '23503';
+  end if;
+  if v_status not in ('open', 'validating') then
+    raise exception 'TRACE_GUARD: the import job is not open' using errcode = '42501';
+  end if;
+  if v_status = 'open' then
+    update public.import_jobs set status = 'validating' where org_id = v_org and id = p_job;
+  end if;
+  select o.kind = 'trace_library' into v_lib from public.orgs as o where o.id = v_org;
+  v_lib := coalesce(v_lib, false);
+
+  for v_row in select e from jsonb_array_elements(p_rows) as e loop
+    if jsonb_typeof(v_row) is distinct from 'object' or coalesce(v_row ->> 'rowNo', '') !~ '^[0-9]{1,4}$' then
+      raise exception 'TRACE_BAD_INPUT: every row has an integer rowNo' using errcode = '22023';
+    end if;
+    v_no := (v_row ->> 'rowNo')::int;
+    if v_no not between 2 and 2001 then
+      raise exception 'TRACE_BAD_INPUT: rowNo is 2 to 2001' using errcode = '22023';
+    end if;
+    if v_no = any (v_nos) then
+      raise exception 'TRACE_BAD_INPUT: a row is sent twice in one batch' using errcode = '22023';
+    end if;
+    v_nos := v_nos || v_no;
+    -- E13: a row stored before (as an item or as errors) is not written again.
+    if exists (select 1 from public.item_versions as v
+               where v.org_id = v_org and v.import_job_id = p_job and v.import_row_no = v_no)
+      or exists (select 1 from public.import_row_errors as e
+                 where e.org_id = v_org and e.import_job_id = p_job and e.row_no = v_no) then
+      continue;
+    end if;
+
+    v_errs := '[]'::jsonb;
+    if jsonb_typeof(v_row -> 'errors') = 'array' and jsonb_array_length(v_row -> 'errors') > 0 then
+      select jsonb_agg(jsonb_build_object('field', x ->> 'field', 'code', x ->> 'code'))
+        into v_errs from jsonb_array_elements(v_row -> 'errors') as x;
+    else
+      v_format := v_row ->> 'format';
+      v_skill := v_row ->> 'skillKey';
+      v_stem := v_row ->> 'stem';
+      v_opts := v_row -> 'options';
+      v_correct := v_row ->> 'correct';
+      v_param := case when jsonb_typeof(v_row -> 'paramSpec') = 'object' then v_row -> 'paramSpec' end;
+      v_sha := v_row ->> 'contentSha256';
+      v_rubric := null;
+      v_media := null;
+      v_diff := null;
+      v_prep := null;
+      v_max := null;
+      v_lang := coalesce(v_row ->> 'language', 'en');
+      if coalesce(v_sha, '') !~ '^[0-9a-f]{64}$' then
+        raise exception 'TRACE_BAD_INPUT: every row carries its contentSha256' using errcode = '22023';
+      end if;
+      if v_format is null then
+        v_errs := v_errs || '[{"field": "format", "code": "missing_field"}]';
+      elsif v_format not in ('mcq', 'written', 'voice') then
+        v_errs := v_errs || '[{"field": "format", "code": "bad_format"}]';
+      end if;
+      if v_lang not in ('en', 'hi') then
+        v_errs := v_errs || '[{"field": "language", "code": "bad_format"}]';
+      end if;
+      if coalesce(v_skill, '') = '' then
+        v_errs := v_errs || '[{"field": "skill", "code": "missing_field"}]';
+      elsif v_skill !~ '^[a-z][a-z0-9_]{1,40}$' then
+        v_errs := v_errs || '[{"field": "skill", "code": "bad_skill"}]';
+      end if;
+      if v_row -> 'difficulty' is null or jsonb_typeof(v_row -> 'difficulty') = 'null' then
+        v_errs := v_errs || '[{"field": "difficulty", "code": "missing_field"}]';
+      elsif jsonb_typeof(v_row -> 'difficulty') <> 'number'
+        or (v_row ->> 'difficulty')::numeric not between 0 and 1
+        or (v_row ->> 'difficulty')::numeric <> round((v_row ->> 'difficulty')::numeric, 2) then
+        v_errs := v_errs || '[{"field": "difficulty", "code": "bad_difficulty"}]';
+      else
+        v_diff := (v_row ->> 'difficulty')::numeric;
+      end if;
+      if coalesce(v_stem, '') = '' then
+        v_errs := v_errs || '[{"field": "stem", "code": "missing_field"}]';
+      elsif char_length(v_stem) > (case when v_format = 'voice' then 2000 else 4000 end) then
+        v_errs := v_errs || '[{"field": "stem", "code": "too_long"}]';
+      end if;
+      if v_format = 'mcq' then
+        if v_opts is null or jsonb_typeof(v_opts) = 'null' then
+          v_errs := v_errs || '[{"field": "options", "code": "missing_field"}]';
+        elsif jsonb_typeof(v_opts) <> 'array' or jsonb_array_length(v_opts) not between 2 and 6
+          or exists (select 1 from jsonb_array_elements(v_opts) as o
+                     where jsonb_typeof(o) <> 'string' or char_length(o #>> '{}') not between 1 and 500) then
+          v_errs := v_errs || '[{"field": "options", "code": "bad_options"}]';
+        else
+          select jsonb_agg(jsonb_build_object('id', chr(96 + o.n::int), 'text', o.t) order by o.n)
+            into v_opts from jsonb_array_elements_text(v_opts) with ordinality as o(t, n);
+          if v_param is null then
+            if coalesce(v_correct, '') = '' then
+              v_errs := v_errs || '[{"field": "correct", "code": "missing_field"}]';
+            elsif v_correct !~ '^[a-f]$' or ascii(v_correct) - 96 > jsonb_array_length(v_opts) then
+              v_errs := v_errs || '[{"field": "correct", "code": "bad_key"}]';
+            end if;
+          end if;
+        end if;
+      elsif v_format = 'written' then
+        if coalesce(v_row ->> 'rubricKey', '') = '' then
+          v_errs := v_errs || '[{"field": "rubric_key", "code": "missing_field"}]';
+        else
+          select r.id into v_rubric from public.rubric_versions as r
+          where r.org_id = v_org and r.rubric_key = v_row ->> 'rubricKey'
+          order by r.version_no desc limit 1;
+          if v_rubric is null then
+            v_errs := v_errs || '[{"field": "rubric_key", "code": "bad_format"}]';
+          end if;
+        end if;
+      elsif v_format = 'voice' then
+        -- B-15: the api fills the defaults (30 and 90 s) before it hashes the content, so both times are always sent.
+        if coalesce(jsonb_typeof(v_row -> 'prepSeconds'), 'null') = 'null' then
+          v_errs := v_errs || '[{"field": "prep_seconds", "code": "missing_field"}]';
+        elsif jsonb_typeof(v_row -> 'prepSeconds') <> 'number' or (v_row ->> 'prepSeconds')::numeric not between 0 and 120
+          or (v_row ->> 'prepSeconds')::numeric <> trunc((v_row ->> 'prepSeconds')::numeric) then
+          v_errs := v_errs || '[{"field": "prep_seconds", "code": "bad_format"}]';
+        else
+          v_prep := (v_row ->> 'prepSeconds')::numeric;
+        end if;
+        if coalesce(jsonb_typeof(v_row -> 'maxAnswerSeconds'), 'null') = 'null' then
+          v_errs := v_errs || '[{"field": "max_answer_seconds", "code": "missing_field"}]';
+        elsif jsonb_typeof(v_row -> 'maxAnswerSeconds') <> 'number'
+          or (v_row ->> 'maxAnswerSeconds')::numeric not between 15 and 300
+          or (v_row ->> 'maxAnswerSeconds')::numeric <> trunc((v_row ->> 'maxAnswerSeconds')::numeric) then
+          v_errs := v_errs || '[{"field": "max_answer_seconds", "code": "bad_format"}]';
+        else
+          v_max := (v_row ->> 'maxAnswerSeconds')::numeric;
+        end if;
+      end if;
+      if coalesce(v_row ->> 'imageKey', '') <> '' then
+        if coalesce(v_row ->> 'imageAlt', '') = '' then
+          v_errs := v_errs || '[{"field": "image_alt", "code": "missing_field"}]';
+        elsif char_length(v_row ->> 'imageAlt') > 300 then
+          v_errs := v_errs || '[{"field": "image_alt", "code": "too_long"}]';
+        end if;
+        -- Only an image stored under this org's own prefix (§6.9 content-addressed key).
+        if (v_row ->> 'imageKey') !~ ('^item-media/' || v_org::text || '/[0-9a-f]{64}\.(png|jpg|webp)$') then
+          v_errs := v_errs || '[{"field": "image_file", "code": "bad_image_ref"}]';
+        else
+          v_media := jsonb_build_array(jsonb_build_object('key', v_row ->> 'imageKey', 'alt', v_row ->> 'imageAlt'));
+        end if;
+      end if;
+      if v_param is not null then
+        if v_format is distinct from 'mcq' then
+          v_errs := v_errs || '[{"field": "param_spec_json", "code": "bad_param_spec"}]';
+        elsif jsonb_typeof(v_row -> 'variants') is distinct from 'array' or jsonb_array_length(v_row -> 'variants') = 0 then
+          v_errs := v_errs || '[{"field": "param_spec_json", "code": "variant_generation_failed"}]';
+        end if;
+      end if;
+      if jsonb_array_length(v_errs) = 0 then
+        if exists (select 1 from public.item_versions as v
+                   where v.org_id = v_org and v.import_job_id = p_job and v.content_sha256 = v_sha) then
+          v_errs := '[{"field": "row", "code": "duplicate_in_file"}]';
+        elsif exists (select 1 from public.item_versions as v
+                      where v.org_id = v_org and v.workspace_id = v_ws and v.section_id is null
+                        and v.import_job_id is distinct from p_job and v.content_sha256 = v_sha
+                        and v.status <> 'not_approved') then
+          v_errs := '[{"field": "row", "code": "duplicate_in_bank"}]';
+        end if;
+      end if;
+    end if;
+
+    if jsonb_array_length(v_errs) = 0 then
+      begin
+        insert into public.items (org_id, workspace_id, format, skill_key)
+          values (v_org, v_ws, v_format::public.section_format, v_skill)
+          returning id into v_item;
+        insert into public.item_versions (org_id, item_id, format, stem, options, rubric_version_id, skill_key, difficulty,
+            media, is_parameterised, param_spec, content_sha256, import_job_id, import_row_no, language, prep_seconds,
+            max_answer_seconds)
+          values (v_org, v_item, v_format::public.section_format, v_stem, case when v_format = 'mcq' then v_opts end,
+            v_rubric, v_skill, v_diff, v_media, v_param is not null, v_param, v_sha, p_job, v_no, v_lang, v_prep,
+            v_max)
+          returning id into v_ver;
+        if v_format = 'mcq' and v_param is null then
+          insert into public.item_answer_keys (org_id, item_version_id, format, key)
+            values (v_org, v_ver, 'mcq', jsonb_build_object('option_id', v_correct));
+        end if;
+        if v_param is not null then
+          for v_var in select e from jsonb_array_elements(v_row -> 'variants') as e loop
+            insert into public.item_variants (org_id, item_version_id, variant_no, params, stem, options, difficulty,
+                content_sha256)
+              values (v_org, v_ver, (v_var ->> 'variantNo')::int, v_var -> 'params', v_var ->> 'stem', v_var -> 'options',
+                (v_var ->> 'difficulty')::numeric, v_var ->> 'contentSha256')
+              returning id into v_var_id;
+            insert into public.item_variant_keys (org_id, item_variant_id, key)
+              values (v_org, v_var_id, jsonb_build_object('option_id', v_var ->> 'correctOptionId'));
+          end loop;
+        end if;
+        -- Q23: the importer approves at import; R5-37: a library import waits for its expert review.
+        update public.item_versions
+          set status = case when v_lib then 'in_review' else 'approved' end::public.item_status
+          where org_id = v_org and id = v_ver;
+      exception when others then
+        get stacked diagnostics v_msg = message_text, v_constraint = constraint_name;
+        v_errs := case
+          when v_msg = 'TRACE_GUARD: skill not found' then '[{"field": "skill", "code": "bad_skill"}]'
+          when v_msg in ('TRACE_GUARD: a variant difficulty must be within 0.10 of its item',
+              'TRACE_GUARD: a parameterised item needs its variants', 'TRACE_GUARD: every variant needs its answer key')
+            or v_constraint like 'item\_variant%' then '[{"field": "param_spec_json", "code": "variant_generation_failed"}]'
+          when v_msg in ('TRACE_BAD_ANSWER_KEY', 'TRACE_GUARD: a multiple-choice item needs its answer key')
+            then '[{"field": "correct", "code": "bad_key"}]'
+          when v_constraint = 'item_versions_media_check' then '[{"field": "image_file", "code": "bad_image_ref"}]'
+          when v_constraint in ('item_versions_param_spec_check', 'item_versions_parameterised')
+            then '[{"field": "param_spec_json", "code": "bad_param_spec"}]'
+          when v_constraint = 'item_versions_check' then '[{"field": "options", "code": "bad_options"}]'
+          when v_constraint = 'item_versions_stem_check' then '[{"field": "stem", "code": "too_long"}]'
+        end;
+        -- Anything else is not a row error: the whole batch fails and the api retries or reports it.
+        if v_errs is null then
+          raise;
+        end if;
+      end;
+    end if;
+
+    if jsonb_array_length(v_errs) > 0 then
+      insert into public.import_row_errors (org_id, import_job_id, row_no, field, error_code)
+        select v_org, p_job, v_no, x ->> 'field', x ->> 'code' from jsonb_array_elements(v_errs) as x
+        on conflict do nothing;
+    end if;
+  end loop;
+
+  return jsonb_build_object(
+    'accepted', (select count(*) from public.item_versions as v
+                 where v.org_id = v_org and v.import_job_id = p_job and v.import_row_no = any (v_nos)),
+    'errors', coalesce((
+      select jsonb_agg(jsonb_build_object('rowNo', e.row_no, 'field', e.field, 'code', e.error_code)
+               order by e.row_no, e.field)
+      from public.import_row_errors as e
+      where e.org_id = v_org and e.import_job_id = p_job and e.row_no = any (v_nos)), '[]'::jsonb));
+end
+$$;
+revoke execute on function public.import_item_batch(uuid, jsonb) from public, anon, authenticated, service_role;
+grant execute on function public.import_item_batch(uuid, jsonb) to authenticated;
+
+-- publish_source_v2 (from 20261024030000): a voice item carries its two times and an item that is not English its language.
+create or replace function public.publish_source_v2(p_org_id uuid, p_test_version_id uuid, p_frozen boolean)
+returns jsonb
+language sql
+stable
+security invoker
+set search_path = ''
+as $$
+-- m3b:publish_source_v2
+  with v as (
+    select tv.id, tv.org_id
+    from public.test_versions as tv
+    where tv.org_id = p_org_id and tv.id = p_test_version_id and p_frozen is not null
+  ),
+  members as (
+    select s.id as section_id, iv.id as item_version_id, null::int as exposure_at_publish
+    from v
+    join public.sections as s on s.org_id = v.org_id and s.test_version_id = v.id and s.pool_id is not null
+    join public.pool_items as pi on pi.org_id = s.org_id and pi.pool_id = s.pool_id
+    join public.item_versions as iv
+      on iv.org_id = pi.org_id and iv.id = pi.item_version_id and iv.status = 'approved' and iv.section_id is null
+    where p_frozen is false
+    union all
+    select s.id, iv.id, null::int
+    from v
+    join public.sections as s on s.org_id = v.org_id and s.test_version_id = v.id and s.pool_id is null
+    join public.item_versions as iv on iv.org_id = s.org_id and iv.section_id = s.id
+    where p_frozen is false
+    union all
+    select sp.section_id, sp.item_version_id, sp.exposure_at_publish
+    from v
+    join public.section_pool_snapshot as sp on sp.org_id = v.org_id and sp.test_version_id = v.id
+    where p_frozen is true
+  ),
+  items as (
+    select iv.id, iv.item_id, iv.test_version_id, iv.section_id, iv.format, iv.position, iv.stem, iv.options,
+      iv.rubric_version_id, iv.media, iv.skill_key, iv.difficulty, iv.is_parameterised,
+      iv.language, iv.prep_seconds, iv.max_answer_seconds
+    from public.item_versions as iv
+    where iv.org_id = p_org_id and iv.id in (select m.item_version_id from members as m)
+  ),
+  variants as (
+    select va.id, va.item_version_id, va.variant_no, va.stem, va.options
+    from public.item_variants as va
+    where va.org_id = p_org_id
+      and va.item_version_id in (select i.id from items as i where i.is_parameterised)
+  ),
+  -- Counted from the event table (index item_exposure_events_item_idx on (org_id, item_id)); the same rows the
+  -- exposure view groups, but bounded by the member items instead of aggregating the whole org first.
+  exposure as (
+    select e.item_id, count(*)::int as served_count
+    from public.item_exposure_events as e
+    where p_frozen is false and e.org_id = p_org_id and e.item_id in (select i.item_id from items as i)
+    group by e.item_id
+  )
+  select case when exists (select 1 from v) then jsonb_build_object(
+    'members', coalesce((select jsonb_agg(to_jsonb(m) order by m.section_id, m.item_version_id) from members as m),
+      '[]'::jsonb),
+    -- An English MCQ or written item keeps exactly the M1 package columns.
+    'items', coalesce((select jsonb_agg((to_jsonb(i) - '{language,prep_seconds,max_answer_seconds}'::text[])
+        || case when i.language <> 'en' then jsonb_build_object('language', i.language) else '{}'::jsonb end
+        || case when i.format = 'voice' then jsonb_build_object('prep_seconds', i.prep_seconds, 'max_answer_seconds',
+             i.max_answer_seconds) else '{}'::jsonb end order by i.id) from items as i), '[]'::jsonb),
+    'variants', coalesce((select jsonb_agg(to_jsonb(va) order by va.item_version_id, va.variant_no)
+      from variants as va), '[]'::jsonb),
+    'exposure', coalesce((select jsonb_agg(to_jsonb(e) order by e.item_id) from exposure as e), '[]'::jsonb)
+  ) end
+$$;
+revoke all on function public.publish_source_v2(uuid, uuid, boolean) from public;
+grant execute on function public.publish_source_v2(uuid, uuid, boolean) to authenticated;
