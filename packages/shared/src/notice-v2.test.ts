@@ -1,0 +1,143 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { noticeSha256 } from './canonical-notice.js';
+import {
+  CAPTURED_SIGNALS_V1,
+  NOTICE_SECTIONS,
+  renderNoticeV2,
+  splitNotice,
+  type NoticeLanguage,
+  type NoticeV2Input,
+} from './notice-v2.js';
+import { SIGNAL_CATALOG } from './signal-catalog.js';
+
+const DRAFTS = '../../../docs/progress/m3b-wave0-drafts/notice/';
+const template = (language: NoticeLanguage) =>
+  readFileSync(new URL(`${DRAFTS}candidate-notice-v2.${language}.txt`, import.meta.url), 'utf8');
+const LANGUAGES = ['en', 'hi'] as const;
+type Settings = Record<string, { enabled: boolean }>;
+const settings = (off: readonly string[] = []): Settings =>
+  Object.fromEntries(CAPTURED_SIGNALS_V1.map((s) => [s, { enabled: !off.includes(s) }]));
+const input = (language: NoticeLanguage, over: Partial<NoticeV2Input> = {}): NoticeV2Input => ({
+  language,
+  template: template(language),
+  fiduciaryName: 'Example Hiring Pvt Ltd',
+  grievanceContact: 'grievance@example.test',
+  signalSettings: settings(),
+  ...over,
+});
+const LINE = {
+  paste: { en: 'when you paste or drop text', hi: 'टेक्स्ट पेस्ट करते' },
+  drop: { en: 'when you paste or drop text', hi: 'टेक्स्ट पेस्ट करते' },
+  tab_hidden: { en: 'when you leave the test tab', hi: 'टेस्ट का टैब कब छोड़ते' },
+  fullscreen_exit: { en: 'when you leave full screen', hi: 'फ़ुल स्क्रीन से कब बाहर' },
+  untrusted_input: { en: 'entered by a program', hi: 'किसी प्रोग्राम ने डाला' },
+} as const;
+const NOTED = { en: 'noted, but not used', hi: 'इसका उपयोग नहीं होता' } as const;
+
+describe('renderNoticeV2 (B-3, W0-8, AT-M3b-12)', () => {
+  it('covers every signal the client catalog knows', () => {
+    expect([...CAPTURED_SIGNALS_V1].sort()).toEqual(Object.keys(SIGNAL_CATALOG.signals).sort());
+  });
+
+  it.each(LANGUAGES)(
+    '%s: vector: the stored hash of the notice with every signal on',
+    async (l) => {
+      expect(await noticeSha256(renderNoticeV2(input(l)))).toMatchSnapshot();
+    },
+  );
+
+  // Every combination a preset or a custom test can produce: 2^5.
+  it.each(LANGUAGES)('%s: names every recorded event, whatever is switched off', (l) => {
+    for (let mask = 0; mask < 2 ** CAPTURED_SIGNALS_V1.length; mask += 1) {
+      const off = CAPTURED_SIGNALS_V1.filter((_, i) => (mask >> i) & 1);
+      const lines = renderNoticeV2(input(l, { signalSettings: settings(off) })).split('\n');
+      for (const signal of CAPTURED_SIGNALS_V1) {
+        const line = lines.filter((x) => x.includes(LINE[signal][l]));
+        expect(line).toHaveLength(1);
+        const group = signal === 'drop' || signal === 'paste' ? ['paste', 'drop'] : [signal];
+        const allOff = group.every((s) => off.some((o) => o === s));
+        expect(line[0]?.includes(NOTED[l])).toBe(allOff);
+      }
+      expect(lines.join('\n')).not.toMatch(/\{\{|\}\}|\n\n\n/);
+    }
+  });
+
+  it('counts a missing or unreadable setting as on', () => {
+    for (const signalSettings of [{}, { paste: null, tab_hidden: 'off', drop: { enabled: 0 } }]) {
+      expect(renderNoticeV2(input('en', { signalSettings }))).toBe(renderNoticeV2(input('en')));
+    }
+  });
+
+  it.each(LANGUAGES)(
+    '%s: shows the responsible employer, the contact and Trace as processor',
+    (l) => {
+      const text = renderNoticeV2(input(l));
+      expect(text).toContain('Example Hiring Pvt Ltd');
+      expect(text.split('grievance@example.test').length - 1).toBe(2);
+      expect(text).toMatch(l === 'en' ? /Trace processes it on its behalf/ : /डेटा प्रोसेसर/);
+    },
+  );
+
+  it('refuses a field that could forge a line, a section or a placeholder', () => {
+    const bad = ['', ' ', 'A\nB', 'A\rB', 'A\u2028B', 'A\u0000B', '[[never]] x', '{{x}}', 'a ]] b'];
+    for (const value of bad) {
+      expect(() => renderNoticeV2(input('en', { fiduciaryName: value }))).toThrow(/field refused/);
+      expect(() => renderNoticeV2(input('en', { grievanceContact: value }))).toThrow(/refused/);
+    }
+  });
+
+  it('a value is never expanded again, and is the same text in both forms of Unicode', () => {
+    const nfc = renderNoticeV2(input('en', { fiduciaryName: 'Caf\u00e9 $& Ltd' }));
+    expect(nfc).toContain('Caf\u00e9 $& Ltd');
+    expect(renderNoticeV2(input('en', { fiduciaryName: 'Cafe\u0301 $& Ltd' }))).toBe(nfc);
+  });
+});
+
+describe('splitNotice', () => {
+  it.each(LANGUAGES)('%s: gives back every line of the text, in five cards', (l) => {
+    const text = renderNoticeV2(input(l, { signalSettings: settings(['tab_hidden']) }));
+    const parts = splitNotice(text);
+    expect(parts.sections.map((s) => s.key)).toEqual([...NOTICE_SECTIONS]);
+    const shown = [
+      parts.title,
+      parts.intro,
+      ...parts.sections.flatMap((s) => [`[[${s.key}]] ${s.title}`, ...s.lines]),
+    ];
+    expect(shown).toEqual(text.split('\n').filter((line) => line !== ''));
+  });
+
+  it('refuses the v1 notice and a text with a section missing, repeated or unknown', () => {
+    const text = renderNoticeV2(input('en'));
+    for (const bad of [
+      'Synthetic D1 candidate notice, version 1.',
+      text.replace('[[never]] We never\n', ''),
+      text.replace('[[never]]', '[[record]]'),
+      text.replace('[[never]]', '[[other]]'),
+    ]) {
+      expect(() => splitNotice(bad)).toThrow(/not a notice-v2 text/);
+    }
+  });
+});
+
+describe('the v2 texts', () => {
+  it('both languages have the same shape', () => {
+    const shape = (l: NoticeLanguage) =>
+      template(l)
+        .split('\n')
+        .map((x) => /^(\[\[[a-z]+\]\]|- |\{\{\w+\}\}$|$)/.exec(x)?.[0] ?? 'text')
+        .join('|');
+    expect(shape('hi')).toBe(shape('en'));
+  });
+
+  it('says what the founder decided (B-4) and nothing that is not built', () => {
+    const en = template('en');
+    expect(en).toContain(
+      'Withdraw button. Closing this page or losing power does not withdraw you',
+    );
+    expect(en).toContain('create a face or voice template');
+    expect(en).toContain('for 90 days at most');
+    expect(en).not.toMatch(/look away|gaze|closing the test|18\+/i);
+    for (const l of LANGUAGES) expect(template(l)).toBe(template(l).normalize('NFC').trim());
+  });
+});

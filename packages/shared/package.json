@@ -19,6 +19,7 @@
     "./invite-email": "./src/invite-email.ts",
     "./signal-catalog": "./src/signal-catalog.ts",
     "./canonical-notice": "./src/canonical-notice.ts",
+    "./notice-v2": "./src/notice-v2.ts",
     "./connectivity-policy": "./src/connectivity-policy.ts",
     "./session-chain": "./src/session-chain.ts",
     "./sha256-sync": "./src/sha256-sync.ts",
