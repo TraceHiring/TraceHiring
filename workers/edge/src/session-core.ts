@@ -22,6 +22,7 @@
 // chain in the same transaction (A-10); the browser's buffer key is held set-once (A-12); progress mirrors go out at
 // start, section close, suspension and after tails (A-14), sent by the alarm only: no route waits for one. Every connectivity counter is context only (rule 3, A-8).
 import { drawSeed } from '@trace/item-delivery';
+import { CONNECTIVITY_POLICY_V1 } from '@trace/shared/connectivity-policy';
 import type { ChainTransitionData } from '@trace/shared/session-chain';
 import {
   checkMirrorV2,
@@ -431,6 +432,40 @@ const EMPTY_OUTBOX: Outbox = {
   since: null,
 };
 
+/** What D1, M1 and M2 stored: none of the fields M3a added. */
+type MetaBeforeM3a = Omit<
+  Meta,
+  | 'conn'
+  | 'chain'
+  | 'mirrorSeq'
+  | 'progress'
+  | 'evidenceSeq'
+  | 'closedSections'
+  | 'tailDue'
+  | 'lastTailMirrorAt'
+  | 'tailClosed'
+  | 'tailNonces'
+>;
+
+/**
+ * A session stored before M3a, at its first M3a moment `now` (W1-13). `L` is that moment: the silence before it is
+ * neither credited nor an outage. The chain starts at h0 and claims nothing for the events already stored. A finished
+ * session's final mirror is its first and only message (mirrorSeq 1, as D1 built it); a running one has sent none.
+ * Streams stay as they are: a stamp is known from the next event on (`tLast`).
+ */
+const upgraded = (meta: MetaBeforeM3a, now: number): Meta => ({
+  ...meta,
+  conn: initialConn(CONNECTIVITY_POLICY_V1, now),
+  chain: chainStart(meta.sessionId),
+  mirrorSeq: meta.state === 'in_progress' ? 0 : 1,
+  progress: EMPTY_OUTBOX,
+  evidenceSeq: 0,
+  closedSections: [],
+  tailDue: null,
+  lastTailMirrorAt: null,
+  tailClosed: false,
+});
+
 type Who = 'live' | 'tail' | 'final';
 
 /** A checked package: v1 as D1 stores it, or v2 with its header and draw seeds. */
@@ -591,8 +626,19 @@ export class SessionCore implements SessionApi {
 
   // ---- storage helpers -----------------------------------------------------------------------------------------
 
+  /** The stored meta. Its M3a fields are there once a request or the alarm has loaded it (`#load`). */
   #meta(): Meta | undefined {
     return this.#kv.get<Meta>(K.meta);
+  }
+
+  /**
+   * The stored meta at the start of a transaction (every request and the alarm). A session stored before M3a is
+   * upgraded here, once (W1-13).
+   */
+  #load(now: number): Meta | undefined {
+    const stored = this.#kv.get<Meta | MetaBeforeM3a>(K.meta);
+    if (stored === undefined || 'conn' in stored) return stored;
+    return this.#save(upgraded(stored, now));
   }
 
   #pkg(): TestPackage {
@@ -1276,7 +1322,7 @@ export class SessionCore implements SessionApi {
     }
     const result = this.#tx((): StartResult => {
       const now = this.#now();
-      const existing = this.#meta();
+      const existing = this.#load(now);
       if (existing !== undefined) {
         if (
           existing.sessionId !== input.sessionId ||
@@ -1453,7 +1499,7 @@ export class SessionCore implements SessionApi {
     const presented = await sha256Hex(auth.nonce);
     const result = this.#tx((): AttachResult => {
       const now = this.#now();
-      const stored = this.#meta();
+      const stored = this.#load(now);
       const who = this.#authorise(stored, presented, auth.orgId);
       if (typeof who !== 'string' || stored === undefined) return who as Refusal;
       const { meta } = this.#enter(stored, now, who);
@@ -1503,7 +1549,7 @@ export class SessionCore implements SessionApi {
     const presented = await sha256Hex(auth.nonce);
     const result = this.#tx((): ItemResult => {
       const now = this.#now();
-      const stored = this.#meta();
+      const stored = this.#load(now);
       const who = this.#authorise(stored, presented, auth.orgId);
       if (typeof who !== 'string' || stored === undefined) return who as Refusal;
       const { meta } = this.#enter(stored, now, who);
@@ -1604,7 +1650,7 @@ export class SessionCore implements SessionApi {
     const presented = await sha256Hex(auth.nonce);
     const result = this.#tx((): MediaResult => {
       const now = this.#now();
-      const stored = this.#meta();
+      const stored = this.#load(now);
       const who = this.#authorise(stored, presented, auth.orgId);
       if (typeof who !== 'string' || stored === undefined) return who as Refusal;
       const { meta } = this.#enter(stored, now, who);
@@ -1651,7 +1697,7 @@ export class SessionCore implements SessionApi {
     const presented = await sha256Hex(auth.nonce);
     const result = this.#tx((): BufferKeyResult => {
       const now = this.#now();
-      const stored = this.#meta();
+      const stored = this.#load(now);
       const who = this.#authorise(stored, presented, auth.orgId);
       if (typeof who !== 'string' || stored === undefined) return who as Refusal;
       const { meta } = this.#enter(stored, now, who);
@@ -1687,7 +1733,7 @@ export class SessionCore implements SessionApi {
     const presented = await sha256Hex(auth.nonce);
     const result = this.#tx((): EventsResult => {
       const now = this.#now();
-      const stored = this.#meta();
+      const stored = this.#load(now);
       const who = this.#authorise(stored, presented, auth.orgId);
       if (typeof who !== 'string' || stored === undefined) return who as Refusal;
       const { meta } = this.#enter(stored, now, who);
@@ -2071,7 +2117,7 @@ export class SessionCore implements SessionApi {
     const presented = await sha256Hex(auth.nonce);
     const result = this.#tx((): SubmitResult => {
       const now = this.#now();
-      const stored = this.#meta();
+      const stored = this.#load(now);
       const who = this.#authorise(stored, presented, auth.orgId);
       if (typeof who !== 'string' || stored === undefined) return who as Refusal;
       const { meta } = this.#enter(stored, now, who);
@@ -2101,9 +2147,9 @@ export class SessionCore implements SessionApi {
    */
   async alarm(): Promise<void> {
     this.#tx(() => {
-      const stored = this.#meta();
-      if (stored === undefined) return;
       const now = this.#now();
+      const stored = this.#load(now);
+      if (stored === undefined) return;
       const meta = this.#settle(stored, now, true);
       if (
         meta.state === 'in_progress' &&
@@ -2190,6 +2236,8 @@ export class SessionCore implements SessionApi {
     const chain = chainNdjson(this.#kv);
     const kept = this.#kv.get<SessionMirrorMessage>(K.mirror);
     if (kept !== undefined) return { message: kept, final, events, chain };
+    // A session finished before M3a has no chain and no measured authority: its message is D1's (W1-13).
+    const attested = meta.chain.length > 0;
     const served = this.#served();
     // M3a A-11: each served position's nonce as sha256 (the raw nonce never leaves the object but in its item answer).
     const nonceSha = new Map<number, string>();
@@ -2241,10 +2289,9 @@ export class SessionCore implements SessionApi {
         finalSha256: await sha256Hex(final),
         eventsKey: keys.events,
         eventsSha256: await sha256Hex(events),
-        chainKey: keys.chain,
-        chainSha256: await sha256Hex(chain),
+        ...(attested ? { chainKey: keys.chain, chainSha256: await sha256Hex(chain) } : {}),
       },
-      authority: authorityOf(meta),
+      ...(attested ? { authority: authorityOf(meta) } : {}),
       replay: meta.replay ?? 'mismatch',
       signalCatalogVersion: v2?.signalCatalogVersion ?? this.#pkg().signalCatalogVersion,
       coverage: meta.coverage ?? { activeMs: 0, coveredMs: 0 },
@@ -2368,7 +2415,9 @@ export class SessionCore implements SessionApi {
       const keys = evidenceKeys(taken.orgId, taken.sessionId);
       await this.#evidence.put(keys.final, final, 'application/json');
       await this.#evidence.put(keys.events, events, 'application/x-ndjson');
-      await this.#evidence.put(keys.chain, chain, 'application/x-ndjson');
+      if (message.evidence.chainKey !== undefined) {
+        await this.#evidence.put(keys.chain, chain, 'application/x-ndjson');
+      }
       await this.#evidence.put(keys.mirror, JSON.stringify(message), 'application/json');
       await this.#mirror.send(message);
       delivered = true;
