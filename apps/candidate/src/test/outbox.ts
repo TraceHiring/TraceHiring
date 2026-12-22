@@ -27,8 +27,11 @@
 // `suspended` end the stream; `tail` is then what recovery has to carry. A stream that only stopped sending still queues
 // and stores signals, behind its tail, until the next stream opens (`held`) or the tail is carried: none is lost.
 // An answer that counts another stream, or more events than were sent, acknowledges nothing: it is no answer.
+// FX-8 (W2-16): an answer edit that leaves the queue without being kept, refused or built on a refused one, is counted
+// once, as it leaves; a batch sent again holds only what is still in the queue.
 // Events carry metadata only; nothing here logs.
 import type { ClientEvent, ClientSignal, SessionState } from '@trace/shared/contracts/candidate';
+import { isEdit } from '../buffer/seal';
 import type { SessionBuffer, StreamTail } from '../buffer/types';
 import { isOffline, type ApiFailure, type CandidateApi } from '../api';
 import { retryAfterMs } from '../buffer/retry-after';
@@ -98,6 +101,8 @@ export interface OutboxEvents {
   status(status: 'online' | 'offline'): void;
   /** The edge refused an edit: show this last acknowledged value again. */
   revert(item: number, value: { text: string } | { choice: string | null }): void;
+  /** So many answer edits were not kept, just now (FX-8). Comes before whoever waits for a flush goes on. */
+  lost(count: number): void;
   ack(info: AckInfo): void;
   /** The stream is over: the outbox is halted, or stopped when another window has the session or it is refused. */
   end(reason: EndReason): void;
@@ -333,6 +338,7 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
   const ackTo = (seq: number, refused: ReadonlySet<number> = new Set()) => {
     const refusedTexts = new Set<number>();
     const refusedChoices = new Set<number>();
+    let lost = 0;
     while (queue.length > 0) {
       const head = queue[0];
       if (head === undefined || !head.sent || head.event.seq > seq) break;
@@ -340,19 +346,24 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
       ackedMono = Math.max(ackedMono ?? head.raised, head.raised);
       const { event } = head;
       if (!refused.has(event.seq)) applyTo(confirmed, confirmedChoice, event);
-      else if (event.kind === 'answer.text') refusedTexts.add(event.item);
-      else if (event.kind === 'answer.choice') refusedChoices.add(event.item);
+      else if (isEdit(event)) {
+        lost += 1;
+        (event.kind === 'answer.text' ? refusedTexts : refusedChoices).add(event.item);
+      }
     }
     if (seq > acked) acked = seq;
-    if (refusedTexts.size + refusedChoices.size > 0) undoRefused(refusedTexts, refusedChoices);
+    if (lost > 0) lost += undoRefused(refusedTexts, refusedChoices);
     changed();
+    if (lost > 0) on.lost(lost);
   };
 
   /**
    * R5-20, R5-66 f: the edge kept none of these items' refused edits. Their unsent edits (built on the refused text)
-   * are dropped; edits already sent stay (their seq never changes) and are replayed on what the edge holds.
+   * are dropped, and their number returned; edits already sent stay (their seq never changes) and are replayed on what
+   * the edge holds.
    */
-  const undoRefused = (texts: ReadonlySet<number>, choices: ReadonlySet<number>) => {
+  const undoRefused = (texts: ReadonlySet<number>, choices: ReadonlySet<number>): number => {
+    const before = queue.length;
     queue = queue.filter(
       (e) =>
         e.sent ||
@@ -361,6 +372,7 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
           (e.event.kind === 'answer.choice' && choices.has(e.event.item))
         ),
     );
+    const dropped = before - queue.length;
     renumber();
     const replayText = new Map(confirmed);
     const replayChoice = new Map(confirmedChoice);
@@ -375,6 +387,7 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
       currentChoice.set(item, choice);
       on.revert(item, { choice });
     }
+    return dropped;
   };
 
   const buildBatch = (): Entry[] => {
@@ -403,6 +416,8 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
     }
     const hadAnswer = texts.size + choices.size > 0;
     const again = hadAnswer ? batch.filter((e) => keptAlways(e.event)) : [];
+    const edits = () => queue.filter((e) => isEdit(e.event)).length;
+    const before = edits();
     queue = [
       ...again,
       ...queue.filter(
@@ -413,6 +428,7 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
       ),
     ];
     for (const e of again) e.sent = false;
+    const lost = before - edits();
     renumber();
     changed();
     for (const item of texts) {
@@ -425,6 +441,7 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
       currentChoice.set(item, choice);
       on.revert(item, { choice });
     }
+    if (lost > 0) on.lost(lost);
   };
 
   const goOffline = () => {

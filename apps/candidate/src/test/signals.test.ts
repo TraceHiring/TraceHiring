@@ -248,6 +248,7 @@ describe('untrusted input', () => {
       on: {
         status: () => undefined,
         revert: () => undefined,
+        lost: () => undefined,
         ack: () => undefined,
         end: () => undefined,
       },

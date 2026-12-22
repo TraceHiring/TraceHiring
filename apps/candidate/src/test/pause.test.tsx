@@ -24,6 +24,7 @@ import {
 } from '../fixtures.test-helpers';
 import { createSessionBuffers } from '../session-buffers';
 import { fakeDevice, fakeRecover, type FakeDevice } from '../session-fakes.test-helpers';
+import { lostOf, saveSession } from '../session-store';
 import { Test, type TestEnd } from './Test';
 
 const SEC = 1_000;
@@ -889,6 +890,132 @@ describe('W2-18: a submit goes on only when nothing was lost', () => {
       expect(receipts).toEqual([RECEIPT]);
     },
   );
+});
+
+describe('FX-8: edits the edge refuses on the live stream', () => {
+  const session = () => {
+    const view = edge.view();
+    saveSession({ sessionToken: SESSION_TOKEN, streamId: view.streamId, view });
+  };
+  /** From here on the edge refuses every edit of the streams it has. */
+  const refuseEdits = () => edge.streams.forEach((s) => (s.tLast = Infinity));
+  const takeEdits = () => edge.streams.forEach((s) => delete s.tLast);
+  const submits = () => edge.routes().filter((r) => r === 'submit').length;
+
+  it('are told though the screen has moved on to the next section, and the stored session counts them', async () => {
+    await start({
+      sections: [{ section: mcqSection(), limitMs: 60 * SEC }, { section: writtenSection() }],
+    });
+    session();
+    await tick(50 * SEC);
+    edge.net.up = false;
+    await choose('a');
+    await tick(20 * SEC); // the section ends while the line is down, too short for a pause
+    edge.net.up = true;
+    await tick(20 * SEC);
+    expect(edge.openSection()).toBe(1);
+    expect(box()).not.toBeNull(); // the written section
+    expect(edge.choices.size).toBe(0);
+    expect(edge.creditedSeconds()).toBe(0);
+    expect(says(COPY.test.notRestored)).toBe(true);
+    expect(lostOf(SESSION_TOKEN)).toBe(1);
+    await press(COPY.test.submit);
+    await press(COPY.test.confirm);
+    await tick(3 * SEC);
+    expect(receipts).toEqual([RECEIPT]);
+    expect(lost).toEqual([0]); // told before the confirmation
+    expect(lostOf(SESSION_TOKEN)).toBe(0);
+  });
+
+  it('W2-18: in the answer to the last batch before a confirmed submit: back to work, told, confirm again', async () => {
+    await start();
+    session();
+    await toWritten();
+    await tick(3 * SEC);
+    refuseEdits();
+    await type('final words');
+    await press(COPY.test.submit);
+    await press(COPY.test.confirm);
+    await tick(3 * SEC);
+    expect(submits()).toBe(0);
+    expect(says(COPY.test.notRestored)).toBe(true);
+    expect(box()?.disabled).toBe(false);
+    expect(box()?.value).toBe('');
+    expect(c.querySelector('[role="alert"]')).toBeNull();
+    expect(lostOf(SESSION_TOKEN)).toBe(1);
+    takeEdits();
+    await type('typed again');
+    await press(COPY.test.submit);
+    await press(COPY.test.confirm);
+    await tick(3 * SEC);
+    expect(edge.texts.get(2)).toBe('typed again');
+    expect(receipts).toEqual([RECEIPT]);
+    expect(lost).toEqual([0]);
+  });
+
+  it('W2-18: at the end of the time the submit goes on, and the receipt tells it', async () => {
+    await start({ durationMs: MIN });
+    session();
+    await toWritten();
+    await tick(3 * SEC);
+    refuseEdits();
+    await tick(56 * SEC);
+    await type('last second');
+    await tick(5 * SEC);
+    expect(receipts).toEqual([RECEIPT]);
+    expect(lost).toEqual([1]);
+    expect(lostOf(SESSION_TOKEN)).toBe(1); // for a reload of the receipt
+  });
+
+  it('W2-18: a submit confirmed just before the end of the time goes on too', async () => {
+    await start({ durationMs: MIN });
+    await toWritten();
+    await tick(3 * SEC);
+    refuseEdits();
+    const { events } = edge.api;
+    edge.api.events = async (token, batch) => {
+      const res = await events(token, batch);
+      await new Promise((r) => setTimeout(r, 4 * SEC)); // a slow line
+      return res;
+    };
+    await tick(53 * SEC);
+    await type('last seconds');
+    await press(COPY.test.submit);
+    await press(COPY.test.confirm);
+    await tick(15 * SEC);
+    expect(receipts).toEqual([RECEIPT]);
+    expect(lost).toEqual([1]);
+  });
+
+  it('W2-18: a loss told while the submit waits also stops the submit that recovery would go on with', async () => {
+    await start();
+    await toWritten();
+    await tick(3 * SEC);
+    refuseEdits();
+    const { events } = edge.api;
+    let first = true;
+    edge.api.events = async (token, batch) => {
+      const res = await events(token, batch);
+      if (first) {
+        // The next batch, with the choice, meets a stream that is over: recovery carries it, and loses nothing.
+        first = false;
+        takeEdits();
+        edge.streams.forEach((s) => (s.retiredAt = Date.now()));
+      }
+      return res;
+    };
+    for (let k = 1; k <= 110; k += 1) await type('x'.repeat(k));
+    await press(COPY.test.previous);
+    await choose('a');
+    await press(COPY.test.submit);
+    await press(COPY.test.confirm);
+    await tick(15 * SEC);
+    expect(edge.routes()).toContain('carry');
+    expect(edge.choices.get(1)).toBe('a');
+    expect(submits()).toBe(0);
+    expect(receipts).toEqual([]);
+    expect(says(COPY.test.notRestored)).toBe(true);
+  });
 });
 
 describe('while recovery runs', () => {
