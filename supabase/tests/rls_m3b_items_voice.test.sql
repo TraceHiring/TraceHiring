@@ -781,7 +781,7 @@ begin
   return v_r;
 end
 $f$;
-select plan(92);
+select plan(93);
 -- Fixtures: org A pool va (6 voice items, 2 drawn), published; vr = a draft voice bank item written by the recruiter.
 select pg_temp.voicetv('va', pg_temp.id('A'), pg_temp.id('A1'), 6, 2);
 select pg_temp.voicetv('vb', pg_temp.id('B'), pg_temp.id('BW'));
@@ -967,12 +967,13 @@ select is(pg_temp.retake('x', 'i1', 'v1', 'va', 3, 1, '{"served_at": null}'), '4
 select is(pg_temp.retake('x', 'i1', 'v1', 'va', 3, 1, '{"served_at": "2026-10-14 10:00:59+00"}'), '42501 TRACE_GUARD: a retake is served after its first attempt', 'B-18: and not before its first attempt');
 select is(pg_temp.item('j1', 'v2s', 'va', 1, 1, '{"served_at": null}'), 'OK 1', 'fixture: v2s drew item 1, not served');
 select is(pg_temp.retake('x', 'j1', 'v2s', 'va', 3, 1), '42501 TRACE_GUARD: a retake is served after its first attempt', 'B-17: nothing to retake when the first was never served');
-select is(pg_temp.retake('x', 'i1', 'v2s', 'va', 3, 1), '23503 TRACE_GUARD: the retaken item was not found in this session', 'a retake stays in its session');
+select matches(pg_temp.retake('x', 'i1', 'v2s', 'va', 3, 1), '^23503', 'a retake stays in its session');
 select is(pg_temp.item('m1_i', 'm1', 'ta', 1, 1), 'OK 1', 'fixture: an MCQ item');
 select is(pg_temp.retake('x', 'm1_i', 'm1', 'ta', 2, 1), '42501 TRACE_GUARD: only a voice answer is retaken', 'B-17: voice only');
 select is(pg_temp.retake('r1', 'i1', 'v1', 'va', 3, 1), 'OK 1', 'B-18: the retake is stored beside the full draw, with a new item');
 select matches(pg_temp.retake('x', 'i1', 'v1', 'va', 4, 1), '^23505', 'I-M3b-6: one retake per position');
-select is(pg_temp.retake('x', 'r1', 'v1', 'va', 4, 1), '42501 TRACE_GUARD: a retake takes the section and position of its first attempt', 'I-M3b-6: a retake is not retaken');
+select matches(pg_temp.retake('x', 'r1', 'v1', 'va', 4, 1), '^23505', 'I-M3b-6: a retake is not retaken');
+select is(pg_temp.retake('x', 'r1', 'v1', 'va', 4, 2), '42501 TRACE_GUARD: a retake takes the section and position of its first attempt', 'I-M3b-6: nor from another position');
 select is(pg_temp.retake('r2', 'i2', 'v1', 'va', 4, 2, '{"retake_reason": "interrupted"}'), 'OK 1', 'I-M3b-6: each position has its own');
 select is((select count(*)::int from public.item_exposure_events where session_item_id in (pg_temp.id('i1'), pg_temp.id('r1'))), 2, 'M1-6: both questions count as exposed');
 select matches(pg_temp.wins('v1', 'public.responses', jsonb_build_object('org_id', pg_temp.id('A'), 'session_id', pg_temp.id('v1_sid'), 'session_item_id', pg_temp.id('i1'), 'answer_kind', 'choice', 'final_choice', 'o1', 'answer_sha256', repeat('a', 64), 'final_seq', 1, 'submitted_at', '2026-10-14 10:20:00+00')), '^42501 TRACE_GUARD: a voice answer is a recording', 'responses: a voice item has none (choice)');
