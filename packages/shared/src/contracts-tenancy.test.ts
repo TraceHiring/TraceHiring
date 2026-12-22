@@ -24,6 +24,7 @@ import {
   PresetKey,
   SettingKey,
 } from './contracts-m1.js';
+import { InvitationStatus } from './contracts-m2.js';
 import { keysMatching, schemaNodes } from './contracts-schema-walk.js';
 
 const ID = '00000000-0000-4000-8000-000000000001';
@@ -366,6 +367,10 @@ describe('M1 audit details carry ids, enums, counts and booleans only (AT-M1-25,
     expect([...settings.catalog_version.options]).toEqual([INTEGRITY_CATALOG_VERSION]);
     expect([...AuditDetails['item.submit'].shape.from.options]).toEqual([...ItemStatus.options]);
     expect([...AuditDetails['item.create'].shape.format.options]).toEqual([...ItemFormat.options]);
+    expect([...AuditDetails['invitation.revoke'].shape.old_status.options]).toEqual([
+      ...InvitationStatus.options,
+    ]);
+    expect(InvitationStatus.options).toContain('withdrawn');
     // import.fail names a job failure code (import_jobs.error_code), never a per-row code.
     expect([...AuditDetails['import.fail'].shape.error_code.options]).toEqual([
       ...ImportJobErrorCode.options,

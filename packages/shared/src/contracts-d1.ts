@@ -25,6 +25,7 @@ const InvitationStatus = z.enum([
   'expired',
   'revoked',
   'blocked_age',
+  'withdrawn',
 ]);
 const AssignableRole = z.enum(['org_owner', 'admin', 'recruiter', 'reviewer']);
 

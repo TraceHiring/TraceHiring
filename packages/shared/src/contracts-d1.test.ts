@@ -384,6 +384,9 @@ describe('publish, assignments, invitations', () => {
       ],
     };
     expect(InvitationListResponse.parse(list)).toEqual(list);
+    // M3b (B-27): one withdrawn candidate must not stop the whole list from parsing.
+    const withdrawn = { invitations: [{ ...list.invitations[0], status: 'withdrawn' }] };
+    expect(InvitationListResponse.parse(withdrawn)).toEqual(withdrawn);
     expect(
       ok(InvitationListResponse, {
         invitations: [{ ...list.invitations[0], contactEmail: 'a@example.test' }],

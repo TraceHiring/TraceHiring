@@ -451,6 +451,7 @@ describe('the invitations', () => {
         'sent',
         'started',
         'submitted',
+        'withdrawn',
       ].sort(),
     );
     const deliveries = Object.keys(DELIVERY_LABEL);
@@ -521,6 +522,7 @@ describe('per-invitation actions (one row at a time)', () => {
     invitation(6, { status: 'revoked' }),
     invitation(7, { status: 'expired' }),
     invitation(8, { status: 'blocked_age' }),
+    invitation(9, { status: 'withdrawn' }),
   ];
   const withActions = (n: number) =>
     (['Move to slot', 'Resend invite', 'Revoke'] as const).filter(
@@ -536,7 +538,8 @@ describe('per-invitation actions (one row at a time)', () => {
     expect(withActions(1)).toEqual(['Move to slot', 'Resend invite', 'Revoke']);
     expect(withActions(2)).toEqual(['Move to slot', 'Resend invite', 'Revoke']);
     expect(withActions(3)).toEqual(['Resend invite', 'Revoke']);
-    for (const n of [4, 5, 6, 7, 8]) expect(withActions(n), `candidate ${String(n)}`).toEqual([]);
+    for (const n of [4, 5, 6, 7, 8, 9])
+      expect(withActions(n), `candidate ${String(n)}`).toEqual([]);
   });
 
   it('offers neither Move nor Resend on a closed or cancelled drive, only Revoke', async () => {

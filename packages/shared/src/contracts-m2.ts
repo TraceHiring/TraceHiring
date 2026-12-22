@@ -45,7 +45,7 @@ export type MessageStatus = z.infer<typeof MessageStatus>;
 export const MessagePurpose = z.enum(['invite', 'reminder', 'reschedule']);
 export type MessagePurpose = z.infer<typeof MessagePurpose>;
 
-/** D1's invitation states, unchanged by M2 (no rejected state, rule 2). */
+/** D1's invitation states and M3b's `withdrawn`, the candidate's own act (no rejected state, rule 2). */
 export const InvitationStatus = z.enum([
   'created',
   'sent',
@@ -55,6 +55,7 @@ export const InvitationStatus = z.enum([
   'expired',
   'revoked',
   'blocked_age',
+  'withdrawn',
 ]);
 
 // ---- Drives and slots (§5, §6.1; M2-8, M2-13, M2-17, M2-21) ------------------------------------------------------

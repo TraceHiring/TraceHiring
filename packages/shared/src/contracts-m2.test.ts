@@ -362,6 +362,9 @@ describe('drive API surface: lists with a cursor (R5-31, R5-44: keyset pages, ne
     };
     const page = DriveInvitationPage.parse({ invitations: [inv], nextCursor: 'c1' });
     expect(page.invitations).toHaveLength(1);
+    // M3b (B-27): one withdrawn candidate must not stop the page from parsing.
+    const withdrawn = { invitations: [inv, { ...inv, status: 'withdrawn' }], nextCursor: null };
+    expect(DriveInvitationPage.parse(withdrawn)).toEqual(withdrawn);
     const tooMany = { invitations: fill(201, inv), nextCursor: null };
     expect(DriveInvitationPage.safeParse(tooMany).success).toBe(false);
   });
