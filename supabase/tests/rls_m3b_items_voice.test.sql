@@ -781,7 +781,7 @@ begin
   return v_r;
 end
 $f$;
-select plan(89);
+select plan(92);
 -- Fixtures: org A pool va (6 voice items, 2 drawn), published; vr = a draft voice bank item written by the recruiter.
 select pg_temp.voicetv('va', pg_temp.id('A'), pg_temp.id('A1'), 6, 2);
 select pg_temp.voicetv('vb', pg_temp.id('B'), pg_temp.id('BW'));
@@ -827,6 +827,7 @@ create function pg_temp.vsave(p_extra jsonb, p_content jsonb default '{}') retur
     'difficulty', 0.5, 'is_parameterised', false, 'param_spec', null, 'media', null, 'content_sha256', repeat('c', 64),
     'prep_seconds', 20, 'max_answer_seconds', 60) || p_content) || p_extra))
 $f$;
+grant execute on function pg_temp.vsave(jsonb, jsonb) to public;
 select pg_temp.u('recruiter');
 insert into got values ('vr', pg_temp.vsave('{}'));
 select matches((select v from got where k = 'vr'), '^[0-9a-f-]{36}$', 'save_bank_draft: a recruiter saves a voice item');
@@ -838,7 +839,7 @@ select is((select prep_seconds || '|' || language from public.item_versions wher
 select matches(pg_temp.val(format('select public.save_bank_draft(%L, %L)', pg_temp.id('A'), jsonb_build_object('mode', 'create', 'workspaceId', pg_temp.id('A1'), 'keyOptionId', 'o1', 'content', jsonb_build_object('format', 'mcq', 'stem', '[synthetic] Pick one', 'options', '[{"id": "o1", "text": "One"}, {"id": "o2", "text": "Two"}]'::jsonb, 'rubric_version_id', null, 'skill_key', 'verbal', 'difficulty', 0.5, 'is_parameterised', false, 'param_spec', null, 'media', null, 'content_sha256', repeat('c', 64))))), '^[0-9a-f-]{36}$', 'save_bank_draft: today''s MCQ payload (no new key) still works');
 -- The times freeze with the content (I-M1-3).
 select is(pg_temp.try(format('update public.item_versions set prep_seconds = 25 where id = %L', (select v from got where k = 'vr'))), 'OK 1', 'freeze: a draft''s time changes');
-select matches(pg_temp.try(format('update public.item_versions set prep_seconds = 26, status = ''in_review'' where id = %L', (select v from got where k = 'vr'))), '^42501 TRACE_GUARD: an item version is frozen', 'freeze: not together with its status');
+select matches(pg_temp.try(format('update public.item_versions set prep_seconds = 26, status = ''in_review'' where id = %L', (select v from got where k = 'vr'))), '^42501 TRACE_GUARD: content and status change in separate updates', 'freeze: not together with its status');
 select is(pg_temp.try(format('update public.item_versions set status = ''in_review'' where id = %L', (select v from got where k = 'vr'))), 'OK 1', 'item_version_ready: a complete voice item goes to review');
 select matches(pg_temp.try(format('update public.item_versions set prep_seconds = 26 where id = %L', (select v from got where k = 'vr'))), '^42501 TRACE_GUARD: an item version is frozen', 'freeze: an in-review time is frozen');
 select matches(pg_temp.try(format('update public.item_versions set max_answer_seconds = 26 where id = %L', pg_temp.id('va_i1'))), '^42501 TRACE_GUARD: an item version is frozen', 'freeze: an approved one too');
@@ -863,7 +864,6 @@ create function pg_temp.vrow(p_no int, p_over jsonb default '{}') returns jsonb 
     'stem', '[synthetic] Imported prompt ' || p_no, 'contentSha256', pg_temp.h('import-' || p_no), 'prepSeconds', 30,
     'maxAnswerSeconds', 90) || p_over)
 $f$;
-grant execute on function pg_temp.vrow(int, jsonb), pg_temp.vsave(jsonb, jsonb), pg_temp.wsql(text, jsonb, jsonb) to public;
 create temp table imp as select jsonb_build_array(pg_temp.vrow(2), pg_temp.vrow(3, '{"prepSeconds": 0, "maxAnswerSeconds": 300, "language": "hi"}'), pg_temp.vrow(4, '{"prepSeconds": null}'), pg_temp.vrow(5, '{"maxAnswerSeconds": null}'), pg_temp.vrow(6, '{"prepSeconds": 121, "maxAnswerSeconds": 14}'), pg_temp.vrow(7, '{"prepSeconds": 1.5, "maxAnswerSeconds": "90"}'), pg_temp.vrow(8, jsonb_build_object('stem', repeat('a', 2001))), pg_temp.vrow(9, '{"language": "fr"}'), pg_temp.vrow(10, '{"paramSpec": {"params": {}}}'), pg_temp.vrow(11, '{"format": "typing"}'), jsonb_build_object('rowNo', 12, 'format', 'mcq', 'skillKey', 'verbal', 'difficulty', 0.5, 'stem', '[synthetic] Imported choice', 'contentSha256', pg_temp.h('import-12'), 'options', '["One", "Two"]'::jsonb, 'correct', 'a')) as rows;
 grant select on imp to public;
 select pg_temp.u('recruiter');
@@ -901,8 +901,9 @@ select pg_temp.voicedraft('v3', pg_temp.id('A'), pg_temp.id('A1'), 3, 2);
 select is(pg_temp.pub('v3', repeat('0', 64)), '40001 TRACE_GUARD: the package was built from another snapshot', 'publish: package 3 is compared with its digest (R5-56 d)');
 select is(pg_temp.pub('v3'), 'OK 1', 'publish: one spare is enough');
 select pg_temp.voicedraft('v4', pg_temp.id('A'), pg_temp.id('A1'), 3, 2);
-update public.sections set navigation = null where id = pg_temp.id('v4_s');
-select matches(pg_temp.pub('v4'), '^42501 TRACE_GUARD: every section of a version 2 test has its navigation', 'publish: the version 2 rules hold for package 3');
+update public.sections set navigation = null, weight = 50 where id = pg_temp.id('v4_s');
+select is((select navigation from public.sections where id = pg_temp.id('v4_s')), 'forward_only', 'section: forward-only is also what the settings derive when none is named (R5-63 b)');
+select is(pg_temp.pub('v4'), '42501 TRACE_GUARD: section weights must sum to 100', 'publish: the version 2 rules hold for package 3');
 select matches(pg_temp.try(format('update public.test_versions set status = ''retired'', package_version = 2 where id = %L', pg_temp.id('v3'))), '^42501 TRACE_GUARD: a published test version is frozen', 'publish: package_version freezes');
 select pg_temp.u('recruiter');
 select is((select string_agg(k, ',' order by k) from jsonb_object_keys(public.publish_source_v2(pg_temp.id('A'), pg_temp.id('va'), true) -> 'items' -> 0) as k), 'difficulty,format,id,is_parameterised,item_id,max_answer_seconds,media,options,position,prep_seconds,rubric_version_id,section_id,skill_key,stem,test_version_id', 'publish source: a voice item carries its times');
@@ -946,8 +947,21 @@ select matches(pg_temp.item('x', 'v2s', 'va', 3, 1, jsonb_build_object('retake_o
 select matches(pg_temp.retake('x', 'i1', 'v1', 'va', 3, 1, '{"attempt": 3}'), '^23514', 'CHECK: there is no third attempt');
 select matches(pg_temp.retake('x', 'i1', 'v1', 'va', 3, 1, '{"retake_reason": "incomplete"}'), '^23514', 'B-17: an incomplete upload is no reason for a retake');
 select matches(pg_temp.item('x', 'v2s', 'va', 3, 1, '{"retake_reason": "corrupt"}'), '^23514', 'CHECK: only a retake has a reason');
-select is(pg_temp.retake('x', 'i1', 'v1', 'va', 1, 1), '42501 TRACE_GUARD: a retake asks a new question', 'I-M3b-6: not the same item');
+select matches(pg_temp.retake('x', 'i1', 'v1', 'va', 1, 1), '^23505', 'I-M3b-6: not the same item version');
 select matches(pg_temp.retake('x', 'i1', 'v1', 'va', 2, 1), '^23505', 'I-M3b-6: nor one this session already drew');
+-- vq: a pool that holds two approved versions of the same bank item (vq_i1 and vq_i4).
+select pg_temp.op();
+select pg_temp.voicedraft('vq', pg_temp.id('A'), pg_temp.id('A1'), 3, 1);
+insert into pg_temp.ids values ('vq_i4', gen_random_uuid());
+insert into public.item_versions (id, org_id, item_id, format, stem, skill_key, difficulty, prep_seconds, max_answer_seconds, content_sha256) values (pg_temp.id('vq_i4'), pg_temp.id('A'), pg_temp.id('vq_i1_item'), 'voice', '[synthetic] The same question, reworded', 'spoken_english', 0.5, 30, 90, repeat('e', 64));
+update public.item_versions set status = 'in_review' where id = pg_temp.id('vq_i4');
+update public.item_versions set status = 'approved', approved_by = pg_temp.id('owner') where id = pg_temp.id('vq_i4');
+insert into public.pool_items (org_id, pool_id, item_version_id) values (pg_temp.id('A'), pg_temp.id('vq_pool'), pg_temp.id('vq_i4'));
+select pg_temp.publish('vq');
+select pg_temp.started('q1', 'vq');
+select pg_temp.sins('q1');
+select is(pg_temp.item('q1_i', 'q1', 'vq', 1, 1), 'OK 1', 'fixture: q1 was served version 1 of a bank item');
+select is(pg_temp.retake('x', 'q1_i', 'q1', 'vq', 4, 1), '42501 TRACE_GUARD: a retake asks a new question', 'I-M3b-6: nor another version of the same bank item');
 select is(pg_temp.retake('x', 'i1', 'v1', 'va', 3, 2), '42501 TRACE_GUARD: a retake takes the section and position of its first attempt', 'B-18: the same position');
 select is(pg_temp.retake('x', 'i1', 'v1', 'va', 3, 1, '{"served_at": null}'), '42501 TRACE_GUARD: a retake is served after its first attempt', 'B-18: a retake is served');
 select is(pg_temp.retake('x', 'i1', 'v1', 'va', 3, 1, '{"served_at": "2026-10-14 10:00:59+00"}'), '42501 TRACE_GUARD: a retake is served after its first attempt', 'B-18: and not before its first attempt');
@@ -979,7 +993,7 @@ select is((select count(*)::int from public.session_items), 0, 'S: a hiring mana
 select pg_temp.u('b_admin');
 select is((select count(*)::int from public.session_items where org_id = pg_temp.id('A')), 0, 'S: org B reads none of org A');
 select pg_temp.op();
-select is((select string_agg(p.proname, ' ' order by p.proname) from pg_catalog.pg_proc as p where p.pronamespace in ('private'::regnamespace, 'public'::regnamespace) and p.proname in ('item_version_ready', 'library_copy', 'save_bank_draft', 'import_item_batch', 'publish_source_v2', 'test_versions_guard', 'test_versions_snapshot_digest', 'session_items_guard', 'responses_guard') and p.prosrc ~ ('^\s*-- m3b:' || p.proname || '\n')), 'import_item_batch item_version_ready library_copy publish_source_v2 responses_guard save_bank_draft session_items_guard test_versions_guard test_versions_snapshot_digest', 'the re-derived bodies carry their M3b marker');
-select is((select string_agg(t.tgname || ':' || t.tgenabled, ' ' order by t.tgname) from pg_catalog.pg_trigger as t where t.tgname in ('item_versions_voice_frozen', 'session_items_retake_guard')), 'item_versions_voice_frozen:A session_items_retake_guard:A', 'the two new guards are ENABLE ALWAYS');
+select is((select string_agg(p.proname, ' ' order by p.proname) from pg_catalog.pg_proc as p where p.pronamespace in ('private'::regnamespace, 'public'::regnamespace) and p.proname in ('item_version_ready', 'item_versions_guard', 'library_copy', 'save_bank_draft', 'import_item_batch', 'publish_source_v2', 'test_versions_guard', 'test_versions_snapshot_digest', 'session_items_guard', 'responses_guard') and p.prosrc ~ ('^\s*-- m3b:' || p.proname || '\n')), 'import_item_batch item_version_ready item_versions_guard library_copy publish_source_v2 responses_guard save_bank_draft session_items_guard test_versions_guard test_versions_snapshot_digest', 'the re-derived bodies carry their M3b marker');
+select is((select string_agg(t.tgname || ':' || t.tgenabled::text, ' ' order by t.tgname) from pg_catalog.pg_trigger as t where t.tgname = 'session_items_retake_guard'), 'session_items_retake_guard:A', 'the retake guard is ENABLE ALWAYS');
 select * from finish();
 rollback;

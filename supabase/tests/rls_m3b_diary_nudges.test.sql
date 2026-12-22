@@ -830,6 +830,7 @@ select matches(pg_temp.nins('s2', jsonb_build_object('nudge_no', 2, 'session_id'
 create function pg_temp.nset(p_sess text, p_no int, p_set text) returns text language sql as $f$
   select pg_temp.try(format('update public.nudges set %s where session_id = %L and nudge_no = %s', p_set, pg_temp.id(p_sess || '_sid'), p_no))
 $f$;
+grant execute on function pg_temp.nset(text, int, text) to public;
 select pg_temp.w('trace_worker', pg_temp.id('A'));
 select is(pg_temp.nset('s1', 1, 'corrected_at = ''2026-10-14 10:05:09+00'''), 'OK 1', 'nudges U: corrected_at is set');
 select is(pg_temp.nset('s1', 1, 'corrected_at = ''2026-10-14 10:06:00+00'''), '42501 TRACE_GUARD: a nudge is only ever corrected, once', 'nudges U: once');
@@ -851,7 +852,7 @@ select matches(pg_temp.try('delete from public.diary_entries'), '^(42501 permiss
 select matches(pg_temp.try('update public.nudges set nudge_no = nudge_no'), '^42501 TRACE_GUARD: diary entries and nudges are written by the mirror only', 'nudges: the owner cannot update');
 select matches(pg_temp.try('delete from public.nudges'), '^(42501 permission denied|P0001 TRACE_APPEND_ONLY)', 'nudges: nor delete');
 select is(pg_temp.try('truncate public.diary_entries') || ' ' || pg_temp.try('truncate public.nudges'), 'P0001 TRACE_APPEND_ONLY P0001 TRACE_APPEND_ONLY', 'neither table is truncated');
-select is((select string_agg(t.tgname || ':' || t.tgenabled, ' ' order by t.tgname) from pg_catalog.pg_trigger as t where t.tgrelid in ('public.diary_entries'::regclass, 'public.nudges'::regclass) and not t.tgisinternal), 'diary_entries_append_only:A diary_entries_guard:A diary_entries_no_truncate:A nudges_append_only:A nudges_correct_once:A nudges_guard:A nudges_no_truncate:A', 'every guard is ENABLE ALWAYS');
+select is((select string_agg(t.tgname || ':' || t.tgenabled::text, ' ' order by t.tgname) from pg_catalog.pg_trigger as t where t.tgrelid in ('public.diary_entries'::regclass, 'public.nudges'::regclass) and not t.tgisinternal), 'diary_entries_append_only:A diary_entries_guard:A diary_entries_no_truncate:A nudges_append_only:A nudges_correct_once:A nudges_guard:A nudges_no_truncate:A', 'every guard is ENABLE ALWAYS');
 create temp table dq as select pg_temp.wsql('public.diary_entries', pg_temp.dbase('s2')) as d, pg_temp.wsql('public.nudges', pg_temp.nbase('s2') || '{"nudge_no": 3}') as n;
 grant select on dq to public;
 select is(left(pg_temp.try((select d from dq)), 17) || ' ' || left(pg_temp.try((select n from dq)), 17), '42501 TRACE_GUARD 42501 TRACE_GUARD', 'I: the operator writes neither');
