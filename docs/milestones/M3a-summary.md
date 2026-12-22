@@ -46,7 +46,7 @@ Lines from `docs/build-order.md` (M3a) and spec §1.2. "Verify" means the test i
 | Under-18 blocked server-side (rule 9) | AT-M3a-17 | Verify |
 | Consent hash stored per session | AT-M3a-18 | Verify; E2E green locally and on Linux (51072890743) |
 | OTP brute force rate-limited | AT-M3a-19 | Verify |
-| Small-scale load test, 1 to 2k sessions on staging | AT-M3a-27 | **Not run, and `scripts/load/m3a-sessions.mjs` does not exist at `801ff74`** (§5, §8) |
+| Small-scale load test, 1 to 2k sessions on staging | AT-M3a-27 | **Deferred to M8 by the founder** (2026-12-22, “Postpone to M8”; ruling B4-4). Not run, script not written |
 | ABH-21 power cut on the same device | AT-M3a-02 `e2e/tests/m3a-power-cut.spec.ts` | Green locally (3 runs) and on Linux (51072890743) |
 | ABH-14: 20k start within 60 s | M2 AT-M2-09/10 and AT-M3a-24, 25, 27 | 24 and 25 in verify; measurement deferred to M8 |
 | Candidate tokens and candidate-scoped RLS | AT-M3a-20 to 23 | Verify |
@@ -106,7 +106,7 @@ No M3a build has been deployed to staging by this milestone's work (`HANDOFF.md`
 
 | Item | Owner and when |
 | --- | --- |
-| AT-M3a-27 load test on staging: go-ahead and Workers plan (F-M3a-3), two Hyperdrive configs (F-M3a-4); the load script is not written yet | Founder; script: lead (proposed). Before M3a CLOSE unless the deferral is accepted |
+| AT-M3a-27 load test on staging, with its script `scripts/load/m3a-sessions.mjs`: deferred to M8 (founder, 2026-12-22, F-M3a-3) | Lead, M8 load test |
 | postgres.js and Hyperdrive on staging with the gateway and link logins (DC-M3a-2) | Founder (F-M3a-4), then lead; at the latest M8 |
 | Two Sentry alerts of `docs/infra/session-recovery.md`, with test notifications, before any real drive | Founder and lead, M3a staging dispatch |
 | A tool that makes a session object deliver again after it gave up, before the first real drive (B4-3) | Lead, M8 at the latest |
@@ -115,7 +115,7 @@ No M3a build has been deployed to staging by this milestone's work (`HANDOFF.md`
 | Rule 5 hole (W2-17) stays on `d1`, `m1` and `m2` until M3a merges; no real candidate before then | Lead; closes with the M3a merge |
 | F-M3a-1: live revoke of a running test (default: not built) | Founder |
 | F-M3a-2: milestone for the "new attempt" on a held test (default M6) | Founder |
-| F-M3a-3: staging load test and Workers plan (above) | Founder |
+| F-M3a-3: answered on 2026-12-22, postponed to M8 | Closed |
 | F-M3a-4: staging Hyperdrive configs (above) | Founder |
 | F-M3a-5: accepted risk "silence earns time" (FYI) | Founder |
 | F-M3a-6: daily roots and retention tags (default M7) | Founder |
