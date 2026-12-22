@@ -756,6 +756,7 @@ describe('main', () => {
       'M3A_SECOND_DEVICE',
       'M3A_DEADLINE',
       'M3A_LINKS',
+      'M3A_SECTION_END',
       'M3A_CHAOS_NETWORK',
       'M3A_CHAOS_POSTGRES',
     ]);

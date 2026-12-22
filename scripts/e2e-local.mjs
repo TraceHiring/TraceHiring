@@ -225,14 +225,20 @@ export const USERS = Object.freeze(
       name: 'E2E bulk recruiter',
     },
     // M3a BUILD 4: one recruiter per spec file, so the files can run at the same time.
-    ...['power-cut', 'second-device', 'deadline', 'links', 'chaos-network', 'chaos-postgres'].map(
-      (spec) => ({
-        key: `M3A_${spec.replace('-', '_').toUpperCase()}`,
-        email: `e2e-m3a-${spec}@example.test`,
-        roles: 'recruiter',
-        name: `E2E M3a ${spec} recruiter`,
-      }),
-    ),
+    ...[
+      'power-cut',
+      'second-device',
+      'deadline',
+      'links',
+      'section-end',
+      'chaos-network',
+      'chaos-postgres',
+    ].map((spec) => ({
+      key: `M3A_${spec.replace('-', '_').toUpperCase()}`,
+      email: `e2e-m3a-${spec}@example.test`,
+      roles: 'recruiter',
+      name: `E2E M3a ${spec} recruiter`,
+    })),
   ].map((u) => Object.freeze(u)),
 );
 /**
