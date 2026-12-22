@@ -18,9 +18,15 @@
 --   proconfig: the function carries a setting other than search_path = '' (a search_path that is not empty included).
 --   unscannable: the body holds a dollar-quoted, E'' or U& literal, which the comment stripper above cannot read: a quote
 --     inside one would hide what follows. Write a plain literal instead.
+--   sql_from_string: the body, or an expression of a relation in the closure, names a function of PostgreSQL that runs a
+--     query it gets as text (query_to_xml and its family, ts_stat, ts_rewrite).
 --   policy_expression, check_expression, default_expression, view_expression: that expression of a relation in the
 --     closure calls set_config or dblink, or names pg_settings or a request. parameter, itself.
 --   And, whatever the closure:
+--   own_operator, own_cast, own_domain, own_aggregate, quoted_name: an operator, a cast, a domain or an aggregate of ours in
+--     the four schemas, or a function or relation there whose name needs quotes. Each can run a function without its name
+--     in the body as a call this check can read, so the closure above would miss it (M3a review, REV-9). None is needed.
+--     A cast is ours when its function or one of its types is.
 --   gateway_grant: candidate_gateway_login or trace_candidate_gateway holds a privilege of its own on a table, view,
 --     sequence, column or function of any schema. They reach data only as trace_candidate.
 --   api_set_role: trace_api can SET ROLE trace_candidate, so the api's own path could act as any candidate (A-17).
@@ -240,6 +246,10 @@ finding (branch, object, detail) as (
   from reached as r
   where r.src ~ '(^|[^[:alnum:]_.])request\.'
   union all
+  select 'sql_from_string', r.qualified_name, 'reachable by trace_candidate and names a function that runs a query from text'
+  from reached as r
+  where r.src ~ '\m(\w+_to_xml\w*|ts_stat|ts_rewrite)\M'
+  union all
   select 'proconfig', r.qualified_name, 'reachable by trace_candidate and carries the setting ' || s.entry
   from reached as r
   cross join lateral unnest(r.proconfig) as s (entry)
@@ -254,6 +264,49 @@ finding (branch, object, detail) as (
   select x.branch, x.object, 'in the reach of trace_candidate and sets a parameter or names a request. parameter'
   from expression as x
   where lower(replace(x.src, '"', '')) ~ '\m(set_config|pg_settings|dblink\w*)\M|(^|[^[:alnum:]_.])request\.'
+  union all
+  select 'sql_from_string', x.object, 'in the reach of trace_candidate and names a function that runs a query from text'
+  from expression as x
+  where lower(replace(x.src, '"', '')) ~ '\m(\w+_to_xml\w*|ts_stat|ts_rewrite)\M'
+),
+-- What could run a function behind the back of the closure, anywhere in the four schemas.
+hidden_call (branch, object, detail) as (
+  select 'own_operator'::text, format('%I.%s', n.nspname, o.oprname), 'an operator of ours runs a function without its name'::text
+  from pg_operator as o
+  join scope_schema as n on n.oid = o.oprnamespace
+  union all
+  select 'own_cast', format('%s as %s', format_type(c.castsource, null), format_type(c.casttarget, null)),
+    'a cast of ours may run a function without its name'
+  from pg_cast as c
+  where exists (select 1 from scope_function as f where f.oid = c.castfunc)
+    or exists (
+      select 1
+      from pg_type as y
+      join scope_schema as n on n.oid = y.typnamespace
+      where y.oid in (c.castsource, c.casttarget)
+    )
+  union all
+  select 'own_domain', format('%I.%I', n.nspname, y.typname), 'a domain of ours may run a function without its name'
+  from pg_type as y
+  join scope_schema as n on n.oid = y.typnamespace
+  where y.typtype = 'd'
+  union all
+  select 'own_aggregate', format('%I.%I', n.nspname, p.proname), 'an aggregate of ours runs functions without their names'
+  from pg_proc as p
+  join scope_schema as n on n.oid = p.pronamespace
+  where p.prokind = 'a'
+  union all
+  select 'quoted_name', format('%I.%I', n.nspname, x.name), 'this check cannot find a name that needs quotes'
+  from (
+    select p.pronamespace as schema_oid, p.proname::text as name
+    from pg_proc as p
+    union
+    select c.relnamespace, c.relname::text
+    from pg_class as c
+    where c.relkind in ('r', 'p', 'v', 'm', 'f')
+  ) as x
+  join scope_schema as n on n.oid = x.schema_oid
+  where x.name !~ '^[a-z_][a-z0-9_$]*$'
 ),
 -- The roles that reach the database on Trace's behalf.
 our_role as (
@@ -301,6 +354,9 @@ where not exists (
   from allowed as a
   where a.branch = f.branch and a.function_name = f.object
 )
+union all
+select h.branch, h.object, h.detail
+from hidden_call as h
 union all
 select 'gateway_grant'::text, o.object, (g.rolname || ' holds ' || o.privilege || ' itself')::text
 from object_grant as o

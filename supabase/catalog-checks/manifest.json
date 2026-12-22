@@ -201,7 +201,13 @@
         "candidate_set_role",
         "temp_privilege",
         "schema_usage",
-        "role_setting"
+        "role_setting",
+        "sql_from_string",
+        "own_operator",
+        "own_cast",
+        "own_domain",
+        "own_aggregate",
+        "quoted_name"
       ]
     }
   ]
