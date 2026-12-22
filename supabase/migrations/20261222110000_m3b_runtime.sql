@@ -2053,3 +2053,139 @@ begin
 end
 $$;
 revoke execute on function private.responses_guard() from public, anon, authenticated, service_role;
+
+-- ===== 7. diary_entries (B-24) and nudges (B-26) =====
+-- Written by the final mirror, read by nobody else in M3b (rule 6: M6 opens the diary on the audited path). Neither table
+-- has a band, flag, outcome or not_used column (I-M3b-9).
+create table public.diary_entries (
+  org_id uuid not null references public.orgs (id) on delete restrict,
+  session_id uuid not null,
+  seq int not null check (seq >= 1),
+  workspace_id uuid not null,
+  kind text not null check (kind in ('someone_entered', 'power_or_network', 'stepped_away')),
+  occurred_at timestamptz not null,
+  primary key (org_id, session_id, seq),
+  foreign key (org_id, session_id, workspace_id) references public.sessions (org_id, id, workspace_id) on delete restrict
+);
+comment on table public.diary_entries is
+  'What the candidate noted with one tap during the test (B-24): a kind and the server''s time, no free text. Never a flag, a score or a band input. No app role reads it before M6.';
+create index diary_entries_workspace_idx on public.diary_entries (org_id, workspace_id);
+alter table public.diary_entries enable row level security;
+
+create table public.nudges (
+  org_id uuid not null references public.orgs (id) on delete restrict,
+  session_id uuid not null,
+  -- The key and this CHECK are the cap: at most three nudges per session (I-M3b-7).
+  nudge_no smallint not null check (nudge_no between 1 and 3),
+  workspace_id uuid not null,
+  signal_key text not null check (signal_key in ('fullscreen_exit')),
+  shown_at timestamptz not null,
+  corrected_at timestamptz null,
+  primary key (org_id, session_id, nudge_no),
+  foreign key (org_id, session_id, workspace_id) references public.sessions (org_id, id, workspace_id) on delete restrict,
+  check (corrected_at is null or corrected_at >= shown_at)
+);
+comment on table public.nudges is
+  'Reminders shown to the candidate (B-26), at most three per session. A corrected nudge is never a flag (Q49). No app role reads it before M6.';
+create index nudges_workspace_idx on public.nudges (org_id, workspace_id);
+alter table public.nudges enable row level security;
+
+-- One guard for both: the mirror writes, the workspace is copied from the session.
+create function private.session_notes_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if current_setting('role') is distinct from 'trace_worker' then
+    raise exception 'TRACE_GUARD: diary entries and nudges are written by the mirror only' using errcode = '42501';
+  end if;
+  if new.workspace_id is not null then
+    raise exception 'TRACE_GUARD: the workspace is copied from the session' using errcode = '42501';
+  end if;
+  select s.workspace_id into new.workspace_id
+  from public.sessions as s where s.org_id = new.org_id and s.id = new.session_id;
+  if not found then
+    raise exception 'TRACE_GUARD: session not found' using errcode = '23503';
+  end if;
+  return new;
+end
+$$;
+revoke execute on function private.session_notes_guard() from public, anon, authenticated, service_role;
+create trigger diary_entries_guard before insert on public.diary_entries
+  for each row execute function private.session_notes_guard();
+create trigger nudges_guard before insert on public.nudges
+  for each row execute function private.session_notes_guard();
+
+-- A nudge changes once: corrected_at, when full screen came back.
+create function private.nudges_correct_once()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if current_setting('role') is distinct from 'trace_worker' then
+    raise exception 'TRACE_GUARD: diary entries and nudges are written by the mirror only' using errcode = '42501';
+  end if;
+  if old.corrected_at is not null or new.corrected_at is null
+    or new.org_id is distinct from old.org_id or new.session_id is distinct from old.session_id
+    or new.nudge_no is distinct from old.nudge_no or new.workspace_id is distinct from old.workspace_id
+    or new.signal_key is distinct from old.signal_key or new.shown_at is distinct from old.shown_at then
+    raise exception 'TRACE_GUARD: a nudge is only ever corrected, once' using errcode = '42501';
+  end if;
+  return new;
+end
+$$;
+revoke execute on function private.nudges_correct_once() from public, anon, authenticated, service_role;
+create trigger nudges_correct_once before update on public.nudges
+  for each row execute function private.nudges_correct_once();
+
+-- Append-only for every role, the owner included (the session_disconnects recipe of 20261211010000: the owner keeps UPDATE
+-- on one key column, which the foreign key checks need, and TRUNCATE, which the trigger refuses).
+create function private.session_notes_append_only()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  raise exception 'TRACE_APPEND_ONLY' using errcode = 'P0001';
+end
+$$;
+revoke execute on function private.session_notes_append_only() from public, anon, authenticated, service_role;
+create trigger diary_entries_append_only before update or delete on public.diary_entries
+  for each row execute function private.session_notes_append_only();
+create trigger diary_entries_no_truncate before truncate on public.diary_entries
+  for each statement execute function private.session_notes_append_only();
+create trigger nudges_append_only before delete on public.nudges
+  for each row execute function private.session_notes_append_only();
+create trigger nudges_no_truncate before truncate on public.nudges
+  for each statement execute function private.session_notes_append_only();
+alter table public.diary_entries enable always trigger diary_entries_guard;
+alter table public.diary_entries enable always trigger diary_entries_append_only;
+alter table public.diary_entries enable always trigger diary_entries_no_truncate;
+alter table public.nudges enable always trigger nudges_guard;
+alter table public.nudges enable always trigger nudges_correct_once;
+alter table public.nudges enable always trigger nudges_append_only;
+alter table public.nudges enable always trigger nudges_no_truncate;
+revoke update, delete on public.diary_entries, public.nudges from postgres;
+grant update (seq) on public.diary_entries to postgres;
+grant update (nudge_no) on public.nudges to postgres;
+
+-- workspace_id is not granted: a supplied value fails loudly.
+grant select on public.diary_entries, public.nudges to trace_worker;
+grant insert (org_id, session_id, seq, kind, occurred_at) on public.diary_entries to trace_worker;
+grant insert (org_id, session_id, nudge_no, signal_key, shown_at, corrected_at), update (corrected_at)
+  on public.nudges to trace_worker;
+create policy diary_entries_select_worker on public.diary_entries for select to trace_worker
+  using (org_id = (select private.job_org_id()));
+create policy diary_entries_insert_worker on public.diary_entries for insert to trace_worker
+  with check (org_id = (select private.job_org_id()));
+create policy nudges_select_worker on public.nudges for select to trace_worker
+  using (org_id = (select private.job_org_id()));
+create policy nudges_insert_worker on public.nudges for insert to trace_worker
+  with check (org_id = (select private.job_org_id()));
+create policy nudges_update_worker on public.nudges for update to trace_worker
+  using (org_id = (select private.job_org_id())) with check (org_id = (select private.job_org_id()));
