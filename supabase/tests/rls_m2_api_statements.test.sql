@@ -1,6 +1,6 @@
 -- rls_m2_api_statements (DB-B2-8; spec specs/m2-scheduling-invites.md §3.3 trace_api column, R5-47, R5-63, R5-66 a, b, d):
 -- trace_api statements services/api exports, copied verbatim (kept so by the drift tests below; candidate/store.ts SQL: invitation, window,
--- recipient, orgKey, setSessionId, moveGrantExp, portalSlots, selfReschedule, resolve, markExpired; candidates/org-keys.ts ORG_KEY_SQL;
+-- recipient, orgKey, moveGrantExp, portalSlots, selfReschedule, resolve, markExpired; candidates/org-keys.ts ORG_KEY_SQL;
 -- webhooks/ses.ts RECORD_SQL; drives/backend.ts DRIVE_INVITATIONS_SQL), run as trace_api with trace.api_org_id set:
 -- allowed cases and a denied case per statement for another org's invitation (SQL.resolve, SQL.markExpired added in
 -- W2M-2; their branches, drive vs D1 rows and each status, in W2D-5; M2-REV-10 aligned SQL.markExpired with R3-3, R4-4
@@ -551,13 +551,11 @@ select pg_temp.slot('b1', 'db', 48, 10);
 update public.drives set status = 'scheduled' where id = pg_temp.id('db');
 select pg_temp.cand('cb1', pg_temp.id('B'), pg_temp.id('BW'));
 select pg_temp.dinv('bi1', 'db', 'b1', 'cb1');
--- bi2: org B, consented, no session id (the cross-org setSessionId target); bi3: org B, consented, session id set with
--- a grant one hour ahead (the cross-org moveGrantExp target). Both written by trace_api bound to org B (D1 order).
-select pg_temp.cand('cb2', pg_temp.id('B'), pg_temp.id('BW'));
+-- bi3: org B, consented, session id set with a grant one hour ahead (the cross-org moveGrantExp target), written by
+-- trace_api bound to org B (D1 order). bi2 (the cross-org setSessionId target) left with that statement: the candidate
+-- gateway's consent mints the session id now (M3a A-17, A-18; rls_m3a_gateway.test.sql).
 select pg_temp.cand('cb3', pg_temp.id('B'), pg_temp.id('BW'));
-select pg_temp.dinv('bi2', 'db', 'b1', 'cb2');
 select pg_temp.dinv('bi3', 'db', 'b1', 'cb3');
-select pg_temp.consent('bi2');
 select pg_temp.consent('bi3');
 select pg_temp.api(pg_temp.id('B'));
 update public.invitations set session_id = gen_random_uuid(), session_grant_exp = now() + interval '1 hour'
@@ -608,6 +606,9 @@ select pg_temp.consent('i12');
 select pg_temp.consent('d1s');
 select pg_temp.api(pg_temp.id('A'));
 update public.invitations set status = 'sent' where id = pg_temp.id('i2');
+-- i8: the session id with a grant one hour ahead, as a minted consent leaves it (the moveGrantExp target).
+update public.invitations set session_id = gen_random_uuid(), session_grant_exp = now() + interval '1 hour'
+  where id = pg_temp.id('i8');
 update public.invitations set session_id = gen_random_uuid(), session_grant_exp = now() - interval '1 minute'
   where id = pg_temp.id('i5');
 update public.invitations set session_id = gen_random_uuid() where id = pg_temp.id('d1s');
@@ -636,7 +637,7 @@ insert into public.org_keys (org_id, purpose, key_version, kms_key_ref, wrapped_
   (pg_temp.id('A'), 'bidx', 1, 'dev:1', 'AAAAAAAAAAAAAAAAAAAAAA=='),
   (pg_temp.id('B'), 'contacts', 1, 'dev:1', 'AAAAAAAAAAAAAAAAAAAAAA==');
 
-select plan(60);
+select plan(57);
 select pg_temp.api(pg_temp.id('A'));
 select is((select count(*)::int from (select id, org_id, status::text as status, candidate_id, session_id, to_char(started_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as started_at, test_version_id, candidate_label, contact_email, adult_confirmed_by_inviter, adult_self_declared, to_char(expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as expires_at, drive_id, to_char(session_grant_exp at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as session_grant_exp from public.invitations where org_id = (pg_temp.id('A')) and id = (pg_temp.id('i1'))) as x), 1, 'SQL.invitation: reads its own org drive row with drive_id and session_grant_exp');
 select is((select count(*)::int from (select id, org_id, status::text as status, candidate_id, session_id, to_char(started_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as started_at, test_version_id, candidate_label, contact_email, adult_confirmed_by_inviter, adult_self_declared, to_char(expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as expires_at, drive_id, to_char(session_grant_exp at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as session_grant_exp from public.invitations where org_id = (pg_temp.id('B')) and id = (pg_temp.id('bi1'))) as x), 0, 'SQL.invitation: denied: org B''s own row under the org A binding (RLS)');
@@ -654,11 +655,8 @@ select is(pg_temp.try('insert into public.org_keys (org_id, purpose, key_version
 select matches(pg_temp.try('insert into public.org_keys (org_id, purpose, key_version, kms_key_ref, wrapped_dek) values ((pg_temp.id(''B'')), (''contacts''), (2), (''dev:1''), (''AAAAAAAAAAAAAAAAAAAAAA=='')) on conflict do nothing'), '^42501', 'ORG_KEY_SQL.insert: denied: another org');
 select is((select count(*)::int from (select slot_id, to_char(starts_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as starts_at, available from private.portal_slots((pg_temp.id('A'))::uuid, (pg_temp.id('i4'))::uuid) limit 500) as x), 3, 'SQL.portalSlots: the future open slots other than the current one');
 select is((select count(*)::int from (select slot_id, to_char(starts_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as starts_at, available from private.portal_slots((pg_temp.id('A'))::uuid, (pg_temp.id('bi1'))::uuid) limit 500) as x), 0, 'SQL.portalSlots: denied: another org invitation');
-select is(pg_temp.try('update public.invitations set session_id = (gen_random_uuid())::uuid, session_grant_exp = (now() + interval ''1 hour'')::text::timestamptz where org_id = (pg_temp.id(''A'')) and id = (pg_temp.id(''i8'')) and session_id is null returning id'), 'OK 1', 'SQL.setSessionId: sets the session id and session_grant_exp in one UPDATE');
-select is(pg_temp.try('update public.invitations set session_id = (gen_random_uuid())::uuid, session_grant_exp = (now() + interval ''1 hour'')::text::timestamptz where org_id = (pg_temp.id(''B'')) and id = (pg_temp.id(''bi2'')) and session_id is null returning id'), 'OK 0', 'SQL.setSessionId: denied: org B''s own row under the org A binding (RLS)');
-select is(pg_temp.unpoliced(pg_temp.id('A'), 'update public.invitations set session_id = (gen_random_uuid())::uuid, session_grant_exp = (now() + interval ''1 hour'')::text::timestamptz where org_id = (pg_temp.id(''B'')) and id = (pg_temp.id(''bi2'')) and session_id is null returning id'), 'OK 1', 'SQL.setSessionId: RLS proof: the denied case reaches the org B row once the trace_api policies are opened (rolled back)');
 select pg_temp.op();
-select is((select (session_id is not null and session_grant_exp between now() + interval '59 minutes' and now() + interval '61 minutes')::text from public.invitations where id = pg_temp.id('i8')), 'true', 'readback of setSessionId: the explicit session_grant_exp was stored');
+select is((select (session_id is not null and session_grant_exp between now() + interval '59 minutes' and now() + interval '61 minutes')::text from public.invitations where id = pg_temp.id('i8')), 'true', 'guard: an explicit session_grant_exp of a drive row is stored as written');
 select pg_temp.api(pg_temp.id('A'));
 select is(pg_temp.try('update public.invitations set session_grant_exp = (now() + interval ''2 hours'')::text::timestamptz where org_id = (pg_temp.id(''A'')) and id = (pg_temp.id(''i8'')) and drive_id is not null and session_id is not null and status in (''otp_verified'', ''started'') and (session_grant_exp is null or session_grant_exp < (now() + interval ''2 hours'')::text::timestamptz) returning id'), 'OK 1', 'SQL.moveGrantExp: moves an otp_verified row forward');
 select is(pg_temp.try('update public.invitations set session_grant_exp = (now() + interval ''90 minutes'')::text::timestamptz where org_id = (pg_temp.id(''A'')) and id = (pg_temp.id(''i8'')) and drive_id is not null and session_id is not null and status in (''otp_verified'', ''started'') and (session_grant_exp is null or session_grant_exp < (now() + interval ''90 minutes'')::text::timestamptz) returning id'), 'OK 0', 'SQL.moveGrantExp: never backwards');

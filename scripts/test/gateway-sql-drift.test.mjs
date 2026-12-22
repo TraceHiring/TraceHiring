@@ -6,7 +6,7 @@
 //
 // The section copies each statement whole, `$n` included, as `prepare "<name>" as <statement>;` on one line (no
 // normalisation at all), and SQL.setRole as a line of its own.
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -112,5 +112,22 @@ describe('the gateway statements in rls_m3a_gateway.test.sql', () => {
       'a DEALLOCATE',
       'a prepare inside a line',
     ]);
+  });
+});
+
+// C2 re-review N-4: steps.ts tells one guard refusal apart by its exact text, so that text must be the migrations' own.
+describe('the guard message the gateway matches on', () => {
+  it('is raised, word for word, by the last definition of the grant function in the migrations', () => {
+    const steps = read('services/api/src/modules/candidate-gateway/steps.ts');
+    const [, message] = /const NO_START_WINDOW = '([^']+)';/.exec(steps) ?? [];
+    expect(message).toMatch(/^TRACE_GUARD: /);
+    const dir = path.join(root, 'supabase', 'migrations');
+    const bodies = readdirSync(dir)
+      .filter((f) => f.endsWith('.sql'))
+      .sort()
+      .map((f) => read(`supabase/migrations/${f}`))
+      .filter((sql) => sql.includes('v_last_start is null'));
+    expect(bodies.length).toBeGreaterThan(0);
+    expect(bodies.at(-1)).toContain(`raise exception '${message}'`);
   });
 });
