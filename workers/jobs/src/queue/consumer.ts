@@ -179,7 +179,8 @@ const claimedLoneStage = (body: unknown): LoneStage | null => {
 
 /** Logs and reports such a message that does not parse, by a constant only. Never throws. */
 const loneMessageInvalid = (stage: LoneStage, deps: ConsumerDeps): void => {
-  deps.log.error(`queue.${stage}_invalid`);
+  if (stage === 'progress') deps.log.error('queue.progress_invalid');
+  else deps.log.error('queue.withdrawn_invalid');
   if (deps.reporter !== undefined) {
     reportError(
       deps.reporter,

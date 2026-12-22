@@ -14,7 +14,7 @@
 // (its deadline, all the time it could be given back, the grace and 15 minutes), so its object never got through. Only
 // that object still holds it and a person has to act: the sweep reports one constant error (docs/infra/session-recovery.md).
 // Logs carry constant event names and ids only: never the file content.
-import { MirrorQueueMessage, SessionMirrorMessage } from '@trace/shared/contracts/candidate';
+import { MirrorQueueMessage } from '@trace/shared/contracts/candidate';
 import type { Logger } from '@trace/shared/log';
 import { z } from 'zod';
 
