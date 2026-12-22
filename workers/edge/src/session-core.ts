@@ -415,6 +415,11 @@ interface Meta {
   pkgV?: 2;
   /** M1 (package v2): section id -> the DO time of its `section.finish` (§4.6). */
   finishes?: Record<string, number>;
+  /**
+   * M3a FX-2 (package v2): when the candidate last worked: the last item served, or answer applied on the active stream.
+   * An item request that itself ended an outage is left out: the page may have sent it before the network went.
+   */
+  lastWorkAt?: number;
   /** M3a §3.2: contact, credit, suspension and the context counters; the policy id pinned at first start (A-30). */
   conn: Conn;
   /** M3a A-10: the hash chain's head and length (`chain:<n>` holds each line). */
@@ -1607,12 +1612,16 @@ export class SessionCore implements SessionApi {
       const stored = this.#load(now);
       const who = this.#authorise(stored, presented, auth.orgId);
       if (typeof who !== 'string' || stored === undefined) return who as Refusal;
-      const { meta } = this.#enter(stored, now, who);
+      const { meta, credited } = this.#enter(stored, now, who);
       if (suspended(meta)) return refuse('suspended');
       if (finished(meta) || now > meta.deadlineAt) return refuse('closed');
       const limited = this.#limit('items', now);
       if (limited !== null) return this.#done(limited, now);
-      if (meta.pkgV === 2) return this.#done(this.#itemV2(meta, position, afterSeq ?? 0, now), now);
+      if (meta.pkgV === 2) {
+        const out = this.#itemV2(meta, position, afterSeq ?? 0, now);
+        if (out.ok && !credited) this.#save({ ...meta, lastWorkAt: now });
+        return this.#done(out, now);
+      }
       const item = this.#items(this.#pkg()).get(position);
       if (item === undefined) return refuse('bad_request');
       const served = this.#served();
@@ -1878,7 +1887,8 @@ export class SessionCore implements SessionApi {
    * nothing acknowledged) is refused and counted (`paused_edit_refusals`, A-7); an answer whose `n` is
    * not the position's serve nonce is refused and counted (`nonce_mismatches`, A-11). A retired stream's answer meets the
    * section clocks at the time its stamp stands for, `min(L + (t - tMaxAcked), L + pauseAfter)` with `L` the last
-   * contact before that outage (FX-2): what was typed before a section closed is kept, however late it arrives. Only
+   * contact before that outage (FX-2): what was typed before a section closed is kept, however late it arrives, until
+   * the candidate works on (`lastWorkAt`); from then on it is checked when it arrives, as any other batch. Only
    * refused answers are listed in `refusedSeqs` (W1-6). `tLast` moves with every
    * acknowledged event, stored or not (SEC2-5). The stored events are linked into the chain as one batch entry in this
    * transaction (A-10); a retired stream's accepted carry is recorded as a tail and, on a suspended session, sends a
@@ -1905,10 +1915,14 @@ export class SessionCore implements SessionApi {
       retired &&
       tMaxAcked !== undefined &&
       t > tMaxAcked + (policy.pauseAfterSeconds + policy.pausedEditToleranceSeconds) * 1000;
-    /** When an answer stamped `t` meets the section clocks (FX-2): only a retired stream's is dated by its stamp. */
     const { retiredL } = stream;
+    const workedOn = (meta.lastWorkAt ?? 0) >= (stream.retiredAt ?? Number.POSITIVE_INFINITY);
+    /**
+     * When an answer stamped `t` meets the section clocks (FX-2): only a retired stream's is dated by its stamp, and only
+     * while nothing was worked on since its outage.
+     */
     const answeredAt = (t: number): number =>
-      !retired || retiredL === undefined || tMaxAcked === undefined
+      workedOn || retiredL === undefined || tMaxAcked === undefined
         ? clock
         : retiredL + Math.min(t - tMaxAcked, policy.pauseAfterSeconds * 1000);
     // Every refused seq of this batch once, newly stored or resent after a lost ack (R5-67).
@@ -1951,6 +1965,7 @@ export class SessionCore implements SessionApi {
     let tLast = stream.tLast;
     let lenMismatch = meta.lenMismatch;
     let gap = false;
+    let worked = false;
     const counts = { regressions: 0, paused: 0, nonce: 0 };
     const bucket = meta.heartbeats ?? { tokens: HEARTBEAT_BURST, at: now };
     let tokens = Math.min(
@@ -2019,6 +2034,7 @@ export class SessionCore implements SessionApi {
             if (body.len !== state.text.length) lenMismatch = true;
           }
           answers.set(body.item, state);
+          worked ||= !origin;
         }
       } else if (body.kind === 'section.finish' && nav !== null) {
         if (!nav.finish(body.sectionId)) throw new BatchRejected();
@@ -2092,6 +2108,7 @@ export class SessionCore implements SessionApi {
         heartbeats: { tokens, at: now },
         conn,
         ...(nav === null ? {} : { finishes: nav.finishes }),
+        ...(nav === null || !worked ? {} : { lastWorkAt: now }),
       };
       if (accepted.length > 0) {
         next = {

@@ -19,6 +19,7 @@ import {
   INLINE,
   keepAlive,
   makePackageV2,
+  paste,
   POOL,
   SECTION_SECONDS,
   serveCore,
@@ -270,7 +271,24 @@ describe('timed package v2: the answers of a stream an outage retired (FX-2, A-7
       ]),
     ).toMatchObject({ ok: true, refusedSeqs: [seq + 3] });
     expect(answer(h, 4)).toMatchObject({ text: 'in time!' });
-    // The first stream's window is still open, and its edits are still measured from 350 s.
+    // The first stream's window is still open, but the candidate has worked on since its outage: its edits are checked
+    // when they arrive, long after POOL closed.
+    expect(await carry(h, third, stream, [choice(next, 1, 'a', 390 * S)])).toMatchObject({
+      ok: true,
+      refusedSeqs: [next],
+    });
+    expect(answer(h, 1)).toBeUndefined();
+  });
+
+  it('several outages with no work between them: the oldest tail is still measured from its own last contact', async () => {
+    const { h, t0, stream, next, fresh } = await outage(350, 200);
+    // Heartbeats and signals on the new stream are no work.
+    const live = [heartbeat(1, S), paste(2, null, 3, 2 * S)];
+    expect(await h.core.events(AUTH, { streamId: fresh, events: live })).toMatchObject({
+      ok: true,
+    });
+    h.clock.ms = t0 + 1000 * S;
+    const third = (await attachV2(h)).streamId;
     expect(
       await carry(h, third, stream, [
         choice(next, 1, 'a', 390 * S),
@@ -279,6 +297,104 @@ describe('timed package v2: the answers of a stream an outage retired (FX-2, A-7
     ).toMatchObject({ ok: true, refusedSeqs: [next + 1] });
     expect(answer(h, 1)).toMatchObject({ choice: 'a' });
     expect(answer(h, 2)).toBeUndefined();
+  });
+
+  // N-1: the time of a stamp counts only until the candidate works on after the outage.
+  describe('until the candidate works on', () => {
+    /** Past POOL's end, back at 600 s: FORWARD is open. `at` is when (s) the old edit is carried. */
+    const carriedAfter = async (
+      work: (h: CoreHarness, fresh: string) => Promise<unknown>,
+      at: number,
+    ) => {
+      const { h, t0, stream, next, fresh } = await outage(350, 250);
+      expect(await work(h, fresh)).not.toHaveProperty('error');
+      const seq = await keepAlive(h, fresh, 10, t0 + at * S);
+      expect(seq).toBeGreaterThanOrEqual(10);
+      const out = await carry(h, fresh, stream, [choice(next, 1, 'a', 350 * S)]);
+      return { h, out, next };
+    };
+    const beats = (h: CoreHarness, streamId: string, from: number) =>
+      h.core.events(AUTH, {
+        streamId,
+        events: Array.from({ length: 10 - from }, (_v, k) => heartbeat(from + k, 100 + k)),
+      });
+
+    it.each([600, 610, 900, 1300])(
+      'an item served since: an edit of the closed section carried at %i s is refused',
+      async (at) => {
+        const { h, out, next } = await carriedAfter(async (core, fresh) => {
+          await serveCore(core, [4]);
+          return beats(core, fresh, 1);
+        }, at);
+        expect(out).toMatchObject({ ok: true, refusedSeqs: [next] });
+        expect(answer(h, 1)).toBeUndefined();
+      },
+    );
+
+    it('an answer applied on the new stream counts as work, a refused one does not', async () => {
+      for (const applied of [true, false]) {
+        const h = await timed();
+        const { t0, stream, next } = await timedUntil(h, 100 * S, [1, 2, 3]);
+        h.clock.ms = t0 + 700 * S;
+        const fresh = (await attachV2(h)).streamId;
+        // POOL has 300 s left and is over 360 s later, its grace too; an item of it was served before the outage.
+        const n = applied ? undefined : 'x'.repeat(22);
+        const live = { ...choice(1, 2, 'b', S), ...(n === undefined ? {} : { n }) };
+        await h.core.events(AUTH, { streamId: fresh, events: [live] });
+        await keepAlive(h, fresh, 2, t0 + 1061 * S);
+        const out = await carry(h, fresh, stream, [choice(next, 1, 'a', 110 * S)]);
+        expect(out).toMatchObject({ ok: true, ...(applied ? { refusedSeqs: [next] } : {}) });
+        expect(answer(h, 1) === undefined).toBe(applied);
+      }
+    });
+
+    it('an old tail is refused after the session is suspended too, once the candidate had worked on', async () => {
+      const { h, stream, next } = await outage(350, 1200);
+      await serveCore(h, [4]);
+      for (let fired = 0; meta(h).state === 'in_progress' && fired < 10; fired += 1) {
+        h.clock.ms = Math.max(h.clock.ms, h.alarm.at ?? 0);
+        await h.core.alarm();
+      }
+      expect(meta(h).state).toBe('suspended_awaiting_reschedule');
+      expect(await carry(h, stream, stream, [choice(next, 1, 'a', 390 * S)])).toMatchObject({
+        ok: true,
+        refusedSeqs: [next],
+      });
+    });
+
+    it('attach, carry in two batches, attach again, then the next item: every edit typed in time is kept (W2-8)', async () => {
+      const { h, stream, next, fresh } = await outage(350, 250);
+      for (const events of [[choice(next, 1, 'a', 390 * S)], [choice(next + 1, 2, 'b', 395 * S)]]) {
+        h.clock.ms += S;
+        const out = await carry(h, fresh, stream, events);
+        expect(out).toMatchObject({ ok: true });
+        expect(out).not.toHaveProperty('refusedSeqs');
+      }
+      const again = await attachV2(h);
+      expect(again.answers).toEqual([
+        { position: 1, choice: 'a' },
+        { position: 2, choice: 'b' },
+      ]);
+      await serveCore(h, [4]);
+      expect(
+        await h.core.events(AUTH, { streamId: again.streamId, events: [text(1, 4, 0, 0, 'x')] }),
+      ).toMatchObject({ ok: true, ackSeq: 1 });
+    });
+
+    it('the item request that itself ends the outage is not work after it; the next one is', async () => {
+      for (const second of [false, true]) {
+        const h = await timed();
+        const { t0, stream, next } = await timedUntil(h, 350 * S, [1, 2, 3]);
+        // Asked before the network went, it arrives first; the page then attaches and carries.
+        h.clock.ms = t0 + 600 * S;
+        await serveCore(h, [4]);
+        const fresh = (await attachV2(h)).streamId;
+        if (second) await serveCore(h, [4]);
+        const out = await carry(h, fresh, stream, [choice(next, 1, 'a', 390 * S)]);
+        expect(out).toMatchObject({ ok: true, ...(second ? { refusedSeqs: [next] } : {}) });
+        expect(answer(h, 1) === undefined).toBe(second);
+      }
+    });
   });
 
   it.each(['one batch', 'two batches'])(
