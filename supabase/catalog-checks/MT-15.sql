@@ -2,8 +2,10 @@
 -- not dropped) of a table, partitioned table, view, materialized view or foreign table in scope that looks like a
 -- plaintext contact or an age.
 --   plaintext_contact_column: the lower-cased name contains phone, mobile, email, full_name, first_name, last_name or
---     surname and does not end in _ct, _bidx, _hint or _hmac (ciphertext, blind index, display hint, HMAC). The one
---     allowed column is public.invitations.contact_email, whose CHECK pins it to synthetic @example.test addresses (D1).
+--     surname and does not end in _ct, _bidx, _hint or _hmac (ciphertext, blind index, display hint, HMAC). The
+--     allowed columns are public.invitations.contact_email, whose CHECK pins it to synthetic @example.test addresses
+--     (D1), and support_email of public.org_policies and its history: an employer's business contact that every
+--     candidate is shown, not a candidate contact (M3b B-31).
 --   age_column: the name is age or ends in _age or _age_years (an under-18 row is never stored, and MT-3 bans dob and
 --     birth patterns).
 -- Same scope (partitions and INHERITS descendants included) and skips as MT-1 and MT-3. Underscores are escaped with the
@@ -52,7 +54,10 @@ contact_word (pattern) as (
   values ('%phone%'), ('%mobile%'), ('%email%'), ('%full\_name%'), ('%first\_name%'), ('%last\_name%'), ('%surname%')
 ),
 allowed (nspname, relname, attname) as (
-  values ('public'::name, 'invitations'::name, 'contact_email'::text)
+  values
+    ('public'::name, 'invitations'::name, 'contact_email'::text),
+    ('public', 'org_policies', 'support_email'),
+    ('public', 'org_policy_versions', 'support_email')
 )
 select distinct
   'plaintext_contact_column'::text as branch,
