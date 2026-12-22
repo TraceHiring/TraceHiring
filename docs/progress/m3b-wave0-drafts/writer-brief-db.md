@@ -28,12 +28,14 @@ Until then C writes everything that does not need it. `m3b_grant_revokes` (B-30)
 - `private.cand_lobby()`: the 11 columns of M3a in their order, then `notice_version int, notice_hi_id uuid, notice_hi_body_template text,
   org_policies_version int, fiduciary_legal_name text, grievance_contact text, support_email text, support_whatsapp text,
   signal_settings jsonb, extra_time_auto_max_pct smallint, accommodations_declared boolean, extra_time_status text,
-  extra_time_requested_pct smallint, extra_time_granted_pct smallint, extra_time_decision_due_at timestamptz, settings jsonb, settings_catalog_version text`. `lobby` claims only.
+  extra_time_requested_pct smallint, extra_time_granted_pct smallint, extra_time_decision_due_at timestamptz, settings jsonb, settings_catalog_version text,
+  has_voice_section boolean`. `lobby` claims only.
   `settings` and `settings_catalog_version` are `ruleset_versions.settings` and `.catalog_version` (null for a D1 test; W0-8).
 - `private.cand_status()`: `test_title text, invitation_status public.invitation_status, consent_language text, session_state text,
   submitted_at timestamptz, receipt_ref text, report_release_due_at timestamptz, extra_time_status text, extra_time_requested_pct smallint,
   extra_time_granted_pct smallint, extra_time_decision_due_at timestamptz, withdrawal_status text, withdrawal_requested_at timestamptz,
-  start_photo_stored boolean, voice_answers jsonb` (array of `{"position","attempt","durationMs","complete"}` in order, `[]` when none).
+  start_photo_stored boolean, voice_answers jsonb, support_email text, support_whatsapp text` (the array holds `{"number","attempt","durationMs","complete"}`
+  in order, `[]` when none; `number` counts the test's voice questions, W0-20).
   `portal` claims only; zero rows for a revoked or blocked invitation and for one with no granted consent.
 - `private.extra_time_sla(p_limit int) returns table (request_id uuid, org_id uuid)`; `private.extra_time_reminders(p_limit int) returns table
   (request_id uuid, org_id uuid, user_id uuid, claim_id uuid, email text, org_name text, workspace_name text, decision_due_at timestamptz)`;

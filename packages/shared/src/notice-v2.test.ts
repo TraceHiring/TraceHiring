@@ -1,8 +1,13 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { captureSignalsFor, type IntegritySettingValues } from './candidate-summary.js';
+import {
+  captureSignalsFor,
+  SETTING_CAPTURE_SIGNALS,
+  type IntegritySettingValues,
+} from './candidate-summary.js';
 import { noticeSha256 } from './canonical-notice.js';
-import { INTEGRITY_CATALOG_VERSION, INTEGRITY_SETTING_VALUES } from './contracts-m1.js';
+import { INTEGRITY_CATALOG_VERSION } from './contracts-m1.js';
 import {
   CAPTURED_SIGNALS_V1,
   NOTICE_SECTIONS,
@@ -70,27 +75,32 @@ describe('renderNoticeV2 (B-3, W0-8, AT-M3b-12)', () => {
     }
   });
 
-  it.each([
-    ['strict', 'blocked', 'on', true, true],
-    ['standard', 'allowed_logged', 'warn_first', false, true],
-    ['open_book', 'allowed_logged', 'off', false, false],
-  ] as const)('preset %s: the lines a candidate reads', (_, paste, focus, used, tab) => {
-    const values = {
-      ...Object.fromEntries(Object.entries(INTEGRITY_SETTING_VALUES).map(([k, v]) => [k, v[0]])),
-      paste_written: paste,
-      fullscreen_tab_focus: focus,
-    } as IntegritySettingValues;
-    const text = renderNoticeV2(
-      input('en', {
-        captured: captureSignalsFor(values, INTEGRITY_CATALOG_VERSION),
-        signalSettings: settings(used ? [] : ['paste', 'drop']),
-      }),
-    );
-    expect(text.includes('- when you paste or drop')).toBe(used);
-    expect(text.includes('- noted, but not used to check this test: when you paste')).toBe(!used);
-    expect(text.includes('when you leave the test tab')).toBe(tab);
-    expect(text).toContain('- when text is entered by a program');
+  // Every preset as the database seeds it, and what private.derive_signal_settings makes of a setting.
+  const migrations = resolve(import.meta.dirname, '../../..', 'supabase/migrations');
+  const seedFile = readdirSync(migrations).filter((f) => f.endsWith('_m1_tests.sql'));
+  const seed = readFileSync(resolve(migrations, seedFile[0] ?? ''), 'utf8');
+  const PRESET = /\(v_lib, '(\w+)', 1, 'm1-settings-v1', '(\{[^']*\})'\)/g;
+  const presets = [...seed.matchAll(PRESET)].map(
+    (m) => [m[1], JSON.parse(m[2] ?? '') as IntegritySettingValues] as const,
+  );
+  it('knows the three seeded presets', () => {
+    expect(presets.map(([name]) => name)).toEqual(['strict', 'standard', 'open_book']);
   });
+  it.each(presets)(
+    'preset %s: a line for each stored signal, normal iff it is used',
+    (_n, values) => {
+      const captured = captureSignalsFor(values, INTEGRITY_CATALOG_VERSION);
+      const off = Object.entries(SETTING_CAPTURE_SIGNALS)
+        .filter(([key]) => ['off', 'allowed_logged'].includes(values[key as keyof typeof values]))
+        .flatMap(([, signals]) => signals);
+      const text = renderNoticeV2(input('en', { captured, signalSettings: settings(off) }));
+      for (const signal of CAPTURED_SIGNALS_V1) {
+        const line = text.split('\n').find((x) => x.includes(LINE[signal].en));
+        expect(line !== undefined).toBe(captured.includes(signal));
+        if (line !== undefined) expect(line.includes(NOTED.en)).toBe(off.includes(signal));
+      }
+    },
+  );
 
   it('counts a missing or unreadable setting as on', () => {
     for (const signalSettings of [{}, { paste: null, tab_hidden: 'off', drop: { enabled: 0 } }]) {

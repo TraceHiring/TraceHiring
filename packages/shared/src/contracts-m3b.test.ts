@@ -16,7 +16,11 @@ const JWS = 'aa.bb.cc';
 const MIME = 'audio/webm;codecs=opus';
 const ok = (schema: z.ZodType, value: unknown) => schema.safeParse(value).success;
 
-const schemas = (Object.entries(M3b) as [string, unknown][]).filter(
+const RPC = Object.entries(M3b.M3bRpcSchemas).flatMap(([name, { in: input, out }]) => [
+  [`rpc ${name} in`, input],
+  [`rpc ${name} out`, out],
+]);
+const schemas = ([...Object.entries(M3b), ...RPC] as [string, unknown][]).filter(
   (e): e is [string, z.ZodType] =>
     typeof e[1] === 'object' && e[1] !== null && '_zod' in e[1] && 'safeParse' in e[1],
 );
@@ -27,22 +31,29 @@ const SCALARS = [
 
 describe('every M3b schema', () => {
   it('is seen by the sweep', () => {
-    expect(schemas.length).toBeGreaterThan(30);
+    expect(schemas.length).toBeGreaterThan(38);
+    expect(schemas.filter(([name]) => name.startsWith('rpc '))).toHaveLength(8);
   });
   it.each(schemas)(
     '%s: no result, band, flag, outcome or identity name (rules 1, 2, 5, 7)',
     (name, schema) => {
       const bad =
         /score|band|integrity|quality|reviewer|not_?used|outcome|decision(?!DueAt)|reject|shortlist|rank|percentile|grade|email$|(?<!micro)phone|fullName|userAgent|deviceId|groupId|label|gaze|emotion/i;
-      // The org's own support address, in the org's own settings.
-      const allowed = name.startsWith('OrgPolicies') ? ['supportEmail'] : [];
+      // The org's own support address: in its settings, and in the help panel of its candidates.
+      const support =
+        /^(?:SupportContact|LobbyContext|PortalStatusRes|SessionStartExtras|rpc statusGet out)$/;
+      const allowed = name.startsWith('OrgPolicies')
+        ? ['supportEmail']
+        : support.test(name)
+          ? ['email']
+          : [];
       expect(keysMatching(schema, bad)).toEqual(allowed);
       if (!SCALARS.includes(name)) expect(allObjectsStrict(schema)).toBe(true);
     },
   );
   it('only the declare request names the accommodation kinds', () => {
     const named = schemas.filter(([, s]) => keysMatching(s, /^kinds$/).length > 0).map(([n]) => n);
-    expect(named).toEqual(['AccommodationsReq']);
+    expect(named).toEqual(['AccommodationsReq', 'rpc accommodationDeclare in']);
   });
 });
 
@@ -348,12 +359,72 @@ describe('mirrors', () => {
     }
   });
 
+  const authority = {
+    ...{ policyId: 'conn-v1', creditedSeconds: 0, creditedResumes: 0, reloginCount: 0 },
+    ...{ amnestyRelogins: 0, streamCount: 1, outageCount: 0, outageSecondsSum: 0 },
+    ...{ outagesNearThreshold: 0, pausedEditRefusals: 0, nonceMismatches: 0, clockRegressions: 0 },
+    ...{
+      chainHead: HEX,
+      chainLength: 4,
+      lastEventSeq: 9,
+      suspendedAt: null,
+      outages: [],
+      tails: [],
+    },
+  };
+  const ids = {
+    ...{ v: 1, mirrorSeq: 3, sessionId: id(60), orgId: id(42), invitationId: id(41) },
+    ...{ testVersionId: id(50), rulesetVersionId: id(51), consentId: id(61) },
+    ...{ receiptRef: 'ABCD1234', startedAt: T0, deadlineAt: T1, authority },
+    ...{ extraTimeSeconds: 450, accommodationApplied: true, device: M3b.DEVICE_CHECK_UNKNOWN },
+  };
+  const draws = {
+    poolSectionIds: [id(71)],
+    draws: [{ sectionId: id(71), itemVersionIds: [id(101)], itemVariantIds: [null] }],
+  };
+  const withdrawn = {
+    ...{ ...ids, jobKind: 'session_withdrawn', state: 'withdrawn', withdrawnAt: T1 },
+    ...{ served: [row()], ...draws, voice: [recording], diary: [], photo: null, lastEventSeq: 9 },
+    photoSkippedReason: 'declined',
+    nudges: [{ nudgeNo: 1, key: 'fullscreen_exit', shownAt: T0, endedAt: null }],
+    evidence: { eventsKey: 'e', eventsSha256: HEX, chainKey: 'c', chainSha256: HEX },
+  };
+  const suspended = {
+    ...{ ...ids, jobKind: 'session_progress', kind: 'suspend' },
+    ...{ state: 'suspended_awaiting_reschedule', served: [row()], voice: [recording], ...draws },
+  };
+
+  it('a suspended or withdrawn session’s rows come with their draws, or not at all (W0-20)', () => {
+    const rowsOf = (message: object) =>
+      Candidate.servedRowsOf(message as unknown as Candidate.SessionProgressMessage);
+    expect(Candidate.SessionProgressMessage.parse(suspended)).toEqual(suspended);
+    for (const message of [suspended, withdrawn]) {
+      expect(rowsOf(message)).toEqual({ served: [row()], ...draws });
+      expect(() => rowsOf({ ...message, draws: undefined })).toThrow(/served_missing_from_draw/);
+      expect(() => rowsOf({ ...message, poolSectionIds: undefined })).toThrow(/served_missing/);
+      const foreign = [row({ itemVersionId: id(9) })];
+      expect(() => rowsOf({ ...message, served: foreign })).toThrow(/served_missing_from_draw/);
+    }
+    // A start message, and a package v1 session, whose rows have no section.
+    expect(rowsOf({ ...ids, kind: 'start' })).toBeNull();
+    const v1Row = { position: 1, itemVersionId: id(101), servedAt: T0 };
+    expect(rowsOf({ ...withdrawn, served: [v1Row], draws: undefined })).toBeNull();
+  });
+
   it('a withdrawn session’s message is of no kind that starts a result (rules 1, 2)', () => {
     const { SessionWithdrawnMessage, MirrorQueueMessage } = Candidate;
     expect(
       keysMatching(SessionWithdrawnMessage, /submitted|final|score|band|coverage|gaps/i),
     ).toEqual([]);
-    expect(ok(MirrorQueueMessage, { jobKind: 'session_withdrawn' })).toBe(false);
+    expect(SessionWithdrawnMessage.parse(withdrawn)).toEqual(withdrawn);
+    expect(ok(SessionWithdrawnMessage, { ...withdrawn, submittedAt: T1 })).toBe(false);
+    expect(ok(SessionWithdrawnMessage, { ...withdrawn, state: 'submitted' })).toBe(false);
+    // Until the jobs know the kind (pre-flight P5), and never as a mirror that starts a result.
+    expect(ok(MirrorQueueMessage, withdrawn)).toBe(false);
+    for (const v of [1, 2]) {
+      const asMirror = { ...withdrawn, v, jobKind: 'session_mirror' };
+      expect(ok(Candidate.SessionMirrorMessage, asMirror)).toBe(false);
+    }
     const v1Row = { position: 1, itemVersionId: id(101), servedAt: T0 };
     const { served } = SessionWithdrawnMessage.shape;
     expect(
@@ -370,6 +441,47 @@ describe('withdrawal, status and org policies', () => {
     for (const bad of [{}, { confirm: true }, { confirm: 'yes' }, null]) {
       expect(ok(M3b.WithdrawReq, bad)).toBe(false);
     }
+  });
+  const support = { email: 'help@example.test', whatsapp: null };
+  const extraTime = { status: 'approved', requestedPct: 50, grantedPct: 50, decisionDueAt: T1 };
+  const device = M3b.DEVICE_CHECK_UNKNOWN;
+  const lobby = {
+    ...{ uses: { voice: true, microphone: true }, extraTimeAutoMaxPct: 25, support },
+    ...{ accommodationsDeclared: true, extraTime, flags: null },
+  };
+  const status = {
+    ...{ title: 'Voice test', progress: 'submitted', consentLanguage: 'hi', support },
+    ...{ submittedAt: T1, receiptRef: 'ABCD1234', reportDueAt: null, extraTime },
+    withdrawal: { status: 'recorded', requestedAt: T1 },
+    media: {
+      startPhoto: true,
+      voiceAnswers: [{ number: 1, attempt: 2, durationMs: 9500, complete: true }],
+    },
+  };
+  const extras = { grantedPct: 25, extraTimeSeconds: 450, flags: M3b.NO_ACCOMMODATION };
+  const request = {
+    ...{ id: id(1), invitationId: id(41), requestedPct: 50, automaticPct: 25 },
+    ...{ status: 'pending', requestedAt: T0, decisionDueAt: T1, decidedAt: null },
+  };
+  const cases: [string, z.ZodType, object, object[]][] = [
+    ['LobbyContext', M3b.LobbyContext, lobby, [{ kinds: [] }, { extraTimeAutoMaxPct: 26 }]],
+    ['PortalStatusRes', M3b.PortalStatusRes, status, [{ score: 71 }, { progress: 'rejected' }]],
+    [
+      'SessionStartExtras',
+      M3b.SessionStartExtras,
+      { ...extras, support, device },
+      [{ grantedPct: 101 }, { extraTimeSeconds: 7201 }, { kinds: [] }],
+    ],
+    [
+      'ExtraTimeRequestRow',
+      M3b.ExtraTimeRequestRow,
+      request,
+      [{ candidateEmail: 'a@example.test' }, { reason: 'x' }, { requestedPct: 20 }],
+    ],
+  ];
+  it.each(cases)('%s takes what its screen needs and nothing more', (_name, schema, good, bad) => {
+    expect(schema.parse(good)).toEqual(good);
+    for (const patch of bad) expect(ok(schema, { ...good, ...patch })).toBe(false);
   });
   const policies = {
     ...{ extraTimeAutoMaxPct: 25, fiduciaryName: 'Example Hiring Pvt Ltd', version: 1 },

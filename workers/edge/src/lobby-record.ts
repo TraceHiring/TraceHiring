@@ -16,6 +16,12 @@ export interface LobbyRecord {
   flags: AccommodationFlags | null;
   /** The declaration was made: stays true after `flags` is cleared, so `next` does not go back to the device check (B-43). */
   declared: boolean;
+  /**
+   * The flags of a declaration sent to api whose answer has not come back. If the edge or api fell over in between, api may
+   * have stored it: a lobby answer with `accommodationsDeclared: true` then confirms these, so a candidate who said
+   * "no camera" is never asked for one because an answer was lost.
+   */
+  proposed: { declarationId: string; flags: AccommodationFlags } | null;
   withdrawal: LobbyWithdrawal | null;
 }
 
@@ -38,6 +44,7 @@ export const EMPTY_LOBBY_RECORD: Readonly<LobbyRecord> = Object.freeze({
   v: 1,
   flags: null,
   declared: false,
+  proposed: null,
   withdrawal: null,
 });
 
@@ -49,10 +56,17 @@ export const EMPTY_LOBBY_RECORD: Readonly<LobbyRecord> = Object.freeze({
 export interface LobbyRecordApi {
   lobbyRecord(): Promise<LobbyRecord>;
   /**
-   * After api stored the declaration. The first flags stay: a replay with other kinds changes nothing in the database either,
-   * so the answer is what is kept, not what was sent. Null once a withdrawal stands.
+   * Before the call to api. A second one with the same id keeps the first flags (a replay with other kinds changes nothing in
+   * the database either); one with another id replaces a proposal that api refused. False once a withdrawal stands.
    */
-  putDeclaration(flags: AccommodationFlags): Promise<AccommodationFlags | null>;
+  proposeDeclaration(declarationId: string, flags: AccommodationFlags): Promise<boolean>;
+  /**
+   * api stored it (its answer, or `accommodationsDeclared` in a later lobby answer): the proposed flags become the record's,
+   * and are what is answered. Without a proposal nothing changes and the answer is the record's flags.
+   */
+  confirmDeclaration(): Promise<AccommodationFlags | null>;
+  /** api refused it for good (409 `conflict`, 400). Not on 503: that one may have been stored. */
+  dropProposal(): Promise<void>;
   /** The SessionDO acknowledged the first start, or the invitation expired. */
   clearFlags(): Promise<void>;
   /**

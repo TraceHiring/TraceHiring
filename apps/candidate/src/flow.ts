@@ -149,7 +149,8 @@ const afterResolve = (res: InviteResolveRes): Step => {
       return { name: 'unavailable', why: 'expired' };
     case 'revoked':
       return { name: 'unavailable', why: 'revoked' };
-    case 'withdrawn': // M3b: its status page comes with stream D6; nothing can withdraw before stream D1
+    // M3b, for the types only: api.ts refuses both `withdrawn` and `deviceCheck` until the lead opens them in Wave 3.
+    case 'withdrawn':
       return { name: 'unavailable', why: 'closed' };
     case 'blocked_age':
       return { name: 'blocked' };
@@ -162,7 +163,7 @@ const afterLogin = (next: LobbyNext): Step => {
       return { name: 'age' };
     case 'consent':
       return { name: 'consent' };
-    case 'deviceCheck': // M3b: its own step comes with stream D7; no server sends it before
+    case 'deviceCheck':
     case 'photo':
       return { name: 'photo' };
     case 'start':
