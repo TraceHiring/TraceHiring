@@ -22,6 +22,9 @@ export const ATTACH = {
   maxRetryAfterMs: 60_000,
 } as const;
 
+/** Recovery that gave up for the network starts again by itself after this long: the session's clock may be running. */
+export const RECOVER_AGAIN_MS = 10_000;
+
 /** The wait before attach try `failures + 1`: its Retry-After (at most 60 s) or the backoff 1, 2, 4, 8, 10 s. */
 export const attachWaitMs = (res: { retryAfterSeconds?: number }, failures: number): number => {
   if (res.retryAfterSeconds !== undefined)

@@ -22,7 +22,7 @@ import {
   writtenSection,
 } from '../fixtures.test-helpers';
 import { createSessionBuffers } from '../session-buffers';
-import { fakeDevice, type FakeDevice } from '../session-fakes.test-helpers';
+import { fakeDevice, fakeRecover, type FakeDevice } from '../session-fakes.test-helpers';
 import { Test } from './Test';
 
 let app: Mounted | undefined;
@@ -36,6 +36,9 @@ const render = async (edge: FakeSession) => {
       view={edge.view()}
       offsetMs={0}
       buffers={createSessionBuffers(device.openBuffer, edge.api)}
+      sentAtMono={performance.now()}
+      recover={fakeRecover}
+      onSuspended={() => undefined}
       onReceipt={() => undefined}
       onEnd={() => undefined}
     />,

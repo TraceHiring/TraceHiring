@@ -9,9 +9,15 @@
 // 409 flush-and-retry, closed sections read-only, and the section transition (useSectionTransition) that moves the
 // screen to a new stream. A v1 view keeps the D1 screen: no section bar, no `afterSeq`, paste always prevented, plus
 // one test-wide paste line from `pasteBlocked` (R5-68 a).
+// M3a (specs/m3a-session-authority.md §7, A-6, W2-8, W2-11): the test is halted (item out of the DOM, inputs, navigation
+// and clocks stopped) while it is paused, from two minutes after the newest acknowledged event, and while recovery
+// runs, after a pause or once the edge retired the stream or suspended the session. Recovery carries this page's
+// unacknowledged events and gives a new view; then the same page goes on, with a submit the candidate had confirmed.
 import type { Receipt } from '@trace/shared/contracts/candidate';
+import { CONNECTIVITY_POLICY_V1 } from '@trace/shared/connectivity-policy';
 import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
+  creditedSecondsOf,
   isSuspendedView,
   isV2,
   type AnyItem,
@@ -19,13 +25,16 @@ import {
   type ApiFailure,
   type CandidateApi,
 } from '../api';
+import { RECOVER_AGAIN_MS } from '../attach';
+import type { Attached, Recover } from '../buffer/types';
 import { COPY } from '../copy';
+import { log } from '../log';
 import type { SessionBuffers } from '../session-buffers';
 import { saveSession } from '../session-store';
 import { ErrorSummary, Status, StepHeading, ui } from '../ui';
 import { remainingMs } from './clock';
 import { DEFAULT_MAX_CHARS, ItemPane, type Missing } from './ItemPane';
-import { createOutbox, type EndReason, type Held, type Outbox } from './outbox';
+import { createOutbox, type AckInfo, type EndReason, type Held, type Outbox } from './outbox';
 import { SectionBar } from './SectionBar';
 import {
   canOpen,
@@ -48,6 +57,8 @@ const SUBMIT_RETRY_MS = 5_000;
 const SECTION_DEADLINE_SLACK_MS = 250;
 /** Item GETs per position after a 409 `out_of_order` (each after a successful flush). */
 const ITEM_TRIES = 3;
+/** The pause starts this long after the newest acknowledged event (A-6). */
+const PAUSE_MS = CONNECTIVITY_POLICY_V1.pauseAfterSeconds * 1_000;
 
 export type TestEnd = 'superseded' | 'invalid' | 'network';
 
@@ -58,8 +69,21 @@ interface Props {
   offsetMs: number;
   /** The encrypted buffer of this session (M3a A-12): the outbox keeps its unacknowledged events there. */
   buffers: SessionBuffers;
+  /** performance.now() when this view's start or attach was sent: the first contact of its stream (W2-11). */
+  sentAtMono: number;
+  recover: Recover;
+  /** Answer edits this device held on the way in that are not in `view` (W2-15). */
+  refused?: number;
   onReceipt(receipt: Receipt): void;
+  /** The session waits for the recruiter; everything that could be delivered is. */
+  onSuspended(): void;
   onEnd(why: TestEnd): void;
+}
+
+/** Why nothing moves, and the server time the clocks stand at meanwhile. */
+interface Halt {
+  kind: 'paused' | 'recovering';
+  standsAtMs: number;
 }
 
 type Phase = 'working' | 'confirm' | 'submitting' | 'timeup';
@@ -95,7 +119,11 @@ export function Test({
   view: initialView,
   offsetMs,
   buffers,
+  sentAtMono,
+  recover,
+  refused = 0,
   onReceipt,
+  onSuspended,
   onEnd,
 }: Props) {
   const [view, setView] = useState(initialView);
@@ -125,9 +153,19 @@ export function Test({
   const [confirmFinish, setConfirmFinish] = useState(false);
   const clockRef = useRef(clock);
   const saving = useSyncExternalStore(buffers.subscribe, buffers.status, () => null);
-  const notSaving = saving === 'off' || saving === 'full';
+  const [notRestored, setNotRestored] = useState(refused > 0);
+  const [halt, setHalt] = useState<Halt | null>(null);
+  /** The same, for handlers that run before the next render. */
+  const haltRef = useRef<Halt | null>(null);
+  /** The newest acknowledged moment on this device's clock, and when the pause it leads to begins, server time. */
+  const contact = useRef<{ mono: number; pausesAtMs: number } | null>(null);
+  const pauseTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const credited = useRef(creditedSecondsOf(initialView));
 
+  /** The stream that takes new events, or null between two streams. */
   const outboxRef = useRef<Outbox | null>(null);
+  /** The latest stream, also once it stopped: its tail is what recovery carries. */
+  const streamRef = useRef<Outbox | null>(null);
   const signalsRef = useRef<Signals | null>(null);
   /**
    * Signals raised while no stream is open (between two streams), and what a stopped stream handed over (R5-68 b):
@@ -142,7 +180,12 @@ export function Test({
   const pasteAllowedRef = useRef(false);
   const requested = useRef(new Set<number>());
   const alive = useRef(true);
-  const finishing = useRef(false);
+  /** The submit under way. */
+  const submitting = useRef<'manual' | 'auto' | null>(null);
+  /** Each submit has its own number: recovery ends the running one by moving on from it. */
+  const submitRun = useRef(0);
+  /** The candidate confirmed a submit that recovery interrupted: it goes on with the next view. */
+  const confirmed = useRef(false);
   const done = useRef(false);
   const streamOver = useRef(false);
 
@@ -163,51 +206,168 @@ export function Test({
     onReceipt(receipt);
   };
 
-  /** The session is closed (submitted or past its deadline): read the receipt through attach. */
-  const receiptFromAttach = async () => {
+  const haltNow = (next: Halt | null) => {
+    haltRef.current = next;
+    setHalt(next);
+  };
+
+  const serverNowMs = () => Date.now() + clockRef.current.offsetMs;
+
+  /** The edge has everything up to the moment `mono`. */
+  const noteContact = (mono: number) => {
+    contact.current = {
+      mono,
+      pausesAtMs: serverNowMs() - (performance.now() - mono) + PAUSE_MS,
+    };
+  };
+
+  /**
+   * Whether the test is halted, pausing it first if that is due (W2-11: only when the pause begins before the
+   * deadline; else the time simply runs out). Asked wherever something is about to happen, since a timer may be late.
+   */
+  const halted = (): boolean => {
+    if (haltRef.current !== null) return true;
+    const c = contact.current;
+    if (done.current || c === null || performance.now() <= c.mono + PAUSE_MS) return false;
+    if (c.pausesAtMs >= clockRef.current.deadlineAtMs) return false;
+    log.info('candidate.paused');
+    haltNow({ kind: 'paused', standsAtMs: c.pausesAtMs });
+    return true;
+  };
+
+  const armPause = () => {
+    clearTimeout(pauseTimer.current);
+    if (contact.current === null) return;
+    const left = contact.current.mono + PAUSE_MS - performance.now();
+    if (left < 0) halted();
+    else pauseTimer.current = setTimeout(armPause, left + 1);
+  };
+
+  /** Nothing more happens on this screen: the app shows the next one. */
+  const leave = (next: () => void) => {
     if (done.current) return;
-    setPhase('submitting');
-    const res = await api.attach(sessionToken);
-    if (!alive.current || done.current) return;
-    const got = res.ok ? res.value.view : null;
-    if (got !== null && !isSuspendedView(got) && got.receipt !== undefined) {
-      saveSession({ sessionToken, streamId: got.streamId, view: got });
-      return finish(got.receipt);
+    done.current = true;
+    signalsRef.current?.dispose();
+    leaveFullscreen();
+    next();
+  };
+
+  /**
+   * The stream is over but the test may not be (W2-8): stop, carry what this page still holds and what older streams
+   * left on the device, and go on with the view that comes back. `attached`: an attach already made, else null.
+   */
+  const startRecovery = async (attached: Attached | null) => {
+    const before = haltRef.current;
+    if (before?.kind === 'recovering' || done.current || !alive.current) return;
+    haltNow({ kind: 'recovering', standsAtMs: before?.standsAtMs ?? serverNowMs() });
+    clearTimeout(pauseTimer.current);
+    cancel();
+    confirmed.current ||= submitting.current === 'manual';
+    submitting.current = null;
+    submitRun.current += 1;
+    signalsRef.current?.markSubmitting(false);
+    const stream = streamRef.current;
+    stream?.stop();
+    outboxRef.current = null;
+    const tail = stream?.tail();
+    const mayRun = () => alive.current && !done.current;
+    const again = (first: Attached | null) =>
+      recover({
+        api,
+        sessionToken,
+        attached: first,
+        buffer: (sessionId) => buffers.open(sessionToken, sessionId),
+        memory: tail === undefined || tail.events.length === 0 ? [] : [tail],
+        mayRun,
+      });
+    let out = await again(attached);
+    // The clock may be running: it starts again by itself, never by a click.
+    while (mayRun() && out.kind === 'end' && out.why === 'network') {
+      await sleep(RECOVER_AGAIN_MS);
+      if (!mayRun()) return;
+      out = await again(null);
     }
-    if (!res.ok && res.code === 'superseded') return onEnd('superseded');
-    onEnd(res.ok ? 'invalid' : 'network');
+    if (!mayRun()) return;
+    switch (out.kind) {
+      case 'live':
+        log.info('candidate.recovered', { refused: out.refused });
+        saveSession({ sessionToken, streamId: out.view.streamId, view: out.view });
+        setNotRestored(out.refused > 0);
+        return applyView(out.view, out.offsetMs, out.sentAtMono);
+      case 'receipt':
+        return finish(out.receipt);
+      case 'suspended':
+        return leave(onSuspended);
+      case 'end':
+        return leave(() => onEnd(out.why));
+    }
   };
 
   const streamEnded = useEffectEvent((reason: EndReason) => {
     streamOver.current = true;
-    if (reason === 'closed') return void receiptFromAttach();
-    signalsRef.current?.dispose();
-    onEnd(reason === 'superseded' ? 'superseded' : 'invalid');
+    if (reason === 'superseded' || reason === 'invalid') {
+      signalsRef.current?.dispose();
+      return onEnd(reason);
+    }
+    // Finished, retired by an outage, or suspended: an attach tells, and what is left is carried if it still can be.
+    void startRecovery(null);
+  });
+
+  const acked = useEffectEvent((info: AckInfo) => {
+    const next = { deadlineAtMs: info.deadlineAtMs, offsetMs: info.offsetMs };
+    clockRef.current = next;
+    setClock(next);
+    // The first answer after a pause: the page goes on only through recovery (§7).
+    if (haltRef.current?.kind === 'paused') return void startRecovery(null);
+    const mono = contact.current?.mono ?? -Infinity;
+    if (info.ackedMono !== null) noteContact(Math.max(mono, info.ackedMono));
+    armPause();
   });
 
   /** A new view on a new stream (R5-66 b): the server's answers, states and deadlines replace the screen's. */
-  const applyView = (next: AnyView, nextOffsetMs: number) => {
+  const applyView = (next: AnyView, nextOffsetMs: number, nextSentAtMono: number) => {
     const nextClock = { deadlineAtMs: Date.parse(next.deadlineAt), offsetMs: nextOffsetMs };
     clockRef.current = nextClock;
     setClock(nextClock);
+    noteContact(nextSentAtMono);
     setTexts(textsOf(next));
     setChoices(choicesOf(next));
     setClosedHere(new Set());
     setConfirmFinish(false);
     setItemFailed(null);
+    setError(null);
     setView(next);
     setCurrent((c) =>
       positionAfter(layoutOf(next), c, servedOf(next, Object.keys(items).map(Number))),
     );
+    // "Time is up" is over if time was given back (W2-11); a submit the candidate confirmed goes on (below).
+    setTimeUp(remainingMs(nextClock.deadlineAtMs, nextOffsetMs, Date.now()) <= 0);
+    const goesOn = confirmed.current;
+    setPhase((p) => (goesOn ? 'submitting' : p === 'confirm' ? p : 'working'));
+    const wasHalted = haltRef.current !== null;
+    haltNow(null);
+    const given = creditedSecondsOf(next) - credited.current;
+    credited.current = creditedSecondsOf(next);
+    if (given > 0) setStatus(COPY.test.pausedFor(Math.max(1, Math.round(given / 60))));
+    else
+      setStatus((line) => (wasHalted || line === COPY.test.offline ? COPY.test.backOnline : line));
   };
 
-  const { moving, transition } = useSectionTransition({
+  const { moving, transition, cancel } = useSectionTransition({
     api,
     sessionToken,
     outboxRef,
-    mayRun: () => alive.current && !done.current && !finishing.current && !streamOver.current,
-    apply: applyView,
-    receipt: finish,
+    mayRun: () =>
+      alive.current && !done.current && submitting.current === null && !streamOver.current,
+    attached: (attached) => {
+      const { view: next, bufferKey } = attached.answer;
+      // The held events are still in the stopped stream's tail: a suspended session takes them only from there.
+      if (isSuspendedView(next)) return void startRecovery(attached);
+      if (next.receipt !== undefined) return finish(next.receipt);
+      buffers.open(sessionToken, next.sessionId).useKey(bufferKey);
+      saveSession({ sessionToken, streamId: next.streamId, view: next });
+      applyView(next, attached.offsetMs, attached.sentAtMono);
+    },
     hold: (held, streamId) => {
       handedOver.current = streamId;
       waitingSignals.current = [...held, ...waitingSignals.current];
@@ -220,7 +380,6 @@ export function Test({
     setClosedHere((s) => new Set(s).add(sectionId));
     void transition();
   };
-  const closeAndMove = useEffectEvent((sectionId: string) => closeHere(sectionId));
 
   // The signal listeners live as long as the screen; between two streams their signals wait (R5-66 b).
   useEffect(() => {
@@ -245,6 +404,11 @@ export function Test({
     };
   }, []);
 
+  const watchPause = useEffectEvent(() => {
+    if (contact.current === null) noteContact(sentAtMono);
+    armPause();
+  });
+
   // One outbox per stream; a new view (after attach) brings a new stream.
   useEffect(() => {
     alive.current = true;
@@ -267,20 +431,19 @@ export function Test({
           if ('text' in value) setTexts((t) => ({ ...t, [item]: value.text }));
           else setChoices((c) => ({ ...c, [item]: value.choice }));
         },
-        ack: (info) => {
-          const next = { deadlineAtMs: info.deadlineAtMs, offsetMs: info.offsetMs };
-          clockRef.current = next;
-          setClock(next);
-        },
+        ack: (info) => acked(info),
         end: (reason) => streamEnded(reason),
       },
     });
     outboxRef.current = outbox;
+    streamRef.current = outbox;
+    watchPause();
     const old = handedOver.current;
     handedOver.current = null;
     if (old !== null) void outbox.stored().then(() => buffer.dropStream(old));
     return () => {
       alive.current = false;
+      clearTimeout(pauseTimer.current);
       outbox.stop();
       if (outboxRef.current === outbox) outboxRef.current = null;
     };
@@ -292,20 +455,27 @@ export function Test({
       v2 && section?.state === 'open' && section.pasteRule === 'allowed_logged';
   }, [current, v2, section]);
 
+  const sectionEnded = useEffectEvent((sectionId: string) => {
+    if (!halted()) closeHere(sectionId); // W2-11: no section closes while the test is paused
+  });
+
   // A section deadline passing on the server-offset clock closes it here and moves on (the client clock never
   // decides a state: the next view does).
   useEffect(() => {
     const deadline = nextSectionDeadline(layout);
-    if (deadline === null) return;
+    if (deadline === null || halt !== null) return;
     const wait = Math.max(0, deadline - (Date.now() + clock.offsetMs)) + SECTION_DEADLINE_SLACK_MS;
     const timer = setTimeout(() => {
       const ended = layout.sections.find((s) => s.state === 'open' && s.deadlineAtMs === deadline);
-      if (ended !== undefined) closeAndMove(ended.id);
+      if (ended !== undefined) sectionEnded(ended.id);
     }, wait);
     return () => clearTimeout(timer);
-  }, [layout, clock.offsetMs]);
+  }, [layout, clock.offsetMs, halt]);
 
   const itemRefused = useEffectEvent((res: ApiFailure, position: number) => {
+    // Halted: the view that ends it asks again.
+    if (haltRef.current !== null) return;
+    if (res.code === 'suspended') return void startRecovery(null);
     // SR-3: an item is 410 once the deadline passed, while the session may still run (the grace is for saves). An
     // attach now would open a new stream and supersede this one; submitting ends the session and returns the receipt.
     if (res.code === 'closed') return void submit(true);
@@ -313,7 +483,7 @@ export function Test({
     if (res.code === 'token_invalid' || res.code === 'token_expired') return onEnd('invalid');
     // R5-20: the section closed (or the position was passed): move on, never retry this GET.
     const owner = layout.sectionOf.get(position);
-    if (res.code === 'section_closed' && owner !== undefined) return closeAndMove(owner.id);
+    if (res.code === 'section_closed' && owner !== undefined) return closeHere(owner.id);
     if (res.status === 429) {
       setTimeout(() => setItemAttempt((n) => n + 1), (res.retryAfterSeconds ?? 2) * 1000);
       return;
@@ -339,9 +509,12 @@ export function Test({
 
   const loadItem = useEffectEvent((position: number) => {
     requested.current.add(position);
+    const stream = streamRef.current;
     void fetchItem(position).then((res) => {
       requested.current.delete(position);
-      if (!alive.current || res === null) return;
+      if (!alive.current || done.current || res === null) return;
+      // Asked on a stream that is over: a refusal says nothing about the one the screen is on now.
+      if (!res.ok && streamRef.current !== stream) return setItemAttempt((n) => n + 1);
       if (res.ok) {
         setItems((m) => ({ ...m, [position]: res.value }));
         setItemFailed((f) => (f === position ? null : f));
@@ -354,37 +527,44 @@ export function Test({
   // Each item is fetched once and cached (the edge allows 60 item reads a minute). A v2 item is requested only in an
   // open section, at a position the DO would serve (never a not_entered or closed section, R5-66 b).
   useEffect(() => {
-    if (moving || items[current] !== undefined || requested.current.has(current)) return;
+    if (moving || halt !== null || items[current] !== undefined || requested.current.has(current))
+      return;
     if (v2 && !mayRequest(layout, current, served)) return;
     loadItem(current);
-  }, [current, items, itemAttempt, moving, layout, served, v2]);
+  }, [current, items, itemAttempt, moving, halt, layout, served, v2]);
 
   const submit = async (automatic: boolean) => {
-    if (finishing.current || done.current) return;
+    if (submitting.current !== null || done.current || halted()) return;
     if (outboxRef.current === null) return; // no stream yet: the caller runs again once it is (SR-2)
     let auto = automatic;
-    finishing.current = true;
+    submitting.current = auto ? 'auto' : 'manual';
+    submitRun.current += 1;
+    const run = submitRun.current;
+    /** The screen is gone, or recovery took over (it decides what happens to this submit). */
+    const isOver = () => !alive.current || done.current || submitRun.current !== run;
+    confirmed.current = false;
     setError(null);
     setPhase(auto ? 'timeup' : 'submitting');
     signalsRef.current?.flush();
     for (;;) {
       const outbox = outboxRef.current;
-      if (!alive.current || done.current) return;
       if (outbox === null) {
-        finishing.current = false;
+        submitting.current = null;
         return;
       }
       const flushed = await outbox.flush();
-      if (!alive.current || done.current) return;
+      if (isOver()) return;
       if (flushed) {
         signalsRef.current?.markSubmitting();
         const res = await api.submit(sessionToken, {
-          streamId: view.streamId,
+          streamId: outbox.streamId,
           finalSeq: outbox.ackedSeq(),
         });
-        if (!alive.current || done.current) return;
-        if (res.ok) return finish(res.value);
-        if (res.code === 'closed') return receiptFromAttach();
+        // A receipt counts whatever happened meanwhile.
+        if (res.ok && alive.current) return finish(res.value);
+        if (isOver() || res.ok) return;
+        if (res.code === 'closed' || res.code === 'stream_closed' || res.code === 'suspended')
+          return void startRecovery(null);
         if (res.code === 'superseded') return onEnd('superseded');
         if (res.code === 'token_invalid' || res.code === 'token_expired') return onEnd('invalid');
         signalsRef.current?.markSubmitting(false);
@@ -393,30 +573,36 @@ export function Test({
       if (!auto) {
         const { deadlineAtMs, offsetMs: offset } = clockRef.current;
         if (remainingMs(deadlineAtMs, offset, Date.now()) > 0) {
-          finishing.current = false;
+          submitting.current = null;
           setPhase('working');
           setError(COPY.test.submitOffline);
           return;
         }
         // SR-8: time ran out while this manual submit was in flight: keep the answers locked and keep trying.
         auto = true;
+        submitting.current = 'auto';
         setPhase('timeup');
       }
       await sleep(SUBMIT_RETRY_MS);
+      if (isOver()) return;
     }
   };
 
   // SR-2: the auto-submit runs here, after this component's own effects created the outbox (a child's effect runs
-  // before its parent's, so the timer must not submit directly). A new stream (after a transition) runs it again.
-  const autoSubmit = useEffectEvent(() => void submit(true));
+  // before its parent's, so the timer must not submit directly). A new stream (after a transition) runs it again; so
+  // does a submit the candidate confirmed before recovery interrupted it.
+  const goOnSubmitting = useEffectEvent(() => {
+    if (timeUp) void submit(true);
+    else if (confirmed.current) void submit(false);
+  });
   useEffect(() => {
-    if (timeUp) autoSubmit();
+    goOnSubmitting();
   }, [timeUp, view]);
 
   const { positions } = layout;
   const index = positions.indexOf(current);
   const item = items[current];
-  const locked = phase === 'submitting' || phase === 'timeup' || moving;
+  const locked = phase === 'submitting' || phase === 'timeup' || moving || halt !== null;
   const editable = !locked && (!v2 || isEditable(layout, current, passed));
   const answered = (p: number) => (texts[p] ?? '') !== '' || (choices[p] ?? null) !== null;
   /** A forward-only position after one whose GET is pending or failed: never opened (R5-68 d). */
@@ -427,7 +613,7 @@ export function Test({
     return h !== null && !served.has(h) && p > h;
   };
   const reachable = (p: number | undefined): p is number =>
-    p !== undefined && (!v2 || (canOpen(layout, p, passed) && !pastPending(p)));
+    p !== undefined && halt === null && (!v2 || (canOpen(layout, p, passed) && !pastPending(p)));
   const prev = positions[index - 1];
   const next = positions[index + 1];
 
@@ -441,7 +627,7 @@ export function Test({
   })();
 
   const onText = (value: string) => {
-    if (item === undefined || item.kind !== 'written' || !editable) return;
+    if (item === undefined || item.kind !== 'written' || !editable || halted()) return;
     const max = item.maxChars ?? DEFAULT_MAX_CHARS;
     if (outboxRef.current?.text(current, value, max, item.nonce) === true) {
       setTexts((t) => ({ ...t, [current]: value }));
@@ -449,7 +635,7 @@ export function Test({
   };
 
   const onChoose = (option: string | null) => {
-    if (item === undefined || !editable || outboxRef.current === null) return;
+    if (item === undefined || !editable || halted() || outboxRef.current === null) return;
     outboxRef.current.choice(current, option, item.nonce);
     setChoices((c) => ({ ...c, [current]: option }));
   };
@@ -461,7 +647,7 @@ export function Test({
   /** R5-59 e: `section.finish` is queued on this stream, then the screen moves on. */
   const finishSection = () => {
     const outbox = outboxRef.current;
-    if (section === undefined || outbox === null || locked) return;
+    if (section === undefined || outbox === null || locked || halted()) return;
     outbox.finish(section.id);
     setConfirmFinish(false);
     closeHere(section.id);
@@ -475,14 +661,25 @@ export function Test({
     }
   };
 
+  const pausedLine =
+    saving === 'saving' ? `${COPY.test.paused} ${COPY.test.savedHere}` : COPY.test.paused;
   const statusLine =
-    phase === 'timeup'
-      ? COPY.test.timeUp
-      : phase === 'submitting'
-        ? COPY.test.submitting
-        : moving
-          ? COPY.test.moving
-          : status;
+    halt?.kind === 'paused'
+      ? pausedLine
+      : halt?.kind === 'recovering'
+        ? COPY.test.reconnecting
+        : phase === 'timeup'
+          ? COPY.test.timeUp
+          : phase === 'submitting'
+            ? COPY.test.submitting
+            : moving
+              ? COPY.test.moving
+              : status;
+  /** W2-10: nothing newer than what the edge has is safe on this device. */
+  const notSaving =
+    saving === 'off' ||
+    saving === 'full' ||
+    (saving === 'waiting' && (halt !== null || status === COPY.test.offline));
 
   return (
     <section className={styles.test}>
@@ -491,11 +688,15 @@ export function Test({
         <Timer
           deadlineAtMs={clock.deadlineAtMs}
           offsetMs={clock.offsetMs}
-          onExpire={() => setTimeUp(true)}
+          standsAtMs={halt?.standsAtMs ?? null}
+          onExpire={() => {
+            if (!halted()) setTimeUp(true);
+          }}
         />
       </div>
       <Status message={statusLine} />
-      {notSaving ? <p className={ui.text}>{COPY.test.keepOpen}</p> : null}
+      <Status message={notSaving ? COPY.test.keepOpen : ''} />
+      <Status message={notRestored ? COPY.test.notRestored : ''} />
       <ErrorSummary message={error} />
       {!fullscreen && typeof document.documentElement.requestFullscreen === 'function' ? (
         <div className={ui.actions}>
@@ -516,6 +717,7 @@ export function Test({
           section={section}
           of={layout.sections.length}
           offsetMs={clock.offsetMs}
+          standsAtMs={halt?.standsAtMs ?? null}
           canFinish={layout.sections.length > 1 && !locked}
           confirming={confirmFinish}
           onAsk={() => setConfirmFinish(true)}
@@ -549,21 +751,23 @@ export function Test({
 
       <div className={styles.item}>
         <h2 className={ui.h2}>{COPY.test.question(index + 1, positions.length)}</h2>
-        <ItemPane
-          api={api}
-          sessionToken={sessionToken}
-          item={item}
-          missing={missing}
-          editable={editable}
-          text={texts[current] ?? ''}
-          choice={choices[current] ?? null}
-          onText={onText}
-          onChoose={onChoose}
-          onRetry={() => {
-            setItemFailed(null);
-            setItemAttempt((n) => n + 1);
-          }}
-        />
+        {halt === null ? (
+          <ItemPane
+            api={api}
+            sessionToken={sessionToken}
+            item={item}
+            missing={missing}
+            editable={editable}
+            text={texts[current] ?? ''}
+            choice={choices[current] ?? null}
+            onText={onText}
+            onChoose={onChoose}
+            onRetry={() => {
+              setItemFailed(null);
+              setItemAttempt((n) => n + 1);
+            }}
+          />
+        ) : null}
         <div className={ui.actions}>
           {section?.navigation === 'forward_only' ? null : (
             <button
@@ -592,7 +796,12 @@ export function Test({
             <h2 className={ui.h2}>{COPY.test.confirmTitle}</h2>
             <p className={ui.text}>{COPY.test.confirmBody}</p>
             <div className={ui.actions}>
-              <button type="button" className={ui.button} onClick={() => void submit(false)}>
+              <button
+                type="button"
+                className={ui.button}
+                onClick={() => void submit(false)}
+                disabled={halt !== null}
+              >
                 {COPY.test.confirm}
               </button>
               <button type="button" className={ui.secondary} onClick={() => setPhase('working')}>

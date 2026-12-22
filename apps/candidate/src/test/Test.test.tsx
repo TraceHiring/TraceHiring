@@ -32,7 +32,7 @@ import {
   WRITTEN_ITEM,
 } from '../fixtures.test-helpers';
 import { createSessionBuffers } from '../session-buffers';
-import { fakeDevice } from '../session-fakes.test-helpers';
+import { fakeDevice, fakeRecover } from '../session-fakes.test-helpers';
 import { Test, type TestEnd } from './Test';
 
 type Fn<K extends keyof CandidateApi> = ReturnType<typeof vi.fn<CandidateApi[K]>>;
@@ -106,6 +106,9 @@ const render = async (view: SessionView, fake: FakeApi) => {
       view={view}
       offsetMs={0}
       buffers={createSessionBuffers(fakeDevice().openBuffer, fake.api)}
+      sentAtMono={performance.now()}
+      recover={fakeRecover}
+      onSuspended={() => undefined}
       onReceipt={(r) => receipts.push(r)}
       onEnd={(why) => ends.push(why)}
     />,

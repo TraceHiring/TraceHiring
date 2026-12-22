@@ -212,6 +212,8 @@ export const COPY = {
     paused: 'Connection lost. Your time is paused.',
     savedHere: 'Your answers are saved on this device.',
     reconnecting: 'Reconnecting and saving your answers…',
+    /** W2-15: an answer edit this device held is not in the answers shown. */
+    notRestored: 'Some of your latest changes could not be restored. Please check your answers.',
     pausedFor: (n: number) => `Your time was paused for ${n} min`,
     backOnline: 'Back online. Your answers are being saved.',
     submit: 'Submit test',

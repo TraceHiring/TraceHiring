@@ -133,9 +133,7 @@ describe(`${APP} buffer key (M3a A-12, AT-M3a-31)`, () => {
     const files = sources.filter(([, code]) => BUFFER_KEY.test(code)).map(([file]) => file);
     expect(files).toContain('api.ts');
     expect(
-      files.filter(
-        (f) => !/^(?:api\.ts|App\.tsx|buffer\/[\w-]+\.ts|test\/useSectionTransition\.ts)$/.test(f),
-      ),
+      files.filter((f) => !/^(?:api\.ts|App\.tsx|buffer\/[\w-]+\.ts|test\/Test\.tsx)$/.test(f)),
     ).toEqual([]);
     expect(read('src', 'session-store.ts')).toMatch(
       /JSON\.stringify\(\{ sessionToken, streamId, view \}\)/,

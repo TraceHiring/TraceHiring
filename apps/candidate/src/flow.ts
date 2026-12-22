@@ -42,7 +42,15 @@ export type Step =
   | { name: 'photo' }
   | { name: 'rules'; photo: PhotoChoice }
   /** `sentAtMono`: performance.now() when the view's start or attach was sent (W2-11). */
-  | { name: 'test'; sessionToken: string; view: AnyView; offsetMs: number; sentAtMono: number }
+  | {
+      name: 'test';
+      sessionToken: string;
+      view: AnyView;
+      offsetMs: number;
+      sentAtMono: number;
+      /** M3a: answer edits this device held that are not in the view. */
+      refused: number;
+    }
   /** M3a (§7): the session waits for the recruiter. Nothing about an outcome (rule 2). */
   | { name: 'suspended' }
   | { name: 'submitted'; receipt: Receipt }
@@ -68,7 +76,14 @@ export type Action =
   | { type: 'blocked' }
   | { type: 'consented' }
   | { type: 'photo'; photo: PhotoChoice }
-  | { type: 'session'; sessionToken: string; view: AnyView; offsetMs: number; sentAtMono: number }
+  | {
+      type: 'session';
+      sessionToken: string;
+      view: AnyView;
+      offsetMs: number;
+      sentAtMono: number;
+      refused?: number;
+    }
   | { type: 'receipt'; receipt: Receipt }
   | { type: 'manage' }
   | { type: 'rescheduled'; slotStartsAt: string }
@@ -200,6 +215,7 @@ export const reducer = (state: FlowState, action: Action): FlowState => {
           view: action.view,
           offsetMs: action.offsetMs,
           sentAtMono: action.sentAtMono,
+          refused: action.refused ?? 0,
         },
       };
     case 'receipt':

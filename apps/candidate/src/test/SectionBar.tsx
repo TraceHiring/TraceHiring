@@ -8,13 +8,23 @@ import { formatRemaining, remainingMs, useNow } from './clock';
 import type { SectionInfo } from './sections';
 import styles from './Test.module.css';
 
-function SectionTimer({ deadlineAtMs, offsetMs }: { deadlineAtMs: number; offsetMs: number }) {
+interface SectionTimerProps {
+  deadlineAtMs: number;
+  offsetMs: number;
+  standsAtMs: number | null;
+}
+
+function SectionTimer({ deadlineAtMs, offsetMs, standsAtMs }: SectionTimerProps) {
   const now = useNow();
+  const left =
+    standsAtMs === null
+      ? remainingMs(deadlineAtMs, offsetMs, now)
+      : Math.max(0, deadlineAtMs - standsAtMs);
   return (
     <div className={styles.timer}>
       <span className={styles.timerLabel}>{COPY.test.sectionTimeLeft}</span>
       <span role="timer" className={styles.sectionTimerValue} data-testid="section-timer">
-        {formatRemaining(remainingMs(deadlineAtMs, offsetMs, now))}
+        {formatRemaining(left)}
       </span>
     </div>
   );
@@ -24,6 +34,8 @@ interface Props {
   section: SectionInfo;
   of: number;
   offsetMs: number;
+  /** M3a (W2-11): the server time the section's clock stands at while the test is paused. */
+  standsAtMs: number | null;
   /** Whether "Finish this section" is offered (an open section of a test with more than one). */
   canFinish: boolean;
   confirming: boolean;
@@ -33,7 +45,7 @@ interface Props {
 }
 
 export function SectionBar(props: Props) {
-  const { section, of, offsetMs, canFinish, confirming } = props;
+  const { section, of, offsetMs, standsAtMs, canFinish, confirming } = props;
   const open = section.state === 'open';
   return (
     <div className={styles.section}>
@@ -42,7 +54,11 @@ export function SectionBar(props: Props) {
           {COPY.test.section(section.index + 1, of, section.title)}
         </p>
         {open && section.deadlineAtMs !== undefined ? (
-          <SectionTimer deadlineAtMs={section.deadlineAtMs} offsetMs={offsetMs} />
+          <SectionTimer
+            deadlineAtMs={section.deadlineAtMs}
+            offsetMs={offsetMs}
+            standsAtMs={standsAtMs}
+          />
         ) : null}
       </div>
       {open ? (

@@ -4,7 +4,7 @@
 // attach answers a finished session, a superseded page deletes nothing, stale stores go on app load, and the buffer key
 // never reaches sessionStorage, the screen or the log.
 import type { ClientEvent } from '@trace/shared/contracts/candidate';
-import { StrictMode } from 'react';
+import { act, StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { Boot } from './boot';
@@ -170,6 +170,65 @@ describe('into the test', { timeout: 20_000 }, () => {
     expect(container.innerHTML).not.toContain(BUFFER_KEY);
     expect(logged.join(' ')).not.toContain(BUFFER_KEY);
     expect(logged.join(' ')).not.toContain('kept');
+  });
+});
+
+describe('what recovery could not do', { timeout: 20_000 }, () => {
+  it('W2-15: the test page says when some changes of the earlier page are not in the answers', async () => {
+    const deps = fakeDeps(device);
+    mockFetch(routesOf(edge));
+    app = await mount(
+      <App
+        boot={boot({ stored: stored() })}
+        deps={{
+          ...deps,
+          recover: async (d) => {
+            const out = await deps.recover(d);
+            return out.kind === 'live' ? { ...out, refused: 1 } : out;
+          },
+        }}
+      />,
+    );
+    const { container } = app;
+    await inTest(container);
+    expect(container.textContent).toContain(COPY.test.notRestored);
+  });
+
+  it('a reload that cannot reach the edge tries again by itself, and one that gives up starts over', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const tick = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    try {
+      let gaveUp = 0;
+      const deps = fakeDeps(device);
+      const recover: typeof deps.recover = async (d) => {
+        gaveUp += 1;
+        return gaveUp === 1 ? { kind: 'end', why: 'network' } : deps.recover(d);
+      };
+      mockFetch(routesOf(edge));
+      edge.net.up = false;
+      app = await mount(<App boot={boot({ stored: stored() })} deps={{ ...deps, recover }} />);
+      const { container } = app;
+      await tick(0);
+      expect(container.textContent).toContain(COPY.error.network);
+      const tries = edge.calls.length;
+      edge.net.up = true;
+      await tick(9_000);
+      expect(edge.calls).toHaveLength(tries);
+      await tick(1_000);
+      expect(edge.calls.length).toBeGreaterThan(tries);
+      expect(gaveUp).toBe(1);
+      await tick(10_000);
+      await tick(3_000);
+      expect(gaveUp).toBe(2);
+      expect(edge.texts.get(2)).toBe('kept');
+      expect(edge.view().state).toBe('in_progress');
+    } finally {
+      vi.useRealTimers();
+    }
+    await inTest((app as Mounted).container);
   });
 });
 

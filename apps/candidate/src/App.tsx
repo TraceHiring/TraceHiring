@@ -11,7 +11,7 @@ import type { Receipt, SessionStartAnswer } from '@trace/shared/contracts/candid
 import { lazy, Suspense, useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
 import { createApi, isOffline } from './api';
 import styles from './App.module.css';
-import { attachTimed } from './attach';
+import { attachTimed, RECOVER_AGAIN_MS } from './attach';
 import { EMPTY_BOOT, type Boot } from './boot';
 import type { Attached } from './buffer/types';
 import { COPY } from './copy';
@@ -58,6 +58,8 @@ export function App({ boot = EMPTY_BOOT, deps = SESSION_DEPS }: AppProps) {
   );
   const started = useRef(false);
   const alive = useRef(false);
+  /** A kickoff is under way: two at once would attach twice, and the streams would supersede each other. */
+  const opening = useRef(false);
   const { step, lobbyToken, schedule } = state;
 
   const toReceipt = useCallback(
@@ -80,20 +82,27 @@ export function App({ boot = EMPTY_BOOT, deps = SESSION_DEPS }: AppProps) {
     async (sessionToken: string, attached: Attached | null) => {
       if (api === null || buffers === null) return;
       const buffer = (sessionId: string) => buffers.open(sessionToken, sessionId);
-      const out = await deps.recover({
-        api,
-        sessionToken,
-        attached,
-        buffer,
-        memory: [],
-        mayRun: () => alive.current,
-        onCarrying: () => dispatch({ type: 'restoring' }),
-      });
+      const recover = (first: Attached | null) =>
+        deps.recover({
+          api,
+          sessionToken,
+          attached: first,
+          buffer,
+          memory: [],
+          mayRun: () => alive.current,
+          onCarrying: () => dispatch({ type: 'restoring' }),
+        });
+      let out = await recover(attached);
+      // The session's clock may be running: it starts again by itself, never by a click.
+      while (alive.current && out.kind === 'end' && out.why === 'network') {
+        await new Promise((resolve) => setTimeout(resolve, RECOVER_AGAIN_MS));
+        if (alive.current) out = await recover(null);
+      }
       if (!alive.current) return;
       if (out.kind === 'live') {
-        const { view, offsetMs, sentAtMono } = out;
+        const { view, offsetMs, sentAtMono, refused } = out;
         saveSession({ sessionToken, streamId: view.streamId, view });
-        return dispatch({ type: 'session', sessionToken, view, offsetMs, sentAtMono });
+        return dispatch({ type: 'session', sessionToken, view, offsetMs, sentAtMono, refused });
       }
       if (out.kind === 'receipt') {
         // The store of a session that turns out finished goes too, whether or not recovery opened it.
@@ -104,7 +113,7 @@ export function App({ boot = EMPTY_BOOT, deps = SESSION_DEPS }: AppProps) {
       if (out.kind === 'suspended' || attached === null) return toSuspended();
       buffers.close();
       if (out.why === 'invalid') clearSession();
-      dispatch({ type: 'error', why: out.why, retry: out.why === 'network' });
+      dispatch({ type: 'error', why: out.why });
     },
     [api, buffers, deps, toReceipt, toSuspended],
   );
@@ -127,7 +136,7 @@ export function App({ boot = EMPTY_BOOT, deps = SESSION_DEPS }: AppProps) {
   );
 
   /** From the link (or a stored session) to the first interactive step. */
-  const kickoff = useCallback(async () => {
+  const open = useCallback(async () => {
     if (api === null) return;
     if (boot.stored !== null) {
       const { sessionToken } = boot.stored;
@@ -163,6 +172,16 @@ export function App({ boot = EMPTY_BOOT, deps = SESSION_DEPS }: AppProps) {
     dispatch({ type: 'error', why: isOffline(res) ? 'network' : 'generic', retry: true });
   }, [api, boot, enter]);
 
+  const kickoff = useCallback(async () => {
+    if (opening.current) return;
+    opening.current = true;
+    try {
+      await open();
+    } finally {
+      opening.current = false;
+    }
+  }, [open]);
+
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -182,6 +201,13 @@ export function App({ boot = EMPTY_BOOT, deps = SESSION_DEPS }: AppProps) {
     dispatch({ type: 'resolving' });
     void kickoff();
   }, [kickoff]);
+
+  // A stored session's clock may be running, so after a failure to reach the edge the app also tries by itself.
+  useEffect(() => {
+    if (boot.stored === null || step.name !== 'error' || step.why !== 'network') return;
+    const timer = setTimeout(() => void kickoff(), RECOVER_AGAIN_MS);
+    return () => clearTimeout(timer);
+  }, [boot.stored, step, kickoff]);
 
   const toUnavailable = useCallback(
     (why: UnavailableWhy) => dispatch({ type: 'unavailable', why }),
@@ -278,6 +304,10 @@ export function App({ boot = EMPTY_BOOT, deps = SESSION_DEPS }: AppProps) {
               view={step.view}
               offsetMs={step.offsetMs}
               buffers={buffers}
+              sentAtMono={step.sentAtMono}
+              refused={step.refused}
+              recover={deps.recover}
+              onSuspended={toSuspended}
               onReceipt={toReceipt}
               onEnd={testEnded}
             />
