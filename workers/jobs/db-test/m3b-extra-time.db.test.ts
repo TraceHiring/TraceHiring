@@ -8,8 +8,16 @@ import { createLogger } from '@trace/shared/log';
 import type { OutboundMessageV2 } from '@trace/vendors';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runExtraTime, type ExtraTimeDeps } from '../src/extra-time-sla/job.js';
+import { handleMessage } from '../src/messaging/consumer.js';
+import { createSendRateLimiter } from '../src/messaging/rate-limit.js';
+import { renderMessage } from '../src/messaging/render.js';
+import { sqlMessagingStore } from '../src/messaging/store.js';
 import { openOperator, type Harness } from './harness.js';
-import { withClaimedFixture, type ClaimedFixture } from './messaging-fixtures.js';
+import {
+  FIXTURE_CANDIDATE,
+  withClaimedFixture,
+  type ClaimedFixture,
+} from './messaging-fixtures.js';
 
 let admin: Harness['admin'];
 beforeAll(() => {
@@ -213,6 +221,71 @@ describe('the extra-time job on the real functions (AT-M3b-08)', () => {
       expect(sent).toEqual([]);
       expect(await request(fx)).toMatchObject({ status: 'expired', by: 'sla', reminded: false });
       expect(await planned(fx)).toEqual([]);
+      return null;
+    });
+  });
+});
+
+describe('the message about the decision (B-11, B-42)', () => {
+  it('the row the database planned is sent by the messaging worker, with no link and no outcome', async () => {
+    await withClaimedFixture(admin, async (fx) => {
+      await ask(fx);
+      await older(fx, '47 hours 55 minutes');
+      await runExtraTime(depsOf(fx).deps);
+      const row = await one(
+        fx,
+        "select id::text as id from public.outbound_messages where invitation_id = $1::uuid and purpose = 'extra_time'",
+      );
+      const id = String(row?.['id']);
+      const claimId = await fx.claim(id);
+      await fx.asWorker();
+      const sent: OutboundMessageV2[] = [];
+      const settled = await handleMessage({ orgId: fx.org, id, claimId }, 1, {
+        db: { run: (org, fn) => fn(sqlMessagingStore(fx.tx, org)) },
+        messaging: {
+          sendRatePerSecond: () => 50,
+          send: (m) => {
+            sent.push(m);
+            return Promise.resolve({
+              ...{ provider: 'loadsim', providerMessageId: 'loadsim-dbtest-x' },
+              status: 'accepted',
+            });
+          },
+        },
+        keys: fx.keyManager,
+        candidateOrigin: null,
+        limiter: createSendRateLimiter(),
+        sleep: () => Promise.resolve(),
+        log: createLogger({ service: 'jobs', version: 'dev', sink: () => undefined }),
+      });
+      expect(settled).toEqual({ action: 'ack', outcome: 'sent' });
+      expect(sent[0]).toMatchObject({ to: FIXTURE_CANDIDATE.email, purpose: 'extra_time' });
+      expect(sent[0]?.bodyText).not.toMatch(/http|\/i#|%|approved|denied|granted|extra time/i);
+      return null;
+    });
+  });
+
+  it('every stored template renders in its own language, times included', async () => {
+    await withClaimedFixture(admin, async (fx) => {
+      await fx.asWorker();
+      const store = sqlMessagingStore(fx.tx, fx.org);
+      for (const purpose of ['invite', 'reminder', 'reschedule', 'extra_time'] as const) {
+        for (const language of ['en', 'hi']) {
+          const template = await store.template(purpose, 'email', language);
+          expect([purpose, template?.language]).toEqual([purpose, language]);
+          const linked = purpose === 'invite' || purpose === 'reschedule';
+          const { bodyText } = renderMessage(template!, {
+            ...{ purpose, fullName: 'Asha Synthetic', orgName: 'Org', testName: 'Aptitude' },
+            ...{ driveMode: 'open_window', startsAt: null, durationSeconds: 1800 },
+            deadlineAt: Date.parse('2026-11-30T18:30:00Z'),
+            inviteUrl: linked ? `https://candidate.example.test/i#${'A'.repeat(43)}` : null,
+          });
+          if (language === 'hi') expect(bodyText).not.toMatch(/Any time|Dec|Tue|laptop/);
+          if (purpose !== 'extra_time') {
+            expect(bodyText).toContain(language === 'hi' ? '1 दिसंबर 2026' : '1 Dec 2026');
+          }
+        }
+      }
       return null;
     });
   });
