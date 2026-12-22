@@ -943,6 +943,7 @@ select pg_temp.u('reviewer');
 select is((select string_agg(kind, ' ') from public.media_objects), 'start_photo', 'S: the assigned reviewer the same');
 select pg_temp.u('hm');
 select is((select count(*)::int from public.media_objects), 0, 'S: a hiring manager reads none');
+select pg_temp.op();
 select pg_temp.viewers();
 select is((select count(*)::int from public.staff_access_grants where staff_user_id = pg_temp.id('staff') and expires_at > now() and revoked_at is null), 1, 'fixture: the Trace staff member holds a live support grant on org A');
 select pg_temp.v('client_viewer');
