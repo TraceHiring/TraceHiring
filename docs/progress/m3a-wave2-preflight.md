@@ -1,5 +1,11 @@
 # M3a BUILD 3 pre-flight: C4 candidate app
 
+> **Re-checked against the merged C1 (`3701a3d`), 2026-12-22.** Its open questions are settled by spec §1.8 W2-1 to W2-14, and
+> the writer works from `m3a-wave2-brief-c4.md`. Wrong or incomplete below: the heartbeat belongs after `hold()`, not in
+> `createOutbox` (§3); compaction loses the edits of a long outage and goes (W2-9); a carry's `stream_closed` has two causes
+> (W2-6); L4 also needs `text()` and `choice()` in `workers/edge/src/session.test-helpers.ts`, whose cast hides a missing `n`
+> from the type checker; the server-side stream anchor of §3 is fixed (W1-17).
+
 Read-only report on `m3a/w1-merge` @ `2f70bbb`. Nothing was run or changed. Edge behaviour is quoted from `m3a/c1-edge` @ `5b013d2`, where a fix round is running.
 Short paths: `app/` = `apps/candidate/src/`, `contracts` = `packages/shared/src/contracts-candidate.ts`, `spec` = `specs/m3a-session-authority.md`, `edge core` = `workers/edge/src/session-core.ts`.
 

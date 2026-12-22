@@ -56,6 +56,9 @@ catalog:
   # 21.0.4 (published 2026-10-20, past the two-week rule) fixes GHSA-834v-8h66-3h79 and GHSA-c8p4-j97h-3vg8
   # (2026-11-27). Not jsdom: jsdom 30 needs undici 8, which the undici security override below pins to 7.
   happy-dom: 21.0.4
+  # IndexedDB for apps/candidate unit tests only (specs/m3a-session-authority.md W2-1): neither happy-dom nor Node has one.
+  # Never shipped. 6.2.9 (published 2026-12-04, Apache-2.0, no dependencies) is past the two-week rule.
+  fake-indexeddb: 6.2.9
   # Sentry adapter (m0-foundations §9.2, d1 AT-D22): recruiter app, workers/jobs, services/api only.
   '@sentry/cloudflare': 11.1.0
   '@sentry/react': 11.1.0

@@ -950,6 +950,18 @@ export const SessionAttachResV2 = z.strictObject({
 });
 export type SessionAttachResV2 = z.infer<typeof SessionAttachResV2>;
 
+// M3a W2-5: what the app reads. `SessionView` and `SessionViewV2` stay the types of a live or finished view (`streamId`,
+// `items` and `answers` present); a suspended session's view is a type of its own, told apart by `state`.
+export type SuspendedStart = z.infer<typeof SuspendedStart>;
+/** Every answer of POST /v1/session/start. */
+export type SessionStartAnswer =
+  z.infer<typeof SessionStartRes> | z.infer<typeof SessionStartResV2>;
+/** Every answer of POST /v1/session/attach. */
+export interface SessionAttachAnswer {
+  view: SessionView | SessionViewV2 | SuspendedSessionView | SuspendedSessionViewV2;
+  bufferKey?: string | undefined;
+}
+
 /**
  * `GET /v1/session/items/:pos?afterSeq=n` (R5-45): in a forward-only section the DO serves the next position only
  * once its accepted high-water mark reaches `afterSeq`, else 409 `out_of_order` with `ackSeq`. Query text, digits only.
