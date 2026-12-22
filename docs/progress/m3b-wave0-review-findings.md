@@ -30,6 +30,14 @@ Kept by the lead. A finding leaves this file only as "fixed in <commit>" or "rec
 | L1 to L4 | Comments in `flow.ts`, the brief, the pre-flight's numbering, presets typed by hand in a test | Fixed; the preset test reads the seed |
 | Spec lines | 13 lines contradicted a ruling | Corrected |
 
+### Runtime schema, database review of `9829872..31e555a` (Opus): PASS WITH FINDINGS (3 Medium, 2 Low)
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| M1 | A retake could ask another version of a question the session had already asked | In the fix round |
+| M2 | Publishing counted item versions, not questions, for the spare a retake needs | In the fix round |
+| M3 | BPO Voice template v2 missing | By ruling: the lead migration at D2's merge (pre-flight §4) |
+| L1, L2 | Three assertions that pass without their code; two personas missing | In the fix round |
+
 ### From chat C (M4 spec, `m4/spec` c00eba2) and chat A
 | Ref | Point | Outcome |
 | --- | --- | --- |

@@ -31,6 +31,8 @@
 - D3: a package 3 session mirrors as `v: 2`, and `quality/store.ts:178-187` wants the same number (`quality_bad_package`): accept 3. `messaging/store.ts:13,159` and `render.ts:21` learn `extra_time`; the database already plans those messages.
 
 - D2, from the runtime writer: `save_bank_draft` takes `prep_seconds`, `max_answer_seconds`, `language`; import rows take `prepSeconds`, `maxAnswerSeconds`, `language`, both times required (the api fills 30 and 90 before it hashes) and import errors gain the three names; `publish_source_v2` adds the times for voice items only and `language` only when it is not `en`; `library_browse` does not return the times.
+- D2, from the candidate writer: after the consent insert, read `cand_lobby().org_policies_version` again and roll back when it is not the version the text was rendered from (a policy edit in between would record the wrong one); `scripts/ops/lib.mjs:271` must pass a grievance contact before an org can use notice v2; the pin is `n.version = 1` in `test_versions_ruleset_seed`.
+- D3, from the candidate writer: `starts_at_ist` and `deadline_ist` still render in English inside a Hindi email.
 - D3, from the runtime writer: `mirror/progress.ts` treats a `withdrawn` invitation as a no-op, like `submitted`, else a late progress message is retried until it reaches the dead-letter queue.
 
 ### The lead migration at D2's merge: BPO Voice template v2 (tried on scratch)
