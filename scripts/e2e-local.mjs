@@ -347,7 +347,8 @@ export function playwrightRun(
   const files = specs.map((spec) => `tests/${spec}`);
   if (pgFaultUrl !== null) {
     return {
-      args: ['test', '--project', CHAOS_PROJECT, ...files],
+      // The files first: `--project` takes every word after it as one more project.
+      args: ['test', ...files, '--project', CHAOS_PROJECT],
       env: {
         E2E_M3A_CHAOS: '1',
         E2E_PG_FAULT_URL: pgFaultUrl,
