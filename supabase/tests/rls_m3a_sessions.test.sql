@@ -657,7 +657,7 @@ grant execute on function pg_temp.claims(text, text, jsonb), pg_temp.clraw(text)
   pg_temp.d1inv(text, text), pg_temp.otp(text), pg_temp.csql(text, jsonb), pg_temp.cconsent(text, text, jsonb),
   pg_temp.cage(text, boolean, text), pg_temp.started(text, text, timestamptz), pg_temp.ssql(text, jsonb),
   pg_temp.sorg(text), pg_temp.sins(text, jsonb), pg_temp.supd(text, jsonb) to public;
-select plan(153);
+select plan(156);
 -- Fixtures: ta = a published version in org A (total_time_seconds 1800, so the deadline cap is start + 3,600 s); tb in org
 -- B. k<n> = invitations started at 2026-10-14 10:00 UTC with a consent and a session id and no sessions row yet.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
@@ -845,6 +845,20 @@ select pg_temp.api(pg_temp.id('A'));
 update public.invitations set adult_self_declared = false where id = pg_temp.id('m1');
 select pg_temp.op();
 select matches(pg_temp.sins('m1', '{"started_at": "2026-10-14 10:00:00+00", "server_deadline_at": "2026-10-14 10:30:00+00"}'), '^42501 TRACE_GUARD: no session for a blocked, expired or revoked invitation', 'rule 9: no session for a blocked invitation');
+-- The same guard for the two other dead ends. No role can revoke or expire an invitation after its consent, so the rows are
+-- made with the triggers off: they differ from e16 below in their status only.
+select pg_temp.d1inv('dead_r', 'ta');
+select pg_temp.consent('dead_r');
+select pg_temp.d1inv('dead_e', 'ta');
+select pg_temp.consent('dead_e');
+alter table public.invitations disable trigger user;
+update public.invitations set status = 'revoked' where id = pg_temp.id('dead_r');
+update public.invitations set status = 'expired' where id = pg_temp.id('dead_e');
+alter table public.invitations enable trigger user;
+insert into pg_temp.ids values ('dead_r_sid', gen_random_uuid()), ('dead_e_sid', gen_random_uuid());
+select is((select string_agg(status::text || '/' || adult_self_declared, ' ' order by status::text) from public.invitations where id in (pg_temp.id('dead_r'), pg_temp.id('dead_e'))), 'expired/true revoked/true', 'setup: a revoked and an expired invitation, both with their consent');
+select matches(pg_temp.sins('dead_r', '{"started_at": "2026-10-14 10:00:00+00", "server_deadline_at": "2026-10-14 10:30:00+00"}'), '^42501 TRACE_GUARD: no session for a blocked, expired or revoked invitation', 'no session for a revoked invitation');
+select matches(pg_temp.sins('dead_e', '{"started_at": "2026-10-14 10:00:00+00", "server_deadline_at": "2026-10-14 10:30:00+00"}'), '^42501 TRACE_GUARD: no session for a blocked, expired or revoked invitation', 'no session for an expired invitation');
 -- E16: the start progress may land while the invitation is still otp_verified.
 select pg_temp.d1inv('e16', 'ta');
 select pg_temp.consent('e16');
