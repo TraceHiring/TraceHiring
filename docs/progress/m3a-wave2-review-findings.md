@@ -23,3 +23,16 @@ Owner is the lead unless a row names another. “Fixed” names the commit; “t
 | Spec: the fake edge has no v2 sections, unserved items, size limits, option checks | To fix where a rule touches them; the rest stated in its header; real edge in BUILD 4 E2E |
 
 The halving of a carry batch on 400 or 413 is accepted (spec review); W2-16.2 now goes further.
+
+## C4b screens and client (`38d7a33..6ad8f5c`): security BLOCK (one finding older than this work), spec PASS WITH FINDINGS
+| Finding | State |
+| --- | --- |
+| Security 1 (High, rule 5, since D1): a stored session wins over a new link, so a second candidate in the tab gets the first one's test | To fix (W2-17). Also on `d1/integration`, `m1/integration`, `m2/integration`: closes with the M3a merge |
+| Security 2 (Medium) = spec M1: a confirmed submit goes on although edits were lost | To fix (W2-18) |
+| Security 3 (Medium): signals raised between streams are lost if the session turns out suspended | To fix |
+| Spec M2, M3 (Medium): “kept on this device” and “your time is paused” shown when untrue | To fix (W2-19) |
+| Spec M4 (Medium): keyboard focus lost at the pause | To fix |
+| Security 4 to 8 (Low): ack of another stream, half-valid answers, stale boot session, `Retry-After: 0`, guard claims | To fix |
+| Spec L1 to L5 (Low): lost edits not told on the hold screen or receipt, clock during recovery, forgotten submit, untrue “saving” line, late timers | To fix |
+| Writer's question: section transition ending on a screen that waits for a click | W2-20 |
+| `enqueuedSeq` ignores trailing heartbeats (narrows R5-59 d) | Accepted: follows from W2-13, harmless |
