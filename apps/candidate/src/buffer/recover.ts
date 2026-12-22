@@ -288,8 +288,11 @@ export const recover: Recover = async (deps) => {
     const buffer = deps.buffer(view.sessionId);
     const isSuspended = isSuspendedView(view);
     if (!isSuspended && view.receipt !== undefined) {
+      // Nothing more is taken: what this device still holds without an answer from the edge counts as lost.
+      const held = merge((await read(buffer, false)) ?? [], work).map(left);
+      refused += held.flatMap((tail) => tail.events.filter(isEdit)).length;
       await buffer.wipe();
-      return { kind: 'receipt', receipt: view.receipt };
+      return { kind: 'receipt', receipt: view.receipt, refused };
     }
     // A suspended answer without a key: its window is over, or nothing was ever stored under one. Neither takes a new.
     if (!isSuspended || bufferKey !== undefined) buffer.useKey(bufferKey);
@@ -301,7 +304,7 @@ export const recover: Recover = async (deps) => {
       .filter((tail) => tail.events.length > 0);
     if (!mayRun()) return STOPPED;
     if (work.length === 0) {
-      if (isSuspended) return { kind: 'suspended', view };
+      if (isSuspended) return { kind: 'suspended', view, refused };
       const { offsetMs, sentAtMono } = here;
       return { kind: 'live', view, offsetMs, sentAtMono, refused };
     }
@@ -334,7 +337,7 @@ export const recover: Recover = async (deps) => {
     }
     // Suspended: its view holds no answers, so it is not read again. Else attach for the text with the tails in it.
     if (isSuspended && work.every((tail) => left(tail).events.length === 0)) {
-      return { kind: 'suspended', view };
+      return { kind: 'suspended', view, refused };
     }
   }
 };

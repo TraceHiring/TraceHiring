@@ -596,7 +596,8 @@ describe('the answers to a carry', () => {
       await pass(MIN);
       await edge.api.attach(edge.token());
     }
-    expect(await settle(page.recover())).toEqual({ kind: 'receipt', receipt: RECEIPT });
+    // Its three edits can no longer be delivered.
+    expect(await settle(page.recover())).toEqual({ kind: 'receipt', receipt: RECEIPT, refused: 3 });
     expect(await settle(held(page.buffer))).toEqual([]);
     const other = openBuffer({ api: edge.api, sessionToken: 'x', sessionId: SESSION_ID });
     other.useKey('A'.repeat(43));
@@ -875,6 +876,64 @@ describe('the answers to a carry', () => {
     };
     expect(await settle(page.recover())).toEqual({ kind: 'end', why: 'network' });
     expect((await settle(held(page.buffer))).map((t) => t.streamId)).toEqual([old.streamId]);
+  });
+});
+
+describe('what is lost when the session is over (W2-16.3)', () => {
+  it('a receipt counts the edits in memory and on the disk, each once', async () => {
+    const edge = createFakeEdge({ durationMs: 10 * MIN });
+    const old = await firstPage(edge);
+    old.choose('a');
+    await old.kill();
+    const res = await edge.api.attach(edge.token());
+    if (!res.ok || res.value.view.state === 'suspended_awaiting_reschedule') throw new Error('x');
+    const page = new Page(edge);
+    page.buffer.useKey(res.value.bufferKey);
+    page.open({ kind: 'live', view: res.value.view, offsetMs: 0, sentAtMono: 0, refused: 0 });
+    page.type('typed');
+    page.type('typed at the end');
+    await settle(page.buffer.stored());
+    await edge.api.submit(edge.token(), { streamId: page.streamId, finalSeq: 0 });
+    expect(await settle(page.recover())).toMatchObject({ kind: 'receipt', refused: 3 });
+    const quiet = await firstPageOf(createFakeEdge());
+    expect(quiet).toMatchObject({ kind: 'receipt', refused: 0 });
+  });
+
+  /** A session with nothing unsent, submitted, and read again. */
+  const firstPageOf = async (edge: FakeEdge): Promise<Recovered> => {
+    const page = await firstPage(edge);
+    page.type('all of it');
+    await page.send();
+    await edge.api.submit(edge.token(), { streamId: page.streamId, finalSeq: page.acked });
+    return settle(page.recover());
+  };
+
+  it('a suspended session counts what its window or the edge refused, and nothing it took', async () => {
+    const late = createFakeEdge();
+    const page = await firstPage(late);
+    page.type('too late');
+    page.choose('a');
+    await pass(50 * MIN);
+    expect(await settle(page.recover())).toMatchObject({ kind: 'suspended', refused: 2 });
+
+    globalThis.indexedDB = new IDBFactory();
+    const inTime = createFakeEdge();
+    const other = await firstPage(inTime);
+    await other.send();
+    other.type('in time');
+    await pass(3 * MIN);
+    other.type('in time, typed on while paused');
+    await pass(37 * MIN);
+    expect(await settle(other.recover())).toMatchObject({ kind: 'suspended', refused: 1 });
+    expect(inTime.text()).toBe('in time');
+  });
+
+  it('a suspended session with nothing to carry counts nothing', async () => {
+    const edge = createFakeEdge();
+    await firstPage(edge);
+    await pass(40 * MIN);
+    globalThis.indexedDB = new IDBFactory();
+    expect(await settle(new Page(edge).recover())).toMatchObject({ kind: 'suspended', refused: 0 });
   });
 });
 

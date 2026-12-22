@@ -111,8 +111,13 @@ export type Recovered =
        */
       refused: number;
     }
-  | { kind: 'suspended'; view: SuspendedSessionView | SuspendedSessionViewV2 }
-  | { kind: 'receipt'; receipt: Receipt }
+  /** `refused` as above: edits this device held that the edge refused or can no longer take. */
+  | {
+      kind: 'suspended';
+      view: SuspendedSessionView | SuspendedSessionViewV2;
+      refused: number;
+    }
+  | { kind: 'receipt'; receipt: Receipt; refused: number }
   | { kind: 'end'; why: 'superseded' | 'invalid' | 'network' };
 
 /** `recover` in `buffer/recover.ts` (W2-8). It retries the network, 503 and 429 for as long as `mayRun` allows. */
