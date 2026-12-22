@@ -120,6 +120,13 @@ const finalWithAuthority = (w: SessionWorld, seq = 2) => ({
 const progressWith = (w: SessionWorld, seq = 1) =>
   progressOf(w, { mirrorSeq: seq, authority: authority({ chainHead: CHAIN_HEAD }) });
 
+/** Each line's event and outcome. */
+const outcomes = ({ lines }: Captured) =>
+  lines.map((l) => {
+    const { event, data } = JSON.parse(l) as { event: string; data?: { outcome?: string } };
+    return [event, data?.outcome];
+  });
+
 const expectClean = ({ lines, reports }: Captured) => {
   const all = [...lines, JSON.stringify(reports)].join('\n');
   for (const secret of SECRETS) expect(all).not.toContain(secret);
@@ -137,7 +144,7 @@ describe('AT-M3a-28: mirror queue logs carry ids and counts only', () => {
     ];
     await processBatch(fakeBatch(msgs), { stages: stagesOf(w), log: c.log, reporter: c.reporter });
     expect(msgs.map((m) => m.acked())).toEqual([1, 1, 1, 1]);
-    expect(c.lines).toEqual([]);
+    expect(outcomes(c)).toEqual([['queue.quality_ended', 'scored']]); // D3-SPEC-5
     expectClean(c);
   });
 
@@ -266,10 +273,11 @@ describe('AT-M3b-28: a voice session, a suspension and a withdrawal in the logs'
     }
   };
 
-  it('every message succeeds and writes no line', async () => {
+  it('every message succeeds; the one line says how the quality stage ended (D3-SPEC-5)', async () => {
     const c = capture();
     await consume({}, c);
-    expect(c.lines).toEqual([]);
+    expect(outcomes(c)).toEqual([['queue.quality_ended', 'quality_withdrawn']]);
+    expectPrivate(c);
   });
 
   it.each([

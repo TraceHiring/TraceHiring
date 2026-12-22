@@ -164,6 +164,8 @@ export const startVoiceSession = async (
   o: {
     stopAt?: 'otp_verified';
     extraTimePct?: number;
+    /** The member who approves more than the automatic amount. */
+    approver?: string;
     patch?: Partial<SessionMirrorMessageV2>;
   } = {},
 ): Promise<VoiceSession> => {
@@ -180,6 +182,7 @@ export const startVoiceSession = async (
     ...{ org: t.org, invitation, consent, testVersion, ruleset, notice: t.notice },
     ...{ renderedSha256: hex(32), startedAt: o.stopAt === undefined ? START : null },
     ...(o.extraTimePct === undefined ? {} : { extraTimePct: o.extraTimePct }),
+    ...(o.approver === undefined ? {} : { approver: o.approver }),
   });
   const ids: Partial<Record<Name, string>> = {
     ...t.ids,

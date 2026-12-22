@@ -13,8 +13,8 @@
 // otherwise the outages go into session_disconnects after the row.
 //
 // M3b (specs/m3b-candidate-experience.md §3.4, §3.6, SR2-3, W0-20): the row takes the extra time, the accommodation flag and
-// the device summary. A `suspend` or `tail` message also brings the served rows and the recordings, because no final
-// message may ever come: rows that are there stay, missing ones are added. For a candidate who withdrew while their
+// the device summary. A `suspend` or `tail` message also brings the served rows, the recordings and the start photo (W1-9),
+// because no final message may ever come: rows that are there stay, missing ones are added. For a candidate who withdrew while their
 // invitation is withdrawn, expired or revoked, a running session's message is a no-op, like one of a submitted invitation
 // (its last message brings the row); a suspended session has ended, so it is stored for the deletion to find its audio.
 //
@@ -22,6 +22,7 @@
 // are the consumer's: ids and the error class only.
 import type { SessionProgressMessage } from '@trace/shared/contracts/candidate';
 import type { SqlTx } from '@trace/shared/jobs';
+import type { Logger } from '@trace/shared/log';
 import { MIRROR_LAYOUT_CODES, checkServedLayout } from '../quality/layout.js';
 import { servedOf, sessionItemsV2 } from './draws.js';
 import { PROGRESS_FALLBACK, constantError, isClosed, isDead } from './handler.js';
@@ -31,6 +32,7 @@ import {
   authorityColumns,
   consentExists,
   insertDisconnects,
+  insertReportedPhoto,
   insertSession,
   insertVoice,
   loadLayout,
@@ -38,7 +40,6 @@ import {
   m3bColumns,
   outagesValid,
   readSession,
-  recordWithdrawal,
   samePins,
   updateSession,
   withdrawalRequested,
@@ -47,6 +48,7 @@ import {
 
 export interface ProgressDeps {
   tx: SqlTx;
+  log?: Logger | undefined;
 }
 
 /** What a progress message did: stored the row, moved it forward, or nothing (acknowledged). */
@@ -139,9 +141,9 @@ const runProgressUnsafe = async (
   await insertDisconnects(tx, orgId, message.sessionId, message.authority.outages);
   if (served !== null) {
     const sessionItem = await addItemsV2(tx, orgId, message.sessionId, items);
-    await insertVoice(tx, orgId, message.sessionId, sessionItem, recordings);
+    await insertVoice(tx, orgId, message.sessionId, sessionItem, recordings, deps.log);
   }
-  if (closed) await recordWithdrawal(tx, orgId, message.invitationId, null);
+  if (suspended) await insertReportedPhoto(tx, orgId, message.sessionId, message.photo, deps.log);
   return outcome;
 };
 

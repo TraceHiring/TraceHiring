@@ -5,11 +5,14 @@
 import type { SessionMirrorMessageV2 } from '@trace/shared/contracts/candidate';
 import { describe, expect, it } from 'vitest';
 import { inTx, mirrorHandlers, table } from './fake-db.test-helpers.js';
+import { createLogger, type Logger } from '@trace/shared/log';
 import { runMirror } from './handler.js';
 import { runProgress } from './progress.js';
 import {
+  PHOTO_KEY_V3,
   V3,
   atV3,
+  photoV3,
   progressV3,
   servedOf,
   sessionWorldV3,
@@ -18,8 +21,19 @@ import {
   type SessionWorldV3,
 } from './world-v3.test-helpers.js';
 
-const progress = (w: SessionWorldV3, m: ReturnType<typeof progressV3>) =>
-  inTx(w.db, m.orgId, mirrorHandlers, (tx) => runProgress(m, { tx }));
+const progress = (w: SessionWorldV3, m: ReturnType<typeof progressV3>, log?: Logger) =>
+  inTx(w.db, m.orgId, mirrorHandlers, (tx) => runProgress(m, { tx, log }));
+const captured = (): { log: Logger; events: () => unknown[] } => {
+  const lines: string[] = [];
+  return {
+    log: createLogger({ service: 'jobs', version: 'dev', sink: (l) => lines.push(l) }),
+    events: () =>
+      lines.map((l) => {
+        const { event, orgId, data } = JSON.parse(l) as Record<string, unknown>;
+        return { event, orgId, data };
+      }),
+  };
+};
 const final = (w: SessionWorldV3, m = w.message) =>
   inTx(w.db, m.orgId, mirrorHandlers, (tx) => runMirror(m, { tx, evidence: w.evidence }));
 
@@ -119,6 +133,119 @@ describe('a suspended session keeps its audio (AT-M3b-41, SR2-3)', () => {
     void [served, draws, poolSectionIds, voice];
     expect(await progress(w, m)).toBe('inserted');
     expect(table(w.db, 'session_items')).toHaveLength(0);
+  });
+});
+
+describe('the start photo of a suspended session (W1-9, D3-DB-1)', () => {
+  const photos = (w: SessionWorldV3) =>
+    table(w.db, 'media_objects')
+      .filter((r) => r['kind'] === 'start_photo')
+      .map((r) => r['r2_key']);
+
+  it('is stored once from the suspend message, whatever the tail repeats', async () => {
+    const w = await sessionWorldV3();
+    await progress(w, progressV3(w, 'suspend', { mirrorSeq: 2, photo: photoV3() }));
+    await progress(w, progressV3(w, 'tail', { mirrorSeq: 3, photo: photoV3() }));
+    expect(photos(w)).toEqual([PHOTO_KEY_V3]);
+  });
+
+  it('or from the tail, and for a package 1 session without served rows', async () => {
+    const w = await sessionWorldV3();
+    await progress(w, progressV3(w, 'suspend', { mirrorSeq: 2, photo: null }));
+    expect(photos(w)).toEqual([]);
+    await progress(w, progressV3(w, 'tail', { mirrorSeq: 3, photo: photoV3() }));
+    expect(photos(w)).toEqual([PHOTO_KEY_V3]);
+    const one = await sessionWorldV3();
+    const { served, draws, poolSectionIds, voice, ...m } = progressV3(one, 'suspend');
+    void [served, draws, poolSectionIds, voice];
+    await progress(one, { ...m, photo: photoV3() });
+    expect(photos(one)).toEqual([PHOTO_KEY_V3]);
+  });
+
+  it('a running session stores none', async () => {
+    const w = await sessionWorldV3();
+    await progress(w, progressV3(w, 'start', { photo: photoV3() }));
+    expect(photos(w)).toEqual([]);
+  });
+
+  it.each([
+    ['another key', { key: `${PHOTO_KEY_V3}.other` }],
+    ['a hash that is none', { sha256: 'F'.repeat(64) }],
+    ['an impossible size', { bytes: 1_500_001 }],
+  ])(
+    'one with %s is left out and logged by ids; the suspension is stored (D3-DB-2)',
+    async (_l, patch) => {
+      const w = await sessionWorldV3();
+      const c = captured();
+      await progress(w, progressV3(w, 'suspend', { photo: photoV3(patch) }), c.log);
+      expect(table(w.db, 'sessions')[0]?.['state']).toBe('suspended_awaiting_reschedule');
+      expect(photos(w)).toEqual([]);
+      expect(c.events()).toEqual([
+        { event: 'mirror.photo_not_stored', orgId: V3.org, data: { sessionId: V3.session } },
+      ]);
+    },
+  );
+});
+
+describe('a recording that a later message describes differently (D3-DB-4)', () => {
+  it.each([
+    ['another hash', { sha256: 'c'.repeat(64) }],
+    ['another size', { bytes: 41_001 }],
+  ])('%s: the stored row stays and the difference is logged by ids only', async (_label, patch) => {
+    const w = await sessionWorldV3();
+    const c = captured();
+    await progress(w, progressV3(w, 'suspend', { mirrorSeq: 2 }), c.log);
+    expect(c.events()).toEqual([]);
+    const before = structuredClone(table(w.db, 'media_objects'));
+    const voice = voiceOf().map((v) => (v.position === 4 ? { ...v, ...patch } : v));
+    expect(await progress(w, progressV3(w, 'tail', { mirrorSeq: 3, voice }), c.log)).toBe(
+      'updated',
+    );
+    expect(table(w.db, 'media_objects')).toEqual(before);
+    expect(c.events()).toEqual([
+      { event: 'mirror.recording_differs', orgId: V3.org, data: { sessionId: V3.session } },
+    ]);
+  });
+});
+
+describe('what a suspend or tail message may not say (D3-SEC-4)', () => {
+  it('a pool section the version does not have', async () => {
+    const w = await sessionWorldV3();
+    table(w.db, 'sections')[1]!['draw_count'] = null;
+    await expect(progress(w, progressV3(w, 'suspend'))).rejects.toThrow(/^mirror_bad_draws$/);
+    expect(table(w.db, 'sessions')).toHaveLength(0);
+  });
+
+  it('that the retake was the first attempt', async () => {
+    const w = await sessionWorldV3();
+    await progress(w, progressV3(w, 'suspend', { mirrorSeq: 2 }));
+    // The same rows at the same places, with the two attempts at position 3 the other way round.
+    const swap = (id: string) => (id === V3.v2 ? V3.v3 : id === V3.v3 ? V3.v2 : id);
+    const served = servedOf().map((s) => ({
+      ...s,
+      itemVersionId: swap(s.itemVersionId),
+      ...(s.retakeOf === undefined ? {} : { retakeOf: swap(s.retakeOf) }),
+    }));
+    const draws = [
+      { sectionId: V3.sV, itemVersionIds: [V3.v3, V3.v1], itemVariantIds: [null, null] },
+    ];
+    await expect(
+      progress(w, progressV3(w, 'tail', { mirrorSeq: 3, served, draws, voice: [] })),
+    ).rejects.toThrow(/^mirror_items_mismatch$/);
+  });
+
+  // The first recording stored nothing, so it has no key that would give a wrong place away.
+  it.each([
+    ['section', { sectionId: V3.sM }],
+    ['position', { position: 4 }],
+    ['attempt', { attempt: 2 }],
+  ])('another %s of a recording than its question was served with', async (_label, patch) => {
+    const w = await sessionWorldV3();
+    const voice = [{ ...voiceOf()[0]!, ...patch }];
+    await expect(progress(w, progressV3(w, 'suspend', { voice }))).rejects.toThrow(
+      /^mirror_bad_voice$/,
+    );
+    expect(table(w.db, 'sessions')).toHaveLength(0);
   });
 });
 

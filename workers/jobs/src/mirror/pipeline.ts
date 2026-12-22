@@ -21,6 +21,8 @@
 // sweep_*). Anything else with no code is a cut: an unknown error retries with the outage delay rather than failing
 // a stage that would have passed (A-24).
 import type { EvidenceReader, SqlParam, SqlTx } from '@trace/shared/jobs';
+import { resolveVersion } from '@trace/shared';
+import { createLogger, type Logger } from '@trace/shared/log';
 import type { LlmGrader } from '@trace/vendors';
 import { DB_CONNECT_REFUSED } from '@trace/workers-http/pg-socket';
 import { runIntegrity } from '../integrity/handler.js';
@@ -124,26 +126,32 @@ export interface StageDeps {
   db: StageDb;
   evidence: EvidenceReader;
   grader: LlmGrader;
+  /** Where the mirror stages note a photo or recording they could not store as reported. Default: the Worker's console. */
+  log?: Logger | undefined;
 }
 
+const consoleLog = (): Logger =>
+  createLogger({ service: 'jobs', version: resolveVersion(undefined) });
+
 /** The real stages for queue/consumer.ts. Quality never receives the evidence bucket; integrity never the grader. */
-export const createStages = (deps: StageDeps): Stages => ({
+export const createStages = ({ log = consoleLog(), ...deps }: StageDeps): Stages => ({
   mirror: (m) =>
-    runStage(deps.db, 'mirror', m.orgId, (tx) => runMirror(m, { tx, evidence: deps.evidence })),
-  quality: async (m) => {
-    await runStage(deps.db, 'quality', m.orgId, (tx) => runQuality(m, { tx, grader: deps.grader }));
-  },
+    runStage(deps.db, 'mirror', m.orgId, (tx) =>
+      runMirror(m, { tx, evidence: deps.evidence, log }),
+    ),
+  quality: (m) =>
+    runStage(deps.db, 'quality', m.orgId, (tx) => runQuality(m, { tx, grader: deps.grader })),
   integrity: (m) =>
     runStage(deps.db, 'integrity', m.orgId, (tx) =>
       runIntegrity(m, { tx, evidence: deps.evidence }),
     ),
   // M3a §3.7: the progress mirror on the mirror's login as trace_worker; it never reads R2 or grades.
   progress: async (m) => {
-    await runStage(deps.db, 'progress', m.orgId, (tx) => runProgress(m, { tx }));
+    await runStage(deps.db, 'progress', m.orgId, (tx) => runProgress(m, { tx, log }));
   },
   // M3b W0-10: on the mirror's login as trace_worker; no result can start from it.
   withdrawn: async (m) => {
-    await runStage(deps.db, 'withdrawn', m.orgId, (tx) => runWithdrawn(m, { tx }));
+    await runStage(deps.db, 'withdrawn', m.orgId, (tx) => runWithdrawn(m, { tx, log }));
   },
 });
 

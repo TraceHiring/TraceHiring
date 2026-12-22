@@ -11,17 +11,17 @@
 // never acknowledged without its withdrawal.
 import type { SessionWithdrawnMessage } from '@trace/shared/contracts/candidate';
 import type { SqlTx } from '@trace/shared/jobs';
+import type { Logger } from '@trace/shared/log';
 import { MIRROR_LAYOUT_CODES, checkServedLayout } from '../quality/layout.js';
 import { servedOf, sessionItemsV2 } from './draws.js';
-import { startPhotoKeyOf } from './evidence.js';
 import { WITHDRAWN_FALLBACK, constantError, isClosed } from './handler.js';
 import { voiceMedia } from './voice.js';
 import {
   authorityColumns,
   consentExists,
   insertDisconnects,
-  insertMedia,
   insertNotes,
+  insertReportedPhoto,
   insertSession,
   insertVoice,
   loadLayout,
@@ -46,7 +46,15 @@ const fail = (code: string): never => {
 /** The invitation states a session can have run in; `submitted` never closes one by a withdrawal in the test. */
 const RAN = new Set(['otp_verified', 'started']);
 
-const runWithdrawnUnsafe = async (message: SessionWithdrawnMessage, tx: SqlTx): Promise<void> => {
+export interface WithdrawnDeps {
+  tx: SqlTx;
+  log?: Logger | undefined;
+}
+
+const runWithdrawnUnsafe = async (
+  message: SessionWithdrawnMessage,
+  { tx, log }: WithdrawnDeps,
+): Promise<void> => {
   const { orgId, sessionId, invitationId } = message;
   if (
     message.authority.suspendedAt !== null ||
@@ -126,13 +134,8 @@ const runWithdrawnUnsafe = async (message: SessionWithdrawnMessage, tx: SqlTx): 
           })),
         )
       : await upsertItemsV2(tx, orgId, sessionId, items);
-  // The photo as the edge recorded it at its upload. This stage reads no R2; the row only says that a photo exists, for the
-  // candidate's own list and the deletion. Another key than the session's own is never recorded.
-  const { photo } = message;
-  if (photo !== null && photo.key === startPhotoKeyOf(orgId, sessionId)) {
-    await insertMedia(tx, orgId, sessionId, photo);
-  }
-  await insertVoice(tx, orgId, sessionId, sessionItem, recordings);
+  await insertReportedPhoto(tx, orgId, sessionId, message.photo, log);
+  await insertVoice(tx, orgId, sessionId, sessionItem, recordings, log);
   await insertNotes(tx, orgId, sessionId, message);
   await recordWithdrawal(tx, orgId, invitationId, message.withdrawnAt);
   if (!closed) await withdrawInvitation(tx, orgId, invitationId);
@@ -140,10 +143,10 @@ const runWithdrawnUnsafe = async (message: SessionWithdrawnMessage, tx: SqlTx): 
 
 export const runWithdrawn = async (
   message: SessionWithdrawnMessage,
-  deps: { tx: SqlTx },
+  deps: WithdrawnDeps,
 ): Promise<void> => {
   try {
-    await runWithdrawnUnsafe(message, deps.tx);
+    await runWithdrawnUnsafe(message, deps);
   } catch (err) {
     throw constantError(err, WITHDRAWN_FALLBACK);
   }

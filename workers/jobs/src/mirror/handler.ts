@@ -34,14 +34,17 @@
 // accommodation flag and the device summary; retakes, recordings, diary entries and nudges get their rows. A withdrawal
 // after the end (`withdrawnAfterEndAt`, or a request already here) is recorded in this transaction, after the session row,
 // so no stage can start a result in between. An ended session of an expired, revoked or withdrawn invitation is stored when
-// a request exists (its row is how the deletion finds its files) and the invitation keeps its status. Once a withdrawal
-// stands no answer is copied and no report is made.
+// its candidate withdrew (its row is how the deletion finds its files), by a request that is here or by this message's own
+// time, which becomes the request (W1-11; the database checks for it at the commit). The invitation keeps its status. Once a
+// withdrawal stands no answer is copied; the report row is written in every case, so the rows of an ended session do not
+// depend on which came first (W1-12).
 //
 // The job writes the rows itself rather than through private.mirror_session because the carried C1b binding needs
 // a photo the head check refused to be dropped while the message still names it, and mirror_session refuses a
 // message with neither a photo nor a skip reason (see docs/reviews/D1-r2-writer-report.md).
 import { isStorableText, type SessionMirrorMessage } from '@trace/shared/contracts/candidate';
 import { jobKey, type EvidenceReader, type SqlTx } from '@trace/shared/jobs';
+import type { Logger } from '@trace/shared/log';
 import { sessionItemsV2 } from './draws.js';
 import { voiceMedia } from './voice.js';
 import { readFinalAnswers, sha256Hex, verifiedPhoto } from './evidence.js';
@@ -78,6 +81,7 @@ import {
 export interface MirrorDeps {
   tx: SqlTx;
   evidence: EvidenceReader;
+  log?: Logger | undefined;
 }
 
 const fail = (code: string): never => {
@@ -86,10 +90,10 @@ const fail = (code: string): never => {
 
 /**
  * Whether no mirror may write a session for this invitation (the sessions guard refuses it too): always for a blocked one,
- * and for a closed one unless its candidate has withdrawn (M3b W0-24).
+ * and for a closed one unless its candidate has withdrawn (M3b W0-24, W1-11).
  */
-export const isDead = (status: string, requested: boolean): boolean =>
-  status === 'blocked_age' || (isClosed(status) && !requested);
+export const isDead = (status: string, withdrawn: boolean): boolean =>
+  status === 'blocked_age' || (isClosed(status) && !withdrawn);
 /** An invitation that is over without a submitted session: its status is never changed again. */
 const CLOSED = new Set(['revoked', 'expired', 'withdrawn']);
 export const isClosed = (status: string): boolean => CLOSED.has(status);
@@ -175,6 +179,13 @@ const runMirrorUnsafe = async (message: SessionMirrorMessage, deps: MirrorDeps):
   // Every outage must hold the session_disconnects CHECKs (writes.ts outagesValid), before anything is read.
   if (!outagesValid(message.authority?.outages ?? [])) return fail('mirror_bad_message');
   if (!nudgesValid(message.nudges ?? [])) return fail('mirror_bad_message');
+  const { withdrawnAfterEndAt } = message;
+  if (
+    withdrawnAfterEndAt !== undefined &&
+    Date.parse(withdrawnAfterEndAt) < Date.parse(message.submittedAt)
+  ) {
+    return fail('mirror_bad_message');
+  }
   // Package v2 (spec m1 R5-42): every row is built, and every invariant checked, before anything is read or written.
   const rowsV2 = message.v === 2 ? sessionItemsV2(message) : null;
   const recordings = voiceMedia(
@@ -186,15 +197,6 @@ const runMirrorUnsafe = async (message: SessionMirrorMessage, deps: MirrorDeps):
 
   const invitation = await lockInvitation(tx, orgId, message.invitationId);
   if (invitation === null) return fail('mirror_invitation_missing');
-  const { withdrawnAfterEndAt } = message;
-  if (await keyExists(tx, orgId, key)) {
-    // Duplicate: the first mirror committed everything, but for a withdrawal that came between two sends of the final.
-    if (withdrawnAfterEndAt !== undefined) {
-      await recordWithdrawal(tx, orgId, message.invitationId, withdrawnAfterEndAt);
-    }
-    return;
-  }
-
   const row: SessionInsert = {
     sessionId,
     testVersionId: message.testVersionId,
@@ -211,6 +213,21 @@ const runMirrorUnsafe = async (message: SessionMirrorMessage, deps: MirrorDeps):
     authority: authorityColumns(message.authority, message),
     m3b: m3bColumns(message),
   };
+  if (await keyExists(tx, orgId, key)) {
+    // Duplicate: the first mirror committed everything, but for a withdrawal that came between two sends of the final. The
+    // key names the session only, so whose withdrawal it is comes from the stored rows (rule 5, D3-SEC-1).
+    if (withdrawnAfterEndAt === undefined) return;
+    const mirrored = await readSession(tx, orgId, sessionId);
+    if (
+      invitation.session_id !== sessionId ||
+      mirrored?.invitation_id !== message.invitationId ||
+      !samePins(mirrored, row)
+    ) {
+      return fail('mirror_session_mismatch');
+    }
+    await recordWithdrawal(tx, orgId, message.invitationId, withdrawnAfterEndAt);
+    return;
+  }
   // Fail fast, before any R2 read: a final that can never land over the stored row (another session's row; a
   // suspended row; an in_progress row this seq cannot move; or a pre-M3a message whose zero counters the guard would
   // refuse) is a constant code, retried and then dead-lettered. A final row goes on (a replay whose key was lost).
@@ -226,9 +243,10 @@ const runMirrorUnsafe = async (message: SessionMirrorMessage, deps: MirrorDeps):
       if (message.authority === undefined) return fail('mirror_authority_missing');
     }
   }
-  const requested = await withdrawalRequested(tx, orgId, message.invitationId);
-  if (isDead(invitation.status, requested)) return fail('mirror_dead_invitation');
-  const withdrawn = requested || withdrawnAfterEndAt !== undefined;
+  const withdrawn =
+    (await withdrawalRequested(tx, orgId, message.invitationId)) ||
+    withdrawnAfterEndAt !== undefined;
+  if (isDead(invitation.status, withdrawn)) return fail('mirror_dead_invitation');
   if (invitation.session_id !== sessionId) return fail('mirror_session_mismatch');
   if (
     !(await consentExists(
@@ -284,12 +302,11 @@ const runMirrorUnsafe = async (message: SessionMirrorMessage, deps: MirrorDeps):
     }),
   );
   if (photo !== null) await insertMedia(tx, orgId, sessionId, photo);
-  await insertVoice(tx, orgId, sessionId, sessionItem, recordings);
+  await insertVoice(tx, orgId, sessionId, sessionItem, recordings, deps.log);
   await insertNotes(tx, orgId, sessionId, message);
+  await insertReport(tx, orgId, sessionId);
   if (withdrawn) {
     await recordWithdrawal(tx, orgId, message.invitationId, withdrawnAfterEndAt ?? null);
-  } else {
-    await insertReport(tx, orgId, sessionId);
   }
   // After the sessions row exists (L-35: the invitations guard requires it for `submitted`).
   if (!isClosed(invitation.status)) await submitInvitation(tx, orgId, message.invitationId);

@@ -43,6 +43,14 @@ export const SUSPENDED_AT = atV3(900_000);
 export const WITHDRAWN_AT = atV3(1_000_000);
 const WEBM = 'audio/webm;codecs=opus';
 
+export const PHOTO_KEY_V3 = `media/${V3.org}/${V3.session}/start_photo.jpg`;
+/** The start photo as the edge reports it; `patch` breaks it. */
+export const photoV3 = (patch: { key?: string; sha256?: string; bytes?: number } = {}) => ({
+  ...{ key: PHOTO_KEY_V3, sha256: '9'.repeat(64), bytes: 2048 },
+  ...{ mime: 'image/jpeg' as const, blurredOnDevice: true as const },
+  ...patch,
+});
+
 /** The R2 key of a voice attempt of this world, by its place in the draw (W0-20). */
 export const voiceKey = (drawPosition: number, attempt: number): string =>
   voiceObjectKey(

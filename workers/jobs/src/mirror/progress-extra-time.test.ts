@@ -80,6 +80,18 @@ describe('progress and final mirrors with extra time (AT-M3b-41)', () => {
 });
 
 describe('the device summary and the accommodation flag (B-36, B-7)', () => {
+  it('a later message fills every one of them when the first had none (D3-DB-3)', async () => {
+    const w = await sessionWorldV3();
+    const { accommodationApplied, device, ...bare } = progressV3(w, 'start');
+    void [accommodationApplied, device];
+    await progress(w, bare);
+    await progress(w, progressV3(w, 'section', { mirrorSeq: 2, accommodationApplied: true }));
+    expect(session(w)).toMatchObject({
+      ...{ accommodation_applied: true, device_policy: 'dev-v1', device_tier: 2 },
+      ...{ input_method: 'keyboard', monitoring_level: 'standard' },
+    });
+  });
+
   it('stores the policy, the tier, the input method and the level the tier sets', async () => {
     const w = await sessionWorldV3();
     await progress(w, progressV3(w, 'start', { accommodationApplied: true }));

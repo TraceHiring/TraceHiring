@@ -1,8 +1,8 @@
 // AT-M3b-23, AT-M3b-36 jobs half (specs/m3b-candidate-experience.md §3.6, W0-10, W0-24; pre-flight §4): a withdrawal reaches
 // the database whichever part was down when it came, and nothing is scored after it. The session row always goes in before
 // the request (the database derives the stage from it) and the request before the consent. The real statements against the
-// real guards: db-test/m3b-withdrawal.db.test.ts.
-import { createLogger } from '@trace/shared/log';
+// real guards: db-test/m3b-mirror.db.test.ts.
+import { createLogger, type Logger } from '@trace/shared/log';
 import { MockLlmGrader, type LlmGrader } from '@trace/vendors';
 import { describe, expect, it } from 'vitest';
 import { processBatch } from '../queue/consumer.js';
@@ -11,13 +11,16 @@ import { fakeTx, inTx, mirrorHandlers, table } from './fake-db.test-helpers.js';
 import { runMirror } from './handler.js';
 import { createStages } from './pipeline.js';
 import { runProgress } from './progress.js';
+import { V2, sessionWorldV2 } from './world-v2.test-helpers.js';
 import { runWithdrawn } from './withdrawn.js';
-import { ALL_HANDLERS } from './world.test-helpers.js';
+import { ALL_HANDLERS, authority, outage } from './world.test-helpers.js';
 import {
+  PHOTO_KEY_V3,
   SUSPENDED_AT,
   V3,
   WITHDRAWN_AT,
   atV3,
+  photoV3,
   progressV3,
   sessionWorldV3,
   withdrawnV3,
@@ -29,8 +32,8 @@ const progress = (w: SessionWorldV3, m: ReturnType<typeof progressV3>) =>
   inTx(w.db, m.orgId, mirrorHandlers, (tx) => runProgress(m, { tx }));
 const final = (w: SessionWorldV3, m = w.message) =>
   inTx(w.db, m.orgId, mirrorHandlers, (tx) => runMirror(m, { tx, evidence: w.evidence }));
-const withdrawn = (w: SessionWorldV3, m = withdrawnV3(w)) =>
-  inTx(w.db, m.orgId, mirrorHandlers, (tx) => runWithdrawn(m, { tx }));
+const withdrawn = (w: SessionWorldV3, m = withdrawnV3(w), log?: Logger) =>
+  inTx(w.db, m.orgId, mirrorHandlers, (tx) => runWithdrawn(m, { tx, log }));
 
 const stateOf = (w: SessionWorldV3) => ({
   session: table(w.db, 'sessions').map((s) => s['state']),
@@ -39,14 +42,14 @@ const stateOf = (w: SessionWorldV3) => ({
   consents: table(w.db, 'consents').map((c) => c['event']),
 });
 const RESULTS = ['scores', 'quality_cards', 'grader_runs', 'results', 'integrity_cards', 'flags'];
-const expectNoResult = (w: SessionWorldV3) => {
+const expectNoResult = (w: Pick<SessionWorldV3, 'db'>) => {
   for (const t of [...RESULTS, 'signals', 'timeline']) {
     expect([t, table(w.db, t).length]).toEqual([t, 0]);
   }
 };
 
 /** The whole consumer over the fake, with a grader that counts its calls. */
-const consume = async (w: SessionWorldV3, body: unknown) => {
+const consume = async (w: Pick<SessionWorldV3, 'db' | 'evidence'>, body: unknown) => {
   let graded = 0;
   const mock = new MockLlmGrader();
   const grader: LlmGrader = {
@@ -161,19 +164,100 @@ describe('withdrawn during the test: the session_withdrawn message (AT-M3b-23)',
     ]);
   });
 
-  it('keeps the start photo under its canonical key only', async () => {
-    const photo = (key: string) => ({
-      ...{ key, sha256: '9'.repeat(64), bytes: 2048 },
-      ...{ mime: 'image/jpeg' as const, blurredOnDevice: true as const },
-    });
-    const key = `media/${V3.org}/${V3.session}/start_photo.jpg`;
+  it('keeps the start photo under its canonical key', async () => {
     const w = await sessionWorldV3();
-    await withdrawn(w, withdrawnV3(w, { photo: photo(key), photoSkippedReason: null, voice: [] }));
-    expect(table(w.db, 'media_objects')).toEqual([expect.objectContaining({ r2_key: key })]);
-    const other = await sessionWorldV3();
-    const m = withdrawnV3(other, { photo: photo(`${key}.other`), photoSkippedReason: null });
-    await withdrawn(other, { ...m, voice: [] });
-    expect(table(other.db, 'media_objects')).toHaveLength(0);
+    await withdrawn(w, withdrawnV3(w, { photo: photoV3(), photoSkippedReason: null, voice: [] }));
+    expect(table(w.db, 'media_objects')).toEqual([
+      expect.objectContaining({ kind: 'start_photo', r2_key: PHOTO_KEY_V3, bytes: 2048 }),
+    ]);
+  });
+
+  it.each([
+    ['another key', { key: `${PHOTO_KEY_V3}.other` }],
+    ['a hash that is none', { sha256: 'not-a-hash' }],
+    ['no byte', { bytes: 0 }],
+    ['more bytes than a photo may have', { bytes: 1_500_001 }],
+  ])('a photo with %s costs its own row, never the withdrawal (D3-DB-2)', async (_label, patch) => {
+    const w = await sessionWorldV3();
+    const lines: string[] = [];
+    const log = createLogger({ service: 'jobs', version: 'dev', sink: (l) => lines.push(l) });
+    const m = withdrawnV3(w, { photo: photoV3(patch), photoSkippedReason: null, voice: [] });
+    await withdrawn(w, m, log);
+    expect(stateOf(w)).toMatchObject({
+      session: ['withdrawn'],
+      consents: ['granted', 'withdrawn'],
+    });
+    expect(table(w.db, 'media_objects')).toHaveLength(0);
+    expect(lines.map((l) => JSON.parse(l) as object)).toEqual([
+      {
+        ...{ ts: expect.any(String), level: 'warn', service: 'jobs', version: 'dev' },
+        ...{ event: 'mirror.photo_not_stored', orgId: V3.org, data: { sessionId: V3.session } },
+      },
+    ]);
+  });
+
+  it('stores what the session leaves behind: outages, notes and the columns every message brings (D3-DB-3)', async () => {
+    const w = await sessionWorldV3();
+    await withdrawn(
+      w,
+      withdrawnV3(w, {
+        accommodationApplied: true,
+        authority: authority({ outageCount: 1, outages: [outage(60_000, 300_000)] }),
+        diary: [{ seq: 3, kind: 'stepped_away', occurredAt: atV3(200_000) }],
+        nudges: [
+          { nudgeNo: 1, key: 'fullscreen_exit', shownAt: atV3(100_000), endedAt: atV3(110_000) },
+        ],
+      }),
+    );
+    expect(table(w.db, 'session_disconnects')).toEqual([
+      expect.objectContaining({ seq: 1, seconds: 240, credited: true }),
+    ]);
+    expect(table(w.db, 'diary_entries')).toEqual([
+      expect.objectContaining({ seq: 3, kind: 'stepped_away' }),
+    ]);
+    expect(table(w.db, 'nudges')).toEqual([
+      expect.objectContaining({ nudge_no: 1, corrected_at: atV3(110_000) }),
+    ]);
+    expect(table(w.db, 'sessions')[0]).toMatchObject({
+      ...{ accommodation_applied: true, device_policy: 'dev-v1', device_tier: 2 },
+      ...{ input_method: 'keyboard', monitoring_level: 'standard', outage_count: 1 },
+    });
+  });
+
+  const refused: [string, (w: SessionWorldV3) => void, string][] = [
+    [
+      "a session that is not the invitation's",
+      (w) => void (table(w.db, 'invitations')[0]!['session_id'] = V3.stream),
+      'mirror_session_mismatch',
+    ],
+    [
+      'a consent that is not there',
+      (w) => void (table(w.db, 'consents').length = 0),
+      'mirror_consent_missing',
+    ],
+    [
+      'a candidate who never said they are an adult (rule 9)',
+      (w) => void (table(w.db, 'invitations')[0]!['adult_self_declared'] = null),
+      'mirror_not_adult',
+    ],
+    [
+      'a candidate whose inviter said they are not (rule 9)',
+      (w) => void (table(w.db, 'invitations')[0]!['adult_confirmed_by_inviter'] = false),
+      'mirror_not_adult',
+    ],
+    [
+      'a pool section the version does not have (layout)',
+      (w) => void (table(w.db, 'sections')[1]!['draw_count'] = null),
+      'mirror_bad_draws',
+    ],
+  ];
+  it.each(refused)('refuses %s and writes nothing (D3-SEC-4)', async (_label, breakIt, code) => {
+    const w = await sessionWorldV3();
+    breakIt(w);
+    const before = structuredClone(w.db.tables);
+    await expect(withdrawn(w)).rejects.toThrow(new RegExp(`^${code}$`));
+    expect(w.db.tables['sessions'] ?? []).toEqual(before['sessions'] ?? []);
+    expect(table(w.db, 'withdrawal_requests')).toHaveLength(0);
   });
 
   it.each([
@@ -226,13 +310,15 @@ describe('withdrawn after the end: the final mirror carries it (AT-M3b-36)', () 
     expectNoResult(w);
   });
 
-  it('copies no answer and makes no report once a withdrawal stands, and does not need final.json', async () => {
+  it('copies no answer once a withdrawal stands and does not need final.json; the report row is there (W1-12)', async () => {
     const w = await sessionWorldV3({ patch: { withdrawnAfterEndAt: atV3(1_850_000) } });
     w.evidence.objects.delete(w.message.evidence.finalKey);
     await final(w);
     expect(stateOf(w)).toMatchObject({ session: ['submitted'] });
     expect(table(w.db, 'responses')).toHaveLength(0);
-    expect(table(w.db, 'reports')).toHaveLength(0);
+    expect(table(w.db, 'reports')).toEqual([
+      expect.objectContaining({ quality_card_id: null, integrity_card_id: null }),
+    ]);
     // The recordings are still listed: they exist until the deletion runs.
     expect(table(w.db, 'media_objects')).toHaveLength(2);
   });
@@ -247,6 +333,115 @@ describe('withdrawn after the end: the final mirror carries it (AT-M3b-36)', () 
       consents: ['granted', 'withdrawn'],
     });
   });
+
+  it('the rows do not depend on which came first, the final or the withdrawal (W1-12)', async () => {
+    const rows = (w: SessionWorldV3) =>
+      ['sessions', 'session_items', 'media_objects', 'reports'].map((t) => table(w.db, t).length);
+    const first = await sessionWorldV3();
+    await final(first);
+    await final(first, { ...first.message, withdrawnAfterEndAt: atV3(1_850_000) });
+    const second = await sessionWorldV3({ patch: { withdrawnAfterEndAt: atV3(1_850_000) } });
+    await final(second);
+    expect(rows(second)).toEqual(rows(first));
+    expect(stateOf(second)).toEqual(stateOf(first));
+  });
+
+  it('a withdrawal that is earlier than the submit is a malformed message', async () => {
+    const w = await sessionWorldV3({ patch: { withdrawnAfterEndAt: atV3(1_799_999) } });
+    await expect(final(w)).rejects.toThrow(/^mirror_bad_message$/);
+    expect(table(w.db, 'sessions')).toHaveLength(0);
+    const same = await sessionWorldV3({ patch: { withdrawnAfterEndAt: atV3(1_800_000) } });
+    await final(same);
+    expect(stateOf(same)).toMatchObject({ requests: [['after_end', atV3(1_800_000)]] });
+  });
+
+  it('a written answer: graded without a withdrawal, never with one (D3-SPEC-1)', async () => {
+    const open = await sessionWorldV2({ writtenEntered: true });
+    expect(await consume(open, open.message)).toMatchObject({ graded: 1, acked: 1 });
+    expect(table(open.db, 'quality_cards')).toHaveLength(1);
+    const w = await sessionWorldV2({
+      writtenEntered: true,
+      patch: (m) => ({ ...m, withdrawnAfterEndAt: atV3(1_850_000) }),
+    });
+    const done = await consume(w, w.message);
+    expect(done).toMatchObject({ stages: ['mirror', 'quality', 'integrity'], graded: 0, acked: 1 });
+    expect(table(w.db, 'sessions')[0]).toMatchObject({ id: V2.session, state: 'submitted' });
+    expectNoResult(w);
+  });
+
+  describe('a second final only ever records the withdrawal of its own candidate (rule 5, D3-SEC-1)', () => {
+    const OTHER = { invitation: V3.v4, session: V3.stream, consent: V3.m1 };
+    /** A mirrored session, and a second candidate of the same org whose own test is running. */
+    const two = async () => {
+      const w = await sessionWorldV3();
+      await final(w);
+      table(w.db, 'invitations').push({
+        ...table(w.db, 'invitations')[0],
+        ...{ id: OTHER.invitation, session_id: OTHER.session, status: 'started' },
+      });
+      table(w.db, 'consents').push({
+        ...table(w.db, 'consents')[0],
+        ...{ id: OTHER.consent, invitation_id: OTHER.invitation },
+      });
+      return w;
+    };
+    const again = (w: SessionWorldV3) => ({
+      ...w.message,
+      withdrawnAfterEndAt: atV3(1_850_000),
+    });
+    const refuse = async (w: SessionWorldV3, m: ReturnType<typeof again>) => {
+      await expect(final(w, m)).rejects.toThrow(/^mirror_session_mismatch$/);
+      expect(table(w.db, 'withdrawal_requests')).toHaveLength(0);
+      expect(table(w.db, 'consents').some((c) => c['event'] === 'withdrawn')).toBe(false);
+    };
+
+    it('refuses one that names another candidate, whose request it would have been', async () => {
+      const w = await two();
+      await refuse(w, { ...again(w), invitationId: OTHER.invitation });
+    });
+
+    it('also when that invitation holds the same session id: the stored row says whose it is', async () => {
+      const w = await two();
+      table(w.db, 'invitations')[1]!['session_id'] = V3.session;
+      await refuse(w, { ...again(w), invitationId: OTHER.invitation });
+    });
+
+    it('also when the invitation moved on to another session, or the pins differ', async () => {
+      const w = await two();
+      await refuse(w, { ...again(w), receiptRef: 'ABCD2345' });
+      table(w.db, 'invitations')[0]!['session_id'] = OTHER.session;
+      await refuse(w, again(w));
+    });
+
+    it('its own is recorded', async () => {
+      const w = await two();
+      await final(w, again(w));
+      expect(table(w.db, 'withdrawal_requests')).toEqual([
+        expect.objectContaining({ invitation_id: V3.invitation, stage: 'after_end' }),
+      ]);
+    });
+  });
+
+  it.each(['expired', 'revoked'])(
+    'an invitation that is %s without a request: the final brings the withdrawal itself (W1-11)',
+    async (invitationStatus) => {
+      const w = await sessionWorldV3({
+        invitationStatus,
+        patch: { withdrawnAfterEndAt: atV3(1_850_000) },
+      });
+      expect(await consume(w, w.message)).toMatchObject({ graded: 0, acked: 1, retried: 0 });
+      const stored = {
+        session: ['submitted'],
+        invitation: invitationStatus,
+        requests: [['after_end', atV3(1_850_000)]],
+        consents: ['granted', 'withdrawn'],
+      };
+      expect(stateOf(w)).toEqual(stored);
+      expect(await consume(w, w.message)).toMatchObject({ graded: 0, acked: 1, retried: 0 });
+      expect(stateOf(w)).toEqual(stored);
+      expectNoResult(w);
+    },
+  );
 
   it.each(['expired', 'revoked', 'withdrawn'])(
     'an ended session of an invitation that is %s and has a request is stored, its status left alone',

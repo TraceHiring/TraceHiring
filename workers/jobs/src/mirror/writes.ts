@@ -30,8 +30,10 @@ import type {
 import { monitoringLevelV1 } from '@trace/shared/device-policy';
 import type { DiaryMirror, NudgeMirror } from '@trace/shared/contracts/m3b';
 import type { SqlTx } from '@trace/shared/jobs';
+import type { Logger } from '@trace/shared/log';
 import type { z } from 'zod';
 import type { SessionItemInsert } from './draws.js';
+import { photoStorable } from './evidence.js';
 import type { VoiceMedia } from './voice.js';
 import type { LayoutItem, LayoutSection } from '../quality/layout.js';
 
@@ -153,6 +155,11 @@ export const SQL = {
     "duration_ms, complete) select $1::uuid, $2::uuid, 'voice_answer_audio', x.session_item_id, x.r2_key, x.sha256, " +
     'x.bytes, x.mime, x.duration_ms, x.complete from jsonb_to_recordset($3::text::jsonb) as x(session_item_id uuid, ' +
     'r2_key text, sha256 text, bytes int, mime text, duration_ms int, complete boolean) on conflict do nothing',
+  // Of the recordings just inserted or found: how many are stored with another hash or size (D3-DB-4).
+  voiceDiffers:
+    'select count(*)::int as n from jsonb_to_recordset($3::text::jsonb) as x(session_item_id uuid, sha256 text, ' +
+    'bytes int) join public.media_objects as m on m.org_id = $1::uuid and m.session_id = $2::uuid ' +
+    'and m.session_item_id = x.session_item_id where m.sha256 <> x.sha256 or m.bytes <> x.bytes',
   insertDiary:
     'insert into public.diary_entries (org_id, session_id, seq, kind, occurred_at) ' +
     'select $1::uuid, $2::uuid, x.seq, x.kind, x.occurred_at from jsonb_to_recordset($3::text::jsonb) ' +
@@ -670,13 +677,33 @@ export const insertMedia = async (
   await tx.query(SQL.insertMedia, [orgId, sessionId, photo.key, photo.sha256, photo.bytes]);
 };
 
-/** The recordings as media rows (voice.ts voiceMedia), each on the session item it answers. */
+/**
+ * The start photo of a stage that reads no R2 (a suspension, a withdrawal): the row only says that a photo exists, for the
+ * candidate's own list and the deletion. One that no row can hold is left out and logged; what came with it is stored.
+ */
+export const insertReportedPhoto = async (
+  tx: SqlTx,
+  orgId: string,
+  sessionId: string,
+  photo: { key: string; sha256: string; bytes: number } | null | undefined,
+  log: Logger | undefined,
+): Promise<void> => {
+  if (photo === null || photo === undefined) return;
+  if (photoStorable(orgId, sessionId, photo)) await insertMedia(tx, orgId, sessionId, photo);
+  else log?.warn('mirror.photo_not_stored', { sessionId }, { orgId });
+};
+
+/**
+ * The recordings as media rows (voice.ts voiceMedia), each on the session item it answers. A row is kept as it was first
+ * stored; a later message that names another hash or size for it is logged, by ids only.
+ */
 export const insertVoice = async (
   tx: SqlTx,
   orgId: string,
   sessionId: string,
   sessionItem: ReadonlyMap<string, string>,
   recordings: readonly VoiceMedia[],
+  log: Logger | undefined,
 ): Promise<void> => {
   if (recordings.length === 0) return;
   const rows = recordings.map(({ itemVersionId, ...media }) => {
@@ -685,6 +712,12 @@ export const insertVoice = async (
     return { session_item_id: id, ...media };
   });
   await tx.query(SQL.insertVoice, [orgId, sessionId, JSON.stringify(rows)]);
+  const [differs] = await tx.query<{ n: number }>(SQL.voiceDiffers, [
+    orgId,
+    sessionId,
+    JSON.stringify(rows),
+  ]);
+  if (differs?.n !== 0) log?.warn('mirror.recording_differs', { sessionId }, { orgId });
 };
 
 /** Diary entries (B-24) and nudges (B-26): the candidate's notes and our reminders, never a flag or a result input. */

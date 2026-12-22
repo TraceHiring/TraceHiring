@@ -42,6 +42,18 @@ const guard = (reason: string): never => {
 
 const FINAL = ['submitted', 'auto_submitted'];
 const ENDED = [...FINAL, 'suspended_awaiting_reschedule', 'withdrawn'];
+const CLOSED = ['expired', 'revoked', 'withdrawn'];
+/** sessions_closed_need_request, the deferred constraint trigger of m3b_late_withdrawal. */
+const commitChecks = (db: FakeDb): void => {
+  for (const s of table(db, 'sessions')) {
+    const i = table(db, 'invitations').find((r) => r['id'] === s['invitation_id']);
+    if (
+      ['expired', 'revoked'].includes(String(i?.['status'])) &&
+      requestOf(db, s['org_id'], s['invitation_id']) === undefined
+    )
+      guard('no session for a closed invitation without a withdrawal');
+  }
+};
 const M3B_COLUMNS = [
   'accommodation_applied',
   'device_policy',
@@ -230,9 +242,11 @@ export const mirrorHandlers: Record<string, Handler> = {
     if (invitation === undefined) guard('invitation not found');
     const status = String(invitation?.['status']);
     const withdrew = ENDED.includes(String(state)) && requestOf(db, org, inv) !== undefined;
+    // m3b_late_withdrawal: an ended session of an expired or revoked invitation is checked at the commit (commitChecks).
+    const late = ['expired', 'revoked'].includes(status) && ENDED.includes(String(state));
     if (
       status === 'blocked_age' ||
-      (['expired', 'revoked', 'withdrawn'].includes(status) && state !== 'withdrawn' && !withdrew)
+      (CLOSED.includes(status) && state !== 'withdrawn' && !withdrew && !late)
     )
       guard('dead invitation');
     const extra = Number(p[28] ?? 0);
@@ -499,6 +513,8 @@ export const mirrorHandlers: Record<string, Handler> = {
   },
   [SQL.insertMedia]: (db, [org, s, key, sha, bytes]) => {
     if (key !== `media/${String(org)}/${String(s)}/start_photo.jpg`) guard('media key');
+    if (!/^[0-9a-f]{64}$/.test(String(sha)) || !(Number(bytes) >= 1 && Number(bytes) <= 1_500_000))
+      throw pgError('23514', 'media_objects check');
     insertUnique(
       db,
       'media_objects',
@@ -541,6 +557,14 @@ export const mirrorHandlers: Record<string, Handler> = {
       );
     }
     return [];
+  },
+  [SQL.voiceDiffers]: (db, [org, s, rows]) => {
+    const stored = visible(db, 'media_objects', org).filter((r) => r['session_id'] === s);
+    const differs = (JSON.parse(String(rows)) as Row[]).filter((x) => {
+      const m = stored.find((r) => r['session_item_id'] === x['session_item_id']);
+      return m !== undefined && (m['sha256'] !== x['sha256'] || m['bytes'] !== x['bytes']);
+    });
+    return [{ n: differs.length }];
   },
   [SQL.insertDiary]: (db, [org, s, rows]) => {
     for (const x of JSON.parse(String(rows)) as Row[]) {
@@ -674,6 +698,7 @@ export const inTx = async <T>(
 ): Promise<T> => {
   const work: FakeDb = { tables: structuredClone(db.tables), jobOrg: org, seq: db.seq };
   const out = await fn(fakeTx(work, handlers));
+  commitChecks(work);
   db.tables = work.tables;
   db.seq = work.seq;
   return out;

@@ -14,8 +14,12 @@ export interface CandidateStart {
   renderedSha256: string;
   /** The DO's start time; null stops at `otp_verified` with the session id minted. */
   startedAt: string | null;
-  /** M3b: asks for this much extra time at the rules step; the org's policy approves it at once up to 25 percent. */
+  /**
+   * M3b: asks for this much extra time at the rules step. The org's policy approves up to 25 percent at once; for more,
+   * `approver` (a member who may decide) says yes.
+   */
   extraTimePct?: number;
+  approver?: string;
 }
 
 /**
@@ -44,6 +48,21 @@ export const asCandidate = async (
   });
 };
 
+/** A member approves the pending request of an invitation, as PostgREST runs it for the recruiter app. */
+const approveExtraTime = async (h: Harness, invitation: string, member: string): Promise<void> => {
+  await h.admin.begin(async (t) => {
+    await t.unsafe("select set_config('request.jwt.claims', $1, true)", [
+      JSON.stringify({ sub: member, role: 'authenticated', aal: 'aal2' }),
+    ]);
+    await t.unsafe('set local role authenticated');
+    const rows = await t.unsafe(
+      "update public.extra_time_requests set status = 'approved' where invitation_id = $1::uuid returning id",
+      [invitation],
+    );
+    if (rows.length !== 1) throw new Error('db-test: the request was not approved');
+  });
+};
+
 /** Brings a `created` invitation to `started` on the real roles; returns the session id the consent minted. */
 export const startAsCandidate = async (h: Harness, s: CandidateStart): Promise<string> => {
   await h.stage('trace_api', s.org, async (tx) => {
@@ -69,10 +88,11 @@ export const startAsCandidate = async (h: Harness, s: CandidateStart): Promise<s
     await asCandidate(h, s.invitation, async (tx) => {
       await tx.query(
         'insert into public.extra_time_requests (org_id, invitation_id, requested_pct, choice) ' +
-          "values ($1::uuid, $2::uuid, $3::int, 'auto')",
-        [s.org, s.invitation, extraTimePct],
+          'values ($1::uuid, $2::uuid, $3::int, $4)',
+        [s.org, s.invitation, extraTimePct, extraTimePct > 25 ? 'ask' : 'auto'],
       );
     });
+    if (s.approver !== undefined) await approveExtraTime(h, s.invitation, s.approver);
   }
   const rows = await h.admin.unsafe<{ session: string | null }[]>(
     'select session_id::text as session from public.invitations where id = $1::uuid',

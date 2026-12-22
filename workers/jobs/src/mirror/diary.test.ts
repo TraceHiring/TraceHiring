@@ -8,7 +8,7 @@ import { createLogger } from '@trace/shared/log';
 import { inTx, mirrorHandlers, table } from './fake-db.test-helpers.js';
 import { runMirror } from './handler.js';
 import { createStages } from './pipeline.js';
-import { ALL_HANDLERS } from './world.test-helpers.js';
+import { ALL_HANDLERS, sessionWorld } from './world.test-helpers.js';
 import { V3, atV3, sessionWorldV3, type SessionWorldV3 } from './world-v3.test-helpers.js';
 
 const final = (w: SessionWorldV3, m = w.message) =>
@@ -52,11 +52,27 @@ describe('diary entries and nudges (AT-M3b-17)', () => {
       }),
       expect.objectContaining({ nudge_no: 2, corrected_at: null }),
     ]);
+    const before = structuredClone(rows());
     await final(w);
-    // Also when the first delivery's key was lost: the rows are there and stay as they are.
+    expect(rows()).toEqual(before);
+  });
+
+  it('also when the key of the first delivery was lost: the rows themselves are the memory (D3-SPEC-2)', async () => {
+    // Package 1: its rows can all be offered again (a full voice draw is refused by its guard first).
+    const w = await sessionWorld();
+    const m = { ...w.message, ...NOTES };
+    const deliver = () =>
+      inTx(w.db, m.orgId, mirrorHandlers, (tx) => runMirror(m, { tx, evidence: w.evidence }));
+    await deliver();
+    const { idempotency_keys: keys, ...before } = structuredClone(w.db.tables);
+    expect(keys).toHaveLength(1);
+    expect(before['diary_entries']).toHaveLength(2);
+    expect(before['nudges']).toHaveLength(2);
     table(w.db, 'idempotency_keys').length = 0;
-    expect(rows().diary).toHaveLength(2);
-    expect(rows().nudges).toHaveLength(2);
+    await deliver();
+    const { idempotency_keys: again, ...after } = w.db.tables;
+    expect(again).toHaveLength(1); // the second delivery ran to its end
+    expect(after).toEqual(before);
   });
 
   it('a nudge that ends before it was shown is a malformed message, refused before any write', async () => {
