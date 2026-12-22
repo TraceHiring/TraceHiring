@@ -57,8 +57,14 @@ const DEV_LOOPBACK_ORIGIN = /^http:\/\/(?:localhost|127\.0\.0\.1):[0-9]{1,5}$/;
  * value (a path, a query, credentials, upper case, a trailing slash), http on any other host, and loopback http in
  * staging, production or a missing or unknown TRACE_ENV.
  */
-export const candidateOriginOf = (env: Env): string | null => {
-  const value = (env as unknown as { CANDIDATE_APP_ORIGIN?: unknown }).CANDIDATE_APP_ORIGIN;
+export const candidateOriginOf = (env: Env): string | null =>
+  appOriginOf(env, (env as unknown as { CANDIDATE_APP_ORIGIN?: unknown }).CANDIDATE_APP_ORIGIN);
+
+/** RECRUITER_APP_ORIGIN by the same rule (M3b §3.5): the extra-time reminder links to the recruiter app. */
+export const recruiterOriginOf = (env: Env): string | null =>
+  appOriginOf(env, (env as unknown as { RECRUITER_APP_ORIGIN?: unknown }).RECRUITER_APP_ORIGIN);
+
+const appOriginOf = (env: Env, value: unknown): string | null => {
   if (typeof value !== 'string' || value.length > 253) return null;
   if (HTTPS_ORIGIN.test(value)) return value;
   if (env.TRACE_ENV === 'dev' && DEV_LOOPBACK_ORIGIN.test(value)) {
@@ -133,6 +139,12 @@ export const messagingFor = (
   ctx: ExecutionContext,
   db: MessagingDb,
   log: Logger,
+): RoutedMessagingV2 | null => messagingWith(env, () => loadSimOptionsFor(env, ctx, db, log));
+
+/** The same for a caller with its own load-sim options (the extra-time job has no message rows and no ctx). */
+export const messagingWith = (
+  env: Env,
+  loadSim: () => LoadSimOptions,
 ): RoutedMessagingV2 | null => {
   const provider = env.MESSAGING_EMAIL_PROVIDER;
   if (provider === undefined || provider === '' || provider === 'outbox') return null;
@@ -143,7 +155,7 @@ export const messagingFor = (
       smsEnabled: parseMessagingFlag(env.MESSAGING_SMS_ENABLED),
       whatsappEnabled: parseMessagingFlag(env.MESSAGING_WHATSAPP_ENABLED),
     };
-    if (provider === 'loadsim') options.loadSim = loadSimOptionsFor(env, ctx, db, log);
+    if (provider === 'loadsim') options.loadSim = loadSim();
     if (provider === 'ses') {
       const configurationSetName = nonEmpty(env.SES_CONFIGURATION_SET);
       const testRecipientHmacKey = nonEmpty(env.SES_TEST_RECIPIENT_HMAC_KEY);

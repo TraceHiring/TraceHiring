@@ -99,12 +99,13 @@ export const formatIst = (epochMs: number): string => {
 };
 
 /** One line: control, line-separator and paragraph-separator characters become spaces; then trimmed. */
-const oneLine = (value: string): string => value.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ').trim();
+export const oneLine = (value: string): string =>
+  value.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ').trim();
 
 /** The first word of a (one-line) name. */
 export const firstNameOf = (fullName: string): string => oneLine(fullName).split(/\s+/u)[0] ?? '';
 
-const escapeHtml = (s: string): string =>
+export const escapeHtml = (s: string): string =>
   s
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -158,6 +159,12 @@ const valuesOf = (f: RenderFacts): Record<Variable, string> => {
   };
 };
 
+/** The fixed HTML skeleton of every email; `inner` is escaped already. */
+export const emailHtml = (lang: string, title: string, inner: string): string =>
+  `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title></head>` +
+  '<body style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#1a1a1a">' +
+  `${inner}</body></html>`;
+
 const cut = (s: string, max: number): string => {
   const chars = [...s];
   return chars.length <= max ? s : `${chars.slice(0, max - 1).join('')}…`;
@@ -191,9 +198,5 @@ export const renderMessage = (template: RenderTemplate, facts: RenderFacts): Ren
     .map((p) => `<p>${p.replace(/\n/g, '<br>')}</p>`)
     .join('');
   const lang = /^[a-z]{2}$/.test(template.language) ? template.language : 'en';
-  const bodyHtml =
-    `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><title>${escapeHtml(subject)}</title></head>` +
-    '<body style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#1a1a1a">' +
-    `${inner}</body></html>`;
-  return { subject, bodyText, bodyHtml };
+  return { subject, bodyText, bodyHtml: emailHtml(lang, subject, inner) };
 };
