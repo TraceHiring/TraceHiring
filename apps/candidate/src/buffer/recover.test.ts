@@ -11,6 +11,7 @@ import { spliceOf } from '../test/splice';
 import { createFakeEdge, nonceOf, type FakeEdge } from './fake-edge.test-helpers';
 import { recover } from './recover';
 import { openBuffer } from './session-buffer';
+import { afterMs, never, slowFactory } from './slow-store.test-helpers';
 import type { Attached, Recovered, SessionBuffer, StreamTail } from './types';
 
 const MIN = 60_000;
@@ -730,6 +731,118 @@ describe('a suspended session', () => {
     // Nor does a page loaded afterwards, whose answer carries no key any more.
     expect((await settle(new Page(edge).recover())).kind).toBe('suspended');
     expect(routes(edge)).not.toContain('bufferKey');
+  });
+});
+
+describe('a store that is slow or failing (W2-16.1)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+  /** A page that typed two edits and died; the edge has none of them. */
+  const typedAndDied = async (edge: FakeEdge): Promise<Page> => {
+    const page = await firstPage(edge);
+    page.type('older');
+    page.choose('a');
+    await page.kill();
+    return page;
+  };
+
+  it('opens after 8 s: recovery waits, and nobody types before the tail is carried', async () => {
+    const edge = createFakeEdge();
+    await typedAndDied(edge);
+    vi.stubGlobal('indexedDB', slowFactory(indexedDB, afterMs(8_000)));
+    const page = new Page(edge);
+    const began = performance.now();
+    page.open(await settle(page.recover()));
+    expect([page.text, page.choice]).toEqual(['older', 'a']);
+    expect(performance.now() - began).toBeGreaterThanOrEqual(8_000);
+  });
+
+  it('never opens: typing starts after 10 s; the next recovery carries it, never into newer text', async () => {
+    const edge = createFakeEdge();
+    const old = await typedAndDied(edge);
+    const real = indexedDB;
+    vi.stubGlobal('indexedDB', slowFactory(real, never));
+    const page = new Page(edge);
+    const began = performance.now();
+    page.open(await settle(page.recover()));
+    const waited = performance.now() - began;
+    expect(waited).toBeGreaterThanOrEqual(9_000);
+    expect(waited).toBeLessThanOrEqual(10_100);
+    expect(page.text).toBe('');
+    page.type('NEW');
+    page.type('NEWER');
+    expect(await page.send()).toBe('ok');
+
+    vi.stubGlobal('indexedDB', real);
+    const next = new Page(edge);
+    const got = await settle(next.recover());
+    expect(streamsOf(edge)).toEqual([old.streamId]);
+    // Its text was typed over; the choice nobody made again is still good.
+    expect(got).toMatchObject({ kind: 'live', refused: 1 });
+    next.open(got);
+    expect([next.text, next.choice]).toEqual(['NEWER', 'a']);
+  });
+
+  it('found late beside a newer tail that never reached the edge: the newer one goes first', async () => {
+    const edge = createFakeEdge();
+    const old = await typedAndDied(edge);
+    const real = indexedDB;
+    vi.stubGlobal('indexedDB', slowFactory(real, never));
+    const page = new Page(edge);
+    page.open(await settle(page.recover()));
+    page.type('NEWER');
+    vi.stubGlobal('indexedDB', real);
+    const next = new Page(edge);
+    const memory = [{ streamId: page.streamId, events: page.events }];
+    const got = await settle(next.recover({ memory }));
+    expect(streamsOf(edge)).toEqual([page.streamId, old.streamId]);
+    expect(got).toMatchObject({ kind: 'live', refused: 1 });
+    expect([edge.text(), edge.choice()]).toEqual(['NEWER', 'a']);
+  });
+
+  it('reads that fail are tried again', async () => {
+    const edge = createFakeEdge();
+    await typedAndDied(edge);
+    const page = new Page(edge);
+    let fails = 3;
+    const buffer: SessionBuffer = {
+      ...page.buffer,
+      stored: () => (fails-- > 0 ? Promise.resolve(null) : page.buffer.stored()),
+    };
+    page.open(await settle(page.recover({ buffer: () => buffer })));
+    expect(page.text).toBe('older');
+  });
+
+  it('holds on a suspended session too', async () => {
+    const edge = createFakeEdge();
+    await typedAndDied(edge);
+    await pass(40 * MIN);
+    vi.stubGlobal('indexedDB', slowFactory(indexedDB, afterMs(8_000)));
+    expect((await settle(new Page(edge).recover())).kind).toBe('suspended');
+    expect(edge.text()).toBe('older');
+  });
+
+  it('does not wait at all when the session never had a confirmed key', async () => {
+    const edge = createFakeEdge();
+    vi.stubGlobal('indexedDB', slowFactory(indexedDB, never));
+    const page = new Page(edge);
+    const began = performance.now();
+    expect(await settle(page.recover())).toMatchObject({ kind: 'live' });
+    expect(performance.now() - began).toBeLessThanOrEqual(50);
+  });
+
+  it('stops waiting when the screen is gone', async () => {
+    const edge = createFakeEdge();
+    await typedAndDied(edge);
+    vi.stubGlobal('indexedDB', slowFactory(indexedDB, never));
+    let here = true;
+    const work = new Page(edge).recover({ mayRun: () => here });
+    await pass(4_000);
+    here = false;
+    const began = performance.now();
+    expect(await settle(work)).toEqual({ kind: 'end', why: 'network' });
+    expect(performance.now() - began).toBeLessThanOrEqual(2_100);
   });
 });
 

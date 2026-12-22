@@ -12,7 +12,7 @@ import type { ClientEvent, SessionAttachAnswer } from '@trace/shared/contracts/c
 import { isOffline, type ApiFailure } from '../api';
 import { offsetOf } from '../flow';
 import { log } from '../log';
-import type { Attached, Recover, Recovered, StreamTail } from './types';
+import type { Attached, Recover, Recovered, SessionBuffer, StreamTail } from './types';
 
 const CARRY = {
   /** At most 4 batches a second (the edge allows 5). */
@@ -23,6 +23,9 @@ const CARRY = {
   backoffMs: [1_000, 2_000, 4_000, 8_000, 10_000],
   /** A 429 without a Retry-After. */
   limitedMs: 10_000,
+  /** A store that cannot be read now may hold edits: this long, in all, is waited for it (W2-16.1). */
+  readMs: 10_000,
+  readAgainMs: { first: 250, most: 2_000 },
   /** Answers in a row that make no sense before this gives up and keeps everything. */
   maxOdd: 10,
 } as const;
@@ -36,6 +39,16 @@ const isSuspendedView = (view: AnyAttachView): view is SuspendedView =>
   view.state === 'suspended_awaiting_reschedule';
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+/** What `work` gives, or null after `ms`. */
+const within = async <T>(work: Promise<T>, ms: number): Promise<T | null> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), ms);
+  });
+  const first = await Promise.race([work, limit]);
+  clearTimeout(timer);
+  return first;
+};
 const encoder = new TextEncoder();
 const bytesOf = (value: unknown): number => encoder.encode(JSON.stringify(value)).length;
 
@@ -53,6 +66,25 @@ const merge = (stored: readonly StreamTail[], memory: readonly StreamTail[]): St
     else out.splice(at, 0, tail);
   }
   return out;
+};
+
+type Edit = Extract<ClientEvent, { kind: 'answer.text' | 'answer.choice' }>;
+const isEdit = (e: ClientEvent): e is Edit =>
+  e.kind === 'answer.text' || e.kind === 'answer.choice';
+
+/**
+ * The order to carry in: oldest first (W2-8), so every edit meets the text it was typed on. Two streams that both edit
+ * one item are the exception: the newer page went live without the older one's edits, which could not be read then, so
+ * its text goes first and the edge refuses the older edits of that item (W2-15).
+ */
+const inCarryOrder = (tails: readonly StreamTail[]): readonly StreamTail[] => {
+  const taken = new Set<number>();
+  for (const { events } of tails) {
+    const items = new Set(events.filter(isEdit).map((e) => e.item));
+    if ([...items].some((item) => taken.has(item))) return [...tails].reverse();
+    for (const item of items) taken.add(item);
+  }
+  return tails;
 };
 
 /** The first events of a tail that fit one request: at least one, at most `max`. */
@@ -208,6 +240,24 @@ export const recover: Recover = async (deps) => {
     }
   };
 
+  let readLeft: number = CARRY.readMs;
+  /**
+   * The stored streams, or null when they could not be read; those stay on the device for the next recovery. `again`:
+   * a null is tried again while the time for it lasts.
+   */
+  const read = async (buffer: SessionBuffer, again: boolean): Promise<StreamTail[] | null> => {
+    let pause: number = CARRY.readAgainMs.first;
+    while (readLeft > 0 && mayRun()) {
+      const began = performance.now();
+      const tails = await within(buffer.stored(), readLeft);
+      if (tails !== null || !again) return tails;
+      await wait(Math.min(pause, readLeft));
+      readLeft -= performance.now() - began;
+      pause = Math.min(pause * 2, CARRY.readAgainMs.most);
+    }
+    return null;
+  };
+
   let given = deps.attached;
   for (;;) {
     const here = given ?? (await attach());
@@ -224,7 +274,9 @@ export const recover: Recover = async (deps) => {
     // A suspended answer without a key: its window is over, or nothing was ever stored under one. Neither takes a new.
     if (!isSuspended || bufferKey !== undefined) buffer.useKey(bufferKey);
 
-    work = merge(await buffer.stored(), work)
+    // Without a key in the answer nothing was ever stored that can still be delivered.
+    const stored = await read(buffer, bufferKey !== undefined);
+    work = merge(stored ?? [], work)
       .map(left)
       .filter((tail) => tail.events.length > 0);
     if (!mayRun()) return STOPPED;
@@ -248,7 +300,7 @@ export const recover: Recover = async (deps) => {
       rest.events.length === 0 ? buffer.dropStream(rest.streamId) : buffer.sync(rest);
     // A stream is never carried onto itself: the next attach makes it an older one.
     const older = work.some((tail) => tail.streamId === active) ? [] : work;
-    for (const tail of older) {
+    for (const tail of inCarryOrder(older)) {
       const out = await carry(tail, active, drop, keep);
       if (out === 'next') continue;
       if (out === 'attach') break;

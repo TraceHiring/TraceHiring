@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiResult } from '../api';
 import { newRawKey } from './seal';
 import { BUFFER_CAP, deleteStaleStores, openBuffer } from './session-buffer';
+import { slowFactory } from './slow-store.test-helpers';
 import { STORE_NAME } from './store';
 import type { SessionBuffer, StreamTail } from './types';
 
@@ -542,8 +543,9 @@ describe('the key (A-12, W2-10, E25)', () => {
 });
 
 describe('a browser that refuses storage', () => {
-  const refusals: [string, () => unknown][] = [
-    ['has no IndexedDB', () => undefined],
+  // Nothing is stored where storage is refused; what never answers may hold something (W2-16.1).
+  const refusals: [string, () => unknown, StreamTail[] | null][] = [
+    ['has no IndexedDB', () => undefined, []],
     [
       'throws on open',
       () => ({
@@ -551,6 +553,7 @@ describe('a browser that refuses storage', () => {
           throw new Error('denied');
         },
       }),
+      [],
     ],
     [
       'fails the open',
@@ -561,24 +564,25 @@ describe('a browser that refuses storage', () => {
           return request;
         },
       }),
+      [],
     ],
-    ['never answers the open', () => ({ open: () => ({}) })],
+    ['never answers the open', () => ({ open: () => ({}) }), null],
   ];
-  it.each(refusals)('that %s: status off, no throw, typing goes on', async (_name, make) => {
+  it.each(refusals)('that %s: status off, no throw, typing goes on', async (_name, make, held) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     vi.stubGlobal('indexedDB', make());
     try {
       const buffer = open();
       buffer.useKey(newRawKey());
       const synced = buffer.sync({ streamId: S1, events: run(1, 2) });
-      let stored: StreamTail[] | undefined;
+      let stored: StreamTail[] | null | undefined;
       void buffer.stored().then((tails) => (stored = tails));
       for (let k = 0; k < 40 && stored === undefined; k += 1) {
         await vi.advanceTimersByTimeAsync(250);
         await tick();
       }
       await synced;
-      expect(stored).toEqual([]);
+      expect(stored).toEqual(held);
       expect(buffer.status()).toBe('off');
       await buffer.sync({ streamId: S1, events: run(1, 3) });
       await buffer.dropStream(S1);
@@ -657,6 +661,131 @@ describe('a browser that refuses storage', () => {
     release();
     await done;
     expect(buffer.status()).toBe('saving');
+  });
+});
+
+describe('a store that is slow or failing is not an empty one (W2-16.1)', () => {
+  it('one that opens late: null until then, still the same open, then what it holds', async () => {
+    const key = newRawKey();
+    const before = open();
+    before.useKey(key);
+    await before.stored();
+    await before.sync({ streamId: S1, events: run(1, 3) });
+    before.close();
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const slow = slowFactory(indexedDB, () => gate);
+    vi.stubGlobal('indexedDB', slow);
+    try {
+      const after = open();
+      after.useKey(key);
+      let first: StreamTail[] | null | undefined;
+      void after.stored().then((tails) => (first = tails));
+      await vi.advanceTimersByTimeAsync(2_999);
+      await tick();
+      expect(first).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      await until(() => first !== undefined);
+      expect(first).toBeNull();
+      expect(await after.stored()).toBeNull(); // at once: the wait for this open is over
+      release();
+      await until(() => slow.opens === 1);
+      for (let k = 0; k < 20; k += 1) await tick();
+      expect(await after.stored()).toEqual([{ streamId: S1, events: run(1, 3) }]);
+      await after.sync({ streamId: S2, events: run(1, 1) });
+      await until(() => after.status() === 'saving');
+      expect(seqs(await held(after))).toHaveLength(2);
+      expect(slow.opens).toBe(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('a page that closed before the store opened leaves no connection behind', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const close = vi.spyOn(IDBDatabase.prototype, 'close');
+    const slow = slowFactory(indexedDB, () => gate);
+    vi.stubGlobal('indexedDB', slow);
+    try {
+      const gone = open();
+      gone.useKey(newRawKey());
+      gone.close(); // before the key was even imported
+      const buffer = open();
+      buffer.useKey(newRawKey());
+      await until(() => slow.opens > 0);
+      await vi.advanceTimersByTimeAsync(3_000);
+      buffer.close();
+      for (let k = 0; k < 20; k += 1) await tick();
+      expect(slow.opens).toBe(1);
+      release();
+      await until(() => close.mock.calls.length === 1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('a read that fails: null, tried once, and read by the next call', async () => {
+    const buffer = open();
+    buffer.useKey(newRawKey());
+    await buffer.stored();
+    await buffer.sync({ streamId: S1, events: run(1, 2) });
+    const getAll = vi.spyOn(IDBObjectStore.prototype, 'getAll').mockImplementation(() => {
+      throw new DOMException('disk', 'UnknownError');
+    });
+    expect(await buffer.stored()).toBeNull();
+    expect(getAll).toHaveBeenCalledTimes(1);
+    getAll.mockRestore();
+    expect(seqs(await held(buffer))).toEqual([[S1, [1, 2]]]);
+  });
+
+  it('an open that fails for a passing reason is tried again by the next call', async () => {
+    const real = indexedDB;
+    let opens = 0;
+    vi.stubGlobal('indexedDB', {
+      open: (name: string, version: number) => {
+        opens += 1;
+        if (opens > 1) return real.open(name, version);
+        const request: { onerror?: () => void; error: DOMException } = {
+          error: new DOMException('disk', 'UnknownError'),
+        };
+        setImmediate(() => request.onerror?.());
+        return request;
+      },
+    });
+    try {
+      const buffer = open();
+      buffer.useKey(newRawKey());
+      await until(() => buffer.status() === 'off');
+      expect(await buffer.stored()).toEqual([]);
+      expect(opens).toBe(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('a transaction that never ends is given up after 5 s', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const buffer = open();
+    buffer.useKey(newRawKey());
+    await buffer.stored();
+    const abort = vi.fn();
+    vi.spyOn(IDBDatabase.prototype, 'transaction').mockReturnValue({
+      objectStore: () => ({ getAll: () => ({}) }),
+      abort,
+    } as unknown as IDBTransaction);
+    let got: StreamTail[] | null | undefined;
+    void buffer.stored().then((tails) => (got = tails));
+    for (let k = 0; k < 5; k += 1) await tick();
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(got).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    await until(() => got !== undefined);
+    expect(got).toBeNull();
+    expect(abort).toHaveBeenCalledTimes(1);
   });
 });
 

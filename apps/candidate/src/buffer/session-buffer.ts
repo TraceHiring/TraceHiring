@@ -212,6 +212,7 @@ export const openBuffer: OpenBuffer = ({ api, sessionToken, sessionId }) => {
       key = imported;
       refused = false;
       const waited = closed ? [] : [...latest.keys()].map(queueSync);
+      if (closed) return;
       if (waited.length === 0) {
         await queue(async () => {
           failing = !(await store.ready());
@@ -270,7 +271,8 @@ export const openBuffer: OpenBuffer = ({ api, sessionToken, sessionId }) => {
       return queue(async () => {
         const k = key;
         if (k === null || wiped) return [];
-        const streams = (await store.list(sessionId)) ?? (await store.list(sessionId)) ?? [];
+        const streams = await store.list(sessionId);
+        if (streams === null) return null;
         const out: StreamTail[] = [];
         for (const { streamId, records } of streams) {
           const opened = await Promise.all(
