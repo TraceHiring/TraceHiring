@@ -13,6 +13,8 @@
 //
 // M3a (A-17, AT-M3a-20): the age answer, the consent and the session id are written by the candidate gateway as
 // trace_candidate (modules/candidate-gateway); this store has no statement for them (store.test.ts).
+import type { ExtraTimePct, ExtraTimeStatus } from '@trace/shared/contracts/m3b';
+import { sqlOrgKeys } from '../candidates/org-keys.js';
 import type { ApiDb, SqlTx } from './api-db.js';
 
 export type InvitationStatus =
@@ -23,7 +25,8 @@ export type InvitationStatus =
   | 'submitted'
   | 'expired'
   | 'revoked'
-  | 'blocked_age';
+  | 'blocked_age'
+  | 'withdrawn';
 
 export interface ResolvedInvitation {
   orgId: string;
@@ -121,6 +124,14 @@ export interface ConsentRow {
   id: string;
 }
 
+/** M3b (B-11): the invitation's extra-time request; `grantedPct` is null while it is pending. */
+export interface ExtraTimeRow {
+  choice: 'auto' | 'ask' | 'start_now';
+  status: ExtraTimeStatus;
+  requestedPct: ExtraTimePct;
+  grantedPct: number | null;
+}
+
 /** The statements available inside one trace_api transaction for one org. */
 export interface OrgStore {
   invitation(id: string): Promise<InvitationRow | null>;
@@ -153,6 +164,17 @@ export interface OrgStore {
   recipient(id: string): Promise<RecipientCiphertext | null>;
   /** M2: one org key by purpose and version (null when absent). */
   orgKey(purpose: 'contacts' | 'bidx', keyVersion: number): Promise<StoredOrgKey | null>;
+  /** M3b B-10: the org's newest key of the purpose that is not retired (null when absent). */
+  latestOrgKey(purpose: 'contacts' | 'bidx'): Promise<StoredOrgKey | null>;
+  /** M3b B-10: a first key of the org, `on conflict do nothing` (M2 R2-15). */
+  insertOrgKey(key: StoredOrgKey): Promise<void>;
+  /** M3b B-11: the one extra-time request of the invitation, or null. */
+  extraTime(invitationId: string): Promise<ExtraTimeRow | null>;
+  /**
+   * M3b B-11: private.reschedule_for_extra_time in a savepoint, so a GuardRefusal leaves the transaction usable; anything
+   * else is rethrown (40P01 included).
+   */
+  extraTimeReschedule(id: string, toSlotId: string): Promise<void>;
   /** M2: private.portal_slots (future open slots of the drive, other than the current one), at most 500. */
   portalSlots(id: string): Promise<PortalSlotRow[]>;
   /** M2: private.self_reschedule; throws GuardRefusal for a guard text, rethrows anything else (40P01 included). */
@@ -199,6 +221,10 @@ export const SQL = {
   // slots is never read whole.
   portalSlots: `select slot_id, ${iso('starts_at')} as starts_at, available from private.portal_slots($1::uuid, $2::uuid) limit ${String(PORTAL_SLOT_LIMIT)}`,
   selfReschedule: 'select private.self_reschedule($1::uuid, $2::uuid, $3::uuid) as slot_id',
+  extraTime:
+    'select choice, status, requested_pct, granted_pct from public.extra_time_requests where org_id = $1 and invitation_id = $2',
+  extraTimeReschedule:
+    'select private.reschedule_for_extra_time($1::uuid, $2::uuid, $3::uuid) as slot_id',
 } as const;
 
 interface RawInvitation {
@@ -247,6 +273,19 @@ export const pgError = (err: unknown): { code: string | null; message: string } 
 const textArray = (values: readonly string[]): string => {
   for (const v of values) if (!/^[a-z_]{1,32}$/.test(v)) throw new Error('bad_array_value');
   return `{${values.join(',')}}`;
+};
+
+/** Runs a move whose refusals are guard texts: each becomes a GuardRefusal, anything else is rethrown. */
+const guardedMove = async (move: () => Promise<unknown>): Promise<void> => {
+  try {
+    await move();
+  } catch (err) {
+    const { code, message } = pgError(err);
+    if (code === '42501' && message.startsWith(GUARD_PREFIX)) {
+      throw new GuardRefusal(message.slice(GUARD_PREFIX.length));
+    }
+    throw err;
+  }
 };
 
 const orgStore = (tx: SqlTx, orgId: string): OrgStore => ({
@@ -375,16 +414,32 @@ const orgStore = (tx: SqlTx, orgId: string): OrgStore => ({
     );
     return rows.map((r) => ({ slotId: r.slot_id, startsAt: r.starts_at, available: r.available }));
   },
-  async selfReschedule(id, toSlotId) {
-    try {
-      await tx.query(SQL.selfReschedule, [orgId, id, toSlotId]);
-    } catch (err) {
-      const { code, message } = pgError(err);
-      if (code === '42501' && message.startsWith(GUARD_PREFIX)) {
-        throw new GuardRefusal(message.slice(GUARD_PREFIX.length));
-      }
-      throw err;
-    }
+  selfReschedule: (id, toSlotId) =>
+    guardedMove(() => tx.query(SQL.selfReschedule, [orgId, id, toSlotId])),
+  latestOrgKey: (purpose) => sqlOrgKeys(tx, orgId).latestOrgKey(purpose),
+  insertOrgKey: (key) => sqlOrgKeys(tx, orgId).insertOrgKey(key),
+  async extraTime(invitationId) {
+    const [r] = await tx.query<{
+      choice: ExtraTimeRow['choice'];
+      status: ExtraTimeStatus;
+      requested_pct: ExtraTimePct;
+      granted_pct: number | null;
+    }>(SQL.extraTime, [orgId, invitationId]);
+    return r === undefined
+      ? null
+      : {
+          choice: r.choice,
+          status: r.status,
+          requestedPct: r.requested_pct,
+          grantedPct: r.granted_pct,
+        };
+  },
+  async extraTimeReschedule(id, toSlotId) {
+    if (tx.savepoint === undefined) throw new Error('savepoint_required');
+    const { savepoint } = tx;
+    await guardedMove(() =>
+      savepoint((sp) => sp.query(SQL.extraTimeReschedule, [orgId, id, toSlotId])),
+    );
   },
 });
 

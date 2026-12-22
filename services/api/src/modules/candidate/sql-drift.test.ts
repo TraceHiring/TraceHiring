@@ -41,6 +41,8 @@ const snapshot = JSON.parse(snapshotText) as Snapshot;
 // (they run on the candidate gateway now), so they left the snapshot and this list too.
 const EXPECTED_NOT_COPIED: Record<string, NotCopied['status']> = {
   'SQL.consent': 'excluded',
+  'SQL.extraTime': 'owed',
+  'SQL.extraTimeReschedule': 'owed',
   'SQL.markStarted': 'owed',
   'SQL.moveStatus': 'owed',
   'SQL.notice': 'excluded',
@@ -265,6 +267,22 @@ const PARAM_CASES: ParamCase[] = [
       'private.self_reschedule#1': ORG,
       'private.self_reschedule#2': INV,
       'private.self_reschedule#3': SLOT,
+    },
+  },
+  {
+    name: 'SQL.extraTime',
+    org: ORG,
+    run: (db) => inOrg(db, (s) => s.extraTime(INV)),
+    binds: { org_id: ORG, invitation_id: INV },
+  },
+  {
+    name: 'SQL.extraTimeReschedule',
+    org: ORG,
+    run: (db) => inOrg(db, (s) => s.extraTimeReschedule(INV, SLOT)),
+    binds: {
+      'private.reschedule_for_extra_time#1': ORG,
+      'private.reschedule_for_extra_time#2': INV,
+      'private.reschedule_for_extra_time#3': SLOT,
     },
   },
   {

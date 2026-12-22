@@ -45,6 +45,16 @@
       "status": "owed",
       "reason": "drive rows move otp_verified -> started through it; the i9 fixture writes a different update (no org, session or status filter), so cases for start, a wrong session id, replay and another org are owed",
       "text": "update public.invitations set status = 'started', started_at = $4::text::timestamptz where org_id = $1 and id = $2 and session_id = $3::uuid and status = 'otp_verified' returning to_char(started_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') as started_at"
+    },
+    "SQL.extraTime": {
+      "status": "owed",
+      "reason": "M3b read of the invitation's extra-time request by sessionGrant and the portal; run once as trace_api on the scratch server by stream D2, the pgTAP case (own org, another org, no request) is owed by the lead",
+      "text": "select choice, status, requested_pct, granted_pct from public.extra_time_requests where org_id = $1 and invitation_id = $2"
+    },
+    "SQL.extraTimeReschedule": {
+      "status": "owed",
+      "reason": "M3b call of the definer private.reschedule_for_extra_time; rls_m3b_extra_time tests the function, the case for this text as trace_api is owed by the lead",
+      "text": "select private.reschedule_for_extra_time($1::uuid, $2::uuid, $3::uuid) as slot_id"
     }
   }
 }

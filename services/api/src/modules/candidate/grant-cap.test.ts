@@ -1,0 +1,119 @@
+// AT-M3b-09, the grant's half (specs/m3b-candidate-experience.md B-11, B-12, B-14, SEC-3): sessionGrant counts the decided
+// extra time from the database, waits for a pending decision before a first start, and its longest token fits the cap that
+// invitations_guard puts on session_grant_exp (now() + 18,300 s) with the two clocks up to 300 s apart. The guard itself is
+// pgTAP's (rls_m3b_sessions). Synthetic data only.
+import { describe, expect, it } from 'vitest';
+import { ORG, TV, type FakeExtraTime } from './candidate.test-helpers.js';
+import {
+  MIN,
+  NONCE,
+  T0,
+  claimsOf,
+  code,
+  grant,
+  m2Setup,
+  scheduledInvite,
+  toConsented,
+} from './schedule.test-helpers.js';
+import { SESSION_TTL_CAP_SECONDS } from './token.js';
+
+const decided = (patch: Partial<FakeExtraTime> = {}): FakeExtraTime => ({
+  choice: 'ask',
+  requestedPct: 100,
+  policyMaxPct: 25,
+  status: 'approved',
+  grantedPct: 100,
+  decisionDueAt: null,
+  rescheduleUsed: false,
+  ...patch,
+});
+const PENDING = decided({ status: 'pending', grantedPct: null });
+
+/** A consented invitation of a 7,200 s test at its slot's start. */
+const world = async (request: FakeExtraTime | null, seconds = 7200) => {
+  const ctx = await m2Setup();
+  const tv = ctx.fake.testVersions.get(TV);
+  if (tv !== undefined) tv.totalTimeSeconds = seconds;
+  const { inv } = await scheduledInvite(ctx, 20);
+  const { lobbyToken } = await toConsented(ctx, inv.id);
+  if (request !== null) ctx.fake.extraTime.set(inv.id, request);
+  ctx.setNow(T0 + 20 * MIN);
+  return { ctx, inv, lobbyToken };
+};
+
+describe('the longest token fits the database’s cap', () => {
+  it.each([-300, -60, 0, 299])('with the Worker’s clock %i s from the database’s', async (skew) => {
+    const { ctx, inv, lobbyToken } = await world(decided());
+    ctx.deps.now = () => ctx.fake.clock.now + skew * 1000;
+    // The start window is judged by the Worker's clock too: stay inside it.
+    ctx.setNow(T0 + 26 * MIN);
+    const out = await grant(ctx, lobbyToken);
+    const { iat, exp } = claimsOf(out.sessionToken) as { iat: number; exp: number };
+    expect(exp - iat).toBe(SESSION_TTL_CAP_SECONDS);
+    expect(Date.parse(inv.sessionGrantExp ?? '')).toBe(exp * 1000);
+  });
+
+  it('a clock further ahead than that is refused by the guard, and nothing is granted', async () => {
+    const { ctx, inv, lobbyToken } = await world(decided());
+    const before = inv.sessionGrantExp;
+    ctx.deps.now = () => ctx.fake.clock.now + 301_000;
+    expect(await code(grant(ctx, lobbyToken))).toBe('TRACE_GUARD: refused');
+    expect(inv.sessionGrantExp).toBe(before);
+  });
+});
+
+describe('the granted extra time (B-12)', () => {
+  it.each([
+    ['none asked', null, 0, 0],
+    ['automatic', decided({ choice: 'auto', requestedPct: 25, grantedPct: 25 }), 25, 1800],
+    ['approved', decided({ requestedPct: 50, grantedPct: 50 }), 50, 3600],
+    ['denied: the automatic amount', decided({ status: 'denied', grantedPct: 10 }), 10, 720],
+    ['undecided: the automatic amount', decided({ status: 'expired', grantedPct: 0 }), 0, 0],
+  ] as const)('%s', async (_name, request, grantedPct, extraTimeSeconds) => {
+    const { ctx, lobbyToken } = await world(request);
+    expect(await grant(ctx, lobbyToken)).toMatchObject({
+      durationSeconds: 7200,
+      grantedPct,
+      extraTimeSeconds,
+    });
+  });
+
+  it('rounds down to whole seconds, as the database’s cap does', async () => {
+    const { ctx, lobbyToken } = await world(decided({ requestedPct: 25, grantedPct: 25 }), 1801);
+    expect((await grant(ctx, lobbyToken)).extraTimeSeconds).toBe(450);
+  });
+});
+
+describe('a pending request', () => {
+  it('holds back the first start (409 conflict)', async () => {
+    const { ctx, lobbyToken } = await world(PENDING);
+    expect(await code(grant(ctx, lobbyToken))).toBe('conflict');
+    expect(ctx.fake.writes).not.toContain('move_grant_exp');
+  });
+
+  it('never stops a running test: it was asked after the start, so it adds nothing', async () => {
+    const { ctx, inv, lobbyToken } = await world(PENDING);
+    expect(await grant(ctx, lobbyToken, true)).toMatchObject({
+      grantedPct: 0,
+      extraTimeSeconds: 0,
+    });
+    Object.assign(inv, { status: 'started', startedAt: '2026-10-17T08:20:00.000Z' });
+    expect(await grant(ctx, lobbyToken)).toMatchObject({ resume: true, extraTimeSeconds: 0 });
+  });
+});
+
+describe('lobbyMint', () => {
+  it('adds what the lobby needs, read under the token it has just minted (B-43)', async () => {
+    const ctx = await m2Setup();
+    const inv = ctx.fake.addInvitation();
+    const out = await ctx.run('lobbyMint', { invitationId: inv.id, orgId: ORG, nonce: NONCE });
+    expect(ctx.gateway.lobbyTokens).toEqual([out.lobbyToken]);
+    expect(out.lobby).toEqual({
+      uses: { voice: false, microphone: false },
+      extraTimeAutoMaxPct: 25,
+      accommodationsDeclared: false,
+      extraTime: null,
+      support: { email: null, whatsapp: null },
+    });
+  });
+});

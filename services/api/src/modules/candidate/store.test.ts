@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ApiDb, SqlTx } from './api-db.js';
 import candidateRpcText from './candidate-rpc.ts?raw';
-import { fakeStore, ORG } from './candidate.test-helpers.js';
+import { fakeStore, gatewayDeps, ORG } from './candidate.test-helpers.js';
 import serviceText from './service.ts?raw';
 import { createCandidateService, DEFAULT_NONCE } from './service.js';
 import storeText from './store.ts?raw';
@@ -51,6 +51,7 @@ describe('the production store issues no consent insert, declareAdult or setSess
       signer: async () => Promise.reject(new Error('unused')),
       verifyKeys: async () => Promise.reject(new Error('unused')),
       outbox: { write: async () => Promise.reject(new Error('unused')) },
+      ...gatewayDeps().deps,
       now: () => 0,
       newId: () => '',
       newNonce: DEFAULT_NONCE,

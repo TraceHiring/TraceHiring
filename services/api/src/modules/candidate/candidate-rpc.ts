@@ -11,6 +11,10 @@
 // M3a (specs/m3a-session-authority.md A-17, A-21 (a), §6.3, SEC2-6): each method runs on its ROUTE. The four link
 // methods open the separate link login (API_LINK_DB) under a per-isolate in-flight cap of 8; the three lobby steps run
 // on the candidate gateway (modules/candidate-gateway, trace_candidate) without opening API_DB; the rest stay on API_DB.
+//
+// M3b (specs/m3b-candidate-experience.md §7.2): the extra-time switch, the withdrawal and the status page run on the gateway
+// too. The declaration runs on `main`: this Worker's service reads the org's key as trace_api and encrypts, and the gateway
+// gets the ciphertext, never the key or a kind. lobbyMint asks the gateway for the lobby's context after its own commit.
 import { resolveVersion } from '@trace/shared';
 import { CandidateRpcSchemas } from '@trace/shared/contracts/candidate';
 import { createLogger, type Logger } from '@trace/shared/log';
@@ -19,7 +23,7 @@ import { z } from 'zod';
 import { keyManagerFromEnv } from '../candidates/org-keys.js';
 import { messagingFromEnv } from '../messages/messaging-env.js';
 import { createDemoOutbox, outboxNamespace } from '../outbox/outbox-writer.js';
-import { ageDeclare, consentRecord, noticeGet } from '../candidate-gateway/index.js';
+import * as candidateGateway from '../candidate-gateway/index.js';
 import { openApiDb, type ApiDbEnv, type ApiDbHandle } from './api-db.js';
 import { CandidateRpcError, fail } from './errors.js';
 import { createOtpMailer } from './otp-mail.js';
@@ -60,8 +64,8 @@ export const ROUTE = {
   portalSlots: 'main',
   portalReschedule: 'main',
   portalCheck: 'main',
-  // M3b: stream D2 answers these four.
-  accommodationDeclare: 'gateway',
+  // M3b B-10: the service encrypts the kinds (trace_api reads the org's key), then hands the gateway the ciphertext.
+  accommodationDeclare: 'main',
   extraTimeStartNow: 'gateway',
   consentWithdraw: 'gateway',
   statusGet: 'gateway',
@@ -207,6 +211,7 @@ export const dispatchCandidateMethod = <M extends CandidateMethod>(
 export const depsFromEnv = (
   env: Env,
   handle: ApiDbHandle | null = openApiDb(env),
+  gateway: CandidateGateway = GATEWAY,
 ): CandidateCall => {
   if (handle === null) return fail('unavailable');
   const privateJwk = env.CANDIDATE_TOKEN_PRIVATE_JWK;
@@ -230,6 +235,11 @@ export const depsFromEnv = (
       keyManager: () => keyManagerFromEnv(env),
       messaging: messagingFromEnv(env),
     }),
+    keyManager: () => keyManagerFromEnv(env),
+    gateway: {
+      lobbyContext: (lobbyToken) => gateway.lobbyContext(env, lobbyToken),
+      accommodationDeclare: (input) => gateway.accommodationDeclare(env, input),
+    },
     now: () => Date.now(),
     newId: () => crypto.randomUUID(),
     newNonce: DEFAULT_NONCE,
@@ -241,22 +251,8 @@ export const depsFromEnv = (
 export type OpenApiDb = (env: ApiDbEnv) => ApiDbHandle | null;
 
 /** The candidate gateway's public steps (modules/candidate-gateway/index.ts), replaced in tests by a spy. */
-export interface CandidateGateway {
-  ageDeclare: typeof ageDeclare;
-  noticeGet: typeof noticeGet;
-  consentRecord: typeof consentRecord;
-}
-
-const notBuilt = async (): Promise<never> => fail('unavailable');
-/** The M3b methods until stream D2 builds them: refused as an outage, which the edge and the app already know. */
-export const M3B_NOT_BUILT = {
-  accommodationDeclare: notBuilt,
-  extraTimeStartNow: notBuilt,
-  consentWithdraw: notBuilt,
-  statusGet: notBuilt,
-} as const;
-
-const GATEWAY: CandidateGateway = Object.freeze({ ageDeclare, noticeGet, consentRecord });
+export type CandidateGateway = typeof candidateGateway;
+const GATEWAY: CandidateGateway = candidateGateway;
 
 /**
  * The routes of this Worker's env (A-21 (a), SEC2-6): the link methods open api_link_login (API_LINK_DB, or its
@@ -269,18 +265,21 @@ export const routesFromEnv = (
   openDb: OpenApiDb = openApiDb,
   gateway: CandidateGateway = GATEWAY,
 ): CandidateRoutes => ({
-  main: () => depsFromEnv(env, openDb(env)),
+  main: () => depsFromEnv(env, openDb(env), gateway),
   link: () =>
-    depsFromEnv(env, openDb({ API_DB: env.API_LINK_DB, API_DB_URL: env.API_LINK_DB_URL })),
+    depsFromEnv(env, openDb({ API_DB: env.API_LINK_DB, API_DB_URL: env.API_LINK_DB_URL }), gateway),
   gateway: {
     ageDeclare: (i) => gateway.ageDeclare(env, i.lobbyToken, i.adult),
-    noticeGet: (i) => gateway.noticeGet(env, i.lobbyToken),
+    noticeGet: (i) => gateway.noticeGet(env, i.lobbyToken, i.language),
     consentRecord: (i) =>
       gateway.consentRecord(env, i.lobbyToken, {
         noticeVersionId: i.noticeVersionId,
         renderedSha256: i.renderedSha256,
+        language: i.language,
       }),
-    ...M3B_NOT_BUILT,
+    extraTimeStartNow: (i) => gateway.extraTimeStartNow(env, i.lobbyToken),
+    consentWithdraw: (i) => gateway.consentWithdraw(env, i.token),
+    statusGet: (i) => gateway.statusGet(env, i.portalToken),
   },
 });
 
