@@ -193,6 +193,27 @@ describe('a voice session with a retake', () => {
   });
 });
 
+describe('a voice test has no Answer Quality result before M5 (W1-1)', () => {
+  it('quality ends with a reason, integrity stores its band and waits, and the sweep asks for neither again', async () => {
+    const s = await startVoiceSession(h, t);
+    await mirror(s);
+    expect(await swept(s)).toEqual(['integrity_band']);
+    expect(await quality(s)).toBe('quality_voice_pending');
+    await integrity(s);
+    const [row] = await q(
+      'select (select count(*)::int from quality.scores where session_id = $1) as scores, ' +
+        '(select count(*)::int from public.quality_cards where session_id = $1) as cards, ' +
+        '(select input_version from integrity.results where session_id = $1) as input_version, ' +
+        '(select review_state from public.integrity_cards where session_id = $1) as review_state',
+      [s.session],
+    );
+    expect(row).toEqual({
+      ...{ scores: 0, cards: 0, input_version: 'd1-input-v2', review_state: 'awaiting_quality' },
+    });
+    expect(await swept(s)).toEqual([]);
+  });
+});
+
 describe('extra time (AT-M3b-41)', () => {
   it('start and final carry the same extra time; the deadline may use it', async () => {
     const extra = { extraTimeSeconds: 900, deadlineAt: atV3(4_500_000) };
