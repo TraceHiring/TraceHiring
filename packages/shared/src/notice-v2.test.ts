@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { captureSignalsFor, type IntegritySettingValues } from './candidate-summary.js';
 import { noticeSha256 } from './canonical-notice.js';
+import { INTEGRITY_CATALOG_VERSION, INTEGRITY_SETTING_VALUES } from './contracts-m1.js';
 import {
   CAPTURED_SIGNALS_V1,
   NOTICE_SECTIONS,
@@ -23,6 +25,7 @@ const input = (language: NoticeLanguage, over: Partial<NoticeV2Input> = {}): Not
   template: template(language),
   fiduciaryName: 'Example Hiring Pvt Ltd',
   grievanceContact: 'grievance@example.test',
+  captured: CAPTURED_SIGNALS_V1,
   signalSettings: settings(),
   ...over,
 });
@@ -47,20 +50,45 @@ describe('renderNoticeV2 (B-3, W0-8, AT-M3b-12)', () => {
     },
   );
 
-  // Every combination a preset or a custom test can produce: 2^5.
-  it.each(LANGUAGES)('%s: names every recorded event, whatever is switched off', (l) => {
-    for (let mask = 0; mask < 2 ** CAPTURED_SIGNALS_V1.length; mask += 1) {
-      const off = CAPTURED_SIGNALS_V1.filter((_, i) => (mask >> i) & 1);
-      const lines = renderNoticeV2(input(l, { signalSettings: settings(off) })).split('\n');
+  // Every combination of stored and used: 3^5 (used, stored only, not stored).
+  it.each(LANGUAGES)('%s: names exactly what is stored, and says what is not used', (l) => {
+    for (let n = 0; n < 3 ** CAPTURED_SIGNALS_V1.length; n += 1) {
+      const digit = (i: number) => Math.floor(n / 3 ** i) % 3;
+      const captured = CAPTURED_SIGNALS_V1.filter((_, i) => digit(i) !== 2);
+      const off = CAPTURED_SIGNALS_V1.filter((_, i) => digit(i) === 1);
+      const text = renderNoticeV2(input(l, { captured, signalSettings: settings(off) }));
       for (const signal of CAPTURED_SIGNALS_V1) {
-        const line = lines.filter((x) => x.includes(LINE[signal][l]));
-        expect(line).toHaveLength(1);
         const group = signal === 'drop' || signal === 'paste' ? ['paste', 'drop'] : [signal];
-        const allOff = group.every((s) => off.some((o) => o === s));
-        expect(line[0]?.includes(NOTED[l])).toBe(allOff);
+        const stored = group.filter((s) => captured.some((c) => c === s));
+        const line = text.split('\n').filter((x) => x.includes(LINE[signal][l]));
+        expect(line).toHaveLength(stored.length === 0 ? 0 : 1);
+        if (stored.length === 0) continue;
+        expect(line[0]?.includes(NOTED[l])).toBe(stored.every((s) => off.some((o) => o === s)));
       }
-      expect(lines.join('\n')).not.toMatch(/\{\{|\}\}|\n\n\n/);
+      expect(text).not.toMatch(/\{\{|\}\}|\n\n\n/);
     }
+  });
+
+  it.each([
+    ['strict', 'blocked', 'on', true, true],
+    ['standard', 'allowed_logged', 'warn_first', false, true],
+    ['open_book', 'allowed_logged', 'off', false, false],
+  ] as const)('preset %s: the lines a candidate reads', (_, paste, focus, used, tab) => {
+    const values = {
+      ...Object.fromEntries(Object.entries(INTEGRITY_SETTING_VALUES).map(([k, v]) => [k, v[0]])),
+      paste_written: paste,
+      fullscreen_tab_focus: focus,
+    } as IntegritySettingValues;
+    const text = renderNoticeV2(
+      input('en', {
+        captured: captureSignalsFor(values, INTEGRITY_CATALOG_VERSION),
+        signalSettings: settings(used ? [] : ['paste', 'drop']),
+      }),
+    );
+    expect(text.includes('- when you paste or drop')).toBe(used);
+    expect(text.includes('- noted, but not used to check this test: when you paste')).toBe(!used);
+    expect(text.includes('when you leave the test tab')).toBe(tab);
+    expect(text).toContain('- when text is entered by a program');
   });
 
   it('counts a missing or unreadable setting as on', () => {

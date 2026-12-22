@@ -9,7 +9,7 @@ import type { CatalogSignal } from './signal-catalog.js';
 export const NOTICE_RENDERER_V2 = 'notice-v2';
 export type NoticeLanguage = 'en' | 'hi';
 
-/** The events today's app records on every test, whatever the test's settings are (apps/candidate/src/test/signals.ts). */
+/** Every signal built code can record. Which of them a test records is its `captureSignals` (candidate-summary.ts). */
 export const CAPTURED_SIGNALS_V1: readonly CatalogSignal[] = Object.freeze([
   'paste',
   'drop',
@@ -64,7 +64,9 @@ export interface NoticeV2Input {
   /** From `org_policy_versions` at the version the consent records. */
   fiduciaryName: string;
   grievanceContact: string;
-  /** `ruleset_versions.signal_settings` of the frozen test version. */
+  /** What a session of this test stores: captureSignalsFor(settings), or CAPTURED_SIGNALS_V1 for a D1 test without settings. */
+  captured: readonly CatalogSignal[];
+  /** `ruleset_versions.signal_settings` of the frozen test version: which stored signals are also used. */
   signalSettings: Readonly<Record<string, unknown>>;
 }
 
@@ -105,18 +107,17 @@ const dropEmptyLines = (template: string, values: Readonly<Record<string, string
 };
 
 /**
- * The whole notice as shown and hashed. Every recorded event is named: under "We record" when its setting is on, and as
- * noted but not used when the test switched it off, because the app records it either way (W0-8, Q-M1-2).
+ * The whole notice as shown and hashed. Every stored event is named: under "We record" when it is also used, and as noted
+ * but not used when it is not (an allowed paste; W0-8, Q-M1-2). What the test does not store has no line.
  */
 export function renderNoticeV2(input: NoticeV2Input): string {
   const lines = { on: [] as string[], off: [] as string[] };
   for (const group of GROUPS) {
-    const on = group.signals.some((s) => isOn(input.signalSettings, s));
-    lines[on ? 'on' : 'off'].push(
-      on
-        ? `- ${group.text[input.language]}`
-        : `- ${NOTED[input.language]} ${group.text[input.language]}`,
-    );
+    const captured = group.signals.filter((s) => input.captured.includes(s));
+    if (captured.length === 0) continue;
+    const text = group.text[input.language];
+    if (captured.some((s) => isOn(input.signalSettings, s))) lines.on.push(`- ${text}`);
+    else lines.off.push(`- ${NOTED[input.language]} ${text}`);
   }
   const { template, values } = dropEmptyLines(input.template, {
     fiduciaryName: field(input.fiduciaryName),
