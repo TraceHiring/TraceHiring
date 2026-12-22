@@ -987,7 +987,7 @@ create function pg_temp.wd(p_key text) returns text language sql as $f$
   select pg_temp.supd(p_key, jsonb_build_object('state', 'withdrawn', 'withdrawn_at', '2026-10-14 10:05:00+00', 'mirror_seq', 9))
 $f$;
 grant execute on function pg_temp.rid(text) to public;
-select plan(31);
+select plan(35);
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
 select pg_temp.pooltv('tb', pg_temp.id('B'), pg_temp.id('BW'));
 update public.org_policies set grievance_contact = 'grievance@example.test', support_email = 'help@example.test', support_whatsapp = '+919876543210', extra_time_auto_approve_max_pct = 10 where org_id = pg_temp.id('A');
@@ -1069,7 +1069,17 @@ update public.invitations set status = 'revoked' where id = pg_temp.id('a3');
 update public.invitations set status = 'expired' where id = pg_temp.id('a4');
 update public.invitations set status = 'blocked_age', adult_self_declared = false, age_block_source = 'self_declared' where id = pg_temp.id('a5');
 alter table public.invitations enable always trigger invitations_guard;
-select is(pg_temp.st('a3') || ' ' || pg_temp.st('a4') || ' ' || pg_temp.st('a5'), 'none expired none', 'B-29: nothing for a revoked or blocked invitation; an expired one is shown');
+select is(pg_temp.st('a3') || ' ' || pg_temp.st('a4') || ' ' || pg_temp.st('a5'), 'revoked expired none', 'W0-27: a revoked and an expired invitation with a consent are shown; a blocked one never');
+-- W0-27: r1 was revoked before any consent. a3 withdraws from the status page.
+select pg_temp.cready('r1', 'ta', false);
+alter table public.invitations disable trigger invitations_guard;
+update public.invitations set status = 'revoked' where id = pg_temp.id('r1');
+alter table public.invitations enable always trigger invitations_guard;
+select is(pg_temp.st('r1'), 'none', 'W0-27: without a granted consent a revoked invitation stays invisible');
+select is((select string_agg(distinct pg_temp.st('a3', 's.invitation_status', t, o), ' ') from (values ('lobby', '{}'::jsonb), ('session', '{}'), ('portal', '{"typ": null}'), ('portal', '{"typ": "x"}'), ('portal', '{"org_id": null}'), ('portal', '{"org_id": "x"}'), ('portal', '{"candidate_id": null}'), ('portal', '{"invitation_id": null}'), ('portal', jsonb_build_object('org_id', pg_temp.id('B'))), ('portal', jsonb_build_object('invitation_id', pg_temp.id('r1')))) as x(t, o)), 'none', 'W0-27: its row needs its own portal claims, like any other');
+create temp table lob3 as select pg_temp.lob('a3', 'l.*') as before;
+select is(pg_temp.c('a3', pg_temp.wreq('a3'), 'portal') || ' ' || pg_temp.c('a3', pg_temp.wcons('a3'), 'portal') || ' ' || pg_temp.st('a3', 's.invitation_status, s.withdrawal_status, s.withdrawal_requested_at = now(), s.session_state is null, s.report_release_due_at is null, s.start_photo_stored, s.voice_answers'), 'OK 1 OK 1 revoked|recorded|t|t|t|f|[]', 'W0-27: it shows the withdrawal, and nothing else that is new');
+select is(pg_temp.lob('a3', 'l.*') = (select before from lob3) and (select before like '(revoked,%' from lob3), true, 'W0-27: the lobby answers for it as before: the same row, still revoked');
 
 -- ===== The stored voice answers (AT-M3b-20) =====
 -- va: a published version with two voice sections (fixtures as in rls_m3b_media_voice): va_s draws 2 of 5 items, va_t draws

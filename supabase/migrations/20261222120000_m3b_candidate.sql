@@ -1399,7 +1399,8 @@ create policy consents_withdraw_worker on public.consents for insert to trace_wo
 
 -- ===== 7. withdrawal_requests: guard, effect, access =====
 -- The stage comes from the rows, never from the caller:
---   candidate   lobby      never started: otp_verified, or expired after the consent; lobby or portal token.
+--   candidate   lobby      never started: otp_verified, or expired or revoked after the consent (W0-27: a revoked invitation
+--                          stays revoked, DPDP s.6 allows a withdrawal at any time); lobby or portal token.
 --               after_end  started, submitted, or a session row exists; portal token only (the app is on the status page).
 --   mirror      in_test    the session row is withdrawn.
 --               after_end  the session row is submitted or suspended (the start may never have reached invitations, §3.6).
@@ -1467,7 +1468,7 @@ begin
   select s.state, s.withdrawn_at into v_state, v_withdrawn_at
   from public.sessions as s where s.org_id = new.org_id and s.invitation_id = new.invitation_id;
   if v_role = 'trace_candidate' then
-    if v_inv.started_at is null and v_state is null and v_inv.status in ('otp_verified', 'expired') then
+    if v_inv.started_at is null and v_state is null and v_inv.status in ('otp_verified', 'expired', 'revoked') then
       new.stage := 'lobby';
     elsif private.cand_typ() = 'portal' and (v_inv.started_at is not null or v_state is not null) then
       new.stage := 'after_end';
@@ -2349,8 +2350,8 @@ $$;
 revoke execute on function private.cand_lobby() from public, anon, authenticated, service_role;
 grant execute on function private.cand_lobby() to trace_candidate;
 
--- cand_status (B-29): what the status page shows, for the invitation a portal token names. Nothing for a revoked or blocked
--- invitation, or one with no granted consent. Rule 5: only the candidate's own rows; no staff id, score, band or flag is
+-- cand_status (B-29): what the status page shows, for the invitation a portal token names. Nothing for a blocked invitation,
+-- or one with no granted consent; a revoked one is shown so that its candidate can withdraw (W0-27). Rule 5: only the candidate's own rows; no staff id, score, band or flag is
 -- read. The receipt reference is given once the test is submitted. voice_answers name a question by its running number among
 -- the test's voice questions (a position restarts in each section), so both attempts share it and an unanswered question
 -- keeps its own.
@@ -2414,7 +2415,7 @@ as $$
     and i.org_id = (select private.cand_org_id())
     and i.id = (select private.cand_invitation_id())
     and i.candidate_id = (select private.cand_candidate_id())
-    and i.status not in ('revoked', 'blocked_age')
+    and i.status <> 'blocked_age'
 $$;
 revoke execute on function private.cand_status() from public, anon, authenticated, service_role;
 grant execute on function private.cand_status() to trace_candidate;
