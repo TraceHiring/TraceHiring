@@ -6,22 +6,28 @@
 // (a network failure) is resent with the same numbers and content, never renumbered.
 //
 // Offline (a network failure, 503 or an answer that fits no contract): "Offline: your answers are kept on this
-// device", retry after 1, 2, 4, 8, then every 10 s. Unsent answer edits and heartbeats are kept for at most 10
-// minutes; older edits are replaced by one edit per item from the last text the edge may hold to the current text,
-// so the answer is never lost, and every signal is kept (SR-4). A 400 or 413 refuses the whole batch (nothing of it was stored): its answer edits are dropped, the items go
+// device", retry after 1, 2, 4, 8, then every 10 s. Nothing unsent is ever rewritten or dropped (M3a W2-9): each event
+// is sent as it was typed, with the `t` it was raised at; the pause ends typing after two minutes, so the backlog stays
+// small. A 400 or 413 refuses the whole batch (nothing of it was stored): its answer edits are dropped, the items go
 // back to the last acknowledged text (RT-13) and the batch's signals are sent once more; it never loops.
 // 410 ends the stream as `closed` (the caller attaches for the receipt), 401 `superseded` as `superseded`.
 // M1 (R5-20, R5-45, R5-66 f): an ack's `refusedSeqs` are acknowledged like the rest (they leave the queue), but a
 // refused answer never counts as kept: its item goes back to what the edge holds through `revert`, and the unsent
 // edits of that item queued behind it are dropped (they were built on the refused text). `section.finish` is an
-// event like a signal: compaction and a refused batch keep it. `enqueuedSeq` is the `afterSeq` of a v2 item GET.
+// event like a signal: a refused batch keeps it. `enqueuedSeq` is the `afterSeq` of a v2 item GET.
 // R5-67, R5-68 e: a 409 `out_of_order` body's `refusedSeqs` and an ack after a resend are undone the same way.
 // R5-68 b (SR-4): at a section transition `handOver` lets the batch in flight settle, stops the stream and returns its
 // unacknowledged signals and `section.finish` with the monotonic time each was raised (a batch whose answer was lost
 // is first resent on the old stream with the same seqs, so the edge does not store it twice); the next stream's
-// `hold` sends them first. Streams of one screen share an origin (`originMono`), so a held event keeps the `t` it was raised at.
+// `held` sends them first. Streams of one screen share an origin (`originMono`), so a held event keeps the `t` it was raised at.
+// M3a (specs/m3a-session-authority.md §7, W2-9, W2-10, W2-13): every answer event carries its position's serve nonce as
+// `n`; an event has its `seq` from the moment it is queued, and only an event that was never sent is ever renumbered (a
+// new object). After every change the session's encrypted buffer is given all unacknowledged events; a batch waits for
+// that, at most 1 s. The first event of a stream is a heartbeat, after the held ones. 409 `stream_closed` and
+// `suspended` end the stream; `tail` is then what recovery has to carry.
 // Events carry metadata only; nothing here logs.
 import type { ClientEvent, ClientSignal, SessionState } from '@trace/shared/contracts/candidate';
+import type { SessionBuffer, StreamTail } from '../buffer/types';
 import { isOffline, type ApiFailure, type CandidateApi } from '../api';
 import { OFFLINE_MESSAGE } from '../copy';
 import { isStorableText } from '../text';
@@ -35,7 +41,8 @@ export const OUTBOX = {
   /** The edge refuses a body over 64 KiB; this leaves room for the envelope and rounding. */
   maxBodyBytes: 60_000,
   backoffMs: [1_000, 2_000, 4_000, 8_000, 10_000],
-  keepUnsentMs: 10 * 60_000,
+  /** The longest a batch waits for its events to be stored on the device (W2-10). */
+  storeWaitMs: 1_000,
   /** At a hand-over, resends of a batch whose answer never came, on the old stream (1, 2, 4 s apart). */
   handOverTries: 3,
   lenEvery: 25,
@@ -48,17 +55,16 @@ type Body = DistributiveOmit<ClientEvent, 'seq' | 't'>;
 export type SignalBody = DistributiveOmit<ClientSignal, 'seq' | 't' | 'kind'>;
 
 interface Entry {
-  body: Body;
+  /** What is sent and stored. Never changed: a renumbered event is a new object. */
+  event: ClientEvent;
   /** The signal as the signals module reported it (signal entries only), for a hand-over. */
   signal?: SignalBody;
   /** Monotonic time the event was raised (for a held event, earlier than the time it was queued). */
   raised: number;
-  /** Client offset (ms since the origin, by default the stream's opening) at `raised`. */
-  t: number;
   /** Monotonic time it was queued. */
   at: number;
   /** Set once the entry was part of a request; from then on its number and content never change. */
-  seq?: number;
+  sent: boolean;
 }
 
 export interface AckInfo {
@@ -68,9 +74,15 @@ export interface AckInfo {
   /** `serverNow − midpoint(send, receive)`: add to Date.now() to read the server clock. */
   offsetMs: number;
   state: SessionState;
+  /** Monotonic time the newest event acknowledged on this stream was raised (A-6 `tMaxAcked`); null before one. */
+  ackedMono: number | null;
 }
 
-export type EndReason = 'closed' | 'superseded' | 'invalid';
+/**
+ * `stream_closed`: an outage retired this stream (attach, then carry its tail). `suspended`: the session waits for the
+ * recruiter; its tail may still be carried.
+ */
+export type EndReason = 'closed' | 'superseded' | 'invalid' | 'stream_closed' | 'suspended';
 
 /** An event a stopped stream hands to the next one (R5-68 b), with the monotonic time it was raised. */
 export type Held =
@@ -84,6 +96,8 @@ export interface OutboxEvents {
   ack(info: AckInfo): void;
   /** The stream is over; the outbox has stopped. */
   end(reason: EndReason): void;
+  /** True: a batch went out before its events were stored (W2-10); false: storing keeps up again. */
+  storeLate(late: boolean): void;
 }
 
 export interface OutboxDeps {
@@ -99,6 +113,10 @@ export interface OutboxDeps {
    * all its streams, so an event held across a transition keeps its `t` (R5-68 b).
    */
   originMono?: number;
+  /** Events the previous stream handed over, sent first, each with the `t` of the moment it was raised (R5-68 b). */
+  held?: readonly Held[];
+  /** The session's encrypted buffer on this device (M3a A-12). */
+  buffer: Pick<SessionBuffer, 'sync'>;
   /** Monotonic ms (performance.now): event `t` values and the outbox's own timing. */
   monoNow?: () => number;
   /** Wall-clock ms (Date.now): only for the server-clock midpoint. */
@@ -107,14 +125,16 @@ export interface OutboxDeps {
 }
 
 export interface Outbox {
-  /** Queues the edit from the item's current text to `next`; false (nothing queued) if `next` may not be stored. */
-  text(item: number, next: string, maxChars: number): boolean;
-  choice(item: number, option: string | null): void;
+  readonly streamId: string;
+  /**
+   * Queues the edit from the item's current text to `next`; false (nothing queued) if `next` may not be stored.
+   * `nonce` is the position's serve nonce (A-11).
+   */
+  text(item: number, next: string, maxChars: number, nonce: string): boolean;
+  choice(item: number, option: string | null, nonce: string): void;
   signal(signal: SignalBody): void;
   /** Queues `section.finish` (v2 sessions): the candidate leaves the section for good (R5-59 e). */
   finish(sectionId: string): void;
-  /** Queues events handed over by the previous stream, each with the `t` of the moment it was raised (R5-68 b). */
-  hold(events: readonly Held[]): void;
   /**
    * Ends this stream for a transition (R5-68 b): sends nothing new, lets the batch in flight settle, stops, and returns
    * every signal and `section.finish` not acknowledged, in order (a batch that failed in flight is handed over too:
@@ -124,15 +144,22 @@ export interface Outbox {
   /** Sends now; true once everything queued before the call is acknowledged, false if offline or ended. */
   flush(): Promise<boolean>;
   ackedSeq(): number;
-  /** The highest seq the outbox has enqueued: the acknowledged seq plus every queued event (R5-45, R5-66 f). */
+  /**
+   * The highest seq an item GET has to wait for (R5-45, R5-66 f): that of the newest queued event, else the acknowledged
+   * one. Heartbeats behind it do not count: they change nothing an item depends on.
+   */
   enqueuedSeq(): number;
   pending(): number;
-  oldestUnsentAgeMs(): number;
+  /** Every unacknowledged event, in order; still answered after the stream ended (what recovery carries). */
+  tail(): StreamTail;
+  /** Resolves once everything queued so far is stored on the device, or the device is not saving. */
+  stored(): Promise<void>;
+  /** Stops sending and storing. Deletes nothing. */
   stop(): void;
 }
 
-/** Events never compacted away nor dropped with a refused batch's edits: signals (SR-4) and `section.finish`. */
-const keptAlways = (b: Body): boolean => b.kind === 'signal' || b.kind === 'section.finish';
+/** Events never dropped with a refused batch's edits: signals (SR-4) and `section.finish`. */
+const keptAlways = (b: ClientEvent): boolean => b.kind === 'signal' || b.kind === 'section.finish';
 
 const encoder = new TextEncoder();
 const bytesOf = (value: unknown): number => encoder.encode(JSON.stringify(value)).length;
@@ -142,6 +169,8 @@ const ENDS: Partial<Record<ApiFailure['code'], EndReason>> = {
   link_expired: 'closed',
   link_revoked: 'closed',
   superseded: 'superseded',
+  stream_closed: 'stream_closed',
+  suspended: 'suspended',
   token_invalid: 'invalid',
   token_expired: 'invalid',
   not_eligible: 'invalid',
@@ -162,8 +191,13 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
   const confirmedChoice = new Map(deps.choices);
   const currentChoice = new Map(deps.choices);
 
+  /** Unacknowledged events, numbered acked + 1, acked + 2, … without a gap; the sent ones come first. */
   let queue: Entry[] = [];
   let acked = 0;
+  let ackedMono: number | null = null;
+  /** The latest sync of the device's copy. */
+  let stored: Promise<void> = Promise.resolve();
+  let late = false;
   let textCount = 0;
   let inFlight = false;
   let stopped = false;
@@ -181,19 +215,37 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
   let waiters: { until: number; resolve: (ok: boolean) => void }[] = [];
 
   const tAt = (raised: number) => Math.max(0, Math.round(raised - opened));
+  /** Every caller calls `changed` once it is done with the queue. */
   const enqueue = (body: Body, raised = mono(), signal?: SignalBody) => {
     if (stopped) return;
     queue.push({
-      body,
+      event: { seq: acked + queue.length + 1, t: tAt(raised), ...body } as ClientEvent,
       raised,
-      t: tAt(raised),
       at: mono(),
+      sent: false,
       ...(signal === undefined ? {} : { signal }),
     });
   };
-  const wire = (e: Entry, seq: number): ClientEvent => ({ seq, t: e.t, ...e.body }) as ClientEvent;
 
-  const enqueueText = (item: number, prev: string, next: string) => {
+  const tail = (): StreamTail => ({
+    streamId: deps.streamId,
+    events: queue.map((e) => e.event),
+  });
+
+  /** The queue changed: the device's copy of this stream follows in the same step (never after the stream ended). */
+  const changed = () => {
+    if (!stopped) stored = deps.buffer.sync(tail());
+  };
+
+  /** Closes the gaps that dropped events left. Only events the edge has not kept can have one. */
+  const renumber = () => {
+    queue.forEach((e, k) => {
+      const seq = acked + k + 1;
+      if (e.event.seq !== seq) e.event = { ...e.event, seq };
+    });
+  };
+
+  const enqueueText = (item: number, prev: string, next: string, n: string) => {
     const { p, d, i } = spliceOf(prev, next);
     textCount += 1;
     enqueue({
@@ -203,11 +255,16 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
       d,
       i,
       ...(textCount % OUTBOX.lenEvery === 0 ? { len: next.length } : {}),
+      n,
     });
   };
 
   /** Applies an entry to a text and choice state (the edge's rule: a splice that does not fit leaves the text). */
-  const applyTo = (texts: Map<number, string>, choices: Map<number, string | null>, b: Body) => {
+  const applyTo = (
+    texts: Map<number, string>,
+    choices: Map<number, string | null>,
+    b: ClientEvent,
+  ) => {
     if (b.kind === 'answer.text') {
       const before = texts.get(b.item) ?? '';
       texts.set(b.item, applySplice(before, b) ?? before);
@@ -259,32 +316,36 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
     const refusedChoices = new Set<number>();
     while (queue.length > 0) {
       const head = queue[0];
-      if (head?.seq === undefined || head.seq > seq) break;
+      if (head === undefined || !head.sent || head.event.seq > seq) break;
       queue.shift();
-      if (!refused.has(head.seq)) applyTo(confirmed, confirmedChoice, head.body);
-      else if (head.body.kind === 'answer.text') refusedTexts.add(head.body.item);
-      else if (head.body.kind === 'answer.choice') refusedChoices.add(head.body.item);
+      ackedMono = Math.max(ackedMono ?? head.raised, head.raised);
+      const { event } = head;
+      if (!refused.has(event.seq)) applyTo(confirmed, confirmedChoice, event);
+      else if (event.kind === 'answer.text') refusedTexts.add(event.item);
+      else if (event.kind === 'answer.choice') refusedChoices.add(event.item);
     }
     if (seq > acked) acked = seq;
     if (refusedTexts.size + refusedChoices.size > 0) undoRefused(refusedTexts, refusedChoices);
+    changed();
   };
 
   /**
    * R5-20, R5-66 f: the edge kept none of these items' refused edits. Their unsent edits (built on the refused text)
-   * are dropped; edits already numbered stay (a seq never changes) and are replayed on what the edge holds.
+   * are dropped; edits already sent stay (their seq never changes) and are replayed on what the edge holds.
    */
   const undoRefused = (texts: ReadonlySet<number>, choices: ReadonlySet<number>) => {
     queue = queue.filter(
       (e) =>
-        e.seq !== undefined ||
+        e.sent ||
         !(
-          (e.body.kind === 'answer.text' && texts.has(e.body.item)) ||
-          (e.body.kind === 'answer.choice' && choices.has(e.body.item))
+          (e.event.kind === 'answer.text' && texts.has(e.event.item)) ||
+          (e.event.kind === 'answer.choice' && choices.has(e.event.item))
         ),
     );
+    renumber();
     const replayText = new Map(confirmed);
     const replayChoice = new Map(confirmedChoice);
-    for (const e of queue) applyTo(replayText, replayChoice, e.body);
+    for (const e of queue) applyTo(replayText, replayChoice, e.event);
     for (const item of texts) {
       const text = replayText.get(item) ?? '';
       current.set(item, text);
@@ -300,17 +361,13 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
   const buildBatch = (): Entry[] => {
     const out: Entry[] = [];
     let bytes = envelope;
-    let next = acked + 1;
     for (const e of queue) {
       if (out.length >= OUTBOX.maxEvents) break;
-      // Offline, only the batch that may have arrived is retried, so it never grows (and the rest can be compacted).
-      if (e.seq === undefined && offline && out.length > 0) break;
-      const seq = e.seq ?? next;
-      const size = bytesOf(wire(e, seq)) + (out.length > 0 ? 1 : 0);
+      // Offline, only the batch that may have arrived is retried, so it never grows.
+      if (!e.sent && offline && out.length > 0) break;
+      const size = bytesOf(e.event) + (out.length > 0 ? 1 : 0);
       if (bytes + size > OUTBOX.maxBodyBytes && out.length > 0) break;
-      e.seq = seq;
       out.push(e);
-      next = seq + 1;
       bytes += size;
     }
     return out;
@@ -321,22 +378,24 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
     const sent = new Set(batch);
     const texts = new Set<number>();
     const choices = new Set<number>();
-    for (const e of batch) {
-      if (e.body.kind === 'answer.text') texts.add(e.body.item);
-      if (e.body.kind === 'answer.choice') choices.add(e.body.item);
+    for (const { event } of batch) {
+      if (event.kind === 'answer.text') texts.add(event.item);
+      if (event.kind === 'answer.choice') choices.add(event.item);
     }
     const hadAnswer = texts.size + choices.size > 0;
-    const again = hadAnswer ? batch.filter((e) => keptAlways(e.body)) : [];
+    const again = hadAnswer ? batch.filter((e) => keptAlways(e.event)) : [];
     queue = [
       ...again,
       ...queue.filter(
         (e) =>
           !sent.has(e) &&
-          !(e.body.kind === 'answer.text' && texts.has(e.body.item)) &&
-          !(e.body.kind === 'answer.choice' && choices.has(e.body.item)),
+          !(e.event.kind === 'answer.text' && texts.has(e.event.item)) &&
+          !(e.event.kind === 'answer.choice' && choices.has(e.event.item)),
       ),
     ];
-    for (const e of queue) delete e.seq;
+    for (const e of again) e.sent = false;
+    renumber();
+    changed();
     for (const item of texts) {
       const text = confirmed.get(item) ?? '';
       current.set(item, text);
@@ -346,30 +405,6 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
       const choice = confirmedChoice.get(item) ?? null;
       currentChoice.set(item, choice);
       on.revert(item, { choice });
-    }
-  };
-
-  /** Unsent events older than 10 minutes give way to one edit per item from what the edge may hold to now. */
-  const compact = () => {
-    if (stopped || inFlight) return;
-    const first = queue.findIndex((e) => e.seq === undefined);
-    const oldest = first < 0 ? undefined : queue[first];
-    if (oldest === undefined || mono() - oldest.at <= OUTBOX.keepUnsentMs) return;
-    const kept = queue.slice(0, first);
-    // SR-4: every unsent signal stays (evidence is never compacted away); heartbeats and the answer edits go, the
-    // edits replaced below by one edit per item.
-    const signals = queue.slice(first).filter((e) => keptAlways(e.body));
-    const baseText = new Map(confirmed);
-    const baseChoice = new Map(confirmedChoice);
-    for (const e of kept) applyTo(baseText, baseChoice, e.body);
-    queue = [...kept, ...signals];
-    for (const [item, text] of current) {
-      const base = baseText.get(item) ?? '';
-      if (text !== base) enqueueText(item, base, text);
-    }
-    for (const [item, choice] of currentChoice) {
-      if (choice !== (baseChoice.get(item) ?? null))
-        enqueue({ kind: 'answer.choice', item, option: choice });
     }
   };
 
@@ -386,26 +421,51 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
     later(wait);
   };
 
-  const pump = async (): Promise<void> => {
-    if (stopped || closing || inFlight || queue.length === 0) return;
-    const now = mono();
-    if (now < notBefore) return later(notBefore - now);
-    if (now - lastSentAt < OUTBOX.minGapMs) return later(OUTBOX.minGapMs - (now - lastSentAt));
-    const batch = buildBatch();
-    if (batch.length === 0) return;
-    inFlight = true;
-    lastSentAt = now;
+  /** Waits until everything queued is stored, at most `storeWaitMs`: the server's copy is the better one (W2-10). */
+  const waitStored = async (): Promise<void> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tooLong = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(true), OUTBOX.storeWaitMs);
+    });
+    const nowLate = await Promise.race([stored.then(() => false), tooLong]);
+    clearTimeout(timer);
+    if (nowLate === late || stopped) return;
+    late = nowLate;
+    on.storeLate(late);
+  };
+
+  const wakeIdle = () => {
+    for (const wake of idle.splice(0)) wake();
+  };
+
+  /** Sends one batch and settles its answer; `inFlight` is set by the caller and cleared here. */
+  const post = async (batch: Entry[]): Promise<void> => {
+    for (const e of batch) e.sent = true;
+    lastSentAt = mono();
     const sentAt = wall();
     const res = await deps.api.events(deps.sessionToken, {
       streamId: deps.streamId,
-      events: batch.map((e) => wire(e, e.seq ?? 0)),
+      events: batch.map((e) => e.event),
     });
     inFlight = false;
     try {
       if (!stopped) settle(res, batch, sentAt);
     } finally {
-      for (const wake of idle.splice(0)) wake();
+      wakeIdle();
     }
+  };
+
+  const pump = async (): Promise<void> => {
+    if (stopped || closing || inFlight || queue.length === 0) return;
+    const now = mono();
+    if (now < notBefore) return later(notBefore - now);
+    if (now - lastSentAt < OUTBOX.minGapMs) return later(OUTBOX.minGapMs - (now - lastSentAt));
+    inFlight = true;
+    const batch = buildBatch();
+    await waitStored();
+    if (!stopped) return post(batch);
+    inFlight = false;
+    wakeIdle();
   };
 
   /** One answer to a batch: acknowledge, resend, back off, refuse or end. */
@@ -431,6 +491,7 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
         deadlineAtMs: Date.parse(res.value.deadlineAt),
         offsetMs: Math.round(serverNowMs - (sentAt + receivedAt) / 2),
         state: res.value.state,
+        ackedMono,
       });
       settleWaiters(null);
       // A backlog (a split batch, or events waiting longer than one interval) goes out without waiting for the tick.
@@ -440,6 +501,10 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
       return;
     }
     const failure = res;
+    // W2-6: what the closed stream kept is acknowledged, so the tail to carry starts behind it.
+    if (failure.code === 'stream_closed' && failure.streamId === deps.streamId) {
+      ackTo(failure.ackSeq ?? acked);
+    }
     const ended = ENDS[failure.code];
     if (ended !== undefined) return end(ended);
     if (failure.code === 'out_of_order') {
@@ -467,39 +532,45 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
     return goOffline();
   };
 
-  const tick = setInterval(() => {
-    compact();
-    void pump();
-  }, OUTBOX.batchEveryMs);
-  const beat = setInterval(() => enqueue({ kind: 'heartbeat' }), deps.heartbeatSeconds * 1_000);
+  const heartbeat = () => {
+    enqueue({ kind: 'heartbeat' });
+    changed();
+  };
+  // W2-13: the held events first (their stamps are earlier), then the stream's own first event, a heartbeat.
+  for (const e of deps.held ?? []) {
+    if (e.kind === 'signal') {
+      enqueue({ kind: 'signal', ...e.signal } as Body, e.raisedAt, e.signal);
+    } else enqueue({ kind: 'section.finish', sectionId: e.sectionId }, e.raisedAt);
+  }
+  heartbeat();
+  const tick = setInterval(() => void pump(), OUTBOX.batchEveryMs);
+  const beat = setInterval(heartbeat, deps.heartbeatSeconds * 1_000);
 
   return {
-    text(item, next, maxChars) {
+    streamId: deps.streamId,
+    text(item, next, maxChars, nonce) {
       if (stopped) return false;
       const prev = current.get(item) ?? '';
       if (next === prev) return true;
       if (next.length > maxChars || !isStorableText(next)) return false;
-      enqueueText(item, prev, next);
+      enqueueText(item, prev, next, nonce);
       current.set(item, next);
+      changed();
       return true;
     },
-    choice(item, option) {
+    choice(item, option, nonce) {
       if (stopped || (currentChoice.get(item) ?? null) === option) return;
-      enqueue({ kind: 'answer.choice', item, option });
+      enqueue({ kind: 'answer.choice', item, option, n: nonce });
       currentChoice.set(item, option);
+      changed();
     },
     signal(signal) {
       enqueue({ kind: 'signal', ...signal } as Body, mono(), signal);
+      changed();
     },
     finish(sectionId) {
       enqueue({ kind: 'section.finish', sectionId });
-    },
-    hold(events) {
-      for (const e of events) {
-        if (e.kind === 'signal')
-          enqueue({ kind: 'signal', ...e.signal } as Body, e.raisedAt, e.signal);
-        else enqueue({ kind: 'section.finish', sectionId: e.sectionId }, e.raisedAt);
-      }
+      changed();
     },
     async handOver() {
       closing = true;
@@ -509,25 +580,19 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
       // the edge skips what it holds (seq <= hw), before anything is handed over. If every try fails it is handed over
       // anyway: a duplicate is better than a lost signal (SR-4).
       for (let k = 0; k < OUTBOX.handOverTries; k += 1) {
-        const unsure = queue.filter((e) => e.seq !== undefined).slice(0, OUTBOX.maxEvents);
+        const unsure = queue.filter((e) => e.sent).slice(0, OUTBOX.maxEvents);
         if (stopped || !unclear || unsure.length === 0) break;
         await new Promise<void>((resolve) => setTimeout(resolve, OUTBOX.backoffMs[k] ?? 10_000));
         if (stopped) break;
         inFlight = true;
-        const sentAt = wall();
-        const res = await deps.api.events(deps.sessionToken, {
-          streamId: deps.streamId,
-          events: unsure.map((e) => wire(e, e.seq ?? 0)),
-        });
-        inFlight = false;
-        if (!stopped) settle(res, unsure, sentAt);
+        await post(unsure);
       }
       const held: Held[] = [];
       for (const e of queue) {
         if (e.signal !== undefined)
           held.push({ kind: 'signal', signal: e.signal, raisedAt: e.raised });
-        else if (e.body.kind === 'section.finish')
-          held.push({ kind: 'section.finish', sectionId: e.body.sectionId, raisedAt: e.raised });
+        else if (e.event.kind === 'section.finish')
+          held.push({ kind: 'section.finish', sectionId: e.event.sectionId, raisedAt: e.raised });
       }
       stop();
       return held;
@@ -547,13 +612,10 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
       return promise;
     },
     ackedSeq: () => acked,
-    // Queued events are numbered (or will be) acked + 1, acked + 2, … in order, so the last one gets this seq.
-    enqueuedSeq: () => acked + queue.length,
+    enqueuedSeq: () => queue.filter((e) => e.event.kind !== 'heartbeat').at(-1)?.event.seq ?? acked,
     pending: () => queue.length,
-    oldestUnsentAgeMs() {
-      const first = queue.find((e) => e.seq === undefined);
-      return first === undefined ? 0 : mono() - first.at;
-    },
+    tail,
+    stored: () => stored,
     stop,
   };
 };

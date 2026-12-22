@@ -203,6 +203,8 @@ export const COPY = {
       thirtySeconds: '30 seconds left',
     },
     offline: OFFLINE_MESSAGE,
+    /** M3a §7, W2-10: this device cannot store the latest answers. */
+    keepOpen: 'Keep this page open',
     backOnline: 'Back online. Your answers are being saved.',
     submit: 'Submit test',
     confirmTitle: 'Submit your test?',

@@ -169,6 +169,15 @@ describe('AT-D36 reload', () => {
       'POST /v1/session/attach': () => json(200, { view: attached }),
       'GET /v1/session/items/:pos': (req) =>
         json(200, req.path.endsWith('/1') ? MCQ_ITEM : WRITTEN_ITEM),
+      // W2-13: a stream starts with a heartbeat, so the submit flushes one batch first.
+      'POST /v1/session/events': (req) =>
+        json(200, {
+          ackSeq: (req.body as { events: { seq: number }[] }).events.at(-1)?.seq ?? 0,
+          ...ackFields(STREAM_ID_2),
+          serverNow: new Date().toISOString(),
+          deadlineAt: attached.deadlineAt,
+          state: 'in_progress',
+        }),
       'POST /v1/session/submit': () => json(200, RECEIPT),
     });
     app = await mount(<App boot={bootFromStorage()} />);

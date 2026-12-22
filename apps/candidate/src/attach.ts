@@ -1,0 +1,30 @@
+// One attach with the times its caller needs (specs/m3a-session-authority.md W2-11): the server-clock offset, and when
+// the request was sent, which is a new stream's first `tMaxAcked`.
+import type { Attached } from './buffer/types';
+import type { ApiResult, CandidateApi } from './api';
+import { offsetOf } from './flow';
+
+export const attachTimed = async (
+  api: Pick<CandidateApi, 'attach'>,
+  sessionToken: string,
+): Promise<ApiResult<Attached>> => {
+  const sentAtMono = performance.now();
+  const sentAt = Date.now();
+  const res = await api.attach(sessionToken);
+  if (!res.ok) return res;
+  const offsetMs = offsetOf(res.value.view.serverNow, sentAt, Date.now());
+  return { ok: true, value: { answer: res.value, offsetMs, sentAtMono } };
+};
+
+export const ATTACH = {
+  backoffMs: [1_000, 2_000, 4_000, 8_000, 10_000],
+  /** A Retry-After longer than this is capped, as on D1's boot path. */
+  maxRetryAfterMs: 60_000,
+} as const;
+
+/** The wait before attach try `failures + 1`: its Retry-After (at most 60 s) or the backoff 1, 2, 4, 8, 10 s. */
+export const attachWaitMs = (res: { retryAfterSeconds?: number }, failures: number): number => {
+  if (res.retryAfterSeconds !== undefined)
+    return Math.min(res.retryAfterSeconds * 1_000, ATTACH.maxRetryAfterMs);
+  return ATTACH.backoffMs[Math.min(failures, ATTACH.backoffMs.length - 1)] ?? 10_000;
+};

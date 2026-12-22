@@ -15,6 +15,8 @@ import { initialState, offsetOf, reducer, type UnavailableWhy } from './flow';
 import { log } from './log';
 import { RescheduledStep, RescheduleStep } from './reschedule/RescheduleStep';
 import { ScheduleStep } from './schedule/ScheduleStep';
+import { createSessionBuffers } from './session-buffers';
+import { SESSION_DEPS, type SessionDeps } from './session-deps';
 import { clearSession, saveSession } from './session-store';
 import { AgeStep } from './steps/AgeStep';
 import { ConsentStep } from './steps/ConsentStep';
@@ -36,9 +38,19 @@ const RATE_LIMIT_MAX_WAIT_SECONDS = 60;
 const PhotoStep = lazy(() => import('./photo/PhotoStep'));
 const Test = lazy(() => import('./test/Test'));
 
-export function App({ boot = EMPTY_BOOT }: { boot?: Boot }) {
+interface AppProps {
+  boot?: Boot;
+  /** The encrypted buffer and recovery (M3a); tests pass fakes. */
+  deps?: SessionDeps;
+}
+
+export function App({ boot = EMPTY_BOOT, deps = SESSION_DEPS }: AppProps) {
   const [state, dispatch] = useReducer(reducer, boot, initialState);
   const api = useMemo(() => (boot.origin === null ? null : createApi(boot.origin)), [boot.origin]);
+  const buffers = useMemo(
+    () => (api === null ? null : createSessionBuffers(deps.openBuffer, api)),
+    [api, deps],
+  );
   const started = useRef(false);
   const { step, lobbyToken, schedule } = state;
 
@@ -124,7 +136,7 @@ export function App({ boot = EMPTY_BOOT }: { boot?: Boot }) {
   }, [step.name]);
 
   const body = (() => {
-    if (api === null) return <UnavailableStep why="config" />;
+    if (api === null || buffers === null) return <UnavailableStep why="config" />;
     switch (step.name) {
       case 'resolving':
         return <ResolvingStep />;
@@ -195,6 +207,7 @@ export function App({ boot = EMPTY_BOOT }: { boot?: Boot }) {
               sessionToken={step.sessionToken}
               view={step.view}
               offsetMs={step.offsetMs}
+              buffers={buffers}
               onReceipt={toReceipt}
               onEnd={testEnded}
             />

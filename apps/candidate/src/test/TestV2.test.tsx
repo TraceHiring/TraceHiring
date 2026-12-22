@@ -15,6 +15,7 @@ import type {
 } from '@trace/shared/contracts/candidate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiFailure, ApiResult, CandidateApi, Served } from '../api';
+import { attachWaitMs } from '../attach';
 import { COPY } from '../copy';
 import {
   buttonByText,
@@ -46,8 +47,9 @@ import {
   MCQ_ITEM,
   WRITTEN_ITEM,
 } from '../fixtures.test-helpers';
+import { createSessionBuffers } from '../session-buffers';
+import { fakeDevice } from '../session-fakes.test-helpers';
 import { Test, type TestEnd } from './Test';
-import { attachWaitMs } from './useSectionTransition';
 
 type Fn<K extends keyof CandidateApi> = ReturnType<typeof vi.fn<CandidateApi[K]>>;
 
@@ -142,6 +144,7 @@ const render = async (view: SessionView | SessionViewV2, fake: Fake, offsetMs = 
       sessionToken={SESSION_TOKEN}
       view={view}
       offsetMs={offsetMs}
+      buffers={createSessionBuffers(fakeDevice().openBuffer, fake.api)}
       onReceipt={(r) => receipts.push(r)}
       onEnd={(why) => ends.push(why)}
     />,
@@ -598,11 +601,12 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
     await waitFor(() => itemCalls(fake, 2).length === 2, 'retry');
     expect(afterSeqs[0]).toBe(0);
     const [first, second] = itemCalls(fake, 2);
-    // The edit and the untrusted-input signal the synthetic typing raised: seq 2 was the highest enqueued.
-    expect(first?.[2]).toBe(2);
+    // The stream's first heartbeat (W2-13), the untrusted-input signal the synthetic typing raised and the edit: seq 3
+    // was the highest enqueued.
+    expect(first?.[2]).toBe(3);
     // R5-68 f: the retry after the flush sends the acknowledged seq (>= the first afterSeq), not new heartbeats.
     expect(second?.[2]).toBe(ackedAt.at(-1));
-    expect(second?.[2]).toBeGreaterThanOrEqual(2);
+    expect(second?.[2]).toBeGreaterThanOrEqual(3);
     // The edit went out between the refused GET and the retry.
     const textOrder = fake.events.mock.invocationCallOrder[0] ?? Infinity;
     const getOrders = fake.item.mock.invocationCallOrder.slice(-2);

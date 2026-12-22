@@ -10,7 +10,7 @@
 // screen to a new stream. A v1 view keeps the D1 screen: no section bar, no `afterSeq`, paste always prevented, plus
 // one test-wide paste line from `pasteBlocked` (R5-68 a).
 import type { Receipt } from '@trace/shared/contracts/candidate';
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   isSuspendedView,
   isV2,
@@ -20,6 +20,7 @@ import {
   type CandidateApi,
 } from '../api';
 import { COPY } from '../copy';
+import type { SessionBuffers } from '../session-buffers';
 import { saveSession } from '../session-store';
 import { ErrorSummary, Status, StepHeading, ui } from '../ui';
 import { remainingMs } from './clock';
@@ -55,6 +56,8 @@ interface Props {
   sessionToken: string;
   view: AnyView;
   offsetMs: number;
+  /** The encrypted buffer of this session (M3a A-12): the outbox keeps its unacknowledged events there. */
+  buffers: SessionBuffers;
   onReceipt(receipt: Receipt): void;
   onEnd(why: TestEnd): void;
 }
@@ -86,7 +89,15 @@ const startPosition = (view: AnyView): number => {
   return positionAfter(layout, null, servedOf(view, []));
 };
 
-export function Test({ api, sessionToken, view: initialView, offsetMs, onReceipt, onEnd }: Props) {
+export function Test({
+  api,
+  sessionToken,
+  view: initialView,
+  offsetMs,
+  buffers,
+  onReceipt,
+  onEnd,
+}: Props) {
   const [view, setView] = useState(initialView);
   const [current, setCurrent] = useState<number>(() => startPosition(initialView));
   const [texts, setTexts] = useState(() => textsOf(initialView));
@@ -113,6 +124,10 @@ export function Test({ api, sessionToken, view: initialView, offsetMs, onReceipt
   const [closedHere, setClosedHere] = useState<ReadonlySet<string>>(() => new Set());
   const [confirmFinish, setConfirmFinish] = useState(false);
   const clockRef = useRef(clock);
+  /** A batch had to go out before its events were stored (W2-10). */
+  const [storeLate, setStoreLate] = useState(false);
+  const saving = useSyncExternalStore(buffers.subscribe, buffers.status, () => null);
+  const notSaving = storeLate || saving === 'off' || saving === 'full';
 
   const outboxRef = useRef<Outbox | null>(null);
   const signalsRef = useRef<Signals | null>(null);
@@ -121,6 +136,8 @@ export function Test({ api, sessionToken, view: initialView, offsetMs, onReceipt
    * sent first on the next one, each with the `t` of the moment it was raised.
    */
   const waitingSignals = useRef<Held[]>([]);
+  /** The stream a transition stopped: its stored records go once its held events are stored on the next one. */
+  const handedOver = useRef<string | null>(null);
   /** The monotonic origin of every stream's `t` on this screen, so a held event keeps its `t` (R5-68 b). */
   const originMono = useRef<number | null>(null);
   const currentRef = useRef<number | null>(current);
@@ -193,7 +210,8 @@ export function Test({ api, sessionToken, view: initialView, offsetMs, onReceipt
     mayRun: () => alive.current && !done.current && !finishing.current && !streamOver.current,
     apply: applyView,
     receipt: finish,
-    hold: (held) => {
+    hold: (held, streamId) => {
+      handedOver.current = streamId;
       waitingSignals.current = [...held, ...waitingSignals.current];
     },
     end: (why) => onEnd(why),
@@ -234,6 +252,7 @@ export function Test({ api, sessionToken, view: initialView, offsetMs, onReceipt
     alive.current = true;
     streamOver.current = false;
     originMono.current ??= performance.now();
+    const buffer = buffers.open(sessionToken, view.sessionId);
     const outbox = createOutbox({
       api,
       sessionToken,
@@ -242,6 +261,8 @@ export function Test({ api, sessionToken, view: initialView, offsetMs, onReceipt
       originMono: originMono.current,
       texts: toMap(textsOf(view)),
       choices: toMap(choicesOf(view)),
+      held: waitingSignals.current.splice(0),
+      buffer,
       on: {
         status: (s) => setStatus(s === 'offline' ? COPY.test.offline : COPY.test.backOnline),
         revert: (item, value) => {
@@ -254,16 +275,19 @@ export function Test({ api, sessionToken, view: initialView, offsetMs, onReceipt
           setClock(next);
         },
         end: (reason) => streamEnded(reason),
+        storeLate: setStoreLate,
       },
     });
-    outbox.hold(waitingSignals.current.splice(0));
     outboxRef.current = outbox;
+    const old = handedOver.current;
+    handedOver.current = null;
+    if (old !== null) void outbox.stored().then(() => buffer.dropStream(old));
     return () => {
       alive.current = false;
       outbox.stop();
       if (outboxRef.current === outbox) outboxRef.current = null;
     };
-  }, [api, sessionToken, view]);
+  }, [api, sessionToken, view, buffers]);
 
   useEffect(() => {
     currentRef.current = current;
@@ -422,14 +446,14 @@ export function Test({ api, sessionToken, view: initialView, offsetMs, onReceipt
   const onText = (value: string) => {
     if (item === undefined || item.kind !== 'written' || !editable) return;
     const max = item.maxChars ?? DEFAULT_MAX_CHARS;
-    if (outboxRef.current?.text(current, value, max) === true) {
+    if (outboxRef.current?.text(current, value, max, item.nonce) === true) {
       setTexts((t) => ({ ...t, [current]: value }));
     }
   };
 
   const onChoose = (option: string | null) => {
-    if (!editable || outboxRef.current === null) return;
-    outboxRef.current.choice(current, option);
+    if (item === undefined || !editable || outboxRef.current === null) return;
+    outboxRef.current.choice(current, option, item.nonce);
     setChoices((c) => ({ ...c, [current]: option }));
   };
 
@@ -474,6 +498,7 @@ export function Test({ api, sessionToken, view: initialView, offsetMs, onReceipt
         />
       </div>
       <Status message={statusLine} />
+      {notSaving ? <p className={ui.text}>{COPY.test.keepOpen}</p> : null}
       <ErrorSummary message={error} />
       {!fullscreen && typeof document.documentElement.requestFullscreen === 'function' ? (
         <div className={ui.actions}>

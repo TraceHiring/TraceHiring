@@ -18,24 +18,12 @@
 import type { Receipt } from '@trace/shared/contracts/candidate';
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { isSuspendedView, type AnyView, type CandidateApi } from '../api';
+import { attachWaitMs } from '../attach';
 import { offsetOf } from '../flow';
 import { saveSession } from '../session-store';
 import type { Held, Outbox } from './outbox';
 
-export const TRANSITION = {
-  flushRetryMs: 2_000,
-  attachBackoffMs: [1_000, 2_000, 4_000, 8_000, 10_000],
-  /** A Retry-After longer than this is capped, as on D1's boot path. */
-  maxRetryAfterMs: 60_000,
-} as const;
-
-/** The wait before attach try `failures + 1`: its Retry-After (at most 60 s) or the backoff 1, 2, 4, 8, 10 s. */
-export const attachWaitMs = (res: { retryAfterSeconds?: number }, failures: number): number => {
-  if (res.retryAfterSeconds !== undefined)
-    return Math.min(res.retryAfterSeconds * 1_000, TRANSITION.maxRetryAfterMs);
-  const backoff = TRANSITION.attachBackoffMs;
-  return backoff[Math.min(failures, backoff.length - 1)] ?? 10_000;
-};
+export const TRANSITION = { flushRetryMs: 2_000 } as const;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -47,8 +35,8 @@ export interface TransitionDeps {
   mayRun: () => boolean;
   /** A new view on a new stream, with the server-clock offset measured on this attach. */
   apply(view: AnyView, offsetMs: number): void;
-  /** Events the stopped stream handed over, to send first on the next one (R5-68 b). */
-  hold(events: Held[]): void;
+  /** Events the stopped stream (`streamId`) handed over, to send first on the next one (R5-68 b). */
+  hold(events: Held[], streamId: string): void;
   receipt(receipt: Receipt): void;
   end(why: 'superseded' | 'invalid' | 'network'): void;
 }
@@ -108,7 +96,7 @@ export const useSectionTransition = (deps: TransitionDeps) => {
       const outbox = d.outboxRef.current;
       // From now on a raised signal waits for the next stream; the old one hands over what it did not deliver.
       d.outboxRef.current = null;
-      if (outbox !== null) depsRef.current.hold(await outbox.handOver());
+      if (outbox !== null) depsRef.current.hold(await outbox.handOver(), outbox.streamId);
       await attachLoop();
     } finally {
       running.current = false;
