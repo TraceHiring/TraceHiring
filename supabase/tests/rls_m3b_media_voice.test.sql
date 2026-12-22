@@ -924,6 +924,7 @@ insert into pg_temp.ids select 'mp', id from public.media_objects where session_
 create function pg_temp.link(p_fn text, p_media text, p_who text, p_aal text, p_amr text, p_link uuid) returns text language sql as $f$
   select pg_temp.try(format('select private.%I(%L, %L, %L, %L, %L)', p_fn, pg_temp.id(p_media), pg_temp.id(p_who), p_aal, p_amr, p_link))
 $f$;
+grant execute on function pg_temp.link(text, text, text, text, text, uuid) to public;
 select pg_temp.api(pg_temp.id('A'));
 select is(pg_temp.link('media_link_grant', 'mp', 'reviewer', 'aal2', '{otp,totp}', '7a000000-0000-4000-8000-000000000001'), 'OK 1', 'control: a link to the start photo is issued');
 select is(pg_temp.link('media_view_grant', 'mp', 'reviewer', 'aal2', '{otp,totp}', '7a000000-0000-4000-8000-000000000001'), 'OK 1', 'control: and viewed once');
