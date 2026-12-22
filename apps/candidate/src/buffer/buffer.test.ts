@@ -901,6 +901,22 @@ describe('a store that is slow or failing is not an empty one (W2-16.1)', () => 
     expect(seqs(await held(buffer))).toEqual([[S1, [1, 2]]]);
   });
 
+  it('counting what nobody can open: a read that fails is null, not nothing', async () => {
+    const buffer = open();
+    buffer.useKey(newRawKey());
+    await buffer.stored();
+    await buffer.sync({ streamId: S1, events: run(1, 2) });
+    const page = open(); // a page the edge gives no key any more
+    const count = await page.lockedEdits();
+    const getAll = vi.spyOn(IDBObjectStore.prototype, 'getAll').mockImplementation(() => {
+      throw new DOMException('disk', 'UnknownError');
+    });
+    expect(await page.lockedEdits()).toBeNull();
+    getAll.mockRestore();
+    expect(count).toBeGreaterThan(0);
+    expect(await page.lockedEdits()).toBe(count);
+  });
+
   it('an open that fails for a passing reason is tried again by the next call', async () => {
     const real = indexedDB;
     let opens = 0;

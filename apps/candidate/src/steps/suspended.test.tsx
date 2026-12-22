@@ -213,9 +213,27 @@ describe('the "on hold" screen', { timeout: 20_000 }, () => {
     app = undefined;
   });
 
+  it('FX-6: a store that fails once is asked again before the receipt empties it', async () => {
+    const [stream] = [...edge.streams.keys()];
+    await edge.api.submit(SESSION_TOKEN, { streamId: stream ?? '', finalSeq: 0 });
+    const { openBuffer } = device;
+    let fails = 1;
+    device.openBuffer = (d) => {
+      const buffer = openBuffer(d);
+      const lockedEdits = () => (fails-- > 0 ? Promise.resolve(null) : buffer.lockedEdits());
+      return { ...buffer, lockedEdits };
+    };
+    const { container } = await run(boot());
+    await login(container);
+    await waitFor(() => h1Text(container) === COPY.submitted.title, 'the receipt');
+    expect(container.textContent).toContain(COPY.unsaved);
+    expect(device.stores.has(SESSION_ID)).toBe(false);
+  });
+
   it('FX-6: a store that never answers holds the screen back for 10 s, no longer', async () => {
     vi.useFakeTimers({
-      toFake: ['Date', 'setTimeout', 'clearTimeout'],
+      // The limit is measured with performance.now, so that clock moves with the timers.
+      toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'],
       now: T0 + 60 * MIN,
       shouldAdvanceTime: true,
     });

@@ -59,9 +59,10 @@ export interface SessionBuffer {
   stored(): Promise<StreamTail[] | null>;
   /**
    * How many answer edits are stored that nobody can open any more, because the edge deleted the key with the session's
-   * end; 0 while this buffer has a key. They are lost, and the candidate is told (W2-16.3).
+   * end; 0 while this buffer has a key. They are lost, and the candidate is told (W2-16.3). Null as for `stored`: the
+   * store could not be read now.
    */
-  lockedEdits(): Promise<number>;
+  lockedEdits(): Promise<number | null>;
   dropStream(streamId: string): Promise<void>;
   /** Deletes the session's store (receipt, finished attach) and stops storing. */
   wipe(): Promise<void>;

@@ -1284,6 +1284,64 @@ describe('a store that is slow or failing (W2-16.1)', () => {
     expect(performance.now() - began).toBeLessThanOrEqual(50);
   });
 
+  describe('what is left under a key the edge has deleted (W2-16.3)', () => {
+    /** A finished session, or one past its window, with one edit left on the device. */
+    const over = async (ends: 'receipt' | 'suspended') => {
+      const edge = createFakeEdge();
+      const old = await firstPage(edge);
+      await old.send();
+      old.type('typed offline');
+      await old.kill();
+      if (ends === 'receipt') {
+        await edge.api.submit(edge.token(), { streamId: old.streamId, finalSeq: old.acked });
+      } else await pass(50 * MIN);
+      return new Page(edge);
+    };
+
+    it.each(['receipt', 'suspended'] as const)(
+      'a count that fails quickly is tried again before the %s',
+      async (ends) => {
+        const page = await over(ends);
+        const { lockedEdits } = page.buffer;
+        let fails = 3;
+        const buffer: SessionBuffer = {
+          ...page.buffer,
+          lockedEdits: () => (fails-- > 0 ? Promise.resolve(null) : lockedEdits()),
+        };
+        const got = await settle(page.recover({ buffer: () => buffer }));
+        expect(got).toMatchObject({ kind: ends, refused: 1 });
+      },
+    );
+
+    it('one that fails for 10 s holds nothing back any longer, and the log says so without content', async () => {
+      const warn = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
+      const page = await over('receipt');
+      const buffer: SessionBuffer = { ...page.buffer, lockedEdits: () => Promise.resolve(null) };
+      const began = performance.now();
+      const got = await settle(page.recover({ buffer: () => buffer }));
+      expect(got).toMatchObject({ kind: 'receipt', refused: 0 });
+      const waited = performance.now() - began;
+      expect(waited).toBeGreaterThanOrEqual(9_000);
+      expect(waited).toBeLessThanOrEqual(10_100);
+      expect(warn.mock.calls).toEqual([['candidate.held_unread']]);
+    });
+
+    it('a page that goes away meanwhile deletes nothing: the next one counts', async () => {
+      const page = await over('receipt');
+      let here = true;
+      const buffer: SessionBuffer = {
+        ...page.buffer,
+        lockedEdits: () => {
+          here = false;
+          return Promise.resolve(null);
+        },
+      };
+      await settle(page.recover({ buffer: () => buffer, mayRun: () => here }));
+      const next = await settle(new Page(page.edge).recover());
+      expect(next).toMatchObject({ kind: 'receipt', refused: 1 });
+    });
+  });
+
   it('does not wait at all when the session never had a confirmed key', async () => {
     const edge = createFakeEdge();
     vi.stubGlobal('indexedDB', slowFactory(indexedDB, never));

@@ -300,7 +300,10 @@ function Flow({
       if ('state' in answer) {
         // Over for this device, without a token: what it still holds was never delivered, and the page says so (FX-6).
         // The buffer gets no session token either, since it asks for no key.
-        const lost = buffers === null ? 0 : await heldEdits(buffers.open('', answer.sessionId));
+        const lost =
+          buffers === null
+            ? 0
+            : await heldEdits(buffers.open('', answer.sessionId), () => alive.current);
         if (!alive.current) return;
         return 'receipt' in answer ? toReceipt(answer.receipt, lost) : toSuspended(lost);
       }

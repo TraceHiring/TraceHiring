@@ -98,11 +98,38 @@ const firstBatch = (events: readonly ClientEvent[], max: number, envelope: numbe
 };
 
 /**
+ * Asks a store that may be slow or failing until it answers, for `time.left` ms in all, which it uses up. Null when it
+ * did not, or when `mayRun` ends it.
+ */
+const readInTime = async <T>(
+  ask: () => Promise<T | null>,
+  time: { left: number },
+  mayRun: () => boolean,
+): Promise<T | null> => {
+  let pause: number = CARRY.readAgainMs.first;
+  while (time.left > 0 && mayRun()) {
+    const began = performance.now();
+    const got = await within(ask(), time.left);
+    if (got !== null) return got;
+    await wait(Math.max(0, Math.min(pause, time.left - (performance.now() - began))));
+    time.left -= performance.now() - began;
+    pause = Math.min(pause * 2, CARRY.readAgainMs.most);
+  }
+  return null;
+};
+
+/**
  * How many edits this device holds that nobody can deliver any more, or 0 when its store cannot be read in time: no
  * screen waits longer for them (W2-16.3).
  */
-export const heldEdits = async (buffer: Pick<SessionBuffer, 'lockedEdits'>): Promise<number> =>
-  (await within(buffer.lockedEdits(), CARRY.readMs)) ?? 0;
+export const heldEdits = async (
+  buffer: Pick<SessionBuffer, 'lockedEdits'>,
+  mayRun: () => boolean,
+): Promise<number> => {
+  const count = await readInTime(() => buffer.lockedEdits(), { left: CARRY.readMs }, mayRun);
+  if (count === null && mayRun()) log.warn('candidate.held_unread');
+  return count ?? 0;
+};
 
 export const recover: Recover = async (deps) => {
   const { api, sessionToken, mayRun } = deps;
@@ -273,23 +300,15 @@ export const recover: Recover = async (deps) => {
     }
   };
 
-  let readLeft: number = CARRY.readMs;
+  /** For all the reads of this recovery together. */
+  const readTime = { left: CARRY.readMs as number };
   /**
    * The stored streams, or null when they could not be read; those stay on the device for the next recovery. `again`:
    * a null is tried again while the time for it lasts.
    */
   const read = async (buffer: SessionBuffer, again: boolean): Promise<StreamTail[] | null> => {
-    let pause: number = CARRY.readAgainMs.first;
-    while (readLeft > 0 && mayRun()) {
-      const began = performance.now();
-      const tails = await within(buffer.stored(), readLeft);
-      if (tails !== null || !again) return tails;
-      const rest = Math.max(0, Math.min(pause, readLeft - (performance.now() - began)));
-      await wait(rest);
-      readLeft -= performance.now() - began;
-      pause = Math.min(pause * 2, CARRY.readAgainMs.most);
-    }
-    return null;
+    if (again) return readInTime(() => buffer.stored(), readTime, mayRun);
+    return readTime.left > 0 && mayRun() ? within(buffer.stored(), readTime.left) : null;
   };
 
   let given = deps.attached;
@@ -302,11 +321,13 @@ export const recover: Recover = async (deps) => {
     const buffer = deps.buffer(view.sessionId);
     const isSuspended = isSuspendedView(view);
     // A session that is over or past its window answers without its key: what it cannot open here is lost.
-    const locked = async () => (bufferKey === undefined ? heldEdits(buffer) : 0);
+    const locked = async () => (bufferKey === undefined ? heldEdits(buffer, mayRun) : 0);
     if (!isSuspended && view.receipt !== undefined) {
       // Nothing more is taken: what this device still holds without an answer from the edge counts as lost.
       const held = merge((await read(buffer, false)) ?? [], work).map(left);
-      lose(held.flatMap((tail) => tail.events.filter(isEdit)).length + (await locked()));
+      const sealed = await locked();
+      if (!mayRun()) return end('network'); // nobody would be told: the store stays for the next page
+      lose(held.flatMap((tail) => tail.events.filter(isEdit)).length + sealed);
       await buffer.wipe();
       return { kind: 'receipt', receipt: view.receipt, refused };
     }
