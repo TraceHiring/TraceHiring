@@ -61,6 +61,7 @@ export function RulesStep(props: Props) {
     if (res.ok) {
       const value = res.value;
       if ('receipt' in value) return props.onReceipt(value.receipt);
+      if (!('view' in value)) return props.onStepError(); // suspended: its own screen, item 6
       saveSession({
         sessionToken: value.sessionToken,
         streamId: value.view.streamId,

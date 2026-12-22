@@ -7,7 +7,7 @@
 // (every phase but `closed`, lead decision g) and the self-reschedule, whose portal token stays inside that screen.
 import type { Receipt } from '@trace/shared/contracts/candidate';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
-import { createApi, isOffline, type AnyView } from './api';
+import { createApi, isOffline, isSuspendedView, type AnyView } from './api';
 import styles from './App.module.css';
 import { EMPTY_BOOT, type Boot } from './boot';
 import { COPY } from './copy';
@@ -51,6 +51,7 @@ export function App({ boot = EMPTY_BOOT }: { boot?: Boot }) {
       const receivedAt = Date.now();
       if (res.ok) {
         const { view } = res.value;
+        if (isSuspendedView(view)) return dispatch({ type: 'error', why: 'step' }); // its own screen: item 6
         saveSession({ sessionToken: boot.stored.sessionToken, streamId: view.streamId, view });
         return dispatch({
           type: 'session',

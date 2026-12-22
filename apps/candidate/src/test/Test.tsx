@@ -11,7 +11,14 @@
 // one test-wide paste line from `pasteBlocked` (R5-68 a).
 import type { Receipt } from '@trace/shared/contracts/candidate';
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
-import { isV2, type AnyItem, type AnyView, type ApiFailure, type CandidateApi } from '../api';
+import {
+  isSuspendedView,
+  isV2,
+  type AnyItem,
+  type AnyView,
+  type ApiFailure,
+  type CandidateApi,
+} from '../api';
 import { COPY } from '../copy';
 import { saveSession } from '../session-store';
 import { ErrorSummary, Status, StepHeading, ui } from '../ui';
@@ -147,9 +154,10 @@ export function Test({ api, sessionToken, view: initialView, offsetMs, onReceipt
     setPhase('submitting');
     const res = await api.attach(sessionToken);
     if (!alive.current || done.current) return;
-    if (res.ok && res.value.view.receipt !== undefined) {
-      saveSession({ sessionToken, streamId: res.value.view.streamId, view: res.value.view });
-      return finish(res.value.view.receipt);
+    const got = res.ok ? res.value.view : null;
+    if (got !== null && !isSuspendedView(got) && got.receipt !== undefined) {
+      saveSession({ sessionToken, streamId: got.streamId, view: got });
+      return finish(got.receipt);
     }
     if (!res.ok && res.code === 'superseded') return onEnd('superseded');
     onEnd(res.ok ? 'invalid' : 'network');

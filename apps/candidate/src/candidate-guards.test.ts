@@ -40,6 +40,7 @@ import {
   type Mounted,
 } from './dom.test-helpers';
 import {
+  ackFields,
   json,
   LINK_TOKEN,
   LOBBY_TOKEN,
@@ -479,6 +480,7 @@ const edgeRoutes = (opts: { consent?: Promise<Response> } = {}) => {
     'POST /v1/session/events': () =>
       json(200, {
         ackSeq: 0,
+        ...ackFields(),
         serverNow: new Date().toISOString(),
         deadlineAt: new Date(now + 1_800_000).toISOString(),
         state: 'in_progress',

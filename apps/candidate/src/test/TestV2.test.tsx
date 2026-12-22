@@ -14,7 +14,7 @@ import type {
   SessionViewV2,
 } from '@trace/shared/contracts/candidate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ApiFailure, ApiResult, CandidateApi } from '../api';
+import type { ApiFailure, ApiResult, CandidateApi, Served } from '../api';
 import { COPY } from '../copy';
 import {
   buttonByText,
@@ -29,6 +29,7 @@ import {
   type Mounted,
 } from '../dom.test-helpers';
 import {
+  ackFields,
   mcqItemV2,
   mcqSection,
   PNG_BYTES,
@@ -66,7 +67,7 @@ interface Fake {
   sent: () => (ClientEvent & { streamId: string })[];
 }
 
-const servedOf = (view: SessionViewV2, position: number): ServedItemV2 | null => {
+const servedOf = (view: SessionViewV2, position: number): Served<ServedItemV2> | null => {
   const meta = view.items.find((i) => i.position === position);
   const section = view.sections.find((s) => s.id === meta?.sectionId);
   if (meta === undefined || section === undefined) return null;
@@ -89,6 +90,7 @@ const fakeApi = (view: SessionView | SessionViewV2): Fake => {
       ok: true,
       value: {
         ackSeq: state.hw,
+        ...ackFields(batch.streamId),
         serverNow: new Date().toISOString(),
         deadlineAt: state.view.deadlineAt,
         state: 'in_progress',
@@ -121,6 +123,7 @@ const fakeApi = (view: SessionView | SessionViewV2): Fake => {
     item,
     events,
     submit,
+    bufferKey: unused,
     media,
   };
   const sent = () =>
@@ -371,6 +374,7 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
         ok: true,
         value: {
           ackSeq: fake.state.hw,
+          ...ackFields(batch.streamId),
           serverNow: new Date().toISOString(),
           deadlineAt: view.deadlineAt,
           state: 'in_progress',
@@ -496,7 +500,7 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
       served: [1],
     });
     const fake = fakeApi(view);
-    const held = deferred<ApiResult<ServedItemV2>>();
+    const held = deferred<ApiResult<Served<ServedItemV2>>>();
     fake.item.mockImplementation(async (_t, position) =>
       position === 2 ? held.promise : { ok: true, value: writtenItemV2(position) },
     );
@@ -535,7 +539,7 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
       served: [1],
     });
     const fake = fakeApi(view);
-    const held = deferred<ApiResult<ServedItemV2>>();
+    const held = deferred<ApiResult<Served<ServedItemV2>>>();
     let failNext = true;
     fake.item.mockImplementation(async (_t, position) => {
       if (position === 2 && failNext) {

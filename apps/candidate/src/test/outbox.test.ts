@@ -5,8 +5,9 @@
 // server rebuilds equals what the candidate sees.
 import { ClientEvent, EventBatchReq } from '@trace/shared/contracts/candidate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ApiResult } from '../api';
-import type { EventBatchAck, EventBatchReq as BatchReq } from '@trace/shared/contracts/candidate';
+import type { ApiResult, FullAck } from '../api';
+import { ackFields } from '../fixtures.test-helpers';
+import type { EventBatchReq as BatchReq } from '@trace/shared/contracts/candidate';
 import { isStorableText } from '../text';
 import { createOutbox, OUTBOX, type Outbox, type OutboxEvents } from './outbox';
 import { applySplice } from './splice';
@@ -44,98 +45,97 @@ const fakeEdge = () => {
     /** The refused seqs the stream keeps (R5-67: listed again when a batch resends them). */
     refused: new Set<number>(),
   };
-  const events = vi.fn(
-    async (_token: string, batch: BatchReq): Promise<ApiResult<EventBatchAck>> => {
-      state.requests.push(structuredClone(batch));
-      state.bodies.push(JSON.stringify(batch));
-      const mode = state.once ?? state.mode;
-      state.once = undefined;
-      if (mode.kind === 'network') return { ok: false, code: 'network', status: 0 };
-      if (mode.kind === 'status') {
-        return {
-          ok: false,
-          code: mode.code as 'unavailable',
-          status: mode.status,
-          ...(mode.retryAfterSeconds === undefined
-            ? {}
-            : { retryAfterSeconds: mode.retryAfterSeconds }),
-        };
+  const events = vi.fn(async (_token: string, batch: BatchReq): Promise<ApiResult<FullAck>> => {
+    state.requests.push(structuredClone(batch));
+    state.bodies.push(JSON.stringify(batch));
+    const mode = state.once ?? state.mode;
+    state.once = undefined;
+    if (mode.kind === 'network') return { ok: false, code: 'network', status: 0 };
+    if (mode.kind === 'status') {
+      return {
+        ok: false,
+        code: mode.code as 'unavailable',
+        status: mode.status,
+        ...(mode.retryAfterSeconds === undefined
+          ? {}
+          : { retryAfterSeconds: mode.retryAfterSeconds }),
+      };
+    }
+    // The contract the edge parses before the DO sees the batch.
+    if (!EventBatchReq.safeParse(batch).success)
+      return { ok: false, code: 'bad_request', status: 400 };
+    if (new TextEncoder().encode(JSON.stringify(batch)).length > 64 * 1024)
+      return { ok: false, code: 'too_large', status: 413 };
+    let hw = state.hw;
+    const texts = new Map(state.texts);
+    const choices = new Map(state.choices);
+    const accepted: ClientEvent[] = [];
+    const refusedSeqs: number[] = [];
+    let gap = false;
+    for (const ev of batch.events) {
+      if (ev.seq <= hw) {
+        // R5-67: a resend after a lost ack lists its refused seqs again (within one batch of the mark).
+        if (state.refused.has(ev.seq) && ev.seq > hw - 100) refusedSeqs.push(ev.seq);
+        continue;
       }
-      // The contract the edge parses before the DO sees the batch.
-      if (!EventBatchReq.safeParse(batch).success)
-        return { ok: false, code: 'bad_request', status: 400 };
-      if (new TextEncoder().encode(JSON.stringify(batch)).length > 64 * 1024)
-        return { ok: false, code: 'too_large', status: 413 };
-      let hw = state.hw;
-      const texts = new Map(state.texts);
-      const choices = new Map(state.choices);
-      const accepted: ClientEvent[] = [];
-      const refusedSeqs: number[] = [];
-      let gap = false;
-      for (const ev of batch.events) {
-        if (ev.seq <= hw) {
-          // R5-67: a resend after a lost ack lists its refused seqs again (within one batch of the mark).
-          if (state.refused.has(ev.seq) && ev.seq > hw - 100) refusedSeqs.push(ev.seq);
-          continue;
-        }
-        if (ev.seq !== hw + 1 || (state.acceptOnly !== undefined && ev.seq > state.acceptOnly)) {
-          gap = true;
-          break;
-        }
-        // R5-20: an answer for a closed section is acknowledged and recorded as refused, never applied.
-        if (
-          (ev.kind === 'answer.text' || ev.kind === 'answer.choice') &&
-          state.refuseItems.has(ev.item)
-        ) {
-          refusedSeqs.push(ev.seq);
-          accepted.push(ev);
-          hw = ev.seq;
-          continue;
-        }
-        if (ev.kind === 'answer.text') {
-          if (ev.item !== 2) return { ok: false, code: 'bad_request', status: 400 };
-          const next = applySplice(texts.get(ev.item) ?? '', ev);
-          if (next === null || next.length > MAX || !isStorableText(next))
-            return { ok: false, code: 'bad_request', status: 400 };
-          if (ev.len !== undefined && ev.len !== next.length) throw new Error('len mismatch');
-          texts.set(ev.item, next);
-        }
-        if (ev.kind === 'answer.choice') {
-          if (ev.item !== 1 || (ev.option !== null && !['a', 'b'].includes(ev.option)))
-            return { ok: false, code: 'bad_request', status: 400 };
-          choices.set(ev.item, ev.option);
-        }
+      if (ev.seq !== hw + 1 || (state.acceptOnly !== undefined && ev.seq > state.acceptOnly)) {
+        gap = true;
+        break;
+      }
+      // R5-20: an answer for a closed section is acknowledged and recorded as refused, never applied.
+      if (
+        (ev.kind === 'answer.text' || ev.kind === 'answer.choice') &&
+        state.refuseItems.has(ev.item)
+      ) {
+        refusedSeqs.push(ev.seq);
         accepted.push(ev);
         hw = ev.seq;
+        continue;
       }
-      state.hw = hw;
-      state.texts = texts;
-      state.choices = choices;
-      state.stored.push(...accepted);
-      for (const seq of refusedSeqs) state.refused.add(seq);
-      if (state.loseAnswer) return { ok: false, code: 'network', status: 0 };
-      if (gap) {
-        // R5-67: the 409 lists the refused seqs of the part it kept, as an ack does.
-        return {
-          ok: false,
-          code: 'out_of_order',
-          status: 409,
-          ackSeq: hw,
-          ...(refusedSeqs.length === 0 ? {} : { refusedSeqs }),
-        };
+      if (ev.kind === 'answer.text') {
+        if (ev.item !== 2) return { ok: false, code: 'bad_request', status: 400 };
+        const next = applySplice(texts.get(ev.item) ?? '', ev);
+        if (next === null || next.length > MAX || !isStorableText(next))
+          return { ok: false, code: 'bad_request', status: 400 };
+        if (ev.len !== undefined && ev.len !== next.length) throw new Error('len mismatch');
+        texts.set(ev.item, next);
       }
+      if (ev.kind === 'answer.choice') {
+        if (ev.item !== 1 || (ev.option !== null && !['a', 'b'].includes(ev.option)))
+          return { ok: false, code: 'bad_request', status: 400 };
+        choices.set(ev.item, ev.option);
+      }
+      accepted.push(ev);
+      hw = ev.seq;
+    }
+    state.hw = hw;
+    state.texts = texts;
+    state.choices = choices;
+    state.stored.push(...accepted);
+    for (const seq of refusedSeqs) state.refused.add(seq);
+    if (state.loseAnswer) return { ok: false, code: 'network', status: 0 };
+    if (gap) {
+      // R5-67: the 409 lists the refused seqs of the part it kept, as an ack does.
       return {
-        ok: true,
-        value: {
-          ackSeq: hw,
-          serverNow: new Date(Date.now() + state.skewMs).toISOString(),
-          deadlineAt: new Date(DEADLINE).toISOString(),
-          state: 'in_progress',
-          ...(refusedSeqs.length === 0 ? {} : { refusedSeqs }),
-        },
+        ok: false,
+        code: 'out_of_order',
+        status: 409,
+        ackSeq: hw,
+        ...(refusedSeqs.length === 0 ? {} : { refusedSeqs }),
       };
-    },
-  );
+    }
+    return {
+      ok: true,
+      value: {
+        ackSeq: hw,
+        serverNow: new Date(Date.now() + state.skewMs).toISOString(),
+        deadlineAt: new Date(DEADLINE).toISOString(),
+        state: 'in_progress',
+        ...ackFields(batch.streamId),
+        ...(refusedSeqs.length === 0 ? {} : { refusedSeqs }),
+      },
+    };
+  });
   return { state, events };
 };
 

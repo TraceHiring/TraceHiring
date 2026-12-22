@@ -17,7 +17,7 @@
 //     race the attach).
 import type { Receipt } from '@trace/shared/contracts/candidate';
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import type { AnyView, CandidateApi } from '../api';
+import { isSuspendedView, type AnyView, type CandidateApi } from '../api';
 import { offsetOf } from '../flow';
 import { saveSession } from '../session-store';
 import type { Held, Outbox } from './outbox';
@@ -86,6 +86,7 @@ export const useSectionTransition = (deps: TransitionDeps) => {
       if (!now.mayRun()) return;
       if (res.ok) {
         const { view } = res.value;
+        if (isSuspendedView(view)) return now.end('invalid'); // its own screen: item 6
         saveSession({ sessionToken: now.sessionToken, streamId: view.streamId, view });
         if (view.receipt !== undefined) return now.receipt(view.receipt);
         return now.apply(view, offsetOf(view.serverNow, sentAt, receivedAt));

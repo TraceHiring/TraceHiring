@@ -6,6 +6,7 @@
 // the pasted, dropped or typed text, clipboard content or file names.
 import { ClientSignal } from '@trace/shared/contracts/candidate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ackFields } from '../fixtures.test-helpers';
 import { createOutbox, type SignalBody } from './outbox';
 import { installSignals, SIGNALS, type Signals } from './signals';
 
@@ -232,6 +233,7 @@ describe('untrusted input', () => {
               serverNow: new Date().toISOString(),
               deadlineAt: new Date(Date.now() + 600_000).toISOString(),
               state: 'in_progress',
+              ...ackFields(),
             },
           };
         },

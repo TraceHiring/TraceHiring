@@ -20,6 +20,7 @@ import {
   type Mounted,
 } from './dom.test-helpers';
 import {
+  ackFields,
   json,
   MCQ_ITEM,
   RECEIPT,
@@ -86,6 +87,7 @@ describe('AT-D36 reload', () => {
       'POST /v1/session/events': (req) =>
         json(200, {
           ackSeq: (req.body as { events: { seq: number }[] }).events.at(-1)?.seq ?? 0,
+          ...ackFields(STREAM_ID_2),
           serverNow: new Date().toISOString(),
           deadlineAt: attached.deadlineAt,
           state: 'in_progress',
