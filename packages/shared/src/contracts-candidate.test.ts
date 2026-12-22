@@ -2619,8 +2619,8 @@ describe('M3a: SessionProgressMessage (§3.7)', () => {
       Candidate.SessionProgressMessage,
       /signals|text|answer|score|band|email|ip$|nonce|key|photo|agent/i,
     );
-    // A count; M3b (SR2-3): the hash of a serve nonce, and where a recording's audio is stored.
-    expect(hits).toEqual(['nonceMismatches', 'nonceSha256', 'r2Key']);
+    // A count; M3b: the hash of a serve nonce and where a recording is stored (SR2-3), the start photo with its key (W1-9).
+    expect(hits.sort()).toEqual(['key', 'nonceMismatches', 'nonceSha256', 'photo', 'r2Key']);
   });
 });
 

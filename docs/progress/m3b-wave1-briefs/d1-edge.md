@@ -26,7 +26,8 @@ mirror-progress,routes-session,route-support,http,token,routes-lobby,otp-do,otp-
 6. **Other events.** Scratchpad (cap, `scratchpad.json`, no evidence line), diary (50), help, nudges only where `captureSignals` has
    `fullscreen_exit` (W0-25). The chain leaf of `scratch.text` and `answer.voice` is salted with the session's leaf key.
 7. **Mirrors and evidence (§3.4).** Every message carries extra time, `accommodationApplied` and `device`; the additions of `suspend`,
-   `tail` and the final one. The final mirror waits for the settle window and is written once.
+   `tail` and the final one. `suspend` and `tail` also carry `photo` (W1-9). The jobs read the page's own clock in `t` and the event
+   order in `gseq` (B-39): keep both meanings for the help and nudge events. The final mirror waits for the settle window and is written once.
 
 ## Tests that must exist
 `session-{extra-time,start-device,accommodations,voice,voice-retake,settle,scratch,diary,help,nudge,package-v3,withdraw,
