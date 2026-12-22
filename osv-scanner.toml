@@ -9,36 +9,7 @@
 # deleted on 2026-11-27: pnpm-workspace.yaml overrides fast-uri to 3.1.9 and the happy-dom catalog is on 21.0.4.
 
 # The minimatch GHSA-g3hv-75wg-m249 entry was deleted on 2026-12-05: the typescript-eslint catalog is on 8.73.0 and
-# pnpm-workspace.yaml pins minimatch@^11 to 11.0.9 (also fixes GHSA-c859-jr93-m5j4); minimatch 3.1.5 is outside both ranges.
+# pnpm-workspace.yaml pinned minimatch@^11 to 11.0.9 (also fixes GHSA-c859-jr93-m5j4); minimatch 3.1.5 is outside both ranges.
 
-# - cross-spawn 7.0.6 (GHSA-ghv9-86vm-4v8m critical, 2026-12-01; GHSA-m6qr-m48x-3xhh high, 2026-12-04): command and
-#   argument injection on Windows when spawning batch files. Only eslint uses it, at lint time, spawning nothing from
-#   untrusted input; never shipped. The fix 7.1.0 (published 2026-11-28) passes the two-week rule on 2026-12-12: then
-#   override cross-spawn to 7.1.0 (or bump eslint) and delete both entries and the pnpm-workspace.yaml ignores.
-[[IgnoredVulns]]
-id = "GHSA-ghv9-86vm-4v8m"
-ignoreUntil = 2026-12-13T00:00:00Z
-reason = "cross-spawn 7.0.6 via eslint at lint time only, Windows batch-file spawning, never untrusted input, never shipped; 7.1.0 passes the release-age rule on 2026-12-12."
-
-[[IgnoredVulns]]
-id = "GHSA-m6qr-m48x-3xhh"
-ignoreUntil = 2026-12-13T00:00:00Z
-reason = "cross-spawn 7.0.6 via eslint at lint time only, Windows batch-file spawning, never untrusted input, never shipped; 7.1.0 passes the release-age rule on 2026-12-12."
-
-# - cross-spawn 7.0.6 (GHSA-w3gc-668g-rf8f high, seen 2026-12-08): command injection on Windows when the command is
-#   not a plain program name or path; same reach as above (eslint at lint time only). Patched in 7.1.1 (published
-#   2026-11-28 23:09 UTC), which also passes the two-week rule on 2026-12-12: the override must then be 7.1.1.
-[[IgnoredVulns]]
-id = "GHSA-w3gc-668g-rf8f"
-ignoreUntil = 2026-12-13T00:00:00Z
-reason = "cross-spawn 7.0.6 via eslint at lint time only, never untrusted input, never shipped; the fix 7.1.1 passes the release-age rule on 2026-12-12."
-
-# - minimatch 11.0.9 (GHSA-3924-r96c-gp9w low, published 2026-12-04, seen in CI 2026-12-09): a proto key bypasses the
-#   cache-key weighting of minimatch's shared matcher cache. Only @typescript-eslint/typescript-estree uses it, at lint
-#   time, on repository paths; never shipped. pnpm audit --audit-level high does not report it. The fix 11.0.10
-#   (published 2026-11-30) passes the two-week rule on 2026-12-14: then move the `minimatch@^11` pin in
-#   pnpm-workspace.yaml to 11.0.10 and delete this entry.
-[[IgnoredVulns]]
-id = "GHSA-3924-r96c-gp9w"
-ignoreUntil = 2026-12-15T00:00:00Z
-reason = "minimatch 11.0.9 via typescript-eslint at lint time only, repository paths, never shipped; the fix 11.0.10 passes the release-age rule on 2026-12-14."
+# The three cross-spawn 7.0.6 entries and the minimatch 11.0.9 GHSA-3924-r96c-gp9w entry were deleted on 2026-12-22:
+# pnpm-workspace.yaml overrides cross-spawn to 7.1.1 and pins minimatch@^11 to 11.0.10.
