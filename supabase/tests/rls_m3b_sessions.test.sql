@@ -813,7 +813,7 @@ begin
 end
 $f$;
 grant execute on function pg_temp.v(text) to public;
-select plan(125);
+select plan(128);
 -- Fixtures: ta = a published version in org A (total_time_seconds 1800), tb in org B. s<n>, b1 = invitations started at
 -- 2026-10-14 10:00 UTC with a consent and a session id and no sessions row yet.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
@@ -1032,5 +1032,15 @@ select pg_temp.w('trace_worker', pg_temp.id('B'));
 select is(pg_temp.try((select q from rdq)), 'OK 0', 'S: the mirror bound to org B reads no org A row');
 select pg_temp.op();
 select matches(pg_temp.try(pg_temp.ssql('s16', '{"state": "withdrawn", "withdrawn_at": "2026-10-14 10:12:00+00"}')), '^42501 TRACE_GUARD: sessions are written by the mirror only', 'I: not even the operator writes a withdrawn session');
+
+-- ===== The new columns for the two viewers who read no session (5.4) =====
+select pg_temp.viewers();
+select pg_temp.u('recruiter');
+select isnt(pg_temp.try('select withdrawn_at, extra_time_seconds, accommodation_applied, device_policy, device_tier, input_method, monitoring_level, report_release_due_at from public.sessions'), 'OK 0', 'control: a recruiter of that workspace reads the new columns');
+select pg_temp.v('client_viewer');
+select is(pg_temp.try('select withdrawn_at, extra_time_seconds, accommodation_applied, device_policy, device_tier, input_method, monitoring_level, report_release_due_at from public.sessions'), 'OK 0', 'S: a client viewer of that workspace reads none of them');
+select pg_temp.v('staff');
+select is(pg_temp.try('select withdrawn_at, extra_time_seconds, accommodation_applied, device_policy, device_tier, input_method, monitoring_level, report_release_due_at from public.sessions'), 'OK 0', 'S: nor does a Trace staff member with a live support grant on the org');
+select pg_temp.op();
 select * from finish();
 rollback;
