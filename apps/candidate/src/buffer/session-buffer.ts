@@ -47,6 +47,8 @@ export const openBuffer: OpenBuffer = ({ api, sessionToken, sessionId }) => {
 
   /** The newest events of each stream, oldest stream first: what the stored copy has to become. */
   const latest = new Map<string, readonly ClientEvent[]>();
+  /** When this page first saw each stream, which may be long before the key or the disk lets it be stored. */
+  const since = new Map<string, number>();
   /** What this page knows to be stored. The store checks it, since another tab may have changed it. */
   const known = new Map<string, Map<number, Kept>>();
   /** Streams that hold only the first part of their events, because a cap was reached. */
@@ -178,7 +180,8 @@ export const openBuffer: OpenBuffer = ({ api, sessionToken, sessionId }) => {
         events: others.events + next.size,
         bytes: others.bytes + bytes,
       });
-      const change = { sessionId, streamId, keep, cap: BUFFER_CAP };
+      const place = { sessionId, streamId, since: since.get(streamId) ?? Date.now() };
+      const change = { ...place, keep, cap: BUFFER_CAP };
       const done = await store.change({ ...change, put });
       if (done === null) {
         fail();
@@ -286,6 +289,7 @@ export const openBuffer: OpenBuffer = ({ api, sessionToken, sessionId }) => {
     sync({ streamId, events }) {
       if (closed || wiped || dropped.has(streamId)) return Promise.resolve();
       latest.set(streamId, [...events]);
+      if (!since.has(streamId)) since.set(streamId, Date.now());
       if (key === null) return Promise.resolve();
       const done = queueSync(streamId);
       return status === 'off' ? Promise.resolve() : done;

@@ -1,11 +1,11 @@
 // The only file that touches IndexedDB (specs/m3a-session-authority.md A-12, W2-2). It keeps sealed records: ids, `seq`, a
 // random IV and ciphertext. It cannot read them and does not know what they hold.
 //
-// Two object stores. `streams` has one row per stream a device has seen: its rank (the order of first use, so the oldest
-// stream lists first), how many records and bytes it holds, and when one was last added. `records` holds the sealed
-// records under [session, stream, seq], so a range is one stream in `seq` order. Every write is one transaction over
-// both, so the rows always agree with the records and two tabs take turns. The row of a dropped stream stays as a mark, so
-// that another tab, which has not heard of it, cannot store the stream again.
+// Two object stores. `streams` has one row per stream a device has seen: its rank (when its page first used it, so the
+// oldest stream lists first, also when it could only be stored later), how many records and bytes it holds, and when one
+// was last added. `records` holds the sealed records under [session, stream, seq], so a range is one stream in `seq`
+// order. Every write is one transaction over both, so the rows always agree with the records and two tabs take turns.
+// The row of a dropped stream stays as a mark, so that another tab, which has not heard of it, cannot store it again.
 //
 // A browser may refuse storage (private mode, policy, quota) or never call back. Every call here is bounded in time and
 // resolves with null instead of throwing or waiting for ever. A browser that refuses storage holds nothing; one that is
@@ -36,6 +36,7 @@ export interface SealedStream {
 interface StreamRow {
   sessionId: string;
   streamId: string;
+  /** The `since` of its first change, moved on where another stream has that number. */
   rank: number;
   events: number;
   bytes: number;
@@ -59,6 +60,8 @@ export interface Usage {
 export interface StreamChange {
   sessionId: string;
   streamId: string;
+  /** Date.now() when the caller first saw the stream: its place among the session's streams. */
+  since: number;
   /** The records that stay, contiguous; null keeps none. */
   keep: { from: number; to: number; bytes: number } | null;
   put: readonly SealedRecord[];
@@ -223,15 +226,13 @@ export const createSealedStore = (): SealedStore => {
   return {
     ready: async () => typeof (await open()) !== 'string',
 
-    change: ({ sessionId, streamId, keep, put, cap }) =>
+    change: ({ sessionId, streamId, since, keep, put, cap }) =>
       run<Changed>('readwrite', async (streams, records) => {
         const rows = await rowsOf(streams, sessionId);
         const mine = rows.find((row) => row.streamId === streamId);
         if (mine?.dropped === true) return { kind: 'dropped' };
         const others: Usage = { events: 0, bytes: 0 };
-        let rank = 0;
         for (const row of rows) {
-          rank = Math.max(rank, row.rank);
           if (row === mine) continue;
           others.events += row.events;
           others.bytes += row.bytes;
@@ -251,6 +252,8 @@ export const createSealedStore = (): SealedStore => {
           events = run;
           bytes = keep.bytes;
         }
+        let rank = mine?.rank ?? since;
+        while (mine === undefined && rows.some((row) => row.rank === rank)) rank += 1;
         let stored = 0;
         for (const record of put) {
           const size = recordSize(record);
@@ -271,7 +274,7 @@ export const createSealedStore = (): SealedStore => {
         const row: StreamRow = {
           sessionId,
           streamId,
-          rank: mine?.rank ?? rank + 1,
+          rank,
           events,
           bytes,
           touched: mine === undefined || stored > 0 ? Date.now() : mine.touched,

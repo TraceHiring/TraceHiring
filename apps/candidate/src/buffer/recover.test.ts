@@ -18,16 +18,30 @@ const MIN = 60_000;
 const START = Date.parse('2026-12-22T06:00:00.000Z');
 
 /** Storage and WebCrypto calls under way. They run in real time, so the fake clock stands still for them. */
-let busy = 0;
+let device = { busy: 0 };
 const watchDevice = (): void => {
-  busy = 0;
+  // A new count for each test: a call the test before left behind ends on its own count.
+  const mine = { busy: 0 };
+  device = mine;
   for (const name of ['encrypt', 'decrypt', 'importKey'] as const) {
     const real = crypto.subtle[name].bind(crypto.subtle) as (...args: unknown[]) => Promise<never>;
     vi.spyOn(crypto.subtle, name).mockImplementation((...args: unknown[]) => {
-      busy += 1;
-      return real(...args).finally(() => (busy -= 1));
+      mine.busy += 1;
+      return real(...args).finally(() => (mine.busy -= 1));
     });
   }
+  const openReal = Reflect.get(IDBFactory.prototype, 'open') as (
+    ...args: unknown[]
+  ) => IDBOpenDBRequest;
+  vi.spyOn(IDBFactory.prototype, 'open').mockImplementation(function (
+    this: IDBFactory,
+    ...args: unknown[]
+  ) {
+    const request = openReal.apply(this, args);
+    mine.busy += 1;
+    for (const end of ['success', 'error']) request.addEventListener(end, () => (mine.busy -= 1));
+    return request;
+  });
   const transaction = Reflect.get(IDBDatabase.prototype, 'transaction') as (
     ...args: unknown[]
   ) => IDBTransaction;
@@ -36,15 +50,15 @@ const watchDevice = (): void => {
     ...args: unknown[]
   ) {
     const tx = transaction.apply(this, args);
-    busy += 1;
-    for (const end of ['complete', 'abort']) tx.addEventListener(end, () => (busy -= 1));
+    mine.busy += 1;
+    for (const end of ['complete', 'abort']) tx.addEventListener(end, () => (mine.busy -= 1));
     return tx;
   });
 };
 const idle = async (): Promise<void> => {
   do {
     for (let i = 0; i < 6; i += 1) await new Promise((r) => setImmediate(r));
-  } while (busy > 0);
+  } while (device.busy > 0);
 };
 
 /** Runs the fake clock until `work` settles. */
@@ -75,6 +89,8 @@ class Page {
   events: ClientEvent[] = [];
   acked = 0;
   seq = 0;
+  /** The highest `seq` that ever left the device: what the outbox may no longer renumber. */
+  sent = 0;
   text = '';
   choice: string | null = null;
   tMaxAcked = 0;
@@ -111,6 +127,7 @@ class Page {
     this.events = [];
     this.acked = 0;
     this.seq = 0;
+    this.sent = 0;
     this.tMaxAcked = got.sentAtMono - this.origin;
     this.text = '';
     this.choice = null;
@@ -146,6 +163,7 @@ class Page {
   async send(): Promise<'ok' | ApiFailure['code']> {
     const events = this.events.slice(0, 100);
     if (events.length === 0) return 'ok';
+    this.sent = Math.max(this.sent, events.at(-1)?.seq ?? 0);
     const res = await this.edge.api.events(this.token, { streamId: this.streamId, events });
     if (!res.ok) return res.code;
     this.acked = res.value.ackSeq;
@@ -1041,6 +1059,7 @@ describe('a store that is slow or failing (W2-16.1)', () => {
     page.type('older');
     page.choose('a');
     await page.kill();
+    await pass(1); // the next stream opens later than this one
     return page;
   };
 
@@ -1330,12 +1349,319 @@ describe('property', () => {
         expect(edge.choice()).toBe(chosen);
         expect(edge.counts()).toEqual({ pausedEdits: 0, regressions: 0, nonces: 0 });
       }),
-      { numRuns: 60 },
+      { numRuns: 150 },
     );
     // The run really carried tails, on running and on suspended sessions.
     expect(seen.carried).toBeGreaterThan(20);
     expect(seen.died).toBeGreaterThan(5);
     expect(seen.live).toBeGreaterThan(5);
     expect(seen.suspended).toBeGreaterThan(5);
+  }, 120_000);
+
+  // Two pages at once, a store that fails or answers late, and events the edge or the outbox drops: not everything typed
+  // can arrive. What holds is that nothing is garbled and nothing goes in silence: an edit is applied to exactly the text
+  // it was typed on or not at all, an older page never changes an item after a newer one has, and `refused` is the number
+  // of edits the device held for this recovery that the edge does not have.
+  it('no garbled text and no silent loss with other tabs and devices, a bad store and refused events', async () => {
+    type Disk = 'fine' | 'late' | 'hung';
+    type Hard =
+      | Extract<Step, { do: 'type' | 'choose' | 'wait' | 'send' }>
+      | { do: 'outage'; ms: number }
+      | { do: 'reload'; disk: Disk; dies: number | null }
+      /** A second tab takes over; the first types on until it hears of it. */
+      | { do: 'tab'; disk: Disk; late: string[] }
+      /** A login on another device, some typing there, and a login back here. */
+      | { do: 'device'; typed: string[]; sent: boolean; disk: Disk }
+      /** Writes of this browser fail, or work again. */
+      | { do: 'quota'; full: boolean }
+      /** The outbox drops the text edits it has not sent yet and numbers the rest again. */
+      | { do: 'renumber' }
+      /** An edit the edge refuses, with one more built on it, met by a carry. */
+      | { do: 'bad'; reload: boolean };
+    const disk = fc.constantFrom<Disk>('fine', 'fine', 'late', 'hung');
+    const words = fc.array(fc.constantFrom('x', 'yy ', '\u{1F600}'), {
+      minLength: 1,
+      maxLength: 3,
+    });
+    const easy = step.filter((s) => s.do !== 'outage' && s.do !== 'reload') as fc.Arbitrary<Hard>;
+    const hard: fc.Arbitrary<Hard> = fc.oneof(
+      { weight: 12, arbitrary: easy },
+      {
+        weight: 2,
+        arbitrary: fc.record({
+          do: fc.constant('outage' as const),
+          ms: fc.integer({ min: 1_000, max: 12 * MIN }),
+        }),
+      },
+      {
+        weight: 2,
+        arbitrary: fc.record({
+          do: fc.constant('reload' as const),
+          disk,
+          dies: fc.option(fc.integer({ min: 1, max: 4 })),
+        }),
+      },
+      { weight: 2, arbitrary: fc.record({ do: fc.constant('tab' as const), disk, late: words }) },
+      {
+        weight: 1,
+        arbitrary: fc.record({
+          do: fc.constant('device' as const),
+          typed: words,
+          sent: fc.boolean(),
+          disk,
+        }),
+      },
+      {
+        weight: 1,
+        arbitrary: fc.record({ do: fc.constant('quota' as const), full: fc.boolean() }),
+      },
+      { weight: 1, arbitrary: fc.record({ do: fc.constant('renumber' as const) }) },
+      {
+        weight: 1,
+        arbitrary: fc.record({ do: fc.constant('bad' as const), reload: fc.boolean() }),
+      },
+    );
+
+    let full = false;
+    const put = IDBObjectStore.prototype.put;
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+      this: IDBObjectStore,
+      value: unknown,
+    ) {
+      if (full && this.name === 'records') throw new DOMException('full', 'QuotaExceededError');
+      return put.call(this, value);
+    });
+    vi.spyOn(log, 'warn').mockImplementation(() => undefined);
+    const seen = { live: 0, refused: 0, unread: 0, late: 0, replaced: 0, renumbered: 0 };
+
+    await fc.assert(
+      fc.asyncProperty(fc.array(hard, { minLength: 4, maxLength: 30 }), async (steps) => {
+        full = false;
+        const here = new IDBFactory();
+        globalThis.indexedDB = here;
+        const edge = createFakeEdge({ durationMs: 10 * 60 * MIN });
+        /** Every edit as its page saw it, by stream and `seq`. */
+        const typed = new Map<string, { item: number; before: string; after: string }>();
+        const idOf = (streamId: string, seq: number) => `${streamId}|${seq}`;
+        /** Pages whose store never opens: what the disk holds stays there while they last. */
+        const hung = new Set<Page>();
+        let page = await firstPage(edge);
+
+        const type = (on: Page, next: string) => {
+          if (next === on.text || on.paused()) return;
+          const before = on.text;
+          on.type(next);
+          typed.set(idOf(on.streamId, on.seq), { item: 2, before, after: next });
+        };
+        const choose = (on: Page, option: string | null) => {
+          if (on.paused()) return;
+          on.choose(option);
+          typed.set(idOf(on.streamId, on.seq), { item: 1, before: '', after: option ?? '' });
+        };
+
+        const check = () => {
+          const last = new Map<number, string>();
+          for (const { streamId, seq, item, before, after } of edge.applied()) {
+            const was = typed.get(idOf(streamId, seq));
+            expect(was?.item).toBe(item);
+            expect(was?.after).toBe(after ?? '');
+            if (item === 2) expect(was?.before).toBe(before ?? '');
+            // Stream ids count up, so their order is the order the streams opened in.
+            expect(streamId >= (last.get(item) ?? '')).toBe(true);
+            last.set(item, streamId);
+          }
+        };
+        /** What this device's disk holds, read by a page of its own. */
+        const onDisk = async (): Promise<StreamTail[]> => {
+          const key = edge.key();
+          if (key === undefined) return [];
+          const now = globalThis.indexedDB;
+          globalThis.indexedDB = here;
+          const probe = openBuffer({ api: edge.api, sessionToken: 'x', sessionId: SESSION_ID });
+          probe.useKey(key);
+          const tails = await settle(held(probe));
+          probe.close();
+          globalThis.indexedDB = now;
+          return tails;
+        };
+        const edits = (tails: readonly StreamTail[]) =>
+          tails.flatMap(({ streamId, events }) =>
+            events
+              .filter((e) => e.kind.startsWith('answer.'))
+              .map((e) => ({ streamId, seq: e.seq })),
+          );
+
+        /** `next` recovers and takes over; false once the session is suspended. */
+        const take = async (next: Page, how: Disk, attached: Attached | null, factory = here) => {
+          const memory = next.events.length === 0 ? [] : [next.streamId];
+          const stored = factory === here ? await onDisk() : [];
+          const holds = [
+            ...edits(stored.filter((tail) => !memory.includes(tail.streamId))),
+            ...edits([{ streamId: next.streamId, events: next.events }]),
+          ];
+          await pass(1); // no two streams open in the same millisecond
+          const calls = edge.calls.length;
+          if (how === 'hung') hung.add(next);
+          if (how !== 'fine') {
+            globalThis.indexedDB = slowFactory(
+              factory,
+              how === 'late' ? afterMs(8_000) : never,
+            ) as unknown as IDBFactory;
+          } else globalThis.indexedDB = factory;
+          const got = await settle(next.recover({ attached }));
+          globalThis.indexedDB = here;
+          check();
+          page = next;
+          if (got.kind !== 'live') {
+            expect(got.kind).toBe('suspended');
+            return false;
+          }
+          const carried = new Set(
+            edge.calls
+              .slice(calls)
+              .flatMap((c) => (c.route === 'events' ? [c.body.origin?.streamId] : [])),
+          );
+          const left = holds.filter((e) => !carried.has(e.streamId));
+          if (left.length > 0) {
+            expect(hung.has(next)).toBe(true);
+            seen.unread += 1;
+          }
+          const applied = new Set(edge.applied().map((a) => idOf(a.streamId, a.seq)));
+          const missing = holds.filter(
+            (e) => carried.has(e.streamId) && !applied.has(idOf(e.streamId, e.seq)),
+          );
+          expect(got.refused).toBe(missing.length);
+          if (got.refused > 0) seen.refused += 1;
+          seen.live += 1;
+          next.open(got);
+          return true;
+        };
+        const reload = async (how: Disk) => {
+          await page.kill();
+          return take(new Page(edge, page.token), how, null);
+        };
+        const login = async (how: Disk, factory: IDBFactory) => {
+          await pass(1_000);
+          const start = edge.start();
+          if ('view' in start) {
+            const { view, bufferKey } = start;
+            const answer = { view, ...(bufferKey === undefined ? {} : { bufferKey }) };
+            const attached = { answer, offsetMs: 0, sentAtMono: performance.now() };
+            return take(new Page(edge, start.sessionToken), how, attached, factory);
+          }
+          if ('tail' in start && start.tail !== null) {
+            return take(new Page(edge, start.tail.sessionToken), how, null, factory);
+          }
+          return false;
+        };
+
+        const run = async (s: Hard): Promise<boolean> => {
+          switch (s.do) {
+            case 'type': {
+              const units = Array.from(page.text);
+              units.splice(s.at % (units.length + 1), s.cut, ...Array.from(s.add));
+              type(page, units.join(''));
+              return true;
+            }
+            case 'choose':
+              choose(page, s.option);
+              return true;
+            case 'wait':
+              await pass(s.ms);
+              return true;
+            case 'send': {
+              await pass(250);
+              if (s.fault !== 'none') edge.faults.push(s.fault);
+              const code = await page.send();
+              edge.faults.length = 0;
+              check();
+              if (code === 'stream_closed' || code === 'suspended') return take(page, 'fine', null);
+              expect(['ok', 'network']).toContain(code);
+              return true;
+            }
+            case 'outage':
+              await pass(s.ms);
+              return take(page, 'fine', null);
+            case 'reload':
+              if (s.dies !== null) {
+                await page.kill();
+                const until = edge.calls.length + s.dies;
+                page = new Page(edge, page.token);
+                await settle(page.recover({ mayRun: () => edge.calls.length < until }));
+                check();
+              }
+              return reload(s.disk);
+            case 'tab': {
+              await settle(page.buffer.stored());
+              const first = page;
+              const before = edge.applied().length;
+              if (!(await take(new Page(edge, first.token), s.disk, null))) return false;
+              // W2-15 as built asks which stream opened last, not which edit was applied last: an even older tab's text
+              // that was carried just now does not make the first tab's late edits out of date. Left out here; the edge
+              // has to refuse those too.
+              const others = edge.applied().slice(before);
+              if (!others.some((a) => a.item === 2 && a.streamId !== first.streamId)) {
+                for (const word of s.late) type(first, first.text + word);
+              }
+              await first.kill();
+              seen.late += 1;
+              return true;
+            }
+            case 'device': {
+              await page.kill();
+              if (!(await login('fine', new IDBFactory()))) return false;
+              for (const word of s.typed) type(page, word + page.text);
+              if (s.sent) await page.send();
+              page.buffer.close();
+              return login(s.disk, here);
+            }
+            case 'quota':
+              full = s.full;
+              await pass(5_000);
+              return true;
+            case 'renumber': {
+              const from = page.events.find((e) => e.seq > page.sent && e.kind === 'answer.text');
+              if (from === undefined) return true;
+              page.text = typed.get(idOf(page.streamId, from.seq))?.before ?? '';
+              const kept = page.events.filter((e) => e.seq < from.seq);
+              for (const e of page.events.slice(kept.length)) {
+                const was = typed.get(idOf(page.streamId, e.seq));
+                typed.delete(idOf(page.streamId, e.seq));
+                if (e.kind === 'answer.text') continue;
+                const seq = from.seq + kept.filter((k) => k.seq >= from.seq).length;
+                kept.push({ ...e, seq });
+                if (was !== undefined) typed.set(idOf(page.streamId, seq), was);
+              }
+              page.events = kept;
+              page.seq = kept.at(-1)?.seq ?? from.seq - 1;
+              void page.buffer.sync({ streamId: page.streamId, events: kept });
+              seen.renumbered += 1;
+              return true;
+            }
+            case 'bad': {
+              if (page.paused()) return true;
+              page.push({ kind: 'answer.text', item: 2, p: 9_999, d: 0, i: 'BAD', n: nonceOf(2) });
+              page.text += 'BAD';
+              type(page, `${page.text} and on`);
+              choose(page, 'b');
+              seen.replaced += 1;
+              return s.reload ? reload('fine') : take(page, 'fine', null);
+            }
+          }
+        };
+        let running = true;
+        for (const s of steps) {
+          running = await run(s);
+          if (!running) break;
+        }
+        if (running) await reload('fine');
+        expect(edge.counts().nonces).toBe(0);
+      }),
+      { numRuns: 150 },
+    );
+    expect(seen.live).toBeGreaterThan(200);
+    for (const kind of ['refused', 'unread', 'late', 'replaced', 'renumbered'] as const) {
+      expect([kind, seen[kind] > 5]).toEqual([kind, true]);
+    }
   }, 120_000);
 });

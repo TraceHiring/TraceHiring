@@ -205,6 +205,24 @@ describe('storing and reading back', () => {
     ]);
   });
 
+  it('keeps that order when the older stream could only be stored later, in another tab', async () => {
+    const key = newRawKey();
+    let clock = Date.parse('2026-12-22T06:00:00.000Z');
+    vi.spyOn(Date, 'now').mockImplementation(() => (clock += 1_000));
+    const older = open(); // it still waits for its key
+    await older.sync({ streamId: S1, events: run(1, 1) });
+    const newer = open();
+    newer.useKey(key);
+    await newer.stored();
+    await newer.sync({ streamId: S2, events: run(1, 1) });
+    older.useKey(key);
+    await until(() => older.status() === 'saving');
+    expect(seqs(await held(newer))).toEqual([
+      [S1, [1]],
+      [S2, [1]],
+    ]);
+  });
+
   it('keeps sessions apart', async () => {
     const key = newRawKey();
     const one = open();
