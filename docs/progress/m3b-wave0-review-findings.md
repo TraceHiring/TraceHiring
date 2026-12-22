@@ -64,6 +64,7 @@ Kept by the lead. A finding leaves this file only as "fixed in <commit>" or "rec
 | --- | --- | --- |
 | C1 | `photoSkippedReason: 'accommodation'` in the mirror named the accommodation | Fixed before it was reported (H2 above, `2899350`): the contract has no such value, and a contract test refuses it. A test over the real mirror, evidence files and logs is owed by stream D1 (AT-M3b-14, AT-M3b-28) |
 | C2 | M4 will change three M3b rules by name: the settle grant's scope, a declaration during the test, `accommodation_applied` going from false to true | Recorded, owner M4. Nothing in Wave 0 blocks them: the settle grant is code, `accommodation_applied` is held by `sessions_guard` (a function M4 re-derives, no CHECK), and one declaration per invitation is a unique constraint that M4 can drop |
+| A2 | From the M3a REVIEW (REV-5): a chain leaf over typed text without a secret lets a reader of the evidence file guess the text piece by piece. `scratch.text` has a leaf and no nonce, so M3a's fix alone does not cover it | Open, High until fixed; nothing writes such an event before stream D1. Owner lead: solved before D1 starts, with the secret M3a's fix introduces or one of our own |
 | A1 | A second candidate in the same open page inherited the first one's consent proof | Fixed in `4943ab5`, with a test that failed before |
 
 ### Merged Wave 0, security re-review of `56f0687` (Opus, fresh): PASS WITH FINDINGS (4 Medium, 3 Low)

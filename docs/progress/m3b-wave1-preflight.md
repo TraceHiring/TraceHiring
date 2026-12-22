@@ -15,6 +15,9 @@
 | P8 | Voice authoring contracts: item format, draft, detail, import row, item language; `item-hash.ts` hashes the two times of a voice item | `contracts-m1.ts:115,~310,940`, `contracts-tenancy.ts:131`, `item-hash.ts:15` |
 | P9 | The 3-day lifecycle rule on `voice-parts/` | `scripts/ensure-staging-resources.mjs` |
 | P10 | The extra-time grant answers `ExtraTimeRequestRow` | `m3b` |
+| P11 | **Before D1:** the leaf of `scratch.text` gets a secret, so the scratchpad cannot be rebuilt from `chain.ndjson` (M3a REV-5; after `m3a/integration` with the fix round is merged forward) | `packages/shared/src/session-chain.ts` |
+
+The M3a FIX round owns `session-chain.ts`, the start and attach contracts, `MT-16` and the `rls_m3a_*` assertions until it is merged: this commit comes after that merge. Compare every function its migration re-derives with ours of the same name, because our later files replace the body.
 
 ## 2. Flips of ruling W0-9, by stream
 - **D1:** `ClientEvent` and `EventBatchReq` (`routes-session.ts:381`, `session-core.ts:34,310,1809,1836`, `session-evidence.ts:7,24`); `SessionState` (`session-core.ts:363`); `ServedItemV2` (`session-core.ts:316`, `routes-session.ts:371`); the views (`session-core.ts:273-276`); `SessionStartRes` (`routes-session.ts:309-345`); `TestPackageV3` (`session-core.ts:476,1256-1258`, where a `v: 3` package parses as v1 today, and `session-core-v2.ts:34`).

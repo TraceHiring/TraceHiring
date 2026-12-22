@@ -28,7 +28,7 @@ All findings, fixes and what no reviewer has seen: `docs/progress/m3b-wave0-revi
 
 ## Next step
 0. Finish Wave 0: full serial `pnpm verify` (ask chat A and the CLOSE chat for the PC first), CI run 51091268435 or a new one green, then replace this line. If the static job fails with "Test timed out in 5000ms", the fix is c3c1842 on `m3a/b4-merge`: merge `m3a/integration` forward once it has it.
-1. The first part of `docs/progress/m3b-wave1-preflight.md`: the lead commit P1 to P10, before any writer starts.
+1. The first part of `docs/progress/m3b-wave1-preflight.md`: the lead commit P1 to P11, before any writer starts.
 2. Then BUILD 2 = Wave 1: streams D1 (edge), D2 (api), D3 (jobs), files as in spec §13.3 and pre-flight §3; merge order D3, D2, D1. The two lead migrations at D2's merge are in pre-flight §3 and §4 (notice pin to v2, BPO Voice template v2).
 3. No staging deploy before Wave 3 is merged.
 
