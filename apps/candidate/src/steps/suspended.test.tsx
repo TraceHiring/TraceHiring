@@ -35,7 +35,7 @@ import {
   viewAt,
 } from '../fixtures.test-helpers';
 import { fakeDeps, fakeDevice, type FakeDevice } from '../session-fakes.test-helpers';
-import { SESSION_KEY } from '../session-store';
+import { saveSession, SESSION_KEY } from '../session-store';
 
 const ORIGIN = 'https://trace-edge-staging.example-sub.workers.dev';
 const T0 = Date.parse('2026-10-19T10:00:00.000Z');
@@ -59,6 +59,11 @@ const boot = (over: Partial<Boot> = {}): Boot => ({
   ...over,
 });
 const stored = { sessionToken: SESSION_TOKEN, streamId: 'x', view: viewAt(T0) };
+/** A reload: the tab holds a session, and the address no link (W2-17). */
+const reload = (): Boot => {
+  saveSession(stored);
+  return boot({ linkToken: null, stored });
+};
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['Date'], now: T0 });
@@ -119,7 +124,7 @@ const login = async (c: HTMLElement) => {
 describe('the "on hold" screen', { timeout: 20_000 }, () => {
   it('says what happened and what comes next, and nothing about a result (rules 1, 2)', async () => {
     vi.setSystemTime(T0 + 31 * MIN);
-    const { container } = await run(boot({ stored }));
+    const { container } = await run(reload());
     await onHold(container);
     const text = container.querySelector('main')?.textContent ?? '';
     expect(text).toContain(
@@ -132,9 +137,8 @@ describe('the "on hold" screen', { timeout: 20_000 }, () => {
   });
 
   it('a reload carries the tail first, then shows the screen, and keeps the stored session as it was', async () => {
-    sessionStorage.setItem(SESSION_KEY, JSON.stringify(stored));
     vi.setSystemTime(T0 + 31 * MIN);
-    const { container } = await run(boot({ stored }));
+    const { container } = await run(reload());
     await onHold(container);
     expect(edge.state()).toBe('suspended_awaiting_reschedule');
     expect(edge.texts.get(2)).toBe('before');
@@ -151,7 +155,7 @@ describe('the "on hold" screen', { timeout: 20_000 }, () => {
       await held.promise;
       return carry(token, batch);
     };
-    const { container } = await run(boot({ stored }));
+    const { container } = await run(reload());
     await waitFor(() => container.textContent?.includes(COPY.resolving.restoring), 'saving line');
     expect(h1Text(container)).toBe(COPY.resolving.title);
     held.resolve();
@@ -184,7 +188,7 @@ describe('the "on hold" screen', { timeout: 20_000 }, () => {
   it('with nothing to carry it shows after one attach', async () => {
     device.stores.clear();
     vi.setSystemTime(T0 + 31 * MIN);
-    const { container } = await run(boot({ stored }));
+    const { container } = await run(reload());
     await onHold(container);
     expect(edge.routes()).toEqual(['attach']);
   });

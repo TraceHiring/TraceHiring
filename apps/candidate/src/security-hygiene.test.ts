@@ -136,7 +136,7 @@ describe(`${APP} buffer key (M3a A-12, AT-M3a-31)`, () => {
       files.filter((f) => !/^(?:api\.ts|App\.tsx|buffer\/[\w-]+\.ts|test\/Test\.tsx)$/.test(f)),
     ).toEqual([]);
     expect(read('src', 'session-store.ts')).toMatch(
-      /JSON\.stringify\(\{ sessionToken, streamId, view \}\)/,
+      /JSON\.stringify\(\{ sessionToken, streamId, view, linkHash \}\)/,
     );
   });
 

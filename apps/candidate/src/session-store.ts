@@ -2,6 +2,8 @@
 // reload in the same tab can `attach` (RT-4, AT-D36). The link token and the lobby token never go here (memory
 // only). Every access is wrapped: a browser that refuses storage simply loses the reload path.
 // M1: a v1 or a v2 view (R5-9); both are stored without their answers.
+// M3a W2-17 (rule 5): the SHA-256 of the link that opened the session is stored with it, so that another link never
+// opens this one's session.
 import { isAnyView, type AnyView } from './api';
 
 export const SESSION_KEY = 'trace.candidate.session';
@@ -10,9 +12,13 @@ export interface StoredSession {
   sessionToken: string;
   streamId: string;
   view: AnyView;
+  /** SHA-256 (hex) of the session's link token; absent when it is not known. */
+  linkHash?: string | undefined;
 }
 
 const JWS = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+
+const SHA_256 = /^[0-9a-f]{64}$/;
 
 const storage = (): Storage | null => {
   try {
@@ -28,10 +34,10 @@ const storage = (): Storage | null => {
  */
 export const saveSession = (session: StoredSession): void => {
   try {
-    // Its own three fields only: a caller's object may hold more (M3a: a buffer key never comes here, A-12).
-    const { sessionToken, streamId } = session;
+    // Its own four fields only: a caller's object may hold more (M3a: a buffer key never comes here, A-12).
+    const { sessionToken, streamId, linkHash } = session;
     const view: AnyView = { ...session.view, answers: [] };
-    storage()?.setItem(SESSION_KEY, JSON.stringify({ sessionToken, streamId, view }));
+    storage()?.setItem(SESSION_KEY, JSON.stringify({ sessionToken, streamId, view, linkHash }));
   } catch {
     // storage full or refused: the reload path is lost, nothing else
   }
@@ -43,17 +49,27 @@ export const loadSession = (): StoredSession | null => {
     if (raw === null || raw === undefined) return null;
     const value = JSON.parse(raw) as unknown;
     if (typeof value !== 'object' || value === null) return null;
-    const { sessionToken, streamId, view } = value as Record<string, unknown>;
+    const { sessionToken, streamId, view, linkHash } = value as Record<string, unknown>;
     if (typeof sessionToken !== 'string' || sessionToken.length > 2048 || !JWS.test(sessionToken))
       return null;
     if (typeof streamId !== 'string' || !isAnyView(view)) return null;
-    return { sessionToken, streamId, view };
+    const known = typeof linkHash === 'string' && SHA_256.test(linkHash);
+    return { sessionToken, streamId, view, ...(known ? { linkHash } : {}) };
   } catch {
     return null;
   }
 };
 
-export const clearSession = (): void => {
+/** A new view of the stored session. Nothing if the tab holds another session by now, or none. */
+export const updateSession = (sessionToken: string, view: AnyView): void => {
+  const stored = loadSession();
+  if (stored?.sessionToken !== sessionToken) return;
+  saveSession({ ...stored, streamId: view.streamId, view });
+};
+
+/** Forgets the stored session; with a token, only if that is still the session stored. */
+export const clearSession = (sessionToken?: string): void => {
+  if (sessionToken !== undefined && loadSession()?.sessionToken !== sessionToken) return;
   try {
     storage()?.removeItem(SESSION_KEY);
   } catch {

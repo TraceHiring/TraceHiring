@@ -30,7 +30,7 @@ import type { Attached, Recover } from '../buffer/types';
 import { COPY } from '../copy';
 import { log } from '../log';
 import type { SessionBuffers } from '../session-buffers';
-import { saveSession } from '../session-store';
+import { updateSession } from '../session-store';
 import { ErrorSummary, Status, StepHeading, ui } from '../ui';
 import { remainingMs } from './clock';
 import { DEFAULT_MAX_CHARS, ItemPane, type Missing } from './ItemPane';
@@ -291,7 +291,7 @@ export function Test({
     switch (out.kind) {
       case 'live':
         log.info('candidate.recovered', { refused: out.refused });
-        saveSession({ sessionToken, streamId: out.view.streamId, view: out.view });
+        updateSession(sessionToken, out.view);
         setNotRestored(out.refused > 0);
         return applyView(out.view, out.offsetMs, out.sentAtMono);
       case 'receipt':
@@ -365,7 +365,7 @@ export function Test({
       if (isSuspendedView(next)) return void startRecovery(attached);
       if (next.receipt !== undefined) return finish(next.receipt);
       buffers.open(sessionToken, next.sessionId).useKey(bufferKey);
-      saveSession({ sessionToken, streamId: next.streamId, view: next });
+      updateSession(sessionToken, next);
       applyView(next, attached.offsetMs, attached.sentAtMono);
     },
     hold: (held, streamId) => {

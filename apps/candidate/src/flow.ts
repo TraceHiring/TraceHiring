@@ -99,9 +99,11 @@ export const RESUME_PHOTO: PhotoChoice = { skippedReason: 'declined' };
 export const initialState = (boot: Boot): FlowState => {
   const lobbyToken = null;
   if (boot.origin === null) return { step: { name: 'unavailable', why: 'config' }, lobbyToken };
+  // W2-17: a damaged link opens nothing, not even a stored session.
+  if (boot.badLink) return { step: { name: 'unavailable', why: 'invalid' }, lobbyToken };
   if (boot.stored !== null || boot.linkToken !== null)
     return { step: { name: 'resolving' }, lobbyToken };
-  return { step: { name: 'unavailable', why: boot.badLink ? 'invalid' : 'no_link' }, lobbyToken };
+  return { step: { name: 'unavailable', why: 'no_link' }, lobbyToken };
 };
 
 const intro = (res: InviteResolveRes) => ({

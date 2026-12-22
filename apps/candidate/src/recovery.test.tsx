@@ -32,7 +32,7 @@ import {
   viewAt,
 } from './fixtures.test-helpers';
 import { fakeDeps, fakeDevice, type FakeDevice } from './session-fakes.test-helpers';
-import { SESSION_KEY } from './session-store';
+import { saveSession, SESSION_KEY } from './session-store';
 
 const ORIGIN = 'https://trace-edge-staging.example-sub.workers.dev';
 const TITLE = 'Synthetic aptitude test';
@@ -53,7 +53,12 @@ const boot = (over: Partial<Boot> = {}): Boot => ({
   origin: ORIGIN,
   ...over,
 });
-const stored = () => ({ sessionToken: SESSION_TOKEN, streamId: 'x', view: viewAt(Date.now()) });
+/** A reload: the tab holds a session, and the address no link (W2-17). */
+const reload = (): Boot => {
+  const stored = { sessionToken: SESSION_TOKEN, streamId: 'x', view: viewAt(Date.now()) };
+  saveSession(stored);
+  return boot({ linkToken: null, stored });
+};
 
 beforeEach(async () => {
   logged = [];
@@ -120,7 +125,7 @@ const writtenAnswer = async (c: HTMLElement) => {
 
 describe('into the test', { timeout: 20_000 }, () => {
   it('a reload carries the older stream, attaches again and shows that text; typing goes on from it', async () => {
-    const { container } = await run(boot({ stored: stored() }));
+    const { container } = await run(reload());
     await inTest(container);
     expect(edge.routes().slice(0, 3)).toEqual(['attach', 'carry', 'attach']);
     const box = await writtenAnswer(container);
@@ -144,7 +149,7 @@ describe('into the test', { timeout: 20_000 }, () => {
 
   it('with nothing kept there is one attach only, also under StrictMode', async () => {
     device.stores.clear();
-    const { container } = await run(boot({ stored: stored() }));
+    const { container } = await run(reload());
     await inTest(container);
     await settle(50);
     expect(edge.routes().filter((r) => r === 'attach')).toHaveLength(1);
@@ -179,7 +184,7 @@ describe('what recovery could not do', { timeout: 20_000 }, () => {
     mockFetch(routesOf(edge));
     app = await mount(
       <App
-        boot={boot({ stored: stored() })}
+        boot={reload()}
         deps={{
           ...deps,
           recover: async (d) => {
@@ -209,7 +214,7 @@ describe('what recovery could not do', { timeout: 20_000 }, () => {
       };
       mockFetch(routesOf(edge));
       edge.net.up = false;
-      app = await mount(<App boot={boot({ stored: stored() })} deps={{ ...deps, recover }} />);
+      app = await mount(<App boot={reload()} deps={{ ...deps, recover }} />);
       const { container } = app;
       await tick(0);
       expect(container.textContent).toContain(COPY.error.network);
@@ -234,7 +239,7 @@ describe('what recovery could not do', { timeout: 20_000 }, () => {
 
 describe('the end of a store', { timeout: 20_000 }, () => {
   it('goes at the receipt', async () => {
-    const { container } = await run(boot({ stored: stored() }));
+    const { container } = await run(reload());
     await inTest(container);
     await click(await waitForButton(container, COPY.test.submit));
     await click(await waitForButton(container, COPY.test.confirm));
@@ -246,14 +251,14 @@ describe('the end of a store', { timeout: 20_000 }, () => {
   it('goes when an attach answers a finished session', async () => {
     const [stream] = [...edge.streams.keys()];
     await edge.api.submit(SESSION_TOKEN, { streamId: stream ?? '', finalSeq: 0 });
-    const { container } = await run(boot({ stored: stored() }));
+    const { container } = await run(reload());
     await waitFor(() => h1Text(container) === COPY.submitted.title, 'receipt');
     expect(device.stores.has(SESSION_ID)).toBe(false);
   });
 
   it('a page superseded by another window stops and deletes nothing', async () => {
     device.stores.clear();
-    const { container } = await run(boot({ stored: stored() }));
+    const { container } = await run(reload());
     await inTest(container);
     const box = await writtenAnswer(container);
     edge.supersede();
