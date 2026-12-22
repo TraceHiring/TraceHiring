@@ -981,7 +981,14 @@ export async function main(options) {
         [path.join(root, PLAYWRIGHT_CLI), ...run_.args],
         {
           cwd: path.join(root, 'e2e'),
-          env: { ...E2E_ENV, ...local.playwrightEnv, ...CHAOS_ENV_OFF, ...run_.env },
+          // The objects' files only: a spec reads what no other place holds (e2e/support/session-object.ts).
+          env: {
+            ...E2E_ENV,
+            ...local.playwrightEnv,
+            E2E_OBJECTS_DIR: path.join(stateDir, 'v3', 'do'),
+            ...CHAOS_ENV_OFF,
+            ...run_.env,
+          },
         },
       );
       phases.playwright_ms = now() - tp;
