@@ -39,8 +39,7 @@ All findings, fixes and what no reviewer has seen: `docs/progress/m3b-wave0-revi
 The CLOSE chat brings `main` through `m2` and `m3a`; the M3b lead merges `m3a/integration` into `m3b/integration`. Recipe: keep our own `pnpm-workspace.yaml` and `pnpm-lock.yaml`, run `pnpm install` (the lockfile must not change), keep every row of both sides in `docs/build-notes.md` and `LOG.md`. No migration is renamed: M3a ends at `20261222090000`, ours start at `20261222100000`. Expect a small conflict in `apps/candidate/src/App.tsx` and `link.test.tsx` (the damaged-link fix of the M3a REVIEW).
 
 ## Open with the founder (none blocks)
-- F-M3b-3 follow-up: a photo skipped under a no-camera accommodation is stored as `declined`, not `accommodation` (W0-19).
-- F-M3b-13: a test with a voice section shows no Answer Quality result until M5 (W1-1).
+- F-M3b-3 follow-up (`declined`) and F-M3b-13 (no result for voice tests before M5) are confirmed, 2026-12-22 (spec §1.9).
 - F-M3b-6: native review of all Hindi and counsel on the notice, before M8. F-M3b-7: the support mailbox.
 
 ## Gotchas
@@ -54,7 +53,6 @@ The CLOSE chat brings `main` through `m2` and `m3a`; the M3b lead merges `m3a/in
 - M3a lead: session `local_efa9be53-b516-444f-8187-006ba141378d` ("Trace autopilot M3a fix round"). It holds the local database now; nobody on m3b touches `supabase_db_trace` before it says so. Ask it before a full verify. Until its "merged": no edit of `packages/shared/src/session-chain.ts`, `packages/shared/src/contracts-candidate.ts`, `supabase/catalog-checks/MT-16*`, `supabase/tests/rls_m3a_*`.
 - Its MT-16 will refuse our own operators, casts, domains, aggregates and quoted names, and the SQL-from-a-string functions of `pg_catalog`. The four M3b migrations have none (searched).
 - CLOSE chat: session `local_abe103eb-c4f7-4815-8b51-cd498b9af3ed`. M1 and M2 are on `main` (`05f5c21`). It brings `main` to `m3a` after the fix round and sends the tip.
-- The founder has been asked to confirm F-M3b-3 (`declined`) and F-M3b-13 (no result for voice tests before M5); no answer yet, both defaults are built.
 - Machine share of m3b: at most 2 writers and 2 reviewers at a time.
 
 ## Prompt for the next chat (M3b BUILD 2 = Wave 1)
