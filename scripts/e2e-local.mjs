@@ -233,6 +233,13 @@ export const USERS = Object.freeze(
         name: `E2E M3a ${spec} recruiter`,
       }),
     ),
+    // M3b: the same, one per spec file.
+    {
+      key: 'M3B_AXE',
+      email: 'e2e-m3b-axe@example.test',
+      roles: 'recruiter',
+      name: 'E2E M3b axe recruiter',
+    },
   ].map((u) => Object.freeze(u)),
 );
 /**

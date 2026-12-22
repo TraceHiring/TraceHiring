@@ -1,47 +1,44 @@
-# HANDOFF — M3b SPEC (parallel docs-only chat, 2026-12-12)
+# HANDOFF: M3b BUILD 1 = Wave 0 (chat B, 2026-12-22)
 
-Written by the parallel M3b SPEC chat. It does not replace `docs/progress/HANDOFF.md` or `LOG.md`, which the lead chat owns on `m1/integration`.
+Kept current on `m3b/integration` by the M3b lead. It does not replace `docs/progress/HANDOFF.md` or `LOG.md`, which chat A writes on `m1/integration`. The repo wins over this file.
 
-## State
-- Milestone **M3b · Candidate experience**, phase **SPEC: ready for the founder's approval** (verdicts below).
-- Branch **`m3b/spec`**, cut from `trace/m3a/w0-merge` @ `167fb13`; docs-only commits; pushed to `trace` (upstream `trace/m3b/spec`).
-- Nothing here touches code, migrations, packages, `m1/integration`, `m3a/*` or `main`. No `pnpm verify`, `supabase`, test:rls or e2e run was made (docs only; another chat owns the local stack). The pre-commit hook ran `pnpm install` in this worktree (local `node_modules` only).
+## Where we are
+- Milestone **M3b, candidate experience**, phase **BUILD**. Wave 0 state: STATE_LINE
+- Branch `m3b/integration`, cut from `m3a/integration` 83f42a1, with `m3b/spec` and M3a BUILD 4 (`dca7d81`) merged in. Draft PR TraceHiring/TraceHiring#21 is never merged.
+- **`main` is not merged here by hand.** D1 is on `main` since 2026-12-22 (`dcf2ac6`); it comes down `main` → `m1` → `m2` → `m3a` → `m3b`. Until `m3a/integration` has it, PR 21 conflicts with `main` and starts no CI: use `gh workflow run ci.yml --repo TraceHiring/TraceHiring --ref m3b/integration -f run_e2e=false -f run_m2_bulk=false -f run_m3a_chaos=false`.
 
-## Commits on `m3b/spec` (`git log trace/m3a/w0-merge..trace/m3b/spec`)
-- `453e061` revision 1 draft
-- `f712c8d` revision 2 (first reviews: spec, security, database all BLOCK; §1.7)
-- `ccadb90` revision 3 (confirming re-reviews: spec PASS WITH FINDINGS, security BLOCK, database BLOCK; folded into the body; §1.8)
-- `9b4a367` final-check fixes (SR3-1…7, L1…L11)
-- (this commit) last SR3-3 line + approval line + this handoff
+## What Wave 0 built
+| Part | Where |
+| --- | --- |
+| Rulings W0-1 to W0-24 | `specs/m3b-candidate-experience.md` §1.10; they win over the text they name |
+| Schema: enums, runtime, candidate, grant revokes | `supabase/migrations/202612221{0,1,2,3}0000_m3b_*.sql`, `rls_m3b_*` |
+| Races | `scripts/test-concurrency-local.mjs` (14 M3b scenarios, inside `test:rls`) |
+| Contracts, policies, package v3 | `packages/shared/src/{contracts-m3b,contracts-candidate,voice-policy,device-policy,session-chain}.ts` |
+| Notice v2, English and Hindi | `packages/shared/src/{notice-v2,notice-field}.ts`; texts in `docs/progress/m3b-wave0-drafts/notice/`; the pin is still on v1 (W0-2) |
+| Retake draw, accommodation ciphertext field | `packages/item-delivery`, `packages/pii-crypto` |
+| Consent proof and media gate | `apps/candidate/src/media/{consent,permissions}.ts` |
+| Copy catalog, Hindi font | `apps/candidate/src/i18n/`, `apps/candidate/public/fonts/` |
+| Interfaces for Wave 1 and 3 | `workers/edge/src/lobby-record.ts` (D1 builds, D4 reads), `apps/candidate/src/voice/sink.ts` (D7 builds) |
+| ADRs | ADR-035, ADR-030 amendment 3 |
+| Accessibility scan | `e2e/tests/m3b-axe.spec.ts`, `e2e/support/m3b.ts` |
+| Day-one checks | spec §10: 1, 2, 4, 5, 6, 7 pass; 3 (a real phone) is BUILD 5 |
 
-## Reviews (all Opus, read-only)
-- First reviews of `453e061`: spec-reviewer BLOCK (1 Blocking, 6 High), security-reviewer BLOCK (1 Blocking, 3 High), database-reviewer BLOCK (2 Blocking, 9 High).
-- Confirming re-reviews of `f712c8d`: spec PASS WITH FINDINGS (2 High), security BLOCK (SEC2-1 manifest did not bind chunks; SEC2-2 after-end withdrawal not durable), database BLOCK (DB2-1 grant cap, DB2-2 SLA role check, DB2-3 lobby race).
-- Final confirming check of `ccadb90` (spec-reviewer covering all three): PASS WITH FINDINGS (no High; 7 Medium, 11 Low) → fixed in `9b4a367`; targeted re-check: PASS WITH FINDINGS, last stale line fixed. **Spec approved by autopilot reviewers**; founder approval pending.
-
-## Founder rows (spec §16; for the lead to copy into `docs/progress/FOUNDER-QUEUE.md`; none blocks BUILD, defaults are built)
-- F-M3b-1 practice test and camera/mic before consent — default: no camera/mic before consent, practice included.
-- F-M3b-2 extra time above +25 % undecided at 48 h — default: approved by the SLA job.
-- F-M3b-3 start photo under a no-camera accommodation — default: skipped, human identity path.
-- F-M3b-4 withdrawal after submit — default: stop further jobs, deletion request, M7 deletes ≤ 30 days.
-- F-M3b-5 no-voice accommodation on voice items — default: candidate may skip, shown as "accommodation applied".
-- F-M3b-6 Hindi native review + counsel before M8 — default: drafts marked `review: 'pending'`.
-- F-M3b-7 Trace fallback support contact (config, never in chat) — default: hidden until set.
-- F-M3b-8 accepted risk: a modified client can provoke one voice retake per position.
-- F-M3b-9 accepted risk: the one attempt open at the end can be recorded after the end, bounded.
-- F-M3b-10 rule 8: failed/incomplete voice attempt audio kept with the retake.
-- F-M3b-11 rule 9: a wrong "No" on the age question → new invitation (another drive).
-- F-M3b-12 "Preview as candidate" — default owner M6.
-
-## Decisions worth knowing before BUILD (spec §1.4 wins over this list)
-- Flow: OTP → age → consent → device check → rules & accommodations → start photo → test → receipt; status page via OTP purpose `status`.
-- Voice: Opus 32 kbps, 5 s chunks through the SessionDO to R2, the manifest binds the chunks, assembled per attempt; one open attempt; after the end a 15-min settle window delays the single final mirror; onset measured on the device; one retake only on a server-detectable failure, new item from the same pool.
-- Extra time fixed before the start; token minted with the effective duration (cap 18,000 s on both verifiers, ADR-030 amendment 3); SLA job every minute, due at 47 h 55 min.
-- Withdrawal by stage: lobby (SessionDO tombstone first), in test (DO first), after the end (DO first, then gateway; the final mirror also records it).
-- Accommodations: ciphertext only in Postgres; three flags in DO storage; the org sees `accommodation_applied` only.
-
-## Overlap with M3a (spec §13.2)
-- Phase A (now, M3a BUILD 2–4): docs only. Phase B (M3a code-complete: BUILD 4 merged): M3b Wave 0 and all streams, with forward merges, optional contract fields, migration re-timestamping + a liveness check, and pausing on M3a FIX overlaps. No M3b file can run alongside M3a's C4.
+## Reviews
+All findings, fixes and what no reviewer has seen: `docs/progress/m3b-wave0-review-findings.md`.
 
 ## Next step
-**Founder approval of `specs/m3b-candidate-experience.md`** (and answers to F-M3b-1…12 if the defaults are not wanted). Then M3b BUILD 1 (Wave 0) only when M3a is code-complete: cut `m3b/integration` from `m3a/integration`, merge `m3b/spec`, follow spec §13.
+1. The first part of `docs/progress/m3b-wave1-preflight.md`: the lead commit P1 to P10, before any writer starts.
+2. Then BUILD 2 = Wave 1: streams D1 (edge), D2 (api), D3 (jobs), files as in spec §13.3 and pre-flight §3; merge order D3, D2, D1. The two lead migrations at D2's merge are in pre-flight §3 and §4 (notice pin to v2, BPO Voice template v2).
+3. No staging deploy before Wave 3 is merged.
+
+## Open with the founder (none blocks)
+- F-M3b-3 follow-up: a photo skipped under a no-camera accommodation is stored as `declined`, not `accommodation` (W0-19).
+- F-M3b-13: a test with a voice section shows no Answer Quality result until M5 (W1-1).
+- F-M3b-6: native review of all Hindi and counsel on the notice, before M8. F-M3b-7: the support mailbox.
+
+## Gotchas
+- Pushes: `git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push trace m3b/integration`.
+- Draft SQL and pgTAP without the shared stack: `node docs/progress/m3b-wave0-drafts/scratch.mjs base <name>`, then `reset`, `test <name>[,<name>]`, `psql`; the races: `TRACE_RACE_DB=m3b_<name>/work node scripts/test-concurrency-local.mjs --scratch`. Containers `m3b_*` may be removed at any time.
+- `supabase db reset` removes the shared database container for a moment: a script that needs it must wait.
+- The candidate app's first load may not name a camera or microphone: `media/permissions.ts` stays in lazy chunks (a built-output test checks it).
+- Commit headers and body lines at most 100 characters; the hook refuses others.

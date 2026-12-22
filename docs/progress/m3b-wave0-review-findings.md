@@ -41,15 +41,23 @@ Kept by the lead. A finding leaves this file only as "fixed in <commit>" or "rec
 ### Candidate schema, database and security reviews of `b19bbb3` (Opus): both PASS WITH FINDINGS (6 Medium, 10 Low)
 | Ref | Finding | Outcome |
 | --- | --- | --- |
-| DB 1, SEC M1 | A candidate who withdrew at some stages still got messages, and their request still reminded staff | Fix round, F1 |
-| DB 2 | A withdrawal during an outage could make the final mirror fail for good | Ruling: the final row is accepted when a request exists, and the request's stage is corrected (F3, R3) |
+| DB 1, SEC M1 | A candidate who withdrew at some stages still got messages, and their request still reminded staff | Fixed `27db94a` |
+| DB 2 | A withdrawal during an outage could make the final mirror fail for good | Ruling: the final row is accepted when a request exists, and the request's stage is corrected: `59a4c7b`, `b2a377f`; also for an expired invitation `24f5d9a` |
 | DB 3, SEC L4 | A policy edit between reading and consenting records the wrong policy version | Stream D2 compares after the insert (pre-flight §4). Harmless while the pin is on v1 |
-| SEC M2 | The scoring workers could not see a withdrawal, so answers could reach the grader | W0-24: `session_withdrawn`, a guard on grader runs, a lock (R1, R2); stream D3 calls it first |
-| DB 6, SEC M3 | A `withdrawn` consent without a request stopped nothing | Fix round, F2 |
-| DB 4, 5, 7, 8, SEC L1, L5 | A lost reminder when nobody is eligible; approval after the start; a report date after a withdrawal; missing tests; a forgeable reschedule reason; banned members reminded | Fix round, F4 to F7, F9, F10 |
-| SEC L2 | `kinds_count` next to the ciphertext | Dropped: W0-23, F8 |
-| SEC L3 | `retake_reason` readable by the scoring workers and staff | Fix round, R4 |
+| SEC M2 | The scoring workers could not see a withdrawal, so answers could reach the grader | W0-24: `session_withdrawn`, a guard on grader runs, a lock: `24b548d`, `b021106`, `c4addab`. Stream D3 calls it first |
+| DB 6, SEC M3 | A `withdrawn` consent without a request stopped nothing | Fixed `a94adc4` |
+| DB 4, 5, 7, 8, SEC L1, L5 | A lost reminder when nobody is eligible; approval after the start; a report date after a withdrawal; missing tests; a forgeable reschedule reason; banned members reminded | Fixed `cd579f2`, `d180b1c`, `06a84d1`, `27918c9`, `1a677a5`, `59a4c7b` |
+| SEC L2 | `kinds_count` next to the ciphertext | Dropped: W0-23, `8371a84` |
+| SEC L3 | `retake_reason` readable by the scoring workers and staff | Fixed `ffbdc6a` |
 | DB, older cycle | A staff slot edit and a lobby withdrawal can deadlock | Stream D2: `consentWithdraw` retries a deadlock as `portalReschedule` does |
+
+### Merged schema, spec review of `4bf1c90` (Opus): PASS WITH FINDINGS (1 Medium, 6 Low)
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| 1 | 16 spec lines contradicted the SQL after the fix rounds | Corrected |
+| 2, 3 | The contract took an org address, and an empty recording, that the tables refuse | Fixed; a test compares the two patterns |
+| 4, 5, 7 | Missing claim and persona cases; a reminder after the test has started | Last small round on `m3b/w0-races` |
+| 6 | Three justified test changes were not on section 12's list | Listed |
 
 ### From chat C (M4 spec, `m4/spec` c00eba2) and chat A
 | Ref | Point | Outcome |
@@ -61,8 +69,9 @@ Kept by the lead. A finding leaves this file only as "fixed in <commit>" or "rec
 ## Unproven until later (not findings)
 | What | Why | Owner, when |
 | --- | --- | --- |
-| Lock orders of extra time (member, SLA job, start now), lobby withdrawal against start, withdrawal against mirror | the race harness is in `scripts/**` (W0-6) | lead, Wave 0 if chat A agrees, else after BUILD 4 |
-| DC-M3b-4, the axe baseline of today's screens | needs `e2e/**` | lead, after BUILD 4 |
+| Races run against hand-written SQL in the callers' roles (`scripts/test-concurrency-local.mjs`, 14 M3b scenarios), not against the gateway and jobs code | that code is Wave 1's | streams D2 and D3 |
+| An integrity band against a withdrawal, a score first and then a withdrawal | not raced; the band uses the same lock function as the two raced writes | accepted |
+| A session row inserted at the same moment as an approval is not seen by it (both lock `FOR SHARE`) | `sessionGrant` refuses a start while a request is pending | stream D2 |
 | DC-M3b-1 against the local edge (it passed against a plain server) | needs `e2e/**` | lead, after BUILD 4 |
 | Every Hindi text: catalog, notice v2, message templates | drafts until a native reviewer and counsel approve them (F-M3b-6) | founder, before M8 |
 | The tier bounds of `DEVICE_TIER_POLICY_V1` | provisional until a real low-end phone is measured (DC-M3b-3) | BUILD 5; nothing reads the level before M4 |

@@ -55,6 +55,33 @@ import {
   upFrontVerdict,
   verdict,
   waitingSql,
+  DECISIONS,
+  M3B_SCENARIOS,
+  SCORING_WRITES,
+  WITHDRAWAL_PAIRS,
+  agedSql,
+  asCandidateSql,
+  asJobSql,
+  askSql,
+  decisionStateSql,
+  decisionVerdict,
+  finalMirrorSql,
+  leasesOverSql,
+  main,
+  pairVerdict,
+  reminderRunSql,
+  remindersSetupSql,
+  remindersStateSql,
+  remindersVerdict,
+  scoredSql,
+  scoringSql,
+  servedItemSql,
+  sessionInsertSql,
+  startMirrorSql,
+  startedSql,
+  targetOf,
+  withdrawSql,
+  withdrawalStateSql,
 } from '../test-concurrency-local.mjs';
 
 describe('test-concurrency-local (M0B-DB-5)', () => {
@@ -501,7 +528,13 @@ describe('test-concurrency-local: two consents at once (M3a A-18, DB-10)', () =>
     const a = ids();
     const ready = consentReadySql(a);
     expect(ready).toContain('set local role trace_api;');
-    expect(ready).toContain("set status = 'otp_verified', adult_self_declared = true");
+    // The api records the code; only the candidate, under its own lobby claims, answers the age question (M3b B-30).
+    const [api, candidate] = ready.split('set local role trace_candidate;');
+    expect(api).toContain("set status = 'otp_verified'");
+    expect(api).not.toContain('adult_self_declared');
+    expect(candidate).toContain(`"candidate_id": "${a.candidateId}", "typ": "lobby"`);
+    expect(candidate).toContain('set adult_self_declared = true');
+    expect(() => consentReadySql({ ...a, candidateId: 'x' })).toThrow();
     expect(() => consentReadySql({ ...a, orgId: 'x' })).toThrow();
   });
 
@@ -542,5 +575,247 @@ describe('test-concurrency-local: two consents at once (M3a A-18, DB-10)', () =>
     expect(consentVerdict({ ...ok, errored: true })).toMatch(/a consent failed/);
     for (const state of ['0|0|0', '2|1|1', '1|0|1', '1|1|2', ''])
       expect(consentVerdict({ ...ok, state })).toMatch(/not one of each/);
+  });
+});
+
+describe('test-concurrency-local: the server (M3b W0-7)', () => {
+  const scratch = { TRACE_RACE_DB: 'm3b_cand/work' };
+
+  it('is the local stack unless a scratch server is named with the flag', () => {
+    expect(targetOf({}, [])).toEqual({ container: 'supabase_db_trace', database: 'postgres' });
+    expect(targetOf({ CI: 'true' }, [])).toEqual(targetOf({}, []));
+    expect(targetOf(scratch, ['--scratch'])).toEqual({ container: 'm3b_cand', database: 'work' });
+  });
+
+  it('refuses CI, a variable without the flag, the flag alone and any other server', () => {
+    expect(() => targetOf({ ...scratch, CI: 'true' }, ['--scratch'])).toThrow(/refused in CI/);
+    expect(() => targetOf(scratch, [])).toThrow(/unset it, or pass --scratch/);
+    expect(() => targetOf({}, ['--scratch'])).toThrow(/needs TRACE_RACE_DB/);
+    for (const v of [
+      'supabase_db_trace/postgres',
+      'm3b_cand',
+      'm3b_cand/work;x',
+      'm3b_/work',
+      '-H/x',
+    ])
+      expect(() => targetOf({ TRACE_RACE_DB: v }, ['--scratch'])).toThrow(/needs TRACE_RACE_DB/);
+  });
+
+  it('stops before the first scenario when the server is refused', async () => {
+    let text = '';
+    const out = { write: (t) => (text += t) };
+    expect(await main({ out, env: scratch, argv: [] })).toBe(1);
+    expect(text).toBe(
+      'test-concurrency-local: TRACE_RACE_DB is set: unset it, or pass --scratch\n',
+    );
+  });
+});
+
+describe('test-concurrency-local: M3b (AT-M3b-39)', () => {
+  const ids = () => ({
+    owner: randomUUID(),
+    orgId: randomUUID(),
+    invitationId: randomUUID(),
+    candidateId: randomUUID(),
+    versionId: randomUUID(),
+    sessionId: randomUUID(),
+    itemId: randomUUID(),
+  });
+
+  it('runs every pair that can meet, in both orders', () => {
+    expect(M3B_SCENARIOS.map((s) => s.name)).toEqual([
+      'extra time: approval, then job',
+      'extra time: job, then approval',
+      'extra time: approval, then start now',
+      'extra time: start now, then approval',
+      'extra time: job, then start now',
+      'extra time: start now, then job',
+      'lobby withdrawal, then session row',
+      'session row, then lobby withdrawal',
+      'portal withdrawal, then final mirror',
+      'final mirror, then portal withdrawal',
+      'portal withdrawal with the start lost, then final mirror',
+      'withdrawal, then grader run',
+      'withdrawal, then score',
+      'two reminder runs at once',
+    ]);
+  });
+
+  it('acts as the real callers, and refuses any other token type, role or id', () => {
+    const a = ids();
+    expect(asCandidateSql({ ...a, typ: 'portal' })).toContain(
+      `'{"sub": "${a.candidateId}", "org_id": "${a.orgId}", "invitation_id": "${a.invitationId}", "candidate_id": "${a.candidateId}", "typ": "portal"}'`,
+    );
+    expect(() => asCandidateSql({ ...a, typ: 'session' })).toThrow();
+    expect(() => asCandidateSql({ ...a, orgId: "x'", typ: 'lobby' })).toThrow();
+    expect(asJobSql({ role: 'trace_worker', orgId: a.orgId })).toContain(
+      'set local role trace_worker;',
+    );
+    expect(() => asJobSql({ role: 'postgres', orgId: a.orgId })).toThrow();
+    expect(() => asJobSql({ role: 'trace_worker', orgId: 'x' })).toThrow();
+  });
+
+  it('asks as the candidate, and ages a request with the guard off for that statement only', () => {
+    const a = ids();
+    expect(askSql(a)).toMatch(/set local role trace_candidate;[\s\S]*50, 'ask'\);\ncommit;$/);
+    const aged = agedSql({ ...a, hours: 48 });
+    expect(aged.indexOf('disable trigger')).toBeLessThan(aged.indexOf("interval '48 hours'"));
+    expect(aged.indexOf("interval '48 hours'")).toBeLessThan(aged.indexOf('enable always trigger'));
+    expect(aged.trimEnd().endsWith('commit;')).toBe(true);
+    for (const hours of [0, 73, 1.5, '1; drop']) expect(() => agedSql({ ...a, hours })).toThrow();
+    expect(() => agedSql({ invitationId: 'x', hours: 1 })).toThrow();
+  });
+
+  it('decides in the three ways, each open after its marker, the job under a timeout', () => {
+    const a = ids();
+    const of = (k) => DECISIONS[k].sql({ ...a, marker: 'A_DECIDED' });
+    expect(of('approval')).toContain("set_config('role', 'authenticated', true)");
+    expect(of('approval')).toContain("set status = 'approved'");
+    expect(of('job')).toContain('set local role trace_worker;');
+    expect(of('job')).toContain("set local statement_timeout = '5s';");
+    expect(of('job')).toContain('private.extra_time_sla(500)');
+    expect(of('start now')).toContain("set choice = 'start_now'");
+    for (const k of Object.keys(DECISIONS)) {
+      expect(of(k)).toContain("select 'ROWS ' || count(*)");
+      expect(of(k)).not.toMatch(/^commit;$/m);
+      expect(of(k).endsWith('\\echo A_DECIDED')).toBe(true);
+      expect(() => DECISIONS[k].sql({ ...a, marker: 'a;b' })).toThrow();
+      expect(() =>
+        DECISIONS[k].sql({ ...a, orgId: 'x', invitationId: 'x', marker: 'A' }),
+      ).toThrow();
+    }
+    expect(() => decisionStateSql('x')).toThrow();
+  });
+
+  it("passes a pair only when one decided, the other changed nothing and the row is that one's", () => {
+    const ok = {
+      first: 'approval',
+      second: 'start now',
+      waited: true,
+      deadlocks: 0,
+      errored: false,
+      firstRows: '1',
+      secondRows: '0',
+      state: DECISIONS.approval.state,
+    };
+    expect(decisionVerdict(ok)).toBeNull();
+    expect(decisionVerdict({ ...ok, second: 'job', waited: false })).toBeNull();
+    expect(decisionVerdict({ ...ok, second: 'job' })).toMatch(/the job waited/);
+    expect(decisionVerdict({ ...ok, waited: false })).toMatch(/did not wait/);
+    expect(decisionVerdict({ ...ok, deadlocks: 1, errored: true })).toMatch(/deadlocked/);
+    expect(decisionVerdict({ ...ok, errored: true })).toMatch(/a decision failed/);
+    expect(decisionVerdict({ ...ok, firstRows: '0' })).toMatch(/first decision changed nothing/);
+    expect(decisionVerdict({ ...ok, secondRows: '1' })).toMatch(/won too/);
+    expect(decisionVerdict({ ...ok, state: 'approved|50|sla|false|1|1' })).toMatch(
+      /without a member/,
+    );
+    expect(decisionVerdict({ ...ok, state: DECISIONS.job.state })).toMatch(/ended as expired/);
+    expect(decisionVerdict({ ...ok, state: 'approved|50|member|true|2|1' })).toMatch(/ended as/);
+    expect(decisionVerdict({ ...ok, first: 'job', state: DECISIONS.job.state })).toBeNull();
+  });
+
+  it('writes the withdrawal as the gateway does: the request first, then the consent', () => {
+    const a = ids();
+    const sql = withdrawSql({ ...a, typ: 'portal', marker: 'A_WROTE' });
+    expect(sql.indexOf('public.withdrawal_requests')).toBeGreaterThan(0);
+    expect(sql.indexOf('public.withdrawal_requests')).toBeLessThan(
+      sql.indexOf('public.consents (org_id, invitation_id, event)'),
+    );
+    expect(sql).not.toMatch(/^commit;$/m);
+    expect(() => withdrawSql({ ...a, typ: 'session', marker: 'A_WROTE' })).toThrow();
+  });
+
+  it('mirrors the session row first, found by the invitation id while it waits', () => {
+    const a = ids();
+    expect(sessionInsertSql({ ...a, state: 'in_progress' })).toContain("'in_progress', null, null");
+    expect(() => sessionInsertSql({ ...a, state: 'graded' })).toThrow();
+    expect(() => sessionInsertSql({ ...a, sessionId: 'x', state: 'submitted' })).toThrow();
+    // pg_stat_activity keeps the first 1,024 bytes of a query.
+    expect(sessionInsertSql({ ...a, state: 'submitted' }).indexOf(a.invitationId)).toBeLessThan(
+      1000,
+    );
+    expect(startMirrorSql({ ...a, marker: 'A_WROTE' })).toContain('set local role trace_worker;');
+    const final = finalMirrorSql({ ...a, submits: true, marker: 'A_WROTE' });
+    expect(final.indexOf('public.sessions')).toBeLessThan(final.indexOf('withdrawal_requests'));
+    expect(final).toContain("set status = 'submitted'");
+    expect(finalMirrorSql({ ...a, submits: false, marker: 'A_WROTE' })).not.toContain(
+      "set status = 'submitted'",
+    );
+    expect(startedSql(a)).toContain('set local role trace_api;');
+    expect(() => withdrawalStateSql('x')).toThrow();
+  });
+
+  it('expects one request, one consent and one session of an after-end pair in either order', () => {
+    const a = ids();
+    for (const p of Object.values(WITHDRAWAL_PAIRS)) {
+      expect(p.first({ ...a, marker: 'A_WROTE' })).toContain('\\echo A_WROTE');
+      expect(p.second({ ...a, marker: 'B_WROTE' })).toContain('\\echo B_WROTE');
+    }
+    expect(WITHDRAWAL_PAIRS['portal withdrawal, then final mirror'].expected).toBe(
+      WITHDRAWAL_PAIRS['final mirror, then portal withdrawal'].expected,
+    );
+  });
+
+  it('passes an ordered pair only with the wait, the expected refusal and the expected rows', () => {
+    const ok = {
+      waited: true,
+      firstErr: '',
+      secondErr: 'ERROR:  TRACE_GUARD: no',
+      refusal: 'no',
+      state: 's',
+      expected: 's',
+    };
+    expect(pairVerdict(ok)).toBeNull();
+    expect(pairVerdict({ ...ok, refusal: null, secondErr: '' })).toBeNull();
+    expect(pairVerdict({ ...ok, waited: false })).toMatch(/did not wait/);
+    expect(pairVerdict({ ...ok, firstErr: 'ERROR' })).toMatch(/first transaction failed/);
+    expect(pairVerdict({ ...ok, refusal: null })).toMatch(/second transaction failed/);
+    expect(pairVerdict({ ...ok, secondErr: '' })).toMatch(/not refused as expected/);
+    expect(pairVerdict({ ...ok, secondErr: 'ERROR:  deadlock detected' })).toMatch(/deadlocked/);
+    expect(pairVerdict({ ...ok, state: 't' })).toMatch(/ended as t/);
+  });
+
+  it('scores as the quality worker: the control rolls back, the raced write stays open', () => {
+    const a = ids();
+    expect(servedItemSql(a)).toContain("select 'ITEM ' ||");
+    for (const write of Object.keys(SCORING_WRITES)) {
+      const control = scoringSql({ ...a, write, control: true });
+      expect(control).toContain('set local role trace_quality_worker;');
+      expect(control.endsWith('rollback;')).toBe(true);
+      const raced = scoringSql({ ...a, write, control: false, marker: 'B_WROTE' });
+      expect(raced).not.toMatch(/^(commit|rollback);$/m);
+      expect(SCORING_WRITES[write].sql(a).indexOf(a.sessionId)).toBeLessThan(1000);
+    }
+    expect(() => scoringSql({ ...a, write: 'band', control: true })).toThrow();
+    expect(() => scoredSql('x')).toThrow();
+  });
+
+  it('runs two reminder rounds over three people, each under a timeout', () => {
+    const a = { ...ids(), admin: randomUUID(), recruiter: randomUUID(), suffix: '0a1b2c3d' };
+    expect(remindersSetupSql(a).match(/private\.add_member/g)).toHaveLength(2);
+    expect(remindersSetupSql(a)).toContain('set email_confirmed_at = now()');
+    expect(remindersSetupSql(a).match(/@(?!example\.test)/g)).toBeNull();
+    expect(() => remindersSetupSql({ ...a, suffix: 'x' })).toThrow();
+    const run = reminderRunSql({ ...a, marker: 'A_RAN' });
+    expect(run).toContain("set local statement_timeout = '5s';");
+    expect(run).toContain('private.extra_time_reminders(500)');
+    expect(leasesOverSql(a.orgId)).toContain('sent_at is null');
+    expect(() => leasesOverSql('x')).toThrow();
+    expect(() => remindersStateSql('x')).toThrow();
+    const ok = {
+      round: 1,
+      first: '3',
+      during: '0',
+      after: '0',
+      errored: false,
+      state: '3|3|3|1|1',
+    };
+    expect(remindersVerdict(ok)).toBeNull();
+    expect(remindersVerdict({ ...ok, round: 2, state: '3|3|3|2|2' })).toBeNull();
+    expect(remindersVerdict({ ...ok, errored: true })).toMatch(/waited or failed/);
+    expect(remindersVerdict({ ...ok, first: '2' })).toMatch(/took 2 of 3/);
+    expect(remindersVerdict({ ...ok, during: '1' })).toMatch(/took 1 and then 0/);
+    expect(remindersVerdict({ ...ok, after: '3' })).toMatch(/took 0 and then 3/);
+    expect(remindersVerdict({ ...ok, state: '3|3|3|1|2' })).toMatch(/the outbox reads/);
   });
 });

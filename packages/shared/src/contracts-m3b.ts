@@ -221,9 +221,11 @@ export const VoiceMirror = z
     lastChunkAt: Time.nullable(),
     chunksAfterEnd: Tally,
   })
-  .refine((v) => (v.r2Key === null) === (v.sha256 === null) && (v.r2Key !== null || !v.complete), {
-    message: 'a stored recording has a key and a hash',
-  });
+  .refine(
+    (v) =>
+      (v.r2Key === null) === (v.sha256 === null) && (v.r2Key === null ? !v.complete : v.bytes >= 1),
+    { message: 'a stored recording has a key, a hash and at least one byte' },
+  );
 export type VoiceMirror = z.infer<typeof VoiceMirror>;
 
 // ---- Events (§6). The envelope `seq`, `t` is the caller's: the wire event and the evidence line share the shapes ------
@@ -441,8 +443,11 @@ export type ExtraTimeGrantReq = z.infer<typeof ExtraTimeGrantReq>;
 /** One visible line that the notice renderer accepts (`fitsNotice` in notice-v2.ts). */
 const NoticeField = (max: number) =>
   z.string().trim().min(1).max(max).refine(fitsNotice, { message: 'one line of plain text' });
+/** The CHECKs of `org_policies`, character for character (contracts-m3b.test.ts compares them with the migration). */
+export const ORG_EMAIL =
+  /^[A-Za-z0-9._+-]{1,64}@[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$/;
 /** An org's business address, never a candidate's. */
-const OrgEmail = NoticeField(254).regex(/^[^\s@?&#%]+@[^\s@?&#%]+\.[^\s@?&#%]+$/);
+const OrgEmail = NoticeField(254).regex(ORG_EMAIL);
 const OrgPolicyFields = {
   extraTimeAutoMaxPct: z.int().min(0).max(25),
   fiduciaryName: NoticeField(200),

@@ -172,7 +172,11 @@ export class M3aRun {
    * `user`: the key of the spec's own recruiter in scripts/e2e-local.mjs USERS. The run has its own request context, so
    * it can be opened in `beforeAll` and used by every test of the file (a fixture cannot); `close` it in `afterAll`.
    */
-  static async open(user: `M3A_${string}`, name: string, shape: TestShape): Promise<M3aRun> {
+  static async open(
+    user: `M3A_${string}` | `M3B_${string}`,
+    name: string,
+    shape: TestShape,
+  ): Promise<M3aRun> {
     const api = env('E2E_API_URL');
     const request = await playwright.newContext();
     requireLocalHosts({
@@ -230,6 +234,11 @@ export class M3aRun {
     await ui.consent(await ui.declareAdult());
     await ui.takePhoto();
     return ui.startTest(this.items);
+  }
+
+  /** The link's page asks for a code and takes it: the age step is next. */
+  async codeOnly(ui: CandidateUi, invitation: Invitation): Promise<void> {
+    await inOtpTurn(() => ui.enterCode(this.outbox, invitation.label));
   }
 
   /**

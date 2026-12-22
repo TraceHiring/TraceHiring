@@ -5,6 +5,7 @@
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { readFileSync, symlinkSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync, gzipSync } from 'node:zlib';
@@ -105,6 +106,26 @@ describe('findHiders', () => {
     expect(findHiders(root, 'apps/candidate/dist')).toEqual([
       'apps/candidate/dist/assets/data.dat: archive in build output (compressed content cannot be scanned)',
     ]);
+  });
+
+  // M3b ADR-035: the scanner's real source, as a bundler would inline it, whole or without its banner.
+  it('reports axe-core in a build, with or without its licence banner', () => {
+    const require = createRequire(new URL('../../e2e/package.json', import.meta.url));
+    const axe = readFileSync(
+      createRequire(require.resolve('@axe-core/playwright')).resolve('axe-core/axe.min.js'),
+      'utf8',
+    );
+    const root = cleanRepo({
+      'apps/candidate/dist/assets/a.js': axe,
+      'apps/candidate/dist/assets/b.js': axe.replace(/^\/\*![\s\S]*?\*\//, ''),
+      'apps/candidate/dist/assets/c.js': 'const relaxed = "axes, taxes and 4.14.1";\n',
+    });
+    expect(findHiders(root, 'apps/candidate/dist')).toEqual(
+      ['a', 'b'].map(
+        (f) =>
+          `apps/candidate/dist/assets/${f}.js: contains axe-core, a test tool that is never shipped (ADR-035)`,
+      ),
+    );
   });
 
   it('does not report text, images or wasm as archives', () => {
