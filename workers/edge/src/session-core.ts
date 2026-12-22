@@ -262,6 +262,8 @@ export type Refusal = {
   error: CandidateErrorCode;
   retryAfterSeconds?: number;
   ackSeq?: number;
+  /** With `stream_closed`: the closed stream, which `ackSeq` counts (the batch's own, or a carry's origin; W2-6). */
+  streamId?: string;
   /** With `out_of_order` from an events batch: the refused seqs of the part kept before the gap (R5-67). */
   refusedSeqs?: number[];
   /** Set when the test package is missing or invalid (RT-12): the route logs `session.package_invalid`. */
@@ -1754,11 +1756,13 @@ export class SessionCore implements SessionApi {
       if (stream === undefined) return refuse('bad_request');
       return stream.retiredAt === undefined
         ? refuse('superseded')
-        : refuse('stream_closed', { ackSeq: stream.hw });
+        : refuse('stream_closed', { ackSeq: stream.hw, streamId: batch.streamId });
     }
     if (stream === undefined) return refuse('unavailable');
     // The active stream itself was retired by the outage this very contact ended: the client attaches and carries.
-    if (stream.retiredAt !== undefined) return refuse('stream_closed', { ackSeq: stream.hw });
+    if (stream.retiredAt !== undefined) {
+      return refuse('stream_closed', { ackSeq: stream.hw, streamId: batch.streamId });
+    }
     if (batch.origin === undefined) {
       const limited = this.#limit('events', now);
       if (limited !== null) return limited;
@@ -1769,7 +1773,9 @@ export class SessionCore implements SessionApi {
     // Only another stream of this session (A-13): never the active one, never an id it did not issue.
     if (origin === undefined || originId === meta.activeStreamId) return refuse('bad_request');
     // A retired stream's tail is taken only inside its carry window (A-7); afterwards the stream is closed for good.
-    if (carryClosed(origin, now)) return refuse('stream_closed', { ackSeq: origin.hw });
+    if (carryClosed(origin, now)) {
+      return refuse('stream_closed', { ackSeq: origin.hw, streamId: originId });
+    }
     const limited = this.#limit('events', now);
     if (limited !== null) return limited;
     return this.#acceptBatch(meta, originId, origin, batch.events, true, now);
@@ -1783,10 +1789,14 @@ export class SessionCore implements SessionApi {
   #tail(meta: Meta, batch: EventBatch, now: number): EventsResult {
     if (batch.origin === undefined || meta.tailClosed) return refuse('suspended');
     if (now > (meta.conn.tailWindowEnd ?? now)) return refuse('suspended');
-    if (batch.origin.streamId !== batch.streamId) return refuse('bad_request');
     const origin = this.#kv.get<StreamRow>(K.stream(batch.streamId));
     if (origin === undefined) return refuse('bad_request');
-    if (carryClosed(origin, now)) return refuse('stream_closed', { ackSeq: origin.hw });
+    // The client shaped this carry for a running session (its active stream, W2-7): it has to learn of the suspension,
+    // attach and carry again. A 400 would tell it the edits themselves are bad.
+    if (batch.origin.streamId !== batch.streamId) return refuse('suspended');
+    if (carryClosed(origin, now)) {
+      return refuse('stream_closed', { ackSeq: origin.hw, streamId: batch.streamId });
+    }
     const limited = this.#limit('events', now);
     if (limited !== null) return limited;
     return this.#acceptBatch(meta, batch.streamId, origin, batch.events, true, now);
@@ -2128,7 +2138,9 @@ export class SessionCore implements SessionApi {
       const stream = this.#kv.get<StreamRow>(K.stream(request.streamId));
       if (stream === undefined) return refuse('bad_request');
       // A retired stream (A-7) first: the client attaches, carries its tail, then submits on the new stream.
-      if (stream.retiredAt !== undefined) return refuse('stream_closed', { ackSeq: stream.hw });
+      if (stream.retiredAt !== undefined) {
+        return refuse('stream_closed', { ackSeq: stream.hw, streamId: request.streamId });
+      }
       if (request.streamId !== meta.activeStreamId) return refuse('superseded');
       const limited = this.#limit('submit', now);
       if (limited !== null) return limited;

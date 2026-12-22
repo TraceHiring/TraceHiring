@@ -2134,10 +2134,15 @@ describe('M3a: states and error codes (§5)', () => {
     expect(CANDIDATE_ERROR_STATUS.stream_closed).toBe(409);
     expect(ok(CandidateErrorBody, { error: 'suspended' })).toBe(true);
   });
-  it('409 stream_closed carries the retired stream ackSeq, so the client knows what to carry (§3.4)', () => {
-    const body = { error: 'stream_closed', ackSeq: 7 };
+  it('409 stream_closed names the closed stream and its ackSeq, so the client knows what to carry (§3.4, W2-6)', () => {
+    const body = {
+      error: 'stream_closed',
+      ackSeq: 7,
+      streamId: '3f2b8c1e-9a47-4d6b-8e15-7c0a2d94b0aa',
+    };
     expect(Candidate.StreamClosedBody.parse(body)).toEqual(body);
     expect(ok(Candidate.StreamClosedBody, { error: 'stream_closed' })).toBe(false);
+    expect(ok(Candidate.StreamClosedBody, { ...body, streamId: undefined })).toBe(false);
     expect(ok(Candidate.StreamClosedBody, { ...body, ackSeq: -1 })).toBe(false);
     expect(ok(Candidate.StreamClosedBody, { ...body, error: 'suspended' })).toBe(false);
     expect(ok(Candidate.StreamClosedBody, { ...body, extra: 1 })).toBe(false);

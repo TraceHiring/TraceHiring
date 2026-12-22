@@ -147,6 +147,24 @@ describe('a suspended session (A-4, §3.4)', () => {
     ).toEqual({ ok: false, error: 'bad_request' });
   });
 
+  // W2-7: the app shaped this carry for a running session; `suspended` sends it to attach, a 400 would drop the edits.
+  it('a carry naming another stream of this session answers suspended, so the app can carry it as a tail', async () => {
+    const h = await coreHarness();
+    const { view } = await startCore(h);
+    h.clock.ms += S;
+    const second = await h.core.attach(AUTH);
+    if (!second.ok || second.kind !== 'live') throw new Error('attach refused');
+    h.clock.ms += 40 * MIN; // past S: this contact suspends the session
+    const carry = (streamId: string) =>
+      h.core.events(AUTH, {
+        streamId,
+        origin: { streamId: view.streamId },
+        events: [heartbeat(1, 1_000)],
+      });
+    expect(await carry(second.view.streamId)).toEqual({ ok: false, error: 'suspended' });
+    expect(await carry(view.streamId)).toMatchObject({ ok: true, ackSeq: 1 });
+  });
+
   it('E3, SR2-2: a 20-minute power cut with resumes exhausted still recovers the tail through a tail grant (E19)', async () => {
     const { h, a, l, s } = await suspend(true);
     expect(meta(h).conn.creditedResumes).toBe(3);
@@ -298,6 +316,7 @@ describe('which pre-suspension streams still carry (A-7, §3.4)', () => {
       ok: false,
       error: 'stream_closed',
       ackSeq: 1,
+      streamId: view.streamId,
     });
     h.clock.ms += S;
     expect(await carryOf(h, fresh, next, next * 100)).toMatchObject({ ok: true, ackSeq: next });

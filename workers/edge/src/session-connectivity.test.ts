@@ -340,7 +340,12 @@ describe('abandonment looks like an outage (A-31, E27)', () => {
       const out = await h.core.events(AUTH, { streamId: view.streamId, events: [heartbeat(1)] });
       if (offset === 0) {
         // Credited, and the outage retired the stream (A-7): this batch is refused, nothing stored.
-        expect(out).toEqual({ ok: false, error: 'stream_closed', ackSeq: 0 });
+        expect(out).toEqual({
+          ok: false,
+          error: 'stream_closed',
+          ackSeq: 0,
+          streamId: view.streamId,
+        });
         expect(meta(h).conn.creditedSeconds).toBe(P.creditMaxSeconds);
         expect(meta(h).state).toBe('in_progress');
       } else {

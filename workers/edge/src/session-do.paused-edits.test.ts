@@ -79,7 +79,7 @@ describe('stream retirement (A-7)', () => {
         streamId: old,
         events: [text(3, WRITTEN, 3, 0, 'd', 20_000)],
       }),
-    ).toEqual({ ok: false, error: 'stream_closed', ackSeq: 2 });
+    ).toEqual({ ok: false, error: 'stream_closed', ackSeq: 2, streamId: old });
     expect(events(h)).toHaveLength(before);
     // The request was the contact that ended the outage: credited whole.
     expect(conn(h).creditedSeconds).toBe(1200);
@@ -88,7 +88,35 @@ describe('stream retirement (A-7)', () => {
       ok: false,
       error: 'stream_closed',
       ackSeq: 2,
+      streamId: old,
     });
+  });
+
+  // W2-6: a carry's 409 has two causes. The body names the closed stream, so the app knows which: its own stream
+  // (attach, carry again) or the origin (its window is over: drop the buffer).
+  it('a carry sent on a stream this very contact retired names that stream, not the origin, whose tail stays open', async () => {
+    const h = await coreHarness();
+    const { view } = await startCore(h);
+    h.clock.ms += S;
+    await h.core.events(AUTH, { streamId: view.streamId, events: [heartbeat(1, 1_000)] });
+    const second = await h.core.attach(AUTH);
+    if (!second.ok || second.kind !== 'live') throw new Error('attach refused');
+    h.clock.ms += 10 * 60 * S;
+    const carry = (streamId: string) =>
+      h.core.events(AUTH, {
+        streamId,
+        origin: { streamId: view.streamId },
+        events: [text(2, WRITTEN, 0, 0, 'a', 2_000)],
+      });
+    expect(await carry(second.view.streamId)).toEqual({
+      ok: false,
+      error: 'stream_closed',
+      ackSeq: 0,
+      streamId: second.view.streamId,
+    });
+    const third = await h.core.attach(AUTH);
+    if (!third.ok || third.kind !== 'live') throw new Error('attach refused');
+    expect(await carry(third.view.streamId)).toMatchObject({ ok: true, ackSeq: 2 });
   });
 
   it('carry inside the window: edits up to the edge kept, later ones refused and counted, heartbeats kept', async () => {
@@ -156,7 +184,7 @@ describe('stream retirement (A-7)', () => {
         events: [text(3, WRITTEN, 3, 0, 'd', 20_000)],
       });
       if (late === 0) expect(out).toMatchObject({ ok: true, ackSeq: 3, ackStreamId: old });
-      else expect(out).toEqual({ ok: false, error: 'stream_closed', ackSeq: 2 });
+      else expect(out).toEqual({ ok: false, error: 'stream_closed', ackSeq: 2, streamId: old });
     }
   });
 

@@ -538,10 +538,15 @@ export const OutOfOrderBody = z
     { message: 'refusedSeqs are distinct and acknowledged' },
   );
 
-/** 409 `stream_closed` (M3a §3.4): nothing was stored; the carry starts at `ackSeq + 1` of the retired stream. */
+/**
+ * 409 `stream_closed` (M3a §3.4, W2-6): nothing was stored. `streamId` is the closed stream and `ackSeq` its high-water
+ * mark. If it is the stream the request was sent on, an outage retired it: attach, then carry its tail from
+ * `ackSeq + 1`. If it is a carry's origin, its carry window is over: what is left of it can no longer be delivered.
+ */
 export const StreamClosedBody = z.strictObject({
   error: z.literal('stream_closed'),
   ackSeq: z.int().min(0),
+  streamId: Uuid,
 });
 export type StreamClosedBody = z.infer<typeof StreamClosedBody>;
 

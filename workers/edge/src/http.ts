@@ -23,10 +23,14 @@ export const LOBBY_BODY_LIMIT = 4 * 1024;
 export const PHOTO_BODY_LIMIT = 512_000;
 export const EVENTS_BODY_LIMIT = 64 * 1024;
 
-/** The extra fields of a 409 `out_of_order` body (`OutOfOrderBody`; R5-67 for `refusedSeqs`) or `stream_closed`. */
+/**
+ * The extra fields of a 409 `out_of_order` body (`OutOfOrderBody`; R5-67 for `refusedSeqs`) or of a `stream_closed`
+ * one (`StreamClosedBody`; `streamId` names the closed stream, M3a W2-6).
+ */
 export interface OutOfOrderExtra {
   ackSeq: number;
   refusedSeqs?: number[];
+  streamId?: string;
 }
 
 /** The answer for a constant code, with `Retry-After` on a 429 when the wait is known. */
@@ -46,7 +50,7 @@ export const errorResponse = (
     outOfOrder === undefined
       ? { error: code }
       : code === 'stream_closed'
-        ? { error: code, ackSeq: outOfOrder.ackSeq }
+        ? { error: code, ackSeq: outOfOrder.ackSeq, streamId: outOfOrder.streamId }
         : {
             error: code,
             ackSeq: outOfOrder.ackSeq,
@@ -87,11 +91,12 @@ export const failOutOfOrder = (ackSeq: number, refusedSeqs?: number[]): never =>
 };
 
 /**
- * M3a §3.4: 409 `stream_closed` (`StreamClosedBody`) with the closed stream's high-water mark: nothing was stored; the
- * client attaches and carries that stream's tail from `ackSeq + 1` by origin carry.
+ * M3a §3.4: 409 `stream_closed` (`StreamClosedBody`) with the closed stream's id and high-water mark: nothing was
+ * stored. When it is the stream the batch was sent on, the client attaches and carries that stream's tail from
+ * `ackSeq + 1`; when it is a carry's origin, its window is over and the client drops what is left of it (W2-6).
  */
-export const failStreamClosed = (ackSeq: number): never => {
-  throw new EdgeError('stream_closed', undefined, { ackSeq });
+export const failStreamClosed = (ackSeq: number, streamId: string): never => {
+  throw new EdgeError('stream_closed', undefined, { ackSeq, streamId });
 };
 
 export const isEdgeError = (err: unknown): err is EdgeError => err instanceof EdgeError;
