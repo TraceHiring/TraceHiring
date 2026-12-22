@@ -1405,6 +1405,18 @@ create policy consents_withdraw_worker on public.consents for insert to trace_wo
 --   mirror      in_test    the session row is withdrawn.
 --               after_end  the session row is submitted or suspended (the start may never have reached invitations, §3.6).
 -- Locks: the invitation only.
+-- withdrawal_stage_of: the stage that a session row proves; null for a running session, or none.
+create function private.withdrawal_stage_of(p_state text)
+returns text
+language sql
+immutable
+set search_path = ''
+as $$
+  select case when p_state = 'withdrawn' then 'in_test'
+    when p_state in ('submitted', 'auto_submitted', 'suspended_awaiting_reschedule') then 'after_end' end
+$$;
+revoke execute on function private.withdrawal_stage_of(text) from public, anon, authenticated, service_role;
+
 create function private.withdrawal_requests_guard()
 returns trigger
 language plpgsql
@@ -1418,14 +1430,14 @@ declare
   v_withdrawn_at timestamptz;
 begin
   if tg_op = 'UPDATE' then
-    -- The one correction (private.withdrawal_requests_follow_session): lobby to after_end, once the session row that proves it
-    -- is there. Nothing else of a request changes before M7.
-    if v_role = 'trace_worker' and old.stage = 'lobby' and new.stage = 'after_end'
+    -- The one correction (private.withdrawal_requests_follow_session): lobby to what the session row, once it is there, proves:
+    -- in_test when it was withdrawn, after_end when it had ended. Nothing else of a request changes before M7.
+    if v_role = 'trace_worker' and old.stage = 'lobby'
       and to_jsonb(new) - '{stage,session_id}'::text[] = to_jsonb(old) - '{stage,session_id}'::text[]
       and exists (
         select 1 from public.sessions as s
         where s.org_id = new.org_id and s.invitation_id = new.invitation_id and s.id = new.session_id
-          and s.state in ('submitted', 'auto_submitted', 'suspended_awaiting_reschedule')
+          and new.stage = private.withdrawal_stage_of(s.state)
       ) then
       return new;
     end if;
@@ -1473,10 +1485,8 @@ begin
     elsif private.cand_typ() = 'portal' and (v_inv.started_at is not null or v_state is not null) then
       new.stage := 'after_end';
     end if;
-  elsif v_state = 'withdrawn' then
-    new.stage := 'in_test';
-  elsif v_state in ('submitted', 'auto_submitted', 'suspended_awaiting_reschedule') then
-    new.stage := 'after_end';
+  else
+    new.stage := private.withdrawal_stage_of(v_state);
   end if;
   if new.stage is null then
     raise exception 'TRACE_GUARD: no withdrawal at this stage' using errcode = '42501';
@@ -1527,7 +1537,7 @@ alter table public.withdrawal_requests enable always trigger withdrawal_requests
 
 -- After an outage a withdrawal from the status page can be recorded before the start and the session are known here, and is
 -- then derived as lobby. sessions_guard still stores such a session once it has ended; its row shows that the test was over,
--- so the request is corrected (DB 2 of the Wave 0 review). The session stays unscored: the request exists. Locks: the request
+-- or that the candidate had withdrawn in it, so the request is corrected (DB 2 of the Wave 0 review, and its re-review). The session stays unscored: the request exists. Locks: the request
 -- only (the session's insert holds the invitation FOR SHARE).
 create function private.withdrawal_requests_follow_session()
 returns trigger
@@ -1536,17 +1546,18 @@ security definer
 set search_path = ''
 as $$
 declare
+  v_stage text := private.withdrawal_stage_of(new.state);
   v_id uuid;
 begin
-  if new.state not in ('submitted', 'auto_submitted', 'suspended_awaiting_reschedule') then
+  if v_stage is null then
     return null;
   end if;
-  update public.withdrawal_requests as w set stage = 'after_end', session_id = new.id
+  update public.withdrawal_requests as w set stage = v_stage, session_id = new.id
   where w.org_id = new.org_id and w.invitation_id = new.invitation_id and w.stage = 'lobby'
   returning w.id into v_id;
   if v_id is not null then
     perform private.audit(new.org_id, 'withdrawal.stage_corrected', 'withdrawal_requests', v_id,
-      jsonb_build_object('invitation_id', new.invitation_id, 'stage', 'after_end'), new.workspace_id, 'system');
+      jsonb_build_object('invitation_id', new.invitation_id, 'stage', v_stage), new.workspace_id, 'system');
   end if;
   return null;
 end
