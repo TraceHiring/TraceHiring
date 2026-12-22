@@ -159,13 +159,15 @@ begin
       raise exception 'TRACE_GUARD: invitation not found' using errcode = '23503';
     end if;
     -- After an outage a withdrawal from the status page can land before the final mirror (W0-24). With its request, a session
-    -- that has ended is still stored, for a withdrawn or an expired invitation: its row is how M7 finds the files to delete.
+    -- that has ended is still stored, for a withdrawn, expired or revoked invitation: its row is how M7 finds the files to delete.
     -- It is never scored or banded (section 8).
     v_ended_withdrawn := coalesce(
       new.state in ('submitted', 'auto_submitted', 'suspended_awaiting_reschedule', 'withdrawn') and exists (
         select 1 from public.withdrawal_requests as w where w.org_id = new.org_id and w.invitation_id = new.invitation_id
       ), false);
-    if v_status in ('blocked_age', 'revoked') or (v_status = 'expired' and not v_ended_withdrawn) then
+    -- A row in state withdrawn is itself the proof, before its request: the mirror derives that request from the row.
+    if v_status = 'blocked_age' or (new.state is distinct from 'withdrawn'
+      and v_status in ('expired', 'revoked') and not v_ended_withdrawn) then
       raise exception 'TRACE_GUARD: no session for a blocked, expired or revoked invitation' using errcode = '42501';
     end if;
     -- The candidate withdrew (B-27): otherwise only the session they withdrew from is still mirrored.

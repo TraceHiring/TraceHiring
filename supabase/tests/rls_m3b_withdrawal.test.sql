@@ -50,6 +50,9 @@ declare v_inv uuid;
 begin
   foreach v_inv in array p_inv loop
     if pg_temp.link_over(v_inv) then
+      if p_answer is not true then
+        raise exception 'cand_adult: the link of % is over, and the fallback only writes yes (rule 9)', v_inv;
+      end if;
       perform pg_temp.fixture_adult(v_inv);
     else
       perform pg_temp.cand_write(v_inv, format('update public.invitations set adult_self_declared = %L where id = %L', p_answer, v_inv));
@@ -987,7 +990,7 @@ create function pg_temp.wd(p_key text) returns text language sql as $f$
   select pg_temp.supd(p_key, jsonb_build_object('state', 'withdrawn', 'withdrawn_at', '2026-10-14 10:05:00+00', 'mirror_seq', 9))
 $f$;
 grant execute on function pg_temp.rid(text) to public;
-select plan(96);
+select plan(105);
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
 select pg_temp.pooltv('tb', pg_temp.id('B'), pg_temp.id('BW'));
 select pg_temp.pin2(true);
@@ -1060,6 +1063,24 @@ insert into public.invitations (org_id, test_id, test_version_id, contact_email,
 select is((select count(*) || '|' || count(*) filter (where status = 'withdrawn') from public.invitations where contact_email = (select contact_email from public.invitations where id = pg_temp.id('l1'))), '2|1', 'a person who withdrew may be invited to the test again');
 select matches(pg_temp.a('op', format('insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) select org_id, test_id, test_version_id, contact_email, pg_temp.h(''l-twice''), true, now() + interval ''1 day'' from public.invitations where id = %L', pg_temp.id('l1'))), '^23505', 'and still has one live invitation at most');
 
+-- W0-27: revoked after the consent (v1 with a lobby token, v2 with a portal token) or before it (v3); v4 is blocked (rule 9).
+select pg_temp.cready('v' || n, 'ta', n <> 3) from generate_series(1, 3) as n;
+select pg_temp.d1inv('v4', 'ta');
+select pg_temp.otp('v4');
+select pg_temp.cage('v4', false);
+alter table public.invitations disable trigger invitations_guard;
+update public.invitations set status = 'revoked' where id in (pg_temp.id('v1'), pg_temp.id('v2'), pg_temp.id('v3'));
+alter table public.invitations enable always trigger invitations_guard;
+select is((select string_agg(distinct pg_temp.d('v1', s, t, o), ' ; ' order by pg_temp.d('v1', s, t, o)) from (values ('session', '{}'::jsonb), ('lobby', '{"typ": null}'), ('lobby', '{"typ": "x"}'), ('portal', '{"org_id": null}'), ('portal', '{"invitation_id": null}'), ('portal', '{"candidate_id": null}'), ('portal', '{"candidate_id": "x"}')) as x(t, o) cross join unnest(array[pg_temp.wcons('v1'), pg_temp.wreq('v1')]) as s), '42501 TRACE_GUARD: consent is outside the claims ; 42501 TRACE_GUARD: the invitation is outside the claims', 'W0-27: a revoked invitation is withdrawn under its own lobby or portal claims only');
+select is(pg_temp.d('v2', pg_temp.wreq('v1'), 'portal') || ' ; ' || pg_temp.d('b1', pg_temp.wreq('v1'), 'portal'), '42501 TRACE_GUARD: the invitation is outside the claims ; 42501 TRACE_GUARD: the invitation is outside the claims', 'W0-27: not for another candidate, nor across orgs');
+create function pg_temp.wst(p_key text) returns text language sql volatile as $f$
+  select concat_ws('|', w.stage, w.status, i.status, (select count(*) from public.consents as c where c.invitation_id = i.id and c.event = 'withdrawn'))
+  from public.withdrawal_requests as w join public.invitations as i on i.id = w.invitation_id where i.id = pg_temp.id(p_key)
+$f$;
+select is(pg_temp.c('v1', pg_temp.wreq('v1')) || ' ' || pg_temp.c('v1', pg_temp.wcons('v1')) || ' ' || pg_temp.wst('v1'), 'OK 1 OK 1 lobby|recorded|revoked|1', 'W0-27: with a lobby token: stage lobby, and the invitation stays revoked');
+select is(pg_temp.c('v2', pg_temp.wreq('v2'), 'portal') || ' ' || pg_temp.c('v2', pg_temp.wcons('v2'), 'portal') || ' ' || pg_temp.wst('v2'), 'OK 1 OK 1 lobby|recorded|revoked|1', 'W0-27: and with a portal token');
+select is((select string_agg(pg_temp.c(k, pg_temp.wreq(k), 'portal'), ' ; ') from unnest(array['v3', 'v4']) as k), '23514 TRACE_GUARD: a withdrawal needs a granted consent ; 23514 TRACE_GUARD: a withdrawal needs a granted consent', 'W0-27: there is nothing to withdraw without a consent, and never for a blocked invitation');
+
 -- A drive invitation: its seat, its messages and a new invitation (DB-6, DB-22).
 select is((select booked from public.slots where id = pg_temp.id('s_near')) || '|' || (select count(*) from public.outbound_messages where invitation_id = pg_temp.id('d1') and status = 'planned'), '1|1', 'drive: one seat taken, one message planned');
 select pg_temp.ask('d1', 50);
@@ -1101,9 +1122,9 @@ select is(pg_temp.mw('s2', pg_temp.wreq('s2')), '42501 TRACE_GUARD: no withdrawa
 select is(pg_temp.c('s2', pg_temp.wreq('s2', '{}'), 'portal') || ' ' || pg_temp.opv(format('select stage from public.withdrawal_requests where invitation_id = %L', pg_temp.id('s2'))), 'OK 1 after_end', 'after_end: started_at is enough when the mirror has not arrived');
 
 -- ===== Reads and every other write =====
-select is(pg_temp.each(array['owner', 'admin', 'recruiter', 'ws_recruiter', 'reviewer', 'hm', 'cv', 'staff', 'outsider', 'b_admin', 'admin_aal1', 'trace_api', 'trace_quality_worker', 'trace_integrity_worker', 'trace_messaging_worker', 'trace_candidate', 'service_role', 'anon'], 'select invitation_id, stage, status, requested_at from public.withdrawal_requests'), 'owner:OK 12 admin:OK 12 recruiter:OK 12 ws_recruiter:OK 0 reviewer:OK 0 hm:OK 0 cv:OK 0 staff:OK 0 outsider:OK 0 b_admin:OK 0 admin_aal1:OK 0 trace_api:denied trace_quality_worker:denied trace_integrity_worker:denied trace_messaging_worker:denied trace_candidate:OK 0 service_role:denied anon:denied', 'S: owners, admins and recruiters of the workspace');
+select is(pg_temp.each(array['owner', 'admin', 'recruiter', 'ws_recruiter', 'reviewer', 'hm', 'cv', 'staff', 'outsider', 'b_admin', 'admin_aal1', 'trace_api', 'trace_quality_worker', 'trace_integrity_worker', 'trace_messaging_worker', 'trace_candidate', 'service_role', 'anon'], 'select invitation_id, stage, status, requested_at from public.withdrawal_requests'), 'owner:OK 14 admin:OK 14 recruiter:OK 14 ws_recruiter:OK 0 reviewer:OK 0 hm:OK 0 cv:OK 0 staff:OK 0 outsider:OK 0 b_admin:OK 0 admin_aal1:OK 0 trace_api:denied trace_quality_worker:denied trace_integrity_worker:denied trace_messaging_worker:denied trace_candidate:OK 0 service_role:denied anon:denied', 'S: owners, admins and recruiters of the workspace');
 select is((select string_agg(pg_temp.c('l1', 'select id, org_id, invitation_id, stage, status, requested_at from public.withdrawal_requests', t), ' ') from unnest(array['lobby', 'session', 'portal']) as t) || ' ' || pg_temp.c('l5', 'select id from public.withdrawal_requests') || ' ' || pg_temp.c('l1', 'select id from public.withdrawal_requests', 'lobby', '{"typ": null}') || ' ' || pg_temp.c('l1', 'select id from public.withdrawal_requests', 'lobby', '{"org_id": "x"}'), 'OK 1 OK 1 OK 1 OK 0 OK 0 OK 0', 'S: the candidate reads its own');
-select is(pg_temp.a('trace_worker', 'select id from public.withdrawal_requests') || ' ' || pg_temp.mw('b1', 'select id from public.withdrawal_requests'), 'OK 12 OK 0', 'S: the mirror, its own org''s');
+select is(pg_temp.a('trace_worker', 'select id from public.withdrawal_requests') || ' ' || pg_temp.mw('b1', 'select id from public.withdrawal_requests'), 'OK 14 OK 0', 'S: the mirror, its own org''s');
 select is(pg_temp.each(array['owner', 'recruiter', 'trace_api', 'service_role'], pg_temp.wreq('l5')) || ' ' || pg_temp.each(array['owner', 'trace_candidate', 'trace_worker'], 'update public.withdrawal_requests set status = ''done''') || ' ' || pg_temp.each(array['owner', 'trace_candidate', 'trace_worker'], 'delete from public.withdrawal_requests'), 'owner:denied recruiter:denied trace_api:denied service_role:denied owner:denied trace_candidate:denied trace_worker:denied owner:denied trace_candidate:denied trace_worker:denied', 'I, U, D: nobody else');
 select is((select string_agg(distinct pg_temp.a('op', s), ' ; ' order by pg_temp.a('op', s)) from unnest(array[pg_temp.wreq('l5'), 'update public.withdrawal_requests set status = ''done''', 'delete from public.withdrawal_requests', 'truncate public.withdrawal_requests']) as s), '42501 TRACE_GUARD: a withdrawal is recorded once and kept ; 42501 TRACE_GUARD: only the candidate withdraws', 'I, U, D: nor the operator');
 select is((select string_agg(distinct left(pg_temp.a(w, pg_temp.wcons('l5')), 23), ' ; ' order by left(pg_temp.a(w, pg_temp.wcons('l5')), 23)) from unnest(array['owner', 'service_role', 'trace_api', 'trace_quality_worker', 'op']) as w), '42501 permission denied ; 42501 TRACE_GUARD: cons', 'consents: nobody else records a withdrawal (trace_api has no INSERT since B-30)');
@@ -1151,6 +1172,8 @@ alter table public.invitations enable always trigger invitations_guard;
 select is(pg_temp.rem() || ' ' || pg_temp.opv(format('select (reminded_at is null)::text from public.extra_time_requests where id = %L', pg_temp.rid('w3'))), 'none true', 'W0-24: nobody is reminded of a revoked invitation');
 insert into private.extra_time_reminder_sends (org_id, request_id, user_id) values (pg_temp.id('A'), pg_temp.rid('w3'), pg_temp.id('owner'));
 select is(pg_temp.rem() || ' ' || pg_temp.opv(format('select (closed_at is not null)::text from private.extra_time_reminder_sends where request_id = %L', pg_temp.rid('w3'))), 'none true', 'W0-24: and a reminder that was waiting is closed');
+insert into public.outbound_messages (org_id, workspace_id, drive_id, invitation_id, template_id, channel, purpose, idempotency_key, scheduled_for) select m.org_id, m.workspace_id, m.drive_id, m.invitation_id, m.template_id, m.channel, 'reminder', m.invitation_id || ':reminder:9:9', now() from public.outbound_messages as m where m.invitation_id = pg_temp.id('w3') limit 1;
+select is(pg_temp.planned('w3') || ' ' || pg_temp.c('w3', pg_temp.wreq('w3'), 'portal') || ' ' || pg_temp.planned('w3') || ' ' || pg_temp.rem(), '1 OK 1 0 none', 'W0-27: its withdrawal cancels whatever is still planned, and staff hear nothing');
 -- w5: submitted in the usual way; the reminder that was planned after the start is still there.
 select pg_temp.api(pg_temp.id('A'));
 update public.invitations set status = 'started', started_at = '2026-10-14 10:00:00+00' where id in (pg_temp.id('w4'), pg_temp.id('w5'));
@@ -1172,8 +1195,8 @@ $f$;
 select is((select string_agg(pg_temp.c('o' || n, pg_temp.wreq('o' || n), 'portal') || ' ' || pg_temp.wr('o' || n), ' ' order by n) from generate_series(1, 4) as n), 'OK 1 lobby|t|recorded|withdrawn OK 1 lobby|t|recorded|withdrawn OK 1 lobby|t|recorded|withdrawn OK 1 lobby|t|recorded|withdrawn', 'fixture: four lobby withdrawals');
 select is(pg_temp.sins('o1', (select t from ob) || '{"state": "submitted", "submit_kind": "candidate", "submitted_at": "2026-10-14 10:20:00+00"}') || ' ' || pg_temp.wr('o1'), 'OK 1 after_end|t|recorded|withdrawn', 'DB-2: the final mirror is stored, and the request says after_end');
 select is(pg_temp.sins('o2', (select t from ob) || '{"state": "suspended_awaiting_reschedule", "suspended_at": "2026-10-14 10:20:00+00"}') || ' ' || pg_temp.wr('o2'), 'OK 1 after_end|t|recorded|withdrawn', 'DB-2: a suspended session too');
-select is(pg_temp.sins('o3', (select t from ob) || '{"state": "withdrawn", "withdrawn_at": "2026-10-14 10:20:00+00"}') || ' ' || pg_temp.wr('o3'), 'OK 1 lobby|t|recorded|withdrawn', 'DB-2: only for a session that had ended');
--- l3 expired after the consent and then withdrew (above); x1 expired and did not; x2 was revoked, with a request.
+select is(pg_temp.sins('o3', (select t from ob) || '{"state": "withdrawn", "withdrawn_at": "2026-10-14 10:20:00+00"}') || ' ' || pg_temp.wr('o3'), 'OK 1 in_test|t|recorded|withdrawn', 'DB re-review: a late row that was withdrawn in the test makes it in_test: a test did take place');
+-- l3 expired after the consent and then withdrew (above); x1 expired and did not; x2 withdrew and was revoked.
 insert into pg_temp.ids select 'l3_sid', i.session_id from public.invitations as i where i.id = pg_temp.id('l3');
 insert into pg_temp.ids select 'l3_consent', c.id from public.consents as c where c.invitation_id = pg_temp.id('l3') and c.event = 'granted';
 select pg_temp.cready('x' || n, 'ta') from generate_series(1, 2) as n;
@@ -1187,8 +1210,22 @@ alter table public.invitations enable always trigger invitations_guard;
 create temp table osub as select t || '{"state": "submitted", "submit_kind": "candidate", "submitted_at": "2026-10-14 10:20:00+00"}'::jsonb as s from ob;
 select is(pg_temp.sins('l3', (select t from ob)) || ' ; ' || pg_temp.wr('l3'), '42501 TRACE_GUARD: no session for a blocked, expired or revoked invitation ; lobby|t|recorded|expired', 'DB-2: an expired invitation takes no running session, also after a withdrawal');
 select is(pg_temp.sins('l3', (select s from osub)) || ' ' || pg_temp.wr('l3'), 'OK 1 after_end|t|recorded|expired', 'DB-2: with a withdrawal it takes the session that had ended, so its files can be found and deleted, and the stage is corrected');
-select is(pg_temp.sins('x1', (select s from osub)) || ' ; ' || pg_temp.sins('x2', (select s from osub)), '42501 TRACE_GUARD: no session for a blocked, expired or revoked invitation ; 42501 TRACE_GUARD: no session for a blocked, expired or revoked invitation', 'DB-2: not without a withdrawal, as in M3a, and never for a revoked one');
-select is((select string_agg(actor_kind || ':' || (details ->> 'stage'), ' ') from public.audit_log where action = 'withdrawal.stage_corrected' and object_id in (select id from public.withdrawal_requests where invitation_id in (pg_temp.id('o1'), pg_temp.id('o2'), pg_temp.id('o3')))), 'system:after_end system:after_end', 'audit: each correction, as the system');
+select is(pg_temp.sins('x1', (select s from osub)), '42501 TRACE_GUARD: no session for a blocked, expired or revoked invitation', 'DB-2: not without a withdrawal, as in M3a');
+select is(pg_temp.sins('x2', (select t from ob)) || ' ; ' || pg_temp.sins('x2', (select s from osub)) || ' ' || pg_temp.wr('x2'), '42501 TRACE_GUARD: no session for a blocked, expired or revoked invitation ; OK 1 after_end|t|recorded|revoked', 'W0-27: a revoked invitation that was withdrawn takes its ended session too, never a running one');
+-- Withdrawn in the test, every earlier message lost, and the invitation closed meanwhile: y1 expired, y2 revoked. The session
+-- row comes first and proves the withdrawal; the mirror's request and consent follow. y3 revoked, y4 blocked: no withdrawal.
+select pg_temp.cready('y' || n, 'ta') from generate_series(1, 4) as n;
+insert into pg_temp.ids select 'y' || n || '_sid', i.session_id from generate_series(1, 4) as n join public.invitations as i on i.id = pg_temp.id('y' || n);
+insert into pg_temp.ids select 'y' || n || '_consent', c.id from generate_series(1, 4) as n join public.consents as c on c.invitation_id = pg_temp.id('y' || n);
+alter table public.invitations disable trigger invitations_guard;
+update public.invitations set status = 'expired' where id = pg_temp.id('y1');
+update public.invitations set status = 'revoked' where id in (pg_temp.id('y2'), pg_temp.id('y3'));
+update public.invitations set status = 'blocked_age', adult_self_declared = false, age_block_source = 'self_declared' where id = pg_temp.id('y4');
+alter table public.invitations enable always trigger invitations_guard;
+create temp table owd as select t || '{"state": "withdrawn", "withdrawn_at": "2026-10-14 10:20:00+00"}'::jsonb as s from ob;
+select is((select string_agg(pg_temp.sins(k, (select s from owd)) || ' ' || pg_temp.mw(k, pg_temp.wreq(k)) || ' ' || pg_temp.mw(k, pg_temp.wcons(k)) || ' ' || coalesce(pg_temp.wr(k), '-'), ' ' order by k) from unnest(array['y1', 'y2']) as k), 'OK 1 OK 1 OK 1 in_test|t|recorded|expired OK 1 OK 1 OK 1 in_test|t|recorded|revoked', 'DB re-review: a session withdrawn in the test is stored for an expired and a revoked invitation, and its request says in_test');
+select is(pg_temp.sins('y3', (select s from osub)) || ' ; ' || pg_temp.sins('y3', (select t from ob)) || ' ; ' || pg_temp.sins('y4', (select s from owd)), '42501 TRACE_GUARD: no session for a blocked, expired or revoked invitation ; 42501 TRACE_GUARD: no session for a blocked, expired or revoked invitation ; 42501 TRACE_GUARD: no session for a blocked, expired or revoked invitation', 'DB re-review: a revoked one takes no other session without a withdrawal, and a blocked one none at all (rule 9)');
+select is((select string_agg(actor_kind || ':' || (details ->> 'stage'), ' ' order by details ->> 'stage') from public.audit_log where action = 'withdrawal.stage_corrected' and object_id in (select id from public.withdrawal_requests where invitation_id in (pg_temp.id('o1'), pg_temp.id('o2'), pg_temp.id('o3')))), 'system:after_end system:after_end system:in_test', 'audit: each correction, as the system');
 create function pg_temp.wup(p_who text, p_set text, p_key text) returns text language plpgsql as $f$
 declare v text; v_id uuid := pg_temp.id(p_key);
 begin
@@ -1198,13 +1235,13 @@ begin
   return v;
 end
 $f$;
-select is((select string_agg(distinct pg_temp.wup(w, s, k), ' ; ') from (values ('trace_worker', 'stage = ''lobby''', 'o1'), ('trace_worker', 'stage = ''in_test''', 'o1'), ('trace_worker', 'status = ''done''', 'o1'), ('trace_worker', 'requested_at = now()', 'o1'), ('trace_worker', 'stage = ''after_end''', 'o4'), ('trace_worker', 'stage = ''after_end''', 'o3'), ('trace_worker', 'session_id = null', 'o1'), ('op', 'stage = ''after_end''', 'o4'), ('trace_api', 'stage = ''after_end''', 'o4'), ('trace_candidate', 'stage = ''after_end''', 'o4')) as x(w, s, k)), '42501 TRACE_GUARD: a withdrawal is recorded once and kept', 'DB-2: no other change of a request, for any role, with grants and policies out of the way');
+select is((select string_agg(distinct pg_temp.wup(w, s, k), ' ; ') from (values ('trace_worker', 'stage = ''lobby''', 'o1'), ('trace_worker', 'stage = ''in_test''', 'o1'), ('trace_worker', 'status = ''done''', 'o1'), ('trace_worker', 'requested_at = now()', 'o1'), ('trace_worker', 'stage = ''after_end''', 'o4'), ('trace_worker', 'stage = ''after_end''', 'o3'), ('trace_worker', 'stage = ''lobby''', 'o3'), ('trace_worker', 'stage = ''in_test''', 'o4'), ('trace_worker', 'session_id = null', 'o1'), ('op', 'stage = ''after_end''', 'o4'), ('trace_api', 'stage = ''after_end''', 'o4'), ('trace_candidate', 'stage = ''after_end''', 'o4')) as x(w, s, k)), '42501 TRACE_GUARD: a withdrawal is recorded once and kept', 'DB-2: no other change of a request, for any role, with grants and policies out of the way');
 create temp table oswept (sid uuid, stage text);
 grant insert on oswept to public;
 select pg_temp.w('trace_worker', pg_temp.id('A'));
 insert into oswept select session_id, stage from private.sweep_pending(500);
 select pg_temp.op();
-select is((select count(*)::int from oswept where sid in (pg_temp.id('o1_sid'), pg_temp.id('o2_sid'), pg_temp.id('o3_sid'), pg_temp.id('l3_sid'))), 0, 'I-M3b-1: and such a session is not scored, banded or replayed');
+select is((select count(*)::int from oswept where sid in (pg_temp.id('o1_sid'), pg_temp.id('o2_sid'), pg_temp.id('o3_sid'), pg_temp.id('l3_sid'), pg_temp.id('x2_sid'), pg_temp.id('y1_sid'), pg_temp.id('y2_sid'))), 0, 'I-M3b-1: and such a session is not scored, banded or replayed');
 
 -- ===== In the test, through the mirror: the seat and the messages (F10) =====
 select is(pg_temp.sins('w4') || ' ' || pg_temp.planned('w4') || ' ' || (select booked from public.slots where id = pg_temp.id('sz')), 'OK 1 3 3', 'fixture: w4 in the test, its messages planned, three seats taken (w2 expired and w3 revoked gave theirs back)');
