@@ -68,22 +68,11 @@ All review findings, with file:line and fixes: `docs/progress/m3a-wave1-review-f
 3. Merge into `m3a/w1-merge` in order C3, C1, C2, C5 (`git merge --no-ff`, "chore: merge …"), with the lead fixes
    above, db tests + test:rls after G2, then full serial `pnpm verify`, ff `m3a/integration`, push, CI on #20.
 
-## Live state, 2026-12-22 (this session finishes Wave 1; newest last)
-- Deps: `m1/integration` `fbe711d` pushed (verify:fast steps green). `m2/integration` `ad66a37` committed, its typecheck, lint
-  and tests were running; when green: push, merge into `m3a/integration`, push, then merge that into `m3a/w1-merge`.
-  New advisories fixed on the way: vite 8.3.8 (GHSA-p4f5-76q4-ffq7), semver 6.3.2 and 7.8.6 (GHSA-rfgr-cjwv-66j6).
-- Rulings W1-10 to W1-16 are in spec §1.8. BUILD 3 pre-flight saved: `m3a-wave2-preflight.md`.
-- C3: confirming re-review PASS WITH FINDINGS (Low only), both writer deviations approved (W1-15). **Merged** (`513783e`), 1001
-  jobs unit tests green. Still to run: `npx vitest run -c vitest.db.config.ts` in workers/jobs.
-  Recorded, owner lead, BUILD 3: sweep marks migration (W1-14); N-1 log a `reason` for known stage codes in
-  `queue/consumer.ts` (today only `stage_failed` reaches an operator; never set `err.code`).
-- C2: confirming re-review PASS WITH FINDINGS. To fix on `m3a/c2-api-gateway` before the merge: N-1 MEDIUM (rule 9 test gap:
-  `candidate-gateway/index.test.ts` with `vi.mock('./steps.js')`, each wrapper forwards its exact arguments and
-  DEFAULT_RUNTIME), N-2 LOW (link-db.test.ts: 8 expired calls that settle late free nobody else's slot), N-3 and N-5 comments
-  (`candidate-rpc.ts:82-87` the cap is soft past 30 s; `db.ts:4` says index.ts, is steps.ts). N-4: the drift test checks
-  NO_START_WINDOW against the migration. After the C2 merge: `candidate-gateway/sql-drift.test.ts` (TS = snapshot),
-  `rls_m2_api_statements` setSessionId cases (plan 60 to 57), api log-hygiene cases.
-- Gateway SQL (lead) `3e8f12a`: 29 verbatim assertions, plan 199, all ok; under review by the database-reviewer.
-- C1: fix round running (agent A, worktree m3a-c1-edge); then one fresh Opus confirming re-review, then merge.
+## Live state, 2026-12-22: Wave 1 is finished
+- C3 `513783e`, C1 `a750611`, C2 `4adc136`, C5 `aa20ea5` are merged into `m3a/w1-merge`, with the lead edits owed at the merges.
+- Deps (cross-spawn 7.1.1, minimatch 11.0.10, vite 8.3.8, semver 6.3.2 and 7.8.6) are on m1, m2 and m3a integration, CI green.
+- Rulings W1-10 to W1-19 are in spec §1.8. BUILD 3 pre-flight: `m3a-wave2-preflight.md`. Open items with owners: the close-out
+  table at the end of `m3a-wave1-review-findings.md`.
+- The older sections above are history. The current handoff is `docs/progress/HANDOFF.md` on `m1/integration`.
 - Local checks: `docker exec -i supabase_db_trace psql` with `begin; create extension pgtap with schema extensions;` in front of a
   test file runs it alone in under a second. RAM is tight (under 2 GB free): nothing heavy side by side.

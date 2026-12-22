@@ -104,3 +104,21 @@
 - LOW L-6 session-core.ts:2422-2432 suspend.json vs chain.ndjson can disagree after a failed tail send: write chain
   lines only up to latest.authority.chainLength.
 - LOW L-7 give-up sets evidenceSeq = mirrorSeq (suspend.json never rewritten); silent-stream edge (= security MEDIUM).
+
+## Close-out (2026-12-22, lead): all four streams merged into `m3a/w1-merge`
+Confirming re-reviews: C3, C2, C1 and the gateway SQL each PASS WITH FINDINGS (Low, or test and wording gaps); C5 passed
+earlier. Every finding above is fixed, except the ones listed here.
+
+| Open item | Severity | Owner, when |
+|---|---|---|
+| Sweep memory: `private.sweep_marks` (spec W1-14, full wording from the database review) | Medium | lead, first migration of BUILD 3, before any staging or real drive |
+| `consents_guard`: take `FOR UPDATE` in the `trace_candidate` branch (lock upgrade when the consent mints `session_id`) | Low | lead, same migration |
+| `workers/jobs/src/queue/consumer.ts`: log a `reason` for known stage codes (never set `err.code`) | Low | lead, BUILD 3 |
+| 24 h give-up of a suspended session with R2 down (W1-19): runbook line and alert on `session.mirror_failed` | Low | lead, BUILD 4, before any real drive |
+| `verifyEventLines` for a session upgraded while running (W1-18) | Note | M4 consumer |
+| The app must drop a stream's buffer on 409 `stream_closed`, on a suspended session too; heartbeat on stream open; send `n` | Note | C4, BUILD 3 (`m3a-wave2-preflight.md`) |
+| The upgrade (W1-13) ran only on the fake KV, not on a real SQLite-backed object | Not checked | BUILD 4 chaos run |
+| Two concurrent consents; the gateway statements through postgres.js and Hyperdrive | Not checked | BUILD 4 E2E; F-M3a-4 for staging |
+
+C1 re-review N-1 (an evidence line that throws killed the alarm) was fixed test-first in `4b0ca83`, after the re-review, with the
+fix the reviewer had tried; the lead checked it with the full edge suite.
