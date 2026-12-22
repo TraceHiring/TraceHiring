@@ -33,10 +33,23 @@ Kept by the lead. A finding leaves this file only as "fixed in <commit>" or "rec
 ### Runtime schema, database review of `9829872..31e555a` (Opus): PASS WITH FINDINGS (3 Medium, 2 Low)
 | Ref | Finding | Outcome |
 | --- | --- | --- |
-| M1 | A retake could ask another version of a question the session had already asked | In the fix round |
-| M2 | Publishing counted item versions, not questions, for the spare a retake needs | In the fix round |
+| M1 | A retake could ask another version of a question the session had already asked | Fixed `e1e7cee` |
+| M2 | Publishing counted item versions, not questions, for the spare a retake needs | Fixed `f884d02` |
 | M3 | BPO Voice template v2 missing | By ruling: the lead migration at D2's merge (pre-flight §4) |
-| L1, L2 | Three assertions that pass without their code; two personas missing | In the fix round |
+| L1, L2 | Three assertions that pass without their code; two personas missing | Fixed `33e7597`, `4e004ac`, `70b0632` |
+
+### Candidate schema, database and security reviews of `b19bbb3` (Opus): both PASS WITH FINDINGS (6 Medium, 10 Low)
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| DB 1, SEC M1 | A candidate who withdrew at some stages still got messages, and their request still reminded staff | Fix round, F1 |
+| DB 2 | A withdrawal during an outage could make the final mirror fail for good | Ruling: the final row is accepted when a request exists, and the request's stage is corrected (F3, R3) |
+| DB 3, SEC L4 | A policy edit between reading and consenting records the wrong policy version | Stream D2 compares after the insert (pre-flight §4). Harmless while the pin is on v1 |
+| SEC M2 | The scoring workers could not see a withdrawal, so answers could reach the grader | W0-24: `session_withdrawn`, a guard on grader runs, a lock (R1, R2); stream D3 calls it first |
+| DB 6, SEC M3 | A `withdrawn` consent without a request stopped nothing | Fix round, F2 |
+| DB 4, 5, 7, 8, SEC L1, L5 | A lost reminder when nobody is eligible; approval after the start; a report date after a withdrawal; missing tests; a forgeable reschedule reason; banned members reminded | Fix round, F4 to F7, F9, F10 |
+| SEC L2 | `kinds_count` next to the ciphertext | Dropped: W0-23, F8 |
+| SEC L3 | `retake_reason` readable by the scoring workers and staff | Fix round, R4 |
+| DB, older cycle | A staff slot edit and a lobby withdrawal can deadlock | Stream D2: `consentWithdraw` retries a deadlock as `portalReschedule` does |
 
 ### From chat C (M4 spec, `m4/spec` c00eba2) and chat A
 | Ref | Point | Outcome |
