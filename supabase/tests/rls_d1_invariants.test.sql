@@ -129,7 +129,7 @@ select is_empty($q$
      and e.enumlabel ~* '(reject|decision|decid|overturn|appeal|shortlist|declin|confirm|upheld|fail)'
 $q$, 'I-2: no enum label in the D1 schemas is a rejection, decision, confirmation, overturn or appeal value');
 select is((select array_agg(e.enumlabel::text order by e.enumsortorder) from pg_catalog.pg_enum as e where e.enumtypid = 'public.invitation_status'::regtype),
-  array['created', 'sent', 'otp_verified', 'started', 'submitted', 'expired', 'revoked', 'blocked_age'], 'I-2: invitation_status has exactly the eight D1 labels and no rejected value');
+  array['created', 'sent', 'otp_verified', 'started', 'submitted', 'expired', 'revoked', 'blocked_age', 'withdrawn'], 'I-2: invitation_status has exactly the eight D1 labels and M3b''s withdrawn (the candidate''s own act, never an outcome), and no rejected value');
 select is((select array_agg(e.enumlabel::text order by e.enumsortorder) from pg_catalog.pg_enum as e where e.enumtypid = 'integrity.band'::regtype),
   array['clear', 'review', 'strong_concern', 'insufficient_evidence'], 'I-2: integrity.band has exactly the four labels, none a rejection');
 -- Flags and timeline entries cannot be confirmed or overturned in D1.
