@@ -124,10 +124,8 @@ export function Test({
   const [closedHere, setClosedHere] = useState<ReadonlySet<string>>(() => new Set());
   const [confirmFinish, setConfirmFinish] = useState(false);
   const clockRef = useRef(clock);
-  /** A batch had to go out before its events were stored (W2-10). */
-  const [storeLate, setStoreLate] = useState(false);
   const saving = useSyncExternalStore(buffers.subscribe, buffers.status, () => null);
-  const notSaving = storeLate || saving === 'off' || saving === 'full';
+  const notSaving = saving === 'off' || saving === 'full';
 
   const outboxRef = useRef<Outbox | null>(null);
   const signalsRef = useRef<Signals | null>(null);
@@ -275,7 +273,6 @@ export function Test({
           setClock(next);
         },
         end: (reason) => streamEnded(reason),
-        storeLate: setStoreLate,
       },
     });
     outboxRef.current = outbox;

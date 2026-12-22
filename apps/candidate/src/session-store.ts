@@ -28,8 +28,10 @@ const storage = (): Storage | null => {
  */
 export const saveSession = (session: StoredSession): void => {
   try {
+    // Its own three fields only: a caller's object may hold more (M3a: a buffer key never comes here, A-12).
+    const { sessionToken, streamId } = session;
     const view: AnyView = { ...session.view, answers: [] };
-    storage()?.setItem(SESSION_KEY, JSON.stringify({ ...session, view }));
+    storage()?.setItem(SESSION_KEY, JSON.stringify({ sessionToken, streamId, view }));
   } catch {
     // storage full or refused: the reload path is lost, nothing else
   }

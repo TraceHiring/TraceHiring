@@ -1,0 +1,215 @@
+// @vitest-environment happy-dom
+// The ways into the test go through recovery (specs/m3a-session-authority.md W2-8, W2-11, W2-12, R3 SEC2-1, SEC2-2): a
+// reload and a new login carry what an earlier page left before anyone types, the store goes at the receipt and when an
+// attach answers a finished session, a superseded page deletes nothing, stale stores go on app load, and the buffer key
+// never reaches sessionStorage, the screen or the log.
+import type { ClientEvent } from '@trace/shared/contracts/candidate';
+import { StrictMode } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from './App';
+import type { Boot } from './boot';
+import { COPY } from './copy';
+import {
+  click,
+  h1Text,
+  mockFetch,
+  mount,
+  settle,
+  typeInto,
+  waitFor,
+  waitForButton,
+  type Mounted,
+} from './dom.test-helpers';
+import { createFakeSession, routesOf, type FakeSession } from './fake-session.test-helpers';
+import {
+  BUFFER_KEY,
+  json,
+  LINK_TOKEN,
+  LOBBY_TOKEN,
+  nonceOf,
+  SESSION_ID,
+  SESSION_TOKEN,
+  viewAt,
+} from './fixtures.test-helpers';
+import { fakeDeps, fakeDevice, type FakeDevice } from './session-fakes.test-helpers';
+import { SESSION_KEY } from './session-store';
+
+const ORIGIN = 'https://trace-edge-staging.example-sub.workers.dev';
+const TITLE = 'Synthetic aptitude test';
+const TAIL: ClientEvent[] = [
+  { seq: 1, t: 1_000, kind: 'heartbeat' },
+  { seq: 2, t: 3_000, kind: 'answer.text', item: 2, p: 0, d: 0, i: 'kept', n: nonceOf(2) },
+];
+
+let app: Mounted | undefined;
+let device: FakeDevice;
+let edge: FakeSession;
+let logged: string[];
+
+const boot = (over: Partial<Boot> = {}): Boot => ({
+  linkToken: LINK_TOKEN,
+  badLink: false,
+  stored: null,
+  origin: ORIGIN,
+  ...over,
+});
+const stored = () => ({ sessionToken: SESSION_TOKEN, streamId: 'x', view: viewAt(Date.now()) });
+
+beforeEach(async () => {
+  logged = [];
+  for (const level of ['log', 'info', 'warn', 'error'] as const)
+    vi.spyOn(console, level).mockImplementation((...a) => void logged.push(JSON.stringify(a)));
+  sessionStorage.clear();
+  device = fakeDevice();
+  edge = createFakeSession();
+  await edge.api.item(SESSION_TOKEN, 2);
+  await edge.api.bufferKey(SESSION_TOKEN, { key: BUFFER_KEY });
+  const [stream] = [...edge.streams.keys()];
+  await device
+    .openBuffer({ api: edge.api, sessionToken: SESSION_TOKEN, sessionId: SESSION_ID })
+    .sync({ streamId: stream ?? '', events: TAIL });
+  device.log.length = 0;
+  edge.calls.length = 0;
+});
+afterEach(async () => {
+  await app?.unmount();
+  app = undefined;
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const run = async (b: Boot) => {
+  const net = mockFetch({
+    ...routesOf(edge),
+    'POST /v1/invite/resolve': () => json(200, { state: 'started' }),
+    'POST /v1/otp/request': () =>
+      json(200, { resendAfterSeconds: 30, expiresInSeconds: 600, channel: 'email' }),
+    'POST /v1/otp/verify': () =>
+      json(200, {
+        lobbyToken: LOBBY_TOKEN,
+        expiresAt: new Date(Date.now() + 1_800_000).toISOString(),
+        next: 'start',
+      }),
+  });
+  app = await mount(
+    <StrictMode>
+      <App boot={b} deps={fakeDeps(device)} />
+    </StrictMode>,
+  );
+  return { net, container: app.container };
+};
+const login = async (c: HTMLElement) => {
+  await click(await waitForButton(c, COPY.otp.send));
+  const code = await waitFor(
+    () => c.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]'),
+    'code',
+  );
+  await typeInto(code, '123456');
+  await click(await waitForButton(c, COPY.otp.verify));
+  await waitFor(() => h1Text(c) === COPY.rules.title, 'rules');
+  await click(
+    await waitFor(() => c.querySelector<HTMLInputElement>('input[type="checkbox"]'), 'box'),
+  );
+  await click(await waitForButton(c, COPY.rules.start));
+};
+const inTest = (c: HTMLElement) => waitFor(() => h1Text(c) === TITLE, 'the test');
+const writtenAnswer = async (c: HTMLElement) => {
+  await click(await waitForButton(c, COPY.test.next));
+  return waitFor(() => c.querySelector('textarea'), 'textarea');
+};
+
+describe('into the test', { timeout: 20_000 }, () => {
+  it('a reload carries the older stream, attaches again and shows that text; typing goes on from it', async () => {
+    const { container } = await run(boot({ stored: stored() }));
+    await inTest(container);
+    expect(edge.routes().slice(0, 3)).toEqual(['attach', 'carry', 'attach']);
+    const box = await writtenAnswer(container);
+    expect(box.value).toBe('kept');
+    await typeInto(box, 'kept and more');
+    await waitFor(() => edge.texts.get(2) === 'kept and more', 'the edit', 6_000);
+  });
+
+  it('a new login on the same device does the same, and the session is stored before anything is carried', async () => {
+    let storedAtCarry: string | null = null;
+    edge.net.before = (route) => {
+      if (route === 'carry') storedAtCarry ??= sessionStorage.getItem(SESSION_KEY);
+    };
+    const { container } = await run(boot());
+    await login(container);
+    await inTest(container);
+    expect(edge.routes().slice(0, 3)).toEqual(['start', 'carry', 'attach']);
+    expect(storedAtCarry).toContain(SESSION_TOKEN);
+    expect((await writtenAnswer(container)).value).toBe('kept');
+  });
+
+  it('with nothing kept there is one attach only, also under StrictMode', async () => {
+    device.stores.clear();
+    const { container } = await run(boot({ stored: stored() }));
+    await inTest(container);
+    await settle(50);
+    expect(edge.routes().filter((r) => r === 'attach')).toHaveLength(1);
+    expect(edge.routes()).not.toContain('carry');
+    expect(device.log.filter((l) => l === 'stale')).toHaveLength(1);
+    // The one buffer of the session: opened once, given the edge's key, never closed or wiped.
+    expect(device.log.filter((l) => l === 'open')).toHaveLength(1);
+    expect(device.log).toContain('key:given');
+    expect(device.log).not.toContain('close');
+    expect(device.log).not.toContain('wipe');
+  });
+
+  it('the buffer key reaches neither sessionStorage, nor the screen, nor the log', async () => {
+    const { net, container } = await run(boot());
+    await login(container);
+    await inTest(container);
+    const answers = await Promise.all(net.fn.mock.results.map((r) => r.value as Promise<Response>));
+    expect(answers.length).toBeGreaterThan(3);
+    const kept = Object.entries(sessionStorage).flat().join(' ');
+    expect(kept).toContain(SESSION_TOKEN);
+    expect(kept).not.toContain(BUFFER_KEY);
+    expect(kept).not.toMatch(/bufferKey/);
+    expect(container.innerHTML).not.toContain(BUFFER_KEY);
+    expect(logged.join(' ')).not.toContain(BUFFER_KEY);
+    expect(logged.join(' ')).not.toContain('kept');
+  });
+});
+
+describe('the end of a store', { timeout: 20_000 }, () => {
+  it('goes at the receipt', async () => {
+    const { container } = await run(boot({ stored: stored() }));
+    await inTest(container);
+    await click(await waitForButton(container, COPY.test.submit));
+    await click(await waitForButton(container, COPY.test.confirm));
+    await waitFor(() => h1Text(container) === COPY.submitted.title, 'receipt', 6_000);
+    expect(device.stores.has(SESSION_ID)).toBe(false);
+    expect(device.log.at(-1)).toBe('wipe');
+  });
+
+  it('goes when an attach answers a finished session', async () => {
+    const [stream] = [...edge.streams.keys()];
+    await edge.api.submit(SESSION_TOKEN, { streamId: stream ?? '', finalSeq: 0 });
+    const { container } = await run(boot({ stored: stored() }));
+    await waitFor(() => h1Text(container) === COPY.submitted.title, 'receipt');
+    expect(device.stores.has(SESSION_ID)).toBe(false);
+  });
+
+  it('a page superseded by another window stops and deletes nothing', async () => {
+    device.stores.clear();
+    const { container } = await run(boot({ stored: stored() }));
+    await inTest(container);
+    const box = await writtenAnswer(container);
+    edge.supersede();
+    await typeInto(box, 'last words');
+    await waitFor(
+      () => container.textContent?.includes(COPY.error.superseded),
+      'superseded',
+      6_000,
+    );
+    await settle(50);
+    expect(device.log).not.toContain('wipe');
+    expect(device.log.filter((l) => l.startsWith('drop:'))).toEqual([]);
+    expect(device.log.at(-1)).toBe('close');
+    expect(device.events(SESSION_ID)).toContainEqual(
+      expect.objectContaining({ kind: 'answer.text', i: 'last words' }),
+    );
+  });
+});

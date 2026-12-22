@@ -13,7 +13,7 @@ import {
   waitForButton,
   type Mounted,
 } from '../dom.test-helpers';
-import { createFakeEdge, type FakeEdge } from '../fake-edge.test-helpers';
+import { createFakeSession, type FakeSession } from '../fake-session.test-helpers';
 import {
   mcqSection,
   nonceOf,
@@ -28,7 +28,7 @@ import { Test } from './Test';
 let app: Mounted | undefined;
 let device: FakeDevice;
 
-const render = async (edge: FakeEdge) => {
+const render = async (edge: FakeSession) => {
   app = await mount(
     <Test
       api={edge.api}
@@ -57,7 +57,7 @@ const textarea = (c: HTMLElement) => waitFor(() => c.querySelector('textarea'), 
 
 describe('the test screen and the device', { timeout: 20_000 }, () => {
   it('keeps every unacknowledged event on the device, with its nonce, until the edge has it', async () => {
-    const edge = createFakeEdge();
+    const edge = createFakeSession();
     const container = await render(edge);
     await click(await waitForButton(container, COPY.test.next));
     const box = await textarea(container);
@@ -73,7 +73,7 @@ describe('the test screen and the device', { timeout: 20_000 }, () => {
   });
 
   it('says "Keep this page open" while the device is not saving, and only then', async () => {
-    const container = await render(createFakeEdge());
+    const container = await render(createFakeSession());
     expect(COPY.test.keepOpen).toBe('Keep this page open');
     expect(container.textContent).not.toContain(COPY.test.keepOpen);
     for (const [status, shown] of [
@@ -88,7 +88,7 @@ describe('the test screen and the device', { timeout: 20_000 }, () => {
   });
 
   it('after a section transition the old stream leaves the device once its held events are on the next one', async () => {
-    const edge = createFakeEdge({
+    const edge = createFakeSession({
       sections: [{ section: mcqSection() }, { section: writtenSection() }],
     });
     const container = await render(edge);

@@ -96,8 +96,6 @@ export interface OutboxEvents {
   ack(info: AckInfo): void;
   /** The stream is over; the outbox has stopped. */
   end(reason: EndReason): void;
-  /** True: a batch went out before its events were stored (W2-10); false: storing keeps up again. */
-  storeLate(late: boolean): void;
 }
 
 export interface OutboxDeps {
@@ -197,7 +195,6 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
   let ackedMono: number | null = null;
   /** The latest sync of the device's copy. */
   let stored: Promise<void> = Promise.resolve();
-  let late = false;
   let textCount = 0;
   let inFlight = false;
   let stopped = false;
@@ -421,17 +418,17 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
     later(wait);
   };
 
-  /** Waits until everything queued is stored, at most `storeWaitMs`: the server's copy is the better one (W2-10). */
+  /**
+   * Waits until everything queued is stored, at most `storeWaitMs`: the server's copy is the better one (W2-10). The
+   * buffer's own status says when the device does not keep up.
+   */
   const waitStored = async (): Promise<void> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const tooLong = new Promise<boolean>((resolve) => {
-      timer = setTimeout(() => resolve(true), OUTBOX.storeWaitMs);
+    const tooLong = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, OUTBOX.storeWaitMs);
     });
-    const nowLate = await Promise.race([stored.then(() => false), tooLong]);
+    await Promise.race([stored, tooLong]);
     clearTimeout(timer);
-    if (nowLate === late || stopped) return;
-    late = nowLate;
-    on.storeLate(late);
   };
 
   const wakeIdle = () => {

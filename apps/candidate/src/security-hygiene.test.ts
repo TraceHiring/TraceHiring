@@ -127,6 +127,32 @@ describe(`${APP} sources`, () => {
   });
 });
 
+describe(`${APP} buffer key (M3a A-12, AT-M3a-31)`, () => {
+  const BUFFER_KEY = /bufferKey/;
+  it('is named only where it is received and handed to the buffer, never by the session store', () => {
+    const files = sources.filter(([, code]) => BUFFER_KEY.test(code)).map(([file]) => file);
+    expect(files).toContain('api.ts');
+    expect(
+      files.filter(
+        (f) => !/^(?:api\.ts|App\.tsx|buffer\/[\w-]+\.ts|test\/useSectionTransition\.ts)$/.test(f),
+      ),
+    ).toEqual([]);
+    expect(read('src', 'session-store.ts')).toMatch(
+      /JSON\.stringify\(\{ sessionToken, streamId, view \}\)/,
+    );
+  });
+
+  it('is never React state, a log field or a storage value in the files that see it', () => {
+    for (const [file, code] of sources.filter(([, text]) => BUFFER_KEY.test(text)))
+      for (const line of code
+        .split('\n')
+        .filter((l) => BUFFER_KEY.test(l) && !/^\s*(?:\/\/|\*|\/\*)/.test(l)))
+        expect(line, `${file}: ${line}`).not.toMatch(
+          /useState|dispatch|set[A-Z]\w*\(|log\.|[sS]torage|saveSession/,
+        );
+  });
+});
+
 describe('hygiene patterns (negative controls)', () => {
   it('flag inline style and script', () => {
     for (const bad of [

@@ -1,4 +1,5 @@
-// A small SessionDO for the screen tests (specs/m3a-session-authority.md §3.2 to §3.4, W1-11, W2-6, W2-7): one session
+// A small SessionDO for the screen tests: sections, items and starts too, which buffer/fake-edge.test-helpers.ts leaves
+// out (specs/m3a-session-authority.md §3.2 to §3.4, W1-11, W2-6, W2-7): one session
 // on the test's own clock (Date.now), with contacts, credit, suspension, stream retirement, origin carry, serve
 // nonces, stamps, high-water dedupe and splices as workers/edge/src/session-core.ts applies them. Every request body
 // is parsed with its zod contract. `net` cuts the line in either direction. Synthetic data only.
@@ -8,6 +9,7 @@ import {
   SubmitReq,
   type ClientEvent,
   type SessionAttachAnswer,
+  type SessionStartAnswer,
   type SessionViewV2,
 } from '@trace/shared/contracts/candidate';
 import { CONNECTIVITY_POLICY_V1 as POLICY } from '@trace/shared/connectivity-policy';
@@ -16,7 +18,9 @@ import {
   connectivityOf,
   MCQ_ITEM,
   mcqItemV2,
+  json,
   RECEIPT,
+  SESSION_TOKEN,
   suspendedViewAt,
   suspendedViewV2At,
   viewAt,
@@ -25,7 +29,11 @@ import {
   writtenItemV2,
   type SectionV2,
 } from './fixtures.test-helpers';
+import type { Route as FetchRoute } from './dom.test-helpers';
 import { applySplice } from './test/splice';
+
+/** The session token of a tail grant (§3.3): a login on a suspended session. */
+export const TAIL_TOKEN = 'fakeTailHead.fakeTailBody.fakeTailSig';
 
 const PAUSE_MS = POLICY.pauseAfterSeconds * 1000;
 const EDGE_MS = PAUSE_MS + POLICY.pausedEditToleranceSeconds * 1000;
@@ -40,15 +48,18 @@ interface Stream {
   carryUntil?: number;
 }
 
-export interface FakeEdgeOptions {
+export interface FakeSessionOptions {
   durationMs?: number;
   /** Package v2: the sections (their `deadlineAt` is ignored) and each one's limit. */
   sections?: { section: SectionV2; limitMs?: number }[];
 }
 
-type Route = 'attach' | 'item' | 'events' | 'carry' | 'submit' | 'bufferKey';
+type Route = 'start' | 'attach' | 'item' | 'events' | 'carry' | 'submit' | 'bufferKey';
 
-export const createFakeEdge = ({ durationMs = 30 * 60_000, sections }: FakeEdgeOptions = {}) => {
+export const createFakeSession = ({
+  durationMs = 30 * 60_000,
+  sections,
+}: FakeSessionOptions = {}) => {
   const now = () => Date.now();
   const startedAt = now();
   const streams = new Map<string, Stream>();
@@ -316,7 +327,21 @@ export const createFakeEdge = ({ durationMs = 30 * 60_000, sections }: FakeEdgeO
     notice: never,
     consent: never,
     photo: never,
-    start: never,
+    // A new login on this session (§3.3): a new stream while it runs, a tail grant or nothing once it is suspended.
+    start: () =>
+      request<SessionStartAnswer>('start', () => {
+        const key: { bufferKey?: string } = bufferKey === undefined ? {} : { bufferKey };
+        const expiresAt = new Date(now() + 3_600_000).toISOString();
+        if (isOver()) return { ok: true, value: { state: 'submitted', receipt: RECEIPT } };
+        if (isSuspended()) {
+          const tail =
+            now() > tailWindowEnd ? null : { sessionToken: TAIL_TOKEN, expiresAt, ...key };
+          return { ok: true, value: { state: 'suspended_awaiting_reschedule', tail } };
+        }
+        openStream();
+        const live = { sessionToken: SESSION_TOKEN, expiresAt, view: view(), ...key };
+        return { ok: true, value: live as SessionStartAnswer };
+      }),
     media: never,
     attach: () =>
       request<SessionAttachAnswer>('attach', () => {
@@ -383,4 +408,25 @@ export const createFakeEdge = ({ durationMs = 30 * 60_000, sections }: FakeEdgeO
     streams,
   };
 };
-export type FakeEdge = ReturnType<typeof createFakeEdge>;
+export type FakeSession = ReturnType<typeof createFakeSession>;
+
+/** The edge's session routes for `mockFetch`, so the whole App talks to this fake through the real client. */
+export const routesOf = (edge: FakeSession): Record<string, FetchRoute> => {
+  const answer = <T>(res: ApiResult<T>): Response => {
+    if (res.ok) return json(200, res.value);
+    if (res.code === 'network') throw new TypeError('offline');
+    const { code, status, ackSeq, streamId, refusedSeqs } = res;
+    return json(status, { error: code, ackSeq, streamId, refusedSeqs });
+  };
+  const { api } = edge;
+  return {
+    'POST /v1/session/start': async (req) => answer(await api.start('', req.body as never)),
+    'POST /v1/session/attach': async () => answer(await api.attach('')),
+    'POST /v1/session/events': async (req) => answer(await api.events('', req.body as never)),
+    'POST /v1/session/submit': async (req) => answer(await api.submit('', req.body as never)),
+    'POST /v1/session/buffer-key': async (req) =>
+      answer(await api.bufferKey('', req.body as never)),
+    'GET /v1/session/items/:pos': async (req) =>
+      answer(await api.item('', Number(req.path.split('/').at(-1)))),
+  };
+};

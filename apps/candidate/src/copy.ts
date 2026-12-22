@@ -16,6 +16,8 @@ export const COPY = {
   resolving: {
     title: 'Opening your test',
     body: 'One moment while we check your link.',
+    /** M3a W2-8: answers kept on this device by an earlier page are sent before the test goes on. */
+    restoring: 'Saving the answers kept on this device. Keep this page open.',
   },
 
   unavailable: {
@@ -240,6 +242,12 @@ export const COPY = {
     finishCancel: 'Stay in this section',
     moving: 'Saving your answers and opening the next part of the test…',
     imageUnavailable: (alt: string) => `Image unavailable. Description: ${alt}`,
+  },
+
+  /** M3a §7: the session waits for the recruiter. A fact about the connection, never about the candidate (rule 2). */
+  suspended: {
+    title: 'Your test is on hold',
+    body: 'Your test is on hold because the connection was lost for too long. Your answers so far are kept. The recruiter will contact you to continue.',
   },
 
   submitted: {

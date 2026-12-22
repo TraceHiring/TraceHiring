@@ -1,24 +1,30 @@
 // Step 6 (specs/d1-demo-slice.md §4.1): the rules, then "Start test", which asks for fullscreen (inside the click,
 // tolerated silently if refused, RT-14) and calls `session/start` with the photo choice. The DO stamps the start time;
-// the session token, stream id and a view snapshot go to sessionStorage for a reload.
+// the app stores what a reload needs, and opens the test, the receipt or (M3a) the "on hold" screen.
 // M2 (specs/m2-scheduling-invites.md §6.5, R5-63): a drive invitation's first start is accepted only inside its start
 // time, which this step shows; a 409 `outside_start_window` says so and keeps the candidate here (the lobby token
 // stays valid until the end of the window, so pressing Start test again at the start time works).
-import type { CandidateSchedule, Receipt } from '@trace/shared/contracts/candidate';
+import type { CandidateSchedule, SessionStartAnswer } from '@trace/shared/contracts/candidate';
 import { useId, useState } from 'react';
-import { isOffline, type AnyView, type CandidateApi } from '../api';
+import { isOffline, type CandidateApi } from '../api';
 import { COPY } from '../copy';
-import { offsetOf, type PhotoChoice, type UnavailableWhy } from '../flow';
+import type { PhotoChoice, UnavailableWhy } from '../flow';
 import { startWindowText } from '../schedule/time';
-import { saveSession } from '../session-store';
 import { ErrorSummary, StepHeading, ui } from '../ui';
+
+/** When the start was sent and answered, for the server-clock offset and the stream's first contact (W2-11). */
+export interface StartTimes {
+  sentAt: number;
+  receivedAt: number;
+  sentAtMono: number;
+}
 
 interface Props {
   api: CandidateApi;
   lobbyToken: string;
   photo: PhotoChoice;
-  onSession(sessionToken: string, view: AnyView, offsetMs: number): void;
-  onReceipt(receipt: Receipt): void;
+  /** The start went through: the app opens the test, the receipt or the "on hold" screen. */
+  onStarted(answer: SessionStartAnswer, times: StartTimes): Promise<void>;
   onBlocked(): void;
   onUnavailable(why: UnavailableWhy): void;
   onStepError(): void;
@@ -54,25 +60,13 @@ export function RulesStep(props: Props) {
     askFullscreen();
     setBusy(true);
     setError(null);
+    const sentAtMono = performance.now();
     const sentAt = Date.now();
     const res = await api.start(lobbyToken, { rulesAcknowledged: true, photo });
     const receivedAt = Date.now();
+    // Busy until the next screen shows: answers an earlier page left on this device may have to go first (W2-8).
+    if (res.ok) return props.onStarted(res.value, { sentAt, receivedAt, sentAtMono });
     setBusy(false);
-    if (res.ok) {
-      const value = res.value;
-      if ('receipt' in value) return props.onReceipt(value.receipt);
-      if (!('view' in value)) return props.onStepError(); // suspended: its own screen, item 6
-      saveSession({
-        sessionToken: value.sessionToken,
-        streamId: value.view.streamId,
-        view: value.view,
-      });
-      return props.onSession(
-        value.sessionToken,
-        value.view,
-        offsetOf(value.view.serverNow, sentAt, receivedAt),
-      );
-    }
     if (res.code === 'not_eligible') return props.onBlocked();
     if (res.code === 'outside_start_window') return setError(COPY.rules.outsideWindow);
     if (res.code === 'closed') return props.onUnavailable('closed');

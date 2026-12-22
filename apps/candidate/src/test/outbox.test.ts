@@ -154,7 +154,6 @@ let seen: {
   acks: number[];
   offsets: number[];
   ends: string[];
-  late: boolean[];
   ackedMono: (number | null)[];
 };
 
@@ -186,7 +185,6 @@ const make = (initialTexts: [number, string][] = [], over: Partial<OutboxDeps> =
       seen.ackedMono.push(info.ackedMono);
     },
     end: (why) => seen.ends.push(why),
-    storeLate: (late) => seen.late.push(late),
   };
   outbox = createOutbox({
     api: { events: edge.events },
@@ -207,7 +205,7 @@ const make = (initialTexts: [number, string][] = [], over: Partial<OutboxDeps> =
 beforeEach(() => {
   vi.useFakeTimers({ now: T0 });
   edge = fakeEdge();
-  seen = { status: [], reverts: [], acks: [], offsets: [], ends: [], late: [], ackedMono: [] };
+  seen = { status: [], reverts: [], acks: [], offsets: [], ends: [], ackedMono: [] };
   device = fakeDevice();
 });
 afterEach(() => {
@@ -627,10 +625,9 @@ describe('M3a: the copy on the device (A-12, W2-10)', () => {
     release();
     await vi.advanceTimersByTimeAsync(0);
     expect(edge.events).toHaveBeenCalledTimes(1);
-    expect(seen.late).toEqual([]);
   });
 
-  it('it waits at most 1 s, says so, and says when storing keeps up again', async () => {
+  it('it waits at most 1 s: a slow device never holds an answer back', async () => {
     const o = make();
     let release = () => {};
     device.hold = new Promise((resolve) => {
@@ -641,12 +638,10 @@ describe('M3a: the copy on the device (A-12, W2-10)', () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(edge.events).toHaveBeenCalledTimes(1);
     expect(edge.state.texts.get(2)).toBe('a');
-    expect(seen.late).toEqual([true]);
     release();
     typeInto(o, ['ab']);
     await vi.advanceTimersByTimeAsync(2_000);
     expect(edge.state.texts.get(2)).toBe('ab');
-    expect(seen.late).toEqual([true, false]);
   });
 
   it('an outbox stopped while it waits sends nothing, and never stores again (a superseded page)', async () => {
@@ -850,7 +845,6 @@ describe('package v2 (AT-M1-32; R5-20, R5-45, R5-59 d, R5-66 f)', () => {
         revert: () => undefined,
         ack: () => undefined,
         end: () => undefined,
-        storeLate: () => undefined,
       },
     });
     try {

@@ -250,7 +250,6 @@ describe('untrusted input', () => {
         revert: () => undefined,
         ack: () => undefined,
         end: () => undefined,
-        storeLate: () => undefined,
       },
       buffer: { sync: async () => undefined },
     });

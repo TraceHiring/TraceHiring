@@ -82,7 +82,7 @@ describe('step machine', () => {
         { type: 'lobby', lobbyToken: 'a.b.c', next: 'photo' },
         { type: 'photo', photo: { skippedReason: 'declined' } },
       ),
-      run({ type: 'session', sessionToken: 's.s.s', view, offsetMs: 0 }),
+      run({ type: 'session', sessionToken: 's.s.s', view, offsetMs: 0, sentAtMono: 0 }),
       run({ type: 'receipt', receipt: RECEIPT }),
     ];
     expect(states.map((s) => s.step.name)).toEqual([
@@ -137,7 +137,9 @@ describe('step machine', () => {
 
   it('a session view that carries a receipt shows the receipt', () => {
     const view = viewAt(Date.now(), { receipt: RECEIPT });
-    expect(run({ type: 'session', sessionToken: 's.s.s', view, offsetMs: 0 }).step).toEqual({
+    expect(
+      run({ type: 'session', sessionToken: 's.s.s', view, offsetMs: 0, sentAtMono: 0 }).step,
+    ).toEqual({
       name: 'submitted',
       receipt: RECEIPT,
     });

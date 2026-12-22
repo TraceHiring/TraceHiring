@@ -6,6 +6,8 @@
 // shown a phase). `wait_lobby`, `window_missed` and `reschedule_offer` show the `schedule` step, `lobby_open` the OTP
 // step (D1's path), `closed` the "ended" screen; a null schedule is D1's path unchanged. `manage` is the
 // "Can't make this time?" self-reschedule (every phase but `closed`), `rescheduled` its final screen.
+// M3a (specs/m3a-session-authority.md §7): `suspended` is where a start, a reload or the test itself ends when the
+// session waits for the recruiter; `resolving` with `restoring` carries what an earlier page kept on this device.
 import type {
   CandidateSchedule,
   InviteResolveRes,
@@ -24,7 +26,8 @@ export type UnavailableWhy =
 export type ErrorWhy = 'superseded' | 'invalid' | 'network' | 'step' | 'generic' | 'rate_limited';
 
 export type Step =
-  | { name: 'resolving' }
+  /** `restoring` (M3a W2-8): answers an earlier page kept on this device are being sent first. */
+  | { name: 'resolving'; restoring?: boolean }
   | { name: 'unavailable'; why: UnavailableWhy }
   | { name: 'otp'; title?: string; durationMinutes?: number }
   /** M2: a drive invitation before the lobby opens, or after its start window without a start. */
@@ -38,7 +41,10 @@ export type Step =
   | { name: 'consent' }
   | { name: 'photo' }
   | { name: 'rules'; photo: PhotoChoice }
-  | { name: 'test'; sessionToken: string; view: AnyView; offsetMs: number }
+  /** `sentAtMono`: performance.now() when the view's start or attach was sent (W2-11). */
+  | { name: 'test'; sessionToken: string; view: AnyView; offsetMs: number; sentAtMono: number }
+  /** M3a (§7): the session waits for the recruiter. Nothing about an outcome (rule 2). */
+  | { name: 'suspended' }
   | { name: 'submitted'; receipt: Receipt }
   /** `waitSeconds`: with `rate_limited`, how long "Try again" stays disabled (the edge's Retry-After). */
   | { name: 'error'; why: ErrorWhy; retry: boolean; waitSeconds?: number };
@@ -54,13 +60,15 @@ export interface FlowState {
 
 export type Action =
   | { type: 'resolving' }
+  | { type: 'restoring' }
+  | { type: 'suspended' }
   | { type: 'resolved'; res: InviteResolveRes }
   | { type: 'lobby'; lobbyToken: string; next: LobbyNext }
   | { type: 'adult' }
   | { type: 'blocked' }
   | { type: 'consented' }
   | { type: 'photo'; photo: PhotoChoice }
-  | { type: 'session'; sessionToken: string; view: AnyView; offsetMs: number }
+  | { type: 'session'; sessionToken: string; view: AnyView; offsetMs: number; sentAtMono: number }
   | { type: 'receipt'; receipt: Receipt }
   | { type: 'manage' }
   | { type: 'rescheduled'; slotStartsAt: string }
@@ -145,6 +153,10 @@ export const reducer = (state: FlowState, action: Action): FlowState => {
   switch (action.type) {
     case 'resolving':
       return { ...state, step: { name: 'resolving' } };
+    case 'restoring':
+      return { ...state, step: { name: 'resolving', restoring: true } };
+    case 'suspended':
+      return { lobbyToken: null, step: { name: 'suspended' } };
     case 'resolved': {
       const schedule = scheduleOf(action.res);
       return {
@@ -187,6 +199,7 @@ export const reducer = (state: FlowState, action: Action): FlowState => {
           sessionToken: action.sessionToken,
           view: action.view,
           offsetMs: action.offsetMs,
+          sentAtMono: action.sentAtMono,
         },
       };
     case 'receipt':
