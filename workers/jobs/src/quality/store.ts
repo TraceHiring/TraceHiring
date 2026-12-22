@@ -11,7 +11,13 @@ export const SQL = {
   session:
     'select id::text as id, test_version_id::text as test_version_id, ruleset_version_id::text as ruleset_version_id, ' +
     'state from public.sessions where org_id = $1::uuid and id = $2::uuid',
-  // The pinned version's cutoff and package version: each path requires its own package (v1 = 1, v2 = 2), so a message
+  // M3b W0-24: whether the candidate has withdrawn. It raises for a session outside the job org, never answers "no" for one.
+  withdrawn: 'select private.session_withdrawn($1::uuid, $2::uuid) as withdrawn',
+  // W1-1: a section of spoken answers, which nothing scores before M5.
+  voiceSection:
+    'select 1 as one from public.sections where org_id = $1::uuid and test_version_id = $2::uuid ' +
+    "and format = 'voice' limit 1",
+  // The pinned version's cutoff and package version: each path requires its own package (v1 = 1, v2 = 2 or 3), so a message
   // of one package on a version of the other fails closed (quality_bad_package), never scored by the wrong rule.
   version:
     'select quality_cutoff::int as quality_cutoff, package_version::int as package_version ' +
@@ -170,12 +176,29 @@ export const loadSession = async (
 ): Promise<SessionRow | null> =>
   (await tx.query<SessionRow>(SQL.session, [orgId, sessionId]))[0] ?? null;
 
+/** W0-24: asked before anything the candidate wrote is read. Anything but a clear "no" stops the stage. */
+export const sessionWithdrawn = async (
+  tx: SqlTx,
+  orgId: string,
+  sessionId: string,
+): Promise<boolean> => {
+  const row = (await tx.query<{ withdrawn: boolean }>(SQL.withdrawn, [orgId, sessionId]))[0];
+  if (typeof row?.withdrawn !== 'boolean') throw new Error('quality_bad_withdrawal');
+  return row.withdrawn;
+};
+
+export const hasVoiceSection = async (
+  tx: SqlTx,
+  orgId: string,
+  testVersionId: string,
+): Promise<boolean> => (await tx.query(SQL.voiceSection, [orgId, testVersionId])).length > 0;
+
 /** The pinned version's cutoff, refused unless the version is of the message's package (fails closed). */
 const loadVersion = async (
   tx: SqlTx,
   orgId: string,
   testVersionId: string,
-  packageVersion: 1 | 2,
+  packages: readonly number[],
 ): Promise<{ quality_cutoff: number }> => {
   const row = (
     await tx.query<{ quality_cutoff: number | null; package_version: number | null }>(SQL.version, [
@@ -184,7 +207,8 @@ const loadVersion = async (
     ])
   )[0];
   if (row === undefined || row.quality_cutoff === null) throw new Error('quality_no_cutoff');
-  if (row.package_version !== packageVersion) throw new Error('quality_bad_package');
+  if (row.package_version === null || !packages.includes(row.package_version))
+    throw new Error('quality_bad_package');
   return { quality_cutoff: row.quality_cutoff };
 };
 
@@ -193,7 +217,7 @@ export const loadContent = async (
   orgId: string,
   testVersionId: string,
 ): Promise<Content> => {
-  const cutoffRow = await loadVersion(tx, orgId, testVersionId, 1);
+  const cutoffRow = await loadVersion(tx, orgId, testVersionId, [1]);
   const sections = await tx.query<SectionRow>(SQL.sections, [orgId, testVersionId]);
   const items = await tx.query<ItemRow>(SQL.items, [orgId, testVersionId]);
   const keys = await tx.query<{ item_version_id: string; option_id: string | null }>(
@@ -261,7 +285,7 @@ export const loadContentV2 = async (
   testVersionId: string,
   sessionId: string,
 ): Promise<ContentV2> => {
-  const version = await loadVersion(tx, orgId, testVersionId, 2);
+  const version = await loadVersion(tx, orgId, testVersionId, [2, 3]);
   const sections = await tx.query<SectionRowV2>(SQL.sectionsV2, [orgId, testVersionId]);
   const inline = await tx.query<ItemRow>(SQL.items, [orgId, testVersionId]);
   const drawn = await tx.query<DrawnRow>(SQL.drawn, [orgId, sessionId]);

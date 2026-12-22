@@ -37,7 +37,8 @@ export type StageName = 'mirror' | 'quality' | 'integrity' | 'progress' | 'withd
  */
 export interface Stages {
   mirror(message: SessionMirrorMessage): Promise<void>;
-  quality(message: SessionMirrorMessage): Promise<void>;
+  /** Resolves with a constant code of how it ended (scored, or why there is no result), which is logged; never a score. */
+  quality(message: SessionMirrorMessage): Promise<string | void>;
   integrity(message: SessionMirrorMessage): Promise<void>;
   progress(message: SessionProgressMessage): Promise<void>;
   withdrawn(message: SessionWithdrawnMessage): Promise<void>;
@@ -216,6 +217,9 @@ const retryQuietly = (raw: Message<unknown>): void => {
   }
 };
 
+/** The shape of a stage's outcome code: lower-case words, no digit, so it can hold no score, cutoff or id. */
+const OUTCOME = /^[a-z]+(?:_[a-z]+){0,5}$/;
+
 const settle = async (
   raw: Message<unknown>,
   message: MirrorQueueMessage,
@@ -235,7 +239,18 @@ const settle = async (
     retryWithDelay(raw);
     return;
   }
-  const quality = await attempt('quality', message, deps, async () => stages.quality(message));
+  const ended: { outcome?: string | void } = {};
+  const quality = await attempt('quality', message, deps, async () => {
+    ended.outcome = await stages.quality(message);
+  });
+  // So that an operator can tell "not scored on purpose" from "scored" (M3b W1-1, W0-24). A constant code or nothing.
+  if (typeof ended.outcome === 'string' && OUTCOME.test(ended.outcome)) {
+    deps.log.info(
+      'queue.quality_ended',
+      { sessionId: message.sessionId, outcome: ended.outcome },
+      { orgId: message.orgId },
+    );
+  }
   const integrity = await integritySlot(() =>
     attempt('integrity', message, deps, async () => stages.integrity(message)),
   );

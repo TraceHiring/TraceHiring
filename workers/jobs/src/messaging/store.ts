@@ -10,7 +10,8 @@ import { z } from 'zod';
 /** The constant error for a result row of an unexpected shape. */
 export const MESSAGING_BAD_ROW = 'messaging_bad_row';
 
-export type MessagePurposeRow = 'invite' | 'reminder' | 'reschedule';
+/** `extra_time` (M3b §3.5): planned by the database with a decision on a drive row; it has no link, like a reminder. */
+export type MessagePurposeRow = 'invite' | 'reminder' | 'reschedule' | 'extra_time';
 export type MessageChannelRow = 'email' | 'sms' | 'whatsapp';
 
 /** outbound_messages.last_error_code (the record_send_failure list). */
@@ -156,7 +157,7 @@ const uuid = z.uuid();
 const ContextRow = z.object({
   message_id: uuid,
   invitation_id: uuid,
-  purpose: z.enum(['invite', 'reminder', 'reschedule']),
+  purpose: z.enum(['invite', 'reminder', 'reschedule', 'extra_time']),
   channel: z.enum(['email', 'sms', 'whatsapp']),
   template_id: uuid,
   language: z.string().min(1).max(8),

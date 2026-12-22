@@ -100,6 +100,15 @@ describe('sqlMessagingStore', () => {
     expect(await sqlMessagingStore(tx, ORG).sendContext(MSG, CLAIM)).toBeNull();
   });
 
+  it('M3b: knows the purpose extra_time, which the database plans with a decision (§3.5)', async () => {
+    const { tx } = txOf([
+      { ...CONTEXT_ROW, purpose: 'extra_time', idempotency_key: `${INV}:extra_time:${TPL}` },
+    ]);
+    expect(await sqlMessagingStore(tx, ORG).sendContext(MSG, CLAIM)).toMatchObject({
+      purpose: 'extra_time',
+    });
+  });
+
   it('refuses a context row of another shape', async () => {
     const { tx } = txOf([{ ...CONTEXT_ROW, purpose: 'otp' }]);
     await expect(sqlMessagingStore(tx, ORG).sendContext(MSG, CLAIM)).rejects.toThrow(

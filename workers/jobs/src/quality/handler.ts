@@ -8,8 +8,11 @@
 // ids are checked against the pinned version again (R5-59 a, ./layout.ts; the mirror checked them before it
 // stored anything, R5-62 b, so this is defence in depth against a different body for the same session). The
 // arithmetic is unchanged; a v2 session records SCORING_VERSION_V2 (`m1-scoring-v1`), a v1 session SCORING_VERSION
-// (`d1-scoring-v1`). Each path requires the version's package to be its own (v1 = 1, v2 = 2), else
+// (`d1-scoring-v1`). Each path requires the version's package to be its own (v1 = 1, v2 = 2 or, since M3b, 3), else
 // `quality_bad_package`.
+// M3b: two sessions end the stage without a run, score, card or key, each with a reason code and before any answer is
+// read: one whose candidate withdrew (W0-24; asked again before each answer goes to the grader) and one of a test with a voice section, which nothing can score before M5
+// (W1-1). The sweep lists neither again. The scratchpad is an R2 object of its own; this stage has no R2 reader (Q49).
 // Rule 1: nothing here reads or receives integrity data; the score function has no such parameter.
 // Errors are constant codes; no answer text, score or id reaches a thrown message.
 import type { SessionMirrorMessage } from '@trace/shared/contracts/candidate';
@@ -28,12 +31,14 @@ import {
 import {
   attachCard,
   insertGraderRun,
+  hasVoiceSection,
   insertKey,
   keyExists,
   loadAnswers,
   loadContent,
   loadContentV2,
   loadSession,
+  sessionWithdrawn,
   upsertCard,
   upsertScore,
   type Content,
@@ -44,12 +49,16 @@ import {
 } from './store.js';
 import { QUALITY_LAYOUT_CODES, checkServedLayout, type LayoutMessage } from './layout.js';
 import { mcqKeyOf, planScoredItems, type PlanEntry, type PlanItem } from './v2.js';
-import { gradeWritten, rubricSnapshot } from './written.js';
+import { gradeWritten, isEmptyAnswer, rubricSnapshot } from './written.js';
 
 export interface QualityDeps {
   tx: SqlTx;
   grader: LlmGrader;
 }
+
+/** How the stage ended: it made the card, found it made already, or a reason why this session has none. */
+export type QualityOutcome =
+  'scored' | 'already_scored' | 'quality_withdrawn' | 'quality_voice_pending';
 
 /** The grader names recorded when no written answer was graded (an MCQ-only or all-empty session). */
 export const NO_GRADER = 'none';
@@ -142,12 +151,12 @@ const scoredSetV2 = async (
 const runQualityUnsafe = async (
   message: SessionMirrorMessage,
   deps: QualityDeps,
-): Promise<void> => {
+): Promise<QualityOutcome> => {
   const { tx, grader } = deps;
   const orgId = message.orgId;
   const sessionId = message.sessionId;
   const key = jobKey(sessionId, 'quality_score', message.rulesetVersionId);
-  if (await keyExists(tx, orgId, key)) return;
+  if (await keyExists(tx, orgId, key)) return 'already_scored';
 
   const session = await loadSession(tx, orgId, sessionId);
   if (session === null) return fail('quality_session_missing');
@@ -157,10 +166,12 @@ const runQualityUnsafe = async (
   ) {
     return fail('quality_pin_mismatch');
   }
+  if (await sessionWithdrawn(tx, orgId, sessionId)) return 'quality_withdrawn';
   // M3a DB-1, I-M3a-4 (rules 1, 2): only a submitted session; a running or suspended one is never scored.
   if (session.state !== 'submitted' && session.state !== 'auto_submitted') {
     return fail('quality_session_not_submitted');
   }
+  if (await hasVoiceSection(tx, orgId, session.test_version_id)) return 'quality_voice_pending';
 
   const content =
     message.v === 2
@@ -194,6 +205,10 @@ const runQualityUnsafe = async (
       usedRubrics.set(rubricId, rubric.content_sha256);
       if (answer !== undefined && answer.answer_kind !== 'text')
         return fail('quality_bad_response');
+      // Grading takes time: the candidate may have withdrawn since the last answer (D3-SEC-3). Nothing is written yet.
+      if (!isEmptyAnswer(answer?.final_text) && (await sessionWithdrawn(tx, orgId, sessionId))) {
+        return 'quality_withdrawn';
+      }
       const graded = await gradeWritten(
         grader,
         rubricSnapshot(rubricId, rubric.criteria),
@@ -256,6 +271,7 @@ const runQualityUnsafe = async (
   const cardId = await upsertCard(tx, orgId, sessionId, scoreId);
   await attachCard(tx, orgId, sessionId, cardId);
   await insertKey(tx, orgId, key, cardId, message.submittedAt);
+  return 'scored';
 };
 
 const FALLBACK = 'quality_failed';
@@ -281,9 +297,9 @@ const constantError = (err: unknown): Error => {
 export const runQuality = async (
   message: SessionMirrorMessage,
   deps: QualityDeps,
-): Promise<void> => {
+): Promise<QualityOutcome> => {
   try {
-    await runQualityUnsafe(message, deps);
+    return await runQualityUnsafe(message, deps);
   } catch (err) {
     throw constantError(err);
   }

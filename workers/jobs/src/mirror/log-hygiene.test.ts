@@ -3,6 +3,8 @@
 // grader, a malformed progress message, the sweep's suspend.json) the log lines and the error reports never carry
 // answer text, a serve nonce or its hash, a buffer key, claims JSON or a token, even when an error message quotes
 // them. Synthetic values, assembled at run time.
+// AT-M3b-28 (specs/m3b-candidate-experience.md §11, W0-19), below: the same for a voice session, a suspension with its
+// recordings and a withdrawal: no scratchpad text, recording (key or hash), diary entry or kind of accommodation.
 import type { SqlTx } from '@trace/shared/jobs';
 import { createLogger, type SerializedError } from '@trace/shared/log';
 import { MockLlmGrader, type LlmGrader } from '@trace/vendors';
@@ -20,6 +22,15 @@ import {
   sessionWorld,
   type SessionWorld,
 } from './world.test-helpers.js';
+import {
+  atV3,
+  progressV3,
+  sessionWorldV3,
+  voiceKey,
+  voiceOf,
+  withdrawnV3,
+  type SessionWorldV3,
+} from './world-v3.test-helpers.js';
 
 // The answer the world's final.json holds, and synthetic secrets in the shapes the edge uses.
 const ANSWER = 'The queue will retry the message.';
@@ -75,7 +86,7 @@ const capture = (): Captured & {
 
 /** The real stages over the fake world, with a transaction that may fail as told. */
 const stagesOf = (
-  w: SessionWorld,
+  w: Pick<SessionWorld, 'db' | 'evidence'>,
   opts: { query?: Error; open?: Error; grader?: LlmGrader } = {},
 ): Stages => {
   const db: StageDb = {
@@ -109,6 +120,13 @@ const finalWithAuthority = (w: SessionWorld, seq = 2) => ({
 const progressWith = (w: SessionWorld, seq = 1) =>
   progressOf(w, { mirrorSeq: seq, authority: authority({ chainHead: CHAIN_HEAD }) });
 
+/** Each line's event and outcome. */
+const outcomes = ({ lines }: Captured) =>
+  lines.map((l) => {
+    const { event, data } = JSON.parse(l) as { event: string; data?: { outcome?: string } };
+    return [event, data?.outcome];
+  });
+
 const expectClean = ({ lines, reports }: Captured) => {
   const all = [...lines, JSON.stringify(reports)].join('\n');
   for (const secret of SECRETS) expect(all).not.toContain(secret);
@@ -126,7 +144,7 @@ describe('AT-M3a-28: mirror queue logs carry ids and counts only', () => {
     ];
     await processBatch(fakeBatch(msgs), { stages: stagesOf(w), log: c.log, reporter: c.reporter });
     expect(msgs.map((m) => m.acked())).toEqual([1, 1, 1, 1]);
-    expect(c.lines).toEqual([]);
+    expect(outcomes(c)).toEqual([['queue.quality_ended', 'scored']]); // D3-SPEC-5
     expectClean(c);
   });
 
@@ -210,5 +228,80 @@ describe('AT-M3a-28: mirror queue logs carry ids and counts only', () => {
     expect(c.lines.join('\n')).toContain('sweep.mirror_invalid');
     expect(c.lines.join('\n')).toContain('sweep.mark_failed');
     expectClean(c);
+  });
+});
+
+describe('AT-M3b-28: a voice session, a suspension and a withdrawal in the logs', () => {
+  const SCRATCH = ['scratch', 'note', '7 x 8'].join(' ');
+  const PRIVATE = [
+    SCRATCH,
+    ...[voiceKey(1, 2), voiceKey(2, 1), '/voice/'],
+    ...voiceOf().flatMap((v) => (v.sha256 === null ? [] : [v.sha256])),
+    ...['someone_entered', 'no_audio', 'fullscreen_exit'],
+    ...['assistive_input', 'screen_reader', 'no_camera', 'no_voice'],
+  ];
+  const NOTES = {
+    accommodationApplied: true,
+    diary: [{ seq: 2, kind: 'someone_entered' as const, occurredAt: atV3(1_000) }],
+    nudges: [
+      {
+        ...{ nudgeNo: 1, key: 'fullscreen_exit' as const },
+        ...{ shownAt: atV3(2_000), endedAt: null },
+      },
+    ],
+  };
+  const bodies = (w: SessionWorldV3) => [
+    progressV3(w, 'start', { mirrorSeq: 1, accommodationApplied: true }),
+    progressV3(w, 'suspend', { mirrorSeq: 2, accommodationApplied: true }),
+    withdrawnV3(w, NOTES),
+    { ...w.message, ...NOTES, withdrawnAfterEndAt: atV3(1_850_000) },
+  ];
+  const leak = (extra: Record<string, unknown> = {}): Error =>
+    Object.assign(new Error(`Key (x)=(${PRIVATE.join(' ')})`), extra);
+  const expectPrivate = ({ lines, reports }: Captured) => {
+    const all = [...lines, JSON.stringify(reports)].join('\n');
+    for (const value of PRIVATE) expect(all).not.toContain(value);
+  };
+  const consume = async (opts: Parameters<typeof stagesOf>[1], c: ReturnType<typeof capture>) => {
+    for (const index of [0, 1, 2, 3]) {
+      const w = await sessionWorldV3();
+      const msg = fakeMessage(bodies(w)[index], `m${index}`);
+      await processBatch(fakeBatch([msg]), {
+        ...{ stages: stagesOf(w, opts), log: c.log, reporter: c.reporter, release: 'dev' },
+      });
+      expect(msg.acked()).toBe(opts?.query === undefined ? 1 : 0);
+    }
+  };
+
+  it('every message succeeds; the one line says how the quality stage ended (D3-SPEC-5)', async () => {
+    const c = capture();
+    await consume({}, c);
+    expect(outcomes(c)).toEqual([['queue.quality_ended', 'quality_withdrawn']]);
+    expectPrivate(c);
+  });
+
+  it.each([
+    ['a refused row', { code: '23514' }],
+    ['a lost connection', {}],
+  ])('%s quoting the message: stage, ids and class only', async (_label, extra) => {
+    const c = capture();
+    await consume({ query: leak(extra) }, c);
+    expect(c.lines.length).toBeGreaterThanOrEqual(4);
+    expect(c.reports.length).toBeGreaterThanOrEqual(4);
+    expectPrivate(c);
+  });
+
+  it('a malformed withdrawal that carries what it may not is retried and quoted nowhere', async () => {
+    const w = await sessionWorldV3();
+    const c = capture();
+    const bad = [
+      { ...withdrawnV3(w), scratchpad: SCRATCH, kinds: ['no_camera', 'no_voice'] },
+      { ...withdrawnV3(w), voice: voiceOf().map((v) => ({ ...v, r2Key: voiceKey(4, 1) })) },
+    ].map((body, i) => fakeMessage(body, `b${i}`));
+    await processBatch(fakeBatch(bad), {
+      ...{ stages: stagesOf(w), log: c.log, reporter: c.reporter },
+    });
+    expect(bad.map((m) => m.retried())).toEqual([1, 1]);
+    expectPrivate(c);
   });
 });
