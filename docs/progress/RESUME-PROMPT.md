@@ -8,7 +8,10 @@ earlier chats is available or needed. Updated 2026-10-12 12:35 IST: M0b spec app
   the 9 non-negotiable product rules (a violation is a blocking bug) and the engineering rules.
 - Build: milestones M0a → M13 in `docs/build-order.md`. Each milestone goes SPEC → BUILD → REVIEW → FIX → CLOSE
   (`docs/AUTOPILOT.md` §2, exactly ONE phase per session).
-- **Update 2026-12-22 15:03 IST (newest), M3a BUILD 2 = Wave 1 DONE:** C1, C2, C3, C5 merged, full verify green on `3701a3d`,
+- **Update 2026-12-22 17:25 IST (newest), M3a BUILD 3 = Wave 2 DONE:** the sweep marks and C4 (candidate app) merged, full verify
+  green on `83f42a1`, `m3a/integration` = `m3a/w2-merge` = `83f42a1`, CI on TraceHiring/TraceHiring#20 (see HANDOFF).
+  Next: **M3a BUILD 4 (E2E and chaos)** in a fresh chat; its prompt is in HANDOFF.
+- **Update 2026-12-22 15:03 IST, M3a BUILD 2 = Wave 1 DONE:** C1, C2, C3, C5 merged, full verify green on `3701a3d`,
   `m3a/integration` = `m3a/w1-merge` = `3701a3d`, CI on TraceHiring/TraceHiring#20 (see HANDOFF). Overdue dependency fixes
   done on m1, m2 and m3a. Next: **M3a BUILD 3 = Wave 2 (C4, candidate app)** in a fresh chat; its prompt is in HANDOFF.
 - **Update 2026-12-13 00:10 IST, M3a BUILD 1 = Wave 0 DONE:** full verify green on `167fb13`, `m3a/integration`
