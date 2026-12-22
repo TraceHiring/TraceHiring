@@ -56,7 +56,7 @@ Kept by the lead. A finding leaves this file only as "fixed in <commit>" or "rec
 | --- | --- | --- |
 | 1 | 16 spec lines contradicted the SQL after the fix rounds | Corrected |
 | 2, 3 | The contract took an org address, and an empty recording, that the tables refuse | Fixed; a test compares the two patterns |
-| 4, 5, 7 | Missing claim and persona cases; a reminder after the test has started | Last small round on `m3b/w0-races` |
+| 4, 5, 7 | Missing claim and persona cases; a reminder after the test has started | Fixed on `m3b/w0-races`, `5ff7125` |
 | 6 | Three justified test changes were not on section 12's list | Listed |
 
 ### From chat C (M4 spec, `m4/spec` c00eba2) and chat A

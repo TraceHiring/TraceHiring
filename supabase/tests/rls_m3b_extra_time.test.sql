@@ -987,7 +987,7 @@ create function pg_temp.wd(p_key text) returns text language sql as $f$
   select pg_temp.supd(p_key, jsonb_build_object('state', 'withdrawn', 'withdrawn_at', '2026-10-14 10:05:00+00', 'mirror_seq', 9))
 $f$;
 grant execute on function pg_temp.rid(text) to public;
-select plan(102);
+select plan(108);
 -- Org A's policy: 10 percent is automatic. ds: a scheduled-mode drive in workspace A1; w2: the workspace A2 version.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
 select pg_temp.pooltv('t2', pg_temp.id('A'), pg_temp.id('A2'));
@@ -1034,6 +1034,12 @@ select is((select string_agg(distinct pg_temp.keys(details) || ':' || (details -
 -- ===== Start now after all (candidate) =====
 select pg_temp.ask('a3', 75);
 select is(pg_temp.c('a3', 'update public.extra_time_requests set choice = ''start_now''', 'session') || ' ' || pg_temp.c('a3', 'update public.extra_time_requests set choice = ''start_now''', 'portal') || ' ' || pg_temp.c('a4', 'update public.extra_time_requests set choice = ''start_now''') || ' ' || pg_temp.c('b1', 'update public.extra_time_requests set choice = ''start_now'''), 'OK 0 OK 0 OK 0 OK 0', 'U: only its own request, under a lobby token, while it is pending');
+select is((select string_agg(distinct pg_temp.c('a3', 'update public.extra_time_requests set choice = ''start_now''', 'lobby', o), ' ; ') from unnest(array['{"typ": null}', '{"typ": "x"}', '{"typ": ["lobby"]}', '{"org_id": null}', '{"org_id": "x"}', '{"invitation_id": null}', '{"invitation_id": "1"}', '{"candidate_id": null}', '{"candidate_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}']::jsonb[]) as o), 'OK 0', 'U: NULL, malformed or foreign claims reach no request');
+select is((select string_agg(distinct pg_temp.d('a3', format('update public.extra_time_requests set choice = ''start_now'' where id = %L', pg_temp.rid('a3')), 'lobby', o), ' ; ') from unnest(array['{"typ": null}', '{"typ": "x"}', '{"typ": ["lobby"]}', '{"org_id": null}', '{"org_id": "x"}', '{"invitation_id": null}', '{"invitation_id": "1"}', '{"candidate_id": null}', '{"candidate_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}']::jsonb[]) as o), '42501 TRACE_GUARD: the invitation is outside the claims', 'U: and the guard alone refuses each of them');
+select pg_temp.clraw('{');
+select is(pg_temp.try('update public.extra_time_requests set choice = ''start_now'''), 'OK 0', 'U: nor do claims that are not JSON');
+select pg_temp.op();
+select is(split_part(pg_temp.xr('a3'), '|', 1), 'pending', 'U: the request is unchanged by all of them');
 select is(pg_temp.d('a3', format('update public.extra_time_requests set choice = ''start_now'' where id = %L', pg_temp.rid('a3')), 'session') || ' ; ' || pg_temp.d('a4', format('update public.extra_time_requests set choice = ''start_now'' where id = %L', pg_temp.rid('a3'))), '42501 TRACE_GUARD: the invitation is outside the claims ; 42501 TRACE_GUARD: the invitation is outside the claims', 'U: the guard alone says so too');
 select matches(pg_temp.c('a3', 'update public.extra_time_requests set status = ''approved'''), '^42501 permission denied', 'U: the candidate cannot decide');
 select is((select string_agg(distinct pg_temp.d('a3', format('update public.extra_time_requests set %s where id = %L', s, pg_temp.rid('a3'))), ' ; ') from unnest(array['status = ''approved''', 'granted_pct = 75', 'choice = ''auto''', 'choice = ''start_now'', granted_pct = 75', 'requested_pct = 25', 'policy_max_pct = 25', 'decision_due_at = now()']) as s), '42501 TRACE_GUARD: the candidate may only choose to start now', 'U: nor by any other column');
@@ -1157,18 +1163,23 @@ select is((select reminded_at is null from public.extra_time_requests where id =
 update auth.users set banned_until = now() where id = pg_temp.id('b_admin');
 select is(pg_temp.rem() || ' ' || pg_temp.opv(format('select (reminded_at = now())::text from public.extra_time_requests where id = %L', pg_temp.rid('b2'))), 'p-b-admin true', 'W0-4: it is looked at again, and reminds them once the ban has passed');
 
--- F5: a test that has started can no longer use the time. a6: started; a7: only its session row says so; a8: started, denied.
-select pg_temp.ask(k, 50) from unnest(array['a6', 'a7', 'a8']) as k;
-insert into pg_temp.ids select k || '_sid', i.session_id from unnest(array['a7']) as k join public.invitations as i on i.id = pg_temp.id(k);
-insert into pg_temp.ids select 'a7_consent', c.id from public.consents as c where c.invitation_id = pg_temp.id('a7');
+-- F5: a test that has started can no longer use the time. a6 and a8: started; a7 and a9: only the session row says so.
+select pg_temp.ask(k, 50) from unnest(array['a6', 'a7', 'a8', 'a9']) as k;
+insert into pg_temp.ids select k || '_sid', i.session_id from unnest(array['a7', 'a9']) as k join public.invitations as i on i.id = pg_temp.id(k);
+insert into pg_temp.ids select k || '_consent', c.id from unnest(array['a7', 'a9']) as k join public.consents as c on c.invitation_id = pg_temp.id(k);
 select pg_temp.api(pg_temp.id('A'));
 update public.invitations set status = 'started', started_at = now() where id in (pg_temp.id('a6'), pg_temp.id('a8'));
 select pg_temp.op();
-select is(pg_temp.sins('a7', '{"started_at": "2026-10-14 10:00:00+00", "server_deadline_at": "2026-10-14 10:30:00+00"}'), 'OK 1', 'fixture: a7 has a session row, and its invitation still says otp_verified');
+select is((select string_agg(pg_temp.sins(k, '{"started_at": "2026-10-14 10:00:00+00", "server_deadline_at": "2026-10-14 10:30:00+00"}'), ' ') from unnest(array['a7', 'a9']) as k), 'OK 1 OK 1', 'fixture: a7 and a9 have a session row, and their invitations still say otp_verified');
 select is((select string_agg(pg_temp.a('owner', format('update public.extra_time_requests set status = ''approved'' where id = %L', pg_temp.rid(k))), ' ; ') from unnest(array['a6', 'a7']) as k), '42501 TRACE_GUARD: the test has already started ; 42501 TRACE_GUARD: the test has already started', 'B-11: no approval that the candidate cannot use');
+-- S1: nobody is asked for a decision they can no longer take. a6 and a7 are due for a reminder; one of a8 and of a9 was
+-- waiting when the test started.
+insert into private.extra_time_reminder_sends (org_id, request_id, user_id) values (pg_temp.id('A'), pg_temp.rid('a8'), pg_temp.id('owner')), (pg_temp.id('A'), pg_temp.rid('a9'), pg_temp.id('owner'));
+select pg_temp.older(k, interval '25 hours') from unnest(array['a6', 'a7']) as k;
+select is(pg_temp.rem(), 'none', 'W0-4: no reminder about a test that has started, by its invitation or by its session row alone');
+select is((select string_agg((reminded_at is null)::text, ' ') from public.extra_time_requests where id in (pg_temp.rid('a6'), pg_temp.rid('a7'))) || ' ' || (select string_agg((closed_at is not null and sent_at is null)::text, ' ') from private.extra_time_reminder_sends where request_id in (pg_temp.rid('a8'), pg_temp.rid('a9'))), 'true true true true', 'W0-4: neither request is marked as reminded, and a reminder that was waiting is closed unsent');
 select is(pg_temp.a('owner', format('update public.extra_time_requests set status = ''denied'' where id = %L', pg_temp.rid('a8'))), 'OK 1', 'B-11: a member may still close the request');
-select pg_temp.older('a6', interval '48 hours');
-select pg_temp.older('a7', interval '48 hours');
+select pg_temp.older(k, interval '23 hours') from unnest(array['a6', 'a7']) as k;
 select is(pg_temp.sla() || ' ' || split_part(pg_temp.xr('a6'), '|', 1) || ' ' || split_part(pg_temp.xr('a7'), '|', 1), '2 expired expired', 'I-M3b-4: and the job closes it when nobody does');
 
 -- ===== The reschedule that is not the self-reschedule (B-11, DB-8, DB2-6) =====

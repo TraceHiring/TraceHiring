@@ -1028,8 +1028,8 @@ revoke execute on function private.extra_time_recipients(uuid, uuid) from public
 
 -- extra_time_reminders: (1) each request pending for 24 hours gets reminded_at, once, and in the same statement's
 -- transaction one outbox row per person who may decide; (2) unsent rows are claimed for 10 minutes and given to the worker
--- with the address. A row whose request is no longer pending, whose candidate withdrew, whose invitation was
--- revoked, or whose person may no longer decide is closed instead. Both steps skip locked rows; outbox rows are locked after requests and nothing locks a request
+-- with the address. A row whose request is no longer pending, whose candidate withdrew or started, whose invitation
+-- was revoked, or whose person may no longer decide is closed instead. Both steps skip locked rows; outbox rows are locked after requests and nothing locks a request
 -- while it holds an outbox row, so the order cannot form a cycle.
 create function private.extra_time_reminders(p_limit int)
 returns table (request_id uuid, org_id uuid, user_id uuid, claim_id uuid, email text, org_name text, workspace_name text,
@@ -1057,6 +1057,9 @@ begin
     where r.status = 'pending' and r.reminded_at is null and r.requested_at <= now() - interval '24 hours'
       and i.status not in ('withdrawn', 'revoked')
       and not exists (select 1 from public.withdrawal_requests as w where w.org_id = r.org_id and w.invitation_id = r.invitation_id)
+      -- An approval is refused once the test has started, so nobody is asked for one.
+      and i.started_at is null
+      and not exists (select 1 from public.sessions as z where z.org_id = r.org_id and z.invitation_id = r.invitation_id)
       -- With nobody to remind, the request is left for the next run.
       and exists (select 1 from private.extra_time_recipients(r.org_id, r.workspace_id))
     order by r.requested_at, r.id
@@ -1079,6 +1082,8 @@ begin
     select s.request_id as req, s.user_id as usr, s.org_id as org, r.status, r.workspace_id, r.decision_due_at as due,
       i.status in ('withdrawn', 'revoked') or exists (
         select 1 from public.withdrawal_requests as x where x.org_id = i.org_id and x.invitation_id = i.id
+      ) or i.started_at is not null or exists (
+        select 1 from public.sessions as z where z.org_id = i.org_id and z.invitation_id = i.id
       ) as inv_closed, o.name as org_label, w.name as workspace_label
     from private.extra_time_reminder_sends as s
     join public.extra_time_requests as r on r.org_id = s.org_id and r.id = s.request_id
