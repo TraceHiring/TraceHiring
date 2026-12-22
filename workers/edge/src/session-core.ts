@@ -1963,8 +1963,9 @@ export class SessionCore implements SessionApi {
       }
       if (suspended(next)) next = this.#tailMirror(next, now);
       current = this.#save(next);
-      // A finish in this batch may have opened the next section: drawn now, before its first serve.
-      if (nav !== null) this.#sync(current, now);
+      // A finish in this batch may have opened the next section: drawn now, before its first serve. By the section
+      // clock: the clocks of a suspended session stand at the pause, so its tail draws nothing that opens later.
+      if (nav !== null) this.#sync(current, this.#clockNow(current, now));
     }
     const refusedSeqs = [...refusedSet];
     if (gap) {

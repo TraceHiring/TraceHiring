@@ -148,4 +148,23 @@ describe('timed package v2: sections while paused (§3.1, SR2-3, E31)', () => {
     // POOL had 400 s at the last contact and has 400 s now.
     expect(t0 + 1000 * S - h.clock.ms).toBe(SECTION_SECONDS * S);
   });
+
+  it('the tail of a suspended session draws no section that would have opened after the pause', async () => {
+    const h = await coreHarness(makePackageV2({ timed: true }));
+    const { view } = await startCoreV2(h);
+    // Silent from start: the pause (120 s) falls inside POOL; FORWARD and INLINE would open at 400 s and 800 s.
+    h.clock.ms = h.alarm.at ?? 0;
+    await h.core.alarm();
+    expect(meta(h).state).toBe('suspended_awaiting_reschedule');
+    expect(draws(h)).toEqual([POOL]);
+    h.clock.ms += S;
+    expect(
+      await h.core.events(AUTH, {
+        streamId: view.streamId,
+        origin: { streamId: view.streamId },
+        events: [heartbeat(1)],
+      }),
+    ).toMatchObject({ ok: true, ackSeq: 1 });
+    expect(draws(h)).toEqual([POOL]);
+  });
 });
