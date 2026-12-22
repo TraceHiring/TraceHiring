@@ -1,7 +1,9 @@
 // Scratch Postgres servers for M3b Wave 0. The local Supabase stack is shared by every chat, so nobody tests a
 // draft migration in it: each name here is a throwaway server of its own (same image, no network, no port).
-//   node scratch.mjs base <name>              lead only: (re)create server m3b_<name>; only the `auth`
-//                                             and `storage` schemas are copied from the shared database (read only, no rows)
+//   node scratch.mjs base <name> [port]       lead only: (re)create server m3b_<name>; only the `auth`
+//                                             and `storage` schemas are copied from the shared database (read only, no rows);
+//                                             with a port it also listens on 127.0.0.1:<port>, for the jobs db-tests
+//                                             (JOBS_TEST_DB_URL, database `work`, user postgres, password scratch)
 //   node scratch.mjs reset <name>             fresh database, then every migration of this checkout and the seed file
 //   node scratch.mjs test <name[,name]> [file ...]   run pgTAP files (all of supabase/tests by default),
 //                                             one at a time per server: two servers take about half the time
@@ -44,10 +46,13 @@ const access = (db) =>
   `revoke all on database ${db} from public; grant connect on database ${db} to public;`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 if (cmd === 'base') {
+  const port = rest[0];
+  if (port !== undefined && !/^544\d\d$/.test(port)) fail('the port is 544xx');
+  const net = port === undefined ? ['--network', 'none'] : ['-p', `127.0.0.1:${port}:5432`];
   docker(['rm', '-f', CONTAINER]);
   const image = 'public.ecr.aws/supabase/postgres:17.11.0.004'; // the CLI's, as supabase_db_trace runs it
   run([
-    ...['run', '-d', '--name', CONTAINER, '--network', 'none', '--memory', '700m'],
+    ...['run', '-d', '--name', CONTAINER, ...net, '--memory', '700m'],
     ...['-e', 'POSTGRES_PASSWORD=scratch', '-e', 'POSTGRES_HOST=/var/run/postgresql', image],
     ...['postgres', '-D', '/etc/postgresql', '-c', 'fsync=off', '-c', 'full_page_writes=off'],
   ]);

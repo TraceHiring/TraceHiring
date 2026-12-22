@@ -17,6 +17,9 @@
 | P10 | The extra-time grant answers `ExtraTimeRequestRow` | `m3b` |
 | P11 | **Before D1:** the leaf of `scratch.text` is salted with the session's leaf key, as M3a's REV-5 fix does for every event without an evidence line (`eventLeaf(stored, leafKey)`; the key stays in the object's storage). Comes with the forward merge; add the test for `scratch.text` and `answer.voice` | `packages/shared/src/session-chain.ts` |
 
+**Done on `m3b/integration`, 2026-12-22:** P4 `4e19185a`, P6 `000b4ae6`, P7 `8645aa08`, P8 `6d3eb9fb`, P9 `a05f31cb`, P10 `92466bc4`. The rest waits
+for the M3a FIX round. The writers' briefs are in `docs/progress/m3b-wave1-briefs/`.
+
 The M3a FIX round owns `session-chain.ts`, the start and attach contracts, `MT-16` and the `rls_m3a_*` assertions until it is merged: this commit comes after that merge. Compare every function its migration re-derives with ours of the same name, because our later files replace the body.
 
 ## 2. Flips of ruling W0-9, by stream
@@ -80,4 +83,6 @@ Lead commit, then merge **D3, D2, D1**: the jobs accept the new messages and lin
 | W1-2 | The reminder is proved with a fake `Messaging`. Where no provider is configured the claim is released as not sent, so nothing is marked as delivered; real delivery is a deferred gate with M2's email |
 | W1-3 | `integrity.results.input_version` holds `d1-input-v2` (added in Wave 0) |
 | W1-4 | The accommodation payload uses the org's data key for contacts, as M2's contact fields do |
+| W1-6 | The recruiter's list of extra-time requests is the page `/accommodations`; the reminder of stream D3 links to it and stream D5 builds it |
+| W1-7 | Until D2 merges, the api refuses a voice item, a voice import row and a `language` (400 or `bad_format`), so none is dropped without a word |
 | W1-5 | `uses.voice` is `has_voice_section` of `cand_lobby()`; `uses.microphone` is that or `mic_speech_presence` on. The gateway reads them when it mints the lobby token |
