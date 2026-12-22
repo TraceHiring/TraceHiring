@@ -2189,3 +2189,102 @@ create policy nudges_insert_worker on public.nudges for insert to trace_worker
   with check (org_id = (select private.job_org_id()));
 create policy nudges_update_worker on public.nudges for update to trace_worker
   using (org_id = (select private.job_org_id())) with check (org_id = (select private.job_org_id()));
+
+-- ===== 8. No score and no band after a withdrawal (from 20261211010000:375-451; 3.6, DB-6; rules 1 and 2) =====
+create or replace function private.quality_scores_pin_cutoff()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+-- m3b:quality_scores_pin_cutoff
+declare
+  v_tv uuid;
+  v_cutoff smallint;
+  v_state text;
+begin
+  if tg_op <> 'INSERT' then
+    raise exception 'TRACE_GUARD: a quality score is immutable' using errcode = '42501';
+  end if;
+  select s.test_version_id, v.quality_cutoff, s.state into v_tv, v_cutoff, v_state
+  from public.sessions as s
+  join public.test_versions as v on v.org_id = s.org_id and v.id = s.test_version_id
+  where s.org_id = new.org_id and s.id = new.session_id;
+  if not found then
+    raise exception 'TRACE_GUARD: session not found' using errcode = '23503';
+  end if;
+  if v_state not in ('submitted', 'auto_submitted') then
+    raise exception 'TRACE_GUARD: only a submitted session is scored' using errcode = '42501';
+  end if;
+  -- B-27, I-M3b-1: the candidate withdrew after the end. The mirror stores that request in the transaction that stores the
+  -- final row, so no result can slip in between.
+  if exists (
+    select 1 from public.withdrawal_requests as w
+    join public.sessions as s on s.org_id = w.org_id and s.invitation_id = w.invitation_id
+    where s.org_id = new.org_id and s.id = new.session_id
+  ) then
+    raise exception 'TRACE_GUARD: a withdrawn candidate is not scored' using errcode = '42501';
+  end if;
+  if new.test_version_id is distinct from v_tv then
+    raise exception 'TRACE_GUARD: the score names another test version than the session' using errcode = '42501';
+  end if;
+  if new.quality_cutoff is distinct from v_cutoff then
+    raise exception 'TRACE_GUARD: the cutoff is not the pinned test version cutoff' using errcode = '42501';
+  end if;
+  return new;
+end
+$$;
+revoke execute on function private.quality_scores_pin_cutoff() from public, anon, authenticated, service_role;
+
+create or replace function private.integrity_results_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+-- m3b:integrity_results_guard
+declare
+  v_rs uuid;
+  v_band uuid;
+  v_floor smallint;
+  v_state text;
+begin
+  if tg_op <> 'INSERT' then
+    raise exception 'TRACE_GUARD: an integrity result is immutable' using errcode = '42501';
+  end if;
+  select s.ruleset_version_id, r.band_rule_version_id, b.coverage_floor_permille, s.state
+    into v_rs, v_band, v_floor, v_state
+  from public.sessions as s
+  join public.ruleset_versions as r on r.org_id = s.org_id and r.id = s.ruleset_version_id
+  left join integrity.band_rule_versions as b on b.org_id = r.org_id and b.id = r.band_rule_version_id
+  where s.org_id = new.org_id and s.id = new.session_id;
+  if not found then
+    raise exception 'TRACE_GUARD: session not found' using errcode = '23503';
+  end if;
+  if v_state not in ('submitted', 'auto_submitted') then
+    raise exception 'TRACE_GUARD: only a submitted session is banded' using errcode = '42501';
+  end if;
+  -- B-27, I-M3b-1: the candidate withdrew after the end. The mirror stores that request in the transaction that stores the
+  -- final row, so no result can slip in between.
+  if exists (
+    select 1 from public.withdrawal_requests as w
+    join public.sessions as s on s.org_id = w.org_id and s.invitation_id = w.invitation_id
+    where s.org_id = new.org_id and s.id = new.session_id
+  ) then
+    raise exception 'TRACE_GUARD: a withdrawn candidate is not banded' using errcode = '42501';
+  end if;
+  -- A null id is left to the NOT NULL constraint (23502).
+  if (new.ruleset_version_id is not null and new.ruleset_version_id is distinct from v_rs)
+    or (new.band_rule_version_id is not null and new.band_rule_version_id is distinct from v_band) then
+    raise exception 'TRACE_GUARD: the result names another ruleset or rule table than the session'
+      using errcode = '42501';
+  end if;
+  -- The coverage floor is the rule table's, so "never Clear on thin coverage" cannot be bypassed with a supplied floor
+  -- (rule 3; DB review m3 m-2). An out-of-range value is left to the CHECK (23514).
+  if new.coverage_floor_permille between 0 and 1000 and new.coverage_floor_permille is distinct from v_floor then
+    raise exception 'TRACE_GUARD: the coverage floor is not the rule table''s' using errcode = '42501';
+  end if;
+  return new;
+end
+$$;
+revoke execute on function private.integrity_results_guard() from public, anon, authenticated, service_role;
