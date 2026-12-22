@@ -3,7 +3,7 @@
 Kept current on `m3b/integration` by the M3b lead. It does not replace `docs/progress/HANDOFF.md` or `LOG.md`, which chat A writes on `m1/integration`. The repo wins over this file.
 
 ## Where we are
-- Milestone **M3b, candidate experience**, phase **BUILD**. Wave 0 is **built, reviewed, fixed and merged** (`97855eb3`). Proof so far: test:rls on the local stack green (85 files; races, jobs db-tests and db-types included) before the last small SQL round, and that round green on scratch (6,334 assertions, 24 of 24 races). **Still owed: one full serial `pnpm verify` and green Linux CI on the tip** (see "Next step" 0)
+- Milestone **M3b, candidate experience**, phase **BUILD**. **Wave 0 (BUILD 1) is DONE**, 2026-12-22: built, reviewed, fixed, merged. Full serial `pnpm verify` exit 0 on `5aaa7bbc` (counts in "Proof"); Linux CI run 51092317156 green on `113d708c` with the default e2e (`5aaa7bbc` adds docs only).
 - Branch `m3b/integration`, cut from `m3a/integration` 83f42a1, with `m3b/spec` and M3a BUILD 4 (`dca7d81`) merged in. Draft PR TraceHiring/TraceHiring#21 is never merged.
 - **`main` is not merged here by hand.** D1 is on `main` since 2026-12-22 (`dcf2ac6`); it comes down `main` → `m1` → `m2` → `m3a` → `m3b`. Until `m3a/integration` has it, PR 21 conflicts with `main` and starts no CI: use `gh workflow run ci.yml --repo TraceHiring/TraceHiring --ref m3b/integration -f run_e2e=false -f run_m2_bulk=false -f run_m3a_chaos=false`.
 
@@ -23,11 +23,14 @@ Kept current on `m3b/integration` by the M3b lead. It does not replace `docs/pro
 | Accessibility scan | `e2e/tests/m3b-axe.spec.ts`, `e2e/support/m3b.ts` |
 | Day-one checks | spec §10: 1, 2, 4, 5, 6, 7 pass; 3 (a real phone) is BUILD 5 |
 
+## Proof
+Verify on `5aaa7bbc`: shared 2,806, api 1,046, jobs 1,036, edge 756, candidate 690, recruiter 1,303, scripts 3,292 passed and 2 skipped (the same 2 as on M3a); test:rls 85 files, catalog 172, rls 6,162 (= the new floor; it was 5,408), 24 race scenarios, jobs db-tests, db-types current; build OK, candidate first load 93.7 kB gzip (budget 150). Linux: static, rls, security, migrations, e2e-local green.
+
 ## Reviews
 All findings, fixes and what no reviewer has seen: `docs/progress/m3b-wave0-review-findings.md`.
 
 ## Next step
-0. Finish Wave 0: full serial `pnpm verify` (ask chat A and the CLOSE chat for the PC first), CI run 51091268435 or a new one green, then replace this line. If the static job fails with "Test timed out in 5000ms", the fix is c3c1842 on `m3a/b4-merge`: merge `m3a/integration` forward once it has it.
+0. Wait for "merged" from the M3a lead (FIX round on `m3a/fix-merge`), then merge `m3a/integration` forward. It changes `session-chain.ts` (REV-5: a leaf key per session, `eventLeaf(stored, leafKey)`; pass the same key so that `scratch.text` is covered), the start and attach contracts (`sessionId` in finished answers), `MT-16`, `rls_m3a_*` assertions, `App.tsx`. No migration. Conflicts with our edits of the same files are ours to solve. Then a full verify.
 1. The first part of `docs/progress/m3b-wave1-preflight.md`: the lead commit P1 to P11, before any writer starts.
 2. Then BUILD 2 = Wave 1: streams D1 (edge), D2 (api), D3 (jobs), files as in spec §13.3 and pre-flight §3; merge order D3, D2, D1. The two lead migrations at D2's merge are in pre-flight §3 and §4 (notice pin to v2, BPO Voice template v2).
 3. No staging deploy before Wave 3 is merged.

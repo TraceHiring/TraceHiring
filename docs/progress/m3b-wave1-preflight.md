@@ -15,7 +15,7 @@
 | P8 | Voice authoring contracts: item format, draft, detail, import row, item language; `item-hash.ts` hashes the two times of a voice item | `contracts-m1.ts:115,~310,940`, `contracts-tenancy.ts:131`, `item-hash.ts:15` |
 | P9 | The 3-day lifecycle rule on `voice-parts/` | `scripts/ensure-staging-resources.mjs` |
 | P10 | The extra-time grant answers `ExtraTimeRequestRow` | `m3b` |
-| P11 | **Before D1:** the leaf of `scratch.text` gets a secret, so the scratchpad cannot be rebuilt from `chain.ndjson` (M3a REV-5; after `m3a/integration` with the fix round is merged forward) | `packages/shared/src/session-chain.ts` |
+| P11 | **Before D1:** the leaf of `scratch.text` is salted with the session's leaf key, as M3a's REV-5 fix does for every event without an evidence line (`eventLeaf(stored, leafKey)`; the key stays in the object's storage). Comes with the forward merge; add the test for `scratch.text` and `answer.voice` | `packages/shared/src/session-chain.ts` |
 
 The M3a FIX round owns `session-chain.ts`, the start and attach contracts, `MT-16` and the `rls_m3a_*` assertions until it is merged: this commit comes after that merge. Compare every function its migration re-derives with ours of the same name, because our later files replace the body.
 
