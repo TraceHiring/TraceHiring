@@ -10,8 +10,8 @@ Drafted 2026-12-22 during M3a BUILD 4 from `m3a/b4-merge` @ `801ff74`. The REVIE
 | Spec | `specs/m3a-session-authority.md` revision 3, approved 2026-11-28 (§16). Build rulings L1 to L7, W1-1 to W1-19, W2-1 to W2-20 and B4-1 to B4-3 are in §1.8 and win |
 | Dates | SPEC 2026-11-27 to 2026-11-28; Wave 0 2026-12-11 to 2026-12-13; Wave 1 2026-12-12 to 2026-12-22; Wave 2 and BUILD 4 2026-12-22 (`git log`, spec §1.8, `docs/progress/LOG.md` on `m1/integration`) |
 | Pull request | TraceHiring/TraceHiring#20 (`m3a/integration` to `main`, draft, CI only; `docs/progress/HANDOFF-M3A-B2.md`) |
-| Review | No M3a REVIEW yet. Stream reviews: `docs/progress/m3a-wave1-review-findings.md`, `m3a-wave2-review-findings.md`; BUILD 4 reviews in §6 |
-| CI evidence (PR #20 and dispatch) | Green: 49002896715 (`167fb13`), 49010103419 (`1651d18`), 51017927517 (`3701a3d`), 51049455338 (`83f42a1`). BUILD 4: 51072890743 (`b86d745`) `e2e-local` green, `static` red on one unit test that hit its 5 s limit, limit raised; 51075012086 (`bd2ddfb`) static, rls, security and migrations green. Chaos on Linux: runs 51070407283 and 51072890743, result in `docs/progress/HANDOFF.md` |
+| Review | `docs/reviews/M3a.md` (branch `m3a/review`): BLOCK on `dca7d81`, 2026-12-22; FIX round on `m3a/fix-merge`, rulings FX-1 to FX-14 in spec §1.8. Stream reviews: `docs/progress/m3a-wave1-review-findings.md`, `m3a-wave2-review-findings.md`; BUILD 4 reviews in §6 |
+| CI evidence (PR #20 and dispatch) | Green: 49002896715 (`167fb13`), 49010103419 (`1651d18`), 51017927517 (`3701a3d`), 51049455338 (`83f42a1`). BUILD 4: 51072890743 (`b86d745`) `e2e-local` green, `static` red on one unit test that hit its 5 s limit, limit raised; 51075012086 (`bd2ddfb`) static, rls, security and migrations green. Chaos on Linux: AT-M3a-01 green in all of 51070407283, 51072890743 and 51077920395; AT-M3a-13 **red in the same three**, on a mistake in the test (the receipt compared without its `TR-`; review finding REV-3), fixed in `0149213`. Both green, full length, on `0149213`: 51079962195 |
 | Full verify | Serial `pnpm verify` exit 0 on `83f42a1` (`LOG.md` on `m1/integration`: rls 5408, catalog 172). BUILD 4: exit 0 on `bd2ddfb` (2026-12-22): scripts 3,277 passed and 2 skipped, api 1,046, jobs 1,036, edge 751, shared 2,656, recruiter 1,303, candidate 656; rls 5,408, catalog 172; build and scans OK |
 | Migrations | 3: `supabase/migrations/20261211010000_m3a_sessions.sql`, `20261211020000_m3a_candidate_gateway.sql`, `20261222090000_m3a_sweep_marks.sql` |
 | pgTAP | New: `supabase/tests/rls_m3a_{sessions,gateway,candidate_denied,disconnects,items_nonce,sweep}.test.sql`. Floors `rls-min-count` 5408, `catalog-min-count` 172 |
@@ -37,8 +37,8 @@ Lines from `docs/build-order.md` (M3a) and spec §1.2. "Verify" means the test i
 
 | Line | Proof (spec §14) | Status |
 | --- | --- | --- |
-| Kill network 20 min: no answer lost, time credited, item hidden while paused (ABH-21) | AT-M3a-01 `e2e/tests/m3a-chaos-network.spec.ts`; unit proxies 03, 05, 31 | Proxies in verify. E2E on Linux: see `docs/progress/HANDOFF.md` |
-| Postgres unavailable 30 min: tests continue on Durable Objects | AT-M3a-13 `e2e/tests/m3a-chaos-postgres.spec.ts` | E2E on Linux: see `docs/progress/HANDOFF.md` |
+| Kill network 20 min: no answer lost, time credited, item hidden while paused (ABH-21) | AT-M3a-01 `e2e/tests/m3a-chaos-network.spec.ts`; unit proxies 03, 05, 31 | Proxies in verify. Green on Linux (51079962195). The FIX round adds a test with timed sections (REV-2) |
+| Postgres unavailable 30 min: tests continue on Durable Objects | AT-M3a-13 `e2e/tests/m3a-chaos-postgres.spec.ts` | Red three times on a mistake in the test (REV-3), then green on Linux, 30 minutes, with every result exactly once (51079962195) |
 | Duplicate and out-of-order events deduped | AT-M3a-07 | Verify |
 | Resume on a second device | AT-M3a-14 `e2e/tests/m3a-second-device.spec.ts` | Green locally (3 runs) and on Linux (51072890743) |
 | Deadline auto-submit | AT-M3a-15 `e2e/tests/m3a-deadline.spec.ts` (5-minute test, B4-1) | Green locally (3 runs) and on Linux (51072890743) |
@@ -111,7 +111,10 @@ No M3a build has been deployed to staging by this milestone's work (`HANDOFF.md`
 | Two Sentry alerts of `docs/infra/session-recovery.md`, with test notifications, before any real drive | Founder and lead, M3a staging dispatch |
 | A tool that makes a session object deliver again after it gave up, before the first real drive (B4-3) | Lead, M8 at the latest |
 | W1-18: verify event lines from the first chained `gseq` and label older lines "stored before M3a" | M4 consumer |
-| Commits `15f5e68` and `83f42a1` were checked by the lead's tests only; no reviewer has seen them | M3a REVIEW (lead) |
+| Commits `15f5e68` and `83f42a1`: read by the M3a REVIEW; its findings REV-1, REV-4, REV-6 and REV-7 are in the FIX round | Lead |
+| Coverage run for session authority and scoring (REV-10), `e2e-local` on every pull request to `main` (REV-17), wording after an answer lost on its way (REV-18) | Lead, M3b |
+| `candidate-key-new.mjs` with no usable key on the api, and "replace, never delete" in the runbook (REV-16) | Lead, before the first key rotation |
+| F-M3a-8: when a page opened without a link may go on with a stored test (rule 5) | Founder, before M3a CLOSE |
 | Rule 5 hole (W2-17) stays on `d1`, `m1` and `m2` until M3a merges; no real candidate before then | Lead; closes with the M3a merge |
 | F-M3a-1: live revoke of a running test (default: not built) | Founder |
 | F-M3a-2: milestone for the "new attempt" on a held test (default M6) | Founder |
