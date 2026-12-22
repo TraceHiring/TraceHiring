@@ -1,7 +1,7 @@
 // The candidate gateway's one database login (specs/m3a-session-authority.md A-16, §4.4 (d); ADR-030 amendment 2):
 // candidate_gateway_login, through the API_CANDIDATE_DB Hyperdrive binding on staging or API_CANDIDATE_DB_URL on the
 // local stack. This is the only file that reads either name, and it reads nothing else of the env. It opens one
-// connection per call and runs one transaction; which statements run in it is index.ts's (constant SQL from sql.ts,
+// connection per call and runs one transaction; which statements run in it is steps.ts's (constant SQL from sql.ts,
 // trace/gateway-constant-sql). As openApiDb (modules/candidate/api-db.ts): plain TCP to Hyperdrive or the local stack,
 // one capped socket, `prepare: false` (DC-M3a-1: the claims are a bound parameter of an unnamed statement).
 import {
