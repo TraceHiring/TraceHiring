@@ -42,7 +42,7 @@ export const MESSAGE_STATUSES = [
 ] as const;
 export const MessageStatus = z.enum(MESSAGE_STATUSES);
 export type MessageStatus = z.infer<typeof MessageStatus>;
-export const MessagePurpose = z.enum(['invite', 'reminder', 'reschedule']);
+export const MessagePurpose = z.enum(['invite', 'reminder', 'reschedule', 'extra_time']);
 export type MessagePurpose = z.infer<typeof MessagePurpose>;
 
 /** D1's invitation states and M3b's `withdrawn`, the candidate's own act (no rejected state, rule 2). */

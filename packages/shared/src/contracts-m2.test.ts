@@ -15,6 +15,7 @@ import {
   InviteUploadCreateRequest,
   InviteUploadView,
   MESSAGE_STATUSES,
+  MessagePurpose,
   MessagesQueueMessage,
   PageQuery,
   pageCursor,
@@ -268,6 +269,9 @@ describe('InvitationRow, reschedule and messages (§5, M2-14, R5-9)', () => {
     };
     expect(InvitationRow.parse(inv)).toEqual(inv);
     expect(InvitationRow.safeParse({ ...inv, status: 'rejected' }).success).toBe(false);
+  });
+  it('has the purposes of outbound_messages (M3b: extra_time; the staff reminder has no message row)', () => {
+    expect(MessagePurpose.options).toEqual(['invite', 'reminder', 'reschedule', 'extra_time']);
   });
   it('has the message statuses of §4 in rank order', () => {
     expect(MESSAGE_STATUSES).toEqual([

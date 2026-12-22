@@ -809,8 +809,16 @@ describe('MediaLinkResponse and OutboxListResponse and ApiError', () => {
     };
     expect(OutboxListResponse.parse(list)).toEqual(list);
     expect(ok(OutboxListResponse, { entries: [{ ...list.entries[0], kind: 'sms' }] })).toBe(false);
-    // Messaging v2 purposes (M2 R5-22; build-notes 2026-10-31 B1 row a): the demo outbox holds all four.
-    for (const kind of ['invite', 'otp', 'reminder', 'reschedule']) {
+    // Messaging v2 purposes (M2 R5-22; build-notes 2026-10-31 B1 row a): the demo outbox holds every one.
+    // M3b: extra_time (the candidate's news) and extra_time_reminder (the staff's).
+    for (const kind of [
+      'invite',
+      'otp',
+      'reminder',
+      'reschedule',
+      'extra_time',
+      'extra_time_reminder',
+    ]) {
       expect(ok(OutboxListResponse, { entries: [{ ...list.entries[0], kind }] }), kind).toBe(true);
     }
     for (const kind of ['whatsapp', 'email', 'Invite', '']) {
@@ -825,9 +833,9 @@ describe('MediaLinkResponse and OutboxListResponse and ApiError', () => {
       resolve(import.meta.dirname, '../../..', 'e2e/support/outbox.ts'),
       'utf8',
     );
-    const union = /\bkind: ((?:'[a-z]+'(?: \| )?)+);/.exec(src)?.[1];
+    const union = /\bkind:\s*((?:\|?\s*'[a-z_]+'\s*)+);/.exec(src)?.[1];
     expect(union, 'OutboxEntry.kind in e2e/support/outbox.ts').toBeDefined();
-    const kinds = [...(union ?? '').matchAll(/'([a-z]+)'/g)].map((m) => m[1]);
+    const kinds = [...(union ?? '').matchAll(/'([a-z_]+)'/g)].map((m) => m[1]);
     const entry = OutboxListResponse.shape.entries.element;
     expect(kinds).toEqual(entry.shape.kind.options);
   });

@@ -452,7 +452,15 @@ export const OutboxListResponse = z.strictObject({
       id: uuid(),
       createdAt: time(),
       // Messaging v2 purposes (M2 R5-22; build-notes 2026-10-31, B1 first reviews, decision a).
-      kind: z.enum(['invite', 'otp', 'reminder', 'reschedule']),
+      // M3b: the candidate's extra-time news and the staff's reminder about a waiting request.
+      kind: z.enum([
+        'invite',
+        'otp',
+        'reminder',
+        'reschedule',
+        'extra_time',
+        'extra_time_reminder',
+      ]),
       candidateLabel: z.string().regex(/^Candidate [1-9][0-9]{0,8}$/),
       bodyText: z.string().max(5000),
     }),

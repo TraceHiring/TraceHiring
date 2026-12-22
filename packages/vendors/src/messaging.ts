@@ -21,10 +21,11 @@ export interface Messaging {
 }
 /**
  * What an outbox row records as its kind. D1's OutboxMessaging sends only `invite | otp` (its own validation is
- * unchanged); the M2 OutboxMessagingV2 also writes `reminder` and `reschedule` (kind = purpose; lead decision,
+ * unchanged); the M2 OutboxMessagingV2 writes every purpose (kind = purpose; lead decision,
  * specs/m2-scheduling-invites.md R5-22: drive messages go through the outbox in dev and staging).
  */
-export type OutboxKind = 'invite' | 'reminder' | 'reschedule' | 'otp';
+export type OutboxKind =
+  'invite' | 'reminder' | 'reschedule' | 'otp' | 'extra_time' | 'extra_time_reminder';
 /**
  * One outbox row. `append` receives the validated message; the store assigns `id` and `createdAt`, and `list`
  * returns them. The store is idempotent on `(orgId, idempotencyKey)`: the same key returns the same id.

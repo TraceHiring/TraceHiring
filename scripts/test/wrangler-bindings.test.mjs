@@ -144,6 +144,8 @@ const EXPECTED = {
       'SENTRY_DSN_WORKERS',
       ...M2_MESSAGING_VARS,
       'CANDIDATE_APP_ORIGIN',
+      // M3b §3.5: the extra-time reminder links to the recruiter app's list of requests.
+      'RECRUITER_APP_ORIGIN',
     ],
     crons: ['* * * * *'],
     ratelimits: [],
@@ -473,6 +475,16 @@ describe('cross-Worker wiring', () => {
       expect(origin, env).toMatch(JOBS_CANDIDATE_ORIGIN[env]);
     }
     expect(CONFIGS.jobs.vars?.CANDIDATE_APP_ORIGIN).toBeUndefined();
+  });
+
+  // M3b §3.5: the link in the staff reminder opens the recruiter app, whose origin is the one the api lets in.
+  it('jobs RECRUITER_APP_ORIGIN is the recruiter app the api allows, https in staging', () => {
+    for (const env of ENVS) {
+      const origin = block('jobs', env).vars.RECRUITER_APP_ORIGIN;
+      expect(origin, env).toBe(block('api', env).vars.ALLOWED_ORIGINS);
+      expect(origin, env).toMatch(JOBS_CANDIDATE_ORIGIN[env]);
+    }
+    expect(CONFIGS.jobs.vars?.RECRUITER_APP_ORIGIN).toBeUndefined();
   });
 
   // Amended decision (d) (build-notes 2026-11-28; SEC-W2L-1, W2L-1, DB-3): https everywhere; loopback http with a

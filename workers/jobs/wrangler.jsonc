@@ -64,6 +64,8 @@
         "KMS_KEY_ARN": "",
         // M2 Wave 2 (lead decision d, 2026-11-28): the invite link `${origin}/i#<token>`, as services/api.
         "CANDIDATE_APP_ORIGIN": "http://localhost:5173",
+        // M3b §3.5: the extra-time reminder links to the recruiter app (the api's ALLOWED_ORIGINS).
+        "RECRUITER_APP_ORIGIN": "http://localhost:5174",
       },
       "r2_buckets": [{ "binding": "EVIDENCE", "bucket_name": "trace-evidence-dev" }],
       "queues": {
@@ -127,6 +129,7 @@
         "KMS_KEY_ARN": "",
         // M2 Wave 2 (lead decision d, 2026-11-28): the invite link `${origin}/i#<token>`, as services/api.
         "CANDIDATE_APP_ORIGIN": "https://trace-candidate-staging.pages.dev",
+        "RECRUITER_APP_ORIGIN": "https://trace-recruiter-staging.pages.dev",
       },
       "r2_buckets": [{ "binding": "EVIDENCE", "bucket_name": "trace-evidence-staging" }],
       "queues": {
