@@ -189,6 +189,16 @@ insert into private.extra_time_reminder_sends (org_id, request_id, user_id) valu
 select pg_temp.older(k, interval '25 hours') from unnest(array['a6', 'a7']) as k;
 select is(pg_temp.rem(), 'none', 'W0-4: no reminder about a test that has started, by its invitation or by its session row alone');
 select is((select string_agg((reminded_at is null)::text, ' ') from public.extra_time_requests where id in (pg_temp.rid('a6'), pg_temp.rid('a7'))) || ' ' || (select string_agg((closed_at is not null and sent_at is null)::text, ' ') from private.extra_time_reminder_sends where request_id in (pg_temp.rid('a8'), pg_temp.rid('a9'))), 'true true true true', 'W0-4: neither request is marked as reminded, and a reminder that was waiting is closed unsent');
+-- e1 and e2 expired while the request was pending: e1 is due for a reminder, one of e2 was waiting.
+select pg_temp.cready(k, 'ta') from unnest(array['e1', 'e2']) as k;
+select pg_temp.ask(k, 50) from unnest(array['e1', 'e2']) as k;
+insert into private.extra_time_reminder_sends (org_id, request_id, user_id) values (pg_temp.id('A'), pg_temp.rid('e2'), pg_temp.id('owner'));
+select pg_temp.older('e1', interval '25 hours');
+alter table public.invitations disable trigger invitations_guard;
+update public.invitations set status = 'expired' where id in (pg_temp.id('e1'), pg_temp.id('e2'));
+alter table public.invitations enable always trigger invitations_guard;
+select is(pg_temp.rem(), 'none', 'DB re-review: no reminder about an expired invitation: nobody can use an approval there');
+select is((select reminded_at is null from public.extra_time_requests where id = pg_temp.rid('e1')) and (select closed_at is not null and sent_at is null from private.extra_time_reminder_sends where request_id = pg_temp.rid('e2')), true, 'DB re-review: the request is not marked, and the waiting reminder is closed unsent');
 select is(pg_temp.a('owner', format('update public.extra_time_requests set status = ''denied'' where id = %L', pg_temp.rid('a8'))), 'OK 1', 'B-11: a member may still close the request');
 select pg_temp.older(k, interval '23 hours') from unnest(array['a6', 'a7']) as k;
 select is(pg_temp.sla() || ' ' || split_part(pg_temp.xr('a6'), '|', 1) || ' ' || split_part(pg_temp.xr('a7'), '|', 1), '2 expired expired', 'I-M3b-4: and the job closes it when nobody does');

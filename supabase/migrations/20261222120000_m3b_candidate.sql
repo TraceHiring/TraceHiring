@@ -1028,9 +1028,9 @@ revoke execute on function private.extra_time_recipients(uuid, uuid) from public
 
 -- extra_time_reminders: (1) each request pending for 24 hours gets reminded_at, once, and in the same statement's
 -- transaction one outbox row per person who may decide; (2) unsent rows are claimed for 10 minutes and given to the worker
--- with the address. A row whose request is no longer pending, whose candidate withdrew or started, whose invitation
--- was revoked, or whose person may no longer decide is closed instead. Both steps skip locked rows; outbox rows are locked after requests and nothing locks a request
--- while it holds an outbox row, so the order cannot form a cycle.
+-- with the address. A row whose request is no longer pending, whose candidate withdrew or started, whose invitation was
+-- revoked or expired, or whose person may no longer decide is closed instead. Both steps skip locked rows; outbox rows are
+-- locked after requests and nothing locks a request while it holds an outbox row, so the order cannot form a cycle.
 create function private.extra_time_reminders(p_limit int)
 returns table (request_id uuid, org_id uuid, user_id uuid, claim_id uuid, email text, org_name text, workspace_name text,
   decision_due_at timestamptz)
@@ -1055,7 +1055,7 @@ begin
     select r.id from public.extra_time_requests as r
     join public.invitations as i on i.org_id = r.org_id and i.id = r.invitation_id
     where r.status = 'pending' and r.reminded_at is null and r.requested_at <= now() - interval '24 hours'
-      and i.status not in ('withdrawn', 'revoked')
+      and i.status not in ('withdrawn', 'revoked', 'expired')
       and not exists (select 1 from public.withdrawal_requests as w where w.org_id = r.org_id and w.invitation_id = r.invitation_id)
       -- An approval is refused once the test has started, so nobody is asked for one.
       and i.started_at is null
@@ -1080,7 +1080,7 @@ begin
 
   for v_row in
     select s.request_id as req, s.user_id as usr, s.org_id as org, r.status, r.workspace_id, r.decision_due_at as due,
-      i.status in ('withdrawn', 'revoked') or exists (
+      i.status in ('withdrawn', 'revoked', 'expired') or exists (
         select 1 from public.withdrawal_requests as x where x.org_id = i.org_id and x.invitation_id = i.id
       ) or i.started_at is not null or exists (
         select 1 from public.sessions as z where z.org_id = i.org_id and z.invitation_id = i.id
@@ -2362,8 +2362,8 @@ revoke execute on function private.cand_lobby() from public, anon, authenticated
 grant execute on function private.cand_lobby() to trace_candidate;
 
 -- cand_status (B-29): what the status page shows, for the invitation a portal token names. Nothing for a blocked invitation,
--- or one with no granted consent; a revoked one is shown so that its candidate can withdraw (W0-27). Rule 5: only the candidate's own rows; no staff id, score, band or flag is
--- read. The receipt reference is given once the test is submitted. voice_answers name a question by its running number among
+-- or one with no granted consent; a revoked one is shown so that its candidate can withdraw (W0-27). Rule 5: only the
+-- candidate's own rows; no staff id, score, band or flag is read. The receipt reference is given once the test is submitted. voice_answers name a question by its running number among
 -- the test's voice questions (a position restarts in each section), so both attempts share it and an unanswered question
 -- keeps its own.
 create function private.cand_status()
