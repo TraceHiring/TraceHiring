@@ -84,7 +84,7 @@ import type { PhotoRef, Refusal, SessionApi, SessionAuth, ViewV3 } from './sessi
 import { verifyCandidateToken } from './token.js';
 
 /** Answers a refusal of the SessionDO with its constant code (409 with `ackSeq`, 429 with `Retry-After`). */
-const refuseSession = (result: Refusal): never => {
+export const refuseSession = (result: Refusal): never => {
   if (result.error === 'out_of_order') {
     return failOutOfOrder(result.ackSeq ?? 0, result.refusedSeqs);
   }
@@ -120,7 +120,7 @@ interface SessionRequest {
 }
 
 /** Bearer, the token checks of §4.3 with typ `session`, then the invitation's SessionDO from the verified claims. */
-const sessionAuth = async (c: EdgeContext, deps: RouteDeps): Promise<SessionRequest> => {
+export const sessionAuth = async (c: EdgeContext, deps: RouteDeps): Promise<SessionRequest> => {
   const claims = await verifyCandidateToken(bearer(c), c.env, 'session', nowSec(deps));
   return {
     claims,
@@ -333,14 +333,18 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
       // The working copy is never the session's photo once start succeeded: pinned, superseded by the stored photo, or
       // uploaded and then declined on the skip path (rule 8: no face photo kept after declining; re-review note 1).
       await dropWorkingPhoto(c, claims.org_id, grant.sessionId);
+      const expiresAt = new Date(granted.exp * 1000).toISOString();
       if (started.kind === 'submitted') {
         return sendJson(c, SessionStartResM3b, {
           state: 'submitted',
           sessionId: started.sessionId,
           receipt: started.receipt,
+          // M3b B-20: recordings may still arrive; this token delivers them and nothing else.
+          ...(started.settle === null
+            ? {}
+            : { settle: { sessionToken: grant.sessionToken, expiresAt, ...started.settle } }),
         });
       }
-      const expiresAt = new Date(granted.exp * 1000).toISOString();
       if (started.kind === 'suspended') {
         // §3.3: the tail grant (this token, usable for carry and buffer-key only) inside the tail window; no view.
         return sendJson(c, SessionStartResM3b, {
@@ -416,6 +420,7 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
         state: out.state,
         connectivity: out.connectivity,
         ...(out.refusedSeqs === undefined ? {} : { refusedSeqs: out.refusedSeqs }),
+        ...(out.voice === undefined ? {} : { voice: out.voice }),
       });
     }),
   );

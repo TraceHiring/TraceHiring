@@ -21,6 +21,7 @@ const ALLOWED = [
   'POST /v1/lobby/extra-time/start-now',
   'POST /v1/lobby/withdraw',
   'POST /v1/session/withdraw',
+  'PUT /v1/session/voice/:p/:p/:p',
   'POST /v1/session/start',
   'POST /v1/session/attach',
   'POST /v1/session/buffer-key',

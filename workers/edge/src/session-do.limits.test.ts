@@ -8,7 +8,13 @@
 import type { ClientEvent } from '@trace/shared/contracts/candidate';
 import { createLogger } from '@trace/shared/log';
 import { describe, expect, it } from 'vitest';
-import { mapTransaction, objectText, type MapKv } from './edge.test-helpers.js';
+import {
+  fakeBucket,
+  mapTransaction,
+  objectText,
+  voiceBucket,
+  type MapKv,
+} from './edge.test-helpers.js';
 import {
   evidenceKeys,
   HEARTBEAT_BURST,
@@ -191,6 +197,7 @@ describe('the stored-event cap (SEC-C1b-2)', () => {
         alarm: { set: () => undefined, clear: () => undefined },
         packages: { get: () => Promise.resolve(null) },
         evidence: { put: () => Promise.resolve() },
+        voice: voiceBucket(fakeBucket()),
         mirror: { send: () => Promise.resolve() },
         log: createLogger({ service: 'edge', version: 'dev', sink: () => undefined }),
         now: () => h.clock.ms,

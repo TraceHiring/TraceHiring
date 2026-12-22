@@ -24,6 +24,7 @@
 // connectivity counter is context only (rule 3, A-8).
 import { drawSeed } from '@trace/item-delivery';
 import { CONNECTIVITY_POLICY_V1 } from '@trace/shared/connectivity-policy';
+import type { VoiceView } from '@trace/shared/contracts/m3b';
 import type { ChainTransitionData } from '@trace/shared/session-chain';
 import {
   TestPackage,
@@ -50,6 +51,7 @@ import {
   type SuspendedSessionViewV3,
 } from '@trace/shared/contracts/candidate';
 import type { Logger } from '@trace/shared/log';
+import type { VoiceMime } from '@trace/shared/voice-policy';
 import type { z } from 'zod';
 import {
   constantTimeEqual,
@@ -85,12 +87,40 @@ import {
 } from './session-connectivity.js';
 import type { SyncKvLike } from './otp-core.js';
 import { extrasView, extraTimeOf, scaledHeader, type Extras } from './session-extras.js';
+import { Intake, isVoiceEvent } from './session-intake.js';
 import {
+  endedSoFar,
   finalMessage,
   servedRows,
   withdrawnMessage,
   type ServedRows,
 } from './session-last-message.js';
+import { assemble, type Assembly, type VoiceBucket } from './session-voice-store.js';
+import {
+  admit,
+  assembled,
+  assemblyDue,
+  atEnd,
+  closed,
+  failed,
+  givenUp,
+  inContact,
+  objectKey,
+  partKey,
+  partKeys,
+  reserve,
+  retakeOffered,
+  servedAttempt,
+  stored as chunkStored,
+  trashName,
+  unsettled,
+  uploadDeadline,
+  viewOf,
+  VoiceBook,
+  type Taken,
+  type VoiceAttempt,
+} from './session-voice.js';
+import { hasSignature } from './session-voice-duration.js';
 import {
   applyAnswer,
   computeCoverage,
@@ -109,17 +139,20 @@ import {
 } from './session-evidence.js';
 import {
   computeDraw,
+  computeReplacement,
   headerOf,
   K2,
   PACKAGE_V2_MAX_BYTES,
   readDraw,
   readHeader,
+  readItem,
   readItemMedia,
   sectionClocks,
   sectionOfPosition,
   slotAt,
   storePackageV2,
   type PackageV2,
+  type PackageV2Item,
   type SectionClock,
   type Slot,
   type SlotContent,
@@ -166,10 +199,14 @@ export const SESSION_LIMITS = {
   // M3a A-12: the buffer key is set once; a few posts a minute cover a reload and a second device.
   bufferKey: { n: 6, windowMs: 60_000 },
   withdraw: { n: 6, windowMs: 60_000 },
+  // M3b B-19: a chunk every 5 s; what was kept offline follows as fast as the line allows.
+  voice: { n: 240, windowMs: 60_000 },
 } as const;
 
 /** M3a A-14: a suspended session's tail batches send at most one progress mirror a minute. */
 export const TAIL_MIRROR_EVERY_MS = 60_000;
+/** M3b B-20: how long after an upload window R2 is still asked for parts it does not give; then the recording is given up. */
+export const VOICE_GIVE_UP_MS = 6 * 60 * 60_000;
 type LimitBucket = keyof typeof SESSION_LIMITS;
 
 /** The slice of `ctx.storage.kv` this logic uses: the OTP slice plus an ordered prefix listing. */
@@ -213,6 +250,8 @@ export interface SessionCoreDeps {
   alarm: AlarmSlot;
   packages: PackageSource;
   evidence: EvidenceSink;
+  /** M3b B-19: the voice answers' parts and objects, in the evidence bucket. */
+  voice: VoiceBucket;
   mirror: MirrorTransport;
   log: Logger;
   /** Epoch milliseconds: the object's own clock, the only clock of the session. */
@@ -324,6 +363,8 @@ export type StartResult =
       startedAt: string;
       photoSha256: string | null;
       receipt: Receipt;
+      /** M3b B-20: recordings may still be delivered; the new token's nonce was accepted for that and the buffer key only. */
+      settle: { bufferKey?: string } | null;
     }
   /**
    * M3a §3.3: the session is suspended. `tail`: inside its tail window, the new token's nonce was accepted for carry
@@ -370,10 +411,23 @@ export type EventsResult =
       connectivity: { creditedSeconds: number; creditedResumes: number };
       /** Seqs of answers of this batch acknowledged but refused (R5-20, M3a A-7, A-11, A-13; W1-6). */
       refusedSeqs?: number[];
+      /** M3b B-17: the attempts of a session with voice questions. */
+      voice?: VoiceView[];
     }
   | Refusal;
 /** An item image the session may read now: its stored object path (never sent to the candidate) and type. */
 export type MediaResult = { ok: true; objectPath: string; contentType: string } | Refusal;
+/** One chunk of a recording as the route passes it. */
+export interface VoiceChunk {
+  position: number;
+  attempt: number;
+  chunk: number;
+  mime: VoiceMime;
+  /** What the page says the body hashes to; the object hashes it itself. */
+  sha256: string;
+  body: Uint8Array;
+}
+export type VoiceChunkResult = { ok: true; chunk: number } | Refusal;
 export type SubmitResult = { ok: true; receipt: Receipt } | Refusal;
 export type WithdrawResult = { ok: true } | Refusal;
 /** `mirrorFollows`: the session's last message is still to be built and will carry the withdrawal (§3.6, L8). */
@@ -393,6 +447,8 @@ export interface SessionApi {
   media(auth: SessionAuth, hash: string): Promise<MediaResult>;
   /** M3a A-12: keeps the first key posted and answers the stored one. */
   bufferKey(auth: SessionAuth, key: string): Promise<BufferKeyResult>;
+  /** M3b B-19: one chunk of a voice answer. */
+  voiceChunk(auth: SessionAuth, chunk: VoiceChunk): Promise<VoiceChunkResult>;
   /** M3b B-27: the candidate withdraws during the test. Idempotent. */
   withdraw(auth: SessionAuth): Promise<WithdrawResult>;
   /**
@@ -460,6 +516,18 @@ interface Meta {
   lastWorkAt?: number;
   /** M3b (§3.4): pinned at the first start; absent on a session stored before M3b. */
   extras?: Extras;
+  /** M3b: the voice attempt started last, and when the alarm next has parts to join or delete (null: nothing to do). */
+  voice?: {
+    latest: { position: number; attempt: number } | null;
+    work: { nextAt: number; failures: number } | null;
+  };
+  /**
+   * M3b B-20: the session ended while a recording was not all here. Its chain and last message wait until every one is, or
+   * until `until` (then `closed`: nothing more is taken, and what came is put together). Gone once settled.
+   */
+  settle?: { until: number; closed: boolean };
+  /** The same at the end of a suspended session's tail window: its last message waits for what came to be put together. */
+  tailClosing?: boolean;
   /** M3b B-27: when the candidate withdrew during the test, or after its end (the state then stays what it was). */
   withdrawnAt?: number;
   withdrawnAfterEndAt?: number;
@@ -552,11 +620,18 @@ const SHA256_HEX = /^[0-9a-f]{64}$/;
 const hexOf = (bytes: Uint8Array): string =>
   [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
 
+/** An item's images as the page gets them: by hash, never by path. */
+const mediaOf = (item: PackageV2Item) =>
+  item.media === undefined ? {} : { media: item.media.map((m) => ({ hash: m.hash, alt: m.alt })) };
+
 /** A v2 slot as an answer item: the served variant's options and the item's own limit. */
 const answerItemOf = (content: SlotContent): AnswerItem => ({
   kind: content.item.kind,
   ...(content.options === undefined ? {} : { options: content.options }),
   ...(content.item.maxChars === undefined ? {} : { maxChars: content.item.maxChars }),
+  ...(content.item.maxAnswerSeconds === undefined
+    ? {}
+    : { maxAnswerSeconds: content.item.maxAnswerSeconds }),
 });
 
 /** The section rows of a view: states and deadlines from the object's clocks. */
@@ -665,8 +740,9 @@ const streamClosed = (streamId: string, stream: StreamRow): Refusal =>
 
 /** A batch with an event that is not valid for the session (unknown item, bad splice, over `maxChars`). */
 class BatchRejected extends Error {}
-const M3A_KINDS: ReadonlySet<string> = new Set([
+const HANDLED: ReadonlySet<string> = new Set([
   ...['answer.text', 'answer.choice', 'signal', 'heartbeat', 'section.finish'],
+  ...['voice.start', 'voice.fail', 'voice.skip', 'answer.voice'],
 ]);
 
 /**
@@ -677,6 +753,8 @@ const finished = (meta: Meta): boolean =>
   meta.state === 'submitted' || meta.state === 'auto_submitted';
 const suspended = (meta: Meta): boolean => meta.state === 'suspended_awaiting_reschedule';
 const withdrawn = (meta: Meta): boolean => meta.state === 'withdrawn';
+/** M3b B-20: the test is over and recordings may still arrive. */
+const settling = (meta: Meta): boolean => finished(meta) && meta.settle?.closed === false;
 /** The state of a session that answers a view or an ack: a withdrawn one never does (W0-10). */
 const shown = (state: SessionStateV3): SessionState => {
   if (state === 'withdrawn') throw new Error('session_withdrawn');
@@ -725,6 +803,8 @@ export class SessionCore implements SessionApi {
   readonly #progressQueue: MirrorQueueTransport;
   readonly #newNonce: (position: number) => string;
   readonly #newLeafKey: () => string;
+  readonly #voiceBucket: VoiceBucket;
+  readonly #book: VoiceBook;
 
   constructor(deps: SessionCoreDeps) {
     this.#kv = deps.kv;
@@ -734,6 +814,8 @@ export class SessionCore implements SessionApi {
     this.#evidence = deps.evidence;
     this.#mirror = deps.mirror;
     this.#log = deps.log;
+    this.#voiceBucket = deps.voice;
+    this.#book = new VoiceBook(deps.kv);
     this.#now = deps.now ?? (() => Date.now());
     this.#newId = deps.newId ?? (() => crypto.randomUUID());
     // The mirror queue takes every MirrorQueueMessage (a method's parameter is compared both ways).
@@ -948,6 +1030,7 @@ export class SessionCore implements SessionApi {
    */
   #settle(meta: Meta, now: number, alarm: boolean): Meta {
     if (suspended(meta)) return this.#settleSuspended(meta, now);
+    if (settling(meta) && now > (meta.settle?.until ?? now)) return this.#closeSettle(meta, now);
     const out = settleAt(meta, now, this.#policy(meta), GRACE_MS, alarm);
     if (out.kind === 'suspend') {
       return this.#settleSuspended(this.#suspend(meta, now, out.at), now);
@@ -970,11 +1053,21 @@ export class SessionCore implements SessionApi {
   /** A contact at `now` on a running session (A-1): credits a creditable outage (A-3), then `L = now`. */
   #contact(meta: Meta, now: number): { meta: Meta; credited: boolean } {
     const out = contactAt(meta, now, this.#policy(meta));
+    this.#voiceContact(meta, now, out.kind === 'credit');
     const next = out.kind === 'credit' ? this.#credit(meta, now, out) : meta;
     return {
       meta: this.#save({ ...next, conn: { ...next.conn, L: now } }),
       credited: out.kind === 'credit',
     };
+  }
+
+  /** M3b B-17: what this contact says about the recording that may be running: an outage hit it, or no sound came. */
+  #voiceContact(meta: Meta, now: number, outage: boolean): void {
+    const latest = meta.voice?.latest;
+    const a = latest == null ? undefined : this.#book.get(latest.position, latest.attempt);
+    if (a?.state !== 'open') return;
+    const next = outage ? failed(a, 'interrupted', true) : inContact(a, meta.conn.L, now);
+    if (next !== a) this.#book.put(next);
   }
 
   /** Every position served so far, in order (context only: what an outage could have been used for, A-28). */
@@ -1085,6 +1178,9 @@ export class SessionCore implements SessionApi {
     const st = applySuspend(meta, s, policy, servedBefore);
     const tailWindowEnd = st.conn.tailWindowEnd ?? s;
     const retired = this.#retire(s, meta.conn.L, tailWindowEnd, true);
+    const latest = meta.voice?.latest;
+    const a = latest == null ? undefined : this.#book.get(latest.position, latest.attempt);
+    if (a?.state === 'open') this.#book.put(failed(a, 'interrupted', false));
     let next: Meta = { ...meta, state: st.state, conn: st.conn, activeStreamId: null };
     next = {
       ...next,
@@ -1110,7 +1206,17 @@ export class SessionCore implements SessionApi {
    */
   #closeTail(meta: Meta, now: number): Meta {
     this.#kv.delete(K.bufkey);
-    let next: Meta = { ...meta, tailClosed: true, tailDue: null, lastTailMirrorAt: now };
+    this.#closeAttempts(meta);
+    const next: Meta = { ...meta, tailClosed: true, tailDue: null, lastTailMirrorAt: now };
+    // M3b B-20: the last message tells of the recordings too, so it waits for the alarm to put them together.
+    if (this.#book.all().some(unsettled)) {
+      return this.#save(this.#voiceDue({ ...next, tailClosing: true }, now));
+    }
+    return this.#finishTail(this.#voiceDue(next, now), now);
+  }
+
+  #finishTail(meta: Meta, now: number): Meta {
+    let next: Meta = { ...meta, tailClosing: false };
     next = {
       ...next,
       chain: linkTransition(this.#kv, next.chain, 'tail_close', now, {
@@ -1129,7 +1235,9 @@ export class SessionCore implements SessionApi {
    */
   #progress(meta: Meta, kind: ProgressKind, now: number): Meta {
     const seq = meta.mirrorSeq + 1;
-    const message: SessionProgressMessage = progressMessage(meta, kind, seq);
+    // M3b SR2-3, W1-9: no final message may ever come, so a suspended session's messages carry its rows and recordings.
+    const over = kind === 'suspend' || kind === 'tail' ? endedSoFar(meta, this.#rows(meta)) : {};
+    const message: SessionProgressMessage = progressMessage(meta, kind, seq, over);
     this.#kv.put(K.pmirror(seq), message);
     const pending = [...meta.progress.pending, seq];
     return {
@@ -1166,6 +1274,25 @@ export class SessionCore implements SessionApi {
         now,
       ),
     );
+  }
+
+  /** The attempts as the page sees them, with the retake it is offered (M3b B-17). */
+  #voiceView(meta: Meta, now: number): VoiceView[] {
+    const attempts = this.#book.all();
+    if (attempts.length === 0) return [];
+    const { header, clocks } = this.#sync(meta, this.#clockNow(meta, now));
+    const served = this.#served();
+    const running = meta.state === 'in_progress' && now <= meta.deadlineAt;
+    return viewOf(attempts, (position) => {
+      const s = sectionOfPosition(header, position);
+      const section = header.sections[s];
+      return (
+        running &&
+        section !== undefined &&
+        clocks[s]?.state === 'open' &&
+        this.#highestServed(section, served) === position
+      );
+    });
   }
 
   #connectivityView(meta: Meta) {
@@ -1282,7 +1409,7 @@ export class SessionCore implements SessionApi {
     };
     // A package v2 has no voice section (TestPackageV2), so its rows fit the v2 view.
     return meta.pkgV === 3
-      ? { v: 3, ...view, voice: [] }
+      ? { v: 3, ...view, voice: this.#voiceView(meta, now) }
       : ({ v: 2, ...view } as z.input<typeof SessionViewV2>);
   }
 
@@ -1440,6 +1567,7 @@ export class SessionCore implements SessionApi {
             startedAt: iso(settled.startedAt),
             photoSha256: settled.photo?.sha256 ?? null,
             receipt: this.#receipt(settled),
+            settle: this.#settleGrant(settled, nonceHash),
           };
         }
         if (suspended(settled)) return this.#suspendedStart(settled, nonceHash);
@@ -1588,6 +1716,16 @@ export class SessionCore implements SessionApi {
   }
 
   /**
+   * M3b B-20: a login while recordings may still arrive. Its token is good for the voice route and the buffer key; the nonce
+   * that was live at the end stays, and the two newest ones of later logins.
+   */
+  #settleGrant(meta: Meta, nonceHash: string): { bufferKey?: string } | null {
+    if (!settling(meta)) return null;
+    this.#save({ ...meta, tailNonces: [...(meta.tailNonces ?? []), nonceHash].slice(-2) });
+    return this.#bufferKeyOf();
+  }
+
+  /**
    * §3.3, SEC2-7: a login on a suspended session counts nothing. Inside the tail window its nonce becomes a tail
    * grant (carry, buffer-key and attach only; the pre-suspension nonce stays, plus the two most recent tail nonces)
    * and the buffer key goes with it; after the window there is no token and no key.
@@ -1623,7 +1761,12 @@ export class SessionCore implements SessionApi {
       if (withdrawn(meta)) return refuse('withdrawn');
       const limited = this.#limit('attach', now);
       if (limited !== null) return this.#done(limited, now);
-      if (finished(meta)) return { ok: true, kind: 'live', view: this.#view(meta, now) };
+      if (finished(meta)) {
+        // A settle grant delivers recordings and nothing else (M3b B-20).
+        if (who === 'tail') return refuse('closed');
+        const key = settling(meta) ? this.#bufferKeyOf() : {};
+        return { ok: true, kind: 'live', view: this.#view(meta, now), ...key };
+      }
       if (suspended(meta)) {
         return {
           ok: true,
@@ -1690,9 +1833,9 @@ export class SessionCore implements SessionApi {
       const limited = this.#limit('items', now);
       if (limited !== null) return this.#done(limited, now);
       if (meta.pkgV !== undefined) {
-        const out = this.#itemV2(meta, position, afterSeq ?? 0, now);
-        if (out.ok && !credited) this.#save({ ...meta, lastWorkAt: now });
-        return this.#done(out, now);
+        const served = this.#itemV2(meta, position, afterSeq ?? 0, now);
+        if (served.out.ok && !credited) this.#save({ ...served.meta, lastWorkAt: now });
+        return this.#done(served.out, now);
       }
       const item = this.#items(this.#pkg()).get(position);
       if (item === undefined) return refuse('bad_request');
@@ -1729,26 +1872,32 @@ export class SessionCore implements SessionApi {
    * `ackSeq`), so the edits of item N the client enqueued before asking for N+1 are never refused. The first serve
    * stamps `served_at`.
    */
-  #itemV2(meta: Meta, position: number, afterSeq: number, now: number): ItemResult {
+  #itemV2(
+    meta: Meta,
+    position: number,
+    afterSeq: number,
+    now: number,
+  ): { out: ItemResult; meta: Meta } {
+    const no = (out: Refusal) => ({ out, meta });
     const { header, clocks } = this.#sync(meta, now);
     const s = sectionOfPosition(header, position);
     const section = header.sections[s];
     const clock = clocks[s];
-    if (section === undefined || clock === undefined) return refuse('bad_request');
+    if (section === undefined || clock === undefined) return no(refuse('bad_request'));
     if (clock.state === 'not_entered') {
       const hw = this.#hw(meta);
-      return afterSeq > hw ? refuse('out_of_order', { ackSeq: hw }) : refuse('bad_request');
+      return no(afterSeq > hw ? refuse('out_of_order', { ackSeq: hw }) : refuse('bad_request'));
     }
-    if (clock.state === 'closed') return refuse('section_closed');
+    if (clock.state === 'closed') return no(refuse('section_closed'));
     const served = this.#served();
     if (section.section.navigation === 'forward_only') {
       const highest = this.#highestServed(section, served);
-      if (highest !== null && position < highest) return refuse('section_closed');
+      if (highest !== null && position < highest) return no(refuse('section_closed'));
       const next = highest === null ? section.first : highest + 1;
-      if (position > next) return refuse('bad_request');
+      if (position > next) return no(refuse('bad_request'));
       if (position === next) {
         const hw = this.#hw(meta);
-        if (afterSeq > hw) return refuse('out_of_order', { ackSeq: hw });
+        if (afterSeq > hw) return no(refuse('out_of_order', { ackSeq: hw }));
       }
     }
     const slot = this.#slot(header, position);
@@ -1757,35 +1906,98 @@ export class SessionCore implements SessionApi {
     if (served[String(position)] === undefined) {
       this.#kv.put(K.served, { ...served, [String(position)]: at });
     }
+    if (slot.content.item.kind === 'voice')
+      return this.#serveVoice(meta, header, slot, position, at, now);
     const { item, options, prompt, drawn } = slot.content;
-    const { kind, prepSeconds, maxAnswerSeconds } = item;
-    const common = {
+    const { kind } = item;
+    if (kind === 'voice') throw new Error('session_package_missing');
+    const v2 = {
       position,
+      kind,
       sectionId: section.section.id,
       prompt,
-      ...(item.media === undefined
-        ? {}
-        : { media: item.media.map((m) => ({ hash: m.hash, alt: m.alt })) }),
+      ...(options === undefined ? {} : { options }),
+      ...(item.maxChars === undefined ? {} : { maxChars: item.maxChars }),
+      ...mediaOf(item),
+      ...(drawn.variantId === null ? {} : { variantId: drawn.variantId }),
       servedAt: iso(at),
       nonce: this.#nonceFor(position),
     };
-    if (kind === 'voice') {
-      // TestPackageV3 gives every voice item its two times (B-15).
-      if (prepSeconds === undefined || maxAnswerSeconds === undefined) {
-        throw new Error('session_package_missing');
+    return { out: { ok: true, v2 }, meta };
+  }
+
+  /**
+   * A voice question (M3b B-15 to B-18): the attempt the position is at, with its own nonce. The first call after a failure
+   * the object saw serves the retake: another question of the pool, in the same place, once. The failed attempt is closed;
+   * what came of it is kept.
+   */
+  #serveVoice(
+    meta: Meta,
+    header: V2Header,
+    slot: Slot,
+    position: number,
+    at: number,
+    now: number,
+  ): { out: ItemResult; meta: Meta } {
+    const { section, index } = slot.meta;
+    let a = this.#book.current(position);
+    if (a === undefined) {
+      a = servedAttempt({
+        position,
+        attempt: 1,
+        sectionId: section.id,
+        drawPosition: slot.k + 1,
+        itemVersionId: slot.content.drawn.itemVersionId,
+        itemIndex: slot.draw.itemIndex[slot.k] ?? 0,
+        nonce: this.#nonceFor(position),
+        servedAt: at,
+        retakeOf: null,
+      });
+      this.#book.put(a);
+    } else if (retakeOffered(a, true) && a.failure !== null && a.failure !== 'incomplete') {
+      const served = this.#book.all().map((b) => b.itemVersionId);
+      const pick = computeReplacement(this.#kv, header, slot, a.itemVersionId, served);
+      if (pick === null) {
+        this.#book.put({ ...a, retakeUnavailable: true });
+        return { out: refuse('retake_unavailable'), meta };
       }
-      return { ok: true, v2: { ...common, kind, prepSeconds, maxAnswerSeconds, attempt: 1 } };
+      const failure = a.failure;
+      this.#putVoice(meta, unsettled(a) ? closed(a) : a);
+      a = servedAttempt({
+        ...a,
+        ...pick,
+        attempt: 2,
+        nonce: this.#newNonce(position),
+        servedAt: now,
+        retakeOf: { itemVersionId: a.itemVersionId, reason: failure },
+      });
+      this.#book.put(a);
+      const chain = linkTransition(this.#kv, meta.chain, 'retake', now, {
+        sectionId: section.id,
+        position,
+        failure,
+      });
+      meta = this.#save(this.#voiceDue({ ...meta, chain }, now));
     }
-    return {
-      ok: true,
-      v2: {
-        ...common,
-        kind,
-        ...(options === undefined ? {} : { options }),
-        ...(item.maxChars === undefined ? {} : { maxChars: item.maxChars }),
-        ...(drawn.variantId === null ? {} : { variantId: drawn.variantId }),
-      },
+    const item = readItem(this.#kv, index, a.itemIndex);
+    const { prepSeconds, maxAnswerSeconds } = item;
+    // TestPackageV3 gives every voice item its two times (B-15).
+    if (prepSeconds === undefined || maxAnswerSeconds === undefined) {
+      throw new Error('session_package_missing');
+    }
+    const v2 = {
+      position,
+      kind: 'voice' as const,
+      sectionId: section.id,
+      prompt: item.prompt,
+      ...mediaOf(item),
+      prepSeconds,
+      maxAnswerSeconds,
+      attempt: a.attempt,
+      servedAt: iso(a.servedAt),
+      nonce: a.nonce,
     };
+    return { out: { ok: true, v2 }, meta };
   }
 
   /**
@@ -1820,7 +2032,9 @@ export class SessionCore implements SessionApi {
           continue;
         }
         // The item's base record holds its media; its variant parts are not read.
-        const index = readDraw(this.#kv, s)?.itemIndex[position - section.first];
+        const index =
+          this.#book.current(position)?.itemIndex ??
+          readDraw(this.#kv, s)?.itemIndex[position - section.first];
         const media =
           index === undefined
             ? undefined
@@ -1850,7 +2064,7 @@ export class SessionCore implements SessionApi {
       if (typeof who !== 'string' || stored === undefined) return who as Refusal;
       const { meta } = this.#enter(stored, now, who);
       if (withdrawn(meta)) return refuse('withdrawn');
-      if (finished(meta)) return refuse('closed');
+      if (finished(meta) && !settling(meta)) return refuse('closed');
       if (suspended(meta) && meta.tailClosed) return refuse('suspended');
       const limited = this.#limit('bufferKey', now);
       if (limited !== null) return this.#done(limited, now);
@@ -1887,7 +2101,9 @@ export class SessionCore implements SessionApi {
       if (typeof who !== 'string' || stored === undefined) return who as Refusal;
       const { meta } = this.#enter(stored, now, who);
       if (withdrawn(meta)) return refuse('withdrawn');
-      if (finished(meta)) return refuse('closed');
+      if (finished(meta)) {
+        return settling(meta) && who === 'final' ? this.#late(meta, batch, now) : refuse('closed');
+      }
       if (suspended(meta)) return this.#tail(meta, batch, now);
       return this.#done(this.#running(meta, batch, now), now);
     });
@@ -1926,6 +2142,21 @@ export class SessionCore implements SessionApi {
     const limited = this.#limit('events', now);
     if (limited !== null) return limited;
     return this.#acceptBatch(meta, originId, origin, batch.events, true, now);
+  }
+
+  /**
+   * M3b B-20: after the end only the manifest of the recording that was running then is still taken, on the page's own
+   * stream or carried from an older one, with the token that was live at the end. Whatever else the batch holds is
+   * acknowledged and changes nothing.
+   */
+  #late(meta: Meta, batch: EventBatch, now: number): EventsResult {
+    const streamId = batch.origin?.streamId ?? batch.streamId;
+    const stream = this.#kv.get<StreamRow>(K.stream(streamId));
+    if (stream === undefined) return refuse('bad_request');
+    if (carryClosed(stream, now)) return streamClosed(streamId, stream);
+    const limited = this.#limit('events', now);
+    if (limited !== null) return limited;
+    return this.#acceptBatch(meta, streamId, stream, batch.events, batch.origin !== undefined, now);
   }
 
   /**
@@ -2019,6 +2250,11 @@ export class SessionCore implements SessionApi {
     const refusedSet = new Set<number>();
     const earlier = new Set(stream.refused ?? []);
     const newlyRefused: number[] = [];
+    const refuseSeq = (seq: number): void => {
+      refusedSet.add(seq);
+      newlyRefused.push(seq);
+      earlier.add(seq);
+    };
     const answers = new Map<number, AnswerState | undefined>();
     const answerOf = (position: number): AnswerState | undefined => {
       if (!answers.has(position)) answers.set(position, this.#kv.get(K.answer(position)));
@@ -2056,6 +2292,18 @@ export class SessionCore implements SessionApi {
     let lenMismatch = meta.lenMismatch;
     let gap = false;
     let worked = false;
+    const late = finished(meta);
+    const intake = new Intake(this.#book, meta.voice?.latest ?? null);
+    /** The candidate's position holds a voice question. */
+    const spoken = (position: number): boolean =>
+      header?.sections[sectionOfPosition(header, position)]?.section.format === 'voice';
+    /** The time a voice question of an open section gives, or null where no recording may start now. */
+    const voiceSeconds = (position: number, at: number): number | null => {
+      const item = nav?.answer(position, at);
+      return item === undefined || item === 'refused' || served[String(position)] === undefined
+        ? null
+        : (item.maxAnswerSeconds ?? null);
+    };
     const counts = { regressions: 0, paused: 0, nonce: 0 };
     const bucket = meta.heartbeats ?? { tokens: HEARTBEAT_BURST, at: now };
     let tokens = Math.min(
@@ -2073,15 +2321,23 @@ export class SessionCore implements SessionApi {
         break;
       }
       const { seq, t, ...body } = event;
-      if (!M3A_KINDS.has(body.kind)) throw new BatchRejected();
+      if (!HANDLED.has(body.kind)) throw new BatchRejected();
       // Frozen at the retirement, as `tMaxAcked`: what a carry says late says nothing about the page's clock.
       if (!retired) minLag = Math.min(minLag ?? Number.POSITIVE_INFINITY, now - t);
       // Retired with nothing acknowledged: its first carried heartbeat or answer, whatever becomes of it, anchors the edge
       // for good. A held signal does not: it goes first with the time it was raised, before the stream opened (W2-13).
-      if (retired && (isAnswer(body) || body.kind === 'heartbeat')) tMaxAcked ??= t;
+      const answer = isAnswer(body) || body.kind === 'answer.voice';
+      if (retired && (answer || body.kind === 'heartbeat' || body.kind === 'voice.start')) {
+        tMaxAcked ??= t;
+      }
       const regressed = tLast !== undefined && t < tLast;
       if (!regressed) tLast = t;
-      if (regressed && !isAnswer(body)) {
+      if (late && body.kind !== 'answer.voice') {
+        if (answer) refuseSeq(seq);
+        hw = seq;
+        continue;
+      }
+      if (regressed && !answer) {
         // A-13: acknowledged and counted, never stored (eventLeaf refuses a refused signal), no gseq.
         counts.regressions += 1;
         hw = seq;
@@ -2102,7 +2358,37 @@ export class SessionCore implements SessionApi {
       }
       const next = gseq + 1;
       let refused = false;
-      if (isAnswer(body)) {
+      let kept: EventBody = body;
+      if (isVoiceEvent(body)) {
+        if (!spoken(body.item)) throw new BatchRejected();
+        const at = answeredAt(t);
+        let taken: Taken = 'refused';
+        if (regressed) counts.regressions += 1;
+        else if (body.kind !== 'voice.fail' && pastEdge(t)) counts.paused += 1;
+        else {
+          const handled = intake.voice(body, {
+            at,
+            streamId,
+            maxAnswerSeconds: voiceSeconds(body.item, at),
+            lastSaveAt: meta.deadlineAt + GRACE_MS,
+            outage: retired,
+            running: meta.state === 'in_progress',
+            micMonitoringOff: meta.extras?.flags.micMonitoringOff === true,
+          });
+          taken = handled.taken;
+          kept = handled.body;
+        }
+        if (taken === 'nonce') counts.nonce += 1;
+        if (taken === 'ok') worked ||= !retired && body.kind !== 'voice.fail';
+        else if (answer) {
+          refused = true;
+          refuseSeq(seq);
+        } else {
+          // Acknowledged and never stored: only an answer is kept as refused. The ack's `voice` says where the attempt is.
+          hw = seq;
+          continue;
+        }
+      } else if (isAnswer(body)) {
         if (!known(body.item)) throw new BatchRejected();
         let item: AnswerItem | 'refused' | undefined = 'refused';
         if (regressed) counts.regressions += 1;
@@ -2117,9 +2403,7 @@ export class SessionCore implements SessionApi {
         if (item === 'refused') {
           // Acknowledged and recorded, never applied (R5-20, R5-59 b, M3a A-7, A-11, A-13, W2-15).
           refused = true;
-          refusedSet.add(seq);
-          newlyRefused.push(seq);
-          earlier.add(seq);
+          refuseSeq(seq);
         } else {
           const state = applyAnswer(answerOf(body.item), body, item, next);
           if (state === null) throw new BatchRejected();
@@ -2140,7 +2424,7 @@ export class SessionCore implements SessionApi {
         seq,
         t,
         tServer: now,
-        body: body as EventBody,
+        body: kept,
         ...(refused ? { refused: true as const } : {}),
       };
       addedBytes += storedBytes(storedEvent);
@@ -2165,6 +2449,7 @@ export class SessionCore implements SessionApi {
     for (const [position, state] of answers) {
       if (state !== undefined) this.#kv.put(K.answer(position), state);
     }
+    for (const a of intake.attempts) this.#putVoice(meta, a);
     let current = meta;
     if (hw !== stream.hw) {
       const refusedKept = [...(stream.refused ?? []), ...newlyRefused].filter(
@@ -2204,6 +2489,10 @@ export class SessionCore implements SessionApi {
         ...(nav === null ? {} : { finishes: nav.finishes }),
         ...(nav === null || !worked ? {} : { lastWorkAt: now }),
       };
+      if (intake.attempts.length > 0) {
+        const voice = { latest: intake.latest, work: next.voice?.work ?? null };
+        next = this.#voiceDue({ ...next, voice }, now);
+      }
       if (accepted.length > 0) {
         next = {
           ...next,
@@ -2242,6 +2531,7 @@ export class SessionCore implements SessionApi {
         creditedResumes: current.conn.creditedResumes,
       },
       ...(refusedSeqs.length === 0 ? {} : { refusedSeqs }),
+      ...(meta.pkgV === 3 ? { voice: this.#voiceView(current, now) } : {}),
     };
   }
 
@@ -2328,7 +2618,7 @@ export class SessionCore implements SessionApi {
       if (limited !== null) return limited;
       this.#kv.delete(K.bufkey);
       this.#save({
-        ...meta,
+        ...this.#dropAttempts(meta, now),
         state: 'withdrawn',
         withdrawnAt: now,
         finalNonceHash: meta.nonceHash,
@@ -2371,13 +2661,15 @@ export class SessionCore implements SessionApi {
       if (meta.state === 'in_progress') return refuse('conflict');
       if (withdrawn(meta)) return { ok: true, mirrorFollows: meta.mirror.state !== 'failed' };
       if (meta.withdrawnAfterEndAt === undefined) {
-        meta = { ...meta, withdrawnAfterEndAt: now };
-        if (suspended(meta) && !meta.tailClosed) {
-          meta = {
-            ...meta,
-            chain: linkTransition(this.#kv, meta.chain, 'withdraw_after_end', now, {}),
-          };
-          meta = this.#closeTail(meta, now);
+        meta = { ...this.#dropAttempts(meta, now), withdrawnAfterEndAt: now };
+        const tail = suspended(meta) && (!meta.tailClosed || meta.tailClosing === true);
+        if (tail || meta.settle !== undefined) {
+          // The chain is still open: whatever window there was ends here.
+          const chain = linkTransition(this.#kv, meta.chain, 'withdraw_after_end', now, {});
+          meta = { ...meta, chain };
+          if (!tail) meta = this.#settled(meta, now);
+          else if (meta.tailClosed) meta = this.#finishTail(meta, now);
+          else meta = this.#closeTail(meta, now);
         } else {
           this.#save(meta);
         }
@@ -2416,7 +2708,9 @@ export class SessionCore implements SessionApi {
       if (typeof who !== 'string' || stored === undefined) return who as Refusal;
       const { meta } = this.#enter(stored, now, who);
       if (withdrawn(meta)) return refuse('withdrawn');
-      if (finished(meta)) return { ok: true, receipt: this.#receipt(meta) };
+      if (finished(meta)) {
+        return who === 'tail' ? refuse('closed') : { ok: true, receipt: this.#receipt(meta) };
+      }
       // M3a §3.4: a suspended session takes no submit (it waits for the recruiter, A-23).
       if (suspended(meta)) return refuse('suspended');
       const stream = this.#kv.get<StreamRow>(K.stream(request.streamId));
@@ -2457,6 +2751,7 @@ export class SessionCore implements SessionApi {
       }
       this.#noteSections(now);
     });
+    await this.#assembleVoice();
     await this.#deliverFinal(false);
     await this.#deliverProgress();
     await this.#schedule();
@@ -2503,24 +2798,264 @@ export class SessionCore implements SessionApi {
       replay: replayOk ? 'ok' : 'mismatch',
       coverage: { activeMs: coverage.activeMs, coveredMs: coverage.coveredMs },
       gaps: coverage.gaps,
-      mirror: { state: 'pending', attempts: 0, nextAt: now, leaseUntil: null },
-      // M3a A-14: the final takes the next mirrorSeq and supersedes every unsent progress mirror.
-      mirrorSeq: meta.mirrorSeq + 1,
+      // M3a A-14: the final supersedes every unsent progress mirror.
       progress: EMPTY_OUTBOX,
-      chain: linkTransition(this.#kv, meta.chain, 'finalise', now, {
-        state: kind,
-        deadlineAt: iso(meta.deadlineAt),
-        lastEventSeq: meta.gseqHw,
-        streamCount: meta.streamCount,
-      }),
     };
     for (const [position, answer] of finalAnswers) {
       if (served[String(position)] !== undefined) this.#kv.put(K.final(position), answer);
     }
-    // M3a A-12: the buffer key goes at finalise (nothing is buffered after the receipt).
+    // M3b B-20: the state and the receipt are final now. A recording that is not all here gets its 15 minutes first.
+    const latest = meta.voice?.latest;
+    for (const a of this.#book.all()) {
+      const ran = latest != null && a.position === latest.position && a.attempt === latest.attempt;
+      if (unsettled(a)) this.#putVoice(meta, atEnd(a, ran, now));
+    }
+    if (!this.#book.all().some(unsettled)) return this.#settled(this.#voiceDue(next, now), now);
+    const until = uploadDeadline({ state: 'ended', endAt: now });
+    return this.#save(this.#voiceDue({ ...next, settle: { until, closed: false } }, now));
+  }
+
+  /**
+   * The end of a finished session's chain, and its final mirror due (M3b B-20): at once, or when the last recording is
+   * settled, or after the settle window. The buffer key goes here: nothing is buffered any more (M3a A-12).
+   */
+  #settled(meta: Meta, now: number): Meta {
+    const { settle, ...rest } = meta;
+    let { chain } = meta;
+    if (settle !== undefined) {
+      const started = this.#book.all().filter((a) => a.startedAt !== null && a.state !== 'skipped');
+      const complete = started.filter((a) => a.state === 'complete').length;
+      chain = linkTransition(this.#kv, chain, 'settle', now, {
+        complete,
+        incomplete: started.length - complete,
+      });
+    }
     this.#kv.delete(K.bufkey);
-    this.#kv.put(K.meta, next);
-    return next;
+    return this.#save({
+      ...rest,
+      mirror: { state: 'pending', attempts: 0, nextAt: now, leaseUntil: null },
+      // M3a A-14: the final takes the next mirrorSeq.
+      mirrorSeq: meta.mirrorSeq + 1,
+      chain: linkTransition(this.#kv, chain, 'finalise', now, {
+        state: shown(meta.state),
+        deadlineAt: iso(meta.deadlineAt),
+        lastEventSeq: meta.gseqHw,
+        streamCount: meta.streamCount,
+      }),
+    });
+  }
+
+  /** The end of the settle window: nothing more is taken, and what came is put together by the alarm (M3b B-20). */
+  #closeSettle(meta: Meta, now: number): Meta {
+    this.#kv.delete(K.bufkey);
+    this.#closeAttempts(meta);
+    const next = this.#voiceDue({ ...meta, settle: { until: now, closed: true } }, now);
+    return this.#book.all().some(unsettled) ? this.#save(next) : this.#settled(next, now);
+  }
+
+  // ---- voice answers (M3b B-17 to B-20) --------------------------------------------------------------------------------
+
+  /** Stores an attempt; the parts of one that is settled are nobody's any more. */
+  #putVoice(meta: Meta, a: VoiceAttempt): void {
+    this.#book.put(a);
+    if (!unsettled(a)) this.#book.discard(trashName(a), partKeys(meta, a));
+  }
+
+  #closeAttempts(meta: Meta): void {
+    for (const a of this.#book.all()) if (unsettled(a)) this.#putVoice(meta, closed(a));
+  }
+
+  /** §3.6: after a withdrawal nothing is put together any more, not even a recording that is all here. */
+  #dropAttempts(meta: Meta, now: number): Meta {
+    for (const a of this.#book.all()) if (unsettled(a)) this.#putVoice(meta, givenUp(a));
+    return this.#voiceDue(meta, now);
+  }
+
+  /** Wakes the alarm when there is something to put together or to delete, or a window that waits for nothing more. */
+  #voiceDue(meta: Meta, now: number): Meta {
+    const attempts = this.#book.all();
+    const over = meta.settle !== undefined || meta.tailClosing === true;
+    const due = attempts.some(assemblyDue) || (over && !attempts.some(unsettled));
+    if (!due && this.#book.trash().length === 0) return meta;
+    const work = { nextAt: now, failures: meta.voice?.work?.failures ?? 0 };
+    return { ...meta, voice: { latest: meta.voice?.latest ?? null, work } };
+  }
+
+  /**
+   * One chunk of a recording (B-19, §7.3). The object hashes the body itself and reserves the index for that hash before R2 is
+   * asked, so of two bodies for one index one wins; the receipt is written once R2 has it. The bytes never touch this storage.
+   */
+  async voiceChunk(auth: SessionAuth, input: VoiceChunk): Promise<VoiceChunkResult> {
+    const presented = await sha256Hex(auth.nonce);
+    const sha256 = await sha256HexBytes(input.body);
+    const { position, mime } = input;
+    const chunk = { index: input.chunk, sha256, bytes: input.body.byteLength, mime };
+    const done = { ok: true as const, chunk: input.chunk };
+    const first = this.#tx((): VoiceChunkResult | { put: string } => {
+      const now = this.#now();
+      const stored = this.#load(now);
+      const who = this.#authorise(stored, presented, auth.orgId);
+      if (typeof who !== 'string' || stored === undefined) return who as Refusal;
+      const { meta } = this.#enter(stored, now, who);
+      const over = this.#uploadRefused(meta);
+      if (over !== null) return this.#done(refuse(over), now);
+      const limited = this.#limit('voice', now);
+      if (limited !== null) return this.#done(limited, now);
+      if (chunk.bytes === 0 || sha256 !== input.sha256)
+        return this.#done(refuse('bad_request'), now);
+      const a = this.#book.get(position, input.attempt);
+      // Not a question served by voice, or not the attempt it is at (W0-17).
+      if (a === undefined || this.#book.current(position)?.attempt !== a.attempt) {
+        return this.#done(refuse('conflict'), now);
+      }
+      const answer = admit(a, chunk);
+      if (answer === 'again') return this.#done(done, now);
+      if (answer !== 'put') return this.#done(refuse(answer), now);
+      if (chunk.index === 0 && !hasSignature(mime, input.body)) {
+        // B-17 b: not a recording of the type it says. Nothing of it is kept.
+        this.#putVoice(meta, givenUp(failed(a, 'corrupt', meta.state === 'in_progress')));
+        this.#save(this.#voiceDue(this.#meta() ?? meta, now));
+        return this.#done(refuse('bad_media'), now);
+      }
+      this.#book.put(reserve(a, chunk));
+      return this.#done({ put: partKey(meta, a, chunk.index, sha256) }, now);
+    });
+    let result: VoiceChunkResult;
+    if ('put' in first) {
+      const key = first.put;
+      try {
+        await this.#voiceBucket.put(key, input.body, 'application/octet-stream');
+        result = this.#tx((): VoiceChunkResult => {
+          const meta = this.#meta();
+          const now = this.#now();
+          if (meta === undefined) return refuse('token_invalid');
+          const kept = chunkStored(
+            this.#book.get(position, input.attempt),
+            chunk,
+            now,
+            finished(meta),
+          );
+          if (kept === null) {
+            // The attempt was closed while R2 was asked: nobody reads this part.
+            this.#book.discard(`${position}:late`, [key]);
+            this.#save(this.#voiceDue(meta, now));
+            return refuse(this.#uploadRefused(meta) ?? 'upload_closed');
+          }
+          this.#book.put(kept);
+          if (assemblyDue(kept)) this.#save(this.#voiceDue(meta, now));
+          return done;
+        });
+      } catch {
+        // The reservation stays: the same bytes may come again, others may not.
+        result = refuse('unavailable');
+      }
+    } else {
+      result = first;
+    }
+    await this.#tryFinal();
+    await this.#schedule();
+    return result;
+  }
+
+  /** Why the session takes no recording at all now, or null. */
+  #uploadRefused(meta: Meta): CandidateErrorCode | null {
+    if (withdrawn(meta) || meta.withdrawnAfterEndAt !== undefined) return 'withdrawn';
+    if (suspended(meta)) return meta.tailClosed ? 'suspended' : null;
+    return finished(meta) && !settling(meta) ? 'upload_closed' : null;
+  }
+
+  /**
+   * The alarm's part of a voice answer (B-19, B-20): puts together every recording that is all here, and what came of a closed
+   * one; deletes parts nobody needs; then ends a window that waited for it. R2 may be down: it is asked again with the mirrors'
+   * backoff, and given up 6 hours after the window (the parts themselves last 3 days there). An object that dies in here
+   * comes back after the lease and does the same again.
+   */
+  async #assembleVoice(): Promise<void> {
+    const taken = this.#tx(() => {
+      const meta = this.#meta();
+      const now = this.#now();
+      const work = meta?.voice?.work;
+      if (meta?.voice === undefined || work == null || work.nextAt > now) return null;
+      const leased = { ...work, nextAt: now + MIRROR_LEASE_MS };
+      this.#save({ ...meta, voice: { ...meta.voice, work: leased } });
+      return { meta, due: this.#book.all().filter(assemblyDue), failures: work.failures };
+    });
+    if (taken === null) return;
+    await this.#schedule();
+    let clean = true;
+    for (const a of taken.due) {
+      try {
+        const out = await assemble(this.#voiceBucket, taken.meta, a);
+        this.#tx(() => this.#keepAssembly(a, out));
+      } catch {
+        clean = false;
+      }
+    }
+    for (const { name, keys } of this.#book.trash()) {
+      try {
+        await this.#voiceBucket.delete(keys);
+        this.#tx(() => this.#book.deleted(name, keys));
+      } catch {
+        clean = false;
+      }
+    }
+    const gaveUp = this.#tx((): number => {
+      const meta = this.#meta();
+      if (meta?.voice === undefined) return 0;
+      const now = this.#now();
+      const windowEnd = meta.settle?.until ?? (meta.tailClosing ? meta.conn.tailWindowEnd : null);
+      const lost =
+        clean || windowEnd == null || now < windowEnd + VOICE_GIVE_UP_MS
+          ? []
+          : this.#book.all().filter((a) => unsettled(a) && a.closing);
+      for (const a of lost) this.#putVoice(meta, givenUp(a));
+      const failures = clean ? 0 : taken.failures + 1;
+      const left = this.#book.all().some(assemblyDue) || this.#book.trash().length > 0;
+      const nextAt = clean ? now : now + mirrorBackoffMs(failures);
+      const next = this.#save({
+        ...meta,
+        voice: { ...meta.voice, work: left ? { nextAt, failures } : null },
+      });
+      if (!this.#book.all().some(unsettled)) {
+        if (finished(next) && next.settle !== undefined) this.#settled(next, now);
+        if (suspended(next) && next.tailClosing === true) this.#finishTail(next, now);
+      }
+      return lost.length;
+    });
+    if (gaveUp > 0) {
+      this.#log.error('session.voice_lost', { sessionId: taken.meta.sessionId, failures: gaveUp });
+    }
+  }
+
+  /** What became of one recording, unless it was settled another way while R2 worked (a withdrawal). */
+  #keepAssembly(from: VoiceAttempt, out: Assembly): void {
+    const meta = this.#meta();
+    const a = this.#book.get(from.position, from.attempt);
+    if (meta === undefined || a === undefined) return;
+    const now = this.#now();
+    if (!assemblyDue(a)) {
+      const key = objectKey(meta, a);
+      if (out.kind === 'stored' && a.recording === null && key !== null) {
+        this.#book.discard(trashName(a), [key]);
+      }
+      return;
+    }
+    if (out.kind !== 'stored') {
+      const running = meta.state === 'in_progress';
+      this.#putVoice(meta, givenUp(out.kind === 'corrupt' ? failed(a, 'corrupt', running) : a));
+      return;
+    }
+    this.#putVoice(meta, assembled(a, out.recording, out.whole));
+    if (!out.whole) return;
+    const chain = linkTransition(this.#kv, meta.chain, 'voice_complete', now, {
+      sectionId: a.sectionId,
+      position: a.position,
+      attempt: a.attempt,
+      chunks: a.manifest?.chunkSha256.length ?? 0,
+      bytes: out.recording.bytes,
+    });
+    const next = { ...meta, chain };
+    this.#save(suspended(next) && !next.tailClosed ? this.#tailMirror(next, now) : next);
   }
 
   /**
@@ -2562,6 +3097,7 @@ export class SessionCore implements SessionApi {
       pkg: meta.pkgV === undefined ? this.#pkg() : null,
       served: this.#served(),
       nonceOf: (position) => this.#kv.get<string>(K.nonce(position)),
+      attempts: this.#book.all(),
     });
   }
 
@@ -2802,6 +3338,8 @@ export class SessionCore implements SessionApi {
         }
       }
     }
+    if (meta?.voice?.work != null) earliest(meta.voice.work.nextAt);
+    if (meta !== undefined && settling(meta)) earliest((meta.settle?.until ?? this.#now()) + 1);
     if (meta !== undefined && suspended(meta) && !meta.tailClosed) {
       earliest((meta.conn.tailWindowEnd ?? this.#now()) + 1);
       if (meta.tailDue !== null) earliest(meta.tailDue);

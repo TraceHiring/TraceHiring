@@ -84,6 +84,8 @@ export const progressMessage = (
   source: MirrorSource,
   kind: ProgressKind,
   mirrorSeq: number,
+  /** What a suspended session's message adds. */
+  more: Partial<SessionProgressMessage> = {},
 ): SessionProgressMessage => {
   if (source.state !== 'in_progress' && source.state !== 'suspended_awaiting_reschedule') {
     throw new Error('progress_after_final');
@@ -97,5 +99,6 @@ export const progressMessage = (
     state: source.state,
     authority: authorityOf(source),
     ...extrasMirror(source.extras),
+    ...more,
   });
 };

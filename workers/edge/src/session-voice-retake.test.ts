@@ -1,0 +1,358 @@
+// AT-M3b-21 (specs/m3b-candidate-experience.md B-17, B-18, W0-16, W0-20; E4, E7, E11): one retake, only for a failure the object
+// saw itself, only in place while the test runs, with another question of the pool. The first attempt and its audio are kept.
+// Synthetic audio only.
+import { ServedItemV3, SessionMirrorMessage } from '@trace/shared/contracts/candidate';
+import type { ClientEventV3 } from '@trace/shared/contracts/candidate';
+import { describe, expect, it } from 'vitest';
+import { objectText, serveNonce } from './edge.test-helpers.js';
+import { evidenceKeys } from './session-core.js';
+import {
+  alarms,
+  partsLeft,
+  Q1,
+  Q2,
+  recordingKey,
+  recordings,
+  S,
+  stored,
+  take,
+  VoicePage,
+  voicePage,
+  voiceRows,
+  WEBM,
+} from './session-voice.test-helpers.js';
+import {
+  AUTH,
+  counterNonces,
+  finish,
+  heartbeat,
+  liveView,
+  suspendAlarm,
+  VOICE,
+  VOICE_POSITIONS,
+} from './session.test-helpers.js';
+import { ORG, SESSION } from './token.test-helpers.js';
+
+const OFFERED = [{ position: Q1, attempt: 1, retakeOffered: true }];
+const body = (seed = 1) => take(seed)[0] ?? new Uint8Array();
+const failEvent = (seq: number, reason: string, attempt = 1) =>
+  ({ seq, t: seq * 100, kind: 'voice.fail', item: Q1, attempt, reason }) as ClientEventV3;
+/** An outage of `ms`, then the page attaches again as it does after one. */
+const outage = async (page: VoicePage, ms: number): Promise<void> => {
+  page.h.clock.ms += ms;
+  const view = liveView(await page.h.core.attach(AUTH));
+  page.stream = view.streamId;
+  page.seq = 0;
+};
+
+/** Each condition of B-17, brought about on the first question. */
+const FAILURES: [string, (page: VoicePage) => Promise<void>][] = [
+  [
+    'no_audio',
+    async (page) => {
+      await page.start(Q1);
+      await page.wait(20 * S);
+    },
+  ],
+  [
+    'corrupt',
+    async (page) => {
+      await page.start(Q1);
+      const out = await page.chunk(Q1, 0, new Uint8Array(500).fill(3));
+      expect(out).toEqual({ ok: false, error: 'bad_media' });
+    },
+  ],
+  [
+    'interrupted',
+    async (page) => {
+      await page.start(Q1);
+      await page.chunk(Q1, 0, body());
+      await outage(page, 121 * S);
+    },
+  ],
+];
+
+describe('the failures the object sees (B-17)', () => {
+  it.each(FAILURES)(
+    '%s grants one retake, with another question in the same place',
+    async (failure, bring) => {
+      const page = await voicePage({}, {}, counterNonces());
+      const { h } = page;
+      page.auth = AUTH;
+      // The counter nonces: the page reads the one it was served.
+      const first = ServedItemV3.parse(await page.serve(Q1));
+      const real = page.start.bind(page);
+      page.start = (item, over = {}) => real(item, { n: first.nonce, ...over });
+      await bring(page);
+      expect(await page.voice()).toMatchObject(OFFERED);
+      expect(stored(h, Q1).failure).toBe(failure);
+
+      const again = ServedItemV3.parse(await page.serve(Q1));
+      expect(again).toMatchObject({ position: Q1, sectionId: VOICE, kind: 'voice', attempt: 2 });
+      expect(again.prompt).not.toBe(first.prompt);
+      expect(again.nonce).not.toBe(first.nonce);
+      expect(again.servedAt).toBe(new Date(h.clock.ms).toISOString());
+      // The same one on every later call; the offer is taken.
+      expect(await page.serve(Q1)).toEqual(again);
+      expect((await page.voice()).map((v) => v.retakeOffered)).toEqual([false]);
+
+      // The new attempt is answered; the old one takes nothing more.
+      expect(await page.chunk(Q1, 1, body(2))).toEqual({ ok: false, error: 'conflict' });
+      await real(Q1, { attempt: 2, n: again.nonce });
+      const chunks = take(5);
+      await page.upload(Q1, chunks, 2);
+      await page.finish(Q1, chunks, { attempt: 2, n: again.nonce });
+      await alarms(h);
+      expect(stored(h, Q1, 2).state).toBe('complete');
+      expect(partsLeft(h)).toEqual([]);
+
+      await page.submit();
+      const final = SessionMirrorMessage.parse(h.queue.sent[0]);
+      if (final.v !== 2) throw new Error('v2');
+      const [one, two] = final.served;
+      expect(one).toMatchObject({ position: Q1, itemVersionId: stored(h, Q1).itemVersionId });
+      expect(two).toEqual({
+        position: Q1,
+        sectionId: VOICE,
+        itemVersionId: stored(h, Q1, 2).itemVersionId,
+        servedAt: again.servedAt,
+        nonceSha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+        attempt: 2,
+        retakeOf: one?.itemVersionId,
+        retakeReason: failure,
+      });
+      expect(final.draws.flatMap((d) => d.itemVersionIds)).not.toContain(two?.itemVersionId);
+      const kept = failure === 'interrupted' ? recordingKey(1, 1) : null;
+      expect(voiceRows(final)).toMatchObject([
+        { attempt: 1, failure, complete: false, r2Key: kept },
+        { attempt: 2, failure: null, complete: true, r2Key: recordingKey(1, 2) },
+      ]);
+      const chain = objectText(h.evidence, evidenceKeys(ORG, SESSION).chain);
+      const entry = chain.split('\n').find((l) => l.includes('"kind":"retake"'));
+      expect(JSON.parse(entry ?? '{}')).toMatchObject({
+        data: { sectionId: VOICE, position: Q1, failure },
+      });
+    },
+  );
+
+  it('chunks that came before a manifest which does not name them make it corrupt; none is put together', async () => {
+    const page = await voicePage();
+    await page.start(Q1);
+    await page.chunk(Q1, 0, body(7));
+    const ack = await page.finish(Q1, take(1));
+    expect(ack.voice).toMatchObject([{ state: 'incomplete', retakeOffered: true }]);
+    await alarms(page.h);
+    expect(stored(page.h, Q1).failure).toBe('corrupt');
+    expect(partsLeft(page.h)).toEqual([]);
+    expect(recordings(page.h)).toEqual([]);
+  });
+
+  it('a part that changed or went missing in R2 is found when it is read again', async () => {
+    for (const change of ['bytes', 'gone'] as const) {
+      const page = await voicePage();
+      const chunks = take(1);
+      await page.start(Q1);
+      await page.upload(Q1, chunks);
+      const [, part = ''] = partsLeft(page.h);
+      if (change === 'gone') page.h.evidence.objects.delete(part);
+      else page.h.evidence.objects.set(part, { body: body(9) });
+      await page.finish(Q1, chunks);
+      await alarms(page.h);
+      expect(await page.voice()).toMatchObject(OFFERED);
+      expect(stored(page.h, Q1)).toMatchObject({ failure: 'corrupt', recording: null });
+      expect(recordings(page.h)).toEqual([]);
+    }
+  });
+});
+
+describe('what grants none', () => {
+  it('a word of the page: voice.fail alone, whatever it says', async () => {
+    const page = await voicePage();
+    await page.start(Q1);
+    await page.chunk(Q1, 0, body());
+    await page.must(
+      failEvent(page.next(), 'track_ended'),
+      failEvent(page.next(), 'recorder_error'),
+    );
+    expect(await page.voice()).toEqual([
+      { position: Q1, attempt: 1, state: 'open', retakeOffered: false },
+    ]);
+    expect(ServedItemV3.parse(await page.serve(Q1))).toMatchObject({ attempt: 1 });
+  });
+
+  it('a question that was served and never started, however long', async () => {
+    const page = await voicePage();
+    await page.wait(60 * S);
+    await page.must(failEvent(page.next(), 'mic_denied'));
+    expect(await page.voice()).toEqual([]);
+    expect(ServedItemV3.parse(await page.serve(Q1))).toMatchObject({ attempt: 1 });
+  });
+
+  it('a short time offline: it is not time in contact, and the recording goes on (E3)', async () => {
+    const page = await voicePage();
+    await page.start(Q1);
+    await page.wait(10 * S);
+    page.h.clock.ms += 100 * S;
+    expect((await page.voice())[0]?.retakeOffered).toBe(false);
+    const chunks = take(1, 80, 3);
+    await page.upload(Q1, chunks);
+    await page.finish(Q1, chunks, { durationMs: 80_000 });
+    await alarms(page.h);
+    expect(stored(page.h, Q1)).toMatchObject({ state: 'complete', failure: null });
+  });
+
+  it('chunks that never came: incomplete is a label, at the end only', async () => {
+    const page = await voicePage();
+    const chunks = take(1, 15, 3);
+    await page.start(Q1);
+    await page.chunk(Q1, 0, chunks[0] ?? new Uint8Array());
+    await page.finish(Q1, chunks);
+    await page.wait(120 * S);
+    expect((await page.voice())[0]).toMatchObject({ state: 'recorded', retakeOffered: false });
+  });
+
+  it('a recording that arrived after all takes the offer back', async () => {
+    const page = await voicePage();
+    await page.start(Q1);
+    await page.wait(20 * S);
+    expect(await page.voice()).toMatchObject(OFFERED);
+    const chunks = take();
+    await page.upload(Q1, chunks);
+    await page.finish(Q1, chunks);
+    expect((await page.voice())[0]?.retakeOffered).toBe(false);
+    expect(ServedItemV3.parse(await page.serve(Q1))).toMatchObject({ attempt: 1 });
+    await alarms(page.h);
+    expect(stored(page.h, Q1)).toMatchObject({ state: 'complete', failure: null });
+  });
+
+  it('a second failure', async () => {
+    const page = await voicePage();
+    await page.start(Q1);
+    await page.wait(20 * S);
+    await page.serve(Q1);
+    await page.start(Q1, { attempt: 2 });
+    await page.wait(20 * S);
+    expect(stored(page.h, Q1, 2)).toMatchObject({ failure: 'no_audio', retakeGranted: false });
+    expect((await page.voice()).map((v) => v.retakeOffered)).toEqual([false, false]);
+    expect(ServedItemV3.parse(await page.serve(Q1))).toMatchObject({ attempt: 2 });
+  });
+
+  it('a question the candidate has left, a section that is finished, a deadline that passed', async () => {
+    const left = await voicePage();
+    await left.start(Q1);
+    await left.wait(20 * S);
+    await left.serve(Q2);
+    expect((await left.voice())[0]?.retakeOffered).toBe(false);
+    expect(await left.h.core.item(AUTH, Q1)).toEqual({ ok: false, error: 'section_closed' });
+
+    const done = await voicePage();
+    await done.start(Q1);
+    await done.wait(20 * S);
+    await done.must(finish(done.next(), VOICE));
+    expect((await done.voice())[0]?.retakeOffered).toBe(false);
+    expect(await done.h.core.item(AUTH, Q1)).toEqual({ ok: false, error: 'section_closed' });
+
+    const late = await voicePage();
+    const end = late.h.kv.get<{ deadlineAt: number }>('meta')?.deadlineAt ?? 0;
+    await late.wait(end - 15 * S - late.h.clock.ms);
+    await late.start(Q1);
+    await late.wait(20 * S);
+    expect(stored(late.h, Q1).retakeGranted).toBe(true);
+    expect((await late.voice())[0]?.retakeOffered).toBe(false);
+    expect(await late.h.core.item(AUTH, Q1)).toEqual({ ok: false, error: 'closed' });
+  });
+
+  it('a suspension: the session does not go on', async () => {
+    const page = await voicePage();
+    await page.start(Q1);
+    page.h.clock.ms = suspendAlarm(page.h.clock.ms) + 1;
+    await alarms(page.h);
+    expect(stored(page.h, Q1)).toMatchObject({ failure: 'interrupted', retakeGranted: false });
+  });
+});
+
+describe('the other question (B-18)', () => {
+  it('is in no stored draw, and the one spare is used once: then 409 retake_unavailable (E11)', async () => {
+    // Two drawn of three: one spare.
+    const page = await voicePage({ voiceItems: 3 });
+    const { h } = page;
+    await page.start(Q1);
+    await page.wait(20 * S);
+    await page.serve(Q1);
+    await page.serve(Q2);
+    await page.start(Q2);
+    await page.wait(20 * S);
+    expect((await page.voice()).at(-1)).toMatchObject({ position: Q2, retakeOffered: true });
+    expect(await h.core.item(AUTH, Q2)).toEqual({ ok: false, error: 'retake_unavailable' });
+    expect((await page.voice()).at(-1)).toMatchObject({ position: Q2, retakeOffered: false });
+    // The question itself is still there, and nothing was lost.
+    expect(ServedItemV3.parse(await page.serve(Q2))).toMatchObject({ attempt: 1 });
+    expect(stored(h, Q2)).toMatchObject({ failure: 'no_audio', retakeUnavailable: true });
+    const versions = VOICE_POSITIONS.map((p) => stored(h, p).itemVersionId);
+    expect(new Set([...versions, stored(h, Q1, 2).itemVersionId]).size).toBe(3);
+  });
+
+  it("is of the failed one's skill and difficulty while the pool has such a one (W0-16)", async () => {
+    for (const voiceItems of [5, 6, 7, 8]) {
+      const page = await voicePage({ voiceItems });
+      const drawn = page.h.kv.get<{ itemIndex: number[] }>('draw:01')?.itemIndex ?? [];
+      await page.start(Q1);
+      await page.wait(20 * S);
+      await page.serve(Q1);
+      // The first three of the pool are of one skill, the rest of another (makePackageV3).
+      const kind = (index: number) => index < 3;
+      const failedKind = kind(drawn[0] ?? 0);
+      const free = Array.from({ length: voiceItems }, (_, n) => n).filter(
+        (n) => !drawn.includes(n) && kind(n) === failedKind,
+      );
+      const picked = stored(page.h, Q1, 2).itemIndex;
+      expect(drawn).not.toContain(picked);
+      if (free.length > 0) expect(free).toContain(picked);
+    }
+  });
+});
+
+describe('a carried start (E4)', () => {
+  it('of a recording the outage cut off is interrupted at once', async () => {
+    const page = await voicePage();
+    const { h } = page;
+    await page.wait(10 * S);
+    const old = page.stream;
+    // Recorded offline: its start is still in the page's own store when the outage ends.
+    const t = page.seq * 100 + 5_000;
+    const start = {
+      ...{ seq: page.seq + 1, t, kind: 'voice.start', item: Q1, n: serveNonce(Q1) },
+      ...{ attempt: 1, mime: WEBM },
+    } as ClientEventV3;
+    await outage(page, 200 * S);
+    const carry = { streamId: page.stream, origin: { streamId: old }, events: [start] };
+    expect(await h.core.events(AUTH, carry)).toMatchObject({ ok: true });
+    expect(await page.voice()).toMatchObject(OFFERED);
+    const a = stored(h, Q1);
+    expect(a.failure).toBe('interrupted');
+    // By the object's clock it began within the pause, not when it arrived.
+    expect(a.startedAt).toBeLessThan(h.clock.ms - 70 * S);
+    // What was kept of it may still come.
+    expect(await page.chunk(Q1, 0, body())).toMatchObject({ ok: true });
+  });
+
+  it('stamped after the pause edge is refused, like an answer', async () => {
+    const page = await voicePage();
+    await page.must(heartbeat(page.next()));
+    const old = page.stream;
+    const start = {
+      ...{ seq: page.seq + 1, t: 400_000, kind: 'voice.start', item: Q1, n: serveNonce(Q1) },
+      ...{ attempt: 1, mime: WEBM },
+    } as ClientEventV3;
+    await outage(page, 500 * S);
+    const carry = { streamId: page.stream, origin: { streamId: old }, events: [start] };
+    const out = await page.h.core.events(AUTH, carry);
+    expect(out).toMatchObject({ ok: true });
+    expect(out).not.toHaveProperty('refusedSeqs');
+    expect(stored(page.h, Q1).state).toBe('served');
+    const { conn } = page.h.kv.get<{ conn: { pausedEditRefusals: number } }>('meta') ?? {
+      conn: { pausedEditRefusals: 0 },
+    };
+    expect(conn.pausedEditRefusals).toBe(1);
+  });
+});

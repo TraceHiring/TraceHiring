@@ -12,6 +12,7 @@ import type { LobbyCoreDeps } from './lobby-core.js';
 import { OtpCore } from './otp-core.js';
 import { SessionCore, type LastMessage, type SessionKv } from './session-core.js';
 import { candidateRpc, type EdgeMethod, type RpcIn } from './rpc.js';
+import type { VoiceBucket } from './session-voice-store.js';
 import {
   CANDIDATE,
   INVITATION,
@@ -240,6 +241,20 @@ export const fakeBucket = (ops: string[] = []) => {
   return { bucket, objects, calls, state };
 };
 
+/** The evidence bucket as the voice answers use it (session-do.ts wires the real one the same way). */
+export const voiceBucket = ({ bucket }: ReturnType<typeof fakeBucket>): VoiceBucket => ({
+  put: async (key, body, contentType) => {
+    await bucket.put(key, body, { httpMetadata: { contentType } });
+  },
+  get: async (key) => {
+    const found = await bucket.get(key);
+    return found === null ? null : new Uint8Array(await found.arrayBuffer());
+  },
+  delete: async (keys) => {
+    for (const key of keys) await bucket.delete(key);
+  },
+});
+
 /** The text of a stored object. */
 export const objectText = (bucket: ReturnType<typeof fakeBucket>, key: string): string => {
   const o = bucket.objects.get(key);
@@ -339,6 +354,7 @@ export const fakeSession = (parts: SessionParts): FakeSession => {
         await parts.evidence.bucket.put(key, body, { httpMetadata: { contentType } });
       },
     },
+    voice: voiceBucket(parts.evidence),
     mirror: { send: (message) => parts.queue.queue.send(message) },
     log: createLogger({ service: 'edge', version: 'dev', sink: parts.sink }),
     now: () => parts.clock.ms,

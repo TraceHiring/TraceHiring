@@ -27,6 +27,7 @@ import {
   mapTransaction,
   NOW_MS,
   serveNonce,
+  voiceBucket,
   type ApiImpl,
   type Clock,
   type Harness,
@@ -487,6 +488,7 @@ export const coreHarness = async (
         await evidence.bucket.put(key, body, { httpMetadata: { contentType } });
       },
     },
+    voice: voiceBucket(evidence),
     mirror: { send: (message) => queue.queue.send(message) },
     progress: {
       send: (message) => {

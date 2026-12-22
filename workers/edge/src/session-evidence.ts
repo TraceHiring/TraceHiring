@@ -48,6 +48,8 @@ export type PackageItem = TestPackage['items'][number];
 /** What an answer edit is checked against: a v1 package item, or a v2 slot (the served variant's options). */
 export type AnswerItem = Pick<PackageItem, 'options' | 'maxChars'> & {
   kind: PackageItem['kind'] | 'voice';
+  /** A voice question's own limit (M3b B-15). */
+  maxAnswerSeconds?: number;
 };
 
 export const isAnswer = (body: EventBody): body is AnswerBody =>
@@ -200,16 +202,21 @@ export const receiptRefOf = async (sessionId: string): Promise<string> => {
 
 export const iso = (ms: number): string => new Date(ms).toISOString();
 
+/** The kinds without a line (L-21, M3b B-23): what the candidate answered, spoke or noted, and a section's finish. */
+const NO_LINE: ReadonlySet<EventBody['kind']> = new Set([
+  ...(['answer.text', 'answer.choice', 'answer.voice', 'scratch.text', 'section.finish'] as const),
+]);
+
 /**
- * One `events.ndjson` line per accepted signal or heartbeat event, in `gseq` order, each ending with a newline. The line
+ * One `events.ndjson` line per accepted event of the other kinds, in `gseq` order, each ending with a newline. The line
  * is `evidenceLineOf`, the form the chain's leaves attest (M3a §3.5); it throws on a field the contract does not know.
- * Answer edits are never written here (L-21): no `answer.*` kind and no text field.
+ * No `answer.*` kind, no text field, and no reason of a skipped voice answer (W0-19) is ever written here.
  */
 export const eventsNdjson = (events: Iterable<StoredEvent>): string => {
   let out = '';
   for (const event of events) {
     const { body } = event;
-    if (body.kind !== 'signal' && body.kind !== 'heartbeat') continue;
+    if (NO_LINE.has(body.kind)) continue;
     out += `${JSON.stringify(evidenceLineOf(event))}\n`;
   }
   return out;

@@ -7,6 +7,7 @@ import {
   SessionMirrorMessage,
   SessionWithdrawnMessage,
   type PhotoSkippedReason,
+  type SessionProgressMessage,
   type TestPackage,
 } from '@trace/shared/contracts/candidate';
 import { sha256HexSync } from '@trace/shared/sha256-sync';
@@ -15,6 +16,7 @@ import type { PhotoRef } from './session-core.js';
 import { readDraw, readHeader, slotAt, type V2Kv } from './session-core-v2.js';
 import { iso, type Gap } from './session-evidence.js';
 import { extrasMirror } from './session-extras.js';
+import { mirrorOf, type VoiceAttempt } from './session-voice.js';
 
 /** What the rows are read from. `pkg`: the package of a v1 session, or null. */
 export interface RowSource {
@@ -24,6 +26,8 @@ export interface RowSource {
   served: Record<string, number>;
   /** M3a A-11: a position's serve nonce; it leaves as its sha256. */
   nonceOf: (position: number) => string | undefined;
+  /** The session's voice attempts (M3b): the retakes among them have rows of their own. */
+  attempts: readonly VoiceAttempt[];
 }
 
 /**
@@ -36,8 +40,10 @@ export interface RowSource {
  * the k-th drawn item of a section (k from 0) sits at that section's first slot + k. The draw position of a pool item is 1 +
  * its index in that section's `draws[].itemVersionIds` (at most its draw count); that is what `session_items.position` stores
  * (R5-42), never `served[].position`. The jobs map an answer to an item only through `served[]`.
+ *
+ * A voice retake (M3b B-18, W0-20) is a second row at the same section and position, in no draw, which names what it replaces.
  */
-export const servedRows = ({ kv, pkg, served, nonceOf }: RowSource) => {
+export const servedRows = ({ kv, pkg, served, nonceOf, attempts }: RowSource) => {
   const at = Object.entries(served)
     .map(([key, ms]) => ({ position: Number(key), servedAt: iso(ms) }))
     .sort((a, b) => a.position - b.position);
@@ -56,23 +62,42 @@ export const servedRows = ({ kv, pkg, served, nonceOf }: RowSource) => {
       })),
       pools: null,
       signalCatalogVersion: pkg.signalCatalogVersion,
+      attempts: [],
     };
   }
   const header = readHeader(kv);
-  const rows = at.map(({ position, servedAt }) => {
+  const rows = at.flatMap(({ position, servedAt }) => {
     const slot = slotAt(kv, header, position);
     if (slot === undefined) throw new Error('session_draw_missing');
     const { drawn } = slot.content;
-    return {
+    const sectionId = slot.meta.section.id;
+    const first = {
       position,
       itemVersionId: drawn.itemVersionId,
       servedAt,
-      sectionId: slot.meta.section.id,
+      sectionId,
       ...(drawn.variantId === null ? {} : { itemVariantId: drawn.variantId }),
       ...(drawn.optionOrder === null ? {} : { optionOrder: [...drawn.optionOrder] }),
       drawSeedSha256: slot.draw.seedSha256,
       ...nonce(position),
     };
+    const retakes = attempts.flatMap((a) =>
+      a.position !== position || a.retakeOf === null
+        ? []
+        : [
+            {
+              position,
+              itemVersionId: a.itemVersionId,
+              servedAt: iso(a.servedAt),
+              sectionId,
+              nonceSha256: sha256HexSync(a.nonce),
+              attempt: 2 as const,
+              retakeOf: a.retakeOf.itemVersionId,
+              retakeReason: a.retakeOf.reason,
+            },
+          ],
+    );
+    return [first, ...retakes];
   });
   const pools = header.sections.filter((m) => m.section.draw !== null);
   const draws = pools.flatMap((m) => {
@@ -90,6 +115,7 @@ export const servedRows = ({ kv, pkg, served, nonceOf }: RowSource) => {
     served: rows,
     pools: { poolSectionIds: pools.map((m) => m.section.id), draws },
     signalCatalogVersion: header.signalCatalogVersion,
+    attempts,
   };
 };
 export type ServedRows = ReturnType<typeof servedRows>;
@@ -122,6 +148,17 @@ export const photoMirror = (source: Pick<EndedSource, 'photo'>) => ({
 const photoOf = (source: EndedSource) => ({
   ...photoMirror(source),
   photoSkippedReason: source.photo === null ? source.photoSkippedReason : null,
+});
+
+/** What a `suspend` or `tail` message adds (M3b SR2-3, W1-9). A v1 session's rows have no section, so they are left out. */
+export const endedSoFar = (
+  source: MirrorSource & Pick<EndedSource, 'photo'>,
+  rows: ServedRows,
+): Partial<SessionProgressMessage> => ({
+  ...(rows.pools === null
+    ? {}
+    : { served: rows.served, ...rows.pools, voice: mirrorOf(source, rows.attempts) }),
+  ...photoMirror(source),
 });
 
 /** The final mirror of a submitted or auto-submitted session. `chain`: absent for one finished before M3a (W1-13). */
@@ -162,6 +199,7 @@ export const finalMessage = (
     })),
     ...photoOf(source),
     ...extrasMirror(source.extras),
+    ...(source.extras === undefined ? {} : { voice: mirrorOf(source, rows.attempts) }),
     ...(source.withdrawnAfterEndAt === undefined
       ? {}
       : { withdrawnAfterEndAt: iso(source.withdrawnAfterEndAt) }),
@@ -195,4 +233,5 @@ export const withdrawnMessage = (
     },
     ...photoOf(source),
     ...extrasMirror(source.extras),
+    ...(source.extras === undefined ? {} : { voice: mirrorOf(source, rows.attempts) }),
   });

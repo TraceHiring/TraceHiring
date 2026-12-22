@@ -7,6 +7,7 @@ import {
   discardIdentityKeys,
   type CandidateErrorCode,
 } from '@trace/shared/contracts/candidate';
+import { VOICE_POLICY_V1 } from '@trace/shared/voice-policy';
 import { NO_STORE } from '@trace/workers-http';
 import type { Context, MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -24,6 +25,8 @@ export const PHOTO_BODY_LIMIT = 512_000;
 export const EVENTS_BODY_LIMIT = 64 * 1024;
 /** M3b B-6: the network check's upload, thrown away. */
 export const NETCHECK_LIMIT = 65_536;
+/** M3b B-19: one chunk of a voice answer. */
+export const VOICE_CHUNK_LIMIT = VOICE_POLICY_V1.chunkMaxBytes;
 
 /**
  * The extra fields of a 409 `out_of_order` body (`OutOfOrderBody`) or of a `stream_closed` one (`StreamClosedBody`;
@@ -141,7 +144,7 @@ export const candidateCors = (): MiddlewareHandler<EdgeEnv> =>
       return typeof allowed === 'string' && allowed !== '' && origin === allowed ? origin : null;
     },
     allowMethods: ['GET', 'POST', 'PUT', 'OPTIONS'],
-    allowHeaders: ['authorization', 'content-type', 'x-photo-sha256'],
+    allowHeaders: ['authorization', 'content-type', 'x-photo-sha256', 'x-chunk-sha256'],
     exposeHeaders: ['retry-after'],
     maxAge: 600,
     credentials: false,

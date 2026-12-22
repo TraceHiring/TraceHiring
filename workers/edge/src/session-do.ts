@@ -22,9 +22,16 @@ import {
   type StartResult,
   type StartWindowCheck,
   type SubmitResult,
+  type VoiceChunk,
+  type VoiceChunkResult,
   type WithdrawAfterEndResult,
   type WithdrawResult,
 } from './session-core.js';
+
+const evidenceOf = (env: Env): R2Bucket => {
+  if (env.EVIDENCE === undefined) throw new Error('evidence_unbound');
+  return env.EVIDENCE;
+};
 
 export class SessionDO extends DurableObject<Env> implements SessionApi {
   readonly #core: SessionCore;
@@ -64,10 +71,18 @@ export class SessionDO extends DurableObject<Env> implements SessionApi {
       },
       evidence: {
         put: async (key, body, contentType) => {
-          const bucket = env.EVIDENCE;
-          if (bucket === undefined) throw new Error('evidence_unbound');
-          await bucket.put(key, body, { httpMetadata: { contentType } });
+          await evidenceOf(env).put(key, body, { httpMetadata: { contentType } });
         },
+      },
+      voice: {
+        put: async (key, body, contentType) => {
+          await evidenceOf(env).put(key, body, { httpMetadata: { contentType } });
+        },
+        get: async (key) => {
+          const found = await evidenceOf(env).get(key);
+          return found === null ? null : new Uint8Array(await found.arrayBuffer());
+        },
+        delete: (keys) => evidenceOf(env).delete(keys),
       },
       mirror: queueTransport,
       progress: queueTransport,
@@ -116,6 +131,11 @@ export class SessionDO extends DurableObject<Env> implements SessionApi {
   /** M3a A-12: the set-once buffer key. */
   bufferKey(auth: SessionAuth, key: string): Promise<BufferKeyResult> {
     return this.#core.bufferKey(auth, key);
+  }
+
+  /** M3b B-19: one chunk of a voice answer; its bytes go to R2, never into this object's storage. */
+  voiceChunk(auth: SessionAuth, chunk: VoiceChunk): Promise<VoiceChunkResult> {
+    return this.#core.voiceChunk(auth, chunk);
   }
 
   /** M3b B-27, §3.6: the candidate's withdrawal, by where the test stands. */
