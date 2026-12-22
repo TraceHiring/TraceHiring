@@ -1,6 +1,6 @@
 // Synthetic fixtures for the real-database stage tests: one random org per file with a published test version
 // (MCQ section weight 1, written section weight 2, four items, item 4 never served), written on the operator path
-// as the pgTAP files do, and sessions brought to `started` through trace_api exactly as services/api does. The R2
+// as the pgTAP files do, and sessions brought to `started` through trace_api and trace_candidate as services/api does. The R2
 // side (final.json, events.ndjson, start photo, mirror.json) lives in an in-memory bucket. Synthetic data only:
 // generated labels, `@example.test` contacts, random ids.
 import { randomBytes } from 'node:crypto';
@@ -11,6 +11,7 @@ import type {
 } from '@trace/shared/contracts/candidate';
 import { MemoryEvidence, ndjson } from '../src/integrity/world.test-helpers.js';
 import { sha256Hex } from '../src/mirror/evidence.js';
+import { startAsCandidate } from './candidate.js';
 import { newId, type Harness } from './harness.js';
 
 export interface OrgFixture {
@@ -197,7 +198,6 @@ export const seedSession = async (
 ): Promise<SessionFixture> => {
   const v = f.versions.get(o.cutoff)!;
   const invitation = newId();
-  const session = newId();
   const consent = newId();
   await h.admin.unsafe(
     'insert into public.invitations (id, org_id, workspace_id, test_id, test_version_id, candidate_label, ' +
@@ -205,28 +205,15 @@ export const seedSession = async (
       "'Candidate 0', $6, $7, true, 'created', '2030-01-01 00:00:00+00')",
     [invitation, f.org, f.workspace, f.test, v.id, `c-${hex(5)}@example.test`, hex(32)],
   );
-  await h.stage('trace_api', f.org, async (tx) => {
-    await tx.query("update public.invitations set status = 'sent' where id = $1::uuid", [
-      invitation,
-    ]);
-    await tx.query(
-      "update public.invitations set status = 'otp_verified', adult_self_declared = true where id = $1::uuid",
-      [invitation],
-    );
-    await tx.query(
-      'insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id, ' +
-        "rendered_sha256, language, event) values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, $7, 'en', 'granted')",
-      [consent, f.org, invitation, v.id, v.ruleset, v.notice, hex(32)],
-    );
-    await tx.query('update public.invitations set session_id = $2::uuid where id = $1::uuid', [
-      invitation,
-      session,
-    ]);
-    if (o.stopAt === 'otp_verified') return;
-    await tx.query(
-      "update public.invitations set status = 'started', started_at = $2::timestamptz where id = $1::uuid",
-      [invitation, STARTED],
-    );
+  const session = await startAsCandidate(h, {
+    org: f.org,
+    invitation,
+    consent,
+    testVersion: v.id,
+    ruleset: v.ruleset,
+    notice: v.notice,
+    renderedSha256: hex(32),
+    startedAt: o.stopAt === 'otp_verified' ? null : STARTED,
   });
 
   const evidence = o.evidence ?? new MemoryEvidence();
