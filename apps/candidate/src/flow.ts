@@ -149,6 +149,8 @@ const afterResolve = (res: InviteResolveRes): Step => {
       return { name: 'unavailable', why: 'expired' };
     case 'revoked':
       return { name: 'unavailable', why: 'revoked' };
+    case 'withdrawn': // M3b: its status page comes with stream D6; nothing can withdraw before stream D1
+      return { name: 'unavailable', why: 'closed' };
     case 'blocked_age':
       return { name: 'blocked' };
   }
@@ -160,6 +162,7 @@ const afterLogin = (next: LobbyNext): Step => {
       return { name: 'age' };
     case 'consent':
       return { name: 'consent' };
+    case 'deviceCheck': // M3b: its own step comes with stream D7; no server sends it before
     case 'photo':
       return { name: 'photo' };
     case 'start':

@@ -194,7 +194,8 @@ describe('link, OTP and lobby steps', () => {
       renderedSha256: HEX,
     };
     expect(NoticeRes.parse(notice)).toEqual(notice);
-    expect(ok(NoticeRes, { ...notice, language: 'hi' })).toBe(false);
+    expect(ok(NoticeRes, { ...notice, language: 'hi' })).toBe(true); // M3b B-3
+    expect(ok(NoticeRes, { ...notice, language: 'ta' })).toBe(false);
     expect(ok(NoticeRes, { ...notice, renderedSha256: 'abc' })).toBe(false);
     expect(ok(ConsentReq, { noticeVersionId: id(9), renderedSha256: HEX, accepted: false })).toBe(
       false,
@@ -471,6 +472,7 @@ describe('CandidateError codes (§4.2)', () => {
     not_eligible: 403,
     step_required: 403,
     invalid_link: 404,
+    not_found: 404, // M3b §7.3
     link_expired: 410,
     link_revoked: 410,
     closed: 410,
@@ -485,6 +487,12 @@ describe('CandidateError codes (§4.2)', () => {
     // M3a §5: a session waiting for a reschedule, and a stream retired after an outage.
     suspended: 409,
     stream_closed: 409,
+    // M3b §6: withdrawal, the notice, voice answers, and a second declaration or decision.
+    withdrawn: 409,
+    notice_unavailable: 409,
+    retake_unavailable: 409,
+    upload_closed: 409,
+    conflict: 409,
     too_large: 413,
     bad_media: 415,
     otp_locked: 429,
@@ -1120,6 +1128,7 @@ const SCALAR_EXPORTS = [
   'LinkToken',
   'InvitationState',
   'SessionState',
+  'SessionStateV3', // M3b
   'PhotoSkippedReason',
   'LobbyNext',
   'CandidateErrorCode',
@@ -2563,7 +2572,8 @@ describe('M3a: SessionProgressMessage (§3.7)', () => {
       Candidate.SessionProgressMessage,
       /signals|text|answer|score|band|email|ip$|nonce|key|photo|agent/i,
     );
-    expect(hits).toEqual(['nonceMismatches']); // a count
+    // A count; M3b (SR2-3): the hash of a serve nonce, and where a recording's audio is stored.
+    expect(hits).toEqual(['nonceMismatches', 'nonceSha256', 'r2Key']);
   });
 });
 
