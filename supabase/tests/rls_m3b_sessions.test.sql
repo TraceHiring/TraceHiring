@@ -813,7 +813,7 @@ begin
 end
 $f$;
 grant execute on function pg_temp.v(text) to public;
-select plan(115);
+select plan(116);
 -- Fixtures: ta = a published version in org A (total_time_seconds 1800), tb in org B. s<n>, b1 = invitations started at
 -- 2026-10-14 10:00 UTC with a consent and a session id and no sessions row yet.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
@@ -966,6 +966,7 @@ select pg_temp.w('trace_integrity_worker', pg_temp.id('A'));
 select is(pg_temp.sw('A', 's1') || ' ' || pg_temp.sw('A', 's15') || ' ' || pg_temp.sw('A', 's4'), 'false true true', 'the integrity worker learns the same');
 select pg_temp.op();
 select is((select string_agg(r, ' ' order by r) from unnest(array['anon', 'authenticated', 'service_role', 'trace_admin_worker', 'trace_api', 'trace_authoring_worker', 'trace_candidate', 'trace_candidate_gateway', 'trace_integrity_worker', 'trace_messaging_worker', 'trace_quality_worker', 'trace_worker']) as r where has_function_privilege(r, 'private.session_withdrawn(uuid, uuid)', 'EXECUTE')), 'trace_integrity_worker trace_quality_worker', 'EXECUTE: the two scoring workers only');
+select is((select string_agg(r || ':' || (select string_agg(p.proname, ',' order by p.proname) from pg_catalog.pg_proc as p where p.pronamespace = 'private'::regnamespace and has_function_privilege(r, p.oid, 'EXECUTE')) || ':' || (select count(*) from pg_catalog.pg_class as c where c.relnamespace = 'private'::regnamespace and c.relkind in ('r', 'p', 'v', 'm', 'f') and (has_any_column_privilege(r, c.oid, 'SELECT, INSERT, UPDATE, REFERENCES') or has_table_privilege(r, c.oid, 'DELETE, TRUNCATE'))) || ':' || has_schema_privilege(r, 'private', 'CREATE'), ' ' order by r) from unnest(array['trace_integrity_worker', 'trace_quality_worker']) as r), 'trace_integrity_worker:job_org_id,session_withdrawn:0:false trace_quality_worker:job_org_id,session_withdrawn:0:false', 'USAGE on private opens two functions, no table and no CREATE');
 select is((select p.prosecdef::text || '|' || p.provolatile::text || '|' || array_to_string(p.proconfig, ',') || '|' || format_type(p.prorettype, null) from pg_catalog.pg_proc as p where p.oid = 'private.session_withdrawn(uuid, uuid)'::regprocedure), 'true|s|search_path=""|boolean', 'DEFINER, stable, search_path pinned, a boolean and nothing else');
 
 -- ===== The database refuses a grader run, a score and a band under a lock on the invitation (W0-24) =====

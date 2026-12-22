@@ -2229,6 +2229,9 @@ begin
 end
 $$;
 revoke execute on function private.session_withdrawn(uuid, uuid) from public, anon, authenticated, service_role;
+-- As every other worker role: without USAGE a role cannot name the function (policies resolve job_org_id without it). It
+-- opens nothing else: these two functions are all either role may execute in the schema, and neither reads a table there.
+grant usage on schema private to trace_quality_worker, trace_integrity_worker;
 grant execute on function private.session_withdrawn(uuid, uuid) to trace_quality_worker, trace_integrity_worker;
 
 -- The same question for the three guards below, under a lock: a withdrawal that commits at the same moment is either seen
