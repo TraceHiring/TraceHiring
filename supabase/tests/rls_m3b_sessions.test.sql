@@ -813,7 +813,7 @@ begin
 end
 $f$;
 grant execute on function pg_temp.v(text) to public;
-select plan(116);
+select plan(125);
 -- Fixtures: ta = a published version in org A (total_time_seconds 1800), tb in org B. s<n>, b1 = invitations started at
 -- 2026-10-14 10:00 UTC with a consent and a session id and no sessions row yet.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
@@ -984,6 +984,19 @@ select is((select string_agg(p.proname, ' ' order by p.proname) from pg_catalog.
 select ok((select p.prosrc ~ 'from public\.invitations as i[^;]*for share;.*return .*withdrawal_requests' and p.provolatile = 'v' from pg_catalog.pg_proc as p where p.oid = 'private.withdrawn_under_lock(uuid, uuid)'::regprocedure), 'the helper locks the invitation FOR SHARE first and reads the request in a later statement (a new snapshot)');
 select is((select count(*)::int from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_candidate', 'trace_worker', 'trace_quality_worker', 'trace_integrity_worker', 'trace_messaging_worker']) as r, unnest(array['private.withdrawn_under_lock(uuid, uuid)', 'private.grader_runs_guard()']) as f where has_function_privilege(r, f, 'EXECUTE')), 0, 'EXECUTE: no role calls either');
 select is((select t.tgenabled::text from pg_catalog.pg_trigger as t where t.tgrelid = 'quality.grader_runs'::regclass and t.tgname = 'grader_runs_guard'), 'A', 'grader_runs_guard is ENABLE ALWAYS');
+
+-- ===== The final mirror of a candidate who withdrew first (W0-24): its files must be findable for deletion =====
+select is(string_agg(pg_temp.inv_withdrawn(k), ' '), 'OK 1 OK 1 OK 1 OK 1 OK 1', 'fixture: five withdrawn invitations') from unnest(array['s16', 's17', 's18', 's19', 's20']) as k;
+select is(string_agg(pg_temp.wreq(k, 'after_end'), ' '), 'OK 1 OK 1 OK 1 OK 1', 'fixture: four of them with their request, s20 without') from unnest(array['s16', 's17', 's18', 's19']) as k;
+select is(pg_temp.sins('s16', '{"state": "submitted", "submit_kind": "candidate", "submitted_at": "2026-10-14 10:20:00+00"}'), 'OK 1', 'I: a submitted row is accepted');
+select is(pg_temp.sins('s17', '{"state": "auto_submitted", "submit_kind": "deadline", "submitted_at": "2026-10-14 10:31:00+00"}'), 'OK 1', 'I: so is an auto-submitted one');
+select is(pg_temp.sins('s18', '{"state": "suspended_awaiting_reschedule", "suspended_at": "2026-10-14 10:20:00+00"}'), 'OK 1', 'I: and a suspended one');
+select is(pg_temp.sins('s19'), '42501 TRACE_GUARD: a withdrawn invitation takes no other session', 'I: in_progress stays refused, request or not');
+select matches(pg_temp.sins('s19', '{"state": null}'), '^(23502|42501 TRACE_GUARD)', 'I: so does no state at all');
+select is((select count(*)::int from unnest(array['{"state": "submitted", "submit_kind": "candidate", "submitted_at": "2026-10-14 10:20:00+00"}', '{"state": "auto_submitted", "submit_kind": "deadline", "submitted_at": "2026-10-14 10:31:00+00"}', '{"state": "suspended_awaiting_reschedule", "suspended_at": "2026-10-14 10:20:00+00"}']::jsonb[]) as e where pg_temp.sins('s20', e) <> '42501 TRACE_GUARD: a withdrawn invitation takes no other session'), 0, 'I: without a request every state but withdrawn stays refused');
+select pg_temp.w('trace_quality_worker', pg_temp.id('A'));
+select is(pg_temp.try((select replace(q, pg_temp.id('s1_sid')::text, pg_temp.id('s16_sid')::text) from scq where k = 's1')), '42501 TRACE_GUARD: a withdrawn candidate is not scored', 'and such a row is still never scored');
+select pg_temp.op();
 
 -- ===== Who reads and writes the new columns (§5.4, DB-21) =====
 create temp table rdq as select 'select withdrawn_at, extra_time_seconds, accommodation_applied, device_policy, device_tier, input_method, monitoring_level, report_release_due_at from public.sessions where test_id = ' || quote_literal(pg_temp.id('ta_test')) as q, (select count(*) from public.sessions where test_id = pg_temp.id('ta_test')) as n;
