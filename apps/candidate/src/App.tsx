@@ -35,6 +35,7 @@ import { createSessionBuffers } from './session-buffers';
 import { SESSION_DEPS, type SessionDeps } from './session-deps';
 import { clearSession, loadSession, saveSession, updateSession } from './session-store';
 import { AgeStep } from './steps/AgeStep';
+import { proofFromConsent, proofFromLobby, type ConsentProof } from './media/consent';
 import { ConsentStep } from './steps/ConsentStep';
 import { BlockedStep, ErrorStep, ResolvingStep, UnavailableStep } from './steps/Message';
 import { OtpStep } from './steps/OtpStep';
@@ -133,6 +134,8 @@ function Flow({
     () => (api === null ? null : createSessionBuffers(deps.openBuffer, api)),
     [api, deps],
   );
+  /** Made from the server's answers only (M3b B-22): without it no screen can open the camera. */
+  const [consent, setConsent] = useState<ConsentProof | null>(null);
   const started = useRef(false);
   const alive = useRef(false);
   /** A kickoff is under way: two at once would attach twice, and the streams would supersede each other. */
@@ -406,7 +409,10 @@ function Flow({
             linkToken={boot.linkToken}
             title={step.title}
             durationMinutes={step.durationMinutes}
-            onVerified={(token, next) => dispatch({ type: 'lobby', lobbyToken: token, next })}
+            onVerified={(token, next) => {
+              setConsent(proofFromLobby(next));
+              dispatch({ type: 'lobby', lobbyToken: token, next });
+            }}
             onBlocked={toBlocked}
             onUnavailable={toUnavailable}
             schedule={schedule}
@@ -453,16 +459,21 @@ function Flow({
           <ConsentStep
             api={api}
             lobbyToken={lobbyToken}
-            onConsented={() => dispatch({ type: 'consented' })}
+            onConsented={(recorded) => {
+              setConsent(proofFromConsent(recorded));
+              dispatch({ type: 'consented' });
+            }}
             onStepError={toStepError}
           />
         );
       case 'photo':
+        if (consent === null) return <ErrorStep why="step" onRetry={null} />;
         return (
           <Suspense fallback={<p className={ui.text}>{COPY.loading}</p>}>
             <PhotoStep
               api={api}
               lobbyToken={lobbyToken}
+              consent={consent}
               onDone={(photo) => dispatch({ type: 'photo', photo })}
               onStepError={toStepError}
             />

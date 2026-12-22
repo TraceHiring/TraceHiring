@@ -2,9 +2,11 @@
 // AT-D30 (CLAUDE.md rules 8 and 9, specs/d1-demo-slice.md §4.7, m0-foundations §1, §9.2, build-notes Q17).
 // Raw-source guards read this app's own production sources as text, so a forbidden name fails here even if a build
 // would tree-shake it:
-//   (1) `getUserMedia` / `mediaDevices` appear only in src/photo/camera.ts (the one camera module);
-//   (2) its one call asks for `audio: false`, and `audio: true` appears nowhere;
-//   no screen capture, device listing, recorder, ImageCapture or HTML Media Capture (`capture=`) anywhere;
+//   (1) `getUserMedia`, `mediaDevices`, `navigator.permissions` and the device listing appear only in
+//       src/media/permissions.ts (M3b B-22: the one gate), and only App.tsx makes a consent proof for it;
+//   (2) its camera call asks for `audio: false`, its microphone call for `video: false`, and `audio: true` appears
+//       nowhere; the microphone has no caller yet (streams D7);
+//   no screen capture, recorder, ImageCapture or HTML Media Capture (`capture=`) anywhere;
 //   no error reporter, Sentry or analytics; `fetch(` only in src/api.ts;
 //   imports: React, local files under src/, the logger, the token stylesheet, and the candidate contracts as a
 //   top-level `import type` only (a runtime import would pull zod into the bundle, spec D3).
@@ -61,21 +63,23 @@ const all = import.meta.glob('./**/*.{ts,tsx}', {
 /** Production sources: everything under src/ except tests and their helpers (which name what is forbidden). */
 const sources = Object.entries(all).filter(([file]) => !/\.test(?:-helpers)?\.tsx?$/.test(file));
 
-/** The one module that may touch the camera (§4.7 item 1). */
-const CAMERA_MODULE = './photo/camera.ts';
+/** The one module that may touch the camera and the microphone (§4.7 item 1; M3b B-22). */
+const MEDIA_GATE = './media/permissions.ts';
+/** The one module that makes a consent proof. It is in the first load, so it names no device. */
+const CONSENT = './media/consent.ts';
 
 /** The one module that may touch IndexedDB (M3a A-12, W2-2). */
 const BUFFER_STORE = './buffer/store.ts';
 
-/** Camera access names: allowed only in CAMERA_MODULE. */
-const CAMERA_ACCESS = /getUserMedia|mediaDevices/;
+/** Device access names: allowed only in MEDIA_GATE. */
+const CAMERA_ACCESS = /getUserMedia|mediaDevices|enumerateDevices|navigator\s*\.\s*permissions/;
 
 /**
- * Media capture that is banned everywhere (rule 8): screen capture, device listing, recording, ImageCapture, and
+ * Media capture that is banned everywhere (rule 8): screen capture, recording, ImageCapture, and
  * HTML Media Capture (`capture=` / `capture:` on an input or prop, which opens the camera or recorder).
  */
 const MEDIA_CAPTURE =
-  /getDisplayMedia|enumerateDevices|MediaRecorder|ImageCapture|\bcapture\s*[=:]|['"]capture['"]\s*[,:]/i;
+  /getDisplayMedia|MediaRecorder|ImageCapture|\bcapture\s*[=:]|['"]capture['"]\s*[,:]/i;
 
 /** Asking for the microphone. */
 const AUDIO_TRUE = /\baudio\s*:\s*(?:true|!0|1\b)/;
@@ -139,23 +143,33 @@ describe('candidate sources', () => {
     expect(files.some((f) => f.endsWith('.test.ts') || f.endsWith('.test-helpers.ts'))).toBe(false);
   });
 
-  it('(1) name getUserMedia and mediaDevices only in src/photo/camera.ts', () => {
-    expect(where(CAMERA_ACCESS).filter((f) => f !== CAMERA_MODULE)).toEqual([]);
+  it('(1) name the camera, the microphone, permissions and devices only in src/media/permissions.ts', () => {
+    expect(where(CAMERA_ACCESS)).toEqual([MEDIA_GATE]);
   });
 
-  it('(2) ask for the camera exactly once, with audio: false, and never for audio', () => {
-    // SR-9: the camera module must exist; the check cannot pass on a missing file.
-    const camera = all[CAMERA_MODULE] ?? '';
-    expect(all[CAMERA_MODULE]).toBeDefined();
-    const calls = [...camera.matchAll(/getUserMedia\s*\(/g)];
-    expect(calls).toHaveLength(1);
-    const call = /getUserMedia\s*\(\s*\{([\s\S]*?)\}\s*\)/.exec(camera)?.[1] ?? '';
-    expect(call).toMatch(/\baudio\s*:\s*false\b/);
-    expect(call).toMatch(/\bvideo\s*:/);
+  it('(1) make a consent proof only in App.tsx, from the consent answer and the lobby answer (B-22)', () => {
+    const makers = /proofFrom(?:Consent|Lobby|Session)\b/;
+    expect(where(makers).sort()).toEqual(['./App.tsx', CONSENT]);
+    const calls = [...(all['./App.tsx'] ?? '').matchAll(/proofFrom\w+\([^)]*\)/g)].map((m) => m[0]);
+    expect(calls).toEqual(['proofFromLobby(next)', 'proofFromConsent(recorded)']);
+    // A cast is the only other way to get the type; the module would refuse the value anyway.
+    expect(where(/as\s+(?:unknown\s+as\s+)?ConsentProof/)).toEqual([CONSENT]);
+  });
+
+  it('(2) ask for the camera without sound and the microphone without a picture, once each', () => {
+    // SR-9: the module must exist; the check cannot pass on a missing file.
+    const gate = all[MEDIA_GATE] ?? '';
+    expect(all[MEDIA_GATE]).toBeDefined();
+    expect([...gate.matchAll(/getUserMedia\s*\(/g)]).toHaveLength(1);
+    const asked = [...gate.matchAll(/\brequest\(proof, \{([\s\S]*?)\}\)/g)].map((m) => m[1] ?? '');
+    expect(asked).toHaveLength(2);
+    expect(asked[0]).toMatch(/\bvideo\s*:\s*\{[\s\S]*\baudio\s*:\s*false\b/);
+    expect(asked[1]).toMatch(/\baudio\s*:\s*\{[\s\S]*\bvideo\s*:\s*false\b/);
     expect(where(AUDIO_TRUE)).toEqual([]);
+    expect(where(/openMicrophone/)).toEqual([MEDIA_GATE]); // no caller before the voice screens (D7)
   });
 
-  it('never capture the screen, list devices, record, or use HTML Media Capture (rule 8)', () => {
+  it('never capture the screen, record, or use HTML Media Capture (rule 8)', () => {
     expect(where(MEDIA_CAPTURE)).toEqual([]);
   });
 
@@ -295,6 +309,8 @@ describe('guard patterns (negative controls)', () => {
     for (const bad of [
       'navigator.mediaDevices.getUserMedia({ video: true })',
       'const md = navigator.mediaDevices;',
+      'await md.enumerateDevices()',
+      'navigator.permissions.query({ name })',
     ])
       expect(CAMERA_ACCESS.test(bad), bad).toBe(true);
   });
@@ -303,7 +319,6 @@ describe('guard patterns (negative controls)', () => {
     for (const bad of [
       'await navigator.mediaDevices.getDisplayMedia()',
       'new MediaRecorder(stream)',
-      'navigator.mediaDevices.enumerateDevices()',
       'new ImageCapture(track)',
       '<input type="file" accept="video/*" capture="user">',
       '<input capture = environment>',

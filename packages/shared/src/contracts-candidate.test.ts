@@ -472,7 +472,6 @@ describe('CandidateError codes (§4.2)', () => {
     not_eligible: 403,
     step_required: 403,
     invalid_link: 404,
-    not_found: 404, // M3b §7.3
     link_expired: 410,
     link_revoked: 410,
     closed: 410,

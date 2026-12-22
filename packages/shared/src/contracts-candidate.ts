@@ -562,7 +562,6 @@ export const CANDIDATE_ERROR_STATUS = {
   not_eligible: 403,
   step_required: 403,
   invalid_link: 404,
-  not_found: 404, // M3b: a voice chunk for a position that has no served voice item
   link_expired: 410,
   link_revoked: 410,
   closed: 410,

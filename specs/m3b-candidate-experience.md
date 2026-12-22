@@ -251,6 +251,8 @@ Lead decisions that follow (AUTOPILOT §4): an undecided request ends as `expire
 | W0-13 (B-15, B-17) | A voice section is forward-only and draws fewer items than its pool holds. Its items count twice towards the 100 served items, because each may be retaken once and a mirror message holds 100 rows |
 | W0-14 (§3.6 `lobby`, SR3-6) | **A withdrawal the database could not take at once outlives its token.** The InviteOtpDO repeats the pending `consentWithdraw` from its alarm, but a lobby or portal token lives 30 minutes, so an outage of an hour would lose the candidate's withdrawal. api therefore accepts, for `consentWithdraw` only, a correctly signed token up to 7 days past its `exp`; every other check stays. The edge route itself still wants a live token, so only the object's own retry uses this. The token is kept in the object until the commit and then deleted |
 | W0-15 (§13.3) | The lobby record's shape and methods are fixed in `workers/edge/src/lobby-record.ts` (D1 builds, D4 reads), the voice sink in `apps/candidate/src/voice/sink.ts` (D7 builds) |
+| W0-18 (B-22) | The gate is two files: `media/consent.ts` makes and checks the `ConsentProof` and is in the first load; `media/permissions.ts` is the only file that names a device and stays in the lazy chunks of the screens that need it, as the built-output guard has asked since D1. Only `App.tsx` calls the three `proofFrom…` makers |
+| W0-17 (§7.3) | A voice chunk for a position with no served voice item answers 409 `conflict`, not 404 `not_found`: the edge already answers `not_found` for an unknown route, and the app tells the two apart |
 | W0-16 (B-18) | A retake prefers a question of the failed one's skill and difficulty, so it is as hard as what it replaces; any other unserved one when there is none. Another version of a used item counts as used |
 
 ## 2. Users and permissions
@@ -467,6 +469,15 @@ Recruiter api (rev 2): `GET /v1/orgs/:orgId/workspaces/:workspaceId/extra-time-r
 | DC-M3b-5 | Devanagari font subset size (WOFF2, regular + semibold, Hindi + Latin punctuation) | ≤ 120 KB total, outside the JS budget | drop semibold; system Devanagari fallback |
 | DC-M3b-6 | `drawReplacement` on the largest seeded voice pool | deterministic and never repeats an item or variant | — |
 | DC-M3b-7 | `alter type … add value` alone in M3b-0 and used in M3b-a, on a scratch `supabase db reset` (run only when the local stack is free) | reset green | split further |
+
+**Results (Wave 0, 2026-12-22; Playwright 1.63 Chromium on Windows; `docs/progress/m3b-wave0-drafts/dc/run.mjs`)**
+| # | Result |
+| --- | --- |
+| DC-M3b-1 | **Pass.** `Network.emulateNetworkConditions` still works and covers `fetch` bodies: 1 MiB took 16.4 s at 64,000 B/s. No proxy is needed. To repeat against the local edge with the E2E |
+| DC-M3b-2 | **Pass.** Chunks at 5.0, 10.1 and 12.5 s (19, 21 and 10 KB at a 32 kbps hint), WebM signature `1A 45 DF A3`, the concatenation decodes, `energy-v1` finds the onset 17 ms from the first loud sample. The fake microphone plays from `getUserMedia` on, about 0.3 s before the recorder starts: a fixture's onset is never its place in the file |
+| DC-M3b-4 | Waits for `e2e/**` (M3a BUILD 4) |
+| DC-M3b-5 | **Pass with a tighter subset.** The published subset is 157 KB for two weights; without hinting and the Vedic blocks it is 103 KB, with the same word widths (ADR-035) |
+| DC-M3b-6 | **Pass.** `packages/item-delivery/src/draw-replacement.test.ts`: property test over pools of 2 to 60 items, no repeat of an item, a version or a pick |
 
 ## 11. Security and privacy notes for reviewers
 - **Rule 8 network allow-list after M3b:** an E2E network log (AT-M3b-25) records every request body of a full run with camera and mic on; only `PUT /v1/lobby/photo` (JPEG) and `PUT /v1/session/voice/...` (audio, only for attempts whose `voice.start` was acknowledged, within B-19's bounds; uploads may continue after the manifest, offline catch-up and the settle window included) carry media; the device check, practice and every screen outside a voice recording send none; `netcheck` sends zeros only.

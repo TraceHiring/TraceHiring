@@ -75,7 +75,6 @@ export const ERROR_STATUS: Record<CandidateErrorCode, number> = {
   not_eligible: 403,
   step_required: 403,
   invalid_link: 404,
-  not_found: 404,
   link_expired: 410,
   link_revoked: 410,
   closed: 410,
@@ -289,7 +288,7 @@ export const isPortalRescheduleRes = (v: unknown): v is PortalRescheduleRes =>
 export const isNoticeRes = (v: unknown): v is NoticeRes =>
   isObj(v) &&
   isUuid(v['noticeVersionId']) &&
-  v['language'] === 'en' &&
+  (v['language'] === 'en' || v['language'] === 'hi') &&
   isText(v['bodyText'], 20000) &&
   isSha(v['renderedSha256']);
 
