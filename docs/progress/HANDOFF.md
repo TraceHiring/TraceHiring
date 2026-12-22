@@ -1,65 +1,87 @@
-# HANDOFF — 2026-12-13 00:10 IST (M3a BUILD 1 = Wave 0 DONE; `m3a/integration` = `1651d18`, CI green on #20)
-Reason for stopping: phase done (BUILD 1). Max plan, low share of the 5-hour window. The dated cross-spawn task below
-is due 04:39–05:30 IST today; the lead session stays open to do it (see "Dated tasks").
+# HANDOFF — 2026-12-22 15:03 IST (M3a BUILD 2 = Wave 1 DONE; `m3a/integration` = `3701a3d`, CI on #20: green)
+Reason for stopping: phase done (BUILD 2). Max plan, about 15% of the 5-hour window used.
 
 ## Where we are (verified this chat)
-- **`m3a/integration` = `1651d18` (pushed)**: fast-forward of staging `m3a/w0-merge` `167fb13` (four Wave 0 streams +
-  lead commits; spec §1.8 and the 2026-12-12 11:35 LOG row) plus `1651d18` docs(specs): DC-M3a-5 result.
-- `m3a/w0-merge` = `167fb13` (unchanged, pushed). Stream tips unchanged: contracts `468dbca`, db `4a8b36b`, wiring
-  `5e53372`, chaos `bfedcba`.
-- **Full serial `pnpm verify` on `167fb13`: exit 0** (22:11:53–22:31:46 IST 2026-12-12, PC kept awake): typecheck, lint,
-  unit (scripts 3,247 passed / 2 skipped, api 980, jobs 844, edge 599, ...), test:rls OK (72 files; catalog 172 = floor
-  172; rls 5328 = floor 5328; db-types current; jobs real-database tests AT-D16 passed), build. The earlier AT-D16 red
-  (2 of 88) was the sleep: no code change was needed.
-- **Draft CI PR TraceHiring/TraceHiring#20** (`m3a/integration` → `main`, never merge). Linux CI green on `167fb13`
-  (run 49002896715) and on `1651d18` (run 49010103419): static, rls, security, migrations pass; e2e jobs skip by design.
-- **DC-M3a-5 local half: PASS for the infrastructure** (spec §10, `1651d18`): `node scripts/e2e-local.mjs
-  --pg-fault-proxy` with two throwaway probe specs (kept outside the repo): `OK in 3174 s`, Playwright 51.0 min.
-  Offline 20 min → page served again 163 ms after online; 30 min proxy cut of the api `trace_api` login → 60 × 503
-  `unavailable` (≤ 334 ms), recovery 113 ms after `/pass`. Findings for BUILD 4 in spec §10 (PostgREST org routes are
-  not behind the proxy; jobs side unmeasured; Linux measured by CI once the specs exist).
-- Day-one checks: DC-M3a-1 PASS, -3 Free too small (F-M3a-3), -4 cheap, -5 local PASS, -6 local works; -2 and the
-  staging halves need staging (F-M3a-4).
+- **`m3a/integration` = `m3a/w1-merge` = `3701a3d` (pushed).** Merged in order: C3 `513783e`, C1 `a750611`, C2 `4adc136`,
+  C5 `aa20ea5`, with the lead edits owed at the merges.
+- **Full serial `pnpm verify` on `3701a3d`: exit 0** (7 min): scripts 3,260 passed / 2 skipped (the same 2 as before), api 1,046,
+  jobs 1,001, edge 739, shared 2,656, recruiter 1,303, candidate 360; test:rls OK (72 files; catalog 172 = floor 172; rls
+  5,362 = floor 5,362; db-types current); jobs real-database tests 104 passed; build OK.
+- Linux CI on TraceHiring/TraceHiring#20 (draft, never merge) for `3701a3d`: run 51017927517, green.
+- **Overdue dependency fixes done:** `m1/integration` (`5a1bff4`, `fbe711d`), `m2/integration` `ad66a37`, merged into m3a
+  (`714c0e3`): cross-spawn 7.1.1, minimatch 11.0.10, and two new advisories fixed on the way (vite 8.3.8, semver 6.3.2 and
+  7.8.6). The four expired ignores are gone; only the braces one stays. CI green on #14, #16 and #20 with them.
+- Stream tips (pushed): C1 `4b0ca83`, C2 `5cc0795`, C3 `9f2d0dc`, C5 `0e7b4f8`. `m3b/spec` `f9f5b6f`, `d1/integration`
+  `2055494`, `trace/main` `da5380d`: untouched.
 
 ## Done this session (verified)
-- Verify-first: refs matched (w0-merge 167fb13, integration 4183d15); Docker was down → `docker desktop start`;
-  `verify:fast` exit 0 (648 s).
-- Full verify green (above) → `git merge --ff-only m3a/w0-merge` on `m3a/integration`, pushed.
-- DC-M3a-5 smoke (1-minute probes; the first attempt's probes were wrong: a cross-origin fetch and a PostgREST route),
-  then the 20/30-minute run; result in spec §10, commit `1651d18`, pushed; CI green.
-- Push note: a plain `git push` hung on Git Credential Manager; pushes use the documented one-command gh login
-  (`git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push …`, build-notes "Push auth").
-- This handoff was committed on a detached HEAD at `trace/m1/integration` and pushed as `HEAD:m1/integration`
-  (the session's worktree may not write into the `m1-integration` worktree): that worktree's local branch is behind
-  `trace/m1/integration` but clean; `git merge --ff-only trace/m1/integration` there brings it up to date.
+- C1 fix round (13 commits, `0e2ca4f`..`d30cee6`): every Medium and Low. Fresh Opus re-review: PASS WITH FINDINGS (2 Low); N-1
+  fixed test-first in `4b0ca83`, N-2 accepted and recorded (W1-19).
+- C3 and C2 confirming re-reviews: PASS WITH FINDINGS; C2's test gaps fixed (`6ed69a5`, `5cc0795`) before its merge.
+- Gateway SQL on real Postgres as `trace_candidate` (`3e8f12a`, `07331e3`): 37 new pgTAP cases, a snapshot and two drift tests;
+  database-reviewer PASS WITH FINDINGS, all fixed.
+- Spec rulings W1-10 to W1-19 (`specs/m3a-session-authority.md` §1.8, on `m3a/integration`).
+- BUILD 3 pre-flight for C4 saved: `docs/progress/m3a-wave2-preflight.md` (on `m3a/integration`).
+
+## In flight
+- Nothing: no agent or writer is running, every worktree used is clean.
 
 ## Next step (in order)
-1. **Dated task (lead), if not already done (check `git log trace/m1/integration -- pnpm-workspace.yaml`):** from
-   04:39 IST 2026-12-13 add the override `cross-spawn: 7.1.1` and delete the three cross-spawn ignores
-   (GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f) with their comments in `pnpm-workspace.yaml`
-   (`auditConfig.ignoreGhsas`) and `osv-scanner.toml`, on `m1/integration` and `m2/integration`, then merge
-   `m2/integration` into `m3a/integration`; CI green on #14, #16, #20. The ignores expire 05:30 IST; CI is red after.
-2. **M3a BUILD 2 = Wave 1** in a fresh chat: lead part from `docs/progress/m3a-wave1-preflight.md` first, then writers
-   C1–C4 per spec §13.3 (C1 must not ship without C3; `docs/progress/m3a-wave1-notes.md`).
+1. **M3a BUILD 3 = Wave 2** in a fresh chat: the prompt at the end of this file. C5 is already merged, so Wave 2 is the
+   sweep-marks migration (W1-14), the lead items of the pre-flight and C4 (candidate app).
+2. Then M3a BUILD 4 (E2E and chaos), REVIEW, FIX, CLOSE.
+3. **M3b:** its spec is ready for the founder's approval. Read `docs/progress/HANDOFF-M3B.md` on `m3b/spec`. M3b BUILD starts
+   only when M3a is code-complete (BUILD 4 merged).
 
-## Decisions made this session
-- DC-M3a-5 probes stay throwaway (BUILD 4 owns AT-M3a-01/13); recorded in spec §10.
+## Open items with owners
+- The close-out table at the end of `docs/progress/m3a-wave1-review-findings.md` (on `m3a/integration`): sweep memory (Medium,
+  BUILD 3, before any staging or real drive), `consents_guard` lock, `reason` log field, the runbook line for W1-19, and what was
+  not checked (the lazy upgrade on a real SQLite object, two concurrent consents, postgres.js and Hyperdrive).
 
-## Open questions for the founder
-- None new. F-M3a-1..6 defaults stand; Workers Paid not enabled.
+## Open questions for the founder (none blocks BUILD 3)
+- F-M3b-1 to F-M3b-12: new open rows in `FOUNDER-QUEUE.md`, each with its default.
+- F-M3a-1 to F-M3a-6: defaults stand (M3a spec); Workers Paid not enabled.
 
-## Dated tasks (lead; m1/integration and m2/integration, then into m3a/integration)
-- **From 04:39 IST 2026-12-13 (before 05:30):** cross-spawn 7.1.1 override, delete the cross-spawn ignores (Next step 1).
-- **On/after 2026-12-14:** `minimatch@^11` → 11.0.10 in `pnpm-workspace.yaml`, delete GHSA-3924-r96c-gp9w in
-  `osv-scanner.toml` (ignore expires 2026-12-15 00:00 UTC).
+## Paused: D1
+- D1 is paused, not closed; its Next step is on `d1/integration` (`docs/progress/HANDOFF.md` there). No commits to
+  `d1/integration` or `main`.
 
 ## Gotchas
-- The chaos specs must drive the Workers' own logins (candidate gateway, link, jobs mirror): org reads through
-  Supabase PostgREST bypass the proxy, and the runner then reports `no Worker connected through the Postgres fault proxy`.
-- `verify` is ~20 min; the Stop hook runs `verify:fast` (~11 min) at each turn end in the lead worktree.
-- Agents write only in the worktree the lead was in at launch (EnterWorktree, launch, ExitWorktree keep).
-- C1 must not ship without C3 (progress mirrors; `insertSession` `on conflict do nothing`): see wave1 notes.
+- Pushes: a plain `git push` hangs on Git Credential Manager. Use
+  `git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push trace <branches>`.
+- commitlint runs on every commit and merge: header and body lines at most 100 characters.
+- One pgTAP file runs alone in under a second through `docker exec -i supabase_db_trace psql` (steps in
+  `HANDOFF-M3A-B2.md` on `m3a/integration`). The PC has about 2 GB of free RAM: nothing heavy side by side.
+- Worktrees: `m3a-build2-lead-f70a2b` = `m3a/w1-merge`, `trace-m3a-build2-wave1-2db9bc` = `m3a/integration`, `m2-integration` =
+  `m2/integration`, `m1-integration` = `m1/integration`. Git commands work only in the worktree the session is in.
+- No staging deploy between the waves: the app and the edge must ship together (pre-flight G5).
 
 ## Verify first
-`git fetch trace` · `git rev-parse --short trace/m3a/integration` (`1651d18`, or a later dated-task merge) · `git status`
-· `docker ps` (start with `docker desktop start` if down) · `pnpm -s verify:fast` · CI on #20.
+`git fetch trace` · `git rev-parse --short trace/m3a/integration` (`3701a3d`) · `git status` · `docker ps` · CI on #14, #16, #20 ·
+`pnpm audit` · `pnpm -s verify:fast`
+
+## Prompt for the next chat (M3a BUILD 3)
+```
+Resume the Trace autopilot as the M3a lead. Task: M3a BUILD 3 (Wave 2 = C4, the candidate app), and nothing beyond it. C5 is already merged. Work with multiple agents at the same time where the files do not overlap.
+
+READ FIRST: CLAUDE.md, docs/AUTOPILOT.md, then with `git show`: trace/m1/integration:docs/progress/HANDOFF.md (main handoff); trace/m3a/integration:docs/progress/m3a-wave2-preflight.md (the C4 pre-flight: lead items L1-L10, gaps G1-G5, risks); the close-out table at the end of trace/m3a/integration:docs/progress/m3a-wave1-review-findings.md; trace/m3a/integration:specs/m3a-session-authority.md sections 1.8 (W1-1 to W1-19), 3, 5, 7, 13.3, 13.4, 14.
+
+VERIFY FIRST, report in 5 lines: trace tips as in HANDOFF "Where we are", CI on PRs 14, 16 and 20 of TraceHiring/TraceHiring, clean worktrees, Docker up (`docker desktop start` if down), local database at migration 20261211020000. The repo wins over any handoff; if a tip differs, find out why before changing anything. Keep the PC awake.
+
+STEP 1, lead, on a new staging branch m3a/w2-merge cut from m3a/integration:
+(a) Tests first: the sweep-memory migration of ruling W1-14 (private.sweep_marks, sweep_mark, sweep_pending) with the consents_guard FOR UPDATE change, pgTAP, db types, the workers/jobs sweep change, and the `reason` log field in queue/consumer.ts. Database-reviewer (Opus) and security-reviewer check it.
+(b) The lead items C4 needs before it starts: L1 (IndexedDB in unit tests, two-week release-age rule), L2 and L3 (the two guard rulings, recorded in spec 1.8 so they are not read as weakened tests), L6, L9, L10 and the open rulings in pre-flight sections 5 and 6.
+(c) Re-check the pre-flight against the merged C1 code: it was written before C1's fix round. New since then: a suspended session can answer a carry with 409 stream_closed; the app must drop that stream's buffer, not attach and carry again.
+
+STEP 2: one Opus writer for C4 (apps/candidate/src/** except photo/**, spec 7 and 13.3) in its own worktree from m3a/w2-merge, tests first, one commit per item, with a self-contained brief. L4, L5, L7 and L8 (`n` and `nonce` required, edge `undefined` branch removed, fixtures, e2e types) land as one lead commit together with the C4 merge, so no commit has a required `n` and an app that omits it.
+
+STEP 3: Opus first reviews of C4 (spec and security), fixes tests first, one fresh confirming re-review. Then merge, the affected package tests, jobs database tests, test:rls with raised floors, local e2e (scripts/e2e-local.mjs), one full serial pnpm verify, fast-forward m3a/integration, push, CI green on PR 20.
+
+DONE WHEN: C4 and the sweep migration are merged, every finding is fixed or recorded with an owner, full verify and Linux CI are green, and m3a/integration equals m3a/w2-merge. Do not start BUILD 4.
+
+AGENT RULES: at most 4 writers and 6 reviewers at once. If two agents need the same file, the lead edits it. An agent writes only in the worktree the lead was in at launch: EnterWorktree there, launch a fresh agent, then return. Give each agent exact files, spec rows and what done looks like. Check its diff and re-run its tests before believing its report. Only the lead runs supabase, db reset, test:rls, gen types and pnpm verify. Nothing heavy beside the full verify.
+
+RULES (never break): CLAUDE.md rules 1-9. If something touching them is unclear: add a FOUNDER-QUEUE row, leave that part out, keep working. Never weaken or skip a test. D1 stays paused: no commits to d1/integration or main. No staging dispatch, no production, no Workers Paid. Never force-push, rewrite pushed history, or move or delete branches, tags or worktrees. Never use --no-verify. Never read .env* or secrets. Never merge Dependabot PRs or PRs 14, 16 and 20. The repo is public: no secrets or personal data. Conventional commits (header and body lines at most 100 characters), committed at every green step. Plain pushes of m1/integration, m2/integration, m3a/integration, m3a/w2-merge and the stream branches are approved (use the gh credential command in HANDOFF; a plain push hangs). Usage: work to 95% of the 5-hour window; start no new agent after 90%.
+
+WRAP-UP: trace-handoff on m1/integration (HANDOFF, LOG row, RESUME-PROMPT line), scripts/backup.sh, the gitleaks scan, plain pushes, and print the prompt for M3a BUILD 4 (E2E and chaos).
+```
