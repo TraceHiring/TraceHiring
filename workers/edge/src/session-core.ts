@@ -474,7 +474,7 @@ interface StreamRow {
   tLast?: number;
   /** M3a A-7: when an outage or the suspension retired the stream (it takes no direct event after that). */
   retiredAt?: number;
-  /** M3a A-7: until when a running session accepts this retired stream's tail by origin carry. */
+  /** M3a A-7: until when this retired stream's tail is accepted by origin carry (a suspension's: its tail window). */
   carryUntil?: number;
   /**
    * M3a A-7: `tLast` at retirement, frozen: a carried answer stamped after `tMaxAcked + pauseAfter + tolerance` is
@@ -483,6 +483,10 @@ interface StreamRow {
    */
   tMaxAcked?: number;
 }
+
+/** A-7: a retired stream whose carry window has ended takes nothing more. */
+const carryClosed = (stream: StreamRow, now: number): boolean =>
+  stream.retiredAt !== undefined && now > (stream.carryUntil ?? stream.retiredAt);
 
 /** One batch (`EventBatchReq` holds ≤ 100 events): a resend's seqs lie within this many of the mark (R5-67). */
 const REFUSED_WINDOW = 100;
@@ -819,12 +823,18 @@ export class SessionCore implements SessionApi {
 
   /**
    * Marks every stream not yet retired as retired at `at` (A-7), with its carry window end and its frozen
-   * `tMaxAcked`. Returns their ids (the newest 50 for the chain).
+   * `tMaxAcked`. Returns their ids (the newest 50 for the chain). A suspension also gives its longer window to a stream
+   * an earlier outage retired whose own window is still open at S; a stream whose window had closed stays closed.
    */
-  #retire(at: number, carryUntil: number): string[] {
+  #retire(at: number, carryUntil: number, suspension = false): string[] {
     const ids: string[] = [];
     for (const [key, row] of [...this.#kv.list<StreamRow>({ prefix: K.streamPrefix })]) {
-      if (row.retiredAt !== undefined) continue;
+      if (row.retiredAt !== undefined) {
+        if (suspension && at <= (row.carryUntil ?? row.retiredAt)) {
+          this.#kv.put<StreamRow>(key, { ...row, carryUntil });
+        }
+        continue;
+      }
       this.#kv.put<StreamRow>(key, {
         ...row,
         retiredAt: at,
@@ -908,7 +918,7 @@ export class SessionCore implements SessionApi {
     const servedBefore = this.#servedPositions();
     const st = applySuspend(meta, s, policy, servedBefore);
     const tailWindowEnd = st.conn.tailWindowEnd ?? s;
-    const retired = this.#retire(s, tailWindowEnd);
+    const retired = this.#retire(s, tailWindowEnd, true);
     let next: Meta = { ...meta, state: st.state, conn: st.conn, activeStreamId: null };
     next = {
       ...next,
@@ -1704,9 +1714,7 @@ export class SessionCore implements SessionApi {
     // Only another stream of this session (A-13): never the active one, never an id it did not issue.
     if (origin === undefined || originId === meta.activeStreamId) return refuse('bad_request');
     // A retired stream's tail is taken only inside its carry window (A-7); afterwards the stream is closed for good.
-    if (origin.retiredAt !== undefined && now > (origin.carryUntil ?? origin.retiredAt)) {
-      return refuse('stream_closed', { ackSeq: origin.hw });
-    }
+    if (carryClosed(origin, now)) return refuse('stream_closed', { ackSeq: origin.hw });
     const limited = this.#limit('events', now);
     if (limited !== null) return limited;
     return this.#acceptBatch(meta, originId, origin, batch.events, true, now);
@@ -1714,7 +1722,8 @@ export class SessionCore implements SessionApi {
 
   /**
    * A batch on a suspended session (A-4, A-7, R3 SR2-1): only an origin carry of a pre-suspension stream, naming that
-   * stream as its own, inside the tail window; else 409 `suspended`.
+   * stream as its own, inside the tail window; else 409 `suspended`. A stream an earlier outage retired whose own carry
+   * window had closed before the suspension stays closed (409 `stream_closed`, as on a running session).
    */
   #tail(meta: Meta, batch: EventBatch, now: number): EventsResult {
     if (batch.origin === undefined || meta.tailClosed) return refuse('suspended');
@@ -1722,6 +1731,7 @@ export class SessionCore implements SessionApi {
     if (batch.origin.streamId !== batch.streamId) return refuse('bad_request');
     const origin = this.#kv.get<StreamRow>(K.stream(batch.streamId));
     if (origin === undefined) return refuse('bad_request');
+    if (carryClosed(origin, now)) return refuse('stream_closed', { ackSeq: origin.hw });
     const limited = this.#limit('events', now);
     if (limited !== null) return limited;
     return this.#acceptBatch(meta, batch.streamId, origin, batch.events, true, now);

@@ -14,6 +14,7 @@ import {
   AUTH,
   coreHarness,
   heartbeat,
+  keepAlive,
   progressOf,
   serveCore,
   sessionHarness,
@@ -224,6 +225,79 @@ describe('a suspended session (A-4, §3.4)', () => {
     expect(attached).not.toHaveProperty('bufferKey');
     // Nothing is left for the alarm but nothing at all.
     expect(h.alarm.at).toBeNull();
+  });
+});
+
+describe('which pre-suspension streams still carry (A-7, §3.4)', () => {
+  const carryOf = (h: CoreHarness, streamId: string, seq: number, t = 20_000 + seq) =>
+    h.core.events(AUTH, {
+      streamId,
+      origin: { streamId },
+      events: [heartbeat(seq, t)],
+    });
+  const attachStream = async (h: CoreHarness) => {
+    const out = await h.core.attach(AUTH);
+    if (!out.ok || out.kind !== 'live') throw new Error('attach refused');
+    return out.view.streamId;
+  };
+  /** Fires the alarm at S + 1 ms (the session has been silent since its last contact). */
+  const suspendNow = async (h: CoreHarness) => {
+    if (h.alarm.at === null) throw new Error('no alarm');
+    h.clock.ms = h.alarm.at;
+    await h.core.alarm();
+    expect(meta(h).state).toBe('suspended_awaiting_reschedule');
+  };
+
+  it('a stream whose own carry window closed before the suspension stays closed; the last stream carries', async () => {
+    const h = await coreHarness();
+    const { view } = await startCore(h);
+    h.clock.ms += S;
+    await h.core.events(AUTH, { streamId: view.streamId, events: [heartbeat(1, 1_000)] });
+    // A credited 5-minute outage retires the first stream: carry until 15 minutes after the return.
+    h.clock.ms += 5 * MIN;
+    const back = h.clock.ms;
+    const fresh = await attachStream(h);
+    const next = await keepAlive(h, fresh, 1, back + 15 * MIN + S);
+    expect(await h.core.attach(AUTH)).toMatchObject({ ok: true, kind: 'live' });
+    await suspendNow(h);
+    h.clock.ms += S;
+    expect(await carryOf(h, view.streamId, 2)).toEqual({
+      ok: false,
+      error: 'stream_closed',
+      ackSeq: 1,
+    });
+    h.clock.ms += S;
+    expect(await carryOf(h, fresh, next, next * 100)).toMatchObject({ ok: true, ackSeq: next });
+  });
+
+  it('the streams the suspension retires, superseded ones included, carry up to the end of the tail window', async () => {
+    const h = await coreHarness();
+    const { view } = await startCore(h);
+    h.clock.ms += S;
+    const second = await attachStream(h);
+    h.clock.ms += S;
+    const third = await attachStream(h);
+    await suspendNow(h);
+    h.clock.ms = meta(h).conn.tailWindowEnd ?? 0;
+    for (const streamId of [view.streamId, second, third]) {
+      expect(await carryOf(h, streamId, 1)).toMatchObject({ ok: true, ackStreamId: streamId });
+    }
+  });
+
+  it('a stream whose carry window is still open at the suspension keeps the whole tail window', async () => {
+    const h = await coreHarness();
+    const { view } = await startCore(h);
+    h.clock.ms += S;
+    await h.core.events(AUTH, { streamId: view.streamId, events: [heartbeat(1, 1_000)] });
+    // 20 minutes credited, one attach, then silence again: suspended 10 minutes later, before the tail was carried.
+    h.clock.ms += 20 * MIN;
+    const back = h.clock.ms;
+    await attachStream(h);
+    await suspendNow(h);
+    expect(meta(h).conn.suspendedAt).toBeLessThan(back + 15 * MIN);
+    h.clock.ms = meta(h).conn.tailWindowEnd ?? 0;
+    expect(h.clock.ms).toBeGreaterThan(back + 15 * MIN);
+    expect(await carryOf(h, view.streamId, 2)).toMatchObject({ ok: true, ackSeq: 2 });
   });
 });
 
