@@ -114,7 +114,7 @@ No M3a build has been deployed to staging by this milestone's work (`HANDOFF.md`
 | Commits `15f5e68` and `83f42a1`: read by the M3a REVIEW; its findings REV-1, REV-4, REV-6 and REV-7 are in the FIX round | Lead |
 | Coverage run for session authority and scoring (REV-10), `e2e-local` on every pull request to `main` (REV-17), wording after an answer lost on its way (REV-18) | Lead, M3b |
 | `candidate-key-new.mjs` with no usable key on the api, and "replace, never delete" in the runbook (REV-16) | Lead, before the first key rotation |
-| F-M3a-8: answered “Yes” on 2026-12-22: only a real reload or “Back” goes on with a stored test. Known limit: a browser reports a reopened or restored tab as “Back” (Chromium source; not tried on a real phone), so on a shared computer the person who reopens the closed tab of a running test can still see it | Lead: try restored, duplicated and discarded tabs on real devices with M3b |
+| F-M3a-8: answered “Yes” on 2026-12-22: only a real reload or “Back” goes on with a stored test. Known limit (M3A-REV-21): browsers do not report every case apart, so the rule is not strict enough on a shared computer; the yes was given before this was known | Lead, M3b, before any real candidate; try it on real phones too |
 | Erasure of a session must delete the object’s storage and `mirror.json` too: the first holds the answers and the leaf key, the second a hash that can confirm a guessed answer | M7 |
 | Rule 5 hole (W2-17) stays on `d1`, `m1` and `m2` until M3a merges; no real candidate before then | Lead; closes with the M3a merge |
 | F-M3a-1: live revoke of a running test (default: not built) | Founder |
