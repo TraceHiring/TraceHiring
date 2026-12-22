@@ -27,6 +27,7 @@ import { runIntegrity } from '../integrity/handler.js';
 import { runQuality } from '../quality/handler.js';
 import {
   DB_UNAVAILABLE,
+  STAGE_CODE,
   processBatch,
   type ConsumerDeps,
   type StageName,
@@ -60,7 +61,6 @@ const KNOWN_CODES: ReadonlySet<string> = new Set([
   STAGE_DB_UNAVAILABLE,
   BINDING_UNAVAILABLE,
 ]);
-const STAGE_CODE = /^(?:mirror|progress|quality|integrity|sweep)_[a-z0-9_]{2,60}$/;
 
 /** Whether an error of the connection or the transaction means the database is unavailable (A-24, DC-M3a-5). */
 export const isDbUnavailable = (err: unknown): boolean => {

@@ -26,6 +26,8 @@ export interface QueueHandlerDeps {
   stages: Stages | ((env: Env) => Stages);
   /** The database part of the sweep: private.sweep_pending(limit), with the invocation's env. */
   pendingStages(limit: number, env: Env): Promise<readonly PendingStage[]>;
+  /** The sweep's marks: private.sweep_mark for the rows it settled (M3a W1-14), with the invocation's env. */
+  markSwept(rows: readonly PendingStage[], env: Env): Promise<void>;
   /**
    * The stranded drafting-job sweep (R5-64 m), run on every tick beside the mirror sweep and independent of its
    * bindings. Absent: not run.
@@ -81,6 +83,7 @@ export const createQueueHandlers = (deps: QueueHandlerDeps): QueueHandlers => ({
         pendingStages: (limit) => deps.pendingStages(limit, env),
         readMirror: r2TextReader(evidence),
         send: queueSender(queue),
+        mark: (rows) => deps.markSwept(rows, env),
         log,
       });
     };

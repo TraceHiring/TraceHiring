@@ -910,7 +910,6 @@ describe('processBatch: the failure code of a stage in the log', () => {
 
   it('logs `unknown` for a thrown value that is not an Error', async () => {
     const { deps, lines } = setup({
-      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
       mirror: () => Promise.reject('mirror_failed'),
     });
     await processBatch(fakeBatch([fakeMessage(validMessage())]), deps);

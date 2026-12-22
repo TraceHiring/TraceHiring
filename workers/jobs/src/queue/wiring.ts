@@ -8,7 +8,7 @@
 import type { EvidenceReader, SqlTx } from '@trace/shared/jobs';
 import { MockLlmGrader, type LlmGrader } from '@trace/vendors';
 import { createStages } from '../mirror/pipeline.js';
-import { sweepPending } from '../sweep/pending.js';
+import { markSwept, sweepPending } from '../sweep/pending.js';
 import type { Stages } from './consumer.js';
 import { r2EvidenceReader } from './evidence.js';
 import { BINDING_UNAVAILABLE } from './handlers.js';
@@ -55,6 +55,13 @@ export const pendingStagesFor = (
   env: Env,
   open: OpenStage = withStageConnection,
 ): Promise<PendingStage[]> => open(env, 'sweep', null, (tx) => sweepPending(tx, limit));
+
+/** The sweep's marks (M3a W1-14), in a transaction of their own after the messages are sent. */
+export const markSweptFor = (
+  rows: readonly PendingStage[],
+  env: Env,
+  open: OpenStage = withStageConnection,
+): Promise<void> => open(env, 'sweep', null, (tx) => markSwept(tx, rows));
 
 // ---- queue dispatch (specs/m1-test-authoring.md R5-13) ----
 

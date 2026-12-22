@@ -49,6 +49,22 @@ export type StageErrorClass = 'db_unavailable' | 'stage_failed';
 const errorClassOf = (err: unknown): StageErrorClass =>
   err instanceof Error && err.message === DB_UNAVAILABLE ? 'db_unavailable' : 'stage_failed';
 
+/** The shape of a constant code a stage throws: its name, then lower-case words. No other text has it. */
+export const STAGE_CODE = /^(?:mirror|progress|quality|integrity|sweep)_[a-z0-9_]{2,60}$/;
+/** The constant codes the stage database throws (queue/stage-db.ts, queue/handlers.ts). */
+const DB_CODES: ReadonlySet<string> = new Set([
+  DB_UNAVAILABLE,
+  'stage_db_unavailable',
+  'binding_unavailable',
+  'bad_org',
+]);
+
+/** What the log may say of a stage error: its constant code, or `unknown`, never any other text (M3a W1-14). */
+const failureOf = (err: unknown): string =>
+  err instanceof Error && (DB_CODES.has(err.message) || STAGE_CODE.test(err.message))
+    ? err.message
+    : 'unknown';
+
 /** Retry delay cap and first delay (A-24). */
 const FIRST_DELAY_SECONDS = 30;
 const MAX_DELAY_SECONDS = 600;
@@ -104,10 +120,11 @@ const attempt = async (
     return null;
   } catch (err) {
     const errorClass = errorClassOf(err);
-    // Ids and the class only: never the message text, the message body or anything else of the payload.
+    // Ids, the class and a known constant code only: never another message text, the message body or anything else of
+    // the payload. The key is `failure`: the logger redacts keys that contain `reason` or `code`.
     deps.log.error(
       'queue.stage_failed',
-      { stage, sessionId: message.sessionId, errorClass },
+      { stage, sessionId: message.sessionId, errorClass, failure: failureOf(err) },
       { err, orgId: message.orgId },
     );
     if (deps.reporter !== undefined) {

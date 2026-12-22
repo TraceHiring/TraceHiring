@@ -7,6 +7,9 @@
 // M3a (spec §3.7 A-24, §4.3): a session with no mirror.json may have been suspended; the DO then keeps its latest
 // progress message in suspend.json, which is replayed instead (a MirrorQueueMessage: the consumer runs the progress
 // stage alone for it). mirror.json, the final, wins when both exist.
+// Sweep memory (M3a W1-14): once a row's message is sent, or it has nothing usable to send, every listed stage of that
+// session is marked (private.sweep_mark) and private.sweep_pending leaves it out for 3 hours, so a row that can never
+// land costs a few messages a day, not one a minute. A failed R2 read or send marks nothing: the next sweep retries.
 // Logs carry constant event names and ids only: never the file content.
 import { MirrorQueueMessage, SessionMirrorMessage } from '@trace/shared/contracts/candidate';
 import type { Logger } from '@trace/shared/log';
@@ -31,6 +34,8 @@ export interface SweepDeps {
   readMirror(key: string): Promise<string | null>;
   /** The queue producer: sends one mirror message (a final, or a suspended session's progress). */
   send(message: MirrorQueueMessage): Promise<void>;
+  /** The database part: private.sweep_mark, for the listed rows this sweep settled. Called at most once, at the end. */
+  mark(rows: readonly PendingStage[]): Promise<void>;
   log: Logger;
   /** Rows per sweep. Defaults to DEFAULT_SWEEP_LIMIT. */
   limit?: number;
@@ -99,17 +104,23 @@ const readStored = async (
   return parsed.success ? { ok: true, message: parsed.data } : { ok: false };
 };
 
+/** The constant errors of a sweep that could not finish; each is reported and the next minute's sweep tries again. */
+export const SWEEP_ENQUEUE_FAILED = 'sweep_enqueue_failed';
+export const SWEEP_MARK_FAILED = 'sweep_mark_failed';
+
 /**
  * Runs one sweep. A skipped row is logged and does not stop the others. A failed R2 read or queue
  * send is logged, the sweep carries on, and the call then throws the constant `sweep_enqueue_failed`
- * so the failure is reported; the next minute's sweep tries again. A pendingStages failure is thrown
- * as it is.
+ * so the failure is reported; the next minute's sweep tries again. A failed mark throws
+ * `sweep_mark_failed`: the messages are out, and sending them again is safe. A pendingStages failure
+ * is thrown as it is.
  */
 export const runSweep = async (deps: SweepDeps): Promise<SweepResult> => {
   const { log } = deps;
   const rows = await deps.pendingStages(deps.limit ?? DEFAULT_SWEEP_LIMIT);
   const result: SweepResult = { pending: rows.length, enqueued: 0, skipped: 0 };
-  const seen = new Set<string>();
+  // The listed rows of each (session, ruleset), so that all of them are marked together.
+  const groups = new Map<string, PendingStage[]>();
   let failed = 0;
 
   for (const candidate of rows) {
@@ -122,22 +133,32 @@ export const runSweep = async (deps: SweepDeps): Promise<SweepResult> => {
     }
     const row = parsedRow.data;
 
-    // One message per (session, ruleset): its stages are all re-run from the same message.
-    const dedupe = `${row.orgId}:${row.sessionId}:${row.rulesetVersionId}`;
-    if (seen.has(dedupe)) continue;
-    seen.add(dedupe);
+    const key = `${row.orgId}:${row.sessionId}:${row.rulesetVersionId}`;
+    const group = groups.get(key);
+    if (group === undefined) groups.set(key, [row]);
+    else group.push(row);
+  }
 
+  // One message per (session, ruleset): its stages are all re-run from the same message.
+  const settled: PendingStage[] = [];
+  for (const group of groups.values()) {
+    const row = group[0];
+    if (row === undefined) continue;
     const ids = { sessionId: row.sessionId, stage: row.stage };
+    const skip = (): void => {
+      result.skipped++;
+      settled.push(...group);
+    };
     try {
       const stored = await readStored(deps, row);
       if (stored === null) {
         log.warn('sweep.mirror_missing', ids, { orgId: row.orgId });
-        result.skipped++;
+        skip();
         continue;
       }
       if (!stored.ok) {
         log.warn('sweep.mirror_invalid', ids, { orgId: row.orgId });
-        result.skipped++;
+        skip();
         continue;
       }
       const message = stored.message;
@@ -147,18 +168,30 @@ export const runSweep = async (deps: SweepDeps): Promise<SweepResult> => {
         message.rulesetVersionId !== row.rulesetVersionId
       ) {
         log.warn('sweep.mirror_mismatch', ids, { orgId: row.orgId });
-        result.skipped++;
+        skip();
         continue;
       }
       await deps.send(message);
       result.enqueued++;
+      settled.push(...group);
     } catch (err) {
       log.error('sweep.enqueue_failed', ids, { err, orgId: row.orgId });
       failed++;
     }
   }
 
+  let markFailed = false;
+  if (settled.length > 0) {
+    try {
+      await deps.mark(settled);
+    } catch (err) {
+      markFailed = true;
+      log.error('sweep.mark_failed', { rows: settled.length }, { err });
+    }
+  }
+
   if (rows.length > 0) log.info('sweep.completed', { ...result, failed });
-  if (failed > 0) throw new Error('sweep_enqueue_failed');
+  if (failed > 0) throw new Error(SWEEP_ENQUEUE_FAILED);
+  if (markFailed) throw new Error(SWEEP_MARK_FAILED);
   return result;
 };
