@@ -781,7 +781,39 @@ begin
   return v_r;
 end
 $f$;
-select plan(52);
+-- viewers(): a client viewer (a hiring manager fenced to one client workspace: the role list has no separate label), here
+-- fenced to the workspace the rows are in, and a Trace staff member with a live support grant on org A and no membership.
+-- v(name) = that persona, at aal2 for the staff member.
+create function pg_temp.viewers() returns void language plpgsql as $f$
+begin
+  perform pg_temp.op();
+  insert into auth.users (id, aud, role, email) values
+    ('00000000-0000-4000-8000-000000000012', 'authenticated', 'authenticated', 'p-client-viewer@example.test'),
+    ('00000000-0000-4000-8000-000000000013', 'authenticated', 'authenticated', 'p-staff@example.test'),
+    ('00000000-0000-4000-8000-000000000014', 'authenticated', 'authenticated', 'p-staff-two@example.test');
+  insert into pg_temp.ids values ('client_viewer', '00000000-0000-4000-8000-000000000012'), ('staff', '00000000-0000-4000-8000-000000000013');
+  insert into public.memberships (org_id, user_id, roles, workspace_id, display_name, status) values
+    (pg_temp.id('A'), pg_temp.id('client_viewer'), '{hiring_manager}', pg_temp.id('A1'), 'Persona Client Viewer', 'active');
+  insert into public.orgs (id, kind, name, slug) values ('a1000000-0000-4000-8000-000000000009', 'trace_internal', 'Trace', 'trace-m3b-test');
+  insert into public.platform_staff (user_id, org_id, capabilities) values
+    (pg_temp.id('staff'), 'a1000000-0000-4000-8000-000000000009', '{support_read}'),
+    ('00000000-0000-4000-8000-000000000014', 'a1000000-0000-4000-8000-000000000009', '{support_read}');
+  perform private.grant_staff_access(pg_temp.id('A'), pg_temp.id('staff'), '00000000-0000-4000-8000-000000000014', 'TICKET-1',
+    'support_read', now() + interval '1 hour', gen_random_uuid());
+end
+$f$;
+create function pg_temp.v(p_who text) returns void language plpgsql as $f$
+begin
+  perform pg_temp.op();
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', pg_temp.id(p_who), 'role', 'authenticated', 'aal',
+    case p_who when 'staff' then 'aal2' else 'aal1' end, 'amr', case p_who when 'staff' then
+      '[{"method": "otp", "timestamp": 1760000000}, {"method": "totp", "timestamp": 1760000100}]'::jsonb
+      else '[{"method": "otp", "timestamp": 1760000000}]'::jsonb end)::text, true);
+end
+$f$;
+grant execute on function pg_temp.v(text) to public;
+select plan(55);
 -- Fixtures: s1, s2 = sessions of org A, b1 = a session of org B.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
 select pg_temp.pooltv('tb', pg_temp.id('B'), pg_temp.id('BW'));
@@ -866,6 +898,8 @@ $f$;
 grant execute on function pg_temp.four() to public;
 create temp table no4 as select '42501 permission denied|42501 permission denied|42501 permission denied|42501 permission denied'::text as v;
 grant select on no4 to public;
+select pg_temp.viewers();
+select is((select count(*)::int from public.staff_access_grants where staff_user_id = pg_temp.id('staff') and expires_at > now() and revoked_at is null), 1, 'fixture: the Trace staff member holds a live support grant on org A');
 select pg_temp.u('owner');
 select is(pg_temp.four(), (select v from no4), 'an owner neither reads nor writes');
 select pg_temp.u('admin');
@@ -876,6 +910,10 @@ select pg_temp.u('reviewer');
 select is(pg_temp.four(), (select v from no4), 'the assigned reviewer neither (rule 6: the audited path is M6)');
 select pg_temp.u('hm');
 select is(pg_temp.four(), (select v from no4), 'a hiring manager neither');
+select pg_temp.v('client_viewer');
+select is(pg_temp.four(), (select v from no4), 'a client viewer of that workspace neither');
+select pg_temp.v('staff');
+select is(pg_temp.four(), (select v from no4), 'a Trace staff member with a support grant on the org neither');
 select pg_temp.u('outsider');
 select is(pg_temp.four(), (select v from no4), 'a user of no org neither');
 select pg_temp.api(pg_temp.id('A'));

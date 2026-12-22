@@ -781,7 +781,39 @@ begin
   return v_r;
 end
 $f$;
-select plan(72);
+-- viewers(): a client viewer (a hiring manager fenced to one client workspace: the role list has no separate label), here
+-- fenced to the workspace the rows are in, and a Trace staff member with a live support grant on org A and no membership.
+-- v(name) = that persona, at aal2 for the staff member.
+create function pg_temp.viewers() returns void language plpgsql as $f$
+begin
+  perform pg_temp.op();
+  insert into auth.users (id, aud, role, email) values
+    ('00000000-0000-4000-8000-000000000012', 'authenticated', 'authenticated', 'p-client-viewer@example.test'),
+    ('00000000-0000-4000-8000-000000000013', 'authenticated', 'authenticated', 'p-staff@example.test'),
+    ('00000000-0000-4000-8000-000000000014', 'authenticated', 'authenticated', 'p-staff-two@example.test');
+  insert into pg_temp.ids values ('client_viewer', '00000000-0000-4000-8000-000000000012'), ('staff', '00000000-0000-4000-8000-000000000013');
+  insert into public.memberships (org_id, user_id, roles, workspace_id, display_name, status) values
+    (pg_temp.id('A'), pg_temp.id('client_viewer'), '{hiring_manager}', pg_temp.id('A1'), 'Persona Client Viewer', 'active');
+  insert into public.orgs (id, kind, name, slug) values ('a1000000-0000-4000-8000-000000000009', 'trace_internal', 'Trace', 'trace-m3b-test');
+  insert into public.platform_staff (user_id, org_id, capabilities) values
+    (pg_temp.id('staff'), 'a1000000-0000-4000-8000-000000000009', '{support_read}'),
+    ('00000000-0000-4000-8000-000000000014', 'a1000000-0000-4000-8000-000000000009', '{support_read}');
+  perform private.grant_staff_access(pg_temp.id('A'), pg_temp.id('staff'), '00000000-0000-4000-8000-000000000014', 'TICKET-1',
+    'support_read', now() + interval '1 hour', gen_random_uuid());
+end
+$f$;
+create function pg_temp.v(p_who text) returns void language plpgsql as $f$
+begin
+  perform pg_temp.op();
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', pg_temp.id(p_who), 'role', 'authenticated', 'aal',
+    case p_who when 'staff' then 'aal2' else 'aal1' end, 'amr', case p_who when 'staff' then
+      '[{"method": "otp", "timestamp": 1760000000}, {"method": "totp", "timestamp": 1760000100}]'::jsonb
+      else '[{"method": "otp", "timestamp": 1760000000}]'::jsonb end)::text, true);
+end
+$f$;
+grant execute on function pg_temp.v(text) to public;
+select plan(77);
 -- Fixtures: va = a published version in org A with a voice pool section (5 items, 2 drawn), vb in org B, ta an MCQ version.
 -- v1, v2 = org A sessions, b1 = an org B session, m1 = an MCQ session. v1 was served voice items 1 and 2 (v1_p1, v1_p2)
 -- and v2 drew item 1 without serving it (v2_p1).
@@ -911,6 +943,12 @@ select pg_temp.u('reviewer');
 select is((select string_agg(kind, ' ') from public.media_objects), 'start_photo', 'S: the assigned reviewer the same');
 select pg_temp.u('hm');
 select is((select count(*)::int from public.media_objects), 0, 'S: a hiring manager reads none');
+select pg_temp.viewers();
+select is((select count(*)::int from public.staff_access_grants where staff_user_id = pg_temp.id('staff') and expires_at > now() and revoked_at is null), 1, 'fixture: the Trace staff member holds a live support grant on org A');
+select pg_temp.v('client_viewer');
+select is((select count(*)::int from public.media_objects), 0, 'S: a client viewer of that workspace reads none');
+select pg_temp.v('staff');
+select is((select count(*)::int from public.media_objects), 0, 'S: a Trace staff member with a support grant on the org reads none');
 select pg_temp.u('ws_recruiter');
 select is((select count(*)::int from public.media_objects), 0, 'S: a recruiter of another workspace reads none');
 select pg_temp.u('b_admin');
@@ -931,6 +969,8 @@ select is(pg_temp.link('media_view_grant', 'mp', 'reviewer', 'aal2', '{otp,totp}
 select is(pg_temp.link('media_link_grant', 'mv', 'reviewer', 'aal2', '{otp,totp}', '7a000000-0000-4000-8000-000000000002'), '42501 TRACE_GUARD: media access denied', 'no link to a voice answer for the reviewer');
 select is(pg_temp.link('media_link_grant', 'mv', 'owner', 'aal2', '{otp,totp}', '7a000000-0000-4000-8000-000000000003'), '42501 TRACE_GUARD: media access denied', 'nor for the owner');
 select is(pg_temp.link('media_link_grant', 'mv', 'recruiter', 'aal1', '{otp}', '7a000000-0000-4000-8000-000000000004'), '42501 TRACE_GUARD: media access denied', 'nor for the recruiter');
+select is(pg_temp.link('media_link_grant', 'mv', 'client_viewer', 'aal1', '{otp}', '7a000000-0000-4000-8000-000000000005'), '42501 TRACE_GUARD: media access denied', 'nor for a client viewer');
+select is(pg_temp.link('media_link_grant', 'mv', 'staff', 'aal2', '{otp,totp}', '7a000000-0000-4000-8000-000000000006'), '42501 TRACE_GUARD: media access denied', 'nor for Trace staff with a support grant');
 select is(pg_temp.link('media_view_grant', 'mv', 'reviewer', 'aal2', '{otp,totp}', '7a000000-0000-4000-8000-000000000001'), '42501 TRACE_GUARD: media access denied', 'nor a view of one with another object''s link');
 select pg_temp.op();
 select set_config('trace.api_org_id', pg_temp.id('A')::text, true);

@@ -781,6 +781,38 @@ begin
   return v_r;
 end
 $f$;
+-- viewers(): a client viewer (a hiring manager fenced to one client workspace: the role list has no separate label), here
+-- fenced to the workspace the rows are in, and a Trace staff member with a live support grant on org A and no membership.
+-- v(name) = that persona, at aal2 for the staff member.
+create function pg_temp.viewers() returns void language plpgsql as $f$
+begin
+  perform pg_temp.op();
+  insert into auth.users (id, aud, role, email) values
+    ('00000000-0000-4000-8000-000000000012', 'authenticated', 'authenticated', 'p-client-viewer@example.test'),
+    ('00000000-0000-4000-8000-000000000013', 'authenticated', 'authenticated', 'p-staff@example.test'),
+    ('00000000-0000-4000-8000-000000000014', 'authenticated', 'authenticated', 'p-staff-two@example.test');
+  insert into pg_temp.ids values ('client_viewer', '00000000-0000-4000-8000-000000000012'), ('staff', '00000000-0000-4000-8000-000000000013');
+  insert into public.memberships (org_id, user_id, roles, workspace_id, display_name, status) values
+    (pg_temp.id('A'), pg_temp.id('client_viewer'), '{hiring_manager}', pg_temp.id('A1'), 'Persona Client Viewer', 'active');
+  insert into public.orgs (id, kind, name, slug) values ('a1000000-0000-4000-8000-000000000009', 'trace_internal', 'Trace', 'trace-m3b-test');
+  insert into public.platform_staff (user_id, org_id, capabilities) values
+    (pg_temp.id('staff'), 'a1000000-0000-4000-8000-000000000009', '{support_read}'),
+    ('00000000-0000-4000-8000-000000000014', 'a1000000-0000-4000-8000-000000000009', '{support_read}');
+  perform private.grant_staff_access(pg_temp.id('A'), pg_temp.id('staff'), '00000000-0000-4000-8000-000000000014', 'TICKET-1',
+    'support_read', now() + interval '1 hour', gen_random_uuid());
+end
+$f$;
+create function pg_temp.v(p_who text) returns void language plpgsql as $f$
+begin
+  perform pg_temp.op();
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', pg_temp.id(p_who), 'role', 'authenticated', 'aal',
+    case p_who when 'staff' then 'aal2' else 'aal1' end, 'amr', case p_who when 'staff' then
+      '[{"method": "otp", "timestamp": 1760000000}, {"method": "totp", "timestamp": 1760000100}]'::jsonb
+      else '[{"method": "otp", "timestamp": 1760000000}]'::jsonb end)::text, true);
+end
+$f$;
+grant execute on function pg_temp.v(text) to public;
 select plan(97);
 -- Fixtures: ta = a published version in org A (total_time_seconds 1800), tb in org B. s<n>, b1 = invitations started at
 -- 2026-10-14 10:00 UTC with a consent and a session id and no sessions row yet.
