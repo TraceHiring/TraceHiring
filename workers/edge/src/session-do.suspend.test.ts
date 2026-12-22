@@ -13,16 +13,19 @@ import { objectText } from './edge.test-helpers.js';
 import { evidenceKeys, MIRROR_GIVE_UP_MS } from './session-core.js';
 import {
   AUTH,
+  choice,
   coreHarness,
   fireDue,
   heartbeat,
   keepAlive,
+  makePackageV2,
   progressOf,
   serveCore,
   sessionHarness,
   startCore,
   startInput,
   text,
+  timedUntil,
   WRITTEN,
   type CoreHarness,
 } from './session.test-helpers.js';
@@ -351,6 +354,72 @@ describe('which pre-suspension streams still carry (A-7, §3.4)', () => {
     h.clock.ms = meta(h).conn.tailWindowEnd ?? 0;
     expect(h.clock.ms).toBeGreaterThan(back + 15 * MIN);
     expect(await carryOf(h, view.streamId, 2)).toMatchObject({ ok: true, ackSeq: 2 });
+  });
+});
+
+// FX-2 on a suspended session: POOL (positions 1 to 3) closes at 400 s and its grace ends at 460 s, before the pause at
+// 470 s, where the section clocks of the session itself stand.
+describe('timed package v2: the tail of a suspended session (FX-2)', () => {
+  const drawn = (h: CoreHarness) => [...h.kv.list({ prefix: 'draw:' })].map(([key]) => key);
+  it.each([
+    ['with credit left', false],
+    ['with no resume left', true],
+  ])(
+    'keeps what was typed before the section closed, up to its grace, %s',
+    async (_how, exhausted) => {
+      const h = await coreHarness(makePackageV2({ timed: true }));
+      const { t0, stream, next } = await timedUntil(h, 350 * S, [1, 2, 3]);
+      if (exhausted) {
+        const stored = h.kv.get<{ conn: object }>('meta');
+        if (stored === undefined) throw new Error('no session');
+        h.kv.put('meta', {
+          ...stored,
+          conn: { ...stored.conn, creditedResumes: P.resumesMax },
+        });
+      }
+      h.clock.ms = t0 + 40 * MIN;
+      await h.core.alarm();
+      expect(meta(h).conn.suspendedAt).toBe(
+        t0 + 350 * S + (exhausted ? P.pauseAfterSeconds * S : (P.creditMaxSeconds + 1) * S - 1),
+      );
+      expect(
+        await h.core.events(AUTH, {
+          streamId: stream,
+          origin: { streamId: stream },
+          events: [
+            choice(next, 1, 'a', 390 * S),
+            choice(next + 1, 2, 'b', 460 * S),
+            choice(next + 2, 3, 'c', 460 * S + 1),
+          ],
+        }),
+      ).toMatchObject({ ok: true, ackSeq: next + 2, refusedSeqs: [next + 2] });
+      expect(h.kv.get('ans:1')).toMatchObject({ choice: 'a' });
+      expect(h.kv.get('ans:2')).toMatchObject({ choice: 'b' });
+      expect(h.kv.get('ans:3')).toBeUndefined();
+      // Drawn by the session's own clock, the pause: FORWARD opened at 400 s, INLINE never did.
+      expect(drawn(h)).toEqual(['draw:00', 'draw:01']);
+    },
+  );
+
+  it('a stream an earlier outage retired is measured from the last contact before that outage', async () => {
+    const h = await coreHarness(makePackageV2({ timed: true }));
+    const { t0, stream, next } = await timedUntil(h, 350 * S, [1, 2, 3]);
+    // Back after 20 minutes, one attach, then silence until the session is suspended.
+    h.clock.ms = t0 + 350 * S + 20 * MIN;
+    expect(await h.core.attach(AUTH)).toMatchObject({ ok: true, kind: 'live' });
+    const at = h.alarm.at;
+    if (at === null) throw new Error('no alarm');
+    h.clock.ms = at + 15 * MIN;
+    await h.core.alarm();
+    expect(meta(h).state).toBe('suspended_awaiting_reschedule');
+    expect(
+      await h.core.events(AUTH, {
+        streamId: stream,
+        origin: { streamId: stream },
+        events: [choice(next, 1, 'a', 390 * S), choice(next + 1, 2, 'b', 461 * S)],
+      }),
+    ).toMatchObject({ ok: true, refusedSeqs: [next + 1] });
+    expect(h.kv.get('ans:1')).toMatchObject({ choice: 'a' });
   });
 });
 

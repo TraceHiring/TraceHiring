@@ -519,6 +519,22 @@ export const keepAlive = async (
   return next;
 };
 
+/**
+ * A timed v2 session on the bare core whose client clock is its own: `items` served at once, then in contact until
+ * `at` (ms from the start), where one last heartbeat is acknowledged with that stamp. So that moment is both the last
+ * contact and the stream's last acknowledged stamp, and an edit stamped `x` was typed `x` ms into the test.
+ */
+export const timedUntil = async (h: CoreHarness, at: number, items: readonly number[]) => {
+  const { view } = await startCoreV2(h);
+  const t0 = h.clock.ms;
+  await serveCore(h, items);
+  const seq = await keepAlive(h, view.streamId, 1, t0 + at);
+  const last = { streamId: view.streamId, events: [heartbeat(seq, at)] };
+  const out = await h.core.events(AUTH, last);
+  if (!out.ok) throw new Error(`last contact refused: ${out.error}`);
+  return { t0, stream: view.streamId, next: seq + 1 };
+};
+
 /** keepAlive through the routes (POST /v1/session/events heartbeats); returns the next seq. */
 export const keepAliveHttp = async (
   h: Harness,
