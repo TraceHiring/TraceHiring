@@ -42,7 +42,7 @@ const send = (edge: FakeEdge, streamId: string, events: ClientEvent[], origin?: 
   } as EventBatchReq);
 
 describe('the fake edge', () => {
-  it('W2-15: refuses a carried edit of an answer that a stream opened later has edited, and only that', async () => {
+  it('W2-15: refuses a carried edit of an answer another stream changed since its page opened, and only that', async () => {
     const edge = createFakeEdge();
     const one = await attach(edge, 1);
     const two = await attach(edge);

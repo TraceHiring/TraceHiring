@@ -1602,15 +1602,8 @@ describe('property', () => {
             case 'tab': {
               await settle(page.buffer.stored());
               const first = page;
-              const before = edge.applied().length;
               if (!(await take(new Page(edge, first.token), s.disk, null))) return false;
-              // W2-15 as built asks which stream opened last, not which edit was applied last: an even older tab's text
-              // that was carried just now does not make the first tab's late edits out of date. Left out here; the edge
-              // has to refuse those too.
-              const others = edge.applied().slice(before);
-              if (!others.some((a) => a.item === 2 && a.streamId !== first.streamId)) {
-                for (const word of s.late) type(first, first.text + word);
-              }
+              for (const word of s.late) type(first, first.text + word);
               await first.kill();
               seen.late += 1;
               return true;

@@ -2,8 +2,8 @@
 // session-core.ts (`#running`, `#tail`, `#accept`, `#retire`, `attach`, `start`, `submit`) and session-connectivity.ts for
 // what the app can see: a contact ends an outage and credits it, streams are superseded and retired, a carry goes on from
 // its stream's high-water mark, a gap keeps the part before it, an edit past the paused-edit edge, with a lower stamp,
-// with a wrong nonce, of an item never served, or (carried) of an answer a stream opened later has edited (W2-15) is
-// acknowledged and refused, an edit the item cannot take is a 400 for its whole batch, a body over 64 KiB a 413, a
+// with a wrong nonce, of an item never served, or (carried) of an answer another stream changed since the origin opened
+// (W2-15) is acknowledged and refused, an edit the item cannot take is a 400 for its whole batch, a body over 64 KiB a 413, a
 // session past S is suspended and takes tails until its window ends, and the limits are the edge's.
 //
 // Not as the edge: package v1 only, with two items and one section, so no sections that open, close or finish and no v2
@@ -141,7 +141,8 @@ export const createFakeEdge = ({ durationMs = 60 * 60_000 }: { durationMs?: numb
   /** The answers by position: the text, or the chosen option. */
   let answers = new Map<number, string | null>();
   /** The stream whose edit was applied last, by position. */
-  const editors = new Map<number, string>();
+  /** Per position: whose edit was applied last, and when. */
+  const editors = new Map<number, { by: string; at: number }>();
   const served = new Set<number>();
   const counts = { pausedEdits: 0, regressions: 0, nonces: 0 };
   const windows = new Map<Limited, { start: number; n: number }>();
@@ -259,11 +260,10 @@ export const createFakeEdge = ({ durationMs = 60 * 60_000 }: { durationMs?: numb
 
   const withKey = () => (key === undefined || tailClosed() ? {} : { bufferKey: key });
 
-  /** W2-15: a stream opened after the origin has edited this position since. */
-  const editedSince = (position: number, id: string, stream: Stream): boolean => {
-    const by = editors.get(position);
-    const opened = by === undefined ? undefined : streams.get(by)?.openedAt;
-    return by !== id && opened !== undefined && opened > stream.openedAt;
+  /** W2-15: another stream changed this position after the origin opened, so the origin's page never showed that. */
+  const changedSince = (position: number, id: string, stream: Stream): boolean => {
+    const last = editors.get(position);
+    return last !== undefined && last.by !== id && last.at > stream.openedAt;
   };
 
   const accept = (
@@ -310,7 +310,7 @@ export const createFakeEdge = ({ durationMs = 60 * 60_000 }: { durationMs?: numb
             ? 'nonces'
             : null;
       if (why !== null) add[why] += 1;
-      if (why !== null || (origin && editedSince(e.item, id, stream)) || !served.has(e.item)) {
+      if (why !== null || (origin && changedSince(e.item, id, stream)) || !served.has(e.item)) {
         refused.add(e.seq);
         earlier.add(e.seq);
         continue;
@@ -322,7 +322,7 @@ export const createFakeEdge = ({ durationMs = 60 * 60_000 }: { durationMs?: numb
       taken.push({ streamId: id, seq: e.seq, item: e.item, before, after });
     }
     answers = next;
-    for (const { item } of taken) editors.set(item, id);
+    for (const { item } of taken) editors.set(item, { by: id, at: now() });
     applied.push(...taken);
     counts.pausedEdits += add.pausedEdits;
     counts.regressions += add.regressions;
