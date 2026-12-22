@@ -7,11 +7,12 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { expect, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, request as playwright, type APIRequestContext, type Page } from '@playwright/test';
 import { signInWithTotp } from './auth.js';
+import { requestOtp, type Edge } from './candidate.js';
 import { CandidateUi, type StartAnswer } from './candidate-ui.js';
 import { readDb } from './db.js';
-import { env, poll, requireLocalHosts, sleep } from './http.js';
+import { env, jsonOf, poll, requireLocalHosts, sleep } from './http.js';
 import { outboxReader, type OutboxReader } from './outbox.js';
 import {
   createPublishedTest,
@@ -166,14 +167,13 @@ export class M3aRun {
     readonly outbox: OutboxReader,
   ) {}
 
-  /** `user`: the key of the spec's own recruiter in scripts/e2e-local.mjs USERS. */
-  static async open(
-    request: APIRequestContext,
-    user: `M3A_${string}`,
-    name: string,
-    shape: TestShape,
-  ): Promise<M3aRun> {
+  /**
+   * `user`: the key of the spec's own recruiter in scripts/e2e-local.mjs USERS. The run has its own request context, so
+   * it can be opened in `beforeAll` and used by every test of the file (a fixture cannot); `close` it in `afterAll`.
+   */
+  static async open(user: `M3A_${string}`, name: string, shape: TestShape): Promise<M3aRun> {
     const api = env('E2E_API_URL');
+    const request = await playwright.newContext();
     requireLocalHosts({
       E2E_API_URL: api,
       E2E_EDGE_URL: env('E2E_EDGE_URL'),
@@ -190,6 +190,10 @@ export class M3aRun {
     const published = await createPublishedTest(request, ctx, name, shape);
     const outbox = outboxReader(request, { api, orgId: ctx.orgId, jwt });
     return new M3aRun(request, ctx, published, shape.mcq + shape.written, outbox);
+  }
+
+  async close(): Promise<void> {
+    await this.request.dispose();
   }
 
   /** `who`: a short word, unique in the run, for the synthetic address. */
@@ -228,6 +232,21 @@ export class M3aRun {
     await ui.openLink(invitation.token, this.test.name);
     await inOtpTurn(() => ui.sendCode(this.outbox, invitation.label));
     await ui.pressStart();
+  }
+
+  /** A code asked for and checked without the app: the lobby token, for a spec that calls the edge itself. */
+  async lobbyToken(edge: Edge, invitation: Invitation & { token: string }): Promise<string> {
+    return inOtpTurn(async () => {
+      const baseline = await this.outbox.ids();
+      await requestOtp(edge, invitation.token);
+      const { code } = await this.outbox.newOtp(invitation.label, baseline);
+      const verified = await jsonOf<{ lobbyToken: string }>(
+        await edge.otpVerify(invitation.token, code),
+        200,
+        'checking the code',
+      );
+      return verified.lobbyToken;
+    });
   }
 
   /** One evidence file of a session, or null while it is not there. */
