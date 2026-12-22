@@ -173,6 +173,14 @@ class Page {
     return 'ok';
   }
 
+  /** Waits out the edge's limit, which a recovery just before may have used up, as the outbox does. */
+  async sendAsOutbox(): Promise<'ok' | ApiFailure['code']> {
+    const code = await this.send();
+    if (code !== 'rate_limited') return code;
+    await pass(1_000);
+    return this.send();
+  }
+
   paused(): boolean {
     return this.now() > this.tMaxAcked + 2 * MIN;
   }
@@ -1331,7 +1339,7 @@ describe('property', () => {
           else if (s.do === 'send') {
             await pass(250); // the outbox keeps to 4 batches a second
             if (s.fault !== 'none') edge.faults.push(s.fault);
-            const code = await page.send();
+            const code = await page.sendAsOutbox();
             edge.faults.length = 0;
             if (code === 'stream_closed' || code === 'suspended') running = await back(false, []);
             else expect(['ok', 'network']).toContain(code);
@@ -1572,7 +1580,7 @@ describe('property', () => {
             case 'send': {
               await pass(250);
               if (s.fault !== 'none') edge.faults.push(s.fault);
-              const code = await page.send();
+              const code = await page.sendAsOutbox();
               edge.faults.length = 0;
               check();
               if (code === 'stream_closed' || code === 'suspended') return take(page, 'fine', null);

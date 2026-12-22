@@ -127,11 +127,11 @@ const connect = (): Promise<Opened> =>
     }
   });
 
-/** One open request. It is never abandoned: a slow one is used as soon as it answers. */
+/** One open request. It is never abandoned: a slow one is used as soon as it is done. */
 interface Opening {
   /** What came of it; undefined while it is under way. */
   got: Opened | undefined;
-  /** Resolves when it answers, or after OPEN_WAIT_MS: callers wait that long for one request once, not each. */
+  /** Resolves when it is done, or after OPEN_WAIT_MS: callers wait that long for one request once, not each. */
   waited: Promise<void>;
 }
 
@@ -144,7 +144,7 @@ export const createSealedStore = (): SealedStore => {
     const forget = () => {
       if (opening === mine) opening = null;
     };
-    const answered = connect().then((got) => {
+    const settled = connect().then((got) => {
       mine.got = got;
       if (got === 'failed') forget();
       else if (got === 'refused') openAgainAt = performance.now() + OPEN_AGAIN_MS;
@@ -162,7 +162,7 @@ export const createSealedStore = (): SealedStore => {
     const limit = new Promise<void>((resolve) => {
       timer = setTimeout(resolve, OPEN_WAIT_MS);
     });
-    mine.waited = Promise.race([answered, limit]).then(() => clearTimeout(timer));
+    mine.waited = Promise.race([settled, limit]).then(() => clearTimeout(timer));
     return mine;
   };
 
@@ -343,7 +343,7 @@ export const createSealedStore = (): SealedStore => {
 
     close() {
       const got = opening?.got;
-      opening = null; // one still under way closes itself when it answers
+      opening = null; // one still under way closes itself when it is done
       if (typeof got === 'object') got.close();
     },
   };
