@@ -8,9 +8,10 @@ import type { SessionMirrorMessage } from '@trace/shared/contracts/candidate';
 import { createLogger } from '@trace/shared/log';
 import { createApp } from './app.js';
 import type { LinkCacheStore } from './link-cache.js';
+import type { LobbyCoreDeps } from './lobby-core.js';
 import { OtpCore } from './otp-core.js';
 import { SessionCore, type SessionKv } from './session-core.js';
-import type { EdgeMethod } from './rpc.js';
+import { candidateRpc, type EdgeMethod, type RpcIn } from './rpc.js';
 import {
   CANDIDATE,
   INVITATION,
@@ -124,9 +125,10 @@ const recordingStub = <T extends object>(target: T, onCall: (method: string) => 
  * `kvs` holds each object's storage so a test can check what was (not) written; `calls` records every method called
  * through a stub, in order (M2 AT-M2-10: the start makes no `issue` or `verify` call).
  */
-export const fakeOtpNamespace = (clock: Clock) => {
+export const fakeOtpNamespace = (clock: Clock, deps: Pick<LobbyCoreDeps, 'api' | 'log'> = {}) => {
   const cores = new Map<string, OtpCore>();
   const kvs = new Map<string, MapKv>();
+  const alarms = new Map<string, number | null>();
   const names: string[] = [];
   const calls: ObjectCall[] = [];
   const ns = {
@@ -138,14 +140,29 @@ export const fakeOtpNamespace = (clock: Clock) => {
       let core = cores.get(id.name);
       if (core === undefined) {
         const kv = new MapKv();
-        core = new OtpCore(kv, { now: () => clock.ms });
+        core = new OtpCore(kv, {
+          ...deps,
+          now: () => clock.ms,
+          setAlarm: (atMs) => {
+            alarms.set(id.name, atMs);
+          },
+        });
         cores.set(id.name, core);
         kvs.set(id.name, kv);
       }
       return recordingStub(core, (method) => calls.push({ name: id.name, method }));
     },
   };
-  return { ns, cores, kvs, names, calls };
+  /** Moves the clock to the object's alarm and fires it. */
+  const fireAlarm = async (name: string): Promise<void> => {
+    const at = alarms.get(name);
+    const core = cores.get(name);
+    if (at === undefined || at === null || core === undefined) throw new Error('no alarm set');
+    clock.ms = Math.max(clock.ms, at);
+    alarms.set(name, null);
+    await core.alarm();
+  };
+  return { ns, cores, kvs, names, calls, alarms, fireAlarm };
 };
 
 export interface StoredObject {
@@ -452,7 +469,18 @@ export const createHarness = async (overrides: ApiImpl = {}): Promise<Harness> =
   const clock: Clock = { ms: NOW_MS };
   const calls: ApiCall[] = [];
   const lines: string[] = [];
-  const otp = fakeOtpNamespace(clock);
+  const ref: { env?: Env } = {};
+  const rpcCall = <M extends EdgeMethod>(method: M, input: RpcIn<M>) => {
+    if (ref.env === undefined) throw new Error('unavailable');
+    return candidateRpc(ref.env).call(method, input);
+  };
+  const otp = fakeOtpNamespace(clock, {
+    api: {
+      portalMint: (input) => rpcCall('portalMint', input),
+      consentWithdraw: (input) => rpcCall('consentWithdraw', input),
+    },
+    log: createLogger({ service: 'edge', version: 'dev', sink: (line) => lines.push(line) }),
+  });
   const ops: string[] = [];
   const evidence = fakeBucket(ops);
   const packages = fakeBucket();
@@ -565,6 +593,7 @@ export const createHarness = async (overrides: ApiImpl = {}): Promise<Harness> =
     MIRROR_QUEUE: queue.queue,
     LINK_LIMITER: limiter.limiter,
   } as unknown as Env;
+  ref.env = env;
 
   // M3a A-21 b: each harness gets its own empty invite negative cache, so an `invalid_link` answer in one test is
   // never served to the next (workerd's `caches.default` persists across the tests of a file).

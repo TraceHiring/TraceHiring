@@ -46,6 +46,7 @@ const LOG_EVENTS = [
   'otp.locked',
   'session.package_invalid',
   'session.mirror_failed',
+  'withdrawal.unrecorded',
   'edge.rate_limited',
   'edge.rate_limiter_error',
 ];

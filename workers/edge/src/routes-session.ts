@@ -61,8 +61,10 @@ import {
   type EdgeEnv,
 } from './http.js';
 import { sha256HexBytes } from './encoding.js';
+import { flagsInForce } from './lobby-core.js';
 import {
   lobbyAuth,
+  lobbyRpc,
   loggerFor,
   nowSec,
   otpCall,
@@ -214,12 +216,18 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
     handle(async (c) => {
       const { lobbyToken, claims } = await lobbyAuth(c, deps, 'start');
       const body = await readJson(c, SessionStartReq);
+      const otp = otpFor(c, claims.invitation_id);
+      // M3b B-10, B-9: the declared flags, never from the client. With the camera off no photo is taken over, also one that
+      // was uploaded before the declaration (its working copy goes below).
+      const declared = flagsInForce(await otpCall(() => otp.lobbyRecord()));
+      const flags = declared ?? NO_ACCOMMODATION;
+      const choice = flags.cameraOff ? { skippedReason: 'declined' as const } : body.photo;
       // M2 R5-66 c: a session the object already holds makes this a resume for a drive row (api skips the window).
       const live = await sessionLive(c, claims.invitation_id);
-      const grant = await rpc(c, deps, 'sessionGrant', {
+      const grant = await lobbyRpc(c, deps, claims.invitation_id, 'sessionGrant', {
         lobbyToken,
         rulesAcknowledged: true,
-        photo: body.photo,
+        photo: choice,
         sessionLive: live,
       });
       // The token api minted must be a session token of this invitation carrying the grant's nonce.
@@ -251,11 +259,10 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
       // the photo checked below is the session's. Only after a granted start (a refused grant must not lock uploads),
       // and on the skip path too. Set-once, so a retried start closes again harmlessly. If the close fails the start
       // fails closed (503, no SessionDO start) and the lobby token stays alive for a retry.
-      const otp = otpFor(c, claims.invitation_id);
       await otpCall(() => otp.closePhotos());
       const photo =
-        'sha256' in body.photo
-          ? await verifiedPhoto(c, claims.org_id, grant.sessionId, body.photo.sha256)
+        'sha256' in choice
+          ? await verifiedPhoto(c, claims.org_id, grant.sessionId, choice.sha256)
           : null;
       const started = await otpCall(() =>
         session.start({
@@ -272,7 +279,7 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
           nonce: grant.nonce,
           adultConfirmed: grant.adultConfirmed,
           photo: photo?.ref ?? null,
-          photoSkippedReason: 'skippedReason' in body.photo ? body.photo.skippedReason : null,
+          photoSkippedReason: 'skippedReason' in choice ? choice.skippedReason : null,
           // M2 R5-63: a drive row's first-start window; the object re-checks it only when it creates the session.
           sw,
           amnesty: amnestyAt(c.env.RELOGIN_AMNESTY_UNTIL, nowSec(deps)),
@@ -281,7 +288,7 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
             // B-12: from the decided request in the database, never from the client.
             grantedPct: grant.grantedPct ?? 0,
             extraTimeSeconds: grant.extraTimeSeconds ?? 0,
-            flags: NO_ACCOMMODATION,
+            flags,
             device: body.device ?? DEVICE_CHECK_UNKNOWN,
             support: { email: null, whatsapp: null },
           },
@@ -296,6 +303,8 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
         }
         return refuseSession(started);
       }
+      // The session holds them now (B-10).
+      if (declared !== null) await otpCall(() => otp.clearFlags());
       // Pin the canonical photo only with the bytes whose hash the SessionDO stored (set once, at creation). A resume
       // that declares another photo (one that landed on the working key after the first start) writes nothing: the
       // session keeps its stored photo, which the first start pinned before it could answer a token. A failed pin is

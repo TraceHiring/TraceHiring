@@ -15,6 +15,10 @@ const ALLOWED = [
   'GET /v1/lobby/notice',
   'POST /v1/lobby/consent',
   'PUT /v1/lobby/photo',
+  // M3b §7.1
+  'POST /v1/lobby/netcheck',
+  'POST /v1/lobby/accommodations',
+  'POST /v1/lobby/extra-time/start-now',
   'POST /v1/session/start',
   'POST /v1/session/attach',
   'POST /v1/session/buffer-key',

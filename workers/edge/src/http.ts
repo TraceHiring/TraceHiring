@@ -22,6 +22,8 @@ export type EdgeContext = Context<EdgeEnv>;
 export const LOBBY_BODY_LIMIT = 4 * 1024;
 export const PHOTO_BODY_LIMIT = 512_000;
 export const EVENTS_BODY_LIMIT = 64 * 1024;
+/** M3b B-6: the network check's upload, thrown away. */
+export const NETCHECK_LIMIT = 65_536;
 
 /**
  * The extra fields of a 409 `out_of_order` body (`OutOfOrderBody`) or of a `stream_closed` one (`StreamClosedBody`;
