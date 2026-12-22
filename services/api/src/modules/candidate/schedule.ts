@@ -71,11 +71,8 @@ export const inStartWindow = (w: InvitationWindow, now: number): boolean =>
 export const driveLobbyExp = (w: InvitationWindow, iat: number): number =>
   Math.min(iat + DRIVE_LOBBY_CAP_SECONDS, Math.floor(at(w.na) / 1000) + NA_GRACE_SECONDS);
 
-/** `session_grant_exp` at consent for a drive row: min(consent + 5,460 s, na + 60 s), ISO (R5-66 a). */
-export const consentGrantExp = (w: InvitationWindow, nowMs: number): string =>
-  new Date(
-    Math.min(nowMs + DRIVE_LOBBY_CAP_SECONDS * 1000, at(w.na) + NA_GRACE_SECONDS * 1000),
-  ).toISOString();
+// M3a (A-18): `session_grant_exp` at consent is the database's (private.consent_grant_exp, minted with the session id
+// by private.consent_mints_session), no longer computed here.
 
 /** The invitation facts the reschedule rule reads (InvitationRow's subset). */
 export interface RescheduleRow {

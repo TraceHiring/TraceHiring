@@ -10,6 +10,9 @@
 // of them runs inside `withOrg` only. A drive row has no contact_email (null, R5-17); its recipient is the ciphertext
 // of private.invitation_recipient_ct, decrypted in api memory only. A guard refusal of private.self_reschedule leaves
 // this file as a GuardRefusal carrying the constant guard text (never logged or returned; service.ts maps it).
+//
+// M3a (A-17, AT-M3a-20): the age answer, the consent and the session id are written by the candidate gateway as
+// trace_candidate (modules/candidate-gateway); this store has no statement for them (store.test.ts).
 import type { ApiDb, SqlTx } from './api-db.js';
 
 export type InvitationStatus =
@@ -118,15 +121,6 @@ export interface ConsentRow {
   id: string;
 }
 
-export interface NewConsent {
-  id: string;
-  invitationId: string;
-  testVersionId: string;
-  rulesetVersionId: string;
-  noticeVersionId: string;
-  renderedSha256: string;
-}
-
 /** The statements available inside one trace_api transaction for one org. */
 export interface OrgStore {
   invitation(id: string): Promise<InvitationRow | null>;
@@ -135,20 +129,12 @@ export interface OrgStore {
   testTitle(testVersionId: string): Promise<string | null>;
   notice(id: string): Promise<NoticeRow | null>;
   consent(invitationId: string): Promise<ConsentRow | null>;
-  insertConsent(row: NewConsent): Promise<void>;
   /** Moves the status to `to` if it is currently one of `from`; returns whether a row changed. */
   moveStatus(
     id: string,
     from: readonly InvitationStatus[],
     to: 'sent' | 'otp_verified',
   ): Promise<boolean>;
-  /** Sets the set-once self-declared answer; returns the status after the guard ran, or null if already set. */
-  declareAdult(id: string, adult: boolean): Promise<InvitationStatus | null>;
-  /**
-   * Sets the set-once session id if none; returns whether a row changed. M2 (R5-66 a): a drive row writes its
-   * `session_grant_exp` in the same UPDATE; null (a D1 row) leaves it to the guard's default (R5-41).
-   */
-  setSessionId(id: string, sessionId: string, grantExp?: string | null): Promise<boolean>;
   /** otp_verified -> started with the DO's start time; returns the stored start time, or null if nothing moved. */
   markStarted(id: string, sessionId: string, startedAt: string): Promise<string | null>;
   /**
@@ -196,15 +182,8 @@ export const SQL = {
   notice: 'select id, body_template from public.notice_versions where org_id = $1 and id = $2',
   consent:
     "select id from public.consents where org_id = $1 and invitation_id = $2 and event = 'granted'",
-  insertConsent:
-    "insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id, rendered_sha256, language, event) values ($2, $1, $3, $4, $5, $6, $7, 'en', 'granted') on conflict (org_id, invitation_id, event) do nothing",
   moveStatus:
     'update public.invitations set status = $3::public.invitation_status where org_id = $1 and id = $2 and status::text = any ($4::text[]) returning id',
-  declareAdult:
-    'update public.invitations set adult_self_declared = $3::boolean where org_id = $1 and id = $2 and adult_self_declared is null returning status::text as status',
-  // A null $4 (a D1 row) leaves session_grant_exp null, so the guard defaults it (R5-41).
-  setSessionId:
-    'update public.invitations set session_id = $3::uuid, session_grant_exp = $4::text::timestamptz where org_id = $1 and id = $2 and session_id is null returning id',
   markStarted: `update public.invitations set status = 'started', started_at = $4::text::timestamptz where org_id = $1 and id = $2 and session_id = $3::uuid and status = 'otp_verified' returning ${iso('started_at')} as started_at`,
   // M2-REV-10 (R3-3, R4-4, R5-48): a drive row with a session id expires once its grant passed; the guard still refuses
   // it while a sessions row exists (42501, mapped to "not expired" by markExpired below). D1 rows keep L-32.
@@ -322,27 +301,8 @@ const orgStore = (tx: SqlTx, orgId: string): OrgStore => ({
     const [r] = await tx.query<{ id: string }>(SQL.consent, [orgId, invitationId]);
     return r === undefined ? null : { id: r.id };
   },
-  async insertConsent(c) {
-    await tx.query(SQL.insertConsent, [
-      orgId,
-      c.id,
-      c.invitationId,
-      c.testVersionId,
-      c.rulesetVersionId,
-      c.noticeVersionId,
-      c.renderedSha256,
-    ]);
-  },
   async moveStatus(id, from, to) {
     const rows = await tx.query(SQL.moveStatus, [orgId, id, to, textArray(from)]);
-    return rows.length === 1;
-  },
-  async declareAdult(id, adult) {
-    const [r] = await tx.query<{ status: InvitationStatus }>(SQL.declareAdult, [orgId, id, adult]);
-    return r === undefined ? null : r.status;
-  },
-  async setSessionId(id, sessionId, grantExp = null) {
-    const rows = await tx.query(SQL.setSessionId, [orgId, id, sessionId, grantExp]);
     return rows.length === 1;
   },
   async markStarted(id, sessionId, startedAt) {

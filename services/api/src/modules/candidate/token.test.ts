@@ -5,7 +5,9 @@
 // side through the candidate service on the fake store (schedule.test-helpers.ts): a drive row's lobby exp
 // = min(iat + 5,460, na + 60) at the schema maxima, 1,800 s for D1 rows and resumes, session_grant_exp at consent and
 // at each grant, never moved for `submitted`, and the start window of sessionGrant. Synthetic data only.
+import { CONNECTIVITY_POLICY_V1 } from '@trace/shared/connectivity-policy';
 import { describe, expect, it } from 'vitest';
+import { TV } from './candidate.test-helpers.js';
 import { base64UrlDecode, base64UrlEncode, utf8 } from './encoding.js';
 import {
   MIN,
@@ -378,33 +380,14 @@ describe('lobbyMint lifetime (AT-M2-25 mint side, R5-63, R5-66 f)', () => {
 });
 
 describe('session_grant_exp and the start window (R5-63, R5-66 a, b; AT-M2-09, AT-M2-25)', () => {
-  it('consent writes min(consent + 5,460 s, na + 60 s) with the session id (scheduled)', async () => {
-    const ctx = await m2Setup();
-    const { inv } = await scheduledInvite(ctx, 20);
-    await toConsented(ctx, inv.id);
-    expect(inv.sessionId).not.toBeNull();
-    expect(inv.sessionGrantExp).toBe(at(T0 + 35 * MIN + 60_000));
-    expect(ctx.fake.writes).toContain('session_grant_exp');
-  });
+  // M3a (A-18): session_grant_exp at consent is minted by the database (private.consent_mints_session with
+  // private.consent_grant_exp, both arms pinned by rls_m3a_gateway "A-18"); the two api cases that checked it here are
+  // replaced by those pgTAP cases. toConsented applies the database's effect through the fake.
 
-  it('consent on an open window far from its end writes consent + 5,460 s (never past the guard cap)', async () => {
-    const ctx = await m2Setup();
-    ctx.fake.addDrive({
-      mode: 'open_window',
-      opensAt: at(T0 - MIN),
-      deadlineAt: at(T0 + 600 * MIN),
-    });
-    const inv = ctx.fake.addDriveInvitation(null);
-    await toConsented(ctx, inv.id);
-    expect(inv.sessionGrantExp).toBe(at(T0 + 5460 * 1000));
-    expect(Date.parse(inv.sessionGrantExp ?? '')).toBeLessThanOrEqual(T0 + 16_200_000);
-  });
-
-  it('a D1 row leaves session_grant_exp to the guard default (no explicit write)', async () => {
+  it('a D1 row: the grant has no start window and moves no session_grant_exp', async () => {
     const ctx = await m2Setup();
     const inv = ctx.fake.addInvitation();
     await toConsented(ctx, inv.id);
-    expect(ctx.fake.writes).not.toContain('session_grant_exp');
     const out = await grant(
       ctx,
       (await ctx.svc.lobbyMint({ invitationId: inv.id, orgId: ORG, nonce: NONCE })).lobbyToken,
@@ -492,5 +475,42 @@ describe('session_grant_exp and the start window (R5-63, R5-66 a, b; AT-M2-09, A
     const out = await grant(ctx, fresh.lobbyToken);
     expect(out.resume).toBe(true);
     expect(inv.sessionGrantExp).toBe(before);
+  });
+});
+
+// AT-M3a-16, api half (specs/m3a-session-authority.md A-9, SR-15, SEC-12): no session-token re-issue in M3a, so the
+// token sessionGrant mints must outlive the latest moment the SessionDO can still accept a request: the start bounds
+// started_at - iat <= delta = 60 s, credit adds at most creditMax, and the deadline has a 60 s grace. With
+// exp = iat + min(duration + 3,600, 10,800): exp - (D_max + 60 s) >= 3,600 - 1,800 - 60 - delta = 1,680 s > 0.
+describe('the session token outlives the latest deadline (AT-M3a-16, A-9)', () => {
+  const DELTA_SECONDS = 60;
+  const GRACE_SECONDS = 60;
+
+  it.each([60, 7200])('duration %i s: exp - (D_max + 60 s) >= 1,680 s', async (duration) => {
+    const ctx = await m2Setup();
+    const tv = ctx.fake.testVersions.get(TV);
+    if (tv === undefined) throw new Error('no test version');
+    tv.totalTimeSeconds = duration;
+    const inv = ctx.fake.addInvitation();
+    const lobby = await toConsented(ctx, inv.id);
+    const out = await grant(ctx, lobby.lobbyToken);
+    expect(out.durationSeconds).toBe(duration);
+    const c = claimsOf(out.sessionToken);
+    const iat = Number(c.iat);
+    const exp = Number(c.exp);
+    expect(exp - iat).toBe(Math.min(duration + 3600, SESSION_TTL_CAP_SECONDS));
+    // The latest start the DO accepts for this grant, then every credited second the policy allows.
+    const startedAtMax = iat + DELTA_SECONDS;
+    const deadlineMax = startedAtMax + duration + CONNECTIVITY_POLICY_V1.creditMaxSeconds;
+    const margin = exp - (deadlineMax + GRACE_SECONDS);
+    expect(margin).toBeGreaterThanOrEqual(3600 - 1800 - 60 - DELTA_SECONDS);
+    expect(margin).toBe(1680);
+  });
+
+  it('the policy and caps the inequality rests on', () => {
+    expect(CONNECTIVITY_POLICY_V1.creditMaxSeconds).toBe(1800);
+    expect(SESSION_TTL_CAP_SECONDS).toBe(10_800);
+    // 7,200 s is the longest test (§4.2 durationMinutes <= 120): the cap is never what shortens a token below the bound.
+    expect(Math.min(7200 + 3600, SESSION_TTL_CAP_SECONDS)).toBe(SESSION_TTL_CAP_SECONDS);
   });
 });
