@@ -228,6 +228,19 @@ select is(pg_temp.dtry(format('update public.invitations set session_grant_exp =
 select is(pg_temp.dtry(format('update public.extra_time_requests set granted_pct = 50 where id = %L', pg_temp.rid('r2'))) || ' ; ' || pg_temp.dtry(format('update public.extra_time_requests set reschedule_used_at = now() where id = %L', pg_temp.rid('r4'))), '42501 TRACE_GUARD: this role cannot change an extra-time request ; 23514 new row for relation "extra_time_requests" violates check constraint "extra_time_reschedule"', 'DB-8: nor does the api change a grant, or use up an undecided request');
 select set_config('trace.extra_time_reschedule', '', true) is not null as marker_cleared;
 select pg_temp.op();
+-- F7: any trace_api session can set the marker. r7 moves with its self-reschedule while the marker is on.
+select pg_temp.cand('q7', pg_temp.id('A'), pg_temp.id('A1'));
+select pg_temp.drive('dt', 'ta', 'scheduled');
+select pg_temp.slot('t1', 'dt', 48, 5);
+select pg_temp.slot('t2', 'dt', 72, 5);
+update public.drives set status = 'scheduled' where id = pg_temp.id('dt');
+select pg_temp.dinv('r7', 'dt', 't1', 'q7');
+select pg_temp.api(pg_temp.id('A'));
+select set_config('trace.extra_time_reschedule', 'on', true) is not null as marker_set;
+select is(pg_temp.val(format('select (private.self_reschedule(%L, %L, %L) is not null)::text', pg_temp.id('A'), pg_temp.id('r7'), pg_temp.id('t2'))), 'true', 'fixture: a self-reschedule with the marker set');
+select set_config('trace.extra_time_reschedule', '', true) is not null as marker_cleared;
+select pg_temp.op();
+select is((select reason_code from public.reschedule_events where invitation_id = pg_temp.id('r7')), 'candidate_self', 'DB-8: the reason is extra_time only for a move that used up a decided request, not for the marker alone');
 -- After the start, and on a cancelled drive.
 select pg_temp.older('r4', interval '48 hours');
 select is(pg_temp.sla(), '1', 'fixture: r4 is closed by the job');

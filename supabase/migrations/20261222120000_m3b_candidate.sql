@@ -2133,8 +2133,8 @@ select private.m3b_drop_constraint('public.reschedule_events',
 alter table public.reschedule_events add constraint reschedule_events_reason_code_check
   check (reason_code in ('candidate_self', 'recruiter', 'slot_cancelled', 'extra_time'));
 
--- invitations_reschedule_event (from 20261027050000:1281-1300; new: the reason extra_time, from the marker of the function
--- below, not from the role).
+-- invitations_reschedule_event (from 20261027050000:1281-1300; new: the reason extra_time, for the move of the function
+-- below: its marker, which any trace_api session could set, and the request it has just used up, which none can).
 create or replace function private.invitations_reschedule_event()
 returns trigger
 language plpgsql
@@ -2144,14 +2144,19 @@ as $$
 -- m3b:invitations_reschedule_event
 declare
   v_candidate boolean := current_setting('role') = 'trace_api';
+  v_extra boolean;
 begin
   if old.slot_id is not null and new.slot_id is not null and new.slot_id is distinct from old.slot_id then
+    v_extra := v_candidate and current_setting('trace.extra_time_reschedule', true) is not distinct from 'on'
+      and exists (
+        select 1 from public.extra_time_requests as r
+        where r.org_id = new.org_id and r.invitation_id = new.id and r.reschedule_used_at = now()
+      );
     insert into public.reschedule_events (org_id, workspace_id, invitation_id, actor_kind, actor_user_id, from_slot_id,
         to_slot_id, reason_code)
       values (new.org_id, new.workspace_id, new.id, case when v_candidate then 'candidate' else 'org_user' end,
         case when v_candidate then null else (select auth.uid()) end, old.slot_id, new.slot_id,
-        case when v_candidate and current_setting('trace.extra_time_reschedule', true) is not distinct from 'on' then 'extra_time'
-             when v_candidate then 'candidate_self' else 'recruiter' end);
+        case when v_extra then 'extra_time' when v_candidate then 'candidate_self' else 'recruiter' end);
   end if;
   return null;
 end
