@@ -8,7 +8,8 @@
 // M3a (specs/m3a-session-authority.md §7): every way into the test goes through recovery, which first carries what an
 // earlier page left on this device; a suspended session shows its own screen; the device's store goes at the receipt.
 // W2-17 (rule 5): a link never opens another link's session. `App` watches the address bar and gives every link a
-// flow of its own; the flow before it is unmounted, which stops its requests and timers and keeps its store.
+// flow of its own; the flow before it is unmounted, which stops its requests and timers and keeps its store. FX-4: before
+// the test a damaged link ends the flow too; from the test on it only leaves the address bar.
 import type { Receipt, SessionStartAnswer } from '@trace/shared/contracts/candidate';
 import {
   lazy,
@@ -27,7 +28,7 @@ import { attachTimed, RECOVER_AGAIN_MS } from './attach';
 import { EMPTY_BOOT, linkHashOf, storedFor, takeLink, type Boot } from './boot';
 import type { Attached } from './buffer/types';
 import { COPY } from './copy';
-import { initialState, offsetOf, reducer, type UnavailableWhy } from './flow';
+import { initialState, offsetOf, reducer, type Step, type UnavailableWhy } from './flow';
 import { log } from './log';
 import { RescheduledStep, RescheduleStep } from './reschedule/RescheduleStep';
 import { ScheduleStep } from './schedule/ScheduleStep';
@@ -55,6 +56,32 @@ const RATE_LIMIT_MAX_WAIT_SECONDS = 60;
 const PhotoStep = lazy(() => import('./photo/PhotoStep'));
 const Test = lazy(() => import('./test/Test'));
 
+/**
+ * What a damaged link that arrives does to the running flow (FX-4): it ends it, it waits until the session that is being
+ * opened is on the screen or gone, or it does nothing.
+ */
+type OnDamaged = 'end' | 'wait' | 'nothing';
+
+/** By the step on the screen; null: whoever is opening something has said it. */
+const onDamagedIn = (step: Step): OnDamaged | null => {
+  switch (step.name) {
+    case 'test':
+    case 'submitted':
+    case 'suspended':
+    case 'blocked':
+      // Nothing can be started or changed from the screens after the test, and a candidate may still need the receipt
+      // (W2-17). A blocked candidate stays blocked (rule 9).
+      return 'nothing';
+    case 'resolving':
+      return null;
+    case 'error':
+      if (step.why === 'superseded') return 'nothing';
+      return step.retry ? null : 'end';
+    default:
+      return 'end';
+  }
+};
+
 interface AppProps {
   boot?: Boot;
   /** The encrypted buffer and recovery (M3a); tests pass fakes. */
@@ -72,10 +99,37 @@ export function App({ boot = EMPTY_BOOT, deps = SESSION_DEPS }: AppProps) {
   const [gone, setGone] = useState(false);
   /** Whether the running flow has ended on a screen that sends the candidate back to their link. */
   const needsLink = useRef(false);
+  const onDamaged = useRef<OnDamaged>('end');
+  /** A damaged link came while a session was being opened. */
+  const damaged = useRef(false);
+
+  const startFlow = useCallback((link: Pick<Boot, 'linkToken' | 'badLink'>) => {
+    onDamaged.current = 'end';
+    damaged.current = false;
+    setFlow((f) => ({ boot: { ...f.boot, ...link, stored: null }, run: f.run + 1 }));
+  }, []);
+  const endFlow = useCallback(() => {
+    taken.current += 1;
+    startFlow({ linkToken: null, badLink: true });
+  }, [startFlow]);
+  const onDamagedNow = useCallback(
+    (now: OnDamaged) => {
+      onDamaged.current = now;
+      if (now === 'wait') return;
+      if (damaged.current && now === 'end') endFlow();
+      damaged.current = false;
+    },
+    [endFlow],
+  );
 
   const linkArrived = useEffectEvent(async () => {
-    const { linkToken } = takeLink();
+    const { linkToken, badLink } = takeLink();
+    if (badLink) {
+      if (onDamaged.current === 'end') endFlow();
+      else damaged.current = onDamaged.current === 'wait';
+    }
     if (linkToken === null) return;
+    damaged.current = false;
     // The same link changes nothing, except where the screen asks for it.
     if (linkToken === flow.boot.linkToken && !needsLink.current) return;
     taken.current += 1;
@@ -86,8 +140,7 @@ export function App({ boot = EMPTY_BOOT, deps = SESSION_DEPS }: AppProps) {
       const same = known !== undefined && known === (await linkHashOf(linkToken));
       if (same || taken.current !== mine) return;
     }
-    const next: Boot = { ...flow.boot, linkToken, badLink: false, stored: null };
-    setFlow((f) => ({ boot: next, run: f.run + 1 }));
+    startFlow({ linkToken, badLink: false });
   });
   useEffect(() => {
     const listener = () => void linkArrived();
@@ -118,7 +171,15 @@ export function App({ boot = EMPTY_BOOT, deps = SESSION_DEPS }: AppProps) {
   }, []);
 
   if (gone) return null;
-  return <Flow key={flow.run} boot={flow.boot} deps={deps} onNeedsLink={onNeedsLink} />;
+  return (
+    <Flow
+      key={flow.run}
+      boot={flow.boot}
+      deps={deps}
+      onNeedsLink={onNeedsLink}
+      onDamagedNow={onDamagedNow}
+    />
+  );
 }
 
 /** One link (or one stored session) from the first screen to the last. */
@@ -126,7 +187,11 @@ function Flow({
   boot,
   deps,
   onNeedsLink,
-}: Required<AppProps> & { onNeedsLink: (needs: boolean) => void }) {
+  onDamagedNow,
+}: Required<AppProps> & {
+  onNeedsLink: (needs: boolean) => void;
+  onDamagedNow: (now: OnDamaged) => void;
+}) {
   const [state, dispatch] = useReducer(reducer, boot, initialState);
   const api = useMemo(() => (boot.origin === null ? null : createApi(boot.origin)), [boot.origin]);
   const buffers = useMemo(
@@ -220,6 +285,7 @@ function Flow({
     async (answer: SessionStartAnswer, { sentAt, receivedAt, sentAtMono }: StartTimes) => {
       const hash = await hashOfLink();
       if (!alive.current) return; // another link has taken over: this answer is not for its candidate
+      onDamagedNow('wait'); // the session runs or is over: what follows is no step before the test
       if ('receipt' in answer) return toReceipt(answer.receipt);
       if ('tail' in answer) {
         if (answer.tail === null) return toSuspended();
@@ -231,7 +297,7 @@ function Flow({
       const offsetMs = offsetOf(view.serverNow, sentAt, receivedAt);
       await enter(sessionToken, { answer: { view, bufferKey }, offsetMs, sentAtMono });
     },
-    [enter, hashOfLink, toReceipt, toSuspended],
+    [enter, hashOfLink, onDamagedNow, toReceipt, toSuspended],
   );
 
   /** From the link (or a stored session) to the first interactive step. */
@@ -244,6 +310,7 @@ function Flow({
       return dispatch({ type: 'unavailable', why: 'invalid' });
     }
     let stored = storedFor(boot);
+    onDamagedNow(stored === null ? 'end' : 'wait');
     if (stored !== null && boot.linkToken !== null) {
       const hash = await hashOfLink();
       if (hash === undefined || stored.linkHash !== hash) {
@@ -251,6 +318,7 @@ function Flow({
         stored = null;
       }
       if (!alive.current) return;
+      if (stored === null) onDamagedNow('end');
     }
     if (stored !== null) {
       const { sessionToken } = stored;
@@ -263,6 +331,7 @@ function Flow({
         return dispatch({ type: 'error', why: 'network', retry: true });
       // The stored token no longer works (expired or invalid): forget it and use the link, if any.
       clearSession(sessionToken);
+      onDamagedNow('end');
     }
     if (boot.linkToken === null) return dispatch({ type: 'unavailable', why: 'no_link' });
     const res = await api.resolve(boot.linkToken);
@@ -283,7 +352,7 @@ function Flow({
       });
     }
     dispatch({ type: 'error', why: isOffline(res) ? 'network' : 'generic', retry: true });
-  }, [api, boot, enter, hashOfLink]);
+  }, [api, boot, enter, hashOfLink, onDamagedNow]);
 
   const kickoff = useCallback(async () => {
     if (opening.current) return;
@@ -346,7 +415,9 @@ function Flow({
       step.name === 'unavailable' ||
         (step.name === 'error' && (step.why === 'invalid' || step.why === 'step')),
     );
-  }, [onNeedsLink, step]);
+    const onDamaged = onDamagedIn(step);
+    if (onDamaged !== null) onDamagedNow(onDamaged);
+  }, [onNeedsLink, onDamagedNow, step]);
 
   const body = (() => {
     if (api === null || buffers === null) return <UnavailableStep why="config" />;

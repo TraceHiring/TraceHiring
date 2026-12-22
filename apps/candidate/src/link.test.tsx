@@ -30,6 +30,7 @@ import {
   SESSION_ID,
   SESSION_TOKEN,
 } from './fixtures.test-helpers';
+import { driveResolve, scheduled } from './schedule/fixtures.test-helpers';
 import { fakeDeps, fakeDevice, type FakeDevice } from './session-fakes.test-helpers';
 import { saveSession, SESSION_KEY } from './session-store';
 
@@ -342,6 +343,9 @@ describe('W2-17: a link that arrives in an open page', { timeout: 20_000 }, () =
     },
   };
 
+  /** FX-4: in the others a damaged link ends the flow (below). */
+  const keepsOnDamaged = ['test', 'receipt', 'superseded'];
+
   it.each(Object.keys(steps))('in the step "%s": the same link changes nothing', async (name) => {
     const step = steps[name];
     if (step === undefined) throw new Error(name);
@@ -350,7 +354,7 @@ describe('W2-17: a link that arrives in an open page', { timeout: 20_000 }, () =
     await step.until(c);
     const [heading, asked, attached] = [c.querySelector('h1'), resolved().length, attaches()];
     await arrive(LINK_TOKEN);
-    await arrive('not-a-link');
+    if (keepsOnDamaged.includes(name)) await arrive('not-a-link');
     await settle(50);
     expect(c.querySelector('h1')).toBe(heading);
     expect(resolved()).toHaveLength(asked);
@@ -457,6 +461,204 @@ describe('W2-17: a link that arrives in an open page', { timeout: 20_000 }, () =
     await click(await waitForButton(c, COPY.age.minor));
     await waitFor(() => h1Text(c) === COPY.blocked.title, 'blocked');
     await arrive(LINK_TOKEN);
+    await settle(50);
+    expect(h1Text(c)).toBe(COPY.blocked.title);
+  });
+});
+
+describe('FX-4: a damaged link that arrives in an open page', { timeout: 20_000 }, () => {
+  const lobby = async (c: HTMLElement, title: string) => {
+    await toRules(c);
+    await waitFor(() => h1Text(c) === title, title);
+  };
+  const drive = {
+    'POST /v1/invite/resolve': (req: { body: unknown }) =>
+      json(
+        200,
+        (req.body as { token: string }).token === OTHER_LINK
+          ? { state: 'sent', title: OTHER_TITLE }
+          : driveResolve(scheduled('wait_lobby')),
+      ),
+  };
+  const before: Record<
+    string,
+    { next?: string; extra?: Parameters<typeof mockFetch>[0]; to(c: HTMLElement): Promise<unknown> }
+  > = {
+    code: { to: (c) => startsWith(c, TITLE) },
+    age: { next: 'age', to: (c) => lobby(c, COPY.age.title) },
+    consent: { next: 'consent', to: (c) => lobby(c, COPY.consent.title) },
+    photo: { next: 'photo', to: (c) => lobby(c, COPY.photo.title) },
+    rules: { to: (c) => lobby(c, COPY.rules.title) },
+    schedule: {
+      extra: drive,
+      to: (c) => waitForButton(c, COPY.manage.entry),
+    },
+    'change of the time': {
+      extra: drive,
+      to: async (c) => {
+        await click(await waitForButton(c, COPY.manage.entry));
+        await waitFor(() => h1Text(c) === COPY.manage.title, 'the change of the time');
+      },
+    },
+    'error with "Try again"': {
+      extra: { 'POST /v1/invite/resolve': () => json(503, { error: 'unavailable' }) },
+      to: (c) => waitForButton(c, COPY.error.retry),
+    },
+  };
+  const refused = (c: HTMLElement) =>
+    waitFor(() => c.textContent?.includes(COPY.unavailable.invalid), 'the invalid screen');
+
+  it.each(Object.keys(before))(
+    'in the step "%s": it says so, and nothing of the open flow goes on',
+    async (name) => {
+      const step = before[name];
+      if (step === undefined) throw new Error(name);
+      const c = await open(LINK_TOKEN, step.next, step.extra);
+      await step.to(c);
+      const sent = net.calls.length;
+      await arrive(OTHER_LINK.slice(1));
+      await refused(c);
+      await settle(50);
+      expect(h1Text(c)).toBe(COPY.unavailable.title);
+      expect(c.querySelectorAll('main button, main input')).toHaveLength(0);
+      expect(net.calls).toHaveLength(sent);
+      expect(raw()).toBeNull();
+    },
+  );
+
+  it('an empty fragment is one too; after it any whole link starts its own flow', async () => {
+    const c = await open(LINK_TOKEN);
+    await lobby(c, COPY.rules.title);
+    await act(async () => {
+      history.replaceState(null, '', '/i#');
+      window.dispatchEvent(new Event('hashchange'));
+    });
+    await refused(c);
+    expect(location.href).toBe(`${location.origin}/i`);
+    await arrive(OTHER_LINK);
+    await startsWith(c, OTHER_TITLE);
+    await arrive('not-a-link');
+    await refused(c);
+    await arrive(LINK_TOKEN);
+    await startsWith(c, TITLE);
+  });
+
+  it('a start still under way stores nothing and opens nothing once it is answered', async () => {
+    const held = deferred<void>();
+    const { start } = edge.api;
+    edge.api.start = async (token, body) => {
+      const answer = await start(token, body);
+      await held.promise;
+      return answer;
+    };
+    const c = await open(LINK_TOKEN);
+    await toRules(c);
+    await pressStart(c);
+    await arrive(OTHER_LINK.slice(1));
+    await refused(c);
+    held.resolve();
+    await settle(50);
+    expect(h1Text(c)).toBe(COPY.unavailable.title);
+    expect(raw()).toBeNull();
+    expect(attaches()).toBe(0);
+  });
+
+  it('a code still being checked opens no lobby', async () => {
+    const held = deferred<void>();
+    const c = await open(LINK_TOKEN, 'start', {
+      'POST /v1/otp/verify': async () => {
+        await held.promise;
+        return json(200, {
+          lobbyToken: LOBBY_TOKEN,
+          expiresAt: new Date(Date.now() + 1_800_000).toISOString(),
+          next: 'start',
+        });
+      },
+    });
+    await toRules(c);
+    await arrive('not-a-link');
+    await refused(c);
+    held.resolve();
+    await settle(50);
+    expect(h1Text(c)).toBe(COPY.unavailable.title);
+  });
+
+  /** Holds the attach of a stored session until released. */
+  const holdAttach = () => {
+    const held = deferred<void>();
+    const { attach } = edge.api;
+    edge.api.attach = async (token) => {
+      await held.promise;
+      return attach(token);
+    };
+    return () => held.resolve();
+  };
+
+  it('while a stored test is on its way back it changes nothing: the test opens', async () => {
+    await store(LINK_TOKEN);
+    const release = holdAttach();
+    const c = await open(LINK_TOKEN);
+    await waitFor(attaches, 'the attach');
+    await arrive('not-a-link');
+    await settle(50);
+    expect(h1Text(c)).toBe(COPY.resolving.title);
+    release();
+    await inTest(c);
+    expect(attaches()).toBe(1);
+    expect(raw()).not.toBeNull();
+  });
+
+  it('when that session turns out to be over for this page, it does count: no code step opens', async () => {
+    await store(LINK_TOKEN);
+    edge.supersede();
+    const held = deferred<void>();
+    const c = await open(LINK_TOKEN, 'start', {
+      'POST /v1/session/attach': async () => {
+        await held.promise;
+        return json(401, { error: 'token_expired' });
+      },
+    });
+    await waitFor(attaches, 'the attach');
+    await arrive('not-a-link');
+    held.resolve();
+    await refused(c);
+    await settle(50);
+    expect(h1Text(c)).toBe(COPY.unavailable.title);
+    expect(raw()).toBeNull();
+  });
+
+  it('one that came while the test was opening means nothing any more once the test is open', async () => {
+    await store(LINK_TOKEN);
+    const release = holdAttach();
+    const c = await open(LINK_TOKEN);
+    await waitFor(attaches, 'the attach');
+    await arrive('not-a-link');
+    release();
+    await inTest(c);
+    await arrive('not-a-link');
+    await settle(50);
+    expect(h1Text(c)).toBe(TITLE);
+    await click(await waitForButton(c, COPY.test.next));
+    await waitFor(() => c.querySelector('textarea'), 'the test goes on');
+  });
+
+  it('on the "on hold" screen it changes nothing', async () => {
+    await store(LINK_TOKEN);
+    await make('on hold');
+    const c = await open(LINK_TOKEN);
+    await waitFor(() => h1Text(c) === COPY.suspended.title, 'on hold');
+    const heading = c.querySelector('h1');
+    await arrive('not-a-link');
+    await settle(50);
+    expect(c.querySelector('h1')).toBe(heading);
+  });
+
+  it('a blocked candidate stays blocked (rule 9)', async () => {
+    const c = await open(LINK_TOKEN, 'age');
+    await toRules(c);
+    await click(await waitForButton(c, COPY.age.minor));
+    await waitFor(() => h1Text(c) === COPY.blocked.title, 'blocked');
+    await arrive('not-a-link');
     await settle(50);
     expect(h1Text(c)).toBe(COPY.blocked.title);
   });

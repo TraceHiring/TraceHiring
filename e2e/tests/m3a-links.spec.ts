@@ -3,6 +3,7 @@
 //  - rule 5, W2-17: a second candidate who opens their link in a tab where another candidate's test runs gets their
 //    own first step, whether the page loads again or stays open, and a plain reload after it opens nobody's test;
 //  - rule 5, FX-1: an address that is neither a link nor the app's bare page opens no test, and nor does the reload;
+//    in an open page, before the test, it ends the flow that was open (FX-4);
 //  - W2-17: a page the browser brings back from its memory ("Back") never shows the candidate who used the tab before;
 //  - W2-10, W2-19: a browser that refuses storage loses nothing as long as the page stays open, also over an outage;
 //  - two consents of one candidate at the same moment (a double click) leave one consent.
@@ -117,7 +118,7 @@ test("a second candidate's link in the same tab never opens the first one's test
   });
 });
 
-test('a damaged address opens no test of the tab, nor does the reload after it (rule 5, FX-1)', async ({
+test('a damaged link opens no test, nor does the reload, and it ends an open lobby (rule 5, FX-1, FX-4)', async ({
   page,
 }) => {
   test.setTimeout(180_000);
@@ -134,6 +135,16 @@ test('a damaged address opens no test of the tab, nor does the reload after it (
   await expect(ui.heading(NO_LINK_TITLE)).toBeVisible();
   expect(await shows(page, text)).toBe(false);
   expect(ui.net.attaches.length).toBe(attaches);
+
+  // FX-4: in an open page, before the test, it ends the flow that was open. The browser reports an empty fragment too.
+  const next = await run.invite(`after-damage-${RUN}`);
+  await ui.openLink(next.token, run.test.name);
+  await page.evaluate(() => {
+    location.href = '/i#';
+  });
+  await expect(ui.heading(NO_LINK_TITLE)).toBeVisible();
+  expect(await page.evaluate(() => location.href)).toBe(new URL('/i', candidate).href);
+  await expect(ui.button('Email me a code')).toHaveCount(0);
 });
 
 test('a page the browser restores from memory shows nothing of the candidate before (W2-17)', async () => {
