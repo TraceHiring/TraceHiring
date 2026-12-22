@@ -277,9 +277,20 @@ const isLive = (view: { state: SessionState }): boolean =>
   view.state !== 'suspended_awaiting_reschedule';
 const LIVE_VIEW_MESSAGE = 'the start of a suspended session has no view';
 
-/** The start of a suspended session (M3a §3.3): the tail grant inside the tail window, nothing after it; no view. */
+/** The start of a finished session: its receipt, no token. `sessionId` as in `SuspendedStart`. */
+const SubmittedStart = z.strictObject({
+  state: z.literal('submitted'),
+  sessionId: Uuid,
+  receipt: Receipt,
+});
+/**
+ * The start of a suspended session (M3a §3.3): the tail grant inside the tail window, nothing after it; no view.
+ * `sessionId` (FX-6): neither answer has a live view to name the session, and the app counts the edits this device
+ * still holds for it.
+ */
 const SuspendedStart = z.strictObject({
   state: z.literal('suspended_awaiting_reschedule'),
+  sessionId: Uuid,
   tail: z
     .strictObject({ sessionToken: Jws, expiresAt: Time, bufferKey: BufferKey.optional() })
     .nullable(),
@@ -293,7 +304,7 @@ export const SessionStartRes = z.union([
     view: SessionView.refine(isLive, { message: LIVE_VIEW_MESSAGE }),
     bufferKey: BufferKey.optional(),
   }),
-  z.strictObject({ state: z.literal('submitted'), receipt: Receipt }),
+  SubmittedStart,
   SuspendedStart,
 ]);
 export const SessionAttachRes = z.strictObject({
@@ -939,7 +950,7 @@ export const SessionStartResV2 = z.union([
     view: SessionViewV2.refine(isLive, { message: LIVE_VIEW_MESSAGE }),
     bufferKey: BufferKey.optional(),
   }),
-  z.strictObject({ state: z.literal('submitted'), receipt: Receipt }),
+  SubmittedStart,
   SuspendedStart,
 ]);
 export type SessionStartResV2 = z.infer<typeof SessionStartResV2>;

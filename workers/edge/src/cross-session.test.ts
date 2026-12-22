@@ -13,7 +13,14 @@ import {
   startInput,
   type SessionRouteHarness,
 } from './session.test-helpers.js';
-import { CANDIDATE, INVITATION, OTHER_INVITATION, ORG, signToken } from './token.test-helpers.js';
+import {
+  CANDIDATE,
+  INVITATION,
+  OTHER_INVITATION,
+  ORG,
+  SESSION,
+  signToken,
+} from './token.test-helpers.js';
 
 const SESSION_B = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const NONCE_B = 'session-nonce-bbbb-abcdef';
@@ -152,7 +159,12 @@ describe("AT-D11 (c): token A never reaches B's session or receipt", () => {
         invitationId: OTHER_INVITATION,
       },
     });
-    expect(await again.json()).toEqual({ state: 'submitted', receipt: receiptA });
+    // A's own session id, not B's (FX-6).
+    expect(await again.json()).toEqual({
+      state: 'submitted',
+      sessionId: SESSION,
+      receipt: receiptA,
+    });
     expect(new Set(h.session.names)).toEqual(new Set([INVITATION]));
   });
 

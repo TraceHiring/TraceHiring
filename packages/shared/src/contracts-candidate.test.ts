@@ -280,13 +280,17 @@ describe('session start, attach, view and items', () => {
   });
   it('SessionStartRes is the live form or the submitted-receipt form, never a mix', () => {
     const live = { sessionToken: FAKE_JWS, expiresAt: T2, view };
-    const done = { state: 'submitted', receipt: { receiptRef: 'ABCD1234', submittedAt: T2 } };
+    const done = {
+      state: 'submitted',
+      sessionId: id(1),
+      receipt: { receiptRef: 'ABCD1234', submittedAt: T2 },
+    };
     expect(SessionStartRes.parse(live)).toEqual(live);
     expect(SessionStartRes.parse(done)).toEqual(done);
     expect(ok(SessionStartRes, { ...live, receipt: done.receipt })).toBe(false);
     expect(ok(SessionStartRes, { ...done, sessionToken: FAKE_JWS })).toBe(false);
-    expect(ok(SessionStartRes, { state: 'submitted' })).toBe(false);
-    expect(ok(SessionStartRes, { state: 'in_progress', receipt: done.receipt })).toBe(false);
+    expect(ok(SessionStartRes, { state: 'submitted', sessionId: id(1) })).toBe(false);
+    expect(ok(SessionStartRes, { ...done, state: 'in_progress' })).toBe(false);
   });
   it('ServedItem: mcq carries options, written does not', () => {
     const mcq = {
@@ -1107,8 +1111,8 @@ describe('exported types', () => {
     expectTypeOf<Candidate.SessionGrantRpcOut>().toHaveProperty('resume').toEqualTypeOf<boolean>();
     expectTypeOf<Candidate.SessionStartRes>().toMatchTypeOf<
       | { sessionToken: string }
-      | { state: 'submitted' }
-      | { state: 'suspended_awaiting_reschedule'; tail: object | null }
+      | { state: 'submitted'; sessionId: string }
+      | { state: 'suspended_awaiting_reschedule'; sessionId: string; tail: object | null }
     >();
   });
 });
@@ -1758,7 +1762,7 @@ describe('ServedItemV2 and SessionViewV2 (R5-9, §4.6)', () => {
       true,
     );
     const receipt = { receiptRef: 'ABCD1234', submittedAt: T1 };
-    expect(ok(SessionStartResV2, { state: 'submitted', receipt })).toBe(true);
+    expect(ok(SessionStartResV2, { state: 'submitted', sessionId: id(1), receipt })).toBe(true);
   });
 });
 
@@ -2392,25 +2396,43 @@ describe('M3a: the buffer key and the suspended start (§3.6, §5)', () => {
       for (const body of [live, { ...live, bufferKey: BUFFER_KEY }]) {
         expect(ok(start, { ...body, view: suspendedView })).toBe(false); // CT-SR-4: attach only (§3.4)
       }
-      expect(ok(start, { state: SUSPENDED, tail: null, view: suspendedView })).toBe(false);
+      const none = { state: SUSPENDED, sessionId: id(1), tail: null };
+      expect(ok(start, { ...none, view: suspendedView })).toBe(false);
       const tail = { sessionToken: FAKE_JWS, expiresAt: T2 };
-      const grant = { state: SUSPENDED, tail };
+      const grant = { ...none, tail };
       expect(start.parse(grant)).toEqual(grant);
-      const keyed = { state: SUSPENDED, tail: { ...tail, bufferKey: BUFFER_KEY } };
+      const keyed = { ...none, tail: { ...tail, bufferKey: BUFFER_KEY } };
       expect(start.parse(keyed)).toEqual(keyed);
-      expect(start.parse({ state: SUSPENDED, tail: null })).toEqual({
-        state: SUSPENDED,
-        tail: null,
-      });
-      expect(ok(start, { state: SUSPENDED })).toBe(false); // the answer says whether there is a grant
+      expect(start.parse(none)).toEqual(none);
+      expect(ok(start, without(none, 'tail'))).toBe(false); // the answer says whether there is a grant
       expect(ok(start, { ...grant, view })).toBe(false);
       expect(ok(start, { ...grant, sessionToken: FAKE_JWS })).toBe(false);
       expect(ok(start, { ...grant, bufferKey: BUFFER_KEY })).toBe(false);
-      expect(ok(start, { state: SUSPENDED, tail: { expiresAt: T2 } })).toBe(false);
-      expect(ok(start, { state: SUSPENDED, tail: { ...tail, view } })).toBe(false);
+      expect(ok(start, { ...none, tail: { expiresAt: T2 } })).toBe(false);
+      expect(ok(start, { ...none, tail: { ...tail, view } })).toBe(false);
       const receipt = { receiptRef: 'ABCD1234', submittedAt: T2 };
       expect(ok(start, { ...grant, receipt })).toBe(false);
-      expect(ok(start, { state: 'in_progress', tail })).toBe(false);
+      expect(ok(start, { ...grant, state: 'in_progress' })).toBe(false);
+    },
+  );
+  // FX-6: with no live view the app still has to know whose edits this device may hold.
+  it.each(pairs)(
+    '%s: a finished start and a suspended one, with a tail or without, name their session',
+    (_v, start) => {
+      const receipt = { receiptRef: 'ABCD1234', submittedAt: T2 };
+      const tail = { sessionToken: FAKE_JWS, expiresAt: T2 };
+      for (const body of [
+        { state: 'submitted', receipt },
+        { state: SUSPENDED, tail: null },
+        { state: SUSPENDED, tail },
+      ]) {
+        const named = { ...body, sessionId: id(1) };
+        expect(start.parse(named)).toEqual(named);
+        expect(ok(start, body)).toBe(false);
+        for (const sessionId of [null, '', 'session-1']) {
+          expect(ok(start, { ...body, sessionId })).toBe(false);
+        }
+      }
     },
   );
 });

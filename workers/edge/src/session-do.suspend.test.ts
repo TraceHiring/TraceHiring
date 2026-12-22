@@ -267,6 +267,7 @@ describe('a suspended session (A-4, §3.4)', () => {
     expect(started).toEqual({
       ok: true,
       kind: 'suspended',
+      sessionId: SESSION,
       startedAt: expect.any(String),
       photoSha256: null,
       tail: false,
@@ -584,6 +585,7 @@ describe('evidence and mirrors of a suspended session (§3.5, A-14)', () => {
     const body = (await res.json()) as { state: string; tail: { sessionToken: string } | null };
     expect(body).toEqual({
       state: 'suspended_awaiting_reschedule',
+      sessionId: SESSION,
       tail: { sessionToken: expect.any(String), expiresAt: expect.any(String) },
     });
     expect(h.calls.filter((c) => c.method === 'sessionStarted')).toHaveLength(2);
@@ -600,5 +602,31 @@ describe('evidence and mirrors of a suspended session (§3.5, A-14)', () => {
     });
     expect(item.status).toBe(409);
     expect(await item.json()).toEqual({ error: 'suspended' });
+  });
+
+  it('through the route: after the tail window a start names its session and grants nothing (FX-6)', async () => {
+    const h = await sessionHarness();
+    await h.startSession();
+    const fake = h.session.sessions.values().next().value;
+    if (fake === undefined || fake.alarm.at === null) throw new Error('no session');
+    h.clock.ms = fake.alarm.at;
+    await fake.core.alarm();
+    if (fake.alarm.at === null) throw new Error('no tail window');
+    h.clock.ms = fake.alarm.at;
+    await fake.core.alarm();
+    const lobby = await h.login();
+    const logged = h.lines.length;
+    const res = await h.request('POST', '/v1/session/start', {
+      token: lobby,
+      json: { rulesAcknowledged: true, photo: { skippedReason: 'declined' } },
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      state: 'suspended_awaiting_reschedule',
+      sessionId: SESSION,
+      tail: null,
+    });
+    // The answer names the session; nothing new is logged for it.
+    expect(h.lines.slice(logged).join('\n')).not.toContain(SESSION);
   });
 });

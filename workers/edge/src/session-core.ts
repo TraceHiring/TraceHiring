@@ -285,7 +285,14 @@ export type StartResult =
       /** M3a A-12: the escrowed buffer key, beside the view (never inside it). */
       bufferKey?: string;
     }
-  | { ok: true; kind: 'submitted'; startedAt: string; photoSha256: string | null; receipt: Receipt }
+  | {
+      ok: true;
+      kind: 'submitted';
+      sessionId: string;
+      startedAt: string;
+      photoSha256: string | null;
+      receipt: Receipt;
+    }
   /**
    * M3a §3.3: the session is suspended. `tail`: inside its tail window, the new token's nonce was accepted for carry
    * and buffer-key only (the route returns the token as the tail grant); after it, no token.
@@ -293,6 +300,7 @@ export type StartResult =
   | {
       ok: true;
       kind: 'suspended';
+      sessionId: string;
       startedAt: string;
       photoSha256: string | null;
       tail: boolean;
@@ -1339,6 +1347,7 @@ export class SessionCore implements SessionApi {
           return {
             ok: true,
             kind: 'submitted',
+            sessionId: settled.sessionId,
             startedAt: iso(settled.startedAt),
             photoSha256: settled.photo?.sha256 ?? null,
             receipt: this.#receipt(settled),
@@ -1487,6 +1496,7 @@ export class SessionCore implements SessionApi {
     return {
       ok: true,
       kind: 'suspended',
+      sessionId: meta.sessionId,
       startedAt: iso(meta.startedAt),
       photoSha256: meta.photo?.sha256 ?? null,
       tail,
