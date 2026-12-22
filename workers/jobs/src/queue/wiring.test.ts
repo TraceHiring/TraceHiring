@@ -15,6 +15,7 @@ import {
   UNKNOWN_QUEUE,
   dispatchQueue,
   graderFor,
+  markSweptFor,
   pendingStagesFor,
   queueKindOf,
   stagesFor,
@@ -84,6 +85,41 @@ describe('pendingStagesFor', () => {
     const open: OpenStage = (_e, _s, _o, fn) => fn(tx);
     await expect(pendingStagesFor(7, env(), open)).resolves.toEqual([]);
     expect(seen).toEqual([[7]]);
+  });
+});
+
+// M3a W1-14: private.sweep_mark, on the sweep's own login with no job org.
+describe('markSweptFor', () => {
+  const rows = [
+    {
+      orgId: '3f2b8c1e-9a47-4d6b-8e15-7c0a2d94b001',
+      sessionId: '3f2b8c1e-9a47-4d6b-8e15-7c0a2d94b002',
+      rulesetVersionId: '3f2b8c1e-9a47-4d6b-8e15-7c0a2d94b003',
+      stage: 'quality_score' as const,
+    },
+  ];
+
+  it('runs as the sweep stage (trace_worker) with no job org', async () => {
+    const { opened, open } = recorder();
+    await expect(markSweptFor(rows, env(), open)).rejects.toThrow('stop_before_sql');
+    expect(opened).toEqual([{ stage: 'sweep', orgId: null }]);
+  });
+
+  it('sends the ids and stage as one bound JSON parameter: no time, no ruleset', async () => {
+    const seen: { text: string; params: unknown[] }[] = [];
+    const tx: SqlTx = {
+      query: (text, params = []) => {
+        seen.push({ text, params: [...params] });
+        return Promise.resolve([]);
+      },
+    };
+    const open: OpenStage = (_e, _s, _o, fn) => fn(tx);
+    await expect(markSweptFor(rows, env(), open)).resolves.toBeUndefined();
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.text).toBe('select private.sweep_mark($1::text::jsonb) as marked');
+    expect(JSON.parse(String(seen[0]?.params[0]))).toEqual([
+      { org_id: rows[0]?.orgId, session_id: rows[0]?.sessionId, stage: 'quality_score' },
+    ]);
   });
 });
 

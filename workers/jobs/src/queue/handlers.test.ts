@@ -44,6 +44,7 @@ const setup = (stages: Stages = okStages, rows: readonly PendingStage[] = []) =>
       limits.push(limit);
       return Promise.resolve(rows);
     },
+    markSwept: () => Promise.resolve(),
     sink: (line) => lines.push(line),
   });
   return { handlers, reports, lines, limits };
@@ -168,6 +169,7 @@ describe('scheduled()', () => {
       reporter: { capture() {} },
       stages: okStages,
       pendingStages: () => Promise.reject(new Error('db down')),
+      markSwept: () => Promise.resolve(),
     });
     const { ctx, pending } = execution();
 
@@ -186,6 +188,7 @@ describe('scheduled(): the stranded drafting-job sweep (R5-64 m)', () => {
       reporter: { capture() {} },
       stages: okStages,
       pendingStages: () => Promise.resolve([]),
+      markSwept: () => Promise.resolve(),
       draftSweep,
     });
 
@@ -226,6 +229,7 @@ describe('scheduled(): the stranded drafting-job sweep (R5-64 m)', () => {
       reporter: { capture() {} },
       stages: okStages,
       pendingStages: () => Promise.resolve([pendingRow]),
+      markSwept: () => Promise.resolve(),
       draftSweep: () => Promise.reject(new Error('db down')),
     });
     const { ctx, pending } = execution();
@@ -248,6 +252,7 @@ describe('scheduled(): the messaging claim (M2 R5-9)', () => {
       reporter: { capture() {} },
       stages: okStages,
       pendingStages: () => Promise.resolve([]),
+      markSwept: () => Promise.resolve(),
       draftSweep: () => {
         order.push('draft');
         return Promise.resolve(0);
@@ -276,6 +281,7 @@ describe('scheduled(): the messaging claim (M2 R5-9)', () => {
       reporter: { capture() {} },
       stages: okStages,
       pendingStages: () => Promise.resolve([pendingRow]),
+      markSwept: () => Promise.resolve(),
       draftSweep: () => {
         drafted += 1;
         return Promise.resolve(0);
@@ -298,6 +304,7 @@ describe('scheduled(): the messaging claim (M2 R5-9)', () => {
       reporter: { capture() {} },
       stages: okStages,
       pendingStages: () => Promise.resolve([]),
+      markSwept: () => Promise.resolve(),
     });
     const { ctx } = execution();
     await expect(
@@ -316,6 +323,7 @@ describe('stages and the sweep database part built per invocation env (lead wiri
         return okStages;
       },
       pendingStages: () => Promise.resolve([]),
+      markSwept: () => Promise.resolve(),
     });
     const env = envWith({ JOBS_MIRROR_DB_URL: 'synthetic' });
     const message = fakeMessage(validMessage());
@@ -337,6 +345,7 @@ describe('stages and the sweep database part built per invocation env (lead wiri
         seen.push(env);
         return Promise.resolve([]);
       },
+      markSwept: () => Promise.resolve(),
     });
     const env = envWith({ MIRROR_QUEUE: b.queue, EVIDENCE: b.evidence });
     const { ctx } = execution();
@@ -344,5 +353,27 @@ describe('stages and the sweep database part built per invocation env (lead wiri
     await handlers.scheduled(controller, env, ctx);
 
     expect(seen).toEqual([env]);
+  });
+
+  // M3a W1-14: the sweep's marks are written through the same invocation's env.
+  it('markSwept receives the rows whose message was sent and the env of the scheduled() call', async () => {
+    const b = bindings({ [mirrorKey(ORG_ID, SESSION_ID)]: JSON.stringify(validMessage()) });
+    const seen: { rows: readonly PendingStage[]; env: Env }[] = [];
+    const handlers = createQueueHandlers({
+      reporter: { capture() {} },
+      stages: okStages,
+      pendingStages: () => Promise.resolve([pendingRow]),
+      markSwept: (rows, env) => {
+        seen.push({ rows, env });
+        return Promise.resolve();
+      },
+    });
+    const env = envWith({ MIRROR_QUEUE: b.queue, EVIDENCE: b.evidence });
+    const { ctx } = execution();
+
+    await handlers.scheduled(controller, env, ctx);
+
+    expect(b.sent).toHaveLength(1);
+    expect(seen).toEqual([{ rows: [pendingRow], env }]);
   });
 });

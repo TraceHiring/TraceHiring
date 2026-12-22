@@ -867,3 +867,53 @@ describe('processBatch: retry delay (M3a A-24, W1-3)', () => {
     });
   });
 });
+
+// M3a W1-14 (C3 re-review): the log names a known constant code, so an operator can tell a stuck row's cause without the
+// error report. The key is `failure`: the logger redacts every key that contains `reason` or `code`.
+describe('processBatch: the failure code of a stage in the log', () => {
+  const dataOf = (lines: readonly string[]): unknown[] =>
+    lines
+      .map((l) => JSON.parse(l) as { event: string; data?: { failure?: unknown } })
+      .filter((l) => l.event === 'queue.stage_failed')
+      .map((l) => l.data?.failure);
+
+  it.each([
+    'mirror_items_mismatch',
+    'progress_failed',
+    'quality_bad_package',
+    'integrity_failed',
+    'stage_db_unavailable',
+    'binding_unavailable',
+    'bad_org',
+    DB_UNAVAILABLE,
+  ])('logs the known code %s', async (code) => {
+    const { deps, lines } = setup({ mirror: fails(code) });
+    await processBatch(fakeBatch([fakeMessage(validMessage())]), deps);
+    expect(dataOf(lines)).toEqual([code]);
+  });
+
+  it('logs `unknown` for anything else, never its text', async () => {
+    const word = 'Pat';
+    for (const text of [
+      `duplicate key value: ${word}`,
+      `mirror_failed for ${word}`,
+      `mirror_${word}`,
+      `mirror_failed\n${word}`,
+      '',
+    ]) {
+      const { deps, lines } = setup({ mirror: fails(text) });
+      await processBatch(fakeBatch([fakeMessage(validMessage())]), deps);
+      expect(dataOf(lines)).toEqual(['unknown']);
+      expect(lines.join('\n')).not.toContain(word);
+    }
+  });
+
+  it('logs `unknown` for a thrown value that is not an Error', async () => {
+    const { deps, lines } = setup({
+      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+      mirror: () => Promise.reject('mirror_failed'),
+    });
+    await processBatch(fakeBatch([fakeMessage(validMessage())]), deps);
+    expect(dataOf(lines)).toEqual(['unknown']);
+  });
+});

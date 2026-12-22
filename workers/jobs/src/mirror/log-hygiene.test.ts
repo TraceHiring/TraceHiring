@@ -191,7 +191,7 @@ describe('AT-M3a-28: mirror queue logs carry ids and counts only', () => {
     const w = await sessionWorld();
     const c = capture();
     const bad = JSON.stringify({ ...progressWith(w), bufferKey: BUFFER_KEY, token: TOKEN });
-    await runSweep({
+    const sweep = runSweep({
       pendingStages: () =>
         Promise.resolve([
           {
@@ -203,9 +203,12 @@ describe('AT-M3a-28: mirror queue logs carry ids and counts only', () => {
         ]),
       readMirror: (key) => Promise.resolve(key.endsWith('/suspend.json') ? bad : null),
       send: () => Promise.reject(quoting()),
+      mark: () => Promise.reject(quoting()),
       log: c.log,
     });
+    await expect(sweep).rejects.toThrow(/^sweep_mark_failed$/); // W1-14: the mark fails too, by a constant
     expect(c.lines.join('\n')).toContain('sweep.mirror_invalid');
+    expect(c.lines.join('\n')).toContain('sweep.mark_failed');
     expectClean(c);
   });
 });
