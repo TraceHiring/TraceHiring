@@ -609,8 +609,12 @@ export class SessionCore implements SessionApi {
     return this.#kv.get<Record<string, number>>(K.served) ?? {};
   }
 
-  *#events(): Generator<StoredEvent> {
-    for (const [, event] of this.#kv.list<StoredEvent>({ prefix: K.eventPrefix })) yield event;
+  /** The stored events in `gseq` order, up to `last` (default: all). */
+  *#events(last = Number.POSITIVE_INFINITY): Generator<StoredEvent> {
+    for (const [, event] of this.#kv.list<StoredEvent>({ prefix: K.eventPrefix })) {
+      if (event.gseq > last) return;
+      yield event;
+    }
   }
 
   #answers(delivery: Delivery): Map<number, AnswerState> {
@@ -2452,8 +2456,9 @@ export class SessionCore implements SessionApi {
         suspended(meta) && meta.evidenceSeq < meta.mirrorSeq && latest !== undefined
           ? {
               seq: meta.mirrorSeq,
-              chain: chainNdjson(this.#kv),
-              events: eventsNdjson(this.#events()),
+              // Only what this message says: a tail accepted since (its own mirror debounced) is not in it yet.
+              chain: chainNdjson(this.#kv, latest.authority.chainLength),
+              events: eventsNdjson(this.#events(latest.authority.lastEventSeq)),
               suspend: JSON.stringify(latest),
               orgId: meta.orgId,
             }

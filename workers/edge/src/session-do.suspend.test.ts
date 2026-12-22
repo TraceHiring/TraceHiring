@@ -5,7 +5,7 @@
 // `(S, max(S, L + creditMax) + 15 min]`, from the pre-suspension token or a tail grant (the two most recent kept); after
 // the window the buffer key is gone and nothing more is accepted. Evidence and the `suspend` / `tail` progress mirrors
 // follow each step, and the chain head always equals the last chain line. Suspension is not an outcome (rule 2).
-import { verifyChain } from '@trace/shared/session-chain';
+import { verifyChain, verifyEventLines } from '@trace/shared/session-chain';
 import { SessionProgressMessage } from '@trace/shared/contracts/candidate';
 import { describe, expect, it } from 'vitest';
 import { objectText } from './edge.test-helpers.js';
@@ -377,6 +377,54 @@ describe('evidence and mirrors of a suspended session (§3.5, A-14)', () => {
     expect(JSON.parse(objectText(h.evidence, KEYS.suspend))).toEqual(last);
     // mirrorSeq is one counter across every progress mirror.
     expect(h.progress.map((p) => p.mirrorSeq)).toEqual(h.progress.map((_p, i) => i + 1));
+  });
+
+  it('a retried write holds exactly what suspend.json says, whatever was accepted since: chain and events alike', async () => {
+    const { h, a, who } = await suspend();
+    const carry = (seq: number) =>
+      h.core.events(who, {
+        streamId: a,
+        origin: { streamId: a },
+        events: [heartbeat(seq, 20_000 + seq)],
+      });
+    const evidence = () => {
+      const lines = (key: string) =>
+        objectText(h.evidence, key)
+          .split('\n')
+          .filter((x) => x !== '');
+      const { authority } = SessionProgressMessage.parse(
+        JSON.parse(objectText(h.evidence, KEYS.suspend)),
+      );
+      return { chain: lines(KEYS.chain), events: lines(KEYS.events), authority };
+    };
+    /** The three files agree: the chain ends at the message's head and length, and holds each event's leaf. */
+    const agree = () => {
+      const { chain, events, authority } = evidence();
+      expect(
+        verifyChain(SESSION, chain, { head: authority.chainHead, length: authority.chainLength }),
+      ).toMatchObject({ ok: true });
+      expect(verifyEventLines(chain, events)).toBe(true);
+      const last = JSON.parse(events[events.length - 1] ?? '{}') as { gseq: number };
+      expect(last.gseq).toBe(authority.lastEventSeq);
+    };
+    // The first tail's evidence fails in R2; a second tail is accepted before the retry, its mirror debounced.
+    h.evidence.state.failPuts = 1;
+    h.clock.ms += S;
+    await carry(3);
+    await fireDue(h);
+    h.clock.ms += S;
+    await carry(4);
+    await fireDue(h);
+    const { length } = meta(h).chain;
+    h.clock.ms += 4 * S;
+    await fireDue(h);
+    expect(evidence().authority).toMatchObject({ chainLength: length - 1, lastEventSeq: 3 });
+    agree();
+    // The debounced mirror then brings the second tail.
+    h.clock.ms += 60 * S;
+    await fireDue(h);
+    expect(evidence().authority).toMatchObject({ chainLength: length, lastEventSeq: 4 });
+    agree();
   });
 
   it('giving up after 24 h never marks evidence as written: the next message rewrites it, and nothing loops', async () => {

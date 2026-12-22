@@ -82,9 +82,14 @@ export const linkBatch = (
   });
 };
 
-/** `chain.ndjson`: every stored line in order, each ending with a newline. */
-export const chainNdjson = (kv: SessionKv): string => {
+/** `chain.ndjson`: the stored lines in order, each ending with a newline: every one, or the first `length`. */
+export const chainNdjson = (kv: SessionKv, length = Number.POSITIVE_INFINITY): string => {
   let out = '';
-  for (const [, line] of kv.list<string>({ prefix: CHAIN_PREFIX })) out += `${line}\n`;
+  let n = 0;
+  for (const [, line] of kv.list<string>({ prefix: CHAIN_PREFIX })) {
+    if (n >= length) break;
+    out += `${line}\n`;
+    n += 1;
+  }
   return out;
 };
