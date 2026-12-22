@@ -254,6 +254,11 @@ describe('who imports the gateway', () => {
     [`${CANDIDATE}/service.ts`, '../candidate-gateway/db.js'],
     [`${CANDIDATE}/service.test.ts`, '../candidate-gateway/db'],
     [`${CANDIDATE}/candidate-rpc.ts`, '../candidate-gateway/sql'],
+    // steps.ts takes a runtime (the clock that judges a token's expiry): only the gateway's own tests may pass one.
+    [`${CANDIDATE}/service.ts`, '../candidate-gateway/steps'],
+    [`${CANDIDATE}/candidate-rpc.ts`, '../candidate-gateway/steps.js'],
+    [`${CANDIDATE}/candidate-rpc.test.ts`, '../candidate-gateway/steps.js'],
+    [`${API}/app.ts`, './modules/candidate-gateway/steps.js'],
     [`${CANDIDATE}/service.ts`, '../candidate-gateway/with-candidate'],
     [`${CANDIDATE}/service.ts`, '../candidate-gateway/nested/index'],
     [`${API}/app.ts`, './modules/candidate-gateway/db'],

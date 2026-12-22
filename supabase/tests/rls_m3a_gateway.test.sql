@@ -657,7 +657,7 @@ grant execute on function pg_temp.claims(text, text, jsonb), pg_temp.clraw(text)
   pg_temp.d1inv(text, text), pg_temp.otp(text), pg_temp.csql(text, jsonb), pg_temp.cconsent(text, text, jsonb),
   pg_temp.cage(text, boolean, text), pg_temp.started(text, text, timestamptz), pg_temp.ssql(text, jsonb),
   pg_temp.sorg(text), pg_temp.sins(text, jsonb), pg_temp.supd(text, jsonb) to public;
-select plan(170);
+select plan(199);
 -- Fixtures: ta = a published version of org A, tb of org B. D1 rows (no drive): see each section. Drives of ta:
 --   ds scheduled mode, slots near (+30 min: last start +45 min) and far (+48 h); dw open window, 30 days; dn open window,
 --   deadline in 40 min.
@@ -1004,6 +1004,108 @@ select is((select count(*)::int from public.invitations as i where i.id in (pg_t
 select is(pg_temp.try(format('select private.audit(p_org_id => %L, p_action => ''probe.candidate'', p_object_table => ''invitations'', p_object_id => %L, p_details => ''{}'', p_workspace_id => %L, p_actor_kind => ''candidate'', p_candidate_id => %L)', pg_temp.id('A'), pg_temp.id('a1'), pg_temp.id('A1'), '5c000000-0000-4000-8000-000000000001')), 'OK 1', 'audit: p_candidate_id by name');
 select is(pg_temp.try(format('select private.audit(%L, ''probe.candidate'', ''invitations'', %L, ''{}'', %L, ''system'')', pg_temp.id('A'), pg_temp.id('a1'), pg_temp.id('A1'))), 'OK 1', 'audit: the seven-argument calls still resolve');
 select is((select string_agg(actor_kind || ':' || coalesce(candidate_id::text, 'null'), ' ' order by actor_kind::text) from public.audit_log where action = 'probe.candidate'), 'candidate:5c000000-0000-4000-8000-000000000001 system:null', 'audit: the candidate id is stored, or null');
+
+-- ===== The candidate gateway's own statements (C2 review M2; A-16, A-17; AT-M3a-17, 18, 20) =====
+-- Each PREPARE holds one member of the gateway's frozen SQL record (services/api/src/modules/candidate-gateway/sql.ts),
+-- character for character with its $n; Postgres infers the parameter types, as it does for the driver's unnamed
+-- statements. SQL.setRole is not preparable: it stands verbatim before every SQL.setClaims below. Kept equal by
+-- candidate-gateway/sql-drift.test.ts (TS = sql-statements.snapshot.json) and
+-- scripts/test/gateway-sql-drift.test.mjs (snapshot = this section, every statement run).
+-- g1, g2, g4: otp_verified rows of org A without an age answer. x1, x2: expired rows from the section above.
+-- gclaims(invitation key, typ): the claims text as the gateway's claimsJson writes it (five ids, this order). gv(key), gc(key):
+-- a value or claims text stored on the operator path. g(name, args): runs a prepared statement as the current role, as try()
+-- does; gj(name, args): its first row as jsonb.
+create function pg_temp.gclaims(p_inv text, p_typ text) returns text language sql as $f$
+  select json_build_object('sub', i.candidate_id, 'org_id', i.org_id, 'invitation_id', i.id, 'candidate_id', i.candidate_id,
+    'typ', p_typ)::text from public.invitations as i where i.id = pg_temp.id(p_inv)
+$f$;
+create function pg_temp.gv(p_k text) returns text language plpgsql stable as $f$
+begin
+  return (select v from pg_temp.gvals where k = p_k);
+end
+$f$;
+create function pg_temp.gc(p_k text) returns text language sql stable as $f$ select pg_temp.gv(p_k) $f$;
+create function pg_temp.gcall(p_name text, p_args text[]) returns text language sql immutable as $f$
+  select format('execute %I', p_name) || coalesce('(' || string_agg(quote_nullable(a.v), ', ' order by a.n) || ')', '')
+  from unnest(p_args) with ordinality as a(v, n)
+$f$;
+create function pg_temp.g(p_name text, variadic p_args text[] default '{}') returns text language plpgsql as $f$
+begin
+  return pg_temp.try(pg_temp.gcall(p_name, p_args));
+end
+$f$;
+create function pg_temp.gj(p_name text, variadic p_args text[] default '{}') returns jsonb language plpgsql as $f$
+declare r record;
+begin
+  execute pg_temp.gcall(p_name, p_args) into r;
+  return to_jsonb(r);
+end
+$f$;
+grant execute on function pg_temp.gclaims(text, text), pg_temp.gv(text), pg_temp.gc(text), pg_temp.gcall(text, text[]),
+  pg_temp.g(text, text[]), pg_temp.gj(text, text[]) to public;
+select pg_temp.op();
+select pg_temp.d1inv(k, 'ta'), pg_temp.otp(k) from unnest(array['g1', 'g2', 'g4']) as k;
+insert into pg_temp.ids select k, gen_random_uuid() from unnest(array['g_c1', 'g_c2', 'g_c3']) as k;
+create table pg_temp.gvals (k text primary key, v text not null);
+grant select on pg_temp.gvals to public;
+insert into pg_temp.gvals
+  select x.k, pg_temp.gclaims(x.inv, x.typ) from (values ('g1', 'g1', 'lobby'), ('g2', 'g2', 'lobby'), ('x1', 'x1', 'lobby'),
+    ('x2', 'x2', 'lobby'), ('g4s', 'g4', 'session')) as x(k, inv, typ);
+insert into pg_temp.gvals
+  select x.k, x.v from public.test_versions as t cross join lateral (values ('tv', t.id::text),
+    ('rv', t.ruleset_version_id::text), ('nv', t.notice_version_id::text)) as x(k, v) where t.id = pg_temp.id('ta');
+prepare "SQL.setClaims" as select set_config('request.jwt.claims', $1, true);
+prepare "SQL.invitation" as select id, org_id, candidate_id, status::text as status, adult_confirmed_by_inviter, adult_self_declared, session_id, test_version_id, to_char(expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as expires_at, drive_id from public.invitations where org_id = $1 and id = $2;
+prepare "SQL.lobby" as select test_version_id, ruleset_version_id, notice_version_id, notice_body_template, consent_id from private.cand_lobby();
+prepare "SQL.declareAge" as update public.invitations set adult_self_declared = $3::boolean where org_id = $1 and id = $2 and adult_self_declared is null returning status::text as status;
+prepare "SQL.insertConsent" as insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id, rendered_sha256, language, event) values ($1, $2, $3, $4, $5, $6, $7, 'en', 'granted') on conflict (org_id, invitation_id, event) do nothing;
+select pg_temp.op();
+set local role trace_candidate;
+execute "SQL.setClaims"(pg_temp.gc('g1'));
+select is(current_user::text || '|' || coalesce((select string_agg(e.key, ',' order by e.n) from json_object_keys(current_setting('request.jwt.claims')::json) with ordinality as e(key, n)), 'none'), 'trace_candidate|sub,org_id,invitation_id,candidate_id,typ', 'SQL.setRole, SQL.setClaims: the role, and the five ids in the gateway order');
+select is(pg_temp.g('SQL.invitation', pg_temp.id('A')::text, pg_temp.id('g1')::text), 'OK 1', 'SQL.invitation: its own row');
+select is((select string_agg(k, ',' order by k) from jsonb_object_keys(pg_temp.gj('SQL.invitation', pg_temp.id('A')::text, pg_temp.id('g1')::text)) as k), 'adult_confirmed_by_inviter,adult_self_declared,candidate_id,drive_id,expires_at,id,org_id,session_id,status,test_version_id', 'SQL.invitation: the ten columns the gateway reads');
+select is((select concat_ws('|', j ->> 'id' = pg_temp.id('g1')::text, j ->> 'org_id' = pg_temp.id('A')::text, j ->> 'status', j ->> 'adult_confirmed_by_inviter', coalesce(j ->> 'adult_self_declared', 'null'), coalesce(j ->> 'session_id', 'null'), (j ->> 'expires_at') ~ '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$') from pg_temp.gj('SQL.invitation', pg_temp.id('A')::text, pg_temp.id('g1')::text) as j), 't|t|otp_verified|true|null|null|t', 'SQL.invitation: the values, expires_at as ISO UTC with milliseconds');
+select is(pg_temp.g('SQL.invitation', pg_temp.id('A')::text, pg_temp.id('g4')::text), 'OK 0', 'SQL.invitation: denied: another candidate of the same org');
+select is(pg_temp.g('SQL.invitation', pg_temp.id('B')::text, pg_temp.id('b1')::text), 'OK 0', 'SQL.invitation: denied: another org');
+select is((select concat_ws('|', j ->> 'test_version_id' = pg_temp.id('ta')::text, (j ->> 'ruleset_version_id') is not null, (j ->> 'notice_version_id') is not null, length(j ->> 'notice_body_template') > 0, coalesce(j ->> 'consent_id', 'null')) from pg_temp.gj('SQL.lobby') as j), 't|t|t|t|null', 'SQL.lobby: the version, ruleset and notice, and no consent yet');
+select is(pg_temp.g('SQL.declareAge', pg_temp.id('A')::text, pg_temp.id('g4')::text, 'true'), 'OK 0', 'SQL.declareAge: denied: another candidate of the same org');
+select is(pg_temp.g('SQL.declareAge', pg_temp.id('B')::text, pg_temp.id('b1')::text, 'false'), 'OK 0', 'SQL.declareAge: denied: another org');
+select is(pg_temp.g('SQL.insertConsent', pg_temp.id('g_c1')::text, pg_temp.id('A')::text, pg_temp.id('g1')::text, pg_temp.gv('tv'), pg_temp.gv('rv'), pg_temp.gv('nv'), repeat('d', 64)), '42501 TRACE_GUARD: consent needs both adult answers', 'SQL.insertConsent: refused before the age answer (rule 9)');
+select is(pg_temp.gj('SQL.declareAge', pg_temp.id('A')::text, pg_temp.id('g1')::text, 'true'), '{"status": "otp_verified"}'::jsonb, 'SQL.declareAge: an adult answer keeps otp_verified');
+select is(pg_temp.g('SQL.declareAge', pg_temp.id('A')::text, pg_temp.id('g1')::text, 'true'), 'OK 0', 'SQL.declareAge: a repeat updates nothing');
+select is(pg_temp.g('SQL.declareAge', pg_temp.id('A')::text, pg_temp.id('g1')::text, 'false'), 'OK 0', 'SQL.declareAge: nor does a changed answer (set once)');
+select is(pg_temp.g('SQL.insertConsent', pg_temp.id('g_c1')::text, pg_temp.id('A')::text, pg_temp.id('g4')::text, pg_temp.gv('tv'), pg_temp.gv('rv'), pg_temp.gv('nv'), repeat('d', 64)), '42501 TRACE_GUARD: consent is outside the claims', 'SQL.insertConsent: denied: another candidate of the same org');
+select is(pg_temp.g('SQL.insertConsent', pg_temp.id('g_c1')::text, pg_temp.id('B')::text, pg_temp.id('b1')::text, pg_temp.gv('tv'), pg_temp.gv('rv'), pg_temp.gv('nv'), repeat('d', 64)), '42501 TRACE_GUARD: consent is outside the claims', 'SQL.insertConsent: denied: another org');
+select is(pg_temp.g('SQL.insertConsent', pg_temp.id('g_c1')::text, pg_temp.id('A')::text, pg_temp.id('g1')::text, pg_temp.gv('tv'), pg_temp.gv('rv'), pg_temp.gv('nv'), repeat('d', 64)), 'OK 0', 'SQL.insertConsent: the first consent is taken (EXECUTE reports no row count here; the next cases read it back)');
+select is(pg_temp.gj('SQL.lobby') ->> 'consent_id', pg_temp.id('g_c1')::text, 'SQL.lobby: the same transaction sees that consent');
+select is((pg_temp.gj('SQL.invitation', pg_temp.id('A')::text, pg_temp.id('g1')::text) ->> 'session_id') ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$', true, 'SQL.invitation: the consent minted a random v4 session id in the same transaction (AT-M3a-18)');
+select set_config('trace_test.g1_session', pg_temp.gj('SQL.invitation', pg_temp.id('A')::text, pg_temp.id('g1')::text) ->> 'session_id', true);
+select is(pg_temp.g('SQL.insertConsent', pg_temp.id('g_c2')::text, pg_temp.id('A')::text, pg_temp.id('g1')::text, pg_temp.gv('tv'), pg_temp.gv('rv'), pg_temp.gv('nv'), repeat('e', 64)), 'OK 0', 'SQL.insertConsent: a replay raises nothing');
+select pg_temp.op();
+select is((select string_agg(concat_ws('|', c.id = pg_temp.id('g_c1'), c.rendered_sha256 = repeat('d', 64), c.language, c.event, i.session_id::text = current_setting('trace_test.g1_session')), ' ') from public.consents as c join public.invitations as i on i.id = c.invitation_id where i.id = pg_temp.id('g1')), 't|t|en|granted|t', 'SQL.insertConsent: and changes nothing: one consent, the first hash (rule 4), the first session id');
+select pg_temp.op();
+set local role trace_candidate;
+execute "SQL.setClaims"(pg_temp.gc('g2'));
+select is(pg_temp.gj('SQL.declareAge', pg_temp.id('A')::text, pg_temp.id('g2')::text, 'false'), '{"status": "blocked_age"}'::jsonb, 'SQL.declareAge: a minor is blocked in the same statement (rule 9, AT-M3a-17)');
+select is(pg_temp.g('SQL.declareAge', pg_temp.id('A')::text, pg_temp.id('g2')::text, 'true'), 'OK 0', 'SQL.declareAge: the block is not undone by a later answer');
+select is((select concat_ws('|', j ->> 'status', j ->> 'adult_self_declared', coalesce(j ->> 'session_id', 'null')) from pg_temp.gj('SQL.invitation', pg_temp.id('A')::text, pg_temp.id('g2')::text) as j), 'blocked_age|false|null', 'SQL.invitation: the blocked candidate has no session id');
+select is(pg_temp.g('SQL.insertConsent', pg_temp.id('g_c3')::text, pg_temp.id('A')::text, pg_temp.id('g2')::text, pg_temp.gv('tv'), pg_temp.gv('rv'), pg_temp.gv('nv'), repeat('d', 64)), '42501 TRACE_GUARD: consent needs an otp_verified invitation', 'SQL.insertConsent: a minor cannot consent (rule 9)');
+select pg_temp.op();
+set local role trace_candidate;
+execute "SQL.setClaims"(pg_temp.gc('x1'));
+select is(pg_temp.g('SQL.declareAge', pg_temp.id('A')::text, pg_temp.id('x1')::text, 'true'), '42501 TRACE_GUARD: the invitation is outside the claims', 'SQL.declareAge: an expired link takes no answer');
+select pg_temp.op();
+set local role trace_candidate;
+execute "SQL.setClaims"(pg_temp.gc('x2'));
+select is(pg_temp.g('SQL.insertConsent', pg_temp.id('g_c3')::text, pg_temp.id('A')::text, pg_temp.id('x2')::text, pg_temp.gv('tv'), pg_temp.gv('rv'), pg_temp.gv('nv'), repeat('d', 64)), '42501 TRACE_GUARD: consent is outside the claims', 'SQL.insertConsent: nor a consent');
+select pg_temp.op();
+set local role trace_candidate;
+execute "SQL.setClaims"(pg_temp.gc('g4s'));
+select is(pg_temp.g('SQL.lobby'), 'OK 0', 'SQL.lobby: denied: a session token');
+select is(pg_temp.g('SQL.declareAge', pg_temp.id('A')::text, pg_temp.id('g4')::text, 'true'), 'OK 0', 'SQL.declareAge: denied: a session token');
+select pg_temp.op();
+select is((select string_agg(concat_ws('|', i.status, coalesce(i.adult_self_declared::text, 'null'), coalesce(i.session_id::text, 'null'), (select count(*) from public.consents as c where c.invitation_id = i.id)), ' ' order by i.id = pg_temp.id('g4')) from public.invitations as i where i.id in (pg_temp.id('g2'), pg_temp.id('g4'))), 'blocked_age|false|null|0 otp_verified|null|null|0', 'gateway statements: nothing above wrote to the minor or to the other candidate');
 
 -- ===== consent_grant_exp: a drive row without a window raises (§4.3, DB-SR-3) =====
 -- The guards never leave a scheduled-mode invitation without its slot, so this takes them off (last: rolled back with all).
