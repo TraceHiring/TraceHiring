@@ -5,6 +5,7 @@
 // `(S, max(S, L + creditMax) + 15 min]`, from the pre-suspension token or a tail grant (the two most recent kept); after
 // the window the buffer key is gone and nothing more is accepted. Evidence and the `suspend` / `tail` progress mirrors
 // follow each step, and the chain head always equals the last chain line. Suspension is not an outcome (rule 2).
+import { CONNECTIVITY_POLICY_V1 } from '@trace/shared/connectivity-policy';
 import { verifyChain, verifyEventLines } from '@trace/shared/session-chain';
 import { SessionProgressMessage } from '@trace/shared/contracts/candidate';
 import { describe, expect, it } from 'vitest';
@@ -29,6 +30,7 @@ import { ORG, SESSION } from './token.test-helpers.js';
 
 const S = 1000;
 const MIN = 60 * S;
+const P = CONNECTIVITY_POLICY_V1;
 const KEYS = evidenceKeys(ORG, SESSION);
 const KEY = 'K'.repeat(43);
 
@@ -149,7 +151,7 @@ describe('a suspended session (A-4, §3.4)', () => {
     const { h, a, l, s } = await suspend(true);
     expect(meta(h).conn.creditedResumes).toBe(3);
     expect(s).toBe(l + 120 * S);
-    expect(meta(h).conn.tailWindowEnd).toBe(l + 45 * MIN);
+    expect(meta(h).conn.tailWindowEnd).toBe(l + (P.creditMaxSeconds + P.tailWindowSeconds) * S);
     // Back 20 minutes after the last contact on a new device: the re-login gets a tail grant and the key.
     h.clock.ms = l + 20 * MIN;
     const started = await h.core.start(startInput(h.sha256, { nonce: nonce(10) }));
@@ -188,9 +190,11 @@ describe('a suspended session (A-4, §3.4)', () => {
   });
 
   it('E20: after the window the key is deleted, nothing is accepted, a re-login gets no token; attach still shows the view', async () => {
-    const { h, a, who, l } = await suspend();
+    const { h, a, who, l, s } = await suspend();
     const end = meta(h).conn.tailWindowEnd;
-    expect(end).toBe(l + 45 * MIN + 999);
+    // Nothing was credited, so S is the later of the two (W1-11).
+    expect(s).toBeGreaterThan(l + P.creditMaxSeconds * S);
+    expect(end).toBe(s + P.tailWindowSeconds * S);
     if (end === null) throw new Error('no window');
     // The alarm closes the window one millisecond after its end.
     expect(h.alarm.at).toBe(end + 1);
@@ -447,7 +451,7 @@ describe('evidence and mirrors of a suspended session (§3.5, A-14)', () => {
         origin: { streamId: a },
         events: [heartbeat(seq, 20_000 + seq)],
       });
-    // A tail whose evidence R2 refuses. A tail window is 45 minutes at most, so the 24 hours are put in by hand.
+    // A tail whose evidence R2 refuses. The tail window is far shorter, so the 24 hours are put in by hand.
     h.evidence.state.failPuts = Number.MAX_SAFE_INTEGER;
     h.clock.ms += S;
     await carry(3);

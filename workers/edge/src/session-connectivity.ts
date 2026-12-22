@@ -111,9 +111,10 @@ export const isPaused = (st: ClockState, now: number, policy: ConnectivityPolicy
 };
 
 /**
- * The suspension instant S (A-4). Credit is in whole seconds (§1.8): a gap is creditable while its floor still fits
- * the credit left, so with resumes left S is the last millisecond whose floored gap fits, and never before the pause.
- * With no resume left an outage cannot be credited: S is the pause itself.
+ * The suspension instant S (A-4, ruling W1-11): `L + max(pauseAfter, (creditMax - credited + 1) s - 1 ms)` while a
+ * resume is left. Credit is in whole seconds (§1.8): a gap is creditable while its floor still fits the credit left, so
+ * S is the last millisecond whose floored gap fits, and never before the pause. With nothing credited that is
+ * `L + creditMax + 999 ms`. With no resume left an outage cannot be credited: S is the pause itself.
  */
 export const suspendAt = (conn: Conn, policy: ConnectivityPolicy): number => {
   const pause = ms(policy.pauseAfterSeconds);
@@ -121,7 +122,11 @@ export const suspendAt = (conn: Conn, policy: ConnectivityPolicy): number => {
   return conn.L + Math.max(pause, ms(policy.creditMaxSeconds - conn.creditedSeconds + 1) - 1);
 };
 
-/** A suspended session's tail window end: `max(S, L + creditMax) + tailWindow` (R3 SR2-2). */
+/**
+ * A suspended session's tail window end: `max(S, L + creditMax) + tailWindow` (R3 SR2-2). S is the later only when
+ * nothing was credited: policy v1 then ends it at `L + 45 min + 999 ms`, else at `L + 45 min` (W1-11). Never written as
+ * a literal elsewhere: use this function or the stored `tailWindowEnd`.
+ */
 export const tailWindowEndOf = (conn: Conn, policy: ConnectivityPolicy, s: number): number =>
   Math.max(s, conn.L + ms(policy.creditMaxSeconds)) + ms(policy.tailWindowSeconds);
 

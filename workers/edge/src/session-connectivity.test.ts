@@ -172,7 +172,7 @@ describe('whole-outage credit in whole seconds (A-3, §1.8)', () => {
       credited: false,
       endedBy: 'suspend',
     });
-    // The tail window: max(S, L + creditMax) + 15 min = L + 45 min (R3 SR2-2).
+    // The tail window: max(S, L + creditMax) + 15 min (R3 SR2-2); credit was given, so S is the earlier of the two.
     expect(suspended.conn.tailWindowEnd).toBe(l + 45 * MIN);
     expect(tailWindowEndOf(credited.conn, P, l + 20 * MIN + 999)).toBe(l + 45 * MIN);
   });
@@ -191,6 +191,28 @@ describe('whole-outage credit in whole seconds (A-3, §1.8)', () => {
     expect(out).toMatchObject({ state: 'suspended_awaiting_reschedule' });
     expect(out.conn.suspendedAt).toBe(at + 120 * S);
     expect(out.conn.tailWindowEnd).toBe(at + 30 * MIN + 15 * MIN);
+  });
+
+  it('W1-11: with nothing credited S is L + 30 min + 999 ms and the tail window ends at L + 45 min + 999 ms', () => {
+    // The last millisecond whose floored gap (1,800 s) still fits the credit: credited at S, suspended after it.
+    const s = T0 + 30 * MIN + 999;
+    expect(suspendAt(fresh().conn, P)).toBe(s);
+    expect(request(fresh(), s).conn).toMatchObject({ creditedSeconds: 1800, creditedResumes: 1 });
+    const out = request(fresh(), s + 1);
+    expect(out.conn).toMatchObject({ suspendedAt: s, tailWindowEnd: T0 + 45 * MIN + 999 });
+    // One credited second is enough for L + creditMax to be the later: exactly L + 45 min again.
+    const conn = { ...fresh().conn, creditedSeconds: 1, creditedResumes: 1 };
+    expect(suspendAt(conn, P)).toBe(T0 + 30 * MIN - 1);
+    expect(tailWindowEndOf(conn, P, suspendAt(conn, P))).toBe(T0 + 45 * MIN);
+  });
+
+  it('W1-11: with no resume left S is the pause, whatever credit is left, and the window ends at L + 45 min', () => {
+    const conn = { ...fresh().conn, creditedResumes: P.resumesMax };
+    expect(suspendAt(conn, P)).toBe(T0 + 120 * S);
+    expect(tailWindowEndOf(conn, P, suspendAt(conn, P))).toBe(T0 + 45 * MIN);
+    // With resumes left but the credit used up, S is not before the pause either.
+    const spent = { ...fresh().conn, creditedSeconds: P.creditMaxSeconds, creditedResumes: 1 };
+    expect(suspendAt(spent, P)).toBe(T0 + 120 * S);
   });
 
   it('a suspended session takes no contact, credit or resume, and time changes nothing', () => {
