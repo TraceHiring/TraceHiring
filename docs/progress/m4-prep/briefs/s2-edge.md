@@ -1,6 +1,6 @@
 # S2: edge: tickets, pause, warm-up, probe, evidence files
 
-**Branch** `m4/s2-edge`. **Model and reviews:** **Opus**; first reviews by spec-reviewer and security-reviewer, then one confirming re-review. **Documents** are on `m4/prep` and `m5/prep` until the leads merge them; written against M3b `c24ed2f5`, so check line numbers.
+**Branch** `m4/s2-edge`. **Model and reviews:** **Opus**; first reviews by spec-reviewer and security-reviewer, then one confirming re-review. **Documents** are on `m4/prep` and `m5/prep` until the leads merge them; written against M3b `80f5eda1`, so check line numbers.
 
 ## Goal
 The session object issues media tickets, checks the client's text hashes, pauses a Strict test, runs the warm-up, the last question and the voice follow-up, serves typing items, and writes the evidence files the jobs read. A session of an old test behaves exactly as today.
@@ -33,7 +33,8 @@ AT-M4-07 (labels: `session-replay.test.ts`), 08 (`replay.property.test.ts`), 13,
 - The new `probe.*` events go through the same acceptance path as every event (number, leaf, chain in one step); today an event after the end other than `answer.voice` is acknowledged and not stored.
 - **The last question is typed only** (founder, 2026-12-23, F-M4-9): no recording after the test, no route, message kind or setting for one, and no switch prepared.
 - A reload during the last question must bring it back: the settle grant's scope widens to `probe.text`, `probe.skip` and `probe/finish`, to nothing else.
-- M3b's route list and lobby record may have changed in Wave 2: RC-1, RC-2, RC-7, RC-20 of `rechecks.md`.
+- The warm-up is no answer of `LobbyNext`: you turn `lobby.warmup` to false when it is stored already or the window ends within 5 minutes (A4-37). An open last question is answered by the attach of a settling session **and** next to `settle` in the start answer (RC-14).
+- Facts of M3b's routes, lobby record and views: RC-1, RC-2, RC-8, RC-10, RC-14, RC-20, RC-26 of `rechecks.md`.
 
 ## Rules of this project (all of them apply to you)
 - `CLAUDE.md` rules 1 to 9. If something that touches them is unclear, stop that part and ask the lead. Do not guess.

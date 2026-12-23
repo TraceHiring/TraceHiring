@@ -1,8 +1,8 @@
 # The M4 bridge commit, in exact content
 
-**Pinned:** `trace/m3b/integration` @ `c24ed2f5` (Waves 1 and 2 merged; first pinned at `94e1f6e4`, moved on 2026-12-23). Line numbers are of that commit. **Specs:** M4 `7a15102` §12.2, §12.3, §5.1; M5 `8f0ed7b` §3, §5, §6, §11.2.
+**Pinned:** `trace/m3b/integration` @ `80f5eda1` (Waves 1 to 3 merged; first pinned at `94e1f6e4`, then `c24ed2f5`, moved on 2026-12-23). Line numbers are of that commit. **Specs:** M4 `7a15102` §12.2, §12.3, §5.1; M5 `8f0ed7b` §3, §5, §6, §11.2.
 **Status:** draft for the M4 lead. The TypeScript drafts were typechecked and linted in a scratch copy of the pinned commit (`packages/shared`, `workers/jobs`, `services/api`: clean). **The SQL drafts were run on a scratch server on 2026-12-23 (section 13).** The drafts lie next to this file in `bridge/`. This is the only copy: M5's documents point here.
-Rows marked **recheck** can still change with M3b Wave 3 and the FIX round; they are collected in `rechecks.md`.
+What the M3b FIX round can still change is collected in `rechecks.md`.
 
 ## 1. What the bridge is, in five lines
 It makes, once, every place where M4 and M5 meet, and then nobody edits it from two sides. **It changes nothing a candidate, a recruiter, a test or a report sees.** M4's lead builds it first of all on `m4/integration`; M5 merges it before its own Wave 0. Later changes to a bridge file are small commits by the M4 lead, announced to M5 and merged by both.
@@ -98,9 +98,9 @@ The package bytes of a v2 or v3 test do not change by one byte: `publish.test.ts
 | `scripts/check-boundaries.mjs:516` | rule 14: `MOCK_GRADER_ALLOWED_FILE = 'workers/jobs/src/quality/register.ts'` | bridge |
 | `scripts/lib/hyperdrive.mjs` | unchanged: no new login. (Spec §12.2 lists the file; there is nothing to change) | – |
 | `scripts/test-concurrency-local.mjs` | runs `M4_SCENARIOS` and `M5_SCENARIOS` too. New `scripts/races/m4.mjs` and `scripts/races/m5.mjs` export `(helpers) => []`; the helpers are passed in, so nothing is imported in a circle | bridge; the two files M4, M5 |
-| `e2e/playwright.config.ts` | `M3A_SPECS` also matches `m4-` and `m5-`, but not the measuring specs; new project `measure` (one worker, only with `E2E_MEASURE=1`) for `m4-capture-latency`, `m4-band-latency`, `m5-fast-score`. **Recheck:** Wave 3 adds `m3b-media` | bridge |
+| `e2e/playwright.config.ts` | `M3A_SPECS` also matches `m4-` and `m5-`, but not the measuring specs; new project `measure` (one worker, only with `E2E_MEASURE=1`) for `m4-capture-latency`, `m4-band-latency`, `m5-fast-score`. M3b added no project: the fake camera and microphone are launch arguments (`FAKE_MEDIA`, `support/fake-speech.ts`) of the config and of `localM3a`; M4's fake camera file is one more argument there (`--use-file-for-fake-video-capture`) | bridge |
 | `docs/adr/README.md` | numbers reserved: 036 face detector and CSP, 037 frame-sequence clip and no VAD model (M4); 038 Bedrock signing (M5). `m6/spec` must start at 039 | bridge |
-| `package.json`, `pnpm-lock.yaml`, `packages/{integrity-derive,capture,jpeg-check,scoring}/{package.json,tsconfig.json,vitest.config.ts,src/index.ts,src/index.test.ts}` | shells as `packages/item-delivery`; `workers/jobs` depends on `@trace/{integrity-derive,jpeg-check,scoring}`, `services/api` on `@trace/scoring`. **Not here:** `@mediapipe/tasks-vision` (its version is the answer of DC-M4-1) and `apps/candidate` → `@trace/capture` (its own guard pins the list): both M4 Wave 0 | shells: bridge; then the package's owner |
+| `package.json`, `pnpm-lock.yaml`, `packages/{integrity-derive,capture,jpeg-check,scoring}/{package.json,tsconfig.json,vitest.config.ts,src/index.ts,src/index.test.ts}` | shells as `packages/item-delivery`, the dev dependency `@vitest/coverage-istanbul` (`catalog:`, ADR-043) included; `workers/jobs` depends on `@trace/{integrity-derive,jpeg-check,scoring}`, `services/api` on `@trace/scoring`. **Not here:** `@mediapipe/tasks-vision` (its version is the answer of DC-M4-1) and `apps/candidate` → `@trace/capture` (its own guard pins the list): both M4 Wave 0 | shells: bridge; then the package's owner |
 
 ## 4. Database objects: `bridge/1_m4_bridge_enums.sql.draft`, `bridge/2_m4_bridge.sql.draft`
 | Object | Today | After | Owner |
@@ -173,7 +173,7 @@ Each `routes.inventory.ts` is `export const ROUTES: readonly string[] = [ … ]`
 | **M5** | `report-quality`: `GET …/reports/:p/quality` · `reports`: `GET …/tests/:p/results`, `GET …/reports/:p`, `GET …/review/reports` · `tests`: the five test routes of D1, `PUT …/tests/:p/draft`, `POST …/tests/:p/versions` · `templates`: the three · `bank`: the ten · `pools`: the six · `library`: the two · `imports`: the six · `ai-drafts`: the two |
 | neither (frozen for both) | `assignments`, `invitations`, `outbox`, `members`, `drives` (with `drives/invitations.ts`), `slots`, `uploads`, `webhooks`, `accommodations`, `org-policies` |
 
-M4 will add `GET …/reports/:p/integrity/timeline`; M5 the rubric routes (A5-9). Wave 2 added no api route; the list is that of `c24ed2f5`.
+M4 will add `GET …/reports/:p/integrity/timeline`; M5 the rubric routes (A5-9). Wave 2 added no api route; the list is that of `80f5eda1`.
 
 ## 9. Red tests to write first, by name
 The four pgTAP files `rls_m4_{facts,bridge,bridge_sweep,bodies_live}` are **written**: `bridge/tests/`, put together by `bridge/assemble_tests.py`. Of the first three it is known that they are red without the migrations (section 13).
@@ -205,7 +205,7 @@ The four pgTAP files `rls_m4_{facts,bridge,bridge_sweep,bodies_live}` are **writ
 | `rls_d1_sweep:347-479` | the rights, volatility, path and "cannot call it" lines are asked of each of the three (+ 26 assertions); the rest reads `pg_temp.sweep_pending(n)`, the three lists taken in turn | B-5 |
 | `rls_m3a_sweep:837-964` | the same helper; result type and rights asked of each of the three (+ 4) | B-5 |
 | `rls_m3a_sweep:908, 910` | "only `trace_worker` may call `sweep_mark`" becomes the three roles; the two scoring roles leave the list of the refused (`rls_m4_bridge_sweep` pins what each may mark) | B-6 |
-| `rls_m3b_status:1182`, `rls_m3b_withdrawal:1288, 1309` | the helper | B-5 |
+| `rls_m3b_status:1184`, `rls_m3b_withdrawal:1288, 1309` | the helper | B-5 |
 | `rls_d1_candidate_denied:167, 169`, `rls_m3a_candidate_denied:841` (+ 2), `rls_d1_invariants:181` | name the new functions | B-5 |
 | `rls_m3b_bodies_live:18, 30` | `private.sweep_pending` leaves the list; `m3b_candidate:15` becomes 14 | B-5; the file asks for exactly this |
 | `rls_m3a_sessions:830, 1047, 1048, 1051, 1052` | `probe_answered` joins the exact column lists: the table, read by the scoring worker, read, inserted and updated by the mirror | B-9 |

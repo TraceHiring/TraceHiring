@@ -1,6 +1,6 @@
 # S5: candidate app: warm-up, camera, pause, last question, typing
 
-**Branch** `m4/s5-candidate`. **Model and reviews:** **Opus**; first reviews by spec-reviewer and security-reviewer (consent gate, rule 8), then one confirming re-review. **Documents** are on `m4/prep` and `m5/prep` until the leads merge them; written against M3b `c24ed2f5`, so check line numbers.
+**Branch** `m4/s5-candidate`. **Model and reviews:** **Opus**; first reviews by spec-reviewer and security-reviewer (consent gate, rule 8), then one confirming re-review. **Documents** are on `m4/prep` and `m5/prep` until the leads merge them; written against M3b `80f5eda1`, so check line numbers.
 
 ## Goal
 The candidate sees the warm-up, a small "Camera on" sign, helpful nudges, the Strict pause with a way out, a follow-up in voice questions, the typing test and one optional last question. In English and Hindi, by keyboard alone, with no word of suspicion.
@@ -14,9 +14,10 @@ The candidate sees the warm-up, a small "Camera on" sign, helpful nudges, the St
 `CLAUDE.md` · `specs/m4-capture-integrity.md`: §3 in full, §4.1, §6.2, §6.3, §7 (CSP, model files), §8, §9, §11; M3b spec §4.6 (accessibility), B-22, B-32 · `docs/progress/m4-prep/bridge.md` §2 to §5 · `docs/progress/m4-prep/spec-vs-code.md` (rulings) · the row of your stream in `docs/progress/m4-prep/preflight.md` §2. Rulings the supervisor has confirmed win over the spec text they name.
 
 ## Interfaces you build on, and those you must deliver
-- **M3b leaves you** (check, RC-7 to RC-15 of `rechecks.md`): `App.tsx`, `flow.ts`, `media/{consent,permissions}.ts`, `voice/**`, `test/**`, `i18n/catalog.ts` with one copy file per area, the help panel.
+- **M3b leaves you** (RC-7 to RC-15 and RC-26 of `rechecks.md`, read in the final code): `App.tsx`, `flow.ts`, `media/{consent,permissions}.ts`, `voice/**`, `test/**`, `i18n/catalog.ts` with one copy file per area, the help panel.
 - **From S3:** `installCapture`; it replaces `test/signals.ts` and `photo/blur.ts`, which you remove (`packages/config/test/never-build.test.ts:154` names `test/signals.ts`: a lead ask, changed with your merge). **From S2:** `mediaRequests` in the ack, `PUT /v1/session/evidence/:ticketNo`, `pause.request`, `pause.end`, `probe`, the warm-up routes, `accommodation.declare`, `FollowUpView` (A4-39: with a retake on offer show "Record again" and "Go on"). **From the lobby and invite answers (A4-37, A4-38):** `usesCamera`, `warmup`, `tagScope`; no `tagScope` means no browser tag at all.
-- **Where the warm-up hangs, and what M3b's Wave 3 fixed (RC-7, RC-9, RC-12, RC-26 of `rechecks.md`; read them first):** "Start test" sits at the end of the photo step and in the rules step without a photo: take the start call out of both and put the warm-up before it. Add `warmup` to `proofFromLobby`. Import contract types from `@trace/shared/contracts/candidate` only.
+- **Where the warm-up hangs (A4-37, RC-7):** every start goes through `startTest(photo)` in `App.tsx`. When `lobby.warmup` is true, it opens your step `warmup` with the photo choice instead, from the photo step and from a declaration that would start at once; a page whose session exists already (`declare: false`) never sees it. **The real "Start test" is the last button of the warm-up:** only that press asks for full screen and starts the timer, `ExtraTimeNote` stands beside it, and the buttons before it say "Continue". Keep M3b's rule that no test starts with less extra time than its button named (`declare`, RE6-7) and its tests. Import contract types from `@trace/shared/contracts/candidate` only.
+- **Practice uses the signals too** (`practice/Practice.tsx`): there take `@trace/capture/signals`, which has no face, camera or media part; the guard proves that practice reaches no device.
 - **New folders:** `warmup/`, `probe/`, `pause/`, `test/TypingItem.tsx`; copy in `warmup/copy.ts`, `probe/copy.ts` with `review: 'pending'`.
 - **The typing item** gets `typing: { passage, seconds }` from the package v4. The benchmark is never sent, so do not ask for it. Paste and drop are blocked in it.
 

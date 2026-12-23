@@ -10,7 +10,7 @@ import re
 import subprocess
 import sys
 
-PIN = 'c24ed2f5'
+PIN = '80f5eda1'
 M = r'services/api/src/modules/'
 J = r'workers/jobs/'
 R = r'apps/recruiter/'

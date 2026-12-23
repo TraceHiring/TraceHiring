@@ -1,6 +1,6 @@
 # S1: band engine 3 and the deriver
 
-**Branch** `m4/s1-engine`. **Model and reviews:** **Opus**; first reviews by spec-reviewer and security-reviewer, then one confirming re-review. **Documents** are on `m4/prep` and `m5/prep` until the leads merge them; written against M3b `c24ed2f5`, so check line numbers.
+**Branch** `m4/s1-engine`. **Model and reviews:** **Opus**; first reviews by spec-reviewer and security-reviewer, then one confirming re-review. **Documents** are on `m4/prep` and `m5/prep` until the leads merge them; written against M3b `80f5eda1`, so check line numbers.
 
 ## Goal
 Two pure packages. `deriveSignals(params, evidence)` turns stored events and server facts into signals; `computeBand(table, input)` turns signals into a band. Same inputs, same band, for ever. Neither reads a clock, a network, a storage or a random source. No number of plan §6 is in code: all come from the pinned `detector_params`.

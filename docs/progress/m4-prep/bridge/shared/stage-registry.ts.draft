@@ -1,4 +1,4 @@
-// DRAFT of packages/shared/src/stage-registry.ts, exported as "@trace/shared/stage-registry" (pinned at c24ed2f5).
+// DRAFT of packages/shared/src/stage-registry.ts, exported as "@trace/shared/stage-registry" (pinned at 80f5eda1).
 // How the two result sides plug into workers/jobs without either knowing the other or the queue code. The types live in
 // @trace/shared and not in workers/jobs/src/queue, because the rule 1 boundary lets quality/** and integrity/** import only
 // files of their own side and shared packages (packages/config/eslint/boundaries.js rule1()).

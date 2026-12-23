@@ -1,6 +1,6 @@
 # S3: capture package and picture check
 
-**Branch** `m4/s3-capture`. **Model and reviews:** **Opus**; first reviews by spec-reviewer and security-reviewer, then one confirming re-review. **Documents** are on `m4/prep` and `m5/prep` until the leads merge them; written against M3b `c24ed2f5`, so check line numbers.
+**Branch** `m4/s3-capture`. **Model and reviews:** **Opus**; first reviews by spec-reviewer and security-reviewer, then one confirming re-review. **Documents** are on `m4/prep` and `m5/prep` until the leads merge them; written against M3b `80f5eda1`, so check line numbers.
 
 ## Goal
 Two packages. `capture` listens, samples and blurs in the candidate's browser, without ever slowing the test. `jpeg-check` proves in a Worker that a picture was blurred outside its mask, without decoding it fully.
@@ -16,6 +16,7 @@ Two packages. `capture` listens, samples and blurs in the candidate's browser, w
 ## Interfaces you build on, and those you must deliver
 - **Today:** `apps/candidate/src/test/signals.ts` (`installSignals`: same listener rules, capture phase, metadata only), `apps/candidate/src/photo/blur.ts` (`blurOutsideOval`, `BLUR_STRENGTH`, copy it into your package; S5 removes the old one), `workers/edge/src/jpeg.ts`.
 - **From `@trace/shared`** (`capture` only; `jpeg-check` imports nothing, its numbers come in as `params`): `photo-oval`, `device-policy` (`MonitoringLevel`), types of `contracts/m4`. No zod in the browser package: types only.
+- **Two entry points:** `@trace/capture` and `@trace/capture/signals`. The second holds the listeners alone (what `installSignals` does today) and imports nothing of the face, camera or clip parts: M3b's practice page uses it and may reach no device (RC-15).
 - **You deliver to S5:**
 ```ts
 interface CaptureDeps { doc: Document; allowed: ReadonlySet<PackageSignal>; currentItem(): number | null; pasteAllowed(): boolean;

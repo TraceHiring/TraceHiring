@@ -1,4 +1,4 @@
--- DRAFT for supabase/migrations/<ts>_m4_bridge.sql (M4 spec 5.1 bridge-1, 12.2; pinned at c24ed2f5). Run on a scratch
+-- DRAFT for supabase/migrations/<ts>_m4_bridge.sql (M4 spec 5.1 bridge-1, 12.2; pinned at 80f5eda1). Run on a scratch
 -- server on 2026-12-23 (bridge.md section 13); assemble.py turns it into the migration file.
 --
 -- Every place in the database where M4 and M5 meet, once. Nothing here changes what a session, a test or a report does today:
