@@ -229,3 +229,5 @@ Confirming re-review of `335b8658`, 2026-12-24.
 | RR-15 | register §7, sentence for M7 |
 | RR-17 | register R-03, R-86; F-M8-18; load §9 |
 | Public wording | register and working papers |
+| NF-1, NF-2, NF-4 to NF-7 (check of revision 3) | operations §2.3, §2.4 steps 5, 7, 12, AT-M8-O09, O10 |
+| NF-3 | production §1 GitHub |
