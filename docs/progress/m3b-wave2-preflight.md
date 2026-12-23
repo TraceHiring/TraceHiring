@@ -6,7 +6,8 @@ Kept by the lead. From the reports of streams D1, D2 and D3 (2026-12-23). The sp
 - `otp/verify`: join api's `lobby` with the flags of the lobby record. When `lobby.accommodationsDeclared` is true, call `otp.confirmDeclaration()`; otherwise take `flagsInForce(await otp.lobbyRecord())`.
 - Mint a **portal** token for purpose `status` too, then let `OtpRequestReq` take `status` (the contract refuses it until then, because every purpose but `manage` mints a lobby token today).
 - A lobby one-time code after a withdrawal answers 409 `withdrawn` (W0-14).
-- `refuseState`: on `expired`, call `otp.clearFlags()`.
+- `refuseState`: `revoked` and `blocked_age` clear the declared flags; **`expired` does not**: a longer drive moves `expires_at`
+  (`20261027050000_m2_drives.sql:283`). Spec E15 ("nothing extends the invitation") speaks only of the accommodation decision.
 - Photo route: refuse early with 409 `conflict` when `flagsInForce(record)?.cameraOff`; `takePhotoSlot` refuses it already.
 - `POST /v1/portal/withdraw`: `portalAuth(c, deps, 'portal_withdraw')`, then `withdrawInvitation(c, claims, portalToken)`. The status route uses bucket `portal_status`.
 - `consentWithdraw`: `conflict`, `step_required`, `not_eligible` and `token_invalid` are final; `token_expired` means "ask for a fresh token".
@@ -17,11 +18,22 @@ Kept by the lead. From the reports of streams D1, D2 and D3 (2026-12-23). The sp
 ## D5 (recruiter)
 - `notice_contact_missing` on publishing: link it to the notice settings.
 - The list of extra-time requests is the page `/accommodations` (W1-6). A grant answers the decided row; a lost race is 409.
-- "Withdrawn by the candidate" comes from `withdrawal_requests` (W1-12): such a candidate has a report row and never a result.
+- "Withdrawn by the candidate" comes from `withdrawal_requests` (W1-12). A test that had ended has a report row and never a result;
+  a withdrawal in the lobby or during the test has none, and shows in the invitation lists (status `withdrawn`).
+- A voice test's result is "not ready" (W1-1): the api has no state for it yet. D5 adds it with the withdrawal time.
 - No screen puts "accommodation applied" next to "no start photo" (pre-flight §4).
 - The voice editor; `item-form.ts` and `editor-v2-model.ts` carry the kind already.
 
+## Rulings for Wave 2 (lead)
+| Ref | Ruling |
+| --- | --- |
+| W2-1 | While the lobby record holds a withdrawal that api's status answer does not show yet, the edge answers `progress: 'withdrawn'` and `withdrawal: { status: 'recorded', requestedAt }` |
+| W2-2 | "Withdrawn" and "not scored yet" are neutral states of a report row: no score, no integrity word, no reason or filter for a bulk action. A reviewer does not see the withdrawal (RLS gives it to staff); M6 decides what the review queue does with it |
+| W2-3 | `OtpVerifyRes.lobby` stays optional: api leaves it out when a started test is resumed without its second login |
+| W2-4 | The report and the results show nothing about accommodations or extra time in M3b (W0-19) |
+
 ## Wave 3 (lead, D6, D7)
+- The app asks for a retake with `?retake=1`, only after the candidate chose it (W1-19).
 - `next` after the consent is still `photo` from api: the edge derives `deviceCheck` (B-43).
 - The app sends `help.close` when a page attaches, so a help window never spans a reload.
 - The closed test page (spec W1-8, AT-M3b-43).
@@ -34,7 +46,8 @@ Kept by the lead. From the reports of streams D1, D2 and D3 (2026-12-23). The sp
 
 ## M4 and M8
 - M4: help windows as review context (W1-10); a reconnect closes a help window, look at it before the `tab_hidden` rule is validated.
-- M8: an alert on `extra_time.reminder_not_sent`, `withdrawal.unrecorded` and `session.voice_lost`; real recordings of Chrome, Firefox and Safari through the duration reader.
+- M5: which voice attempt counts, W1-19; D5's state `not_scored` ends with M5.
+- M8: a runbook entry for `withdrawal.unrecorded` (W1-22); an alert on `extra_time.reminder_not_sent`, `withdrawal.unrecorded` and `session.voice_lost`; real recordings of Chrome, Firefox and Safari through the duration reader.
 
 ## Conditions of the M3a verdict that M3b carries
 - **REV-10:** a coverage run for session authority, scoring and RLS, before the M3b REVIEW.
