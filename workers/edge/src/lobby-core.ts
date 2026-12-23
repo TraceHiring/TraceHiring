@@ -117,6 +117,8 @@ export class LobbyCore implements LobbyRecordApi {
    */
   #latest = 0;
   #out = 0;
+  /** Every try that is out, whatever step it is at. Not stored either. */
+  #tries = 0;
 
   constructor(kv: SyncKvLike, deps: LobbyCoreDeps = {}) {
     this.#kv = kv;
@@ -232,6 +234,15 @@ export class LobbyCore implements LobbyRecordApi {
    * one of the other kind may still be taken.
    */
   async #run(token: string | null): Promise<WithdrawAnswer> {
+    this.#tries += 1;
+    try {
+      return await this.#step(token);
+    } finally {
+      this.#tries -= 1;
+    }
+  }
+
+  async #step(token: string | null): Promise<WithdrawAnswer> {
     const pending = this.#kv.get<Pending>(K.pending);
     if (pending === undefined) return { error: 'unavailable' };
     const final = token === null;
@@ -341,7 +352,8 @@ export class LobbyCore implements LobbyRecordApi {
       return withdrawal?.state !== 'recorded';
     }
     const attempts = withdrawal.attempts + 1;
-    if (final && !isTransient(code)) {
+    // While another try is out, api may be taking the withdrawal from that one: the alarm asks again and hears it.
+    if (final && this.#tries === 1 && !isTransient(code)) {
       this.#write({ ...record, withdrawal: { ...withdrawal, state: 'refused', attempts } });
       this.#kv.delete(K.pending);
       await this.#deps.alarm?.clear();

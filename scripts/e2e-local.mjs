@@ -3,6 +3,7 @@
 // of DC-D6, §8). Lead-only: it starts and resets the shared local Supabase stack.
 //   node scripts/e2e-local.mjs [--ci] [--stop] [--test-scheduled | --pg-fault-proxy]
 //                              [--spec=<file>.spec.ts]... [--outage-minutes=<3..29>]
+//   node scripts/e2e-local.mjs --phone
 // 1. Docker check, the test-rls lock, `supabase start -x …` and `supabase db reset` (withLocalStack).
 // 2. Reads the local stack's URLs and publishable key (`supabase status`) and builds both apps
 //    (`pnpm --filter @trace/candidate --filter @trace/recruiter build`) with the demo outbox on
@@ -59,6 +60,8 @@
 // --spec=<file> (repeatable) and --outage-minutes=<n> (with --pg-fault-proxy) are for a local try while a spec is being
 // written (M3a BUILD 4): only the named e2e/tests files, or a chaos outage shorter than the exit gates ask for. Both
 // are refused with --ci, and the manifest then says `partial-pass`, never `pass`: such a run proves no gate.
+// --phone (M3b DC-M3b-3, DC-M3b-8; docs/progress/m3b-phone-test.md) runs only e2e/phone: a person takes a test on a real
+// phone on the USB cable while the stack stays up, for at most two hours. A run of its own, never in CI.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -97,6 +100,8 @@ export const LIMIT_MS = 25 * 60 * 1000;
 export const BULK_LIMIT_MS = 40 * 60 * 1000;
 /** The e2e-m3a-chaos job's limit (M3a A-25: the chaos runs in real time), used with --pg-fault-proxy. */
 export const CHAOS_LIMIT_MS = 120 * 60 * 1000;
+/** How long the stack stays up for a person with a phone (--phone). */
+export const PHONE_LIMIT_MS = 120 * 60 * 1000;
 /** The Playwright project of the chaos specs (e2e/playwright.config.ts), the only one --pg-fault-proxy runs. */
 export const CHAOS_PROJECT = 'm3a-chaos';
 /** That project's Playwright JSON report (e2e/playwright.config.ts writes it), read after the run. */
@@ -112,12 +117,13 @@ export const CHAOS_GATE_SPECS = Object.freeze({
 });
 /** The gate spec that cuts Postgres. */
 const CHAOS_PG_SPEC = 'm3a-chaos-postgres.spec.ts';
-/** Blanks the chaos variables a developer's shell may hold: runInherit passes its own environment on. */
+/** Blanks the chaos and phone variables a developer's shell may hold: runInherit passes its own environment on. */
 export const CHAOS_ENV_OFF = Object.freeze({
   E2E_M3A_CHAOS: '',
   E2E_PG_FAULT_URL: '',
   E2E_M3A_OUTAGE_MINUTES: '',
   E2E_M3A_CHAOS_TRY: '',
+  E2E_PHONE: '',
 });
 /** `--spec=`: a bare file name of e2e/tests, never a path or an option. */
 const SPEC_FLAG = /^--spec=([a-z0-9][a-z0-9-]*\.spec\.ts)$/;
@@ -272,7 +278,8 @@ const WRANGLER = 'node_modules/wrangler/bin/wrangler.js';
 const VITE = (app) => `apps/${app}/node_modules/vite/bin/vite.js`;
 const USAGE =
   'usage: node scripts/e2e-local.mjs [--ci] [--stop] [--test-scheduled | --pg-fault-proxy] ' +
-  '[--spec=<file>.spec.ts]... [--outage-minutes=<3..29>] (the last two: local tries, not with --ci)';
+  '[--spec=<file>.spec.ts]... [--outage-minutes=<3..29>] (the last two: local tries, not with --ci)\n' +
+  '       node scripts/e2e-local.mjs --phone';
 const TAIL_LINES = 20;
 const TOOL = 'e2e-local';
 
@@ -853,7 +860,8 @@ export async function main(options) {
   // The bulk run and the chaos run are two different runs (L5, A-25), never one.
   const both = argv.includes('--test-scheduled') && argv.includes('--pg-fault-proxy');
   const attempt = localTry(argv);
-  if (both || attempt === null || !attempt.rest.every((a) => FLAGS.includes(a))) {
+  const phone = argv.length === 1 && argv[0] === '--phone';
+  if (both || attempt === null || !(phone || attempt.rest.every((a) => FLAGS.includes(a)))) {
     error(USAGE);
     return 2;
   }
@@ -867,7 +875,13 @@ export async function main(options) {
   const ci = argv.includes('--ci');
   const testScheduled = argv.includes('--test-scheduled');
   const pgFaultProxy = argv.includes('--pg-fault-proxy');
-  const limitMs = testScheduled ? BULK_LIMIT_MS : pgFaultProxy ? CHAOS_LIMIT_MS : LIMIT_MS;
+  const limitMs = testScheduled
+    ? BULK_LIMIT_MS
+    : pgFaultProxy
+      ? CHAOS_LIMIT_MS
+      : phone
+        ? PHONE_LIMIT_MS
+        : LIMIT_MS;
   const t0 = now();
   const phases = {};
   let playwright = null;
@@ -984,14 +998,18 @@ export async function main(options) {
       phases.stack_ms = now() - ts;
       if (problems.length > 0) return problems;
 
-      const run_ = playwrightRun(testScheduled, live.proxy?.controlUrl ?? null, attempt);
+      const run_ = phone
+        ? { args: ['test', '--project', 'phone'], env: { E2E_PHONE: '1' } }
+        : playwrightRun(testScheduled, live.proxy?.controlUrl ?? null, attempt);
       const only = attempt.partial
         ? run_.args.slice(1).join(' ')
         : testScheduled
           ? BULK_SPEC
           : pgFaultProxy
             ? `project ${CHAOS_PROJECT}`
-            : null;
+            : phone
+              ? 'the phone run'
+              : null;
       log(`${TOOL}: the stack is up; running Playwright${only === null ? '' : ` (${only} only)`}`);
       const tp = now();
       playwright = await deps.runInherit(
@@ -1098,6 +1116,7 @@ export async function main(options) {
     ci,
     test_scheduled: testScheduled,
     ...(pgFaultProxy ? { pg_fault_proxy: true } : {}),
+    ...(phone ? { phone: true } : {}),
     sha: env.GITHUB_SHA ?? null,
     platform: process.platform,
     node: process.version,
@@ -1109,7 +1128,7 @@ export async function main(options) {
     ...(attempt.partial
       ? { partial: { specs: attempt.specs, outage_minutes: attempt.outageMinutes } }
       : {}),
-    result: problems.length > 0 ? 'fail' : attempt.partial ? 'partial-pass' : 'pass',
+    result: problems.length > 0 ? 'fail' : attempt.partial || phone ? 'partial-pass' : 'pass',
   };
   deps.writeFile(path.join(root, ...MANIFEST.split('/')), `${JSON.stringify(manifest, null, 2)}\n`);
   log(`${TOOL}: ${JSON.stringify(manifest)}`);
@@ -1118,7 +1137,7 @@ export async function main(options) {
     error(`${TOOL}: FAILED`);
     return 1;
   }
-  const what = attempt.partial ? 'OK (a local try: it proves no gate)' : 'OK';
+  const what = attempt.partial || phone ? 'OK (a local try: it proves no gate)' : 'OK';
   log(`${TOOL}: ${what} in ${Math.round(totalMs / 1000)} s`);
   return 0;
 }

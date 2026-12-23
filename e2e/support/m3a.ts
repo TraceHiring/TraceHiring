@@ -245,6 +245,11 @@ export class M3aRun {
     await inOtpTurn(() => ui.enterCode(this.outbox, invitation.label));
   }
 
+  /** The page asks for a code and takes it; what comes next is for the caller to assert (the status page, the rules). */
+  async sendCode(ui: CandidateUi, invitation: Invitation): Promise<void> {
+    await inOtpTurn(() => ui.sendCode(this.outbox, invitation.label));
+  }
+
   /**
    * A later visit (another device, or the same one after a power cut): link, new code, rules, Start. What opens is for
    * the caller to assert. The edge sends a new code at the earliest 30 s after the last one, so this may wait for that.

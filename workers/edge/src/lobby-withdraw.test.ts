@@ -234,6 +234,38 @@ describe('a withdrawal api did not take (W0-14)', () => {
     expect((await h.request('GET', '/v1/lobby/notice', { token })).status).toBe(409);
   });
 
+  it.each([
+    ['got through', done, 'recorded'],
+    ['got through and its answer was lost', boom('unavailable'), 'pending'],
+  ])(
+    'a refusal is not final while an earlier try is out, which then %s',
+    async (_how, end, state) => {
+      let answerPage = (): void => undefined;
+      const { h, api } = await harness(
+        () =>
+          new Promise((resolve, reject) => (answerPage = () => void end().then(resolve, reject))),
+      );
+      const page = withdraw(h, await h.login());
+      await expect.poll(() => tries(h).length).toBe(1);
+      // The page's try hangs until the object's alarm comes, and api refuses that second one for good.
+      api.answer = boom('step_required');
+      await h.otp.fireAlarm(INVITATION);
+      expect(tries(h)).toHaveLength(2);
+      expect(record(h)?.withdrawal?.state).toBe('pending');
+      expect(h.lines.join()).not.toContain('withdrawal.unrecorded');
+      expect(h.otp.alarms.get(INVITATION)).toBeGreaterThan(h.clock.ms);
+
+      answerPage();
+      expect((await page).status).toBe(200);
+      expect(record(h)?.withdrawal?.state).toBe(state);
+      if (state === 'recorded') return;
+      // The next try hears that it is withdrawn already.
+      api.answer = boom('withdrawn');
+      await h.otp.fireAlarm(INVITATION);
+      expect(record(h)?.withdrawal?.state).toBe('recorded');
+    },
+  );
+
   it('also one that died in a try of its alarm; an alarm that comes early only waits', async () => {
     const { h, api } = await harness(boom('unavailable'));
     await withdraw(h, await h.login());

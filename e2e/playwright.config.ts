@@ -1,10 +1,12 @@
 // Playwright config for the D1 end-to-end slice (specs/d1-demo-slice.md §7.2, §7.3, D1-17). Chromium only, a fake
-// camera. Four projects, chosen by the run:
+// camera. Five projects, chosen by the run:
 //  - `local` (E2E_LOCAL=1, scripts/e2e-local.mjs): every spec but the m3a-*.spec.ts ones, one at a time, then
 //    `local-m3a`: the m3a-*.spec.ts ones that are not chaos, up to three files at the same time (they mostly wait for
 //    real time to pass: a 5-minute deadline, a suspension). Both inside 25 minutes;
 //  - `m3a-chaos` (E2E_LOCAL=1 and E2E_M3A_CHAOS=1, scripts/e2e-local.mjs --pg-fault-proxy; M3a A-25): only those, with
 //    a JSON report that script reads, so a run in which no chaos spec ran cannot pass;
+//  - `phone` (E2E_LOCAL=1 and E2E_PHONE=1, scripts/e2e-local.mjs --phone; M3b DC-M3b-3): the folder `phone` only, where a
+//    person takes a test on a real phone; no browser of this computer opens;
 //  - `staging` (E2E_STAGING=1): tests/d1-slice.spec.ts only, with no trace ever kept (no secret in an artifact).
 // Record mode (E2E_RECORD=1, §7.3): headed, `slowMo` 250, 1280x720, video on; the slice adds captions and pauses.
 // Nothing here reads a secret; the base URL comes from the environment with a local default.
@@ -21,6 +23,10 @@ if (STAGING && process.env['E2E_LOCAL'] === '1') {
 const CHAOS = process.env['E2E_M3A_CHAOS'] === '1';
 if (CHAOS && process.env['E2E_LOCAL'] !== '1') {
   throw new Error('E2E_M3A_CHAOS=1 needs E2E_LOCAL=1');
+}
+const PHONE = process.env['E2E_PHONE'] === '1';
+if (PHONE && process.env['E2E_LOCAL'] !== '1') {
+  throw new Error('E2E_PHONE=1 needs E2E_LOCAL=1');
 }
 const CHAOS_REPORT =
   process.env['E2E_M3A_CHAOS_TRY'] === '1'
@@ -79,6 +85,12 @@ const chaos: PlaywrightTestProject = {
   ...(local.use === undefined ? {} : { use: local.use }),
 };
 
+const phone: PlaywrightTestProject = {
+  name: 'phone',
+  testDir: './phone',
+  use: { trace: 'off', video: 'off' },
+};
+
 const staging: PlaywrightTestProject = {
   name: 'staging',
   testMatch: /d1-slice\.spec\.ts$/,
@@ -102,7 +114,7 @@ export default defineConfig({
   outputDir: './test-results',
   // The tests of one file always run in order; only the local-m3a project runs files side by side.
   fullyParallel: false,
-  workers: STAGING || CHAOS || RECORD ? 1 : 3,
+  workers: STAGING || CHAOS || RECORD || PHONE ? 1 : 3,
   forbidOnly: process.env['CI'] !== undefined,
   retries: 0,
   reporter: [
@@ -121,5 +133,5 @@ export default defineConfig({
       ...(RECORD ? { slowMo: 250 } : {}),
     },
   },
-  projects: STAGING ? [staging] : CHAOS ? [chaos] : [local, localM3a],
+  projects: STAGING ? [staging] : CHAOS ? [chaos] : PHONE ? [phone] : [local, localM3a],
 });
