@@ -66,5 +66,17 @@ Five db-test runs of stream D3 went to `supabase_db_trace` because the address d
 | D2-DB-6 | Three new `trace_api` statements have no pgTAP case | Open, fix round |
 | `sessions_guard`, deferred check | Read and tried: no finding | Reviewed |
 
+## D2 api, spec review of `cc8ca9b3`: PASS WITH FINDINGS (3 Medium, 6 Low)
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| D2-SPEC-1 | As D2-DB-3 | Open, fix round |
+| D2-SPEC-2 | The status page's inventory of a suspended session is untested; its comparison with R2 and `voice-parts/` has no owner | Open, fix round; the comparison: lead, BUILD 5 (E2E, AT-M3b-20) |
+| D2-SPEC-3 | Nothing tests that two gateway calls are wired in production | Open, fix round |
+| D2-SPEC-4 | `language`, `lobby`, `grantedPct`, `extraTimeSeconds` are still optional, so a missing value would silently take extra time away | Open, lead, at the merge of D1 |
+| D2-SPEC-5 to 8 | Workspace filter, voice republish, a denial's stored amount, four small clauses | Open, fix round |
+| D2-SPEC-9 | Two edits outside the brief's files | Confirmed by the lead: both are the lead's own commit `cc8ca9b3` |
+| Opinion | A pending request stops a first start only, never a resume; §7.2 says "refuse" | Accepted, spec §7.2 corrected |
+| Opinion 3 | In a mixed test nothing marks the Hindi questions, so a screen reader reads them as English | Recorded, owner M5 (per-item language in the package) |
+
 ## Lead changes that land with D2 (not reviewed yet)
 Notice pin on version 2 and the BPO Voice template v2 (`20261222150000`), the legal-name rules, `create_org` with a grievance contact in the operator script and the local seeds, the key-rotation wait of 18,060 s.
