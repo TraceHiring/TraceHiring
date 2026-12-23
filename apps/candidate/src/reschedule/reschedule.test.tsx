@@ -21,7 +21,7 @@ import {
   type Route,
 } from '../dom.test-helpers';
 import { json, LINK_TOKEN, LOBBY_TOKEN } from '../fixtures.test-helpers';
-import { pressFocused as click } from '../steps/screens.test-helpers';
+import { describedBy, pressFocused as click } from '../steps/screens.test-helpers';
 import {
   driveResolve,
   PORTAL_TOKEN,
@@ -137,6 +137,9 @@ describe('self-reschedule', () => {
     // Confirm without a choice: a message, no request.
     await click(await waitForButton(container, COPY.manage.confirm));
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+      COPY.manage.mustChoose,
+    );
+    expect(describedBy(container, container.querySelector('fieldset'))).toContain(
       COPY.manage.mustChoose,
     );
     expect(edge.calls.filter((c) => c.path === '/v1/portal/reschedule')).toHaveLength(0);

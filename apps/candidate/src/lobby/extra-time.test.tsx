@@ -11,7 +11,7 @@ import type { Language } from '../i18n/define';
 import type { Problem } from '../refusal';
 import { scheduleCopy } from '../schedule/copy';
 import { scheduled } from '../schedule/fixtures.test-helpers';
-import { istTime } from '../schedule/time';
+import { istTime, startWindowText } from '../schedule/time';
 import { ExtraTimeStep } from '../steps/ExtraTimeStep';
 import { englishIn, OUTCOME, show, unnamed, type Screen } from '../steps/screens.test-helpers';
 import { lobbyCopy } from './copy';
@@ -64,6 +64,8 @@ describe.each(['en', 'hi'] as const)('while the employer has not answered, in %s
     expect(text).toContain(lobbyCopy['extra.waiting'][language]);
     expect(text).toContain(istTime('2026-10-20T10:00:00.000Z', language));
     expect(text).toContain(lobbyCopy['extra.move'][language]);
+    // When this drive's test can be started at all: the request changes nothing about it (M2 R5-63).
+    expect(text).toContain(startWindowText(scheduled('lobby_open'), language));
     expect(text).not.toMatch(OUTCOME);
     expect(unnamed(c)).toEqual([]);
     expect(document.activeElement).toBe(c.querySelector('h1'));

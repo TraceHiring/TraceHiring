@@ -102,6 +102,7 @@ describe('the one-time code', () => {
     const c = await open();
     expect(englishIn(c, TITLE)).toEqual([]);
     expect(c.textContent).toContain('सुबह 10:00 बजे IST');
+    expect(c.textContent).toContain('इसमें 30 मिनट का समय लगता है।'); // also right for one minute
     await send(c);
     expect(c.querySelector('[role="status"]')?.textContent).toContain('10 मिनट');
     expect(englishIn(c, TITLE)).toEqual([]);

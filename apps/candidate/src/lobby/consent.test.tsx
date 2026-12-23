@@ -119,7 +119,7 @@ const alert = (c: Element) => c.querySelector('[role="alert"]')?.textContent ?? 
 /** What a person sees and a screen reader reads: without what is hidden. */
 const seen = (root: Element): string => {
   const copy = root.cloneNode(true) as Element;
-  for (const el of copy.querySelectorAll('[hidden]')) el.remove();
+  for (const el of copy.querySelectorAll('[hidden], [aria-hidden="true"]')) el.remove();
   return copy.textContent ?? '';
 };
 
@@ -174,6 +174,28 @@ describe.each(['en', 'hi'] as const)('the notice in %s', (language) => {
     expect(shown(c)?.textContent).toBe(notice(language).bodyText);
     await click(button);
     expect(full()?.hasAttribute('hidden')).toBe(true);
+  });
+
+  // D6-SEC-4: what the candidate agrees to is what they can read. The title stands in the heading of the screen, and in the
+  // notice itself where the two differ.
+  it('shows every word of it once the full notice is open, in its order', async () => {
+    const words = (text: string) =>
+      text
+        .split('\n')
+        .map((line) => line.replace(/^(?:\[\[[a-z]+\]\]|-) /, ''))
+        .join('');
+    const c = await open(language);
+    await click(c.querySelector('button[aria-expanded]') as HTMLElement);
+    expect((h1Text(c) ?? '') + seen(shown(c) as Element)).toBe(words(notice(language).bodyText));
+    await screen?.unmount();
+
+    const [, ...rest] = notice(language).bodyText.split('\n');
+    const bodyText = ['Synthetic 2', ...rest].join('\n');
+    read.mockResolvedValue(ok(notice(language, { bodyText })));
+    const other = await open(language);
+    await click(other.querySelector('button[aria-expanded]') as HTMLElement);
+    expect(seen(shown(other) as Element)).toBe(words(bodyText));
+    expect(shown(other)?.textContent).toBe(bodyText);
   });
 
   it('sends back the server’s id, hash and language after one tick', async () => {
@@ -302,10 +324,43 @@ describe('the consent', () => {
   });
 
   it('a refusal that leads elsewhere shows nothing here', async () => {
-    read.mockResolvedValue(no('withdrawn', 409));
-    const c = await open();
+    read.mockResolvedValueOnce(no('withdrawn', 409));
+    let c = await open();
     expect(moved).toHaveBeenCalledWith({ type: 'withdrawn', pending: false });
     expect(alert(c)).toBe('');
+    await screen?.unmount();
+    consent.mockResolvedValue(no('withdrawn', 409));
+    c = await open();
+    await click(box(c));
+    await agree(c);
+    expect(moved).toHaveBeenCalledTimes(2);
+    expect(alert(c)).toBe('');
+    expect(onConsented).not.toHaveBeenCalled();
+  });
+
+  it('a new try takes the old problem away before its answer comes', async () => {
+    consent.mockResolvedValueOnce(no('network', 0));
+    const c = await open();
+    await click(box(c));
+    await agree(c);
+    expect(alert(c)).toContain('We could not reach the test service');
+    consent.mockResolvedValueOnce(no('conflict', 409));
+    await agree(c);
+    await settle();
+    expect(alert(c)).toContain(said('consent.changed'));
+    consent.mockReturnValue(deferred<never>().promise);
+    await click(box(c));
+    await agree(c);
+    expect(alert(c)).toBe('');
+    await screen?.unmount();
+    consent.mockReset().mockResolvedValueOnce(no('network', 0));
+    const again = await open();
+    await click(box(again));
+    await agree(again);
+    expect(alert(again)).not.toBe('');
+    consent.mockReturnValue(deferred<never>().promise);
+    await agree(again);
+    expect(alert(again)).toBe('');
   });
 });
 

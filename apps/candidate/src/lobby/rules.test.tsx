@@ -97,8 +97,14 @@ describe.each(['en', 'hi'] as const)('the rules in %s', (language) => {
       expect(c.textContent).not.toMatch(OUTCOME);
       expect(unnamed(c)).toEqual([]);
       expect(document.activeElement).toBe(c.querySelector('h1'));
-      for (const group of c.querySelectorAll('fieldset'))
-        expect(group.querySelector('legend')?.textContent).not.toBe('');
+      const groups = [...c.querySelectorAll('fieldset')];
+      for (const group of groups) expect(group.querySelector('legend')?.textContent).not.toBe('');
+      // What stands below the name of a group is read out with it.
+      expect(groups.map((group) => describedBy(c, group))).toEqual(
+        declare
+          ? [said('need.hint', language), said('extra.automatic', language).replace('{pct}', '25')]
+          : [],
+      );
       if (language === 'hi') expect(englishIn(c)).toEqual([]);
     },
   );
@@ -251,6 +257,18 @@ describe('the declaration', () => {
     },
   );
 
+  it.each([
+    ['en', 'has 48 hours to answer'],
+    ['hi', 'उत्तर देने के लिए उनके पास 48 घंटे हैं'],
+  ] as const)(
+    'above it, how long the employer has is said before the choice, in %s',
+    async (language, words) => {
+      const c = await open({ language });
+      await pick(c, said('extra.pct', language).replace('{pct}', '50'));
+      expect(c.querySelector('[role="status"]')?.textContent).toContain(words);
+    },
+  );
+
   it('back to an amount that needs nobody’s yes, there is one button again', async () => {
     const c = await open({ max: 25 });
     await pick(c, more(75));
@@ -312,6 +330,17 @@ describe('the declaration', () => {
     const [first, second] = bodies();
     expect(second?.declarationId).toBe(first?.declarationId);
     expect(second?.kinds).toEqual(['no_voice']);
+  });
+
+  it('a new try takes the old problem away before its answer comes', async () => {
+    onDeclare.mockResolvedValueOnce({ why: 'network' });
+    const c = await open();
+    await read(c);
+    await press(c, CONTINUE);
+    expect(c.querySelector('[role="alert"]')).not.toBeNull();
+    onDeclare.mockReturnValue(deferred<null>().promise);
+    await press(c, CONTINUE);
+    expect(c.querySelector('[role="alert"]')).toBeNull();
   });
 
   it('two presses at once declare once', async () => {
@@ -434,6 +463,38 @@ describe('without a camera, through the real app (E12, W3-SPEC-8)', () => {
     await press(c, label);
     expect(asked).toHaveBeenCalledTimes(times);
     held.resolve(json(409, { error: 'conflict' }));
+  });
+
+  // D6-SEC-5, B-10: only the encrypted declaration at the edge says which. The guards of the source are in candidate-guards.test.ts.
+  it('nothing on this device says which accommodation was asked for: no log, no address, no storage', async () => {
+    const logs = (['log', 'info', 'warn', 'error', 'debug'] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation(() => undefined),
+    );
+    const c = await toRules(() =>
+      json(200, {
+        extraTime: null,
+        flags: { applied: true, cameraOff: true, micMonitoringOff: true },
+      }),
+    );
+    const KINDS = ['assistive_input', 'screen_reader', 'no_camera', 'no_voice'] as const;
+    for (const kind of KINDS) await pick(c, said(`need.${kind}`));
+    await press(c, said('start.button'));
+    await waitFor(() => net.paths().includes('POST /v1/session/start'), 'the start');
+    await waitFor(() => c.querySelector('main [role="alert"]'), 'the screen after it');
+    const declared = net.calls.find((call) => call.path === '/v1/lobby/accommodations');
+    expect(declared?.body).toMatchObject({ kinds: KINDS });
+    const kept = JSON.stringify([
+      logs.map((log) => log.mock.calls),
+      net.calls.filter((call) => call !== declared),
+      location.href,
+      history.state,
+      document.cookie,
+      document.title,
+      { ...sessionStorage },
+      { ...localStorage },
+    ]);
+    expect(kept).toContain('candidate.step'); // the log was heard
+    for (const kind of KINDS) expect(kept).not.toContain(kind);
   });
 
   it('an amount that was within the maximum and waits after all: the waiting screen, no start (E13)', async () => {
