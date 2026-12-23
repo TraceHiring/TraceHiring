@@ -820,6 +820,7 @@ describe('the kept words of a test that broke', () => {
     );
     await settle(50);
     expect(memories.slice(1).flat()).toEqual([]);
+    expect(h1Text(c)).toBe(statusCopy['status.withdrawn.title'].en);
     expect(words()).not.toContain('the last words');
   });
 
