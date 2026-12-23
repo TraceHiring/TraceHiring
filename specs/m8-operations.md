@@ -38,8 +38,8 @@ and decisions, up to 24 hours old) and the files in R2. The 2 minutes hold for a
 **M8-O3, the safety journal.** Some facts live only in the database, and some of them protect rules 5 and 9. A restore would silently undo them. They are therefore also kept in a locked, private R2 prefix `journal/` for 14 days, longer than the
 recovery window of 7. M7's inventory gets the prefix. It holds ids, times and choices, never a name, a contact, a text or a date of birth.
 
-**(a) One state for each invitation, not a diary.** The lobby object (there is one for each invitation, and it works through its calls one after the other) keeps the state below and writes the **whole state** to one key each time it changes. So there is no question of order: the
-last state holds everything.
+**(a) One state for each invitation, not a diary.** The lobby object (there is one for each invitation, and it works through its calls one after the other) keeps the state below and writes the **whole state** each time it changes, as a new file with a rising number (`journal/{org}/{invitation}/{n}`), because a locked prefix lets nobody overwrite. So there is no question of order: the
+highest number holds everything.
 | Field of the state | From |
 | --- | --- |
 | said "adult": yes, with policy version; or "under 18", which can never change back and which the object itself refuses to overwrite | answer of the api |
@@ -47,7 +47,7 @@ last state holds everything.
 | accommodation declared, extra time: percentage granted, policy version | declaration; answer to the start |
 | slot id | portal, start |
 | withdrawn: time and stage, also during the test and after the end | lobby and session object |
-**Never a gap between yes and line:** before the call the object notes "asked", after the yes it stores the state and "to write", and its alarm repeats the write until R2 has it. If the Worker dies in between, the next contact or the alarm asks the api for the present state. A replay of the api
+**Never a gap between yes and line:** before the call the object notes "asked", after the yes it stores the state and "to write", and its alarm repeats the write until R2 has it. If the Worker dies in between, the next contact or the alarm asks the api for the present state (**new** call, ids and choices only). A replay of the api
 answers with the same ids and is written like the first answer. A failed write never stops the person; after 10 minutes it raises an alert.
 **(b) One line for each act of staff or jobs,** under a key made from the act, so that a repeat writes the same line: member removed, key or client-pack link revoked, second factor reset · slot changed or extra time decided by staff · mail given to the provider (ids of message and invitation, purpose) · request to delete, export or correct · reply to
 a notice (that it exists, not what it says).
