@@ -89,7 +89,7 @@ export default function WithdrawDialog({ send, onClose, onNewCode }: WithdrawDia
     return () => {
       click.current?.stop();
       // Not when the step itself went: the heading of the next one has the focus then.
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+      void opener;
     };
   }, []);
   const asking = now.kind === 'asking';
