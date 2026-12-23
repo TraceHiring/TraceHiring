@@ -4,6 +4,8 @@
 // action or export; no gaze, emotion, face-match, IP, ASN or device text. The route table is pinned too, so a new
 // route cannot appear without this file being updated.
 import type { ResultsListResponse } from '@trace/shared/contracts/d1';
+import { AccommodationsRoute, CONFLICT_TEXT } from './accommodations/RequestsPage';
+import { m1Screens as extraTimeScreens } from './accommodations/m1-screens.test-helpers';
 import type { TestDraftView } from '@trace/shared/contracts/m1';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
@@ -394,6 +396,9 @@ async function screens(): Promise<Record<string, string>> {
       />,
     ),
     results: wrap(<ResultsView data={RESULTS} />),
+    'extra-time-page': wrap(<AccommodationsRoute />),
+    'extra-time-rows': wrap(extraTimeScreens()['extra-time']),
+    'extra-time-conflict': wrap(<p role="alert">{CONFLICT_TEXT}</p>),
     'review-queue': wrap(
       <ReviewQueueView
         data={{
@@ -472,6 +477,7 @@ describe('D1 route table (AT-D13)', () => {
   it('has exactly the D1, M1 (m1-guards.test.tsx) and M2 drive screens behind the signed-in gate', () => {
     expect(paths(buildRoutes(null))).toEqual(
       [
+        'accommodations',
         'review',
         'reports/:reportId',
         'tests',

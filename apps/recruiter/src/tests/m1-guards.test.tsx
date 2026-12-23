@@ -185,7 +185,14 @@ describe('M1 nav (UX only; the server decides)', () => {
   // M2 (R5-59): staff also get Drives, right after Tests.
   it('staff get the bank, the approval queue and the library; owners and recruiters no settings', () => {
     for (const role of ['org_owner', 'recruiter']) {
-      expect(labels([role])).toEqual(['Tests', 'Drives', 'Item bank', 'Item approvals', 'Library']);
+      expect(labels([role])).toEqual([
+        'Tests',
+        'Drives',
+        'Extra time requests',
+        'Item bank',
+        'Item approvals',
+        'Library',
+      ]);
     }
   });
 
@@ -193,6 +200,7 @@ describe('M1 nav (UX only; the server decides)', () => {
     expect(labels(['admin'])).toEqual([
       'Tests',
       'Drives',
+      'Extra time requests',
       'Item bank',
       'Item approvals',
       'Library',
@@ -202,6 +210,7 @@ describe('M1 nav (UX only; the server decides)', () => {
     expect(links(['admin'])).toEqual([
       '/tests',
       '/drives',
+      '/accommodations',
       '/bank',
       '/bank/approvals',
       '/library',

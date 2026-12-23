@@ -29,6 +29,8 @@ export function navFor(roles: readonly string[], extra: NavItem | null): NavItem
   const items: NavItem[] = [{ to: '/tests', label: 'Tests' }];
   // M2 (specs/m2-scheduling-invites.md §2, R5-59): drives for staff, right after Tests.
   if (isStaff(roles)) items.push({ to: '/drives', label: 'Drives' });
+  // M3b (W1-6): the reminder email links here.
+  if (isStaff(roles)) items.push({ to: '/accommodations', label: 'Extra time requests' });
   if (isStaff(roles)) items.push({ to: '/bank', label: 'Item bank' });
   if (canReadBank(roles)) items.push({ to: '/bank/approvals', label: 'Item approvals' });
   if (isStaff(roles)) items.push({ to: '/library', label: 'Library' });

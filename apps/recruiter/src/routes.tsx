@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { RouteObject } from 'react-router';
+import { AccommodationsRoute } from './accommodations/RequestsPage';
 import { useOrgInfo } from './api/runtime';
 import { App, HealthPage, HomePage, RouteError } from './App';
 import { AiDraftsRoute } from './bank/AiDraftsRoute';
@@ -83,6 +84,8 @@ export function buildRoutes(demo: DemoExtras | null): RouteObject[] {
             { path: 'drives/new', element: gated(isStaff, <NewDriveRoute />) },
             { path: 'drives/:driveId', element: gated(isStaff, <DriveRoute />) },
             { path: 'drives/:driveId/upload', element: gated(isStaff, <DriveUploadRoute />) },
+            // M3b (specs/m3b-candidate-experience.md §3.5, B-31): extra-time requests, staff only.
+            { path: 'accommodations', element: gated(isStaff, <AccommodationsRoute />) },
             ...(demo === null ? [] : [demo.route]),
           ],
         },

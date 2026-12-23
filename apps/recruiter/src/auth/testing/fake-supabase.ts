@@ -37,7 +37,8 @@ export type FakeCall =
   | 'enroll'
   | 'challengeAndVerify'
   | 'select:memberships'
-  | 'select:orgs';
+  | 'select:orgs'
+  | 'select:workspaces';
 
 export interface RecordedCall {
   call: FakeCall;
@@ -53,6 +54,8 @@ export interface FakeOptions {
   memberships?: unknown[];
   /** Rows `orgs` returns before the `in('id', …)` filter (what RLS lets the user read). */
   orgs?: unknown[];
+  /** Rows `workspaces` returns (what RLS lets the user read). */
+  workspaces?: unknown[];
   /** Calls that fail, with an error object or by throwing. */
   fail?: Partial<Record<FakeCall, 'error' | 'throw'>>;
   /** amr shape: entries `{ method }` (default) or bare strings, both typed by supabase-js. */
@@ -128,9 +131,9 @@ export class FakeSupabase {
     return { data: null as T, error: markerError(call) };
   }
 
-  private rows(table: 'memberships' | 'orgs', columns: string): RowSelect {
-    const call: FakeCall = table === 'memberships' ? 'select:memberships' : 'select:orgs';
-    const all = (table === 'memberships' ? this.options.memberships : this.options.orgs) ?? [];
+  private rows(table: 'memberships' | 'orgs' | 'workspaces', columns: string): RowSelect {
+    const call: FakeCall = `select:${table}`;
+    const all = this.options[table] ?? [];
     return {
       eq: (column, value) =>
         this.run(call, [columns, 'eq', column, value], () => ({ data: [...all], error: null })),
