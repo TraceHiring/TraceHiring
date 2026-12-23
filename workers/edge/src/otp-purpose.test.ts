@@ -419,7 +419,7 @@ describe('otp/verify answers the lobby context with the candidate’s own flags 
     'a failing object call (declared: %s) is 503, never an answer without the flags',
     async (declared, method) => {
       const { res } = await login(context(declared), (c) => {
-        c[method] = () => Promise.reject(new Error('object reset'));
+        Object.assign(c, { [method]: () => Promise.reject(new Error('object reset')) });
         return Promise.resolve();
       });
       expect(res.status).toBe(503);
