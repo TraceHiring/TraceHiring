@@ -308,17 +308,23 @@ function Flow({
     },
     [buffers, mediaEnds],
   );
+  /** Nobody takes or can open what this device still holds of the recordings of a session. */
+  const dropVoice = useCallback(
+    async (id: string) => {
+      try {
+        await deps.deleteVoice(id);
+      } catch {
+        // Its code could not be loaded: the purge takes them (buffer/stale.ts).
+      }
+    },
+    [deps],
+  );
   /** What this device holds of the withdrawn session goes, and nothing of anybody else's. An unknown one: the purge. */
   const wipeWithdrawn = useCallback(async () => {
     const id = sessionId.current;
     await Promise.all([voices?.wipe(), id === null ? null : buffers?.wipeSession(id)]);
-    if (id === null) return;
-    try {
-      await deps.deleteVoice(id);
-    } catch {
-      // Its code could not be loaded: the purge takes them (buffer/stale.ts).
-    }
-  }, [buffers, deps, voices]);
+    if (id !== null) await dropVoice(id);
+  }, [buffers, dropVoice, voices]);
   /**
    * The candidate withdrew, here or on another page (B-27): every camera and microphone track stops, the consent proof is
    * worthless, and what this device holds of the session goes.
@@ -421,7 +427,11 @@ function Flow({
         if (attached !== null) {
           const { view } = attached.answer;
           buffer(view.sessionId);
-          if ('v' in view && view.v === 3) sendVoice(view.sessionId);
+          // Settled, the answer comes without the key: nothing more is taken, and nobody can open the pieces (B-21).
+          if ('v' in view && view.v === 3) {
+            if (attached.answer.bufferKey === undefined) void dropVoice(view.sessionId);
+            else sendVoice(view.sessionId);
+          }
         }
         return toReceipt(out.receipt, lost);
       }
@@ -436,7 +446,7 @@ function Flow({
       if (attached === null) return toSuspended(lost);
       sessionEnds(out.why, sessionToken);
     },
-    [api, buffers, deps, sessionEnds, toReceipt, toSuspended, toWithdrawn, voices],
+    [api, buffers, deps, dropVoice, sessionEnds, toReceipt, toSuspended, toWithdrawn, voices],
   );
 
   const hashOfLink = useCallback(() => {
@@ -463,7 +473,8 @@ function Flow({
         if (!alive.current) return;
         if (!('receipt' in answer)) return toSuspended(lost);
         // B-20: the test is over and pieces of a spoken answer may still be here. This grant can deliver them.
-        if (answer.settle !== undefined) {
+        if (answer.settle === undefined) void dropVoice(answer.sessionId);
+        else {
           const { sessionToken, bufferKey } = answer.settle;
           void voices?.open({ sessionToken, sessionId: answer.sessionId, bufferKey });
         }
@@ -475,7 +486,17 @@ function Flow({
       const offsetMs = offsetOf(view.serverNow, sentAt, receivedAt);
       await enter(sessionToken, { answer: { view, bufferKey }, offsetMs, sentAtMono });
     },
-    [buffers, enter, hashOfLink, onDamagedNow, toReceipt, toSuspended, toWithdrawn, voices],
+    [
+      buffers,
+      dropVoice,
+      enter,
+      hashOfLink,
+      onDamagedNow,
+      toReceipt,
+      toSuspended,
+      toWithdrawn,
+      voices,
+    ],
   );
 
   /** The step on the screen, for an answer that comes when the candidate may have left the one it was asked from. */

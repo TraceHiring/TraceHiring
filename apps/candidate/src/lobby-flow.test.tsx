@@ -527,10 +527,10 @@ describe('the answer to the start picks the screen (B-29)', () => {
     expect(voiceLog().at(-1)).toBe('voice:close');
   });
 
-  it('a finished test without a grant opens no recording', async () => {
+  it('a finished test without a grant opens no recording; what is left of them here goes (B-21)', async () => {
     const c = await resume({ state: 'submitted', sessionId: SESSION_ID, receipt: RECEIPT });
     await at(c, COPY.submitted.title);
-    expect(voiceLog()).toEqual([]);
+    expect(voiceLog()).toEqual([`voice:delete:${SESSION_ID}`]);
   });
 
   it('a withdrawn test: the withdrawn screen', async () => {
@@ -629,7 +629,8 @@ describe('a reload on the last screens', () => {
     const stored = { sessionToken: SESSION_TOKEN, streamId: 'x', view: viewV3At(Date.now()) };
     saveSession({ ...stored, linkHash });
     return open(
-      { 'POST /v1/session/attach': () => json(200, { view }) },
+      // As long as the edge takes pieces, its answer has the key (B-20).
+      { 'POST /v1/session/attach': () => json(200, { view, bufferKey: BUFFER_KEY }) },
       {},
       { ...BOOT, linkToken: null },
     );
