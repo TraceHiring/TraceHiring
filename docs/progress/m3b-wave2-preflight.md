@@ -33,6 +33,8 @@ Kept by the lead. From the reports of streams D1, D2 and D3 (2026-12-23). The sp
 | W2-4 | The report and the results show nothing about accommodations or extra time in M3b (W0-19) |
 
 ## Wave 3 (lead, D6, D7)
+- A consent answered with 409 `conflict`: the employer changed its details, or another tab agreed to another text. The page reads
+  the notice again; it is not a fault (RE-SPEC-7).
 - The app asks for a retake with `?retake=1`, only after the candidate chose it (W1-19).
 - `next` after the consent is still `photo` from api: the edge derives `deviceCheck` (B-43).
 - The app sends `help.close` when a page attaches, so a help window never spans a reload.
