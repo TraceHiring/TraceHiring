@@ -6,15 +6,16 @@ Drafted 2026-12-22 during M3a BUILD 4 from `m3a/b4-merge` @ `801ff74`. The REVIE
 
 | Field | Value |
 | --- | --- |
-| Milestone branch | `m3a/integration`: BUILD 4 merged from `m3a/b4-merge` (Wave 2 ended at `83f42a1`) |
+| Milestone branch | `m3a/integration`: BUILD 4 (`m3a/b4-merge`), `main` with M1 and M2 (`f9c9972`), then the FIX round (`m3a/fix-merge`, `373059b`) |
 | Spec | `specs/m3a-session-authority.md` revision 3, approved 2026-11-28 (§16). Build rulings L1 to L7, W1-1 to W1-19, W2-1 to W2-20 and B4-1 to B4-3 are in §1.8 and win |
 | Dates | SPEC 2026-11-27 to 2026-11-28; Wave 0 2026-12-11 to 2026-12-13; Wave 1 2026-12-12 to 2026-12-22; Wave 2 and BUILD 4 2026-12-22 (`git log`, spec §1.8, `docs/progress/LOG.md` on `m1/integration`) |
 | Pull request | TraceHiring/TraceHiring#20 (`m3a/integration` to `main`, draft, CI only; `docs/progress/HANDOFF-M3A-B2.md`) |
-| Review | `docs/reviews/M3a.md` (branch `m3a/review`): BLOCK on `dca7d81`, 2026-12-22; FIX round on `m3a/fix-merge`, rulings FX-1 to FX-14 in spec §1.8. Stream reviews: `docs/progress/m3a-wave1-review-findings.md`, `m3a-wave2-review-findings.md`; BUILD 4 reviews in §6 |
+| Review | `docs/reviews/M3a.md`: BLOCK on `dca7d81`, 2026-12-22; **PASS WITH CONDITIONS on `373059b`** (confirming review, `dfd6da0`), conditions REV-10 (coverage, before the M3b review) and REV-21 (before any real candidate), both M3b; FIX round on `m3a/fix-merge`, rulings FX-1 to FX-14 in spec §1.8. Stream reviews: `docs/progress/m3a-wave1-review-findings.md`, `m3a-wave2-review-findings.md`; BUILD 4 reviews in §6 |
 | CI evidence (PR #20 and dispatch) | Green: 49002896715 (`167fb13`), 49010103419 (`1651d18`), 51017927517 (`3701a3d`), 51049455338 (`83f42a1`). BUILD 4: 51072890743 (`b86d745`) `e2e-local` green, `static` red on one unit test that hit its 5 s limit, limit raised; 51075012086 (`bd2ddfb`) static, rls, security and migrations green. Chaos on Linux: AT-M3a-01 green in all of 51070407283, 51072890743 and 51077920395; AT-M3a-13 **red in the same three**, on a mistake in the test (the receipt compared without its `TR-`; review finding REV-3), fixed in `0149213`. Both green, full length, on `0149213`: 51079962195 |
 | Full verify | Serial `pnpm verify` exit 0 on `83f42a1` (`LOG.md` on `m1/integration`: rls 5408, catalog 172). BUILD 4: exit 0 on `bd2ddfb` (2026-12-22): scripts 3,277 passed and 2 skipped, api 1,046, jobs 1,036, edge 751, shared 2,656, recruiter 1,303, candidate 656; rls 5,408, catalog 172; build and scans OK |
+| Final evidence | On `373059b`: full serial `pnpm verify` exit 0 (2026-12-22; scripts 3,280 passed and 2 skipped, api 1,046, jobs 1,036, edge 794, shared 2,667, recruiter 1,303, candidate 756; rls 5,411, catalog 180; build and scans OK). Linux 51127451454, all green: static, rls, security, migrations, `e2e-local` (40 passed, 2 skipped by design), `e2e-m3a-chaos` (AT-M3a-01 and AT-M3a-13, full length) |
 | Migrations | 3: `supabase/migrations/20261211010000_m3a_sessions.sql`, `20261211020000_m3a_candidate_gateway.sql`, `20261222090000_m3a_sweep_marks.sql` |
-| pgTAP | New: `supabase/tests/rls_m3a_{sessions,gateway,candidate_denied,disconnects,items_nonce,sweep}.test.sql`. Floors `rls-min-count` 5408, `catalog-min-count` 172 |
+| pgTAP | New: `supabase/tests/rls_m3a_{sessions,gateway,candidate_denied,disconnects,items_nonce,sweep}.test.sql`. Floors `rls-min-count` 5411, `catalog-min-count` 180 |
 
 ## 2. What was built
 
@@ -29,6 +30,7 @@ Drafted 2026-12-22 during M3a BUILD 4 from `m3a/b4-merge` @ `801ff74`. The REVIE
 | Sweep memory (W1-14) | `private.sweep_marks` stops stuck rows filling the sweep; a candidate's consent is locked `FOR UPDATE`. | `9c025d2`, `0e730df` |
 | C4 candidate app | Encrypted per-session buffer, recovery that carries older streams first, pause during an outage, on-hold screen, honest connection copy. A link never opens another link's session (rule 5, W2-17). | `c3b42b9`, `4052a8c`, `15f5e68`, `83f42a1` |
 | BUILD 4: tests | E2E chaos specs (network, Postgres), power cut, second device, deadline and links; shared helpers; pre-M3a upgrade on a real SQLite-backed object. | `ed9ce6e`, `4c0c50e`, `9297c2e`, `801ff74`; `e2e/tests/m3a-*.spec.ts`, `workers/edge/src/session-do.upgrade.real.test.ts` |
+| FIX round | Findings REV-1, 2, 4 to 9, 12 to 15, 19 and 20 of the M3a REVIEW, one commit or more per finding, each with a test; rulings FX-1 to FX-14. Two fresh reviewers (edge with SQL; app) and their follow-ups | `b4db5be`..`373059b`; per finding in `docs/reviews/M3a.md` |
 | BUILD 4: stranded sessions | The jobs sweep reports `SessionStrandedError`; runbook and alert definitions; repeated errors reach Sentry. | `862a90d`, `cc71192`; `docs/infra/session-recovery.md` |
 
 ## 3. Exit gate and "Done when" lines
@@ -37,8 +39,8 @@ Lines from `docs/build-order.md` (M3a) and spec §1.2. "Verify" means the test i
 
 | Line | Proof (spec §14) | Status |
 | --- | --- | --- |
-| Kill network 20 min: no answer lost, time credited, item hidden while paused (ABH-21) | AT-M3a-01 `e2e/tests/m3a-chaos-network.spec.ts`; unit proxies 03, 05, 31 | Proxies in verify. Green on Linux (51079962195). The FIX round adds a test with timed sections (REV-2) |
-| Postgres unavailable 30 min: tests continue on Durable Objects | AT-M3a-13 `e2e/tests/m3a-chaos-postgres.spec.ts` | Red three times on a mistake in the test (REV-3), then green on Linux, 30 minutes, with every result exactly once (51079962195) |
+| Kill network 20 min: no answer lost, time credited, item hidden while paused (ABH-21) | AT-M3a-01 `e2e/tests/m3a-chaos-network.spec.ts`, with timed sections `m3a-section-end.spec.ts` (REV-2); unit proxies 03, 05, 31 | Verify; green on Linux (51127451454) |
+| Postgres unavailable 30 min: tests continue on Durable Objects | AT-M3a-13 `e2e/tests/m3a-chaos-postgres.spec.ts` | Red three times on a mistake in the test (REV-3), then green twice on Linux at full length, every result exactly once (51079962195, 51127451454) |
 | Duplicate and out-of-order events deduped | AT-M3a-07 | Verify |
 | Resume on a second device | AT-M3a-14 `e2e/tests/m3a-second-device.spec.ts` | Green locally (3 runs) and on Linux (51072890743) |
 | Deadline auto-submit | AT-M3a-15 `e2e/tests/m3a-deadline.spec.ts` (5-minute test, B4-1) | Green locally (3 runs) and on Linux (51072890743) |
@@ -114,7 +116,7 @@ No M3a build has been deployed to staging by this milestone's work (`HANDOFF.md`
 | Commits `15f5e68` and `83f42a1`: read by the M3a REVIEW; its findings REV-1, REV-4, REV-6 and REV-7 are in the FIX round | Lead |
 | Coverage run for session authority and scoring (REV-10), `e2e-local` on every pull request to `main` (REV-17), wording after an answer lost on its way (REV-18) | Lead, M3b |
 | `candidate-key-new.mjs` with no usable key on the api, and "replace, never delete" in the runbook (REV-16) | Lead, before the first key rotation |
-| F-M3a-8: answered “Yes” on 2026-12-22: only a real reload or “Back” goes on with a stored test. Known limit: a browser reports a reopened or restored tab as “Back” (Chromium source; not tried on a real phone), so on a shared computer the person who reopens the closed tab of a running test can still see it | Lead: try restored, duplicated and discarded tabs on real devices with M3b |
+| F-M3a-8: answered “Yes” on 2026-12-22: only a real reload or “Back” goes on with a stored test. Known limit (M3A-REV-21): browsers do not report every case apart, so the rule is not strict enough on a shared computer; the founder then chose: a page that was closed for more than a short time asks for the link and a new code (“A”, 2026-12-22) | Lead, M3b, before any real candidate; the time is set after tests on real devices |
 | Erasure of a session must delete the object’s storage and `mirror.json` too: the first holds the answers and the leaf key, the second a hash that can confirm a guessed answer | M7 |
 | Rule 5 hole (W2-17) stays on `d1`, `m1` and `m2` until M3a merges; no real candidate before then | Lead; closes with the M3a merge |
 | F-M3a-1: live revoke of a running test (default: not built) | Founder |
@@ -131,4 +133,8 @@ F-M3a-1 to 6 are rows in `docs/progress/FOUNDER-QUEUE.md`; F-M3a-7 is recorded i
 
 ## 9. Close record
 
-To fill at CLOSE: REVIEW verdict and file, FIX commits, final CI run id, full `pnpm verify` on the merge tip, merge commit, tag `m3a-reviewed`, date, Linear changes (ABH-14, 21, 30).
+- Verdict: PASS WITH CONDITIONS on `373059b` (`docs/reviews/M3a.md`, last section). After it only documents changed.
+- Evidence: full serial `pnpm verify` exit 0 and Linux 51127451454, both on `373059b` (§1). The pull request's own checks run on its head.
+- Merge: PR TraceHiring/TraceHiring#20 with a merge commit, only with the founder's go-ahead in chat; then tag `m3a-reviewed` on the merge commit.
+- Staging: the push to `main` applies the three M3a migrations, then stops red at "Check the Hyperdrive bindings" (F-M3a-4). No Worker or page is deployed.
+- Linear: not changed from here; ABH-14, ABH-21 and ABH-30 are the issues of this milestone.
