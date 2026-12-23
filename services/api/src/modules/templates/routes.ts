@@ -8,13 +8,13 @@
 //   stored, logged or returned: a job keeps only its SHA-256 and the permille (R5-29: no score column).
 // - A template creates the job, the test and its draft: each available blueprint section becomes a pool section (a pool
 //   named after it, filled through `library_copy_requests` with up to 10x the section's draw of approved library items
-//   of its skill and format, R2-8); voice and typing sections, and any section marked `available: false`, are skipped
-//   and returned as a note (M1-16, E18, R5-71 i); the
-//   template's preset with the org's admin locks applied is stored as the draft's settings (R5-34) with the preset's
-//   catalog version; weights sum to 100. It spends the caller's library budget first (the injected LibraryLimiter,
-//   R5-56 g). Every read and check comes first; then one call of `public.create_test_from_template` (M1-q, R5-71 d,
-//   R5-63 f) writes the job, test, draft, pools, copies, sections and settings in one transaction as the caller, so a
-//   failure leaves nothing behind.
+//   of its skill and format, R2-8); multiple-choice, written and voice (M3b B-15) alike; typing sections (M5), and any
+//   section marked `available: false`, are skipped and returned as a note (M1-16, E18, R5-71 i); the template's preset
+//   with the org's admin locks applied is stored as the draft's settings (R5-34) with the preset's catalog version;
+//   weights sum to 100. It spends the caller's library budget first (the injected LibraryLimiter, R5-56 g). Every read
+//   and check comes first; then one call of `public.create_test_from_template` (M1-q, R5-71 d, R5-63 f) writes the job,
+//   test, draft, pools, copies, sections and settings in one transaction as the caller, so a failure leaves nothing
+//   behind.
 // - The template list (R5-63 f) is the org's own published templates (read in keyset pages of PGRST_MAX_ROWS) merged
 //   with the library's, sorted by (templateKey, version), capped at TEMPLATE_LIST_CAP (503 past it, never a cut list)
 //   and served in pages of 50; propose and from-template scan the whole list.

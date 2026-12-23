@@ -31,6 +31,7 @@ export function SpecEditor({
   onChange(next: ItemForm): void;
 }) {
   const spec = form.spec;
+  const lang = form.language === 'hi' ? 'hi' : undefined;
   const setSpec = (patch: Partial<SpecForm>) => {
     onChange({ ...form, spec: { ...spec, ...patch } });
   };
@@ -264,6 +265,7 @@ export function SpecEditor({
           <span className={ui.label}>Question template</span>
           <textarea
             className={ui.textarea}
+            lang={lang}
             value={spec.stem}
             onChange={(e) => {
               setSpec({ stem: e.target.value });
@@ -291,6 +293,7 @@ export function SpecEditor({
                 <input
                   className={ui.input}
                   type="text"
+                  lang={lang}
                   value={o.text}
                   onChange={(e) => {
                     setSpec({

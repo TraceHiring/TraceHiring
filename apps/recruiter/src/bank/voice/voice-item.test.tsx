@@ -202,6 +202,43 @@ describe('the question language (B-41)', () => {
     expect(form().language).toBe('hi');
   });
 
+  it('a Hindi question is marked as Hindi with its options, in the form and in the read view', async () => {
+    const options = [
+      { id: 'o1', text: 'हाँ' },
+      { id: 'o2', text: 'नहीं' },
+    ];
+    const hindi: ItemForm = {
+      ...emptyItemForm('mcq'),
+      ...{ language: 'hi', stem: 'क्या?', options, keyOptionId: 'o1', parameterised: true },
+    };
+    const names = ['Question', 'Option 1', 'Option 2', 'Question template', 'Option template 1'];
+    const { el } = await mountForm(hindi);
+    expect(names.map((name) => el.field(name).getAttribute('lang'))).toEqual(names.map(() => 'hi'));
+    el.unmount();
+    const english = await mountForm({ ...hindi, language: '' });
+    expect(names.map((name) => english.el.field(name).hasAttribute('lang'))).toEqual(
+      names.map(() => false),
+    );
+    const host = document.createElement('div');
+    const content = {
+      format: 'mcq',
+      language: 'hi',
+      stem: 'क्या?',
+      options,
+      key: { optionId: 'o1' },
+    };
+    host.innerHTML = renderToString(
+      <ItemContentView
+        detail={detail({ ...content, prepSeconds: undefined, maxAnswerSeconds: undefined })}
+      />,
+    );
+    expect([...host.querySelectorAll('[lang="hi"]')].map((e) => e.textContent)).toEqual([
+      'क्या?',
+      'हाँ',
+      'नहीं',
+    ]);
+  });
+
   it('is not sent for a new English question, and is sent when a Hindi one becomes English', () => {
     expect(toDraft(voiceForm())).not.toHaveProperty('draft.language');
     expect(toDraft(voiceForm({ language: 'hi' }))).toHaveProperty('draft.language', 'hi');

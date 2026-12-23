@@ -80,6 +80,24 @@ const cells = (html: string) =>
   });
 const EXPECTED = [WITHDRAWN, WITHDRAWN, WITHDRAWN, NOT_SCORED, 'Withdrawn by the candidate', '61'];
 
+// Ruling W2-4 (W0-19): the check of reports/accommodations-unseen.test.tsx, for the sources of this folder.
+describe('accommodations stay unseen', () => {
+  it('the review sources call no extra-time or accommodation contract', () => {
+    const own = import.meta.glob('./*.{ts,tsx}', {
+      query: '?raw',
+      import: 'default',
+      eager: true,
+    }) as Record<string, string>;
+    const production = Object.entries(own).filter(([file]) => !/\.test(-helpers)?\./.test(file));
+    expect(production.map(([file]) => file)).toEqual(
+      expect.arrayContaining(['./ResultsPage.tsx', './ReviewQueuePage.tsx']),
+    );
+    for (const [file, text] of production) {
+      expect(text, file).not.toMatch(/contracts\/m3b|ExtraTime|[Aa]ccommodationsRoute/);
+    }
+  });
+});
+
 describe('the results list and the review queue', () => {
   const results = renderToString(
     <MemoryRouter>

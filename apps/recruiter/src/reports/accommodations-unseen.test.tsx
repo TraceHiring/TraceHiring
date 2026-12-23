@@ -96,7 +96,8 @@ describe('accommodations stay unseen', () => {
     }
   });
 
-  it('the report and review sources call no extra-time or accommodation contract', () => {
+  // The same check for the sources of review/ is in review/result-states.test.tsx (a glob stays in its own folder).
+  it('the report sources call no extra-time or accommodation contract', () => {
     const own = import.meta.glob('./*.{ts,tsx}', {
       query: '?raw',
       import: 'default',

@@ -111,6 +111,7 @@ export function ItemFormView({
   ];
   // Errors of the whole form (a path of ''), such as a key that is not one of the options.
   const general = errors.filter((e) => e.path === '');
+  const lang = form.language === 'hi' ? 'hi' : undefined;
   // A refused save hands over new errors: the focus goes to the first of them, in the order of the form.
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -161,7 +162,7 @@ export function ItemFormView({
         <span className={ui.label}>Question</span>
         <textarea
           className={ui.textarea}
-          lang={form.language === 'hi' ? 'hi' : undefined}
+          lang={lang}
           value={form.stem}
           {...invalid(errors, 'stem')}
           onChange={(e) => {
@@ -217,6 +218,7 @@ export function ItemFormView({
                   <input
                     className={ui.input}
                     type="text"
+                    lang={lang}
                     value={o.text}
                     {...invalid(errors, `options.${String(i)}.text`)}
                     onChange={(e) => {
