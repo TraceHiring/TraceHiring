@@ -33,10 +33,20 @@ Kept by the lead. From the reports of streams D1, D2 and D3 (2026-12-23). The sp
 | W2-3 | `OtpVerifyRes.lobby` stays optional: api leaves it out when a started test is resumed without its second login |
 | W2-5 | (Spec re-review of the fix round) The invitation lists of the api carry `withdrawnAt` from `withdrawal_requests`, for staff only by RLS, whatever the invitation's status says. The status itself is not changed |
 | W2-4 | The report and the results show nothing about accommodations or extra time in M3b (W0-19) |
+| W2-6 | The status page also asks the session object (read only) when api shows no withdrawal: one it holds is shown with its time; while a test runs, a request that is only pending is not shown, because it may be answered `conflict`. No report date is shown next to a withdrawal |
+| W2-7 | On a link that is over, every refusal of a code is the link's own answer (410), whatever the reason: it tells least. The app asked for that code, so it words it as "That code did not work. Check it, or ask for a new one" (D6) |
+| W2-8 | `accommodationsDeclared: true` with `flags: null` means that a session has them: the edge answers `next: 'start'`, and the app never opens a camera on that pair |
+| W2-9 | `expired` keeps the declared flags on every route. For the link routes this only avoids a second rule: a stored `expired` is final in the database, and a longer drive moves live invitations only. A `link_expired` of a gateway step can be unstored, and there it matters. M7 deletes the lobby record |
+| W2-10 | For a withdrawn candidate the api sends no score and no cutoff mark in a list: `quality: { state: 'withheld', reason: 'withdrawn' }`. The two card routes are not changed; the page does not call them. Whoever builds a bulk action or an export (M6) leaves out rows with `withdrawnAt` |
+| W2-11 | The integrity card of a voice test without a quality card is `{ state: 'not_ready', reason: 'voice_answers' }`: rule 6 shows integrity only after the score. M5 removes it together with `not_scored` |
+| W2-12 | `ExtraTimeRequestRow` has no `invitationId`: a decision needs a percentage and a due time only |
 
 ## Wave 3 (lead, D6, D7)
 - A consent answered with 409 `conflict`: the employer changed its details, or another tab agreed to another text. The page reads
   the notice again; it is not a fault (RE-SPEC-7).
+- `next` after the declaration check: the edge line that answers `deviceCheck` (B-43) belongs to the lead, together with the app.
+- On `accommodationsDeclared` with `flags: null` no camera opens (W2-8). A 410 at verify after the app asked for a `status` code is
+  worded as W2-7 says, and the form blocks a double submit.
 - The app asks for a retake with `?retake=1`, only after the candidate chose it (W1-19).
 - `next` after the consent is still `photo` from api: the edge derives `deviceCheck` (B-43).
 - The app sends `help.close` when a page attaches, so a help window never spans a reload.

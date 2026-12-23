@@ -173,3 +173,6 @@ token when the deadline moves) and says how a withdrawal gets through an outage.
   the edge. A stored token would have died with its 30 minutes or with a key rotation (security review M1).
 - **Portal tokens get no purpose claim.** The edge keeps the purpose (`manage` or `status`) in the invitation's nonce record,
   and `private.cand_status()` returns only the caller's own row.
+- **The portal token has two purposes** (B-29): `manage` for the change of the test time, `status` for the status page. Both are good
+  for `GET /v1/portal/status` and `POST /v1/portal/withdraw`; slots and reschedule need `manage`. The purpose comes from the code
+  that was asked for and is kept in the InviteOtpDO, not in the token.
