@@ -160,3 +160,19 @@ describe('not scored yet: spoken answers (W1-1)', () => {
     expect((await queue(all)).seen.map((s) => s.table)).not.toContain('sections');
   });
 });
+
+// Ruling W2-4 (W0-19): nothing about an accommodation or extra time reaches the results or the report header.
+describe('accommodations stay unseen', () => {
+  it('reads neither their tables nor a photo skip reason', async () => {
+    const t = merge(cohort(), withdrawn(1), voiceSection());
+    for (const read of [await results(t), await queue(t), await meta(t, 1)]) {
+      expect(
+        read.seen.map((s) => s.table).filter((x) => /accommodation|extra_time|media/.test(x)),
+      ).toEqual([]);
+      expect(read.seen.map((s) => s.query.select).join(',')).not.toMatch(
+        /extra_time|accommodat|skip/,
+      );
+      expect(JSON.stringify(read.body)).not.toMatch(/accommodat|extra|camera|skip/i);
+    }
+  });
+});
