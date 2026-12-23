@@ -1,6 +1,6 @@
 # HANDOFF: supervisor of the Trace autopilot (night of 23 to 24 December 2026)
 
-Written by the chat "Trace M8 closed beta supervisor". The repo wins over this file. State at 00:40 IST on 24 December.
+Written by the chat "Trace M8 closed beta supervisor". The repo wins over this file. State at 00:55 IST on 24 December.
 Goal: the closed beta (M8), quality before speed. The supervisor writes no product code: it starts chats, settles rulings, reads diffs and CI
 runs, merges into `main` only with the founder's yes in its own chat, and brings decisions in one message with a recommendation and a default.
 
@@ -9,11 +9,11 @@ runs, merges into `main` only with the founder's yes in its own chat, and brings
 | --- | --- | --- |
 | `main`, staging | `b87dc941` | up to M3a; staging deployed 23 December (run 51260358317), nine Hyperdrive ids committed |
 | M3b | `m3b/integration`, code of all waves merged; handoff `docs/progress/HANDOFF-M3B.md` | end of the test phase; then REVIEW, FIX round, `main` |
-| M4 | `m4/spec`, `m4/prep` `a7caa9fa` | prepared, second pass closed on `80f5eda1`; starts on the M3b verdict |
-| M5 | `m5/spec`, `m5/prep` `a98db6d6` | prepared; starts when M4's bridge commit is merged and green |
-| M6 | `m6/spec` `e9325226` | approved by the founder on 23 December; fixes after it wait for DC-M6-12 |
-| M7 | `m7/spec` `dcebf970` (revision 5) | revision 3 approved; revision 5 is being confirmed (DC-M7-10) |
-| M8 | `m8/spec` `20e1fc48` | written and reviewed; **not approved yet**, 18 founder rows |
+| M4 | `m4/spec`, `m4/prep` (newest tip) | prepared, second pass closed on `80f5eda1`; starts on the M3b verdict |
+| M5 | `m5/spec`, `m5/prep` (newest tip) | prepared; starts when M4's bridge commit is merged and green |
+| M6 | `m6/spec` (newest tip) | approved by the founder on 23 December; fixes after it wait for DC-M6-12 |
+| M7 | `m7/spec` `1e7235cd` (revision 6) | reviewed, PASS WITH FINDINGS, all fixed; the founder approved revision 3 and has not seen 4 to 6 |
+| M8 | `m8/spec` (newest tip after `20e1fc48`) | written and reviewed; **not approved yet**, 18 founder rows |
 
 ## Chats
 - **M3b BUILD 6**: finishes up to "ready for REVIEW", then stops. **M3b BUILD 7** (fix round) waits on a card for the founder's click.
@@ -27,7 +27,7 @@ runs, merges into `main` only with the founder's yes in its own chat, and brings
 2. Verdict PASS or PASS WITH CONDITIONS: send "GO M4 BUILD 1" with the reviewed commit; M4 uses `m3b_api`, M3b keeps the database and the verify slot.
 3. FIX round by M3b BUILD 7, confirmation by the reviewer, PREP's last look, then the founder's yes for `main` (deploys staging).
 4. Bridge merged and green: "GO M5 BUILD 1" with the reviewed commit and the bridge commit.
-5. M7: findings of DC-M7-10, then the sentences of its section 14 to M4 and M5 (PREP), M6 and M8.
+5. M7 is done; its sentences are with PREP, M6 and M8. No client pack before the founder has answered F-M7-3.
 6. Two small hardening pieces after the FIX round: a limit on member invites (M2-45); no password for a privileged user before a second factor (A-M0b-11).
 
 ## Rulings of this chat that are easy to lose
@@ -42,6 +42,12 @@ runs, merges into `main` only with the founder's yes in its own chat, and brings
 3. Pull requests must be up to date before a merge (recommended yes). 4. The old audit report on a public branch, and early commits of `m8/spec`:
 leave the history and close the items soon (recommended). 5. M7: the sentence in client packs (F-M7-3) and the new rows F-M7-15 to 24. 6. M8 approval with
 F-M8-1 to 18. 7. Which rule about phones the plan means. 8. Phone test: `docs/progress/m3b-phone-test.md`. 9. Mailbox test, Amazon SES request.
+
+## Found in the night (for the morning report)
+M3b's browser tests found product defects that no unit test saw: the test submitted itself after a jump of the device clock (since D1), the status code was never sent
+(since M2), a new recording was sent after the old one, help and withdrawal could take the test screen away on a weak network, and recordings could stay on the device
+after a slow reload. Fixes with tests are on `m3b/integration` or on `m3b/parts` and `m3b/status-fix`; the last ones were being reviewed at 00:55. The full history was
+scanned for three kinds of secrets the scanner misses: clean.
 
 ## Limits and rules of the founder
 Full speed up to 98 % of the 5-hour limit, then rest until the reset; they reset the weekly limit themselves, never ask for it. "Don't compromise with quality."
