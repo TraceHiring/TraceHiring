@@ -331,7 +331,7 @@ describe('a retake is served when the candidate asks for it (W1-19)', () => {
     expect(await page.retake(1)).toEqual(await page.serve(1));
   });
 
-  it('through the route: `retake=1`; any other value or key of the query is 400', async () => {
+  it('through the route: `retake=1`, any other value of it is 400; a key the route does not know is not read (D1)', async () => {
     const h = await sessionHarness({ pkg: makePackageV3() });
     const { token, view } = await h.startSession();
     const get = (query: string) => h.request('GET', `/v1/session/items/${Q1}${query}`, { token });
@@ -346,20 +346,18 @@ describe('a retake is served when the candidate asks for it (W1-19)', () => {
     expect(put.status).toBe(415);
     for (const query of [
       ...['?retake=0', '?retake=', '?retake', '?retake=true', '?retake=1&retake=1'],
-      ...[
-        '?retake=1&retake=0',
-        '?retake=1&attempt=2',
-        '?Retake=1',
-        '?x=1',
-        '?afterSeq=1&afterSeq=1',
-      ],
+      ...['?retake=1&retake=0', '?afterSeq=1&afterSeq=1', '?afterSeq=x&retake=1'],
     ]) {
       const res = await get(query);
       expect([query, res.status, await res.json()]).toEqual([query, 400, { error: 'bad_request' }]);
     }
     expect(ServedItemV3.parse(await (await get('')).json())).toEqual(first);
     expect(ServedItemV3.parse(await (await get('?afterSeq=1')).json())).toEqual(first);
-    const again = ServedItemV3.parse(await (await get('?afterSeq=1&retake=1')).json());
+    // Another candidate's ids in the address change nothing and are not refused; nor is the one key misspelt.
+    for (const query of [`?sessionId=${SESSION}&invitationId=x`, '?Retake=1', '?attempt=2']) {
+      expect(ServedItemV3.parse(await (await get(query)).json())).toEqual(first);
+    }
+    const again = ServedItemV3.parse(await (await get('?afterSeq=1&retake=1&x=1')).json());
     expect(again).toMatchObject({ position: Q1, attempt: 2 });
     expect(ServedItemV3.parse(await (await get('?retake=1')).json())).toEqual(again);
   });

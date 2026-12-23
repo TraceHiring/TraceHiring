@@ -120,9 +120,17 @@ export const sessionAuth = async (c: EdgeContext, deps: RouteDeps): Promise<Sess
 
 const POSITION = /^[1-9][0-9]{0,2}$/;
 
-/** Of an item: `afterSeq` (R5-45, v2 on) and `retake=1` (M3b W1-19), each at most once. Any other key or value is 400. */
-const onceEach = (all: Record<string, string[]>): Record<string, string | string[] | undefined> =>
-  Object.fromEntries(Object.entries(all).map(([key, v]) => [key, v.length === 1 ? v[0] : v]));
+/**
+ * What the item route reads of its address: `afterSeq` (R5-45, v2 on) and `retake=1` (M3b W1-19), each at most once, another
+ * value is 400. Any other key is not read: ids of somebody else there change nothing (D1).
+ */
+const itemQuery = (all: Record<string, string[]>) => {
+  const once = (key: 'afterSeq' | 'retake') => {
+    const values = all[key];
+    return values === undefined ? {} : { [key]: values.length === 1 ? values[0] : values };
+  };
+  return ItemGetQuery.safeParse({ ...once('afterSeq'), ...once('retake') });
+};
 
 /**
  * The canonical R2 key of a session's start photo (§4.5): the key the session, the mirror, `media_objects` (its DB
@@ -385,7 +393,7 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
       const { session, auth } = await sessionAuth(c, deps);
       const raw = c.req.param('pos') ?? '';
       if (!POSITION.test(raw)) return fail('bad_request');
-      const query = ItemGetQuery.safeParse(onceEach(c.req.queries()));
+      const query = itemQuery(c.req.queries());
       if (!query.success) return fail('bad_request');
       const { afterSeq, retake } = query.data;
       const out = await otpCall(() =>
