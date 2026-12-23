@@ -77,6 +77,7 @@ export default function WithdrawDialog({ send, onClose, onNewCode }: WithdrawDia
     void ask(0);
   };
   const close = () => {
+    void send();
     click.current?.stop();
     onClose();
   };
