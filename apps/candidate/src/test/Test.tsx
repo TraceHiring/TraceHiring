@@ -69,7 +69,7 @@ import { installSignals, type Signals } from './signals';
 import styles from './Test.module.css';
 import { Timer } from './Timer';
 import { useNudge } from './useNudge';
-import { useSectionTransition } from './useSectionTransition';
+import { TRANSITION, useSectionTransition } from './useSectionTransition';
 import { isSpoken, useSpoken, type SpokenItem } from './useSpoken';
 
 export { DEFAULT_MAX_CHARS };
@@ -713,19 +713,51 @@ export function Test({
     }
   }, [isHalted]);
 
-  const sectionEnded = useEffectEvent((sectionId: string) => {
-    if (!halted()) closeHere(sectionId); // W2-11: no section closes while the test is paused
+  /** The section whose end the edge is being asked about. */
+  const endingSection = useRef<string | null>(null);
+  /**
+   * The section's time is over on this page. Only the edge knows whether it is (SPEC-B-1): it is asked first, and a recording goes
+   * on until it has said so. Without an answer the section is only locked, and asked for again.
+   */
+  const sectionEnded = useEffectEvent(async (sectionId: string, deadlineAtMs: number) => {
+    if (endingSection.current === sectionId) return;
+    endingSection.current = sectionId;
+    const stream = streamRef.current;
+    /** W2-11: no section closes while the test is paused. After it, and after any other move, the next view tells. */
+    const isOver = () =>
+      !alive.current ||
+      done.current ||
+      streamOver.current ||
+      streamRef.current !== stream ||
+      outboxRef.current === null ||
+      halted();
+    try {
+      while (!isOver()) {
+        const submits = submitting.current !== null; // it may fail, and the candidate goes on
+        const told = !submits && (await outboxRef.current?.askTime());
+        if (isOver()) return;
+        if (told === true) {
+          setClosedHere((s) => new Set([...s].filter((id) => id !== sectionId)));
+          if (serverNowMs() >= deadlineAtMs) closeHere(sectionId);
+          return;
+        }
+        setClosedHere((s) => new Set(s).add(sectionId));
+        await sleep(TRANSITION.flushRetryMs);
+      }
+    } finally {
+      if (endingSection.current === sectionId) endingSection.current = null;
+    }
   });
 
   // A section deadline passing on the server-offset clock closes it here and moves on (the client clock never
-  // decides a state: the next view does).
+  // decides a state: the edge's time and the next view do).
   useEffect(() => {
     const deadline = nextSectionDeadline(layout);
     if (deadline === null || halt !== null) return;
     const wait = Math.max(0, deadline - (Date.now() + clock.offsetMs)) + SECTION_DEADLINE_SLACK_MS;
     const timer = setTimeout(() => {
       const ended = layout.sections.find((s) => s.state === 'open' && s.deadlineAtMs === deadline);
-      if (ended !== undefined) sectionEnded(ended.id);
+      if (ended !== undefined) void sectionEnded(ended.id, deadline);
     }, wait);
     return () => clearTimeout(timer);
   }, [layout, clock.offsetMs, halt]);
@@ -872,8 +904,8 @@ export function Test({
     setError(null);
     setPhase(auto ? 'timeup' : 'submitting');
     signalsRef.current?.flush();
-    const ending = spoken.end('deadline');
-    if (ending !== null) await ending;
+    // This page's clock ends no recording: the edge is asked first (SPEC-B-1).
+    if (why !== 'clock') await spoken.end('deadline');
     if (isOver()) return;
     for (;;) {
       const outbox = outboxRef.current;
@@ -881,8 +913,17 @@ export function Test({
         submitting.current = null;
         return;
       }
-      const flushed = await (auto ? outbox.askTime() : outbox.flush());
+      let flushed = await (auto ? outbox.askTime() : outbox.flush());
       if (isOver()) return;
+      if (flushed && !(timeIsLeft() && why === 'clock')) {
+        const ending = spoken.end('deadline');
+        if (ending !== null) {
+          await ending;
+          if (isOver()) return;
+          flushed = await outbox.flush(); // its end goes out before the submit
+          if (isOver()) return;
+        }
+      }
       if (flushed) {
         // Only the edge's clock ends a test: this device's may have been set right, or wrong, while the page was open. That
         // answer brought the time that is left. A submit the candidate confirmed goes on, unless edits were lost since.

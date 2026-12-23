@@ -18,6 +18,11 @@ import type { VoiceEventBody, VoiceTakes, VoiceTakeState } from '../voice/types'
 export type SpokenItem = Extract<AnyItem, { kind: 'voice' }>;
 export const isSpoken = (item: AnyItem | undefined): item is SpokenItem => item?.kind === 'voice';
 
+/**
+ * How long a recording waits for the edge to say that the time is over (SPEC-B-1). The edge takes what was recorded up to 60 s
+ * after the deadline (B-19); the rest is for this page's reading of its clock.
+ */
+const WAITS_FOR_THE_EDGE_MS = 30_000;
 const NO_TAKE: VoiceTakeState = { state: 'none', sent: 0, total: 0 };
 const NEVER = () => () => undefined;
 const nameOf = (position: number, attempt: number) => `${position}/${attempt}`;
@@ -147,7 +152,9 @@ export const useSpoken = (deps: SpokenDeps) => {
       sink,
       limit() {
         const left = timeLeft();
-        return left < most ? { ms: left, by: 'deadline' } : { ms: most, by: 'max' };
+        if (left >= most) return { ms: most, by: 'max' };
+        const atMostMs = Math.min(most, left + WAITS_FOR_THE_EDGE_MS);
+        return { ms: left, by: atMostMs === most ? 'max' : 'deadline', atMostMs };
       },
       prepUsedMs: () => deps.serverNowMs() - Date.parse(spoken.servedAt),
       onPhase(phase) {
