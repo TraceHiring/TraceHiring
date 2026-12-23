@@ -1,7 +1,8 @@
 // A candidate withdraws only by the explicit action (specs/m3b-candidate-experience.md AT-M3b-04, B-27, §3.6, E17 to E20), in a real
-// Chromium against the local stack. Three candidates go side by side: one before the test, one in it, one after it. Each closes
-// the tab, reloads, loses the network and has the tab crash, and the consent stands; then the dialog, left and confirmed. What
-// holds is read from the database: the invitation, the session, the consent rows and the request.
+// Chromium against the local stack. Four candidates go side by side: one before the test, one in it, one while a spoken answer is
+// uploaded, one after the test. They close the tab, reload, lose the network and have the tab crash, and the consent stands; then
+// the dialog, left and confirmed. What holds is read from the database: the invitation, the session, the consent rows and the
+// request.
 // On hold: m3b-voice-hold.spec.ts reaches that state after more than six minutes.
 // Skipped unless E2E_LOCAL=1. Synthetic data only; no failure message holds a token, link or code.
 import { randomBytes } from 'node:crypto';
@@ -38,6 +39,22 @@ import {
   withdrawalsSent,
   withdrawnAt,
 } from '../support/m3b-screens.js';
+import { publishSpoken, type SpokenShape } from '../support/m3b.js';
+import {
+  beginRecording,
+  expectAllTracksOff,
+  expectSaved,
+  holdPieces,
+  openStatus,
+  recordUntil,
+  STANDARD,
+  stopRecording,
+  storedKeys,
+  takenPieces,
+  VOICE_COPY,
+  voiceItem,
+  watchVoice,
+} from '../support/m3b-voice.js';
 import { MCQ_OPTIONS } from '../support/recruiter.js';
 
 test.skip(process.env['E2E_LOCAL'] !== '1', 'set E2E_LOCAL=1 (scripts/e2e-local.mjs) to run');
@@ -278,6 +295,64 @@ const afterTheTest = async (context: BrowserContext): Promise<void> => {
   );
 };
 
+const SPOKEN: SpokenShape = {
+  ...{ mcq: 0, written: 0, voice: 2, durationMinutes: 30 },
+  ...{ prepSeconds: 30, maxAnswerSeconds: 200, settings: STANDARD },
+};
+
+/** While a spoken answer is on its way: the tab is closed, and after the submit the candidate withdraws before it has arrived. */
+const duringAnUpload = async (context: BrowserContext): Promise<void> => {
+  const spoken = await run.another(`E2E M3b upload ${RUN}`, SPOKEN, publishSpoken(SPOKEN));
+  const invitation = await spoken.invite(`upload-${RUN}`);
+  const running = standing('started', 'in_progress');
+  const first = await spoken.candidate(await context.newPage());
+  const { sessionId } = (await spoken.enter(first, invitation)).view;
+  const firstCodeAt = Date.now();
+  await waitConsentState(invitation.invitationId, running);
+  const record = async (ui: typeof first) => {
+    await beginRecording(ui);
+    await recordUntil(ui, 6);
+    await stopRecording(ui);
+    await expect(voiceItem(ui.page)).toHaveAttribute('data-phase', 'ended');
+  };
+  await holdPieces(first.page, 1, 1);
+  await record(first);
+  await closeTab(first.page);
+  expect(consentState(invitation.invitationId)).toEqual(running);
+
+  // Another tab of the same device: what was recorded is still there, and arrives.
+  const second = await spoken.candidate(await context.newPage());
+  const watch = watchVoice(second.page);
+  await spoken.comeBack(second, invitation, firstCodeAt);
+  const secondCodeAt = Date.now();
+  await expect(second.question(1, spoken.items)).toBeVisible();
+  await expectSaved(second);
+  expect(consentState(invitation.invitationId)).toEqual(running);
+
+  await second.button('Next question').click();
+  await expect(second.question(2, spoken.items)).toBeVisible();
+  const letGo = await holdPieces(second.page, 2, 1);
+  await record(second);
+  await second.submit();
+  await expect(second.page.getByText(VOICE_COPY.uploadSending, { exact: true })).toBeVisible();
+  await openStatus(spoken, second, invitation, secondCodeAt);
+  await openDialog(second);
+  await confirmWithdrawal(second);
+  await expect(second.heading(SCREEN_COPY.withdrawnTitle)).toBeVisible({ timeout: 30_000 });
+  await expectAllTracksOff(second.page);
+  await waitConsentState(
+    invitation.invitationId,
+    withdrawnAt('after_end', 'submitted', 'submitted'),
+  );
+  // E20: nothing more is taken, and nothing of the second answer is kept.
+  await letGo();
+  await sleep(5_000);
+  expect(takenPieces(watch, 2)).toEqual([]);
+  const place = `${spoken.ctx.orgId}/${sessionId}`;
+  expect(await storedKeys(`voice-parts/${place}/`)).toEqual([]);
+  expect(await storedKeys(`media/${place}/voice/`)).toHaveLength(1);
+};
+
 test('no closed tab, crash, reload or outage withdraws anybody, and the dialog does, before, in and after the test (AT-M3b-04)', async ({
   browser,
 }) => {
@@ -285,6 +360,7 @@ test('no closed tab, crash, reload or outage withdraws anybody, and the dialog d
   await sideBySide({
     'before the test': () => onOwnDevice(browser, 'lobby', beforeTheTest),
     'in the test': () => onOwnDevice(browser, 'test', inTheTest),
+    'during an upload': () => onOwnDevice(browser, 'upload', duringAnUpload),
     'after the test': () => onOwnDevice(browser, 'receipt', afterTheTest),
   });
 });

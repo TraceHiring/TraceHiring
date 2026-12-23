@@ -522,6 +522,28 @@ describe('the retake (W1-19, W1-20)', () => {
     expect(voice.upload()).toEqual({ kind: 'none' });
   });
 
+  it('the new recording goes first: it is the one that counts (M5-12)', async () => {
+    const { takes } = await page();
+    const first = sinkOf(takes);
+    begin(first);
+    takes.known([view('open')]);
+    answer = () => OFFLINE;
+    say(first, 'old one', 'old two');
+    await first.finish(RESULT);
+    takes.known([view('recorded', { retakeOffered: true })]);
+    takes.retaken(3);
+    const second = sinkOf(takes, 2);
+    begin(second, 2);
+    takes.known([view('recorded'), view('open', { attempt: 2 })]);
+    say(second, 'new one', 'new two');
+    await until(() => takes.take(3, 2).total === 2, 'both new pieces are here');
+    await quiet();
+    sent = [];
+    answer = () => null;
+    await until(() => sent.length === 4, 'all of it');
+    expect(places()).toEqual(['3/2/0', '3/2/1', '3/1/0', '3/1/1']);
+  });
+
   it('goes on sending what an acknowledged manifest names', async () => {
     const { takes } = await first();
     takes.known([view('recorded')]);
