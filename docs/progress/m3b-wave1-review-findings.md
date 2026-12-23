@@ -90,5 +90,18 @@ Two objections of the writer, accepted: a grant that moved no row is refused onl
 | D1-SPEC-5 | The last piece sent again after the session settled answers 409, not "received" | Open, fix round |
 | D1-SPEC-6 | Five things no test pins: the data of `voice_complete`, pieces after an automatic submit, the tail grant on the voice route, images of a retake question, a piece as contact (and the second settle nonce) | Open, fix round |
 
+## D1 edge, security review of `54af0ac8` to `dcc265ac`: PASS WITH FINDINGS (3 Medium, 6 Low)
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| D1-SEC-1 | The second try of a voice question is measured by the time limit of the question it replaced: an honest answer can be refused, or be three times too long | Open, fix round |
+| D1-SEC-2 | A voice question can still be answered after the candidate moved on or its section closed | Open, fix round (W1-17) |
+| D1-SEC-3 | A lobby withdrawal is lost when the Worker dies between its two steps: every start is refused, but the database never learns of it | Open, fix round (W1-18) |
+| D1-SEC-4 | A crash between storing a recording and noting it leaves the audio in R2 after a withdrawal | Open, fix round |
+| D1-SEC-5 | Two unanswered declarations can turn the camera back on | Open, fix round: the union of the flags while one is unanswered |
+| D1-SEC-6 | A link that expired and is then extended loses the declared flags | Open, fix round: cleared on a terminal status only |
+| D1-SEC-7 | 300 copies of one piece at once hold 60 MiB in the object | Open, fix round: one put in flight per piece, a small cap per object |
+| D1-SEC-8 | A stalled R2 call holds the session's only alarm | Open, fix round: a time limit on each R2 call |
+| D1-SEC-9 | Protections no test pins: two nonces, a start in a closed section, the byte cap with pieces in flight, two clock rules, the carry window, a proposal after a withdrawal, an outdated scratch edit | Open, fix round |
+
 ## Lead changes that land with D2 (not reviewed yet)
 Notice pin on version 2 and the BPO Voice template v2 (`20261222150000`), the legal-name rules, `create_org` with a grievance contact in the operator script and the local seeds, the key-rotation wait of 18,060 s.
