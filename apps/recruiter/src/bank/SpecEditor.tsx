@@ -342,7 +342,13 @@ export function SpecEditor({
       </fieldset>
 
       {problems.length > 0 && (
-        <ul role="alert" className={`${ui.items} ${ui.alert}`} aria-label="Parameter spec problems">
+        <ul
+          role="alert"
+          className={`${ui.items} ${ui.alert}`}
+          aria-label="Parameter spec problems"
+          tabIndex={-1}
+          data-problem
+        >
           {problems.map((p) => (
             <li key={`${p.path}:${p.message}`}>
               <code>{p.path}</code>

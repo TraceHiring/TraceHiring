@@ -4,7 +4,7 @@
 // neither touches a result or an invitation (rule 2). Silence never approves: an unanswered request ends with the
 // automatic amount.
 import type { ExtraTimeRequestRow } from '@trace/shared/contracts/m3b';
-import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState, type RefObject } from 'react';
 import { grantExtraTime, listExtraTimeRequests } from '../api/endpoints';
 import { RuntimeContext, useApi, useOrgInfo } from '../api/runtime';
 import type { ApiClient } from '../api/client';
@@ -14,6 +14,7 @@ import ui from '../common/Ui.module.css';
 import { useResource } from '../common/useResource';
 import { PagerControls } from '../drives/PagerControls';
 import { usePager } from '../drives/use-pager';
+import { usePageFocus } from '../review/page-focus';
 import { loadWorkspaces, type Workspace } from './workspaces';
 
 export const CONFLICT_TEXT = 'This request was already decided or has ended';
@@ -97,14 +98,17 @@ function RequestRow({
   );
 }
 
+const NONE: ReadonlySet<string> = new Set();
+
 export function RequestsTable({
   requests,
-  busyId = null,
+  busyIds = NONE,
   answeredId = null,
   onDecide,
 }: {
   requests: readonly ExtraTimeRequestRow[];
-  busyId?: string | null;
+  /** The requests whose answer is on its way: each row waits for its own. */
+  busyIds?: ReadonlySet<string>;
   answeredId?: string | null;
   onDecide(id: string, approve: boolean): void;
 }) {
@@ -125,7 +129,7 @@ export function RequestsTable({
           <RequestRow
             key={request.id}
             request={request}
-            busy={busyId === request.id}
+            busy={busyIds.has(request.id)}
             focus={answeredId === request.id}
             onDecide={(approve) => {
               onDecide(request.id, approve);
@@ -142,12 +146,15 @@ function WorkspaceRequests({
   workspace,
   named,
   shown,
+  title,
 }: {
   api: ApiClient;
   workspace: Workspace;
   /** True when the org has several workspaces, so each list says which it is. */
   named: boolean;
   shown: Shown;
+  /** The page's heading, which is also the heading of the only list. */
+  title: RefObject<HTMLHeadingElement | null>;
 }) {
   const load = useCallback(
     async (cursor: string | undefined) => {
@@ -165,34 +172,53 @@ function WorkspaceRequests({
     [api, workspace.id, shown],
   );
   const pager = usePager<ExtraTimeRequestRow>(load);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const { headingRef, next, previous } = usePageFocus(pager, named ? undefined : title);
+  const [busyIds, setBusyIds] = useState(NONE);
   const [answeredId, setAnsweredId] = useState<string | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
+  /** The row answered last: only its answer may take the focus. */
+  const latest = useRef<string | null>(null);
+  const [failure, setFailure] = useState<{ text: string } | null>(null);
+  const message = useRef<HTMLParagraphElement>(null);
+  // The pressed button was disabled, and after a 409 it is gone: the keyboard goes on from the message.
+  useEffect(() => {
+    if (failure !== null) message.current?.focus();
+  }, [failure]);
+
+  /** What was said about one row or one answer ends with the page it was on. */
+  const forget = () => {
+    latest.current = null;
+    setAnsweredId(null);
+    setFailure(null);
+  };
 
   const decide = async (id: string, approve: boolean) => {
-    setBusyId(id);
-    setFailure(null);
-    setAnsweredId(null);
+    forget();
+    latest.current = id;
+    setBusyIds((ids) => new Set([...ids, id]));
     const result = await grantExtraTime(api, id, { approve });
-    setBusyId(null);
+    setBusyIds((ids) => new Set([...ids].filter((other) => other !== id)));
     if (result.ok) {
       pager.patch((rows) => rows.map((r) => (r.id === id ? result.data : r)));
-      setAnsweredId(id);
+      if (latest.current === id) setAnsweredId(id);
     } else if (result.code === 'conflict') {
-      setFailure(CONFLICT_TEXT);
+      setFailure({ text: CONFLICT_TEXT });
       pager.reset();
     } else {
-      setFailure(errorText(result.code));
+      setFailure({ text: errorText(result.code) });
     }
   };
 
   const { state } = pager;
   return (
     <div className={ui.stack}>
-      {named && <h3 className={ui.subtitle}>{workspace.name}</h3>}
+      {named && (
+        <h3 className={ui.subtitle} ref={headingRef} tabIndex={-1}>
+          {workspace.name}
+        </h3>
+      )}
       {failure !== null && (
-        <p role="alert" className={ui.alert}>
-          {failure}
+        <p role="alert" className={ui.alert} ref={message} tabIndex={-1}>
+          {failure.text}
         </p>
       )}
       {state.kind === 'loading' && <p role="status">Loading...</p>}
@@ -207,7 +233,7 @@ function WorkspaceRequests({
         ) : (
           <RequestsTable
             requests={state.rows}
-            busyId={busyId}
+            busyIds={busyIds}
             answeredId={answeredId}
             onDecide={(id, approve) => void decide(id, approve)}
           />
@@ -216,8 +242,14 @@ function WorkspaceRequests({
         hasPrevious={pager.hasPrevious}
         hasNext={pager.hasNext}
         {...(named ? { of: workspace.name } : {})}
-        onPrevious={pager.previous}
-        onNext={pager.next}
+        onPrevious={() => {
+          forget();
+          previous();
+        }}
+        onNext={() => {
+          forget();
+          next();
+        }}
       />
     </div>
   );
@@ -228,6 +260,7 @@ export function AccommodationsRoute() {
   const runtime = useContext(RuntimeContext);
   const orgId = useOrgInfo()?.orgId ?? null;
   const [shown, setShown] = useState<Shown>('pending');
+  const title = useRef<HTMLHeadingElement | null>(null);
   const supabase = runtime?.supabase ?? null;
   const load = useCallback(
     () => loadWorkspaces(supabase as NonNullable<typeof supabase>, orgId ?? ''),
@@ -236,7 +269,9 @@ export function AccommodationsRoute() {
   const [workspaces] = useResource(supabase === null || orgId === null ? null : load);
   return (
     <section className={ui.stack}>
-      <h2 className={ui.title}>Extra time requests</h2>
+      <h2 className={ui.title} ref={title} tabIndex={-1}>
+        Extra time requests
+      </h2>
       <p>{SILENCE_TEXT}</p>
       <label className={ui.field}>
         <span className={ui.label}>Show</span>
@@ -266,6 +301,7 @@ export function AccommodationsRoute() {
             workspace={workspace}
             named={workspaces.data.length > 1}
             shown={shown}
+            title={title}
           />
         ))}
     </section>

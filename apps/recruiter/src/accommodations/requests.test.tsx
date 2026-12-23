@@ -134,6 +134,8 @@ describe('the waiting requests', () => {
     expect(CONFLICT_TEXT).toBe('This request was already decided or has ended');
     expect(calls.filter((c) => c.method === 'GET')).toHaveLength(2);
     expect(rows(el)).toHaveLength(1);
+    // The button that was pressed is gone: the keyboard goes on from the message.
+    expect(document.activeElement).toBe(el.container.querySelector('[role="alert"]'));
   });
 
   it('another failure keeps the row and its buttons, with the fixed text', async () => {
@@ -143,6 +145,76 @@ describe('the waiting requests', () => {
     await el.click(el.button('Approve +50 %'));
     expect(el.container.querySelector('[role="alert"]')).not.toBeNull();
     expect(el.button('Approve +50 %').disabled).toBe(false);
+    expect(document.activeElement).toBe(el.container.querySelector('[role="alert"]'));
+    // The same failure again is a new message: the focus goes to it once more.
+    await el.click(el.button('Approve +50 %'));
+    expect(document.activeElement).toBe(el.container.querySelector('[role="alert"]'));
+  });
+
+  it('two rows can be answered at once: each stays busy until its own answer', async () => {
+    const release: (() => void)[] = [];
+    const { el, calls } = await mount((call) => {
+      const n = [1, 2].find((i) => call.path === grantPath(i));
+      if (n === undefined) return list([request(1), request(2)])(call);
+      return {
+        body: request(n, { status: 'approved', decidedAt: '2026-12-02T04:30:00.000Z' }),
+        after: new Promise<void>((resolve) => {
+          release[n] = resolve;
+        }),
+      };
+    });
+    const busy = () =>
+      rows(el).map((row) => [...row.querySelectorAll('button')].map((b) => b.disabled));
+    const approve = (at: number) => el.click(rows(el)[at]?.querySelector('button') as Element);
+    await approve(0);
+    expect(busy()).toEqual([
+      [true, true],
+      [false, false],
+    ]);
+    await approve(1);
+    expect(busy()).toEqual([
+      [true, true],
+      [true, true],
+    ]);
+    release[1]?.();
+    await el.settle();
+    expect(busy()).toEqual([[], [true, true]]);
+    release[2]?.();
+    await el.settle();
+    expect(busy()).toEqual([[], []]);
+    expect(document.activeElement).toBe(rows(el)[1]?.querySelector('td:last-child'));
+    expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(2);
+  });
+
+  it.each<[string, string[], string]>([
+    ['the page', [WS], 'h2'],
+    ['its workspace', [WS, WS_2], 'h3'],
+  ])('after paging, focus goes to the heading of %s', async (_name, spaces, heading) => {
+    const { el } = await mount(
+      (call) => {
+        if (call.path === listPath(WS_2)) return { body: { requests: [], nextCursor: null } };
+        if (call.path === grantPath(1)) {
+          return {
+            body: request(1, { status: 'approved', decidedAt: '2026-12-02T04:30:00.000Z' }),
+          };
+        }
+        return call.query['cursor'] === undefined
+          ? { body: { requests: [request(1), request(2)], nextCursor: 'next-1' } }
+          : { body: { requests: [request(3)], nextCursor: null } };
+      },
+      workspaces(...spaces),
+    );
+    const title = el.container.querySelector(heading);
+    expect(document.activeElement).not.toBe(title);
+    // An answer on the first page ends with that page: coming back does not take the focus to its row.
+    await el.click(el.button('Approve +50 %'));
+    expect(document.activeElement).toBe(rows(el)[0]?.querySelector('td:last-child'));
+    await el.click(el.button(/^Next page/));
+    expect(rows(el)).toHaveLength(1);
+    expect(document.activeElement).toBe(title);
+    await el.click(el.button(/^Previous page/));
+    expect(rows(el)).toHaveLength(2);
+    expect(document.activeElement).toBe(title);
   });
 
   it('pages by the cursor and keeps each workspace to itself', async () => {
