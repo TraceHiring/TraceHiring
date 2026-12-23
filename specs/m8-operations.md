@@ -35,27 +35,33 @@ and decisions, up to 24 hours old) and the files in R2. The 2 minutes hold for a
 | **Into a new project** | to compare, or when "in place" fails | the source stays | marked beta; new address and keys, sign-in settings and all add-ons must be set again; timed jobs inside the database start at once |
 
 ### 2.3 What must exist first (**new**, built in M8 BUILD 1 and 2)
-**M8-O3, the safety journal.** Some facts live only in the database, and two of them protect rules 5 and 9. A restore would silently undo them. So the edge (for candidates) and the api (for staff) write one line for each
-to a locked, private R2 prefix `journal/`, right after the database said yes and before the answer goes out. Kept 14 days, longer than the recovery window of 7. A failed write never stops the person; it raises an alert.
-| Kind | Content of the line |
-| --- | --- |
-| Consent | ids of invitation, session and consent, version and hash of the notice, language, time |
-| Withdrawal, at any stage, after the end too | invitation, stage, time. **Today a successful withdrawal leaves no trace outside the database and the object, and the object does not send twice** |
-| Under-18 answer | invitation, the fact, time; never a date of birth. The lobby object also keeps the mark and refuses a second answer by itself |
-| Request to delete, export or correct; accommodation; extra time; reply to a notice | id, kind, time. **Not the text** |
-| Rights taken away: member removed, key or client-pack link revoked, second factor reset | ids, time |
-M7's data inventory gets the prefix. Lines hold ids only and go after 14 days.
+**M8-O3, the safety journal.** Some facts live only in the database, and some of them protect rules 5 and 9. A restore would silently undo them. They are therefore also kept in a locked, private R2 prefix `journal/` for 14 days, longer than the
+recovery window of 7. M7's inventory gets the prefix. It holds ids, times and choices, never a name, a contact, a text or a date of birth.
 
-**Closed mode.** Not only writes: api refuses **every** read and write of staff, every candidate call (login, lobby, start, portal), the public API, client packs and exports; jobs claim nothing; queue delivery is paused. Staff pages also
+**(a) One state for each invitation, not a diary.** The lobby object (there is one for each invitation, and it works through its calls one after the other) keeps the state below and writes the **whole state** to one key each time it changes. So there is no question of order: the
+last state holds everything.
+| Field of the state | From |
+| --- | --- |
+| said "adult": yes, with policy version; or "under 18", which can never change back and which the object itself refuses to overwrite | answer of the api |
+| consent: id, session id, version and hash of the notice, language, time | the api returns these ids to the edge (**new**; today only "ok") |
+| accommodation declared, extra time: percentage granted, policy version | declaration; answer to the start |
+| slot id | portal, start |
+| withdrawn: time and stage, also during the test and after the end | lobby and session object |
+**Never a gap between yes and line:** before the call the object notes "asked", after the yes it stores the state and "to write", and its alarm repeats the write until R2 has it. If the Worker dies in between, the next contact or the alarm asks the api for the present state. A replay of the api
+answers with the same ids and is written like the first answer. A failed write never stops the person; after 10 minutes it raises an alert.
+**(b) One line for each act of staff or jobs,** under a key made from the act, so that a repeat writes the same line: member removed, key or client-pack link revoked, second factor reset · slot changed or extra time decided by staff · mail given to the provider (ids of message and invitation, purpose) · request to delete, export or correct · reply to
+a notice (that it exists, not what it says).
+
+**Closed mode.** Candidate calls get the code `unavailable` (503) and nothing else: the lobby object repeats only such codes, and any other would turn a waiting withdrawal into a refused one for good. Not only writes: api refuses **every** read and write of staff, every candidate call (login, lobby, start, portal), the public API, client packs and exports; jobs claim nothing; queue delivery is paused. Staff pages also
 read the database directly through Supabase's Data API with their own login, so **the Data API is switched off in the project settings, before the restored database can be reached.** A lock inside the database would not hold: the restore
 brings back the state from before the lock (DC-M8-9 proves which switch survives). What goes on: a running test, its answers, its end and its withdrawal, all inside the session object. Somebody who must sign in again waits, and the time is given back.
 
-**Tools:** `scripts/ops/restore-gap.mjs` does steps 6 to 9 in one run from the ledger, the journal and R2, prints counts, and can be started again. It uses operator functions in the database (DEFINER, operator only, one audit row
-each): record a withdrawal at any stage · block an invitation as under 18 · **bind a consent and its session id again** exactly as they were · take back rights · stop mail of the gap.
+**Tools:** `scripts/ops/restore-gap.mjs` does steps 6 to 9 in one run from the ledger, the journal and R2, prints counts, and can be started again. It uses new operator functions (DEFINER, operator only). The guards of consents, invitations, withdrawals and sessions refuse every role they do not know, so
+each needs one new arm: **open only while a recovery is declared in the database, only for a named journal key, with an audit row that names it**; denied tests for every other role and outside a recovery. What a function writes must equal the journal state, and it never overwrites a newer row.
 
 ### 2.4 Steps
-Before a drill: a staging project of realistic size, recovery switched on for at least 24 hours, a marker row every 10 seconds. Inside the last two minutes before the damage, one synthetic person each: gives consent · starts · says "under 18" ·
-withdraws in the lobby · withdraws after the end · is invited by mail · is rescheduled · replies to a notice · is deleted; one member is removed and one key revoked. Ten more are in a test. The founder does not know the minute.
+Before a drill: a staging project of realistic size, recovery switched on for at least 24 hours, a marker row every 10 seconds. Inside the last two minutes before the damage, one synthetic person each: gives consent · starts, with extra time · says "under 18" ·
+**consents and withdraws, both in the gap** · withdraws in the lobby after an older consent · withdraws during the test · withdraws after the end · is invited by mail · is rescheduled · replies to a notice · is deleted · is invited and consents, both in the gap; one member is removed and one key revoked. Ten more are in a test. The founder does not know the minute.
 | # | Step | Why in this place |
 | --- | --- | --- |
 | 1 | **Alert.** The 2 hours start when the phone rings | |
@@ -64,13 +70,13 @@ withdraws in the lobby · withdraws after the end · is invited by mail · is re
 | 4 | **Restore.** Note begin and end | |
 | 5 | New passwords for all database logins, end every staff session. The ops script needs `--target-ref` for a restore into a new project | whether old passwords survive is not documented |
 | 6 | **Delete again** what the deletion ledger names, on this and on every copy | first, so that nothing below brings it back |
-| 7 | **Journal**, in this order: withdrawals → under 18 → rights taken away → consents with session ids → open requests | without the consent and the session id the results of these people are refused for ever, and a new consent would make a different session |
-| 8 | **Mail:** every message that was planned before the damage or stood in the queue is closed as "not known whether sent". Links mailed in the gap are dead: list these people for **one** deliberate new mail | a claim after the restore gets a new number, so the provider would not notice a double |
-| 9 | **Results:** queue every `mirror.json` and `suspend.json` again from 4 hours before the moment on, except for people in the ledger or withdrawn | a file written before the moment may have been read after it. A result already stored is skipped |
+| 7 | **Journal.** Rights taken away first. Then for each invitation **one transaction in this order:** adult or under 18 → consent with its session id → accommodation, extra time, slot → **withdrawal last**. People in the ledger are skipped. **A consent whose withdrawal cannot be recorded is not bound either, and the tool stops.** A state whose invitation is missing (it was made in the gap itself) is listed for its org, which invites again; the old link stays dead | the database accepts a withdrawal only after a consent. The other way round the consent would stand and the withdrawal would be lost. Without consent, session id, adult answer and granted time the result of the person is refused for ever |
+| 8 | **Mail:** every message that was claimed, or was due before the opening, is closed as "not known whether sent". **Later reminders stay planned.** Links mailed in the gap are dead: the journal names the people, staff send them **one** deliberate new mail | a claim after the restore gets a new number, so the provider would not notice a double |
+| 9 | **Results:** queue every `mirror.json` and `suspend.json` again from 4 hours before the moment on, except for people in the ledger. **People who withdrew are included:** the job then reads no answers and only closes the session | a file written before the moment may have been read after it. A result already stored is skipped |
 | 10 | **Notices:** every reply window that was open at the moment is extended by the closed time plus 72 hours, and these candidates are asked to send their reply again. **No integrity decision until then** | a notice survives, its reply may not (rule 4) |
 | 11 | Payments: the hourly check of open orders. Work of staff in the gap (decisions, tests, invitations): a list for each org of who was signed in; they repeat it | the only things that are really lost |
 | 12 | **Check:** catalog checks, role tests, counts against the daily copy, chain roots, the daily copy opened with the restore role (R-21), one full synthetic flow | |
-| 13 | **Open:** owners confirm members and keys, Data API on, queue on, closed mode off. **Here the 2 hours end.** Watch for 30 minutes | |
+| 13 | **Open:** queue on, closed mode off, Data API on. **Here the 2 hours end.** Members, keys and pack links that changed in the last day stay blocked until the owner of that org has confirmed them, which happens after the opening. Watch for 30 minutes | |
 | 14 | Page of results: loss = damage minus last marker; time = step 1 to 13; what failed | |
 Machine grades that were lost are made again and may differ by some points; staff are told.
 
@@ -117,7 +123,7 @@ caller allowed through. "Drive hours" are a list kept in `drive-day.md`.
 repository holds templates, pass or fail, and dates.
 
 **Logs.** Workers Logs last 7 days, database logs 1 day on Free and 7 on Pro. The directions of CERT-In of 28 April 2022 ask for logs of the last **180 days**, in India or abroad if they can be produced in reasonable time; DPDP Rule 6 asks for
-**one year** from May 2027. No document of ours names this. Against it stand the accepted default of F-M7-1 ("no one-year store is built") and our own promise that a deletion also reaches the logs. **So nothing is built before the founder
+**one year** from May 2027. No document of ours names this. Against it stand the default of the M7 spec (F-M7-1, still open: "no one-year store is built") and our own promise that a deletion also reaches the logs. **So nothing is built before the founder
 answers F-M8-17, with counsel's word.** If the answer is yes, M8 builds a daily copy of the redacted Worker logs and the sign-in logs: e-mail and network addresses of staff replaced by a keyed hash, own private prefix, own class `logs` in
 M7's inventory and scan, named on the deletion receipt. An id is still personal data while it can be linked, and the text says so.
 
@@ -161,7 +167,7 @@ No tool adds a public route. A script writes an audited job row; the jobs Worker
 | Duty | Today | M8 builds |
 | --- | --- | --- |
 | A session object gave up after 24 h | "a developer has to act: there is no tool yet" | `scripts/ops/session-redeliver.mjs`: the object sends again what it holds. It changes no answer, no time, no state. **Refused** for a session that is running, erased, marked for erasure or withdrawn. Test on a real object |
-| A withdrawal the api refused for good | log line only; the page says "pending" for ever | `withdrawal.md`: find the reason, look whether a consent was given again since, record it with the operator function of §2.3 (today's function takes only the candidate's own token or a finished session), tell the person. No SQL by hand |
+| A withdrawal the api refused for good | log line only; the page says "pending" for ever | **one** runbook, M7's `erase-by-operator.md`: find the reason, look whether a consent was given again since, then M7's audited command, which records and deletes. M8 adds the alert, the check and the exercise; it writes no second way. No SQL by hand |
 | The 24 h pass before anybody looks | | the alert of §3 |
 | An invitation that never became "started" | `session-recovery.md` | checked against the merged code; the sentence "never set it by hand" stays |
 | Dead letters | M7: table, alert, replay | one replay of each kind on staging |
@@ -210,11 +216,11 @@ Goal: WCAG 2.2 AA on every screen a candidate can see, and a keyboard-only way t
 | AT-M8-O03 | Every alert of §3 fired once | STAGING |
 | AT-M8-O04 | Redelivery of a real object that gave up: result arrives once, nothing else changes; wrong org, running, erased, marked or withdrawn sessions are refused | edge test, STAGING |
 | AT-M8-O05 | A refused withdrawal is finished by the runbook at each stage (lobby, test, after the end); a consent given again is not overwritten | database test, STAGING |
-| AT-M8-O06 | Closed mode: no read or write of staff, candidate calls, public API, packs; **a direct read through the Data API with a login that is still valid is refused**; no claim; running tests go on; health says "closed" | E2E, STAGING |
+| AT-M8-O06 | Closed mode: candidate calls get `unavailable` and a withdrawal that was waiting arrives after the opening; no read or write of staff, candidate calls, public API, packs; **a direct read through the Data API with a login that is still valid is refused**; no claim; running tests go on; health says "closed" | E2E, STAGING |
 | AT-M8-O07 | Tabletop passed, runbooks changed | record |
 | AT-M8-O08 | Log scan after L2, which runs with full logs: 0 planted values in Workers Logs, Sentry, CI and, if built, the log store | STAGING |
-| AT-M8-O09 | On a database set back by hand: no **automatic** second mail for a row that exists after the restore, also for one claimed before and sent after the moment; withdrawals, under-18 marks and revoked rights of the gap are in force before opening; a person who consented in the gap keeps consent, session and result | database test, drill |
-| AT-M8-O10 | Journal: a line for each kind, ids only; a failed write raises an alert and stops nobody; gone after 14 days; the lobby object refuses "adult" after "under 18" without the database | edge and api tests |
+| AT-M8-O09 | On a database set back by hand: no **automatic** second mail for a row that exists after the restore, also for one claimed before and sent after the moment; withdrawals, under-18 marks and revoked rights of the gap are in force before opening; a person who consented in the gap keeps consent, session and result, also with extra time; **who consented and withdrew in the gap is withdrawn** | database test, drill |
+| AT-M8-O10 | Journal: every field and every kind of line, ids only; Worker killed between yes and write, and between "asked" and yes: the state arrives by itself; a repeat writes the same; a late write raises an alert and stops nobody; gone after 14 days; guard arms refused outside a recovery and for every other role; the lobby object refuses "adult" after "under 18" without the database | edge and api tests |
 | AT-M8-O11 | Backups end in time: real recovery window at most 14 days, oldest daily copy at most 14, journal 14; sum with the 16 days of M7 at most 30 | read back, script |
 | AT-M8-S01 | ASVS list complete; no open Critical, High or Medium | record |
 | AT-M8-S02 | Roles × tables from the catalog, with a failing example | CI |

@@ -19,7 +19,7 @@ and fixes, **D** database, **R** release and production, **U** devices and acces
 | --- | --- | --- | --- | --- | --- | --- |
 | R-01 | 20,000 at once, 20,000 starts in 60 s, 5,000 and 15,000 batches a second, a full lobby without a refusal for honest people | AT-M8-L11, two green runs | paid plans, all of M4 to M7 merged | L | Gate | C-01 C-08 M2-01 M2-40 A-D1-29 DG-X-14 |
 | R-02 | The postponed run AT-M3a-27 with 2,000 sessions, and its script | AT-M8-L10 | Workers Paid | L | Gate | C-02 C-03 |
-| R-03 | 50,000 over the platform | AT-M8-L11, run L8 | budget | L, F | Choice F-M8-2 | DG-X-02 |
+| R-03 | 50,000 over the platform | AT-M8-L16, run L8 | budget | L, F | Choice F-M8-2 | DG-X-02 |
 | R-04 | Band, MCQ and typing results in under 30 s p95 on staging; the slow result of D1 (72.1 s) is gone | runs L2, L4, L6 with time per stage | R-06 | L | Gate | A-D1-03 DG-M4-16 DG-M4-17 DG-M5-06 |
 | R-05 | Every database login works through Hyperdrive on staging, no stage asks for more connections than it has, the pooler carries the sum | one candidate flow and one job per login; connections per login in L2 to L6 | staging run | L, D | Gate | A-D1-10 A-D1-11 A-D1-32 A-M0b-22 C-05 C-07 M1-12 M2-07 |
 | R-06 | The Cloudflare plan carries the real processor time of every Worker | CPU per job kind in the report, at most half of the limit | Workers Paid | F, L | Gate | A-D1-04 C-04 M1-10 M2-03 DG-M4-15 DG-M6-06 |
@@ -60,15 +60,15 @@ and fixes, **D** database, **R** release and production, **U** devices and acces
 | R-33 | No M4 or M5 migration mixes quality and integrity by indirect ways; packed build output holds no secret | two reviewer lines by hand | M4, M5 merged | S | Gate | A-M0a-11 A-M0a-13 |
 | R-34 | Settings of the repository, the actions, the tokens and the AWS rights are what our list says | settings read back, list of checksums | GitHub, Cloudflare, AWS settings | F, S | Gate | A-M0a-16 A-M0a-17 A-M0a-18 A-M0a-21 A-M0a-22 |
 | R-35 | The ignored advisory is looked at again; Node 24 before Node 22 ends on 2027-04-30 | green CI | none | R | Gate | A-M0a-15 A-M0a-20 |
-| R-36 | The api hardening the audit put at M8, the Word and Excel reader, item pictures and the checks beside them, limits on write routes, the certificate cache | one test each; the reader needs its own Opus security review | none | S | Gate | A-AUD-30 M1-18 M1-27 M2-23 M2-45 |
+| R-36 | The api hardening the audit put at M8, and the open items M1-18, M1-27, M2-23 | one test each; the reader needs its own Opus security review | none | S | Gate | A-AUD-30 M1-18 M1-27 M2-23 M2-45 |
 | R-37 | Staff sign-in: the open hardening items, session length, the same settings on every environment, stronger tests | tests, settings read back | Supabase paid plan for session length | S, F | Gate | A-M0b-11 A-M0b-12 A-M0b-14 A-AUD-15 |
 | R-38 | Database rights and slot functions: the open items of the reviews and the audit are closed; a table without tests turns the check red | pgTAP and catalog checks with a failing example each | none | D | Gate | A-M0b-07 A-M0b-10 A-M0b-13 A-AUD-09 A-AUD-10 A-AUD-13 C-35 C-93 M2-46 M2-48 |
 | R-39 | Keys and contact data follow the design, and a rotation can be carried out | rehearsed rotation on staging | M7 | S, D | Gate | A-AUD-24 A-AUD-32 M2-32 M2-47 C-22 |
 | R-40 | Operator scripts refuse a wrong project and check the server certificate; the import rule sees indirect ways | refusal tests | none | O | Gate | A-M0b-15 A-M0b-17 A-M0b-18 |
-| R-41 | Scanner rules extended; hygiene of test reports | rules with cases; tests | none | S | Gate | A-AUD-22 A-D1-14 M1-38 |
+| R-41 | Scanner rules extended (A-AUD-22); hygiene of test reports (A-D1-14, M1-38) | rules with cases; tests. **Evidence so far:** full history searched for the three missing kinds on 2026-12-24 by the supervisor: 2,268 commits, all refs, 7 hits, all placeholders, no real secret | none | **M3b fix round** (supervisor, 2026-12-24); M8 only checks | Gate | A-AUD-22 A-D1-14 M1-38 |
 | R-42 | Lifetime of outbox entries on staging settled; no outbox in production | alarm with test, or a decision; `check-no-demo-outbox` on the production build | none | S | Gate | A-AUD-14 |
 | R-43 | The open media items are closed; settings of the bucket read back | tests; bucket settings read back | M6 | S | Gate | A-D1-13 A-D1-20 A-D1-39 |
-| R-44 | The draw has its own stored random value; option ids are separate for each session | tests; the second is Medium and was put at M10 without an exception in rule 6 | none | S | Gate | M1-22 M1-33 |
+| R-44 | M1-22 and M1-33 (item delivery) are closed | tests. M1-33 was put at M10, which rule 6 does not allow | none | S | Gate | M1-22 M1-33 |
 | R-45 | The model provider stores nothing, checked on a schedule | check runs, alert tested | ABH-87 | O | Gate, once the real model is used | DG-M5-15 |
 | R-46 | A customer's system can use the api and check a webhook on staging | small client | M7 | S | Gate | DG-M7-18 |
 
@@ -78,7 +78,7 @@ and fixes, **D** database, **R** release and production, **U** devices and acces
 | R-47 | Mail before a real provider: early events are matched, an unclear answer never sends twice, one bad row holds up nobody, uncertain delivery is shown | one test each | S | Gate | M2-18 M2-24 M2-25 M2-26 M2-27 M2-28 M2-29 M2-30 |
 | R-48 | Jobs and api on the database: timeouts set by the code and not only by a script, real savepoint, deadline change with a started person, paging, no statement that can end a transaction, outage entries with own numbers | one database test each | D | Gate | M2-31 M2-33 M2-34 M2-35 A-D1-27 A-D1-33 |
 | R-49 | Authoring: hand-over between sections on a hung network, stale save, publish digest, duplicate check and lease of drafts, open imports, preset values, lists above 500, growth of copies, default rubric, results list with two cutoffs | one test each. **Only a dated answer of the founder may accept one without a fix** | S | Gate | M1-19 M1-21 M1-23 M1-24 M1-25 M1-29 M1-36 M2-38 A-D1-25 A-AUD-08 |
-| R-50 | Team invitations work on staging and leave no account behind when refused. **The deploy gives the jobs Worker no database address, so the founder's two secrets are not enough** | one invited member on staging | R, S, F | Gate | A-AUD-20 A-AUD-21 M1-11 M1-37 |
+| R-50 | Team invitations work on staging, and A-022 is closed. **The deploy gives the jobs Worker no database address, so the founder's two secrets are not enough** | one invited member on staging | R, S, F | Gate | A-AUD-20 A-AUD-21 M1-11 M1-37 |
 | R-51 | Test tools: no foreign codes, no deploy between a deploy and its test, changed extension functions are noticed, small open notes of D1 | tests; what stays open is listed in the summary with a reason | S | Record | A-D1-12 A-D1-15 A-D1-16 A-D1-18 A-D1-35 A-D1-40 M1-39 |
 | R-52 | Day-one checks on the hosted services never recorded: rights of a caller, import worker under the real page rules, two publishers at once, library limit | four lines in the report | R | Gate | M1-07 M1-08 M1-14 M1-17 |
 
@@ -126,7 +126,7 @@ and fixes, **D** database, **R** release and production, **U** devices and acces
 | R-83 | Logs are kept as long as the law asks (CERT-In: 180 days, in force now; DPDP: one year from May 2027), and the 6-hour report is in the runbook | `m8-operations.md` §3 and §4; counsel, `m8-people.md` §2 | O, P | Gate |
 | R-84 | The sentence on where data are is true: answers of a running test lie mostly in Singapore | DC-M8-3; notice and contract | P, F | Choice F-M8-3 |
 | R-85 | An open page survives a release although its later files are gone | `m8-release.md` V-9 | R | Gate |
-| R-86 | After a restore, withdrawals of the lost minutes are in force before staff can sign in, and no mail goes out twice | `m8-operations.md` §2.3 step 7 | O, D | Gate |
+| R-86 | After a restore, withdrawals of the lost minutes are in force before staff can sign in, and no mail goes out twice | `m8-operations.md` §2.4 steps 7 and 8 | O, D | Gate |
 | R-87 | Backups end within the promised 30 days: recovery window and daily copy at most 14 days each | AT-M8-O11 | O | Gate |
 
 R-87 takes over DG-M7-15.
@@ -143,13 +143,15 @@ Others (Record; a default is built): A-AUD-04 A-AUD-25 C-26 C-27 C-28 C-29 C-88 
 - **M6:** A-M0a-09 A-M0a-10 A-M0b-04 A-M0b-21 C-14 C-15 C-42 C-44 C-82 C-83 C-84 C-85 C-86 C-87 DG-M6-09 M2-14 M2-43
 - **M7:** A-M0b-05 C-11 C-16 C-90 C-91 C-92 DG-M7-09 DG-M7-10 DG-M7-20 M1-28 M2-37
 
-**Hand-overs the receiver does not mention.** The exact sentence for each spec; the supervisor passes them on:
+**Early hardening** (supervisor, 2026-12-24): M2-48 goes into the M3b fix round · M2-45 and A-M0b-11 become one small piece after it, owner the supervisor until a chat is named. M8 checks the result in R-36, R-37 and R-38.
+
+**Hand-overs the receiver does not mention.** The exact sentence for each spec; the supervisor passed them on; revision 4 of the M7 spec (`dde97b19`) has taken in most of its row:
 | To | Sentence (four more on releases: `m8-release.md` §7) |
 | --- | --- |
 | M4 | "Count and length of help windows are context for a reviewer (C-79)." · "Notice v3 names the storage region of answers in a test (F-M8-3)." |
 | M5 | "The consistency check of the last question has its own deferred row, validated with the study (DG-M4-08)." · "Answers with a spread above 20 points are listed by an operator command (DG-M5-20)." · "Drives above 5,000: quota and daily budget are raised by `drive-day.md` (DG-M5-09)." |
 | M6 | "The console shows prep time used, bytes received and contact beside the reason of a retake (C-82), and marks late, over-long and unverified recordings (C-83)." · "After a 503 the invitation list reloads before a resend is offered (C-87)." · "The results list shows the cutoff each person was measured against (A-AUD-08)." |
-| M7 | "`cand_viewers()` leaves out console, integrity, cut, panel and picture views until the notice is sent, and includes `voice.play` afterwards." · "The data download lists everything that was recorded, unused flags included." · "`private.reply_window` and `release_due_reports` read the org's settings." · "A deletion covers every attempt of the group." · "The calibration set is in the inventory, 12 months after its last run." · "Notice version 4 names client packs." · "M0B-DB-1 is fixed as its review asked, not only named in the runbook (A-M0b-07)." · "A withdrawal reads the session's own state (C-92)." · "Whether an attempt that waits for a **person** to grade is refunded after 7 days follows the founder's answer to F-M8-5." · "`org_close` has an operator-only way without the 30 days of grace: only where the environment is staging, only an org whose name begins with `load-`." · "The inventory and the scan know the prefix `journal/` (14 days) and, if it is built, the class `logs`." · "The recovery window is at most 14 days." · "The last fixes of this spec are reviewed on day one (DG-M7-20)." |
+| M7 | "`cand_viewers()` leaves out console, integrity, cut, panel and picture views until the notice is sent, and includes `voice.play` afterwards." · "The data download lists everything that was recorded, unused flags included." · "`private.reply_window` and `release_due_reports` read the org's settings." · "A deletion covers every attempt of the group." · "The calibration set is in the inventory, 12 months after its last run." · "Notice version 4 names client packs." · "M0B-DB-1 is fixed as its review asked, not only named in the runbook (A-M0b-07)." · "A withdrawal reads the session's own state (C-92)." · "`org_close` has an operator-only way without the 30 days of grace: only for an org that was marked as a load org when it was made, and never in a database where `real_candidates` was ever on." · "The inventory and the scan know the prefix `journal/` (14 days) and, if it is built, the class `logs`." · "The recovery window is at most 14 days." · "The last fixes of this spec are reviewed on day one (DG-M7-20)." |
 
 **The plan itself places these later** (build-order rule 6): external accessibility audit and TalkBack → Phase 2 · penetration test and security pack → M13 · wrong-variant
 detection, item statistics, exposure caps → M10 · second camera, overturn dashboard, supervised re-attempt → M11 · client workspaces → M12 · code → M9 · video, phone mode, more

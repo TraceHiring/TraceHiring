@@ -138,7 +138,7 @@ Codes are read through a staff route, so a rented machine needs a staff login. *
 | Database size | Free project | the size that carries the sum of all connections at 70 % CPU, found in L3; §8 | founder |
 | Address | `*.workers.dev`, which Cloudflare treats as a free website and does not advise for production | a host under our own domain for staging | founder: DNS |
 | Protection against floods | on | the one allowed override for the staging zone, bot fight mode off there only, both back after the run | founder, 2 clicks with a list |
-| Spending stop | none | Cloudflare 400 USD, alarm at 250, set from the upper estimate of two days; a budget alarm in AWS. **The Cloudflare stop halts every Worker of the account**, so staging and production never share an account | founder |
+| Spending stop | none | Cloudflare 400 USD, alarm at 250, set from the upper estimate of two days; **raised to 750 before L8**, with the founder's yes; a budget alarm in AWS. **The Cloudflare stop halts every Worker of the account**, so staging and production never share an account | founder |
 
 ## 8. Cost and plan limits
 Prices read on 2026-12-23 (§9). USD before tax. Rows are the driver: 1 USD for each million above 50 million a month.
@@ -161,7 +161,7 @@ the whole load work without L8**, and stop at that sum. Logs and tax are not in 
 | XL / 2XL | 210 / 410 | 16 / 32 GB | 240 / 380 | 1,000 / 1,500 | L4 to L6: 2XL: the settings of §7 add up to about 200 connections (40 + 10 + 60 + 30 + 30, five others and M7's with 5 each), then the Data API and Supabase's own services, and twice one login during a change of password |
 The plan itself (Pro) is 25 USD a month. Every size has the same disk by default, 3,000 operations a second; more must be bought and may be the first limit of L6.
 Sizes up to 2XL work faster for a while and then fall back, so L4 runs the full 45 minutes. A change of size takes the database away for up to
-2 minutes. **[est]** 2XL for three days is about 40 USD. 
+2 minutes. **[est]** 2XL for three days is about 40 USD.
 
 ### Targets that the present plans cannot reach
 | Target | Why not | What it needs |
@@ -177,8 +177,8 @@ errors above 2 % for 60 s · acknowledgement p95 above 2 s for 60 s · any lost 
 database CPU above 90 % for 3 min, or free disk under 20 % · a dead letter that is not one of the planned faults · spending above 250 USD in
 one day · anything unexpected on another project of the account. A stopped run is written down with its reason; it is a result, not a failure to hide.
 
-**Clean-up, in this order: L4 to L6 → the measurements of R-07 and L-T16 on the filled database → the drill, if it uses these data → clean-up, finished at most 48 hours later.** M7 closes an org only after 30 days of grace, so it needs a second,
-narrow way (sentence for M7 in the register): an operator closes without grace, only on staging, only an org whose name begins with `load-`. 20,000 people are 20,000 deletion jobs: at least 60 a minute, so under 6 hours; the search in the logs is done
+**Clean-up, in this order: L4 to L8 → the measurements of R-07 and L-T16 on the filled database → the drill, if it uses these data → clean-up: rows, files and objects at most 48 hours later; the part about logs ends by itself after 8 days, as M7 says.** M7 closes an org only after 30 days of grace, so it needs a second,
+narrow way (sentence for M7 in the register): an operator closes without grace, only an org that was marked as a load org **when it was made**, and never in a database where `real_candidates` was ever on. 20,000 people are 20,000 deletion jobs: at least 60 a minute, so under 6 hours; the search in the logs is done
 once for a batch, not once for each person. Then M7's scan proves that rows, files and objects are gone; the lines of the audit log stay, as M7 says. This also closes the postponed check "deletion on staging with real R2, objects and
 logs" at a size no other test reaches. Until it has run, 20,000 sessions hold about 20 GB in the objects, which costs money every month. Machines and staff logins go **the same day**; limits, flood rules and database size go back; the spending is written down.
 
@@ -210,7 +210,7 @@ threshold of its flood rules, and whether many requests from few addresses are s
 | AT-M8-L11 | L4 and L5 pass every target of §1, twice | STAGING, measured |
 | AT-M8-L12 | L6 passes L-T7 and L-T8, twice | STAGING, measured |
 | AT-M8-L13 | L7: no acknowledged edit lost, no wrong clock, no false integrity signal, no flag in the lab drive, alerts fire; L-T16 | STAGING, measured |
-| AT-M8-L14 | Clean-up within 48 h: the scan finds nothing but audit lines; machines, logins and settings are back | STAGING |
+| AT-M8-L14 | Clean-up within 48 h: the scan finds nothing in rows, files and objects but audit lines, and after 8 days nothing in the logs; machines, logins and settings are back | STAGING |
 | AT-M8-L15 | 2,000 invitations under 10 min on staging with the granted rate, against the simulator; one consumer stays one | STAGING, measured |
 | AT-M8-L16 | L8: 50,000 sessions, L-T5 and L-T6 hold (or the founder's dated answer to F-M8-2) | STAGING, measured |
 | AT-M8-L17 | L-T14 and L-T15 in L4; cost table of L-T17 | STAGING, measured |

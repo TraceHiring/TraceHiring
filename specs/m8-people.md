@@ -22,7 +22,7 @@ Prices in rupees are estimates unless a source is named. This is not legal or ta
 | P-14 | **SMS (DLT) and WhatsApp** (ABH-83) | nothing, if F-M8-4 is a yes | both | DLT 2 to 3 weeks in all [vendor]; WhatsApp up to 14 working days, starting at 250 people a day | DLT about 5,900 rupees [vendor] |
 | P-15 | **Razorpay** (F-M7-4) | test keys for R-56; live only with F-M8-10 | live payments | about 3 to 4 working days; minutes with a KYC record [official page and secondary] | fee for each payment |
 | P-16 | **AWS: 64 processors in Mumbai** for the load test; move to the paid plan | both | – | a new account has 5; no time stated | about 12 USD for a day of the test |
-| P-17 | **Accounts** of `m8-production.md` §2, steps 1, 2, 4; Better Stack; a second domain | all | – | hours; the domain move a few days | F-M8-1 |
+| P-17 | **Accounts** of `m8-production.md` §2, steps 1, 2, 4 (with the machine account for the chats); Better Stack; a second domain | all | – | hours; the domain move a few days | F-M8-1 |
 | P-18 | **Devices** | a 4 GB laptop, the founder's Android phone, one Apple device for an hour | more devices | days | borrow |
 | P-19 | EU AI Act file, skeleton (ABH-90) | a first version that Claude writes | the rest, before the EU | none | – |
 
