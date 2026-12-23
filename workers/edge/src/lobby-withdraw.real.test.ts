@@ -47,5 +47,8 @@ describe('a withdrawal before the test, on the real objects', () => {
     await evictDurableObject(stub);
     const input = startInput('0'.repeat(64));
     expect(await sessionStub(name).start(input)).toEqual({ ok: false, error: 'withdrawn' });
+    // Taken back, a start is refused for its package alone: this pool holds none.
+    await sessionStub(name).takeBackWithdrawal();
+    expect(await sessionStub(name).start(input)).not.toMatchObject({ error: 'withdrawn' });
   });
 });

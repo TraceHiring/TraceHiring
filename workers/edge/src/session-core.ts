@@ -446,6 +446,8 @@ export interface SessionApi {
    * later start refuses. The route has authorised the invitation; no session token exists or is needed.
    */
   withdrawBeforeStart(): Promise<WithdrawBeforeStart>;
+  /** Takes the mark of `withdrawBeforeStart` back: api knows of no consent, so nothing was withdrawn. */
+  takeBackWithdrawal(): Promise<void>;
   /** M3b §3.6 `after_end`: the same, for a session that ended or is suspended. Idempotent. */
   withdrawAfterEnd(): Promise<WithdrawAfterEndResult>;
 }
@@ -2593,6 +2595,12 @@ export class SessionCore implements SessionApi {
     await this.#tryFinal();
     await this.#schedule();
     return result;
+  }
+
+  /** The withdrawal that marked the object was none: api holds no consent (§3.6). A session has no mark. */
+  takeBackWithdrawal(): Promise<void> {
+    this.#tx(() => this.#kv.delete(K.tombstone));
+    return Promise.resolve();
   }
 
   async withdrawAfterEnd(): Promise<WithdrawAfterEndResult> {

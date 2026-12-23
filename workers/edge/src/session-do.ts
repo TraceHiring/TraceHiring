@@ -152,6 +152,10 @@ export class SessionDO extends DurableObject<Env> implements SessionApi {
     return this.#core.withdrawBeforeStart();
   }
 
+  takeBackWithdrawal(): Promise<void> {
+    return this.#core.takeBackWithdrawal();
+  }
+
   withdrawAfterEnd(): Promise<WithdrawAfterEndResult> {
     return this.#core.withdrawAfterEnd();
   }

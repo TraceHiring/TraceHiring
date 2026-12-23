@@ -204,7 +204,7 @@ describe('a withdrawal api did not take (W0-14)', () => {
   });
 
   it('a final refusal stops the alarm, logs ids only and keeps the lobby closed', async () => {
-    const { h } = await harness(boom('step_required'));
+    const { h } = await harness(boom('not_eligible'));
     const token = await h.login();
     await withdraw(h, token);
     await h.otp.fireAlarm(INVITATION);
@@ -229,6 +229,176 @@ describe('a withdrawal api did not take (W0-14)', () => {
     api.answer = done;
     await h.otp.fireAlarm(INVITATION);
     expect(record(h)?.withdrawal?.state).toBe('recorded');
+  });
+});
+
+describe('a withdrawal before any consent (RE-SEC-3)', () => {
+  const WITHDRAWN = { state: 'withdrawn', pending: false };
+  const STEP = { error: 'step_required' };
+  const sessionKeys = (h: Harness) => h.session.sessions.get(INVITATION)?.kv.map.size;
+  /** Nothing of it is left, and the lobby is where it was. */
+  const expectOpen = async (h: Harness, token: string) => {
+    expect(record(h)?.withdrawal ?? null).toBeNull();
+    expect(kv(h)?.get('lobby:withdraw')).toBeUndefined();
+    expect(h.otp.alarms.get(INVITATION)).toBeNull();
+    expect(sessionKeys(h)).toBe(0);
+    expect((await h.request('GET', '/v1/lobby/notice', { token })).status).toBe(200);
+  };
+  /** A promise and what settles it. */
+  const later = () => {
+    let settle: (error: string | null) => void = () => undefined;
+    const answer = new Promise<unknown>((resolve, reject) => {
+      settle = (error) => {
+        if (error === null) resolve({ state: 'withdrawn' });
+        else reject(new Error(error));
+      };
+    });
+    return { answer, settle };
+  };
+  const turns = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+  it('answers so and changes nothing; the same candidate may consent, start or withdraw after it', async () => {
+    const { h, api } = await harness(boom('step_required'));
+    const token = await h.login();
+    const res = await withdraw(h, token);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual(STEP);
+    await expectOpen(h, token);
+    expect(h.lines.filter((l) => l.includes('withdrawal.unrecorded'))).toEqual([]);
+    // Now there is one.
+    api.answer = done;
+    expect(await (await withdraw(h, token)).json()).toEqual(WITHDRAWN);
+    expect(record(h)?.withdrawal?.state).toBe('recorded');
+    expect(sessionKeys(h)).toBe(1);
+
+    const other = await harness(boom('step_required'));
+    await withdraw(other.h, await other.h.login());
+    other.h.clock.ms += 30_000;
+    expect((await other.h.startSession()).view.state).toBe('in_progress');
+  });
+
+  it('the session object does not answer: the alarm takes the mark back', async () => {
+    const { h } = await harness(boom('step_required'));
+    const token = await h.login();
+    h.session.ns.get({ name: INVITATION });
+    const core = h.session.sessions.get(INVITATION)?.core;
+    if (core === undefined) throw new Error('no session object');
+    const real = core.takeBackWithdrawal.bind(core);
+    core.takeBackWithdrawal = () => Promise.reject(new Error('object reset'));
+    expect(await (await withdraw(h, token)).json()).toEqual(STEP);
+    await h.otp.fireAlarm(INVITATION);
+    expect(sessionKeys(h)).toBe(1);
+    core.takeBackWithdrawal = real;
+    await h.otp.fireAlarm(INVITATION);
+    await expectOpen(h, token);
+    expect(tries(h)).toHaveLength(1);
+  });
+
+  it('asked for again before that: it is a new one, and api decides it', async () => {
+    const { h, api } = await harness(boom('step_required'));
+    const token = await h.login();
+    h.session.ns.get({ name: INVITATION });
+    const core = h.session.sessions.get(INVITATION)?.core;
+    if (core === undefined) throw new Error('no session object');
+    core.takeBackWithdrawal = () => new Promise(() => undefined);
+    void withdraw(h, token);
+    await turns();
+    api.answer = done;
+    expect(await (await withdraw(h, token)).json()).toEqual(WITHDRAWN);
+    expect(record(h)?.withdrawal?.state).toBe('recorded');
+    expect(sessionKeys(h)).toBe(1);
+    expect(h.otp.alarms.get(INVITATION)).toBeNull();
+  });
+
+  it.each([
+    ['the first answer first', [0, 1]],
+    ['the second answer first', [1, 0]],
+  ])('two at once, a consent between them: the second one stands (%s)', async (_name, order) => {
+    const { h, api } = await harness();
+    const token = await h.login();
+    const asked = [later(), later()];
+    let n = 0;
+    api.answer = () => {
+      n += 1;
+      return asked[n - 1]?.answer ?? Promise.reject(new Error('too many'));
+    };
+    const first = withdraw(h, token);
+    await turns();
+    const second = withdraw(h, token);
+    await turns();
+    expect(tries(h)).toHaveLength(2);
+    for (const k of order) {
+      asked[k]?.settle(k === 0 ? 'step_required' : null);
+      await turns();
+    }
+    expect(await (await first).json()).toEqual(STEP);
+    expect(await (await second).json()).toEqual(WITHDRAWN);
+    expect(record(h)?.withdrawal?.state).toBe('recorded');
+    expect((await h.request('GET', '/v1/lobby/notice', { token })).status).toBe(409);
+  });
+
+  it('a second one whose answer is lost is not taken back with the first', async () => {
+    const { h, api } = await harness();
+    const token = await h.login();
+    const asked = later();
+    api.answer = () => asked.answer;
+    const first = withdraw(h, token);
+    await turns();
+    api.answer = boom('unavailable');
+    expect(await (await withdraw(h, token)).json()).toEqual({ state: 'withdrawn', pending: true });
+    asked.settle('step_required');
+    expect(await (await first).json()).toEqual(STEP);
+    expect(record(h)?.withdrawal?.state).toBe('pending');
+    api.answer = done;
+    await h.otp.fireAlarm(INVITATION);
+    expect(record(h)?.withdrawal?.state).toBe('recorded');
+  });
+
+  it('a late answer to an old one does not take back a new one', async () => {
+    const { h, api } = await harness();
+    const token = await h.login();
+    const [old, fresh] = [later(), later()];
+    api.answer = () => old.answer;
+    const first = withdraw(h, token);
+    await turns();
+    api.answer = boom('step_required');
+    expect(await (await withdraw(h, token)).json()).toEqual(STEP);
+    api.answer = () => fresh.answer;
+    const third = withdraw(h, token);
+    await turns();
+    old.settle('step_required');
+    expect(await (await first).json()).toEqual(STEP);
+    expect(record(h)?.withdrawal?.state).toBe('pending');
+    fresh.settle('unavailable');
+    expect(await (await third).json()).toEqual({ state: 'withdrawn', pending: true });
+    api.answer = done;
+    await h.otp.fireAlarm(INVITATION);
+    expect(record(h)?.withdrawal?.state).toBe('recorded');
+  });
+
+  it('one that api takes after another was taken back is on the record all the same', async () => {
+    const { h, api } = await harness();
+    const token = await h.login();
+    const asked = later();
+    api.answer = () => asked.answer;
+    const first = withdraw(h, token);
+    await turns();
+    api.answer = boom('step_required');
+    expect(await (await withdraw(h, token)).json()).toEqual(STEP);
+    asked.settle(null);
+    expect(await (await first).json()).toEqual(WITHDRAWN);
+    expect(record(h)?.withdrawal?.state).toBe('recorded');
+    expect((await h.request('GET', '/v1/lobby/notice', { token })).status).toBe(409);
+  });
+
+  it('what only the alarm hears is a final refusal as before: the page was told it is withdrawn (W1-22)', async () => {
+    const { h, api } = await harness(boom('unavailable'));
+    const token = await h.login();
+    expect(await (await withdraw(h, token)).json()).toEqual({ state: 'withdrawn', pending: true });
+    api.answer = boom('step_required');
+    await h.otp.fireAlarm(INVITATION);
+    expect(record(h)?.withdrawal?.state).toBe('refused');
+    expect(h.lines.filter((l) => l.includes('withdrawal.unrecorded'))).toHaveLength(1);
   });
 });
 
