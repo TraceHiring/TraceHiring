@@ -11,6 +11,7 @@ import { deviceCheckCopy } from './device-check/copy';
 import {
   buttonByText,
   click,
+  deferred,
   h1Text,
   mockFetch,
   mount,
@@ -35,9 +36,12 @@ import {
   viewAt,
   viewV3At,
 } from './fixtures.test-helpers';
+import type { HelpPanelProps } from './help/HelpPanel';
+import type { WithdrawDialogProps } from './help/WithdrawDialog';
 import { commonCopy } from './i18n/common';
 import { lobbyCopy } from './lobby/copy';
 import { dropConsent } from './media/consent';
+import { driveResolve, scheduled } from './schedule/fixtures.test-helpers';
 import { fakeDeps, fakeDevice, type FakeDevice } from './session-fakes.test-helpers';
 import { saveSession, SESSION_KEY } from './session-store';
 import { statusCopy } from './status/copy';
@@ -53,6 +57,22 @@ const PENDING = {
 } as const;
 const TAKEN = { ...PENDING, status: 'auto_approved', grantedPct: 25 } as const;
 const inAnHour = () => new Date(Date.now() + 3_600_000).toISOString();
+
+vi.mock('./help/HelpPanel', () => ({
+  default: ({ withdraw }: HelpPanelProps) =>
+    withdraw?.from === 'here' ? (
+      <button type="button" onClick={withdraw.open}>
+        open the dialog
+      </button>
+    ) : null,
+}));
+vi.mock('./help/WithdrawDialog', () => ({
+  default: ({ send }: WithdrawDialogProps) => (
+    <button type="button" onClick={() => void send()}>
+      send
+    </button>
+  ),
+}));
 
 let app: Mounted | undefined;
 let device: FakeDevice;
@@ -102,6 +122,12 @@ const startAgain = async (c: HTMLElement) => {
   await at(c, COPY.rules.title);
   await tick(c);
   await click(await waitForButton(c, COPY.rules.start));
+};
+/** Withdraws through the panel and the dialog, both stand-ins here. */
+const withdrawHere = async (c: HTMLElement) => {
+  await click(await waitForButton(c, commonCopy['common.help'].en));
+  await click(await waitForButton(c, 'open the dialog'));
+  await click(await waitForButton(c, 'send'));
 };
 const bodiesOf = (path: string) => net.calls.filter((k) => k.path === path).map((k) => k.body);
 const WITHDRAWN = statusCopy['status.withdrawn.title'].en;
@@ -298,6 +324,45 @@ describe('the candidate withdrew on another page (W0-14)', () => {
     await declare(c);
     await at(c, WITHDRAWN);
     expect(buttonByText(c, statusCopy['status.entry'].en)).toBeDefined();
+  });
+
+  it('asking for a code says so too, on the code screen and for a new time (W0-14)', async () => {
+    const withdrawn = { 'POST /v1/otp/request': () => json(409, { error: 'withdrawn' }) };
+    let c = await open(withdrawn, {});
+    await click(await waitForButton(c, COPY.otp.send));
+    await at(c, WITHDRAWN);
+    expect(buttonByText(c, statusCopy['status.entry'].en)).toBeDefined();
+    await app?.unmount();
+    c = await open(
+      {
+        ...withdrawn,
+        'POST /v1/invite/resolve': () => json(200, driveResolve(scheduled('lobby_open'))),
+      },
+      {},
+    );
+    await click(await waitForButton(c, COPY.manage.entry));
+    await click(await waitForButton(c, COPY.otp.send));
+    await at(c, WITHDRAWN);
+  });
+
+  it('a declaration answered after a withdrawal starts nothing and moves nothing', async () => {
+    const held = deferred<Response>();
+    const c = await open(
+      {
+        'POST /v1/lobby/accommodations': () => held.promise,
+        'POST /v1/lobby/withdraw': () => json(200, { state: 'withdrawn', pending: true }),
+      },
+      { next: 'deviceCheck' },
+    );
+    await logIn(c);
+    await declare(c);
+    await withdrawHere(c);
+    await at(c, WITHDRAWN);
+    const flags = { applied: true, cameraOff: true, micMonitoringOff: false };
+    held.resolve(json(200, { extraTime: null, flags }));
+    await settle(20);
+    expect(h1Text(c)).toBe(WITHDRAWN);
+    expect(net.paths()).not.toContain('POST /v1/session/start');
   });
 
   it('a reload of the test says so, and the tab forgets the session', async () => {

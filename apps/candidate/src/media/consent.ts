@@ -32,12 +32,26 @@ export const proofFromSession = (answer: {
   state: SessionState | 'withdrawn';
 }): ConsentProof | null => (answer.state === 'in_progress' ? prove() : null);
 
-/** False for anything this module did not make, and for every proof older than the last withdrawal. */
+/** False for anything this module did not make, and for every proof older than the last `dropConsent`. */
 export const isProof = (proof: ConsentProof): boolean => proofs.get(proof) === generation;
 
-/** The candidate withdrew: every proof so far is worthless, and what is open is closed (`onConsentDropped`). */
+/** The candidate's own accommodation (B-7, E12): from then on no camera opens on this page, whatever proof asks for it. */
+let cameraOff = false;
+const onCameraOff = new Set<() => void>();
+export const switchCameraOff = (): void => {
+  cameraOff = true;
+  for (const listener of onCameraOff) listener();
+};
+export const isCameraOff = (): boolean => cameraOff;
+export const onCameraSwitchedOff = (listener: () => void): void => void onCameraOff.add(listener);
+
+/**
+ * The candidate withdrew, the session ended or went on hold (B-20), or the next candidate begins: every proof so far is
+ * worthless, and what is open is closed (`onConsentDropped`). The accommodation was that candidate's own.
+ */
 export const dropConsent = (): void => {
   generation += 1;
+  cameraOff = false;
   for (const listener of onDropped) listener();
 };
 export const onConsentDropped = (listener: () => void): void => void onDropped.add(listener);

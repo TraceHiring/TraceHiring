@@ -11,6 +11,8 @@ export interface SessionDeps {
   deleteStaleStores: DeleteStaleStores;
   recover: Recover;
   openVoice: OpenVoice;
+  /** Deletes a session's recordings without opening them. */
+  deleteVoice(sessionId: string): Promise<void>;
 }
 
 const openVoice: OpenVoice = async (deps) =>
@@ -31,4 +33,5 @@ export const SESSION_DEPS: SessionDeps = {
   deleteStaleStores: deleteAllStale,
   recover,
   openVoice,
+  deleteVoice: async (sessionId) => (await import('./voice/purge')).deleteVoiceOf(sessionId),
 };

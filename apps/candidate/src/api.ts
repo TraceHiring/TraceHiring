@@ -238,7 +238,7 @@ const onlyKeys = (v: Obj, keys: readonly string[]): boolean =>
 /** `v` is an object with exactly these keys, each of which passes; a key with `?` may be missing. */
 const isExactly = (v: unknown, checks: Record<string, (x: unknown) => boolean>): v is Obj =>
   isObj(v) &&
-  Object.keys(v).every((k) => k in checks || `${k}?` in checks) &&
+  Object.keys(v).every((k) => Object.hasOwn(checks, k) || Object.hasOwn(checks, `${k}?`)) &&
   Object.entries(checks).every(([key, check]) =>
     key.endsWith('?')
       ? v[key.slice(0, -1)] === undefined || check(v[key.slice(0, -1)])

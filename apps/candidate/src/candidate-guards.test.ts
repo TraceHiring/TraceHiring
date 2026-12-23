@@ -80,13 +80,16 @@ const CONSENT = './media/consent.ts';
 const BUFFER_STORE = './buffer/store.ts';
 
 /** Device access names: allowed only in MEDIA_GATE. */
-const CAMERA_ACCESS = /getUserMedia|mediaDevices|enumerateDevices|navigator\s*\.\s*permissions/;
+const CAMERA_ACCESS =
+  /getUserMedia|mediaDevices|enumerateDevices|\.\s*permissions\b|\[\s*['"`]permissions['"`]\s*\]|\{[^{}]*\bpermissions\b[^{}]*\}\s*=/;
 
 /**
  * Media capture that is banned everywhere (rule 8): screen capture, ImageCapture, and HTML Media Capture (`capture=` /
- * `capture:` on an input or prop, which opens the camera or recorder).
+ * `capture:` on an input or prop, which opens the camera or recorder). And the browser's speech recognition, which opens the
+ * microphone by itself and may send the sound to the browser's maker.
  */
-const MEDIA_CAPTURE = /getDisplayMedia|ImageCapture|\bcapture\s*[=:]|['"]capture['"]\s*[,:]/i;
+const MEDIA_CAPTURE =
+  /getDisplayMedia|ImageCapture|SpeechRecognition|\bcapture\s*[=:]|['"]capture['"]\s*[,:]/i;
 
 /** B-22, module by module: recording, and working with decoded sound. Each name stands in these files and in no other. */
 const RECORDER = /MediaRecorder/;
@@ -108,9 +111,18 @@ const SEAT_OR_REJECT =
 /** A network call. Only the API client may make one. */
 const FETCH = /\bfetch\s*\(|XMLHttpRequest|sendBeacon|new\s+WebSocket|EventSource/;
 
-/** `from 'x'`, `import 'x'` and `import('x')` specifiers in a source text. */
+/** `from 'x'`, `import 'x'` and `import('x')` specifiers in a source text, also behind a comment or in backticks. */
 const specifiers = (text: string): string[] =>
-  [...text.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*['"]([^'"]+)['"]/g)].map((m) => m[1] ?? '');
+  [
+    ...text.matchAll(
+      /(?:\bfrom|\bimport)\s*\(?\s*(?:\/\*[\s\S]*?\*\/\s*)*['"]([^'"]+)['"]|\bimport\s*\(\s*(?:\/\*[\s\S]*?\*\/\s*)*`([^`]+)`/g,
+    ),
+  ].map((m) => m[1] ?? m[2] ?? '');
+/** Every `import(…)` whose file `specifiers` cannot read: a name, a sum, a template with a value in it. */
+const unreadableImports = (text: string): string[] =>
+  [...text.matchAll(/\bimport\s*\(\s*(?:\/\*[\s\S]*?\*\/\s*)*([^)]*)\)/g)]
+    .map((m) => (m[1] ?? '').trim())
+    .filter((arg) => !/^(['"`])[^'"`$]+\1$/.test(arg));
 
 /**
  * Packages the app may import: React, the logger, the candidate contracts (types only), the policies (plain constants
@@ -146,6 +158,17 @@ const TEST_IMPORT = /\.test(?:-helpers)?(?:\.[cm]?[jt]sx?)?$/;
 /** The sources (file names) in which `pattern` occurs. */
 const where = (pattern: RegExp): string[] =>
   sources.filter(([, text]) => pattern.test(text)).map(([file]) => file);
+
+/** The voice files that the practice test and the device check may use: they record or play, and send and store nothing. */
+const VOICE_WITHOUT_NETWORK = [
+  './voice/VoiceItem.tsx',
+  './voice/copy.ts',
+  './voice/memory-sink.ts',
+  './voice/onset.ts',
+  './voice/playback.ts',
+  './voice/prep.ts',
+  './voice/recorder.ts',
+];
 
 /** The file a relative specifier names, or null (a package, a stylesheet). */
 const fileOf = (from: string, spec: string): string | null => {
@@ -206,6 +229,20 @@ describe('candidate sources', () => {
       'proofFromLobby(next)',
       'proofFromConsent(recorded)',
     ]);
+    // Nothing else comes out of the module that could be, or make, a proof.
+    const exported = [...(all[CONSENT] ?? '').matchAll(/export (?:const|interface) (\w+)/g)];
+    expect(exported.map((m) => m[1]).sort()).toEqual([
+      'ConsentProof',
+      'dropConsent',
+      'isCameraOff',
+      'isProof',
+      'onCameraSwitchedOff',
+      'onConsentDropped',
+      'proofFromConsent',
+      'proofFromLobby',
+      'proofFromSession',
+      'switchCameraOff',
+    ]);
     // A cast is the only other way to get the type; the module would refuse the value anyway.
     expect(where(/as\s+(?:unknown\s+as\s+)?ConsentProof/)).toEqual([CONSENT]);
   });
@@ -224,6 +261,7 @@ describe('candidate sources', () => {
 
   it('(2) open the microphone only for a recording, and the camera only for the photo and the device check (B-22)', () => {
     expect(where(/openMicrophone/).filter((f) => f !== RECORDER_MODULE)).toEqual([MEDIA_GATE]);
+    expect(where(/\bopenMicrophone\s+as\b/)).toEqual([]); // no other name leads around this
     const camera = where(/openCamera/).filter((f) => !f.startsWith('./device-check/'));
     expect(camera.sort()).toEqual([MEDIA_GATE, './photo/PhotoStep.tsx', './photo/camera.ts']);
   });
@@ -247,6 +285,12 @@ describe('candidate sources', () => {
     expect(check).toContain('./ui.tsx');
     expect(practice.filter((f) => sends.test(f) || f === MEDIA_GATE)).toEqual([]);
     expect(check.filter((f) => sends.test(f))).toEqual([]);
+    // Of the voice folder only what is named here: a new file could hold an uploader under any name. The lead adds to it.
+    const voice = [...new Set([...practice, ...check])].filter((f) => f.startsWith('./voice/'));
+    expect(voice.filter((f) => !VOICE_WITHOUT_NETWORK.includes(f))).toEqual([]);
+    const sending = where(/\bvoiceChunk\b/);
+    expect(sending).toContain('./api.ts');
+    expect(sending.filter((f) => practice.includes(f) || check.includes(f))).toEqual([]);
     // Nor does either write anything down.
     const stores = /sessionStorage|localStorage|indexedDB|document\s*\.\s*cookie/;
     expect(where(stores).filter((f) => practice.includes(f) || check.includes(f))).toEqual([]);
@@ -255,8 +299,10 @@ describe('candidate sources', () => {
   // B-27: a closed tab, a crash or a lost connection never withdraws. One screen can send the request, and no code that
   // hears of the page going away is anywhere near it.
   it('send a withdrawal only from App.tsx and the status page, and never where the page’s end is heard', () => {
-    expect(where(/\.(?:lobby|session)Withdraw\b/)).toEqual(['./App.tsx']);
-    expect(where(/\.portalWithdraw\b/).filter((f) => f !== './status/StatusPage.tsx')).toEqual([]);
+    // By the bare name, so that taking the call out of the client first makes no difference.
+    expect(where(/\b(?:lobby|session)Withdraw\b/).sort()).toEqual(['./App.tsx', './api.ts']);
+    // The status page's props name it already; its use comes with stream D6.
+    expect(where(/\bportalWithdraw\b/).sort()).toEqual(['./api.ts', './status/StatusPage.tsx']);
     const leaving = where(/pagehide|beforeunload|['"]unload['"]|visibilitychange|['"]freeze['"]/);
     expect(leaving).toEqual(expect.arrayContaining(['./leave-guard.ts', './session-store.ts']));
     expect(leaving.filter((f) => /withdraw(?!n)/i.test(texts[f] ?? ''))).toEqual([]);
@@ -298,11 +344,12 @@ describe('candidate sources', () => {
     expect(where(/\.setItem\s*\(/)).toEqual(['./session-store.ts']);
     expect(all['./session-store.ts']).not.toMatch(/portal/i);
     // The OTP step only checks that a lobby answer carries no portal token; it never holds one.
-    expect(where(/portalToken/).sort()).toEqual([
-      './api.ts',
-      './reschedule/RescheduleStep.tsx',
-      './steps/OtpStep.tsx',
-    ]);
+    // The status page has a login of its own (M3b B-29) and may name its token too (stream D6).
+    expect(
+      where(/portalToken/)
+        .filter((f) => f !== './status/StatusPage.tsx')
+        .sort(),
+    ).toEqual(['./api.ts', './reschedule/RescheduleStep.tsx', './steps/OtpStep.tsx']);
   });
 
   it('M2: name no seat count and no rejection on the schedule screens or in the copy (rules 2, 5; E25)', () => {
@@ -367,6 +414,10 @@ describe('candidate sources', () => {
     expect(bad).toEqual([]);
   });
 
+  it('import nothing by a computed name, so the walks above see every file', () => {
+    expect(sources.flatMap(([, text]) => unreadableImports(text))).toEqual([]);
+  });
+
   it('never import a test helper', () => {
     const bad = sources.flatMap(([file, text]) =>
       specifiers(text)
@@ -406,14 +457,24 @@ describe('guard patterns (negative controls)', () => {
       'const md = navigator.mediaDevices;',
       'await md.enumerateDevices()',
       'navigator.permissions.query({ name })',
+      'navigator?.permissions?.query({ name })',
+      'const { permissions } = navigator;',
+      "navigator['permissions']",
     ])
       expect(CAMERA_ACCESS.test(bad), bad).toBe(true);
+    for (const ok of [
+      "import('./media/permissions')",
+      "from '../media/permissions';",
+      'its permissions',
+    ])
+      expect(CAMERA_ACCESS.test(ok), ok).toBe(false);
   });
 
   it('flag media capture', () => {
     for (const bad of [
       'await navigator.mediaDevices.getDisplayMedia()',
       'new ImageCapture(track)',
+      'new webkitSpeechRecognition()',
       '<input type="file" accept="video/*" capture="user">',
       '<input capture = environment>',
       'createElement("input", { capture: "user" })',
@@ -509,8 +570,14 @@ describe('guard patterns (negative controls)', () => {
       "export { b } from 'x-three';",
       "const c = await import('x-four');",
       'import { d } from "x-five";',
+      "const e = () => import(/* later */ 'x-six');",
+      'const f = () => import(`x-seven`);',
     ].join('\n');
-    expect(specifiers(text)).toEqual(['x-one', 'x-two', 'x-three', 'x-four', 'x-five']);
+    const names = ['x-one', 'x-two', 'x-three', 'x-four', 'x-five', 'x-six', 'x-seven'];
+    expect(specifiers(text)).toEqual(names);
+    expect(unreadableImports(text)).toEqual([]);
+    for (const bad of ['import(name)', "import('./' + name)", 'import(`./${name}`)'])
+      expect(unreadableImports(bad), bad).toHaveLength(1);
   });
 
   it('reject imports outside the allow-list', () => {

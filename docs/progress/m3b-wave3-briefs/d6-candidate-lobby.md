@@ -15,12 +15,13 @@ the guard tests (lead); `test`, `voice`, `practice`, `device-check`, `buffer` (D
   its last button, never with the photo.
 - `StatusPage { api, linkToken, withdraw, onBack, onBlocked, onWithdrawal(send), onWithdraw(), onSupport }`: its own code form with purpose `status`; the portal
   token lives inside this component. After the login `onWithdrawal(() => api.portalWithdraw(token))` when `withdrawal` is null, else
-  `onWithdrawal(null)`; `onWithdraw()` opens the app's dialog; with `withdraw: true` do that as soon as it is possible.
+  `onWithdrawal(null)`, and null again as soon as the login ends; `onWithdraw()` opens the app's dialog; with `withdraw: true` do that as soon as it is possible.
 - `HelpPanel { where, support, withdraw, onClose }`: `withdraw` is null (not offered), `{ from: 'here', open }` or `{ from: 'link' }` (the page has no link: say
   "open your invitation link again to withdraw"). The header has the button and takes the focus back.
-- `WithdrawDialog { send(), onClose, onNewCode }`: words for every `WithdrawOutcome` of `withdraw.ts`. `kept`: "We could not confirm it yet. Your request is
-  kept", and it asks again. `offline`: it is tried again only while the dialog is open. `running`: "Your test is open on another page.
-  Withdraw there". After `done` the app has left the step: set no state.
+- `WithdrawDialog { send(), onClose, onNewCode }`: words for every `WithdrawOutcome` of `withdraw.ts`. `unconfirmed`: "We could not confirm it yet. Keep this
+  page open, we are asking again"; never "kept", never "it did not work". `running`: "Your test is open on another page. Withdraw
+  there". `send` is called by the click on "Withdraw", and again only by the tries that this click started; they end when the dialog closes or
+  goes. Tests: mounting, unmounting, Escape, Cancel, a hidden page and a second click send nothing more. After `done` the app has left the step.
 - `SubmittedStep { receipt, unsaved, upload, onStatus }`, `WithdrawnStep`, `SuspendedStep`, `UnavailableStep`, `ScheduleStep`, `BlockedStep`: `onStatus` and `onPractice` as they
   stand. `ConsentStep` reads the notice in the page's language, sends `language: notice.language`, and reads it again after 409.
 
@@ -35,7 +36,8 @@ the guard tests (lead); `test`, `voice`, `practice`, `device-check`, `buffer` (D
    candidate chose (E13). The rules text names what M3b records (help, diary, notes, spoken answers).
 4. **Photo:** both languages; no camera without the button.
 5. **Help panel** (B-25): same order everywhere, questions in both languages, the employer's contacts after the code, Trace's line from
-   config (hidden while unset), `https://wa.me/<digits>` with nothing added, in a new tab. Escape closes it.
+   config (hidden while unset), `https://wa.me/<digits>` with nothing added, in a new tab with `rel="noopener noreferrer"`. The support address
+   is any text up to 254 characters: encode it in `mailto:`. Escape closes it.
 6. **Withdraw** (B-27): Cancel has the focus; a checkbox; "Withdraw" stays off without it; the focus stays inside; Escape is Cancel. No other way to
    trigger `send`.
 7. **Status page** (B-29, §4.5): the facts of `PortalStatusRes`, media included; W2-6, W2-7, W2-15 and the table in the pre-flight. A refusal without a

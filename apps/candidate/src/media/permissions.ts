@@ -1,7 +1,14 @@
 // The one gate to the camera and the microphone (specs/m3b-candidate-experience.md B-22; rule 8, Q36): the only module that may
 // name `navigator.mediaDevices` or `navigator.permissions`, pinned by candidate-guards.test.ts. Every function takes a
-// ConsentProof (media/consent.ts). After a withdrawal every track stops, and a prompt that was still open ends in nothing.
-import { isProof, onConsentDropped, type ConsentProof } from './consent';
+// ConsentProof (media/consent.ts). After a withdrawal or the end of the test every track stops, and a prompt that was still
+// open ends in nothing. A camera that an accommodation switched off opens for nobody (E12).
+import {
+  isCameraOff,
+  isProof,
+  onCameraSwitchedOff,
+  onConsentDropped,
+  type ConsentProof,
+} from './consent';
 
 /** Every stream that is on. A withdrawal turns them all off. */
 const open = new Set<MediaStream>();
@@ -19,13 +26,17 @@ export const stopStream = (stream: MediaStream | null): void => {
 onConsentDropped(() => {
   for (const stream of open) stopStream(stream);
 });
+onCameraSwitchedOff(() => {
+  for (const stream of open) if (stream.getVideoTracks().length > 0) stopStream(stream);
+});
 
 const request = async (
   proof: ConsentProof,
   constraints:
     { video: MediaTrackConstraints; audio: false } | { audio: MediaTrackConstraints; video: false },
 ): Promise<MediaResult> => {
-  if (!isProof(proof)) return { ok: false, reason: 'denied' };
+  const allowed = () => isProof(proof) && !(constraints.audio === false && isCameraOff());
+  if (!allowed()) return { ok: false, reason: 'denied' };
   const devices = typeof navigator === 'undefined' ? undefined : navigator.mediaDevices;
   if (devices === undefined || typeof devices.getUserMedia !== 'function') {
     return { ok: false, reason: 'missing' };
@@ -38,8 +49,8 @@ const request = async (
     const denied = name === 'NotAllowedError' || name === 'SecurityError';
     return { ok: false, reason: denied ? 'denied' : 'missing' };
   }
-  // The candidate withdrew while the browser's prompt was open.
-  if (!isProof(proof)) {
+  // The candidate withdrew, the test ended or the camera was switched off while the browser's prompt was open.
+  if (!allowed()) {
     stopStream(stream);
     return { ok: false, reason: 'denied' };
   }

@@ -11,6 +11,8 @@ export interface SessionBuffers {
   subscribe(listener: () => void): () => void;
   /** Deletes the open session's store (a receipt, W2-12). */
   wipe(): Promise<void>;
+  /** Deletes a session's store whether or not it is open here (a withdrawal, M3b §3.6); no other session's. */
+  wipeSession(sessionId: string): Promise<void>;
   /** Stops storing and keeps the store (superseded, suspended, an error, the page is gone). */
   close(): void;
 }
@@ -50,6 +52,11 @@ export const createSessionBuffers = (
     },
     async wipe() {
       await release()?.wipe();
+    },
+    async wipeSession(sessionId) {
+      if (current?.buffer.sessionId === sessionId) await release()?.wipe();
+      // Without a token: it asks for no key, and deleting needs none.
+      else await openBuffer({ api, sessionToken: '', sessionId }).wipe();
     },
     close() {
       release()?.close();

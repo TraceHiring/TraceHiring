@@ -12,9 +12,10 @@ const of = (code: ApiFailure['code'], over: Partial<ApiFailure> = {}) =>
   }).kind;
 
 describe('the answer to a withdrawal', () => {
-  it('503 keeps the request, and no answer may not have carried it: neither is a failure', () => {
-    expect(of('unavailable')).toBe('kept');
-    expect([of('network'), of('unexpected')]).toEqual(['offline', 'offline']);
+  it('without a clear answer nobody knows: neither "kept" nor "it did not work", and it is asked again', () => {
+    // A 503 comes from a request that stands at the edge, and also from one that never reached its object.
+    for (const code of ['unavailable', 'network', 'unexpected'] as const)
+      expect(of(code)).toBe('unconfirmed');
   });
 
   it('409: withdrawn before is done, a running test is withdrawn from on its own page', () => {

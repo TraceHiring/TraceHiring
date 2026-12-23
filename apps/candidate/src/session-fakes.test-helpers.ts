@@ -185,6 +185,9 @@ export const fakeDeps = (device: FakeDevice = fakeDevice()): SessionDeps => ({
     device.log.push('stale');
   },
   recover: fakeRecover,
+  deleteVoice: async (sessionId) => {
+    device.log.push(`voice:delete:${sessionId}`);
+  },
   openVoice: async ({ sessionId, sessionToken }) => {
     device.log.push(`voice:open:${sessionToken}`);
     return {

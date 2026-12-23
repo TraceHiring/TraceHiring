@@ -8,7 +8,8 @@ import { StepHeading, ui } from '../ui';
 import { statusCopy } from './copy';
 
 export interface StatusPageProps {
-  api: TraceApi;
+  /** Only what this page asks: it cannot start a test or withdraw with another token. */
+  api: Pick<TraceApi, 'otpRequest' | 'otpVerify' | 'portalStatus' | 'portalWithdraw'>;
   /** For the code of purpose `status`. The portal token it gives stays in this screen. */
   linkToken: string;
   /** The candidate came to withdraw. */

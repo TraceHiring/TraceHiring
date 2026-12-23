@@ -1,15 +1,16 @@
 // What the answer to a withdrawal means (specs/m3b-candidate-experience.md B-27, §3.6, E17; the table in
 // docs/progress/m3b-wave3-preflight.md). The dialog has the words; this decides between them. It is never told that a request
-// "did not work" while one may stand.
+// "did not work" while one may stand, nor that one is kept when nobody knows.
 import type { ApiFailure } from './api';
 
 export type WithdrawOutcome =
   /** Recorded: the app has ended everything and shows the withdrawn screen; the dialog is gone. */
   | { kind: 'done' }
-  /** 503: the request stands at the edge and is tried again. Asking again is right and changes nothing. */
-  | { kind: 'kept' }
-  /** Nothing was heard: it may not have arrived. Tried again only while the dialog is open. */
-  | { kind: 'offline' }
+  /**
+   * No clear answer, a 503 included: the request may stand at the edge and may never have arrived. The dialog says that it could
+   * not be confirmed, asks to keep the page open, and asks again while it is open; a second request changes nothing.
+   */
+  | { kind: 'unconfirmed' }
   /** The test runs, and it is withdrawn from on its own page. Nothing was withdrawn. */
   | { kind: 'running' }
   | { kind: 'wait'; seconds: number | undefined }
@@ -24,10 +25,9 @@ export const withdrawOutcome = (f: ApiFailure): WithdrawOutcome => {
     case 'withdrawn':
       return { kind: 'done' };
     case 'unavailable':
-      return { kind: 'kept' };
     case 'network':
     case 'unexpected':
-      return { kind: 'offline' };
+      return { kind: 'unconfirmed' };
     // On the session route: another page has taken the test over.
     case 'conflict':
       return { kind: 'running' };

@@ -16,7 +16,17 @@ tests (lead), everything of D6. Dependencies stay as they are.
 - `voice/session-voice.ts` `openVoice(deps)` is one session's store and uploader (B-19, B-21): it goes on sending what is stored as soon as it is opened, also with a
   settle or tail grant and after a reload. `upload()` answers the same object until something changes. `wipe` and `close` can come at any
   moment, also before it is ready. Two of them for one session never run on one page, but a second page can exist.
-- `voice/purge.ts` `deleteStaleVoice()` runs on every visit: small, no recorder, no uploader. The limit is `buffer/stale.ts`.
+- `voice/purge.ts`: `deleteStaleVoice()` runs on every visit, `deleteVoiceOf(sessionId)` at a withdrawal, also when nothing is open. Small, no recorder, no
+  uploader. The limit is `buffer/stale.ts`.
+- The app drops the consent at the receipt, on hold, at every end of the session and for the next candidate: every stream of `media/permissions.ts` stops then,
+  also one that a late prompt gives. The recorder must end by itself on that (its track ends) without a retake or an event after the end. Test every end:
+  limit, deadline, submit, pause, superseded, on hold, withdrawal, another link, the screen gone.
+- An accommodation is enforced in the gate too (`switchCameraOff`), but `uses` decides what is asked for: with `uses.camera: false` no camera call at all, with
+  `uses.microphone: false` no microphone call. Both have a test.
+- Practice cannot use `test/ItemPane.tsx` as it is: through the images it reaches `api.ts`. Split the question from its images; do not touch the guard.
+- Practice and the device check may use of `voice/` only `VoiceItem.tsx`, `copy.ts`, `memory-sink.ts`, `onset.ts`, `playback.ts`, `prep.ts` and `recorder.ts` (the
+  guard lists them; practice not the recorder). Another name: ask.
+- The notes and the accommodation never go into `sessionStorage` (`session-store.ts` leaves them out).
 - `DeviceCheck { uses, consent, netcheck(), onDone(summary) }`. `Practice { load(), onLeave }`: `load` gives the static file unchecked, or null. Practice gets no proof and
   may not reach `media/permissions.ts`, so the shared voice component takes its recorder as a prop.
 - `api.item(token, position, afterSeq, true)` is the retake; `api.voiceChunk` sends one piece; `voice[]` is in every ack and v3 view.

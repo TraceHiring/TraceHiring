@@ -1337,7 +1337,12 @@ describe('hand checks agree with the zod contracts', () => {
         { state: 'withdrawn', pending: true },
         { state: 'withdrawn', pending: false },
       ],
-      [{ state: 'withdrawn' }, { state: 'submitted', pending: true }, {}],
+      [
+        { state: 'withdrawn' },
+        { state: 'submitted', pending: true },
+        {},
+        { state: 'withdrawn', pending: true, valueOf: 72 }, // a name every object has
+      ],
     ],
     [
       'PortalStatusRes',

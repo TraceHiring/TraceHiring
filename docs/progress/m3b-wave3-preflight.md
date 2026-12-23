@@ -35,7 +35,7 @@ First load after L7: 101.9 kB gzip of 150.
 | `reportDueAt: null` | a voice test, a withdrawal, or not submitted | promises no report date |
 | Withdraw: 200 | `pending: true` or `false` | recorded; with `true` "will be completed shortly" |
 | Withdraw: 409 `conflict` | the test is running, nothing was withdrawn | on the test page the session route is used; on the status page: "Your test is still open. Withdraw on the test page" |
-| Withdraw: 503 | **the request stands and is tried again** | "We could not confirm it yet. Your request is kept; check again", and asks again; never "it did not work" |
+| Withdraw: 503, or no answer | the request may stand and be tried again, or may never have arrived: the page cannot tell (W3-SEC-1) | "We could not confirm it yet. Keep this page open, we are asking again", and asks again while the dialog is open; never "it did not work", never "it is kept" |
 | 409 `withdrawn` from any lobby or session route | | the withdrawn screen |
 
 Ways in (built in L3): "Check your status or withdraw" on the expired and the revoked link (W0-27: resolve does not say whether a

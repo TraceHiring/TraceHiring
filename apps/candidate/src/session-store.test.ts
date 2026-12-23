@@ -7,9 +7,11 @@ import {
   SESSION_TOKEN,
   STREAM_ID,
   STREAM_ID_2,
+  SUPPORT,
   suspendedViewAt,
   viewAt,
   viewV2At,
+  viewV3At,
 } from './fixtures.test-helpers';
 import {
   addLost,
@@ -56,6 +58,23 @@ describe('session-store', () => {
       streamId: STREAM_ID,
       view: { ...view, answers: [] },
     });
+  });
+
+  it('M3b: keeps neither the notes nor an accommodation nor a contact of a view (B-10, W0-19)', () => {
+    const view = viewV3At(NOW);
+    saveSession({
+      sessionToken: SESSION_TOKEN,
+      streamId: STREAM_ID,
+      view: {
+        ...view,
+        scratch: 'a private note',
+        accommodationFlags: { applied: true, cameraOff: true, micMonitoringOff: false },
+        support: SUPPORT,
+      },
+    });
+    const raw = sessionStorage.getItem(SESSION_KEY) ?? '';
+    expect(raw).not.toMatch(/private note|cameraOff|accommodation|example\.test/);
+    expect(loadSession()?.view).toEqual(view);
   });
 
   it('M3a A-12: stores its own fields only, so a buffer key beside them never gets there', () => {

@@ -262,6 +262,28 @@ describe('withdrawing (B-27, §3.6)', () => {
   });
 });
 
+describe('the withdrawn screen', () => {
+  it('stays, whatever answer comes late; only the status page and a contact are taken', () => {
+    const over = run(...login('deviceCheck', lobbyContext()), CHECKED, {
+      type: 'withdrawn',
+      pending: true,
+    });
+    const late: Action[] = [
+      declared(),
+      CHECKED,
+      { type: 'error', why: 'step' },
+      { type: 'unavailable', why: 'closed' },
+      { type: 'withdrawn', pending: false },
+      { type: 'extraTime', extraTime: PENDING },
+      { type: 'blocked' },
+      live(),
+      RECEIVED,
+    ];
+    for (const action of late) expect(reducer(over, action)).toBe(over);
+    expect(reducer(over, { type: 'status' }).step.name).toBe('status');
+  });
+});
+
 describe('the employer’s contact (W0-21)', () => {
   it('comes with the first code and stays to the last screen; a running session brings its own', () => {
     expect(run(OTP).support).toBeNull();

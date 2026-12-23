@@ -287,6 +287,9 @@ export const reducer = (state: FlowState, action: Action): FlowState => {
   }
   // A blocked candidate stays blocked (rule 9): no later action can move past it.
   if (state.step.name === 'blocked') return state;
+  // Nor does an answer that comes late undo what the candidate has just been told: they withdrew (B-27).
+  if (state.step.name === 'withdrawn' && action.type !== 'status' && action.type !== 'support')
+    return state;
   const { support } = state;
   switch (action.type) {
     case 'resolving':

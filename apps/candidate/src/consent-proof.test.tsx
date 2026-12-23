@@ -2,6 +2,7 @@
 // AT-M3b-03: the proof that opens the microphone in the test comes from the answer that opened the running session (B-22), also
 // after a reload, where no consent or lobby answer is left. It ends with a withdrawal and with the next candidate. The test
 // screen is a stand-in that shows what it was given; the camera's proofs are in link.test.tsx and candidate-guards.test.ts.
+import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { Boot } from './boot';
@@ -27,6 +28,7 @@ import {
   viewV3At,
 } from './fixtures.test-helpers';
 import { dropConsent, isProof, type ConsentProof } from './media/consent';
+import { openMicrophone } from './media/permissions';
 import { fakeDeps } from './session-fakes.test-helpers';
 import { saveSession } from './session-store';
 import type { TestProps } from './test/Test';
@@ -122,12 +124,34 @@ describe('the proof of a running session', () => {
     expect(shown).toEqual([]);
   });
 
-  it('is worthless once the candidate has withdrawn', async () => {
-    const c = await reload(viewV3At(Date.now()));
-    await inTest(c);
-    const proof = proofNow();
-    shown.at(-1)?.onEnd('withdrawn');
-    await waitFor(() => h1Text(c) !== 'the test', 'the withdrawn screen');
-    expect(isProof(proof)).toBe(false);
-  });
+  it.each<[string, (test: TestProps) => void]>([
+    ['the candidate has withdrawn', (test) => test.onEnd('withdrawn')],
+    ['the test is submitted', (test) => test.onReceipt(RECEIPT, 0)],
+    ['the test is on hold', (test) => test.onSuspended(0)],
+    ['another page has the test', (test) => test.onEnd('superseded')],
+    ['the edge cannot be reached any more', (test) => test.onEnd('network')],
+  ])(
+    'is worthless once %s: an open microphone goes off and a late prompt gives none',
+    async (_n, end) => {
+      const stop = vi.fn();
+      const track = { kind: 'audio', stop };
+      const stream = {
+        getTracks: () => [track],
+        getVideoTracks: () => [],
+        getAudioTracks: () => [track],
+      };
+      const getUserMedia = vi.fn(async () => stream);
+      vi.stubGlobal('navigator', { mediaDevices: { getUserMedia } });
+      const c = await reload(viewV3At(Date.now()));
+      await inTest(c);
+      const proof = proofNow();
+      expect((await openMicrophone(proof)).ok).toBe(true);
+      await act(async () => end(shown.at(-1) as TestProps));
+      await waitFor(() => h1Text(c) !== 'the test', 'the next screen');
+      expect(stop).toHaveBeenCalled();
+      expect(isProof(proof)).toBe(false);
+      expect((await openMicrophone(proof)).ok).toBe(false);
+      expect(getUserMedia).toHaveBeenCalledTimes(1);
+    },
+  );
 });

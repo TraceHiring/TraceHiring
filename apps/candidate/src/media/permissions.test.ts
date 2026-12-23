@@ -6,6 +6,7 @@ import {
   proofFromConsent,
   proofFromLobby,
   proofFromSession,
+  switchCameraOff,
   type ConsentProof,
 } from './consent';
 import {
@@ -48,6 +49,38 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 const proof = () => proofFromConsent({ ok: true })!;
+
+describe('a camera that an accommodation switched off (E12, W2-8)', () => {
+  it('opens for no proof, an open one goes off, and the microphone is not touched', async () => {
+    const mine = proof();
+    const live = await openCamera(mine);
+    const tracks = live.ok ? live.stream.getTracks() : [];
+    switchCameraOff();
+    expect(tracks[0]?.stop).toHaveBeenCalled();
+    getUserMedia.mockClear();
+    expect(await openCamera(mine)).toEqual({ ok: false, reason: 'denied' });
+    expect(await openCamera(proof())).toEqual({ ok: false, reason: 'denied' });
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect((await openMicrophone(mine)).ok).toBe(true);
+  });
+
+  it('a prompt that was still open ends in nothing', async () => {
+    let answer: (s: MediaStream) => void = () => undefined;
+    getUserMedia.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    const asked = openCamera(proof());
+    switchCameraOff();
+    const late = track('video');
+    answer(streamOf(late));
+    expect(await asked).toEqual({ ok: false, reason: 'denied' });
+    expect(late.stop).toHaveBeenCalled();
+  });
+
+  it('is the candidate’s own: the next one starts without it', async () => {
+    switchCameraOff();
+    dropConsent();
+    expect((await openCamera(proof())).ok).toBe(true);
+  });
+});
 
 describe('a proof', () => {
   it('comes from a successful consent, a lobby step after it, or a running session', () => {

@@ -50,7 +50,7 @@ import {
   type UnavailableWhy,
 } from './flow';
 import { askFullscreen } from './fullscreen';
-import { deviceUses } from './media/accommodations';
+import { cameraAllowed, deviceUses } from './media/accommodations';
 import { refusalOf, type Problem } from './refusal';
 import { log } from './log';
 import { RescheduledStep, RescheduleStep } from './reschedule/RescheduleStep';
@@ -77,6 +77,7 @@ import {
   proofFromConsent,
   proofFromLobby,
   proofFromSession,
+  switchCameraOff,
   type ConsentProof,
 } from './media/consent';
 import { ConsentStep } from './steps/ConsentStep';
@@ -283,45 +284,60 @@ function Flow({
   );
   const { step, lobbyToken, schedule, lobby, device } = state;
 
+  /** The last session this flow knew: its stores go when the candidate withdraws, also when they are not open any more. */
+  const sessionId = useRef<string | null>(null);
+
+  /** The session takes nothing more: no camera and no microphone, open or still asked for (B-20, B-22). */
+  const mediaEnds = useCallback(() => {
+    dropConsent();
+    setConsent(null);
+  }, []);
   const toReceipt = useCallback(
     (receipt: Receipt, refused = 0) => {
+      mediaEnds();
       void buffers?.wipe(); // W2-12
       dispatch({ type: 'receipt', receipt, refused });
     },
-    [buffers],
+    [buffers, mediaEnds],
   );
   const toSuspended = useCallback(
     (refused = 0) => {
+      mediaEnds();
       buffers?.close();
       dispatch({ type: 'suspended', refused });
     },
-    [buffers],
+    [buffers, mediaEnds],
   );
+  /** What this device holds of the withdrawn session goes, and nothing of anybody else's. An unknown one: the purge. */
+  const wipeWithdrawn = useCallback(async () => {
+    const id = sessionId.current;
+    await Promise.all([voices?.wipe(), id === null ? null : buffers?.wipeSession(id)]);
+    if (id !== null) await deps.deleteVoice(id);
+  }, [buffers, deps, voices]);
   /**
    * The candidate withdrew, here or on another page (B-27): every camera and microphone track stops, the consent proof is
    * worthless, and what this device holds of the session goes.
    */
   const toWithdrawn = useCallback(
     (pending: boolean) => {
-      dropConsent();
-      setConsent(null);
-      void buffers?.wipe();
-      void voices?.wipe();
+      mediaEnds();
+      void wipeWithdrawn();
       clearSession();
       dispatch({ type: 'withdrawn', pending });
     },
-    [buffers, voices],
+    [mediaEnds, wipeWithdrawn],
   );
   /** This page can go on with its session no more. */
   const sessionEnds = useCallback(
     (why: TestEnd, sessionToken: string, retry = false) => {
       if (why === 'withdrawn') return toWithdrawn(false);
+      mediaEnds();
       buffers?.close();
       voices?.close();
       if (why === 'invalid') clearSession(sessionToken);
       dispatch({ type: 'error', why, retry });
     },
-    [buffers, toWithdrawn, voices],
+    [buffers, mediaEnds, toWithdrawn, voices],
   );
   /** A refused lobby call: the app moves on and answers null, or the step shows the problem. */
   const refuse = useCallback(
@@ -343,9 +359,16 @@ function Flow({
     async (sessionToken: string, attached: Attached | null) => {
       if (api === null || buffers === null || voices === null) return;
       /** A v3 session's recordings that are still here go on being sent, in the test and after it (B-20, B-21). */
-      const sendVoice = (sessionId: string) =>
-        void voices.open({ sessionToken, sessionId, bufferKey: attached?.answer.bufferKey });
-      const buffer = (sessionId: string) => buffers.open(sessionToken, sessionId);
+      const sendVoice = (id: string) =>
+        void voices.open({
+          sessionToken,
+          sessionId: id,
+          bufferKey: attached?.answer.bufferKey,
+        });
+      const buffer = (id: string) => {
+        sessionId.current = id;
+        return buffers.open(sessionToken, id);
+      };
       const recover = (first: Attached | null) =>
         deps.recover({
           api,
@@ -371,6 +394,7 @@ function Flow({
       if (out.kind === 'live') {
         const { view, offsetMs, sentAtMono } = out;
         if (isV3(view)) sendVoice(view.sessionId);
+        if (view.accommodationFlags?.cameraOff === true) switchCameraOff();
         setConsent(proofFromSession(view));
         updateSession(sessionToken, view);
         return dispatch({
@@ -417,6 +441,7 @@ function Flow({
       if ('tail' in answer && answer.tail !== null) return enter(answer.tail.sessionToken, null);
       if ('state' in answer) {
         if (answer.state === 'withdrawn') return toWithdrawn(false);
+        sessionId.current = answer.sessionId;
         // Over for this device, without a token: what it still holds was never delivered, and the page says so (FX-6).
         // The buffer gets no session token either, since it asks for no key.
         const lost =
@@ -441,11 +466,20 @@ function Flow({
     [buffers, enter, hashOfLink, onDamagedNow, toReceipt, toSuspended, toWithdrawn, voices],
   );
 
+  /** The step on the screen, for an answer that comes when the candidate may have left the one it was asked from. */
+  const stepNow = useRef(step.name);
+  useEffect(() => {
+    stepNow.current = step.name;
+  }, [step.name]);
+  /** Whether an answer to this step still has a page to act on. */
+  const leftFor = (from: StepName) => !alive.current || stepNow.current !== from;
+
   /** "Start test", from the photo or the rules: the DO stamps the time, and its answer chooses the screen. */
   const startTest = useCallback(
     async (photo: PhotoChoice): Promise<Problem | null> => {
       askFullscreen(); // first, while the click still counts for the browser
       if (api === null || lobbyToken === null) return { why: 'generic' };
+      const from = stepNow.current;
       const sentAtMono = performance.now();
       const sentAt = Date.now();
       const res = await api.start(lobbyToken, {
@@ -459,7 +493,7 @@ function Flow({
         await onStarted(res.value, { sentAt, receivedAt, sentAtMono });
         return null;
       }
-      if (!alive.current) return null;
+      if (leftFor(from)) return null;
       if (res.code === 'closed') {
         dispatch({ type: 'unavailable', why: 'closed' });
         return null;
@@ -477,10 +511,12 @@ function Flow({
   const declare = useCallback(
     async (body: AccommodationsReq): Promise<Problem | null> => {
       if (api === null || lobbyToken === null) return { why: 'generic' };
+      const from = stepNow.current;
       const res = await api.accommodations(lobbyToken, body);
-      if (!alive.current) return null;
+      if (leftFor(from)) return null;
       if (res.ok) {
         const { extraTime, flags } = res.value;
+        if (flags.cameraOff) switchCameraOff(); // at once, before the next screen (B-7)
         dispatch({ type: 'declared', extraTime, flags });
         return flags.cameraOff && extraTime?.status !== 'pending' ? startTest(NO_PHOTO) : null;
       }
@@ -494,8 +530,9 @@ function Flow({
   /** The waiting candidate takes the automatic extra time instead (W0-12). */
   const takeAutomatic = useCallback(async (): Promise<Problem | null> => {
     if (api === null || lobbyToken === null) return { why: 'generic' };
+    const from = stepNow.current;
     const res = await api.extraTimeStartNow(lobbyToken);
-    if (!alive.current) return null;
+    if (leftFor(from)) return null;
     if (res.ok) {
       dispatch({ type: 'extraTime', extraTime: res.value.extraTime });
       return null;
@@ -538,6 +575,7 @@ function Flow({
       }
       if (stored !== null) {
         const { sessionToken } = stored;
+        sessionId.current = stored.view.sessionId;
         const res = await attachTimed(api, sessionToken);
         if (!alive.current) return;
         if (res.ok) return enter(sessionToken, res.value);
@@ -649,9 +687,12 @@ function Flow({
 
   /** Help and the withdrawal belong to the step they were opened on: the next step starts without them. */
   const where: StepName | 'practice' = state.practice ? 'practice' : step.name;
-  const [helpAt, setHelpAt] = useState<typeof where | null>(null);
-  const [withdrawAt, setWithdrawAt] = useState<typeof where | null>(null);
-  const helpOpen = helpAt === where;
+  const place = state.practice ? 'practice' : step;
+  const [shown, setShown] = useState({ place, help: false, dialog: false });
+  if (shown.place !== place) setShown({ place, help: false, dialog: false });
+  const helpOpen = shown.help && shown.place === place;
+  const showHelp = (help: boolean) => setShown((s) => ({ ...s, help }));
+  const showDialog = useCallback((dialog: boolean) => setShown((s) => ({ ...s, dialog })), []);
   /** The status page's own way to withdraw, once its login allows it; the portal token is inside (M2 R5-19). */
   const [viaStatus, setViaStatus] = useState<{ step: Step; send: SendWithdrawal } | null>(null);
   const onWithdrawal = useCallback(
@@ -669,7 +710,7 @@ function Flow({
   /** The status page with its code, there to withdraw. */
   const toWithdrawByCode =
     boot.linkToken === null ? null : () => dispatch({ type: 'status', withdraw: true });
-  const openDialog = useCallback(() => setWithdrawAt(where), [where]);
+  const openDialog = useCallback(() => showDialog(true), [showDialog]);
   const entry = ((): WithdrawEntry => {
     if (sendWithdrawal !== null) return { from: 'here', open: openDialog };
     if (path !== 'status') return null;
@@ -678,8 +719,12 @@ function Flow({
   /** One request, from the dialog only (B-27). */
   const withdraw = async (send: SendWithdrawal): Promise<WithdrawOutcome> => {
     const res = await send();
-    if (!alive.current) return { kind: 'done' };
     const outcome: WithdrawOutcome = res.ok ? { kind: 'done' } : withdrawOutcome(res);
+    if (!alive.current) {
+      // Another link has taken this page over: its candidate sees nothing of this, but what was kept of the session goes.
+      if (outcome.kind === 'done') await wipeWithdrawn();
+      return outcome;
+    }
     if (outcome.kind === 'done') toWithdrawn(res.ok && res.value.pending);
     return outcome;
   };
@@ -760,6 +805,7 @@ function Flow({
             onDone={(slotStartsAt) => dispatch({ type: 'rescheduled', slotStartsAt })}
             onBlocked={toBlocked}
             onUnavailable={toUnavailable}
+            onWithdrawn={() => toWithdrawn(false)}
           />
         );
       case 'otp':
@@ -773,10 +819,12 @@ function Flow({
             durationMinutes={step.durationMinutes}
             onVerified={({ lobbyToken: token, next, lobby: context }) => {
               setConsent(proofFromLobby(next));
+              if (!cameraAllowed(context ?? null)) switchCameraOff();
               dispatch({ type: 'lobby', lobbyToken: token, next, lobby: context });
             }}
             onBlocked={toBlocked}
             onUnavailable={toUnavailable}
+            onWithdrawn={() => toWithdrawn(false)}
             schedule={schedule}
             onManage={schedule === undefined || schedule.phase === 'closed' ? undefined : toManage}
             onLobbyClosed={retry}
@@ -884,7 +932,7 @@ function Flow({
   return (
     <Shell
       skip={where === 'test'}
-      onHelp={(open) => setHelpAt(open ? where : null)}
+      onHelp={showHelp}
       help={
         helpOpen ? (
           <Suspense fallback={<Loading />}>
@@ -892,7 +940,7 @@ function Flow({
               where={where}
               support={state.support}
               withdraw={entry}
-              onClose={() => setHelpAt(null)}
+              onClose={() => showHelp(false)}
             />
           </Suspense>
         ) : null
@@ -908,11 +956,11 @@ function Flow({
       ) : (
         body
       )}
-      {withdrawAt === where && sendWithdrawal !== null ? (
+      {shown.dialog && shown.place === place && sendWithdrawal !== null ? (
         <Suspense fallback={null}>
           <WithdrawDialog
             send={() => withdraw(sendWithdrawal)}
-            onClose={() => setWithdrawAt(null)}
+            onClose={() => showDialog(false)}
             onNewCode={toWithdrawByCode}
           />
         </Suspense>

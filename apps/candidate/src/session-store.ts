@@ -97,7 +97,14 @@ export const saveSession = (session: StoredSession): void => {
   try {
     // Its own five fields only: a caller's object may hold more (M3a: a buffer key never comes here, A-12).
     const { sessionToken, streamId, linkHash, lost } = session;
-    const view: AnyView = { ...session.view, answers: [] };
+    // Nor the candidate's notes, accommodation or contact (M3b B-10, W0-19): a reload reads them from the edge.
+    const view: AnyView = {
+      ...session.view,
+      answers: [],
+      scratch: undefined,
+      accommodationFlags: undefined,
+      support: undefined,
+    };
     const kept = JSON.stringify({ sessionToken, streamId, view, linkHash, lost });
     storage()?.setItem(SESSION_KEY, kept);
     markSeen();

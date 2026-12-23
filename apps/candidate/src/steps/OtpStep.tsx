@@ -21,6 +21,8 @@ interface Props {
   onVerified(login: OtpVerifyRes): void;
   onBlocked(): void;
   onUnavailable(why: UnavailableWhy): void;
+  /** A withdrawal stands (M3b W0-14): this link gives no lobby code any more. */
+  onWithdrawn(): void;
   /** M2: a drive invitation's schedule (phase `lobby_open`); absent for D1 rows and started ones. */
   schedule?: CandidateSchedule | undefined;
   /** M2: "Can’t make this time?"; absent when the entry is not offered. */
@@ -55,6 +57,10 @@ export function OtpStep(props: Props) {
     }
     if (f.code === 'not_eligible') {
       props.onBlocked();
+      return null;
+    }
+    if (f.code === 'withdrawn') {
+      props.onWithdrawn();
       return null;
     }
     if (f.code === 'lobby_closed' && props.onLobbyClosed !== undefined) {

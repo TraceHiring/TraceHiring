@@ -24,6 +24,8 @@ interface Props {
   onDone(slotStartsAt: string): void;
   onBlocked(): void;
   onUnavailable(why: UnavailableWhy): void;
+  /** A withdrawal stands (M3b W0-14): there is no test to move. */
+  onWithdrawn(): void;
 }
 
 const LINK_DEAD: Partial<Record<ApiFailure['code'], UnavailableWhy>> = {
@@ -67,6 +69,10 @@ export function RescheduleStep(props: Props) {
     }
     if (f.code === 'not_eligible') {
       props.onBlocked();
+      return null;
+    }
+    if (f.code === 'withdrawn') {
+      props.onWithdrawn();
       return null;
     }
     if (f.code === 'reschedule_used' || f.code === 'too_late_to_reschedule') {
