@@ -218,6 +218,11 @@ test('the whole way needs only a keyboard, and the focus is never lost, hidden o
     await expect(ui.option('The correct option')).toBeChecked();
     await keys.press('ArrowDown');
     await expect(ui.option('A wrong option')).toBeChecked();
+    await keys.backTo(en.button('finish'));
+    await keys.press('Enter');
+    await expect(page.getByRole('heading', { name: 'Finish this section?' })).toBeVisible();
+    await keys.toAndPress(en.button('finishNo'));
+    await expect(en.button('finish')).toBeVisible();
     await keys.toAndPress(en.button('next'));
 
     keys.at('written question');
@@ -305,7 +310,12 @@ test('the whole way needs only a keyboard, and the focus is never lost, hidden o
   await test.step('the submit and the receipt', async () => {
     keys.at('submit');
     await keys.toAndPress(en.button('submit'));
-    await expect(page.getByRole('heading', { name: 'Submit your test?' })).toBeVisible();
+    const question = page.getByRole('heading', { name: 'Submit your test?' });
+    await expect(question).toBeVisible();
+    await keys.toAndPress(en.button('keepWorking'));
+    await expect(question).toHaveCount(0);
+    await keys.toAndPress(en.button('submit'));
+    await expect(question).toBeVisible();
     await keys.toAndPress(en.button('submitYes'));
     keys.at('receipt');
     await expect(ui.heading('Your test is submitted')).toBeVisible({ timeout: 30_000 });

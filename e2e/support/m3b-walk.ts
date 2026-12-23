@@ -61,8 +61,10 @@ export const SAY = {
   stay: w('Go on like this', 'ऐसे ही जारी रखें'),
   finish: w('Finish this section', 'यह भाग समाप्त करें'),
   finishYes: w('Yes, finish this section', 'हाँ, यह भाग समाप्त करें'),
+  finishNo: w('Stay in this section', 'इसी भाग में रहें'),
   submit: w('Submit test', 'टेस्ट जमा करें'),
   submitYes: w('Yes, submit now', 'हाँ, अभी जमा करें'),
+  keepWorking: w('Keep working', 'टेस्ट जारी रखें'),
   status: w('Check your status or withdraw', 'अपनी स्थिति देखें या सहमति वापस लें'),
 } as const satisfies Record<string, Words>;
 
