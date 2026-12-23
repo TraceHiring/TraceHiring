@@ -1,7 +1,7 @@
 // The recordings that wait on this device (specs/m3b-candidate-experience.md B-21, §11): the second file that may use IndexedDB,
 // under the rules of buffer/store.ts. It keeps sealed pieces: whose they are, their place, a random IV and ciphertext. It
-// cannot open them and does not know what they hold. Beside them stand only times: when a recording was last added to, and
-// when the edge took its start.
+// cannot open them and does not know what they hold. Beside them stand only times (when a recording was last added to, and
+// when the edge took its start) and the sizes of the sealed pieces, so the cap is kept without reading one.
 //
 // `takes` has one row per recording, `pieces` one per piece, both under [session, position, attempt]. Every write is one
 // transaction over both, so two tabs take turns. No call throws or waits for ever: null means "not now".
@@ -36,6 +36,8 @@ interface TakeRow extends VoicePlace {
   touched: number;
   /** Date.now() when this device learned that the edge has the start; null before. */
   acknowledgedAt: number | null;
+  /** The sealed size of each piece that is here, by its number. */
+  sizes: Record<number, number>;
 }
 interface PieceRow extends SealedPiece {
   sessionId: string;
@@ -74,19 +76,11 @@ export interface VoiceStore {
 /** An array sorts after every number and string, so this is everything under a key that begins with these parts. */
 const under = (...parts: (string | number)[]) => IDBKeyRange.bound(parts, [...parts, []]);
 
-const usedBytes = (pieces: IDBObjectStore): Promise<number> =>
-  new Promise((resolve, reject) => {
-    let bytes = 0;
-    const request = pieces.openCursor();
-    request.onsuccess = () => {
-      const cursor = request.result;
-      if (cursor === null) return resolve(bytes);
-      const { iv, data } = cursor.value as PieceRow;
-      bytes += iv.byteLength + data.byteLength;
-      cursor.continue();
-    };
-    request.onerror = () => reject(new Error('idb_request'));
-  });
+/** What all recordings on this device take up, from their rows. */
+const usedBytes = async (takes: IDBObjectStore): Promise<number> => {
+  const rows = await result(takes.getAll() as IDBRequest<TakeRow[]>);
+  return rows.flatMap((row) => Object.values(row.sizes)).reduce((sum, size) => sum + size, 0);
+};
 
 export const createVoiceStore = (): VoiceStore => {
   const { state, run, close } = createConnection(VOICE_STORE_NAME, [TAKES, PIECES], (db) => {
@@ -101,11 +95,14 @@ export const createVoiceStore = (): VoiceStore => {
       run<'stored' | 'full'>('readwrite', async (takes, pieces) => {
         const { sectionId, position, attempt } = place;
         const before = await rowOf(takes, sessionId, place);
-        if ((await usedBytes(pieces)) + iv.byteLength + data.byteLength > cap) return 'full';
+        const size = iv.byteLength + data.byteLength;
+        const others = (await usedBytes(takes)) - (before?.sizes[chunk] ?? 0);
+        if (others + size > cap) return 'full';
         const take: TakeRow = {
           ...{ sessionId, sectionId, position, attempt },
           touched: Date.now(),
           acknowledgedAt: before?.acknowledgedAt ?? null,
+          sizes: { ...before?.sizes, [chunk]: size },
         };
         const row: PieceRow = { sessionId, position, attempt, chunk, iv, data };
         takes.put(take);
@@ -143,12 +140,19 @@ export const createVoiceStore = (): VoiceStore => {
         return { piece: row === undefined ? null : { iv: row.iv, data: row.data } };
       }),
 
-    drop: (sessionId, { position, attempt }, chunk) =>
+    drop: (sessionId, place, chunk) =>
       run<true>('readwrite', async (takes, pieces) => {
-        if (chunk !== undefined) pieces.delete([sessionId, position, attempt, chunk]);
-        else {
+        const { position, attempt } = place;
+        if (chunk === undefined) {
           takes.delete([sessionId, position, attempt]);
           pieces.delete(under(sessionId, position, attempt));
+          return true;
+        }
+        pieces.delete([sessionId, position, attempt, chunk]);
+        const row = await rowOf(takes, sessionId, place);
+        if (row !== undefined) {
+          const left = Object.entries(row.sizes).filter(([k]) => Number(k) !== chunk);
+          takes.put({ ...row, sizes: Object.fromEntries(left) });
         }
         return true;
       }),

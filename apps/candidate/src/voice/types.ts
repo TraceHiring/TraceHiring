@@ -61,6 +61,11 @@ export interface VoiceTakes {
   known(attempts: readonly VoiceView[]): void;
   /** The edge refused the manifest of this recording: it can never be complete. */
   refused(position: number, attempt: number): void;
+  /**
+   * The edge did not take the `voice.start` of this device's recording there: what it lists at that place is another one.
+   * Nothing of this one leaves the device any more, whenever this is told (rule 8). One begun there later is a new one.
+   */
+  startRefused(position: number, attempt: number): void;
   /** The candidate took the retake of this question (W1-20): what an acknowledged manifest does not name goes. */
   retaken(position: number): void;
   /** Answers the same object until something changes. */

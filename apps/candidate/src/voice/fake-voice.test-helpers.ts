@@ -23,6 +23,7 @@ export const fakeOpenVoice =
         sink: () => createMemorySink(),
         known: () => undefined,
         refused: () => undefined,
+        startRefused: () => undefined,
         retaken: () => undefined,
         take: () => ({ state: 'none', sent: 0, total: 0 }),
         onTake: () => () => undefined,
@@ -88,6 +89,7 @@ export const fakeTakes = () => {
       told.push(`refused ${nameOf(position, attempt)}`);
       set(nameOf(position, attempt), 'lost');
     },
+    startRefused: (position, attempt) => void told.push(`not begun ${nameOf(position, attempt)}`),
     retaken: (position) => void told.push(`retaken ${position}`),
     take: (position, attempt) => states.get(nameOf(position, attempt)) ?? NO_TAKE,
     onTake(listener) {

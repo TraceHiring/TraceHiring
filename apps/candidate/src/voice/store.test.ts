@@ -60,17 +60,17 @@ const keep = async (
   );
 
 describe('what is stored', () => {
-  it('without the key there is no sound, no type and no field but ids, places and times', async () => {
+  it('without the key there is no sound, no type and no field but ids, places, times and sizes', async () => {
     const key = await newKey();
     await keep(key, 0);
     await store().acknowledge(SESSION, place());
     const rows = await raw();
     expect(rows.map((row) => Object.keys(row).sort())).toEqual([
-      ['acknowledgedAt', 'attempt', 'position', 'sectionId', 'sessionId', 'touched'],
+      ['acknowledgedAt', 'attempt', 'position', 'sectionId', 'sessionId', 'sizes', 'touched'],
       ['attempt', 'chunk', 'data', 'iv', 'position', 'sessionId'],
     ]);
     const readable = rows
-      .flatMap((row) => Object.values(row))
+      .flatMap((row) => Object.values<unknown>({ ...row, sizes: JSON.stringify(row['sizes']) }))
       .map((v) =>
         v instanceof ArrayBuffer || ArrayBuffer.isView(v)
           ? new TextDecoder('latin1').decode(v as ArrayBuffer)
@@ -101,6 +101,21 @@ describe('what is stored', () => {
       openPiece(key, SESSION, place(), 4, { ...piece, data: piece.data.slice(1) }),
     ];
     for (const attempt of wrong) expect(await attempt).toBeNull();
+  });
+});
+
+describe('the IV', () => {
+  const ivOf = (piece: { iv: Uint8Array }) => [...piece.iv].join();
+  it('is new for every seal: not shared by two pieces, nor by the same piece sealed twice', async () => {
+    const key = await newKey();
+    const seal = (chunk: number) =>
+      sealPiece(key, SESSION, place(), chunk, { mime: MIME, bytes: bytes() });
+    const sealed = [await seal(0), await seal(1), await seal(0), await seal(0)];
+    expect(new Set(sealed.map(ivOf)).size).toBe(4);
+    expect(sealed.every(({ iv }) => iv.length === 12 && iv.some((b) => b !== 0))).toBe(true);
+    // The same sound at the same place is another ciphertext.
+    const [first, , again] = sealed.map(({ data }) => [...new Uint8Array(data)].join());
+    expect(first).not.toBe(again);
   });
 });
 
@@ -149,6 +164,50 @@ describe('the limits', () => {
     expect(await keep(key, 0, place(), SESSION, 2 * size - 1)).toBe('full');
     expect(await store().list(SESSION)).toEqual([]);
     expect(await keep(key, 0, place(), SESSION, 2 * size)).toBe('stored');
+  });
+
+  it('counts what is there now: a piece that went makes room, one stored twice counts once', async () => {
+    const key = await newKey();
+    const size = 12 + 1 + MIME.length + bytes().length + 16;
+    const put = (chunk: number, at = place()) => keep(key, chunk, at, SESSION, 2 * size);
+    expect([await put(0), await put(0), await put(1), await put(2)]).toEqual([
+      ...['stored', 'stored', 'stored', 'full'],
+    ]);
+    await store().drop(SESSION, place(), 0);
+    expect([await put(2), await put(3)]).toEqual(['stored', 'full']);
+    await store().drop(SESSION, place());
+    expect([await put(0, place(4)), await put(1, place(4))]).toEqual(['stored', 'stored']);
+  });
+
+  it('the sum is known without reading a stored piece', async () => {
+    const key = await newKey();
+    await keep(key, 0);
+    const read: string[] = [];
+    for (const name of ['get', 'getAll', 'openCursor'] as const) {
+      const real = IDBObjectStore.prototype[name] as (...args: unknown[]) => IDBRequest;
+      vi.spyOn(IDBObjectStore.prototype, name).mockImplementation(function (
+        this: IDBObjectStore,
+        ...args: unknown[]
+      ) {
+        read.push(this.name);
+        return real.apply(this, args) as never;
+      });
+    }
+    await keep(key, 1);
+    expect(read).not.toContain('pieces');
+    expect(read).toContain('takes');
+  });
+
+  it('after 6 h the sweep takes the pieces and not only their rows; a newer session stays', async () => {
+    const key = await newKey();
+    const now = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(now - 7 * 3_600_000);
+    for (const chunk of [0, 1]) await keep(key, chunk);
+    vi.spyOn(Date, 'now').mockReturnValue(now);
+    await keep(key, 0, place(), OTHER);
+    expect(await raw()).toHaveLength(5);
+    await store().sweep(6 * 3_600_000, 60_000);
+    expect((await raw()).map((row) => row['sessionId'])).toEqual([OTHER, OTHER]);
   });
 
   it('a browser that refuses storage has nothing, and no call throws', async () => {

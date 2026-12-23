@@ -1,29 +1,31 @@
 // The recordings of one session on this device (specs/m3b-candidate-experience.md B-19 to B-21): the session's key, the way from
 // the recorder to the events of the test, and the uploader. It goes on sending what is stored as soon as it is open, also
 // with a settle or tail grant and after a reload. No method throws.
-import { isOffline } from '../api';
 import { retryAfterMs } from '../buffer/retry-after';
 import { importKey, newRawKey } from '../buffer/seal';
 import type { VoiceSink, VoiceTake } from './sink';
 import type { OpenVoice, OpenVoiceDeps, SinkOptions } from './types';
-import { createUploader, type Uploader } from './uploader';
+import { createUploader, meaningOf, type Uploader } from './uploader';
 
 const KEY_BACKOFF_MS = [1_000, 2_000, 4_000, 8_000, 10_000];
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/** The key of the answer that opened the session, else the one the edge keeps (M3a A-12: the first one posted counts). */
+/**
+ * The key of the answer that opened the session, else the one the edge keeps (M3a A-12: the first one posted counts), or why
+ * there is none. Null: this page asks no more, or cannot use what it got.
+ */
 const keyOf = async (
   { api, sessionToken, bufferKey }: OpenVoiceDeps,
   mayRun: () => boolean,
-): Promise<CryptoKey | null> => {
+): Promise<CryptoKey | 'token' | 'final' | null> => {
   if (bufferKey !== undefined) return importKey(bufferKey);
   for (let failures = 0; mayRun(); failures += 1) {
     const res = await api.bufferKey(sessionToken, { key: newRawKey() });
     if (res.ok) return importKey(res.value.key);
+    const meaning = meaningOf(res);
+    if (meaning !== 'later') return meaning;
     if (res.status === 429) await wait(retryAfterMs(res.retryAfterSeconds));
-    else if (isOffline(res))
-      await wait(KEY_BACKOFF_MS[Math.min(failures, KEY_BACKOFF_MS.length - 1)] ?? 10_000);
-    else return null; // the session is over: its recordings can be opened no more
+    else await wait(KEY_BACKOFF_MS[Math.min(failures, KEY_BACKOFF_MS.length - 1)] ?? 10_000);
   }
   return null;
 };
@@ -90,7 +92,9 @@ export const openVoice: OpenVoice = async (deps) => {
   const uploader = createUploader(deps);
   let open = true;
   void keyOf(deps, () => open).then((key) => {
-    if (key !== null && open) uploader.useKey(key);
+    if (key === null || !open) return;
+    if (typeof key === 'string') uploader.noKey(key);
+    else uploader.useKey(key);
   });
   return {
     sessionId: deps.sessionId,
@@ -98,6 +102,7 @@ export const openVoice: OpenVoice = async (deps) => {
       sink: (options) => createSink(uploader, options),
       known: uploader.known,
       refused: uploader.refused,
+      startRefused: uploader.startRefused,
       retaken: uploader.retaken,
       take: uploader.take,
       onTake: uploader.subscribe,

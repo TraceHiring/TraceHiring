@@ -4,7 +4,7 @@
 // piece is sent again, and the edge takes it once. One request at a time. Nothing here throws, and nothing here is logged.
 import type { VoiceView } from '@trace/shared/contracts/candidate';
 import type { VoiceMime } from '@trace/shared/voice-policy';
-import type { ApiFailure } from '../api';
+import { isOffline, type ApiFailure } from '../api';
 import { retryAfterMs } from '../buffer/retry-after';
 import { openPiece, sealPiece } from './seal';
 import { createVoiceStore, type VoicePlace } from './store';
@@ -18,6 +18,15 @@ const hex = (bytes: ArrayBuffer): string =>
   Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, '0')).join('');
 const sha256 = async (bytes: Uint8Array): Promise<string> =>
   hex(await crypto.subtle.digest('SHA-256', bytes as BufferSource));
+
+/**
+ * What a refusal means for whatever was asked. `later`: nobody has decided anything, or it was too often. `token`: this page's token
+ * is no good, and a new login may do it. `final`: the edge will never do it.
+ */
+export const meaningOf = (res: ApiFailure): 'later' | 'token' | 'final' => {
+  if (isOffline(res) || res.status === 429 || res.status >= 500) return 'later';
+  return res.status === 401 || res.status === 403 ? 'token' : 'final';
+};
 
 /** A piece that the edge does not have yet. */
 interface Piece {
@@ -56,6 +65,8 @@ const nameOf = (position: number, attempt: number) => `${position}:${attempt}`;
 export interface Uploader {
   /** From now on pieces can be sealed; those of an earlier page can be read and sent. */
   useKey(key: CryptoKey): void;
+  /** There will be no key. `final`: the edge has deleted it with the session's end, so nothing stored opens any more. */
+  noKey(why: 'token' | 'final'): void;
   begin(place: VoicePlace): void;
   /** Takes over the next piece. Resolves with its hash and size, or null when it could not be read. */
   add(
@@ -70,6 +81,7 @@ export interface Uploader {
   drop(place: VoicePlace): void;
   known(attempts: readonly VoiceView[]): void;
   refused(position: number, attempt: number): void;
+  startRefused(position: number, attempt: number): void;
   retaken(position: number): void;
   take(position: number, attempt: number): VoiceTakeState;
   upload(): VoiceUpload;
@@ -92,6 +104,8 @@ export const createUploader = ({
   /** The token is no good any more: a new login may send the rest. */
   let refusedToken = false;
   let latest: readonly VoiceView[] = [];
+  /** Places whose recording here the edge never began, also of recordings that are not read from the store yet. */
+  const notBegun = new Set<string>();
   let upload: VoiceUpload = NOTHING;
 
   // ---- what the screens see ----------------------------------------------------------------------------------------
@@ -206,12 +220,6 @@ export const createUploader = ({
       case 'withdrawn':
         void wipe();
         return true;
-      case 'upload_closed':
-      case 'suspended':
-      case 'closed':
-      case 'bad_media':
-        giveUp(t, true);
-        return true;
       // The edge holds another sound under this number, or this one does not fit: the others may still count.
       case 'conflict':
       case 'too_large':
@@ -219,16 +227,15 @@ export const createUploader = ({
         t.lost = true;
         forget(t, [chunk]);
         return true;
-      case 'superseded':
-      case 'token_invalid':
-      case 'token_expired':
-        refusedToken = true;
-        return true;
       default:
-        if (res.status === 429) later(retryAfterMs(res.retryAfterSeconds));
-        else backOff();
-        return false;
+        break;
     }
+    const meaning = meaningOf(res);
+    if (meaning === 'token') refusedToken = true;
+    else if (meaning === 'final') giveUp(t, true);
+    else if (res.status === 429) later(retryAfterMs(res.retryAfterSeconds));
+    else backOff();
+    return meaning !== 'later';
   };
 
   const pump = async (): Promise<void> => {
@@ -300,6 +307,10 @@ export const createUploader = ({
 
   /** What the edge said last, on what is known here. */
   const apply = () => {
+    for (const name of notBegun) {
+      const t = takes.get(name);
+      if (t !== undefined && !t.over) giveUp(t, true);
+    }
     for (const { position, attempt, state } of latest) {
       const older = attempt === 2 ? takes.get(nameOf(position, 1)) : undefined;
       if (older !== undefined) older.replaced = true;
@@ -329,7 +340,7 @@ export const createUploader = ({
     store.close();
   };
 
-  void load();
+  const loaded = load();
 
   return {
     useKey(given) {
@@ -338,7 +349,22 @@ export const createUploader = ({
         for (const [chunk, piece] of t.pieces) void keep(t, chunk, piece);
       void pump();
     },
+    noKey(why) {
+      if (why === 'token') refusedToken = true;
+      else
+        void loaded.then(() => {
+          if (closed) return;
+          for (const t of takes.values()) {
+            const pieces = [...t.pieces.values()];
+            if (pieces.length > 0 && pieces.every((p) => p.sound === null)) giveUp(t, true);
+          }
+          void queue(() => store.wipe(sessionId));
+          changed();
+        });
+      changed();
+    },
     begin(place) {
+      notBegun.delete(nameOf(place.position, place.attempt));
       // What an earlier page recorded here never counted: the edge has no start of it.
       void queue(() => store.drop(sessionId, place));
       takes.set(nameOf(place.position, place.attempt), {
@@ -399,6 +425,10 @@ export const createUploader = ({
       if (t === undefined) return;
       t.lost = true;
       changed();
+    },
+    startRefused(position, attempt) {
+      notBegun.add(nameOf(position, attempt));
+      if (!closed) apply();
     },
     retaken(position) {
       const t = takes.get(nameOf(position, 1));

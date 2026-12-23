@@ -101,6 +101,11 @@ const until = async (check: () => boolean | Promise<boolean>, what: string) => {
 const quiet = async () => {
   for (let k = 0; k < 40; k += 1) await new Promise<void>((resolve) => setImmediate(resolve));
 };
+/** Long enough for what must not happen: encryption and a store that is opened again take real time. */
+const settled = async () => {
+  await new Promise<void>((resolve) => setTimeout(resolve, 60));
+  await quiet();
+};
 const stored = (...rows: unknown[]) =>
   until(
     async () => JSON.stringify(await onDevice()) === JSON.stringify(rows),
@@ -320,6 +325,25 @@ describe('the next page (E7)', () => {
     expect(places()).toEqual(['3/1/0']);
   });
 
+  it.each(['close', 'wipe'] as const)(
+    '%s while a stored piece is being read: it does not leave the device',
+    async (how) => {
+      await died(true);
+      const decrypt = crypto.subtle.decrypt.bind(crypto.subtle);
+      const next: { voice?: SessionVoice } = {};
+      const opened = vi
+        .spyOn(crypto.subtle, 'decrypt')
+        .mockImplementation(async (...args: Parameters<SubtleCrypto['decrypt']>) => {
+          void next.voice?.[how]();
+          return decrypt(...args);
+        });
+      next.voice = (await page()).voice;
+      await until(() => opened.mock.calls.length > 0, 'a read');
+      await settled();
+      expect(sent).toEqual([]);
+    },
+  );
+
   it('records the question again when its start never arrived: nothing of the old recording is mixed in', async () => {
     await died(false);
     const { takes } = await page();
@@ -390,6 +414,52 @@ describe('a refusal', () => {
     },
   );
 
+  it.each([
+    ['invalid_link', 404],
+    ['link_expired', 410],
+    ['out_of_order', 409],
+  ] as const)(
+    '%s: any other refusal with a name is final too, and is not asked again (SEC-4)',
+    async (code, status) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const { voice, takes } = await refusedWith(code, status);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await quiet();
+      expect(places()).toEqual(['3/1/0']);
+      expect(takes.take(3, 1).state).toBe('lost');
+      expect(voice.upload()).toEqual({ kind: 'incomplete' });
+      await stored();
+    },
+  );
+
+  it.each([
+    ['token_invalid', 401],
+    ['not_eligible', 403],
+    ['step_required', 403],
+  ] as const)(
+    '%s: the token is no good here: nothing more is asked, and the store stays',
+    async (code, status) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      await refusedWith(code, status);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await quiet();
+      expect(places()).toEqual(['3/1/0']);
+      await stored(['3/1', true, 0, 1]);
+    },
+  );
+
+  it.each([
+    ['unavailable', 503],
+    ['unexpected', 502],
+    ['unexpected', 200],
+  ] as const)('%s (%i): nobody has decided anything: asked again', async (code, status) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await refusedWith(code, status);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await until(() => sent.length === 2, 'the second try');
+    expect(places()).toEqual(['3/1/0', '3/1/0']);
+  });
+
   it('withdrawn: everything of the session goes (B-27)', async () => {
     const { voice } = await refusedWith('withdrawn', 409);
     expect(places()).toEqual(['3/1/0']);
@@ -455,6 +525,129 @@ describe('what the edge says', () => {
       await stored();
       expect(voice.upload()).toEqual({ kind });
     }
+  });
+});
+
+describe('the session is settled, and its key is gone (SEC-2)', () => {
+  /** A page that stored `chunks` pieces and died. */
+  const left = async (acknowledged = true) => {
+    answer = () => OFFLINE;
+    const { voice, takes } = await page();
+    const sink = sinkOf(takes);
+    begin(sink);
+    say(sink, 'one', 'two');
+    if (acknowledged) takes.known([view('open')]);
+    await stored(['3/1', acknowledged, 0, 1]);
+    voice.close();
+    sent = [];
+    answer = () => null;
+  };
+
+  it.each([
+    [true, 'closed', 410],
+    [false, 'closed', 410],
+    [true, 'suspended', 409],
+  ] as const)(
+    'what nobody can open any more is given up and goes (acknowledged: %s, %s)',
+    async (acknowledged, code, status) => {
+      await left(acknowledged);
+      bufferKey.mockResolvedValueOnce(failure(code, status));
+      const { voice } = await page({ bufferKey: undefined });
+      await until(() => voice.upload().kind === 'incomplete', 'incomplete');
+      await stored();
+      expect(sent).toEqual([]);
+    },
+  );
+
+  it('also what a store that does not answer kept from this page', async () => {
+    await left();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const broken = vi.spyOn(IDBObjectStore.prototype, 'getAllKeys').mockImplementation(() => {
+      throw new DOMException('', 'UnknownError');
+    });
+    bufferKey.mockResolvedValueOnce(failure('closed', 410));
+    await page({ bufferKey: undefined });
+    for (const ms of [250, 1_000, 2_000, 4_000]) {
+      await quiet();
+      await vi.advanceTimersByTimeAsync(ms);
+    }
+    vi.useRealTimers();
+    await settled();
+    broken.mockRestore();
+    expect(await onDevice()).toEqual([]);
+  });
+
+  it('nothing was here: nothing was lost', async () => {
+    bufferKey.mockResolvedValueOnce(failure('closed', 410));
+    const { voice } = await page({ bufferKey: undefined });
+    await quiet();
+    expect(voice.upload()).toEqual({ kind: 'none' });
+  });
+
+  it('what this page has in memory still goes', async () => {
+    bufferKey.mockResolvedValueOnce(failure('closed', 410));
+    const { takes } = await page({ bufferKey: undefined });
+    const sink = sinkOf(takes);
+    begin(sink);
+    say(sink, 'one');
+    await quiet();
+    takes.known([view('open')]);
+    await until(() => sent.length === 1, 'the piece');
+    expect(takes.take(3, 1)).toMatchObject({ sent: 1 });
+  });
+
+  it('a token that is no good says nothing about the key: the next login finds the recording', async () => {
+    await left();
+    bufferKey.mockResolvedValueOnce(failure('superseded', 401));
+    const { voice } = await page({ bufferKey: undefined });
+    await until(() => voice.upload().kind === 'incomplete', 'not on its way');
+    await quiet();
+    await stored(['3/1', true, 0, 1]);
+  });
+});
+
+describe('a start that the edge refused (SEC-3; rule 8)', () => {
+  const left = async () => {
+    const { voice, takes } = await page();
+    const sink = sinkOf(takes);
+    begin(sink);
+    say(sink, 'one', 'two');
+    await stored(['3/1', false, 0, 1]);
+    voice.close();
+  };
+
+  it('told before the store was read and before a list names its place: nothing leaves, and it goes', async () => {
+    await left();
+    const { voice, takes } = await page();
+    takes.startRefused(3, 1);
+    takes.known([view('open')]); // the recording that another device began there
+    await stored();
+    await quiet();
+    expect(sent).toEqual([]);
+    expect(voice.upload()).toEqual({ kind: 'incomplete' });
+  });
+
+  it('told after the store was read: the same', async () => {
+    await left();
+    const { takes } = await page();
+    await until(() => takes.take(3, 1).total === 2, 'loaded');
+    takes.startRefused(3, 1);
+    takes.known([view('open')]);
+    await stored();
+    await quiet();
+    expect(sent).toEqual([]);
+  });
+
+  it('says nothing about another place, nor about a recording that is begun there afterwards', async () => {
+    const { takes } = await page();
+    takes.startRefused(3, 2);
+    takes.startRefused(3, 1);
+    const sink = sinkOf(takes);
+    begin(sink);
+    say(sink, 'new');
+    takes.known([view('open')]);
+    await until(() => sent.length === 1, 'the piece');
+    expect(takes.take(3, 1)).toMatchObject({ sent: 1 });
   });
 });
 
@@ -535,6 +728,83 @@ describe('the end of it', () => {
     expect(sent).toEqual([]);
     expect(await onDevice()).toEqual([['3/1', false, 0]]);
   });
+
+  it('close: a piece that comes afterwards is not taken over', async () => {
+    const { voice, takes } = await page();
+    const sink = sinkOf(takes);
+    begin(sink);
+    say(sink, 'one');
+    await stored(['3/1', false, 0]);
+    voice.close();
+    sink.chunk(1, new Blob(['two']));
+    await quiet();
+    expect(await onDevice()).toEqual([['3/1', false, 0]]);
+    expect(takes.take(3, 1).total).toBe(1);
+  });
+
+  it('close: the key is asked for no more', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    bufferKey.mockResolvedValueOnce(OFFLINE).mockResolvedValueOnce(OFFLINE);
+    const { voice } = await page({ bufferKey: undefined });
+    await quiet();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(bufferKey).toHaveBeenCalledTimes(2);
+    voice.close();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(bufferKey).toHaveBeenCalledTimes(2);
+  });
+
+  it('close: a key that arrives afterwards is not used', async () => {
+    let give: () => void = () => undefined;
+    bufferKey.mockImplementationOnce(
+      () => new Promise((resolve) => (give = () => resolve({ ok: true, value: { key } }))),
+    );
+    const { voice, takes } = await page({ bufferKey: undefined });
+    const sink = sinkOf(takes);
+    begin(sink);
+    say(sink, 'one');
+    await quiet();
+    voice.close();
+    give();
+    await settled();
+    expect(await onDevice()).toEqual([]);
+  });
+
+  it('a piece given up while its request was under way: its answer changes nothing', async () => {
+    let arrive: () => void = () => undefined;
+    answer = () => new Promise((resolve) => (arrive = () => resolve(null)));
+    const { voice, takes } = await page();
+    const sink = sinkOf(takes);
+    begin(sink);
+    say(sink, 'one', 'two');
+    takes.known([view('open')]);
+    await until(() => sent.length === 1, 'a request');
+    takes.known([view('incomplete')]);
+    arrive();
+    await quiet();
+    expect(takes.take(3, 1)).toEqual({ state: 'lost', sent: 0, total: 2 });
+    expect(voice.upload()).toEqual({ kind: 'incomplete' });
+    expect(places()).toEqual(['3/1/0']);
+  });
+
+  it.each(['before', 'after'] as const)(
+    'the last piece arrives %s the end of the recording: its row goes too',
+    async (when) => {
+      const { takes } = await page();
+      const sink = sinkOf(takes);
+      begin(sink);
+      say(sink, 'one');
+      await stored(['3/1', false, 0]);
+      if (when === 'after') await sink.finish(RESULT);
+      takes.known([view('open')]);
+      await until(() => takes.take(3, 1).sent === 1, 'arrived');
+      if (when === 'before') {
+        await stored(['3/1', true]);
+        await sink.finish(RESULT);
+      }
+      await stored();
+    },
+  );
 
   it('`upload` answers the same object until something changes', async () => {
     const { voice, takes } = await page();
