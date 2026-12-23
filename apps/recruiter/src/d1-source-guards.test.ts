@@ -130,6 +130,9 @@ describe('api paths (AT-D13)', () => {
     const verbs = /reject|decision|decide|confirm|overturn|appeal|notice|shortlist/i;
     for (const [file, text] of sources) {
       for (const m of text.matchAll(/path:\s*[`'"]([^`'"]*)[`'"]/g)) {
+        // The one exception, exactly: the screen route of the candidate notice's settings (M3b B-31). It is no api
+        // path and no adverse-action notice.
+        if (file === './routes.tsx' && m[1] === 'settings/notice') continue;
         expect(m[1] ?? '', file).not.toMatch(verbs);
       }
     }

@@ -66,6 +66,8 @@ export function Step({ n, children }: { n: 2 | 3 | 4; children: ReactNode }) {
 export interface EditorMessage {
   kind: 'ok' | 'error';
   text: string;
+  /** The api's failure code, for the refusal that another screen can fix. */
+  code?: string;
 }
 
 export function MessageLine({ message }: { message: EditorMessage | null }) {
@@ -76,6 +78,13 @@ export function MessageLine({ message }: { message: EditorMessage | null }) {
       className={message.kind === 'error' ? ui.alert : ui.note}
     >
       {message.text}
+      {/* M3b B-31: publishing needs a grievance contact, which is set on the notice settings screen. */}
+      {message.code === 'notice_contact_missing' && (
+        <>
+          {' '}
+          <Link to="/settings/notice">Open Candidate notice and support</Link>
+        </>
+      )}
     </p>
   );
 }
@@ -393,7 +402,7 @@ export function V2EditorBody({
     setBusy(false);
     setDialog(false);
     if (result.ok) onReload();
-    else setMessage({ kind: 'error', text: errorText(result.code) });
+    else setMessage({ kind: 'error', text: errorText(result.code), code: result.code });
   };
   const settingsSaved = async (saved: IntegritySettingsView) => {
     const next = setPasteWritten(latest.current, saved.values.paste_written);

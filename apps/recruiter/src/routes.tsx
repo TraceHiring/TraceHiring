@@ -20,6 +20,7 @@ import { ReportRoute } from './reports/ReportPage';
 import { ResultsRoute } from './review/ResultsPage';
 import { ReviewQueueRoute } from './review/ReviewQueuePage';
 import { IntegrityLocksRoute } from './settings/IntegrityLocksRoute';
+import { NoticeSettingsRoute } from './settings/notice/NoticeSettingsPage';
 import { MembersRoute } from './settings/MembersRoute';
 import { NO_ACCESS_TEXT, canReadBank, isAdmin, isStaff } from './shell/nav';
 import { SignedInGate } from './shell/SignedIn';
@@ -86,6 +87,7 @@ export function buildRoutes(demo: DemoExtras | null): RouteObject[] {
             { path: 'drives/:driveId/upload', element: gated(isStaff, <DriveUploadRoute />) },
             // M3b (specs/m3b-candidate-experience.md §3.5, B-31): extra-time requests, staff only.
             { path: 'accommodations', element: gated(isStaff, <AccommodationsRoute />) },
+            { path: 'settings/notice', element: gated(isStaff, <NoticeSettingsRoute />) },
             ...(demo === null ? [] : [demo.route]),
           ],
         },

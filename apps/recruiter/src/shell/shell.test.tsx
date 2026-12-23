@@ -36,6 +36,7 @@ describe('navFor', () => {
         'Item bank',
         'Item approvals',
         'Library',
+        'Candidate notice and support',
         'Demo outbox',
       ]);
     expect(labels(['admin'])).toEqual([
@@ -45,6 +46,7 @@ describe('navFor', () => {
       'Item bank',
       'Item approvals',
       'Library',
+      'Candidate notice and support',
       'Integrity settings',
       'Members',
       'Demo outbox',
@@ -56,6 +58,7 @@ describe('navFor', () => {
       'Item bank',
       'Item approvals',
       'Library',
+      'Candidate notice and support',
     ]);
   });
 

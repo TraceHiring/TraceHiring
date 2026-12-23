@@ -4,6 +4,11 @@ import { IntegrityLockListResponse, MemberInviteView } from '@trace/shared/contr
 import type { ReactNode } from 'react';
 import { IntegrityLocksView } from './IntegrityLocksRoute';
 import { MembersView } from './MembersRoute';
+import {
+  MISSING_CONTACT_TEXT,
+  PoliciesFormView,
+  PoliciesReadView,
+} from './notice/NoticeSettingsPage';
 
 const ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const AT = '2026-10-23T10:00:00.000Z';
@@ -90,6 +95,37 @@ export function m1Screens(): Record<string, ReactNode> {
       />
     ),
     members: <MembersView {...members} callerIsOwner={false} />,
+    'notice-settings': (
+      <>
+        <h2>Candidate notice and support</h2>
+        <p>{MISSING_CONTACT_TEXT}</p>
+        <PoliciesFormView
+          fields={{
+            extraTimeAutoMaxPct: '25',
+            fiduciaryName: 'Synthetic Staffing',
+            grievanceContact: '',
+            supportEmail: 'help@example.test',
+            supportWhatsapp: '',
+          }}
+          errors={{ grievanceContact: 'Give one email address, such as name@example.com.' }}
+          busy={false}
+          onField={noop}
+          onSave={noop}
+        />
+      </>
+    ),
+    'notice-settings-read': (
+      <PoliciesReadView
+        policies={{
+          extraTimeAutoMaxPct: 25,
+          fiduciaryName: 'Synthetic Staffing',
+          grievanceContact: null,
+          supportEmail: null,
+          supportWhatsapp: null,
+          version: 1,
+        }}
+      />
+    ),
     'members-owner': <MembersView {...members} callerIsOwner />,
   };
 }

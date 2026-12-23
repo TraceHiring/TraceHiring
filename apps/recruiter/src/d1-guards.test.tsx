@@ -5,6 +5,7 @@
 // route cannot appear without this file being updated.
 import type { ResultsListResponse } from '@trace/shared/contracts/d1';
 import { AccommodationsRoute, CONFLICT_TEXT } from './accommodations/RequestsPage';
+import { m1Screens as settingsScreens } from './settings/m1-screens.test-helpers';
 import { m1Screens as extraTimeScreens } from './accommodations/m1-screens.test-helpers';
 import type { TestDraftView } from '@trace/shared/contracts/m1';
 import { renderToString } from 'react-dom/server';
@@ -69,6 +70,11 @@ const EXPORT = /\bexport\w*|\bdownload\w*|\.csv\b|\.pdf\b/i;
 /** Every band label (Clear, Review suggested, Strong concern, Insufficient evidence) and the word "band". */
 const BAND_WORDS = new RegExp(`\\b(?:${Object.values(BAND_LABEL).join('|')})\\b|\\bband\\b`, 'i');
 
+/**
+ * M3b B-31 names one screen with a word these lists refuse in the sense of an adverse-action notice. Exactly that title
+ * is taken out before the check; every other use of the word is still caught.
+ */
+const POLICY_SCREEN_TITLE = /\bCandidate notice and support\b/g;
 /** The text of every control and label: buttons, links, form labels, headings, table heads, summaries. */
 function controlsAndLabels(html: string): string[] {
   const out: string[] = [];
@@ -397,6 +403,8 @@ async function screens(): Promise<Record<string, string>> {
     ),
     results: wrap(<ResultsView data={RESULTS} />),
     'extra-time-page': wrap(<AccommodationsRoute />),
+    'notice-settings-form': wrap(settingsScreens()['notice-settings']),
+    'notice-settings-read': wrap(settingsScreens()['notice-settings-read']),
     'extra-time-rows': wrap(extraTimeScreens()['extra-time']),
     'extra-time-conflict': wrap(<p role="alert">{CONFLICT_TEXT}</p>),
     'review-queue': wrap(
@@ -478,6 +486,7 @@ describe('D1 route table (AT-D13)', () => {
     expect(paths(buildRoutes(null))).toEqual(
       [
         'accommodations',
+        'settings/notice',
         'review',
         'reports/:reportId',
         'tests',
@@ -507,7 +516,10 @@ describe('D1 route table (AT-D13)', () => {
   });
 
   it('no route path names a forbidden word', () => {
-    for (const path of paths(buildRoutes(demoOutboxExtras))) {
+    // Exactly one path holds such a word: the settings of the candidate notice (M3b B-31), no adverse action.
+    for (const path of paths(buildRoutes(demoOutboxExtras)).filter(
+      (p) => p !== 'settings/notice',
+    )) {
       expect(path).not.toMatch(CONTROL_WORDS);
     }
   });
@@ -566,7 +578,9 @@ describe('D1 screens never show what the product never builds (AT-D13)', () => {
   it('has no control or label for reject, decline, shortlist, decision, confirm, overturn, notice, appeal', async () => {
     for (const [name, html] of Object.entries(await screens())) {
       for (const label of controlsAndLabels(html)) {
-        expect(label, `${name}: "${label}"`).not.toMatch(CONTROL_WORDS);
+        expect(label.replace(POLICY_SCREEN_TITLE, ''), `${name}: "${label}"`).not.toMatch(
+          CONTROL_WORDS,
+        );
       }
     }
   });
@@ -615,6 +629,12 @@ describe('D1 screens never show what the product never builds (AT-D13)', () => {
     for (const [name, html] of Object.entries(await screens())) {
       expect(html, name).not.toMatch(/\sstyle=/);
     }
+  });
+
+  it('only the one title of M3b is taken out of the control check (negative control)', () => {
+    for (const bad of ['Send notice', 'Candidate notice', 'Notice and support'])
+      expect(bad.replace(POLICY_SCREEN_TITLE, ''), bad).toMatch(CONTROL_WORDS);
+    expect('Candidate notice and support'.replace(POLICY_SCREEN_TITLE, '')).toBe('');
   });
 
   it('the guard patterns catch what they should (negative controls)', () => {

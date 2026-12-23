@@ -378,6 +378,21 @@ describe('a v2 draft (R5-69 b-e)', () => {
     expect(onReload).not.toHaveBeenCalled();
   });
 
+  // M3b B-31: the refusal that only the settings of the candidate notice can fix links to them.
+  it('a publish refused for a missing grievance contact links to the notice settings', async () => {
+    const code = 'notice_contact_missing';
+    const { c } = await mountBody(draftView(templateSections), integrityView('standard'), {
+      [`POST /tests/${TEST}/publish`]: () => ({ status: 422, body: { error: { code } } }),
+    });
+    await click(button(c, 'Publish...'));
+    await click(button(c, 'Publish test'));
+    const alert = c.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain(errorText(code));
+    const link = alert?.querySelector('a');
+    expect(link?.getAttribute('href')).toBe('/settings/notice');
+    expect(link?.textContent).toBe('Open Candidate notice and support');
+  });
+
   it('a save refused because the version is frozen (409) says so and does not publish', async () => {
     const { c, calls } = await mountBody(draftView(templateSections), integrityView('standard'), {
       [`PUT /tests/${TEST}/draft`]: () => ({ status: 409, body: { error: { code: 'conflict' } } }),
