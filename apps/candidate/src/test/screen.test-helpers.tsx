@@ -194,7 +194,7 @@ export const createScreen = () => {
         recover: fakeRecover,
         consent: proofFromConsent({ ok: true }),
         voices: {
-          ...{ open, openAtLast: open, known: () => undefined },
+          ...{ open, openAtLast: open, known: () => undefined, startRefused: () => undefined },
           ...{ upload: () => ({ kind: 'none' }) as const, subscribe: () => () => undefined },
           ...{ wipe: async () => undefined, close: () => undefined },
         },

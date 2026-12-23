@@ -18,7 +18,7 @@ import {
 } from '../fixtures.test-helpers';
 import { dropConsent } from '../media/consent';
 import { createSessionBuffers } from '../session-buffers';
-import { fakeDevice } from '../session-fakes.test-helpers';
+import { fakeDevice, fakeRecover } from '../session-fakes.test-helpers';
 import { fakeMicrophone, type FakeMicrophone } from '../voice/fake-recorder.test-helpers';
 import { voiceCopy } from '../voice/copy';
 import { HANDS_OVER_MS } from '../voice/fake-voice.test-helpers';
@@ -891,6 +891,33 @@ describe('what the edge does not take', () => {
     expect(says(test('test.notRestored'))).toBe(true);
   });
 
+  // SEC-N-3, rule 8: the recordings hear it when they are open at last.
+  it('a refused start that is learned while the recordings are not open is kept for them', async () => {
+    const kept: string[] = [];
+    const quiet = { upload: () => ({ kind: 'none' }) as const, subscribe: () => () => undefined };
+    await screen.open(only(), {
+      voices: {
+        ...{
+          ...quiet,
+          open: async () => null,
+          openAtLast: async () => null,
+          known: () => undefined,
+        },
+        startRefused: (id, ...place) => void kept.push(`${id} ${place.join('/')}`),
+        ...{ wipe: async () => undefined, close: () => undefined },
+      },
+      // What an outage makes of it: recovery carries an earlier page's stream, and the edge does not take that start.
+      recover: async (deps) => {
+        deps.onRefusedStart?.(1, 1);
+        return fakeRecover(deps);
+      },
+    });
+    screen.retired = STREAM_ID;
+    screen.next = only({ streamId: STREAM_ID_2 });
+    await screen.tick(3 * SEC);
+    expect(kept).toEqual([`${only().sessionId} 1/1`]);
+  });
+
   it('the code of the recorder cannot be loaded: said, and tried again', async () => {
     const { takes } = screen.takes;
     let there = false;
@@ -903,7 +930,7 @@ describe('what the edge does not take', () => {
       voices: {
         ...quiet,
         ...{ open: async () => (there ? voice : null), openAtLast: async () => null },
-        known: () => undefined,
+        ...{ known: () => undefined, startRefused: () => undefined },
         ...{ wipe: async () => undefined, close: () => undefined },
       },
     });

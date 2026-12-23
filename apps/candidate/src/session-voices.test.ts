@@ -155,14 +155,17 @@ describe('session voices', () => {
       });
       expect(await voices.open(session('a'))).toBeNull(); // the test screen, meanwhile
       voices.known('a', list('recorded') as never);
+      voices.startRefused('a', 4, 1); // learned later, by the test screen
       expect(listener).not.toHaveBeenCalled();
       await comes();
       expect(await opened).not.toBeNull();
-      expect(told).toEqual(['open a k', 'not begun 3/1', 'known recorded']);
+      expect(told).toEqual([...['open a k', 'not begun 3/1', 'not begun 4/1', 'known recorded']]);
       expect(listener).toHaveBeenCalled();
       expect(voices.upload()).toEqual({ kind: 'sending', sent: 0, total: 1 });
       voices.known('a', list('complete') as never); // open by now: at once
       expect(told.at(-1)).toBe('known complete');
+      voices.startRefused('a', 5, 1);
+      expect(told.at(-1)).toBe('not begun 5/1');
     });
 
     // SEC-A-2, SPEC-A-4 c
