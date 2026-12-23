@@ -22,7 +22,7 @@ function paramText(name: string, def: Spec['params'][string]): string {
 }
 
 /** The parameter spec of a parameterised item: templates and ranges, as text. The api generates the variants. */
-export function ParamSpecView({ spec }: { spec: Spec }) {
+export function ParamSpecView({ spec, lang }: { spec: Spec; lang?: 'hi' | undefined }) {
   return (
     <section className={ui.panel} aria-label="Parameter spec">
       <h3 className={ui.subtitle}>Parameter spec</h3>
@@ -37,11 +37,11 @@ export function ParamSpecView({ spec }: { spec: Spec }) {
           <li key={expr}>{`Only when ${expr}`}</li>
         ))}
       </ul>
-      <p>{spec.stem}</p>
+      <p lang={lang}>{spec.stem}</p>
       <ul className={ui.items}>
         {spec.options.map((o) => (
           <li key={o.id}>
-            {o.text}
+            <span lang={lang}>{o.text}</span>
             {o.id === spec.correctOptionId && <strong> (Correct answer)</strong>}
           </li>
         ))}
@@ -53,6 +53,7 @@ export function ParamSpecView({ spec }: { spec: Spec }) {
 
 export function ItemContentView({ detail }: { detail: BankItemDetail }) {
   const content = detail.content;
+  const lang = content.language === 'hi' ? 'hi' : undefined;
   const approvedByAuthor = detail.approvedBy !== null && detail.approvedBy === detail.createdBy;
   return (
     <section className={ui.stack} aria-label="Item content">
@@ -63,7 +64,7 @@ export function ItemContentView({ detail }: { detail: BankItemDetail }) {
         </>
       )}
       <p className={ui.note}>
-        {`${STATUS_LABEL[detail.status]} · Version ${String(detail.versionNo)} · ${ORIGIN_LABEL[detail.origin]} · ${FORMAT_LABEL[content.format]}${detail.isParameterised ? ' · Parameterised' : ''}`}
+        {`${STATUS_LABEL[detail.status]} · Version ${String(detail.versionNo)} · ${ORIGIN_LABEL[detail.origin]} · ${FORMAT_LABEL[content.format]}${detail.isParameterised ? ' · Parameterised' : ''}${content.language === 'hi' ? ' · Hindi' : ''}`}
       </p>
       <p className={ui.note}>
         {`Skill ${content.skillKey} · Difficulty ${difficultyText(content.difficulty)} · Times served: ${String(detail.exposureCount)}`}
@@ -73,7 +74,7 @@ export function ItemContentView({ detail }: { detail: BankItemDetail }) {
           {`Approved on ${formatTime(detail.approvedAt)}${approvedByAuthor ? ' by its author (self-approval)' : ''}`}
         </p>
       )}
-      <p>{content.stem}</p>
+      <p lang={lang}>{content.stem}</p>
       {content.media !== undefined && (
         <ul className={ui.items} aria-label="Images">
           {content.media.map((m) => (
@@ -88,7 +89,7 @@ export function ItemContentView({ detail }: { detail: BankItemDetail }) {
         <ul className={ui.items} aria-label="Options">
           {content.options.map((o) => (
             <li key={o.id}>
-              {o.text}
+              <span lang={lang}>{o.text}</span>
               {content.key?.optionId === o.id && <strong> (Correct answer)</strong>}
             </li>
           ))}
@@ -109,7 +110,7 @@ export function ItemContentView({ detail }: { detail: BankItemDetail }) {
         </p>
       )}
       {content.format === 'mcq' && content.paramSpec !== undefined && (
-        <ParamSpecView spec={content.paramSpec} />
+        <ParamSpecView spec={content.paramSpec} lang={lang} />
       )}
     </section>
   );

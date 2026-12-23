@@ -1,7 +1,14 @@
 // Reads the Items sheet of trace-items-v1.xlsx from the XML strings the worker posted (spec §6.9, E9). A formula cell
 // contributes its cached value only; relationships marked External are never followed; nothing is evaluated.
 import type { XmlPart } from './protocol';
-import { ITEM_HEADERS, SHEET_NAME, emptyValues, type ItemHeader, type RawRow } from './template';
+import {
+  ITEM_HEADERS,
+  OPTIONAL_HEADERS,
+  SHEET_NAME,
+  emptyValues,
+  type ItemHeader,
+  type RawRow,
+} from './template';
 import { attr, descendants, kid, kids, nameOf, parseXml } from './xml';
 
 export type SheetFailure = 'bad_template' | 'bad_xml' | 'macro_file' | 'row_limit' | 'no_rows';
@@ -113,7 +120,9 @@ export function readXlsxRows(parts: readonly XmlPart[], maxRows: number): SheetO
         const name = ITEM_HEADERS.find((h) => h === text.toLowerCase());
         if (name !== undefined && !found.has(name)) found.set(name, col);
       }
-      if (ITEM_HEADERS.some((h) => !found.has(h))) return fail('bad_template');
+      if (ITEM_HEADERS.some((h) => !OPTIONAL_HEADERS.has(h) && !found.has(h))) {
+        return fail('bad_template');
+      }
       headerCols = found;
       continue;
     }

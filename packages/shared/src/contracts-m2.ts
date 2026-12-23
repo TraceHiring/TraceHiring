@@ -286,6 +286,8 @@ export const InvitationRow = z.strictObject({
    * may work, so a resend replaces that link (sec F2 of the M2 fix review). No other detail of the failure is exposed.
    */
   deliveryUncertain: z.boolean(),
+  // M3b W2-5: when the candidate withdrew, for staff; null otherwise. The status is not changed by it.
+  withdrawnAt: time().nullable(),
 });
 export type InvitationRow = z.infer<typeof InvitationRow>;
 

@@ -5,7 +5,7 @@ import ui from '../common/Ui.module.css';
 import type { Filters } from './filters';
 import { FORMAT_LABEL, ORIGIN_LABEL, SKILL_SUGGESTIONS, STATUS_LABEL } from './labels';
 
-const FORMATS: readonly ItemFormat[] = ['mcq', 'written'];
+const FORMATS: readonly ItemFormat[] = ['mcq', 'written', 'voice'];
 
 export function FilterForm({
   kind,

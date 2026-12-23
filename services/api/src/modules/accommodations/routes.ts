@@ -3,8 +3,8 @@
 // workspaces, and the guard decides everything else (granted = asked or the automatic amount, who, when, the message).
 //   GET /v1/orgs/:orgId/workspaces/:workspaceId/extra-time-requests?status=&cursor=   → ExtraTimeRequestListRes, oldest first
 //   PUT /v1/orgs/:orgId/extra-time-requests/:requestId/grant  { approve }             → ExtraTimeGrantRes
-// A row has a percentage and times: no candidate name, contact or reason, and nothing about an accommodation (rule 5,
-// W0-19). Neither route touches a result or an invitation (rule 2).
+// A row has a percentage and times: no candidate name, contact, reason or invitation (W2-12), and nothing about an
+// accommodation (rule 5, W0-19). Neither route touches a result or an invitation (rule 2).
 import {
   ExtraTimeGrantReq,
   ExtraTimeGrantRes,
@@ -30,7 +30,6 @@ export const EXTRA_TIME_PAGE = 100;
 
 const Row = z.object({
   id: z.uuid(),
-  invitation_id: z.uuid(),
   requested_pct: ExtraTimePct,
   policy_max_pct: z.int(),
   status: ExtraTimeStatus,
@@ -38,8 +37,7 @@ const Row = z.object({
   decision_due_at: z.string().nullable(),
   decided_at: z.string().nullable(),
 });
-const COLUMNS =
-  'id,invitation_id,requested_pct,policy_max_pct,status,requested_at,decision_due_at,decided_at';
+const COLUMNS = 'id,requested_pct,policy_max_pct,status,requested_at,decision_due_at,decided_at';
 
 const ListQuery = z.strictObject({
   status: ExtraTimeStatus.optional(),
@@ -50,7 +48,6 @@ const Cursor = TimeIdCursor('requestedAt');
 const iso = (time: string): string => new Date(time).toISOString();
 const view = (r: z.infer<typeof Row>): ExtraTimeRequestRow => ({
   id: r.id,
-  invitationId: r.invitation_id,
   requestedPct: r.requested_pct,
   automaticPct: r.policy_max_pct,
   status: r.status,

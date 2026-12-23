@@ -23,6 +23,7 @@ import {
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { CryptoUnavailable } from '../candidates/org-keys.js';
+import { orgReader, withdrawalTimes } from '../reports/read.js';
 import { decodeCursor, encodeCursor } from '../reports/results.js';
 import { parseRows } from '../tests/authoring.js';
 import { answer, parseBody, readJson, readQuery } from '../tests/http.js';
@@ -95,6 +96,15 @@ export interface DriveInvitationsRouteDeps {
   backend(env: Env): DriveBackend | null;
 }
 
+/** When each candidate withdrew, whatever the status says (M3b W2-5). */
+type Withdrawals = ReadonlyMap<string, string>;
+/**
+ * Read through `rest`, as the caller. An action reads it before its write: a failed read then answers 503 with nothing
+ * done, and nobody sends an invite twice because of it (D5-SEC-4).
+ */
+const withdrawalsOf = (rest: Rest, orgId: string, ids: readonly string[]): Promise<Withdrawals> =>
+  withdrawalTimes(orgReader(rest, orgId), ids);
+
 const viewerOf = (caller: OrgCaller) => ({
   userId: caller.userId,
   aal: caller.aal,
@@ -106,6 +116,7 @@ const toRows = async (
   backend: DriveBackend,
   orgId: string,
   rows: readonly DriveInvitationDbRow[],
+  withdrawn: Withdrawals,
 ): Promise<InvitationRow[]> => {
   const named = rows.flatMap((r) =>
     r.fullNameCt === null || r.nameKeyVersion === null
@@ -136,6 +147,7 @@ const toRows = async (
         reschedule: statusOf(r.rescheduleStatus),
       },
       deliveryUncertain: r.deliveryUncertain,
+      withdrawnAt: withdrawn.get(r.invitationId) ?? null,
     };
   });
 };
@@ -167,6 +179,7 @@ const oneRow = async (
   orgId: string,
   caller: OrgCaller,
   ref: InvitationRef,
+  withdrawn: Withdrawals,
 ): Promise<InvitationRow> => {
   const rows = await backend.invitations(
     orgId,
@@ -177,7 +190,7 @@ const oneRow = async (
   );
   const hit = rows.find((r) => r.invitationId === ref.id);
   if (hit === undefined) return orgFail('unavailable');
-  const [row] = await toRows(backend, orgId, [hit]);
+  const [row] = await toRows(backend, orgId, [hit], withdrawn);
   return row ?? orgFail('unavailable');
 };
 
@@ -226,8 +239,13 @@ export const createDriveInvitationsRoutes = (
         );
         const page = rows.slice(0, INVITATION_PAGE);
         const last = page.at(-1);
+        const withdrawn = await withdrawalsOf(
+          ctx.rest,
+          orgId,
+          page.map((r) => r.invitationId),
+        );
         return answer(DriveInvitationPage, {
-          invitations: await toRows(backend, orgId, page),
+          invitations: await toRows(backend, orgId, page, withdrawn),
           nextCursor:
             rows.length > INVITATION_PAGE && last !== undefined
               ? encodeCursor({ createdAt: last.createdAt, id: last.invitationId })
@@ -257,6 +275,7 @@ export const createDriveInvitationsRoutes = (
         id: eq(toSlotId.toLowerCase()),
       });
       if (slot.length !== 1) return orgFail('not_found');
+      const withdrawn = await withdrawalsOf(ctx.rest, orgId, [ref.id]);
       // public.reschedule_invitation (INVOKER): the guard, the booking trigger (an open future slot with a seat,
       // R5-52 d), the reschedule event and the message planner apply; unlimited for staff, audited (M2-11). The
       // statement-level slots trigger takes invitation locks in id order; a deadlock the database still breaks is
@@ -273,7 +292,7 @@ export const createDriveInvitationsRoutes = (
         await move();
       }
       return withBackend(deps, c.env, async (backend) =>
-        answer(InvitationRow, await oneRow(backend, orgId, ctx.caller, ref)),
+        answer(InvitationRow, await oneRow(backend, orgId, ctx.caller, ref, withdrawn)),
       );
     }),
   );
@@ -290,6 +309,7 @@ export const createDriveInvitationsRoutes = (
       if (drive.status !== 'scheduled') return orgFail('conflict');
       const ref = await loadInvitation(ctx.rest, orgId, driveId, invitationId);
       if (ref.status !== 'created' && ref.status !== 'sent') return orgFail('conflict');
+      const withdrawn = await withdrawalsOf(ctx.rest, orgId, [ref.id]);
       // "Resend invite" (R2-4, R3-1; fix B2-SR-1, DB-B2-1): one more invite message with a new link. A compare-and-set
       // PATCH of invite_resend_no as the caller: authenticated holds UPDATE (invite_resend_no), the guard allows exactly
       // +1 from created|sent, and invitations_schedule_messages plans the invite when the counter changes. RLS, the
@@ -308,7 +328,7 @@ export const createDriveInvitationsRoutes = (
       );
       if (bumped.length !== 1) return orgFail('conflict');
       return withBackend(deps, c.env, async (backend) =>
-        answer(InvitationRow, await oneRow(backend, orgId, ctx.caller, ref)),
+        answer(InvitationRow, await oneRow(backend, orgId, ctx.caller, ref, withdrawn)),
       );
     }),
   );
@@ -323,6 +343,7 @@ export const createDriveInvitationsRoutes = (
       await loadDrive(ctx.rest, orgId, driveId);
       const ref = await loadInvitation(ctx.rest, orgId, driveId, invitationId);
       if (!['created', 'sent', 'otp_verified'].includes(ref.status)) return orgFail('conflict');
+      const withdrawn = await withdrawalsOf(ctx.rest, orgId, [ref.id]);
       const moved = await ctx.rest.update(
         'invitations',
         {
@@ -336,7 +357,7 @@ export const createDriveInvitationsRoutes = (
       );
       if (moved.length !== 1) return orgFail('conflict');
       return withBackend(deps, c.env, async (backend) =>
-        answer(InvitationRow, await oneRow(backend, orgId, ctx.caller, ref)),
+        answer(InvitationRow, await oneRow(backend, orgId, ctx.caller, ref, withdrawn)),
       );
     }),
   );

@@ -532,7 +532,7 @@ describe('withdrawal, status and org policies', () => {
   };
   const extras = { grantedPct: 25, extraTimeSeconds: 450, flags: M3b.NO_ACCOMMODATION };
   const request = {
-    ...{ id: id(1), invitationId: id(41), requestedPct: 50, automaticPct: 25 },
+    ...{ id: id(1), requestedPct: 50, automaticPct: 25 },
     ...{ status: 'pending', requestedAt: T0, decisionDueAt: T1, decidedAt: null },
   };
   it('the device summary holds nothing worked out from the camera’s picture (W0-26)', () => {
@@ -554,7 +554,13 @@ describe('withdrawal, status and org policies', () => {
       'ExtraTimeRequestRow',
       M3b.ExtraTimeRequestRow,
       request,
-      [{ candidateEmail: 'a@example.test' }, { reason: 'x' }, { requestedPct: 20 }],
+      // W2-12: a decision needs a percentage and a due time, so not even the invitation is named.
+      [
+        { candidateEmail: 'a@example.test' },
+        { invitationId: id(41) },
+        { reason: 'x' },
+        { requestedPct: 20 },
+      ],
     ],
   ];
   it.each(cases)('%s takes what its screen needs and nothing more', (_name, schema, good, bad) => {

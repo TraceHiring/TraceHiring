@@ -249,11 +249,27 @@ describe('InvitationRow, reschedule and messages (§5, M2-14, R5-9)', () => {
       status: 'created',
       delivery: { invite: 'failed', reminder: null, reschedule: null },
       deliveryUncertain: true,
+      withdrawnAt: null,
     };
     expect(InvitationRow.parse(inv)).toEqual(inv);
     expect(InvitationRow.safeParse({ ...inv, deliveryUncertain: undefined }).success).toBe(false);
     expect(InvitationRow.safeParse({ ...inv, deliveryUncertain: 'yes' }).success).toBe(false);
     expect(InvitationRow.safeParse({ ...inv, deliveryUncertain: null }).success).toBe(false);
+  });
+
+  it('always says when the candidate withdrew, or null (M3b W2-5)', () => {
+    const inv = {
+      invitationId: id(7),
+      label: 'Candidate 1',
+      status: 'started',
+      delivery: { invite: null, reminder: null, reschedule: null },
+      deliveryUncertain: false,
+      withdrawnAt: '2026-11-02T10:00:00Z',
+    };
+    expect(InvitationRow.parse(inv)).toEqual(inv);
+    expect(InvitationRow.safeParse({ ...inv, withdrawnAt: null }).success).toBe(true);
+    expect(InvitationRow.safeParse({ ...inv, withdrawnAt: undefined }).success).toBe(false);
+    expect(InvitationRow.safeParse({ ...inv, withdrawnAt: 'yesterday' }).success).toBe(false);
   });
 
   it('shows delivery status per purpose', () => {
@@ -266,6 +282,7 @@ describe('InvitationRow, reschedule and messages (§5, M2-14, R5-9)', () => {
       status: 'sent',
       delivery: { invite: 'delivered', reminder: null, reschedule: null },
       deliveryUncertain: false,
+      withdrawnAt: null,
     };
     expect(InvitationRow.parse(inv)).toEqual(inv);
     expect(InvitationRow.safeParse({ ...inv, status: 'rejected' }).success).toBe(false);
@@ -363,6 +380,7 @@ describe('drive API surface: lists with a cursor (R5-31, R5-44: keyset pages, ne
       status: 'created',
       delivery: { invite: 'planned', reminder: null, reschedule: null },
       deliveryUncertain: false,
+      withdrawnAt: null,
     };
     const page = DriveInvitationPage.parse({ invitations: [inv], nextCursor: 'c1' });
     expect(page.invitations).toHaveLength(1);

@@ -3,7 +3,12 @@
 // §6.9, AT-M1-11). A row with any problem is not sent, and is never dropped without an error. Rules only the api can
 // judge (duplicates in the bank, the skill taxonomy, variant generation) are left to it; whatever it finds comes back
 // in the batch answer. Text is carried as plain text; nothing here builds HTML (E10).
-import { ImportRow, ParamSpec, type ImportErrorCode } from '@trace/shared/contracts/m1';
+import {
+  ImportRow,
+  ParamSpec,
+  VOICE_ITEM_LIMITS,
+  type ImportErrorCode,
+} from '@trace/shared/contracts/m1';
 import { OPTION_HEADERS, OPTION_LETTERS, type ImportField, type RawRow } from './template';
 
 /** A code only the page makes: the api refused an image for a reason the row codes have no word for. */
@@ -25,6 +30,11 @@ export const ALT_MAX = 300;
 export const PARAM_SPEC_MAX = 20_000;
 const SKILL = /^[a-z][a-z0-9_]{1,40}$/;
 const RUBRIC_KEY = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const WHOLE = /^[0-9]{1,4}$/;
+const TIME_COLUMNS = [
+  ['prep_seconds', 'prepSeconds'],
+  ['max_answer_seconds', 'maxAnswerSeconds'],
+] as const;
 const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
 
 /** No NUL and no lone UTF-16 surrogate: the text Postgres and the queue can carry (as the contract's `storable`). */
@@ -54,7 +64,9 @@ export function buildRow(
 
   const format = v.format.toLowerCase();
   if (format === '') add('format', 'missing_field');
-  else if (format !== 'mcq' && format !== 'written') add('format', 'bad_format');
+  else if (format !== 'mcq' && format !== 'written' && format !== 'voice') {
+    add('format', 'bad_format');
+  }
 
   if (v.skill === '') add('skill', 'missing_field');
   else if (!SKILL.test(v.skill)) add('skill', 'bad_skill');
@@ -71,8 +83,21 @@ export function buildRow(
     }
   }
 
-  const stemCheck = textCheck(v.stem, STEM_MAX);
+  const stemCheck = textCheck(v.stem, format === 'voice' ? VOICE_ITEM_LIMITS.stemMax : STEM_MAX);
   if (stemCheck !== 'ok') add('stem', stemCheck);
+
+  // M3b B-15, B-41: a voice question's two times (an empty cell is the api's default) and every row's language.
+  const times: { prepSeconds?: number; maxAnswerSeconds?: number } = {};
+  for (const [column, key] of TIME_COLUMNS) {
+    const cell = v[column];
+    if (cell === '') continue;
+    const { min, max } = VOICE_ITEM_LIMITS[key];
+    const n = WHOLE.test(cell) ? Number(cell) : Number.NaN;
+    if (format === 'voice' && n >= min && n <= max) times[key] = n;
+    else add(column, 'bad_format');
+  }
+  const language = v.language.toLowerCase();
+  if (language !== '' && language !== 'en' && language !== 'hi') add('language', 'bad_format');
 
   // Image: a name (xlsx) or an inline picture (docx), and its alt text, come together.
   const hasReference = raw.inlineImage !== null || v.image_file !== '';
@@ -131,37 +156,38 @@ export function buildRow(
         }
       }
     }
-  } else if (format === 'written') {
-    if (v.rubric_key === '') add('rubric_key', 'missing_field');
-    else if (!RUBRIC_KEY.test(v.rubric_key)) add('rubric_key', 'bad_format');
+  } else if (format === 'written' || format === 'voice') {
+    if (format === 'written') {
+      if (v.rubric_key === '') add('rubric_key', 'missing_field');
+      else if (!RUBRIC_KEY.test(v.rubric_key)) add('rubric_key', 'bad_format');
+    }
     if (v.param_spec_json !== '') add('param_spec_json', 'bad_param_spec');
+    if (format === 'voice') {
+      // A spoken answer has no options, no key and no rubric: a value there is named, never dropped.
+      for (const column of [...OPTION_HEADERS, 'correct', 'rubric_key'] as const) {
+        if (v[column] !== '') add(column, 'bad_format');
+      }
+    }
   }
 
   if (issues.length > 0) return { row: null, issues };
 
   const image = imageSha256 === undefined ? {} : { imageSha256, imageAlt: v.image_alt };
+  const common = {
+    rowNo: raw.rowNo,
+    format,
+    skillKey: v.skill,
+    difficulty,
+    stem: v.stem,
+    ...image,
+    ...(language === '' ? {} : { language }),
+  };
   const candidate =
     format === 'mcq'
-      ? {
-          rowNo: raw.rowNo,
-          format: 'mcq',
-          skillKey: v.skill,
-          difficulty,
-          stem: v.stem,
-          options,
-          correct,
-          ...image,
-          ...(paramSpec === undefined ? {} : { paramSpec }),
-        }
-      : {
-          rowNo: raw.rowNo,
-          format: 'written',
-          skillKey: v.skill,
-          difficulty,
-          stem: v.stem,
-          rubricKey: v.rubric_key,
-          ...image,
-        };
+      ? { ...common, options, correct, ...(paramSpec === undefined ? {} : { paramSpec }) }
+      : format === 'voice'
+        ? { ...common, ...times }
+        : { ...common, rubricKey: v.rubric_key };
   const parsed = ImportRow.safeParse(candidate);
   if (!parsed.success) {
     // A rule the contract has that the checks above do not know: still an error, never a drop.

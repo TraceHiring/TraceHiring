@@ -93,7 +93,7 @@ function D1EditorBody({
     setBusy(false);
     setDialog(false);
     if (result.ok) onReload();
-    else setMessage({ kind: 'error', text: errorText(result.code) });
+    else setMessage({ kind: 'error', text: errorText(result.code), code: result.code });
   };
 
   if (!draft) {

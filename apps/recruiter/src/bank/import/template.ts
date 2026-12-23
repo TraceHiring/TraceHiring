@@ -7,7 +7,10 @@ export type ImportField = (typeof ImportFieldSchema.options)[number];
 export const TEMPLATE_VERSION = 'trace-items-v1' as const;
 export const SHEET_NAME = 'Items';
 
-/** The fixed header row of `trace-items-v1.xlsx`. All fifteen names must be present; their order is free. */
+/**
+ * The header row of `trace-items-v1.xlsx`; the order is free. The first fifteen names must be present. The last three
+ * (M3b B-15, B-41) may be missing, so a file made from the older template still imports.
+ */
 export const ITEM_HEADERS = [
   'format',
   'skill',
@@ -24,8 +27,16 @@ export const ITEM_HEADERS = [
   'image_file',
   'image_alt',
   'param_spec_json',
+  'prep_seconds',
+  'max_answer_seconds',
+  'language',
 ] as const;
 export type ItemHeader = (typeof ITEM_HEADERS)[number];
+export const OPTIONAL_HEADERS: ReadonlySet<ItemHeader> = new Set([
+  'prep_seconds',
+  'max_answer_seconds',
+  'language',
+]);
 
 export const OPTION_HEADERS = [
   'option_a',
@@ -45,6 +56,9 @@ export const DOCX_META_KEYS = [
   'rubric_key',
   'image_alt',
   'param_spec_json',
+  'prep_seconds',
+  'max_answer_seconds',
+  'language',
 ] as const satisfies readonly ItemHeader[];
 
 /** A value of one row as read from either template, before any rule is applied. Blank cells are ''. */
@@ -75,6 +89,9 @@ export const emptyValues = (): Record<ItemHeader, string> => ({
   image_file: '',
   image_alt: '',
   param_spec_json: '',
+  prep_seconds: '',
+  max_answer_seconds: '',
+  language: '',
 });
 
 /**

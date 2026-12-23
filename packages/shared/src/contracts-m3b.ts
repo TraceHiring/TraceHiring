@@ -425,7 +425,6 @@ export type SessionStartExtras = z.infer<typeof SessionStartExtras>;
 /** No candidate name, contact or reason: a percentage and a due time are all a decision needs. */
 export const ExtraTimeRequestRow = z.strictObject({
   id: Uuid,
-  invitationId: Uuid,
   requestedPct: ExtraTimePct,
   automaticPct: z.int().min(0).max(25),
   status: ExtraTimeStatus,

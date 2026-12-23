@@ -16,6 +16,7 @@ import {
   INVITATION_STATUS_LABEL,
   UNCERTAIN_NOTE,
 } from './texts';
+import { invitationStatusText } from '../common/result-states';
 import { formatIst } from './time';
 import type { PagerState } from './use-pager';
 
@@ -129,7 +130,13 @@ export function InvitationsPanel(props: InvitationsPanelProps) {
                       <td>{row.emailHint ?? dash}</td>
                       <td>{row.phoneHint ?? dash}</td>
                       <td>{row.slotStartsAt === undefined ? dash : formatIst(row.slotStartsAt)}</td>
-                      <td>{INVITATION_STATUS_LABEL[row.status]}</td>
+                      <td>
+                        {invitationStatusText(
+                          INVITATION_STATUS_LABEL[row.status],
+                          row.status,
+                          row.withdrawnAt,
+                        )}
+                      </td>
                       <td>
                         <Delivery row={row} />
                       </td>

@@ -3,6 +3,7 @@
 // strictly; a shape the contract does not expect is `unavailable`, never passed through.
 import type { z } from 'zod';
 import { eq, orgFail, type Query, type Rest } from '../tests/org-context.js';
+import { Withdrawal, WITHDRAWAL_COLUMNS } from './rows.js';
 
 /** Long `in.(…)` lists are split so a request line stays short. */
 const IN_CHUNK = 50;
@@ -60,4 +61,22 @@ export const orgReader = (rest: Rest, orgId: string): OrgReader => {
     return out;
   };
   return { rows, maybe, one, rowsIn };
+};
+
+/**
+ * When each of these invitations' candidates withdrew, as the caller is shown it (M3b W1-12, W2-5): RLS gives a request
+ * to the staff of its workspace only, and only the time leaves. An invitation with no visible request has no entry.
+ */
+export const withdrawalTimes = async (
+  read: OrgReader,
+  invitationIds: readonly string[],
+): Promise<ReadonlyMap<string, string>> => {
+  const found = await read.rowsIn(
+    Withdrawal,
+    'withdrawal_requests',
+    'invitation_id',
+    invitationIds,
+    { select: WITHDRAWAL_COLUMNS },
+  );
+  return new Map(found.map((w) => [w.invitation_id, w.requested_at]));
 };

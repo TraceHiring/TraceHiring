@@ -1,5 +1,6 @@
 // The v2 sections editor (specs/m1-test-authoring.md §6.5, §6.1): per section the question source (written here, or a
-// draw from a pool with strata quotas), navigation, a timer and shuffle flags. A written section's paste rule is shown
+// draw from a pool with strata quotas; a voice section always draws from a pool, M3b B-15), navigation, a timer and
+// shuffle flags. A written section's paste rule is shown
 // read-only: it is always the test's paste_written integrity setting (rule 3; the publish guard refuses any other), so
 // there is no per-section choice. The test-wide publish rules of a v2 draft (weights add up to 100, timers on every
 // section or none) are shown under the sections. Controls are text fields, selects and buttons only (no checkbox: the
@@ -12,6 +13,7 @@ import ui from '../common/Ui.module.css';
 import { valueLabel } from '../settings/integrity-model';
 import {
   MAX_SECTIONS,
+  MAX_SERVED,
   addSection,
   addStratum,
   moveSection,
@@ -20,6 +22,7 @@ import {
   removeSection,
   removeStratum,
   sectionIssues,
+  servedCount,
   setDrawCount,
   setFormat,
   setMode,
@@ -35,7 +38,9 @@ import {
   type SectionIssueCode,
 } from './editor-v2-model';
 
-const ISSUE_TEXT: Readonly<Record<Exclude<SectionIssueCode, 'weights_sum'>, string>> = {
+const ISSUE_TEXT: Readonly<
+  Record<Exclude<SectionIssueCode, 'weights_sum' | 'served_total'>, string>
+> = {
   name: 'Give the section a name.',
   weight: 'The weight is a whole number from 1 to 100.',
   pool_missing: 'Choose a pool to draw from.',
@@ -48,10 +53,18 @@ const ISSUE_TEXT: Readonly<Record<Exclude<SectionIssueCode, 'weights_sum'>, stri
   timers_mixed: 'Give every section a time limit, or none, to publish.',
 };
 
-const issueText = (code: SectionIssueCode, form: EditorV2Form): string =>
-  code === 'weights_sum'
-    ? `Section weights add up to ${weightSum(form)}. They must add up to 100 to publish.`
-    : ISSUE_TEXT[code];
+/** M3b W0-13: said at every voice section, and again when the test has too many. */
+const VOICE_LIMIT = `A test has at most ${MAX_SERVED / 2} voice questions: each counts twice towards the ${MAX_SERVED} questions a candidate can be served.`;
+
+const issueText = (code: SectionIssueCode, form: EditorV2Form): string => {
+  if (code === 'weights_sum') {
+    return `Section weights add up to ${weightSum(form)}. They must add up to 100 to publish.`;
+  }
+  if (code === 'served_total') {
+    return `This test counts ${servedCount(form)} questions. ${VOICE_LIMIT} Draw fewer to publish.`;
+  }
+  return ISSUE_TEXT[code];
+};
 
 function TextField({
   label,
@@ -145,7 +158,8 @@ function PoolBlock({
       ? [{ value: section.poolId, text: 'Current pool' }, ...listed]
       : [{ value: '', text: 'Choose a pool' }, ...listed];
   const draw = Number(section.drawCount);
-  const gap = pool !== undefined && draw >= 1 ? poolGap(pool.approvedCount, draw) : null;
+  const gap =
+    pool !== undefined && draw >= 1 ? poolGap(pool.approvedCount, draw, section.format) : null;
   return (
     <div className={ui.stack}>
       <SelectField
@@ -165,6 +179,12 @@ function PoolBlock({
           onChange(setDrawCount(section, v));
         }}
       />
+      {section.format === 'voice' && (
+        <p className={ui.note}>
+          Publishing needs at least one more approved question in the pool than the section draws,
+          so that a retake has another question. {VOICE_LIMIT}
+        </p>
+      )}
       {pool !== undefined && (
         <p className={ui.note}>
           {`This pool has ${pool.approvedCount} approved items.`}
@@ -262,6 +282,8 @@ function SectionPanel({
   renderItems: RenderItems | undefined;
 }) {
   const written = section.format === 'written';
+  const voice = section.format === 'voice';
+  const forwardOnly = written || voice;
   const n = index + 1;
   return (
     <li className={ui.panel} data-section={section.key}>
@@ -291,9 +313,10 @@ function SectionPanel({
             options={[
               { value: 'mcq', text: 'Multiple choice' },
               { value: 'written', text: 'Written answer' },
+              { value: 'voice', text: 'Voice answer' },
             ]}
             onChange={(v) => {
-              onSection(setFormat(section, v === 'written' ? 'written' : 'mcq'));
+              onSection(setFormat(section, v === 'written' || v === 'voice' ? v : 'mcq'));
             }}
           />
           <SelectField
@@ -301,7 +324,7 @@ function SectionPanel({
             value={section.mode}
             disabled={disabled}
             options={[
-              { value: 'inline', text: 'Questions written here' },
+              ...(voice ? [] : [{ value: 'inline', text: 'Questions written here' }]),
               { value: 'pool', text: 'Draw from a pool' },
             ]}
             onChange={(v) => {
@@ -321,10 +344,10 @@ function SectionPanel({
         <div className={ui.row}>
           <SelectField
             label="Navigation"
-            value={written ? 'forward_only' : (section.navigation ?? 'free')}
-            disabled={disabled || written}
+            value={forwardOnly ? 'forward_only' : (section.navigation ?? 'free')}
+            disabled={disabled || forwardOnly}
             options={
-              written
+              forwardOnly
                 ? [{ value: 'forward_only', text: 'Forward only' }]
                 : [
                     { value: 'free', text: 'Free: candidates can go back' },
@@ -357,7 +380,7 @@ function SectionPanel({
               onSection(setShuffle(section, 'items', v === 'on'));
             }}
           />
-          {!written && (
+          {!forwardOnly && (
             <SelectField
               label="Shuffle answer options"
               value={section.shuffleOptions ? 'on' : 'off'}
@@ -370,6 +393,7 @@ function SectionPanel({
           )}
         </div>
         {written && <p className={ui.note}>A written section is always forward only.</p>}
+        {voice && <p className={ui.note}>A voice section is always forward only.</p>}
         {written && (
           <p className={ui.note}>
             {`Paste on written answers: ${valueLabel('paste_written', pasteRuleOf(form))}. Set in the integrity settings.`}
