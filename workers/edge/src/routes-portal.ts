@@ -65,7 +65,7 @@ const progressNow = (
   { progress }: PortalStatusRes,
   { receipt, test }: SessionWithdrawal,
 ): PortalStatusRes['progress'] => {
-  if (receipt !== null) return 'submitted';
+  void receipt;
   if (test === 'on_hold') return 'on_hold';
   return test === 'running' && progress === 'not_started' ? 'in_progress' : progress;
 };
