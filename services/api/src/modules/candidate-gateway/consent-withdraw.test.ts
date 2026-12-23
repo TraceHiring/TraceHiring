@@ -2,7 +2,14 @@
 // request first and the consent second, in one transaction, with a lobby or a portal token; it is idempotent, has no expiry
 // and survives one deadlock. The stage and its effects are the database's (rls_m3b_withdrawal). Synthetic data only.
 import { describe, expect, it } from 'vitest';
-import { codeOf, gatewaySetup, type FakeInvitation } from '../candidate/candidate.test-helpers.js';
+import {
+  ORG,
+  codeOf,
+  gatewayDeps,
+  gatewaySetup,
+  type FakeInvitation,
+} from '../candidate/candidate.test-helpers.js';
+import { createCandidateService } from '../candidate/service.js';
 import { consentWithdraw } from './steps.js';
 import { SQL } from './sql.js';
 
@@ -127,5 +134,68 @@ describe('consentWithdraw', () => {
     ]) {
       expect(await codeOf(call)).toBe('withdrawn');
     }
+  });
+});
+
+describe('after a withdrawal the only way in is purpose `status` (D2-SEC-1)', () => {
+  /** The whole path: the status code's portal token from the candidate service, then the gateway's withdrawal with it. */
+  const service = (s: Awaited<ReturnType<typeof setup>>) =>
+    createCandidateService({
+      ...gatewayDeps().deps,
+      store: s.fake.store,
+      signer: async () => s.keys.signer,
+      verifyKeys: async () => s.keys.keys,
+      outbox: { write: async () => {} },
+      now: s.rt.now,
+      newId: () => 'unused',
+      newNonce: () => 'session-nonce-0123456789',
+    });
+
+  it.each([
+    ['suspended', 'started', 'suspended_awaiting_reschedule'],
+    ['submitted', 'submitted', 'submitted'],
+  ] as const)('a %s test, whose invitation keeps its status', async (_name, status, state) => {
+    const s = await setup();
+    const svc = service(s);
+    const inv = s.consented({ status, startedAt: PAST });
+    s.fake.sessions.set(inv.id, {
+      ...{ state, submittedAt: null, receiptRef: null, reportDueAt: null },
+      ...{ startPhoto: false, voiceAnswers: [] },
+    });
+    const ids = { invitationId: inv.id, orgId: ORG };
+    const nonce = 'portal-nonce-0123456789';
+    const { lobbyToken } = await svc.lobbyMint({ ...ids, nonce });
+    const waysIn = () => ({
+      messagingSend: svc.messagingSend({ ...ids, code: '123456', idempotencyKey: 'c' }),
+      lobbyMint: svc.lobbyMint({ ...ids, nonce }),
+      lobbyMintLive: svc.lobbyMint({ ...ids, nonce, sessionLive: true }),
+      photoPermit: svc.photoPermit({ lobbyToken }),
+      sessionGrant: svc.sessionGrant({
+        lobbyToken,
+        rulesAcknowledged: true,
+        photo: { skippedReason: 'declined' },
+      }),
+    });
+    for (const [name, call] of Object.entries(waysIn()))
+      expect(await codeOf(call), name).toBe('ok');
+
+    const { portalToken } = await svc.portalMint({ ...ids, nonce, purpose: 'status' });
+    await consentWithdraw(s.env, portalToken, s.rt);
+    expect(s.fake.withdrawals.get(inv.id)?.stage).toBe('after_end');
+    expect(inv.status).toBe(status);
+    for (const [name, call] of Object.entries(waysIn())) {
+      expect(await codeOf(call), name).toBe('withdrawn');
+    }
+    expect(await codeOf(svc.portalCheck({ ...ids, purpose: 'manage' }))).toBe('withdrawn');
+    expect(await svc.portalCheck({ ...ids, purpose: 'status' })).toEqual({ ok: true });
+    expect(await codeOf(svc.portalMint({ ...ids, nonce, purpose: 'status' }))).toBe('ok');
+  });
+
+  it('a revoked invitation too: the withdrawal is the answer, not the revoke', async () => {
+    const s = await setup();
+    const inv = s.consented({ status: 'revoked' });
+    await s.withdraw(inv, 'portal');
+    const mint = service(s).lobbyMint({ invitationId: inv.id, orgId: ORG, nonce: 'n'.repeat(22) });
+    expect(await codeOf(mint)).toBe('withdrawn');
   });
 });

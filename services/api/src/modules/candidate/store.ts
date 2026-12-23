@@ -135,11 +135,19 @@ export interface ExtraTimeRow {
 /** The statements available inside one trace_api transaction for one org. */
 export interface OrgStore {
   invitation(id: string): Promise<InvitationRow | null>;
+  /**
+   * M3b (D2-DB-1): the same read under the row's lock until COMMIT, so a withdrawal, a revoke or an extra-time request is
+   * either seen by what follows or waits. `no key update`, as the candidate's writes take it, never `share`: two grants at
+   * once would deadlock on the upgrade.
+   */
+  lockedInvitation(id: string): Promise<InvitationRow | null>;
   testVersion(id: string): Promise<TestVersionRow | null>;
   /** The name of the version's test (the invite page title), or null when the org has no such version. */
   testTitle(testVersionId: string): Promise<string | null>;
   notice(id: string): Promise<NoticeRow | null>;
   consent(invitationId: string): Promise<ConsentRow | null>;
+  /** M3b (D2-SEC-1): whether the candidate withdrew, at any stage; the consent follows its request in one transaction. */
+  withdrawn(invitationId: string): Promise<boolean>;
   /** Moves the status to `to` if it is currently one of `from`; returns whether a row changed. */
   moveStatus(
     id: string,
@@ -195,9 +203,12 @@ export const PORTAL_SLOT_LIMIT = 500;
 // Timestamps leave Postgres as UTC ISO strings with milliseconds and `Z` (the candidate contracts' z.iso.datetime()).
 const iso = (col: string) => `to_char(${col} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
 
+const INVITATION = `select id, org_id, status::text as status, candidate_id, session_id, ${iso('started_at')} as started_at, test_version_id, candidate_label, contact_email, adult_confirmed_by_inviter, adult_self_declared, ${iso('expires_at')} as expires_at, drive_id, ${iso('session_grant_exp')} as session_grant_exp from public.invitations where org_id = $1 and id = $2`;
+
 export const SQL = {
   resolve: `select org_id, id, status::text as status, candidate_id, session_id, test_version_id, ${iso('expires_at')} as expires_at, drive_id from private.resolve_invitation_by_hash($1)`,
-  invitation: `select id, org_id, status::text as status, candidate_id, session_id, ${iso('started_at')} as started_at, test_version_id, candidate_label, contact_email, adult_confirmed_by_inviter, adult_self_declared, ${iso('expires_at')} as expires_at, drive_id, ${iso('session_grant_exp')} as session_grant_exp from public.invitations where org_id = $1 and id = $2`,
+  invitation: INVITATION,
+  lockedInvitation: `${INVITATION} for no key update`,
   testVersion:
     'select id, status::text as status, total_time_seconds, ruleset_version_id, notice_version_id, content_sha256 from public.test_versions where org_id = $1 and id = $2',
   // Fix round 1 #8: the invite page title is the test's name, never read from the package. trace_api holds no SELECT
@@ -206,6 +217,8 @@ export const SQL = {
   notice: 'select id, body_template from public.notice_versions where org_id = $1 and id = $2',
   consent:
     "select id from public.consents where org_id = $1 and invitation_id = $2 and event = 'granted'",
+  withdrawn:
+    "select id from public.consents where org_id = $1 and invitation_id = $2 and event = 'withdrawn'",
   moveStatus:
     'update public.invitations set status = $3::public.invitation_status where org_id = $1 and id = $2 and status::text = any ($4::text[]) returning id',
   markStarted: `update public.invitations set status = 'started', started_at = $4::text::timestamptz where org_id = $1 and id = $2 and session_id = $3::uuid and status = 'otp_verified' returning ${iso('started_at')} as started_at`,
@@ -247,6 +260,23 @@ interface RawInvitation {
   drive_id: string | null;
   session_grant_exp: string | null;
 }
+
+const invitationOf = (r: RawInvitation): InvitationRow => ({
+  id: r.id,
+  orgId: r.org_id,
+  status: r.status,
+  candidateId: r.candidate_id,
+  sessionId: r.session_id,
+  startedAt: r.started_at,
+  testVersionId: r.test_version_id,
+  candidateLabel: r.candidate_label,
+  contactEmail: r.contact_email,
+  adultConfirmedByInviter: r.adult_confirmed_by_inviter,
+  adultSelfDeclared: r.adult_self_declared,
+  expiresAt: r.expires_at,
+  driveId: r.drive_id,
+  sessionGrantExp: r.session_grant_exp,
+});
 
 interface RawWindow {
   mode: InvitationWindow['mode'];
@@ -295,23 +325,11 @@ const guardedMove = async (move: () => Promise<unknown>): Promise<void> => {
 const orgStore = (tx: SqlTx, orgId: string): OrgStore => ({
   async invitation(id) {
     const [r] = await tx.query<RawInvitation>(SQL.invitation, [orgId, id]);
-    if (r === undefined) return null;
-    return {
-      id: r.id,
-      orgId: r.org_id,
-      status: r.status,
-      candidateId: r.candidate_id,
-      sessionId: r.session_id,
-      startedAt: r.started_at,
-      testVersionId: r.test_version_id,
-      candidateLabel: r.candidate_label,
-      contactEmail: r.contact_email,
-      adultConfirmedByInviter: r.adult_confirmed_by_inviter,
-      adultSelfDeclared: r.adult_self_declared,
-      expiresAt: r.expires_at,
-      driveId: r.drive_id,
-      sessionGrantExp: r.session_grant_exp,
-    };
+    return r === undefined ? null : invitationOf(r);
+  },
+  async lockedInvitation(id) {
+    const [r] = await tx.query<RawInvitation>(SQL.lockedInvitation, [orgId, id]);
+    return r === undefined ? null : invitationOf(r);
   },
   async testVersion(id) {
     const [r] = await tx.query<{
@@ -343,6 +361,9 @@ const orgStore = (tx: SqlTx, orgId: string): OrgStore => ({
   async consent(invitationId) {
     const [r] = await tx.query<{ id: string }>(SQL.consent, [orgId, invitationId]);
     return r === undefined ? null : { id: r.id };
+  },
+  async withdrawn(invitationId) {
+    return (await tx.query(SQL.withdrawn, [orgId, invitationId])).length > 0;
   },
   async moveStatus(id, from, to) {
     const rows = await tx.query(SQL.moveStatus, [orgId, id, to, textArray(from)]);

@@ -15,6 +15,7 @@ import {
   scheduledInvite,
   toConsented,
 } from './schedule.test-helpers.js';
+import { createCandidateService } from './service.js';
 import { SESSION_TTL_CAP_SECONDS } from './token.js';
 
 const decided = (patch: Partial<FakeExtraTime> = {}): FakeExtraTime => ({
@@ -26,6 +27,11 @@ const decided = (patch: Partial<FakeExtraTime> = {}): FakeExtraTime => ({
   decisionDueAt: null,
   rescheduleUsed: false,
   ...patch,
+});
+const START = (lobbyToken: string) => ({
+  lobbyToken,
+  rulesAcknowledged: true as const,
+  photo: { skippedReason: 'declined' as const },
 });
 const PENDING = decided({ status: 'pending', grantedPct: null });
 
@@ -94,6 +100,41 @@ describe('the granted extra time (B-12)', () => {
   });
 });
 
+describe('the grant and what happens at the same moment (D2-DB-1)', () => {
+  it('reads the invitation under its lock before anything else', async () => {
+    const { ctx, lobbyToken } = await world(null);
+    ctx.fake.writes.length = 0;
+    await grant(ctx, lobbyToken);
+    expect(ctx.fake.writes).toEqual(['lock_invitation', 'move_grant_exp']);
+  });
+
+  it('answers no token when the row did not take the new expiry', async () => {
+    const { ctx, lobbyToken } = await world(null);
+    const { store } = ctx.fake;
+    ctx.deps.store = {
+      ...store,
+      withOrg: (org, fn) =>
+        store.withOrg(org, (s) => fn({ ...s, moveGrantExp: async () => false })),
+    };
+    expect(await code(createCandidateService(ctx.deps).sessionGrant(START(lobbyToken)))).toBe(
+      'unavailable',
+    );
+  });
+
+  it('keeps a grant that already reaches further: a short test, and a second start in the same second', async () => {
+    const { ctx, inv, lobbyToken } = await world(null, 60);
+    // An open window's consent lets a grant live 5,460 s from then (private.consent_grant_exp).
+    const before = new Date(ctx.fake.clock.now + 5_460_000).toISOString();
+    inv.sessionGrantExp = before;
+    const { sessionToken } = await grant(ctx, lobbyToken);
+    expect(Number(claimsOf(sessionToken).exp) * 1000).toBeLessThan(Date.parse(before));
+    expect(inv.sessionGrantExp).toBe(before);
+    const long = await world(null);
+    await grant(long.ctx, long.lobbyToken);
+    expect(await code(grant(long.ctx, long.lobbyToken))).toBe('ok');
+  });
+});
+
 describe('a pending request', () => {
   it('holds back the first start (409 conflict)', async () => {
     const { ctx, lobbyToken } = await world(PENDING);
@@ -113,6 +154,30 @@ describe('a pending request', () => {
 });
 
 describe('lobbyMint', () => {
+  it.each([
+    ['not started', {}, false, 'gateway down'],
+    ['started', { status: 'started', startedAt: '2026-10-17T07:50:00.000Z' }, false, 'ok'],
+    ['live in the SessionDO, its start not yet known here', {}, true, 'ok'],
+  ] as const)(
+    'when the gateway login fails, an invitation that is %s: %s',
+    async (_name, patch, sessionLive, answer) => {
+      const ctx = await m2Setup();
+      const inv = ctx.fake.addInvitation({ status: 'otp_verified' });
+      ctx.fake.lobbyAsGateway(inv.id);
+      Object.assign(inv, patch);
+      ctx.deps.gateway.lobbyContext = async () => Promise.reject(new Error('gateway down'));
+      const mint = ctx.svc.lobbyMint({
+        invitationId: inv.id,
+        orgId: ORG,
+        nonce: NONCE,
+        sessionLive,
+      });
+      expect(await code(mint)).toBe(answer);
+      if (answer === 'ok')
+        expect(Object.keys(await mint).sort()).toEqual(['expiresAt', 'lobbyToken', 'next']);
+    },
+  );
+
   it('adds what the lobby needs, read under the token it has just minted (B-43)', async () => {
     const ctx = await m2Setup();
     const inv = ctx.fake.addInvitation();

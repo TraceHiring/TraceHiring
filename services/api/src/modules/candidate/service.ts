@@ -169,8 +169,12 @@ export const createCandidateService = (deps: CandidateDeps) => {
    * statement and the guard decide, a refusal is "not expired"). A started or submitted invitation is never cut short
    * (resume and receipt). The refusal is a FailAfterCommit, so the `expired` write commits (DB review r3 m-1); a plain
    * throw would roll it back with the transaction.
+   *
+   * M3b (D2-SEC-1): after a withdrawal at any stage every way in but purpose `status` answers `withdrawn`, first of all: the
+   * invitation of a test that had ended or was on hold keeps its status.
    */
   const refuseDeadLink = async (s: OrgStore, inv: InvitationRow): Promise<void> => {
+    if (await s.withdrawn(inv.id)) fail('withdrawn');
     refuseTerminal(inv);
     if (!isStarted(inv.status) && pastExpiry(inv)) {
       if (mayExpire(inv)) await s.markExpired(inv.id);
@@ -194,11 +198,15 @@ export const createCandidateService = (deps: CandidateDeps) => {
     return out.ok ? out.value : fail(out.code);
   };
 
-  /** Re-verifies a candidate token of `typ` and loads the invitation it names, inside one trace_api transaction. */
+  /**
+   * Re-verifies a candidate token of `typ` and loads the invitation it names, inside one trace_api transaction; `lock`
+   * holds the row until COMMIT.
+   */
   const withToken = async <T>(
     token: string,
     typ: CandidateTokenTyp,
     fn: (s: OrgStore, inv: InvitationRow, claims: CandidateTokenClaims) => Promise<T>,
+    lock = false,
   ): Promise<T> => {
     const claims = await verifyCandidateToken(token, await deps.verifyKeys(), typ, nowSec()).catch(
       (err: unknown) =>
@@ -209,7 +217,8 @@ export const createCandidateService = (deps: CandidateDeps) => {
         ),
     );
     return inOrg(claims.org_id, async (s) => {
-      const inv = await s.invitation(claims.invitation_id);
+      const id = claims.invitation_id;
+      const inv = await (lock ? s.lockedInvitation(id) : s.invitation(id));
       if (inv === null || inv.candidateId !== claims.candidate_id || inv.orgId !== claims.org_id) {
         return fail('token_invalid');
       }
@@ -463,10 +472,20 @@ export const createCandidateService = (deps: CandidateDeps) => {
           iat,
           exp,
         });
-        return { lobbyToken, expiresAt: isoSec(exp), next: await nextStep(s, current) };
+        return {
+          running: live || isStarted(current.status),
+          token: { lobbyToken, expiresAt: isoSec(exp), next: await nextStep(s, current) },
+        };
       });
       // M3b B-43, W1-5: read by the gateway under the token just minted (trace_api sees neither the policy nor the settings).
-      return { ...minted, lobby: await deps.gateway.lobbyContext(minted.lobbyToken) };
+      // A running test goes on without it: its session has pinned what it needs, so a failure of the gateway's own login must
+      // not keep the candidate out (D2-DB-5).
+      const { lobbyToken } = minted.token;
+      const lobby = await deps.gateway.lobbyContext(lobbyToken).catch((err: unknown) => {
+        if (minted.running) return undefined;
+        throw err;
+      });
+      return { ...minted.token, ...(lobby === undefined ? {} : { lobby }) };
     },
 
     /**
@@ -510,7 +529,9 @@ export const createCandidateService = (deps: CandidateDeps) => {
 
     async sessionGrant(input: SessionGrantRpcIn): Promise<SessionGrantRpcOut> {
       const live = input.sessionLive === true;
-      return withLobby(input.lobbyToken, async (s, inv) => {
+      // D2-DB-1: under the row's lock from the first read, so the grant never slips past a withdrawal, a revoke or a new
+      // extra-time request.
+      const grant = async (s: OrgStore, inv: InvitationRow): Promise<SessionGrantRpcOut> => {
         await refuseDeadLink(s, inv);
         requireAdult(inv);
         const consent = await s.consent(inv.id);
@@ -555,8 +576,13 @@ export const createCandidateService = (deps: CandidateDeps) => {
           exp,
         });
         // R5-66 a, b: the grant's own transaction moves a drive row's session_grant_exp to the token's exp
-        // (otp_verified | started only; a submitted row re-entering start gets its receipt with no UPDATE).
-        if (inv.driveId !== null) await s.moveGrantExp(inv.id, isoSec(exp));
+        // (otp_verified | started only; a submitted row re-entering start gets its receipt with no UPDATE). A grant that
+        // already reaches that far stays (a short test, a second start in one second); any other row that did not move is
+        // not one to answer a token for (D2-DB-1).
+        if (inv.driveId !== null && inv.status !== 'submitted') {
+          const reaches = Date.parse(inv.sessionGrantExp ?? '') >= exp * 1000;
+          if (!reaches && !(await s.moveGrantExp(inv.id, isoSec(exp)))) return fail('unavailable');
+        }
         // sessionGrant changes no status (L-12): `started` is set by sessionStarted after the DO acknowledged.
         return {
           resume,
@@ -576,7 +602,8 @@ export const createCandidateService = (deps: CandidateDeps) => {
           support: (await s.support()) ?? fail('unavailable'),
           ...(sw === undefined ? {} : { sw }),
         };
-      });
+      };
+      return withToken(input.lobbyToken, 'lobby', grant, true);
     },
 
     async sessionStarted(input: SessionStartedRpcIn): Promise<SessionStartedRpcOut> {

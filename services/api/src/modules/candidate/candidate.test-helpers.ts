@@ -195,6 +195,10 @@ export const fakeStore = () => {
       return inv !== undefined && inv.orgId === orgId ? inv : undefined;
     };
     return {
+      async lockedInvitation(id) {
+        writes.push('lock_invitation');
+        return this.invitation(id);
+      },
       async invitation(id) {
         const inv = own(id);
         if (inv === undefined) return null;
@@ -243,6 +247,9 @@ export const fakeStore = () => {
           (x) => x.invitationId === invitationId && x.orgId === orgId,
         );
         return c === undefined ? null : { id: c.id };
+      },
+      async withdrawn(invitationId) {
+        return own(invitationId) !== undefined && withdrawals.get(invitationId)?.consent === true;
       },
       async moveStatus(id, from, to) {
         writes.push(`status:${to}`);

@@ -189,6 +189,12 @@ const PARAM_CASES: ParamCase[] = [
     binds: { org_id: ORG, id: INV },
   },
   {
+    name: 'SQL.lockedInvitation',
+    org: ORG,
+    run: (db) => inOrg(db, (s) => s.lockedInvitation(INV)),
+    binds: { org_id: ORG, id: INV },
+  },
+  {
     name: 'SQL.testVersion',
     org: ORG,
     run: (db) => inOrg(db, (s) => s.testVersion(TV)),
@@ -210,6 +216,12 @@ const PARAM_CASES: ParamCase[] = [
     name: 'SQL.consent',
     org: ORG,
     run: (db) => inOrg(db, (s) => s.consent(INV)),
+    binds: { org_id: ORG, invitation_id: INV },
+  },
+  {
+    name: 'SQL.withdrawn',
+    org: ORG,
+    run: (db) => inOrg(db, (s) => s.withdrawn(INV)),
     binds: { org_id: ORG, invitation_id: INV },
   },
   {
