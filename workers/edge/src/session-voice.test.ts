@@ -667,6 +667,65 @@ describe('a voice question follows the rules of every other one (W1-17, D1-SEC-2
     expect(recordings(h)).toEqual([recordingKey(1, 1)]);
   });
 
+  it.each([
+    ['the next question was served', (page: VoicePage) => page.serve(Q2)],
+    ['its section was finished', (page: VoicePage) => page.must(finish(page.next(), VOICE))],
+  ])('nor may a suspension or an outage keep it open: %s', async (_name, pass) => {
+    const [one = none, two = none] = take();
+    for (const ends of ['suspended', 'resumed'] as const) {
+      const page = await voicePage();
+      const { h } = page;
+      await page.start(Q1);
+      await page.chunk(Q1, 0, one);
+      await pass(page);
+      if (ends === 'suspended') {
+        h.clock.ms = suspendAlarm(h.clock.ms) + 1;
+        await alarms(h);
+      } else {
+        h.clock.ms += 150 * S;
+      }
+      expect(await page.chunk(Q1, 1, two)).toEqual(closed);
+      await alarms(h);
+      // What came is kept, and nothing interrupted it: it was over.
+      expect(stored(h, Q1)).toMatchObject({ state: 'incomplete', failure: 'incomplete' });
+      expect(stored(h, Q1).retakeGranted).toBe(false);
+      expect(recordings(h)).toEqual([recordingKey(1, 1)]);
+    }
+  });
+
+  it('nor one whose section ran out of time before the last contact, and one that had time left stays', async () => {
+    for (const [before, open] of [
+      [-70 * S, false],
+      [30 * S, true],
+    ] as const) {
+      const h = await coreHarness(makePackageV3({ timed: true }));
+      const { view } = await startCoreV3(h);
+      const page = new VoicePage(h, view.streamId);
+      await page.must(finish(page.next(), POOL));
+      await page.serve(Q1);
+      await page.wait(SECTION_SECONDS * S - 40 * S);
+      const chunks = take(1, 10, 2);
+      await page.start(Q1);
+      await page.chunk(Q1, 0, chunks[0] ?? none);
+      h.clock.ms += 40 * S - before;
+      // The last contact is a request that says nothing of the recording.
+      await h.core.attach(AUTH);
+      h.clock.ms = suspendAlarm(h.clock.ms) + 1;
+      await alarms(h);
+      expect(stored(h, Q1).failure).toBe(open ? 'interrupted' : 'incomplete');
+      const t = page.seq * 100 + 5_000;
+      const events = [await manifest(page.seq + 1, Q1, chunks, { t, endedBy: 'pause' })];
+      const tail = { streamId: page.stream, origin: { streamId: page.stream }, events };
+      const out = await h.core.events(AUTH, tail);
+      expect(out).toMatchObject({ ok: true });
+      expect('refusedSeqs' in out).toBe(!open);
+      const piece = await page.chunk(Q1, 1, chunks[1] ?? none);
+      expect(piece).toEqual(open ? { ok: true, chunk: 1 } : closed);
+      await alarms(h);
+      expect(stored(h, Q1).state).toBe(open ? 'complete' : 'incomplete');
+    }
+  });
+
   it('a manifest from before an outage counts at its own stamp, though the section closed meanwhile (FX-2)', async () => {
     const h = await coreHarness(makePackageV3({ timed: true }));
     const { view } = await startCoreV3(h);

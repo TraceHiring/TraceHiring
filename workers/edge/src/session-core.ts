@@ -1052,8 +1052,9 @@ export class SessionCore implements SessionApi {
   }
 
   /** A contact at `now` on a running session (A-1): credits a creditable outage (A-3), then `L = now`. */
-  #contact(meta: Meta, now: number): { meta: Meta; credited: boolean } {
-    const out = contactAt(meta, now, this.#policy(meta));
+  #contact(given: Meta, now: number): { meta: Meta; credited: boolean } {
+    const out = contactAt(given, now, this.#policy(given));
+    const meta = out.kind === 'credit' ? this.#voicePassedBefore(given, now) : given;
     this.#voice.contact(meta, now, out.kind === 'credit');
     const next = out.kind === 'credit' ? this.#credit(meta, now, out) : meta;
     return {
@@ -1164,7 +1165,8 @@ export class SessionCore implements SessionApi {
    * `max(S, L + creditMax) + tailWindow`, and the chain, the `suspend` progress mirror and (on delivery) the evidence
    * files follow.
    */
-  #suspend(meta: Meta, now: number, s: number): Meta {
+  #suspend(given: Meta, now: number, s: number): Meta {
+    const meta = this.#voicePassedBefore(given, now);
     const policy = this.#policy(meta);
     const servedBefore = this.#servedPositions();
     const st = applySuspend(meta, s, policy, servedBefore);
@@ -2855,23 +2857,38 @@ export class SessionCore implements SessionApi {
 
   /**
    * W1-17: whether an attempt's question may still be answered at `at`. One whose page an outage cut off may be, while that
-   * page's edits may still be carried and nothing was worked on since: its manifest then counts at its own stamp (FX-2).
+   * page's edits may still be carried and nothing was worked on since: its manifest then counts at its own stamp (FX-2), so
+   * the question must have been open at the last contact before that outage.
    */
   #mayAnswer(meta: Meta, at: number): (a: VoiceAttempt) => boolean {
     return (a) => {
-      if (this.#navigator(meta, at).answer(a.position, at) !== 'refused') return true;
+      const navigator = this.#navigator(meta, at);
+      if (navigator.answer(a.position, at) !== 'refused') return true;
       const stream =
         a.streamId === null ? undefined : this.#kv.get<StreamRow>(K.stream(a.streamId));
       return (
         stream?.retiredAt !== undefined &&
         !carryClosed(stream, at) &&
-        (meta.lastWorkAt ?? 0) < stream.retiredAt
+        (meta.lastWorkAt ?? 0) < stream.retiredAt &&
+        navigator.answer(a.position, stream.retiredL ?? at) !== 'refused'
       );
     };
   }
 
   #voicePassed(meta: Meta, now: number, a?: VoiceAttempt): Meta {
     return meta.pkgV === 3 ? this.#voice.passed(meta, now, this.#mayAnswer(meta, now), a) : meta;
+  }
+
+  /**
+   * W1-17 at the end of an outage and at a suspension, before either is counted: a recording whose question was passed, or its
+   * section closed, by the last contact is over. Nothing cut into it, and no window keeps it open.
+   */
+  #voicePassedBefore(meta: Meta, now: number): Meta {
+    if (meta.pkgV !== 3) return meta;
+    const open = this.#mayAnswer(meta, meta.conn.L);
+    return this.#voice.book
+      .all()
+      .reduce((current, a) => this.#voice.passed(current, now, open, a), meta);
   }
 
   /** Why the session takes no recording at all now, or null. */

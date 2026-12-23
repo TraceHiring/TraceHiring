@@ -26,10 +26,10 @@ import {
   failed,
   givenUp,
   inContact,
-  inItsTime,
   objectKey,
   partKey,
   partKeys,
+  recordingAt,
   reserve,
   retakeOffered,
   servedAttempt,
@@ -153,8 +153,8 @@ export class VoiceDesk {
   contact(meta: Meta, now: number, outage: boolean): void {
     const a = this.#latest(meta);
     if (a === undefined) return;
-    // Once the manifest is here the recording was over before the outage; its time may have been over too (B-17 d).
-    const cut = outage && a.state === 'open' && inItsTime(a, meta.conn.L);
+    // Once the manifest is here the recording was over before the outage, as when its time was (B-17 d) or it was closed.
+    const cut = outage && recordingAt(a, meta.conn.L);
     const next = cut ? failed(a, 'interrupted', true) : outage ? a : inContact(a, meta.conn.L, now);
     if (next !== a) this.book.put(next);
   }
@@ -162,7 +162,7 @@ export class VoiceDesk {
   /** The suspension cut a running recording off. No retake: the test does not go on. */
   suspended(meta: Meta): void {
     const a = this.#latest(meta);
-    if (a?.state === 'open' && inItsTime(a, meta.conn.L)) {
+    if (a !== undefined && recordingAt(a, meta.conn.L)) {
       this.book.put(failed(a, 'interrupted', false));
     }
   }
