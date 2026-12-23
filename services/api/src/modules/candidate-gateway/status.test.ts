@@ -63,6 +63,28 @@ describe('statusGet', () => {
     });
   });
 
+  it('names the language the consent was given in (E22)', async () => {
+    const s = await setup();
+    const inv = s.consented();
+    const [consent] = s.fake.consents.values();
+    if (consent !== undefined) consent.language = 'hi';
+    expect((await s.status(inv)).consentLanguage).toBe('hi');
+  });
+
+  it('lists what is stored of a test on hold too (AT-M3b-20)', async () => {
+    const s = await setup();
+    const inv = s.consented({ status: 'started', startedAt: '2026-10-17T07:00:00.000Z' });
+    const voiceAnswers = [{ number: 1, attempt: 1, durationMs: 12_000, complete: false }];
+    s.fake.sessions.set(
+      inv.id,
+      session('suspended_awaiting_reschedule', { startPhoto: true, voiceAnswers }),
+    );
+    expect(await s.status(inv)).toMatchObject({
+      progress: 'on_hold',
+      media: { startPhoto: true, voiceAnswers },
+    });
+  });
+
   it.each([
     ['otp_verified', null, false, 'not_started'],
     ['started', null, false, 'in_progress'],

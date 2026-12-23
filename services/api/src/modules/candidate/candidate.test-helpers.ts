@@ -76,6 +76,14 @@ export interface FakeSlot {
   status: 'open' | 'closed' | 'cancelled';
 }
 
+export interface FakeConsent extends ConsentRow {
+  invitationId: string;
+  orgId: string;
+  /** What it was given to (absent in a bare fixture). */
+  noticeVersionId?: string;
+  renderedSha256?: string;
+  language?: string;
+}
 export interface FakePolicy {
   version: number;
   fiduciaryName: string;
@@ -107,6 +115,8 @@ export interface FakeSessionRow {
 }
 
 type FakeParam = string | boolean | number;
+type Rows<R> = R[] & { readonly count: number };
+const NO_ROW: object[] = [];
 
 const MIN = 60_000;
 /** requested_at + 47 h 55 min (B-11). */
@@ -115,7 +125,7 @@ const iso = (ms: number) => new Date(ms).toISOString();
 
 export const fakeStore = () => {
   const invitations = new Map<string, FakeInvitation>();
-  const consents = new Map<string, ConsentRow & { invitationId: string; orgId: string }>();
+  const consents = new Map<string, FakeConsent>();
   const testVersions = new Map<string, TestVersionRow & { orgId: string }>();
   /** `version` absent: 1. `hi`: the Hindi row of the same version. */
   const notices = new Map<
@@ -567,6 +577,7 @@ export const fakeStore = () => {
       testVersionId: string;
       rulesetVersionId: string;
       noticeVersionId: string;
+      renderedSha256: string;
       language: string;
     },
   ): boolean => {
@@ -597,7 +608,14 @@ export const fakeStore = () => {
     if (row.rulesetVersionId !== tv.rulesetVersionId || row.testVersionId !== tv.id) {
       throw pgFail('23503', 'insert or update on table "consents" violates foreign key constraint');
     }
-    consents.set(row.id, { id: row.id, invitationId: inv.id, orgId: inv.orgId });
+    consents.set(row.id, {
+      id: row.id,
+      invitationId: inv.id,
+      orgId: inv.orgId,
+      noticeVersionId: row.noticeVersionId,
+      renderedSha256: row.renderedSha256,
+      language: row.language,
+    });
     if (inv.sessionId === null) {
       const grant = grantExpOf(inv);
       mintedSessions += 1;
@@ -613,7 +631,11 @@ export const fakeStore = () => {
    * The lobby steps as the gateway commits them (age `adult`, then the consent and the minted session id), for tests of
    * the trace_api steps that follow; the gateway itself is tested in modules/candidate-gateway.
    */
-  const lobbyAsGateway = (invitationId: string, adult = true): void => {
+  const lobbyAsGateway = (
+    invitationId: string,
+    adult = true,
+    renderedSha256 = 'd'.repeat(64),
+  ): void => {
     const inv = invitations.get(invitationId);
     if (inv === undefined) throw new Error('fake: no such invitation');
     const rollback = savepoint();
@@ -630,6 +652,7 @@ export const fakeStore = () => {
         testVersionId: tv.id,
         rulesetVersionId: tv.rulesetVersionId,
         noticeVersionId: tv.noticeVersionId,
+        renderedSha256,
         language: 'en',
       });
     } catch (err) {
@@ -638,7 +661,8 @@ export const fakeStore = () => {
     }
   };
 
-  const consented = (id: string) => [...consents.values()].some((c) => c.invitationId === id);
+  const consentOf = (id: string) => [...consents.values()].find((c) => c.invitationId === id);
+  const consented = (id: string) => consentOf(id) !== undefined;
 
   /** private.cand_lobby_open: consent given, link and window open, the test not started. */
   const lobbyOpenForCandidate = (inv: FakeInvitation): void => {
@@ -762,6 +786,7 @@ export const fakeStore = () => {
         | 'lobby'
         | 'declareAge'
         | 'insertConsent'
+        | 'consentGiven'
         | 'declareAccommodation'
         | 'requestExtraTime'
         | 'startNow'
@@ -777,7 +802,7 @@ export const fakeStore = () => {
       return {
         begin: async <T>(
           fn: (tx: {
-            query<R extends object>(text: string, params?: readonly FakeParam[]): Promise<R[]>;
+            query<R extends object>(text: string, params?: readonly FakeParam[]): Promise<Rows<R>>;
           }) => Promise<T>,
         ): Promise<T> => {
           gatewayHandles.began += 1;
@@ -876,7 +901,7 @@ export const fakeStore = () => {
                 {
                   test_title: titles.get(inv.testVersionId)?.name ?? '',
                   invitation_status: inv.status,
-                  consent_language: 'en',
+                  consent_language: consentOf(inv.id)?.language ?? 'en',
                   session_state: session?.state ?? null,
                   submitted_at: session?.submittedAt ?? null,
                   receipt_ref: session?.receiptRef ?? null,
@@ -903,7 +928,7 @@ export const fakeStore = () => {
               return [{ status: gatewayDeclare(inv, params[2]) }];
             }
             if (text === sql.insertConsent) {
-              const [id, org, invId, tvId, rs, nv, , language] = params.map(String);
+              const [id, org, invId, tvId, rs, nv, sha, language] = params.map(String);
               // consents_guard is a BEFORE ROW trigger, so it runs before the INSERT policy's WITH CHECK: a row
               // outside the claims meets the guard's message, never the policy's. A row the guard lets through
               // passes the same check in the policy, and a replay returns null (no row), so the policy never fires.
@@ -919,9 +944,22 @@ export const fakeStore = () => {
                 testVersionId: tvId ?? '',
                 rulesetVersionId: rs ?? '',
                 noticeVersionId: nv ?? '',
+                renderedSha256: sha ?? '',
                 language: language ?? '',
               });
               return [];
+            }
+            if (text === sql.consentGiven) {
+              const inv = invitations.get(String(params[1]));
+              const given = visible(inv) && inv.orgId === params[0] ? consentOf(inv.id) : undefined;
+              return given === undefined
+                ? []
+                : [
+                    {
+                      notice_version_id: given.noticeVersionId ?? null,
+                      rendered_sha256: given.renderedSha256 ?? null,
+                    },
+                  ];
             }
             // The M3b writes: each names the invitation, and its guard refuses any other than the claims'.
             const written = (org: unknown, id: unknown, typs: readonly string[]) => {
@@ -934,7 +972,7 @@ export const fakeStore = () => {
             if (text === sql.declareAccommodation) {
               const inv = written(params[1], params[2], ['lobby']);
               const declarationId = String(params[5]);
-              if (accommodations.get(inv.id)?.declarationId === declarationId) return [];
+              if (accommodations.get(inv.id)?.declarationId === declarationId) return NO_ROW;
               lobbyOpenForCandidate(inv);
               if (
                 accommodations.has(inv.id) ||
@@ -988,8 +1026,12 @@ export const fakeStore = () => {
           };
           try {
             return await fn({
-              query: async <R extends object>(text: string, params: readonly FakeParam[] = []) =>
-                run(text, params) as R[],
+              query: async <R extends object>(text: string, params: readonly FakeParam[] = []) => {
+                const rows = run(text, params);
+                // A write without RETURNING counts its row; NO_ROW is one that the guard turned into a no-op.
+                const count = rows === NO_ROW ? 0 : Math.max(rows.length, 1);
+                return Object.assign([...rows] as R[], { count });
+              },
             });
           } catch (err) {
             rollback();
@@ -1171,7 +1213,7 @@ export const gatewayDeps = () => {
       },
       accommodationDeclare: async (input) => {
         declared.push(input);
-        return { extraTime: null };
+        return { extraTime: null, replayed: false };
       },
     },
   };

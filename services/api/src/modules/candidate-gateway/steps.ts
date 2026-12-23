@@ -372,7 +372,8 @@ export interface ShownNotice {
 
 /**
  * The consent to the notice the candidate was shown (same version, language and hash), once; the database mints the
- * session id with it (A-18). A replay is a no-op that answers `ok` once the session id exists.
+ * session id with it (A-18). A replay is a no-op that answers `ok` once the session id exists; a second consent to another
+ * text is `conflict`.
  */
 export const consentRecord = (
   env: GatewayEnv,
@@ -415,12 +416,24 @@ export const consentRecord = (
         } catch (err) {
           return refusedWrite(err, inv, rt.now());
         }
-        const stored = await lobbyOf(tx);
-        if (stored.consent_id === null) return fail('unavailable');
         // The guard recorded the policy version that is current now and holds it until this commits. An edit between the
         // render and the insert would name a version this text was not made from (SEC-8): nothing is kept, the candidate
         // reads the notice again.
-        if (stored.org_policies_version !== lobby.org_policies_version) return fail('conflict');
+        const { org_policies_version } = await lobbyOf(tx);
+        if (org_policies_version !== lobby.org_policies_version) return fail('conflict');
+      }
+      // The stored consent, of now or of before, names what the candidate agreed to. One given to another text is not this
+      // one again (D2-SEC-5).
+      const [given] = await tx.query<{ notice_version_id: string; rendered_sha256: string }>(
+        SQL.consentGiven,
+        [claims.org_id, claims.invitation_id],
+      );
+      if (given === undefined) return fail('unavailable');
+      if (
+        given.notice_version_id !== shown.noticeVersionId ||
+        given.rendered_sha256 !== shown.renderedSha256
+      ) {
+        return fail('conflict');
       }
       // R-10: the session id exists before the photo and the start; consent_mints_session wrote it in this transaction.
       if (inv.session_id === null) {
@@ -463,16 +476,24 @@ export const lobbyContext = (
     };
   });
 
+/** What a declaration left stored. */
+export interface Declared {
+  extraTime: ExtraTimeState | null;
+  /** This declaration was stored before. */
+  replayed: boolean;
+}
+
 /**
  * The declaration and, with it, the extra-time request (B-10, B-11), in one transaction. The same `declarationId` again
- * changes nothing and answers what is stored; another one is `conflict`. Up to the policy's maximum the request is granted
+ * changes nothing and answers what is stored and `replayed`: this role cannot read the stored kinds, so nobody may take the
+ * replay's for them (D2-SEC-3). Another id is `conflict`. Up to the policy's maximum the request is granted
  * at once; above it the candidate chose to ask the employer or to start now.
  */
 export const accommodationDeclare = (
   env: GatewayEnv,
   input: AccommodationDeclareGatewayIn,
   runtime: Partial<GatewayRuntime> = {},
-): Promise<{ extraTime: ExtraTimeState | null }> =>
+): Promise<Declared> =>
   withCandidate(
     env,
     input.lobbyToken,
@@ -483,7 +504,7 @@ export const accommodationDeclare = (
       if (before.consent_id === null) return fail('step_required');
       const ask = input.extraTime;
       try {
-        await tx.query(SQL.declareAccommodation, [
+        const { count } = await tx.query(SQL.declareAccommodation, [
           rt.newId(),
           claims.org_id,
           claims.invitation_id,
@@ -491,24 +512,22 @@ export const accommodationDeclare = (
           input.keyVersion,
           input.declarationId,
         ]);
-        // Read again under the invitation's lock, which the insert took: the same declaration sent twice at once finds the
-        // other one's request here.
-        const locked = await lobbyOf(tx);
-        if (ask === null || before.accommodations_declared || locked.extra_time_status !== null) {
-          return { extraTime: extraTimeOf(locked) };
-        }
+        // The insert waited for the invitation's lock, so of the same declaration sent twice at once one is the replay.
+        const replayed = count === 0;
+        const stored = await lobbyOf(tx);
+        if (replayed || ask === null) return { extraTime: extraTimeOf(stored), replayed };
         await tx.query(SQL.requestExtraTime, [
           rt.newId(),
           claims.org_id,
           claims.invitation_id,
           ask.pct,
-          ask.pct <= locked.extra_time_auto_max_pct ? 'auto' : ask.choice,
+          ask.pct <= stored.extra_time_auto_max_pct ? 'auto' : ask.choice,
         ]);
       } catch (err) {
         if (sqlstate(err) === '23505') return fail('conflict');
         return refusedWrite(err, inv, rt.now());
       }
-      return { extraTime: extraTimeOf(await lobbyOf(tx)) };
+      return { extraTime: extraTimeOf(await lobbyOf(tx)), replayed: false };
     },
   );
 

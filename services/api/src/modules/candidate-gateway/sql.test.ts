@@ -52,6 +52,7 @@ describe('the frozen SQL record (§4.4 (a))', () => {
     expect(Object.isFrozen(SQL)).toBe(true);
     expect(Object.keys(SQL).sort()).toEqual(
       [
+        'consentGiven',
         'declareAccommodation',
         'declareAge',
         'insertConsent',
@@ -191,6 +192,10 @@ describe('withCandidate is internal; the claims are branded (SEC-4)', () => {
     const keys = await makeTestKeys();
     const iat = Math.floor(Date.now() / 1000) - 3600;
     const token = await signCandidateToken(keys.signer, { ...s.claims, iat, exp: iat + 1800 });
+    const portal = await signCandidateToken(keys.signer, {
+      ...{ ...s.claims, typ: 'portal' },
+      ...{ iat, exp: iat + 1800 },
+    });
     const env = { CANDIDATE_TOKEN_PUBLIC_JWK: keys.publicText };
     const rt = { ...s.rt, now: () => (iat + 60) * 1000 };
     const shown = { noticeVersionId: 'x', renderedSha256: 'a'.repeat(64) };
@@ -210,7 +215,10 @@ describe('withCandidate is internal; the claims are branded (SEC-4)', () => {
       () => Reflect.apply(gateway.accommodationDeclare, undefined, [env, declaration, rt]),
       () => Reflect.apply(gateway.extraTimeStartNow, undefined, [env, token, rt]) as unknown,
       () => Reflect.apply(gateway.consentWithdraw, undefined, [env, token, rt]) as unknown,
+      () => Reflect.apply(gateway.statusGet, undefined, [env, portal, rt]) as unknown,
     ];
+    // Every step the gateway has: a new one joins this list.
+    expect(calls).toHaveLength(Object.keys(gateway).length);
     for (const call of calls) await expect(call()).rejects.toThrow('token_expired');
     expect(s.fake.gatewayHandles.opened).toBe(0);
     expect(s.inv.adultSelfDeclared).toBeNull();

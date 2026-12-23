@@ -192,6 +192,22 @@ describe('when a declaration is possible', () => {
     expect(s.fake.extraTime.size).toBe(1);
   });
 
+  it('a replay says that it is one, whatever kinds it carries, and changes nothing stored (D2-SEC-3)', async () => {
+    const s = await setup();
+    const inv = s.consented();
+    const input = async (payloadCt: string) => ({
+      lobbyToken: await s.tokenFor(inv),
+      declarationId: ID,
+      payloadCt,
+      keyVersion: 1,
+      extraTime: null,
+    });
+    const send = async (ct: string) => accommodationDeclare(s.env, await input(ct), s.rt);
+    expect(await send('v1.1.first')).toEqual({ extraTime: null, replayed: false });
+    expect(await send('v1.1.other')).toEqual({ extraTime: null, replayed: true });
+    expect(s.fake.accommodations.get(inv.id)?.payloadCt).toBe('v1.1.first');
+  });
+
   it('a double click: the second insert waits for the first and finds its request', async () => {
     const s = await setup();
     const inv = s.consented();

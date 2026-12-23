@@ -20,8 +20,10 @@ export type GatewayParam = string | boolean | number;
 
 /** One open transaction of the gateway login. */
 export interface GatewayTx {
-  query<R extends object>(text: string, params?: readonly GatewayParam[]): Promise<R[]>;
+  /** The rows, and how many the statement read or wrote (`count`): a guard that turns an insert into a no-op makes it 0. */
+  query<R extends object>(text: string, params?: readonly GatewayParam[]): Promise<Rows<R>>;
 }
+export type Rows<R> = R[] & { readonly count: number };
 
 export interface CandidateDbHandle {
   /** Runs `fn` inside BEGIN … COMMIT; a throw rolls back and is rethrown. */
@@ -57,7 +59,7 @@ export const openCandidateDb = (
           query: async <R extends object>(
             text: string,
             params: readonly GatewayParam[] = [],
-          ): Promise<R[]> => (await t.unsafe(text, [...params])) as unknown as R[],
+          ): Promise<Rows<R>> => (await t.unsafe(text, [...params])) as unknown as Rows<R>,
         }),
       )) as T,
     close: async () => {

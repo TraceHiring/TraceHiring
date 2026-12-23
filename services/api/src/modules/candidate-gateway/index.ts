@@ -15,13 +15,12 @@ import type {
 import type {
   AccommodationDeclareGatewayIn,
   ExtraTimeStartNowRes,
-  ExtraTimeState,
   Language,
   PortalStatusRes,
 } from '@trace/shared/contracts/m3b';
 import { DEFAULT_RUNTIME } from './db.js';
 import * as steps from './steps.js';
-import type { GatewayEnv, ShownNotice } from './steps.js';
+import type { Declared, GatewayEnv, ShownNotice } from './steps.js';
 
 /** The age answer (rule 9, D1-13): set once; `false` blocks the invitation in the same statement. */
 export const ageDeclare = (
@@ -55,8 +54,7 @@ export const lobbyContext = (
 export const accommodationDeclare = (
   env: GatewayEnv,
   input: AccommodationDeclareGatewayIn,
-): Promise<{ extraTime: ExtraTimeState | null }> =>
-  steps.accommodationDeclare(env, input, DEFAULT_RUNTIME);
+): Promise<Declared> => steps.accommodationDeclare(env, input, DEFAULT_RUNTIME);
 
 /** A waiting candidate takes the automatic extra time (W0-12). */
 export const extraTimeStartNow = (

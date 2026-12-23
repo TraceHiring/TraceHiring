@@ -251,7 +251,7 @@ describe('routesFromEnv maps each lobby step to its own gateway function, input 
       },
       accommodationDeclare: async (...args) => {
         calls.push({ fn: 'accommodationDeclare', args });
-        return { extraTime: null };
+        return { extraTime: null, replayed: false };
       },
       extraTimeStartNow: async (...args) => {
         calls.push({ fn: 'extraTimeStartNow', args });

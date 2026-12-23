@@ -108,7 +108,7 @@ export interface CandidateDeps {
     lobbyContext(lobbyToken: string): Promise<NonNullable<LobbyMintRpcOut['lobby']>>;
     accommodationDeclare(
       input: AccommodationDeclareGatewayIn,
-    ): Promise<{ extraTime: ExtraTimeState | null }>;
+    ): Promise<{ extraTime: ExtraTimeState | null; replayed: boolean }>;
   };
   /** Epoch milliseconds. */
   now: () => number;

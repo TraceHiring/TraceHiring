@@ -223,7 +223,14 @@ describe('notice and consent (AT-D33, A-18)', () => {
       'en',
     ]);
     expect([...s.fake.consents.values()]).toEqual([
-      { id: CONSENT_ID, invitationId: inv.id, orgId: ORG },
+      {
+        id: CONSENT_ID,
+        invitationId: inv.id,
+        orgId: ORG,
+        noticeVersionId: NOTICE,
+        renderedSha256: s.sha,
+        language: 'en',
+      },
     ]);
     expect(inv.sessionId).toMatch(/^[0-9a-f-]{36}$/);
     expect(inv.status).toBe('otp_verified');
@@ -246,10 +253,38 @@ describe('notice and consent (AT-D33, A-18)', () => {
     const inv = s.adult();
     const token = await s.tokenFor(inv);
     // A double click: the other request commits its consent between this one's read and its insert.
-    s.fake.gatewayRaces.push({ text: SQL.insertConsent, run: () => s.fake.lobbyAsGateway(inv.id) });
+    s.fake.gatewayRaces.push({
+      text: SQL.insertConsent,
+      run: () => s.fake.lobbyAsGateway(inv.id, true, s.sha),
+    });
     expect(await s.consent(token)).toEqual({ ok: true });
     expect(s.fake.consents.size).toBe(1);
     expect(inv.sessionId).not.toBeNull();
+  });
+
+  it.each([
+    ['hash', { renderedSha256: 'a'.repeat(64) }],
+    ['notice', { noticeVersionId: '12121212-1212-4121-8121-121212121212' }],
+  ])(
+    'a second consent to another %s is a conflict; the same one again stays ok (D2-SEC-5)',
+    async (_n, other) => {
+      const s = await setup();
+      const token = await s.tokenFor(s.adult());
+      await s.consent(token);
+      const stored = structuredClone([...s.fake.consents]);
+      expect(await code(s.consent(token, { ...s.shown, ...other }))).toBe('conflict');
+      expect(await s.consent(token)).toEqual({ ok: true });
+      expect([...s.fake.consents]).toEqual(stored);
+    },
+  );
+
+  it('two tabs with two texts at once: the one that came second is told so', async () => {
+    const s = await setup();
+    const inv = s.adult();
+    const race = () => s.fake.lobbyAsGateway(inv.id, true, 'e'.repeat(64));
+    s.fake.gatewayRaces.push({ text: SQL.insertConsent, run: race });
+    expect(await code(s.consent(await s.tokenFor(inv)))).toBe('conflict');
+    expect([...s.fake.consents.values()].map((c) => c.renderedSha256)).toEqual(['e'.repeat(64)]);
   });
 
   it('refuses a consent for another notice text or version (bad_request), and writes nothing', async () => {
@@ -271,7 +306,7 @@ describe('notice and consent (AT-D33, A-18)', () => {
   it('a consent the database stored without minting a session id (a trace_api fixture) is unavailable', async () => {
     const s = await setup();
     const inv = s.adult();
-    s.fake.consents.set('fixture', { id: 'fixture', invitationId: inv.id, orgId: ORG });
+    s.fake.consents.set('fixture', { id: 'fixture', invitationId: inv.id, orgId: ORG, ...s.shown });
     expect(await code(s.consent(await s.tokenFor(inv)))).toBe('unavailable');
   });
 });

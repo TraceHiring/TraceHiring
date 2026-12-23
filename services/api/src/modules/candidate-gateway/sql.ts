@@ -27,6 +27,9 @@ export const SQL = Object.freeze({
    */
   insertConsent:
     "insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id, rendered_sha256, language, event) values ($1, $2, $3, $4, $5, $6, $7, $8, 'granted') on conflict (org_id, invitation_id, event) do nothing",
+  /** What the stored consent was given to: a replay is one only for the same text (D2-SEC-5). */
+  consentGiven:
+    "select notice_version_id, rendered_sha256 from public.consents where org_id = $1 and invitation_id = $2 and event = 'granted'",
   /**
    * The declaration (B-10): a ciphertext and its key version. The same `declaration_id` again is a no-op of the guard;
    * another one meets the unique constraint (23505). trace_candidate cannot read the row back.
