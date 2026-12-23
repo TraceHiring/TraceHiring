@@ -54,11 +54,11 @@ const setup = async (opts: {
   const sections = opts.only === true ? [{ ...drawn, weight: 100 }] : [...inline, drawn];
   const put = await call('PUT', `/v1/orgs/${ORG}/tests/${test.id}/draft`, { ...base, sections });
   expect(put.status).toBe(200);
-  const res = await call('POST', `/v1/orgs/${ORG}/tests/${test.id}/publish`, {
-    testVersionId: version.id,
-  });
-  const text = bucket.objects.get(`packages/${version.id}.json`) ?? '';
-  return { db, res, text };
+  const publish = () =>
+    call('POST', `/v1/orgs/${ORG}/tests/${test.id}/publish`, { testVersionId: version.id });
+  const stored = () => bucket.objects.get(`packages/${version.id}.json`) ?? '';
+  const res = await publish();
+  return { db, res, text: stored(), publish, stored, puts: bucket.puts };
 };
 
 describe('a test with a voice section', () => {
@@ -81,6 +81,17 @@ describe('a test with a voice section', () => {
     ]);
     // Today's edge reads the version first: a v3 package is no v2 package.
     expect(TestPackageV2.safeParse(JSON.parse(text)).success).toBe(false);
+  });
+
+  it('published again it is 409, and the package keeps its bytes (D2-SPEC-6)', async () => {
+    const s = await setup({ format: 'voice' });
+    const writes = s.puts.length;
+    // What the draft would give by now.
+    for (const row of rowsOf(s.db, 'item_versions')) row.max_answer_seconds = 120;
+    const again = await s.publish();
+    expect([again.status, await again.json()]).toEqual([409, { error: { code: 'conflict' } }]);
+    expect(s.stored()).toBe(s.text);
+    expect(s.puts).toHaveLength(writes);
   });
 
   it('without a spare question for a retake it is 422 pool_too_small and nothing is written (B-17)', async () => {

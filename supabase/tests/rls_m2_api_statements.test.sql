@@ -754,7 +754,7 @@ insert into public.org_keys (org_id, purpose, key_version, kms_key_ref, wrapped_
   (pg_temp.id('A'), 'bidx', 1, 'dev:1', 'AAAAAAAAAAAAAAAAAAAAAA=='),
   (pg_temp.id('B'), 'contacts', 1, 'dev:1', 'AAAAAAAAAAAAAAAAAAAAAA==');
 
-select plan(57);
+select plan(73);
 select pg_temp.api(pg_temp.id('A'));
 select is((select count(*)::int from (select id, org_id, status::text as status, candidate_id, session_id, to_char(started_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as started_at, test_version_id, candidate_label, contact_email, adult_confirmed_by_inviter, adult_self_declared, to_char(expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as expires_at, drive_id, to_char(session_grant_exp at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as session_grant_exp from public.invitations where org_id = (pg_temp.id('A')) and id = (pg_temp.id('i1'))) as x), 1, 'SQL.invitation: reads its own org drive row with drive_id and session_grant_exp');
 select is((select count(*)::int from (select id, org_id, status::text as status, candidate_id, session_id, to_char(started_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as started_at, test_version_id, candidate_label, contact_email, adult_confirmed_by_inviter, adult_self_declared, to_char(expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as expires_at, drive_id, to_char(session_grant_exp at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as session_grant_exp from public.invitations where org_id = (pg_temp.id('B')) and id = (pg_temp.id('bi1'))) as x), 0, 'SQL.invitation: denied: org B''s own row under the org A binding (RLS)');
@@ -820,6 +820,39 @@ select is((select booked::text || '|' || (select status::text from public.invita
 select is((select string_agg(x.k || ':' || x.st, ',' order by x.k) from (select f.k, string_agg(distinct m.status::text, '+') as st from pg_temp.ids as f join public.outbound_messages as m on m.org_id = pg_temp.id('A') and m.invitation_id = f.v where f.k in ('i2', 'i3', 'i5', 'i11') group by f.k) as x), 'i11:planned,i2:cancelled,i3:cancelled,i5:cancelled', 'guard: the planner trigger cancelled the planned messages of the expired drive rows i2, i3 and i5; those of i11 (not expired) stay planned');
 select pg_temp.api(null);
 select is((select status from (select org_id, id, status::text as status, candidate_id, session_id, test_version_id, to_char(expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as expires_at, drive_id from private.resolve_invitation_by_hash((pg_temp.h('l-i6')))) as x), 'expired', 'SQL.resolve: an expired row resolves (after markExpired above)');
+-- M3b (specs/m3b-candidate-experience.md §3.5, §3.6): what sessionGrant and the portal read, and the move of a decided
+-- extra-time request. i14: a request of 50 percent, approved. d1s: withdrawn on the candidate's own path.
+select pg_temp.op();
+select pg_temp.cand('c14', pg_temp.id('A'), pg_temp.id('A1'));
+select pg_temp.dinv('i14', 'de', 'e1', 'c14');
+select pg_temp.consented('i14');
+select pg_temp.op();
+update public.org_policies set support_email = 'help-a@example.test', extra_time_auto_approve_max_pct = 25 where org_id = pg_temp.id('A');
+select pg_temp.cand_write(pg_temp.id('i14'), format('insert into public.extra_time_requests (org_id, invitation_id, requested_pct, choice) values (%L, %L, 50, ''ask'')', pg_temp.id('A'), pg_temp.id('i14')));
+select pg_temp.cand_write(pg_temp.id('d1s'), format('insert into public.withdrawal_requests (org_id, invitation_id) values (%L, %L)', pg_temp.id('A'), pg_temp.id('d1s')));
+select pg_temp.cand_write(pg_temp.id('d1s'), format('insert into public.consents (org_id, invitation_id, event) values (%L, %L, ''withdrawn'')', pg_temp.id('A'), pg_temp.id('d1s')));
+select pg_temp.u('owner');
+update public.extra_time_requests set status = 'approved' where invitation_id = pg_temp.id('i14');
+select pg_temp.op();
+select pg_temp.api(pg_temp.id('A'));
+select is((select status || '|' || candidate_id::text || '|' || (session_id is not null) from (select id, org_id, status::text as status, candidate_id, session_id, to_char(started_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as started_at, test_version_id, candidate_label, contact_email, adult_confirmed_by_inviter, adult_self_declared, to_char(expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as expires_at, drive_id, to_char(session_grant_exp at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as session_grant_exp from public.invitations where org_id = (pg_temp.id('A')) and id = (pg_temp.id('i14')) for no key update) as x), 'otp_verified|' || (select candidate_id::text || '|true' from public.invitations where id = pg_temp.id('i14')), 'SQL.lockedInvitation: the row that SQL.invitation reads, held until the grant commits');
+select is((select count(*)::int from (select id, org_id, status::text as status, candidate_id, session_id, to_char(started_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as started_at, test_version_id, candidate_label, contact_email, adult_confirmed_by_inviter, adult_self_declared, to_char(expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as expires_at, drive_id, to_char(session_grant_exp at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as session_grant_exp from public.invitations where org_id = (pg_temp.id('B')) and id = (pg_temp.id('bi1')) for no key update) as x), 0, 'SQL.lockedInvitation: denied: another org');
+select is((select count(*)::int from (select id from public.consents where org_id = (pg_temp.id('A')) and invitation_id = (pg_temp.id('d1s')) and event = 'withdrawn') as x), 1, 'SQL.withdrawn: the candidate withdrew');
+select is((select count(*)::int from (select id from public.consents where org_id = (pg_temp.id('A')) and invitation_id = (pg_temp.id('i14')) and event = 'withdrawn') as x), 0, 'SQL.withdrawn: a consent alone is no withdrawal');
+select is((select email || '|' || coalesce(whatsapp, '-') from (select support_email as email, support_whatsapp as whatsapp from public.org_policies where org_id = (pg_temp.id('A'))) as x), 'help-a@example.test|-', 'SQL.support: the employers contact');
+select is((select choice || '|' || status || '|' || requested_pct || '|' || granted_pct || '|' || moved from (select choice, status, requested_pct, granted_pct, reschedule_used_at is not null as moved from public.extra_time_requests where org_id = (pg_temp.id('A')) and invitation_id = (pg_temp.id('i14'))) as x), 'ask|approved|50|50|false', 'SQL.extraTime: the decision, its move unused');
+select is((select count(*)::int from (select choice, status, requested_pct, granted_pct, reschedule_used_at is not null as moved from public.extra_time_requests where org_id = (pg_temp.id('A')) and invitation_id = (pg_temp.id('i5'))) as x), 0, 'SQL.extraTime: no request');
+select is(pg_temp.try('select private.reschedule_for_extra_time((pg_temp.id(''A''))::uuid, (pg_temp.id(''i5''))::uuid, (pg_temp.id(''e2''))::uuid) as slot_id'), '42501 TRACE_GUARD: no decided extra-time request', 'SQL.extraTimeReschedule: refused without a request (the text the api maps)');
+select is(pg_temp.try('select private.reschedule_for_extra_time((pg_temp.id(''A''))::uuid, (pg_temp.id(''i14''))::uuid, (pg_temp.id(''e2''))::uuid) as slot_id'), 'OK 1', 'SQL.extraTimeReschedule: moves the invitation');
+select is(pg_temp.try('select private.reschedule_for_extra_time((pg_temp.id(''A''))::uuid, (pg_temp.id(''i14''))::uuid, (pg_temp.id(''e1''))::uuid) as slot_id'), '42501 TRACE_GUARD: reschedule_used', 'SQL.extraTimeReschedule: once');
+select is((select choice || '|' || status || '|' || requested_pct || '|' || granted_pct || '|' || moved from (select choice, status, requested_pct, granted_pct, reschedule_used_at is not null as moved from public.extra_time_requests where org_id = (pg_temp.id('A')) and invitation_id = (pg_temp.id('i14'))) as x), 'ask|approved|50|50|true', 'SQL.extraTime: and its move used (D2-DB-3)');
+select pg_temp.api(pg_temp.id('B'));
+select is((select count(*)::int from (select id from public.consents where org_id = (pg_temp.id('A')) and invitation_id = (pg_temp.id('d1s')) and event = 'withdrawn') as x), 0, 'SQL.withdrawn: denied: another org');
+select is((select count(*)::int from (select choice, status, requested_pct, granted_pct, reschedule_used_at is not null as moved from public.extra_time_requests where org_id = (pg_temp.id('A')) and invitation_id = (pg_temp.id('i14'))) as x), 0, 'SQL.extraTime: denied: another org');
+select is((select count(*)::int from (select support_email as email, support_whatsapp as whatsapp from public.org_policies where org_id = (pg_temp.id('A'))) as x), 0, 'SQL.support: denied: another org');
+select is(pg_temp.try('select private.reschedule_for_extra_time((pg_temp.id(''A''))::uuid, (pg_temp.id(''i14''))::uuid, (pg_temp.id(''e1''))::uuid) as slot_id'), '42501 TRACE_GUARD: not the api org', 'SQL.extraTimeReschedule: denied: another org');
+select pg_temp.api(null);
+select is((select count(*)::int from (select support_email as email, support_whatsapp as whatsapp from public.org_policies where org_id = (pg_temp.id('A'))) as x), 0, 'SQL.support: denied: no org bound');
 select pg_temp.op();
 select * from finish();
 rollback;

@@ -4,9 +4,10 @@
 // `unavailable` before any database open; a call that throws gives its slot back. Also the trap of the pre-flight:
 // each of the 17 methods reaches its real handler (none answers `unavailable` for want of one). The database is a
 // recording double behind an injected opener (no connection). Synthetic data only.
-import type { PortalStatusRes } from '@trace/shared/contracts/m3b';
+import { decodeDeclaration, type PortalStatusRes } from '@trace/shared/contracts/m3b';
 import { createLogger } from '@trace/shared/log';
 import { describe, expect, it } from 'vitest';
+import { ORG_KEY_SQL, keyManagerFromEnv } from '../candidates/org-keys.js';
 import type { ApiDbEnv, ApiDbHandle, SqlTx } from './api-db.js';
 import {
   ApiRpcSchemas,
@@ -20,7 +21,14 @@ import {
   type CandidateMethod,
   type OpenApiDb,
 } from './candidate-rpc.js';
-import { LOBBY_CONTEXT, NOTICE, ORG, makeTestKeys } from './candidate.test-helpers.js';
+import {
+  LOBBY_CONTEXT,
+  NOTICE,
+  ORG,
+  makeTestKeys,
+  openDeclaration,
+} from './candidate.test-helpers.js';
+import { SQL } from './store.js';
 import { signCandidateToken } from './token.js';
 
 const NOW_SEC = Math.floor(Date.now() / 1000);
@@ -206,69 +214,69 @@ describe('each method runs on its route (AT-M3a-24, A-21 (a), A-17)', () => {
   });
 });
 
-describe('routesFromEnv maps each lobby step to its own gateway function, input for input (A-17, rule 9)', () => {
-  const STARTED_NOW = {
-    status: 'auto_approved',
-    requestedPct: 50,
-    grantedPct: 25,
-    decisionDueAt: null,
-  } as const;
-  const STATUS: PortalStatusRes = {
-    title: 'Synthetic Test',
-    progress: 'not_started',
-    consentLanguage: 'en',
-    submittedAt: null,
-    receiptRef: null,
-    reportDueAt: null,
-    extraTime: null,
-    support: { email: null, whatsapp: null },
-    withdrawal: null,
-    media: { startPhoto: false, voiceAnswers: [] },
+const STARTED_NOW = {
+  status: 'auto_approved',
+  requestedPct: 50,
+  grantedPct: 25,
+  decisionDueAt: null,
+} as const;
+const STATUS: PortalStatusRes = {
+  title: 'Synthetic Test',
+  progress: 'not_started',
+  consentLanguage: 'en',
+  submittedAt: null,
+  receiptRef: null,
+  reportDueAt: null,
+  extraTime: null,
+  support: { email: null, whatsapp: null },
+  withdrawal: null,
+  media: { startPhoto: false, voiceAnswers: [] },
+};
+const spyGateway = () => {
+  const calls: { fn: string; args: unknown[] }[] = [];
+  const gateway: CandidateGateway = {
+    ageDeclare: async (...args) => {
+      calls.push({ fn: 'ageDeclare', args });
+      return { blocked: !args[2] };
+    },
+    noticeGet: async (...args) => {
+      calls.push({ fn: 'noticeGet', args });
+      return {
+        noticeVersionId: NOTICE,
+        language: 'en',
+        bodyText: 'Synthetic notice.',
+        renderedSha256: 'b'.repeat(64),
+      };
+    },
+    consentRecord: async (...args) => {
+      calls.push({ fn: 'consentRecord', args });
+      return { ok: true };
+    },
+    lobbyContext: async (...args) => {
+      calls.push({ fn: 'lobbyContext', args });
+      return LOBBY_CONTEXT;
+    },
+    accommodationDeclare: async (...args) => {
+      calls.push({ fn: 'accommodationDeclare', args });
+      return { extraTime: null, replayed: false };
+    },
+    extraTimeStartNow: async (...args) => {
+      calls.push({ fn: 'extraTimeStartNow', args });
+      return { extraTime: STARTED_NOW };
+    },
+    consentWithdraw: async (...args) => {
+      calls.push({ fn: 'consentWithdraw', args });
+      return { state: 'withdrawn' };
+    },
+    statusGet: async (...args) => {
+      calls.push({ fn: 'statusGet', args });
+      return STATUS;
+    },
   };
-  const spyGateway = () => {
-    const calls: { fn: string; args: unknown[] }[] = [];
-    const gateway: CandidateGateway = {
-      ageDeclare: async (...args) => {
-        calls.push({ fn: 'ageDeclare', args });
-        return { blocked: !args[2] };
-      },
-      noticeGet: async (...args) => {
-        calls.push({ fn: 'noticeGet', args });
-        return {
-          noticeVersionId: NOTICE,
-          language: 'en',
-          bodyText: 'Synthetic notice.',
-          renderedSha256: 'b'.repeat(64),
-        };
-      },
-      consentRecord: async (...args) => {
-        calls.push({ fn: 'consentRecord', args });
-        return { ok: true };
-      },
-      lobbyContext: async (...args) => {
-        calls.push({ fn: 'lobbyContext', args });
-        return LOBBY_CONTEXT;
-      },
-      accommodationDeclare: async (...args) => {
-        calls.push({ fn: 'accommodationDeclare', args });
-        return { extraTime: null, replayed: false };
-      },
-      extraTimeStartNow: async (...args) => {
-        calls.push({ fn: 'extraTimeStartNow', args });
-        return { extraTime: STARTED_NOW };
-      },
-      consentWithdraw: async (...args) => {
-        calls.push({ fn: 'consentWithdraw', args });
-        return { state: 'withdrawn' };
-      },
-      statusGet: async (...args) => {
-        calls.push({ fn: 'statusGet', args });
-        return STATUS;
-      },
-    };
-    return { calls, gateway };
-  };
+  return { calls, gateway };
+};
 
+describe('routesFromEnv maps each lobby step to its own gateway function, input for input (A-17, rule 9)', () => {
   it('the age answer is forwarded as given: `false` stays false (a minor), `true` stays true', async () => {
     const s = await setup();
     const spy = spyGateway();
@@ -340,6 +348,78 @@ describe('routesFromEnv maps each lobby step to its own gateway function, input 
     expect(await code(dispatchCandidateMethod('consentWithdraw', { token }, routes, log))).toBe(
       'bad_request',
     );
+  });
+});
+
+describe('the two service methods that end in the gateway get it bound to this env (D2-SPEC-3)', () => {
+  const KEK = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
+  /** An opener that answers each statement by its text; any other has no row. */
+  const answering =
+    (rows: Record<string, object>): OpenApiDb =>
+    () => {
+      const tx: SqlTx = {
+        query: async <R extends object>(text: string) =>
+          (rows[text] === undefined ? [] : [rows[text]]) as R[],
+      };
+      return { db: { withOrg: async (_org, fn) => fn(tx) }, close: async () => {} };
+    };
+  const world = async () => {
+    const keys = await makeTestKeys();
+    const env = {
+      ...{ API_DB: MAIN_DB, API_LINK_DB: LINK_DB, TRACE_ENV: 'dev' },
+      ...{ KEY_MANAGER_PROVIDER: 'dev', KEY_MANAGER_DEV_KEK: KEK },
+      ...{ CANDIDATE_TOKEN_PRIVATE_JWK: keys.privateText },
+      ...{ CANDIDATE_TOKEN_PUBLIC_JWK: keys.publicText },
+    } as unknown as Env;
+    const km = keyManagerFromEnv(env);
+    if (km === null) throw new Error('no key manager');
+    const key = await km.generateDataKey(ORG, 'contacts', { keyVersion: 1 });
+    const open = answering({
+      [SQL.invitation]: {
+        ...{ id: INV, org_id: ORG, status: 'otp_verified', candidate_id: CAND },
+        ...{ session_id: SESSION, started_at: null, test_version_id: SLOT, drive_id: null },
+        ...{ candidate_label: 'Candidate 1', contact_email: 'cand1@example.test' },
+        ...{ adult_confirmed_by_inviter: true, adult_self_declared: true },
+        ...{ expires_at: '2030-01-01T00:00:00.000Z', session_grant_exp: null },
+      },
+      [SQL.consent]: { id: NOTICE },
+      [ORG_KEY_SQL.latest]: {
+        ...{ purpose: 'contacts', key_version: 1 },
+        ...{ kms_key_ref: key.kmsKeyRef, wrapped_dek: key.wrapped },
+      },
+    });
+    const spy = spyGateway();
+    return { env, keys, key, spy, routes: routesFromEnv(env, open, spy.gateway) };
+  };
+
+  it('lobbyMint asks for the lobby’s context with the token it has just minted', async () => {
+    const { env, spy, routes } = await world();
+    const input = { invitationId: INV, orgId: ORG, nonce: NONCE };
+    const out = await dispatchCandidateMethod('lobbyMint', input, routes, log);
+    expect(out.lobby).toEqual(LOBBY_CONTEXT);
+    expect(spy.calls).toEqual([{ fn: 'lobbyContext', args: [env, out.lobbyToken] }]);
+  });
+
+  it('accommodationDeclare hands over the ciphertext, its key version and the request, and no kind', async () => {
+    const { env, keys, key, spy, routes } = await world();
+    const lobbyToken = await signCandidateToken(keys.signer, {
+      ...{ sub: CAND, candidate_id: CAND, invitation_id: INV, org_id: ORG, typ: 'lobby' },
+      ...{ nonce: NONCE, iat: NOW_SEC, exp: NOW_SEC + 600 },
+    });
+    const extraTime = { pct: 50, choice: 'ask' } as const;
+    const input = { lobbyToken, declarationId: SLOT, kinds: ['no_camera'], extraTime };
+    await dispatchCandidateMethod('accommodationDeclare', input, routes, log);
+    const payloadCt = expect.stringMatching(/^v1\.1\.[A-Za-z0-9_-]+$/) as string;
+    expect(spy.calls).toEqual([
+      {
+        fn: 'accommodationDeclare',
+        args: [env, { lobbyToken, declarationId: SLOT, payloadCt, keyVersion: 1, extraTime }],
+      },
+    ]);
+    const sent = spy.calls[0]?.args[1] as { payloadCt: string };
+    expect(
+      decodeDeclaration(await openDeclaration(key.plaintext, INV, sent.payloadCt))?.kinds,
+    ).toEqual(['no_camera']);
   });
 });
 

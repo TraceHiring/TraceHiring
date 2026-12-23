@@ -41,12 +41,9 @@ const snapshot = JSON.parse(snapshotText) as Snapshot;
 // (they run on the candidate gateway now), so they left the snapshot and this list too.
 const EXPECTED_NOT_COPIED: Record<string, NotCopied['status']> = {
   'SQL.consent': 'excluded',
-  'SQL.extraTime': 'owed',
-  'SQL.extraTimeReschedule': 'owed',
   'SQL.markStarted': 'owed',
   'SQL.moveStatus': 'owed',
   'SQL.notice': 'excluded',
-  'SQL.support': 'owed',
   'SQL.testTitle': 'excluded',
   'SQL.testVersion': 'excluded',
 };

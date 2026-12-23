@@ -66,6 +66,7 @@ const SECRETS = {
   mediaKey: `evidence/${letters(20, 13)}.jpg`,
   contact: `${letters(9, 14)}@example.test`,
   outboxBody: `Your code is ${digits(6, 15)}`,
+  notice: `Before you start: ${letters(24, 16)}`,
 };
 const planted = Object.values(SECRETS);
 

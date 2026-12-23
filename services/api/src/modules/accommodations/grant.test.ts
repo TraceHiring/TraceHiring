@@ -11,7 +11,7 @@ import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 import { guardKeyOf, RestError } from '../tests/org-context.js';
 import { fakeDb, type Row } from '../tests/rest.test-helpers.js';
-import { callerOf, MEMBERSHIP, ORG, USER, WS } from '../tests/tests.test-helpers.js';
+import { callerOf, MEMBERSHIP, ORG, ORG_B, USER, WS } from '../tests/tests.test-helpers.js';
 import { createAccommodationsRoutes, EXTRA_TIME_PAGE } from './routes.js';
 
 const OTHER_WS = 'b1000000-0000-4000-8000-0000000000ff';
@@ -36,7 +36,9 @@ const request = (n: number, patch: Row = {}): Row => ({
   ...patch,
 });
 
-const setup = (opts: { roles?: string[]; rows?: Row[]; started?: boolean } = {}) => {
+const setup = (
+  opts: { roles?: string[]; rows?: Row[]; started?: boolean; workspaces?: Row[] } = {},
+) => {
   const db = fakeDb(
     {
       memberships: [
@@ -48,13 +50,13 @@ const setup = (opts: { roles?: string[]; rows?: Row[]; started?: boolean } = {})
           roles: opts.roles ?? ['recruiter'],
         },
       ],
-      workspaces: [{ id: WS, org_id: ORG }],
+      workspaces: opts.workspaces ?? [{ id: WS, org_id: ORG }],
       extra_time_requests: opts.rows ?? [request(1)],
     },
     {
       extra_time_requests: {
-        // RLS: the caller's own workspace only.
-        visible: (row) => row.workspace_id === WS,
+        // RLS: the caller's own workspaces only.
+        visible: (row) => (opts.workspaces ?? [{ id: WS }]).some((w) => w.id === row.workspace_id),
         update: (old, row) => {
           if (row.status === 'approved' && opts.started === true) {
             const guard = guardKeyOf('TRACE_GUARD: the test has already started');
@@ -99,6 +101,8 @@ const errorOf = async (res: Response) => [
   ((await res.json()) as { error: { code: string } }).error.code,
 ];
 
+// What a denial stores (`granted_pct` = the automatic amount) is the guard's: rls_m3b_extra_time, "B-11: denied: the automatic
+// amount (a recruiter of that workspace decides)". The answer has no granted amount (ExtraTimeRequestRow).
 describe('PUT …/grant', () => {
   it.each([
     [true, 'approved'],
@@ -179,6 +183,21 @@ describe('GET …/extra-time-requests', () => {
     expect(all.nextCursor).toBeNull();
     const pending = ExtraTimeRequestListRes.parse(await (await s.list('?status=pending')).json());
     expect(pending.requests.map((r) => r.id)).toEqual([id(2), id(3)]);
+  });
+
+  it('shows only the workspace and the org of the path to a member of several (T5, D2-SPEC-5)', async () => {
+    const workspaces = [WS, OTHER_WS].map((ws) => ({ id: ws, org_id: ORG }));
+    const rows = [
+      request(1),
+      request(2, { workspace_id: OTHER_WS }),
+      // No such row can exist; it stands for the filter that keeps a second org's rows out.
+      request(3, { org_id: ORG_B }),
+    ];
+    const s = setup({ rows, workspaces });
+    const idsOf = async (ws: string) =>
+      ExtraTimeRequestListRes.parse(await (await s.list('', ws)).json()).requests.map((r) => r.id);
+    expect(await idsOf(WS)).toEqual([id(1)]);
+    expect(await idsOf(OTHER_WS)).toEqual([id(2)]);
   });
 
   it('pages without a gap or a repeat, also inside one second', async () => {
