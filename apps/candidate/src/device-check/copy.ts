@@ -25,8 +25,8 @@ export const deviceCheckCopy = defineCopy({
   },
   'device.browser': { en: 'Browser', hi: 'ब्राउज़र', review: 'pending' },
   'device.browser.ok': {
-    en: 'This browser works well with the test.',
-    hi: 'यह ब्राउज़र टेस्ट के साथ अच्छी तरह काम करता है।',
+    en: 'This browser can run the test.',
+    hi: 'यह ब्राउज़र टेस्ट चला सकता है।',
     review: 'pending',
   },
   'device.browser.best_effort': {
@@ -62,8 +62,8 @@ export const deviceCheckCopy = defineCopy({
     review: 'pending',
   },
   'device.camera.missing': {
-    en: 'We found no camera. You can continue without one.',
-    hi: 'हमें कोई कैमरा नहीं मिला। आप इसके बिना भी आगे बढ़ सकते हैं।',
+    en: 'We could not use a camera. Connect one, or close another app that is using it, and check again. You can also continue without it.',
+    hi: 'हम कैमरे का इस्तेमाल नहीं कर सके। कैमरा लगाएँ, या उसे इस्तेमाल कर रहा दूसरा ऐप बंद करें, और फिर से जाँचें। आप इसके बिना भी आगे बढ़ सकते हैं।',
     review: 'pending',
   },
   'device.preview': {
@@ -98,8 +98,8 @@ export const deviceCheckCopy = defineCopy({
     review: 'pending',
   },
   'device.microphone.missing': {
-    en: 'We found no microphone. Connect one and check again, or continue.',
-    hi: 'हमें कोई माइक्रोफ़ोन नहीं मिला। माइक्रोफ़ोन लगाएँ और फिर से जाँचें, या आगे बढ़ें।',
+    en: 'We could not use a microphone. Connect one or a headset, or close another app that is using it, and check again. You can also continue.',
+    hi: 'हम माइक्रोफ़ोन का इस्तेमाल नहीं कर सके। माइक्रोफ़ोन या हेडसेट लगाएँ, या उसे इस्तेमाल कर रहा दूसरा ऐप बंद करें, और फिर से जाँचें। आप आगे भी बढ़ सकते हैं।',
     review: 'pending',
   },
   'device.microphone.unsupported': {

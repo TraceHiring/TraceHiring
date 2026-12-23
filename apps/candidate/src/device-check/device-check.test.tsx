@@ -90,6 +90,7 @@ let done: DeviceCheckSummary[];
 /** Whether a track was on at the moment the summary was handed over. */
 let liveAtDone: boolean;
 let brightness: number;
+let canvasCalls: string[];
 let startsAt = Date.now();
 const c = () => app?.container as HTMLElement;
 const tick = (ms = 0) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
@@ -139,12 +140,15 @@ beforeEach(() => {
   });
   vi.stubGlobal('MediaRecorder', FakeRecorder);
   brightness = 200;
+  canvasCalls = [];
   const context = {
-    drawImage: () => undefined,
-    clearRect: () => undefined,
-    getImageData: (_x: number, _y: number, w: number, h: number) => ({
-      data: new Uint8ClampedArray(w * h * 4).fill(brightness),
-    }),
+    drawImage: () => void canvasCalls.push('draw'),
+    clearRect: (x: number, y: number, w: number, h: number) =>
+      void canvasCalls.push(`clear ${x},${y} ${w}x${h}`),
+    getImageData(_x: number, _y: number, w: number, h: number) {
+      canvasCalls.push(`read ${w}x${h}`);
+      return { data: new Uint8ClampedArray(w * h * 4).fill(brightness) };
+    },
   };
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
     () => context as unknown as null,
@@ -271,6 +275,100 @@ describe('a whole check', () => {
   });
 });
 
+describe('one microphone at a time (SEC-1, SPEC-2)', () => {
+  const tryButton = () => buttonByText(c(), en('device.voice.try'));
+  const allTracksEnded = () =>
+    [...media.camera, ...media.microphone].every((t) => t.readyState === 'ended');
+
+  it('the practice answer is locked from "Start" until the sound check has ended', async () => {
+    media = fakeMedia({ hold: true });
+    await show();
+    expect(tryButton()?.disabled).toBe(false);
+    await start();
+    expect(tryButton()?.disabled).toBe(true); // the camera's prompt is open
+    media.answer();
+    await tick();
+    expect(media.asked).toEqual(['camera', 'microphone']);
+    expect(tryButton()?.disabled).toBe(true); // the microphone's prompt is open
+    media.answer();
+    await tick();
+    expect(says('device.microphone.recording')).toBe(true);
+    expect(tryButton()?.disabled).toBe(true);
+    await tick(5_000);
+    expect(tryButton()?.disabled).toBe(false);
+  });
+
+  it('a camera prompt that is answered late starts one recording, and "Continue" ends it (A)', async () => {
+    media = fakeMedia({ hold: true });
+    await show();
+    await start();
+    await click(tryButton() as HTMLElement);
+    await tick(8_000);
+    media.answer();
+    await tick();
+    media.answer();
+    await tick(2_500);
+    expect(media.asked).toEqual(['camera', 'microphone']);
+    expect(live()).toHaveLength(2); // the camera and one microphone
+    await goOn();
+    expect(liveAtDone).toBe(false);
+    expect(allTracksEnded()).toBe(true);
+  });
+
+  it('a microphone prompt that is answered after "Continue" records nothing (B)', async () => {
+    media = fakeMedia({ hold: true });
+    await show();
+    await start();
+    media.answer();
+    await tick();
+    await goOn();
+    media.answer();
+    await tick(10_000);
+    expect(allTracksEnded()).toBe(true);
+    expect(FakeRecorder.made).toHaveLength(0);
+  });
+
+  it('"Start" during a practice answer leaves the microphone to it; afterwards it can be checked (C)', async () => {
+    await show();
+    await press(en('device.voice.try'));
+    await press(voiceCopy['voice.prep.ready'].en);
+    await start();
+    expect(media.asked).toEqual(['microphone', 'camera']);
+    expect(says('device.network.ok')).toBe(true);
+    await tick(6_000);
+    expect(media.asked).toHaveLength(2);
+    expect(c().textContent).toContain('Recording, 0:06 of 0:30'); // nobody took it away
+    FakeRecorder.made.at(-1)?.piece('my practice answer');
+    await press(voiceCopy['voice.stop'].en);
+    await tick(10);
+    expect(says('device.voice.done')).toBe(true);
+    await press(en('device.again')); // the camera is on, so this is the microphone's
+    expect(media.asked).toEqual(['microphone', 'camera', 'microphone']);
+    expect(says('device.microphone.recording')).toBe(true);
+    await goOn();
+    expect(liveAtDone).toBe(false);
+    expect(allTracksEnded()).toBe(true);
+  });
+
+  it('"Continue" during the preparation of a practice answer: it does not begin any more', async () => {
+    await show({ uses: { camera: false, microphone: true, voice: true } });
+    await press(en('device.voice.try'));
+    await goOn();
+    await tick(30_000); // the app may still show the screen
+    expect(media.asked).toEqual([]);
+  });
+
+  it('the focus goes on to the button when the practice answer closes', async () => {
+    await show({ uses: { camera: false, microphone: true, voice: true } });
+    await press(en('device.voice.try'));
+    await press(voiceCopy['voice.prep.ready'].en);
+    buttonByText(c(), voiceCopy['voice.stop'].en)?.focus();
+    await press(voiceCopy['voice.stop'].en);
+    await tick(10);
+    expect(document.activeElement).toBe(tryButton());
+  });
+});
+
 describe('only what the test uses is asked for (B-6, E12)', () => {
   it.each([
     [{ camera: false, microphone: true, voice: true }, ['microphone'], 'device.camera'],
@@ -303,6 +401,24 @@ describe('the camera', () => {
     expect(says('device.camera.dark')).toBe(true);
     await goOn();
     expect(JSON.stringify(done[0])).not.toMatch(/dark|light/i);
+  });
+
+  it('a picture is measured and wiped at once', async () => {
+    await show();
+    await start();
+    canvasCalls.length = 0;
+    await tick(1_000);
+    expect(canvasCalls).toEqual(['draw', 'read 32x24', 'clear 0,0 32x24']);
+  });
+
+  it('missing also means that another app is using it (SPEC-13)', async () => {
+    media = fakeMedia({ deny: { camera: 'NotReadableError', microphone: 'NotReadableError' } });
+    await show();
+    await start();
+    for (const key of ['device.camera.missing', 'device.microphone.missing'] as const) {
+      expect(says(key)).toBe(true);
+      expect(en(key)).toMatch(/another app/);
+    }
   });
 
   it('can be turned off, and checked again after a refusal', async () => {
@@ -374,6 +490,53 @@ describe('the microphone', () => {
     expect(JSON.stringify(done[0])).not.toContain('practice');
   });
 
+  it('"We heard a sound" where the recording has one', async () => {
+    const rate = 16_000;
+    // Half a second of a quiet room, then a loud tone.
+    const samples = Float32Array.from({ length: 2 * rate }, (_, i) =>
+      i < rate / 2 ? 0 : 0.3 * Math.sin(i * 0.17),
+    );
+    vi.stubGlobal(
+      'OfflineAudioContext',
+      class {
+        decodeAudioData = async () => ({ sampleRate: rate, getChannelData: () => samples });
+      },
+    );
+    await show({ uses: { camera: false, microphone: true, voice: false } });
+    await start();
+    FakeRecorder.made.at(-1)?.piece('sound');
+    await tick(5_000);
+    await vi.waitFor(async () => {
+      await tick();
+      expect(says('device.microphone.heard')).toBe(true);
+    });
+    expect(says('device.microphone.quiet')).toBe(false);
+  });
+
+  it('a playback stops when the screen goes', async () => {
+    const closed = vi.fn(async () => undefined);
+    const started = vi.fn();
+    vi.stubGlobal(
+      'AudioContext',
+      class {
+        destination = {};
+        close = closed;
+        decodeAudioData = async () => ({});
+        createBufferSource = () => ({ connect: () => undefined, start: started });
+      },
+    );
+    await show({ uses: { camera: false, microphone: true, voice: false } });
+    await start();
+    FakeRecorder.made.at(-1)?.piece('sound');
+    await tick(5_000);
+    await press(en('device.play'));
+    await vi.waitFor(() => expect(started).toHaveBeenCalledTimes(1));
+    expect(closed).not.toHaveBeenCalled();
+    await app?.unmount();
+    app = undefined;
+    expect(closed).toHaveBeenCalledTimes(1);
+  });
+
   it('"Continue" during a practice answer turns its microphone off first', async () => {
     await show({ uses: { camera: false, microphone: true, voice: true } });
     await press(en('device.voice.try'));
@@ -440,6 +603,11 @@ describe('the probes', () => {
       expect(browserOf(agent), agent).toEqual({ family, major });
       expect(browserFit(browserOf(agent)), agent).toBe(fit);
     }
+  });
+
+  it('the line about a known browser promises no more than that the test runs in it, for any version', () => {
+    expect(en('device.browser.ok')).toBe('This browser can run the test.');
+    expect(browserFit({ family: 'chrome', major: 60 })).toBe('ok');
   });
 
   it('typing: how, not what', async () => {

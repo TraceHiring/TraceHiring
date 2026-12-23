@@ -13,7 +13,12 @@ import { openCamera, stopStream } from '../media/permissions';
 import { StepHeading, ui } from '../ui';
 import { createMemorySink } from '../voice/memory-sink';
 import { playSound, type Playback } from '../voice/playback';
-import { startRecording, type Recording, type RefusedWhy } from '../voice/recorder';
+import {
+  startRecording,
+  type Recording,
+  type RecordingOptions,
+  type RefusedWhy,
+} from '../voice/recorder';
 import { VoiceItem } from '../voice/VoiceItem';
 import { deviceCheckCopy } from './copy';
 import styles from './DeviceCheck.module.css';
@@ -41,6 +46,10 @@ export interface DeviceCheckProps {
 type Camera = 'waiting' | 'checking' | 'on' | 'off' | 'denied' | 'missing';
 type Microphone = 'waiting' | 'opening' | 'recording' | 'heard' | 'quiet' | RefusedWhy;
 
+type StartRecording = (
+  options: Pick<RecordingOptions, 'sink' | 'limit' | 'onPhase'>,
+) => Recording | null;
+
 const MICROPHONE_MS = 5_000;
 const PRACTICE = { prepSeconds: 10, maxAnswerSeconds: 30 } as const;
 const LOOK_EVERY_MS = 1_000;
@@ -65,11 +74,13 @@ export default function DeviceCheck({ uses, consent, netcheck, onDone }: DeviceC
   const [tier, setTier] = useState<DeviceTier | null>(null);
   const [inputMethod, setInputMethod] = useState<InputMethod>('unknown');
   const [practising, setPractising] = useState(false);
+  /** From "Start" until the sound check begins: the camera's prompt may be open meanwhile. */
+  const [soundCheckDue, setSoundCheckDue] = useState(false);
 
   const alive = useRef(true);
   const cameraStream = useRef<MediaStream | null>(null);
-  /** The last recording, of the sound check or of the practice answer. */
-  const recording = useRef<Recording | null>(null);
+  /** Every recording that runs or waits for the browser's prompt, of the sound check and of the practice answer. */
+  const recordings = useRef(new Set<Recording>());
 
   const cameraOff = () => {
     stopStream(cameraStream.current);
@@ -80,7 +91,8 @@ export default function DeviceCheck({ uses, consent, netcheck, onDone }: DeviceC
     alive.current = false;
     stopStream(cameraStream.current);
     cameraStream.current = null;
-    recording.current?.drop();
+    for (const recording of recordings.current) recording.drop();
+    recordings.current.clear();
   }, []);
   useEffect(() => {
     alive.current = true;
@@ -88,6 +100,21 @@ export default function DeviceCheck({ uses, consent, netcheck, onDone }: DeviceC
   }, [allOff]);
 
   useEffect(() => probeSpeed(setTier), []);
+
+  /** The only way to a recording here. Null once the page is left or handed on. */
+  const record: StartRecording = (options) => {
+    if (!alive.current) return null;
+    const recording: Recording = startRecording({
+      ...{ consent, take: { item: 1, attempt: 1 }, prepUsedMs: () => 0, ...options },
+      onPhase(phase) {
+        if (phase.kind === 'ended' || phase.kind === 'refused' || phase.kind === 'dropped')
+          recordings.current.delete(recording);
+        options.onPhase(phase);
+      },
+    });
+    recordings.current.add(recording);
+    return recording;
+  };
 
   const checkCamera = async (): Promise<void> => {
     if (!uses.camera) return;
@@ -107,14 +134,11 @@ export default function DeviceCheck({ uses, consent, netcheck, onDone }: DeviceC
   /** Five seconds, into the memory of this page. */
   const checkMicrophone = (): void => {
     if (!uses.microphone) return;
-    recording.current?.drop();
     setSound(null);
     setMicrophone('opening');
     const sink = createMemorySink();
     let heard = false;
-    recording.current = startRecording({
-      consent,
-      take: { item: 1, attempt: 1 },
+    record({
       sink: {
         ...sink,
         finish: async ({ ttfsMs }) => {
@@ -122,7 +146,6 @@ export default function DeviceCheck({ uses, consent, netcheck, onDone }: DeviceC
         },
       },
       limit: () => ({ ms: MICROPHONE_MS, by: 'max' }),
-      prepUsedMs: () => 0,
       onPhase(phase) {
         if (!alive.current) return;
         if (phase.kind === 'recording') setMicrophone('recording');
@@ -139,12 +162,19 @@ export default function DeviceCheck({ uses, consent, netcheck, onDone }: DeviceC
     const speed = await probeNetwork(netcheck);
     if (alive.current) setNetwork(speed);
   };
-  /** One press for everything. The camera's prompt comes before the microphone's; the connection is measured meanwhile. */
+  /**
+   * One press for everything. The camera's prompt comes before the microphone's; the connection is measured meanwhile. A
+   * practice answer keeps the microphone: it can be checked afterwards.
+   */
   const start = async () => {
+    const checksSound = !practising;
     setStarted(true);
+    setSoundCheckDue(checksSound);
     void checkNetwork();
     await checkCamera();
-    if (alive.current) checkMicrophone();
+    if (!alive.current || !checksSound) return;
+    setSoundCheckDue(false);
+    checkMicrophone();
   };
 
   const done = () => {
@@ -160,7 +190,7 @@ export default function DeviceCheck({ uses, consent, netcheck, onDone }: DeviceC
     });
   };
 
-  const micIdle = microphone !== 'opening' && microphone !== 'recording';
+  const soundCheckRuns = soundCheckDue || microphone === 'opening' || microphone === 'recording';
 
   return (
     <section>
@@ -213,20 +243,17 @@ export default function DeviceCheck({ uses, consent, netcheck, onDone }: DeviceC
           )}
         >
           {sound === null ? null : <Play sound={sound} />}
-          {started && microphone !== 'waiting' && micIdle && !practising ? (
+          {started && !soundCheckRuns && !practising ? (
             <div className={ui.actions}>
               <Again onClick={checkMicrophone} />
             </div>
           ) : null}
           {uses.voice ? (
             <PracticeAnswer
-              consent={consent}
+              record={record}
               open={practising}
-              disabled={!micIdle}
+              disabled={soundCheckRuns}
               onOpen={setPractising}
-              onRecording={(made) => {
-                recording.current = made;
-              }}
             />
           ) : null}
         </Probe>
@@ -368,26 +395,32 @@ function Play({ sound }: { sound: Blob }) {
 
 /** A spoken answer as in the test, recorded and played back on this device only (B-2, Q36). */
 function PracticeAnswer({
-  consent,
+  record,
   open,
   disabled,
   onOpen,
-  onRecording,
 }: {
-  consent: ConsentProof;
+  record: StartRecording;
   open: boolean;
   disabled: boolean;
   onOpen(open: boolean): void;
-  onRecording(recording: Recording): void;
 }) {
   const t = useCopy(deviceCheckCopy);
+  const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  /** The question had the keyboard focus when it closed. */
+  const hadFocus = useRef(false);
+  useEffect(() => {
+    if (!open && hadFocus.current) button.current?.focus();
+    hadFocus.current = false;
+  }, [open]);
   const [sound, setSound] = useState<Blob | null>(null);
   const [servedAtMs, setServedAtMs] = useState(0);
   return (
     <>
       <p className={ui.text}>{t('device.voice.about')}</p>
       {open ? (
-        <>
+        <div ref={box}>
           <p className={ui.label}>{t('device.voice.question')}</p>
           <VoiceItem
             {...PRACTICE}
@@ -395,27 +428,23 @@ function PracticeAnswer({
             offsetMs={0}
             record={(onPhase) => {
               const sink = createMemorySink();
-              const made = startRecording({
-                consent,
-                take: { item: 1, attempt: 1 },
+              return record({
                 sink,
                 limit: () => ({ ms: PRACTICE.maxAnswerSeconds * 1_000, by: 'max' }),
-                prepUsedMs: () => 0,
                 onPhase(phase) {
                   onPhase(phase);
                   if (phase.kind !== 'ended') return;
+                  hadFocus.current = box.current?.contains(document.activeElement) === true;
                   setSound(sink.sound());
                   onOpen(false);
                 },
               });
-              onRecording(made);
-              return made;
             }}
             status={{ kind: 'fresh' }}
             onSkip={null}
             disabled={false}
           />
-        </>
+        </div>
       ) : (
         <>
           {sound === null ? null : (
@@ -427,6 +456,7 @@ function PracticeAnswer({
             </>
           )}
           <button
+            ref={button}
             type="button"
             className={ui.secondary}
             disabled={disabled}
