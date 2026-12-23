@@ -196,7 +196,8 @@ export class M3aRun {
     const ctx: RecruiterCtx = { api, orgId: env('E2E_ORG_ID'), jwt };
     const published = await publish(request, ctx, name, shape);
     const outbox = outboxReader(request, { api, orgId: ctx.orgId, jwt });
-    return new M3aRun(request, ctx, published, shape.mcq + shape.written, outbox);
+    const items = shape.mcq + shape.written + (shape.voice ?? 0);
+    return new M3aRun(request, ctx, published, items, outbox);
   }
 
   async close(): Promise<void> {

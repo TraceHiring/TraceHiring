@@ -51,3 +51,26 @@ Short check of these fixes by the same reviewer on `c83d55ef`: PASS WITH FINDING
 | W3C-9 | Low. Three of the new checks survived being undone | Tests that fail without them |
 
 **The lead's part is closed** with no open finding.
+
+## D6: lobby, help, status (`e14b3bc0..e871082a`)
+First reviews by fresh Opus reviewers, 2026-12-23. Security: PASS WITH FINDINGS (1 Medium, 5 Low; 56 protections undone, 12 survived). Spec: PASS WITH
+FINDINGS (4 Medium, 9 Low; 64 behaviours undone, 26 survived). No violation of rules 1 to 9. The 42 tests of the lead that `e871082a` changed: read hunk by
+hunk by the spec reviewer; only labels, imports and the confirming click differ, and no check asserts less.
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| D6-SEC-1 | **Medium.** The test ends under an unconfirmed withdrawal: the dialog goes, the tries stop, and nobody says so | Lead, `f91518f2`: a line that stays on every screen until the status page knows better, with the way to it; nothing is sent by itself |
+| D6-SEC-2, D6-SPEC-7 | Low. Closing the dialog while the first request is on its way says nothing | The app says it when the answer is not a "done" (`f91518f2`); the dialog says it before: fix round |
+| D6-SEC-3 | Low. The way to send with the portal token stays in the app's state after the status page has gone | Fix round: the page takes it back when it goes |
+| D6-SEC-4 | Low. No test sees a part of the notice being hidden | Fix round |
+| D6-SEC-5 | Low. No guard against a code, a token or an accommodation in the log or the address | Lead, `f91518f2`: guards for console, logger and address; the test of the rules screen: fix round |
+| D6-SEC-6 | Low. Four protections without a test | Fix round |
+| D6-SPEC-1 | **Medium.** The rules name events that an open-book test does not store | Fix round: the rules name what is true for every test and point to the notice, which is exact |
+| D6-SPEC-2 | **Medium.** The waiting screen could promise the employer's current maximum instead of the one fixed with the request | Lead, `29e08053`: migration `20261223100000`, pgTAP |
+| D6-SPEC-3 | **Medium.** No word about rough paper or a phone (§3.3, plan §3.2) | Fix round: rough paper is allowed and not graded (plan §11 #7). A rule about phones exists nowhere and no setting carries one: to the summary's deferred list |
+| D6-SPEC-4 | **Medium.** The checks of the focus on a new screen notice nothing | Fix round |
+| D6-SPEC-5 | Low. An amount within the maximum goes as `start_now`, so a lowered maximum would cut it without a choice (E13) | Fix round: `ask`; the lead's `startsTheTest` knows the maximum (`29e08053`) |
+| D6-SPEC-6, 8 to 12 | Low. Focus lost in the code form and after a changed notice; practice leaves a code behind; words of the dialog after the test; the order of the help panel; two tests on texts nobody sees; four wordings | Fix round |
+| D6-SPEC-13 | Low. Survivors | Fix round: a test for each that can hurt somebody |
+
+A confirmed "No" to the age question that never reached the edge blocks the open page only (older than D6): accepted. Nothing about it is stored on
+the device, and the server asks again; the block is sticky as soon as the edge has it (rule 9, F-M3b-11).

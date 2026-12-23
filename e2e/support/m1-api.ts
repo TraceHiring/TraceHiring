@@ -90,6 +90,8 @@ export interface BankNeed {
   skill: string;
   format: 'mcq' | 'written' | 'voice';
   count: number;
+  /** Of voice items only; without them the api fills its defaults, 30 s and 90 s (M3b B-15). */
+  times?: { prepSeconds: number; maxAnswerSeconds: number };
 }
 
 /** Approved item version ids by `format:skill`. */
@@ -175,8 +177,7 @@ export const seedBank = async (
               correct: 'a',
             }
           : need.format === 'voice'
-            ? // No times: the api fills the defaults (M3b B-15).
-              { rowNo, format: 'voice', skillKey: need.skill, difficulty: 0.5, stem }
+            ? { rowNo, format: 'voice', skillKey: need.skill, difficulty: 0.5, stem, ...need.times }
             : { rowNo, format: 'written', skillKey: need.skill, difficulty: 0.5, stem, rubricKey },
       );
       rowNo += 1;

@@ -5,7 +5,7 @@
 import { act, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
-import type { Boot } from './boot';
+import { linkHashOf, type Boot } from './boot';
 import { COPY } from './copy';
 import { deviceCheckCopy } from './device-check/copy';
 import {
@@ -132,10 +132,15 @@ const lobby = async (next: string, title: string, routes?: Record<string, Route>
   await at(c, title);
   return c;
 };
-/** A reload in the middle of the test: no link in the page's memory. */
-const inTest = async (routes?: Record<string, Route>) => {
-  saveSession({ sessionToken: SESSION_TOKEN, streamId: 'x', view: viewV3At(Date.now()) });
-  const c = await open('start', routes, { ...BOOT, linkToken: null });
+/** In the middle of the test: after a reload the page's memory has no link, after opening the link again it has one. */
+const inTest = async (routes?: Record<string, Route>, linkToken: string | null = null) => {
+  saveSession({
+    sessionToken: SESSION_TOKEN,
+    streamId: 'x',
+    view: viewV3At(Date.now()),
+    linkHash: linkToken === null ? undefined : await linkHashOf(linkToken),
+  });
+  const c = await open('start', routes, { ...BOOT, linkToken });
   await at(c, 'the test');
   return c;
 };
@@ -326,6 +331,97 @@ describe('a withdrawal (B-27)', () => {
     answer = json(200, DONE);
     expect(await send()).toEqual({ kind: 'done' });
     await at(c, WITHDRAWN);
+  });
+
+  describe('that nobody confirmed is not forgotten when its dialog goes (D6-SEC-1, D6-SEC-2)', () => {
+    const NOTE = commonCopy['common.unconfirmed'].en;
+    const CHECK = commonCopy['common.unconfirmed.check'].en;
+    const away = { 'POST /v1/session/withdraw': () => json(503, { error: 'unavailable' }) };
+
+    it.each([
+      ['on hold', () => test?.onSuspended(0), COPY.suspended.title],
+      ['the receipt', () => test?.onReceipt(RECEIPT, 0), COPY.submitted.title],
+    ] as const)('the test ends under it (%s)', async (_name, end, title) => {
+      const c = await inTest(away, LINK_TOKEN);
+      await openDialog(c);
+      expect(c.textContent).not.toContain(NOTE);
+      expect(await send()).toEqual({ kind: 'unconfirmed' });
+      expect(c.textContent).not.toContain(NOTE); // the dialog says it
+      await act(async () => end());
+      await at(c, title);
+      expect(c.querySelector('[role="alert"]')?.textContent).toContain(NOTE);
+      expect(withdrawals()).toHaveLength(1);
+      // To the status page, which says what is recorded and offers the withdrawal again; nothing is sent by itself.
+      await click(await waitForButton(c, CHECK));
+      await at(c, 'the status page');
+      expect(page?.withdraw).toBe(true);
+      expect(c.textContent).not.toContain(NOTE);
+      expect(withdrawals()).toHaveLength(1);
+    });
+
+    it('without a link in the page it says that the link leads there', async () => {
+      const c = await inTest(away);
+      await openDialog(c);
+      await send();
+      await act(async () => test?.onReceipt(RECEIPT, 0));
+      await at(c, COPY.submitted.title);
+      expect(c.querySelector('[role="alert"]')?.textContent).toBe(
+        `${NOTE} ${commonCopy['common.unconfirmed.byLink'].en}`,
+      );
+      expect(buttonByText(c, CHECK)).toBeUndefined();
+    });
+
+    it.each([
+      ['no answer', () => json(503, { error: 'unavailable' })],
+      ['a test that is over', () => json(409, { error: 'closed' })],
+    ])('closed before the first answer (%s)', async (_name, response) => {
+      const answer = deferred<Response>();
+      const c = await inTest({ 'POST /v1/session/withdraw': () => answer.promise });
+      const { onClose, send: ask } = await openDialog(c);
+      const asked = ask();
+      await act(async () => onClose());
+      expect(c.textContent).not.toContain(NOTE);
+      await act(async () => {
+        answer.resolve(response());
+        await asked;
+      });
+      expect(c.textContent).toContain(NOTE);
+      // Still in the test: the dialog again.
+      dialog = null;
+      await click(await waitForButton(c, CHECK));
+      await waitFor(() => dialog, 'the dialog');
+      expect(c.textContent).not.toContain(NOTE);
+    });
+
+    it('is not spoken of once it is confirmed, nor when the dialog itself said why nothing was sent', async () => {
+      let answer = json(409, { error: 'conflict' });
+      const c = await inTest({ 'POST /v1/session/withdraw': () => answer });
+      const { onClose } = await openDialog(c);
+      expect(await send()).toEqual({ kind: 'running' });
+      await act(async () => onClose());
+      expect(c.textContent).not.toContain(NOTE);
+      await act(async () => panel?.onClose());
+      await openDialog(c);
+      answer = json(503, { error: 'unavailable' });
+      await send();
+      answer = json(200, DONE);
+      await send();
+      await at(c, WITHDRAWN);
+      expect(c.textContent).not.toContain(NOTE);
+    });
+
+    it('is over once the status page knows better', async () => {
+      const c = await inTest(away, LINK_TOKEN);
+      await openDialog(c);
+      await send();
+      await act(async () => test?.onReceipt(RECEIPT, 0));
+      await click(await waitForButton(c, CHECK));
+      await at(c, 'the status page');
+      await act(async () => page?.onWithdrawal(async () => ({ ok: true }) as never));
+      await act(async () => page?.onBack?.());
+      await at(c, COPY.submitted.title);
+      expect(c.textContent).not.toContain(NOTE);
+    });
   });
 
   it('of a test on hold, through the status page: what this device kept of the session goes too', async () => {

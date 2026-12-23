@@ -51,6 +51,22 @@ export const commonCopy = defineCopy({
     hi: 'यह टेस्ट अभी शुरू नहीं हो सकता। अगर शुरू होने का समय अभी नहीं आया है, तो रुकें और “टेस्ट शुरू करें” फिर से दबाएँ। अगर शुरू करने का समय निकल गया है, तो अपना आमंत्रण लिंक फिर से खोलें और देखें कि आप क्या कर सकते हैं।',
     review: 'pending',
   },
+  // A withdrawal nobody confirmed (B-27): neither that it is recorded, nor that it is not.
+  'common.unconfirmed': {
+    en: 'We could not confirm your withdrawal. It may not be recorded.',
+    hi: 'हम सहमति की वापसी की पुष्टि नहीं कर सके। हो सकता है कि यह दर्ज न हुई हो।',
+    review: 'pending',
+  },
+  'common.unconfirmed.check': {
+    en: 'Check or withdraw again',
+    hi: 'देखें या फिर से सहमति वापस लें',
+    review: 'pending',
+  },
+  'common.unconfirmed.byLink': {
+    en: 'To check it, open your invitation link again.',
+    hi: 'यह देखने के लिए अपना आमंत्रण लिंक फिर से खोलें।',
+    review: 'pending',
+  },
   'common.second': { en: '{n} second', hi: '{n} सेकंड', review: 'pending' },
   'common.seconds': { en: '{n} seconds', hi: '{n} सेकंड', review: 'pending' },
 });
