@@ -15,7 +15,7 @@ The candidate sees the warm-up, a small "Camera on" sign, helpful nudges, the St
 
 ## Interfaces you build on, and those you must deliver
 - **M3b leaves you** (check, RC-7 to RC-15 of `rechecks.md`): `App.tsx`, `flow.ts`, `media/{consent,permissions}.ts`, `voice/**`, `test/**`, `i18n/catalog.ts` with one copy file per area, the help panel.
-- **From S3:** `installCapture`; it replaces `test/signals.ts` and `photo/blur.ts`, which you remove. **From S2:** `mediaRequests` in the ack, `PUT /v1/session/evidence/:ticketNo`, `pause.request`, `pause.end`, `probe`, the warm-up routes, `accommodation.declare`.
+- **From S3:** `installCapture`; it replaces `test/signals.ts` and `photo/blur.ts`, which you remove (`packages/config/test/never-build.test.ts:154` names `test/signals.ts`: a lead ask, changed with your merge). **From S2:** `mediaRequests` in the ack, `PUT /v1/session/evidence/:ticketNo`, `pause.request`, `pause.end`, `probe`, the warm-up routes, `accommodation.declare`, `FollowUpView` (A4-39). **From the lobby and invite answers (A4-37, A4-38):** `usesCamera`, `warmup`, `tagScope`; no `tagScope` means no browser tag at all.
 - **New folders:** `warmup/`, `probe/`, `pause/`, `test/TypingItem.tsx`; copy in `warmup/copy.ts`, `probe/copy.ts` with `review: 'pending'`.
 - **The typing item** gets `typing: { passage, seconds }` from the package v4. The benchmark is never sent, so do not ask for it. Paste and drop are blocked in it.
 

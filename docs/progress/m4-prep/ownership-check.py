@@ -23,7 +23,7 @@ RULES = [
     ('T2', r'packages/vendors/src/(bedrock/.*|stt-.*|consistency-.*|llm-.*|index(\.test)?\.ts)'),
     ('FZ', r'packages/vendors/src/(key-manager|messaging).*'),
     ('L5', r'packages/vendors/[^/]+'),
-    ('L4', S + r'(contracts-(m4|m3b|candidate|d1-integrity)|signal-catalog|canonical-notice|notice-.*|candidate-summary|session-chain|voice-policy|device-policy|connectivity-policy|photo-oval|words|phrases-v1)(\.test)?\.ts'),
+    ('L4', S + r'(contracts-(m4|m3b|candidate|d1-integrity)|signal-catalog|canonical-notice|notice-.*|candidate-summary|session-chain|evidence-check|voice-policy|device-policy|connectivity-policy|photo-oval|words|phrases-v1)(\.test)?\.ts'),
     ('L5', S + r'(contracts-(m5|m1|m1-.*|d1-quality)|item-hash)(\.test)?\.ts'),
     ('BR', S + r'(stage-registry|session-facts|session-position|session-layout|jobs|contracts-d1|index)(\.test|\.test-d)?\.ts'),
     ('FZ', S + r'(log/.*|(contracts|contracts-tenancy|contracts-m2|contracts-m2-dob|contracts-pg-time|contracts-schema-walk|health|version|canonical-json|sha256-sync|invite-email)(\.test)?\.ts)'),
@@ -110,7 +110,7 @@ packages/vendors/src/bedrock/client.ts packages/vendors/src/stt-provider.ts pack
 packages/vendors/src/consistency-check.ts packages/shared/src/stage-registry.ts packages/shared/src/session-facts.ts
 packages/shared/src/session-position.test.ts packages/shared/src/contracts-m4.ts packages/shared/src/contracts-m5.test.ts
 packages/shared/src/contracts-d1-quality.ts packages/shared/src/contracts-d1-integrity.ts packages/shared/src/photo-oval.ts
-packages/shared/src/words.test.ts packages/shared/src/phrases-v1.ts packages/shared/src/notice-v3.ts
+packages/shared/src/words.test.ts packages/shared/src/evidence-check.ts packages/shared/src/evidence-check.test.ts packages/shared/src/phrases-v1.ts packages/shared/src/notice-v3.ts
 workers/edge/src/session-tickets.test.ts workers/edge/src/routes-evidence.ts workers/edge/src/lobby-warmup.test.ts
 workers/jobs/src/integrity/register.ts workers/jobs/src/integrity/revision.test.ts workers/jobs/src/similarity/duplicates.test.ts
 workers/jobs/src/media-check/check.test.ts workers/jobs/src/mirror/round-trips.test.ts workers/jobs/src/sweep/take-in-turn.test.ts

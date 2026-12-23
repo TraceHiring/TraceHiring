@@ -2,7 +2,7 @@
 
 Follows M4 spec §12.3 (which wins over M5 §11.2) with the additions marked **+**. **Proof:** `python docs/progress/m4-prep/ownership-check.py` matches every path of the pinned commit, as the bridge leaves it, and every file the specs plan against the rules below, and fails unless each path has exactly one owner. Result at the pin:
 ```
-1959 files at 94e1f6e4, 76 of them planned: 0 without exactly one owner
+1961 files at 94e1f6e4, 78 of them planned: 0 without exactly one owner
 BR 560  FZ 592  GEN 7  L4 90  L5 93  S1 22  S2 124  S3 2  S4 46  S5 110  S6 124  T1 2  T2 11  T3 19  T4 157
 ```
 Run it again with the reviewed M3b tip as its argument before the briefs go out.

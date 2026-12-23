@@ -1,5 +1,5 @@
--- DRAFT for supabase/migrations/<ts>_m4_bridge.sql (M4 spec 5.1 bridge-1, 12.2; pinned at 94e1f6e4). Not run anywhere yet:
--- the M4 lead tries it on a scratch server first (docs/progress/m3b-wave0-drafts/scratch.mjs is the pattern).
+-- DRAFT for supabase/migrations/<ts>_m4_bridge.sql (M4 spec 5.1 bridge-1, 12.2; pinned at 94e1f6e4). Run on a scratch
+-- server on 2026-12-23 (bridge.md section 13); assemble.py turns it into the migration file.
 --
 -- Every place in the database where M4 and M5 meet, once. Nothing here changes what a session, a test or a report does today:
 -- new columns are empty, new tables have no writer yet, and the split functions list and seed exactly what they did.
@@ -103,8 +103,8 @@ comment on column public.responses.active_ms is
 grant insert (assessable) on public.session_items to trace_worker;
 grant insert (active_ms) on public.responses to trace_worker;
 -- session_items has had a column list for `authenticated` and trace_quality_worker since M3b (20261222110000:93-97), so
--- `assessable` is closed to both without a revoke. The quality worker gets it here, with the attempt it must choose by.
-grant select (assessable, attempt, retake_of) on public.session_items to trace_quality_worker;
+-- `assessable` is closed to both without a revoke. Which attempt counts is M5's question: M5-a grants `attempt`.
+grant select (assessable) on public.session_items to trace_quality_worker;
 -- responses: trace_quality_worker has SELECT on the whole table (20261014094801:1058), so it reads active_ms already.
 
 -- 1c. Which set of rules a ruleset is made of (M4-2). Null and 'b1' mean today's. Nobody but the owner can write it yet; M4-a
@@ -151,6 +151,9 @@ create table public.session_facts (
     when 'second_speaker' then source_version in ('stt-v1')
     when 'probe_consistency' then source_version in ('consistency-v1')
   end),
+  -- Each of the three is about one item. The column stays nullable for a later kind about the whole session.
+  constraint session_facts_per_item check (kind not in ('grader_instruction', 'second_speaker', 'probe_consistency')
+    or session_position is not null),
   foreign key (org_id, session_id, workspace_id) references public.sessions (org_id, id, workspace_id) on delete restrict
 );
 comment on table public.session_facts is
@@ -197,7 +200,10 @@ create trigger session_facts_no_truncate before truncate on public.session_facts
 alter table public.session_facts enable always trigger session_facts_guard;
 alter table public.session_facts enable always trigger session_facts_append_only;
 alter table public.session_facts enable always trigger session_facts_no_truncate;
-revoke update, delete, truncate on public.session_facts from postgres;
+-- As session_disconnects (20261211010000:267-290): the owner keeps UPDATE on one column, which foreign key checks need, and
+-- TRUNCATE, so that TRUNCATE consents CASCADE ends at the append-only triggers and not at a permission error.
+revoke update, delete on public.session_facts from postgres;
+grant update (kind) on public.session_facts to postgres;
 
 -- workspace_id is not granted: a supplied value fails loudly. The two roles are the whole path, one way.
 grant insert (id, org_id, session_id, session_position, kind, value, source_version) on public.session_facts to trace_quality_worker;
@@ -206,9 +212,8 @@ create policy session_facts_insert_quality_worker on public.session_facts for in
   with check (org_id = (select private.job_org_id()));
 create policy session_facts_select_integrity_worker on public.session_facts for select to trace_integrity_worker
   using (org_id = (select private.job_org_id()));
--- The writer cannot read the table, so it uses `on conflict do nothing` with no target and no RETURNING. That this needs no
--- SELECT right under RLS is to be proved by rls_m4_facts before M5 relies on it; if it does, the quality worker gets SELECT on
--- its own org's rows, which breaks nothing (it wrote them).
+-- The writer cannot read the table, so it uses `on conflict do nothing` with no target and no RETURNING. That works without
+-- SELECT under RLS; a named target or RETURNING is refused (rls_m4_facts, run on 2026-12-23).
 
 -- ===== 3. private.seed_org in three parts =====
 -- seed_org keeps the policy row and the notices v1 and v2; each side seeds its own rows in its own function. seed_org calls
@@ -346,10 +351,10 @@ as $$
       select 1 from public.withdrawal_requests as w where w.org_id = s.org_id and w.invitation_id = s.invitation_id
     )
     and not exists (select 1 from public.quality_cards as q where q.org_id = s.org_id and q.session_id = s.id)
-    -- M3b W1-1: until M5 scores speech, a test with a voice section gets no quality score.
+    -- M3b W1-1: until M5 scores speech and typing, a test with such a section gets no quality score.
     and not exists (
       select 1 from public.sections as v
-      where v.org_id = s.org_id and v.test_version_id = s.test_version_id and v.format = 'voice'
+      where v.org_id = s.org_id and v.test_version_id = s.test_version_id and v.format in ('voice', 'typing')
     )
     and not exists (
       select 1 from private.sweep_marks as m

@@ -1,0 +1,150 @@
+// DRAFT of packages/shared/src/evidence-check.ts (Wave 0, P2; M4-7 a, DC-M4-5, ruling A4-1 of 2026-12-23). Pure: no storage, no clock.
+// Every event the session object stored has one leaf in `chain.ndjson`. This file says how each leaf is accounted for:
+//   - `events.ndjson` line: the leaf is the hash of the line (verifyEventLines);
+//   - an answer edit or choice: opened here from its `edits.ndjson` line, which carries that one event's own salt;
+//   - every other kind without a line: a closed line with the finished leaf, its number and its kind. Its content is NOT
+//     checked again, only that the leaf is the one the chain holds.
+// A salt opens one event whose text stands next to it. It must never leave this file: strip it (`withoutSalt`) before a line goes
+// anywhere else (a deriver, a replay, an export, a log), and delete `edits.ndjson` in the same step as answers, mirror and chain.
+import { z } from 'zod';
+import { canonicalJson } from './canonical-json.js';
+import { sha256HexSync } from './sha256-sync.js';
+
+const Sha256Hex = z.string().regex(/^[0-9a-f]{64}$/);
+const Position = z.int().min(1);
+const Count = z.int().min(0);
+export const InputClass = z.enum([
+  'type',
+  'compose',
+  'replace',
+  'paste',
+  'drop',
+  'delete',
+  'undo',
+  'other',
+]);
+
+const Head = {
+  gseq: Position,
+  streamId: z.uuid(),
+  seq: Position,
+  t: Count,
+  tServer: z.iso.datetime(),
+  item: Position,
+  nSha256: Sha256Hex,
+  refused: z.literal(true).optional(),
+  /** This event's own salt. Absent only on a line from before the session's chain (M3a W1-18), which nothing attests. */
+  salt: Sha256Hex.optional(),
+};
+/** `kind` is the event's own name, so the leaf's text is the line's own canonical JSON. */
+const TextLine = z.strictObject({
+  ...Head,
+  kind: z.literal('answer.text'),
+  p: Count,
+  d: Count,
+  i: z.string(),
+  len: Count.optional(),
+  c: InputClass.optional(),
+});
+const ChoiceLine = z.strictObject({
+  ...Head,
+  kind: z.literal('answer.choice'),
+  option: z.string().nullable(),
+});
+/** The kinds that are stored, have a leaf and no line. A new kind without a line is a change here. */
+export const CLOSED_KINDS = [
+  'section.finish',
+  'scratch.text',
+  'answer.voice',
+  'probe.text',
+  'probe.skip',
+] as const;
+const ClosedLine = z.strictObject({
+  gseq: Position,
+  kind: z.literal('closed'),
+  of: z.enum(CLOSED_KINDS),
+  leaf: Sha256Hex,
+});
+export const EditLineV1 = z.discriminatedUnion('kind', [TextLine, ChoiceLine, ClosedLine]);
+export type EditLineV1 = z.infer<typeof EditLineV1>;
+export type OpenEditLine = Exclude<EditLineV1, { kind: 'closed' }>;
+
+/** The leaf of an opened answer event: what eventLeaf(stored, leafKey) gives, without the key. */
+export const answerLeafOf = (line: OpenEditLine & { salt: string }): string =>
+  sha256HexSync(canonicalJson(line));
+
+/** What everybody but this check gets. */
+export const withoutSalt = (line: OpenEditLine): Omit<OpenEditLine, 'salt'> => {
+  const rest = { ...line };
+  delete rest.salt;
+  return rest;
+};
+
+export type EvidenceCheck =
+  | {
+      ok: true;
+      edits: Omit<OpenEditLine, 'salt'>[];
+      opened: number;
+      closed: number;
+      beforeChain: number;
+    }
+  | {
+      ok: false;
+      reason: 'malformed' | 'order' | 'missing' | 'twice' | 'unknown' | 'leaf';
+      gseq: number;
+    };
+
+/**
+ * Whether every leaf of the (verified) chain is accounted for exactly once. `leaves`: gseq to leaf from the chain's batches;
+ * `eventNumbers`: the gseq of the `events.ndjson` lines, already checked by verifyEventLines. A failure means that Trace's
+ * evidence is damaged: alert, no band, never a flag on the candidate.
+ */
+export const checkEditLines = (
+  leaves: ReadonlyMap<number, string>,
+  eventNumbers: ReadonlySet<number>,
+  lines: readonly string[],
+): EvidenceCheck => {
+  let first = Number.POSITIVE_INFINITY;
+  for (const gseq of leaves.keys()) first = Math.min(first, gseq);
+  const seen = new Set<number>();
+  const edits: Omit<OpenEditLine, 'salt'>[] = [];
+  let [last, closed, beforeChain] = [0, 0, 0];
+  for (const text of lines) {
+    let json: unknown;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      return { ok: false, reason: 'malformed', gseq: last };
+    }
+    const parsed = EditLineV1.safeParse(json);
+    if (!parsed.success || canonicalJson(parsed.data) !== text) {
+      return { ok: false, reason: 'malformed', gseq: last };
+    }
+    const line = parsed.data;
+    const { gseq } = line;
+    if (gseq <= last) return { ok: false, reason: 'order', gseq };
+    last = gseq;
+    if (eventNumbers.has(gseq)) return { ok: false, reason: 'twice', gseq };
+    if (line.kind !== 'closed' && gseq < first) {
+      beforeChain += 1;
+      edits.push(withoutSalt(line));
+      continue;
+    }
+    const leaf = leaves.get(gseq);
+    if (leaf === undefined) return { ok: false, reason: 'unknown', gseq };
+    if (line.kind === 'closed') {
+      if (line.leaf !== leaf) return { ok: false, reason: 'leaf', gseq };
+      closed += 1;
+    } else {
+      const { salt } = line;
+      if (salt === undefined || answerLeafOf({ ...line, salt }) !== leaf)
+        return { ok: false, reason: 'leaf', gseq };
+      edits.push(withoutSalt(line));
+    }
+    seen.add(gseq);
+  }
+  for (const gseq of leaves.keys()) {
+    if (!seen.has(gseq) && !eventNumbers.has(gseq)) return { ok: false, reason: 'missing', gseq };
+  }
+  return { ok: true, edits, opened: edits.length - beforeChain, closed, beforeChain };
+};

@@ -15,7 +15,7 @@ Two packages. `capture` listens, samples and blurs in the candidate's browser, w
 
 ## Interfaces you build on, and those you must deliver
 - **Today:** `apps/candidate/src/test/signals.ts` (`installSignals`: same listener rules, capture phase, metadata only), `apps/candidate/src/photo/blur.ts` (`blurOutsideOval`, `BLUR_STRENGTH`, copy it into your package; S5 removes the old one), `workers/edge/src/jpeg.ts`.
-- **From `@trace/shared`:** `photo-oval`, `device-policy` (`MonitoringLevel`), types of `contracts/m4`. No zod in the browser package: types only.
+- **From `@trace/shared`** (`capture` only; `jpeg-check` imports nothing, its numbers come in as `params`): `photo-oval`, `device-policy` (`MonitoringLevel`), types of `contracts/m4`. No zod in the browser package: types only.
 - **You deliver to S5:**
 ```ts
 interface CaptureDeps { doc: Document; allowed: ReadonlySet<PackageSignal>; currentItem(): number | null; pasteAllowed(): boolean;

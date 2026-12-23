@@ -7,18 +7,19 @@ Rows marked **recheck** can still change with M3b Waves 2 and 3; they are collec
 ## 1. What the bridge is, in five lines
 It makes, once, every place where M4 and M5 meet, and then nobody edits it from two sides. **It changes nothing a candidate, a recruiter, a test or a report sees.** M4's lead builds it first of all on `m4/integration`; M5 merges it before its own Wave 0. Later changes to a bridge file are small commits by the M4 lead, announced to M5 and merged by both.
 
-## 2. Rulings the bridge needs (proposed; those marked ⚑ change or complete a spec sentence and wait for the supervisor)
+## 2. Rulings the bridge needs
+**Ruled by the supervisor, 2026-12-23: B-1, B-2, B-5, B-7, B-8, B-9 and B-14 are accepted,** with the additions written into the rows. B-17 is still a proposal (column only; it follows B-8). The rest are details inside the spec.
 | # | Ruling | Why |
 | --- | --- | --- |
 | B-1 ⚑ | **Quality and integrity go on running inside the mirror consumer, one after the other, until each milestone switches its own side to its queue.** The bridge gives each side a hook `afterMirror`; today's stage sits in the hook. | The spec says "behaviour stays as today: the mirror stage enqueues both, a finished quality card enqueues `integrity_band`". Both halves cannot hold: today nothing is enqueued. `queue/consumer.ts:238-258` runs mirror → quality → integrity, retries the whole message when one fails, and `quality` takes the full mirror message, not ids. Enqueuing in the bridge would change order, retries and what a failed grader does to the band |
-| B-2 ⚑ | **The integrity queue has a real `integrity_band` handler from the bridge on:** it loads the session's `mirror.json` and runs today's stage. | Otherwise M5 could not finish a card (`scoring_final` → `integrity_band`) before M4's stream S4 is merged. The stage does nothing when the card is final (`integrity/handler.ts:90,107`), so it is safe to send twice. For bundle `b1` it stays like this for good; M4-35's "never reads `mirror.json`" is about `b2` |
+| B-2 ⚑ | **The integrity queue has a real `integrity_band` handler from the bridge on:** it loads the session's `mirror.json` and runs today's stage. | Otherwise M5 could not finish a card (`scoring_final` → `integrity_band`) before M4's stream S4 is merged. The stage does nothing when the card is final (`integrity/handler.ts:90,107`), so it is safe to send twice; the lock at :79 and the second look at the key at :107 cover two runs at the same time. **Red test (supervisor):** "the mirror consumer and the queue handler run one session at the same time: one card, one result" (`db-test/stages.db.test.ts`, two connections). For bundle `b1` it stays like this for good; M4-35's "never reads `mirror.json`" is about `b2` |
 | B-3 | **The types of the registry live in `@trace/shared/stage-registry`**, not under `workers/jobs/src/queue`. | The rule 1 lint wall lets `quality/**` and `integrity/**` import only their own side and shared packages (`packages/config/eslint/boundaries.js`, `rule1()`; `rule1-separation.test.ts` refuses `quality → queue/consumer`) |
 | B-4 | **M5 never names an integrity message.** It calls `ctx.notifyIntegrity(ids, 'quality' or 'fact')`. | Keeps the wall also in words: nothing under `quality/**` knows what the other side does |
-| B-5 ⚑ | **`private.sweep_pending` is dropped, not kept as a wrapper.** The cron calls the three new functions and takes one row of each in turn, up to 50. | A function that calls both sides' sweeps would reach `quality.*` and `integrity.*` as soon as M4 and M5 extend them, which the catalogue check MT-5b refuses (rule 1). The merge in TypeScript gives the same rows in the same order as the old SQL (`order by rn, stage, age_at, …`), proved by a test |
-| B-6 | **`trace_worker` keeps marking all three stages it marks today;** the quality and integrity roles may mark their own side's stages only. | No existing assertion of `rls_m3a_sweep` changes; the new roles get the narrow right |
+| B-5 ⚑ | **`private.sweep_pending` is dropped, not kept as a wrapper.** The cron calls the three new functions and takes one row of each in turn, up to 50. | A function that calls both sides' sweeps would reach `quality.*` and `integrity.*` as soon as M4 and M5 extend them, which the catalogue check MT-5b refuses (rule 1). The merge in TypeScript gives the same rows in the same order as the old SQL (`order by rn, stage, age_at, …`), proved by `rls_m4_bridge_sweep`. **The same file says (supervisor):** every role denied on the old function is denied on each of the three |
+| B-6 | **`trace_worker` keeps marking all three stages it marks today;** the quality and integrity roles may mark their own side's stages only. | The behaviour stays. Two assertions of `rls_m3a_sweep` (908, 910) that say "only `trace_worker` may mark" change by name (section 10) |
 | B-7 ⚑ | **Package version 4 = bundle `b2`,** whatever the sections are. A typing section needs `b2`. A follow-up question of a bank item is left out of a package below v4. | The v2 and v3 schemas are strict and hold at most five signals (`contracts-candidate.ts`, `captureSignals … .max(5)`), so no `b2` test fits them. And a typing or follow-up answer without notice v3 would be processed without being named in the notice |
 | B-8 ⚑ | **`ruleset_versions.integrity_bundle` moves from migration M4-a into the bridge** (column only, nobody can write it yet). | M5 owns the publish guard from the bridge on, and that guard must read the bundle |
-| B-9 ⚑ | **New column `sessions.probe_answered`** in the bridge. | M5's sweep cannot see that a `probe_check` message was lost: nothing in Postgres would say that a probe was answered |
+| B-9 ⚑ | **New column `sessions.probe_answered`** in the bridge. | M5's sweep cannot see that a `probe_check` message was lost: nothing in Postgres would say that a probe was answered. **Condition (supervisor):** a plain fact that no app role, recruiter or candidate may read; `rls_m4_bridge` asks each role |
 | B-10 | **`contracts-d1.ts` is split** into a neutral file, `contracts-d1-quality.ts` and `contracts-d1-integrity.ts`; the old path re-exports both. | M4 spec §12.3 assumes it ("after the bridge has split the file"), §12.2 forgets it. 63 files import the old path |
 | B-11 | **`quality/layout.ts` moves to `@trace/shared/session-layout`.** | Three files of `mirror/**` (M4) import it from `quality/**` (M5): `mirror/{handler,progress,withdrawn}.ts`, and `writes.ts` its types |
 | B-12 | **Four empty packages** (`integrity-derive`, `capture`, `jpeg-check`, `scoring`) with their `package.json`, and the dependencies of `workers/jobs` and `services/api` on them. | The lockfile has one owner at a time; so M5 never touches it (it needs no npm package: `aws4fetch` is there since M2) |
@@ -49,25 +50,26 @@ It makes, once, every place where M4 and M5 meet, and then nobody edits it from 
 ### 3.2 `workers/jobs`
 | File | Today | After | Owner |
 | --- | --- | --- | --- |
+| `src/quality/{store,handler}.ts` | package 2 or 3; a voice test ends as `quality_voice_pending` | `loadContentV2` takes `[2, 3, 4]`; a test with a typing section ends as `quality_typing_pending`, like voice. **Without this no `b2` test would get a score while M4 is merged and M5 is not:** the stage throws `quality_bad_package` 15 times. New tests: "a b2 package without voice or typing is scored by today's rule", "a typing test waits" | **M5** after the bridge |
 | `src/quality/register.ts` | – (`graderFor`, `GRADER_UNAVAILABLE`, the mock's allow-list are in `queue/wiring.ts:20-46`) | `bridge/jobs/quality-register.ts.draft` | **M5** |
 | `src/integrity/register.ts` | – | `bridge/jobs/integrity-register.ts.draft` | **M4** |
 | `src/queue/side-consumer.ts` | – | the consumer of both side queues: `bridge/jobs/side-consumer.ts.draft` | bridge |
 | `src/queue/registry.ts` | – | builds the two contexts from `env` and calls `registerQuality`, `registerIntegrity`: the only file that imports both | bridge |
-| `src/queue/wiring.ts` | `stagesFor`, `pendingStagesFor`, `graderFor`, four queue kinds | `stagesFor` takes quality and integrity from the registry; `pendingStagesFor` = `takeInTurn` over the three sources; `QUEUE_KINDS` gains `trace-scoring: 'scoring'`, `trace-integrity: 'integrity'` | bridge |
+| `src/queue/wiring.ts` | `stagesFor`, `pendingStagesFor`, `graderFor`, four queue kinds | `stagesFor` = `stagesOf` with the hooks of the registry; `pendingStagesFor` = `takeInTurn` over the `mirror` sources; `QUEUE_KINDS` gains `trace-scoring: 'scoring'`, `trace-integrity: 'integrity'` | bridge |
 | `src/queue/consumer.ts` | the three stages in order | **unchanged** | bridge |
 | `src/queue/handlers.ts` | the cron's tasks | gains the two sources with `replay: 'own'` (none yet), run beside the others | bridge |
 | `src/queue/sweep.ts` | `runSweep` over one list | unchanged | bridge |
 | `src/queue/stage-db.ts` | 12 stages, 4 of them across orgs | + `scoring_sweep` (quality login), `integrity_sweep` (integrity login), both across orgs. **No new login:** nine of the ten Hyperdrive configurations are used (`scripts/lib/hyperdrive.mjs`), the last is M7's | bridge |
 | `src/queue/evidence.ts` | read only | + `r2TranscriptStore`, `r2PictureEraser`: each refuses a key outside its own prefix before it touches the bucket | bridge |
 | `src/queue/env.ts` | – | the names of §6 | bridge |
-| `src/mirror/pipeline.ts` | imports `runQuality`, `runIntegrity` | `createStages` takes the two `afterMirror` functions; `runStage` and the outage rules stay and are used by the registry's `SideDb` | **M4** |
-| `src/sweep/pending.ts` | `SWEEP_SQL` over `sweep_pending`; `markSwept` | `MIRROR_SWEEP_SQL` over `sweep_pending_mirror`; `takeInTurn(lists, limit)`; `markSwept` unchanged | **M4** |
+| `src/mirror/pipeline.ts` | imports `runQuality`, `runIntegrity` | new `stagesOf({ db, evidence, log, quality, integrity, afterProgress? })`; `createStages({ db, evidence, grader, log })` **keeps its signature** and calls it with today's two stages, so its eight test files prove the old behaviour unchanged. `runStage` and the outage rules stay and are used by the registry's `SideDb`. `afterProgress` is called after a progress message has committed, by nobody yet | **M4** |
+| `src/sweep/pending.ts` | `SWEEP_SQL` over `sweep_pending`; `markSwept` | `SWEEP_SQL` and `sweepPending` keep their names and read `sweep_pending_mirror`; new `takeInTurn(lists, limit)`; `markSwept` unchanged | **M4** |
 | `src/mirror/writes.ts`, `draws.ts` | – | write `assessable`, `active_ms`, `probe_answered` when the message has them, else null | **M4** |
 | `src/index.ts`, `worker-configuration.d.ts` | – | the two consumers in `dispatchQueue`; regenerated with `types:gen` | bridge |
 | `wrangler.jsonc` | – | §6 | bridge |
 | `src/{grading,transcribe}/`, `src/{similarity,media-check}/` | – | do not exist yet; the guards of §7 know them | M5, M4 |
 
-`takeInTurn(lists, limit)`: the first row of each list, then the second of each, and so on; within one turn the stages in alphabetical order (`integrity_band`, `quality_score`, `session_mirror`), then cut to `limit`. That is `order by rn, stage` of the old function. If one of the three reads fails, the sweep fails as today: the next minute tries again.
+`takeInTurn(lists, limit)`: the first row of each list, then the second of each, and so on; within one turn the stages in alphabetical order (`integrity_band`, `quality_score`, `session_mirror`), then cut to `limit`. That is `order by rn, stage` of the old function. **If one of the three reads fails, the rows of the other two are still sent and marked, then the task throws**, so the cron reports it. Else a fault of the quality login would stop the recovery of lost mirrors, which today needs the mirror login only. Red test: "one failed list does not hold back the others, and is reported".
 
 ### 3.3 `services/api`
 | File | Today | After | Owner |
@@ -105,7 +107,7 @@ The package bytes of a v2 or v3 test do not change by one byte: `publish.test.ts
 | `item_versions.{follow_ups, typing_passage, typing_seconds, typing_benchmark}`, shape CHECKs | – | columns and CHECKs; no app role can write them until M5-b grants it | **M5** |
 | `sections_typing_forward_only` | – | as `sections_voice_forward_only` | M5 |
 | `session_items.assessable`, `responses.active_ms` | – | nullable; written by `trace_worker`, read by `trace_quality_worker` | writes M4, reads M5 |
-| `session_items` grants | **already a column list** since `20261222110000_m3b_runtime.sql:93-97` | `trace_quality_worker` + `assessable, attempt, retake_of`; nothing to revoke (spec §12.2 asks for a revoke M3b has done) | – |
+| `session_items` grants | **already a column list** since `20261222110000_m3b_runtime.sql:93-97` | `trace_quality_worker` + `assessable`. **Not `attempt`:** M3b keeps it from this role by a rule 1 assertion (`rls_m3b_items_voice:1166`); M5-a asks for it by name (A5-31). Nothing to revoke (spec §12.2 asks for a revoke M3b has done) | – |
 | `sessions.probe_answered` (B-9) | – | as above | writes M4, reads M5 |
 | `ruleset_versions.integrity_bundle` (B-8) | – | nullable, `b1` or `b2` | **M4** |
 | `test_versions.scoring_version` (B-17) | – | nullable; nobody writes it before M5-b | writes M5, reads both |
@@ -133,7 +135,7 @@ after M4's switch (sessions of bundle b2)
   integrity.afterMirror ─▶ sends media_check and integrity_band ─▶ trace-integrity
 ```
 - **M5 first:** the band of an old-bundle session is computed in the mirror consumer without a quality card and waits as `awaiting_quality`, as today when a grader fails; `scoring_final` calls `notifyIntegrity`, and the bridge's handler finishes the card.
-- **M4 first:** the quality card comes in the mirror consumer before the integrity message is even sent; its handler finds it. `quality.afterMirror` does **not** call `notifyIntegrity` in the bridge: the integrity hook runs right after it.
+- **M4 first:** the quality card of a `b2` test without voice or typing comes in the mirror consumer (package 4 is taken by today's rule, section 3.2) before the integrity message is even sent; its handler finds it. A test with voice or typing waits for M5, as a voice test does today. `quality.afterMirror` does **not** call `notifyIntegrity` in the bridge: the integrity hook runs right after it.
 - **Withdrawal:** both hooks ask `private.session_withdrawn` first, as today.
 
 ## 6. Queues, variables, secrets
@@ -154,7 +156,7 @@ after M4's switch (sessions of bundle b2)
 ## 7. Guard tests: folders and words
 | Guard | Change |
 | --- | --- |
-| `packages/config/eslint/boundaries.js` | `workspacePackages` and `elements` + the four packages. Category `quality` + `workers/jobs/src/{grading,transcribe}/**`; category `integrity` + `workers/jobs/src/{similarity,media-check}/**`; new category `candidate-app` (`apps/candidate/**`). Allowed: `scoring` → `shared`; `integrity-derive` → `shared`, `band-engine`; `capture` → `shared`; `jpeg-check` → nothing; quality files and `services/api` → `scoring`; integrity files → `band-engine`, `integrity-derive`, `jpeg-check`; `candidate-app` → `capture`. Refused by name: quality files → `band-engine`, `integrity-derive`, `jpeg-check`; integrity files → `scoring` (also inside `services/api`) |
+| `packages/config/eslint/boundaries.js` | `workspacePackages` and `elements` + the four packages. Category `quality` + `workers/jobs/src/{grading,transcribe}/**`; category `integrity` + `workers/jobs/src/{similarity,media-check}/**`; new category `candidate-app` (`apps/candidate/**`). Allowed: `scoring` → `shared`; `integrity-derive` → `shared`, `band-engine`; `capture` → `shared`; `jpeg-check` → nothing (the two radii of the guide oval are handed in as `params`, A4-24); quality files and `services/api` → `scoring`; integrity files → `band-engine`, `integrity-derive`, `jpeg-check`; `candidate-app` → `capture`. Refused by name: quality files → `band-engine`, `integrity-derive`, `jpeg-check`; integrity files → `scoring` (also inside `services/api`) |
 | `packages/config/test/rule1-separation.test.ts` | denied, each way: `grading → integrity`, `transcribe → similarity`, `similarity → grading`, `media-check → quality`, `grading → @trace/integrity-derive`, `grading → @trace/jpeg-check`, `similarity → @trace/scoring`, `report-integrity → @trace/scoring`, `quality/register → queue/registry`, `integrity/register → queue/wiring`, `queue/registry → @trace/scoring`. Allowed: `grading → quality`, `similarity → integrity`, `media-check → @trace/jpeg-check`, `quality/register → @trace/shared/stage-registry`, `queue/registry → quality/register` and `→ integrity/register`, `bank → @trace/scoring` |
 | `packages/config/test/never-build.test.ts` | `FORBIDDEN_WORDS` + `stress`, `sentiment`, `sentiments`, `mood`, `embedding`, `embeddings`, `landmark`, `landmarks`, `face template`, `voice template`, `biometric template`, `speaker identity`, `speaker name`, `speaker embedding`, `accent score`. Checked at the pinned commit: no source file has one of them today. `FORBIDDEN_PACKAGE` + `@mediapipe/(holistic\|pose\|hands\|selfie_segmentation)`, `.*(?:speaker-?(?:id\|recogn\|verif)).*`; `@mediapipe/tasks-vision` stays allowed, its imports are limited by a guard of M4 Wave 0 |
 | Log hygiene | new `workers/jobs/src/queue/side-consumer.test.ts` proves it for both queues. Each side adds its own words in its own folder: a file under `quality/**` cannot import a neutral test helper |
@@ -171,10 +173,11 @@ Each `routes.inventory.ts` is `export const ROUTES: readonly string[] = [ … ]`
 M4 will add `GET …/reports/:p/integrity/timeline`; M5 the rubric routes (see A5-14). **Recheck:** Wave 2 may add api routes.
 
 ## 9. Red tests to write first, by name
+The four pgTAP files `rls_m4_{facts,bridge,bridge_sweep,bodies_live}` are **written**: `bridge/tests/`, put together by `bridge/assemble_tests.py`. Of the first three it is known that they are red without the migrations (section 13).
 | Test file | Names |
 | --- | --- |
-| `supabase/tests/rls_m4_facts.test.sql` | "the scoring worker inserts a fact for a submitted session of its job org" · "not for another org, a running, suspended or withdrawn session" · "a value outside its kind's range is refused, per kind at both ends" · "an unknown source is refused" · "the same fact twice is one row, with no right to read" · "a corrected fact is a new source and a higher ordinal" · "the integrity worker reads, and cannot write" · "no other role reads or writes, per role" · "no update, delete or truncate, the owner included" · "no column name holds score, points, percent or grade" |
-| `rls_m4_bridge_sweep.test.sql` | "the three lists together are the old list, on every fixture of rls_d1_sweep and rls_m3a_sweep" (the old body as `pg_temp.old_sweep_pending`) · "taken in turn they give its order, at limits 1, 2, 3, 50" · "each is executable by its own role only" · "no function reaches both schemas" · "the scoring role marks no integrity stage, and the other way round" · "trace_worker marks what it marked" |
+| `supabase/tests/rls_m4_facts.test.sql` | "the scoring worker inserts a fact for a submitted session of its job org" · "not for another org, a running, suspended or withdrawn session" · "a value outside its kind's range is refused, per kind at both ends" · "an unknown source is refused" · "the same fact twice is one row, with no right to read" · "a corrected fact is a new source and a higher ordinal" · "the integrity worker reads, and cannot write" · "no other role reads or writes, per role" · "no update or delete, the owner included; the triggers refuse all three" · "no column name holds score, points, percent or grade" |
+| `rls_m4_bridge_sweep.test.sql` | "the three lists together are the old list" on the rows of rls_m3a_sweep (the old body as `pg_temp.old_sweep_pending`) · "taken in turn they give its order, at limits 1, 2, 3, 50" · "each is executable by its own role only" · "no function reaches both schemas" · "the scoring role marks no integrity stage, and the other way round" · "trace_worker marks what it marked" |
 | `rls_m4_bridge.test.sql` | "seed_org gives a new org the rows it gave" (hash per table) and "run again it changes nothing" · "a typing item needs its passage, time and benchmark, and no other kind has them" · "a typing item is never inline" · "follow-ups are 3 to 10 texts on a voice item only" · "authenticated writes none of the new item columns" · "nobody writes integrity_bundle" · "a draft's notice moves only under the marker" · "a published version's never" · "setting the marker as authenticated moves nothing" · "a typing answer is text" · "assessable, active_ms and probe_answered: written by the mirror, read by the scoring worker, denied to every app role and the integrity worker" · "b2 publishes as 4, b1 as before" · "a typing section without b2 is refused" · "each job scope by its own role" |
 | `rls_m4_bodies_live.test.sql` | as `rls_m3b_bodies_live`, for `-- m4:` |
 | `rls_roles_m4.test.sql`, `rls_roles_m5.test.sql` | the assertions of `rls_roles` lines 162, 163, 166 and the parts of 198 for `trace_integrity_worker` and `trace_worker` (M4), `trace_quality_worker` (M5), with the new rights. `rls_roles` keeps every other role |
@@ -191,22 +194,31 @@ M4 will add `GET …/reports/:p/integrity/timeline`; M5 the rubric routes (see A
 | `packages/config/test/*` | the rows of §7 |
 
 ## 10. Behaviour stays: the existing tests that prove it
-**Unchanged and green:** `queue/{consumer,sweep,handlers,stage-db}.test.ts` (order, retries, marks, one integrity stage at a time), `mirror/{pipeline,pipeline-v2,handler,handler-v2,withdrawn,suspend-voice}.test.ts`, `sweep/sweep.test.ts`, `quality/*.test.ts`, `integrity/*.test.ts` (the band of stored inputs), `workers/jobs/db-test/*` (real SQL: `stages`, `stages-v2`, `m3b-mirror`), `services/api/src/modules/tests/{publish,publish-voice,package,versions}.test.ts`, `rls_d1_{results,cards,rulesets_m3,idempotency}`, `rls_m1_{publish_v2,snapshot,settings}`, `rls_m3b_*` except the line below, E2E `d1-slice`, `m1-template-publish`, `m3a-*`.
+**Unchanged and green:** `queue/{consumer,sweep,handlers}.test.ts` (order, retries, marks, one integrity stage at a time), `mirror/{pipeline,pipeline-v2,handler,handler-v2,withdrawn,suspend-voice,diary,log-hygiene,scratch-ignored}.test.ts` (because `createStages` keeps its signature), `sweep/sweep.test.ts`, `quality/*.test.ts` and `integrity/*.test.ts` but for the lines below, `workers/jobs/db-test/stages-v2`, `services/api/src/modules/tests/{publish,publish-voice,package,versions}.test.ts`, E2E `d1-slice`, `m1-template-publish`, `m3a-*`, and every pgTAP file that the next table does not name (run, section 13). For TypeScript this list comes from reading; only the first `pnpm verify` of the bridge proves it.
 
-**Changed by name, nothing weakened:**
+**Changed by name, nothing weakened.** The pgTAP part is exact and has run: `bridge/change_old_tests.py` holds every replacement and stops when a text is not found.
 | Test | Change | Why |
 | --- | --- | --- |
-| `rls_d1_sweep:347-479`, `rls_m3a_sweep:837-977`, `rls_m3b_status:1182`, `rls_m3b_withdrawal:1288,1309` | call `pg_temp.sweep_pending(n)`, the three lists taken in turn; the lines on rights, volatility and result type are asked of each of the three | B-5 |
-| `rls_d1_candidate_denied:167`, `rls_m3a_candidate_denied:841`, `rls_d1_invariants:181` | name the three functions | B-5 |
-| `rls_m3b_bodies_live:18-26` | `private.sweep_pending` leaves the list; `m3b_candidate:15` becomes 14 | B-5; the file asks for exactly this |
-| `rls_roles:162,163,166,197,198` | moved to the two files; `authenticated` + the two new CHECK helpers | §9 |
+| `rls_d1_sweep:347-479` | the rights, volatility, path and "cannot call it" lines are asked of each of the three (+ 26 assertions); the rest reads `pg_temp.sweep_pending(n)`, the three lists taken in turn | B-5 |
+| `rls_m3a_sweep:837-964` | the same helper; result type and rights asked of each of the three (+ 4) | B-5 |
+| `rls_m3a_sweep:908, 910` | "only `trace_worker` may call `sweep_mark`" becomes the three roles; the two scoring roles leave the list of the refused (`rls_m4_bridge_sweep` pins what each may mark) | B-6 |
+| `rls_m3b_status:1182`, `rls_m3b_withdrawal:1288, 1309` | the helper | B-5 |
+| `rls_d1_candidate_denied:167, 169`, `rls_m3a_candidate_denied:841` (+ 2), `rls_d1_invariants:181` | name the new functions | B-5 |
+| `rls_m3b_bodies_live:18, 30` | `private.sweep_pending` leaves the list; `m3b_candidate:15` becomes 14 | B-5; the file asks for exactly this |
+| `rls_m3a_sessions:830, 1047, 1048, 1051, 1052` | `probe_answered` joins the exact column lists: the table, read by the scoring worker, read, inserted and updated by the mirror | B-9 |
+| `rls_m3b_items_voice:1163` | staff read all earlier columns **but one**, `assessable` (0 becomes 1) | M5-11: closed on purpose |
+| `rls_m3b_sessions:1089` | the two scoring roles execute four functions of `private`, not two | B-5, B-6 |
+| `rls_m3b_sessions:1103` | a fourth guard, `session_facts_guard`, asks the one locking helper | section 4 |
+| `rls_roles:162, 163, 197, 198` (166 only moves with the split) | `session_facts` for the two scoring roles; `authenticated` and `trace_authoring_worker` + the two CHECK helpers; the new sweep functions. Then the split into `rls_roles_m4` and `rls_roles_m5` (§9) | §9 |
 | `queue/wiring.test.ts:88-92` ("runs the sweep as the sweep stage") | three stages are opened, with no org | B-5 |
-| `queue/wiring.test.ts` "names exactly the three queues …", `stage-db.test.ts:44,244`, `index.test.ts` | the two new kinds and stages | §6 |
+| `queue/wiring.test.ts:95-107` ("passes the limit … as a bound parameter") | `[[7]]` becomes `[[7], [7], [7]]` | B-5 |
+| `queue/wiring.test.ts` "names exactly the three queues …", `stage-db.test.ts:44, 244`, `index.test.ts` | the two new kinds and stages | §6 |
+| `quality/voice-pending.test.ts:9` | the import path of the moved layout check | B-11 |
+| `db-test/{stages.db.test.ts:260, m3b-mirror.db.test.ts:120, progress.db.test.ts:532}` | read the three lists, each as its own role, through one helper in `db-test/` | B-5 |
 | `scripts/test/{ensure-staging-resources,wrangler-bindings,check-boundaries,check-staging-secrets}.test.mjs` | the new names | §3.5 |
 | `services/api/src/route-inventory.test.ts` | reads the lists | §8 |
-Not touched: `rls_m3a_sweep:940-977` on `sweep_mark` (B-6).
 
-## 11. Commits, in this order (each green on its own)
+## 11. Commits, in this order (each green on its own, but for 5, red on purpose, and 6 without 7)
 1. `test(m4): record package bytes and the sweep order before the bridge` (hashes and `old_sweep_pending`; green on today's code)
 2. `refactor(shared): split the d1 contracts, move the layout check`
 3. `build(m4): four empty packages, boundaries and guard words` (lockfile once)
@@ -237,3 +249,19 @@ Between 6 and 7 the cron of the code calls a dropped function: commits 6 and 7 g
 | – | – | the probe's text | `ProbeFileV1`, `probeAnswered`, `probe_answered` |
 
 **What neither may do after the bridge:** M4 does not edit `quality/**`, `test_versions_guard`, `items-part.ts`; M5 does not edit `queue/**`, `wrangler.jsonc`, `mirror/**`, `integrity/**`. The full ownership table is in `ownership.md`.
+
+## 13. Run on a scratch server, 2026-12-23
+Server `m3b_api` (Postgres 17.11.0.004, the image of the local stack), through `m3b-wave0-drafts/scratch.mjs`. Base `94e1f6e4`; the two migrations made by `bridge/assemble.py`, the tests by `assemble_tests.py` and `change_old_tests.py`.
+| Run | Result |
+| --- | --- |
+| Baseline, nothing changed | 85 files, 6,386 assertions pass, **1 fails** |
+| `rls_m4_{facts,bridge,bridge_sweep}` without the migrations | red: they stop at `session_facts`, `seed_org_integrity`, `sweep_pending_mirror`. `rls_m4_bodies_live` was not run at the base |
+| Both migrations on a fresh database | applied without an error |
+| Whole set, first try | 5 files failed: 1 as in the baseline, 4 showed mistakes of the draft or of section 10, now corrected |
+| Whole set with the corrected migrations, the four new files and the changes of section 10 | **89 files, 6,614 assertions pass, 1 fails: the one of the baseline** |
+
+- **The one failure is not ours:** MT-14 in `catalog_meta`. On this server the login `postgres` is a member of the worker roles; roles outlive a reset. It failed before anything was changed.
+- **Found by the run:** (1) `revoke … truncate … from postgres` on `session_facts` made `truncate consents cascade` end in a permission error (`rls_d1_consents:702, 706`): the owner keeps TRUNCATE and the trigger refuses it. (2) The right to read `attempt` and `retake_of` broke a rule 1 assertion of M3b: out of the bridge. (3) The assertions named above for `rls_m3a_sessions`, `rls_m3b_items_voice` and `rls_m3b_sessions`.
+- **Proved:** `insert … on conflict do nothing` without a target works for a role without SELECT under RLS; with a named target or `returning` it is refused.
+- **Not run:** `db-test/**`, the concurrency races, `pnpm db:types`, the Workers and api tests.
+- `rls-min-count` and `plan(n)`: the drafts count by `no_plan()`; the lead writes the numbers in (facts 58, bridge 60, bridge_sweep 73, bodies_live 5).

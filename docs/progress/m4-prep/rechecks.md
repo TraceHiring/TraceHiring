@@ -2,7 +2,7 @@
 
 One list for M4 and M5. Pinned at `94e1f6e4`. **When M3b is reviewed:** for each row look at the merged code, write "same" or the new fact here, and correct the document named. About one hour; then DC-M4-8 and DC-M5-5 are closed.
 
-**First, for all rows:** `git diff --stat 94e1f6e4 <reviewed tip> -- packages/shared supabase workers services apps scripts e2e`. Everything under `supabase/migrations` that is newer than `20261222150000` may hold a newer body of a function that the bridge, M4 or M5 derives again: run `git grep -nE "create (or replace )?function (private|public)\.(seed_org|sweep_pending|sweep_mark|responses_guard|test_versions_guard|test_versions_snapshot_digest|sessions_guard|media_objects_guard|media_viewer_check|cand_status|consents_guard|quality_scores_pin_cutoff|grader_runs_guard|integrity_results_guard|session_items_guard|item_versions_guard|item_version_ready|import_item_batch|save_bank_draft|publish_source_v2|library_copy)" <tip> -- supabase/migrations`.
+**First, for all rows:** `git diff --stat 94e1f6e4 <reviewed tip> -- packages/shared supabase workers services apps scripts e2e`. Everything under `supabase/migrations` that is newer than `20261222150000` may hold a newer body of a function that the bridge, M4 or M5 derives again: run `git grep -nE "create (or replace )?function (private|public|integrity)\.(rule_table_valid|test_versions_ruleset_seed|ruleset_versions_guard|integrity_flags_guard|integrity_results_guard|integrity_cards_fill|integrity_cards_guard|integrity_timeline_guard|reports_set_once|media_link_grant|media_view_grant|quality_cards_fill|rubric_versions_guard|blueprint_valid|library_browse|results_page|resolve_invitation_by_hash|cand_lobby|seed_org|sweep_pending|sweep_mark|responses_guard|test_versions_guard|test_versions_snapshot_digest|sessions_guard|media_objects_guard|media_viewer_check|cand_status|consents_guard|quality_scores_pin_cutoff|grader_runs_guard|integrity_results_guard|session_items_guard|item_versions_guard|item_version_ready|import_item_batch|save_bank_draft|publish_source_v2|library_copy)" <tip> -- supabase/migrations`.
 
 | # | What | Who changes it | Where it is used |
 | --- | --- | --- | --- |
@@ -10,7 +10,7 @@ One list for M4 and M5. Pinned at `94e1f6e4`. **When M3b is reviewed:** for each
 | RC-2 | Photo route refuses early under `cameraOff`; `refuseState` clears flags | D4 | A4-13; M4 S2 |
 | RC-3 | Api routes added by Wave 2, if any | D4, D5 | bridge §8 lists |
 | RC-4 | Report view: "Withdrawn by the candidate", "result not ready" for voice tests | D5 | bridge §3.4 (`Cards.tsx`), A5-3 |
-| RC-5 | Voice editor: folder, form model, field names; import screen | D5 | A5-1, A5-13; M5 T4 |
+| RC-5 | Voice editor: folder, form model, field names; import screen | D5 | A5-1, A5-13; M5 T4; M4 S6 (`authoring/SectionsEditor.tsx`, `editor-v2-model.ts`: typing) |
 | RC-6 | Recruiter settings screens (`settings/notice/**`), new routes in `routes.tsx`, `api/endpoints.ts` | D5 | M4 S6 |
 | RC-7 | `LobbyNext` in the app: `deviceCheck`, `rules`, `photo`, `start`; the flow machine | Wave 3 lead, D6 | M4 S5: the warm-up step and where it hangs |
 | RC-8 | The app sends `DeviceCheckSummary` at the start; `monitoringLevel` in use | D7, lead | M4 S3, S5: sampling rate |
@@ -30,3 +30,4 @@ One list for M4 and M5. Pinned at `94e1f6e4`. **When M3b is reviewed:** for each
 | RC-22 | Which voice attempt counts: a question read again after an interrupted but complete answer serves attempt 2 (RE-SPEC-1, open), and pieces of attempt 1 are then refused (RE-SPEC-2, open) | FIX round, D7 | M5-12, A5-6; M5 T3 `voice-selection` |
 | RC-23 | New state `{ state: 'not_scored', reason: 'voice_answers' }` and `withdrawnAt` in `contracts-d1.ts`, results list and report | D5, Wave 2 | A5-3; M5 T4, M5 lead (contract) |
 | RC-24 | When `interrupted` is set, and pieces taken after a suspension (RE-SPEC-4, RE-SPEC-5, open) | FIX round | `assessable` in M4 S2; M5 T3 |
+| RC-25 | The exact lists that the bridge changes by name (`bridge/change_old_tests.py` stops when a text is gone) and the bodies `bridge/assemble.py` derives | FIX round, Wave 2 | run both scripts on the reviewed tip, then the whole pgTAP set |

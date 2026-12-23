@@ -64,6 +64,8 @@ export interface QualityContext<M> extends SideContext<M, QualityStage> {
 }
 export interface IntegrityContext<M> extends SideContext<M, IntegrityStage> {
   readonly pictures: PictureEraser;
+  /** Key of the similarity fingerprints (FINGERPRINT_KEY), or null when it is not set: similarity then fails closed, the band goes on. */
+  readonly fingerprintKey: string | null;
   /** `mirror.json` of a session, parsed and checked against the ids: for bundle `b1` only (M4-35). Null: not there. */
   storedMirror(ids: SessionIds): Promise<SessionMirrorMessage | null>;
 }
@@ -96,8 +98,14 @@ export interface SideRegistration<M> {
    * mirror message; the mirror stage is then a no-op. The answer is a constant code for the log, never a result.
    */
   afterMirror(message: SessionMirrorMessage): Promise<string | void>;
+  /**
+   * Runs after a progress or suspension message has been stored, which starts no result (I-M3a-4). Only for work on files that are
+   * already there: M4 checks the pictures of a suspended session with it (A4-29). Absent: nothing runs, as today.
+   */
+  afterProgress?(ids: SessionIds, stored: { readonly pictures: readonly string[] }): Promise<void>;
   handle(message: M): Promise<Handled>;
-  readonly sweep: SweepSource;
+  /** Joined by the cron: all rows of `mirror` sources in turn, then each `own` source. A side may need both (old and new tests). */
+  readonly sweep: readonly SweepSource[];
   /** Messages of one batch handled side by side (each may hold one database socket and one other connection; at most 3). */
   readonly concurrency: 1 | 2 | 3;
 }

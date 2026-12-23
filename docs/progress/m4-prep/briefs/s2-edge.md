@@ -15,12 +15,12 @@ The session object issues media tickets, checks the client's text hashes, pauses
 
 ## Interfaces you build on, and those you must deliver
 - **Today:** `session-core.ts` (`SessionCore`, `Meta`, `SESSION_LIMITS`, `evidenceKeys`), `session-core-v2.ts` (package dispatch on `v`), `session-evidence.ts` (`replayAnswers`, `eventsNdjson`), `session-last-message.ts` (`finalMessage`), `session-voice-desk.ts`, `session-notes.ts`, `lobby-core.ts`, `lobby-record.ts`, `jpeg.ts`, `routes-photo.ts`, `route-inventory.test.ts`.
-- **From `@trace/shared/contracts/m4`:** `TestPackageV4`, `MediaTicket`, `WarmupReq`, `IntegrityInputV1`, `EditLineV1`, `ProbeFileV1`, `ClientEventV4`; the lead flips the old names when you merge.
+- **From `@trace/shared/contracts/m4`:** `TestPackageV4`, `MediaTicket`, `WarmupReq`, `IntegrityInputV1`, `FollowUpView`, the lobby additions of A4-37, `ProbeFileV1`, `ClientEventV4`; `EditLineV1` is in `@trace/shared/evidence-check`; the lead flips the old names when you merge.
 - **You deliver to M4's S4 and to M5:** `edits.ndjson`, `warmup.json`, `probe.json`, `integrity-input.json` with their hashes in the final mirror; on `served[]` of the mirror `assessable` and `activeMs`; `probeAnswered`. `assessable` is false for a skipped or technically lost voice item, for typing under `inputAssist`, and for typing when an outage or pause took more than half of the item's time. It never says why.
 - **Routes:** §7, plus the header `x-voice-part: follow_up` on the voice route (A4-7).
 
 ## Rulings that apply to you
-M4-7 (b), M4-8, M4-9, M4-12, M4-15, M4-16, M4-21, M4-26 to M4-30, M4-35 · **A4-1** (each `edits.ndjson` line carries that event's own salt; `leafKey` never leaves the object, not into a file, a log or a message) · A4-3, A4-4, A4-6, A4-7, A4-9, A4-13, A4-14, A4-20 (contacts list), A4-21 (size), A4-25, A4-35 (item language) · B-7 (package v4 = `b2`), B-15 (one route list).
+M4-7 (b), M4-8, M4-9, M4-12, M4-15, M4-16, M4-21, M4-26 to M4-30, M4-35 · **A4-1 with section 1a** (open lines with that event's own salt, closed lines for every other leaf without a line; `leafKey` never leaves the object; the salt goes into this one file and into no ack, view, mirror, log or error, with a test that searches for one), A4-37 (the warm-up step between photo and start; `usesCamera` handed through), A4-38 (browser tag: refused in lab mode), A4-39 (follow-up shape) · A4-3, A4-4, A4-6, A4-7, A4-9, A4-13, A4-14, A4-20 (contacts list), A4-21 (size), A4-25, A4-35 (item language) · B-7 (package v4 = `b2`), B-15 (one route list).
 
 ## Acceptance tests
 AT-M4-07 (labels: `session-replay.test.ts`), 08 (`replay.property.test.ts`), 13, 18, 23 (`lobby-warmup.test.ts`), 24, 27 (`session-suppression.test.ts`), 28 (`session-nudge.test.ts`), 30 (`session-probe.test.ts`), 33 (`session-capture-set.test.ts`), 38 (`session-package-v4.test.ts`).

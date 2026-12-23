@@ -15,14 +15,15 @@ Two pure packages. `deriveSignals(params, evidence)` turns stored events and ser
 
 ## Interfaces you build on, and those you must deliver
 - **Today:** `packages/band-engine/src/{band,types,index}.ts`: `computeBand(table, input)`, `parseRuleTable`, `canonicalJson`, `BAND_ENGINE_VERSION = 'band-engine-2'`. The lead has moved engine 2 to `src/engines/v2` and recorded its outputs: never edit them.
-- **From `@trace/shared/contracts/m4`:** `DetectorParamsV1`, `IntegrityInputV1`, `EditLineV1`, `EvidenceEventLineV4`, `WarmupReq`. **From `@trace/shared/session-facts`:** `SessionFact`, `PROBE_CONSISTENCY`. **From `@trace/shared/words`:** `wordsOf`.
+- **From `@trace/shared/contracts/m4`:** `DetectorParamsV1`, `IntegrityInputV1`, `EvidenceEventLineV4`, `WarmupReq`. **From `@trace/shared/evidence-check`:** `OpenEditLine`. **From `@trace/shared/session-facts`:** `SessionFact`, `PROBE_CONSISTENCY`. **From `@trace/shared/words`:** `wordsOf`.
 - **You deliver to S4** (fix these names on day one and tell the lead):
 ```ts
 // @trace/band-engine
 engineFor(version: 'band-engine-2' | 'band-engine-3'): { compute(table: RuleTable, input: BandInput): BandOutput }
 // @trace/integrity-derive
-interface DeriveEvidence { input: IntegrityInputV1; events: readonly EvidenceEventLineV4[]; edits: readonly EditLineV1[];
+interface DeriveEvidence { input: IntegrityInputV1; events: readonly EvidenceEventLineV4[]; edits: readonly Omit<OpenEditLine, 'salt'>[];
   warmup: WarmupReq | null; facts: readonly SessionFact[]; matches: readonly NormalisedMatch[] }
+// `edits` come from checkEditLines: opened lines without their salt
 deriveSignals(params: DetectorParamsV1, evidence: DeriveEvidence): DerivedSignal[]   // seq 1,000,000 + n, fixed order
 coverageV2(params: DetectorParamsV1, evidence: DeriveEvidence): { permille: number; low: boolean;
   applicable: Family[]; usable: Family[]; strength: number; camera: 'scored' | 'not_delivered' | 'not_scored' }

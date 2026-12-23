@@ -1,0 +1,168 @@
+// DRAFT of packages/shared/src/evidence-check.test.ts. Synthetic data only.
+import { describe, expect, it } from 'vitest';
+import { canonicalJson } from './canonical-json.js';
+import { checkEditLines, type EvidenceCheck } from './evidence-check.js';
+import { eventLeaf, evidenceLineOf, type StoredSessionEvent } from './session-chain.js';
+import { sha256HexSync } from './sha256-sync.js';
+
+const KEY = 'ab'.repeat(32);
+const STREAM = '10000000-0000-4000-8000-000000000001';
+const T0 = Date.UTC(2026, 11, 23, 6);
+/** A small seeded generator, so a failing case can be run again. */
+const rng = (seed: number) => () => {
+  seed = (seed * 1664525 + 1013904223) >>> 0;
+  return seed / 2 ** 32;
+};
+const TEXTS = ['a', 'नमस्ते', '"quoted"\\', 'line\nbreak', '🙂', '', ' '];
+const body = (r: () => number, k: number): StoredSessionEvent['body'] => {
+  const item = 1 + Math.floor(r() * 5);
+  const n = Buffer.from(sha256HexSync(`nonce ${item}`), 'hex')
+    .subarray(0, 16)
+    .toString('base64url');
+  const pick = Math.floor(r() * 10);
+  if (pick < 5) {
+    const i = TEXTS[Math.floor(r() * TEXTS.length)] ?? '';
+    return {
+      kind: 'answer.text',
+      item,
+      p: k,
+      d: Math.floor(r() * 3),
+      i,
+      n,
+      ...(r() < 0.3 ? { len: 7 } : {}),
+    };
+  }
+  if (pick < 7) return { kind: 'answer.choice', item, option: r() < 0.3 ? null : 'o1', n };
+  if (pick === 7) return { kind: 'heartbeat' };
+  if (pick === 8) return { kind: 'scratch.text', p: 0, d: 0, i: 'note' };
+  return { kind: 'section.finish', sectionId: '20000000-0000-4000-8000-000000000001' };
+};
+interface Files {
+  leaves: Map<number, string>;
+  events: Set<number>;
+  lines: string[];
+}
+/** The three files of a session as the session object writes them (what S2 builds). */
+const session = (seed: number, size = 60): Files => {
+  const r = rng(seed);
+  const [leaves, events, lines] = [new Map<number, string>(), new Set<number>(), [] as string[]];
+  for (let gseq = 1; gseq <= size; gseq += 1) {
+    const b = body(r, gseq);
+    const stored: StoredSessionEvent = {
+      ...{ gseq, streamId: STREAM, seq: gseq, t: gseq * 40, tServer: T0 + gseq * 40, body: b },
+      ...(b.kind.startsWith('answer.') && r() < 0.1 ? { refused: true as const } : {}),
+    };
+    const leaf = eventLeaf(stored, KEY);
+    leaves.set(gseq, leaf);
+    if (evidenceLineOf(stored) !== null) {
+      events.add(gseq);
+    } else if (b.kind === 'answer.text' || b.kind === 'answer.choice') {
+      const { n, ...rest } = b;
+      lines.push(
+        canonicalJson({
+          ...{
+            gseq,
+            streamId: STREAM,
+            seq: gseq,
+            t: stored.t,
+            tServer: new Date(stored.tServer).toISOString(),
+          },
+          ...rest,
+          nSha256: sha256HexSync(n),
+          ...(stored.refused === undefined ? {} : { refused: true }),
+          salt: sha256HexSync(`${KEY}\n${gseq}`),
+        }),
+      );
+    } else {
+      lines.push(canonicalJson({ gseq, kind: 'closed', of: b.kind, leaf }));
+    }
+  }
+  return { leaves, events, lines };
+};
+const check = (f: Files): EvidenceCheck => checkEditLines(f.leaves, f.events, f.lines);
+const reasonOf = (c: EvidenceCheck): string => (c.ok ? 'ok' : c.reason);
+
+describe('checkEditLines: honest sessions', () => {
+  it('300 random sessions account for every leaf, once', () => {
+    for (let seed = 1; seed <= 300; seed += 1) {
+      const f = session(seed);
+      const c = check(f);
+      if (!c.ok) throw new Error(`seed ${seed}: ${c.reason} at ${c.gseq}`);
+      expect(c.opened + c.closed + f.events.size).toBe(f.leaves.size);
+      expect(JSON.stringify(c.edits)).not.toContain('salt');
+    }
+  });
+  it('lines from before the chain are counted, not checked (W1-18)', () => {
+    const f = session(3);
+    const opened = f.lines.filter((l) => !l.includes('"closed"')).slice(0, 2);
+    const cut = Number((JSON.parse(opened[1] ?? '{}') as { gseq: number }).gseq);
+    for (const gseq of [...f.leaves.keys()]) if (gseq <= cut) f.leaves.delete(gseq);
+    f.lines = f.lines
+      .filter((l) => (JSON.parse(l) as { gseq: number }).gseq > cut || opened.includes(l))
+      .map((l) => {
+        const o = JSON.parse(l) as { gseq: number; salt?: string };
+        if (o.gseq <= cut) delete o.salt;
+        return canonicalJson(o);
+      });
+    expect(check(f)).toMatchObject({ ok: true, beforeChain: 2 });
+  });
+});
+
+describe('checkEditLines: damaged evidence', () => {
+  const at = (f: Files, kind: string) => f.lines.findIndex((l) => l.includes(`"kind":"${kind}"`));
+  const edit = (f: Files, i: number, change: object) => {
+    f.lines[i] = canonicalJson({ ...(JSON.parse(f.lines[i] ?? '') as object), ...change });
+  };
+  it.each([
+    ['one changed character', (f: Files) => edit(f, at(f, 'answer.text'), { i: 'zz' }), 'leaf'],
+    ['a changed choice', (f: Files) => edit(f, at(f, 'answer.choice'), { option: 'o9' }), 'leaf'],
+    ['a changed time', (f: Files) => edit(f, at(f, 'answer.text'), { t: 1 }), 'leaf'],
+    [
+      'a refused mark added',
+      (f: Files) => edit(f, at(f, 'answer.choice'), { refused: true, item: 5 }),
+      'leaf',
+    ],
+    [
+      'another salt',
+      (f: Files) => edit(f, at(f, 'answer.text'), { salt: 'cd'.repeat(32) }),
+      'leaf',
+    ],
+    [
+      'a closed leaf that is not the chain’s',
+      (f: Files) => edit(f, at(f, 'closed'), { leaf: 'cd'.repeat(32) }),
+      'leaf',
+    ],
+    ['a dropped answer line', (f: Files) => f.lines.splice(at(f, 'answer.text'), 1), 'missing'],
+    ['a dropped closed line', (f: Files) => f.lines.splice(at(f, 'closed'), 1), 'missing'],
+    ['a dropped event line', (f: Files) => f.events.delete([...f.events][0] ?? 0), 'missing'],
+    ['two lines swapped', (f: Files) => f.lines.reverse(), 'order'],
+    [
+      'a line no leaf stands for',
+      (f: Files) =>
+        f.lines.push(
+          canonicalJson({ gseq: 999, kind: 'closed', of: 'scratch.text', leaf: 'cd'.repeat(32) }),
+        ),
+      'unknown',
+    ],
+    [
+      'a kind that may not be closed',
+      (f: Files) => edit(f, at(f, 'closed'), { of: 'answer.text' }),
+      'malformed',
+    ],
+    ['cut-off JSON', (f: Files) => (f.lines[0] = (f.lines[0] ?? '').slice(0, -4)), 'malformed'],
+  ])('%s', (_name, damage, reason) => {
+    const f = session(11);
+    expect(reasonOf(check(f))).toBe('ok');
+    damage(f);
+    expect(reasonOf(check(f))).toBe(reason);
+  });
+  it('an answer with a missing salt after the chain began is damage, not "from before"', () => {
+    const f = session(11);
+    const i = at(f, 'answer.text');
+    const o = JSON.parse(f.lines[i] ?? '') as { salt?: string };
+    delete o.salt;
+    f.lines[i] = canonicalJson(o);
+    // The first line may stand before the chain only when its number does.
+    expect(reasonOf(check(f))).toBe('leaf');
+  });
+});

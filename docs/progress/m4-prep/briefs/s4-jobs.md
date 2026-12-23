@@ -14,14 +14,14 @@ The jobs that turn a finished session into a band, for `b2` tests through their 
 `CLAUDE.md` · `specs/m4-capture-integrity.md`: §1.4, §4.3 with its table, §4.7, §5.2, §5.3, §5.5, §5.6, §6.4, §9, §11 · `docs/progress/m4-prep/bridge.md` §2 to §5 · `docs/progress/m4-prep/spec-vs-code.md` (rulings) · the row of your stream in `docs/progress/m4-prep/preflight.md` §2. Rulings the supervisor has confirmed win over the spec text they name.
 
 ## Interfaces you build on, and those you must deliver
-- **Registry:** `@trace/shared/stage-registry` (`IntegrityContext`: `db.run('integrity' | 'integrity_sweep', …)`, `evidence`, `send`, `pictures.delete`, `storedMirror`), your `integrity/register.ts` (the bridge left today's behaviour in it).
+- **Registry:** `@trace/shared/stage-registry` (`IntegrityContext`: `db.run('integrity' | 'integrity_sweep', …)`, `evidence`, `send`, `pictures.delete`, `fingerprintKey`, `storedMirror`; the registration's hooks `afterMirror`, `afterProgress`; `sweep` is a list: old tests `mirror`, `b2` tests `own`), your `integrity/register.ts` (the bridge left today's behaviour in it).
 - **Today:** `integrity/{handler,load,input-version,band-call,store}.ts`, `mirror/{handler,writes,draws,progress,withdrawn,evidence,pipeline}.ts`, `sweep/pending.ts`.
-- **From S1:** `deriveSignals`, `coverageV2`, `engineFor`. **From S3:** `checkStill`, `checkFrames`, `checkStartPhoto`. **From shared:** `verifyChain`, `verifyEventLines`, `answerLeafOf`, `sessionPositionOf`, `wordsOf`, `phrases-v1`.
+- **From S1:** `deriveSignals`, `coverageV2`, `engineFor`. **From S3:** `checkStill`, `checkFrames`, `checkStartPhoto`. **From shared:** `verifyChain`, `verifyEventLines`, `checkEditLines` (`@trace/shared/evidence-check`), `sessionPositionOf`, `wordsOf`, `phrases-v1`.
 - **Database:** migrations M4-a to c are merged: `private.integrity_scope`, `private.sweep_pending_integrity`, `integrity.input_checks`, `media_checks`, `match_keys`, `pair_facts`.
 - **M5 calls you** with `integrity_band`, cause `quality` or `fact`; it may come before, during and after your own run, and twice.
 
 ## Rulings that apply to you
-M4-2, M4-7 (a), M4-18, M4-22 to M4-26, M4-33, M4-35 · B-1, B-2 (keep the `b1` path of the handler) · A4-1 (opened leaves; the closed ones are no damage), A4-5, A4-23, A4-28 (keys per revision), A4-29 (suspended sessions' pictures), A4-30, A4-31.
+M4-2, M4-7 (a), M4-18, M4-22 to M4-26, M4-33, M4-35 · B-1, B-2 (keep the `b1` path of the handler) · A4-1 with section 1a (pass on only the edits without salt; damage: alert, no band, never a flag; a seeded salt is found in no row, log or message), A4-24 (oval numbers as `params`), **A4-36** (copy `session_position` and `severity` of a flag into its timeline entry, both null for `matched_submission`: M6 needs them), A4-5, A4-23, A4-28 (keys per revision), A4-29 (suspended sessions' pictures), A4-30, A4-31.
 
 ## Acceptance tests
 AT-M4-02 (`integrity/legacy.test.ts`), 07, 08 (`integrity/evidence-damage.test.ts`), 09, 14, 20, 22, 29, 35 (`mirror/round-trips.test.ts`). Every new statement runs in a `db-test` at least once: a fake database proves no SQL.

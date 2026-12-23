@@ -15,11 +15,11 @@ The recruiter's api gives the card to staff and the timeline only to people assi
 
 ## Interfaces you build on, and those you must deliver
 - **Today:** `report-integrity/{routes,projection,reasons}.ts`, `integrity-settings/{routes,locks,settings-write}.ts`, `media/**`, `candidate/service.ts` (`sessionGrant`), `candidate-gateway/steps.ts` (`noticeGet`, `consentRecord`; renderer chosen by notice version), `authoring/IntegrityStep.tsx`, `settings/integrity-model.ts`.
-- **You deliver:** `GET /v1/orgs/:orgId/reports/:id/integrity/timeline` (200 a page, a cursor), added to `report-integrity/routes.inventory.ts`; `integrityPart()` for `b2` (types in `@trace/shared/contracts/m4`); `sessionGrant` answers `labMode` from the drive (A4-14); `noticeGet` renders v3.
+- **You deliver:** `GET /v1/orgs/:orgId/reports/:id/integrity/timeline` (200 a page, a cursor), added to `report-integrity/routes.inventory.ts`; `integrityPart()` for `b2` (types in `@trace/shared/contracts/m4`); `sessionGrant` answers `labMode` from the drive (A4-14); `inviteResolve` answers `usesCamera`, the lobby read `warmup` and `tagScope` (A4-37, A4-38; the SQL is the lead's, M4-b); `noticeGet` renders v3.
 - **From M5's contracts:** `SectionDraft` with `format: 'typing'`. You add the choice to `authoring/SectionsEditor.tsx` and `editor-v2-model.ts` (A5-12): forward only, from a pool, no paste rule.
 
 ## Rulings that apply to you
-M4-2, M4-20 (what may be shown), M4-31, M4-32 · A4-2, A4-14, A4-15 (the lead has done the revoke and the row schema with migration M4-c; you finish the screens), A4-16 (one page constant), A5-12 · B-7, B-15 · F-M4-2, F-M4-14 defaults.
+M4-2, M4-20 (what may be shown), M4-31, M4-32 · A4-2, A4-14, A4-15 (the lead has done the revoke and the row schema with migration M4-c; you finish the screens), A4-16 (one page constant), A4-36 (show the severity word, never for `matched_submission`), A5-12 · B-7, B-15 · F-M4-2, F-M4-14 defaults.
 
 ## Acceptance tests
 AT-M4-10 (`report-integrity/leak.test.ts`), 27 (`report-integrity/accommodation-shape.test.ts`), 31 (api route inventory), 34 (`authoring/*.test.tsx`), 36 (`report-integrity/paging.test.ts`), and the publish half of 33.

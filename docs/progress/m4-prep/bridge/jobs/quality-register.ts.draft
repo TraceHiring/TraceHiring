@@ -30,24 +30,26 @@ export const registerQuality = (
   // Today's stage: one transaction, the grader inside it. M5 keeps it for tests of an older scoring version.
   afterMirror: (m) => ctx.db.run('quality', m.orgId, (tx) => runQuality(m, { tx, grader })),
   handle: () => Promise.reject(new Error(SCORING_NOT_BUILT)),
-  sweep: {
-    replay: 'mirror',
-    list: (limit) =>
-      ctx.db.run('scoring_sweep', null, async (tx) =>
-        (
-          await tx.query<{
-            org_id: string;
-            session_id: string;
-            ruleset_version_id: string;
-            stage: string;
-          }>(SWEEP_SQL, [limit])
-        ).map((r): SweepRow => ({
-          orgId: r.org_id,
-          sessionId: r.session_id,
-          rulesetVersionId: r.ruleset_version_id,
-          stage: r.stage,
-        })),
-      ),
-  },
+  sweep: [
+    {
+      replay: 'mirror',
+      list: (limit) =>
+        ctx.db.run('scoring_sweep', null, async (tx) =>
+          (
+            await tx.query<{
+              org_id: string;
+              session_id: string;
+              ruleset_version_id: string;
+              stage: string;
+            }>(SWEEP_SQL, [limit])
+          ).map((r): SweepRow => ({
+            orgId: r.org_id,
+            sessionId: r.session_id,
+            rulesetVersionId: r.ruleset_version_id,
+            stage: r.stage,
+          })),
+        ),
+    },
+  ],
   concurrency: 1,
 });

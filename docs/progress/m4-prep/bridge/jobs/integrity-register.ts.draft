@@ -30,25 +30,27 @@ export const registerIntegrity = (
     );
     return { done: true };
   },
-  sweep: {
-    replay: 'mirror',
-    list: (limit) =>
-      ctx.db.run('integrity_sweep', null, async (tx) =>
-        (
-          await tx.query<{
-            org_id: string;
-            session_id: string;
-            ruleset_version_id: string;
-            stage: string;
-          }>(SWEEP_SQL, [limit])
-        ).map((r): SweepRow => ({
-          orgId: r.org_id,
-          sessionId: r.session_id,
-          rulesetVersionId: r.ruleset_version_id,
-          stage: r.stage,
-        })),
-      ),
-  },
+  sweep: [
+    {
+      replay: 'mirror',
+      list: (limit) =>
+        ctx.db.run('integrity_sweep', null, async (tx) =>
+          (
+            await tx.query<{
+              org_id: string;
+              session_id: string;
+              ruleset_version_id: string;
+              stage: string;
+            }>(SWEEP_SQL, [limit])
+          ).map((r): SweepRow => ({
+            orgId: r.org_id,
+            sessionId: r.session_id,
+            rulesetVersionId: r.ruleset_version_id,
+            stage: r.stage,
+          })),
+        ),
+    },
+  ],
   // The stage holds a whole events file in memory (queue/consumer.ts oneAtATime): one at a time.
   concurrency: 1,
 });
