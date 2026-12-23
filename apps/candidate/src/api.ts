@@ -782,6 +782,7 @@ export const fetchAppFile = async (path: string): Promise<boolean> => {
   try {
     const signal = timeoutSignal();
     const res = await globalThis.fetch(path, {
+      cache: 'no-cache', // a wrong answer that is still in the cache is asked for again
       redirect: 'error',
       ...(signal === undefined ? {} : { signal }),
     });

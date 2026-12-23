@@ -232,14 +232,14 @@ describe('a step whose code does not arrive says so, and its button loads it aga
     expect(buttonByText(c, commonCopy['common.retry'].hi)).toBeDefined();
   });
 
-  it('an error in one step is gone with that step', async () => {
+  it('beside a step that broke, help and the withdrawal still open', async () => {
     quiet();
     load.instead.DeviceCheck = () => {
       throw new Error('broken');
     };
     const c = await login({ next: 'deviceCheck' });
     await says(c, 'common.part.closed');
-    await toDialog(c); // over the broken step, help and the withdrawal still open
+    await toDialog(c);
     await waitFor(() => c.querySelector('dialog'), 'the dialog');
   });
 });

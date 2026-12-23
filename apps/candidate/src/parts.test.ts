@@ -59,7 +59,8 @@ describe('the files of a part', () => {
     document.head.append(meta);
     asked = [];
     answers = { [FILES[0] as string]: js, [FILES[1] as string]: css };
-    vi.stubGlobal('fetch', async (path: string) => {
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+      expect(init.cache).toBe('no-cache'); // or a page that came for a file would stay for ten minutes
       asked.push(path);
       const answer = answers[path];
       if (answer === undefined) throw new TypeError('offline');
