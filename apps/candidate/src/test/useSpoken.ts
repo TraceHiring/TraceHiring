@@ -113,6 +113,12 @@ export const useSpoken = (deps: SpokenDeps) => {
     };
   }, [active, voices, sessionToken, sessionId, tries]);
 
+  // Their code was missing and came later: the app has opened them then.
+  useEffect(() => {
+    if (takes !== null) return;
+    return voices.subscribe(() => setTries((n) => n + 1));
+  }, [takes, voices]);
+
   const take = useSyncExternalStore(
     takes?.onTake ?? NEVER,
     () => (item === null ? NO_TAKE : (takes?.take(item.position, item.attempt) ?? NO_TAKE)),
@@ -120,12 +126,17 @@ export const useSpoken = (deps: SpokenDeps) => {
   );
 
   /** What an ack or a view says of the attempts. */
-  const known = useCallback((list: readonly VoiceView[]) => {
-    takesRef.current?.known(list);
-    if (JSON.stringify(list) === JSON.stringify(latest.current)) return;
-    latest.current = list;
-    setAttempts(list);
-  }, []);
+  const known = useCallback(
+    (list: readonly VoiceView[]) => {
+      if (takesRef.current === null)
+        voices.known(sessionId, list); // told when they are open
+      else takesRef.current.known(list);
+      if (JSON.stringify(list) === JSON.stringify(latest.current)) return;
+      latest.current = list;
+      setAttempts(list);
+    },
+    [voices, sessionId],
+  );
 
   /** Ends the recording that runs, if one does, and resolves when its end is queued. Null: there is none. */
   const end = useCallback((by: EndedBy): Promise<void> | null => {

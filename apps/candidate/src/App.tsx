@@ -57,7 +57,7 @@ import { log } from './log';
 import { RescheduledStep, RescheduleStep } from './reschedule/RescheduleStep';
 import { ScheduleStep } from './schedule/ScheduleStep';
 import { createSessionBuffers } from './session-buffers';
-import { createSessionVoices, type VoiceSession } from './session-voices';
+import { createSessionVoices } from './session-voices';
 import { commonCopy } from './i18n/common';
 import { useCopy } from './i18n/language';
 import { LanguageProvider } from './i18n/LanguageProvider';
@@ -93,7 +93,7 @@ import { SuspendedStep } from './steps/SuspendedStep';
 import { WithdrawnStep } from './steps/WithdrawnStep';
 import type { WithdrawEntry } from './help/HelpPanel';
 import type { TestEnd } from './test/Test';
-import type { SessionVoice, VoiceUpload } from './voice/types';
+import type { VoiceUpload } from './voice/types';
 import { withdrawOutcome, type WithdrawOutcome } from './withdraw';
 import { ui } from './ui';
 
@@ -277,7 +277,12 @@ function Flow({
   /** The hash of this flow's link, computed once. */
   const linkHash = useRef<Promise<string | undefined> | null>(null);
   const voices = useMemo(
-    () => (api === null ? null : createSessionVoices(deps.openVoice, api)),
+    () =>
+      api === null
+        ? null
+        : createSessionVoices(deps.openVoice, api, (mayRun) =>
+            keepLoading([deps.parts['session-voice']], mayRun),
+          ),
     [api, deps],
   );
   const { step, lobbyToken, schedule, lobby, device } = state;
@@ -323,28 +328,21 @@ function Flow({
   /** Nobody takes or can open what this device still holds of the recordings of a session. */
   const dropVoice = useCallback(
     async (id: string) => {
-      try {
+      const drop = async () => {
         await deps.deleteVoice(id);
-      } catch {
-        // Its code could not be loaded: the purge takes them (buffer/stale.ts).
-      }
+        return true;
+      };
+      const dropped = await drop().catch(() => false);
+      // Its code may come late. A page that is closed before that leaves them to the purge (buffer/stale.ts).
+      if (dropped || !(await keepLoading([deps.parts.purge], () => alive.current))) return;
+      await drop().catch(() => false);
     },
     [deps],
-  );
-  /** After the test: its recordings, also when their code comes late. What they still hold can only be sent from this page. */
-  const openVoiceAtLast = useCallback(
-    async (session: VoiceSession): Promise<SessionVoice | null> => {
-      const voice = (await voices?.open(session)) ?? null;
-      if (voice !== null) return voice;
-      const there = await keepLoading([parts['session-voice']], () => alive.current);
-      return there ? ((await voices?.open(session)) ?? null) : null;
-    },
-    [parts, voices],
   );
   /** What this device holds of the withdrawn session goes, and nothing of anybody else's. An unknown one: the purge. */
   const wipeWithdrawn = useCallback(async () => {
     const id = sessionId.current;
-    await Promise.all([voices?.wipe(), id === null ? null : buffers?.wipeSession(id)]);
+    await Promise.all([voices?.wipe(id), id === null ? null : buffers?.wipeSession(id)]);
     if (id !== null) await dropVoice(id);
   }, [buffers, dropVoice, voices]);
   /**
@@ -407,21 +405,17 @@ function Flow({
       const notBegun: [position: number, attempt: number][] = [];
       /**
        * A v3 session's recordings that are still here go on being sent, in the test and after it (B-20, B-21): those the edge
-       * lists, and none whose start it did not take (rule 8). `newest`: the last list there was. `live`: the test screen opens
-       * them too, and by a later list; if their code is missing it says so and tries again.
+       * lists, and none whose start it did not take (rule 8). `newest`: the last list there was; the test screen brings later ones.
+       * If their code is missing they are opened when it comes, whatever is on the screen by then.
        */
-      const sendVoice = async (
-        id: string,
-        newest: readonly VoiceView[] | undefined,
-        live = false,
-      ) => {
-        const session = {
-          ...{ sessionToken, sessionId: id, bufferKey: attached?.answer.bufferKey, notBegun },
-        };
-        const voice = await (live ? voices.open(session) : openVoiceAtLast(session));
-        if (voice === null) return;
-        if (newest !== undefined) voice.takes.known(newest);
-      };
+      const sendVoice = (id: string, newest: readonly VoiceView[] | undefined) =>
+        voices.openAtLast({
+          sessionToken,
+          sessionId: id,
+          bufferKey: attached?.answer.bufferKey,
+          notBegun,
+          known: newest,
+        });
       const buffer = (id: string) => {
         sessionId.current = id;
         return buffers.open(sessionToken, id);
@@ -458,7 +452,7 @@ function Flow({
       if (!alive.current) return;
       if (out.kind === 'live') {
         const { view, offsetMs, sentAtMono } = out; // this view came after the carry: its list is newer than any ack's
-        if (isV3(view)) void sendVoice(view.sessionId, 'voice' in view ? view.voice : listed, true); // before the test screen opens them
+        if (isV3(view)) void sendVoice(view.sessionId, 'voice' in view ? view.voice : listed); // before the test screen opens them
         if (view.accommodationFlags?.cameraOff === true) switchCameraOff();
         setConsent(proofFromSession(view));
         updateSession(sessionToken, view);
@@ -496,18 +490,7 @@ function Flow({
       if (attached === null) return toSuspended(lost);
       sessionEnds(out.why, sessionToken);
     },
-    [
-      api,
-      buffers,
-      deps,
-      dropVoice,
-      openVoiceAtLast,
-      sessionEnds,
-      toReceipt,
-      toSuspended,
-      toWithdrawn,
-      voices,
-    ],
+    [api, buffers, deps, dropVoice, sessionEnds, toReceipt, toSuspended, toWithdrawn, voices],
   );
 
   const hashOfLink = useCallback(() => {
@@ -538,9 +521,8 @@ function Flow({
         else {
           // The page before may never have heard that its start arrived: this list says which recordings the edge has as begun.
           const { sessionToken, bufferKey, voice: begun } = answer.settle;
-          void openVoiceAtLast({ sessionToken, sessionId: answer.sessionId, bufferKey }).then(
-            (voice) => begun !== undefined && voice?.takes.known(begun),
-          );
+          const { sessionId: id } = answer;
+          void voices?.openAtLast({ sessionToken, sessionId: id, bufferKey, known: begun });
         }
         return toReceipt(answer.receipt, lost);
       }
@@ -556,10 +538,10 @@ function Flow({
       enter,
       hashOfLink,
       onDamagedNow,
-      openVoiceAtLast,
       toReceipt,
       toSuspended,
       toWithdrawn,
+      voices,
     ],
   );
 

@@ -813,7 +813,8 @@ describe('what the edge does not take', () => {
     await screen.open(only(), {
       voices: {
         ...quiet,
-        open: async () => (there ? voice : null),
+        ...{ open: async () => (there ? voice : null), openAtLast: async () => null },
+        known: () => undefined,
         ...{ wipe: async () => undefined, close: () => undefined },
       },
     });

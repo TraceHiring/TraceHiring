@@ -29,6 +29,7 @@ import {
   LOBBY_TOKEN,
   lobbyContext,
   MCQ_ITEM,
+  mcqItemV2,
   NO_FLAGS,
   NOTICE,
   RECEIPT,
@@ -549,6 +550,96 @@ describe('in the background', () => {
     expect(load.asked).not.toContain('PhotoStep');
     expect(load.asked).not.toContain('DeviceCheck');
   }, 20_000);
+
+  it('a withdrawal deletes the recordings also when the code for it comes late, and nothing opens them again', async () => {
+    load.missing.add('purge').add('session-voice');
+    const opened: string[] = [];
+    const deleted: string[] = [];
+    const c = await reload({
+      over: {
+        'POST /v1/session/attach': () =>
+          json(200, { view: viewV3At(Date.now()), bufferKey: BUFFER_KEY }),
+        'GET /v1/session/items/:pos': () => json(200, mcqItemV2(1)),
+        'POST /v1/session/withdraw': () => json(200, { state: 'withdrawn', pending: false }),
+      },
+      deps: {
+        async openVoice(session) {
+          await load.parts['session-voice'].load();
+          opened.push(session.sessionId);
+          return fakeDeps(device).openVoice(session);
+        },
+        async deleteVoice(id) {
+          await load.parts.purge.load();
+          deleted.push(id);
+        },
+      },
+    });
+    await waitFor(() => c.querySelector('input[type="radio"]'), 'the question');
+    await toDialog(c);
+    await click(await waitFor(() => c.querySelector<HTMLElement>('dialog input'), 'the box'));
+    await click(await waitForButton(c, helpCopy['withdraw.confirm'].en));
+    await waitFor(() => h1Text(c) === statusCopy['status.withdrawn.title'].en, 'withdrawn');
+    expect(deleted).toEqual([]);
+    load.missing.clear();
+    await waitFor(() => deleted.length === 1, 'the code that deletes', 12_000);
+    await settle(2_500); // longer than the next try of whoever still waited for the recordings
+    expect(deleted).toEqual([SESSION_ID]);
+    expect(opened).toEqual([]);
+  }, 30_000);
+
+  it('in a running test too: they are opened when the code comes, by the newest list, and the receipt says what waits', async () => {
+    load.missing.add('session-voice');
+    const fakes = fakeDeps(device);
+    const { takes, told } = fakeTakes();
+    let opened = 0;
+    const begun = (state: 'open' | 'recorded') => [
+      { position: 2, attempt: 1 as const, state, retakeOffered: false },
+    ];
+    // On a multiple-choice question; an earlier page has recorded the spoken one.
+    const c = await reload({
+      over: {
+        'POST /v1/session/attach': () =>
+          json(200, {
+            view: viewV3At(Date.now(), { voice: begun('open') }),
+            bufferKey: BUFFER_KEY,
+          }),
+        'GET /v1/session/items/:pos': () => json(200, mcqItemV2(1)),
+        'POST /v1/session/events': (req) => {
+          const { events } = req.body as { events: { seq: number }[] };
+          return json(200, {
+            ...{ ackSeq: events.at(-1)?.seq ?? 0, ...ackFields(), state: 'in_progress' },
+            serverNow: new Date().toISOString(),
+            deadlineAt: new Date(Date.now() + 1_800_000).toISOString(),
+            voice: begun('recorded'),
+          });
+        },
+        'POST /v1/session/submit': () => json(200, RECEIPT),
+      },
+      deps: {
+        async openVoice(session) {
+          await load.parts['session-voice'].load();
+          opened += 1;
+          return { ...(await fakes.openVoice(session)), takes };
+        },
+      },
+    });
+    await waitFor(() => c.querySelector('input[type="radio"]'), 'the question');
+    await waitFor(() => net.paths().includes('POST /v1/session/events'), 'an ack');
+    await settle(50);
+    expect(opened).toBe(0);
+    device.upload.now = { kind: 'sending', sent: 0, total: 2 };
+    load.missing.clear();
+    await waitFor(() => opened === 1, 'the recordings', 12_000);
+    await settle(20);
+    // Only a list lets the pieces leave (rule 8), and an older one never replaces a newer one.
+    expect(told.filter((l) => l.startsWith('known')).at(-1)).toBe('known recorded');
+    await click(await waitForButton(c, testCopy['test.submit'].en));
+    await click(await waitForButton(c, testCopy['test.confirm'].en));
+    await waitFor(() => h1Text(c) === statusCopy['receipt.title'].en, 'the receipt');
+    expect(c.textContent).toContain(statusCopy['status.upload.sending'].en);
+    expect(opened).toBe(1);
+    device.upload.now = { kind: 'none' };
+  }, 30_000);
 
   it('at the receipt what the recordings need comes late: they are opened then, with this session', async () => {
     load.missing.add('session-voice');
