@@ -58,14 +58,16 @@ const JSON_PATHS = [
   '/v1/session/submit',
 ];
 
-/** The strings of a JSON value, at any depth. */
-const stringsOf = (value: unknown): string[] => {
-  if (typeof value === 'string') return [value];
-  if (typeof value !== 'object' || value === null) return [];
-  return Object.values(value).flatMap(stringsOf);
+/**
+ * Whether a JSON value could hold a file at any depth: text longer than any id, hash, key or nonce without a space in it (base64, a
+ * `data:` address), or more numbers side by side than any event has fields.
+ */
+const holdsAFile = (value: unknown): boolean => {
+  if (typeof value === 'string') return /\S{100,}/.test(value);
+  if (typeof value !== 'object' || value === null) return false;
+  const inside = Object.values(value) as unknown[];
+  return inside.filter((v) => typeof v === 'number').length > 32 || inside.some(holdsAFile);
 };
-/** Longer than any id, hash, key or nonce, and without a space: text that could be a file. */
-const LIKE_A_FILE = /^[A-Za-z0-9+/_=-]{100,}$/;
 
 /** What a request sends, in one word; an unknown one is named by its method and path, so the list says what it was. */
 const kindOf = (r: Seen): string => {
@@ -96,7 +98,7 @@ const kindOf = (r: Seen): string => {
   } catch {
     return `no JSON: ${what}`;
   }
-  return stringsOf(sent).some((s) => LIKE_A_FILE.test(s)) ? `like a file: ${what}` : 'json';
+  return holdsAFile(sent) ? `like a file: ${what}` : 'json';
 };
 
 test('only the start photo and the recorded answers carry media (rule 8)', async ({ page }) => {

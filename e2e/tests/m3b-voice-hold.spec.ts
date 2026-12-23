@@ -9,7 +9,12 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
-import { OUTCOME_WORDS, visibleText, type CandidateUi } from '../support/candidate-ui.js';
+import {
+  OUTCOME_WORDS,
+  visibleText,
+  waitUntil,
+  type CandidateUi,
+} from '../support/candidate-ui.js';
 import { sleep } from '../support/http.js';
 import { M3A_COPY, M3aRun, POLICY, setNetwork, waitSessionRow } from '../support/m3a.js';
 import { publishSpoken, type SpokenShape } from '../support/m3b.js';
@@ -29,7 +34,9 @@ import {
   voiceItem,
   waitVoiceRows,
   watchVoice,
+  type VoiceWatch,
 } from '../support/m3b-voice.js';
+import { holdChecks } from '../support/m3b-walk.js';
 
 test.skip(process.env['E2E_LOCAL'] !== '1', 'set E2E_LOCAL=1 (scripts/e2e-local.mjs) to run');
 
@@ -64,6 +71,34 @@ const outage = async (ui: CandidateUi, line: string): Promise<number> => {
   return setNetwork(ui.page, true);
 };
 
+/**
+ * The same with the shortest outage there is (A-1, A-6): the last that the edge answered is a piece of the recording, well after
+ * the last event, and the network is back a second after the page paused. The page has to count from that piece, as the edge
+ * does: else it ends the recording in an outage of which the edge knows nothing.
+ */
+const shortestOutage = async (ui: CandidateUi, watch: VoiceWatch): Promise<void> => {
+  const last = () => ({
+    pieceAt: Math.max(0, ...watch.pieces.map((p) => (p.status === 200 ? (p.answeredAt ?? 0) : 0))),
+    eventsAt: ui.net.batches.at(-1)?.at ?? 0,
+  });
+  await waitUntil('a piece well after the last event', 60_000, () => {
+    const { pieceAt, eventsAt } = last();
+    return pieceAt - eventsAt > 2_500 && Date.now() - pieceAt < 1_000;
+  });
+  await setNetwork(ui.page, false);
+  const { pieceAt, eventsAt } = last();
+  await expect(ui.page.getByText(M3A_COPY.paused)).toBeVisible({
+    timeout: (POLICY.pauseAfterSeconds + 15) * 1_000,
+  });
+  const pausedAt = Date.now();
+  expect(pieceAt - eventsAt).toBeGreaterThan(2_500);
+  expect(pausedAt - pieceAt).toBeGreaterThan(POLICY.pauseAfterSeconds * 1_000 - 1_000);
+  await expect(voiceItem(ui.page)).toHaveCount(0);
+  await expectAllTracksOff(ui.page);
+  await sleep(Math.max(0, pausedAt + 1_000 - Date.now()));
+  await setNetwork(ui.page, true);
+};
+
 test('an outage cuts a recording off: one new question, and on hold the rest still arrives', async ({
   page,
   browser,
@@ -79,8 +114,7 @@ test('an outage cuts a recording off: one new question, and on hold the rest sti
   // ---- the first resume: the outage in the middle of a recording
   const first = await prompt(page);
   await beginRecording(ui);
-  await recordUntil(ui, 6);
-  await outage(ui, M3A_COPY.paused);
+  await shortestOutage(ui, watch);
   await expectSaved(ui, 60_000);
   const offer = page.getByText(VOICE_COPY.interruptedOffer, { exact: true });
   await expect(offer).toBeVisible();
@@ -116,6 +150,9 @@ test('an outage cuts a recording off: one new question, and on hold the rest sti
     const backAt = await outage(second, M3A_COPY.connectionLost);
     await expect(second.heading(M3A_COPY.onHold)).toBeVisible({ timeout: 60_000 });
     await expectAllTracksOff(second.page);
+    // Its two screens in both languages (AT-M3b-06), and at the very end the withdrawal from there (AT-M3b-04).
+    const hold = holdChecks([run.test.name]);
+    await hold.scan(second, 'on hold');
 
     const row = await waitSessionRow(
       ids.sessionId,
@@ -155,6 +192,9 @@ test('an outage cuts a recording off: one new question, and on hold the rest sti
     ).toBeVisible();
     await expectInventory(second.page, ids, rows);
     expect(await visibleText(second.page)).not.toMatch(OUTCOME_WORDS);
+    await hold.scan(second, 'status page, on hold');
+    await hold.withdraw(second, invitation.invitationId);
+    hold.expectClean();
   } finally {
     await other.close();
   }

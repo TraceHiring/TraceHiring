@@ -53,11 +53,16 @@ const practise = async (ui: CandidateUi): Promise<void> => {
   await expect(at(2)).toBeVisible();
   const box = page.getByLabel('Your answer');
   await box.pressSequentially('I ask on the way.');
+  // Their own words, copied here: no moment that a test notes (plan §6). Then words from elsewhere.
   await box.press('Control+A');
   await box.press('Control+C');
   await box.press('End');
   await box.press('Control+V');
-  await expect(page.getByRole('log')).toContainText('You pasted text (17 characters).');
+  await page.evaluate(() => navigator.clipboard.writeText('Words from elsewhere'));
+  await box.press('Control+V');
+  await expect(page.getByRole('log').getByRole('listitem')).toHaveText([
+    /^You pasted text \(20 characters\)\./,
+  ]);
   await expect(box).toHaveValue('I ask on the way.');
 
   await ui.button('Next question').click();
