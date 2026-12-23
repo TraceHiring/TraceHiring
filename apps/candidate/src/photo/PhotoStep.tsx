@@ -11,14 +11,15 @@ import type {
 } from '@trace/shared/contracts/candidate';
 import { useEffect, useRef, useState } from 'react';
 import type { ApiFailure, CandidateApi } from '../api';
-import { COPY } from '../copy';
 import type { PhotoChoice } from '../flow';
-import { useCopy, useProblemText } from '../i18n/language';
+import { commonCopy } from '../i18n/common';
+import { useCopy, useLanguage, useProblemText } from '../i18n/language';
 import { lobbyCopy } from '../lobby/copy';
 import { ExtraTimeNote } from '../lobby/ExtraTimeNote';
 import type { ConsentProof } from '../media/consent';
 import type { Problem } from '../refusal';
 import { startWindowText } from '../schedule/time';
+import { useBusy } from '../steps/busy';
 import { ErrorSummary, Status, StepHeading, ui } from '../ui';
 import { blurOutsideOval, ovalOf } from './blur';
 import { openCamera, stopStream } from './camera';
@@ -40,6 +41,8 @@ interface Props {
   refuse(failure: ApiFailure): Problem | null;
 }
 
+/** What went wrong with a photo; the words are in the area file. */
+type PhotoProblem = 'failed' | 'unusable' | 'limit';
 type Phase = 'intro' | 'starting' | 'live' | 'shot' | 'uploading' | 'denied' | 'none';
 
 /** The frame size: the camera's, scaled to fit 640x480, never under the edge's 160 px minimum. */
@@ -65,10 +68,12 @@ const toJpeg = (canvas: HTMLCanvasElement): Promise<Blob | null> =>
   });
 
 export function PhotoStep({ api, lobbyToken, consent, lobby, schedule, onStart, refuse }: Props) {
+  const t = useCopy(lobbyCopy);
+  const common = useCopy(commonCopy);
   /** The photo is saved, or the candidate goes on without one: "Start test" is next, and the camera is off for good. */
   const [choice, setChoice] = useState<PhotoChoice | null>(null);
   const [phase, setPhase] = useState<Phase>('intro');
-  const [error, setError] = useState<string | null>(null);
+  const [problem, setProblem] = useState<PhotoProblem | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -155,7 +160,7 @@ export function PhotoStep({ api, lobbyToken, consent, lobby, schedule, onStart, 
     const generation = generationRef.current;
     jpegRef.current = null;
     setJpeg('none');
-    setError(null);
+    setProblem(null);
     setPhase('starting');
     const res = await openCamera(consent);
     if (!aliveRef.current || generation !== generationRef.current) {
@@ -176,7 +181,7 @@ export function PhotoStep({ api, lobbyToken, consent, lobby, schedule, onStart, 
     } catch {
       // The stream cannot be shown: the camera goes off at once.
       stopCamera();
-      setError(COPY.photo.unusable);
+      setProblem('unusable');
       setPhase('intro');
       return;
     }
@@ -197,7 +202,7 @@ export function PhotoStep({ api, lobbyToken, consent, lobby, schedule, onStart, 
   const shotFailed = () => {
     jpegRef.current = null;
     setJpeg('failed');
-    setError(COPY.photo.unusable);
+    setProblem('unusable');
   };
 
   const take = async () => {
@@ -233,7 +238,7 @@ export function PhotoStep({ api, lobbyToken, consent, lobby, schedule, onStart, 
   const use = async () => {
     const jpeg = jpegRef.current;
     if (jpeg === null || jpegState !== 'ready') return;
-    setError(null);
+    setProblem(null);
     setPhase('uploading');
     const sha256 = await sha256Hex(jpeg);
     const res = await api.photo(lobbyToken, jpeg, sha256);
@@ -244,9 +249,9 @@ export function PhotoStep({ api, lobbyToken, consent, lobby, schedule, onStart, 
     }
     setPhase('shot');
     if (res.code === 'bad_media' || res.code === 'too_large' || res.code === 'bad_request')
-      return setError(COPY.photo.unusable);
-    if (res.status === 429) return setError(COPY.photo.limit);
-    if (refuse(res) !== null) setError(COPY.photo.failed);
+      return setProblem('unusable');
+    if (res.status === 429) return setProblem('limit');
+    if (refuse(res) !== null) setProblem('failed');
   };
 
   const retake = () => {
@@ -257,7 +262,7 @@ export function PhotoStep({ api, lobbyToken, consent, lobby, schedule, onStart, 
   const skip = (reason: PhotoSkippedReason) => {
     stopCamera();
     jpegRef.current = null;
-    setError(null);
+    setProblem(null);
     setChoice({ skippedReason: reason });
   };
 
@@ -267,13 +272,13 @@ export function PhotoStep({ api, lobbyToken, consent, lobby, schedule, onStart, 
   const preparing = phase === 'shot' && jpegState === 'pending';
   const status =
     phase === 'starting'
-      ? COPY.photo.starting
+      ? t('photo.starting')
       : phase === 'uploading'
-        ? COPY.photo.uploading
+        ? t('photo.uploading')
         : preparing
-          ? COPY.photo.preparing
+          ? t('photo.preparing')
           : phase === 'shot' && jpegState === 'ready'
-            ? COPY.photo.shotTaken
+            ? t('photo.shotTaken')
             : '';
 
   if (choice !== null)
@@ -282,18 +287,18 @@ export function PhotoStep({ api, lobbyToken, consent, lobby, schedule, onStart, 
     <section>
       <StepHeading>
         {phase === 'denied'
-          ? COPY.photo.deniedTitle
+          ? t('photo.deniedTitle')
           : phase === 'none'
-            ? COPY.photo.noneTitle
-            : COPY.photo.title}
+            ? t('photo.noneTitle')
+            : t('photo.title')}
       </StepHeading>
-      <ErrorSummary message={error} />
+      <ErrorSummary message={problem === null ? null : t(`photo.problem.${problem}`)} />
       {phase === 'denied' || phase === 'none' ? (
-        <p className={ui.text}>{phase === 'denied' ? COPY.photo.denied : COPY.photo.none}</p>
+        <p className={ui.text}>{phase === 'denied' ? t('photo.denied') : t('photo.none')}</p>
       ) : (
         <>
-          <p className={ui.text}>{COPY.photo.intro}</p>
-          <p className={ui.text}>{COPY.photo.guide}</p>
+          <p className={ui.text}>{t('photo.intro')}</p>
+          <p className={ui.text}>{t('photo.guide')}</p>
         </>
       )}
       <Status message={status} />
@@ -303,7 +308,7 @@ export function PhotoStep({ api, lobbyToken, consent, lobby, schedule, onStart, 
             ref={canvasRef}
             className={styles.canvas}
             role="img"
-            aria-label={phase === 'live' ? COPY.photo.live : COPY.photo.preview}
+            aria-label={phase === 'live' ? t('photo.live') : t('photo.preview')}
           />
           <svg
             className={styles.oval}
@@ -324,17 +329,17 @@ export function PhotoStep({ api, lobbyToken, consent, lobby, schedule, onStart, 
             onClick={() => void startCamera()}
             disabled={phase === 'starting'}
           >
-            {COPY.photo.start}
+            {t('photo.start')}
           </button>
         ) : null}
         {phase === 'denied' || phase === 'none' ? (
           <button type="button" className={ui.button} onClick={() => void startCamera()}>
-            {COPY.photo.retry}
+            {common('common.retry')}
           </button>
         ) : null}
         {phase === 'live' ? (
           <button type="button" className={ui.button} onClick={() => void take()}>
-            {COPY.photo.take}
+            {t('photo.take')}
           </button>
         ) : null}
         {phase === 'shot' || phase === 'uploading' ? (
@@ -345,7 +350,7 @@ export function PhotoStep({ api, lobbyToken, consent, lobby, schedule, onStart, 
               onClick={() => void use()}
               disabled={phase === 'uploading' || jpegState !== 'ready'}
             >
-              {COPY.photo.use}
+              {t('photo.use')}
             </button>
             <button
               type="button"
@@ -353,7 +358,7 @@ export function PhotoStep({ api, lobbyToken, consent, lobby, schedule, onStart, 
               onClick={retake}
               disabled={phase === 'uploading' || preparing}
             >
-              {COPY.photo.retake}
+              {t('photo.retake')}
             </button>
           </>
         ) : null}
@@ -363,7 +368,7 @@ export function PhotoStep({ api, lobbyToken, consent, lobby, schedule, onStart, 
           onClick={() => skip(skipReason)}
           disabled={phase === 'uploading'}
         >
-          {COPY.photo.skip}
+          {t('photo.skip')}
         </button>
       </div>
     </section>
@@ -379,20 +384,19 @@ function StartTest({
 }: { photo: PhotoChoice } & Pick<Props, 'lobby' | 'schedule' | 'onStart'>) {
   const t = useCopy(lobbyCopy);
   const problemText = useProblemText();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const startWindow = schedule === undefined ? null : startWindowText(schedule);
-  const start = async () => {
-    setBusy(true);
-    setError(null);
-    const problem = await onStart(photo);
-    setBusy(false);
-    if (problem !== null) setError(problemText(problem));
-  };
+  const { language } = useLanguage();
+  const [busy, run] = useBusy();
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const startWindow = schedule === undefined ? null : startWindowText(schedule, language);
+  const start = () =>
+    run(async () => {
+      setProblem(null);
+      setProblem(await onStart(photo));
+    });
   return (
     <section>
       <StepHeading>{t('start.title')}</StepHeading>
-      <ErrorSummary message={error} />
+      <ErrorSummary message={problem === null ? null : problemText(problem)} />
       <p className={ui.text}>{t('sha256' in photo ? 'start.photoSaved' : 'start.noPhoto')}</p>
       {startWindow === null ? null : <p className={ui.text}>{startWindow}</p>}
       <ExtraTimeNote lobby={lobby} />
