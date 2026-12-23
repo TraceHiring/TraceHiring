@@ -1,67 +1,85 @@
-# HANDOFF: M3b, Wave 1 merged, its last checks open (chat B, 2026-12-23, 10:40 IST)
+# HANDOFF: M3b, Waves 1 and 2 built and merged, Wave 3 is next (chat "M3b lead", 2026-12-23, 13:30 IST)
 
-Kept current on `m3b/integration` by the M3b lead. The repo wins over this file. Coordination: the chat "Trace M8 closed beta supervisor" (session `local_907943da-345d-4623-878b-bf6e5b6e23c5`) coordinates all chats; report to it with commit and CI run id.
+Kept current on `m3b/integration` by the M3b lead. The repo wins over this file. Coordination: the chat "Trace M8 closed beta supervisor"
+(session `local_907943da-345d-4623-878b-bf6e5b6e23c5`) coordinates all chats; report to it with commit and CI run id.
 
 ## Where we are
+- Phase **BUILD**. Wave 0, **Wave 1** (D1 edge, D2 api, D3 jobs; closed at `84b5ec28`) and **Wave 2** (D4 edge link, portal, photo; D5 recruiter) are
+  merged into `m3b/integration`; `main` with the staging ids (`b87dc941`) is merged in. Draft pull request TraceHiring/TraceHiring#21 is never merged.
+- The owed items are done: OPEN-M3a-3 (`8e40530d`), REV-17 (`270a35e7`, `84b5ec28`), REV-18 (`59151bb5`). REV-21, the closed test page, is built
+  (`d5166304`, `4533fb20`); real phones are left (DC-M3b-8).
+- **Wave 2 state:** see "Wave 2 closing checks" below. If a line there says "open", finish it first.
 
-- Phase **BUILD**. Wave 0 and the three streams of **Wave 1** (D1 edge, D2 api, D3 jobs) are merged into `m3b/integration` (code tip `94e1f6e4`, pushed); `main` with M1, M2 and M3a is merged in. Draft PR TraceHiring/TraceHiring#21 is never merged.
-- **Wave 1 is not finished yet.** Open, in this order:
-  1. The fresh security and spec re-reviews are **recorded** in `docs/progress/m3b-wave1-review-findings.md`: 5 Medium and 9 Low open (10 of the spec review, 4 of the security review). Details of the security findings: `m3b-wave1-security-rereview.md` in the shared notes folder, outside this public repository.
-  2. One fix round for them, and a confirming look at the fixes.
-  3. A **full serial `pnpm verify`** on the shared stack. The last green one is on `a27e0e03`, before the streams were merged.
-  4. Linux CI with `run_e2e=true` after the fixes. Run 51252284402 on `94e1f6e4` is green, browser tests included.
-- No writer runs. The branches `m3b/d1-edge`, `m3b/d2-api` and `m3b/d3-jobs` are contained in `m3b/integration`; leave them and their worktrees alone.
-
-## Proof so far (after the merge of D1)
-
-Edge 1,044, shared 2,880, api 1,240, scripts for the changed files green; jobs unit 1,220 and db-tests 142 before the last small changes; pgTAP 6,387 on the scratch servers at the merge of D2 (floor 6,207 rls, 180 catalog); 16 M3b race pairs. These are single runs, not a verify.
+## Wave 2 closing checks (on `c24ed2f5`, code tip)
+| Check | State |
+| --- | --- |
+| First reviews, fix rounds, confirming re-reviews of the merged result | done, no Blocking or High open; every finding has an outcome in `m3b-wave2-review-findings.md` |
+| Short check of the last three fixes (`91f73c74`, `4533fb20`, `a247641b`) | open, running |
+| Full serial `pnpm verify` | open, running. Green on `e7649f46` (14,054 unit tests, 6,387 pgTAP assertions, jobs db-tests) |
+| Linux CI with `e2e-local` | open, running. Green on `e7649f46`: run 51275772634, 43 browser tests passed, 2 skipped |
 
 ## Read next
-
 | File | What |
 | --- | --- |
-| `docs/progress/m3b-wave1-review-findings.md` | every finding of 11 reviews with its outcome |
-| `docs/progress/m3b-wave1-preflight.md` §7 | rulings W1-1 to W1-18 |
-| `docs/progress/m3b-wave2-preflight.md` | what D4, D5, D6, D7, M4, M7 and M8 inherit, and the conditions of the M3a verdict |
-| `docs/progress/m3b-wave1-briefs/` | the briefs; `common.md` serves the next writers too |
-| `specs/m3b-candidate-experience.md` §1.9, §1.10, §13.3, §14 | founder answers, rulings, streams, acceptance tests |
+| `docs/progress/m3b-wave3-preflight.md` | the lead's part L1 to L7, what every status and withdrawal answer means, easy to miss |
+| `docs/progress/m3b-wave3-briefs/` | the briefs of D6 and D7; with them the two `common.md` of Waves 1 and 2 |
+| `docs/progress/m3b-wave2-preflight.md` | rulings W2-1 to W2-15, what M4 to M8 inherit |
+| `docs/progress/m3b-wave1-preflight.md` §7 | rulings W1-1 to W1-22 |
+| `docs/progress/m3b-wave2-review-findings.md`, `m3b-wave1-review-findings.md` | findings with their outcomes |
+| `specs/m3b-candidate-experience.md` §1.9, §1.10, §3, §4, §13.3, §14 | founder answers, rulings, flow, screens, acceptance tests |
 
-## Next steps after Wave 1
-
-1. **Lead, early (founder, through the supervisor):**
-   - Remove the final-mirror allowance without `authority` (OPEN-M3a-3): `contracts-candidate.ts` (three optional fields, near lines 1285 to 1297) and its legacy test (near 2668), `workers/jobs/src/mirror/{handler,writes}.ts`, `specs/m3a-session-authority.md` lines 282 and 519. It was owed as the first commit after the M3a close.
-   - REV-17: `e2e-local` must really run on pull requests to `main` (`.github/workflows/ci.yml`, `scripts/check-workflows.mjs` and its test).
-   - REV-10: the coverage run for session authority, scoring and RLS, before the M3b REVIEW. REV-18: `docs/reviews/M3a.md`.
-2. **Wave 2:** D4 (edge link, portal, photo) and D5 (recruiter) can run side by side: no shared file. Sonnet writers, Opus reviews (spec §13.3). Write their two briefs first, from spec §13.3 and the Wave 2 pre-flight.
-3. **Wave 3:** the lead's candidate files (with REV-21, spec W1-8, AT-M3b-43), then D6 and D7.
-4. **BUILD 5:** E2E, measurements, the phone (DC-M3b-3, DC-M3b-8). Then REVIEW in a fresh chat.
-5. Before the first staging deploy: a grievance contact for the orgs that exist there. No deploy before Wave 3 is merged. The supervisor will agree the files of a later Hyperdrive change (`scripts/lib/hyperdrive.mjs`, wrangler files); nobody on M3b is changing them.
+## Next steps
+1. Close Wave 2 if a check above is still open, and report it.
+2. **Wave 3, the lead's part** (L1 to L7), tests first, one commit each, on `m3b/integration` or a short branch. Its own security and spec review
+   before D6 and D7 start, because both build on it. Then verify and CI.
+3. **D6 and D7** side by side (Opus writers). First reviews by fresh Opus reviewers (spec, security; for D7 rule 8, buffer and upload in
+   depth), one fix round, merge, a confirming re-review of the merged result, full verify, Linux CI.
+4. **BUILD 5:** `e2e/tests/m3b-*.spec.ts`, the measurements (AT-M3b-01), axe and keyboard runs, the phone (DC-M3b-3, DC-M3b-8), REV-10
+   (coverage of session authority, scoring and RLS; no tool exists yet, the edge needs Istanbul because it runs in workerd), the draft of
+   `docs/milestones/M3b-summary.md`. A fresh chat does the REVIEW; the M3b lead does the FIX round.
+5. Before the first staging deploy of M3b: a grievance contact for every org that exists there. No deploy before Wave 3 is merged.
 
 ## Slots and limits (supervisor, 2026-12-23)
-
-M3b holds `supabase_db_trace` and the one full-verify slot until it says they are free. At most 2 code writers and 3 reviewers at once; the PC has about 1.5 GB free. Heavy checks and browser suites run on GitHub. Ignore the weekly limit; at 90 % of the 5-hour limit commit, push and start no new agent; hand over at 80 % of the context. M3b owns `supabase/**`, `packages/shared/**`, `packages/db-types/**`, the lockfile, `e2e/**`, `scripts/**`.
+M3b holds the shared local database, the one full-verify slot and the scratch server `m3b_jobs`. `m3b_api` is not needed; another session started
+it. Up to 6 reviewers at once; at most 2 code writers while less than 3 GB of memory is free, 1 beside a full verify, 3 above 3 GB; the lead
+counts as a writer while it writes code. The founder resets the weekly limit when it reaches 100 %: no reason to hold back. Commit and push after
+every finished step. Start no new agent at 90 % of the 5-hour limit. Hand over at 80 % of the context.
+M3b owns `supabase/**`, `packages/shared/**`, `packages/db-types/**`, the lockfile, `e2e/**`, `scripts/**`. Tell the supervisor before M3b adds a
+Hyperdrive binding (`PENDING_BINDINGS` is empty, a binding without an id fails a test).
 
 ## Gotchas
+- Push: `git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push trace m3b/integration`. Without the helper git waits
+  for a password for ever, also with `--dry-run`.
+- Every push of the branch runs CI with `e2e-local` through the draft pull request; no dispatch is needed.
+- **Look at the test result before you commit.** `8b22b891` went out red because the commit was chained to the run.
+- `pnpm verify` runs no browser test: a green verify with a red `e2e-local` happened twice in one day (a query key, a changed clock).
+- Git commands work only in the session's own worktree. A fix writer branches from the stream's branch (`m3b/d4-fix`), because that one is checked
+  out in the first writer's worktree; the lead merges and pushes.
+- Scratch database, from the repo root only: `node docs/progress/m3b-wave0-drafts/scratch.mjs reset jobs`, then in `workers/jobs`
+  `JOBS_TEST_DB_URL="postgresql://postgres:scratch@127.0.0.1:54401/work" npx vitest run -c vitest.db.config.ts`.
+- `pnpm install --frozen-lockfile` in a new worktree can stop at `lefthook install`; the second try works.
+- Reviewers' copies in the temp folder have `node_modules` that are links into this checkout: never delete them with a tool that follows links.
+- The guards of the recruiter app refuse the word "notice" in labels and routes: it is kept for the message about a confirmed flag (M6).
+- An org's seeded default rubric cannot be graded (`quality_bad_rubric`); M5 fixes it. Not for a test that expects a score.
+- Commit headers and body lines at most 100 characters. The repo is public: how to break something goes to the shared notes folder, not here.
 
-- Push: `git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push trace m3b/integration`. CI with browser tests: `gh workflow run ci.yml --repo TraceHiring/TraceHiring --ref m3b/integration -f run_e2e=true -f run_m2_bulk=false -f run_m3a_chaos=false`.
-- Scratch databases: `node docs/progress/m3b-wave0-drafts/scratch.mjs reset jobs` (also `api`), then `test jobs[,api] [file ...]`, `psql jobs`. `m3b_jobs` listens on 127.0.0.1:54401.
-- The jobs db-tests have no default database: `JOBS_TEST_DB_URL="postgresql://postgres:scratch@127.0.0.1:54401/work" npx vitest run -c vitest.db.config.ts` in `workers/jobs`. Races: `TRACE_RACE_DB=m3b_jobs/work node scripts/test-concurrency-local.mjs --scratch`; they commit rows, so reset before pgTAP.
-- A function that a migration derives again needs its `-- m3b:<name>` line and a row in `rls_m3b_bodies_live`.
-- New pgTAP fixtures: an org needs a grievance contact before a consent (notice v2); see the column default at the top of the older files.
-- Subagents can stop at a permission prompt that only the user can answer. Two streams stood still for hours that way: say so to the user at once.
-- Run `eslint` before a commit; the full verify stops at lint first. Never chain a commit to a test run without checking its result.
-- Commit headers and body lines at most 100 characters.
-
-## Prompt for the next chat (M3b lead)
-
+## Prompt for the next chat (M3b lead, Wave 3)
 ```
-Resume Trace as the M3b lead (chat B). Work in the worktree that has m3b/integration checked out; push only m3b/*.
+Resume Trace as the M3b lead. Work in the worktree that has m3b/integration checked out (.claude/worktrees/strange-engelbart-c688d2, entered with
+EnterWorktree); push only m3b/*, plain pushes.
 
-READ FIRST: CLAUDE.md, docs/progress/HANDOFF-M3B.md (all of it), docs/progress/m3b-wave1-review-findings.md, docs/progress/m3b-wave1-preflight.md section 7, docs/progress/m3b-wave2-preflight.md, specs/m3b-candidate-experience.md sections 1.9, 1.10, 13.3, 14. The repo wins over any handoff.
+READ FIRST: CLAUDE.md; docs/AUTOPILOT.md; docs/progress/HANDOFF-M3B.md (all of it); docs/progress/m3b-wave3-preflight.md;
+docs/progress/m3b-wave3-briefs/; docs/progress/m3b-wave2-preflight.md; docs/progress/m3b-wave1-preflight.md section 7;
+specs/m3b-candidate-experience.md sections 1.9, 1.10, 1.4, 3, 4, 9, 13.3, 14. The repo wins over any handoff.
 
-VERIFY FIRST: tip of trace/m3b/integration, clean tree, the CI runs of that tip. Introduce yourself to the supervisor chat named in the handoff.
+VERIFY FIRST: git fetch trace; the tip of trace/m3b/integration, a clean tree, the CI runs of that tip. Introduce yourself to the supervisor chat
+named in the handoff.
 
-TASK: finish Wave 1 (open findings of the two fresh re-reviews, one fix round with tests first, a confirming look, full serial pnpm verify, Linux CI with run_e2e=true), report it with commit and run id; then the lead's early items (OPEN-M3a-3, REV-17), the briefs of D4 and D5, and Wave 2 to "merged, verify and CI green".
+TASK: finish what the handoff marks as open for Wave 2 and report it closed. Then Wave 3: the lead's candidate files L1 to L7 with their own
+review, then D6 (lobby, help, status) and D7 (voice, practice, device check, test screen) side by side to "merged, re-reviewed, full verify
+green, Linux CI green with e2e-local". Then BUILD 5 if your context allows; otherwise hand over.
 
-RULES: CLAUDE.md rules 1-9; tests first, never weaken or skip one. At most 2 writers and 3 reviewers. Writers use only their own scratch databases. No staging deploy, no production, no merge into main. Never force-push, never --no-verify, never read .env*. Hand over at 80 % of the context.
+RULES: CLAUDE.md rules 1 to 9; if one is unclear, write a FOUNDER-QUEUE row, leave that part out, go on. Tests first; never weaken or skip one. No
+merge into main, no staging dispatch, no production, no paid plan. Never force-push, never --no-verify, never read .env* or secrets, never move
+or delete branches, tags or worktrees. The repo is public. Commit and push after every finished step. Hand over at 80 % of the context.
 ```
