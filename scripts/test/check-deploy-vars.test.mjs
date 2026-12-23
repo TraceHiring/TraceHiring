@@ -12,7 +12,6 @@ import {
   main,
   parseJwkSet,
 } from '../check-deploy-vars.mjs';
-import { PENDING_BINDINGS, bindingsFor } from '../lib/hyperdrive.mjs';
 
 const PUBLIC_KEY = {
   kty: 'EC',
@@ -563,20 +562,17 @@ describe('main', () => {
     );
   });
 
-  it('refuses the repository configs while any Hyperdrive binding is still pending', () => {
+  it('accepts the committed Hyperdrive bindings of the repository (every id is in)', () => {
     const errs = [];
     const code = main({
-      env: GOOD(),
+      argv: ['--hyperdrive'],
+      env: {},
       configs: loadWranglerConfigs(),
       out: () => {},
       err: (l) => errs.push(l),
     });
-    if (PENDING_BINDINGS.length === 0) return;
-    expect(code).toBe(1);
-    for (const worker of ['api', 'jobs']) {
-      if (!bindingsFor(worker).some((p) => PENDING_BINDINGS.includes(p.binding))) continue;
-      expect(errs.join('\n')).toContain(`${worker}: env.staging.hyperdrive must be exactly [`);
-    }
+    expect(errs).toEqual([]);
+    expect(code).toBe(0);
   });
 
   it('exits 1 when only API_DB is present on the api (F-M3a-4: the gateway and link ids are required)', () => {
