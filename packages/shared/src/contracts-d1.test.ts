@@ -449,8 +449,7 @@ describe('results list and review queue: Answer Quality only', () => {
   it('ResultRow: withdrawnAt is a time or null and always present', () => {
     expect(ok(ResultRow, { ...row, withdrawnAt: T0 })).toBe(true);
     expect(ok(ResultRow, { ...row, withdrawnAt: 'yesterday' })).toBe(false);
-    const { withdrawnAt: _, ...without } = row;
-    expect(ok(ResultRow, without)).toBe(false);
+    expect(ok(ResultRow, { ...row, withdrawnAt: undefined })).toBe(false);
   });
   it('ResultRow: not_scored names its one reason and nothing else', () => {
     expect(ok(ResultRow, { ...row, quality: notScored })).toBe(true);
