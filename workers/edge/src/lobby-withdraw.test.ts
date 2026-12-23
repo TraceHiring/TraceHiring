@@ -528,12 +528,12 @@ describe('two withdrawals at once, the session object slow (L8)', () => {
       // The test ended in between: the older question was answered before that, the newer one after.
       if (lateBeforeApi) {
         answers[0]?.({ session: 'in_progress' });
-        expect(await older).toEqual({ error: 'conflict' });
+        expect(await older).toEqual({ error: 'unavailable' });
       }
       answers[1]?.({ session: 'over' });
       expect(await newer).toEqual({ error: 'unavailable' });
       answers[0]?.({ session: 'in_progress' });
-      expect(await older).toEqual({ error: 'conflict' });
+      expect(await older).toEqual({ error: 'unavailable' });
       expect(standing()).toBe('pending');
       expect(s.alarm).not.toBeNull();
       s.up = true;
@@ -553,7 +553,8 @@ describe('two withdrawals at once, the session object slow (L8)', () => {
     const both = [core.withdraw(token), core.withdraw(token)];
     await expect.poll(() => answers.length).toBe(2);
     for (const answer of answers) answer({ session: 'in_progress' });
-    expect(await Promise.all(both)).toEqual([{ error: 'conflict' }, { error: 'conflict' }]);
+    // Only the one that closed the request says that nothing was withdrawn; the other could not know it yet.
+    expect(await Promise.all(both)).toEqual([{ error: 'unavailable' }, { error: 'conflict' }]);
     expect(standing()).toBeUndefined();
     expect(s.alarm).toBeNull();
   });
@@ -563,7 +564,8 @@ describe('two withdrawals at once, the session object slow (L8)', () => {
     const both = [core.withdraw(token), core.withdraw(token)];
     await expect.poll(() => answers.length).toBe(2);
     for (const answer of [...answers].reverse()) answer({ session: 'in_progress' });
-    expect(await Promise.all(both)).toEqual([{ error: 'conflict' }, { error: 'conflict' }]);
+    // The request stands, so no page is told that nothing was withdrawn.
+    expect(await Promise.all(both)).toEqual([{ error: 'unavailable' }, { error: 'unavailable' }]);
     expect(standing()).toBe('pending');
     expect(s.alarm).toBe(s.now + 60_000);
     s.now = s.alarm ?? 0;
@@ -609,7 +611,7 @@ describe('two withdrawals at once, the session object slow (L8)', () => {
       },
       newest: async () => {
         answers[1]?.({ session: 'in_progress' });
-        expect(await newest).toEqual({ error: 'conflict' });
+        expect(await newest).toEqual({ error: 'unavailable' });
       },
     };
     await hears[newestFirst ? 'newest' : 'older']();
@@ -627,7 +629,7 @@ describe('two withdrawals at once, the session object slow (L8)', () => {
     answers[0]?.({ session: 'over' });
     expect(await older).toEqual({ error: 'unavailable' });
     answers[1]?.({ session: 'in_progress' });
-    expect(await newest).toEqual({ error: 'conflict' });
+    expect(await newest).toEqual({ error: 'unavailable' });
     await told(all);
   });
 });

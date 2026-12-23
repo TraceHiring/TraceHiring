@@ -248,7 +248,8 @@ export class LobbyCore implements LobbyRecordApi {
         // may know that, or may still hear it, the request stays and the alarm asks again (L8). A lobby closed for a minute
         // more is better than a withdrawal that is lost.
         if (mine === this.#latest && this.#out === 1) await this.#close(null);
-        return { error: 'conflict' };
+        // `conflict` says that nothing was withdrawn. While the request stands nobody may say so: it may still go through.
+        return { error: this.#read().withdrawal === null ? 'conflict' : 'unavailable' };
       }
       this.#latest += 1;
       if (found.session === 'none') {

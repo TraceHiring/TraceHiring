@@ -19,7 +19,7 @@ Each of the eight points was undone and a test failed each time (30 undos). The 
 | D4-SPEC-6 | Low. Nobody derives `next: 'deviceCheck'` yet (B-43) | Lead, with the candidate files of Wave 3 |
 | D4-SPEC-7 | Low. Old texts, AT-M3b-37, ADR-030 | Fixed: `cf9db0d2`; spec and ADR-030 by the lead |
 
-Merged with its fix round in `5b303fc3`. To look at in the confirming re-review: after two withdrawals at once on a running test both pages are told `conflict`, while the request can stay for up to a minute; if the test ends in that minute, the alarm completes it.
+Merged with its fix round in `5b303fc3`. Added by the lead (supervisor's rule): a page is told `conflict` only when its request was really closed; while one stands, the answer is `unavailable`, so nobody is withdrawn after being told that nothing was.
 
 ## D5 recruiter (`df5e52ff`): security PASS WITH FINDINGS (1 Medium, 3 Low), spec PASS WITH FINDINGS (1 High, 5 Medium, 7 Low)
 39 things were undone, 37 were caught. Every column the new reads select is granted to `authenticated` (read against the migrations).
