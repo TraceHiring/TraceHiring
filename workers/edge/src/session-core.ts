@@ -2641,7 +2641,7 @@ export class SessionCore implements SessionApi {
         return { ok: true, mirrorFollows: meta.mirror.state !== 'failed', duringTest: true };
       }
       if (meta.withdrawnAfterEndAt === undefined) {
-        meta = { ...this.#voice.drop(meta, now), withdrawnAfterEndAt: now };
+        meta = { ...meta, withdrawnAfterEndAt: now };
         const tail = suspended(meta) && (!meta.tailClosed || meta.tailClosing === true);
         if (tail || meta.settle !== undefined) {
           // The chain is still open: whatever window there was ends here.
