@@ -144,10 +144,10 @@ export type InviteResolveRes = z.infer<typeof InviteResolveRes>;
 /** M2 R5-19: the purpose is bound at issue; absent means `lobby` (the D1 app sends none). */
 export const OtpPurpose = z.enum(['lobby', 'manage', 'status']);
 export type OtpPurpose = z.infer<typeof OtpPurpose>;
-/** `status` (M3b B-29) is refused from outside until stream D4 answers it: today's edge would mint a lobby token for it. */
+/** `status` (M3b B-29) logs in to the status page: its code gives a portal token, never a lobby token. */
 export const OtpRequestReq = z.strictObject({
   token: LinkToken,
-  purpose: OtpPurpose.exclude(['status']).optional(),
+  purpose: OtpPurpose.optional(),
 });
 /** What a portal token was asked for; absent means `manage`. */
 export const PortalPurpose = OtpPurpose.exclude(['lobby']);
@@ -163,7 +163,8 @@ export const OtpVerifyRes = z.strictObject({
   lobbyToken: Jws,
   expiresAt: Time,
   next: LobbyNext,
-  lobby: LobbyContext.optional(), // M3b B-43; D1 (Wave 1) makes it required
+  // M3b B-43. Optional: api leaves it out when a started test is resumed without its second login (W2-3).
+  lobby: LobbyContext.optional(),
 });
 
 export const AgeDeclareReq = z.strictObject({ adult: z.boolean() });
@@ -1579,7 +1580,10 @@ export const LobbyMintRpcOut = z.strictObject({
   lobbyToken: Jws,
   expiresAt: Time,
   next: LobbyNext,
-  /** M3b B-43; stream D2 makes it required. The flags are not api's to know: the edge adds them from its lobby record. */
+  /**
+   * M3b B-43. Optional: api leaves it out when a started test is resumed without its second login (W2-3). The flags are
+   * not api's to know: the edge adds them from its lobby record.
+   */
   lobby: LobbyContext.omit({ flags: true }).optional(),
 });
 
