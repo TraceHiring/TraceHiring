@@ -23,7 +23,7 @@ Each of the eight points was undone and a test failed each time (30 undos). The 
 39 things were undone, 37 were caught. Every column the new reads select is granted to `authenticated` (read against the migrations).
 | Ref | Finding | Outcome |
 | --- | --- | --- |
-| D5-SPEC-1 | **High.** The new navigation title contains a word that the D1 browser test refuses, so `e2e-local` would turn red | Lead, in the merge: the exact title is exempt |
+| D5-SPEC-1 | **High.** The new navigation title contains a word that the D1 browser test refuses, so `e2e-local` would turn red | W2-13, fix round: the screen gets another name, and no guard is changed |
 | D5-SEC-1, D5-SPEC-3 | **Medium.** When the header call fails, the result of a withdrawn candidate is drawn | Fix round, point 1 |
 | D5-SPEC-2 | **Medium.** The integrity card of a voice test waits for ever | W2-11, fix round |
 | D5-SEC-2, D5-SPEC-4 | **Medium.** The api still sends the score of a withdrawn candidate; only the screen hides it | W2-10, fix round |

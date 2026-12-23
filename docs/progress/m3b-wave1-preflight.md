@@ -80,7 +80,7 @@ Lead commit, then merge **D3, D2, D1**: the jobs accept the new messages and lin
 ## 7. Rulings (lead, 2026-12-22)
 | Ref | Ruling |
 | --- | --- |
-| W1-1 | **A test with a voice section gets no Answer Quality result before M5.** Nothing can score speech yet. Zero for a voice answer would lower the result, and leaving the section out would show a result for half a test; both could feed a cutoff (rule 2). The quality stage ends with a reason code and writes no card, the sweep leaves such sessions out, the status page names no report date, and the recruiter sees that the result is not ready. M5 removes all four. Confirmed by the founder, 2026-12-22 (F-M3b-13). No real candidate meets it (M8 needs M5) |
+| W1-1 | **A test with a voice section gets no Answer Quality result before M5.** Nothing can score speech yet. Zero for a voice answer would lower the result, and leaving the section out would show a result for half a test; both could feed a cutoff (rule 2). The quality stage ends with a reason code and writes no card, the sweep leaves such sessions out, the status page names no report date, and the recruiter sees that the result is not ready. M5 ends all four for tests published from then on; a voice test published before it stays without a result (A5-29). Confirmed by the founder, 2026-12-22 (F-M3b-13). No real candidate meets it (M8 needs M5) |
 | W1-2 | The reminder is proved with a fake `Messaging`. Where no provider is configured the claim is released as not sent, so nothing is marked as delivered; real delivery is a deferred gate with M2's email |
 | W1-3 | `integrity.results.input_version` holds `d1-input-v2` (added in Wave 0) |
 | W1-4 | The accommodation payload uses the org's data key for contacts, as M2's contact fields do |

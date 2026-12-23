@@ -16,7 +16,7 @@ Kept by the lead. From the reports of streams D1, D2 and D3 (2026-12-23). The sp
 - Set the grievance contact of the orgs on staging before the first M3b deploy, else nothing can be published there (lead).
 
 ## D5 (recruiter)
-- `notice_contact_missing` on publishing: link it to the notice settings.
+- `notice_contact_missing` on publishing: link it to `/settings/candidate-info`.
 - The list of extra-time requests is the page `/accommodations` (W1-6). A grant answers the decided row; a lost race is 409.
 - "Withdrawn by the candidate" comes from `withdrawal_requests` by `invitation_id`, label and time, in **both** places (W2-5): the
   report row where a test had ended, and the invitation lists always. The status `withdrawn` alone misses three: a suspended session
@@ -38,8 +38,10 @@ Kept by the lead. From the reports of streams D1, D2 and D3 (2026-12-23). The sp
 | W2-8 | `accommodationsDeclared: true` with `flags: null` means that a session has them: the edge answers `next: 'start'`, and the app never opens a camera on that pair |
 | W2-9 | `expired` keeps the declared flags on every route. For the link routes this only avoids a second rule: a stored `expired` is final in the database, and a longer drive moves live invitations only. A `link_expired` of a gateway step can be unstored, and there it matters. M7 deletes the lobby record |
 | W2-10 | For a withdrawn candidate the api sends no score and no cutoff mark in a list: `quality: { state: 'withheld', reason: 'withdrawn' }`. The two card routes are not changed; the page does not call them. Whoever builds a bulk action or an export (M6) leaves out rows with `withdrawnAt` |
-| W2-11 | The integrity card of a voice test without a quality card is `{ state: 'not_ready', reason: 'voice_answers' }`: rule 6 shows integrity only after the score. M5 removes it together with `not_scored` |
+| W2-11 | The integrity card of a voice test without a quality card is `{ state: 'not_ready', reason: 'voice_answers' }`: rule 6 shows integrity only after the score. It stays after M5 for older test versions (W2-14) |
 | W2-12 | `ExtraTimeRequestRow` has no `invitationId`: a decision needs a percentage and a due time only |
+| W2-13 | (Supervisor, 2026-12-23) The settings screen is called "Candidate information and support", route `/settings/candidate-info`. No label and no path of the recruiter app says "notice": the guards keep that word for the message about a confirmed flag (M6), and nobody may mix the two up. The guard tests stay as they were |
+| W2-14 | (Supervisor; M5's A5-29) `not_scored` and `not_ready` are not removed by M5: a voice test published before it has no `scoring_version` and is never scored. The recruiter's text promises no later score |
 
 ## Wave 3 (lead, D6, D7)
 - A consent answered with 409 `conflict`: the employer changed its details, or another tab agreed to another text. The page reads
@@ -60,7 +62,7 @@ Kept by the lead. From the reports of streams D1, D2 and D3 (2026-12-23). The sp
 
 ## M4 and M8
 - M4: help windows as review context (W1-10); a reconnect closes a help window, look at it before the `tab_hidden` rule is validated.
-- M5: which voice attempt counts, W1-19; D5's state `not_scored` ends with M5.
+- M5: which voice attempt counts, W1-19; D5's states `not_scored` and `not_ready` stay for test versions published before M5 (A5-29).
 - M8: a runbook entry for `withdrawal.unrecorded` (W1-22); an alert on `extra_time.reminder_not_sent`, `withdrawal.unrecorded` and `session.voice_lost`; real recordings of Chrome, Firefox and Safari through the duration reader.
 
 ## Conditions of the M3a verdict that M3b carries

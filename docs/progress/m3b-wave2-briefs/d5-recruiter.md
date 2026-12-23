@@ -19,7 +19,7 @@ No new dependency. Reuse `common/`, `usePager`, `useResource`, `PagerControls` a
    Two buttons of equal weight: "Approve +50 %" and "Give the automatic +25 %"; the second never says "reject". Say on the page: with no
    decision only the automatic amount is given. The answer replaces the row; 409 → "This request was already decided or has ended",
    and the list reloads. No name, contact, reason or kind: the api sends none, and the page does not link to a candidate.
-3. **`/settings/notice`** ("Candidate notice and support"): staff read, owners and admins edit (`isAdmin` is admin only: add what
+3. **`/settings/candidate-info`** ("Candidate information and support", W2-13): staff read, owners and admins edit (`isAdmin` is admin only: add what
    you need). Fields of `OrgPoliciesUpdateReq`, checked with that schema, errors at the field; empty text becomes null. `version` goes
    back as read; 409 → keep what was typed, say that somebody else changed it, offer to reload. Say what a missing grievance contact
    means. The `notice_contact_missing` refusal on publishing links here.
@@ -30,7 +30,7 @@ No new dependency. Reuse `common/`, `usePager`, `useResource`, `PagerControls` a
    has a section of format `voice`. `report-quality` keeps its own reads and imports nothing neutral (rule 1), and nothing here reads
    an integrity table. Order and cursor of the list do not change. Screens: "Withdrawn by the candidate" with the time, in plain
    text, in the list and at the top of the report, never a rejection and never next to a cutoff mark; no polling then. "Not ready:
-   this test has spoken answers, which cannot be scored yet". M5 removes `not_scored`.
+   this test has spoken answers, which cannot be scored yet". The state stays after M5 for older test versions, and the text promises no later score (W2-14).
    Both are neutral states of the row (rules 1 and 2): no score, no integrity word, and never a reason, filter or input for a bulk
    action. A candidate who withdrew in the lobby, during the test or on hold has no report row, and an `expired` or `revoked`
    invitation keeps its status: both invitation lists take `withdrawnAt` from `withdrawal_requests` too (W2-5), with label and time. List the final names of point 4 in your report.

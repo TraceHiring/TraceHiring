@@ -28,7 +28,7 @@ Lent for this round: `services/api/src/modules/{report-integrity,accommodations}
    "not withdrawn".
 3. **W2-11.** The integrity card of a test with spoken answers and no quality card is `{ state: 'not_ready', reason: 'voice_answers' }`,
    from `report-integrity`'s own read of `sections.format`; the page says "Integrity Signals are shown once Answer Quality is ready"
-   and stops asking. Neither card reads the other (rule 1). M5 removes it with `not_scored`.
+   and stops asking. Neither card reads the other (rule 1). Both states stay after M5 for older test versions (W2-14).
 4. **W2-12.** `ExtraTimeRequestRow` loses `invitationId` (contract, api, tests).
 5. **Move, resend, revoke:** read the withdrawal before the write.
 6. **Keyboard:** after a 409 and after paging on `/accommodations`, focus goes to the message or the heading (`review/page-focus.ts`);
@@ -38,8 +38,10 @@ Lent for this round: `services/api/src/modules/{report-integrity,accommodations}
 9. **Voice note:** at most 50 voice questions in a test, because each counts twice (W0-13); say it in the editor and refuse there.
 10. **Small:** `lang="hi"` on the options too; the header of `templates/routes.ts`; the `accommodations-unseen` check covers `review/` too.
 
-The lead does the E2E part at the merge: the exact title "Candidate notice and support" in the reject-word check of
-`e2e/tests/d1-slice.spec.ts`, and the types in `e2e/support/report.ts`.
+11. **W2-13:** the screen is called "Candidate information and support", route `/settings/candidate-info`; every guard test goes back to what
+    it was. 12. **W2-14:** no comment or text says that M5 removes `not_scored` or `not_ready`, or that a score will follow.
+
+The lead changes the types in `e2e/support/report.ts` at the merge.
 
 Report in at most 40 lines: tip; per point the commit and the test that failed before it; changed tests with the rule; counts;
 what is not proved.
