@@ -7,7 +7,8 @@ report there with commit, counts and CI run id; if it does not exist any more, t
 ## Where we are
 - Milestone **M3b**, phase **BUILD**, test phase. Waves 0 to 3 are closed. The browser tests of BUILD 5 are written and merged; most are green on Linux.
 - What is proved, what is open, the defects found and the register rows: `docs/milestones/M3b-summary.md` (sections 3, 4 and 6). It is the main document.
-- **No fully green CI run since the browser tests came in.** Best so far: 51410134214 (`1869680a`), 54 passed, 5 failed, 1 not run; the causes are fixed since.
+- **First fully green run with all browser tests: 51414578513 on `3777b033`** (60 passed, all five jobs green), upload numbers included. After it only documents changed on this
+  branch; the fix rounds `m3b/parts` and `m3b/status-fix` (findings: `m3b-build6-review-findings.md`) come next and need a new run.
 - Staging runs M3a. Draft pull request TraceHiring/TraceHiring#21 makes CI run on every push of this branch and is never merged. Nobody dispatches a workflow by hand.
 
 ## Next steps, in this order
@@ -15,7 +16,7 @@ report there with commit, counts and CI run id; if it does not exist any more, t
    together with the product fixes since `926f2d71`. Fix their findings, merge, then merge `m3b/e2e-parts` (its browser test, red without the first).
 2. **`m3b/coverage`** (gate G12): 256 policies measured one by one, then grants and guard functions. State and method: `docs/progress/m3b-coverage.md` on that branch.
    It may be merged with grants and functions open if the summary names them as the first item after the review (supervisor, 2026-12-24). It needs a review of its own.
-3. **The upload numbers** (AT-M3b-01): `test-results/m3b-voice-upload.json` in the artifact `e2e-local-report` of the CI run. Into the summary, section 4.
+3. The upload numbers are in (summary section 4).
 4. Full serial `pnpm verify`, Linux CI green with `e2e-local` on the exact tip, proof into the summary, then report "M3b ready for REVIEW" to the supervisor. While the review
    runs nobody changes product code here.
 5. **FIX round** after the review, by the next lead. Also in it: W3-LOW-1 (an id for each recording, see `m3b-wave3-review-findings.md`); three hardening commits asked for by the
