@@ -389,8 +389,8 @@ describe('a v2 draft (R5-69 b-e)', () => {
     const alert = c.querySelector('[role="alert"]');
     expect(alert?.textContent).toContain(errorText(code));
     const link = alert?.querySelector('a');
-    expect(link?.getAttribute('href')).toBe('/settings/notice');
-    expect(link?.textContent).toBe('Open Candidate notice and support');
+    expect(link?.getAttribute('href')).toBe('/settings/candidate-info');
+    expect(link?.textContent).toBe('Open Candidate information and support');
   });
 
   it('a save refused because the version is frozen (409) says so and does not publish', async () => {

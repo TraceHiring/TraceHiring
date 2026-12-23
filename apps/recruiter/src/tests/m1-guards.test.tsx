@@ -65,11 +65,6 @@ const BAND_WORDS = new RegExp(`\\b(?:${Object.values(BAND_LABEL).join('|')})\\b|
 const M1_NEVER_BUILD =
   /solvab\w*|\bai[\s_-]*(?:likeness|detect\w*|score)\b|\bchatgpt[\s_-]*score\b/i;
 
-/**
- * M3b B-31 names one screen with a word these lists refuse in the sense of an adverse-action notice. Exactly that title
- * is taken out before the check; every other use of the word is still caught.
- */
-const POLICY_SCREEN_TITLE = /\bCandidate notice and support\b/g;
 /** The text of every control and label: buttons, links, form labels, headings, table heads, summaries. */
 function controlsAndLabels(html: string): string[] {
   const out: string[] = [];
@@ -197,7 +192,7 @@ describe('M1 nav (UX only; the server decides)', () => {
         'Item bank',
         'Item approvals',
         'Library',
-        'Candidate notice and support',
+        'Candidate information and support',
       ]);
     }
   });
@@ -210,7 +205,7 @@ describe('M1 nav (UX only; the server decides)', () => {
       'Item bank',
       'Item approvals',
       'Library',
-      'Candidate notice and support',
+      'Candidate information and support',
       'Integrity settings',
       'Members',
     ]);
@@ -221,7 +216,7 @@ describe('M1 nav (UX only; the server decides)', () => {
       '/bank',
       '/bank/approvals',
       '/library',
-      '/settings/notice',
+      '/settings/candidate-info',
       '/settings/integrity',
       '/settings/members',
     ]);
@@ -306,9 +301,7 @@ describe('M1 screens never show what the product never builds (AT-M1-24)', () =>
   it('has no control or label for reject, decline, shortlist, decision, confirm, overturn, notice, appeal', () => {
     for (const [name, html] of Object.entries(all)) {
       for (const label of controlsAndLabels(html)) {
-        expect(label.replace(POLICY_SCREEN_TITLE, ''), `${name}: "${label}"`).not.toMatch(
-          CONTROL_WORDS,
-        );
+        expect(label, `${name}: "${label}"`).not.toMatch(CONTROL_WORDS);
       }
     }
   });

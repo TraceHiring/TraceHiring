@@ -87,7 +87,7 @@ export function buildRoutes(demo: DemoExtras | null): RouteObject[] {
             { path: 'drives/:driveId/upload', element: gated(isStaff, <DriveUploadRoute />) },
             // M3b (specs/m3b-candidate-experience.md §3.5, B-31): extra-time requests, staff only.
             { path: 'accommodations', element: gated(isStaff, <AccommodationsRoute />) },
-            { path: 'settings/notice', element: gated(isStaff, <NoticeSettingsRoute />) },
+            { path: 'settings/candidate-info', element: gated(isStaff, <NoticeSettingsRoute />) },
             ...(demo === null ? [] : [demo.route]),
           ],
         },

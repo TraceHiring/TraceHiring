@@ -82,7 +82,7 @@ export function MessageLine({ message }: { message: EditorMessage | null }) {
       {message.code === 'notice_contact_missing' && (
         <>
           {' '}
-          <Link to="/settings/notice">Open Candidate notice and support</Link>
+          <Link to="/settings/candidate-info">Open Candidate information and support</Link>
         </>
       )}
     </p>

@@ -95,9 +95,9 @@ export function m1Screens(): Record<string, ReactNode> {
       />
     ),
     members: <MembersView {...members} callerIsOwner={false} />,
-    'notice-settings': (
+    'candidate-info': (
       <>
-        <h2>Candidate notice and support</h2>
+        <h2>Candidate information and support</h2>
         <p>{MISSING_CONTACT_TEXT}</p>
         <PoliciesFormView
           fields={{
@@ -114,7 +114,7 @@ export function m1Screens(): Record<string, ReactNode> {
         />
       </>
     ),
-    'notice-settings-read': (
+    'candidate-info-read': (
       <PoliciesReadView
         policies={{
           extraTimeAutoMaxPct: 25,

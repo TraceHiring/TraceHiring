@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// AT-M3b-29 (specs/m3b-candidate-experience.md B-25, B-31): "Candidate notice and support" at /settings/notice. Staff
+// AT-M3b-29 (specs/m3b-candidate-experience.md B-25, B-31): "Candidate information and support" at /settings/candidate-info. Staff
 // read it; owners and admins change it. The fields are checked with OrgPoliciesUpdateReq and each error stands at its
 // field; empty text is null; the version goes back as read, and a 409 keeps what was typed. Synthetic data only.
 import type { OrgPoliciesRes } from '@trace/shared/contracts/m3b';
@@ -176,7 +176,7 @@ describe('a recruiter', () => {
 describe('who sees it', () => {
   it('is a staff page in the route table and the nav', () => {
     const gate = buildRoutes(null)[0]?.children?.find((c) => c.path === undefined && !c.index);
-    const route = gate?.children?.find((c) => c.path === 'settings/notice');
+    const route = gate?.children?.find((c) => c.path === 'settings/candidate-info');
     for (const role of ['org_owner', 'admin', 'recruiter', 'reviewer', 'hiring_manager']) {
       const html = renderToString(
         <MemoryRouter>
@@ -188,13 +188,13 @@ describe('who sees it', () => {
       const staff = ['org_owner', 'admin', 'recruiter'].includes(role);
       expect(html.includes(NO_ACCESS_TEXT), role).toBe(!staff);
       expect(
-        navFor([role], null).some((i) => i.to === '/settings/notice'),
+        navFor([role], null).some((i) => i.to === '/settings/candidate-info'),
         role,
       ).toBe(staff);
     }
     expect(navFor(['admin'], null)).toContainEqual({
-      to: '/settings/notice',
-      label: 'Candidate notice and support',
+      to: '/settings/candidate-info',
+      label: 'Candidate information and support',
     });
   });
 });

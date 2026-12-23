@@ -1,4 +1,4 @@
-// `/settings/notice`, "Candidate notice and support" (specs/m3b-candidate-experience.md B-11, B-25, B-31): what the
+// `/settings/candidate-info`, "Candidate information and support" (specs/m3b-candidate-experience.md B-11, B-25, B-31): what the
 // candidate notice and the help panel say about the employer, and the extra time that needs no answer from anybody.
 // Staff read it; owners and admins change it (the server decides). The addresses are the organisation's own business
 // contacts, never a candidate's. `version` goes back as it was read, so one person's save never undoes another's.
@@ -273,7 +273,7 @@ export function NoticeSettingsRoute() {
   const edits = info !== null && canEditOrgPolicies(info.roles);
   return (
     <section className={ui.stack}>
-      <h2 className={ui.title}>Candidate notice and support</h2>
+      <h2 className={ui.title}>Candidate information and support</h2>
       {state.kind === 'loading' && <p role="status">Loading...</p>}
       {state.kind === 'error' && (
         <p role="alert" className={ui.alert}>
