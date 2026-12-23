@@ -23,6 +23,13 @@ export const deviceUses = (lobby: LobbyContext | null): DeviceUses => {
   return { camera: cameraAllowed(lobby), microphone: voice || listening, voice };
 };
 
-/** Whether sending this declaration starts the test at once: no photo step follows, and there is no answer to wait for (§3.3). */
-export const startsTheTest = ({ kinds, extraTime }: AccommodationsReq): boolean =>
-  kinds.includes('no_camera') && extraTime?.choice !== 'ask';
+/**
+ * Whether sending this declaration starts the test at once: no photo step follows, and there is no answer to wait for (§3.3).
+ * `automaticPct` is what the employer grants without being asked (B-11).
+ */
+export const startsTheTest = (
+  { kinds, extraTime }: AccommodationsReq,
+  automaticPct: number,
+): boolean =>
+  kinds.includes('no_camera') &&
+  (extraTime === null || extraTime.choice === 'start_now' || extraTime.pct <= automaticPct);

@@ -524,7 +524,7 @@ function Flow({
     async (body: AccommodationsReq): Promise<Problem | null> => {
       if (api === null || lobbyToken === null) return { why: 'generic' };
       // Without a photo step this press starts the test: full screen is asked for while it still counts as one.
-      if (startsTheTest(body)) askFullscreen();
+      if (startsTheTest(body, lobby?.extraTimeAutoMaxPct ?? 0)) askFullscreen();
       const from = stepNow.current;
       const res = await api.accommodations(lobbyToken, body);
       if (leftFor(from)) return null;
@@ -539,7 +539,7 @@ function Flow({
       dispatch({ type: 'error', why: 'step' });
       return null;
     },
-    [api, lobbyToken, refuse, startTest],
+    [api, lobby, lobbyToken, refuse, startTest],
   );
   /** The waiting candidate takes the automatic extra time instead (W0-12). */
   const takeAutomatic = useCallback(async (): Promise<Problem | null> => {
