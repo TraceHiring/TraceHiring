@@ -63,7 +63,7 @@ export function ItemContentView({ detail }: { detail: BankItemDetail }) {
         </>
       )}
       <p className={ui.note}>
-        {`${STATUS_LABEL[detail.status]} · Version ${String(detail.versionNo)} · ${ORIGIN_LABEL[detail.origin]} · ${FORMAT_LABEL[content.format]}${detail.isParameterised ? ' · Parameterised' : ''}`}
+        {`${STATUS_LABEL[detail.status]} · Version ${String(detail.versionNo)} · ${ORIGIN_LABEL[detail.origin]} · ${FORMAT_LABEL[content.format]}${detail.isParameterised ? ' · Parameterised' : ''}${content.language === 'hi' ? ' · Hindi' : ''}`}
       </p>
       <p className={ui.note}>
         {`Skill ${content.skillKey} · Difficulty ${difficultyText(content.difficulty)} · Times served: ${String(detail.exposureCount)}`}
@@ -73,7 +73,7 @@ export function ItemContentView({ detail }: { detail: BankItemDetail }) {
           {`Approved on ${formatTime(detail.approvedAt)}${approvedByAuthor ? ' by its author (self-approval)' : ''}`}
         </p>
       )}
-      <p>{content.stem}</p>
+      <p lang={content.language === 'hi' ? 'hi' : undefined}>{content.stem}</p>
       {content.media !== undefined && (
         <ul className={ui.items} aria-label="Images">
           {content.media.map((m) => (

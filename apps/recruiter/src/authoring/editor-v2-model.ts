@@ -297,13 +297,18 @@ export function sectionIssues(form: EditorV2Form): SectionIssue[] {
   return out;
 }
 
-/** How many more approved items a pool needs: to publish (the draw count) and for drives (ten times it, §6.5). */
+/**
+ * How many more approved items a pool needs: to publish (the draw count, and one more for a voice section, so that a
+ * retake has another question, M3b B-15) and for drives (ten times the draw, §6.5).
+ */
 export function poolGap(
   approvedCount: number,
   drawCount: number,
+  format: SectionFormat = 'mcq',
 ): { forPublish: number; forDrives: number } {
+  const toPublish = drawCount + (format === 'voice' ? 1 : 0);
   return {
-    forPublish: Math.max(0, drawCount - approvedCount),
+    forPublish: Math.max(0, toPublish - approvedCount),
     forDrives: Math.max(0, 10 * drawCount - approvedCount),
   };
 }
@@ -312,13 +317,19 @@ export function poolGap(
 
 let made = 0;
 
+const DEFAULT_NAME: Readonly<Record<SectionFormat, string>> = {
+  mcq: 'Multiple choice',
+  written: 'Written answers',
+  voice: 'Voice answers',
+};
+
 export function newSection(mode: SectionMode, format: SectionFormat): SectionForm {
   made += 1;
   return {
     key: `new-${made}`,
     mode,
     format,
-    name: format === 'mcq' ? 'Multiple choice' : 'Written answers',
+    name: DEFAULT_NAME[format],
     weight: '10',
     items: [],
     poolId: '',
@@ -360,7 +371,8 @@ const upgraded = (s: SectionForm): SectionForm =>
   s.navigation === null ? { ...s, navigation: defaultNavigation(s.format) } : s;
 
 export function setMode(section: SectionForm, mode: SectionMode): SectionForm {
-  if (section.mode === mode) return section;
+  // A voice section always draws from a pool (M3b B-15).
+  if (section.mode === mode || (section.format === 'voice' && mode === 'inline')) return section;
   if (mode === 'pool') {
     // The items would be lost: the section has to be emptied first.
     if (section.items.length > 0) return section;
@@ -374,6 +386,9 @@ export function setFormat(section: SectionForm, format: SectionFormat): SectionF
   return {
     ...section,
     format,
+    ...(format === 'voice' && section.mode !== 'pool'
+      ? { mode: 'pool' as const, drawCount: '' }
+      : {}),
     poolId: '',
     strata: [],
     navigation:

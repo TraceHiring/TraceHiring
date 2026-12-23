@@ -1,6 +1,7 @@
-// The item editor's fields (specs/m1-test-authoring.md §6.2, §6.3): MCQ and written items, parameterised quant
-// items with a parameter spec, images by stored key with required alt text. Controlled; the parent saves.
-import type { ItemFormat } from '@trace/shared/contracts/m1';
+// The item editor's fields (specs/m1-test-authoring.md §6.2, §6.3; M3b B-15, B-41): MCQ, written and voice items,
+// parameterised quant items with a parameter spec, images by stored key with required alt text, and the question
+// language. Controlled; the parent saves.
+import { VOICE_ITEM_LIMITS, type ItemFormat } from '@trace/shared/contracts/m1';
 import ui from '../common/Ui.module.css';
 import {
   MAX_MEDIA,
@@ -25,6 +26,53 @@ function FieldProblem({ errors, path }: { errors: readonly FieldError[]; path: s
   );
 }
 
+/** A voice question's time: a whole number of seconds, its error linked to the field. */
+function SecondsField({
+  name,
+  label,
+  value,
+  errors,
+  onChange,
+}: {
+  name: 'prepSeconds' | 'maxAnswerSeconds';
+  label: string;
+  value: string;
+  errors: readonly FieldError[];
+  onChange(value: string): void;
+}) {
+  const { min, max } = VOICE_ITEM_LIMITS[name];
+  const message = errorAt(errors, name);
+  const errorId = `item-${name}-error`;
+  return (
+    <div className={ui.field}>
+      <label className={ui.field}>
+        <span className={ui.label}>{`${label} (seconds, ${String(min)} to ${String(max)})`}</span>
+        <input
+          className={ui.input}
+          type="text"
+          inputMode="numeric"
+          value={value}
+          aria-invalid={message === undefined ? undefined : true}
+          aria-describedby={message === undefined ? undefined : errorId}
+          onChange={(e) => {
+            onChange(e.target.value);
+          }}
+        />
+      </label>
+      {message !== undefined && (
+        <span id={errorId} role="alert" className={ui.alert}>
+          {message}
+        </span>
+      )}
+    </div>
+  );
+}
+
+const LANGUAGES = [
+  { value: 'en', label: 'English' },
+  { value: 'hi', label: 'Hindi' },
+] as const;
+
 export function ItemFormView({
   form,
   errors,
@@ -43,6 +91,7 @@ export function ItemFormView({
   const formats: { value: ItemFormat; label: string }[] = [
     { value: 'mcq', label: 'Multiple choice' },
     { value: 'written', label: 'Written' },
+    { value: 'voice', label: 'Voice' },
   ];
   // Errors of the whole form (a path of ''), such as a key that is not one of the options.
   const general = errors.filter((e) => e.path === '');
@@ -67,10 +116,30 @@ export function ItemFormView({
         </div>
       </fieldset>
 
+      <fieldset className={ui.fieldset}>
+        <legend>Question language</legend>
+        <div className={ui.row}>
+          {LANGUAGES.map((l) => (
+            <label key={l.value} className={ui.choice}>
+              <input
+                type="radio"
+                name="language"
+                checked={(form.language === '' ? 'en' : form.language) === l.value}
+                onChange={() => {
+                  set({ language: l.value });
+                }}
+              />
+              <span>{l.label}</span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
       <label className={ui.field}>
         <span className={ui.label}>Question</span>
         <textarea
           className={ui.textarea}
+          lang={form.language === 'hi' ? 'hi' : undefined}
           value={form.stem}
           onChange={(e) => {
             set({ stem: e.target.value });
@@ -79,7 +148,29 @@ export function ItemFormView({
         <FieldProblem errors={errors} path="stem" />
       </label>
 
-      {form.format === 'mcq' ? (
+      {form.format === 'voice' ? (
+        <>
+          <p className={ui.note}>The candidate answers this question by speaking.</p>
+          <SecondsField
+            name="prepSeconds"
+            label="Preparation time"
+            value={form.prepSeconds}
+            errors={errors}
+            onChange={(prepSeconds) => {
+              set({ prepSeconds });
+            }}
+          />
+          <SecondsField
+            name="maxAnswerSeconds"
+            label="Answer time"
+            value={form.maxAnswerSeconds}
+            errors={errors}
+            onChange={(maxAnswerSeconds) => {
+              set({ maxAnswerSeconds });
+            }}
+          />
+        </>
+      ) : form.format === 'mcq' ? (
         <fieldset className={ui.fieldset}>
           <legend>Options</legend>
           {form.options.map((o, i) => {

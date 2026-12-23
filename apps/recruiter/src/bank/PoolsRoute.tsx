@@ -177,7 +177,7 @@ export function NewPoolForm({
       <fieldset className={ui.fieldset}>
         <legend>Pool format</legend>
         <div className={ui.row}>
-          {(['mcq', 'written'] as const).map((f) => (
+          {(['mcq', 'written', 'voice'] as const).map((f) => (
             <label key={f} className={ui.choice}>
               <input
                 type="radio"

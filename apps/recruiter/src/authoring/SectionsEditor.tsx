@@ -1,5 +1,6 @@
 // The v2 sections editor (specs/m1-test-authoring.md §6.5, §6.1): per section the question source (written here, or a
-// draw from a pool with strata quotas), navigation, a timer and shuffle flags. A written section's paste rule is shown
+// draw from a pool with strata quotas; a voice section always draws from a pool, M3b B-15), navigation, a timer and
+// shuffle flags. A written section's paste rule is shown
 // read-only: it is always the test's paste_written integrity setting (rule 3; the publish guard refuses any other), so
 // there is no per-section choice. The test-wide publish rules of a v2 draft (weights add up to 100, timers on every
 // section or none) are shown under the sections. Controls are text fields, selects and buttons only (no checkbox: the
@@ -145,7 +146,8 @@ function PoolBlock({
       ? [{ value: section.poolId, text: 'Current pool' }, ...listed]
       : [{ value: '', text: 'Choose a pool' }, ...listed];
   const draw = Number(section.drawCount);
-  const gap = pool !== undefined && draw >= 1 ? poolGap(pool.approvedCount, draw) : null;
+  const gap =
+    pool !== undefined && draw >= 1 ? poolGap(pool.approvedCount, draw, section.format) : null;
   return (
     <div className={ui.stack}>
       <SelectField
@@ -165,6 +167,12 @@ function PoolBlock({
           onChange(setDrawCount(section, v));
         }}
       />
+      {section.format === 'voice' && (
+        <p className={ui.note}>
+          Publishing needs at least one more approved question in the pool than the section draws,
+          so that a retake has another question.
+        </p>
+      )}
       {pool !== undefined && (
         <p className={ui.note}>
           {`This pool has ${pool.approvedCount} approved items.`}
@@ -262,6 +270,8 @@ function SectionPanel({
   renderItems: RenderItems | undefined;
 }) {
   const written = section.format === 'written';
+  const voice = section.format === 'voice';
+  const forwardOnly = written || voice;
   const n = index + 1;
   return (
     <li className={ui.panel} data-section={section.key}>
@@ -291,9 +301,10 @@ function SectionPanel({
             options={[
               { value: 'mcq', text: 'Multiple choice' },
               { value: 'written', text: 'Written answer' },
+              { value: 'voice', text: 'Voice answer' },
             ]}
             onChange={(v) => {
-              onSection(setFormat(section, v === 'written' ? 'written' : 'mcq'));
+              onSection(setFormat(section, v === 'written' || v === 'voice' ? v : 'mcq'));
             }}
           />
           <SelectField
@@ -301,7 +312,7 @@ function SectionPanel({
             value={section.mode}
             disabled={disabled}
             options={[
-              { value: 'inline', text: 'Questions written here' },
+              ...(voice ? [] : [{ value: 'inline', text: 'Questions written here' }]),
               { value: 'pool', text: 'Draw from a pool' },
             ]}
             onChange={(v) => {
@@ -321,10 +332,10 @@ function SectionPanel({
         <div className={ui.row}>
           <SelectField
             label="Navigation"
-            value={written ? 'forward_only' : (section.navigation ?? 'free')}
-            disabled={disabled || written}
+            value={forwardOnly ? 'forward_only' : (section.navigation ?? 'free')}
+            disabled={disabled || forwardOnly}
             options={
-              written
+              forwardOnly
                 ? [{ value: 'forward_only', text: 'Forward only' }]
                 : [
                     { value: 'free', text: 'Free: candidates can go back' },
@@ -357,7 +368,7 @@ function SectionPanel({
               onSection(setShuffle(section, 'items', v === 'on'));
             }}
           />
-          {!written && (
+          {!forwardOnly && (
             <SelectField
               label="Shuffle answer options"
               value={section.shuffleOptions ? 'on' : 'off'}
@@ -370,6 +381,7 @@ function SectionPanel({
           )}
         </div>
         {written && <p className={ui.note}>A written section is always forward only.</p>}
+        {voice && <p className={ui.note}>A voice section is always forward only.</p>}
         {written && (
           <p className={ui.note}>
             {`Paste on written answers: ${valueLabel('paste_written', pasteRuleOf(form))}. Set in the integrity settings.`}
