@@ -219,8 +219,8 @@ export const computeDraw = (kv: V2Kv, meta: V2SectionMeta): StoredDraw => {
 
 /**
  * The question a voice retake is served with (M3b B-18, W0-16), and its index in its section: from the same section's pool, in
- * no stored draw and not in `served`. Null when none is left. The stream is made from the section's seed and the place in the
- * draw, so the same session always gets the same one.
+ * no stored draw, not in `served`, and nothing a section not drawn yet could still draw (W1-21), in any version. Null when none
+ * is left. The stream is made from the section's seed and the place in the draw, so the same session always gets the same one.
  */
 export const computeReplacement = (
   kv: V2Kv,
@@ -238,13 +238,15 @@ export const computeReplacement = (
       (item) => item !== undefined,
     ),
   );
-  const drawn = header.sections.flatMap(
-    (meta) => readDraw(kv, meta.index)?.items.map((i) => i.itemVersionId) ?? [],
+  const taken = header.sections.flatMap(
+    (meta) =>
+      readDraw(kv, meta.index)?.items.map((i) => i.itemVersionId) ??
+      items.filter((i) => i.sectionId === meta.section.id).map((i) => i.itemVersionId),
   );
   const pick = drawReplacement({
     section,
     items,
-    used: new Set([...drawn, ...served]),
+    used: new Set([...taken, ...served]),
     failed,
     seed: hexToBytes(seed.seed),
     position: slot.k + 1,

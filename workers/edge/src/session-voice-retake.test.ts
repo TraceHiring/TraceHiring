@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { objectText, serveNonce } from './edge.test-helpers.js';
 import { sha256HexBytes } from './encoding.js';
 import { evidenceKeys } from './session-core.js';
+import { DRAW_PREFIX, type StoredDraw } from './session-core-v2.js';
 import {
   alarms,
   manifest,
@@ -27,15 +28,21 @@ import {
 } from './session-voice.test-helpers.js';
 import {
   AUTH,
+  coreHarness,
   counterNonces,
   finish,
   heartbeat,
+  INLINE,
   liveView,
   makePackageV3,
   mediaPath,
+  OTHER_VOICE,
+  POOL,
   postEvents,
   sessionHarness,
+  startCoreV3,
   suspendAlarm,
+  twoVoiceSections,
   VOICE,
   VOICE_POSITIONS,
 } from './session.test-helpers.js';
@@ -614,6 +621,69 @@ describe('the other question (B-18)', () => {
       expect(drawn).not.toContain(picked);
       if (free.length > 0) expect(free).toContain(picked);
     }
+  });
+});
+
+describe('a question that a later section may still draw (W1-21)', () => {
+  /**
+   * The first voice question of a test whose last section draws from its own versions of the first one's questions: of all of
+   * them, but not of number `without`.
+   */
+  const shared = async (timed: boolean, without?: number) => {
+    const pkg = twoVoiceSections();
+    const limit = timed ? { timeLimitSeconds: 300 } : {};
+    const sections = pkg.sections.map((section) => ({ ...section, ...limit }));
+    const own = pkg.items.filter((i) => i.sectionId === VOICE);
+    const items = pkg.items.map((item) => {
+      if (item.kind !== 'voice' || item.sectionId === VOICE) return item;
+      const n = pkg.items.filter((i) => i.sectionId === item.sectionId).indexOf(item);
+      return n === without ? item : { ...item, itemId: own[n]?.itemId ?? item.itemId };
+    });
+    const h = await coreHarness({ ...pkg, sections, items });
+    const { view } = await startCoreV3(h);
+    const page = new VoicePage(h, view.streamId);
+    if (timed) await page.must(finish(page.next(), POOL));
+    await page.serve(Q1);
+    await page.start(Q1);
+    await page.wait(20 * S);
+    return { page, h, items };
+  };
+  const drawOf = (h: VoicePage['h'], section: number) =>
+    h.kv.get<StoredDraw>(`${DRAW_PREFIX}0${section}`)?.itemIndex;
+
+  it('is not taken by a retake, in any version', async () => {
+    const drawn = drawOf((await shared(true)).h, 1) ?? [];
+    for (const free of [0, 1, 2, 3, 4].filter((n) => !drawn.includes(n))) {
+      const { page, h, items } = await shared(true, free);
+      expect(drawOf(h, 3)).toBeUndefined();
+      expect(await page.retake(Q1)).toMatchObject({ attempt: 2 });
+      expect(stored(h, Q1, 2).itemIndex).toBe(free);
+      await page.must(finish(page.next(), VOICE));
+      await page.must(finish(page.next(), INLINE));
+      await page.serve(OTHER_VOICE);
+      // The later section was drawn now, and asks nothing the retake asked.
+      expect(drawOf(h, 3)).toHaveLength(2);
+      const questionOf = (id: string) => items.find((i) => i.itemVersionId === id)?.itemId;
+      const drawnNow = [...h.kv.list<StoredDraw>({ prefix: DRAW_PREFIX })].flatMap(([, d]) =>
+        d.items.map((i) => questionOf(i.itemVersionId)),
+      );
+      expect(drawnNow).not.toContain(questionOf(stored(h, Q1, 2).itemVersionId));
+    }
+  });
+
+  it('may leave none: then 409 retake_unavailable, and the first attempt stays', async () => {
+    const { page, h } = await shared(true);
+    const refused = await h.core.item(AUTH, Q1, undefined, true);
+    expect(refused).toEqual({ ok: false, error: 'retake_unavailable' });
+    expect(await page.voice()).toMatchObject([{ attempt: 1, state: 'open', retakeOffered: false }]);
+    expect(await page.serve(Q1)).toMatchObject({ attempt: 1 });
+  });
+
+  it('is free again once that section was drawn without it', async () => {
+    const { page, h } = await shared(false);
+    const used = [...(drawOf(h, 1) ?? []), ...(drawOf(h, 3) ?? [])];
+    expect(await page.retake(Q1)).toMatchObject({ attempt: 2 });
+    expect(used).not.toContain(stored(h, Q1, 2).itemIndex);
   });
 });
 
