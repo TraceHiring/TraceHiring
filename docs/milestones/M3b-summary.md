@@ -145,6 +145,8 @@ Read from the code and from the times of earlier deploy jobs (runs 51260358317, 
 | The mailbox `support@tracehiring.tech`; the line stays hidden until it is confirmed | Founder |
 | No real candidate on a test pinned to notice version 1: publish such tests again | M8 condition |
 | W3-LOW-1: the edge's list of recordings names a place, not whose recording it is | Lead, FIX round |
+| The bar with the time does not stay in view on a long question, although spec 4.6 speaks of a sticky one; `m3b-keyboard.spec.ts` would notice a focus behind it | Lead, FIX round |
+| CONF-1 and CONF-2, two Low about the status page (`docs/progress/m3b-build6-review-findings.md`) | Lead, FIX round |
 | `withdrawal.unrecorded` and `session.voice_lost` are only log lines of the edge today: nobody is alerted. An alert on each, on `extra_time.reminder_not_sent` and on many codes for one invitation, and the runbook of the first (W1-22, LAST-2) | M8 |
 | A resend that can answer 503 after it was done (W2R-SEC-4) | M6 |
 | Deletion by the R2 prefix of a session; the stage label of a late withdrawal (RE-DB-3) | M7 |
