@@ -119,6 +119,11 @@ comment on column public.sessions.probe_answered is
 grant insert (probe_answered), update (probe_answered) on public.sessions to trace_worker;
 grant select (probe_answered) on public.sessions to trace_quality_worker;
 
+-- 1e. Which scoring rules a test version is scored by (M5 spec 5.2). Null: the rule of its package version, as today. M5-b pins it
+-- at publish; it is here because M4's private.cand_status reads it (a voice test without one promises no report date).
+alter table public.test_versions add column scoring_version text null
+  check (scoring_version in ('d1-scoring-v1', 'm1-scoring-v1', 'm5-scoring-v1'));
+
 -- ===== 2. public.session_facts (M4 spec 5.2) =====
 create table public.session_facts (
   id uuid primary key default gen_random_uuid(),

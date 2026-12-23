@@ -26,6 +26,7 @@ It makes, once, every place where M4 and M5 meet, and then nobody edits it from 
 | B-14 ⚑ | **The retry delay of the authoring and admin queues (M1-REV-5) is not in the bridge** but in a commit of its own right after it (`retry_delay: 60`). | M5 spec §11.2 calls it a bridge change, but it changes behaviour, and the bridge must be able to say that it changes none |
 | B-15 | **The edge keeps one route list;** only the api's is split by module. | Only M4 owns edge files, so there is nothing to share |
 | B-16 | **`never-build` gets word pairs instead of the bare word `template`:** `face template`, `voice template`, `biometric template`. | The guard splits identifiers into words, and `role_templates`, `templateKey` and others would all fail |
+| B-17 ⚑ | **`test_versions.scoring_version` moves from migration M5-a into the bridge** (column only). | M4 owns `private.cand_status`, which today hides the report date of every voice test (M3b W1-1). It must ask "voice section and no scoring version", so it is right whichever milestone lands first |
 
 ## 3. Files: today → after the bridge → owner afterwards
 ### 3.1 `packages/shared` (all exports added to `package.json`)
@@ -107,6 +108,7 @@ The package bytes of a v2 or v3 test do not change by one byte: `publish.test.ts
 | `session_items` grants | **already a column list** since `20261222110000_m3b_runtime.sql:93-97` | `trace_quality_worker` + `assessable, attempt, retake_of`; nothing to revoke (spec §12.2 asks for a revoke M3b has done) | – |
 | `sessions.probe_answered` (B-9) | – | as above | writes M4, reads M5 |
 | `ruleset_versions.integrity_bundle` (B-8) | – | nullable, `b1` or `b2` | **M4** |
+| `test_versions.scoring_version` (B-17) | – | nullable; nobody writes it before M5-b | writes M5, reads both |
 | `public.session_facts` + guard + policies | – | new, insert-only | table: bridge |
 | `private.seed_org` | seeds policy, notices, rule table, rubric | policy and notices v1, v2; calls the two below | bridge |
 | `private.seed_org_integrity` / `private.seed_org_quality` | – | rule table `d1-v1` / default rubric. **`seed_org_quality` may never name `quality.*`**, because `seed_org` reaches both (MT-5b); library-only rows are inserted by their migration | **M4** / **M5** |
