@@ -33,8 +33,8 @@ const Head = {
   item: Position,
   nSha256: Sha256Hex,
   refused: z.literal(true).optional(),
-  /** This event's own salt. Absent only on a line from before the session's chain (M3a W1-18), which nothing attests. */
-  salt: Sha256Hex.optional(),
+  /** This event's own salt. */
+  salt: Sha256Hex,
 };
 /** `kind` is the event's own name, so the leaf's text is the line's own canonical JSON. */
 const TextLine = z.strictObject({
@@ -51,7 +51,11 @@ const ChoiceLine = z.strictObject({
   kind: z.literal('answer.choice'),
   option: z.string().nullable(),
 });
-/** The kinds that are stored, have a leaf and no line. A new kind without a line is a change here. */
+/**
+ * The kinds that are stored, have a leaf and no line. A new kind without a line is a change here. `of` is the session object's
+ * word and is NOT attested: a closed line only proves that the leaf exists. So the replay of the opened edits against
+ * `final.json` always runs after this check, and S2's test compares kinds and counts with the stored events.
+ */
 export const CLOSED_KINDS = [
   'section.finish',
   'scratch.text',
@@ -70,45 +74,46 @@ export type EditLineV1 = z.infer<typeof EditLineV1>;
 export type OpenEditLine = Exclude<EditLineV1, { kind: 'closed' }>;
 
 /** The leaf of an opened answer event: what eventLeaf(stored, leafKey) gives, without the key. */
-export const answerLeafOf = (line: OpenEditLine & { salt: string }): string =>
-  sha256HexSync(canonicalJson(line));
+export const answerLeafOf = (line: OpenEditLine): string => sha256HexSync(canonicalJson(line));
 
+export type SaltlessEdit =
+  | Omit<Extract<OpenEditLine, { kind: 'answer.text' }>, 'salt'>
+  | Omit<Extract<OpenEditLine, { kind: 'answer.choice' }>, 'salt'>;
 /** What everybody but this check gets. */
-export const withoutSalt = (line: OpenEditLine): Omit<OpenEditLine, 'salt'> => {
-  const rest = { ...line };
-  delete rest.salt;
+export const withoutSalt = (line: OpenEditLine): SaltlessEdit => {
+  const { salt, ...rest } = line;
+  void salt;
   return rest;
 };
 
 export type EvidenceCheck =
-  | {
-      ok: true;
-      edits: Omit<OpenEditLine, 'salt'>[];
-      opened: number;
-      closed: number;
-      beforeChain: number;
-    }
+  | { ok: true; edits: SaltlessEdit[]; opened: number; closed: number }
   | {
       ok: false;
-      reason: 'malformed' | 'order' | 'missing' | 'twice' | 'unknown' | 'leaf';
+      reason: 'malformed' | 'order' | 'gap' | 'missing' | 'twice' | 'unknown' | 'leaf';
       gseq: number;
     };
 
 /**
- * Whether every leaf of the (verified) chain is accounted for exactly once. `leaves`: gseq to leaf from the chain's batches;
- * `eventNumbers`: the gseq of the `events.ndjson` lines, already checked by verifyEventLines. A failure means that Trace's
- * evidence is damaged: alert, no band, never a flag on the candidate.
+ * Whether every event number from 1 to `lastEventSeq` (of the final mirror) has a leaf in the (verified) chain and is accounted for
+ * exactly once. `leaves`: gseq to leaf from the chain's batches; `eventNumbers`: the gseq of the `events.ndjson` lines, already
+ * checked by verifyEventLines. For sessions of bundle `b2` only: they start after M3a, so no event of theirs stands before the
+ * chain, and a line or number outside it is damage like any other. A failure means that Trace's evidence is damaged: alert, no
+ * band, never a flag on the candidate.
  */
 export const checkEditLines = (
   leaves: ReadonlyMap<number, string>,
+  lastEventSeq: number,
   eventNumbers: ReadonlySet<number>,
   lines: readonly string[],
 ): EvidenceCheck => {
-  let first = Number.POSITIVE_INFINITY;
-  for (const gseq of leaves.keys()) first = Math.min(first, gseq);
+  for (let gseq = 1; gseq <= lastEventSeq; gseq += 1) {
+    if (!leaves.has(gseq)) return { ok: false, reason: 'gap', gseq };
+  }
+  if (leaves.size !== lastEventSeq) return { ok: false, reason: 'gap', gseq: lastEventSeq + 1 };
   const seen = new Set<number>();
-  const edits: Omit<OpenEditLine, 'salt'>[] = [];
-  let [last, closed, beforeChain] = [0, 0, 0];
+  const edits: SaltlessEdit[] = [];
+  let [last, closed] = [0, 0];
   for (const text of lines) {
     let json: unknown;
     try {
@@ -125,26 +130,17 @@ export const checkEditLines = (
     if (gseq <= last) return { ok: false, reason: 'order', gseq };
     last = gseq;
     if (eventNumbers.has(gseq)) return { ok: false, reason: 'twice', gseq };
-    if (line.kind !== 'closed' && gseq < first) {
-      beforeChain += 1;
-      edits.push(withoutSalt(line));
-      continue;
-    }
     const leaf = leaves.get(gseq);
     if (leaf === undefined) return { ok: false, reason: 'unknown', gseq };
-    if (line.kind === 'closed') {
-      if (line.leaf !== leaf) return { ok: false, reason: 'leaf', gseq };
-      closed += 1;
-    } else {
-      const { salt } = line;
-      if (salt === undefined || answerLeafOf({ ...line, salt }) !== leaf)
-        return { ok: false, reason: 'leaf', gseq };
-      edits.push(withoutSalt(line));
+    if ((line.kind === 'closed' ? line.leaf : answerLeafOf(line)) !== leaf) {
+      return { ok: false, reason: 'leaf', gseq };
     }
+    if (line.kind === 'closed') closed += 1;
+    else edits.push(withoutSalt(line));
     seen.add(gseq);
   }
   for (const gseq of leaves.keys()) {
     if (!seen.has(gseq) && !eventNumbers.has(gseq)) return { ok: false, reason: 'missing', gseq };
   }
-  return { ok: true, edits, opened: edits.length - beforeChain, closed, beforeChain };
+  return { ok: true, edits, opened: edits.length, closed };
 };

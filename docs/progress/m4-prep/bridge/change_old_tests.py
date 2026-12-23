@@ -69,7 +69,7 @@ change('rls_m3a_sweep', [
     (rights, ''.join(rights.replace('private.sweep_pending(', f'private.{f}(').replace("'trace_quality_worker', 'trace_integrity_worker'", ', '.join(f"'{r}'" for r in FNS.values() if r != role)).replace('callable by trace_worker only', f'callable by {role} only: {f}') for f, role in FNS.items()), 1),
     ('from private.sweep_pending(', 'from pg_temp.sweep_pending(', 6),
     # W1-14: the two scoring roles may mark their own side's stages now.
-    ("'EXECUTE')), 'trace_worker', 'W1-14: only trace_worker may call sweep_mark')", "'EXECUTE')), 'trace_integrity_worker,trace_quality_worker,trace_worker', 'W1-14, M4 B-5: trace_worker and the two scoring roles may call sweep_mark')", 1),
+    ("'EXECUTE')), 'trace_worker', 'W1-14: only trace_worker may call sweep_mark')", "'EXECUTE')), 'trace_integrity_worker,trace_quality_worker,trace_worker', 'W1-14, M4 B-6: trace_worker and the two scoring roles may call sweep_mark')", 1),
     (denied, denied.replace("'trace_quality_worker', 'trace_integrity_worker', ", ''), 1),
 ], plus=4, helper_before='-- stages(key): what the sweep lists')
 for f in ('rls_m3b_status', 'rls_m3b_withdrawal'):
@@ -82,7 +82,7 @@ sweep = "select matches(pg_temp.try($$select * from private.sweep_pending(1)$$),
 change('rls_m3a_candidate_denied', [(sweep, ''.join(sweep.replace('sweep_pending(1)', f'{f}(1)').replace('not the sweep', f'not {f}') for f in FNS), 1)], plus=2)
 change('rls_d1_invariants', [("'mirror_session', 'sweep_pending',", "'mirror_session', 'sweep_pending_mirror', 'sweep_pending_scoring', 'sweep_pending_integrity',", 1)])
 change('rls_m3b_bodies_live', [("'private.seed_org', 'private.sweep_pending',", "'private.seed_org',", 1), ('m3b_candidate:15', 'm3b_candidate:14', 1)])
-# rls_roles: here only the lists move; the split into two files (B-10) is the M4 lead's.
+# rls_roles: here only the lists move; the split into two files (bridge.md section 9) is the M4 lead's.
 change('rls_roles', [
     ("'section_pool_snapshot', 'sections', 'session_items', 'sessions', 'test_versions'], 'tables: trace_quality_worker", "'section_pool_snapshot', 'sections', 'session_facts:write', 'session_items', 'sessions', 'test_versions'], 'tables: trace_quality_worker", 1),
     ("'results:write', 'ruleset_versions', 'sessions', 'signals:write']", "'results:write', 'ruleset_versions', 'session_facts', 'sessions', 'signals:write']", 1),

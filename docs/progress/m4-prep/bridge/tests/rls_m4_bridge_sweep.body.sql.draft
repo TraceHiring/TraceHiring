@@ -7,10 +7,10 @@ as $$
 @@OLD_BODY@@
 $$;
 @@HELPER@@
--- More rows: v1 a voice test, x1 an awaiting card beside a quality card, y1 withdrawn.
+-- x1: one more submitted session. A voice test, an awaiting card beside a quality card and a withdrawal are not here: the same
+-- lists are read for them in rls_m3b_status, rls_d1_sweep and rls_m3b_withdrawal, through pg_temp.sweep_pending.
 select pg_temp.started('x1', 'ta', now() - interval '3 days');
 select pg_temp.row_('x1', 1800, jsonb_build_object('state', 'submitted', 'submit_kind', 'candidate', 'submitted_at', pg_temp.at_('x1', 900)));
-insert into pg_temp.ids values ('x1s', pg_temp.id('x1_sid'));
 create temp table seen_ (n int, old text, new text);
 insert into seen_ select n,
   (select string_agg(o.stage || ':' || o.org_id || ':' || o.session_id || ':' || o.ruleset_version_id, ' ' order by o.ord) from (select f.*, row_number() over () as ord from pg_temp.old_sweep(n) as f) as o),

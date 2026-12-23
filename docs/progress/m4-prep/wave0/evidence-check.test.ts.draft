@@ -19,7 +19,7 @@ const body = (r: () => number, k: number): StoredSessionEvent['body'] => {
   const n = Buffer.from(sha256HexSync(`nonce ${item}`), 'hex')
     .subarray(0, 16)
     .toString('base64url');
-  const pick = Math.floor(r() * 10);
+  const pick = Math.floor(r() * 13);
   if (pick < 5) {
     const i = TEXTS[Math.floor(r() * TEXTS.length)] ?? '';
     return {
@@ -35,6 +35,28 @@ const body = (r: () => number, k: number): StoredSessionEvent['body'] => {
   if (pick < 7) return { kind: 'answer.choice', item, option: r() < 0.3 ? null : 'o1', n };
   if (pick === 7) return { kind: 'heartbeat' };
   if (pick === 8) return { kind: 'scratch.text', p: 0, d: 0, i: 'note' };
+  if (pick === 9) return { kind: 'signal', sig: 'paste', item, len: 12 };
+  if (pick === 10) return { kind: 'help.open' };
+  if (pick === 11) {
+    return {
+      ...{
+        kind: 'answer.voice',
+        item,
+        n,
+        attempt: 1,
+        bytes: 9000,
+        durationMs: 4000,
+        mime: 'audio/webm;codecs=opus',
+      },
+      ...{
+        chunkSha256: ['ef'.repeat(32)],
+        endedBy: 'stop',
+        prepUsedMs: 900,
+        ttfsMs: null,
+        onsetMethod: 'energy-v1',
+      },
+    } as StoredSessionEvent['body'];
+  }
   return { kind: 'section.finish', sectionId: '20000000-0000-4000-8000-000000000001' };
 };
 interface Files {
@@ -79,7 +101,8 @@ const session = (seed: number, size = 60): Files => {
   }
   return { leaves, events, lines };
 };
-const check = (f: Files): EvidenceCheck => checkEditLines(f.leaves, f.events, f.lines);
+const check = (f: Files, last = 60): EvidenceCheck =>
+  checkEditLines(f.leaves, last, f.events, f.lines);
 const reasonOf = (c: EvidenceCheck): string => (c.ok ? 'ok' : c.reason);
 
 describe('checkEditLines: honest sessions', () => {
@@ -92,19 +115,12 @@ describe('checkEditLines: honest sessions', () => {
       expect(JSON.stringify(c.edits)).not.toContain('salt');
     }
   });
-  it('lines from before the chain are counted, not checked (W1-18)', () => {
-    const f = session(3);
-    const opened = f.lines.filter((l) => !l.includes('"closed"')).slice(0, 2);
-    const cut = Number((JSON.parse(opened[1] ?? '{}') as { gseq: number }).gseq);
-    for (const gseq of [...f.leaves.keys()]) if (gseq <= cut) f.leaves.delete(gseq);
-    f.lines = f.lines
-      .filter((l) => (JSON.parse(l) as { gseq: number }).gseq > cut || opened.includes(l))
-      .map((l) => {
-        const o = JSON.parse(l) as { gseq: number; salt?: string };
-        if (o.gseq <= cut) delete o.salt;
-        return canonicalJson(o);
-      });
-    expect(check(f)).toMatchObject({ ok: true, beforeChain: 2 });
+  it('names each kind that has no line and is not opened', () => {
+    const closed = session(3, 200).lines.flatMap((l) => {
+      const o = JSON.parse(l) as { kind: string; of?: string };
+      return o.of === undefined ? [] : [o.of];
+    });
+    expect([...new Set(closed)].sort()).toEqual(['answer.voice', 'scratch.text', 'section.finish']);
   });
 });
 
@@ -156,13 +172,47 @@ describe('checkEditLines: damaged evidence', () => {
     damage(f);
     expect(reasonOf(check(f))).toBe(reason);
   });
-  it('an answer with a missing salt after the chain began is damage, not "from before"', () => {
+  it.each([
+    ['no leaf at all', (f: Files) => f.leaves.clear(), 'gap'],
+    [
+      'the first four leaves gone, their lines kept',
+      (f: Files) => [1, 2, 3, 4].forEach((n) => f.leaves.delete(n)),
+      'gap',
+    ],
+    ['a leaf beyond the last event', (f: Files) => f.leaves.set(61, 'cd'.repeat(32)), 'gap'],
+    [
+      'an event with a line in both files',
+      (f: Files) => f.events.add((JSON.parse(f.lines[3] ?? '') as { gseq: number }).gseq),
+      'twice',
+    ],
+    [
+      'an answer without its salt',
+      (f: Files) =>
+        (f.lines[at(f, 'answer.text')] = (f.lines[at(f, 'answer.text')] ?? '').replace(
+          /"salt":"[0-9a-f]{64}",?/,
+          '',
+        )),
+      'malformed',
+    ],
+  ])('%s', (_name, damage, reason) => {
+    const f = session(11);
+    damage(f);
+    expect(reasonOf(check(f))).toBe(reason);
+  });
+  it('a chain that ends early', () => {
+    expect(reasonOf(check(session(11), 61))).toBe('gap');
+  });
+  it('an edit disguised as a closed line passes here: only the replay against final.json finds it (N1)', () => {
     const f = session(11);
     const i = at(f, 'answer.text');
-    const o = JSON.parse(f.lines[i] ?? '') as { salt?: string };
-    delete o.salt;
-    f.lines[i] = canonicalJson(o);
-    // The first line may stand before the chain only when its number does.
-    expect(reasonOf(check(f))).toBe('leaf');
+    const { gseq } = JSON.parse(f.lines[i] ?? '') as { gseq: number };
+    f.lines[i] = canonicalJson({
+      gseq,
+      kind: 'closed',
+      of: 'scratch.text',
+      leaf: f.leaves.get(gseq) ?? '',
+    });
+    const c = check(f);
+    expect(c.ok && c.edits.every((e) => e.gseq !== gseq)).toBe(true);
   });
 });
