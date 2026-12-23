@@ -467,6 +467,107 @@ describe('the first attempt after the retake was taken (W1-20)', () => {
   });
 });
 
+describe('the offer after every piece of the first attempt arrived (W1-13, W1-19)', () => {
+  /** The first attempt is `interrupted` and whole; its retake is served and started, and one piece of it arrived. */
+  const wholeAndRetaken = async () => {
+    const page = await voicePage();
+    const chunks = take();
+    await page.start(Q1);
+    await outage(page, 150 * S);
+    await page.finish(Q1, chunks);
+    await page.upload(Q1, chunks);
+    await alarms(page.h);
+    expect(await page.voice()).toMatchObject([{ state: 'complete', retakeOffered: true }]);
+    expect(await page.retake(Q1)).toMatchObject({ attempt: 2 });
+    await page.start(Q1, { attempt: 2 });
+    await page.chunk(Q1, 0, body(5), { attempt: 2 });
+    return page;
+  };
+  const expectBoth = (h: VoicePage['h'], message: unknown, second: object) => {
+    const [first, other] = [stored(h, Q1), stored(h, Q1, 2)];
+    expect(voiceRows(message)).toMatchObject([
+      {
+        ...{ position: Q1, attempt: 1, itemVersionId: first.itemVersionId },
+        ...{ complete: true, failure: 'interrupted', r2Key: recordingKey(1, 1) },
+      },
+      { position: Q1, attempt: 2, itemVersionId: other.itemVersionId, complete: false, ...second },
+    ]);
+    const { served = [] } = message as { served?: object[] };
+    expect(served).toHaveLength(2);
+    expect(served[0]).toMatchObject({ position: Q1, itemVersionId: first.itemVersionId });
+    expect(served[0]).not.toHaveProperty('retakeOf');
+    expect(served[1]).toMatchObject({
+      ...{ position: Q1, itemVersionId: other.itemVersionId, attempt: 2 },
+      ...{ retakeOf: first.itemVersionId, retakeReason: 'interrupted' },
+    });
+  };
+
+  it('a retake that brings no whole recording: the final message carries both attempts as they are', async () => {
+    const page = await wholeAndRetaken();
+    const { h } = page;
+    await page.submit();
+    // The window ends without the rest of the second one.
+    await alarms(h, 1);
+    await alarms(h);
+    expect(h.queue.sent).toHaveLength(1);
+    const final = SessionMirrorMessage.parse(h.queue.sent[0]);
+    expectBoth(h, final, { failure: 'incomplete', r2Key: recordingKey(1, 2) });
+  });
+
+  it('so do the messages of a suspended session', async () => {
+    const { h } = await wholeAndRetaken();
+    h.clock.ms = suspendAlarm(h.clock.ms) + 1;
+    await alarms(h);
+    expect(h.progress.at(-1)?.kind).toBe('suspend');
+    expectBoth(h, h.progress.at(-1), { failure: 'interrupted', r2Key: null });
+    await alarms(h, 1);
+    expect(h.progress.at(-1)?.kind).toBe('tail');
+    expectBoth(h, h.progress.at(-1), { failure: 'interrupted', r2Key: recordingKey(1, 2) });
+  });
+
+  it('is not served after the end, on a suspended session or on a withdrawn one', async () => {
+    const ends: [string, (page: VoicePage) => Promise<unknown>][] = [
+      ['closed', (page) => page.submit()],
+      ['withdrawn', (page) => page.h.core.withdraw(AUTH)],
+      [
+        'suspended',
+        (page) => {
+          page.h.clock.ms = suspendAlarm(page.h.clock.ms) + 1;
+          return alarms(page.h);
+        },
+      ],
+    ];
+    for (const [error, end] of ends) {
+      const page = await voicePage();
+      const chunks = take();
+      await page.start(Q1);
+      await outage(page, 150 * S);
+      await page.finish(Q1, chunks);
+      await page.upload(Q1, chunks);
+      await alarms(page.h);
+      expect(await page.voice()).toMatchObject([{ state: 'complete', retakeOffered: true }]);
+      await end(page);
+      const out = await page.h.core.item(AUTH, Q1, undefined, true);
+      expect(out).toEqual({ ok: false, error });
+      expect(page.h.kv.get(`voice:00${Q1}:2`)).toBeUndefined();
+    }
+  });
+
+  it('`no_audio` whose audio turned out whole offers none: asked for, it is the first attempt', async () => {
+    const page = await voicePage();
+    const chunks = take();
+    await page.start(Q1);
+    await page.wait(20 * S);
+    expect(await page.voice()).toMatchObject(OFFERED);
+    await page.upload(Q1, chunks);
+    await page.finish(Q1, chunks);
+    await alarms(page.h);
+    expect(await page.voice()).toMatchObject([{ state: 'complete', retakeOffered: false }]);
+    expect(await page.retake(Q1)).toMatchObject({ attempt: 1 });
+    expect(page.h.kv.get(`voice:00${Q1}:2`)).toBeUndefined();
+  });
+});
+
 describe('what grants none', () => {
   it('a word of the page: voice.fail alone, whatever it says', async () => {
     const page = await voicePage();
