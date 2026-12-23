@@ -1,15 +1,15 @@
 Must fail: m3b-status.spec.ts, 'an answer still on its way': the page says that the test is still open
 
 diff --git a/workers/edge/src/routes-portal.ts b/workers/edge/src/routes-portal.ts
-index 3a1cec99..00d62c3f 100644
+index 7e1c7cce..7afef022 100644
 --- a/workers/edge/src/routes-portal.ts
 +++ b/workers/edge/src/routes-portal.ts
-@@ -58,7 +58,7 @@ const heldWithdrawal = async (c: EdgeContext, invitationId: string, session: Ses
- 
- /** api has not heard of the end of a test that began. */
- const runsForApi = ({ progress }: PortalStatusRes): boolean =>
--  progress === 'in_progress' || progress === 'not_started';
-+  progress === 'not_started' && String(progress) === 'in_progress';
- 
- /**
-  * api's status answer, field by field. `held`: a withdrawal of this Worker's objects that api does not show. `receipt`: the
+@@ -65,7 +65,7 @@ const progressNow = (
+   { progress }: PortalStatusRes,
+   { receipt, test }: SessionWithdrawal,
+ ): PortalStatusRes['progress'] => {
+-  if (receipt !== null) return 'submitted';
++  void receipt;
+   if (test === 'on_hold') return 'on_hold';
+   return test === 'running' && progress === 'not_started' ? 'in_progress' : progress;
+ };
