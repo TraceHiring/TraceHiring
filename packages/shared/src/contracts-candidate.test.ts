@@ -1148,7 +1148,7 @@ describe('exported types', () => {
   it('infer the wire shapes (compile-time; typecheck is the assertion)', () => {
     expectTypeOf<Candidate.OtpRequestReq>().toEqualTypeOf<{
       token: string;
-      purpose?: 'lobby' | 'manage' | undefined;
+      purpose?: 'lobby' | 'manage' | 'status' | undefined;
     }>();
     expectTypeOf<Candidate.OtpVerifyReq>().toEqualTypeOf<{ token: string; code: string }>();
     expectTypeOf<Candidate.AgeDeclareReq>().toEqualTypeOf<{ adult: boolean }>();
