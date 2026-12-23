@@ -637,6 +637,28 @@ describe('a start that the edge refused (SEC-3; rule 8)', () => {
     expect(sent).toEqual([]);
   });
 
+  // RE7-1: a list may come first, and its first piece is read, or opened, while the refusal is told.
+  it.each(['in memory', 'in the store'] as const)(
+    'told right after a list names its place, its first piece %s: nothing leaves',
+    async (where) => {
+      if (where === 'in the store') await left();
+      const { takes } = await page();
+      if (where === 'in memory') {
+        const sink = sinkOf(takes);
+        begin(sink);
+        say(sink, 'one', 'two');
+      }
+      await until(() => takes.take(3, 1).total === 2, 'both pieces');
+      await stored(['3/1', false, 0, 1]);
+      await settled(); // with the key in place, the next list starts the sending at once
+      takes.known([view('open')]);
+      takes.startRefused(3, 1);
+      await settled();
+      expect(sent).toEqual([]);
+      expect(takes.take(3, 1).state).toBe('lost');
+    },
+  );
+
   it('says nothing about another place, nor about a recording that is begun there afterwards', async () => {
     const { takes } = await page();
     takes.startRefused(3, 2);

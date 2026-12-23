@@ -335,6 +335,12 @@ export type AnyView = View | ViewV2 | ViewV3;
 /** M3a §3.4: what attach shows of a suspended session: no stream, items, answers or receipt. */
 export type SuspendedView = SuspendedSessionView | SuspendedSessionViewV2 | SuspendedSessionViewV3;
 
+/** What goes with the settle grant's token: the key and the attempts begun, which the recordings left on the device need. */
+interface SettleGrant {
+  bufferKey?: string;
+  voice: VoiceView[];
+}
+
 export type StartResult =
   | {
       ok: true;
@@ -353,7 +359,7 @@ export type StartResult =
       photoSha256: string | null;
       receipt: Receipt;
       /** M3b B-20: recordings may still be delivered; the new token's nonce was accepted for that and the buffer key only. */
-      settle: { bufferKey?: string } | null;
+      settle: SettleGrant | null;
     }
   /**
    * M3a §3.3: the session is suspended. `tail`: inside its tail window, the new token's nonce was accepted for carry
@@ -1579,7 +1585,7 @@ export class SessionCore implements SessionApi {
             startedAt: iso(settled.startedAt),
             photoSha256: settled.photo?.sha256 ?? null,
             receipt: this.#receipt(settled),
-            settle: this.#settleGrant(settled, nonceHash),
+            settle: this.#settleGrant(settled, now, nonceHash),
           };
         }
         if (suspended(settled)) return this.#suspendedStart(settled, nonceHash);
@@ -1731,10 +1737,10 @@ export class SessionCore implements SessionApi {
    * M3b B-20: a login while recordings may still arrive. Its token is good for the voice route and the buffer key; the nonce
    * that was live at the end stays, and the two newest ones of later logins.
    */
-  #settleGrant(meta: Meta, nonceHash: string): { bufferKey?: string } | null {
+  #settleGrant(meta: Meta, now: number, nonceHash: string): SettleGrant | null {
     if (!settling(meta)) return null;
     this.#save({ ...meta, tailNonces: [...(meta.tailNonces ?? []), nonceHash].slice(-2) });
-    return this.#bufferKeyOf();
+    return { ...this.#bufferKeyOf(), voice: this.#voiceView(meta, now) };
   }
 
   /**

@@ -124,6 +124,19 @@ describe('the order of the steps (B-1, §3.1)', () => {
     expect([taken.step, taken.lobby?.extraTime]).toEqual([{ name: 'photo' }, granted]);
   });
 
+  it('the maximum fixed with a request holds from its answer on; an answer that names none changes nothing', () => {
+    const asked = (over: object) =>
+      run(
+        ...login('deviceCheck', lobbyContext({ extraTimeAutoMaxPct: 25 })),
+        CHECKED,
+        declared({ extraTime: PENDING, ...over }),
+      ).lobby?.extraTimeAutoMaxPct;
+    expect([asked({ extraTimeAutoMaxPct: 10 }), asked({ extraTimeAutoMaxPct: 0 })]).toEqual([
+      10, 0,
+    ]);
+    expect(asked({})).toBe(25);
+  });
+
   it('no photo step once the camera is switched off, or when nobody here knows whether it is (W2-8)', () => {
     const noPhoto = { name: 'rules', declare: false };
     expect(

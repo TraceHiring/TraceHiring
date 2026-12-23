@@ -107,9 +107,11 @@ export interface CandidateDeps {
   /** M3b: the two steps of the candidate gateway this service composes with its own (candidate-rpc.ts binds the env). */
   gateway: {
     lobbyContext(lobbyToken: string): Promise<NonNullable<LobbyMintRpcOut['lobby']>>;
-    accommodationDeclare(
-      input: AccommodationDeclareGatewayIn,
-    ): Promise<{ extraTime: ExtraTimeState | null; replayed: boolean }>;
+    accommodationDeclare(input: AccommodationDeclareGatewayIn): Promise<{
+      extraTime: ExtraTimeState | null;
+      extraTimeAutoMaxPct?: number;
+      replayed: boolean;
+    }>;
   };
   /** Epoch milliseconds. */
   now: () => number;
@@ -486,7 +488,7 @@ export const createCandidateService = (deps: CandidateDeps) => {
         { orgId, field: `accommodations:${id}`, keyVersion },
         encodeDeclaration(input.kinds, new Date(deps.now())),
       ).catch(() => fail('unavailable'));
-      const { extraTime, replayed } = await deps.gateway.accommodationDeclare({
+      const { replayed, ...stored } = await deps.gateway.accommodationDeclare({
         lobbyToken: input.lobbyToken,
         declarationId: input.declarationId,
         payloadCt,
@@ -494,7 +496,7 @@ export const createCandidateService = (deps: CandidateDeps) => {
         extraTime: input.extraTime,
       });
       // The stored kinds cannot be read, and a replay's may differ from them (D2-SEC-3).
-      return { extraTime, flags: replayed ? null : accommodationFlags(input.kinds) };
+      return { ...stored, flags: replayed ? null : accommodationFlags(input.kinds) };
     },
 
     async photoPermit(input: PhotoPermitRpcIn): Promise<PhotoPermitRpcOut> {

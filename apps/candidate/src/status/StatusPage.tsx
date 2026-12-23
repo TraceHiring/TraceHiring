@@ -40,6 +40,16 @@ export interface StatusPageProps {
    * app's dialog sends the request. The portal token stays inside this function.
    */
   onWithdrawal(send: (() => Promise<ApiResult<WithdrawRes>>) | null): void;
+  /**
+   * The facts were read, just now: they say whether a withdrawal is recorded, so one that nobody had confirmed is in doubt no more.
+   * Never after a call that failed.
+   */
+  onFacts(): void;
+  /**
+   * Not 0: a withdrawal sent from this page was not confirmed, and its dialog is closed. The page reads the facts again, and once more
+   * for every other number (RE6-4).
+   */
+  unconfirmed: number;
   /** Opens the app's withdrawal dialog; `withdraw` asks for it as soon as the login allows it. */
   onWithdraw(): void;
   /** The employer's contact from the status answer, for the help panel. */
@@ -64,7 +74,7 @@ const canWithdraw = ({ withdrawal, progress }: PortalStatusRes): boolean =>
   withdrawal === null && progress !== 'withdrawn';
 
 export default function StatusPage(props: StatusPageProps) {
-  const { api, linkToken, withdraw, onBack } = props;
+  const { api, linkToken, withdraw, onBack, unconfirmed } = props;
   const t = useCopy(statusCopy);
   const common = useCopy(commonCopy);
   const help = useCopy(helpCopy);
@@ -79,6 +89,7 @@ export default function StatusPage(props: StatusPageProps) {
   const [problem, setProblem] = useState<CodeProblem | 'didNotWork' | 'loginOver' | null>(null);
   /** An answer that comes after the page was left is for nobody, and the portal token goes with the page (M2 R5-19). */
   const here = useRef(true);
+  const page = useRef<HTMLElement>(null);
   const tokenGoes = useEffectEvent(() => props.onWithdrawal(null));
   useEffect(() => {
     here.current = true;
@@ -91,29 +102,58 @@ export default function StatusPage(props: StatusPageProps) {
   const refused = (f: ApiFailure) => {
     if (f.code === 'not_eligible') return props.onBlocked();
     if (NOTHING_HERE.includes(f.code)) {
+      props.onWithdrawal(null);
       setPortalToken(null);
       return setNothing(true);
     }
     setProblem(codeProblemOf(f));
   };
 
-  const load = async (token: string) => {
-    const res = await api.portalStatus(token);
-    if (!here.current) return;
+  /** What came of reading the facts with this login. `again`: after an unconfirmed withdrawal, when no dialog opens by itself. */
+  const read = (token: string, res: ApiResult<PortalStatusRes>, again: boolean) => {
     if (res.ok) {
       setStatus(res.value);
       props.onSupport(res.value.support);
+      props.onFacts();
       if (!canWithdraw(res.value)) return props.onWithdrawal(null);
       props.onWithdrawal(() => api.portalWithdraw(token));
-      if (withdraw) props.onWithdraw();
+      if (withdraw && !again) props.onWithdraw();
       return;
     }
     if (!LOGIN_OVER.includes(res.code)) return refused(res);
     props.onWithdrawal(null);
+    setStatus(null);
     setPortalToken(null);
     setSent(null);
     setProblem('loginOver');
   };
+
+  const load = async (token: string) => {
+    const res = await api.portalStatus(token);
+    if (here.current) read(token, res, false);
+  };
+  const askAgain = useEffectEvent(async () =>
+    portalToken === null ? null : api.portalStatus(portalToken),
+  );
+  const readAgain = useEffectEvent((res: ApiResult<PortalStatusRes>) => {
+    if (portalToken !== null) read(portalToken, res, true);
+  });
+  useEffect(() => {
+    if (unconfirmed === 0) return;
+    // An answer that comes when the dialog is open again knows nothing of what is sent now.
+    let newest = true;
+    void askAgain().then((res) => {
+      if (newest && res !== null) readAgain(res);
+    });
+    return () => {
+      newest = false;
+    };
+  }, [unconfirmed]);
+  // New facts may take away the button that has the focus ("Withdraw", or the app's own beside them).
+  useEffect(() => {
+    if (status === null || document.activeElement !== document.body) return;
+    page.current?.querySelector<HTMLElement>('h1')?.focus();
+  }, [status]);
 
   const send = () =>
     run(async () => {
@@ -165,7 +205,7 @@ export default function StatusPage(props: StatusPageProps) {
     );
   if (status !== null)
     return (
-      <section key="facts">
+      <section key="facts" ref={page}>
         <StepHeading>{t('status.title')}</StepHeading>
         <StatusFacts status={status} />
         <div className={ui.actions}>

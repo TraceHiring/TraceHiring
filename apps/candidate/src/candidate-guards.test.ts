@@ -115,6 +115,13 @@ const FETCH =
 const withoutComments = (text: string): string =>
   text.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:'"`\\])\/\/[^\n]*/g, '$1');
 
+/**
+ * A name of the browser read by a computed key, or its global object handed on, which would hide any of the names above (RE7-3):
+ * `globalThis['Media' + x]`, `Reflect.get(window, x)`, `const g = globalThis`. A literal key is refused too: nothing here needs one.
+ */
+const COMPUTED_GLOBAL =
+  /\bReflect\b|\b(?:globalThis|window|self|navigator|document)\s*(?:\?\.\s*)?\[|\bglobalThis\b(?!\s*\??\.\s*[\w$])|[=(,:]\s*(?:window|self|navigator)\s*[;,)}\n]/;
+
 /** The browser's console, by any spelling. The logger of @trace/shared, which redacts, is the one way to it. */
 const CONSOLE = /\bconsole\b/;
 /** The logger, called or handed on. */
@@ -225,6 +232,17 @@ const reachable = (folder: string): string[] => {
   return [...seen].sort();
 };
 
+/** Who loads a file at run time, by any import. */
+const importersOf = (target: string, files: [string, string][] = sources): string[] =>
+  files
+    .filter(([file, text]) => runtimeImports(text).some((spec) => fileOf(file, spec) === target))
+    .map(([file]) => file)
+    .sort();
+/** Where code is loaded later: a screen when it is shown, or the recordings of a session that can have some. */
+const LOADS_LATER = /\blazy\(\(\) => import\('[^']+'\)\)/g;
+const loadsAtOnce = (text: string): number =>
+  [...text.matchAll(/\bimport\s*\(/g)].length - [...text.matchAll(LOADS_LATER)].length;
+
 describe('candidate sources', () => {
   it('are found (the guards cannot pass on an empty glob)', () => {
     const files = sources.map(([file]) => file);
@@ -298,6 +316,31 @@ describe('candidate sources', () => {
   it('record only in voice/recorder.ts, and decode or play sound only in voice/onset.ts and voice/playback.ts (B-22)', () => {
     expect(where(RECORDER)).toEqual([RECORDER_MODULE]);
     expect(where(AUDIO_GRAPH).sort()).toEqual(AUDIO_GRAPH_MODULES);
+  });
+
+  // RE7-4: a build shows what loads together, not what the first screen then loads by itself.
+  it('load the recorder and the gate only from the files named here, statically or not (B-22)', () => {
+    expect(importersOf(RECORDER_MODULE)).toEqual([
+      './device-check/DeviceCheck.tsx',
+      './test/useSpoken.ts',
+    ]);
+    expect(importersOf(MEDIA_GATE)).toEqual([
+      './device-check/DeviceCheck.tsx',
+      './photo/camera.ts',
+      RECORDER_MODULE,
+    ]);
+    // The screens behind them come when they are shown. The one other place loads the store and the sending, no device.
+    const early = sources.filter(([, text]) => loadsAtOnce(withoutComments(text)) > 0);
+    expect(early.map(([file]) => file)).toEqual(['./session-deps.ts']);
+    const deps = runtimeImports(texts['./session-deps.ts'] ?? '');
+    expect(deps.filter((spec) => spec.startsWith('./voice/')).sort()).toEqual([
+      ...['./voice/purge', './voice/purge', './voice/session-voice'],
+    ]);
+  });
+
+  it('reach no global by a computed name, so the names above are the names there are (RE7-3)', () => {
+    const found = sources.filter(([, text]) => COMPUTED_GLOBAL.test(withoutComments(text)));
+    expect(found.map(([file]) => file)).toEqual([]);
   });
 
   it('never capture the screen or use HTML Media Capture (rule 8)', () => {
@@ -554,6 +597,47 @@ describe('guard patterns (negative controls)', () => {
     expect(RECORDER.test('new MediaRecorder(stream)')).toBe(true);
     for (const bad of ['new AudioContext()', 'new OfflineAudioContext(1, 1, 48000)'])
       expect(AUDIO_GRAPH.test(bad), bad).toBe(true);
+  });
+
+  it('flag a global read by a computed name or handed on, and not a plain one (RE7-3)', () => {
+    for (const bad of [
+      "globalThis['Media' + 'Recorder']",
+      'globalThis[name]',
+      'window?.[name]',
+      "navigator['media' + 'Devices']",
+      "Reflect.get(globalThis, 'x')",
+      'const g = globalThis;',
+      'const { [name]: R } = globalThis;',
+      'const w = window;',
+      'read(window, name)',
+    ])
+      expect(COMPUTED_GLOBAL.test(bad), bad).toBe(true);
+    for (const ok of [
+      'globalThis.location.reload()',
+      'globalThis?.fetch(url)',
+      'self.postMessage({ ms })',
+      'close this window, we stop asking',
+      "'./myself'",
+      'navigator.permissions',
+    ])
+      expect(COMPUTED_GLOBAL.test(ok), ok).toBe(false);
+  });
+
+  it('flag whoever loads the recorder, also from the first screen and later (RE7-4)', () => {
+    const early = "void import('./voice/recorder');";
+    for (const [file, text] of [
+      ['./App.tsx', early],
+      ['./App.tsx', "import { startRecording } from './voice/recorder';"],
+      ['./photo/PhotoStep.tsx', "export * from '../voice/recorder.js';"],
+    ] as [string, string][])
+      expect(importersOf(RECORDER_MODULE, [[file, text]]), text).toEqual([file]);
+    const types = "import type { Recording } from './voice/recorder';";
+    expect(importersOf(RECORDER_MODULE, [['./App.tsx', types]])).toEqual([]);
+    expect(loadsAtOnce(early)).toBe(1);
+    expect(
+      loadsAtOnce("const Test = lazy(() => import('./test/Test'));\nvoid import('./x');"),
+    ).toBe(1);
+    expect(loadsAtOnce("const Test = lazy(() => import('./test/Test'));")).toBe(0);
   });
 
   it('follow the imports that run, and only those', () => {
@@ -863,11 +947,14 @@ describe(
       await acceptRules(container);
     };
     const acceptRules = async (container: HTMLElement) => {
+      await readRules(container);
+      await click(await waitForButton(container, commonCopy['common.continue'].en));
+    };
+    const readRules = async (container: HTMLElement) => {
       await waitFor(() => h1Text(container) === lobbyCopy['rules.title'].en, 'rules');
       await click(
         container.querySelector<HTMLInputElement>('input[type="checkbox"]') as HTMLInputElement,
       );
-      await click(await waitForButton(container, commonCopy['common.continue'].en));
     };
     const READY = lobbyCopy['start.title'].en;
     const startOf = (edge: ReturnType<typeof edgeRoutes>) =>
@@ -1107,8 +1194,19 @@ describe(
       const { container } = app;
       await toConsent(container);
       await click(await waitForButton(container, lobbyCopy['consent.agree'].en));
-      await toPhoto(container);
+      await waitFor(() => h1Text(container) === deviceCheckCopy['device.title'].en, 'device check');
+      await click(await waitForButton(container, commonCopy['common.continue'].en));
+      await readRules(container);
+      // The choice itself: only a press that says "Start test" starts one (RE6-3).
+      const label = [...container.querySelectorAll('label')].find(
+        (l) => l.textContent === lobbyCopy['need.no_camera'].en,
+      );
+      await click(label?.control as HTMLElement);
+      await click(await waitForButton(container, lobbyCopy['start.button'].en));
       await waitFor(() => h1Text(container) === 'Synthetic aptitude test', 'test screen');
+      expect(edge.calls.find((c) => c.path === '/v1/lobby/accommodations')?.body).toMatchObject({
+        kinds: ['no_camera'],
+      });
       expect(startOf(edge)).toMatchObject({ photo: { skippedReason: 'declined' } });
       expect(edge.calls.some((c) => c.method === 'PUT')).toBe(false);
       expect(camera.getUserMedia).not.toHaveBeenCalled();

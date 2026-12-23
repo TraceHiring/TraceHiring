@@ -372,7 +372,7 @@ describe('a withdrawal (B-27)', () => {
 
     it.each([
       ['no answer', () => json(503, { error: 'unavailable' })],
-      ['a test that is over', () => json(409, { error: 'closed' })],
+      ['a test that is over', () => json(410, { error: 'closed' })],
     ])('closed before the first answer (%s)', async (_name, response) => {
       const answer = deferred<Response>();
       const c = await inTest({ 'POST /v1/session/withdraw': () => answer.promise });
@@ -416,7 +416,7 @@ describe('a withdrawal (B-27)', () => {
       await act(async () => test?.onReceipt(RECEIPT, 0));
       await click(await waitForButton(c, CHECK));
       await at(c, 'the status page');
-      await act(async () => page?.onWithdrawal(async () => ({ ok: true }) as never));
+      await act(async () => page?.onFacts());
       await act(async () => page?.onBack?.());
       await at(c, statusCopy['receipt.title'].en);
       expect(c.textContent).not.toContain(NOTE);

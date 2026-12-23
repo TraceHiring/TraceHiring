@@ -380,9 +380,9 @@ function Flow({
       const notBegun: [position: number, attempt: number][] = [];
       /**
        * A v3 session's recordings that are still here go on being sent, in the test and after it (B-20, B-21): those the edge
-       * lists, and none whose start it did not take (rule 8). A test on hold has no list but the one of the carry.
+       * lists, and none whose start it did not take (rule 8). `newest`: the last list there was.
        */
-      const sendVoice = async (id: string, ofView?: readonly VoiceView[]) => {
+      const sendVoice = async (id: string, newest: readonly VoiceView[] | undefined) => {
         const voice = await voices.open({
           sessionToken,
           sessionId: id,
@@ -390,7 +390,6 @@ function Flow({
         });
         if (voice === null) return;
         for (const place of notBegun) voice.takes.startRefused(...place);
-        const newest = listed ?? ofView;
         if (newest !== undefined) voice.takes.known(newest);
       };
       const buffer = (id: string) => {
@@ -428,8 +427,8 @@ function Flow({
       }
       if (!alive.current) return;
       if (out.kind === 'live') {
-        const { view, offsetMs, sentAtMono } = out;
-        if (isV3(view)) void sendVoice(view.sessionId, 'voice' in view ? view.voice : undefined); // before the test screen opens them
+        const { view, offsetMs, sentAtMono } = out; // this view came after the carry: its list is newer than any ack's
+        if (isV3(view)) void sendVoice(view.sessionId, 'voice' in view ? view.voice : listed); // before the test screen opens them
         if (view.accommodationFlags?.cameraOff === true) switchCameraOff();
         setConsent(proofFromSession(view));
         updateSession(sessionToken, view);
@@ -450,7 +449,8 @@ function Flow({
           // Settled, the answer comes without the key: nothing more is taken, and nobody can open the pieces (B-21).
           if ('v' in view && view.v === 3) {
             if (attached.answer.bufferKey === undefined) void dropVoice(view.sessionId);
-            else void sendVoice(view.sessionId, 'voice' in view ? view.voice : undefined);
+            else
+              void sendVoice(view.sessionId, listed ?? ('voice' in view ? view.voice : undefined)); // carried after it
           }
         }
         return toReceipt(out.receipt, lost);
@@ -458,7 +458,7 @@ function Flow({
       if (out.kind === 'suspended') {
         if (out.view.support !== undefined)
           dispatch({ type: 'support', support: out.view.support });
-        if ('v' in out.view && out.view.v === 3) void sendVoice(out.view.sessionId);
+        if ('v' in out.view && out.view.v === 3) void sendVoice(out.view.sessionId, listed); // its view has none
         return toSuspended(lost);
       }
       if (out.why === 'withdrawn') return toWithdrawn(false);
@@ -495,8 +495,11 @@ function Flow({
         // B-20: the test is over and pieces of a spoken answer may still be here. This grant can deliver them.
         if (answer.settle === undefined) void dropVoice(answer.sessionId);
         else {
-          const { sessionToken, bufferKey } = answer.settle;
-          void voices?.open({ sessionToken, sessionId: answer.sessionId, bufferKey });
+          // The page before may never have heard that its start arrived: this list says which recordings the edge has as begun.
+          const { sessionToken, bufferKey, voice: begun } = answer.settle;
+          void voices
+            ?.open({ sessionToken, sessionId: answer.sessionId, bufferKey })
+            .then((voice) => begun !== undefined && voice?.takes.known(begun));
         }
         return toReceipt(answer.receipt, lost);
       }
@@ -565,15 +568,19 @@ function Flow({
     async (body: AccommodationsReq): Promise<Problem | null> => {
       if (api === null || lobbyToken === null) return { why: 'generic' };
       // Without a photo step this press starts the test: full screen is asked for while it still counts as one.
-      if (startsTheTest(body, lobby?.extraTimeAutoMaxPct ?? 0)) askFullscreen();
+      const starts = startsTheTest(body, lobby?.extraTimeAutoMaxPct ?? 0);
+      if (starts) askFullscreen();
       const from = stepNow.current;
       const res = await api.accommodations(lobbyToken, body);
       if (leftFor(from)) return null;
       if (res.ok) {
         const { extraTime, flags } = res.value;
         if (flags.cameraOff) switchCameraOff(); // at once, before the next screen (B-7)
-        dispatch({ type: 'declared', extraTime, flags });
-        return flags.cameraOff && extraTime?.status !== 'pending' ? startTest(NO_PHOTO) : null;
+        dispatch({ type: 'declared', ...res.value });
+        const waits = extraTime?.status === 'pending';
+        if (waits && starts) leaveFullscreen(); // the maximum was lowered meanwhile: this press started nothing
+        // The timer starts by a press that said so. After "Ask the employer" a yes may be there at once: the rules tell it.
+        return flags.cameraOff && !waits && starts ? startTest(NO_PHOTO) : null;
       }
       // Another page declared something else: only a new login knows what holds.
       if (res.code !== 'conflict') return refuse(res);
@@ -749,20 +756,26 @@ function Flow({
   /** Help and the withdrawal belong to the step they were opened on: the next step starts without them. */
   const where: StepName | 'practice' = state.practice ? 'practice' : step.name;
   const place = state.practice ? 'practice' : step;
-  const [shown, setShown] = useState({ place, help: false, dialog: false });
-  if (shown.place !== place) setShown({ place, help: false, dialog: false });
+  /** `byLine`: the dialog was opened from the line about a withdrawal that nobody confirmed, which gets the focus back. */
+  const closed = { place, help: false, dialog: false, byLine: false };
+  const [shown, setShown] = useState(closed);
+  if (shown.place !== place) setShown(closed);
   const helpOpen = shown.help && shown.place === place;
   const showHelp = (help: boolean) => setShown((s) => ({ ...s, help }));
-  const showDialog = useCallback((dialog: boolean) => setShown((s) => ({ ...s, dialog })), []);
+  const closeDialog = useCallback(() => setShown((s) => ({ ...s, dialog: false })), []);
+  const openDialog = useCallback(
+    () => setShown((s) => ({ ...s, dialog: true, byLine: false })),
+    [],
+  );
   /** The status page's own way to withdraw, once its login allows it; the portal token is inside (M2 R5-19). */
   const [viaStatus, setViaStatus] = useState<{ step: Step; send: SendWithdrawal } | null>(null);
-  /** A withdrawal was asked for and never confirmed. The page says so until it knows better, also when the dialog is gone. */
-  const [unsure, setUnsure] = useState(false);
+  /**
+   * A withdrawal was asked for on this step and never confirmed, so many times. The page says so until the status page has read
+   * whether one is recorded, also when the dialog is gone.
+   */
+  const [unsure, setUnsure] = useState<{ step: Step; times: number } | null>(null);
   const onWithdrawal = useCallback(
-    (send: SendWithdrawal | null) => {
-      setViaStatus(send === null ? null : { step, send });
-      if (send !== null) setUnsure(false); // the status page has read that none is recorded, and offers it
-    },
+    (send: SendWithdrawal | null) => setViaStatus(send === null ? null : { step, send }),
     [step],
   );
   const path = state.practice ? null : withdrawalPath(state);
@@ -776,7 +789,6 @@ function Flow({
   /** The status page with its code, there to withdraw. */
   const toWithdrawByCode =
     boot.linkToken === null ? null : () => dispatch({ type: 'status', withdraw: true });
-  const openDialog = useCallback(() => showDialog(true), [showDialog]);
   const entry = ((): WithdrawEntry => {
     if (sendWithdrawal !== null) return { from: 'here', open: openDialog };
     if (path !== 'status') return null;
@@ -798,8 +810,22 @@ function Flow({
     }
     if (outcome.kind === 'done') toWithdrawn(res.ok && res.value.pending);
     // Nobody hears any other answer when the dialog has gone meanwhile.
-    else if (outcome.kind === 'unconfirmed' || !dialogNow.current) setUnsure(true);
+    else if (outcome.kind === 'unconfirmed' || !dialogNow.current)
+      setUnsure((u) => ({ step, times: (u?.times ?? 0) + 1 }));
     return outcome;
+  };
+
+  /**
+   * On the status page only about a request sent from there: whoever comes to it to check is told by its facts. The dialog has words
+   * of its own.
+   */
+  const saysUnsure =
+    unsure !== null &&
+    !dialogOpen &&
+    (where === 'status' ? unsure.step === step : where !== 'practice' && where !== 'withdrawn');
+  const checkUnsure = (open: () => void) => () => {
+    open();
+    setShown((s) => ({ ...s, byLine: s.dialog }));
   };
 
   const body = (() => {
@@ -846,6 +872,8 @@ function Flow({
               onBack={step.back === null ? null : () => dispatch({ type: 'statusLeft' })}
               onBlocked={toBlocked}
               onWithdrawal={onWithdrawal}
+              onFacts={() => setUnsure(null)}
+              unconfirmed={unsure?.step === step && !dialogOpen ? unsure.times : 0}
               onWithdraw={openDialog}
               onSupport={(support) => dispatch({ type: 'support', support })}
             />
@@ -1023,8 +1051,12 @@ function Flow({
         ) : null
       }
     >
-      {unsure && !dialogOpen && !['practice', 'status', 'withdrawn'].includes(where) ? (
-        <UnconfirmedWithdrawal onCheck={entry?.from === 'here' ? entry.open : null} />
+      {saysUnsure ? (
+        <UnconfirmedWithdrawal
+          onCheck={entry?.from === 'here' ? checkUnsure(entry.open) : null}
+          byLink={where !== 'status'}
+          focused={shown.byLine}
+        />
       ) : null}
       {state.practice ? (
         <Suspense fallback={<Loading />}>
@@ -1040,7 +1072,7 @@ function Flow({
         <Suspense fallback={null}>
           <WithdrawDialog
             send={() => withdraw(sendWithdrawal)}
-            onClose={() => showDialog(false)}
+            onClose={closeDialog}
             onNewCode={toWithdrawByCode}
           />
         </Suspense>
@@ -1050,17 +1082,31 @@ function Flow({
 }
 
 /** Said at once, and it stays (D6-SEC-1). Nothing is sent from here: the button leads to the dialog or the status page. */
-function UnconfirmedWithdrawal({ onCheck }: { onCheck: (() => void) | null }) {
+function UnconfirmedWithdrawal({
+  onCheck,
+  byLink,
+  focused,
+}: {
+  onCheck: (() => void) | null;
+  /** Without a button: the link leads to the status page. Not said on that page itself. */
+  byLink: boolean;
+  /** The dialog that the button opened is closed, and it was not there meanwhile to take the focus back (RE6-5). */
+  focused: boolean;
+}) {
   const t = useCopy(commonCopy);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (focused) button.current?.focus();
+  }, [focused]);
   return (
     <div role="alert" className={ui.error}>
       <p className={ui.errorBody}>
         {t('common.unconfirmed')}
-        {onCheck === null ? ` ${t('common.unconfirmed.byLink')}` : null}
+        {onCheck === null && byLink ? ` ${t('common.unconfirmed.byLink')}` : null}
       </p>
       {onCheck === null ? null : (
         <div className={ui.actions}>
-          <button type="button" className={ui.secondary} onClick={onCheck}>
+          <button ref={button} type="button" className={ui.secondary} onClick={onCheck}>
             {t('common.unconfirmed.check')}
           </button>
         </div>

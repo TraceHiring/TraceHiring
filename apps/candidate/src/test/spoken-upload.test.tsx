@@ -7,8 +7,16 @@ import { IDBFactory } from 'fake-indexeddb';
 import { act } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { VoiceChunk } from '../api';
+import { recover } from '../buffer/recover';
 import { newRawKey } from '../buffer/seal';
-import { SESSION_ID, SESSION_TOKEN, viewV3At, voiceSection } from '../fixtures.test-helpers';
+import {
+  SESSION_ID,
+  SESSION_TOKEN,
+  STREAM_ID,
+  STREAM_ID_2,
+  viewV3At,
+  voiceSection,
+} from '../fixtures.test-helpers';
 import { createSessionVoices, type SessionVoices } from '../session-voices';
 import { fakeMicrophone, type FakeMicrophone } from '../voice/fake-recorder.test-helpers';
 import { openVoice } from '../voice/session-voice';
@@ -98,6 +106,24 @@ it('no piece leaves before the edge lists the attempt; then it is saved, and the
   ]);
   expect(voices.upload()).toEqual({ kind: 'done' });
   await until(async () => (await stored()).length === 0, 'an empty store');
+});
+
+it('a start that the edge refuses while this page carries it: no piece leaves, though the edge lists that place (RE7-1)', async () => {
+  await screen.open(view(), { voices, recover });
+  await screen.tick(1_000);
+  screen.up = false; // the start stays on this page
+  await record();
+  await until(async () => (await stored()).flat().length === 1, 'the piece in the store');
+  // The outage retired this page's stream, and another recording was begun there meanwhile.
+  screen.refuses = ['voice.start'];
+  screen.voice = [attempt('open')];
+  screen.retired = STREAM_ID;
+  screen.next = view({ streamId: STREAM_ID_2, served: [1], voice: [attempt('open')] });
+  screen.up = true;
+  await until(() => screen.carried.some((e) => e.kind === 'voice.start'), 'the carried start');
+  await until(async () => (await stored()).length === 0, 'an empty store');
+  await screen.tick(12_000);
+  expect(chunks).toEqual([]);
 });
 
 it('the page dies before the piece is sent: the next page sends it, and says what became of the recording (E7)', async () => {

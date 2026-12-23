@@ -101,7 +101,8 @@ export function RulesStep({ declare, lobby, schedule, onDeclare, onStart }: Prop
 
   return (
     <section>
-      <StepHeading>{t('rules.title')}</StepHeading>
+      {/* The declaration is in and nothing has started: the pressed button is gone, and the focus starts at the top again. */}
+      <StepHeading key={String(declare)}>{t('rules.title')}</StepHeading>
       <p className={ui.text}>{t('rules.intro')}</p>
       {startWindow === null ? null : <p className={ui.text}>{startWindow}</p>}
       {declare ? null : <ExtraTimeNote lobby={lobby} />}

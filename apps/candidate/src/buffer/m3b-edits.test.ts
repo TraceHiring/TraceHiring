@@ -224,6 +224,15 @@ describe('a start of this device that the edge did not take (SEC-3)', () => {
     expect(out).toMatchObject({ kind: 'live', refused: 0 });
   });
 
+  it('named only by the answer that its stream is closed: told, and only that one (RE7-2)', async () => {
+    const { places, out } = await told([begun(1), begun(2, 2), diary(3)], () => ({
+      ...({ ok: false, code: 'stream_closed', status: 409 } as const),
+      ...{ streamId: STREAM_ID, ackSeq: 3, refusedSeqs: [2] },
+    }));
+    expect(places).toEqual(['3/2']);
+    expect(out).toMatchObject({ kind: 'live', refused: 0 });
+  });
+
   it('refused as invalid, alone', async () => {
     const { places } = await told([begun(1)], () => ({
       ...({ ok: false, code: 'bad_request', status: 400 } as const),

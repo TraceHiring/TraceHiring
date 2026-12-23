@@ -42,6 +42,7 @@ const onBlocked = vi.fn();
 const onWithdrawal = vi.fn<StatusPageProps['onWithdrawal']>();
 const onWithdraw = vi.fn();
 const onSupport = vi.fn();
+const onFacts = vi.fn();
 
 const open = async (over: Partial<StatusPageProps> = {}, language: Language = 'en') => {
   screen = await show(
@@ -54,6 +55,8 @@ const open = async (over: Partial<StatusPageProps> = {}, language: Language = 'e
       onWithdrawal={onWithdrawal}
       onWithdraw={onWithdraw}
       onSupport={onSupport}
+      onFacts={onFacts}
+      unconfirmed={0}
       {...over}
     />,
     language,
@@ -83,7 +86,8 @@ const withdrawButton = (c: Element) => buttonByText(c, helpCopy['withdraw.open']
 beforeEach(() => {
   sessionStorage.clear();
   localStorage.clear();
-  for (const fn of [onBack, onBlocked, onWithdrawal, onWithdraw, onSupport]) fn.mockReset();
+  for (const fn of [onBack, onBlocked, onWithdrawal, onWithdraw, onSupport, onFacts])
+    fn.mockReset();
   otpRequest.mockReset().mockResolvedValue({
     ok: true,
     value: { resendAfterSeconds: 30, expiresInSeconds: 600, channel: 'email' },
@@ -302,6 +306,7 @@ describe('when the status does not come', () => {
     held.resolve({ ok: true, value: statusRes() });
     await settle();
     expect(onSupport).not.toHaveBeenCalled();
+    expect(onFacts).not.toHaveBeenCalled();
     expect(onWithdraw).not.toHaveBeenCalled();
     expect(onWithdrawal.mock.calls.flat().filter((s) => s !== null)).toEqual([]);
   });

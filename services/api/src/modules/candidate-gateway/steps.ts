@@ -477,9 +477,18 @@ export const lobbyContext = (
 /** What a declaration left stored. */
 export interface Declared {
   extraTime: ExtraTimeState | null;
+  /** With a request: the automatic maximum the database fixed with it, which the policy may have left since (RE6-2). */
+  extraTimeAutoMaxPct?: number;
   /** This declaration was stored before. */
   replayed: boolean;
 }
+
+/** Read after the writes: with a request the reader answers the request's own maximum (migration 20261223100000). */
+const declaredOf = (stored: LobbyRow, replayed: boolean): Declared => {
+  const extraTime = extraTimeOf(stored);
+  if (extraTime === null) return { extraTime, replayed };
+  return { extraTime, extraTimeAutoMaxPct: stored.extra_time_auto_max_pct, replayed };
+};
 
 /**
  * The declaration and, with it, the extra-time request (B-10, B-11), in one transaction. The same `declarationId` again
@@ -513,7 +522,7 @@ export const accommodationDeclare = (
         // The insert waited for the invitation's lock, so of the same declaration sent twice at once one is the replay.
         const replayed = count === 0;
         const stored = await lobbyOf(tx);
-        if (replayed || ask === null) return { extraTime: extraTimeOf(stored), replayed };
+        if (replayed || ask === null) return declaredOf(stored, replayed);
         await tx.query(SQL.requestExtraTime, [
           rt.newId(),
           claims.org_id,
@@ -525,7 +534,7 @@ export const accommodationDeclare = (
         if (sqlstate(err) === '23505') return fail('conflict');
         return refusedWrite(err, inv, rt.now());
       }
-      return { extraTime: extraTimeOf(await lobbyOf(tx)), replayed: false };
+      return declaredOf(await lobbyOf(tx), false);
     },
   );
 

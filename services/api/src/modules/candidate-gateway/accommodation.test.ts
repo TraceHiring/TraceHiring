@@ -5,6 +5,7 @@
 import {
   AccommodationKind,
   decodeDeclaration,
+  NO_ACCOMMODATION,
   type AccommodationsReq,
 } from '@trace/shared/contracts/m3b';
 import { createLogger } from '@trace/shared/log';
@@ -182,7 +183,7 @@ describe('when a declaration is possible', () => {
     const stored = structuredClone([...s.fake.accommodations]);
     // T4: a replay with other kinds answers no flags at all, never its own.
     const replay = await s.declare(inv, { extraTime: ask, kinds: ['no_camera'] });
-    expect(replay).toEqual({ extraTime: first.extraTime, flags: null });
+    expect(replay).toEqual({ extraTime: first.extraTime, flags: null, extraTimeAutoMaxPct: 25 });
     // A replay adds no request that the first did not make.
     const plain = s.consented();
     await s.declare(plain, { declarationId: OTHER_ID });
@@ -264,6 +265,24 @@ describe('extra time (B-11, F-M3b-2)', () => {
       });
     },
   );
+
+  // RE6-2: the login told the maximum of that moment; what is granted is the one fixed with the request.
+  it('answers the maximum that was fixed with the request, also to a replay after the policy changed', async () => {
+    const s = await setup();
+    const inv = s.consented();
+    s.maxPct(25);
+    expect((await lobbyContext(s.env, await s.tokenFor(inv), s.rt)).extraTimeAutoMaxPct).toBe(25);
+    s.maxPct(10); // the employer, while the candidate reads the rules
+    const extraTime = { pct: 25, choice: 'ask' } as const;
+    const first = await s.declare(inv, { extraTime });
+    expect(first).toMatchObject({ extraTime: { status: 'pending' }, extraTimeAutoMaxPct: 10 });
+    s.maxPct(20);
+    expect((await s.declare(inv, { extraTime })).extraTimeAutoMaxPct).toBe(10);
+    expect((await s.startNow(inv)).extraTime.grantedPct).toBe(10);
+    // Nothing was fixed without a request, and the answer names nothing.
+    const without = await s.declare(s.consented(), { declarationId: OTHER_ID });
+    expect(without).toEqual({ extraTime: null, flags: NO_ACCOMMODATION });
+  });
 
   it('the declaration and the request commit together or not at all', async () => {
     const s = await setup();
