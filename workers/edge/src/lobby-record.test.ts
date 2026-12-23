@@ -100,6 +100,82 @@ describe('the declaration (W0-22)', () => {
     expect((await record(h)).flags).toEqual(VOICE_OFF);
   });
 
+  it.each(['step_required', 'link_expired', 'link_revoked', 'closed', 'not_eligible', 'conflict'])(
+    'refused with %s it stands for nothing: the photo and the start go on without it',
+    async (code) => {
+      const h = await sessionHarness({ overrides: { accommodationDeclare: boom(code) } });
+      const token = await h.login();
+      expect((await declare(h, token, 1, ['no_camera'])).ok).toBe(false);
+      expect(await record(h)).toMatchObject({ flags: null, proposed: null, declared: false });
+      expect((await putPhoto(h, token)).status).toBe(200);
+      const res = await h.request('POST', '/v1/session/start', {
+        token,
+        json: { rulesAcknowledged: true, photo: { skippedReason: 'declined' } },
+      });
+      const body = (await res.json()) as { view: { accommodationFlags: unknown } };
+      expect(body.view.accommodationFlags).toEqual(NO_ACCOMMODATION);
+    },
+  );
+
+  it.each(['unavailable', 'rate_limited', 'token_invalid', 'token_expired', 'superseded'])(
+    'after %s api may hold it, so it stands',
+    async (code) => {
+      const h = await createHarness({ accommodationDeclare: boom(code) });
+      await declare(h, await h.login(), 1, ['no_camera']);
+      expect((await record(h)).proposed?.flags).toEqual(CAMERA_OFF);
+    },
+  );
+
+  it('the answer is this record’s and never api’s: not on a replay, not when the record has let go (D2-SEC-3)', async () => {
+    let during: (() => Promise<unknown>) | null = null;
+    const h = await createHarness({
+      accommodationDeclare: async () => {
+        await during?.();
+        return { extraTime: null, flags: VOICE_OFF };
+      },
+    });
+    const token = await h.login();
+    for (let n = 0; n < 2; n += 1) {
+      const res = await declare(h, token, 1, ['no_camera']);
+      expect(((await res.json()) as { flags: unknown }).flags).toEqual(CAMERA_OFF);
+    }
+    during = async () => h.otp.cores.get(INVITATION)?.clearFlags();
+    const late = await declare(h, token, 1, ['no_camera']);
+    expect(late.status).toBe(410);
+    expect(await late.json()).toEqual({ error: 'closed' });
+  });
+
+  it('two pages at once: the one api stored decides, whichever proposal came last', async () => {
+    for (const refusedFirst of [true, false]) {
+      let open: () => void = () => undefined;
+      const second = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+      const h = await createHarness({
+        accommodationDeclare: async (input) => {
+          if (input.declarationId === ID(1)) {
+            await second;
+            return accepts();
+          }
+          if (!refusedFirst) setTimeout(open, 0);
+          if (!refusedFirst) await new Promise((resolve) => setTimeout(resolve, 20));
+          throw new Error('conflict');
+        },
+      });
+      const token = await h.login();
+      const one = declare(h, token, 1, ['no_camera']);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const two = declare(h, token, 2, ['no_voice']);
+      if (refusedFirst) {
+        expect((await two).status).toBe(409);
+        open();
+      }
+      expect(((await (await one).json()) as { flags: unknown }).flags).toEqual(CAMERA_OFF);
+      expect((await two).status).toBe(409);
+      expect(await record(h)).toMatchObject({ flags: CAMERA_OFF, declared: true, proposed: null });
+    }
+  });
+
   it('a second declaration refused because an unanswered one was stored brings that one back', async () => {
     let answer: () => Promise<unknown> = boom('unavailable');
     const h = await createHarness({ accommodationDeclare: () => answer() });

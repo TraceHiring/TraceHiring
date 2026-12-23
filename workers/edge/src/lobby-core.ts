@@ -57,15 +57,19 @@ type Proposal = NonNullable<LobbyRecord['proposed']>;
 
 const K = {
   pending: 'lobby:withdraw',
-  /** An unanswered declaration that a later one displaced: if api refuses the later one, this is the one it holds. */
+  /** Unanswered declarations that a later one displaced: if api refuses the later one, it holds one of these. */
   earlier: 'lobby:proposed_earlier',
   netcheck: 'lobby:netcheck',
 } as const;
 
-/** Failures that say nothing about the withdrawal itself: api or the database is down, or a key was rotated meanwhile. */
+/** How many displaced declarations are kept; a page sends one. */
+const EARLIER_MAX = 20;
+
+/** Failures that say nothing about the request itself: api or the database is down, or a key was rotated meanwhile. */
 const TRANSIENT: ReadonlySet<string> = new Set([
   ...['unavailable', 'rate_limited', 'token_invalid', 'token_expired', 'superseded'],
 ]);
+export const isTransient = (code: string): boolean => TRANSIENT.has(code);
 
 /** The ids of a token the route has verified. */
 const idsOf = (token: string): { invitationId: string; orgId: string } => {
@@ -106,32 +110,46 @@ export class LobbyCore implements LobbyRecordApi {
 
   // ---- the declaration (B-10, W0-22) ---------------------------------------------------------------------------------
 
+  /** Declarations whose answer never came and that a later one displaced, oldest first. */
+  #earlier(): Proposal[] {
+    return this.#kv.get<Proposal[]>(K.earlier) ?? [];
+  }
+
   proposeDeclaration(declarationId: string, flags: AccommodationFlags): Promise<boolean> {
     const record = this.#read();
     if (record.withdrawal !== null) return Promise.resolve(false);
     // A stored declaration is never replaced, and a repeated one keeps the flags it came with first.
     if (!record.declared && record.proposed?.declarationId !== declarationId) {
-      if (record.proposed !== null && this.#kv.get(K.earlier) === undefined) {
-        this.#kv.put(K.earlier, record.proposed);
-      }
-      this.#write({ ...record, proposed: { declarationId, flags } });
+      const open = [...this.#earlier(), ...(record.proposed === null ? [] : [record.proposed])];
+      const first = open.find((p) => p.declarationId === declarationId);
+      const rest = open.filter((p) => p !== first).slice(0, EARLIER_MAX);
+      this.#kv.put(K.earlier, rest);
+      this.#write({ ...record, proposed: first ?? { declarationId, flags } });
     }
     return Promise.resolve(true);
   }
 
-  confirmDeclaration(): Promise<AccommodationFlags | null> {
+  confirmDeclaration(declarationId?: string): Promise<AccommodationFlags | null> {
     const record = this.#read();
-    if (record.proposed === null) return Promise.resolve(record.flags);
-    const { flags } = record.proposed;
+    const { proposed } = record;
+    const named =
+      declarationId === undefined || proposed?.declarationId === declarationId
+        ? proposed
+        : this.#earlier().find((p) => p.declarationId === declarationId);
+    if (named == null) return Promise.resolve(record.flags);
     this.#kv.delete(K.earlier);
-    this.#write({ ...record, flags, declared: true, proposed: null });
-    return Promise.resolve(flags);
+    this.#write({ ...record, flags: named.flags, declared: true, proposed: null });
+    return Promise.resolve(named.flags);
   }
 
-  dropProposal(): Promise<void> {
-    const earlier = this.#kv.get<Proposal>(K.earlier) ?? null;
-    this.#kv.delete(K.earlier);
-    this.#write({ ...this.#read(), proposed: earlier });
+  dropProposal(declarationId: string): Promise<void> {
+    const record = this.#read();
+    const rest = this.#earlier().filter((p) => p.declarationId !== declarationId);
+    let { proposed } = record;
+    // What api holds is then one it never answered for: the oldest is the likeliest.
+    if (proposed?.declarationId === declarationId) proposed = rest.shift() ?? null;
+    this.#kv.put(K.earlier, rest);
+    this.#write({ ...record, proposed });
     return Promise.resolve();
   }
 
@@ -208,7 +226,7 @@ export class LobbyCore implements LobbyRecordApi {
       return { pending: false };
     }
     const attempts = withdrawal.attempts + 1;
-    if (final && !TRANSIENT.has(code)) {
+    if (final && !isTransient(code)) {
       move('refused', attempts);
       this.#kv.delete(K.pending);
       await this.#deps.alarm?.clear();

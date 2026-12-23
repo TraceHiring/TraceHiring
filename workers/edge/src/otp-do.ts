@@ -71,11 +71,11 @@ export class InviteOtpDO extends DurableObject<Env> implements OtpApi {
   proposeDeclaration(declarationId: string, flags: AccommodationFlags): Promise<boolean> {
     return this.#core.proposeDeclaration(declarationId, flags);
   }
-  confirmDeclaration(): Promise<AccommodationFlags | null> {
-    return this.#core.confirmDeclaration();
+  confirmDeclaration(declarationId?: string): Promise<AccommodationFlags | null> {
+    return this.#core.confirmDeclaration(declarationId);
   }
-  dropProposal(): Promise<void> {
-    return this.#core.dropProposal();
+  dropProposal(declarationId: string): Promise<void> {
+    return this.#core.dropProposal(declarationId);
   }
   clearFlags(): Promise<void> {
     return this.#core.clearFlags();

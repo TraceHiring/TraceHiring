@@ -63,10 +63,11 @@ export interface LobbyRecordApi {
   /**
    * api stored it (its answer, or `accommodationsDeclared` in a later lobby answer): the proposed flags become the record's,
    * and are what is answered. Without a proposal nothing changes and the answer is the record's flags.
+   * `declarationId`: the one api answered, when it is known; else the latest.
    */
-  confirmDeclaration(): Promise<AccommodationFlags | null>;
-  /** api refused it for good (409 `conflict`, 400). Not on 503: that one may have been stored. */
-  dropProposal(): Promise<void>;
+  confirmDeclaration(declarationId?: string): Promise<AccommodationFlags | null>;
+  /** api refused it for good. Not after a transient failure (503, a dead token): that one may have been stored. */
+  dropProposal(declarationId: string): Promise<void>;
   /** The SessionDO acknowledged the first start, or the invitation expired. */
   clearFlags(): Promise<void>;
   /**

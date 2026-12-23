@@ -18,6 +18,7 @@ import {
 } from '@trace/shared/contracts/m3b';
 import { NO_STORE } from '@trace/workers-http';
 import type { Hono } from 'hono';
+import { isTransient } from './lobby-core.js';
 import { withdrawInvitation } from './lobby-withdraw.js';
 import {
   capBody,
@@ -107,17 +108,17 @@ export const mountLobbyRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void => {
           ...body,
         });
       } catch (err) {
-        // Refused for good. After any other failure api may hold it, so the proposal stays (W0-22).
-        if (isEdgeError(err) && (err.code === 'conflict' || err.code === 'bad_request')) {
-          await otpCall(() => otp.dropProposal());
+        // Refused for good. After a transient failure api may hold it, so the proposal stays (W0-22).
+        if (isEdgeError(err) && !isTransient(err.code)) {
+          await otpCall(() => otp.dropProposal(body.declarationId));
         }
         throw err;
       }
-      const kept = await otpCall(() => otp.confirmDeclaration());
-      return sendJson(c, AccommodationsRes, {
-        extraTime: stored.extraTime,
-        flags: kept ?? stored.flags,
-      });
+      // Always this Worker's own record: api answers a replay without knowing the kinds, so its flags prove nothing.
+      const flagsKept = await otpCall(() => otp.confirmDeclaration(body.declarationId));
+      // Let go meanwhile: the test has started, or the candidate withdrew. The lobby is over for this page.
+      if (flagsKept === null) return fail('closed');
+      return sendJson(c, AccommodationsRes, { extraTime: stored.extraTime, flags: flagsKept });
     }),
   );
 

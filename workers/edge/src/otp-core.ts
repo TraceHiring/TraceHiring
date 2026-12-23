@@ -166,11 +166,11 @@ export class OtpCore implements LobbyRecordApi {
   proposeDeclaration(declarationId: string, flags: AccommodationFlags): Promise<boolean> {
     return this.#lobby.proposeDeclaration(declarationId, flags);
   }
-  confirmDeclaration(): Promise<AccommodationFlags | null> {
-    return this.#lobby.confirmDeclaration();
+  confirmDeclaration(declarationId?: string): Promise<AccommodationFlags | null> {
+    return this.#lobby.confirmDeclaration(declarationId);
   }
-  dropProposal(): Promise<void> {
-    return this.#lobby.dropProposal();
+  dropProposal(declarationId: string): Promise<void> {
+    return this.#lobby.dropProposal(declarationId);
   }
   clearFlags(): Promise<void> {
     return this.#lobby.clearFlags();
