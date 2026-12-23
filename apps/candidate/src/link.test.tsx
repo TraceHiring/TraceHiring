@@ -493,8 +493,8 @@ describe('W2-17: a link that arrives in an open page', { timeout: 20_000 }, () =
   );
 
   it('on the "on hold" screen another link starts its own flow', async () => {
-    await store(LINK_TOKEN);
     await make('on hold');
+    await store(LINK_TOKEN); // M3b W1-8: the page itself was open until a moment ago
     const c = await open(LINK_TOKEN);
     await waitFor(() => h1Text(c) === COPY.suspended.title, 'on hold');
     await arrive(OTHER_LINK);
@@ -943,8 +943,8 @@ describe('FX-4: a damaged link that arrives in an open page', { timeout: 20_000 
   });
 
   it('on the "on hold" screen it changes nothing', async () => {
-    await store(LINK_TOKEN);
     await make('on hold');
+    await store(LINK_TOKEN); // M3b W1-8: the page itself was open until a moment ago
     const c = await open(LINK_TOKEN);
     await waitFor(() => h1Text(c) === COPY.suspended.title, 'on hold');
     const heading = c.querySelector('h1');

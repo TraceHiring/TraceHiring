@@ -72,3 +72,28 @@ describe('a page opened without a link', () => {
     expect(sessionStorage.getItem(SEEN_KEY)).toMatch(/^[0-9]+$/);
   });
 });
+
+describe('a page opened with a link', () => {
+  const open = () => {
+    history.replaceState(null, '', `/i#${'B'.repeat(43)}`);
+    return readBoot();
+  };
+
+  it('may go on with the session of its tab inside the limit: App.tsx compares the two (W2-17)', () => {
+    for (const type of ['navigate', 'reload', 'back_forward']) {
+      seen(SEEN_LIMIT_MS);
+      loadedBy(type);
+      expect(open()).toMatchObject({ linkToken: 'B'.repeat(43) });
+      expect(sessionStorage.getItem(SESSION_KEY)).not.toBeNull();
+    }
+  });
+
+  it('past the limit it forgets the session too, so the same link asks for a new code', () => {
+    for (const ago of [SEEN_LIMIT_MS + 1, null]) {
+      seen(ago);
+      loadedBy('navigate');
+      expect(open()).toMatchObject({ linkToken: 'B'.repeat(43), stored: null });
+      expect(sessionStorage.getItem(SESSION_KEY)).toBeNull();
+    }
+  });
+});

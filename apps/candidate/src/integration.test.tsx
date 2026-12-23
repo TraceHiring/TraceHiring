@@ -363,6 +363,39 @@ describe('the app with its real buffer and recovery', { timeout: 60_000 }, () =>
     expect(await rows()).toEqual([]);
   });
 
+  it('(c2) five quiet minutes without a network, then a reload: the open page was seen all along, so no code (M3b W1-8)', async () => {
+    const { edge } = server;
+    await firstPage();
+    edge.offline = true;
+    await tick(5 * MIN);
+    await die();
+    edge.offline = false;
+    await toWritten(await load());
+    expect(calls.some((k) => k.path === '/v1/invite/resolve')).toBe(false);
+  });
+
+  it('(c3) closed for longer than a minute: link and code again, and the unsent words are still on the device (M3b W1-8)', async () => {
+    const { edge } = server;
+    const c = await firstPage();
+    edge.offline = true;
+    await type(c, 'only on this device');
+    await tick(5 * SEC);
+    await die();
+    await tick(2 * MIN);
+    edge.offline = false;
+    const attaches = calls.filter((k) => k.path === '/v1/session/attach').length;
+    const bare = await load();
+    await until(() => bare.textContent?.includes(COPY.unavailable.noLink) === true, 'no link');
+    expect(sessionStorage.getItem(SESSION_KEY)).toBeNull();
+    expect(calls.filter((k) => k.path === '/v1/session/attach')).toHaveLength(attaches);
+    expect(await records()).not.toEqual([]);
+    await die();
+    const again = await load(LINK_TOKEN);
+    await login(again);
+    await toWritten(again);
+    expect(box(again)?.value).toBe('only on this device');
+  });
+
   it('(d) an outage past the credit: on hold, with everything typed delivered', async () => {
     const { edge } = server;
     const c = await firstPage();

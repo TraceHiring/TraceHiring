@@ -58,6 +58,9 @@ const cameBack = (): boolean => {
 const wasDiscarded = (): boolean =>
   (document as Document & { wasDiscarded?: boolean }).wasDiscarded === true;
 
+/** Whether this tab's page was open until a moment ago (M3b W1-8). */
+const wasOpen = (): boolean => seenLately() || wasDiscarded();
+
 /**
  * The session a page opened with no trace of a link goes on with (rule 5; founder, F-M3a-8, M3A-REV-21): the one its tab
  * stored, but only after a reload, "Back" or "Forward", and only when the page was open a moment ago: browsers report a
@@ -66,7 +69,7 @@ const wasDiscarded = (): boolean =>
  * Only this function decides it, once, at the load: what the page itself starts or restores later is its own.
  */
 const sessionOfBarePage = (): StoredSession | null => {
-  if (cameBack() && (seenLately() || wasDiscarded())) return loadSession();
+  if (cameBack() && wasOpen()) return loadSession();
   clearSession();
   return null;
 };
@@ -74,8 +77,9 @@ const sessionOfBarePage = (): StoredSession | null => {
 /** Reads and clears the address, and reads the stored session. Call once, outside React. */
 export const readBoot = (): Boot => {
   const link = takeLink();
-  // At once: the address is bare by now, so a reload would no longer show that the link was damaged.
-  if (link.badLink) clearSession();
+  // At once: the address is bare by now, so a reload would no longer show that the link was damaged. And a page that was
+  // closed for longer asks for the code again, also when it is opened with its own link (founder, M3A-REV-21).
+  if (link.badLink || (link.linkToken !== null && !wasOpen())) clearSession();
   const bare = link.linkToken === null && !link.badLink;
   return { ...link, stored: bare ? sessionOfBarePage() : loadSession(), origin: EDGE_ORIGIN };
 };

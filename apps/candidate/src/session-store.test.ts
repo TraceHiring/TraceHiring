@@ -222,6 +222,8 @@ describe('when the open page was last seen (M3b W1-8, M3A-REV-21)', () => {
     expect(seenLately()).toBe(true);
     vi.advanceTimersByTime(10 * MIN);
     page('pageshow', true);
+    addLost(SESSION_TOKEN, 1); // a late answer of the old page still writes the session
+    expect(lostOf(SESSION_TOKEN)).toBe(1);
     page('pagehide', false);
     expect(seenLately()).toBe(false);
   });

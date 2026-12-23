@@ -38,8 +38,12 @@ const storage = (): Storage | null => {
   }
 };
 
-/** The page is open now. Nothing without a stored session. */
+/** The browser has put this page into its memory: from then on nothing it does counts as open (watchSeen). */
+let gone = false;
+
+/** The page is open now. Nothing without a stored session, or on a page that is gone. */
 const markSeen = (): void => {
+  if (gone) return;
   try {
     const kept = storage();
     if (kept?.getItem(SESSION_KEY) != null) kept.setItem(SEEN_KEY, String(Date.now()));
@@ -65,21 +69,19 @@ export const seenLately = (): boolean => {
  * that moment: what it does when it comes back, its reload included, counts no more. Returns how to stop.
  */
 export const watchSeen = (): (() => void) => {
-  let gone = false;
-  const mark = () => {
-    if (!gone) markSeen();
-  };
+  gone = false;
   const onHidden = () => {
-    if (document.visibilityState === 'hidden') mark();
+    if (document.visibilityState === 'hidden') markSeen();
   };
   const onLeave = (event: PageTransitionEvent) => {
-    mark();
+    markSeen();
     if (event.persisted) gone = true;
   };
-  const timer = setInterval(mark, SEEN_EVERY_MS);
+  const timer = setInterval(markSeen, SEEN_EVERY_MS);
   document.addEventListener('visibilitychange', onHidden);
   globalThis.addEventListener('pagehide', onLeave);
   return () => {
+    gone = false;
     clearInterval(timer);
     document.removeEventListener('visibilitychange', onHidden);
     globalThis.removeEventListener('pagehide', onLeave);
