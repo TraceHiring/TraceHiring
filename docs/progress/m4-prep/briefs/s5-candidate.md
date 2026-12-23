@@ -20,7 +20,7 @@ The candidate sees the warm-up, a small "Camera on" sign, helpful nudges, the St
 - **The typing item** gets `typing: { passage, seconds }` from the package v4. The benchmark is never sent, so do not ask for it. Paste and drop are blocked in it.
 
 ## Rulings that apply to you
-M4-12, M4-13, M4-19, M4-21, M4-26 (browser tag: made per drive, sent hashed, removed at the receipt, **never** in lab mode), M4-27 to M4-30 · A4-10, A4-13, A4-33, A4-35 (`lang` on the question) · F-M4-7, F-M4-8, F-M4-9 (typed only) defaults.
+M4-12, M4-13, M4-19, M4-21, M4-26 (browser tag: made per drive, sent hashed, removed at the receipt, **never** in lab mode), M4-27 to M4-30 · A4-10, A4-13, A4-33, A4-35 (`lang` on the question) · F-M4-7, F-M4-8 defaults. **F-M4-9, founder, 2026-12-23: the last question is typed only; build no recording after the test and no switch for it.** No text may say that nobody can listen to a voice answer or follow-up: staff may play them from M6 on.
 
 ## Acceptance tests
 AT-M4-23 (`warmup/*.test.tsx`), 38 (`test/TypingItem.test.tsx`), the app half of 18, 24, 27, 28, 30; you prepare the screens for 12 and 39, which the lead runs.

@@ -31,6 +31,7 @@ AT-M4-07 (labels: `session-replay.test.ts`), 08 (`replay.property.test.ts`), 13,
 - A pause and an outage must never credit the same second twice.
 - The settle window now has two reasons with ends of their own (A4-6). The final message is still written once.
 - The new `probe.*` events go through the same acceptance path as every event (number, leaf, chain in one step); today an event after the end other than `answer.voice` is acknowledged and not stored.
+- **The last question is typed only** (founder, 2026-12-23, F-M4-9): no recording after the test, no route, message kind or setting for one, and no switch prepared.
 - A reload during the last question must bring it back: the settle grant's scope widens to `probe.text`, `probe.skip` and `probe/finish`, to nothing else.
 - M3b's route list and lobby record may have changed in Wave 2: RC-1, RC-2, RC-7, RC-20 of `rechecks.md`.
 

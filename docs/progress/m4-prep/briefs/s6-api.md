@@ -25,6 +25,7 @@ M4-2, M4-20 (what may be shown), M4-31, M4-32 · A4-2, A4-14, A4-15 (the lead ha
 AT-M4-10 (`report-integrity/leak.test.ts`), 27 (`report-integrity/accommodation-shape.test.ts`), 31 (api route inventory), 34 (`authoring/*.test.tsx`), 36 (`report-integrity/paging.test.ts`), and the publish half of 33.
 
 ## Easy to get wrong
+- No text may say that nobody can listen to a voice answer: staff may play them from M6 on (founder, 2026-12-23). M4 adds no way to play them.
 - The four match kinds look the same to a person: one sentence, no number, no time of the revision, no difference between them.
 - Compare **values** of the payloads: `no_camera`, an unusable camera and a camera fault must be equal; so must `assistive_input` and `screen_reader`.
 - No new media route. None of the new picture kinds is served before M6.

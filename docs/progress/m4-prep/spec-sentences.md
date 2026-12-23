@@ -1,6 +1,6 @@
 # M4: sentences of the spec that the rulings replace
 
-For the M4 BUILD lead: **apply this list to the spec in your first commit** (`docs(specs): m4 rulings of the prep`), then delete nothing here. All rulings: supervisor, 2026-12-23. Base: M4 spec `7a15102`. Each quoted text occurs exactly once in that file (checked by script). Founder answers to `departures.md` may add rows.
+For the M4 BUILD lead: **apply this list to the spec in your first commit** (`docs(specs): m4 rulings of the prep`), then delete nothing here. All rulings: supervisor, 2026-12-23. Base: M4 spec `7a15102`. Each quoted text occurs exactly once in that file (checked by script). Founder answers of 2026-12-23: see the head of `departures.md`; the rows of §15 without an answer of their own keep their defaults.
 
 ## 1. Replace
 | # | Where | The spec says | Write instead | Ruling |
@@ -37,11 +37,14 @@ For the M4 BUILD lead: **apply this list to the spec in your first commit** (`do
 | 30 | §13 AT-M4-10 | no per-kind difference between the four match kinds, | no difference at all between the four match kinds on `m4-v1`; a guard test fails as soon as any shipped ruleset holds a validated match rule, with the message that the match kinds must be decided again (only then may the comparison be narrowed to entries of the same `entry_kind`), | A4-36; supervisor, 2026-12-23: the narrower wording needs a decision of its own |
 | 31 | §16 | M4 changes three M3b rules by name: | M4 changes two M3b rules by name: | A4-12 |
 | 32 | §16 | and the guard that sets `sessions.accommodation_applied` once: it may move from false to true in a later mirror, never back. | (drop: the guard already allows false to true and refuses the way back). | A4-12 |
+| 33 | §1.2, explain probe | typed is built, **spoken waits for F-M4-9** (new audio after the end); | typed only; **no spoken last question in the beta** (founder, 2026-12-23): no recording after the test and no switch for one; | F-M4-9 |
+| 34 | §14 | Explain probe spoken \| typed built \| after F-M4-9, else M6 | Explain probe spoken: not in the beta (founder, 2026-12-23); no owner | F-M4-9 |
+| 35 | §15 F-M4-9 | Typed only until you answer | Founder, 2026-12-23: typed only, no spoken last question in the beta | F-M4-9 |
 
 ## 2. Add
 | # | Where | Text | Ruling |
 | --- | --- | --- | --- |
-| 33 | §4.4, `focus_exits` | A help window goes on over a reconnect until `help.close` or the first answer edit of the new stream; the cap of 10 minutes stays. | A4-34 |
-| 34 | §1.4 M4-24, §4.4 and M4-27 | A "word" is a run of letters, marks and digits, counted by one shared function `wordsOf`, for 40, 60 and 60 words alike. | A4-32 |
-| 35 | §1.4 M4-30 | `inputAssist` is optional for one release and reads as false when absent; a declaration stored before the deploy cannot be upgraded. | A4-13 |
-| 36 | §14 or M7 inventory | `edits.ndjson` holds every edit and one salt per edit: deleted with the answers, never part of an export. | A4-1 |
+| 36 | §4.4, `focus_exits` | A help window goes on over a reconnect until `help.close` or the first answer edit of the new stream; the cap of 10 minutes stays. | A4-34 |
+| 37 | §1.4 M4-24, §4.4 and M4-27 | A "word" is a run of letters, marks and digits, counted by one shared function `wordsOf`, for 40, 60 and 60 words alike. | A4-32 |
+| 38 | §1.4 M4-30 | `inputAssist` is optional for one release and reads as false when absent; a declaration stored before the deploy cannot be upgraded. | A4-13 |
+| 39 | §14 or M7 inventory | `edits.ndjson` holds every edit and one salt per edit: deleted with the answers, never part of an export. | A4-1 |
