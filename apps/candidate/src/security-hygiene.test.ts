@@ -49,8 +49,12 @@ describe(`${APP} public/_headers`, () => {
       .map((d) => [d[0] as string, d.slice(1)] as const),
   );
 
-  it('has exactly one rule, /*', () => {
-    expect(rulesOf(text)).toEqual(['/*']);
+  it('has exactly two rules, /* and one for the built files that sets only a short Cache-Control (src/parts.ts)', () => {
+    expect(rulesOf(text)).toEqual(['/*', '/assets/*']);
+    const lines = text.split(/\r?\n/);
+    const assets = lines.slice(lines.indexOf('/assets/*') + 1).filter((line) => line.trim() !== '');
+    expect(assets).toEqual(['  Cache-Control: public, max-age=600']);
+    expect(text.match(/^\s+Cache-Control:/gim)).toHaveLength(1); // the page itself is asked for anew on every visit
   });
 
   it('sets the Content-Security-Policy once', () => {

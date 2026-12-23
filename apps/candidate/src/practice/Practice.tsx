@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { askFullscreen, onComputer } from '../fullscreen';
 import { commonCopy } from '../i18n/common';
 import { useCopy, useDurations, useLanguage } from '../i18n/language';
+import { pageNow } from '../page-clock';
 import type { SignalBody } from '../test/outbox';
 import { Question } from '../test/Question';
 import { installSignals } from '../test/signals';
@@ -135,7 +136,7 @@ function Questions({ questions }: { questions: PracticeItem[] }) {
 }
 
 function Spoken({ item }: { item: Extract<PracticeItem, { kind: 'voice' }> }) {
-  const [servedAtMs] = useState(() => Date.now());
+  const [servedAtMs] = useState(() => pageNow());
   return (
     <VoiceItem
       prepSeconds={item.prepSeconds}

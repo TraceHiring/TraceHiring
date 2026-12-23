@@ -6,7 +6,7 @@ import type { Action } from './flow';
 
 /** A problem the step shows; the candidate can try again there. `useProblemText` has the words. */
 export type Problem =
-  | { why: 'network' | 'generic' | 'changed' | 'outsideWindow' | 'notReady' }
+  | { why: 'network' | 'generic' | 'changed' | 'outsideWindow' | 'notReady' | 'parts' }
   | { why: 'wait'; seconds?: number | undefined };
 
 export type Refusal = { go: Action } | { problem: Problem };

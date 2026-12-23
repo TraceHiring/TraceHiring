@@ -35,6 +35,15 @@ afterEach(async () => {
 });
 
 describe('the notes', () => {
+  it('come into view as a whole when they get the focus (§4.6)', async () => {
+    await opened();
+    const field = box();
+    const seen = vi.fn();
+    if (field !== null) field.scrollIntoView = seen;
+    field?.focus();
+    expect(seen).toHaveBeenCalledWith({ block: 'nearest' });
+  });
+
   it('are closed at first, open with a button that says so, and take text', async () => {
     await screen.open(viewAt(Date.now()));
     expect(box()).toBeNull();

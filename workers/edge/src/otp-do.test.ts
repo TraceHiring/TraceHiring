@@ -322,6 +322,25 @@ describe('OtpCore lobby nonce and limits', () => {
     expect(core.takePhotoSlot()).toEqual({ ok: false, error: 'rate_limited' });
   });
 
+  it('photoKept: whether an upload is there, a failed one not counted; it changes nothing', () => {
+    const { core, kv } = setup();
+    const asked = () => {
+      const before = JSON.stringify([...kv.map.entries()]);
+      const answer = core.photoKept();
+      expect(JSON.stringify([...kv.map.entries()])).toBe(before);
+      return answer;
+    };
+    expect(asked()).toBe(false);
+    core.takePhotoSlot();
+    expect(asked()).toBe(true);
+    core.takePhotoSlot();
+    core.releasePhotoSlot(2);
+    core.closePhotos();
+    expect(asked()).toBe(true);
+    core.releasePhotoSlot(1);
+    expect(asked()).toBe(false);
+  });
+
   it('closePhotos is set-once: every later slot is refused closed, the cap reason no longer matters', () => {
     const { core, kv } = setup();
     expect(core.takePhotoSlot()).toEqual({ ok: true, n: 1 });

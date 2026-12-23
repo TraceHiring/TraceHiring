@@ -602,6 +602,71 @@ describe('after the pause', () => {
       expect((radios()[0] as HTMLInputElement).disabled).toBe(false);
     });
 
+    // Between two answers the time goes on by a clock that nobody can set (SPEC-B-2).
+    it.each([
+      ['an hour forward', 60],
+      ['an hour back', -60],
+    ])(
+      '%s without a connection: the timer goes on as before, and nothing is locked',
+      async (_name, minutes) => {
+        await start();
+        await toWritten();
+        await tick(MIN);
+        edge.net.up = false;
+        const before = clock();
+        setClock(minutes * MIN);
+        await tick(1);
+        expect(clock()).toBe(before);
+        await tick(20 * SEC);
+        runs();
+        expect(clock()).toMatch(/^28:/);
+        expect(box()?.disabled).toBe(false);
+        // It asks once for the change of the clock, not again and again.
+        expect(edge.routes().filter((r) => r === 'events').length).toBeLessThan(45);
+      },
+    );
+
+    // SPEC-B-3: how long an answer travelled is told by the same clock.
+    it.each([60, -60])(
+      'by %i minutes while an answer travels, then nothing more comes: no shift',
+      async (minutes) => {
+        await start();
+        await tick(MIN);
+        const { events } = edge.api;
+        let last = false;
+        edge.api.events = async (token, batch) => {
+          if (last) return { ok: false, code: 'network', status: 0 };
+          await new Promise((r) => setTimeout(r, 2 * SEC));
+          const res = await events(token, batch);
+          await new Promise((r) => setTimeout(r, 2 * SEC));
+          return res;
+        };
+        await choose('a');
+        await tick(4 * SEC);
+        setClock(minutes * MIN);
+        await tick(1_500);
+        last = true;
+        await tick(10 * SEC);
+        runs();
+        expect(clock()).toMatch(/^28:4/);
+      },
+    );
+
+    it('the device sleeps for a minute and its own clock stood still: the page asks at once', async () => {
+      await start();
+      await tick(MIN + 3 * SEC);
+      const asked = () => edge.routes().filter((r) => r === 'events').length;
+      const before = asked();
+      sleepFor(MIN); // no timer ran, and the edge's time went on
+      await tick(1_500);
+      expect(asked()).toBeGreaterThan(before);
+      expect(clock()).toMatch(/^27:5/);
+      runs();
+      const after = asked();
+      await tick(3 * SEC);
+      expect(asked() - after).toBeLessThanOrEqual(1); // told once, it is right again
+    });
+
     it('an hour back: the timer is the server’s again with its next answer', async () => {
       await start();
       await tick(MIN);

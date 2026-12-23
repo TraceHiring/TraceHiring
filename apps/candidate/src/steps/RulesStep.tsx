@@ -31,6 +31,8 @@ interface Props {
   /** Both answer null when the app moved on, else what to show here. */
   onDeclare(body: AccommodationsReq): Promise<Problem | null>;
   onStart(): Promise<Problem | null>;
+  /** The start waits for code that the test needs. */
+  waits?: boolean;
 }
 
 type Pct = NonNullable<AccommodationsReq['extraTime']>['pct'];
@@ -44,7 +46,7 @@ const KINDS: readonly AccommodationKind[] = [
 ];
 const AMOUNTS: readonly (Pct | null)[] = [null, 25, 50, 75, 100];
 
-export function RulesStep({ declare, lobby, schedule, onDeclare, onStart }: Props) {
+export function RulesStep({ declare, lobby, schedule, onDeclare, onStart, waits }: Props) {
   const id = useId();
   const t = useCopy(lobbyCopy);
   const common = useCopy(commonCopy);
@@ -197,6 +199,7 @@ export function RulesStep({ declare, lobby, schedule, onDeclare, onStart }: Prop
           {unanswered === null ? null : <p className={ui.text}>{t('rules.sentBefore')}</p>}
         </>
       ) : null}
+      <Status message={waits === true ? common('common.startWaits') : ''} />
       <div className={ui.actions}>
         {declare ? (
           ways.map((body, k) => (

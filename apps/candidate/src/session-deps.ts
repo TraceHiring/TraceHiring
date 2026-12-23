@@ -4,9 +4,12 @@
 import { recover } from './buffer/recover';
 import { deleteStaleStores, openBuffer } from './buffer/session-buffer';
 import type { DeleteStaleStores, OpenBuffer, Recover } from './buffer/types';
+import { createParts, type Parts } from './parts';
 import type { OpenVoice } from './voice/types';
 
 export interface SessionDeps {
+  /** The code that comes on its own. */
+  parts: Parts;
   openBuffer: OpenBuffer;
   deleteStaleStores: DeleteStaleStores;
   recover: Recover;
@@ -15,23 +18,21 @@ export interface SessionDeps {
   deleteVoice(sessionId: string): Promise<void>;
 }
 
-const openVoice: OpenVoice = async (deps) =>
-  (await import('./voice/session-voice')).openVoice(deps);
-
-/** What was never delivered goes after 6 h (buffer/stale.ts): the events, and the recordings (B-14). */
-const deleteAllStale: DeleteStaleStores = async () => {
-  await deleteStaleStores();
-  try {
-    await (await import('./voice/purge')).deleteStaleVoice();
-  } catch {
-    // The code could not be loaded: the next visit does it.
-  }
-};
-
-export const SESSION_DEPS: SessionDeps = {
+const depsWith = (parts: Parts): SessionDeps => ({
+  parts,
   openBuffer,
-  deleteStaleStores: deleteAllStale,
+  /** What was never delivered goes after 6 h (buffer/stale.ts): the events, and the recordings (B-14). */
+  async deleteStaleStores() {
+    await deleteStaleStores();
+    try {
+      await (await parts.purge.load()).deleteStaleVoice();
+    } catch {
+      // The code could not be loaded: the next visit does it.
+    }
+  },
   recover,
-  openVoice,
-  deleteVoice: async (sessionId) => (await import('./voice/purge')).deleteVoiceOf(sessionId),
-};
+  openVoice: async (deps) => (await parts['session-voice'].load()).openVoice(deps),
+  deleteVoice: async (sessionId) => (await parts.purge.load()).deleteVoiceOf(sessionId),
+});
+
+export const SESSION_DEPS: SessionDeps = depsWith(createParts());

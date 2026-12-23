@@ -1,19 +1,20 @@
-// Time on the test screen (specs/d1-demo-slice.md §4.7): the remaining time is `deadlineAt − (Date.now() + offset)`,
+// Time on the test screen (specs/d1-demo-slice.md §4.7): the remaining time is `deadlineAt − (pageNow() + offset)`,
 // where `offset = serverNow − midpoint(send, receive)` comes from the edge; nothing the client computes is ever sent
 // as a time. `useNow` is a shared ticking clock read through useSyncExternalStore, so render stays pure.
 import { useSyncExternalStore } from 'react';
+import { pageNow } from '../page-clock';
 
 const TICK_MS = 250;
 const listeners = new Set<() => void>();
-let now = Date.now();
+let now = pageNow();
 let timer: ReturnType<typeof setInterval> | undefined;
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
-  now = Date.now();
+  now = pageNow();
   if (timer === undefined) {
     timer = setInterval(() => {
-      now = Date.now();
+      now = pageNow();
       for (const l of listeners) l();
     }, TICK_MS);
   }
@@ -27,7 +28,7 @@ const subscribe = (listener: () => void) => {
 };
 const snapshot = () => now;
 
-/** Date.now(), refreshed four times a second while a component listens. */
+/** pageNow(), refreshed four times a second while a component listens. */
 export const useNow = (): number => useSyncExternalStore(subscribe, snapshot, snapshot);
 
 export const remainingMs = (deadlineAtMs: number, offsetMs: number, nowMs: number): number =>

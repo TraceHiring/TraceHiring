@@ -49,6 +49,7 @@ export function Scratchpad({ value, disabled, onChange }: Props) {
               spellCheck={false}
               autoComplete="off"
               aria-describedby={`${id}-about ${id}-count`}
+              onFocus={(e) => e.currentTarget.scrollIntoView({ block: 'nearest' })}
               onChange={(e) => onChange(e.target.value)}
             />
             <span id={`${id}-count`} className={ui.muted}>

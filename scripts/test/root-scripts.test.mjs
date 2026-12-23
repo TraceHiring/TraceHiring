@@ -34,6 +34,7 @@ const EXPECTED = {
   verify: ['pnpm typecheck', 'pnpm lint', 'pnpm test', 'pnpm test:rls', 'pnpm build'],
   'verify:fast': ['node scripts/verify-fast.mjs'],
   'db:types': ['node scripts/db-types.mjs'],
+  coverage: ['node scripts/coverage.mjs'],
 };
 
 describe('root package.json scripts (spec §5)', () => {

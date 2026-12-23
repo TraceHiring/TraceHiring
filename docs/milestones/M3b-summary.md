@@ -34,22 +34,22 @@ Begun 2026-12-23 by the lead of BUILD 6 on `m3b/integration`. The REVIEW session
 
 | Line | Proof (spec §14) | Status |
 | --- | --- | --- |
-| Voice audio uploaded within 2 minutes after submit at 512 kbit/s | AT-M3b-01 `e2e/tests/m3b-voice-upload.spec.ts`; 15, 16 | 01 **open**; units in verify |
-| No camera or microphone before a consent record | AT-M3b-02 `m3b-consent-gate.spec.ts`; 03 | 02 **open**; guard in verify |
-| Withdrawal only through the explicit action | AT-M3b-04 `m3b-withdrawal.spec.ts`; 05 | 04 **open**; units in verify |
-| axe clean on every candidate screen, English and Hindi | AT-M3b-06 `m3b-axe.spec.ts` | 15 English states green (51384468364); the rest and Hindi **open** |
-| Keyboard-only run | AT-M3b-07 `m3b-keyboard.spec.ts` | **open** |
+| Voice audio uploaded within 2 minutes after submit at 512 kbit/s | AT-M3b-01 `e2e/tests/m3b-voice-upload.spec.ts`; 15, 16 | green on Linux (51414578513); units in verify. Numbers: section 4 |
+| No camera or microphone before a consent record | AT-M3b-02 `m3b-consent-gate.spec.ts`; 03 | green on Linux (51414578513), four cases; guard in verify |
+| Withdrawal only through the explicit action | AT-M3b-04 `m3b-withdrawal.spec.ts`; 05 | green on Linux (51414578513), also on hold and during an upload; units in verify |
+| axe clean on every candidate screen, English and Hindi | AT-M3b-06 `m3b-axe.spec.ts` | green on Linux (51414578513): 45 states, each in English and Hindi, no finding |
+| Keyboard-only run | AT-M3b-07 `m3b-keyboard.spec.ts` | green on Linux (51414578513) |
 | Extra time: automatic up to +25 %, decided within 48 h above | AT-M3b-08, 09, 39 | verify |
-| Practice mirrors the test, counts nothing (ABH-17) | AT-M3b-10 | unit in verify; `m3b-practice.spec.ts` **open** |
+| Practice mirrors the test, counts nothing (ABH-17) | AT-M3b-10 | green on Linux (51414578513); unit in verify |
 | Device check never blocks (ABH-18) | AT-M3b-11 | verify |
 | Notice per language, hash per session (ABH-19); age check (rule 9) | AT-M3b-12, 13, 38 | verify |
-| A spoken answer from the microphone to the bucket and the database | first test of `m3b-voice-upload.spec.ts` | green on Linux (51390052582) |
-| Retake only on a failure the server saw | AT-M3b-21, 22, 30 | verify; in a browser **open** |
-| Rule 8 allow-list of what leaves the device | AT-M3b-25 `m3b-network-allowlist.spec.ts` | **open** |
-| Status page | AT-M3b-20, 37 `m3b-status.spec.ts` | units in verify; browser **open** |
-| Settle window over a reload | AT-M3b-31 | unit in verify; browser **open** |
+| A spoken answer from the microphone to the bucket and the database | first test of `m3b-voice-upload.spec.ts` | green on Linux (51414578513) |
+| Retake only on a failure the server saw | AT-M3b-21, 22, 30 | green on Linux (51414578513); units in verify |
+| Rule 8 allow-list of what leaves the device | AT-M3b-25 `m3b-network-allowlist.spec.ts` | green on Linux (51414578513) |
+| Status page | AT-M3b-20, 37 `m3b-status.spec.ts` | green on Linux (51414578513); units in verify |
+| Settle window over a reload | AT-M3b-31 | green on Linux (51414578513); unit in verify |
 | Scratchpad, help, prep timer, receipt, withdrawal by stage, languages, logs | AT-M3b-24, 28, 32 to 36 | verify |
-| Critical-module coverage list (M3A-REV-10, gate G12) | `docs/progress/m3b-coverage.md` (ADR-043) | TypeScript part done on `m3b/coverage`; database part **open** |
+| Critical-module coverage list (M3A-REV-10, gate G12) | `docs/progress/m3b-coverage.md` (ADR-043) | Merged and reviewed (PASS). TypeScript, all 256 policies (590 changes, 46 missing proofs closed, no hole) and the guard functions (202 of 204 places taken out) are measured. **Open, named in the note, first after the review:** the trigger bindings (running), the 942 grants (about 250 done), the TypeScript run on the merged code; CHECKs, foreign keys and unique indexes are not measured |
 
 Day-one checks (spec §10): DC-M3b-1, 2, 4 to 7 pass. **DC-M3b-3 and DC-M3b-8 need the founder's phone** and are not done; everything for them is prepared in `docs/progress/m3b-phone-test.md`.
 
@@ -57,11 +57,16 @@ Day-one checks (spec §10): DC-M3b-1, 2, 4 to 7 pass. **DC-M3b-3 and DC-M3b-8 ne
 
 | What | Limit | Result |
 | --- | --- | --- |
-| Upload after "Stop and save", pieces streamed | 120 s | open |
-| Upload after "Stop and save", recorded offline | 120 s | open |
-| Upload after "Submit", recorded offline | 120 s | open |
+| Upload after "Stop and save", pieces streamed | 120 s | **1.4 s** |
+| Upload after "Stop and save", recorded offline | 120 s | **15.9 s** |
+| Upload after "Submit", recorded offline | 120 s | **15.8 s** |
+| The line itself: 1 MiB at 64,000 bytes a second, to the local edge (DC-M3b-1) | 16.4 s ± 20 % | 16.4 s |
 | First load of the candidate app (gzip) | 150 kB | 113.9 kB (`80f5eda1`) |
 | Font for Hindi, two weights | 120 kB | 103 kB (DC-M3b-5) |
+
+A 90 second answer has 369 kB in 18 pieces; 5.8 s is the shortest time possible for it on that line. The rest of B and C is the wait until the page tries again after the outage. Run 51414578513, `test-results/m3b-voice-upload.json` in its artifact.
+
+**Shown to fail when the rule is broken:** every fix of section 6 in unit tests. **Not yet, in a browser:** consent gate, allow-list, withdrawal, status page, axe and keyboard. Patches that break one rule each are in `docs/progress/m3b-undo/` (written, not run; none for consent gate and allow-list).
 
 ## 5. Deferred gates
 
@@ -84,6 +89,11 @@ Day-one checks (spec §10): DC-M3b-1, 2, 4 to 7 pass. **DC-M3b-3 and DC-M3b-8 ne
 | --- | --- | --- |
 | First browser test of the status page, runs 51390905753 and 51393136766 | **High. The code for the status page was never sent** (503), so nobody could see the status or withdraw after the end; the self-reschedule of M2 takes the same line, so it is broken since M2, on `main` and staging too. The api was called in a way that a service binding does not have; the fakes of the unit tests did | `aaa2d909`; the fake api now refuses what the runtime refuses, 29 tests failed with it |
 | Browser test of a held recording, run 51393136766 | **Medium.** The page counted an outage from its last event, the edge from the last request: a recording could be cut off with "your time is paused", and then there was no time back and no new question | `d0908b2b`, four tests that failed first |
+| First browser test of the status page, by reading | **Medium.** While the last message of a submitted test waited for a recording (up to 15 minutes), the status page said that the test is still open and that no photo and no spoken answer is stored | `29a0ae4b`, six tests that failed first; `m3b-status.spec.ts` |
+| Browser test of the retake, run 51405077405 | **Medium.** After "record again" the old recording was still sent first, so on a bad line the answer that counts could miss the 15 minutes after the test | `50dd0172`, a test that failed first; `m3b-voice-upload.spec.ts` |
+| Keyboard run, 51409396552 | **Medium.** Three buttons that leave when they are pressed took the focus with them; the notes field was partly outside the window | `0e6c529e`, tests for each |
+| Upload measurement, run 51410134214 | **Low.** A submit right after an outage was refused without a try, next to "Back online" | `f7a363eb`, a test that failed first |
+| The M8 chat, by reading | **High.** Help, the withdrawal dialog, the voice code and others were loaded on demand and nothing handled a failed load: on a bad line, or after a release, opening Help could take the running test away | `m3b/parts`, in review |
 | Coverage list | A withdrawal before the test could stay at "refused" in the lobby record although the api held it, when two tries overlapped | `59a80dc1`, two tests that failed first |
 | D1 slice, CI run 51389001982 | **High, since D1 (also on `main` and staging today).** When the device's clock jumped forward while the test was open, for example a wrong clock set right by the network, the page submitted the test by itself with time left | `cae76638`: the page asks the edge for the time first; four tests, two of them failed first |
 | Coverage list | A test with more than 20 different rubrics can be published and never scored; older than M3b | Not here: owner M5 |
@@ -96,9 +106,9 @@ Day-one checks (spec §10): DC-M3b-1, 2, 4 to 7 pass. **DC-M3b-3 and DC-M3b-8 ne
 | --- | --- | --- |
 | A-D1-07, C-23 | The browser tests run on every pull request to `main`, and a skipped run does not count | Workflow done (`270a35e7`), closes with the M3b merge. The setting "branches up to date" of the ruleset is the founder's |
 | A-D1-09 | A second candidate's link in one tab never opens the first one's test; a closed page asks again | `e2e/tests/m3a-links.spec.ts`, green on Linux; real devices: DC-M3b-8, founder |
-| C-21 | Critical-module coverage list | Section 3, **open** |
-| C-56, C-62 | Voice upload at 512 kbit/s; the throttle checked against the local edge | AT-M3b-01, **open** |
-| C-57, C-58, C-59, C-60, C-61 | Consent gate; withdrawal; axe and keyboard; rule 8 allow-list; practice, status page, reload during a late upload | AT-M3b-02, 04, 06, 07, 25, 10, 20, 31, 37, **open** |
+| C-21 | Critical-module coverage list | Section 3: done but for triggers, grants and the last TypeScript run |
+| C-56, C-62 | Voice upload at 512 kbit/s; the throttle checked against the local edge | AT-M3b-01, green on Linux (51414578513), section 4 |
+| C-57, C-58, C-59, C-60, C-61 | Consent gate; withdrawal; axe and keyboard; rule 8 allow-list; practice, status page, reload during a late upload | AT-M3b-02, 04, 06, 07, 25, 10, 20, 31, 37, green on Linux (51414578513) |
 | C-63 | Wave 0 code that no reviewer saw (`a1f8923`, and `8c49334` to `072fc40`) | For the M3b REVIEW, **open** |
 | C-94 | W3-LOW-1 | **open** |
 | M1-32 | The notice lists exactly what the test's settings record | AT-M3b-12 (`packages/shared/src/notice-v2.test.ts`, `notice.test.ts` of the candidate gateway), in verify |
@@ -135,8 +145,11 @@ Read from the code and from the times of earlier deploy jobs (runs 51260358317, 
 | The mailbox `support@tracehiring.tech`; the line stays hidden until it is confirmed | Founder |
 | No real candidate on a test pinned to notice version 1: publish such tests again | M8 condition |
 | W3-LOW-1: the edge's list of recordings names a place, not whose recording it is | Lead, FIX round |
+| The bar with the time does not stay in view on a long question, although spec 4.6 speaks of a sticky one; `m3b-keyboard.spec.ts` would notice a focus behind it | Lead, FIX round |
+| CONF-1 and CONF-2, two Low about the status page (`docs/progress/m3b-build6-review-findings.md`) | Lead, FIX round |
 | `withdrawal.unrecorded` and `session.voice_lost` are only log lines of the edge today: nobody is alerted. An alert on each, on `extra_time.reminder_not_sent` and on many codes for one invitation, and the runbook of the first (W1-22, LAST-2) | M8 |
 | A resend that can answer 503 after it was done (W2R-SEC-4) | M6 |
 | Deletion by the R2 prefix of a session; the stage label of a late withdrawal (RE-DB-3) | M7 |
+| Whoever deletes the start photo of somebody who never started, without a withdrawal (retention), also clears `photo:uploads` in the InviteOtpDO: the status page reads it | M7 |
 | The language of each question for screen readers in a mixed test | M5 |
 | A help window that a reconnect closes (Wave 1, D3) | M4 |

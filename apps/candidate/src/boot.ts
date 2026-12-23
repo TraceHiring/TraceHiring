@@ -44,6 +44,20 @@ export const takeLink = (): Pick<Boot, 'linkToken' | 'badLink'> => {
   return { linkToken, badLink: linkToken === null };
 };
 
+/**
+ * Loads the page anew with a link that arrived in it (SPEC-A-2). A new fragment alone loads nothing, and a browser may keep code that
+ * failed to load for as long as the page lives (parts.ts). False: the browser does not let it.
+ */
+export const loadAnewWith = (linkToken: string): boolean => {
+  try {
+    globalThis.history.replaceState(null, '', `${OWN_PATH}#${linkToken}`);
+    globalThis.location.reload();
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 /** Whether the browser says that this load is a reload, or "Back" or "Forward". */
 const cameBack = (): boolean => {
   try {

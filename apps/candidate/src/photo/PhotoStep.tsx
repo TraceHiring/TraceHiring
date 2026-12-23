@@ -38,6 +38,8 @@ interface Props {
   schedule?: CandidateSchedule | undefined;
   /** "Start test", the last button of the lobby. Null when the app moved on, else what to show here. */
   onStart(photo: PhotoChoice): Promise<Problem | null>;
+  /** The start waits for code that the test needs. */
+  waits?: boolean | undefined;
   refuse(failure: ApiFailure): Problem | null;
 }
 
@@ -67,7 +69,8 @@ const toJpeg = (canvas: HTMLCanvasElement): Promise<Blob | null> =>
     }
   });
 
-export function PhotoStep({ api, lobbyToken, consent, lobby, schedule, onStart, refuse }: Props) {
+export function PhotoStep(props: Props) {
+  const { api, lobbyToken, consent, lobby, schedule, onStart, waits, refuse } = props;
   const t = useCopy(lobbyCopy);
   const common = useCopy(commonCopy);
   /** The photo is saved, or the candidate goes on without one: "Start test" is next, and the camera is off for good. */
@@ -295,8 +298,7 @@ export function PhotoStep({ api, lobbyToken, consent, lobby, schedule, onStart, 
 
   const title =
     phase === 'denied' ? 'photo.deniedTitle' : phase === 'none' ? 'photo.noneTitle' : 'photo.title';
-  if (choice !== null)
-    return <StartTest photo={choice} lobby={lobby} schedule={schedule} onStart={onStart} />;
+  if (choice !== null) return <StartTest photo={choice} {...{ lobby, schedule, onStart, waits }} />;
   return (
     <section>
       <StepHeading key={title}>{t(title)}</StepHeading>
@@ -389,8 +391,10 @@ function StartTest({
   lobby,
   schedule,
   onStart,
-}: { photo: PhotoChoice } & Pick<Props, 'lobby' | 'schedule' | 'onStart'>) {
+  waits,
+}: { photo: PhotoChoice } & Pick<Props, 'lobby' | 'schedule' | 'onStart' | 'waits'>) {
   const t = useCopy(lobbyCopy);
+  const common = useCopy(commonCopy);
   const problemText = useProblemText();
   const { language } = useLanguage();
   const [busy, run] = useBusy();
@@ -409,6 +413,7 @@ function StartTest({
       {startWindow === null ? null : <p className={ui.text}>{startWindow}</p>}
       <ExtraTimeNote lobby={lobby} />
       <p className={ui.text}>{t('start.timer')}</p>
+      <Status message={waits === true ? common('common.startWaits') : ''} />
       <div className={ui.actions}>
         <button type="button" className={ui.button} onClick={() => void start()} disabled={busy}>
           {t('start.button')}

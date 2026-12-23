@@ -43,6 +43,7 @@ import { isEdit } from '../buffer/seal';
 import type { SessionBuffer, StreamTail } from '../buffer/types';
 import { isOffline, type ApiFailure, type CandidateApi, type SessionOver } from '../api';
 import { retryAfterMs } from '../buffer/retry-after';
+import { clockGap, pageNow } from '../page-clock';
 import { isStorableText } from '../text';
 import { testCopy } from './copy';
 import { applySplice, spliceOf } from './splice';
@@ -113,8 +114,10 @@ export interface AckInfo {
   ackSeq: number;
   serverNowMs: number;
   deadlineAtMs: number;
-  /** `serverNow − midpoint(send, receive)`: add to Date.now() to read the server clock. */
+  /** `serverNow − midpoint(send, receive)`: add to `pageNow()` to read the server clock. */
   offsetMs: number;
+  /** `clockGap()` when this batch was sent. */
+  gapMs: number;
   state: SessionState;
   /** M3a §5: what the edge gave back so far. */
   connectivity: { creditedSeconds: number; creditedResumes: number };
@@ -172,7 +175,7 @@ export interface OutboxDeps {
   buffer: Pick<SessionBuffer, 'sync'>;
   /** Monotonic ms (performance.now): event `t` values and the outbox's own timing. */
   monoNow?: () => number;
-  /** Wall-clock ms (Date.now): only for the server-clock midpoint. */
+  /** The page's clock (`pageNow`): only for the server-clock midpoint. */
   wallNow?: () => number;
   on: OutboxEvents;
 }
@@ -248,7 +251,7 @@ const ENDS: Partial<Record<ApiFailure['code'], EndReason>> = {
 
 export const createOutbox = (deps: OutboxDeps): Outbox => {
   const mono = deps.monoNow ?? (() => performance.now());
-  const wall = deps.wallNow ?? (() => Date.now());
+  const wall = deps.wallNow ?? pageNow;
   const { on } = deps;
   const opened = deps.originMono ?? mono();
   const envelope = bytesOf({ streamId: deps.streamId, events: [] });
@@ -283,6 +286,8 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
   let offline = false;
   let failures = 0;
   let notBefore = -Infinity;
+  /** That wait was asked for by the edge (429), not chosen here after a failure. */
+  let limited = false;
   let lastSentAt = -Infinity;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let waiters: { until: number; resolve: (ok: boolean) => void }[] = [];
@@ -520,6 +525,7 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
     failures += 1;
     const wait = OUTBOX.backoffMs[Math.min(failures, OUTBOX.backoffMs.length) - 1] ?? 10_000;
     notBefore = mono() + wait;
+    limited = false;
     if (!offline) {
       offline = true;
       on.status('offline');
@@ -553,13 +559,14 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
     }
     lastSentAt = mono();
     const sentAt = wall();
+    const gapMs = clockGap();
     const res = await deps.api.events(deps.sessionToken, {
       streamId: deps.streamId,
       events: batch.map((e) => e.event),
     });
     inFlight = false;
     try {
-      if (!stopped) settle(res, batch, sentAt);
+      if (!stopped) settle(res, batch, sentAt, gapMs);
     } finally {
       wakeIdle();
     }
@@ -590,6 +597,7 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
     res: Awaited<ReturnType<OutboxDeps['api']['events']>>,
     batch: Entry[],
     sentAt: number,
+    gapMs: number,
   ): void => {
     if (!fits(res)) return goOffline();
     unclear = false;
@@ -608,6 +616,7 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
         serverNowMs,
         deadlineAtMs: Date.parse(res.value.deadlineAt),
         offsetMs: Math.round(serverNowMs - (sentAt + receivedAt) / 2),
+        gapMs,
         state: res.value.state,
         connectivity: res.value.connectivity,
         ackedMono,
@@ -645,6 +654,7 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
     }
     if (failure.status === 429) {
       notBefore = mono() + retryAfterMs(failure.retryAfterSeconds ?? 1);
+      limited = true;
       return later(notBefore - mono());
     }
     if (isOffline(failure)) return goOffline();
@@ -754,10 +764,13 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
         waiters.push({ until: mono(), resolve });
       });
       if (!inFlight) {
-        if (mono() < notBefore) {
-          // Offline: say so now; the retry timer keeps trying.
-          settleWaiters(false);
-        } else void pump();
+        // Somebody waits for this one, perhaps after pressing "Submit" when the line had just come back: a wait that was chosen
+        // here ends, and the answer says how the line is. A wait that the edge asked for is kept: say so now.
+        if (limited && mono() < notBefore) settleWaiters(false);
+        else {
+          notBefore = -Infinity;
+          void pump();
+        }
       }
       return promise;
     },
