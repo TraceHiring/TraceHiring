@@ -2,7 +2,7 @@
 
 One list for M4 and M5. **Pinned at `80f5eda1`** (Wave 3 closed; before: `94e1f6e4`, `c24ed2f5`). Second pass: 2026-12-23. **Every row is closed at this pin.** What is left is the M3b fix round after its review.
 
-**Review of the second pass:** a fresh Opus reviewer read all texts nobody had reviewed and every change of this pass, in one round of findings and three confirmations: 0 Blocking, 0 High open. The last three corrections (the `parts` of `warmup/begin`, the S6 fixtures, the open recruiter page in A4-15) are its own wording and were not read again.
+**Review of the second pass:** a fresh Opus reviewer read all texts nobody had reviewed and every change of this pass, in one round of findings and three confirmations: 0 Blocking, 0 High open. The last three corrections (the `parts` of `warmup/begin`, the S6 fixtures, the open recruiter page in A4-15) are its own wording and were not read again; nor were the two conditions the supervisor set when confirming A4-37 and A5-37 (2026-12-23). **Read these five in the look after the fix round.**
 
 **Look once more after the M3b fix round (short list):**
 1. `git diff --stat 80f5eda1 <reviewed tip> -- packages workers services apps supabase e2e scripts`. Nothing but tests and documents: then only the pin moves.

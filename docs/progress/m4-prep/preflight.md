@@ -72,4 +72,4 @@ Workers Paid (F-M4-10) before any staging measurement Â· the phone for DC-M4-6 Â
   3. **Test in P1, extended by S2, S6 and T4:** for a `b1` test the answers to resolve, lobby login, declaration, session grant, start and attach are the same byte for byte as before; so are the staff's results list and both cards of a D1 test, except for the fields named in point 2.
   4. **The lead who asks for a staging dispatch keeps staging closed from the migration to the green smoke test:** nobody saves integrity settings (a save moves a draft to `b2`, M4-2), publishes (M5-b pins the scoring version) or starts a test. It stands in the message that asks the supervisor for the dispatch.
 
-  This is enough for synthetic data. **Before real candidates (M8) it is not:** a dispatch then needs a switch that holds back `b2` and `m5-scoring-v1`, or two releases (first read, then send). Handed to the supervisor for M8.
+  This is enough for synthetic data. **Before real candidates (M8) it is not:** a dispatch then needs a switch that holds back `b2` and `m5-scoring-v1`, or two releases (first read, then send). The M8 SPEC chat owns it (supervisor, 2026-12-23).
