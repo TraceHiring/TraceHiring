@@ -11,11 +11,14 @@ import {
   STREAM_ID,
   suspendedViewAt,
   STREAM_ID_2,
+  STREAM_ID_3,
   viewV3At,
   voiceItem,
   voiceSection,
 } from '../fixtures.test-helpers';
 import { dropConsent } from '../media/consent';
+import { createSessionBuffers } from '../session-buffers';
+import { fakeDevice } from '../session-fakes.test-helpers';
 import { fakeMicrophone, type FakeMicrophone } from '../voice/fake-recorder.test-helpers';
 import { voiceCopy } from '../voice/copy';
 import { HANDS_OVER_MS } from '../voice/fake-voice.test-helpers';
@@ -138,6 +141,90 @@ describe('one answer', () => {
   });
 });
 
+describe('the edge’s clock and the page’s', () => {
+  it('the preparation used is counted from the serve, not from when the page showed the question', async () => {
+    screen.items.set(1, voiceItem(1, { servedAt: new Date(Date.now() - 4 * SEC).toISOString() }));
+    await screen.open(only()); // a reload, 4 s after the serve
+    await screen.tick(2_500);
+    await screen.press(say('voice.prep.ready'));
+    await screen.tick(1 * SEC);
+    mic.recorder().piece('one');
+    await screen.press(say('voice.stop'));
+    await screen.tick(3 * SEC);
+    expect(screen.events('answer.voice')).toMatchObject([{ prepUsedMs: 6_500 }]);
+  });
+
+  it('the question counts on the edge’s clock from the first moment', async () => {
+    const servedAt = new Date(Date.now() + 40 * SEC).toISOString();
+    screen.items.set(1, voiceItem(1, { servedAt }));
+    screen.aheadMs = 40 * SEC;
+    await screen.open(only(), { offsetMs: 40 * SEC });
+    expect(clock()).toBe('Get ready: 0:30');
+    await screen.tick(5 * SEC);
+    expect(clock()).toBe('Get ready: 0:25');
+  });
+
+  it('the end of the section ends the recording, also when it comes before the recorder’s own limit', async () => {
+    const deadlineAt = new Date(Date.now() + 30 * SEC).toISOString();
+    const later = mcqSection({ position: 2, state: 'not_entered' });
+    await screen.open(only({ sections: [voiceSection({ position: 1, deadlineAt }), later] }));
+    await screen.press(say('voice.prep.ready'));
+    mic.recorder().piece('one');
+    screen.aheadMs = 12 * SEC; // the next ack tells that this page's clock is late
+    screen.next = viewV3At(Date.now(), {
+      streamId: STREAM_ID_2,
+      sections: [voiceSection({ position: 1, state: 'closed' }), { ...later, state: 'open' }],
+      voice: [attempt('recorded')],
+    });
+    await screen.tick(17 * SEC);
+    expect(micIsOff()).toBe(false);
+    await screen.tick(2 * SEC);
+    expect(micIsOff()).toBe(true);
+    expect(screen.events('answer.voice')).toMatchObject([{ endedBy: 'deadline' }]);
+  });
+});
+
+describe('a question that is locked', () => {
+  /** The time is up, and nothing gets through: the answers stay locked. */
+  const lockedAt = async (seconds: number) => {
+    screen.up = false;
+    await screen.tick(seconds * SEC);
+    expect(says(test('test.timeUp'))).toBe(true);
+  };
+
+  it('starts no recording by itself any more', async () => {
+    await screen.open(only({ durationMs: 10 * SEC }));
+    await lockedAt(11);
+    await screen.tick(40 * SEC);
+    expect(mic.getUserMedia).not.toHaveBeenCalled();
+    expect(screen.button(say('voice.prep.ready'))?.disabled).toBe(true);
+  });
+
+  it('offers no retake', async () => {
+    const voice = [attempt('incomplete', { retakeOffered: true })];
+    await screen.open(only({ durationMs: 10 * SEC, served: [1], voice }));
+    expect(screen.button(say('voice.retake.button'))).toBeDefined();
+    await lockedAt(11);
+    expect(screen.button(say('voice.retake.button'))).toBeUndefined();
+  });
+});
+
+it('leaving the page is warned of while an answer is being recorded, and only then', async () => {
+  const warned = () => {
+    const event = new Event('beforeunload', { cancelable: true });
+    globalThis.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  await screen.open(only());
+  expect(warned()).toBe(false);
+  await screen.press(say('voice.prep.ready'));
+  expect(warned()).toBe(true);
+  mic.recorder().piece('one');
+  await screen.press(say('voice.stop'));
+  await screen.tick(1 * SEC);
+  expect(warned()).toBe(false);
+});
+
 describe('leaving a question while it is being recorded (§4.4)', () => {
   it('asks first; "Keep recording" changes nothing', async () => {
     await recording();
@@ -230,6 +317,68 @@ describe('an outage (A-6, B-17 d, W1-13)', () => {
     expect(mic.getUserMedia).toHaveBeenCalledTimes(1);
   });
 
+  it('an outage that retires the stream in the middle of a recording: its end is waited for, and carried with the rest', async () => {
+    await recording();
+    screen.retired = STREAM_ID;
+    screen.next = only({ streamId: STREAM_ID_2, served: [1], voice: [attempt('recorded')] });
+    await screen.tick(12 * SEC);
+    expect(micIsOff()).toBe(true);
+    expect(screen.carried.map((e) => e.kind)).toContain('answer.voice');
+    expect(screen.events('answer.voice')).toMatchObject([{ endedBy: 'pause' }]);
+    expect(screen.lost).toEqual([]);
+  });
+
+  describe('the acks of a carry', () => {
+    const heartbeat = { seq: 1, t: 1, kind: 'heartbeat' } as const;
+    /** Recovery that carries one batch of the stream `from`, and finds the session on hold. */
+    const carrying = async (from: string, events: ClientEventV3[]) => {
+      await screen.open(only({ served: [1], voice: [attempt('open')] }), {
+        async recover({ api, sessionToken }) {
+          await api.events(sessionToken, {
+            ...{ streamId: STREAM_ID_2, origin: { streamId: from } },
+            events,
+          });
+          return { kind: 'suspended', view: suspendedViewAt(Date.now()), refused: 0 };
+        },
+      });
+      screen.takes.told.length = 0;
+      screen.retired = STREAM_ID;
+      screen.voice = [attempt('recorded')];
+      screen.refuses = ['answer.voice'];
+      await screen.tick(3 * SEC);
+    };
+    const manifest: ClientEventV3 = {
+      ...{ seq: 1, t: 1, kind: 'answer.voice', item: 1, attempt: 1, n: nonceOf(1) },
+      ...{ mime: 'audio/mp4', bytes: 1, chunkSha256: ['c'.repeat(64)], durationMs: 1_000 },
+      ...{ endedBy: 'pause', prepUsedMs: 0, ttfsMs: null, onsetMethod: 'energy-v1' },
+    };
+
+    it('of this page’s own stream: what they say of the recordings counts', async () => {
+      await carrying(STREAM_ID, [heartbeat]);
+      expect(screen.takes.told).toContain('known recorded');
+      expect(screen.takes.told).not.toContain('refused 1/1');
+    });
+    it('a manifest of this page that is refused there is told', async () => {
+      await carrying(STREAM_ID, [manifest]);
+      expect(screen.takes.told).toContain('refused 1/1');
+    });
+    it('of another page’s stream: they say nothing about this page’s recordings', async () => {
+      await carrying(STREAM_ID_3, [manifest]);
+      expect(screen.takes.told).toEqual([]);
+    });
+    it('a start that the edge never took is told to the recordings (SEC-3)', async () => {
+      await screen.open(only({ served: [1], voice: [attempt('open')] }), {
+        async recover({ onRefusedStart }) {
+          onRefusedStart?.(1, 1);
+          return { kind: 'suspended', view: suspendedViewAt(Date.now()), refused: 0 };
+        },
+      });
+      screen.retired = STREAM_ID;
+      await screen.tick(3 * SEC);
+      expect(screen.takes.told).toContain('not begun 1/1');
+    });
+  });
+
   it('a pause that is due, though its timer is late: "I’m ready" opens no microphone', async () => {
     await screen.open(only());
     await screen.tick(3 * SEC);
@@ -306,6 +455,24 @@ describe('the end of the session for this page (B-20, B-22)', () => {
     expect(screen.calls.some((call) => call.startsWith('retake'))).toBe(false);
   });
 
+  it('the screen goes while a recording hands over its end: no event comes after it', async () => {
+    const device = fakeDevice();
+    const buffers = createSessionBuffers(device.openBuffer, {
+      bufferKey: async () => refusal('network', 0),
+    } as unknown as Parameters<typeof createSessionBuffers>[1]);
+    await screen.open(only(), { buffers });
+    await screen.press(say('voice.prep.ready'));
+    await screen.tick(3 * SEC);
+    mic.recorder().piece('one');
+    await screen.press(say('voice.stop'));
+    const before = kinds();
+    await screen.close();
+    await screen.tick(10 * SEC);
+    expect(screen.takes.told).toContain('finish 1/1 stop');
+    expect(kinds()).toEqual(before);
+    expect(device.events(only().sessionId).map((e) => e.kind)).not.toContain('answer.voice');
+  });
+
   it('without a proof no microphone is asked for: the question says how to go on', async () => {
     await screen.open(only(), { consent: null });
     await screen.press(say('voice.prep.ready'));
@@ -370,6 +537,74 @@ describe('the retake (B-17, W1-19)', () => {
     expect(clock()).toContain('Get ready');
   });
 
+  const second = () => voiceItem(1, { attempt: 2, servedAt: new Date().toISOString() });
+
+  it('its answer is lost on the way: the offer stays although the edge has ended it, and works again (SPEC-1)', async () => {
+    screen.voice = [attempt('incomplete', { retakeOffered: true })];
+    await offered();
+    screen.retake = second();
+    screen.losesRetake = true;
+    await screen.press(say('voice.retake.button'));
+    expect(says(say('voice.retake.offline'))).toBe(true);
+    await screen.tick(12 * SEC);
+    expect(screen.voice).toMatchObject([{ retakeOffered: false }]);
+    expect(says(say('voice.retake.offline'))).toBe(true);
+    await screen.press(say('voice.retake.button'));
+    expect(clock()).toContain('Get ready');
+    expect(screen.calls.filter((call) => call.startsWith('retake'))).toHaveLength(2);
+  });
+
+  it('an ack that ends the offer while its question is on the way does not take it off the screen', async () => {
+    await offered();
+    screen.retake = second();
+    let arrive: () => void = () => undefined;
+    screen.retakeWaits = new Promise((resolve) => (arrive = resolve));
+    await screen.press(say('voice.retake.button'));
+    screen.voice = [attempt('incomplete')];
+    await screen.tick(12 * SEC);
+    expect(says(say('voice.retake.asking'))).toBe(true);
+    arrive();
+    await screen.tick();
+    expect(clock()).toContain('Get ready');
+  });
+
+  describe('while the end of the first recording waits to be sent (SPEC-8, W1-20)', () => {
+    const waiting = async () => {
+      await recording();
+      screen.voice = [attempt('open', { retakeOffered: true })];
+      await screen.tick(12 * SEC);
+      await screen.press(say('voice.stop'));
+      await screen.tick(HANDS_OVER_MS);
+      expect(screen.events('answer.voice')).toEqual([]);
+      screen.retake = second();
+    };
+
+    it('it goes first, then the question is asked for', async () => {
+      await waiting();
+      let had: number | null = null;
+      screen.retakeWaits = {
+        then(resolve: () => void) {
+          had = screen.events('answer.voice').length;
+          resolve();
+        },
+      } as unknown as Promise<void>;
+      await screen.press(say('voice.retake.button'));
+      await screen.tick(1 * SEC);
+      expect(had).toBe(1);
+      expect(clock()).toContain('Get ready');
+    });
+
+    it('offline it cannot: the question is not asked for, and the button stays', async () => {
+      await waiting();
+      screen.up = false;
+      await screen.press(say('voice.retake.button'));
+      await screen.tick(1 * SEC);
+      expect(screen.calls.some((call) => call.startsWith('retake'))).toBe(false);
+      expect(says(say('voice.retake.offline'))).toBe(true);
+      expect(screen.button(say('voice.retake.button'))?.disabled).toBe(false);
+    });
+  });
+
   it('a section that closed meanwhile moves the test on', async () => {
     await offered();
     screen.retake = refusal('section_closed', 410);
@@ -408,6 +643,8 @@ describe('without a voice (B-8, W0-19)', () => {
   it.each([
     ['mic_unavailable', undefined],
     ['accommodation', { ...NO_FLAGS, applied: true, micMonitoringOff: true }],
+    // Another accommodation is no reason not to speak.
+    ['mic_unavailable', { ...NO_FLAGS, applied: true, cameraOff: true }],
   ] as const)(
     'the question is left without an answer (%s), and no recording starts',
     async (reason, flags) => {

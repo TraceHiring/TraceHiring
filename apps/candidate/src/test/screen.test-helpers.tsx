@@ -77,6 +77,8 @@ export const createScreen = () => {
     retake: undefined as AnyItem | ApiFailure | undefined,
     /** The edge serves the next retake, and its answer is lost on the way. */
     losesRetake: false,
+    /** The answer to a retake waits for this. */
+    retakeWaits: null as Promise<void> | null,
     /** What was carried from an older stream, a part of `sent`. */
     carried: [] as ClientEventV3[],
     /** How far the edge's clock is ahead of this page's, as every ack says. */
@@ -115,8 +117,9 @@ export const createScreen = () => {
               value: { view: { ...screen.next, serverNow: new Date().toISOString() } },
             } as const),
       ),
-    item: async (_token, position, _afterSeq, retake) =>
-      line(retake === true ? `retake ${position}` : `item ${position}`, () => {
+    async item(_token, position, _afterSeq, retake) {
+      if (retake === true) await screen.retakeWaits;
+      return line(retake === true ? `retake ${position}` : `item ${position}`, () => {
         const answer = retake === true ? screen.retake : screen.items.get(position);
         if (answer !== undefined && 'ok' in answer) return answer;
         if (retake === true && answer !== undefined && 'attempt' in answer) {
@@ -138,7 +141,8 @@ export const createScreen = () => {
               ? writtenItemV2(position, meta.sectionId)
               : voiceItem(position, { servedAt: new Date().toISOString() });
         return { ok: true, value: answer ?? standard } as const;
-      }),
+      });
+    },
     events: async (_token, batch) =>
       line('events', () => {
         const { events, streamId, origin } = EventBatchReqV3.parse(batch);

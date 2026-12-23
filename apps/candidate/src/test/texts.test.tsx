@@ -90,7 +90,7 @@ it('the question and its options carry the language they are written in', async 
 
 it('extra time stands beside the time that is left; without any, nothing does (B-12)', async () => {
   await screen.open({ ...viewAt(Date.now()), extraTimeSeconds: 480 });
-  expect(screen.c.textContent).toContain('Includes 8 minutes of extra time.');
+  expect(screen.c.textContent).toContain('Your test time includes 8 minutes of extra time.');
   await screen.close();
   await screen.open({ ...viewAt(Date.now()), extraTimeSeconds: 0 });
   expect(screen.c.textContent).not.toContain('extra time');

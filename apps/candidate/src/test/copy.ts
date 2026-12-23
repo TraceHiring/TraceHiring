@@ -25,8 +25,8 @@ export const testCopy = defineCopy({
   'test.chars': { en: '{n} of {max} characters', hi: '{max} में से {n} अक्षर', review: 'pending' },
   'test.timeLeft': { en: 'Time left', hi: 'बचा हुआ समय', review: 'pending' },
   'test.extraTime': {
-    en: 'Includes {time} of extra time.',
-    hi: 'इसमें {time} का अतिरिक्त समय शामिल है।',
+    en: 'Your test time includes {time} of extra time.',
+    hi: 'आपके टेस्ट के समय में {time} का अतिरिक्त समय शामिल है।',
     review: 'pending',
   },
   'test.announce.tenMinutes': { en: '10 minutes left', hi: '10 मिनट बचे हैं', review: 'pending' },

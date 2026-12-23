@@ -84,6 +84,20 @@ describe('the reminder', () => {
     expect(told()).toEqual(['nudge.shown 1', 'nudge.corrected 1', 'nudge.shown 2']);
   });
 
+  it('one reminder is answered once, however often the browser tells of full screen', async () => {
+    await screen.open(view(3));
+    await exit(); // there is no fourth reminder
+    await fullscreen(true);
+    await screen.close();
+    screen = createScreen();
+    await screen.open(view(0));
+    await fullscreen(false);
+    await fullscreen(true);
+    await fullscreen(true);
+    await screen.tick(2_000);
+    expect(told()).toEqual(['nudge.shown 1', 'nudge.corrected 1']);
+  });
+
   it('is shown three times at most, also offline (E23, E24)', async () => {
     await screen.open(view(0));
     screen.up = false;

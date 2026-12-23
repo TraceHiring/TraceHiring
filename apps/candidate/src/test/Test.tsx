@@ -446,6 +446,7 @@ export function Test({
         memory: stream === null ? [] : [tailOf(stream)],
         mayRun,
         onLost: (count) => addLost(sessionToken, count),
+        onRefusedStart: spoken.startRefused,
       });
     };
     let out = await again(attached);
@@ -780,10 +781,22 @@ export function Test({
     loadItem(current);
   }, [current, items, itemAttempt, moving, halt, layout, served, v2]);
 
-  /** The candidate asked for the one retake: another question takes the place of this one (B-17, B-18). */
+  /**
+   * The candidate asked for the one retake: another question takes the place of this one (B-17, B-18). Taking it closes a first
+   * recording whose end the edge does not have (W1-20), so that goes before it.
+   */
   const askRetake = async (position: number) => {
     if (halted()) return;
     spoken.setRetake(position, 'asking');
+    const outbox = outboxRef.current;
+    const waits = outbox
+      ?.tail()
+      .events.some((e) => e.kind === 'answer.voice' && e.item === position);
+    if (waits === true && !(await outbox?.flush())) {
+      if (alive.current && !done.current) spoken.setRetake(position, 'offline');
+      return;
+    }
+    if (!alive.current || done.current) return;
     const res = await fetchItem(position, true);
     if (!alive.current || done.current) return;
     if (res?.ok === true) {
