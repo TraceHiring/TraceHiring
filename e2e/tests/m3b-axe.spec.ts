@@ -68,7 +68,7 @@ test('every screen from the link to the receipt has no WCAG 2.2 AA finding', asy
   await expect(page.getByRole('heading', { level: 2, name: 'Submit your test?' })).toBeVisible();
   await scan('submit question');
   await ui.button('Yes, submit now').click();
-  await expect(ui.heading('Test submitted')).toBeVisible();
+  await expect(ui.heading('Your test is submitted')).toBeVisible();
   await scan('receipt');
 
   const minor = await run.invite(`axe-minor-${RUN}`);

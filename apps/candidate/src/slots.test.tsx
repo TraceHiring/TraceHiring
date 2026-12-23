@@ -36,6 +36,7 @@ import type { PracticeProps } from './practice/Practice';
 import { SESSION_DEPS } from './session-deps';
 import { fakeDeps, fakeDevice } from './session-fakes.test-helpers';
 import { saveSession } from './session-store';
+import { statusCopy } from './status/copy';
 import type { TestProps } from './test/Test';
 
 let check: DeviceCheckProps | null = null;
@@ -198,7 +199,7 @@ describe('the recordings at the receipt (B-20, B-21, D7-SEC-2)', () => {
       );
       await click(await waitForButton(c, COPY.rules.start));
     }
-    await waitFor(() => h1Text(c) === COPY.submitted.title, 'the receipt');
+    await waitFor(() => h1Text(c) === statusCopy['receipt.title'].en, 'the receipt');
     await settleDown();
     expect(device.log.filter((l) => l.startsWith('voice:delete'))).toEqual(deleted);
     // What can still arrive is on its way.
@@ -209,7 +210,7 @@ describe('the recordings at the receipt (B-20, B-21, D7-SEC-2)', () => {
     device.failDelete = true;
     saveSession({ sessionToken: SESSION_TOKEN, streamId: 'x', view: viewV3At(Date.now()) });
     const c = await open(null, undefined, attach({}), 'start');
-    await waitFor(() => h1Text(c) === COPY.submitted.title, 'the receipt');
+    await waitFor(() => h1Text(c) === statusCopy['receipt.title'].en, 'the receipt');
     device.failDelete = false;
   });
 });

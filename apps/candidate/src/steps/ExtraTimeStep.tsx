@@ -1,13 +1,14 @@
-// An extra-time request that the employer has not answered (specs/m3b-candidate-experience.md B-11, E15): a first version that stream
-// D6 completes. Silence never approves; the automatic amount is always there to take.
+// An extra-time request that the employer has not answered (specs/m3b-candidate-experience.md B-11, E14, E15). Silence never approves
+// (F-M3b-2), so the screen says what an unanswered request brings; the automatic amount is always there to take.
 import type { CandidateSchedule, ExtraTimeState } from '@trace/shared/contracts/candidate';
 import { useState } from 'react';
-import { useCopy, useProblemText } from '../i18n/language';
+import { useCopy, useLanguage, useProblemText } from '../i18n/language';
 import { lobbyCopy } from '../lobby/copy';
 import type { Problem } from '../refusal';
 import { ManageEntry } from '../schedule/ScheduleStep';
-import { istTime } from '../schedule/time';
+import { istTime, startWindowText } from '../schedule/time';
 import { ErrorSummary, StepHeading, ui } from '../ui';
+import { useBusy } from './busy';
 
 interface Props {
   extraTime: ExtraTimeState;
@@ -22,28 +23,45 @@ interface Props {
   onManage: (() => void) | null;
 }
 
-export function ExtraTimeStep({ extraTime, automaticPct, endsAt, onStartNow, onManage }: Props) {
+export function ExtraTimeStep({
+  extraTime,
+  automaticPct,
+  endsAt,
+  schedule,
+  onStartNow,
+  onManage,
+}: Props) {
   const t = useCopy(lobbyCopy);
+  const { language } = useLanguage();
   const problemText = useProblemText();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [busy, run] = useBusy();
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const startWindow = schedule === undefined ? null : startWindowText(schedule, language);
   const due = extraTime.decisionDueAt;
   const endsFirst = endsAt !== undefined && due !== null && Date.parse(endsAt) < Date.parse(due);
-  const startNow = async () => {
-    setBusy(true);
-    setError(null);
-    const problem = await onStartNow();
-    setBusy(false);
-    if (problem !== null) setError(problemText(problem));
-  };
+  const startNow = () =>
+    run(async () => {
+      setProblem(null);
+      setProblem(await onStartNow());
+    });
   return (
     <section>
       <StepHeading>{t('extra.title')}</StepHeading>
-      <ErrorSummary message={error} />
+      <ErrorSummary message={problem === null ? null : problemText(problem)} />
+      <p className={ui.text}>{t('extra.asked', { pct: extraTime.requestedPct })}</p>
       <p className={ui.text}>{t('extra.waiting')}</p>
+      {due === null ? null : (
+        <p className={ui.text}>
+          {automaticPct > 0
+            ? t('extra.due', { when: istTime(due, language), pct: automaticPct })
+            : t('extra.dueNone', { when: istTime(due, language) })}
+        </p>
+      )}
       {endsFirst ? (
-        <p className={ui.text}>{t('extra.linkEndsFirst', { when: istTime(endsAt) })}</p>
+        <p className={ui.text}>{t('extra.linkEndsFirst', { when: istTime(endsAt, language) })}</p>
       ) : null}
+      {startWindow === null ? null : <p className={ui.text}>{startWindow}</p>}
+      {onManage === null ? null : <p className={ui.text}>{t('extra.move')}</p>}
       <div className={ui.actions}>
         <button type="button" className={ui.button} onClick={() => void startNow()} disabled={busy}>
           {automaticPct > 0

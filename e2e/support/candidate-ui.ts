@@ -377,13 +377,13 @@ export class CandidateUi {
     await this.button('Continue').click();
   }
 
-  /** "I am 18 or older": returns the notice the edge sent, after checking the screen shows exactly that text. */
+  /** "Yes, 18 or older": returns the notice the edge sent, after checking the screen shows exactly that text. */
   async declareAdult(): Promise<Notice> {
     const noticeResponse = this.page.waitForResponse(
       (r) => new URL(r.url()).pathname === '/v1/lobby/notice' && r.request().method() === 'GET',
     );
-    await this.button('I am 18 or older').click();
-    await expect(this.heading('What we record and why')).toBeVisible();
+    await this.button('Yes').click();
+    await expect(this.heading('Before you start: exactly what is recorded')).toBeVisible();
     const res = await noticeResponse;
     expect(res.status()).toBe(200);
     const notice = (await res.json()) as Notice;
@@ -394,10 +394,12 @@ export class CandidateUi {
     return notice;
   }
 
-  /** "I am under 18": the neutral blocked screen. */
+  /** "No", confirmed once (F-M3b-11): the neutral blocked screen. */
   async declareMinor(): Promise<void> {
-    await this.button('I am under 18').click();
-    await expect(this.heading('You cannot take this test')).toBeVisible();
+    await this.button('No').click();
+    await expect(this.heading('You said you are under 18. Is that correct?')).toBeVisible();
+    await this.button('Yes').click();
+    await expect(this.heading('You can’t take this test')).toBeVisible();
   }
 
   /** Agrees to the notice; the consent request names it; no camera call before its response. */
@@ -407,7 +409,7 @@ export class CandidateUi {
     const consentRequest = this.page.waitForRequest(
       (r) => new URL(r.url()).pathname === '/v1/lobby/consent' && r.method() === 'POST',
     );
-    await this.page.getByLabel('I have read this notice and I agree').check();
+    await this.page.getByLabel('I have read this notice and agree').check();
     await this.button('Agree and continue').click();
     const sent = (await consentRequest).postDataJSON() as Record<string, unknown>;
     expect(sent).toEqual({
@@ -555,7 +557,7 @@ export class CandidateUi {
       this.page.getByRole('heading', { level: 2, name: 'Submit your test?' }),
     ).toBeVisible();
     await this.button('Yes, submit now').click();
-    await expect(this.heading('Test submitted')).toBeVisible();
+    await expect(this.heading('Your test is submitted')).toBeVisible();
     const receipt = this.page.getByTestId('receipt-ref');
     await expect(receipt).toBeVisible();
     const ref = (await receipt.textContent()) ?? '';

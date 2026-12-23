@@ -37,6 +37,7 @@ import {
 } from '../fixtures.test-helpers';
 import { fakeDeps, fakeDevice, type FakeDevice } from '../session-fakes.test-helpers';
 import { saveSession, SESSION_KEY } from '../session-store';
+import { statusCopy } from '../status/copy';
 
 const ORIGIN = 'https://trace-edge-staging.example-sub.workers.dev';
 const T0 = Date.parse('2026-10-19T10:00:00.000Z');
@@ -204,7 +205,7 @@ describe('the "on hold" screen', { timeout: 20_000 }, () => {
     for (const says of [true, false]) {
       const { container } = await run(boot());
       await login(container);
-      await waitFor(() => h1Text(container) === COPY.submitted.title, 'the receipt');
+      await waitFor(() => h1Text(container) === statusCopy['receipt.title'].en, 'the receipt');
       expect(container.textContent?.includes(COPY.unsaved)).toBe(says);
       expect(device.stores.has(SESSION_ID)).toBe(false);
       expect(device.log.at(-1)).toBe('wipe');
@@ -225,7 +226,7 @@ describe('the "on hold" screen', { timeout: 20_000 }, () => {
     };
     const { container } = await run(boot());
     await login(container);
-    await waitFor(() => h1Text(container) === COPY.submitted.title, 'the receipt');
+    await waitFor(() => h1Text(container) === statusCopy['receipt.title'].en, 'the receipt');
     expect(container.textContent).toContain(COPY.unsaved);
     expect(device.stores.has(SESSION_ID)).toBe(false);
   });

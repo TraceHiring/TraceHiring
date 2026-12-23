@@ -839,7 +839,7 @@ describe(
       );
       await typeInto(input, '123456');
       await click(await waitForButton(container, COPY.otp.verify));
-      await click(await waitForButton(container, COPY.age.adult));
+      await click(await waitForButton(container, lobbyCopy['age.yes'].en));
       const notice = await waitFor(
         () => container.querySelector('[data-testid="notice-text"]'),
         'notice',
@@ -881,7 +881,7 @@ describe(
       // The consent call is in flight: no photo step, no camera.
       await settle(50);
       expect(edge.paths()).toContain('POST /v1/lobby/consent');
-      expect(h1Text(container)).toBe(COPY.consent.title);
+      expect(h1Text(container)).toBe(lobbyCopy['consent.title'].en);
       expect(camera.getUserMedia).not.toHaveBeenCalled();
       const consentAnsweredAt = nextOrder();
       held.resolve(json(200, { ok: true }));
@@ -1140,8 +1140,9 @@ describe(
       );
       await typeInto(input, '123456');
       await click(await waitForButton(container, COPY.otp.verify));
-      await click(await waitForButton(container, COPY.age.minor));
-      await waitFor(() => h1Text(container) === COPY.blocked.title, 'blocked');
+      await click(await waitForButton(container, lobbyCopy['age.no'].en));
+      await click(await waitForButton(container, lobbyCopy['age.yes'].en));
+      await waitFor(() => h1Text(container) === lobbyCopy['age.blocked.title'].en, 'blocked');
       await settle(50);
       expect(edge.calls.find((c) => c.path === '/v1/lobby/age')?.body).toEqual({ adult: false });
       expect(edge.paths().filter((p) => /notice|consent|photo|session/.test(p))).toEqual([]);
@@ -1153,7 +1154,7 @@ describe(
       await click(buttons()[0] as HTMLElement);
       await waitFor(() => h1Text(container) === practiceCopy['practice.title'].en, 'practice');
       await click(await waitForButton(container, commonCopy['common.back'].en));
-      expect(h1Text(container)).toBe(COPY.blocked.title);
+      expect(h1Text(container)).toBe(lobbyCopy['age.blocked.title'].en);
       expect(edge.calls).toHaveLength(sent);
       expect(camera.getUserMedia).not.toHaveBeenCalled();
     });

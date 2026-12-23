@@ -34,6 +34,7 @@ import {
 } from './fixtures.test-helpers';
 import { fakeDeps, fakeDevice, type FakeDevice } from './session-fakes.test-helpers';
 import { saveSession, SESSION_KEY } from './session-store';
+import { statusCopy } from './status/copy';
 
 const ORIGIN = 'https://trace-edge-staging.example-sub.workers.dev';
 const TITLE = 'Synthetic aptitude test';
@@ -287,11 +288,11 @@ describe(
       await click(await waitForButton(third, COPY.test.submit));
       expect(stored().lost).toBe(2); // asked, not confirmed
       await click(await waitForButton(third, COPY.test.confirm));
-      await waitFor(() => h1Text(third) === COPY.submitted.title, 'receipt', 6_000);
+      await waitFor(() => h1Text(third) === statusCopy['receipt.title'].en, 'receipt', 6_000);
       expect(third.textContent).not.toContain(COPY.unsaved);
       expect(stored().lost).toBeUndefined();
       const receipt = await next();
-      await waitFor(() => h1Text(receipt) === COPY.submitted.title, 'receipt');
+      await waitFor(() => h1Text(receipt) === statusCopy['receipt.title'].en, 'receipt');
       expect(receipt.textContent).not.toContain(COPY.unsaved);
     });
 
@@ -305,7 +306,7 @@ describe(
       await edge.api.submit(SESSION_TOKEN, { streamId, finalSeq: 0 }); // by the end of the time
       for (let k = 0; k < 2; k += 1) {
         const c = await next();
-        await waitFor(() => h1Text(c) === COPY.submitted.title, 'receipt');
+        await waitFor(() => h1Text(c) === statusCopy['receipt.title'].en, 'receipt');
         expect(c.textContent).toContain(COPY.unsaved);
       }
     });
@@ -365,7 +366,7 @@ describe('the end of a store', { timeout: 20_000 }, () => {
     await inTest(container);
     await click(await waitForButton(container, COPY.test.submit));
     await click(await waitForButton(container, COPY.test.confirm));
-    await waitFor(() => h1Text(container) === COPY.submitted.title, 'receipt', 6_000);
+    await waitFor(() => h1Text(container) === statusCopy['receipt.title'].en, 'receipt', 6_000);
     expect(device.stores.has(SESSION_ID)).toBe(false);
     expect(device.log.at(-1)).toBe('wipe');
   });
@@ -389,7 +390,7 @@ describe('the end of a store', { timeout: 20_000 }, () => {
         />,
       );
       const { container } = app;
-      await waitFor(() => h1Text(container) === COPY.submitted.title, 'receipt');
+      await waitFor(() => h1Text(container) === statusCopy['receipt.title'].en, 'receipt');
       expect(container.textContent?.includes(COPY.unsaved)).toBe(refused > 0);
       await app.unmount();
     }
@@ -400,7 +401,7 @@ describe('the end of a store', { timeout: 20_000 }, () => {
     const [stream] = [...edge.streams.keys()];
     await edge.api.submit(SESSION_TOKEN, { streamId: stream ?? '', finalSeq: 0 });
     const { container } = await run(reload());
-    await waitFor(() => h1Text(container) === COPY.submitted.title, 'receipt');
+    await waitFor(() => h1Text(container) === statusCopy['receipt.title'].en, 'receipt');
     expect(device.stores.has(SESSION_ID)).toBe(false);
   });
 

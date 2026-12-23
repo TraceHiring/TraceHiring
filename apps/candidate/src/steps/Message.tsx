@@ -1,31 +1,25 @@
 // Steps that only show a message: resolving, unavailable, blocked (neutral copy, rule 9) and error.
 import { useEffect, useState } from 'react';
-import { COPY } from '../copy';
 import type { ErrorWhy, UnavailableWhy } from '../flow';
+import { commonCopy } from '../i18n/common';
+import { useCopy, useProblemText } from '../i18n/language';
+import { lobbyCopy } from '../lobby/copy';
 import { StepHeading, ui } from '../ui';
 import { PracticeButton } from './PracticeButton';
 import { StatusButton } from './StatusButton';
 
 /** `restoring` (M3a W2-8): what an earlier page kept on this device is being sent first. */
 export function ResolvingStep({ restoring = false }: { restoring?: boolean }) {
+  const t = useCopy(lobbyCopy);
   return (
     <section aria-busy="true">
-      <StepHeading>{COPY.resolving.title}</StepHeading>
+      <StepHeading>{t('resolving.title')}</StepHeading>
       <p className={ui.text} role="status">
-        {restoring ? COPY.resolving.restoring : COPY.resolving.body}
+        {t(restoring ? 'resolving.restoring' : 'resolving.body')}
       </p>
     </section>
   );
 }
-
-const UNAVAILABLE: Record<UnavailableWhy, string> = {
-  no_link: COPY.unavailable.noLink,
-  invalid: COPY.unavailable.invalid,
-  expired: COPY.unavailable.expired,
-  revoked: COPY.unavailable.revoked,
-  closed: COPY.unavailable.closed,
-  config: COPY.unavailable.config,
-};
 
 /** `onStatus`: a link that is over still leads to the status page and to a withdrawal (W0-27); null where it cannot. */
 export function UnavailableStep({
@@ -35,10 +29,11 @@ export function UnavailableStep({
   why: UnavailableWhy;
   onStatus: (() => void) | null;
 }) {
+  const t = useCopy(lobbyCopy);
   return (
     <section>
-      <StepHeading>{COPY.unavailable.title}</StepHeading>
-      <p className={ui.text}>{UNAVAILABLE[why]}</p>
+      <StepHeading>{t('unavailable.title')}</StepHeading>
+      <p className={ui.text}>{t(`unavailable.${why}`)}</p>
       {onStatus === null ? null : <StatusButton onStatus={onStatus} />}
     </section>
   );
@@ -46,24 +41,17 @@ export function UnavailableStep({
 
 /** Under 18 (rule 9): a neutral message, no consent, no camera. Only the practice test stays open (Q37). */
 export function BlockedStep({ onPractice }: { onPractice(): void }) {
+  const t = useCopy(lobbyCopy);
   return (
     <section>
-      <StepHeading>{COPY.blocked.title}</StepHeading>
-      <p className={ui.text}>{COPY.blocked.body}</p>
+      <StepHeading>{t('age.blocked.title')}</StepHeading>
+      <p className={ui.text}>{t('age.blocked.body')}</p>
       <div className={ui.actions}>
         <PracticeButton onPractice={onPractice} />
       </div>
     </section>
   );
 }
-
-const ERRORS: Record<Exclude<ErrorWhy, 'rate_limited'>, string> = {
-  superseded: COPY.error.superseded,
-  invalid: COPY.error.invalid,
-  network: COPY.error.network,
-  step: COPY.error.step,
-  generic: COPY.error.generic,
-};
 
 /**
  * An error, with "Try again" when the step can be retried. With `waitSeconds` (a 429 from the edge), the wait copy is
@@ -78,6 +66,9 @@ export function ErrorStep({
   onRetry: (() => void) | null;
   waitSeconds?: number | undefined;
 }) {
+  const t = useCopy(lobbyCopy);
+  const common = useCopy(commonCopy);
+  const problemText = useProblemText();
   // Each refusal mounts a new ErrorStep (the step passes through `resolving`), so the initial state starts the wait.
   const [waiting, setWaiting] = useState(waitSeconds !== undefined);
   useEffect(() => {
@@ -85,17 +76,27 @@ export function ErrorStep({
     const timer = setTimeout(() => setWaiting(false), waitSeconds * 1000);
     return () => clearTimeout(timer);
   }, [waitSeconds]);
-  const message = why === 'rate_limited' ? COPY.rules.wait(waitSeconds) : ERRORS[why];
+  const message = (() => {
+    switch (why) {
+      case 'rate_limited':
+        return problemText({ why: 'wait', seconds: waitSeconds });
+      case 'network':
+      case 'generic':
+        return problemText({ why });
+      default:
+        return t(`error.${why}`);
+    }
+  })();
   return (
     <section>
-      <StepHeading>{COPY.error.title}</StepHeading>
+      <StepHeading>{t('error.title')}</StepHeading>
       <div role="alert">
         <p className={ui.text}>{message}</p>
       </div>
       {onRetry === null ? null : (
         <div className={ui.actions}>
           <button type="button" className={ui.button} onClick={onRetry} disabled={waiting}>
-            {COPY.error.retry}
+            {common('common.retry')}
           </button>
         </div>
       )}

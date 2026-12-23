@@ -473,7 +473,7 @@ describe('the consent', () => {
       { next: 'consent' },
     );
     await logIn(c);
-    await at(c, COPY.consent.title);
+    await at(c, lobbyCopy['consent.title'].en);
     await tick(c);
     await click(await waitForButton(c, COPY.consent.agree));
     await waitFor(() => c.textContent?.includes(lobbyCopy['consent.changed'].en), 'it says so');
@@ -512,7 +512,7 @@ describe('the answer to the start picks the screen (B-29)', () => {
       receipt: RECEIPT,
       settle: { sessionToken: SESSION_TOKEN, expiresAt: inAnHour(), bufferKey: BUFFER_KEY },
     });
-    await at(c, COPY.submitted.title);
+    await at(c, statusCopy['receipt.title'].en);
     expect(voiceLog()).toEqual([`voice:open:${SESSION_TOKEN}`]);
     // The grant is never stored: a reload comes back through the link and a code.
     expect(sessionStorage.getItem(SESSION_KEY)).toBeNull();
@@ -529,7 +529,7 @@ describe('the answer to the start picks the screen (B-29)', () => {
 
   it('a finished test without a grant opens no recording; what is left of them here goes (B-21)', async () => {
     const c = await resume({ state: 'submitted', sessionId: SESSION_ID, receipt: RECEIPT });
-    await at(c, COPY.submitted.title);
+    await at(c, statusCopy['receipt.title'].en);
     expect(voiceLog()).toEqual([`voice:delete:${SESSION_ID}`]);
   });
 
@@ -644,7 +644,7 @@ describe('a reload on the last screens', () => {
   });
 
   it.each([
-    ['the receipt', receipt, COPY.submitted.title],
+    ['the receipt', receipt, statusCopy['receipt.title'].en],
     ['on hold', onHold, COPY.suspended.title],
   ])(
     '%s: recordings go on being sent, the employer can be asked, and the link leads to the status page',

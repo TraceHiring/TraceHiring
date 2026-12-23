@@ -1,6 +1,7 @@
 // The session waits for the recruiter (specs/m3a-session-authority.md A-4, §7): what happened, that the answers are
 // kept, and what comes next. No score, outcome or judgement (rules 1, 2). The status page is the only way on (M3b B-29).
-import { COPY } from '../copy';
+import { useCopy } from '../i18n/language';
+import { statusCopy } from '../status/copy';
 import { StepHeading, ui } from '../ui';
 import { StatusButton } from './StatusButton';
 
@@ -12,11 +13,12 @@ export function SuspendedStep({
   unsaved?: boolean | undefined;
   onStatus: (() => void) | null;
 }) {
+  const t = useCopy(statusCopy);
   return (
     <section>
-      <StepHeading>{COPY.suspended.title}</StepHeading>
-      <p className={ui.text}>{COPY.suspended.body}</p>
-      {unsaved ? <p className={ui.text}>{COPY.unsaved}</p> : null}
+      <StepHeading>{t('hold.title')}</StepHeading>
+      <p className={ui.text}>{t('hold.body')}</p>
+      {unsaved ? <p className={ui.text}>{t('receipt.unsaved')}</p> : null}
       {onStatus === null ? null : <StatusButton onStatus={onStatus} />}
     </section>
   );

@@ -261,7 +261,7 @@ describe('a withdrawal (B-27)', () => {
   it('is offered from the consent on, and never before it (RE-SEC-3)', async () => {
     for (const [next, title, offered] of [
       ['age', COPY.age.title, false],
-      ['consent', COPY.consent.title, false],
+      ['consent', lobbyCopy['consent.title'].en, false],
       ['deviceCheck', DEVICE, true],
       ['start', COPY.rules.title, true],
     ] as const) {
@@ -340,7 +340,7 @@ describe('a withdrawal (B-27)', () => {
 
     it.each([
       ['on hold', () => test?.onSuspended(0), COPY.suspended.title],
-      ['the receipt', () => test?.onReceipt(RECEIPT, 0), COPY.submitted.title],
+      ['the receipt', () => test?.onReceipt(RECEIPT, 0), statusCopy['receipt.title'].en],
     ] as const)('the test ends under it (%s)', async (_name, end, title) => {
       const c = await inTest(away, LINK_TOKEN);
       await openDialog(c);
@@ -364,7 +364,7 @@ describe('a withdrawal (B-27)', () => {
       await openDialog(c);
       await send();
       await act(async () => test?.onReceipt(RECEIPT, 0));
-      await at(c, COPY.submitted.title);
+      await at(c, statusCopy['receipt.title'].en);
       expect(c.querySelector('[role="alert"]')?.textContent).toBe(
         `${NOTE} ${commonCopy['common.unconfirmed.byLink'].en}`,
       );
@@ -419,7 +419,7 @@ describe('a withdrawal (B-27)', () => {
       await at(c, 'the status page');
       await act(async () => page?.onWithdrawal(async () => ({ ok: true }) as never));
       await act(async () => page?.onBack?.());
-      await at(c, COPY.submitted.title);
+      await at(c, statusCopy['receipt.title'].en);
       expect(c.textContent).not.toContain(NOTE);
     });
   });
@@ -489,7 +489,7 @@ describe('a withdrawal (B-27)', () => {
     });
     await click(c.querySelector<HTMLInputElement>('input[type="checkbox"]') as HTMLElement);
     await click(await waitForButton(c, COPY.rules.start));
-    await at(c, COPY.submitted.title);
+    await at(c, statusCopy['receipt.title'].en);
     await help(c);
     const visit = async () => {
       await click(await waitForButton(c, statusCopy['status.entry'].en));
@@ -500,7 +500,7 @@ describe('a withdrawal (B-27)', () => {
     await act(async () => page?.onWithdraw());
     await waitFor(() => c.querySelector('[role="dialog"]'), 'the dialog');
     await act(async () => page?.onBack?.());
-    await at(c, COPY.submitted.title);
+    await at(c, statusCopy['receipt.title'].en);
     expect(buttonByText(c, 'close the panel')).toBeUndefined();
     await visit();
     expect(c.querySelector('[role="dialog"]')).toBeNull();
@@ -619,7 +619,7 @@ describe('a withdrawal (B-27)', () => {
     });
     await click(c.querySelector<HTMLInputElement>('input[type="checkbox"]') as HTMLElement);
     await click(await waitForButton(c, COPY.rules.start));
-    await at(c, COPY.submitted.title);
+    await at(c, statusCopy['receipt.title'].en);
     const { withdraw } = await help(c);
     if (withdraw?.from !== 'here') throw new Error('not offered');
     await act(async () => withdraw.open());
@@ -651,7 +651,7 @@ describe('a withdrawal (B-27)', () => {
       },
       { ...BOOT, linkToken: null },
     );
-    await at(c, COPY.submitted.title);
+    await at(c, statusCopy['receipt.title'].en);
     expect((await help(c)).withdraw).toEqual({ from: 'link' });
   });
 });

@@ -32,6 +32,7 @@ import { openMicrophone } from './media/permissions';
 import { fakeDeps } from './session-fakes.test-helpers';
 import { saveSession } from './session-store';
 import type { TestProps } from './test/Test';
+import { statusCopy } from './status/copy';
 
 let shown: TestProps[] = [];
 vi.mock('./test/Test', () => ({
@@ -117,7 +118,7 @@ describe('the proof of a running session', () => {
 
   it('is never made from a finished or a suspended session', async () => {
     const over = await reload(viewV3At(Date.now(), { receipt: RECEIPT }));
-    await waitFor(() => h1Text(over) === COPY.submitted.title, 'the receipt');
+    await waitFor(() => h1Text(over) === statusCopy['receipt.title'].en, 'the receipt');
     await app?.unmount();
     const held = await reload(suspendedViewV2At(Date.now()));
     await waitFor(() => h1Text(held) === COPY.suspended.title, 'on hold');

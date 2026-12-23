@@ -42,7 +42,7 @@ export const M3A_COPY = {
   pausedFor: /^Your time was paused for \d+ min$/,
   notRestored: 'Some of your latest changes could not be restored. Please check your answers.',
   onHold: 'Your test is on hold',
-  submitted: 'Test submitted',
+  submitted: 'Your test is submitted',
   superseded: 'This test is open in another window. Continue there, or close this window.',
 } as const;
 

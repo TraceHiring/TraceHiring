@@ -12,7 +12,6 @@ import type { Boot } from '../boot';
 import { COPY } from '../copy';
 import {
   buttonByText,
-  click,
   deferred,
   h1Text,
   mockFetch,
@@ -27,6 +26,7 @@ import { initialState, reducer, type Action, type FlowState } from '../flow';
 import { json, LINK_TOKEN, LOBBY_TOKEN, lobbyContext } from '../fixtures.test-helpers';
 import { statusCopy } from '../status/copy';
 import { driveResolve, openWindow, scheduled, SLOT_A_STARTS } from './fixtures.test-helpers';
+import { pressFocused as click } from '../steps/screens.test-helpers';
 import { istTime } from './time';
 
 const ORIGIN = 'https://trace-edge-staging.example-sub.workers.dev';

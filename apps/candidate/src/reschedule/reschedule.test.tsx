@@ -10,7 +10,6 @@ import type { Boot } from '../boot';
 import { COPY } from '../copy';
 import {
   buttonByText,
-  click,
   h1Text,
   mockFetch,
   mount,
@@ -22,6 +21,7 @@ import {
   type Route,
 } from '../dom.test-helpers';
 import { json, LINK_TOKEN, LOBBY_TOKEN } from '../fixtures.test-helpers';
+import { describedBy, pressFocused as click } from '../steps/screens.test-helpers';
 import {
   driveResolve,
   PORTAL_TOKEN,
@@ -139,6 +139,9 @@ describe('self-reschedule', () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
       COPY.manage.mustChoose,
     );
+    expect(describedBy(container, container.querySelector('fieldset'))).toContain(
+      COPY.manage.mustChoose,
+    );
     expect(edge.calls.filter((c) => c.path === '/v1/portal/reschedule')).toHaveLength(0);
 
     await click(radioFor(container, SLOT_B) as HTMLElement);
@@ -216,6 +219,7 @@ describe('self-reschedule', () => {
     expect(radioFor(container, SLOT_B)).toBeNull();
     expect(buttonByText(container, COPY.manage.confirm)).toBeUndefined();
     expect(buttonByText(container, COPY.manage.back)).toBeDefined();
+    expect(document.activeElement).toBe(container.querySelector('h1'));
   });
 
   it('409 too_late_to_reschedule (also refused at the code): its own copy (E11)', async () => {
@@ -237,6 +241,7 @@ describe('self-reschedule', () => {
       'too-late message',
     );
     expect(container.querySelector('input[autocomplete="one-time-code"]')).toBeNull();
+    expect(document.activeElement).toBe(container.querySelector('h1'));
   });
 
   it('409 slot_full: its own copy, the list is loaded again and the choice cleared', async () => {
@@ -297,6 +302,8 @@ describe('self-reschedule', () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(COPY.manage.slotFull);
     expect(radioFor(container, SLOT_B)?.checked).toBe(false);
     expect(radioFor(container, SLOT_D)?.disabled).toBe(false);
+    // The button went with the list that was loaded again; the focus did not go with it (D6-SPEC-6).
+    expect(document.activeElement).toBe(container.querySelector('h1'));
     expect(container.querySelectorAll('input[type="radio"]:checked')).toHaveLength(0);
   });
 
@@ -352,6 +359,7 @@ describe('self-reschedule', () => {
       failing = false;
       await click(await waitForButton(container, COPY.manage.retrySlots));
       await waitFor(() => radioFor(container, SLOT_B), 'slot radios after retry');
+      expect(document.activeElement).toBe(container.querySelector('h1'));
       expect(radioFor(container, SLOT_B)?.disabled).toBe(false);
       expect(container.querySelector('[role="alert"]')).toBeNull();
       expect(buttonByText(container, COPY.manage.retrySlots)).toBeUndefined();
