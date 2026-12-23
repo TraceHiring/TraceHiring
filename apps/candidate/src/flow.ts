@@ -284,6 +284,7 @@ export const withdrawalPath = ({
       return lobbyToken === null ? null : 'lobby';
     case 'submitted':
     case 'suspended':
+    case 'blocked':
       return 'status';
     default:
       return null;
