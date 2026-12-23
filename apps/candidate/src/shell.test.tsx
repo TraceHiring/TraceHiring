@@ -1,0 +1,387 @@
+// @vitest-environment happy-dom
+// What stands around every step (specs/m3b-candidate-experience.md B-25, B-27, B-33, §3.6): the help button in one place, the skip
+// link, and the withdrawal: which request a step sends, what each answer does, and that nothing but the dialog's own call
+// sends one. The panel, the dialog, the status page and the test are stand-ins that show what they were given.
+import { act } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from './App';
+import type { Boot } from './boot';
+import { COPY } from './copy';
+import { deviceCheckCopy } from './device-check/copy';
+import {
+  buttonByText,
+  click,
+  h1Text,
+  mockFetch,
+  mount,
+  settle,
+  typeInto,
+  waitFor,
+  waitForButton,
+  type Mounted,
+  type Route,
+} from './dom.test-helpers';
+import {
+  json,
+  LINK_TOKEN,
+  LOBBY_TOKEN,
+  lobbyContext,
+  RECEIPT,
+  SESSION_ID,
+  SESSION_TOKEN,
+  SUPPORT,
+  viewV3At,
+} from './fixtures.test-helpers';
+import type { HelpPanelProps } from './help/HelpPanel';
+import type { WithdrawDialogProps } from './help/WithdrawDialog';
+import { commonCopy } from './i18n/common';
+import { dropConsent, isProof, type ConsentProof } from './media/consent';
+import { PORTAL_TOKEN } from './schedule/fixtures.test-helpers';
+import { fakeDeps, fakeDevice, type FakeDevice } from './session-fakes.test-helpers';
+import { saveSession, SESSION_KEY } from './session-store';
+import { statusCopy } from './status/copy';
+import type { StatusPageProps } from './status/StatusPage';
+import type { TestProps } from './test/Test';
+
+let panel: HelpPanelProps | null = null;
+let dialog: WithdrawDialogProps | null = null;
+let page: StatusPageProps | null = null;
+let test: TestProps | null = null;
+vi.mock('./help/HelpPanel', () => ({
+  default: (props: HelpPanelProps) => {
+    panel = props;
+    return (
+      <button type="button" onClick={props.onClose}>
+        close the panel
+      </button>
+    );
+  },
+}));
+vi.mock('./help/WithdrawDialog', () => ({
+  default: (props: WithdrawDialogProps) => {
+    dialog = props;
+    return <div role="dialog" />;
+  },
+}));
+vi.mock('./status/StatusPage', () => ({
+  default: (props: StatusPageProps) => {
+    page = props;
+    return <h1>the status page</h1>;
+  },
+}));
+vi.mock('./test/Test', () => ({
+  default: (props: TestProps) => {
+    test = props;
+    return (
+      <>
+        <h1>the test</h1>
+        <h2 id="question" tabIndex={-1}>
+          Question 1
+        </h2>
+      </>
+    );
+  },
+}));
+
+const ORIGIN = 'https://edge.example.test';
+const BOOT: Boot = { linkToken: LINK_TOKEN, badLink: false, stored: null, origin: ORIGIN };
+const HELP = commonCopy['common.help'].en;
+const DEVICE = deviceCheckCopy['device.title'].en;
+const WITHDRAWN = statusCopy['status.withdrawn.title'].en;
+const DONE = { state: 'withdrawn', pending: true };
+
+let app: Mounted | undefined;
+let device: FakeDevice;
+let net: ReturnType<typeof mockFetch>;
+
+const open = async (next: string, routes: Record<string, Route> = {}, boot = BOOT) => {
+  net = mockFetch({
+    'POST /v1/invite/resolve': () => json(200, { state: 'sent', title: 'Synthetic test' }),
+    'POST /v1/otp/request': () =>
+      json(200, { resendAfterSeconds: 30, expiresInSeconds: 600, channel: 'email' }),
+    'POST /v1/otp/verify': () =>
+      json(200, {
+        lobbyToken: LOBBY_TOKEN,
+        expiresAt: new Date(Date.now() + 1_800_000).toISOString(),
+        next,
+        lobby: lobbyContext(),
+      }),
+    'POST /v1/session/attach': () => json(200, { view: viewV3At(Date.now()) }),
+    ...routes,
+  });
+  app = await mount(<App boot={boot} deps={fakeDeps(device)} />);
+  return app.container;
+};
+const at = (c: HTMLElement, title: string) => waitFor(() => h1Text(c) === title, title);
+/** Logged in at the step the server names. */
+const lobby = async (next: string, title: string, routes?: Record<string, Route>) => {
+  const c = await open(next, routes);
+  await click(await waitForButton(c, COPY.otp.send));
+  const code = await waitFor(
+    () => c.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]'),
+    'code',
+  );
+  await typeInto(code, '123456');
+  await click(await waitForButton(c, COPY.otp.verify));
+  await at(c, title);
+  return c;
+};
+/** A reload in the middle of the test: no link in the page's memory. */
+const inTest = async (routes?: Record<string, Route>) => {
+  saveSession({ sessionToken: SESSION_TOKEN, streamId: 'x', view: viewV3At(Date.now()) });
+  const c = await open('start', routes, { ...BOOT, linkToken: null });
+  await at(c, 'the test');
+  return c;
+};
+const help = async (c: HTMLElement) => {
+  panel = null;
+  await click(buttonByText(c.querySelector('header') as HTMLElement, HELP) as HTMLElement);
+  return waitFor(() => panel, 'the panel');
+};
+/** Opens the dialog from the help panel, as the candidate does. */
+const openDialog = async (c: HTMLElement) => {
+  const { withdraw } = await help(c);
+  if (withdraw?.from !== 'here') throw new Error('no withdrawal offered');
+  await act(async () => withdraw.open());
+  return waitFor(() => dialog, 'the dialog');
+};
+const send = async () => {
+  let out: unknown;
+  await act(async () => {
+    out = await dialog?.send();
+  });
+  return out;
+};
+const withdrawals = () => net.calls.filter((k) => k.path.endsWith('/withdraw'));
+
+beforeEach(() => {
+  [panel, dialog, page, test] = [null, null, null, null];
+  sessionStorage.clear();
+  device = fakeDevice();
+  vi.spyOn(console, 'log').mockImplementation(() => undefined);
+});
+afterEach(async () => {
+  await app?.unmount();
+  app = undefined;
+  dropConsent();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('the help button (WCAG 3.2.6)', () => {
+  it('is on every screen, in the same place and order', async () => {
+    const order = (c: HTMLElement) =>
+      [...c.querySelectorAll('header button')].map((b) => b.textContent);
+    const expected = ['English', 'हिन्दी', HELP];
+    const screens = [
+      () => lobby('age', COPY.age.title),
+      () => lobby('deviceCheck', DEVICE),
+      () => lobby('start', COPY.rules.title),
+      () => inTest(),
+    ];
+    for (const screen of screens) {
+      expect(order(await screen())).toEqual(expected);
+      await app?.unmount();
+      sessionStorage.clear();
+    }
+    const c = await open('age', {
+      'POST /v1/invite/resolve': () => json(404, { error: 'invalid_link' }),
+    });
+    await at(c, COPY.unavailable.title);
+    expect(order(c)).toEqual(expected);
+  });
+
+  it('says whether the panel is open, and gets the focus back when it closes', async () => {
+    const c = await lobby('deviceCheck', DEVICE);
+    const button = buttonByText(c.querySelector('header') as HTMLElement, HELP) as HTMLElement;
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    const { where, support } = await help(c);
+    expect([where, support]).toEqual(['deviceCheck', SUPPORT]);
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    expect(c.querySelector(`#${button.getAttribute('aria-controls')}`)).not.toBeNull();
+    const close = buttonByText(c, 'close the panel') as HTMLElement;
+    close.focus();
+    await click(close);
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('the panel belongs to its step: the next one starts without it, with the focus on its heading', async () => {
+    const c = await lobby('deviceCheck', DEVICE);
+    await help(c);
+    await click(await waitForButton(c.querySelector('main') as HTMLElement, 'Continue'));
+    await at(c, COPY.rules.title);
+    expect(buttonByText(c, 'close the panel')).toBeUndefined();
+    expect(document.activeElement).toBe(c.querySelector('h1'));
+  });
+
+  it('knows no contact before the code, and tells the test when it is open', async () => {
+    const early = await open('age');
+    await at(early, COPY.otp.title);
+    expect((await help(early)).support).toBeNull();
+    await app?.unmount();
+    const c = await inTest();
+    expect(test?.helpOpen).toBe(false);
+    await help(c);
+    expect(test?.helpOpen).toBe(true);
+    await click(buttonByText(c, 'close the panel') as HTMLElement);
+    expect(test?.helpOpen).toBe(false);
+  });
+});
+
+describe('the skip link (WCAG 2.4.1)', () => {
+  it('is the first stop on the test screen only, and leaves the address alone (W2-17)', async () => {
+    const lobbyPage = await lobby('deviceCheck', DEVICE);
+    const skip = commonCopy['common.skip'].en;
+    expect(buttonByText(lobbyPage, skip)).toBeUndefined();
+    await app?.unmount();
+    const c = await inTest();
+    const first = c.querySelector('button, a, input') as HTMLElement;
+    expect(first.textContent).toBe(skip);
+    const before = location.href;
+    await click(first);
+    expect(document.activeElement?.id).toBe('question');
+    expect(location.href).toBe(before);
+  });
+});
+
+describe('a withdrawal (B-27)', () => {
+  it('is offered from the consent on, and never before it (RE-SEC-3)', async () => {
+    for (const [next, title, offered] of [
+      ['age', COPY.age.title, false],
+      ['consent', COPY.consent.title, false],
+      ['deviceCheck', DEVICE, true],
+      ['start', COPY.rules.title, true],
+    ] as const) {
+      const c = await lobby(next, title, { 'GET /v1/lobby/notice': () => json(503, {}) });
+      expect([next, (await help(c)).withdraw !== null]).toEqual([next, offered]);
+      await app?.unmount();
+    }
+  });
+
+  it('opening and closing the dialog sends nothing, nor does anything on the way out of the page', async () => {
+    const c = await inTest();
+    const { onClose } = await openDialog(c);
+    await act(async () => onClose());
+    expect(c.querySelector('[role="dialog"]')).toBeNull();
+    for (const type of ['visibilitychange', 'pagehide', 'beforeunload', 'unload', 'freeze'])
+      await act(async () => {
+        window.dispatchEvent(new Event(type));
+        document.dispatchEvent(new Event(type));
+      });
+    await app?.unmount();
+    app = undefined;
+    expect(withdrawals()).toEqual([]);
+  });
+
+  it('in the lobby goes with the lobby token, says whether it is pending, and ends the page’s camera proof', async () => {
+    const c = await lobby('deviceCheck', DEVICE, {
+      'POST /v1/lobby/withdraw': () => json(200, DONE),
+    });
+    await openDialog(c);
+    expect(await send()).toEqual({ kind: 'done' });
+    await at(c, WITHDRAWN);
+    expect(c.textContent).toContain(statusCopy['status.withdrawn.pending'].en);
+    expect(c.querySelector('[role="dialog"]')).toBeNull();
+    expect(withdrawals()).toMatchObject([
+      {
+        path: '/v1/lobby/withdraw',
+        headers: { authorization: `Bearer ${LOBBY_TOKEN}` },
+        body: { confirm: 'withdraw' },
+      },
+    ]);
+  });
+
+  it('in the test goes with the session token; the proof, both stores and the stored session go', async () => {
+    const c = await inTest({ 'POST /v1/session/withdraw': () => json(200, DONE) });
+    const proof = test?.consent as ConsentProof;
+    expect(isProof(proof)).toBe(true);
+    await openDialog(c);
+    await send();
+    await at(c, WITHDRAWN);
+    await settle();
+    expect(withdrawals()).toMatchObject([
+      { path: '/v1/session/withdraw', headers: { authorization: `Bearer ${SESSION_TOKEN}` } },
+    ]);
+    expect(isProof(proof)).toBe(false);
+    expect(device.log).toEqual(expect.arrayContaining(['wipe', 'voice:wipe']));
+    expect(sessionStorage.getItem(SESSION_KEY)).toBeNull();
+  });
+
+  it('that is not confirmed changes nothing here: the dialog stays and can ask again', async () => {
+    let answer = json(503, { error: 'unavailable' });
+    const c = await inTest({ 'POST /v1/session/withdraw': () => answer });
+    await openDialog(c);
+    expect(await send()).toEqual({ kind: 'kept' });
+    expect(h1Text(c)).toBe('the test');
+    expect(isProof(test?.consent as ConsentProof)).toBe(true);
+    expect(device.log).not.toContain('wipe');
+    answer = json(200, DONE);
+    expect(await send()).toEqual({ kind: 'done' });
+    await at(c, WITHDRAWN);
+  });
+
+  it('from the lobby while the test runs on another page withdraws nothing', async () => {
+    const c = await lobby('start', COPY.rules.title, {
+      'POST /v1/lobby/withdraw': () => json(409, { error: 'conflict' }),
+    });
+    await openDialog(c);
+    expect(await send()).toEqual({ kind: 'running' });
+    expect(h1Text(c)).toBe(COPY.rules.title);
+  });
+
+  it('with a login that is over leads to the status page and its code', async () => {
+    const c = await lobby('deviceCheck', DEVICE, {
+      'POST /v1/lobby/withdraw': () => json(401, { error: 'token_expired' }),
+    });
+    await openDialog(c);
+    expect(await send()).toEqual({ kind: 'newCode' });
+    await act(async () => dialog?.onNewCode?.());
+    await at(c, 'the status page');
+    expect(page).toMatchObject({ withdraw: true, onBack: null, linkToken: LINK_TOKEN });
+  });
+
+  it('after the test goes through the status page, whose login brings the way to send it', async () => {
+    const c = await lobby('start', COPY.rules.title, {
+      'POST /v1/session/start': () =>
+        json(200, { state: 'submitted', sessionId: SESSION_ID, receipt: RECEIPT }),
+      'POST /v1/portal/withdraw': () => json(200, { state: 'withdrawn', pending: false }),
+    });
+    await click(c.querySelector<HTMLInputElement>('input[type="checkbox"]') as HTMLElement);
+    await click(await waitForButton(c, COPY.rules.start));
+    await at(c, COPY.submitted.title);
+    const { withdraw } = await help(c);
+    if (withdraw?.from !== 'here') throw new Error('not offered');
+    await act(async () => withdraw.open());
+    await at(c, 'the status page');
+    expect(page?.withdraw).toBe(true);
+    // Before that page's own login nothing can be withdrawn.
+    expect((await help(c)).withdraw).toBeNull();
+    const api = page?.api;
+    await act(async () => {
+      page?.onWithdrawal(() => api?.portalWithdraw(PORTAL_TOKEN) as never);
+    });
+    await act(async () => page?.onWithdraw());
+    await waitFor(() => dialog, 'the dialog');
+    await send();
+    await at(c, WITHDRAWN);
+    expect(c.textContent).toContain(statusCopy['status.withdrawn.body'].en);
+    expect(withdrawals()).toMatchObject([
+      { path: '/v1/portal/withdraw', headers: { authorization: `Bearer ${PORTAL_TOKEN}` } },
+    ]);
+  });
+
+  it('on a receipt without a link in the page: the panel says that the link leads there', async () => {
+    saveSession({ sessionToken: SESSION_TOKEN, streamId: 'x', view: viewV3At(Date.now()) });
+    const c = await open(
+      'start',
+      {
+        'POST /v1/session/attach': () =>
+          json(200, { view: viewV3At(Date.now(), { receipt: RECEIPT }) }),
+      },
+      { ...BOOT, linkToken: null },
+    );
+    await at(c, COPY.submitted.title);
+    expect((await help(c)).withdraw).toEqual({ from: 'link' });
+  });
+});

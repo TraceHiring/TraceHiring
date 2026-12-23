@@ -230,6 +230,22 @@ describe('withdrawing (B-27, §3.6)', () => {
       expect([state.step.name, withdrawalPath(state)]).toEqual([state.step.name, path]);
   });
 
+  it('leads to the status page and its code when the token of the step is no good any more', () => {
+    const ways: [FlowState, FlowState['step'] | null][] = [
+      [run(...login('deviceCheck', lobbyContext())), null],
+      [run(live()), null],
+      [run(RECEIVED), { name: 'submitted', receipt: RECEIPT }],
+    ];
+    for (const [state, back] of ways)
+      expect(reducer(state, { type: 'status', withdraw: true })).toMatchObject({
+        step: { name: 'status', withdraw: true, back },
+        support: state.support,
+      });
+    expect(reducer(run(live()), { type: 'status', withdraw: true }).lobbyToken).toBeNull();
+    const age = run(...login('age', lobbyContext()));
+    expect(reducer(age, { type: 'status', withdraw: true })).toBe(age);
+  });
+
   it('ends the flow: no token, no lobby, no device summary; the employer’s contact stays for the help panel', () => {
     const state = run(...login('deviceCheck', lobbyContext()), CHECKED, {
       type: 'withdrawn',

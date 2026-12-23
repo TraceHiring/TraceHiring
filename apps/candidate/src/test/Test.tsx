@@ -30,11 +30,13 @@ import { attachTimed, RECOVER_AGAIN_MS } from '../attach';
 import { retryAfterMs } from '../buffer/retry-after';
 import type { Attached, Recover, StreamTail } from '../buffer/types';
 import { COPY } from '../copy';
+import { useLeaveWarning } from '../leave-guard';
 import { log } from '../log';
 import type { ConsentProof } from '../media/consent';
 import type { SessionBuffers } from '../session-buffers';
 import { addLost, clearLost, updateSession } from '../session-store';
 import type { SessionVoices } from '../session-voices';
+import { QUESTION_ID } from '../Shell';
 import { ErrorSummary, Status, StepHeading, ui } from '../ui';
 import { remainingMs } from './clock';
 import { DEFAULT_MAX_CHARS, ItemPane, type Missing } from './ItemPane';
@@ -81,6 +83,8 @@ export interface TestProps {
   consent: ConsentProof | null;
   /** This session's recordings (M3b B-21); App.tsx has opened them if the session can have any. */
   voices: SessionVoices;
+  /** The help panel is open (M3b B-25): the test tells the edge when it opens and closes, and closes it when it attaches. */
+  helpOpen: boolean;
   /** Answer edits this device held on the way in that are not in `view` (W2-15). */
   refused?: number;
   /** `refused`, at both ends: answer edits of this device the edge did not take, as far as not told before (W2-16). */
@@ -864,6 +868,8 @@ export function Test({
     error === COPY.test.submitOffline && saving !== 'saving'
       ? COPY.test.submitOfflineNotSaving
       : error;
+  // A reload while offline would leave the browser's error page and, after a minute, cost a new code (M3A-REV-21).
+  useLeaveWarning(halt?.kind === 'paused' || status === COPY.test.offline);
   /** W2-10: nothing newer than what the edge has is safe on this device. */
   const notSaving =
     saving === 'off' ||
@@ -939,7 +945,7 @@ export function Test({
       </nav>
 
       <div className={styles.item} ref={itemRef}>
-        <h2 className={ui.h2} ref={questionRef} tabIndex={-1}>
+        <h2 id={QUESTION_ID} className={ui.h2} ref={questionRef} tabIndex={-1}>
           {COPY.test.question(index + 1, positions.length)}
         </h2>
         {halt === null ? (

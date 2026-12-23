@@ -207,6 +207,7 @@ export const fakeDeps = (device: FakeDevice = fakeDevice()): SessionDeps => ({
 /** The props of the test screen that a test of something else does not look at (M3b). */
 export const testDefaults = () => ({
   consent: null,
+  helpOpen: false,
   voices: {
     open: async () => null,
     upload: () => ({ kind: 'none' }) as const,

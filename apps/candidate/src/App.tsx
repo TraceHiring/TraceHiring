@@ -18,6 +18,7 @@ import type {
   DeviceCheckSummary,
   Receipt,
   SessionStartAnswer,
+  WithdrawRes,
 } from '@trace/shared/contracts/candidate';
 import {
   lazy,
@@ -31,7 +32,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { createApi, isOffline, isV3, sessionOver, type ApiFailure } from './api';
+import { createApi, isOffline, isV3, sessionOver, type ApiFailure, type ApiResult } from './api';
 import { attachTimed, RECOVER_AGAIN_MS } from './attach';
 import { EMPTY_BOOT, linkHashOf, takeLink, type Boot } from './boot';
 import { heldEdits } from './buffer/recover';
@@ -42,8 +43,10 @@ import {
   offersStatus,
   offsetOf,
   reducer,
+  withdrawalPath,
   type PhotoChoice,
   type Step,
+  type StepName,
   type UnavailableWhy,
 } from './flow';
 import { askFullscreen } from './fullscreen';
@@ -83,8 +86,10 @@ import { RulesStep } from './steps/RulesStep';
 import { SubmittedStep } from './steps/SubmittedStep';
 import { SuspendedStep } from './steps/SuspendedStep';
 import { WithdrawnStep } from './steps/WithdrawnStep';
+import type { WithdrawEntry } from './help/HelpPanel';
 import type { TestEnd } from './test/Test';
 import type { VoiceUpload } from './voice/types';
+import { withdrawOutcome, type WithdrawOutcome } from './withdraw';
 import { ui } from './ui';
 
 /** The wait after a link-route 429 without a usable Retry-After: the edge limiter's 10 s period. */
@@ -93,9 +98,12 @@ const RATE_LIMIT_WAIT_SECONDS = 10;
 const RATE_LIMIT_MAX_WAIT_SECONDS = 60;
 
 const DeviceCheck = lazy(() => import('./device-check/DeviceCheck'));
+const HelpPanel = lazy(() => import('./help/HelpPanel'));
 const PhotoStep = lazy(() => import('./photo/PhotoStep'));
+const Practice = lazy(() => import('./practice/Practice'));
 const StatusPage = lazy(() => import('./status/StatusPage'));
 const Test = lazy(() => import('./test/Test'));
+const WithdrawDialog = lazy(() => import('./help/WithdrawDialog'));
 
 /** When a start was sent and answered, for the server-clock offset and the stream's first contact (W2-11). */
 interface StartTimes {
@@ -130,6 +138,8 @@ const onDamagedIn = (step: Step): OnDamaged | null => {
       return 'end';
   }
 };
+
+type SendWithdrawal = () => Promise<ApiResult<WithdrawRes>>;
 
 const NOTHING: VoiceUpload = { kind: 'none' };
 const NOTHING_TO_SEND = () => NOTHING;
@@ -607,6 +617,7 @@ function Flow({
     [],
   );
   const toBlocked = useCallback(() => dispatch({ type: 'blocked' }), []);
+  const toPractice = useCallback(() => dispatch({ type: 'practice', open: true }), []);
   const toManage = useCallback(() => dispatch({ type: 'manage' }), []);
   const deviceChecked = useCallback(
     (found: DeviceCheckSummary) => dispatch({ type: 'deviceChecked', device: found }),
@@ -634,6 +645,43 @@ function Flow({
     if (onDamaged !== null) onDamagedNow(onDamaged);
   }, [onNeedsLink, onDamagedNow, step]);
 
+  /** Help and the withdrawal belong to the step they were opened on: the next step starts without them. */
+  const where: StepName | 'practice' = state.practice ? 'practice' : step.name;
+  const [helpAt, setHelpAt] = useState<typeof where | null>(null);
+  const [withdrawAt, setWithdrawAt] = useState<typeof where | null>(null);
+  const helpOpen = helpAt === where;
+  /** The status page's own way to withdraw, once its login allows it; the portal token is inside (M2 R5-19). */
+  const [viaStatus, setViaStatus] = useState<{ step: Step; send: SendWithdrawal } | null>(null);
+  const onWithdrawal = useCallback(
+    (send: SendWithdrawal | null) => setViaStatus(send === null ? null : { step, send }),
+    [step],
+  );
+  const path = state.practice ? null : withdrawalPath(state);
+  const sendWithdrawal = ((): SendWithdrawal | null => {
+    if (api === null) return null;
+    if (path === 'session' && step.name === 'test')
+      return () => api.sessionWithdraw(step.sessionToken);
+    if (path === 'lobby' && lobbyToken !== null) return () => api.lobbyWithdraw(lobbyToken);
+    return viaStatus?.step === step ? viaStatus.send : null;
+  })();
+  /** The status page with its code, there to withdraw. */
+  const toWithdrawByCode =
+    boot.linkToken === null ? null : () => dispatch({ type: 'status', withdraw: true });
+  const openDialog = useCallback(() => setWithdrawAt(where), [where]);
+  const entry = ((): WithdrawEntry => {
+    if (sendWithdrawal !== null) return { from: 'here', open: openDialog };
+    if (path !== 'status') return null;
+    return toWithdrawByCode === null ? { from: 'link' } : { from: 'here', open: toWithdrawByCode };
+  })();
+  /** One request, from the dialog only (B-27). */
+  const withdraw = async (send: SendWithdrawal): Promise<WithdrawOutcome> => {
+    const res = await send();
+    if (!alive.current) return { kind: 'done' };
+    const outcome: WithdrawOutcome = res.ok ? { kind: 'done' } : withdrawOutcome(res);
+    if (outcome.kind === 'done') toWithdrawn(res.ok && res.value.pending);
+    return outcome;
+  };
+
   const body = (() => {
     if (api === null || buffers === null || voices === null)
       return <UnavailableStep why="config" onStatus={null} />;
@@ -643,7 +691,7 @@ function Flow({
       case 'unavailable':
         return <UnavailableStep why={step.why} onStatus={toStatus} />;
       case 'blocked':
-        return <BlockedStep />;
+        return <BlockedStep onPractice={toPractice} />;
       case 'error':
         return (
           <ErrorStep
@@ -676,6 +724,8 @@ function Flow({
               withdraw={step.withdraw}
               onBack={step.back === null ? null : () => dispatch({ type: 'statusLeft' })}
               onBlocked={toBlocked}
+              onWithdrawal={onWithdrawal}
+              onWithdraw={openDialog}
               onSupport={(support) => dispatch({ type: 'support', support })}
             />
           </Suspense>
@@ -693,6 +743,7 @@ function Flow({
             onCheckAgain={retry}
             onManage={toManage}
             onStatus={toStatus}
+            onPractice={toPractice}
           />
         );
       case 'manage':
@@ -727,6 +778,7 @@ function Flow({
             schedule={schedule}
             onManage={schedule === undefined || schedule.phase === 'closed' ? undefined : toManage}
             onLobbyClosed={retry}
+            onPractice={toPractice}
           />
         );
       case 'test':
@@ -743,6 +795,7 @@ function Flow({
               recover={deps.recover}
               consent={consent}
               voices={voices}
+              helpOpen={helpOpen}
               onSuspended={toSuspended}
               onReceipt={toReceipt}
               onEnd={(why) => sessionEnds(why, step.sessionToken, why === 'network')}
@@ -826,7 +879,41 @@ function Flow({
     }
   })();
 
-  return <Shell>{body}</Shell>;
+  return (
+    <Shell
+      skip={where === 'test'}
+      onHelp={(open) => setHelpAt(open ? where : null)}
+      help={
+        helpOpen ? (
+          <Suspense fallback={<Loading />}>
+            <HelpPanel
+              where={where}
+              support={state.support}
+              withdraw={entry}
+              onClose={() => setHelpAt(null)}
+            />
+          </Suspense>
+        ) : null
+      }
+    >
+      {state.practice ? (
+        <Suspense fallback={<Loading />}>
+          <Practice onLeave={() => dispatch({ type: 'practice', open: false })} />
+        </Suspense>
+      ) : (
+        body
+      )}
+      {withdrawAt === where && sendWithdrawal !== null ? (
+        <Suspense fallback={null}>
+          <WithdrawDialog
+            send={() => withdraw(sendWithdrawal)}
+            onClose={() => setWithdrawAt(null)}
+            onNewCode={toWithdrawByCode}
+          />
+        </Suspense>
+      ) : null}
+    </Shell>
+  );
 }
 
 function Loading() {

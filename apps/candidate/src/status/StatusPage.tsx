@@ -1,7 +1,7 @@
 // The status page (specs/m3b-candidate-experience.md B-29, §4.5): a stub that stream D6 replaces. The code of purpose `status`, the
 // facts and the withdrawal come with it; the props are fixed.
-import type { SupportContact } from '@trace/shared/contracts/candidate';
-import type { TraceApi } from '../api';
+import type { SupportContact, WithdrawRes } from '@trace/shared/contracts/candidate';
+import type { ApiResult, TraceApi } from '../api';
 import { commonCopy } from '../i18n/common';
 import { useCopy } from '../i18n/language';
 import { StepHeading, ui } from '../ui';
@@ -17,6 +17,13 @@ export interface StatusPageProps {
   onBack: (() => void) | null;
   /** Under 18 (rule 9): the blocked screen, no status. */
   onBlocked(): void;
+  /**
+   * After the login, and with null when nothing can be withdrawn here (it was before, or the login is over): how the app's dialog
+   * sends the request. The portal token stays inside this function.
+   */
+  onWithdrawal(send: (() => Promise<ApiResult<WithdrawRes>>) | null): void;
+  /** Opens the app's withdrawal dialog; `withdraw` asks for it as soon as the login allows it. */
+  onWithdraw(): void;
   /** The employer's contact from the status answer, for the help panel. */
   onSupport(support: SupportContact): void;
 }

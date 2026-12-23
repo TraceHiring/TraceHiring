@@ -5,6 +5,7 @@
 // candidate (rule 5).
 import type { CandidateSchedule } from '@trace/shared/contracts/candidate';
 import { COPY } from '../copy';
+import { PracticeButton } from '../steps/PracticeButton';
 import { StatusButton } from '../steps/StatusButton';
 import { StepHeading, ui } from '../ui';
 import { When } from './time';
@@ -18,6 +19,8 @@ interface Props {
   onManage(): void;
   /** After the start time: the status page, for a candidate who had agreed and wants to withdraw (B-29, L9). */
   onStatus: (() => void) | null;
+  /** While the candidate waits for the lobby (M3b B-2). */
+  onPractice(): void;
 }
 
 /**
@@ -74,6 +77,7 @@ export function ScheduleStep({
   onCheckAgain,
   onManage,
   onStatus,
+  onPractice,
 }: Props) {
   if (schedule.phase === 'wait_lobby') {
     return (
@@ -86,6 +90,7 @@ export function ScheduleStep({
           <button type="button" className={ui.button} onClick={onCheckAgain}>
             {COPY.schedule.checkAgain}
           </button>
+          <PracticeButton onPractice={onPractice} />
           <ManageEntry onManage={onManage} />
         </div>
       </section>

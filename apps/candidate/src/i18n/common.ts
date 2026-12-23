@@ -8,6 +8,7 @@ export const commonCopy = defineCopy({
   'common.language.label': { en: 'Language', hi: 'भाषा', review: 'pending' },
   'common.skip': { en: 'Skip to the question', hi: 'सीधे प्रश्न पर जाएँ', review: 'pending' },
   'common.help': { en: 'Help', hi: 'सहायता', review: 'pending' },
+  'common.close': { en: 'Close', hi: 'बंद करें', review: 'pending' },
   'common.error.title': {
     en: 'There is a problem',
     hi: 'एक समस्या है',

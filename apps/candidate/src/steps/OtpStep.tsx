@@ -11,6 +11,7 @@ import type { UnavailableWhy } from '../flow';
 import { ManageEntry } from '../schedule/ScheduleStep';
 import { istTime } from '../schedule/time';
 import { ErrorSummary, Status, StepHeading, ui } from '../ui';
+import { PracticeButton } from './PracticeButton';
 
 interface Props {
   api: CandidateApi;
@@ -24,6 +25,8 @@ interface Props {
   schedule?: CandidateSchedule | undefined;
   /** M2: "Can’t make this time?"; absent when the entry is not offered. */
   onManage?: (() => void) | undefined;
+  /** M3b B-2: before a code is asked for; the practice test takes this screen's place meanwhile. */
+  onPractice(): void;
   /** M2: the lobby window is closed (409 `lobby_closed`): resolve the link again. */
   onLobbyClosed?: (() => void) | undefined;
 }
@@ -123,6 +126,7 @@ export function OtpStep(props: Props) {
           <button type="button" className={ui.button} onClick={() => void send()} disabled={busy}>
             {COPY.otp.send}
           </button>
+          <PracticeButton onPractice={props.onPractice} />
           {props.onManage === undefined ? null : (
             <ManageEntry onManage={props.onManage} disabled={busy} />
           )}

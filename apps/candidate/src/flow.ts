@@ -125,6 +125,7 @@ export type Action =
   | { type: 'receipt'; receipt: Receipt; refused?: number }
   | { type: 'manage' }
   | { type: 'rescheduled'; slotStartsAt: string }
+  /** `withdraw`: from any step that offers a withdrawal, when its own token no longer does it. */
   | { type: 'status'; withdraw?: boolean }
   /** Out of the status page, to the screen it was opened from. */
   | { type: 'statusLeft' }
@@ -368,12 +369,14 @@ export const reducer = (state: FlowState, action: Action): FlowState => {
     }
     case 'receipt':
       return outside({ name: 'submitted', receipt: action.receipt, ...unsavedOf(action) }, support);
-    case 'status':
-      if (!offersStatus(state)) return state;
-      return {
-        ...state,
-        step: { name: 'status', withdraw: action.withdraw ?? false, back: state.step },
-      };
+    case 'status': {
+      const withdraw = action.withdraw ?? false;
+      if (offersStatus(state))
+        return { ...state, step: { name: 'status', withdraw, back: state.step } };
+      // To withdraw with a code of its own, once this step's login or its test is over. There is no way back to it.
+      if (!withdraw || withdrawalPath(state) === null) return state;
+      return outside({ name: 'status', withdraw, back: null }, support);
+    }
     case 'statusLeft':
       if (state.step.name !== 'status' || state.step.back === null) return state;
       return { ...state, step: state.step.back };

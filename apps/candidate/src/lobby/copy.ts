@@ -27,6 +27,11 @@ export const lobbyCopy = defineCopy({
     hi: 'आप यह टेस्ट नहीं दे सकते क्योंकि यह केवल 18 वर्ष या उससे अधिक उम्र के लोगों के लिए है। अगर यह गलती है, तो उस नियोक्ता से संपर्क करें जिसने आपको आमंत्रित किया है।',
     review: 'pending',
   },
+  'practice.entry': {
+    en: 'Try a practice test',
+    hi: 'अभ्यास टेस्ट आज़माएँ',
+    review: 'pending',
+  },
   'consent.changed': {
     en: 'The notice has changed in the meantime. Please read it again and agree to it.',
     hi: 'इस बीच सूचना बदल गई है। कृपया इसे फिर पढ़ें और सहमति दें।',

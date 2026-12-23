@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { COPY } from '../copy';
 import type { ErrorWhy, UnavailableWhy } from '../flow';
 import { StepHeading, ui } from '../ui';
+import { PracticeButton } from './PracticeButton';
 import { StatusButton } from './StatusButton';
 
 /** `restoring` (M3a W2-8): what an earlier page kept on this device is being sent first. */
@@ -43,12 +44,15 @@ export function UnavailableStep({
   );
 }
 
-/** Under 18 (rule 9): a neutral message, no consent, no camera, nothing else to do. */
-export function BlockedStep() {
+/** Under 18 (rule 9): a neutral message, no consent, no camera. Only the practice test stays open (Q37). */
+export function BlockedStep({ onPractice }: { onPractice(): void }) {
   return (
     <section>
       <StepHeading>{COPY.blocked.title}</StepHeading>
       <p className={ui.text}>{COPY.blocked.body}</p>
+      <div className={ui.actions}>
+        <PracticeButton onPractice={onPractice} />
+      </div>
     </section>
   );
 }

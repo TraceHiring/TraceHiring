@@ -26,6 +26,7 @@ import { deviceCheckCopy } from './device-check/copy';
 import { AREAS } from './i18n/catalog';
 import { commonCopy } from './i18n/common';
 import { lobbyCopy } from './lobby/copy';
+import { practiceCopy } from './practice/copy';
 import {
   blobControl,
   buttonByText,
@@ -873,7 +874,16 @@ describe(
       expect(edge.calls.find((c) => c.path === '/v1/lobby/age')?.body).toEqual({ adult: false });
       expect(edge.paths().filter((p) => /notice|consent|photo|session/.test(p))).toEqual([]);
       expect(camera.getUserMedia).not.toHaveBeenCalled();
-      expect(container.querySelectorAll('main button')).toHaveLength(0);
+      // Only the practice test, which asks for no camera and sends nothing (M3b B-2, Q37); it leads back here.
+      const buttons = () => [...container.querySelectorAll<HTMLElement>('main button')];
+      expect(buttons().map((b) => b.textContent)).toEqual([lobbyCopy['practice.entry'].en]);
+      const sent = edge.calls.length;
+      await click(buttons()[0] as HTMLElement);
+      await waitFor(() => h1Text(container) === practiceCopy['practice.title'].en, 'practice');
+      await click(await waitForButton(container, commonCopy['common.back'].en));
+      expect(h1Text(container)).toBe(COPY.blocked.title);
+      expect(edge.calls).toHaveLength(sent);
+      expect(camera.getUserMedia).not.toHaveBeenCalled();
     });
   },
 );
