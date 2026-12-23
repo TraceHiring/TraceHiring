@@ -39,7 +39,11 @@ describe('withdrawAfterEnd (§3.6)', () => {
     const { h, streamId } = await started();
     await h.core.submit(AUTH, { streamId, finalSeq: 0 });
     for (let n = 0; n < 2; n += 1) {
-      expect(await h.core.withdrawAfterEnd()).toEqual({ ok: true, mirrorFollows: false });
+      expect(await h.core.withdrawAfterEnd()).toEqual({
+        ok: true,
+        mirrorFollows: false,
+        duringTest: false,
+      });
     }
     expect(h.queue.sent).toHaveLength(1);
     expect(h.queue.sent[0]).not.toHaveProperty('withdrawnAfterEndAt');
@@ -69,7 +73,7 @@ describe('withdrawAfterEnd (§3.6)', () => {
       crypto.subtle.digest = digest;
     }
     await fireDue(h);
-    expect(during).toEqual({ ok: true, mirrorFollows: true });
+    expect(during).toEqual({ ok: true, mirrorFollows: true, duringTest: false });
     expect(SessionMirrorMessage.parse(h.queue.sent[0])).toMatchObject({
       state: 'submitted',
       withdrawnAfterEndAt: iso(h.clock.ms),
@@ -79,7 +83,11 @@ describe('withdrawAfterEnd (§3.6)', () => {
   it('a suspended session closes its tail at once: no key, no carry, a last message with the chain', async () => {
     const { h, streamId } = await started();
     h.clock.ms = suspendAlarm(h.clock.ms) + 1;
-    expect(await h.core.withdrawAfterEnd()).toEqual({ ok: true, mirrorFollows: false });
+    expect(await h.core.withdrawAfterEnd()).toEqual({
+      ok: true,
+      mirrorFollows: false,
+      duringTest: false,
+    });
     expect(h.kv.get('bufkey')).toBeUndefined();
     const carry = { streamId, origin: { streamId }, events: [heartbeat(1)] };
     expect(await h.core.events(AUTH, carry)).toEqual({ ok: false, error: 'suspended' });
@@ -99,7 +107,11 @@ describe('withdrawAfterEnd (§3.6)', () => {
     ]);
     // Again, much later: nothing more happens.
     h.clock.ms += 86_400_000;
-    expect(await h.core.withdrawAfterEnd()).toEqual({ ok: true, mirrorFollows: false });
+    expect(await h.core.withdrawAfterEnd()).toEqual({
+      ok: true,
+      mirrorFollows: false,
+      duringTest: false,
+    });
     expect(h.alarm.at).toBeNull();
   });
 });

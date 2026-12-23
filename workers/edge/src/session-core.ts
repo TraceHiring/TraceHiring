@@ -400,8 +400,12 @@ export type { VoiceChunk };
 export type VoiceChunkResult = { ok: true; chunk: number } | Refusal;
 export type SubmitResult = { ok: true; receipt: Receipt } | Refusal;
 export type WithdrawResult = { ok: true } | Refusal;
-/** `mirrorFollows`: the session's last message is still to be built and will carry the withdrawal (§3.6, L8). */
-export type WithdrawAfterEndResult = { ok: true; mirrorFollows: boolean } | Refusal;
+/**
+ * `mirrorFollows`: the session's last message is still to be built and will carry the withdrawal (§3.6, L8). `duringTest`: the
+ * candidate had already withdrawn during the test, and that message says so.
+ */
+export type WithdrawAfterEndResult =
+  { ok: true; mirrorFollows: boolean; duringTest: boolean } | Refusal;
 
 /** What the routes call on the object (the RPC stub and the test fake both have this shape). */
 export interface SessionApi {
@@ -2580,7 +2584,9 @@ export class SessionCore implements SessionApi {
       if (stored === undefined) return refuse('conflict');
       let meta = this.#settle(stored, now, false);
       if (meta.state === 'in_progress') return refuse('conflict');
-      if (withdrawn(meta)) return { ok: true, mirrorFollows: meta.mirror.state !== 'failed' };
+      if (withdrawn(meta)) {
+        return { ok: true, mirrorFollows: meta.mirror.state !== 'failed', duringTest: true };
+      }
       if (meta.withdrawnAfterEndAt === undefined) {
         meta = { ...this.#voice.drop(meta, now), withdrawnAfterEndAt: now };
         const tail = suspended(meta) && (!meta.tailClosed || meta.tailClosing === true);
@@ -2603,6 +2609,7 @@ export class SessionCore implements SessionApi {
       return {
         ok: true,
         mirrorFollows: finished(meta) && carried && meta.mirror.state !== 'failed',
+        duringTest: false,
       };
     });
     await this.#tryFinal();

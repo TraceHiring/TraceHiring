@@ -293,6 +293,30 @@ describe('a withdrawal from a lobby tab when a session exists (SR3-7)', () => {
     });
   });
 
+  it('one that was withdrawn during the test is said again, and api is not asked for another (D1-SPEC-3)', async () => {
+    const { h, session, lobby } = await oldTab();
+    h.queue.state.fail = 1_000;
+    await h.request('POST', '/v1/session/withdraw', { token: session, json: CONFIRM });
+    const before = h.calls.length;
+    for (let n = 0; n < 2; n += 1) {
+      expect(await (await withdraw(h, lobby)).json()).toEqual({
+        state: 'withdrawn',
+        pending: true,
+      });
+    }
+    expect(h.calls).toHaveLength(before);
+    // Its last message failed for good: then api is the only way left.
+    const core = h.session.sessions.get(INVITATION);
+    while (core !== undefined && core.alarm.at !== null) {
+      h.clock.ms = Math.max(h.clock.ms, core.alarm.at);
+      await core.core.alarm();
+    }
+    h.clock.ms += 30_000;
+    const res = await withdraw(h, await h.login());
+    expect(await res.json()).toEqual({ state: 'withdrawn', pending: false });
+    expect(tries(h)).toHaveLength(1);
+  });
+
   it('a suspended one is asked for at once too', async () => {
     const { h, lobby } = await oldTab();
     h.clock.ms = suspendAlarm(h.clock.ms) + 1;

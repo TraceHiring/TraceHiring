@@ -25,6 +25,8 @@ export const withdrawInvitation = async (
   }
   const ended = await otpCall(() => session.withdrawAfterEnd());
   if (!ended.ok) return fail(ended.error);
+  // Withdrawn from during the test: its last message records that, in its own stage. Asked now, api would record another one.
+  if (ended.duringTest && ended.mirrorFollows) return { state: 'withdrawn', pending: true };
   try {
     let portalToken = token;
     if (claims.typ !== 'portal') {
