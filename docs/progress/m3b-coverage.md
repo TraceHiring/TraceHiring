@@ -1,6 +1,6 @@
 # M3b: what no test runs in the critical modules (M3A-REV-10, gate G12)
 
-**State: 2026-12-24.** The TypeScript part was measured at `fd0550fa`, and the line numbers of A to D are of that commit; the two open places of part E have their tests since. The database part was measured on 2026-12-23 and 24: the **policies are done**, the guards and functions are measured, the **grants are open**. Not measured: see "Not measured yet".
+**State: 2026-12-24, paused.** The TypeScript part was measured at `fd0550fa`, and the line numbers of A to D are of that commit; the two open places of part E have their tests since. In the database the **policies, the guards and functions and the drop of each trigger are done**; the **events of the triggers (137 of 189) and the grants (277 of 942) are open**. See "Not measured yet".
 
 There is no threshold (ADR-043). Coverage shows that code ran, not that a test would notice a mistake: most new tests were therefore also run with their rule undone, and had to fail. Where one did not fail, it was made sharper, or the place is named below as equivalent.
 
@@ -101,7 +101,7 @@ Not every new test was mutated: in the edge and api files one rule per behaviour
 E, the two open places of the first version, is closed; see the tests above.
 
 ## Database
-Measured on the scratch server `m3b_jobs` alone. The policies were changed one by one on the 49 migrations up to `20261223110000`; `20261223120000` changes no policy. All 85 `rls_*` files then ran once on all 50 migrations: 6,442 assertions, none failed. The two catalog files (`catalog_meta`, `catalog_probe`) were not run. The numbers of the real stack are the lead's run.
+Measured on the scratch server `m3b_jobs` alone. The policies were changed one by one on the 49 migrations up to `20261223110000`; `20261223120000` changes no policy. All 85 `rls_*` files then ran once on all 50 migrations: 6,448 assertions, none failed. The two catalog files (`catalog_meta`, `catalog_probe`) were not run. The numbers of the real stack are the lead's run.
 
 ### Policies: 256, each changed in 2 or 4 ways
 A `using` or `with check` was opened to `true` (a denied case must fail) and closed to `false` (an allowed case must fail); an UPDATE policy has both, so four changes. The change was made inside the test file's own transaction, right after its `begin`, so its rollback took it back. Only the files that name the table ran, until one noticed. An assertion that only compares the text of a policy does not count.
@@ -127,7 +127,7 @@ What this does not show: that each single condition inside a policy is needed. A
 ### Guards and functions
 `plpgsql_check` 2.8 over all 85 files, in a second database of the scratch server: 186 functions in PL/pgSQL, 2,783 statements. Before: 2,574 run. Now: 2,770. The 50 functions in plain SQL have no statements to count; each was called at least once.
 
-Nearly all of the missing ones were refusals that a grant, a policy or a check before them gives first. `rls_m3b_guards_alone.test.sql` (181 cases) asks the guard alone: as the owner of the table, with the role setting of the caller, as a DEFINER function with a mistake would. Among them: no start without the 18+ answer or a consent, no clear band below the coverage floor, a band that never changes, and the append-only tables against their own owner.
+Nearly all of the missing ones were refusals that a grant, a policy or a check before them gives first. `rls_m3b_guards_alone.test.sql` (187 cases) asks the guard alone: as the owner of the table, with the role setting of the caller, as a DEFINER function with a mistake would. Among them: no start without the 18+ answer or a consent, no clear band below the coverage floor, a band that never changes, and the append-only tables against their own owner.
 
 These were 204 places. Two are an `if` whose inner statement is on the list too; the other 202 were taken out of their function, one at a time, and the new file ran: it failed 184 times, 177 times with a failed assertion and 7 times because the file stopped with an error (`import_item_batch` 5, `drives_audit` and `member_invites_audit`). The others:
 
@@ -144,12 +144,26 @@ These were 204 places. Two are an `if` whose inner statement is on the list too;
 
 What this does not show: a statement that runs is not a rule that is checked. Only these 202 places were taken out, not the other 2,574 statements; and for an `if` without `else` it was not counted whether it was ever false.
 
+### Triggers: 181, each dropped once
+179 on the tables of the four schemas (each month of the audit log has a truncate trigger of its own) and 2 on `auth.sessions`. The trigger was dropped inside the transaction of each file that names its table. An assertion of the files that were there failed for 155 of them. For 24 the case came with this measurement, and fails without the trigger: 20 against a truncate, and 4 others:
+
+| Trigger | What was missing |
+| --- | --- |
+| 20 `*_no_truncate`, 15 of them on the audit log's partitions | One case empties each of the 44 tables with such a trigger, by its owner, with the right to do it |
+| `invite_upload_errors_frozen`, `nudges_append_only` | An error of an upload is never changed, a nudge never deleted |
+| `slots_follow_end_update` | A slot that is moved past the end of its drive keeps the invitation links alive |
+| `message_events_label` | An event takes the workspace of its message; before, a file only stopped |
+
+Two are not noticed: `audit_log_no_truncate` on the parent table (a truncate of it also fires the triggers of its months, which refuse in the same words), and `memberships_isolation_guard` (as above).
+
+**Events and conditions: 137 of 189 done.** A trigger with several events loses one of them, or its WHEN. 124 were noticed. 8 have no case yet: the DELETE of `integrity.flags`, `integrity.results`, `diary_entries`, `import_row_errors`, `library_copy_requests` and `quality_cards`, and the INSERT of `memberships_last_owner` and `org_policies_guard`. No role holds DELETE on the six tables, so this is a missing proof and no open door. 4 have no effect, because the function returns the row as it is (`integrity_cards_fill` on UPDATE and DELETE, `org_integrity_locks_guard` and `pool_items_guard` on DELETE), and one is the WHEN of `memberships_isolation_guard`.
+
 ## Not measured yet
-1. **Grants.** 942 rights (a table right, a column of a column right, EXECUTE of a function, each for one role) are being revoked one by one; an allowed case must then fail. Until that is done here: nothing is said about them, except that the files compare the lists of rights of many tables with a fixed text.
+1. **Grants: 277 of 942 done.** Rights (a table right, a column of a column right, EXECUTE of a function, each for one role) are revoked one by one; an allowed case must then fail. For 178 an assertion fails, for 91 a file stops with "permission denied". 8 are used by no case yet: EXECUTE of `message_template` for the messaging worker (its job calls it), INSERT of `consents.id` for `trace_worker`, and on `drives` for `authenticated` INSERT of `bandwidth_budget_kbps`, `lab_mode`, `self_reschedule_allowed` and UPDATE of `bandwidth_budget_kbps`, `expected_candidates`, `lab_mode`. The cases for these are not written.
 2. **The TypeScript part on the merged code.** `m3b/integration` changed some of the measured files after `fd0550fa` (among them `session-core.ts`, `session-intake.ts`, `lobby-core.ts`, `otp-core.ts`, `steps.ts`, `service.ts`). `pnpm coverage` was not run again.
-3. **The binding of the triggers**: on which table, event and condition a trigger fires. Only statements inside the functions were taken out, never a trigger. Each of the 181 triggers is being dropped once now; this is running.
-4. **CHECKs, foreign keys and unique indexes.** None was dropped to see whether a case fails.
-5. **Single conditions inside a policy**, but for the three tables above; and single conditions inside a guard.
+3. **CHECKs, foreign keys and unique indexes.** None was dropped to see whether a case fails.
+4. **Single conditions inside a policy**, but for the three tables above; and single conditions inside a guard.
+5. **The events of the triggers**: 52 of the 189 changes above, and the 8 cases named there.
 6. **The real stack.** `pnpm test:rls` with these files, and `scripts/test-concurrency-local.mjs`, are the lead's run.
 
 ## How to repeat
