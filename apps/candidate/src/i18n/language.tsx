@@ -10,6 +10,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import type { Problem } from '../refusal';
 import { loadLanguage, saveLanguage } from '../session-store';
 import { commonCopy } from './common';
 import { say, type CopyArea, type Language, type ValuesFor } from './define';
@@ -59,5 +60,18 @@ export const useDurations = () => {
       seconds: (n: number) => t(n === 1 ? 'common.second' : 'common.seconds', { n }),
     }),
     [t],
+  );
+};
+
+/** The words of a problem that a step shows and lets the candidate solve (refusal.ts). */
+export const useProblemText = (): ((problem: Problem) => string) => {
+  const t = useCopy(commonCopy);
+  const { seconds } = useDurations();
+  return useCallback(
+    (problem) =>
+      problem.why === 'wait'
+        ? t('common.problem.wait', { time: seconds(problem.seconds ?? 10) })
+        : t(`common.problem.${problem.why}`),
+    [t, seconds],
   );
 };

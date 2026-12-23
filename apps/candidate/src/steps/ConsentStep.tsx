@@ -3,8 +3,11 @@
 // (and its camera module) is loaded only after it.
 import type { NoticeRes } from '@trace/shared/contracts/candidate';
 import { useEffect, useEffectEvent, useId, useState } from 'react';
-import { isOffline, type CandidateApi } from '../api';
+import type { ApiFailure, CandidateApi } from '../api';
 import { COPY } from '../copy';
+import { useCopy, useLanguage, useProblemText } from '../i18n/language';
+import { lobbyCopy } from '../lobby/copy';
+import type { Problem } from '../refusal';
 import { ErrorSummary, StepHeading, ui } from '../ui';
 
 interface Props {
@@ -12,35 +15,40 @@ interface Props {
   lobbyToken: string;
   /** With the server's answer: the only thing that can open the camera later (M3b B-22). */
   onConsented(answer: { ok: true }): void;
-  onStepError(): void;
+  refuse(failure: ApiFailure): Problem | null;
 }
 
-export function ConsentStep({ api, lobbyToken, onConsented, onStepError }: Props) {
+export function ConsentStep({ api, lobbyToken, onConsented, refuse }: Props) {
+  const problemText = useProblemText();
+  const { language } = useLanguage();
   const checkId = useId();
   const [notice, setNotice] = useState<NoticeRes | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [agreed, setAgreed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const stepError = useEffectEvent(() => onStepError());
+  /** The text is another one than the candidate agreed to a moment ago. */
+  const [changed, setChanged] = useState(false);
+  const t = useCopy(lobbyCopy);
+  const refused = useEffectEvent((failure: ApiFailure) => {
+    const problem = refuse(failure);
+    if (problem !== null) setError(problemText(problem));
+  });
 
   useEffect(() => {
     let live = true;
-    void api.notice(lobbyToken).then((res) => {
+    void api.notice(lobbyToken, language).then((res) => {
       if (!live) return;
       if (res.ok) {
         setNotice(res.value);
+        setAgreed(false); // agreed to another text
         setError(null);
-      } else if (res.code === 'step_required' || res.code === 'superseded') {
-        stepError();
-      } else {
-        setError(isOffline(res) ? COPY.error.network : COPY.error.generic);
-      }
+      } else refused(res);
     });
     return () => {
       live = false;
     };
-  }, [api, lobbyToken, attempt]);
+  }, [api, lobbyToken, language, attempt]);
 
   const agree = async () => {
     if (notice === null) return;
@@ -49,24 +57,31 @@ export function ConsentStep({ api, lobbyToken, onConsented, onStepError }: Props
       return;
     }
     setBusy(true);
+    setChanged(false);
     setError(null);
     const res = await api.consent(lobbyToken, {
+      language: notice.language,
       noticeVersionId: notice.noticeVersionId,
       renderedSha256: notice.renderedSha256,
       accepted: true,
     });
     setBusy(false);
     if (res.ok) return onConsented(res);
-    if (res.code === 'step_required' || res.code === 'superseded') return onStepError();
-    if (res.code === 'rate_limited') return setError(COPY.rules.wait(res.retryAfterSeconds));
-    setError(isOffline(res) ? COPY.error.network : COPY.error.generic);
+    const problem = refuse(res);
+    if (problem === null) return;
+    // The employer changed its details, or another page agreed to another text: read it again (RE-SPEC-7).
+    if (problem.why === 'changed') {
+      setChanged(true);
+      return setAttempt((n) => n + 1);
+    }
+    setError(problemText(problem));
   };
 
   return (
     <section>
       <StepHeading>{COPY.consent.title}</StepHeading>
       <p className={ui.text}>{COPY.consent.intro}</p>
-      <ErrorSummary message={error} />
+      <ErrorSummary message={error ?? (changed ? t('consent.changed') : null)} />
       {notice === null ? (
         <>
           <p className={ui.text}>{COPY.loading}</p>
@@ -80,7 +95,7 @@ export function ConsentStep({ api, lobbyToken, onConsented, onStepError }: Props
         </>
       ) : (
         <>
-          <div className={ui.notice} data-testid="notice-text">
+          <div className={ui.notice} data-testid="notice-text" lang={notice.language}>
             {notice.bodyText}
           </div>
           <div className={ui.check}>

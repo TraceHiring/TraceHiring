@@ -27,4 +27,41 @@ export const lobbyCopy = defineCopy({
     hi: 'आप यह टेस्ट नहीं दे सकते क्योंकि यह केवल 18 वर्ष या उससे अधिक उम्र के लोगों के लिए है। अगर यह गलती है, तो उस नियोक्ता से संपर्क करें जिसने आपको आमंत्रित किया है।',
     review: 'pending',
   },
+  'consent.changed': {
+    en: 'The notice has changed in the meantime. Please read it again and agree to it.',
+    hi: 'इस बीच सूचना बदल गई है। कृपया इसे फिर पढ़ें और सहमति दें।',
+    review: 'pending',
+  },
+  'start.title': { en: 'Ready to start', hi: 'शुरू करने के लिए तैयार', review: 'pending' },
+  'start.photoSaved': {
+    en: 'Your photo is saved.',
+    hi: 'आपकी फ़ोटो सहेज ली गई है।',
+    review: 'pending',
+  },
+  'start.noPhoto': {
+    en: 'You continue without a photo.',
+    hi: 'आप बिना फ़ोटो के आगे बढ़ रहे हैं।',
+    review: 'pending',
+  },
+  'start.timer': {
+    en: 'The timer starts when you press Start test.',
+    hi: '“टेस्ट शुरू करें” दबाते ही समय चलना शुरू हो जाता है।',
+    review: 'pending',
+  },
+  'start.button': { en: 'Start test', hi: 'टेस्ट शुरू करें', review: 'pending' },
+  'extra.title': {
+    en: 'Your request for extra time',
+    hi: 'अतिरिक्त समय के लिए आपका अनुरोध',
+    review: 'pending',
+  },
+  'extra.waiting': {
+    en: 'The employer has not answered your request yet. Open your invitation link again later to see the answer.',
+    hi: 'नियोक्ता ने अभी आपके अनुरोध का उत्तर नहीं दिया है। उत्तर देखने के लिए बाद में अपना आमंत्रण लिंक फिर खोलें।',
+    review: 'pending',
+  },
+  'extra.startNow': {
+    en: 'Start now with +{pct} % time',
+    hi: 'अभी +{pct} % समय के साथ शुरू करें',
+    review: 'pending',
+  },
 });

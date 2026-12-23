@@ -45,6 +45,10 @@ test('every screen from the link to the receipt has no WCAG 2.2 AA finding', asy
   await ui.button('Agree and continue').click();
   await scan('notice, not agreed yet');
   await ui.consent(notice);
+  await scan('device check');
+  await ui.checkDevice();
+  await scan('rules');
+  await ui.acceptRules();
   await scan('start photo');
   await ui.button('Turn on camera').click();
   await expect(ui.button('Take photo')).toBeVisible();
@@ -53,8 +57,8 @@ test('every screen from the link to the receipt has no WCAG 2.2 AA finding', asy
   await expect(ui.button('Use this photo')).toBeEnabled({ timeout: 30_000 });
   await scan('start photo, taken');
   await ui.button('Use this photo').click();
-  await expect(ui.heading('Test rules')).toBeVisible();
-  await scan('rules');
+  await expect(ui.heading('Ready to start')).toBeVisible();
+  await scan('ready to start');
   await ui.startTest(run.items);
   await scan('choice question');
   await ui.button('Next question').click();
@@ -76,6 +80,6 @@ test('every screen from the link to the receipt has no WCAG 2.2 AA finding', asy
   await scan('blocked', other);
 
   await run.close();
-  expect(scanned).toHaveLength(13);
+  expect(scanned).toHaveLength(15);
   expect(found).toEqual([]);
 });

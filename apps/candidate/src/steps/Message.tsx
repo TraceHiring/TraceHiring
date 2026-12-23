@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { COPY } from '../copy';
 import type { ErrorWhy, UnavailableWhy } from '../flow';
 import { StepHeading, ui } from '../ui';
+import { StatusButton } from './StatusButton';
 
 /** `restoring` (M3a W2-8): what an earlier page kept on this device is being sent first. */
 export function ResolvingStep({ restoring = false }: { restoring?: boolean }) {
@@ -21,16 +22,23 @@ const UNAVAILABLE: Record<UnavailableWhy, string> = {
   invalid: COPY.unavailable.invalid,
   expired: COPY.unavailable.expired,
   revoked: COPY.unavailable.revoked,
-  submitted: COPY.unavailable.submitted,
   closed: COPY.unavailable.closed,
   config: COPY.unavailable.config,
 };
 
-export function UnavailableStep({ why }: { why: UnavailableWhy }) {
+/** `onStatus`: a link that is over still leads to the status page and to a withdrawal (W0-27); null where it cannot. */
+export function UnavailableStep({
+  why,
+  onStatus,
+}: {
+  why: UnavailableWhy;
+  onStatus: (() => void) | null;
+}) {
   return (
     <section>
       <StepHeading>{COPY.unavailable.title}</StepHeading>
       <p className={ui.text}>{UNAVAILABLE[why]}</p>
+      {onStatus === null ? null : <StatusButton onStatus={onStatus} />}
     </section>
   );
 }

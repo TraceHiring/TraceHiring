@@ -31,8 +31,10 @@ import {
   LOBBY_TOKEN,
   NOTICE,
   SESSION_ID,
+  lobbyContext,
   SESSION_TOKEN,
 } from './fixtures.test-helpers';
+import { deviceCheckCopy } from './device-check/copy';
 import { dropConsent, isProof, type ConsentProof } from './media/consent';
 import { driveResolve, scheduled } from './schedule/fixtures.test-helpers';
 import { fakeDeps, fakeDevice, type FakeDevice } from './session-fakes.test-helpers';
@@ -98,6 +100,7 @@ const openAt = async (
         lobbyToken: LOBBY_TOKEN,
         expiresAt: new Date(Date.now() + 1_800_000).toISOString(),
         next,
+        lobby: lobbyContext({ accommodationsDeclared: next === 'photo' }),
       }),
     'GET /v1/lobby/notice': () => json(200, NOTICE),
     'POST /v1/lobby/age': () => json(403, { error: 'not_eligible' }),
@@ -615,6 +618,7 @@ describe('a second candidate in the same open page: the camera', { timeout: 20_0
             lobbyToken: LOBBY_TOKEN,
             expiresAt: new Date(Date.now() + 1_800_000).toISOString(),
             next,
+            lobby: lobbyContext({ accommodationsDeclared: next === 'photo' }),
           }),
       });
       await login(c);
@@ -673,6 +677,10 @@ describe('FX-4: a damaged link that arrives in an open page', { timeout: 20_000 
     code: { to: (c) => startsWith(c, TITLE) },
     age: { next: 'age', to: (c) => lobby(c, COPY.age.title) },
     consent: { next: 'consent', to: (c) => lobby(c, COPY.consent.title) },
+    'device check': {
+      next: 'deviceCheck',
+      to: (c) => lobby(c, deviceCheckCopy['device.title'].en),
+    },
     photo: { next: 'photo', to: (c) => lobby(c, COPY.photo.title) },
     rules: { to: (c) => lobby(c, COPY.rules.title) },
     schedule: {

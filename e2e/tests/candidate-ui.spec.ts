@@ -205,16 +205,29 @@ test.describe('the candidate UI against the local stack (spec §4.1, §4.5, §4.
         await button('Agree and continue').click();
         const sent = (await consentRequest).postDataJSON() as Record<string, unknown>;
         expect(sent).toEqual({
+          language: 'en',
           noticeVersionId: notice.noticeVersionId,
           renderedSha256: notice.renderedSha256,
           accepted: true,
         });
-        await expect(heading('Start photo')).toBeVisible();
+        await expect(heading('Check your device')).toBeVisible();
         await waitUntil('the consent response', 5_000, () => net.state.consentStatus !== null);
         expect(net.state.consentStatus).toBe(200);
         expect(net.state.consentResponseAt).not.toBeNull();
-        // The photo step is on screen and the camera has still not been asked for.
+        // The step after the consent is on screen and the camera has still not been asked for.
         expect((await cameraRecord(page)).calls).toHaveLength(0);
+      },
+      { timeout: STEP_MS },
+    );
+
+    await test.step(
+      'the device check and the rules, then the photo step',
+      async () => {
+        await button('Continue').click();
+        await expect(heading('Test rules')).toBeVisible();
+        await page.getByLabel('I have read the rules').check();
+        await button('Continue').click();
+        await expect(heading('Start photo')).toBeVisible();
       },
       { timeout: STEP_MS },
     );
@@ -254,7 +267,7 @@ test.describe('the candidate UI against the local stack (spec §4.1, §4.5, §4.
           status: res.status(),
           answer: await res.json(),
         };
-        await expect(heading('Test rules')).toBeVisible();
+        await expect(heading('Ready to start')).toBeVisible();
 
         media = await cameraRecord(page);
       },
@@ -300,9 +313,8 @@ test.describe('the candidate UI against the local stack (spec §4.1, §4.5, §4.
     );
 
     await test.step(
-      'rules: read, then Start test (a fullscreen refusal is tolerated); the timer runs',
+      'Start test (a fullscreen refusal is tolerated); the timer runs',
       async () => {
-        await page.getByLabel('I have read the rules').check();
         await button('Start test').click();
         await expect(page.getByTestId('timer')).toBeVisible();
         await expect(

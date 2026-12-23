@@ -148,6 +148,14 @@ export type ApiResult<T> = { ok: true; value: T } | ApiFailure;
 export const isOffline = (f: ApiFailure): boolean =>
   f.code === 'network' || f.code === 'unavailable' || f.code === 'unexpected';
 
+/**
+ * How a session route says that this page can go on no more: another page has the session, the candidate withdrew (from another
+ * page), or its token is no good.
+ */
+export type SessionOver = 'superseded' | 'withdrawn' | 'invalid';
+export const sessionOver = (code: ApiCode): SessionOver =>
+  code === 'superseded' || code === 'withdrawn' ? code : 'invalid';
+
 // ---- The edge origin (fail closed) ----------------------------------------------------------------------------
 
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost']);

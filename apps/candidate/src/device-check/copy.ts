@@ -1,4 +1,11 @@
-// The texts of the device check (§3.2) of specs/m3b-candidate-experience.md. Stream D7 owns this file.
+// The texts of the device check (specs/m3b-candidate-experience.md §3.2). Stream D7 owns this file.
 import { defineCopy } from '../i18n/define';
 
-export const deviceCheckCopy = defineCopy({});
+export const deviceCheckCopy = defineCopy({
+  'device.title': { en: 'Check your device', hi: 'अपना डिवाइस जाँचें', review: 'pending' },
+  'device.intro': {
+    en: 'You can continue in every case.',
+    hi: 'आप हर हाल में आगे बढ़ सकते हैं।',
+    review: 'pending',
+  },
+});

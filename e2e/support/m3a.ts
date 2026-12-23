@@ -234,6 +234,7 @@ export class M3aRun {
   async enterFromCode(ui: CandidateUi, invitation: Invitation): Promise<StartAnswer> {
     await inOtpTurn(() => ui.enterCode(this.outbox, invitation.label));
     await ui.consent(await ui.declareAdult());
+    await ui.toPhoto();
     await ui.takePhoto();
     return ui.startTest(this.items);
   }

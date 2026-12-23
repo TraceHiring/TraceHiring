@@ -5,6 +5,7 @@
 // candidate (rule 5).
 import type { CandidateSchedule } from '@trace/shared/contracts/candidate';
 import { COPY } from '../copy';
+import { StatusButton } from '../steps/StatusButton';
 import { StepHeading, ui } from '../ui';
 import { When } from './time';
 
@@ -15,6 +16,8 @@ interface Props {
   /** Resolve the link again (the phase may have moved on). */
   onCheckAgain(): void;
   onManage(): void;
+  /** After the start time: the status page, for a candidate who had agreed and wants to withdraw (B-29, L9). */
+  onStatus: (() => void) | null;
 }
 
 /**
@@ -64,7 +67,14 @@ function Times({ schedule, missed = false }: { schedule: CandidateSchedule; miss
   );
 }
 
-export function ScheduleStep({ schedule, title, durationMinutes, onCheckAgain, onManage }: Props) {
+export function ScheduleStep({
+  schedule,
+  title,
+  durationMinutes,
+  onCheckAgain,
+  onManage,
+  onStatus,
+}: Props) {
   if (schedule.phase === 'wait_lobby') {
     return (
       <section>
@@ -90,6 +100,7 @@ export function ScheduleStep({ schedule, title, durationMinutes, onCheckAgain, o
       <div className={ui.actions}>
         <ManageEntry onManage={onManage} />
       </div>
+      {onStatus === null ? null : <StatusButton onStatus={onStatus} />}
     </section>
   );
 }

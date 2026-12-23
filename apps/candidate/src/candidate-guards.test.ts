@@ -22,7 +22,10 @@ import { ITEM_IMAGE_MAX_BYTES, ITEM_IMAGE_TYPES } from './api';
 import { App } from './App';
 import type { Boot } from './boot';
 import { COPY } from './copy';
+import { deviceCheckCopy } from './device-check/copy';
 import { AREAS } from './i18n/catalog';
+import { commonCopy } from './i18n/common';
+import { lobbyCopy } from './lobby/copy';
 import {
   blobControl,
   buttonByText,
@@ -50,6 +53,8 @@ import {
   MCQ_ITEM,
   NOTICE,
   SESSION_TOKEN,
+  lobbyContext,
+  NO_FLAGS,
   viewAt,
   WRITTEN_ITEM,
 } from './fixtures.test-helpers';
@@ -102,10 +107,10 @@ const specifiers = (text: string): string[] =>
 
 /**
  * Packages the app may import: React, the logger, the candidate contracts (types only), the policies (plain constants
- * without zod, so their numbers have one source: connectivity, M3a W2-3; voice, M3b §6) and the token stylesheet.
+ * without zod, so their numbers have one source: connectivity, M3a W2-3; voice and device, M3b §6) and the token stylesheet.
  */
 const ALLOWED_PACKAGE =
-  /^(?:react|react-dom|react-dom\/client|react\/jsx-runtime|@trace\/shared\/log|@trace\/shared\/contracts\/candidate|@trace\/shared\/connectivity-policy|@trace\/shared\/voice-policy|@trace\/ui\/tokens\.css)$/;
+  /^(?:react|react-dom|react-dom\/client|react\/jsx-runtime|@trace\/shared\/log|@trace\/shared\/contracts\/candidate|@trace\/shared\/connectivity-policy|@trace\/shared\/(?:voice|device)-policy|@trace\/ui\/tokens\.css)$/;
 
 /** A relative specifier from `file` (like './photo/x.ts') that stays inside src/. */
 const insideSrc = (file: string, spec: string): boolean => {
@@ -255,6 +260,7 @@ describe('candidate sources', () => {
     expect([...new Set(shared)].sort()).toEqual([
       '@trace/shared/connectivity-policy',
       '@trace/shared/contracts/candidate',
+      '@trace/shared/device-policy',
       '@trace/shared/log',
       '@trace/shared/voice-policy',
     ]);
@@ -465,11 +471,27 @@ describe('candidate package.json', () => {
 
 // ---- (3) and (4): the camera in the real App ---------------------------------------------------------------------
 
+const CAMERA_OFF = { applied: true, cameraOff: true, micMonitoringOff: false };
+/** What the stub of the device check answers (stream D7 brings the probes). */
+const DEVICE_UNKNOWN = {
+  policyId: 'dev-v1',
+  tier: 'unknown',
+  inputMethod: 'unknown',
+  browser: { family: 'other', major: null },
+  cameraAvailable: null,
+  micAvailable: null,
+  network: 'unknown',
+};
 const ORIGIN = 'https://trace-edge-staging.example-sub.workers.dev';
 const BOOT: Boot = { linkToken: LINK_TOKEN, badLink: false, stored: null, origin: ORIGIN };
 
-/** The edge as the walk needs it; `consent` can be held back to prove the camera waits for it. */
-const edgeRoutes = (opts: { consent?: Promise<Response> } = {}) => {
+/**
+ * The edge as the walk needs it; `consent` can be held back to prove the camera waits for it. `login`: fields of the lobby
+ * answer; `flags` and `extraTime`: the answer to the declaration.
+ */
+const edgeRoutes = (
+  opts: { consent?: Promise<Response>; login?: object; flags?: object; extraTime?: object } = {},
+) => {
   const now = Date.now();
   return mockFetch({
     'POST /v1/invite/resolve': () =>
@@ -481,6 +503,8 @@ const edgeRoutes = (opts: { consent?: Promise<Response> } = {}) => {
         lobbyToken: LOBBY_TOKEN,
         expiresAt: new Date(now + 1_800_000).toISOString(),
         next: 'age',
+        lobby: lobbyContext(),
+        ...opts.login,
       }),
     'POST /v1/lobby/age': (req) =>
       (req.body as { adult: boolean }).adult
@@ -488,6 +512,8 @@ const edgeRoutes = (opts: { consent?: Promise<Response> } = {}) => {
         : json(403, { error: 'not_eligible' }),
     'GET /v1/lobby/notice': () => json(200, NOTICE),
     'POST /v1/lobby/consent': () => opts.consent ?? json(200, { ok: true }),
+    'POST /v1/lobby/accommodations': () =>
+      json(200, { extraTime: opts.extraTime ?? null, flags: opts.flags ?? NO_FLAGS }),
     'PUT /v1/lobby/photo': (req) =>
       json(200, { sha256: req.headers['x-photo-sha256'], bytes: (req.body as Uint8Array).length }),
     'POST /v1/session/start': () =>
@@ -550,7 +576,24 @@ describe(
       );
     };
 
-    it('walks consent → photo → rules → test: camera after consent, once, tracks stopped at the shot', async () => {
+    /** From the device check through the rules with nothing declared: the photo step is next. */
+    const toPhoto = async (container: HTMLElement) => {
+      await waitFor(() => h1Text(container) === deviceCheckCopy['device.title'].en, 'device check');
+      await click(await waitForButton(container, commonCopy['common.continue'].en));
+      await acceptRules(container);
+    };
+    const acceptRules = async (container: HTMLElement) => {
+      await waitFor(() => h1Text(container) === COPY.rules.title, 'rules');
+      await click(
+        container.querySelector<HTMLInputElement>('input[type="checkbox"]') as HTMLInputElement,
+      );
+      await click(await waitForButton(container, commonCopy['common.continue'].en));
+    };
+    const READY = lobbyCopy['start.title'].en;
+    const startOf = (edge: ReturnType<typeof edgeRoutes>) =>
+      edge.calls.find((c) => c.path === '/v1/session/start')?.body;
+
+    it('walks consent → device check → rules → photo → test: camera after consent, once, tracks stopped at the shot', async () => {
       const camera = fakeCamera();
       const held = deferred<Response>();
       const edge = edgeRoutes({ consent: held.promise });
@@ -566,6 +609,8 @@ describe(
       const consentAnsweredAt = nextOrder();
       held.resolve(json(200, { ok: true }));
 
+      await toPhoto(container);
+      expect(camera.getUserMedia).not.toHaveBeenCalled(); // the stub of the device check asks for nothing (D7)
       // The photo step loads, but the camera waits for the candidate.
       const turnOn = await waitForButton(container, COPY.photo.start);
       expect(h1Text(container)).toBe(COPY.photo.title);
@@ -587,7 +632,8 @@ describe(
       // (4) the track stops as soon as the shot is taken.
       expect(camera.tracks[0]?.stop).toHaveBeenCalled();
       await click(await waitForButton(container, COPY.photo.use));
-      await waitFor(() => h1Text(container) === COPY.rules.title, 'rules');
+      await waitFor(() => h1Text(container) === READY, 'the start');
+      expect(edge.paths()).not.toContain('POST /v1/session/start'); // the timer waits for the button
 
       // Only the processed, APP0-only JPEG left the device, with the hash of exactly those bytes (rev 4i).
       const upload = edge.calls.find((c) => c.method === 'PUT');
@@ -597,18 +643,15 @@ describe(
       expect([...body].some((b, k) => b === 0xff && body[k + 1] === 0xe2)).toBe(false);
       expect(upload?.headers['x-photo-sha256']).toBe(await sha256HexOf(body));
 
-      await click(
-        container.querySelector<HTMLInputElement>('input[type="checkbox"]') as HTMLInputElement,
-      );
       await click(await waitForButton(container, COPY.rules.start));
       await waitFor(() => h1Text(container) === 'Synthetic aptitude test', 'test screen');
       await waitFor(() => container.querySelector('input[type="radio"]'), 'first item');
-      const start = edge.calls.find((c) => c.path === '/v1/session/start');
-      expect(start?.body).toEqual({
+      expect(startOf(edge)).toEqual({
         rulesAcknowledged: true,
         photo: { sha256: upload?.headers['x-photo-sha256'] },
+        device: DEVICE_UNKNOWN,
       });
-      // Never again on the rules or the test step.
+      // Never again on the test step.
       expect(camera.getUserMedia).toHaveBeenCalledTimes(1);
       // Every request went to the edge origin, and the only binary body was the photo.
       expect(edge.fn.mock.calls.every(([url]) => String(url).startsWith(`${ORIGIN}/v1/`))).toBe(
@@ -624,6 +667,7 @@ describe(
       const { container } = app;
       await toConsent(container);
       await click(await waitForButton(container, COPY.consent.agree));
+      await toPhoto(container);
       await click(await waitForButton(container, COPY.photo.start));
       await waitForButton(container, COPY.photo.take);
       expect(camera.tracks).toHaveLength(1);
@@ -640,11 +684,12 @@ describe(
       const { container } = app;
       await toConsent(container);
       await click(await waitForButton(container, COPY.consent.agree));
+      await toPhoto(container);
       await click(await waitForButton(container, COPY.photo.start));
       await waitForButton(container, COPY.photo.take);
       await click(buttonByText(container, COPY.photo.skip) as HTMLButtonElement);
       expect(camera.tracks[0]?.stop).toHaveBeenCalled();
-      await waitFor(() => h1Text(container) === COPY.rules.title, 'rules');
+      await waitFor(() => h1Text(container) === READY, 'the start');
       expect(edge.calls.some((c) => c.method === 'PUT')).toBe(false);
     });
 
@@ -655,6 +700,7 @@ describe(
       const { container } = app;
       await toConsent(container);
       await click(await waitForButton(container, COPY.consent.agree));
+      await toPhoto(container);
       const turnOn = await waitForButton(container, COPY.photo.start);
       // Two clicks before React re-renders the button as disabled.
       await act(async () => {
@@ -680,6 +726,7 @@ describe(
       const { container } = app;
       await toConsent(container);
       await click(await waitForButton(container, COPY.consent.agree));
+      await toPhoto(container);
       await click(await waitForButton(container, COPY.photo.start));
       await click(await waitForButton(container, COPY.photo.take));
       const use = await waitFor(() => buttonByText(container, COPY.photo.use), 'use button');
@@ -698,7 +745,7 @@ describe(
       );
       expect(buttonByText(container, COPY.photo.retake)?.disabled).toBe(false);
       await click(buttonByText(container, COPY.photo.use) as HTMLButtonElement);
-      await waitFor(() => h1Text(container) === COPY.rules.title, 'rules');
+      await waitFor(() => h1Text(container) === READY, 'the start');
     });
 
     it('a photo that cannot be made into a clean JPEG shows the error and offers Retake', async () => {
@@ -709,6 +756,7 @@ describe(
       const { container } = app;
       await toConsent(container);
       await click(await waitForButton(container, COPY.consent.agree));
+      await toPhoto(container);
       await click(await waitForButton(container, COPY.photo.start));
       await click(await waitForButton(container, COPY.photo.take));
       await waitFor(() => container.querySelector('[role="alert"]'), 'error summary');
@@ -729,22 +777,16 @@ describe(
       const { container } = app;
       await toConsent(container);
       await click(await waitForButton(container, COPY.consent.agree));
+      await toPhoto(container);
       await click(await waitForButton(container, COPY.photo.start));
       await waitFor(() => h1Text(container) === COPY.photo.deniedTitle, 'denied screen');
       expect(container.textContent).toContain(COPY.photo.denied);
       expect(buttonByText(container, COPY.photo.retry)).toBeDefined();
       await click(await waitForButton(container, COPY.photo.skip));
-      await waitFor(() => h1Text(container) === COPY.rules.title, 'rules');
-      await click(
-        container.querySelector<HTMLInputElement>('input[type="checkbox"]') as HTMLInputElement,
-      );
+      await waitFor(() => h1Text(container) === READY, 'the start');
       await click(await waitForButton(container, COPY.rules.start));
       await waitFor(() => h1Text(container) === 'Synthetic aptitude test', 'test screen');
-      const start = edge.calls.find((c) => c.path === '/v1/session/start');
-      expect(start?.body).toEqual({
-        rulesAcknowledged: true,
-        photo: { skippedReason: 'camera_denied' },
-      });
+      expect(startOf(edge)).toMatchObject({ photo: { skippedReason: 'camera_denied' } });
       expect(edge.calls.some((c) => c.method === 'PUT')).toBe(false);
       expect(camera.getUserMedia).toHaveBeenCalledTimes(1);
       expect(camera.tracks).toHaveLength(0);
@@ -757,19 +799,56 @@ describe(
       const { container } = app;
       await toConsent(container);
       await click(await waitForButton(container, COPY.consent.agree));
+      await toPhoto(container);
       await click(await waitForButton(container, COPY.photo.start));
       await waitFor(() => h1Text(container) === COPY.photo.noneTitle, 'no-camera screen');
       await click(await waitForButton(container, COPY.photo.skip));
+      await waitFor(() => h1Text(container) === READY, 'the start');
+      await click(await waitForButton(container, COPY.rules.start));
+      await waitFor(() => startOf(edge), 'start');
+      expect(startOf(edge)).toMatchObject({ photo: { skippedReason: 'no_camera' } });
+    });
+
+    // AT-M3b-14: the accommodation acts at once, and again after a reload.
+    it('"no camera": the declaration starts the test in the same press, and no camera is ever asked for', async () => {
+      const camera = fakeCamera();
+      const edge = edgeRoutes({ flags: CAMERA_OFF });
+      app = await mount(createElement(App, { boot: BOOT }));
+      const { container } = app;
+      await toConsent(container);
+      await click(await waitForButton(container, COPY.consent.agree));
+      await toPhoto(container);
+      await waitFor(() => h1Text(container) === 'Synthetic aptitude test', 'test screen');
+      expect(startOf(edge)).toMatchObject({ photo: { skippedReason: 'declined' } });
+      expect(edge.calls.some((c) => c.method === 'PUT')).toBe(false);
+      expect(camera.getUserMedia).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['declared before', CAMERA_OFF],
+      ['held by a session (W2-8)', null],
+    ])('a candidate who comes back, %s: no photo step and no camera', async (_name, flags) => {
+      const camera = fakeCamera();
+      const lobby = lobbyContext({ accommodationsDeclared: true, flags });
+      const edge = edgeRoutes({ login: { next: 'photo', lobby } });
+      app = await mount(createElement(App, { boot: BOOT }));
+      const { container } = app;
+      await click(await waitForButton(container, COPY.otp.send));
+      const input = await waitFor(
+        () => container.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]'),
+        'code input',
+      );
+      await typeInto(input, '123456');
+      await click(await waitForButton(container, COPY.otp.verify));
       await waitFor(() => h1Text(container) === COPY.rules.title, 'rules');
       await click(
         container.querySelector<HTMLInputElement>('input[type="checkbox"]') as HTMLInputElement,
       );
       await click(await waitForButton(container, COPY.rules.start));
-      await waitFor(() => edge.calls.find((c) => c.path === '/v1/session/start'), 'start');
-      expect(edge.calls.find((c) => c.path === '/v1/session/start')?.body).toEqual({
-        rulesAcknowledged: true,
-        photo: { skippedReason: 'no_camera' },
-      });
+      await waitFor(() => startOf(edge), 'start');
+      expect(startOf(edge)).toMatchObject({ photo: { skippedReason: 'declined' } });
+      expect(edge.paths()).not.toContain('POST /v1/lobby/accommodations');
+      expect(camera.getUserMedia).not.toHaveBeenCalled();
     });
 
     it('under 18 (rule 9): blocked with neutral copy; no notice, consent, photo or camera', async () => {

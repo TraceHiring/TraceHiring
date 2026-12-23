@@ -430,12 +430,23 @@ describe('otp/verify answers the lobby context with the candidate’s own flags 
       expect(await nextOf((await login(context(true), pinned, next)).res)).toBe(next);
     });
 
-    it('`photo` stays while flags are held, when nothing was declared, and without `lobby`', async () => {
+    it('`photo` stays while flags are held, and without `lobby`', async () => {
       const held = (c: OtpCore) => c.proposeDeclaration('declaration-1', NO_VOICE);
-      const none = () => Promise.resolve();
       expect(await nextOf((await login(context(true), held, 'photo')).res)).toBe('photo');
-      expect(await nextOf((await login(context(false), none, 'photo')).res)).toBe('photo');
       expect(await nextOf((await login(undefined, pinned, 'photo')).res)).toBe('photo');
+    });
+
+    // B-43: the device check, the rules and the declaration come before the photo; api knows of none of them.
+    it('`photo` is answered as `deviceCheck` until the declaration was made', async () => {
+      const none = () => Promise.resolve();
+      expect(await nextOf((await login(context(false), none, 'photo')).res)).toBe('deviceCheck');
+      // One that api never answered counts as not made: it is made again, under a new id.
+      const unanswered = (c: OtpCore) => c.proposeDeclaration('declaration-1', NO_CAMERA);
+      const { res } = await login(context(false), unanswered, 'photo');
+      const body = OtpVerifyRes.parse(await res.json());
+      expect([body.next, body.lobby?.flags]).toEqual(['deviceCheck', NO_CAMERA]);
+      for (const next of ['age', 'consent', 'start'])
+        expect(await nextOf((await login(context(false), none, next)).res)).toBe(next);
     });
   });
 

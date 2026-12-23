@@ -43,6 +43,8 @@ import {
   type InvitationState,
   type LobbyMintRpcOut,
   type OtpPurpose,
+  type LobbyContext,
+  type LobbyNext,
 } from '@trace/shared/contracts/candidate';
 import type { Hono } from 'hono';
 import { z } from 'zod';
@@ -216,6 +218,17 @@ const withFlags = async (otp: OtpApi, lobby: NonNullable<LobbyMintRpcOut['lobby'
     : flagsInForce(await otpCall(() => otp.lobbyRecord())),
 });
 
+/**
+ * Where a consented candidate goes when api says `photo`: it does not know of the steps in between (B-43). First the device
+ * check, the rules and the declaration. Declared, and no flags left: a session has them, and api has not learned of its
+ * start, so no photo step (W2-8).
+ */
+const beforePhoto = (lobby: LobbyContext | undefined): LobbyNext => {
+  if (lobby === undefined) return 'photo';
+  if (!lobby.accommodationsDeclared) return 'deviceCheck';
+  return lobby.flags === null ? 'start' : 'photo';
+};
+
 export interface InviteRouteOptions {
   /** Where the invalid-link cache lives; defaults to the Cache API (`caches.default`). Tests inject a fake. */
   linkCacheStore?: () => LinkCacheStore | undefined;
@@ -350,12 +363,10 @@ export const mountInviteRoutes = (
       });
       // api leaves `lobby` out when a started test is resumed without its second login (W2-3).
       const lobby = minted.lobby === undefined ? undefined : await withFlags(otp, minted.lobby);
-      // Declared, and no flags left: a session has them, and api has not learned of its start. No photo step then (W2-8).
-      const pinned = lobby?.accommodationsDeclared === true && lobby.flags === null;
       return sendJson(c, OtpVerifyRes, {
         lobbyToken: minted.lobbyToken,
         expiresAt: minted.expiresAt,
-        next: pinned && minted.next === 'photo' ? 'start' : minted.next,
+        next: minted.next === 'photo' ? beforePhoto(lobby) : minted.next,
         ...(lobby === undefined ? {} : { lobby }),
       });
     }),

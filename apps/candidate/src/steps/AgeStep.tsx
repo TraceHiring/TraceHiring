@@ -2,8 +2,10 @@
 // (the edge stores only the boolean and answers 403 `not_eligible`), and the app shows the neutral blocked screen
 // with no consent and no camera.
 import { useState } from 'react';
-import { isOffline, type CandidateApi } from '../api';
+import type { ApiFailure, CandidateApi } from '../api';
 import { COPY } from '../copy';
+import { useProblemText } from '../i18n/language';
+import type { Problem } from '../refusal';
 import { ErrorSummary, StepHeading, ui } from '../ui';
 
 interface Props {
@@ -11,10 +13,11 @@ interface Props {
   lobbyToken: string;
   onAdult(): void;
   onBlocked(): void;
-  onStepError(): void;
+  refuse(failure: ApiFailure): Problem | null;
 }
 
-export function AgeStep({ api, lobbyToken, onAdult, onBlocked, onStepError }: Props) {
+export function AgeStep({ api, lobbyToken, onAdult, onBlocked, refuse }: Props) {
+  const problemText = useProblemText();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -28,11 +31,8 @@ export function AgeStep({ api, lobbyToken, onAdult, onBlocked, onStepError }: Pr
     }
     setBusy(false);
     if (res.ok) return onAdult();
-    if (res.code === 'not_eligible') return onBlocked();
-    if (res.code === 'step_required' || res.code === 'token_invalid' || res.code === 'superseded')
-      return onStepError();
-    if (res.code === 'rate_limited') return setError(COPY.rules.wait(res.retryAfterSeconds));
-    setError(isOffline(res) ? COPY.error.network : COPY.error.generic);
+    const problem = refuse(res);
+    if (problem !== null) setError(problemText(problem));
   };
 
   return (

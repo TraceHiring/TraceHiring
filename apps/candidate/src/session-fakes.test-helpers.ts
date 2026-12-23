@@ -2,11 +2,12 @@
 // encryption) and a small recovery in the order of W2-8 (attach, carry every older stream, attach again). The real
 // modules have their own tests; the integration test runs the screens with them. Synthetic data only.
 import type { ClientEventV3 } from '@trace/shared/contracts/candidate';
-import { isSuspendedView, type ApiFailure } from './api';
+import { isSuspendedView, sessionOver, type ApiFailure, type SessionOver } from './api';
 import { attachTimed, attachWaitMs } from './attach';
 import type { BufferStatus, OpenBuffer, Recover, Recovered, StreamTail } from './buffer/types';
 import { isEdit } from './buffer/seal';
 import type { SessionDeps } from './session-deps';
+import type { VoiceUpload } from './voice/types';
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -65,9 +66,19 @@ export const fakeDevice = () => {
       },
     };
   };
+  /** What the recordings of this device say (M3b). */
+  const upload = {
+    now: { kind: 'none' } as VoiceUpload,
+    listeners: new Set<(upload: VoiceUpload) => void>(),
+    set(next: VoiceUpload) {
+      upload.now = next;
+      for (const listener of [...upload.listeners]) listener(next);
+    },
+  };
   return {
     stores,
     log,
+    upload,
     openBuffer,
     setStatus(next: BufferStatus) {
       status = next;
@@ -87,13 +98,12 @@ const retried = (f: ApiFailure) => f.code === 'network' || f.status === 503 || f
  */
 export const fakeRecover: Recover = async (deps) => {
   const { api, sessionToken, mayRun } = deps;
-  const end = (why: 'superseded' | 'invalid' | 'network'): Recovered => ({
+  const end = (why: SessionOver | 'network'): Recovered => ({
     kind: 'end',
     why,
     refused: 0,
   });
-  const endOf = (f: ApiFailure) =>
-    end(f.code === 'superseded' ? 'superseded' : f.code === 'unexpected' ? 'network' : 'invalid');
+  const endOf = (f: ApiFailure) => end(f.code === 'unexpected' ? 'network' : sessionOver(f.code));
   let memory: Map<string, readonly ClientEventV3[]> | undefined;
   const over = new Set<string>();
   let attached = deps.attached;
@@ -175,4 +185,21 @@ export const fakeDeps = (device: FakeDevice = fakeDevice()): SessionDeps => ({
     device.log.push('stale');
   },
   recover: fakeRecover,
+  openVoice: async ({ sessionId, sessionToken }) => {
+    device.log.push(`voice:open:${sessionToken}`);
+    return {
+      sessionId,
+      upload: () => device.upload.now,
+      onUpload(listener) {
+        device.upload.listeners.add(listener);
+        return () => device.upload.listeners.delete(listener);
+      },
+      async wipe() {
+        device.log.push('voice:wipe');
+      },
+      close() {
+        device.log.push('voice:close');
+      },
+    };
+  },
 });

@@ -24,6 +24,7 @@ import {
   type AnyView,
   type ApiFailure,
   type CandidateApi,
+  type SessionOver,
 } from '../api';
 import { attachTimed, RECOVER_AGAIN_MS } from '../attach';
 import { retryAfterMs } from '../buffer/retry-after';
@@ -61,7 +62,7 @@ const ITEM_TRIES = 3;
 /** The pause starts this long after the newest acknowledged event (A-6). */
 const PAUSE_MS = POLICY.pauseAfterSeconds * 1_000;
 
-export type TestEnd = 'superseded' | 'invalid' | 'network';
+export type TestEnd = SessionOver | 'network';
 
 interface Props {
   api: CandidateApi;
@@ -423,7 +424,7 @@ export function Test({
 
   const streamEnded = useEffectEvent((reason: EndReason) => {
     streamOver.current = true;
-    if (reason === 'superseded' || reason === 'invalid') {
+    if (reason === 'superseded' || reason === 'withdrawn' || reason === 'invalid') {
       signalsRef.current?.dispose();
       return onEnd(reason);
     }
@@ -625,7 +626,7 @@ export function Test({
     // SR-3: an item is 410 once the deadline passed, while the session may still run (the grace is for saves). An
     // attach now would open a new stream and supersede this one; submitting ends the session and returns the receipt.
     if (res.code === 'closed') return void submit(true);
-    if (res.code === 'superseded') return onEnd('superseded');
+    if (res.code === 'superseded' || res.code === 'withdrawn') return onEnd(res.code);
     if (res.code === 'token_invalid' || res.code === 'token_expired') return onEnd('invalid');
     // R5-20: the section closed (or the position was passed): move on, never retry this GET.
     const owner = layout.sectionOf.get(position);
@@ -738,7 +739,7 @@ export function Test({
         if (isOver() || res.ok) return;
         if (res.code === 'closed' || res.code === 'stream_closed' || res.code === 'suspended')
           return void startRecovery(null);
-        if (res.code === 'superseded') return onEnd('superseded');
+        if (res.code === 'superseded' || res.code === 'withdrawn') return onEnd(res.code);
         if (res.code === 'token_invalid' || res.code === 'token_expired') return onEnd('invalid');
         signalsRef.current?.markSubmitting(false);
         if (res.code === 'out_of_order') continue;

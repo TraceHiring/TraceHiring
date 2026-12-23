@@ -8,7 +8,7 @@ import type {
   Receipt,
   SessionAttachAnswer,
 } from '@trace/shared/contracts/candidate';
-import type { AnyView, ApiResult, SuspendedView } from '../api';
+import type { AnyView, ApiResult, SessionOver, SuspendedView } from '../api';
 
 /** The part of the client this folder uses. `CandidateApi` satisfies it. */
 export interface BufferApi {
@@ -126,7 +126,7 @@ export type Recovered =
     }
   | { kind: 'receipt'; receipt: Receipt; refused: number }
   /** `refused`: what was lost before recovery ended; a caller that starts it again adds the rounds up. */
-  | { kind: 'end'; why: 'superseded' | 'invalid' | 'network'; refused: number };
+  | { kind: 'end'; why: SessionOver | 'network'; refused: number };
 
 /** `recover` in `buffer/recover.ts` (W2-8). It retries the network, 503 and 429 for as long as `mayRun` allows. */
 export type Recover = (deps: RecoverDeps) => Promise<Recovered>;

@@ -24,7 +24,8 @@ import {
   type Mounted,
 } from '../dom.test-helpers';
 import { initialState, reducer, type Action, type FlowState } from '../flow';
-import { json, LINK_TOKEN, LOBBY_TOKEN } from '../fixtures.test-helpers';
+import { json, LINK_TOKEN, LOBBY_TOKEN, lobbyContext } from '../fixtures.test-helpers';
+import { statusCopy } from '../status/copy';
 import { driveResolve, openWindow, scheduled, SLOT_A_STARTS } from './fixtures.test-helpers';
 import { istTime } from './time';
 
@@ -86,16 +87,13 @@ describe('step machine: state first, then the schedule phase (R5-64 b)', () => {
       durationMinutes: 30,
     });
     expect(resolved({ ...driveResolve(scheduled('lobby_open')), state: 'submitted' }).step).toEqual(
-      {
-        name: 'unavailable',
-        why: 'submitted',
-      },
+      { name: 'status', withdraw: false, back: null }, // M3b B-29
     );
     const blocked = resolved({
       ...driveResolve(scheduled('reschedule_offer')),
       state: 'blocked_age',
     });
-    expect(blocked).toEqual({ step: { name: 'blocked' }, lobbyToken: null });
+    expect(blocked).toMatchObject({ step: { name: 'blocked' }, lobbyToken: null });
     // Rule 9: blocked stays terminal, also against the M2 actions.
     for (const action of [
       { type: 'manage' },
@@ -108,10 +106,9 @@ describe('step machine: state first, then the schedule phase (R5-64 b)', () => {
   it('keeps the schedule through the lobby steps and drops it with the session', () => {
     const lobby = run(
       { type: 'resolved', res: driveResolve(scheduled('lobby_open')) },
-      { type: 'lobby', lobbyToken: 'a.b.c', next: 'photo' },
-      { type: 'photo', photo: { skippedReason: 'declined' } },
+      { type: 'lobby', lobbyToken: 'a.b.c', next: 'deviceCheck', lobby: lobbyContext() },
     );
-    expect(lobby.step.name).toBe('rules');
+    expect(lobby.step.name).toBe('deviceCheck');
     expect(lobby.schedule?.phase).toBe('lobby_open');
     expect(reducer(lobby, { type: 'unavailable', why: 'closed' }).schedule).toBeUndefined();
   });
@@ -168,6 +165,10 @@ describe('step machine: state first, then the schedule phase (R5-64 b)', () => {
     expect(s).toEqual({
       step: { name: 'rescheduled', slotStartsAt: SLOT_A_STARTS },
       lobbyToken: null,
+      lobby: null,
+      device: null,
+      support: null,
+      practice: false,
     });
   });
 });
@@ -234,8 +235,11 @@ describe('schedule screens against a fake edge', () => {
     container = app.container;
     await waitFor(() => h1Text(container) === COPY.schedule.missedTitle, 'offer screen');
     expect(container.textContent).toContain(COPY.schedule.offer);
-    expect(buttonByText(container, COPY.manage.entry)).toBeDefined();
-    expect(container.querySelectorAll('main button')).toHaveLength(1);
+    // The change of the time, and the status page for a candidate who had agreed and wants to withdraw (M3b B-29).
+    expect([...container.querySelectorAll('main button')].map((b) => b.textContent)).toEqual([
+      COPY.manage.entry,
+      statusCopy['status.entry'].en,
+    ]);
   });
 
   it('closed: the ended screen, no manage entry and no code', async () => {
@@ -247,7 +251,9 @@ describe('schedule screens against a fake edge', () => {
     await waitFor(() => h1Text(container) === COPY.unavailable.title, 'ended screen');
     expect(container.textContent).toContain(COPY.unavailable.closed);
     expect(buttonByText(container, COPY.manage.entry)).toBeUndefined();
-    expect(container.querySelectorAll('main button')).toHaveLength(0);
+    expect([...container.querySelectorAll('main button')].map((b) => b.textContent)).toEqual([
+      statusCopy['status.entry'].en,
+    ]);
     expect(edge.paths()).toEqual(['POST /v1/invite/resolve']);
   });
 

@@ -165,11 +165,15 @@ const answersPassedOn = (code: string): string[] => {
 };
 
 describe(`${APP} buffer key (M3a A-12, AT-M3a-31)`, () => {
-  it('is named only where it is received and handed to the buffer, never by the session store', () => {
+  // voice/: the recordings are sealed with the same key (M3b B-21).
+  it('is named only where it is received and handed to a store of sealed records, never by the session store', () => {
     const files = sources.filter(([, code]) => BUFFER_KEY.test(code)).map(([file]) => file);
     expect(files).toContain('api.ts');
     expect(
-      files.filter((f) => !/^(?:api\.ts|App\.tsx|buffer\/[\w-]+\.ts|test\/Test\.tsx)$/.test(f)),
+      files.filter(
+        (f) =>
+          !/^(?:api\.ts|App\.tsx|buffer\/[\w-]+\.ts|voice\/[\w-]+\.ts|test\/Test\.tsx)$/.test(f),
+      ),
     ).toEqual([]);
     expect(read('src', 'session-store.ts')).toMatch(
       /JSON\.stringify\(\{ sessionToken, streamId, view, linkHash, lost \}\)/,

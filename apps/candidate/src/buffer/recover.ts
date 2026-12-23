@@ -12,7 +12,7 @@
 //
 // Nothing here logs an event: a dropped stream logs why and how many.
 import type { ClientEventV3, SessionAttachAnswer } from '@trace/shared/contracts/candidate';
-import { isOffline, type ApiFailure } from '../api';
+import { isOffline, sessionOver, type ApiFailure, type SessionOver } from '../api';
 import { offsetOf } from '../flow';
 import { log } from '../log';
 import { retryAfterMs } from './retry-after';
@@ -169,7 +169,7 @@ export const recover: Recover = async (deps) => {
     log.warn('candidate.carry_dropped', { why: 'invalid', count });
   };
 
-  const end = (why: 'superseded' | 'invalid' | 'network'): Recovered => ({
+  const end = (why: SessionOver | 'network'): Recovered => ({
     kind: 'end',
     why,
     refused,
@@ -203,7 +203,7 @@ export const recover: Recover = async (deps) => {
         return { answer: res.value, offsetMs, sentAtMono };
       }
       if (!(await passes(res))) {
-        return end(res.code === 'superseded' ? 'superseded' : 'invalid');
+        return end(sessionOver(res.code));
       }
     }
     return end('network');
@@ -295,7 +295,7 @@ export const recover: Recover = async (deps) => {
         return 'attach';
       }
       if (!(await passes(res))) {
-        return end(res.code === 'superseded' ? 'superseded' : 'invalid');
+        return end(sessionOver(res.code));
       }
     }
   };

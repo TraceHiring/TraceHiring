@@ -3,7 +3,7 @@
 // M2 (specs/m2-scheduling-invites.md §6.5, R5-19; lead decision g): for a drive invitation in its lobby the screen
 // also shows the test time and "Can’t make this time?"; a 409 `lobby_closed` (the lobby window moved on) resolves
 // the link again so the screen for the current phase appears. The lobby code keeps D1's request body (no purpose).
-import type { CandidateSchedule, LobbyNext } from '@trace/shared/contracts/candidate';
+import type { CandidateSchedule, OtpVerifyRes } from '@trace/shared/contracts/candidate';
 import { useId, useState, type FormEvent } from 'react';
 import { isOffline, type ApiFailure, type CandidateApi } from '../api';
 import { COPY } from '../copy';
@@ -17,7 +17,7 @@ interface Props {
   linkToken: string;
   title: string | undefined;
   durationMinutes: number | undefined;
-  onVerified(lobbyToken: string, next: LobbyNext): void;
+  onVerified(login: OtpVerifyRes): void;
   onBlocked(): void;
   onUnavailable(why: UnavailableWhy): void;
   /** M2: a drive invitation's schedule (phase `lobby_open`); absent for D1 rows and started ones. */
@@ -94,7 +94,7 @@ export function OtpStep(props: Props) {
         setError(COPY.error.generic);
         return;
       }
-      props.onVerified(res.value.lobbyToken, res.value.next);
+      props.onVerified(res.value);
       return;
     }
     if (res.code === 'otp_wrong') {

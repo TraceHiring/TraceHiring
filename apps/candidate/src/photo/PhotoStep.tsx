@@ -4,12 +4,16 @@
 // `blurOutsideOval` onto the visible canvas, which is also the canvas the JPEG is exported from, so no sharp pixel
 // outside the oval is in any uploaded buffer. Every track stops as soon as the shot is taken, on Retake-exit, on skip
 // and on unmount. Only the processed JPEG leaves the device. No face, gaze or emotion model runs here (rule 7).
-import type { PhotoSkippedReason } from '@trace/shared/contracts/candidate';
+import type { CandidateSchedule, PhotoSkippedReason } from '@trace/shared/contracts/candidate';
 import { useEffect, useRef, useState } from 'react';
-import type { CandidateApi } from '../api';
+import type { ApiFailure, CandidateApi } from '../api';
 import { COPY } from '../copy';
 import type { PhotoChoice } from '../flow';
+import { useCopy, useProblemText } from '../i18n/language';
+import { lobbyCopy } from '../lobby/copy';
 import type { ConsentProof } from '../media/consent';
+import type { Problem } from '../refusal';
+import { startWindowText } from '../schedule/time';
 import { ErrorSummary, Status, StepHeading, ui } from '../ui';
 import { blurOutsideOval, ovalOf } from './blur';
 import { openCamera, stopStream } from './camera';
@@ -22,8 +26,11 @@ interface Props {
   lobbyToken: string;
   /** The camera opens with this only (M3b B-22). */
   consent: ConsentProof;
-  onDone(photo: PhotoChoice): void;
-  onStepError(): void;
+  /** M2: a drive invitation's start time (absent for D1 rows). */
+  schedule?: CandidateSchedule | undefined;
+  /** "Start test", the last button of the lobby. Null when the app moved on, else what to show here. */
+  onStart(photo: PhotoChoice): Promise<Problem | null>;
+  refuse(failure: ApiFailure): Problem | null;
 }
 
 type Phase = 'intro' | 'starting' | 'live' | 'shot' | 'uploading' | 'denied' | 'none';
@@ -50,7 +57,9 @@ const toJpeg = (canvas: HTMLCanvasElement): Promise<Blob | null> =>
     }
   });
 
-export function PhotoStep({ api, lobbyToken, consent, onDone, onStepError }: Props) {
+export function PhotoStep({ api, lobbyToken, consent, schedule, onStart, refuse }: Props) {
+  /** The photo is saved, or the candidate goes on without one: "Start test" is next, and the camera is off for good. */
+  const [choice, setChoice] = useState<PhotoChoice | null>(null);
   const [phase, setPhase] = useState<Phase>('intro');
   const [error, setError] = useState<string | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -224,15 +233,13 @@ export function PhotoStep({ api, lobbyToken, consent, onDone, onStepError }: Pro
     if (!aliveRef.current) return;
     if (res.ok) {
       jpegRef.current = null;
-      onDone({ sha256: res.value.sha256 });
-      return;
+      return setChoice({ sha256: res.value.sha256 });
     }
     setPhase('shot');
-    if (res.code === 'step_required' || res.code === 'superseded') return onStepError();
     if (res.code === 'bad_media' || res.code === 'too_large' || res.code === 'bad_request')
       return setError(COPY.photo.unusable);
     if (res.status === 429) return setError(COPY.photo.limit);
-    setError(COPY.photo.failed);
+    if (refuse(res) !== null) setError(COPY.photo.failed);
   };
 
   const retake = () => {
@@ -243,7 +250,8 @@ export function PhotoStep({ api, lobbyToken, consent, onDone, onStepError }: Pro
   const skip = (reason: PhotoSkippedReason) => {
     stopCamera();
     jpegRef.current = null;
-    onDone({ skippedReason: reason });
+    setError(null);
+    setChoice({ skippedReason: reason });
   };
 
   const skipReason: PhotoSkippedReason =
@@ -261,6 +269,7 @@ export function PhotoStep({ api, lobbyToken, consent, onDone, onStepError }: Pro
             ? COPY.photo.shotTaken
             : '';
 
+  if (choice !== null) return <StartTest photo={choice} schedule={schedule} onStart={onStart} />;
   return (
     <section>
       <StepHeading>
@@ -347,6 +356,40 @@ export function PhotoStep({ api, lobbyToken, consent, onDone, onStepError }: Pro
           disabled={phase === 'uploading'}
         >
           {COPY.photo.skip}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** The end of the step: the timer starts with this button, not with the photo. */
+function StartTest({
+  photo,
+  schedule,
+  onStart,
+}: { photo: PhotoChoice } & Pick<Props, 'schedule' | 'onStart'>) {
+  const t = useCopy(lobbyCopy);
+  const problemText = useProblemText();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const startWindow = schedule === undefined ? null : startWindowText(schedule);
+  const start = async () => {
+    setBusy(true);
+    setError(null);
+    const problem = await onStart(photo);
+    setBusy(false);
+    if (problem !== null) setError(problemText(problem));
+  };
+  return (
+    <section>
+      <StepHeading>{t('start.title')}</StepHeading>
+      <ErrorSummary message={error} />
+      <p className={ui.text}>{t('sha256' in photo ? 'start.photoSaved' : 'start.noPhoto')}</p>
+      {startWindow === null ? null : <p className={ui.text}>{startWindow}</p>}
+      <p className={ui.text}>{t('start.timer')}</p>
+      <div className={ui.actions}>
+        <button type="button" className={ui.button} onClick={() => void start()} disabled={busy}>
+          {t('start.button')}
         </button>
       </div>
     </section>

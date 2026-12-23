@@ -308,6 +308,10 @@ describe('the "on hold" screen', { timeout: 20_000 }, () => {
     expect(reducer({ ...start, lobbyToken: LOBBY_TOKEN }, { type: 'suspended' })).toEqual({
       lobbyToken: null,
       step: { name: 'suspended' },
+      lobby: null,
+      device: null,
+      support: null,
+      practice: false,
     });
   });
 });

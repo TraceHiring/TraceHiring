@@ -33,7 +33,7 @@
 import type { ClientEventV3, ClientSignal, SessionState } from '@trace/shared/contracts/candidate';
 import { isEdit } from '../buffer/seal';
 import type { SessionBuffer, StreamTail } from '../buffer/types';
-import { isOffline, type ApiFailure, type CandidateApi } from '../api';
+import { isOffline, type ApiFailure, type CandidateApi, type SessionOver } from '../api';
 import { retryAfterMs } from '../buffer/retry-after';
 import { OFFLINE_MESSAGE } from '../copy';
 import { isStorableText } from '../text';
@@ -90,7 +90,7 @@ export interface AckInfo {
  * `stream_closed`: an outage retired this stream (attach, then carry its tail). `suspended`: the session waits for the
  * recruiter; its tail may still be carried.
  */
-export type EndReason = 'closed' | 'superseded' | 'invalid' | 'stream_closed' | 'suspended';
+export type EndReason = SessionOver | 'closed' | 'stream_closed' | 'suspended';
 
 /** An event a stopped stream hands to the next one (R5-68 b), with the monotonic time it was raised. */
 export type Held =
@@ -184,6 +184,7 @@ const ENDS: Partial<Record<ApiFailure['code'], EndReason>> = {
   link_expired: 'closed',
   link_revoked: 'closed',
   superseded: 'superseded',
+  withdrawn: 'withdrawn',
   stream_closed: 'stream_closed',
   suspended: 'suspended',
   token_invalid: 'invalid',
@@ -319,7 +320,7 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
   };
 
   const end = (reason: EndReason) => {
-    if (reason === 'superseded' || reason === 'invalid') stop();
+    if (reason === 'superseded' || reason === 'withdrawn' || reason === 'invalid') stop();
     else halt();
     on.end(reason);
   };

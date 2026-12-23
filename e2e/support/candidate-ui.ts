@@ -411,14 +411,34 @@ export class CandidateUi {
     await this.button('Agree and continue').click();
     const sent = (await consentRequest).postDataJSON() as Record<string, unknown>;
     expect(sent).toEqual({
+      language: 'en',
       noticeVersionId: notice.noticeVersionId,
       renderedSha256: notice.renderedSha256,
       accepted: true,
     });
-    await expect(this.heading('Start photo')).toBeVisible();
+    await expect(this.heading('Check your device')).toBeVisible();
     await waitUntil('the consent response', 10_000, () => this.net.state.consentStatus !== null);
     expect(this.net.state.consentStatus).toBe(200);
     expect((await cameraRecord(this.page)).calls).toHaveLength(0);
+  }
+
+  /** M3b §3.1: the device check, then the rules with nothing declared; the photo step follows. */
+  async toPhoto(): Promise<void> {
+    await this.checkDevice();
+    await this.acceptRules();
+  }
+
+  /** "Continue" is there whatever the check found. */
+  async checkDevice(): Promise<void> {
+    await expect(this.heading('Check your device')).toBeVisible();
+    await this.button('Continue').click();
+    await expect(this.heading('Test rules')).toBeVisible();
+  }
+
+  async acceptRules(): Promise<void> {
+    await this.page.getByLabel('I have read the rules').check();
+    await this.button('Continue').click();
+    await expect(this.heading('Start photo')).toBeVisible();
   }
 
   /** Camera on, photo, "Use this photo": the upload is accepted and every camera track is stopped. */
@@ -442,7 +462,7 @@ export class CandidateUi {
     const body = request.postDataBuffer();
     if (body === null) throw new Error('the photo request has no body');
     const headers = await request.allHeaders();
-    await expect(this.heading('Test rules')).toBeVisible();
+    await expect(this.heading('Ready to start')).toBeVisible();
     const media = await cameraRecord(this.page);
     expect(media.tracks.length).toBeGreaterThan(0);
     expect(media.tracks.every((t) => t.readyState === 'ended')).toBe(true);
@@ -455,9 +475,8 @@ export class CandidateUi {
     };
   }
 
-  /** Reads the rules and starts; the timer runs and question 1 is shown. Waits for the start answer. */
+  /** "Start test" after the photo; the timer runs and question 1 is shown. Waits for the start answer. */
   async startTest(items: number): Promise<StartAnswer> {
-    await this.page.getByLabel('I have read the rules').check();
     this.net.state.start = null;
     await this.button('Start test').click();
     await expect(this.page.getByTestId('timer')).toBeVisible();

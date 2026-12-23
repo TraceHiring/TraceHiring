@@ -725,6 +725,7 @@ test.describe('the D1 slice (spec §7.2 steps 1-10)', () => {
         c.notice = await ui.declareAdult();
         await ui.consent(c.notice);
       });
+      await cstep(key, 'checks the device and accepts the rules', () => ui.toPhoto());
       await cstep(
         key,
         'takes the start photo; the camera goes off',

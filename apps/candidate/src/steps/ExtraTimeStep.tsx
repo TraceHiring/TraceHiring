@@ -1,0 +1,47 @@
+// An extra-time request that the employer has not answered (specs/m3b-candidate-experience.md B-11, E15): a first version that stream
+// D6 completes. Silence never approves; the automatic amount is always there to take.
+import type { CandidateSchedule, ExtraTimeState } from '@trace/shared/contracts/candidate';
+import { useState } from 'react';
+import { useCopy, useProblemText } from '../i18n/language';
+import { lobbyCopy } from '../lobby/copy';
+import type { Problem } from '../refusal';
+import { ManageEntry } from '../schedule/ScheduleStep';
+import { ErrorSummary, StepHeading, ui } from '../ui';
+
+interface Props {
+  extraTime: ExtraTimeState;
+  /** What the employer gives without being asked, 0 to 25. */
+  automaticPct: number;
+  schedule?: CandidateSchedule | undefined;
+  /** Null when the app moved on, else what to show here. */
+  onStartNow(): Promise<Problem | null>;
+  /** A drive invitation can move to another time while the request waits; null for any other. */
+  onManage: (() => void) | null;
+}
+
+export function ExtraTimeStep({ automaticPct, onStartNow, onManage }: Props) {
+  const t = useCopy(lobbyCopy);
+  const problemText = useProblemText();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const startNow = async () => {
+    setBusy(true);
+    setError(null);
+    const problem = await onStartNow();
+    setBusy(false);
+    if (problem !== null) setError(problemText(problem));
+  };
+  return (
+    <section>
+      <StepHeading>{t('extra.title')}</StepHeading>
+      <ErrorSummary message={error} />
+      <p className={ui.text}>{t('extra.waiting')}</p>
+      <div className={ui.actions}>
+        <button type="button" className={ui.button} onClick={() => void startNow()} disabled={busy}>
+          {t('extra.startNow', { pct: automaticPct })}
+        </button>
+        {onManage === null ? null : <ManageEntry onManage={onManage} disabled={busy} />}
+      </div>
+    </section>
+  );
+}

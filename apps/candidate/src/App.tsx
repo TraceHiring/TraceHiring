@@ -10,7 +10,15 @@
 // W2-17 (rule 5): a link never opens another link's session. `App` watches the address bar and gives every link a
 // flow of its own; the flow before it is unmounted, which stops its requests and timers and keeps its store. FX-4: before
 // the test a damaged link ends the flow too; from the test on it only leaves the address bar.
-import type { Receipt, SessionStartAnswer } from '@trace/shared/contracts/candidate';
+// M3b (specs/m3b-candidate-experience.md §3.1): the device check, the rules with the declaration, a waiting extra-time request,
+// the photo, then the test. The app sends the start and routes every answer; a step only says what the candidate chose. A
+// withdrawal ends everything here at once (`toWithdrawn`).
+import type {
+  AccommodationsReq,
+  DeviceCheckSummary,
+  Receipt,
+  SessionStartAnswer,
+} from '@trace/shared/contracts/candidate';
 import {
   lazy,
   Suspense,
@@ -21,19 +29,33 @@ import {
   useReducer,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
-import { createApi, isOffline } from './api';
+import { createApi, isOffline, isV3, sessionOver, type ApiFailure } from './api';
 import { attachTimed, RECOVER_AGAIN_MS } from './attach';
 import { EMPTY_BOOT, linkHashOf, takeLink, type Boot } from './boot';
 import { heldEdits } from './buffer/recover';
 import type { Attached } from './buffer/types';
-import { COPY } from './copy';
-import { initialState, offsetOf, reducer, type Step, type UnavailableWhy } from './flow';
+import {
+  initialState,
+  NO_PHOTO,
+  offersStatus,
+  offsetOf,
+  reducer,
+  type PhotoChoice,
+  type Step,
+  type UnavailableWhy,
+} from './flow';
+import { askFullscreen } from './fullscreen';
+import { deviceUses } from './media/accommodations';
+import { refusalOf, type Problem } from './refusal';
 import { log } from './log';
 import { RescheduledStep, RescheduleStep } from './reschedule/RescheduleStep';
 import { ScheduleStep } from './schedule/ScheduleStep';
 import { createSessionBuffers } from './session-buffers';
-import { LanguageProvider } from './i18n/language';
+import { createSessionVoices } from './session-voices';
+import { commonCopy } from './i18n/common';
+import { LanguageProvider, useCopy } from './i18n/language';
 import { Shell } from './Shell';
 import { SESSION_DEPS, type SessionDeps } from './session-deps';
 import {
@@ -50,10 +72,13 @@ import { dropConsent, proofFromConsent, proofFromLobby, type ConsentProof } from
 import { ConsentStep } from './steps/ConsentStep';
 import { BlockedStep, ErrorStep, ResolvingStep, UnavailableStep } from './steps/Message';
 import { OtpStep } from './steps/OtpStep';
-import { RulesStep, type StartTimes } from './steps/RulesStep';
+import { ExtraTimeStep } from './steps/ExtraTimeStep';
+import { RulesStep } from './steps/RulesStep';
 import { SubmittedStep } from './steps/SubmittedStep';
 import { SuspendedStep } from './steps/SuspendedStep';
+import { WithdrawnStep } from './steps/WithdrawnStep';
 import type { TestEnd } from './test/Test';
+import type { VoiceUpload } from './voice/types';
 import { ui } from './ui';
 
 /** The wait after a link-route 429 without a usable Retry-After: the edge limiter's 10 s period. */
@@ -61,8 +86,17 @@ const RATE_LIMIT_WAIT_SECONDS = 10;
 /** The longest wait honoured, so a proxy's large Retry-After cannot keep "Try again" disabled for long. */
 const RATE_LIMIT_MAX_WAIT_SECONDS = 60;
 
+const DeviceCheck = lazy(() => import('./device-check/DeviceCheck'));
 const PhotoStep = lazy(() => import('./photo/PhotoStep'));
+const StatusPage = lazy(() => import('./status/StatusPage'));
 const Test = lazy(() => import('./test/Test'));
+
+/** When a start was sent and answered, for the server-clock offset and the stream's first contact (W2-11). */
+interface StartTimes {
+  sentAt: number;
+  receivedAt: number;
+  sentAtMono: number;
+}
 
 /**
  * What a damaged link that arrives does to the running flow (FX-4): it ends it, it waits until the session that is being
@@ -76,6 +110,7 @@ const onDamagedIn = (step: Step): OnDamaged | null => {
     case 'test':
     case 'submitted':
     case 'suspended':
+    case 'withdrawn':
     case 'blocked':
       // Nothing can be started or changed from the screens after the test, and a candidate may still need the receipt
       // (W2-17). A blocked candidate stays blocked (rule 9).
@@ -89,6 +124,10 @@ const onDamagedIn = (step: Step): OnDamaged | null => {
       return 'end';
   }
 };
+
+const NOTHING: VoiceUpload = { kind: 'none' };
+const NOTHING_TO_SEND = () => NOTHING;
+const NEVER = () => () => undefined;
 
 interface AppProps {
   boot?: Boot;
@@ -220,7 +259,11 @@ function Flow({
   const opening = useRef(false);
   /** The hash of this flow's link, computed once. */
   const linkHash = useRef<Promise<string | undefined> | null>(null);
-  const { step, lobbyToken, schedule } = state;
+  const voices = useMemo(
+    () => (api === null ? null : createSessionVoices(deps.openVoice, api)),
+    [api, deps],
+  );
+  const { step, lobbyToken, schedule, lobby, device } = state;
 
   const toReceipt = useCallback(
     (receipt: Receipt, refused = 0) => {
@@ -236,6 +279,43 @@ function Flow({
     },
     [buffers],
   );
+  /**
+   * The candidate withdrew, here or on another page (B-27): every camera and microphone track stops, the consent proof is
+   * worthless, and what this device holds of the session goes.
+   */
+  const toWithdrawn = useCallback(
+    (pending: boolean) => {
+      dropConsent();
+      setConsent(null);
+      void buffers?.wipe();
+      void voices?.wipe();
+      clearSession();
+      dispatch({ type: 'withdrawn', pending });
+    },
+    [buffers, voices],
+  );
+  /** This page can go on with its session no more. */
+  const sessionEnds = useCallback(
+    (why: TestEnd, sessionToken: string, retry = false) => {
+      if (why === 'withdrawn') return toWithdrawn(false);
+      buffers?.close();
+      voices?.close();
+      if (why === 'invalid') clearSession(sessionToken);
+      dispatch({ type: 'error', why, retry });
+    },
+    [buffers, toWithdrawn, voices],
+  );
+  /** A refused lobby call: the app moves on and answers null, or the step shows the problem. */
+  const refuse = useCallback(
+    (failure: ApiFailure): Problem | null => {
+      const out = refusalOf(failure);
+      if ('problem' in out) return out.problem;
+      if (out.go.type === 'withdrawn') toWithdrawn(out.go.pending);
+      else dispatch(out.go);
+      return null;
+    },
+    [toWithdrawn],
+  );
 
   /**
    * From an answered start or attach to the next screen (M3a W2-8): what older streams still hold on this device is
@@ -243,7 +323,10 @@ function Flow({
    */
   const enter = useCallback(
     async (sessionToken: string, attached: Attached | null) => {
-      if (api === null || buffers === null) return;
+      if (api === null || buffers === null || voices === null) return;
+      /** A v3 session's recordings that are still here go on being sent, in the test and after it (B-20, B-21). */
+      const sendVoice = (sessionId: string) =>
+        void voices.open({ sessionToken, sessionId, bufferKey: attached?.answer.bufferKey });
       const buffer = (sessionId: string) => buffers.open(sessionToken, sessionId);
       const recover = (first: Attached | null) =>
         deps.recover({
@@ -269,6 +352,7 @@ function Flow({
       if (!alive.current) return;
       if (out.kind === 'live') {
         const { view, offsetMs, sentAtMono } = out;
+        if (isV3(view)) sendVoice(view.sessionId);
         updateSession(sessionToken, view);
         return dispatch({
           type: 'session',
@@ -281,16 +365,23 @@ function Flow({
       }
       if (out.kind === 'receipt') {
         // The store of a session that turns out finished goes too, whether or not recovery opened it.
-        if (attached !== null) buffer(attached.answer.view.sessionId);
+        if (attached !== null) {
+          const { view } = attached.answer;
+          buffer(view.sessionId);
+          if ('v' in view && view.v === 3) sendVoice(view.sessionId);
+        }
         return toReceipt(out.receipt, lost);
       }
+      if (out.kind === 'suspended') {
+        if ('v' in out.view && out.view.v === 3) sendVoice(out.view.sessionId);
+        return toSuspended(lost);
+      }
+      if (out.why === 'withdrawn') return toWithdrawn(false);
       // A tail grant is only given to a suspended session, so its carry can end no other way.
-      if (out.kind === 'suspended' || attached === null) return toSuspended(lost);
-      buffers.close();
-      if (out.why === 'invalid') clearSession(sessionToken);
-      dispatch({ type: 'error', why: out.why });
+      if (attached === null) return toSuspended(lost);
+      sessionEnds(out.why, sessionToken);
     },
-    [api, buffers, deps, toReceipt, toSuspended],
+    [api, buffers, deps, sessionEnds, toReceipt, toSuspended, toWithdrawn, voices],
   );
 
   const hashOfLink = useCallback(() => {
@@ -306,7 +397,7 @@ function Flow({
       onDamagedNow('wait'); // the session runs or is over: what follows is no step before the test
       if ('tail' in answer && answer.tail !== null) return enter(answer.tail.sessionToken, null);
       if ('state' in answer) {
-        if (answer.state === 'withdrawn') return dispatch({ type: 'unavailable', why: 'closed' });
+        if (answer.state === 'withdrawn') return toWithdrawn(false);
         // Over for this device, without a token: what it still holds was never delivered, and the page says so (FX-6).
         // The buffer gets no session token either, since it asks for no key.
         const lost =
@@ -314,7 +405,13 @@ function Flow({
             ? 0
             : await heldEdits(buffers.open('', answer.sessionId), () => alive.current);
         if (!alive.current) return;
-        return 'receipt' in answer ? toReceipt(answer.receipt, lost) : toSuspended(lost);
+        if (!('receipt' in answer)) return toSuspended(lost);
+        // B-20: the test is over and pieces of a spoken answer may still be here. This grant can deliver them.
+        if (answer.settle !== undefined) {
+          const { sessionToken, bufferKey } = answer.settle;
+          void voices?.open({ sessionToken, sessionId: answer.sessionId, bufferKey });
+        }
+        return toReceipt(answer.receipt, lost);
       }
       const { sessionToken, view, bufferKey } = answer;
       // Before anything is carried, so a reload from here on finds the session.
@@ -322,8 +419,79 @@ function Flow({
       const offsetMs = offsetOf(view.serverNow, sentAt, receivedAt);
       await enter(sessionToken, { answer: { view, bufferKey }, offsetMs, sentAtMono });
     },
-    [buffers, enter, hashOfLink, onDamagedNow, toReceipt, toSuspended],
+    [buffers, enter, hashOfLink, onDamagedNow, toReceipt, toSuspended, toWithdrawn, voices],
   );
+
+  /** "Start test", from the photo or the rules: the DO stamps the time, and its answer chooses the screen. */
+  const startTest = useCallback(
+    async (photo: PhotoChoice): Promise<Problem | null> => {
+      askFullscreen(); // first, while the click still counts for the browser
+      if (api === null || lobbyToken === null) return { why: 'generic' };
+      const sentAtMono = performance.now();
+      const sentAt = Date.now();
+      const res = await api.start(lobbyToken, {
+        rulesAcknowledged: true,
+        photo,
+        ...(device === null ? {} : { device }), // absent: the edge notes "unknown" (B-43)
+      });
+      const receivedAt = Date.now();
+      if (res.ok) {
+        // The step stays busy until the next screen shows: what an earlier page left here may have to go first (W2-8).
+        await onStarted(res.value, { sentAt, receivedAt, sentAtMono });
+        return null;
+      }
+      if (!alive.current) return null;
+      if (res.code === 'closed') {
+        dispatch({ type: 'unavailable', why: 'closed' });
+        return null;
+      }
+      if (res.code === 'conflict') {
+        // An extra-time request waits that this page knows nothing of (§7.2): a new login shows it.
+        dispatch({ type: 'error', why: 'step' });
+        return null;
+      }
+      return refuse(res);
+    },
+    [api, device, lobbyToken, onStarted, refuse],
+  );
+  /** The declaration (§3.3). Without a photo step and without a request to wait for, the same press starts the test. */
+  const declare = useCallback(
+    async (body: AccommodationsReq): Promise<Problem | null> => {
+      if (api === null || lobbyToken === null) return { why: 'generic' };
+      const res = await api.accommodations(lobbyToken, body);
+      if (!alive.current) return null;
+      if (res.ok) {
+        const { extraTime, flags } = res.value;
+        dispatch({ type: 'declared', extraTime, flags });
+        return flags.cameraOff && extraTime?.status !== 'pending' ? startTest(NO_PHOTO) : null;
+      }
+      // Another page declared something else: only a new login knows what holds.
+      if (res.code !== 'conflict') return refuse(res);
+      dispatch({ type: 'error', why: 'step' });
+      return null;
+    },
+    [api, lobbyToken, refuse, startTest],
+  );
+  /** The waiting candidate takes the automatic extra time instead (W0-12). */
+  const takeAutomatic = useCallback(async (): Promise<Problem | null> => {
+    if (api === null || lobbyToken === null) return { why: 'generic' };
+    const res = await api.extraTimeStartNow(lobbyToken);
+    if (!alive.current) return null;
+    if (res.ok) {
+      dispatch({ type: 'extraTime', extraTime: res.value.extraTime });
+      return null;
+    }
+    // The employer answered at the same moment.
+    if (res.code !== 'conflict') return refuse(res);
+    dispatch({ type: 'error', why: 'step' });
+    return null;
+  }, [api, lobbyToken, refuse]);
+  /** One timed round trip for the device check, which has no network code of its own (SEC-13). Null: no result. */
+  const netcheck = useCallback(async (): Promise<number | null> => {
+    if (api === null || lobbyToken === null) return null;
+    const res = await api.netcheck(lobbyToken);
+    return res.ok ? res.value.ms : null;
+  }, [api, lobbyToken]);
 
   /**
    * From the link (or a stored session) to the first interactive step. `behindError`: the error screen stays up meanwhile,
@@ -355,7 +523,9 @@ function Flow({
         if (!alive.current) return;
         if (res.ok) return enter(sessionToken, res.value);
         log.info('candidate.attach_refused', { status: res.status });
-        if (res.code === 'superseded') return dispatch({ type: 'error', why: 'superseded' });
+        const over = sessionOver(res.code);
+        if (over === 'withdrawn') return toWithdrawn(false);
+        if (over === 'superseded') return dispatch({ type: 'error', why: 'superseded' });
         if (isOffline(res) || res.status === 429)
           return dispatch({ type: 'error', why: 'network', retry: true });
         // The stored token no longer works (expired or invalid): forget it and use the link, if any.
@@ -382,7 +552,7 @@ function Flow({
       }
       dispatch({ type: 'error', why: isOffline(res) ? 'network' : 'generic', retry: true });
     },
-    [api, boot, enter, hashOfLink, onDamagedNow],
+    [api, boot, enter, hashOfLink, onDamagedNow, toWithdrawn],
   );
 
   const kickoff = useCallback(
@@ -403,8 +573,9 @@ function Flow({
     return () => {
       alive.current = false;
       buffers?.close();
+      voices?.close();
     };
-  }, [buffers]);
+  }, [buffers, voices]);
 
   useEffect(() => {
     if (started.current) return;
@@ -429,16 +600,19 @@ function Flow({
     [],
   );
   const toBlocked = useCallback(() => dispatch({ type: 'blocked' }), []);
-  const toStepError = useCallback(() => dispatch({ type: 'error', why: 'step' }), []);
   const toManage = useCallback(() => dispatch({ type: 'manage' }), []);
-  const testEnded = useCallback(
-    (why: TestEnd, sessionToken: string) => {
-      buffers?.close();
-      if (why === 'invalid') clearSession(sessionToken);
-      dispatch({ type: 'error', why, retry: why === 'network' });
-    },
-    [buffers],
+  const deviceChecked = useCallback(
+    (found: DeviceCheckSummary) => dispatch({ type: 'deviceChecked', device: found }),
+    [],
   );
+  const upload = useSyncExternalStore(
+    voices?.subscribe ?? NEVER,
+    voices?.upload ?? NOTHING_TO_SEND,
+    NOTHING_TO_SEND,
+  );
+  /** The status page needs the link: after a reload it is gone, and the screens say where to find it. */
+  const toStatus =
+    offersStatus(state) && boot.linkToken !== null ? () => dispatch({ type: 'status' }) : null;
 
   useEffect(() => {
     log.info('candidate.step', { step: step.name });
@@ -454,12 +628,12 @@ function Flow({
   }, [onNeedsLink, onDamagedNow, step]);
 
   const body = (() => {
-    if (api === null || buffers === null) return <UnavailableStep why="config" />;
+    if (api === null || buffers === null) return <UnavailableStep why="config" onStatus={null} />;
     switch (step.name) {
       case 'resolving':
         return <ResolvingStep restoring={step.restoring === true} />;
       case 'unavailable':
-        return <UnavailableStep why={step.why} />;
+        return <UnavailableStep why={step.why} onStatus={toStatus} />;
       case 'blocked':
         return <BlockedStep />;
       case 'error':
@@ -471,9 +645,33 @@ function Flow({
           />
         );
       case 'submitted':
-        return <SubmittedStep receipt={step.receipt} unsaved={step.unsaved} />;
+        return (
+          <SubmittedStep
+            receipt={step.receipt}
+            unsaved={step.unsaved}
+            upload={upload}
+            onStatus={toStatus}
+          />
+        );
       case 'suspended':
-        return <SuspendedStep unsaved={step.unsaved} />;
+        return <SuspendedStep unsaved={step.unsaved} onStatus={toStatus} />;
+      case 'withdrawn':
+        return <WithdrawnStep pending={step.pending} onStatus={toStatus} />;
+      case 'status':
+        return boot.linkToken === null ? (
+          <UnavailableStep why="no_link" onStatus={null} />
+        ) : (
+          <Suspense fallback={<Loading />}>
+            <StatusPage
+              api={api}
+              linkToken={boot.linkToken}
+              withdraw={step.withdraw}
+              onBack={step.back === null ? null : () => dispatch({ type: 'statusLeft' })}
+              onBlocked={toBlocked}
+              onSupport={(support) => dispatch({ type: 'support', support })}
+            />
+          </Suspense>
+        );
       case 'rescheduled':
         return <RescheduledStep slotStartsAt={step.slotStartsAt} />;
       case 'schedule':
@@ -486,11 +684,12 @@ function Flow({
             durationMinutes={step.durationMinutes}
             onCheckAgain={retry}
             onManage={toManage}
+            onStatus={toStatus}
           />
         );
       case 'manage':
         return boot.linkToken === null || schedule === undefined ? (
-          <UnavailableStep why="no_link" />
+          <UnavailableStep why="no_link" onStatus={null} />
         ) : (
           <RescheduleStep
             api={api}
@@ -504,16 +703,16 @@ function Flow({
         );
       case 'otp':
         return boot.linkToken === null ? (
-          <UnavailableStep why="no_link" />
+          <UnavailableStep why="no_link" onStatus={null} />
         ) : (
           <OtpStep
             api={api}
             linkToken={boot.linkToken}
             title={step.title}
             durationMinutes={step.durationMinutes}
-            onVerified={(token, next) => {
+            onVerified={({ lobbyToken: token, next, lobby: context }) => {
               setConsent(proofFromLobby(next));
-              dispatch({ type: 'lobby', lobbyToken: token, next });
+              dispatch({ type: 'lobby', lobbyToken: token, next, lobby: context });
             }}
             onBlocked={toBlocked}
             onUnavailable={toUnavailable}
@@ -524,7 +723,7 @@ function Flow({
         );
       case 'test':
         return (
-          <Suspense fallback={<p className={ui.text}>{COPY.loading}</p>}>
+          <Suspense fallback={<Loading />}>
             <Test
               api={api}
               sessionToken={step.sessionToken}
@@ -536,7 +735,7 @@ function Flow({
               recover={deps.recover}
               onSuspended={toSuspended}
               onReceipt={toReceipt}
-              onEnd={(why) => testEnded(why, step.sessionToken)}
+              onEnd={(why) => sessionEnds(why, step.sessionToken, why === 'network')}
             />
           </Suspense>
         );
@@ -553,7 +752,7 @@ function Flow({
             lobbyToken={lobbyToken}
             onAdult={() => dispatch({ type: 'adult' })}
             onBlocked={toBlocked}
-            onStepError={toStepError}
+            refuse={refuse}
           />
         );
       case 'consent':
@@ -565,37 +764,62 @@ function Flow({
               setConsent(proofFromConsent(recorded));
               dispatch({ type: 'consented' });
             }}
-            onStepError={toStepError}
+            refuse={refuse}
           />
         );
-      case 'photo':
+      case 'deviceCheck':
         if (consent === null) return <ErrorStep why="step" onRetry={null} />;
         return (
-          <Suspense fallback={<p className={ui.text}>{COPY.loading}</p>}>
-            <PhotoStep
-              api={api}
-              lobbyToken={lobbyToken}
+          <Suspense fallback={<Loading />}>
+            <DeviceCheck
+              uses={deviceUses(lobby)}
               consent={consent}
-              onDone={(photo) => dispatch({ type: 'photo', photo })}
-              onStepError={toStepError}
+              netcheck={netcheck}
+              onDone={deviceChecked}
             />
           </Suspense>
         );
       case 'rules':
         return (
           <RulesStep
-            api={api}
-            lobbyToken={lobbyToken}
-            photo={step.photo}
-            onStarted={onStarted}
-            onBlocked={toBlocked}
-            onUnavailable={toUnavailable}
-            onStepError={toStepError}
+            declare={step.declare}
+            lobby={lobby}
             schedule={schedule}
+            onDeclare={declare}
+            onStart={() => startTest(NO_PHOTO)}
           />
+        );
+      case 'extraTime':
+        return (
+          <ExtraTimeStep
+            extraTime={step.extraTime}
+            automaticPct={lobby?.extraTimeAutoMaxPct ?? 0}
+            schedule={schedule}
+            onStartNow={takeAutomatic}
+            onManage={schedule === undefined || schedule.phase === 'closed' ? null : toManage}
+          />
+        );
+      case 'photo':
+        if (consent === null) return <ErrorStep why="step" onRetry={null} />;
+        return (
+          <Suspense fallback={<Loading />}>
+            <PhotoStep
+              api={api}
+              lobbyToken={lobbyToken}
+              consent={consent}
+              schedule={schedule}
+              onStart={startTest}
+              refuse={refuse}
+            />
+          </Suspense>
         );
     }
   })();
 
   return <Shell>{body}</Shell>;
+}
+
+function Loading() {
+  const t = useCopy(commonCopy);
+  return <p className={ui.text}>{t('common.loading')}</p>;
 }

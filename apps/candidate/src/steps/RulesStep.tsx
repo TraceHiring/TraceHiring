@@ -1,86 +1,55 @@
-// Step 6 (specs/d1-demo-slice.md §4.1): the rules, then "Start test", which asks for fullscreen (inside the click,
-// tolerated silently if refused, RT-14) and calls `session/start` with the photo choice. The DO stamps the start time;
-// the app stores what a reload needs, and opens the test, the receipt or (M3a) the "on hold" screen.
-// M2 (specs/m2-scheduling-invites.md §6.5, R5-63): a drive invitation's first start is accepted only inside its start
-// time, which this step shows; a 409 `outside_start_window` says so and keeps the candidate here (the lobby token
-// stays valid until the end of the window, so pressing Start test again at the start time works).
-import type { CandidateSchedule, SessionStartAnswer } from '@trace/shared/contracts/candidate';
+// The rules (specs/d1-demo-slice.md §4.1, specs/m3b-candidate-experience.md §3.3). `declare`: they come with the declaration, which
+// is sent once; stream D6 adds the accommodations and the extra time. Else "Start test" stands here, for a test that is
+// already running or a candidate without a photo step. App.tsx sends both and chooses the next screen.
+// M2 (specs/m2-scheduling-invites.md §6.5, R5-63): a drive invitation's first start is accepted only inside its start time,
+// which this step shows; outside it the candidate stays here (the lobby token lasts to the end of the window).
+import type {
+  AccommodationsReq,
+  CandidateSchedule,
+  LobbyContext,
+} from '@trace/shared/contracts/candidate';
 import { useId, useState } from 'react';
-import { isOffline, type CandidateApi } from '../api';
 import { COPY } from '../copy';
-import type { PhotoChoice, UnavailableWhy } from '../flow';
+import { commonCopy } from '../i18n/common';
+import { useCopy, useProblemText } from '../i18n/language';
+import type { Problem } from '../refusal';
 import { startWindowText } from '../schedule/time';
 import { ErrorSummary, StepHeading, ui } from '../ui';
 
-/** When the start was sent and answered, for the server-clock offset and the stream's first contact (W2-11). */
-export interface StartTimes {
-  sentAt: number;
-  receivedAt: number;
-  sentAtMono: number;
-}
-
 interface Props {
-  api: CandidateApi;
-  lobbyToken: string;
-  photo: PhotoChoice;
-  /** The start went through: the app opens the test, the receipt or the "on hold" screen. */
-  onStarted(answer: SessionStartAnswer, times: StartTimes): Promise<void>;
-  onBlocked(): void;
-  onUnavailable(why: UnavailableWhy): void;
-  onStepError(): void;
+  declare: boolean;
+  /** What the last login said (B-43): the employer's automatic maximum. */
+  lobby: LobbyContext | null;
   /** M2: a drive invitation's schedule (absent for D1 rows). */
   schedule?: CandidateSchedule | undefined;
+  /** Both answer null when the app moved on, else what to show here. */
+  onDeclare(body: AccommodationsReq): Promise<Problem | null>;
+  onStart(): Promise<Problem | null>;
 }
 
-/** Fullscreen is asked for, never required (RT-14): a refusal or a missing API changes nothing. */
-const askFullscreen = () => {
-  try {
-    const el = document.documentElement;
-    if (document.fullscreenElement === null && typeof el.requestFullscreen === 'function') {
-      void el.requestFullscreen().catch(() => undefined);
-    }
-  } catch {
-    // tolerated
-  }
-};
-
-export function RulesStep(props: Props) {
-  const { api, lobbyToken, photo } = props;
+export function RulesStep({ declare, schedule, onDeclare, onStart }: Props) {
   const checkId = useId();
+  const common = useCopy(commonCopy);
+  const problemText = useProblemText();
+  /** One declaration per page visit: sent again after a lost answer, it changes nothing (B-10). */
+  const [declarationId] = useState(() => crypto.randomUUID());
   const [ack, setAck] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const startWindow = props.schedule === undefined ? null : startWindowText(props.schedule);
+  const startWindow = schedule === undefined ? null : startWindowText(schedule);
 
-  const start = async () => {
+  const go = async () => {
     if (!ack) {
       setError(COPY.rules.mustAck);
       return;
     }
-    askFullscreen();
     setBusy(true);
     setError(null);
-    const sentAtMono = performance.now();
-    const sentAt = Date.now();
-    const res = await api.start(lobbyToken, { rulesAcknowledged: true, photo });
-    const receivedAt = Date.now();
-    // Busy until the next screen shows: answers an earlier page left on this device may have to go first (W2-8).
-    if (res.ok) return props.onStarted(res.value, { sentAt, receivedAt, sentAtMono });
+    const problem = await (declare
+      ? onDeclare({ declarationId, kinds: [], extraTime: null })
+      : onStart());
     setBusy(false);
-    if (res.code === 'not_eligible') return props.onBlocked();
-    if (res.code === 'outside_start_window') return setError(COPY.rules.outsideWindow);
-    if (res.code === 'closed') return props.onUnavailable('closed');
-    if (res.code === 'link_expired') return props.onUnavailable('expired');
-    if (res.code === 'link_revoked') return props.onUnavailable('revoked');
-    if (
-      res.code === 'step_required' ||
-      res.code === 'superseded' ||
-      res.code === 'token_invalid' ||
-      res.code === 'token_expired'
-    )
-      return props.onStepError();
-    if (res.status === 429) return setError(COPY.rules.wait(res.retryAfterSeconds));
-    setError(isOffline(res) ? COPY.error.network : COPY.error.generic);
+    if (problem !== null) setError(problemText(problem));
   };
 
   return (
@@ -104,8 +73,8 @@ export function RulesStep(props: Props) {
         <label htmlFor={checkId}>{COPY.rules.ackLabel}</label>
       </div>
       <div className={ui.actions}>
-        <button type="button" className={ui.button} onClick={() => void start()} disabled={busy}>
-          {COPY.rules.start}
+        <button type="button" className={ui.button} onClick={() => void go()} disabled={busy}>
+          {declare ? common('common.continue') : COPY.rules.start}
         </button>
       </div>
     </section>
