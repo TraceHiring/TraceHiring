@@ -572,15 +572,15 @@ describe('a test with written answers (D3-SPEC-1, D3-SEC-3)', () => {
   };
   const mirrorOf = (s: SessionFixture, m = s.message) =>
     h.stage('trace_worker', WRITTEN, (tx) => runMirror(m, { tx, evidence: s.evidence }));
-  /** The quality stage with a grader that counts its calls and may do something after the first. */
-  const grade = async (s: SessionFixture, afterFirst?: () => Promise<void>) => {
+  /** The quality stage with a grader that counts its calls and may do something after the n-th. */
+  const grade = async (s: SessionFixture, after?: () => Promise<void>, nth = 1) => {
     let graded = 0;
     const mock = new MockLlmGrader();
     const grader: LlmGrader = {
       grade: async (r) => {
         graded += 1;
         const out = await mock.grade(r);
-        if (graded === 1) await afterFirst?.();
+        if (graded === nth) await after?.();
         return out;
       },
     };
@@ -617,6 +617,14 @@ describe('a test with written answers (D3-SPEC-1, D3-SEC-3)', () => {
     await band(s);
     expect(await results(s)).toBe(0);
     expect(await swept(s)).toEqual([]);
+  });
+
+  it('a withdrawal that commits while the last answer is graded ends as withdrawn, not as an error', async () => {
+    const s = await finished();
+    await mirrorOf(s);
+    const withdraw = () => withdrawAsCandidate(h, WRITTEN, s.invitation, 'portal');
+    expect(await grade(s, withdraw, 2)).toEqual({ outcome: 'quality_withdrawn', graded: 2 });
+    expect(await results(s)).toBe(0);
   });
 
   it('diary entries and nudges stay once when the key of the first delivery was lost (D3-SPEC-2)', async () => {

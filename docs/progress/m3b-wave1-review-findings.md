@@ -41,6 +41,16 @@ The fix round itself has no review yet: it goes to the fresh re-review of the me
 ## Lead SQL `20261222140000_m3b_late_withdrawal.sql` (W1-11)
 Tried on the scratch server; full pgTAP green there. Not reviewed yet: it goes to the fresh re-review of the merged result.
 
+## Fresh database re-review of the merged D2, D3 and lead SQL (`c5db9fb0`): PASS WITH FINDINGS (1 Medium, 4 Low)
+16 histories through the real mirror code, 17 two-connection pairs and 130 rounds of 18 actors at once: no deadlock, nothing lost, the same rows in every order. The lead's two migrations and the changed fixtures were read and tried: no assertion was weakened.
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| RE-DB-1 | An org without a grievance contact can publish and invite; only the candidates see that it does not work | Fixed: publishing answers 422 `notice_contact_missing` with a plain text for the recruiter. Owner lead: set the contact of the orgs on staging before the first M3b deploy |
+| RE-DB-2 | A withdrawal while the last answer is graded ends as an error and a retry | Fixed, with a db-test |
+| RE-DB-3 | A withdrawal from the status page that lands before the message of one during the test keeps the stage `after_end`. The edge avoids it, but for a session whose last message failed | Recorded, owner M7: only the label is wrong, scoring and messages stay blocked, and M7 reads the session's own state |
+| RE-DB-4 | The database's rule for stacked marks lists five blocks, the renderer knows all marks: 75 of 20,000 random strings pass one and not the other | Accepted: no natural name is among them, the api uses the renderer's rule, and the renderer refuses such a notice |
+| RE-DB-5 | No committed test held the grant's lock against a real second connection | Fixed: two race pairs, with the api's own statement |
+
 ## Incident: db-tests on the shared stack
 Five db-test runs of stream D3 went to `supabase_db_trace` because the address did not persist between two shell calls and the harness had a default. Checked by the lead on 2026-12-23: no test org, user or login role left, every guard trigger active. The harness has no default any more: only `scripts/test-rls.mjs` may use the shared stack.
 

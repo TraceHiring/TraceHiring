@@ -33,6 +33,7 @@ export type OrgErrorCode =
   | 'setting_locked'
   | 'pool_too_small'
   | 'package_too_large'
+  | 'notice_contact_missing'
   | 'rate_limited'
   | 'library_cap'
   | 'internal'
@@ -61,6 +62,8 @@ export const ORG_ERROR_STATUS: Record<
   pool_too_small: 422,
   // M1 E22: the package is over 5 MB or 5,000 items.
   package_too_large: 422,
+  // M3b B-31: the candidate notice needs the employer's grievance contact; without it no candidate could consent.
+  notice_contact_missing: 422,
   rate_limited: 429,
   // M1 E8: the library daily copy cap (stream A2a).
   library_cap: 429,

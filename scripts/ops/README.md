@@ -6,7 +6,7 @@ refusal (nothing was changed).
 
 | Script | What it does | Spec |
 | --- | --- | --- |
-| `create-org.mjs` | Creates an org through `private.create_org`; prints the org id | `specs/m0b-tenancy.md` §4.4 |
+| `create-org.mjs` | Creates an org through `private.create_org`; prints the org id. Give `--grievance-contact`: without it no test of the org can be published | `specs/m0b-tenancy.md` §4.4, M3b B-31 |
 | `add-member.mjs` | Adds a member through `private.add_member`; prints the membership id | `specs/m0b-tenancy.md` §4.4 |
 | `enrol-smoke-user.mjs` | Creates (local) or enrols (staging) a smoke user: the recruiter (default) or, with `--roles reviewer`, the D1 reviewer | `specs/m0b-tenancy.md` §4.4, `specs/d1-demo-slice.md` §11 |
 | `candidate-token-key.mjs` | Generates the ES256 key pair that signs candidate tokens | `specs/d1-demo-slice.md` §4.3, ADR-030 |

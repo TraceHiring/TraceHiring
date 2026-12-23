@@ -247,6 +247,8 @@ export const authoringDb = (): AuthoringDb => {
       ],
       org_integrity_locks: [],
       v_item_exposure: [],
+      // Publishing needs the notice's grievance contact (M3b B-31).
+      org_policies: [{ org_id: ORG, grievance_contact: 'grievance@example.test' }],
     },
     {
       tests: {
