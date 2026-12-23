@@ -131,6 +131,13 @@ and fixes, **D** database, **R** release and production, **U** devices and acces
 
 R-87 takes over DG-M7-15.
 
+**Defects found by M3b's browser tests in the night to 2026-12-24** (reported by the supervisor). Fixed by M3b; M8 checks them on staging and on real phones (stream U, with R-63).
+| Id | What must be proved | How, and the evidence | Owner | Class |
+| --- | --- | --- | --- | --- |
+| R-88 | The test page and a voice recording survive a jump of the device clock | clock set forward and back in a test, on a phone and a laptop | M3b; check U | Gate |
+| R-89 | No recording is left on the device after a slow reload | slow line, reload during the upload, then the store of the browser is empty | M3b; check U | Gate |
+| R-90 | The code for the status page is really sent (missing since M2) | one status login on staging with a mailed code | M3b; check U | Gate |
+
 **Answers only the founder can give, already in the queue.** **Before the gate** (rule 9, or named for M8): A-D1-37 with C-36 · M2-44 · M2-16 (date of birth in an invite file) · DG-M5-18.
 Others (Record; a default is built): A-AUD-04 A-AUD-25 C-26 C-27 C-28 C-29 C-88 C-98 DG-M4-23 M1-31 M1-40 M1-41 M2-13.
 **A check for the lead with access to Linear**, on day one: DG-M6-14, together with the lines of ABH-80 and ABH-81 (DC-M8-9 of the main file).

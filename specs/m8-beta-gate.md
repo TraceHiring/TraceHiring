@@ -170,7 +170,7 @@ a mistaken "under 18" (rule 9) · may an invitation file hold a date of birth (Q
 | Risk | Sign | Answer |
 | --- | --- | --- |
 | People's work is later than the code | no partner, writer or counsel by the end of M5 | `m8-people.md` §4 now; report in every handoff |
-| M8 grows into a second build phase | more than the 87 rows, features among them | only rows of the register; everything else to the founder |
+| M8 grows into a second build phase | more than the 90 rows, features among them | only rows of the register; everything else to the founder |
 | 30 s for results after a common deadline are out of reach | L6 with 60 connections and R2 read outside the transaction still above | F-M8-13 with two numbers |
 | The hot path needs another design to start 20,000 in 60 s | L3 bends early even with 60 connections and a large database | next step on paper: one transaction for a start, then the start recorded through the queue after the object has begun. It touches rule 9 and the window check, so it needs a spec of its own and a review |
 | Costs run away | alerts at 50 and 80 % | stop rules, one shared stop file |
