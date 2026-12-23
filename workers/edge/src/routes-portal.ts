@@ -12,13 +12,14 @@
 //
 // M3b (specs/m3b-candidate-experience.md B-29, §7.1): GET /v1/portal/status takes a `status` or a `manage` login. api's
 // answer is the caller's own facts, rebuilt field by field like the slots (rules 1, 2, 5). While the lobby record holds a
-// withdrawal that api does not show yet, the answer says withdrawn (ruling W2-1).
+// withdrawal that api does not show yet, the answer says withdrawn (ruling W2-1). POST /v1/portal/withdraw takes either
+// login and the literal confirmation; `withdrawInvitation` does every stage of §3.6.
 import {
   PortalRescheduleReq,
   PortalRescheduleRes,
   PortalSlotsRes,
 } from '@trace/shared/contracts/candidate';
-import { PortalStatusRes } from '@trace/shared/contracts/m3b';
+import { PortalStatusRes, WithdrawReq, WithdrawRes } from '@trace/shared/contracts/m3b';
 import type { Hono } from 'hono';
 import {
   capBody,
@@ -29,6 +30,7 @@ import {
   type EdgeContext,
   type EdgeEnv,
 } from './http.js';
+import { withdrawInvitation } from './lobby-withdraw.js';
 import { otpCall, otpFor, portalAuth, rpc, sessionLive, type RouteDeps } from './route-support.js';
 
 /** The withdrawal the lobby record holds, in the status page's shape, or null (W2-1). */
@@ -98,6 +100,16 @@ export const mountPortalRoutes: (app: Hono<EdgeEnv>, deps: RouteDeps) => void = 
       const out = await rpc(c, deps, 'statusGet', { portalToken });
       const held = out.withdrawal === null ? await heldWithdrawal(c, claims.invitation_id) : null;
       return sendJson(c, PortalStatusRes, copyStatus(out, held));
+    }),
+  );
+
+  app.post(
+    '/v1/portal/withdraw',
+    capBody(LOBBY_BODY_LIMIT),
+    handle(async (c) => {
+      const { portalToken, claims } = await portalAuth(c, deps, 'portal_withdraw');
+      await readJson(c, WithdrawReq);
+      return sendJson(c, WithdrawRes, await withdrawInvitation(c, claims, portalToken));
     }),
   );
 

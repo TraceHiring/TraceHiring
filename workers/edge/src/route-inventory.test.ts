@@ -34,6 +34,7 @@ const ALLOWED = [
   'POST /v1/portal/reschedule',
   // M3b §7.1: the status page.
   'GET /v1/portal/status',
+  'POST /v1/portal/withdraw',
 ].sort();
 
 const FORBIDDEN = /reject|decision|decide|confirm|overturn|appeal|notice|shortlist/i;
