@@ -100,7 +100,7 @@ The package bytes of a v2 or v3 test do not change by one byte: `publish.test.ts
 | `scripts/test-concurrency-local.mjs` | runs `M4_SCENARIOS` and `M5_SCENARIOS` too. New `scripts/races/m4.mjs` and `scripts/races/m5.mjs` export `(helpers) => []`; the helpers are passed in, so nothing is imported in a circle | bridge; the two files M4, M5 |
 | `e2e/playwright.config.ts` | `M3A_SPECS` also matches `m4-` and `m5-`, but not the measuring specs; new project `measure` (one worker, only with `E2E_MEASURE=1`) for `m4-capture-latency`, `m4-band-latency`, `m5-fast-score`. M3b added no project: the fake camera and microphone are launch arguments (`FAKE_MEDIA`, `support/fake-speech.ts`) of the config and of `localM3a`; M4's fake camera file is one more argument there (`--use-file-for-fake-video-capture`) | bridge |
 | `docs/adr/README.md` | numbers reserved: 036 face detector and CSP, 037 frame-sequence clip and no VAD model (M4); 038 Bedrock signing (M5). `m6/spec` must start at 039 | bridge |
-| `package.json`, `pnpm-lock.yaml`, `packages/{integrity-derive,capture,jpeg-check,scoring}/{package.json,tsconfig.json,vitest.config.ts,src/index.ts,src/index.test.ts}` | shells as `packages/item-delivery`, the dev dependency `@vitest/coverage-istanbul` (`catalog:`, ADR-043) included; `workers/jobs` depends on `@trace/{integrity-derive,jpeg-check,scoring}`, `services/api` on `@trace/scoring`. **Not here:** `@mediapipe/tasks-vision` (its version is the answer of DC-M4-1) and `apps/candidate` → `@trace/capture` (its own guard pins the list): both M4 Wave 0 | shells: bridge; then the package's owner |
+| `package.json`, `pnpm-lock.yaml`, `packages/{integrity-derive,capture,jpeg-check,scoring}/{package.json,tsconfig.json,vitest.config.ts,src/index.ts,src/index.test.ts}` | shells as `packages/item-delivery`, the dev dependency `@vitest/coverage-istanbul` (`catalog:`, ADR-043) included; `packages/capture` also has an empty `src/signals.ts` with the export `./signals` (P11); `workers/jobs` depends on `@trace/{integrity-derive,jpeg-check,scoring}`, `services/api` on `@trace/scoring`. **Not here:** `@mediapipe/tasks-vision` (its version is the answer of DC-M4-1) and `apps/candidate` → `@trace/capture` (its own guard pins the list): both M4 Wave 0 | shells: bridge; then the package's owner |
 
 ## 4. Database objects: `bridge/1_m4_bridge_enums.sql.draft`, `bridge/2_m4_bridge.sql.draft`
 | Object | Today | After | Owner |
@@ -267,7 +267,7 @@ Server `m3b_api` (Postgres 17.11.0.004, the image of the local stack), through `
 - **Found by the run:** (1) `revoke … truncate … from postgres` on `session_facts` made `truncate consents cascade` end in a permission error (`rls_d1_consents:702, 706`): the owner keeps TRUNCATE and the trigger refuses it. (2) The right to read `attempt` and `retake_of` broke a rule 1 assertion of M3b: out of the bridge. (3) The assertions named above for `rls_m3a_sessions`, `rls_m3b_items_voice` and `rls_m3b_sessions`.
 - **Proved:** `insert … on conflict do nothing` without a target works for a role without SELECT under RLS; with a named target or `returning` it is refused.
 - `tests/seed_hash.txt` was taken at the unchanged base, twice with the same result, before the migrations were applied.
-- **Third run, same day, on `c24ed2f5`, after `scratch.mjs base api` made the server new. This is the one that counts:**
+- **Third run, same day, on `c24ed2f5`, after `scratch.mjs base api` made the server new:**
   | Run | Result |
   | --- | --- |
   | Baseline of `c24ed2f5` | 85 files, **6,387 assertions pass, 0 fail; MT-14 is green** |
@@ -275,6 +275,12 @@ Server `m3b_api` (Postgres 17.11.0.004, the image of the local stack), through `
 
   `supabase/**` is the same in `94e1f6e4` and `c24ed2f5`, so are the migrations made by `assemble.py`. After two full runs `postgres` still has only the admin option on the worker roles, so no test of ours leaves a right behind; the old fault of that server came from something else. Of the supervisor's condition, the clean database is met; **Linux CI is left.** `base` prints `schema "private" does not exist` twice: two triggers of the copied `auth` schema, which the migrations then create.
 - **Short second run, same day** (documents of `9ba61cf4` with the one change below; the migrations are byte for byte those of the first run): `rls_m4_bridge` 61 of 61, `rls_m4_bridge_sweep` 73 of 73. Changed since the first run: "a typing item is never inline" uses a real typing section and names its constraint (before, it could pass for another reason), and a new line says that nobody writes `scoring_version`. **Proof that it fails for the right reason:** with `item_versions_typing_bank` dropped in the scratch database the inline item is stored (`OK 1`), and this test alone fails, 60 of 61. The full set was not run a second time. The server is back at the pin.
-- **On `80f5eda1`: not run yet.** M3b added two migrations (`cand_lobby`, an invite template) and three assertions; the bridge touches neither, and `assemble.py` gives the same SQL. The whole set runs when the supervisor gives the slot; the counts then stand here.
+- **Fourth run, same day, on `80f5eda1` (M3b's Wave 3 closed), after `scratch.mjs base api` made the server new. This is the one that counts now:**
+  | Run | Result |
+  | --- | --- |
+  | Baseline of `80f5eda1` | 85 files, **6,389 assertions pass, 0 fail; MT-14 is green** |
+  | Both migrations (`20261224100000`, `20261224110000`), the four new files, the by-name changes of section 10 | 89 files, **6,618 assertions pass, 0 fail; MT-14 is green** |
+
+  `catalog_meta` 158 of 158, `rls_m4_facts` 58, `rls_m4_bridge` 61, `rls_m4_bridge_sweep` 73, `rls_m4_bodies_live` 5. Both sets are two assertions larger than at `c24ed2f5`: M3b's own. The documents changed after this run, no migration and no test draft did.
 - **Not run:** `db-test/**`, the concurrency races, `pnpm db:types`, the Workers and api tests.
 - `rls-min-count` and `plan(n)`: the drafts count by `no_plan()`; the lead writes the numbers in (facts 58, bridge 61, bridge_sweep 73, bodies_live 5).
