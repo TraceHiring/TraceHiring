@@ -6,10 +6,10 @@ Kept current on `m3b/integration` by the M3b lead. The repo wins over this file.
 
 - Phase **BUILD**. Wave 0 and the three streams of **Wave 1** (D1 edge, D2 api, D3 jobs) are merged into `m3b/integration` (code tip `94e1f6e4`, pushed); `main` with M1, M2 and M3a is merged in. Draft PR TraceHiring/TraceHiring#21 is never merged.
 - **Wave 1 is not finished yet.** Open, in this order:
-  1. The fresh **security and spec re-reviews** of the merged result (`94e1f6e4`). Their findings go into `docs/progress/m3b-wave1-review-findings.md`; if that file has no section for them, start both again (scope and questions: section "Re-review prompts" below).
-  2. One fix round for their findings, and a confirming look at the fixes.
+  1. The fresh security and spec re-reviews are **recorded** in `docs/progress/m3b-wave1-review-findings.md`: 5 Medium and 9 Low open (10 of the spec review, 4 of the security review). Details of the security findings: `m3b-wave1-security-rereview.md` in the shared notes folder, outside this public repository.
+  2. One fix round for them, and a confirming look at the fixes.
   3. A **full serial `pnpm verify`** on the shared stack. The last green one is on `a27e0e03`, before the streams were merged.
-  4. **Linux CI** with `run_e2e=true`: run 51252284402 on `94e1f6e4` was running. The last green one with all browser tests (42 passed) is 51245196212 on `d63a1590`, before D1 was merged.
+  4. Linux CI with `run_e2e=true` after the fixes. Run 51252284402 on `94e1f6e4` is green, browser tests included.
 - No writer runs. The branches `m3b/d1-edge`, `m3b/d2-api` and `m3b/d3-jobs` are contained in `m3b/integration`; leave them and their worktrees alone.
 
 ## Proof so far (after the merge of D1)
@@ -51,10 +51,6 @@ M3b holds `supabase_db_trace` and the one full-verify slot until it says they ar
 - Subagents can stop at a permission prompt that only the user can answer. Two streams stood still for hours that way: say so to the user at once.
 - Run `eslint` before a commit; the full verify stops at lint first. Never chain a commit to a test run without checking its result.
 - Commit headers and body lines at most 100 characters.
-
-## Re-review prompts (only if the reports are missing)
-
-Two fresh reviewers (`security-reviewer`, `spec-reviewer`) on `git diff 06ba335a..HEAD`, read-only: the fix rounds nobody reviewed, and the seams edge to api and edge to jobs (build real messages with the edge's code and run them through the jobs' code in memory); every ruling W1-1 to W1-18 with the test that fails without it; whole flows with one part down. The database part is done (`c5db9fb0`, PASS WITH FINDINGS, closed).
 
 ## Prompt for the next chat (M3b lead)
 

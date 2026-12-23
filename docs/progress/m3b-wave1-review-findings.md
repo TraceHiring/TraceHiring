@@ -79,6 +79,19 @@ No violation of rules 1 to 9. Every ruling W1-1 to W1-18 is built with a test th
 
 Not checked by this reviewer: any SQL or database test, E2E, the container duration reader, bank and import code, Hindi wording; it made no mutation runs.
 
+## Fresh security re-review of the merged Wave 1 (`94e1f6e4`): PASS WITH FINDINGS (2 Medium, 2 Low), all OPEN for the next lead
+No hole between tenants, tokens or candidates. Real edge messages went through the jobs' code in memory and were stored as meant; the four combinations of the accommodation flags left identical files, messages and logs. Exact sequences and line numbers are in the shared notes folder of the M3b chats (`m3b-wave1-security-rereview.md`), because this repository is public.
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| RE-SEC-1 | **Medium, proved.** An interrupted recording still loses its label and its retake when it had been marked `no_audio` before the outage (the rest of D1-SPEC-1; weak networks) | Open |
+| RE-SEC-2 | **Medium, narrow; half proved.** With section timers and two voice sections whose pools hold two versions of one question, a retake can make the last message of an honest session impossible to store, a withdrawal included. Fix at publishing or in the draw; the jobs' fake database needs the check too | Open |
+| RE-SEC-3 | Low, reasoned. A lobby withdrawal before any consent closes the invitation for good, for that candidate only; no screen offers it there (E21) | Open |
+| RE-SEC-4 | Low. Eight protections of the fix rounds have no edge test; the one after a failed last message matters most | Open |
+
+Earlier findings confirmed as fixed, by a failing test or by reading: all it re-checked, but D1-SPEC-1 only in part (RE-SEC-1). Not checked: any SQL or database test, the `*.real.test.ts` files, mutations of the api's fix round, bank, import, pool and template code.
+
+Linux CI on `94e1f6e4`: run 51252284402, green with `e2e-local`. A full serial verify of the merged result has not run yet.
+
 ## Incident: db-tests on the shared stack
 Five db-test runs of stream D3 went to `supabase_db_trace` because the address did not persist between two shell calls and the harness had a default. Checked by the lead on 2026-12-23: no test org, user or login role left, every guard trigger active. The harness has no default any more: only `scripts/test-rls.mjs` may use the shared stack.
 
