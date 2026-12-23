@@ -13,6 +13,7 @@ import {
   buttonByText,
   click,
   deferred,
+  fakeCamera,
   h1Text,
   mockFetch,
   mount,
@@ -20,6 +21,7 @@ import {
   waitFor,
   waitForButton,
   type Mounted,
+  type Route,
 } from '../dom.test-helpers';
 import { json, LINK_TOKEN, LOBBY_TOKEN, lobbyContext, NO_FLAGS } from '../fixtures.test-helpers';
 import { commonCopy } from '../i18n/common';
@@ -291,9 +293,10 @@ describe('the rules without a declaration', () => {
   });
 });
 
-describe('full screen (§3.3, W3-SPEC-8), through the real app', () => {
+describe('without a camera, through the real app (E12, W3-SPEC-8)', () => {
   const asked = vi.fn(async () => undefined);
   let app: Mounted | undefined;
+  let net: ReturnType<typeof mockFetch>;
   beforeEach(() => {
     asked.mockClear();
     sessionStorage.clear();
@@ -311,13 +314,9 @@ describe('full screen (§3.3, W3-SPEC-8), through the real app', () => {
     vi.restoreAllMocks();
   });
 
-  it.each([
-    ['starts the test', null, said('start.button'), 1],
-    ['starts the test with the automatic time', 50, 'Start now with 25 % extra time', 1],
-    ['asks the employer', 50, 'Ask the employer', 0],
-  ] as const)('without a camera, the press that %s', async (_name, pct, label, times) => {
-    const held = deferred<Response>();
-    mockFetch({
+  /** Logged in, through the device check, the rules read. */
+  const toRules = async (declaration: Route) => {
+    net = mockFetch({
       'POST /v1/invite/resolve': () => json(200, { state: 'sent', title: 'Synthetic test' }),
       'POST /v1/otp/request': () =>
         json(200, { resendAfterSeconds: 30, expiresInSeconds: 600, channel: 'email' }),
@@ -328,8 +327,8 @@ describe('full screen (§3.3, W3-SPEC-8), through the real app', () => {
           next: 'deviceCheck',
           lobby: lobbyContext({ flags: NO_FLAGS }),
         }),
-      // Held back: full screen is asked for by the press itself, while it still counts as one for the browser.
-      'POST /v1/lobby/accommodations': () => held.promise,
+      'POST /v1/lobby/accommodations': declaration,
+      'POST /v1/session/start': () => json(503, { error: 'unavailable' }),
     });
     app = await mount(
       <App
@@ -353,11 +352,46 @@ describe('full screen (§3.3, W3-SPEC-8), through the real app', () => {
     await click(await waitForButton(c, CONTINUE));
     await waitFor(() => h1Text(c) === said('rules.title'), 'the rules');
     await read(c);
+    return c;
+  };
+
+  it.each([
+    ['starts the test', null, said('start.button'), 1],
+    ['starts the test with the automatic time', 50, 'Start now with 25 % extra time', 1],
+    ['asks the employer', 50, 'Ask the employer', 0],
+  ] as const)('the press that %s', async (_name, pct, label, times) => {
+    const held = deferred<Response>();
+    // Held back: full screen is asked for by the press itself, while it still counts as one for the browser.
+    const c = await toRules(() => held.promise);
     await pick(c, said('need.no_camera'));
     if (pct !== null) await pick(c, more(pct));
     expect(asked).not.toHaveBeenCalled();
     await press(c, label);
     expect(asked).toHaveBeenCalledTimes(times);
     held.resolve(json(409, { error: 'conflict' }));
+  });
+
+  // AT-M3b-14, from the tick itself: no screen of the way asks for the camera, and the photo counts as declined (W0-19).
+  it('the tick alone leads past the photo to the start, and no camera is asked for', async () => {
+    const camera = fakeCamera();
+    const flags = { applied: true, cameraOff: true, micMonitoringOff: false };
+    const c = await toRules((req) =>
+      json(200, {
+        extraTime: null,
+        flags: (req.body as AccommodationsReq).kinds.includes('no_camera') ? flags : NO_FLAGS,
+      }),
+    );
+    await pick(c, said('need.no_camera'));
+    await press(c, said('start.button'));
+    await waitFor(() => net.paths().includes('POST /v1/session/start'), 'the start');
+    expect(net.calls.at(-1)?.body).toMatchObject({ photo: { skippedReason: 'declined' } });
+    // The start did not arrive: the same screen, with "Start test" and without the declaration.
+    await waitFor(() => c.querySelector('main [role="alert"]'), 'the problem');
+    expect(c.querySelector('fieldset')).toBeNull();
+    await click(await waitForButton(c, said('start.button')));
+    expect(net.paths().filter((path) => path === 'POST /v1/lobby/accommodations')).toHaveLength(1);
+    expect(net.paths().filter((path) => path === 'POST /v1/session/start')).toHaveLength(2);
+    expect(net.paths()).not.toContain('PUT /v1/lobby/photo');
+    expect(camera.getUserMedia).not.toHaveBeenCalled();
   });
 });

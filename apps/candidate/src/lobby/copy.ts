@@ -245,8 +245,8 @@ export const lobbyCopy = defineCopy({
     review: 'pending',
   },
   'rules.item.also': {
-    en: 'We also keep your spoken answers, the text in your scratchpad, which is never graded, the notes you add with one tap, and when you open the help panel.',
-    hi: 'हम आपके बोले हुए उत्तर, आपके स्क्रैचपैड का टेक्स्ट, जिस पर कभी अंक नहीं दिए जाते, एक टैप से जोड़े गए आपके नोट, और आपने सहायता पैनल कब खोला, यह भी रखते हैं।',
+    en: 'We also keep your spoken answers, in voice questions only, the text in your scratchpad, which is never graded, the notes you add with one tap, and when you open the help panel.',
+    hi: 'हम आपके बोले हुए उत्तर, केवल आवाज़ वाले प्रश्नों में, आपके स्क्रैचपैड का टेक्स्ट, जिस पर कभी अंक नहीं दिए जाते, एक टैप से जोड़े गए आपके नोट, और आपने सहायता पैनल कब खोला, यह भी रखते हैं।',
     review: 'pending',
   },
   'rules.item.never': {

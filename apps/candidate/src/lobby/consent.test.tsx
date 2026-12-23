@@ -249,6 +249,14 @@ describe('the consent', () => {
     expect(onConsented).toHaveBeenCalledTimes(1);
   });
 
+  it('blank lines anywhere, the end included, and a line that comes twice are kept', async () => {
+    const text = `${notice('en').bodyText.replace('- your answers', '- your answers\n\n- your answers')}\n\n`;
+    read.mockResolvedValue(ok(notice('en', { bodyText: text })));
+    const c = await open();
+    expect(shown(c)?.textContent).toBe(text);
+    expect(c.querySelectorAll('h2')).toHaveLength(5);
+  });
+
   it('two presses at once agree once', async () => {
     consent.mockReturnValue(deferred<never>().promise);
     const c = await open();
