@@ -231,3 +231,7 @@ Confirming re-review of `335b8658`, 2026-12-24.
 | Public wording | register and working papers |
 | NF-1, NF-2, NF-4 to NF-7 (check of revision 3) | operations §2.3, §2.4 steps 5, 7, 12, AT-M8-O09, O10 |
 | NF-3 | production §1 GitHub |
+
+**Spec approved by autopilot reviewers** (2026-12-24, revision 3, `m8/spec`). First reviews of `41fa2dc7`: spec-reviewer **BLOCK** (1 Blocking, 8 High), security-reviewer **BLOCK** (2 Blocking, 5 High), database-reviewer **BLOCK** (3 Blocking, 7 High) → revision 2 `335b8658`.
+Confirming re-review by one fresh reviewer for all three sides: **BLOCK** (1 Blocking, 4 High) → revision 3 `280a1b95`: **PASS WITH FINDINGS** (3 High, 3 Medium, 1 Low) → `ff860ae6`: **PASS**, with one Low note that is written in by the commit that records this line. The reviews read text and code; nothing
+was run, measured or tried on a server. Open: all founder rows F-M8-1 to F-M8-18, the older questions of §8, DC-M8-1 to DC-M8-10, everything marked [est], and the legal points, which need counsel. **Not yet approved by the founder.**

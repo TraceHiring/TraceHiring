@@ -4,8 +4,7 @@ Branch `m8/spec` from `trace/main` = `b87dc941`. Documents only. The repo wins o
 
 ## Where we are
 - Phase **SPEC**, revision 3. Main file `specs/m8-beta-gate.md`; parts `m8-register`, `m8-load-test`, `m8-operations`, `m8-release`, `m8-production`, `m8-people`. Working papers `rows-a.md` to `rows-d.md` (408 collected checks).
-- Reviews: three first reviews of `41fa2dc7` (all BLOCK), one confirming re-review of `335b8658` (BLOCK), both worked in. The last verdict stands at the end of the main file. If it is missing there, the check of revision 3 by the
-  confirming reviewer is still open.
+- Reviews: done. Last verdict **PASS** on `ff860ae6`; the record stands at the end of the main file. **The founder has not approved the spec.**
 - No founder row F-M8-1 to F-M8-18 is answered. Nothing was run, bought or created.
 
 ## Rules of this branch
