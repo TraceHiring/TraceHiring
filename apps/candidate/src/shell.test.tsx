@@ -372,7 +372,7 @@ describe('a withdrawal (B-27)', () => {
 
     it.each([
       ['no answer', () => json(503, { error: 'unavailable' })],
-      ['a test that is over', () => json(409, { error: 'closed' })],
+      ['a test that is over', () => json(410, { error: 'closed' })],
     ])('closed before the first answer (%s)', async (_name, response) => {
       const answer = deferred<Response>();
       const c = await inTest({ 'POST /v1/session/withdraw': () => answer.promise });
