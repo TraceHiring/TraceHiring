@@ -3,6 +3,7 @@
 // chunks, the assembled object with its hash and length, and what the session refuses once it is over. Synthetic audio.
 import { VoiceChunkRes } from '@trace/shared/contracts/m3b';
 import { SessionMirrorMessage } from '@trace/shared/contracts/candidate';
+import { CONNECTIVITY_POLICY_V1 } from '@trace/shared/connectivity-policy';
 import { VOICE_POLICY_V1, voiceChunksMax } from '@trace/shared/voice-policy';
 import { describe, expect, it } from 'vitest';
 import { sha256HexBytes } from './encoding.js';
@@ -751,6 +752,60 @@ describe('a voice question follows the rules of every other one (W1-17, D1-SEC-2
     for (const i of [2, 3]) await page.chunk(Q1, i, chunks[i] ?? none);
     await alarms(h);
     expect(stored(h, Q1)).toMatchObject({ state: 'complete', failure: 'interrupted' });
+  });
+});
+
+describe('how long an outage keeps a question open whose section closed meanwhile (W1-17, FX-2)', () => {
+  const HOUR = 3_600;
+  /** Recording Q1 when the outage came; back after its section closed, with one piece of three still to send. */
+  const back = async () => {
+    const pkg = makePackageV3({ timed: true }, { durationSeconds: HOUR });
+    const h = await coreHarness(pkg);
+    const { view } = await startCoreV3(h, { durationSeconds: HOUR });
+    const page = new VoicePage(h, view.streamId);
+    await page.must(finish(page.next(), POOL));
+    await page.serve(Q1);
+    await page.wait(SECTION_SECONDS * S - 30 * S);
+    await page.start(Q1);
+    const chunks = take(1, 15, 3);
+    await page.chunk(Q1, 0, chunks[0] ?? none);
+    h.clock.ms += 300 * S;
+    const attached = await h.core.attach(AUTH);
+    if (!attached.ok || attached.kind !== 'live') throw new Error('attach');
+    page.stream = attached.view.streamId;
+    page.seq = 0;
+    expect(await h.core.item(AUTH, Q1)).toEqual({ ok: false, error: 'section_closed' });
+    return { page, h, send: (n: number) => page.chunk(Q1, n, chunks[n] ?? none) };
+  };
+  const closed = { ok: false, error: 'upload_closed' };
+
+  it('as long as the edits of that page may still be carried', async () => {
+    const { page, send } = await back();
+    await page.wait(CONNECTIVITY_POLICY_V1.tailWindowSeconds * S - S);
+    expect(await send(1)).toEqual({ ok: true, chunk: 1 });
+    await page.wait(2 * S);
+    expect(await send(2)).toEqual(closed);
+  });
+
+  it('and never a question that was passed: the request that ended the outage asked for the next one', async () => {
+    const page = await voicePage();
+    const [one = none, two = none] = take();
+    await page.start(Q1);
+    await page.chunk(Q1, 0, one);
+    page.h.clock.ms += 150 * S;
+    await page.serve(Q2);
+    expect(await page.chunk(Q1, 1, two)).toEqual(closed);
+    await alarms(page.h);
+    expect(stored(page.h, Q1)).toMatchObject({ state: 'incomplete', failure: 'interrupted' });
+  });
+
+  it('and until the candidate works on', async () => {
+    const { page, h, send } = await back();
+    expect(await send(1)).toEqual({ ok: true, chunk: 1 });
+    // The next section is open: its first question is served.
+    h.clock.ms += S;
+    await page.serve(6);
+    expect(await send(2)).toEqual(closed);
   });
 });
 

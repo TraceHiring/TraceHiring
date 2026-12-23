@@ -583,6 +583,18 @@ describe('what grants none', () => {
     expect(ServedItemV3.parse(await page.retake(Q1))).toMatchObject({ attempt: 1 });
   });
 
+  it('a question that was skipped after its recording failed (B-8)', async () => {
+    const page = await voicePage();
+    await page.start(Q1);
+    await page.wait(20 * S);
+    expect(await page.voice()).toMatchObject(OFFERED);
+    const seq = page.next();
+    const skip = { seq, t: seq * 100, kind: 'voice.skip', item: Q1, n: serveNonce(Q1) };
+    await page.must({ ...skip, reason: 'mic_unavailable' } as ClientEventV3);
+    expect(await page.voice()).toMatchObject([{ state: 'skipped', retakeOffered: false }]);
+    expect(await page.retake(Q1)).toMatchObject({ attempt: 1 });
+  });
+
   it('a question that was served and never started, however long', async () => {
     const page = await voicePage();
     await page.wait(60 * S);
