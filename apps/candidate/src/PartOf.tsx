@@ -111,7 +111,10 @@ export function PartOf<Code>(props: PartOfProps<Code>) {
   return (
     <Boundary
       key={part.name} // another part in the same place starts without the error of this one
-      onBroken={onBroken}
+      onBroken={() => {
+        part.broke();
+        onBroken();
+      }}
       broken={(again) => (
         <NotOpened
           says={says === 'test' ? 'closed' : says} // nothing tries by itself after an error

@@ -48,6 +48,10 @@ export interface Part<Code> {
   code(): Code | null;
   /** The last load failed. It stays so while another one is under way, so that nothing flickers. */
   failed(): boolean;
+  /** An error inside the part took it off the screen. */
+  broke(): void;
+  /** It is missing after a failure, or it broke: only a page that is loaded anew is sure to have it whole again. */
+  isHurt(): boolean;
   /** One load at a time; after a failure the next call loads again. Rejects when it failed. */
   load(): Promise<Code>;
   /** With `code` and `failed`, a store for useSyncExternalStore. */
@@ -65,6 +69,7 @@ const filesOf = (name: PartName): readonly string[] => {
 const createPart = <Code>(name: PartName, importIt: () => Promise<Code>): Part<Code> => {
   let code: Code | null = null;
   let failed = false;
+  let broken = false;
   let loading: Promise<Code> | null = null;
   const listeners = new Set<() => void>();
   const changed = () => {
@@ -88,6 +93,10 @@ const createPart = <Code>(name: PartName, importIt: () => Promise<Code>): Part<C
     name,
     code: () => code,
     failed: () => failed && code === null,
+    broke() {
+      broken = true;
+    },
+    isHurt: () => broken || (failed && code === null),
     load: () => (loading ??= loadIt()),
     subscribe(listener) {
       listeners.add(listener);

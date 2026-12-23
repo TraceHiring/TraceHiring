@@ -514,6 +514,56 @@ describe('Start', () => {
   });
 });
 
+// The words of a failed part send the candidate to the link. A browser that keeps a failed import only loads it again in a new
+// page, and a link opened in the same tab changes no more than the fragment (SPEC-A-2).
+describe('a link that arrives after a part has failed', () => {
+  const NEW_LINK = 'C'.repeat(43);
+  /** What the page did: the address it was loaded with again, or null. */
+  const arrive = async (fragment: string) => {
+    let loaded: string | null = null;
+    vi.spyOn(location, 'reload').mockImplementation(() => {
+      loaded = `${location.pathname}${location.hash}`;
+    });
+    history.replaceState(null, '', `/i#${fragment}`);
+    await act(async () => void window.dispatchEvent(new Event('hashchange')));
+    await settle(20);
+    return loaded as string | null;
+  };
+  afterEach(() => history.replaceState(null, '', '/'));
+
+  it.each([
+    ['the same link', LINK_TOKEN],
+    ['another link', NEW_LINK],
+  ])('loads the page anew with %s', async (_name, link) => {
+    load.missing.add('DeviceCheck');
+    const c = await login({ next: 'deviceCheck' });
+    await says(c, 'common.part.closed');
+    expect(await arrive(link)).toBe(`/i#${link}`);
+  });
+
+  it('also when the part stopped with an error, and in a running test', async () => {
+    quiet();
+    load.instead.HelpPanel = () => {
+      throw new Error('broken');
+    };
+    const { c } = await typing();
+    await click(await waitForButton(c, common('common.help')));
+    await says(c, 'common.part.inTest');
+    expect(await arrive(LINK_TOKEN)).toBe(`/i#${LINK_TOKEN}`);
+  });
+
+  it('not when every part is there, also after a failure that is over, and not by a damaged link', async () => {
+    load.missing.add('DeviceCheck');
+    const c = await login({ next: 'deviceCheck' });
+    await says(c, 'common.part.closed');
+    expect(await arrive('damaged')).toBeNull();
+    load.missing.clear();
+    const next = await login({ next: 'deviceCheck' });
+    await waitFor(() => h1Text(next) === deviceCheckCopy['device.title'].en, 'the device check');
+    expect(await arrive(LINK_TOKEN)).toBeNull();
+  });
+});
+
 describe('in the background', () => {
   it('nothing of a test is loaded before the consent is recorded; then all of it, before any Start', async () => {
     const recorded = deferred<Response>();

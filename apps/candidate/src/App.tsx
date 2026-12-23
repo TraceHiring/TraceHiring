@@ -35,7 +35,7 @@ import {
 } from 'react';
 import { createApi, isOffline, isV3, sessionOver, type ApiFailure, type ApiResult } from './api';
 import { attachTimed, RECOVER_AGAIN_MS } from './attach';
-import { EMPTY_BOOT, linkHashOf, takeLink, type Boot } from './boot';
+import { EMPTY_BOOT, linkHashOf, loadAnewWith, takeLink, type Boot } from './boot';
 import { heldEdits } from './buffer/recover';
 import type { Attached } from './buffer/types';
 import {
@@ -196,6 +196,8 @@ export function App({ boot = EMPTY_BOOT, deps = SESSION_DEPS }: AppProps) {
     }
     if (linkToken === null) return;
     damaged.current = false;
+    // Our words sent the candidate here: the link has to do more than change the fragment (SPEC-A-2).
+    if (Object.values(deps.parts).some((part) => part.isHurt()) && loadAnewWith(linkToken)) return;
     // The same link changes nothing, except where the screen asks for it.
     if (linkToken === flow.boot.linkToken && !needsLink.current) return;
     taken.current += 1;
