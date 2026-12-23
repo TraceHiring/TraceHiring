@@ -6,7 +6,9 @@ import { expect, type Locator, type Page, type Request } from '@playwright/test'
 import { createHash } from 'node:crypto';
 import { cameraRecord, type CandidateUi } from './candidate-ui.js';
 import { readDb } from './db.js';
-import { env, poll } from './http.js';
+import { env, poll, sleep } from './http.js';
+import type { M3aRun } from './m3a.js';
+import type { Invitation } from './recruiter.js';
 
 /** apps/candidate/src/voice/copy.ts, test/copy.ts and status/copy.ts, typed by hand: a change to that copy is a change here. */
 export const VOICE_COPY = {
@@ -15,6 +17,8 @@ export const VOICE_COPY = {
   saved: 'Saved',
   cut: /^This recording stopped when the page was closed or reloaded\./,
   again: 'Record again with a new question',
+  interruptedOffer:
+    'The connection was lost while you were speaking. What you said until then is saved. If you like, you can record your answer again once, with a new question.',
   slowOffer: /^Saving this answer is taking longer than it should/,
   uploadSending: 'Your spoken answers are still being saved. Keep this page open.',
   uploadDone: 'Your spoken answers are saved.',
@@ -340,4 +344,53 @@ export const prompt = async (page: Page): Promise<string> => {
   const text = page.getByText(/\[synthetic\] .* tell the caller/);
   await expect(text).toBeVisible();
   return (await text.textContent()) ?? '';
+};
+
+// ---- the status page (B-29, AT-M3b-20) ---------------------------------------------------------------------------------
+
+/** "1 minute 5 seconds", as the page words a length (apps/candidate/src/status/StatusFacts.tsx). */
+const lengthOf = (ms: number): string => {
+  const all = Math.round(ms / 1_000);
+  const [m, s] = [Math.floor(all / 60), all % 60];
+  const words = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+  return [m > 0 ? words(m, 'minute') : '', s > 0 || m === 0 ? words(s, 'second') : '']
+    .filter(Boolean)
+    .join(' ');
+};
+
+/**
+ * From the last screen of a test to the status page. The edge sends a new code at the earliest 30 s after the last one, so this
+ * may wait for that.
+ */
+export const openStatus = async (
+  run: M3aRun,
+  ui: CandidateUi,
+  invitation: Invitation,
+  lastCodeAt: number,
+): Promise<void> => {
+  await ui.button('Check your status or withdraw').click();
+  await sleep(Math.max(0, lastCodeAt + 31_000 - Date.now()));
+  await run.sendCode(ui, invitation);
+  await expect(ui.page.getByRole('term').filter({ hasText: 'What is stored' })).toBeVisible();
+};
+
+/** The page names the start photo and every recording, and these are exactly the objects that the bucket holds of the session. */
+export const expectInventory = async (
+  page: Page,
+  ids: { orgId: string; sessionId: string },
+  rows: readonly VoiceRow[],
+): Promise<void> => {
+  const media = `media/${ids.orgId}/${ids.sessionId}/`;
+  expect(await storedKeys(media)).toEqual(
+    [`${media}start_photo.jpg`, ...rows.map((r) => r.r2_key)].sort(),
+  );
+  const lines = rows.map(
+    (r) =>
+      `Spoken answer ${r.position}${r.attempt === 1 ? '' : ', recorded again'}: ` +
+      `${lengthOf(r.duration_ms)}, ${r.complete ? 'complete' : 'a part is missing'}`,
+  );
+  expect(await page.getByRole('definition').getByRole('listitem').allTextContents()).toEqual([
+    'Your start photo',
+    ...lines,
+  ]);
 };

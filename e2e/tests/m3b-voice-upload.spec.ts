@@ -8,16 +8,19 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { OUTCOME_WORDS, visibleText } from '../support/candidate-ui.js';
 import { M3aRun, expectChain, waitSessionRow } from '../support/m3a.js';
 import { publishSpoken, type SpokenShape } from '../support/m3b.js';
 import {
   answerBySpeaking,
   beginRecording,
   expectAllTracksOff,
+  expectInventory,
   expectSaved,
   expectStoredWhole,
   holdPieces,
   measureUpload,
+  openStatus,
   prompt,
   recordUntil,
   slowUpload,
@@ -81,6 +84,7 @@ test('two spoken answers are recorded, saved, and kept as they were recorded', a
   const ui = await run.candidate(page);
   const watch = watchVoice(page);
   const start = await run.enter(ui, invitation);
+  const lastCodeAt = Date.now();
   const ids = { orgId: run.ctx.orgId, sessionId: start.view.sessionId };
 
   await answerBySpeaking(ui, 7);
@@ -124,6 +128,14 @@ test('two spoken answers are recorded, saved, and kept as they were recorded', a
   await expect
     .poll(() => storedKeys(`voice-parts/${ids.orgId}/${ids.sessionId}/`), { timeout: 30_000 })
     .toEqual([]);
+
+  // The candidate sees what is stored, and nothing about an outcome (rules 1 and 5).
+  await openStatus(run, ui, invitation, lastCodeAt);
+  await expect(
+    page.getByText('Your test is submitted. Your answers have been received.', { exact: true }),
+  ).toBeVisible();
+  await expectInventory(page, ids, rows);
+  expect(await visibleText(page)).not.toMatch(OUTCOME_WORDS);
 });
 
 test('without a sound for 20 s the edge offers one new question, and only the button takes it (B-17, W1-19)', async ({
