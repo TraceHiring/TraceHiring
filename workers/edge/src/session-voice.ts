@@ -204,11 +204,12 @@ export const storedPrefix = (a: VoiceAttempt): { chunk: number; sha256: string }
 };
 
 /**
- * A failure the object saw itself (B-17). The first one is kept; the first attempt of a running session gets its one retake.
+ * A failure the object saw itself (B-17). The first one is kept, but `interrupted` replaces `no_audio`: sound that comes late
+ * undoes the second and not the first (W1-13). The first attempt of a running session gets its one retake.
  */
 export const failed = (a: VoiceAttempt, reason: RetakeReason, running: boolean): VoiceAttempt => ({
   ...a,
-  failure: a.failure ?? reason,
+  failure: reason === 'interrupted' && a.failure === 'no_audio' ? reason : (a.failure ?? reason),
   retakeGranted: a.retakeGranted || (running && a.attempt === 1),
 });
 
@@ -285,17 +286,18 @@ export interface StartContext {
   running: boolean;
 }
 
+/** At `at` the page may have been recording: the attempt has no manifest, and its time, with the slack, was not over. */
+export const recordingAt = (a: VoiceAttempt, at: number): boolean =>
+  a.state === 'open' &&
+  !a.closing &&
+  at <= (a.startedAt ?? 0) + a.allowedMs + VOICE_POLICY_V1.endSlackSeconds * 1000;
+
 /**
  * B-19: one recording at a time. It counts as running until its time is up, unless it failed, was closed, or the page that
  * made it is gone (a reload or a new login has its own stream).
  */
 const stillRecording = (a: VoiceAttempt | undefined, ctx: StartContext): boolean =>
-  a !== undefined &&
-  a.state === 'open' &&
-  !a.closing &&
-  a.failure === null &&
-  a.streamId === ctx.streamId &&
-  ctx.at <= (a.startedAt ?? 0) + a.allowedMs + VOICE_POLICY_V1.endSlackSeconds * 1000;
+  a !== undefined && a.failure === null && a.streamId === ctx.streamId && recordingAt(a, ctx.at);
 
 export const start = (
   a: VoiceAttempt | undefined,

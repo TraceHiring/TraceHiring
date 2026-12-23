@@ -73,7 +73,9 @@ export interface LobbyRecordApi {
   clearFlags(): Promise<void>;
   /**
    * A withdrawal from the lobby or the status page (§3.6, W1-18): stores it, asks the session object what exists, then tells api
-   * with the request's own token. What is missing after that the alarm repeats. A repeated call changes nothing.
+   * with the request's own token. What is missing after that the alarm repeats. A repeated call changes nothing. When api knows
+   * of no consent there is nothing to withdraw: the request and the session's mark are taken back, and `step_required` is
+   * the answer.
    */
   withdraw(token: string): Promise<WithdrawAnswer>;
   /** The `netcheck` bucket: 3 in 10 minutes. */
@@ -82,7 +84,7 @@ export interface LobbyRecordApi {
 
 /**
  * `pending`: whether Postgres has yet to learn of it. `error`: it did not go through now: `conflict` for a running test, which is
- * withdrawn from with its own token; any other code says that the alarm goes on trying and that asking again is right (L8).
+ * withdrawn from with its own token; `step_required` when no consent exists, and nothing is kept; any other code says that the alarm goes on trying and that asking again is right (L8).
  */
 export type WithdrawAnswer = { pending: boolean } | { error: CandidateErrorCode };
 

@@ -28,6 +28,18 @@ describe('withdrawBeforeStart (§3.6)', () => {
     expect(h.alarm.at).toBeNull();
   });
 
+  it('a withdrawal that is taken back takes its mark along, and touches no session', async () => {
+    const h = await coreHarness();
+    await h.core.withdrawBeforeStart();
+    await h.core.takeBackWithdrawal();
+    expect(h.kv.map.size).toBe(0);
+    await startCore(h);
+    const before = structuredClone([...h.kv.map]);
+    await h.core.takeBackWithdrawal();
+    expect([...h.kv.map]).toEqual(before);
+    expect(await h.core.attach(AUTH)).toMatchObject({ ok: true, kind: 'live' });
+  });
+
   it('a withdrawal that lands while a start reads its package wins', async () => {
     const h = await coreHarness();
     const read = h.packages.bucket.get.bind(h.packages.bucket);

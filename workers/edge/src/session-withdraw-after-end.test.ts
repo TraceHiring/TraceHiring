@@ -52,6 +52,36 @@ describe('withdrawAfterEnd (§3.6)', () => {
     expect(again).toMatchObject({ kind: 'submitted' });
   });
 
+  it.each([
+    ['the message was built, and never sent', false],
+    ['the message was never built', true],
+  ])('after the last message failed for good nothing will carry it: %s', async (_name, unbuilt) => {
+    const { h, streamId } = await started();
+    const list = h.kv.list.bind(h.kv);
+    const failBuild = () => {
+      h.kv.list = (options) => {
+        if (options.prefix === 'chain:') throw new Error('down');
+        return list(options);
+      };
+    };
+    h.queue.state.fail = 10_000;
+    failBuild();
+    await h.core.submit(AUTH, { streamId, finalSeq: 0 });
+    h.kv.list = list;
+    // While it is still tried, the message will carry it.
+    const follows = { ok: true, mirrorFollows: true, duringTest: false };
+    expect(await h.core.withdrawAfterEnd()).toEqual(follows);
+    if (unbuilt) failBuild();
+    while (h.alarm.at !== null) {
+      h.clock.ms = Math.max(h.clock.ms, h.alarm.at);
+      await h.core.alarm();
+    }
+    expect(h.kv.get<{ mirror: { state: string } }>('meta')?.mirror.state).toBe('failed');
+    expect(h.kv.get('mirror') === undefined).toBe(unbuilt);
+    expect(await h.core.withdrawAfterEnd()).toEqual({ ...follows, mirrorFollows: false });
+    expect(h.queue.sent).toEqual([]);
+  });
+
   it('while R2 is slow: a withdrawal during the first attempt is in the message that is built then', async () => {
     const { h, streamId } = await started();
     const digest = crypto.subtle.digest.bind(crypto.subtle);
