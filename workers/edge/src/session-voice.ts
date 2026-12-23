@@ -286,6 +286,10 @@ export interface StartContext {
   running: boolean;
 }
 
+/** At `at` the page may still have been recording: the time the attempt was given, and its slack, were not over. */
+export const inItsTime = (a: VoiceAttempt, at: number): boolean =>
+  at <= (a.startedAt ?? 0) + a.allowedMs + VOICE_POLICY_V1.endSlackSeconds * 1000;
+
 /**
  * B-19: one recording at a time. It counts as running until its time is up, unless it failed, was closed, or the page that
  * made it is gone (a reload or a new login has its own stream).
@@ -296,7 +300,7 @@ const stillRecording = (a: VoiceAttempt | undefined, ctx: StartContext): boolean
   !a.closing &&
   a.failure === null &&
   a.streamId === ctx.streamId &&
-  ctx.at <= (a.startedAt ?? 0) + a.allowedMs + VOICE_POLICY_V1.endSlackSeconds * 1000;
+  inItsTime(a, ctx.at);
 
 export const start = (
   a: VoiceAttempt | undefined,

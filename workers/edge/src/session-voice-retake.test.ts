@@ -573,6 +573,36 @@ describe('what grants none', () => {
     });
   });
 
+  it('an outage after the time to record was over: it cut into nothing (B-17 d)', async () => {
+    // 90 s to answer and 5 s of slack.
+    for (const [recorded, failure] of [
+      [94 * S, 'interrupted'],
+      [96 * S, null],
+    ] as const) {
+      const page = await voicePage();
+      const { h } = page;
+      const chunks = take(1, 80, 3);
+      await page.start(Q1);
+      await page.chunk(Q1, 0, chunks[0] ?? none);
+      await page.wait(recorded);
+      await outage(page, 150 * S);
+      const offered = failure !== null;
+      expect(await page.voice()).toMatchObject([{ state: 'open', retakeOffered: offered }]);
+      await page.finish(Q1, chunks, { durationMs: 80_000 });
+      await page.upload(Q1, chunks);
+      await alarms(h);
+      expect(stored(h, Q1)).toMatchObject({ state: 'complete', failure });
+
+      const last = await voicePage();
+      await last.start(Q1);
+      await last.chunk(Q1, 0, chunks[0] ?? none);
+      await last.wait(recorded);
+      last.h.clock.ms = suspendAlarm(last.h.clock.ms) + 1;
+      await alarms(last.h);
+      expect(stored(last.h, Q1)).toMatchObject({ failure, retakeGranted: false });
+    }
+  });
+
   it('a suspension: the session does not go on', async () => {
     const page = await voicePage();
     await page.start(Q1);
