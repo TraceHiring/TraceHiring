@@ -1019,7 +1019,7 @@ test.describe('the D1 slice (spec §7.2 steps 1-10)', () => {
       expect((list as unknown as Record<string, unknown>)['nextCursor']).toBeNull();
       expect(list.cutoff).toBe(DEFAULT_CUTOFF);
       for (const row of list.rows) {
-        expect(keysOf(row)).toEqual(['label', 'quality', 'reportId', 'submittedAt']);
+        expect(keysOf(row)).toEqual(['label', 'quality', 'reportId', 'submittedAt', 'withdrawnAt']);
       }
       const score = (key: Key) => {
         const row = list.rows.find((r) => r.label === cand(key).invitation.label);

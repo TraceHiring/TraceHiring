@@ -25,14 +25,14 @@ Merged with its fix round in `5b303fc3`. Added by the lead (supervisor's rule): 
 39 things were undone, 37 were caught. Every column the new reads select is granted to `authenticated` (read against the migrations).
 | Ref | Finding | Outcome |
 | --- | --- | --- |
-| D5-SPEC-1 | **High.** The new navigation title contains a word that the D1 browser test refuses, so `e2e-local` would turn red | W2-13, fix round: the screen gets another name, and no guard is changed |
-| D5-SEC-1, D5-SPEC-3 | **Medium.** When the header call fails, the result of a withdrawn candidate is drawn | Fix round, point 1 |
-| D5-SPEC-2 | **Medium.** The integrity card of a voice test waits for ever | W2-11, fix round |
-| D5-SEC-2, D5-SPEC-4 | **Medium.** The api still sends the score of a withdrawn candidate; only the screen hides it | W2-10, fix round |
-| D5-SPEC-5 | **Medium.** Keyboard focus is lost after a 409 and after paging | Fix round, point 6 |
-| D5-SPEC-6 | **Medium.** Two tests prove nothing | Fix round, point 7 |
-| D5-SEC-3 | Low. A row whose session is gone reads as "not withdrawn" | Fix round, point 2 |
-| D5-SEC-4 | Low. A failed read after a resend can make a recruiter send twice | Fix round, point 5 |
+| D5-SPEC-1 | **High.** The new navigation title contains a word that the D1 browser test refuses, so `e2e-local` would turn red | Fixed: `b413befc` (W2-13): another name, no guard changed |
+| D5-SEC-1, D5-SPEC-3 | **Medium.** When the header call fails, the result of a withdrawn candidate is drawn | Fixed: `e87b8ee1` |
+| D5-SPEC-2 | **Medium.** The integrity card of a voice test waits for ever | Fixed: `d3f6db38` (W2-11), `cf912b2c` |
+| D5-SEC-2, D5-SPEC-4 | **Medium.** The api still sends the score of a withdrawn candidate; only the screen hides it | Fixed: `c892704d` (W2-10) |
+| D5-SPEC-5 | **Medium.** Keyboard focus is lost after a 409 and after paging | Fixed: `a06f1549` |
+| D5-SPEC-6 | **Medium.** Two tests prove nothing | Fixed: `86110538` |
+| D5-SEC-3 | Low. A row whose session is gone reads as "not withdrawn" | Fixed: `c892704d` |
+| D5-SEC-4 | Low. A failed read after a resend can make a recruiter send twice | Fixed: `845abd4a` |
 | D5-SPEC-7 | Low. A withdrawn row's place in the list still hints at its score | Accepted: another order would need another cursor, and nobody can act on it |
-| D5-SPEC-8 | Low. The extra-time row carries an invitation id that nothing uses | W2-12, fix round |
-| D5-SPEC-9 to 13 | Low. Silent import cells, the limit of 50, one busy state, focus, old texts | Fix round, points 6, 8, 9, 10; E2E types: lead |
+| D5-SPEC-8 | Low. The extra-time row carries an invitation id that nothing uses | Fixed: `9159313b` (W2-12) |
+| D5-SPEC-9 to 13 | Low. Silent import cells, the limit of 50, one busy state, focus, old texts | Fixed: `f084e0bb`, `5241aa14`, `a06f1549`, `3c8ad979`; E2E types by the lead |
