@@ -395,6 +395,72 @@ describe('edge log lines carry no payload, token or code (AT-D32, edge half)', (
     expectClean(h.lines, [...tokenParts(portal), ...loginCodes, slotId]);
   });
 
+  // M3b (AT-M3b-28): the status login, the status page and its withdrawal.
+  it.each(['portalCheck', 'messagingSend', 'portalMint'] as const)(
+    'a status login whose %s fails logs the method only, never the code, nonce or link',
+    async (method) => {
+      const h = await createHarness(failing([method]));
+      const json = { token: SECRETS.link, purpose: 'status' };
+      const sent = await h.request('POST', '/v1/otp/request' + query(), {
+        json,
+        headers: noisyHeaders(),
+      });
+      if (method === 'portalMint') {
+        const res = await h.request('POST', '/v1/otp/verify' + query(), {
+          json: { token: SECRETS.link, code: h.codes().at(-1) },
+          headers: noisyHeaders(),
+        });
+        expect(res.status).toBe(503);
+      } else {
+        expect(sent.status).toBe(503);
+      }
+      expect(events(h.lines)).toEqual(['candidate_rpc.unavailable']);
+      expect(JSON.parse(h.lines[0] ?? '{}')).toMatchObject({ data: { method } });
+      const nonce = h.calls.find((c) => c.method === 'portalMint')?.input.nonce;
+      expectClean(h.lines, [...h.codes(), ...(typeof nonce === 'string' ? [nonce] : [])]);
+    },
+  );
+
+  it('the status page and its withdrawal log the method only, never a token, title, contact or answer', async () => {
+    // An answer that does not fit, with a title and a contact in it, and a withdrawal api does not take.
+    const h = await createHarness({
+      ...failing(['consentWithdraw']),
+      statusGet: async () => ({ title: SECRETS.label, support: { email: SECRETS.email } }),
+    });
+    const portal = await h.loginPortal();
+    const codes = h.codes();
+    const sends = [
+      ['GET', '/v1/portal/status', undefined, 503],
+      ['POST', '/v1/portal/withdraw', { confirm: 'withdraw', reason: SECRETS.answer }, 400],
+      ['POST', '/v1/portal/withdraw', { confirm: 'withdraw' }, 200],
+    ] as const;
+    for (const [method, path, json, status] of sends) {
+      const res = await h.request(method, path + query(), {
+        token: portal,
+        headers: noisyHeaders(),
+        ...(json === undefined ? {} : { json }),
+      });
+      expect(res.status, path).toBe(status);
+    }
+    for (let n = 0; n < 3; n += 1) await h.otp.fireAlarm(INVITATION);
+    expect(events(h.lines)).toEqual(['candidate_rpc.unavailable']);
+    expectClean(h.lines, [...tokenParts(portal), ...codes]);
+  });
+
+  it('a photo refused under "no camera" logs nothing', async () => {
+    const h = await createHarness();
+    const token = await h.login();
+    const flags = { applied: true, cameraOff: true, micMonitoringOff: false };
+    await h.otp.cores.get(INVITATION)?.proposeDeclaration(NOTICE_ID, flags);
+    const res = await h.request('PUT', '/v1/lobby/photo' + query(), {
+      token,
+      body: utf8(SECRETS.label),
+      headers: { ...noisyHeaders(), 'content-type': 'image/jpeg' },
+    });
+    expect(res.status).toBe(409);
+    expect(h.lines).toEqual([]);
+  });
+
   it('a lobby-shaped, session-shaped or forged Bearer on a portal route is refused without a log line', async () => {
     const h = await createHarness();
     const lobby = await h.login();
