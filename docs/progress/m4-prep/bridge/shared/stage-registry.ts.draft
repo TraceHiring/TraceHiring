@@ -1,0 +1,103 @@
+// DRAFT of packages/shared/src/stage-registry.ts, exported as "@trace/shared/stage-registry" (pinned at 94e1f6e4).
+// How the two result sides plug into workers/jobs without either knowing the other or the queue code. The types live in
+// @trace/shared and not in workers/jobs/src/queue, because the rule 1 boundary lets quality/** and integrity/** import only
+// files of their own side and shared packages (packages/config/eslint/boundaries.js rule1()).
+// Bridge file: after the bridge it changes only by a small commit of the M4 lead, announced to M5.
+import type { z } from 'zod';
+import type { SessionMirrorMessage } from './contracts-candidate.js';
+import type { EvidenceReader, SqlTx } from './jobs.js';
+import type { Logger } from './log/index.js';
+
+export type Side = 'quality' | 'integrity';
+
+/** The database stages a side may open. Each has its own login and worker role (workers/jobs/src/queue/stage-db.ts). */
+export type QualityStage = 'quality' | 'scoring_sweep';
+export type IntegrityStage = 'integrity' | 'integrity_sweep';
+
+/**
+ * One transaction as the side's worker role with `trace.job_org_id` = `orgId`; it commits when `fn` resolves. Only the sweep
+ * stage takes `null`. A lost connection is thrown as the constant `db_unavailable`. Never hold one open over a slow call (M5-3).
+ */
+export interface SideDb<S extends string> {
+  run<T>(stage: S, orgId: string | null, fn: (tx: SqlTx) => Promise<T>): Promise<T>;
+}
+
+/** The ids every side message carries. */
+export interface SessionIds {
+  orgId: string;
+  sessionId: string;
+  rulesetVersionId: string;
+}
+
+export interface SendOptions {
+  /** Whole seconds, 0 to 43,200 (the queue's own limit). */
+  delaySeconds?: number;
+}
+
+/** Transcripts are the one thing the quality side writes to R2 (M5-16): only under `sessions/<org>/<session>/transcripts/`. */
+export interface TranscriptStore {
+  put(key: string, body: string, sha256: string): Promise<void>;
+  get(key: string): Promise<string | null>;
+}
+/** A refused picture is the one thing the integrity side deletes from R2 (M4-18): only keys under `media/<org>/<session>/`. */
+export interface PictureEraser {
+  delete(ids: Pick<SessionIds, 'orgId' | 'sessionId'>, key: string): Promise<void>;
+}
+
+/** What both sides get for one invocation. */
+interface SideContext<M, S extends string> {
+  readonly db: SideDb<S>;
+  readonly evidence: EvidenceReader;
+  readonly log: Logger;
+  /** Sends to the side's own queue. Never inside an open transaction. */
+  send(message: M, options?: SendOptions): Promise<void>;
+  /** Epoch ms. Tests inject their own. */
+  now(): number;
+}
+export interface QualityContext<M> extends SideContext<M, QualityStage> {
+  readonly transcripts: TranscriptStore;
+  /**
+   * After a quality card or a session fact has been committed. The quality side names no integrity message: this sends
+   * `integrity_band` with cause `quality` or `fact`. Sent again on redelivery; the job is idempotent.
+   */
+  notifyIntegrity(ids: SessionIds, cause: 'quality' | 'fact'): Promise<void>;
+}
+export interface IntegrityContext<M> extends SideContext<M, IntegrityStage> {
+  readonly pictures: PictureEraser;
+  /** `mirror.json` of a session, parsed and checked against the ids: for bundle `b1` only (M4-35). Null: not there. */
+  storedMirror(ids: SessionIds): Promise<SessionMirrorMessage | null>;
+}
+
+/** How a handler ended. A throw is a retry with the shared back-off (30 s doubling to 600 s, then the dead-letter queue). */
+export type Handled =
+  | { readonly done: true }
+  /** The same message again after a delay: a new message, so it uses up no retry (M5 spec 4.3 "does not count as a try"). */
+  | { readonly again: SendOptions & { delaySeconds: number } };
+
+/** One listed row of a side's sweep (private.sweep_pending_scoring, private.sweep_pending_integrity). */
+export interface SweepRow extends SessionIds {
+  stage: string;
+}
+/**
+ * What the cron does with a side's rows. `mirror`: replays the session's last message from R2 through the mirror queue, as
+ * today. `own`: the side turns a row into messages of its own queue, and marks the row itself.
+ */
+export type SweepSource =
+  | { readonly replay: 'mirror'; list(limit: number): Promise<SweepRow[]> }
+  | { readonly replay: 'own'; run(limit: number): Promise<void> };
+
+export interface SideRegistration<M> {
+  readonly side: Side;
+  /** The strict schema of the side's queue messages. One that does not parse is retried, never acknowledged. */
+  readonly message: z.ZodType<M>;
+  /**
+   * Runs after the mirror stage of a final session has committed, in the mirror consumer: quality first, then integrity, also
+   * when quality failed. It may do the work itself (today, and for old sessions for ever) or send messages. A throw retries the
+   * mirror message; the mirror stage is then a no-op. The answer is a constant code for the log, never a result.
+   */
+  afterMirror(message: SessionMirrorMessage): Promise<string | void>;
+  handle(message: M): Promise<Handled>;
+  readonly sweep: SweepSource;
+  /** Messages of one batch handled side by side (each may hold one database socket and one other connection; at most 3). */
+  readonly concurrency: 1 | 2 | 3;
+}

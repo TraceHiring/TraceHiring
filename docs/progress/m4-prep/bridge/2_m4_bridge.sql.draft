@@ -1,0 +1,435 @@
+-- DRAFT for supabase/migrations/<ts>_m4_bridge.sql (M4 spec 5.1 bridge-1, 12.2; pinned at 94e1f6e4). Not run anywhere yet:
+-- the M4 lead tries it on a scratch server first (docs/progress/m3b-wave0-drafts/scratch.mjs is the pattern).
+--
+-- Every place in the database where M4 and M5 meet, once. Nothing here changes what a session, a test or a report does today:
+-- new columns are empty, new tables have no writer yet, and the split functions list and seed exactly what they did.
+--  1. New columns: typing and follow-up content, the two typed inputs of scoring, the bundle name, whether a probe was answered.
+--  2. public.session_facts: the one path from the quality side to the integrity side (M4-23).
+--  3. private.seed_org in three parts.
+--  4. The sweep in three functions; private.sweep_mark and its stages for both milestones.
+--  5. The job scopes of public.idempotency_keys.
+--  6. responses_guard accepts text for a typing item.
+--  7. test_versions_guard: a draft's notice may move under a marker; package version 4.
+--
+-- A body derived again keeps its first line "-- m3b:<name>" (rls_m3b_bodies_live) and gets "-- m4:<name>" as its second
+-- (rls_m4_bodies_live). RE-DERIVE every body marked [body] from the newest merged migration on the day, never from here.
+
+-- ===== 1. Columns =====
+-- 1a. Content of a bank item. Only the owner may write them until M5-b grants the bank's writers: `authenticated` has INSERT
+-- and UPDATE on item_versions by column name, so a new column is closed by itself.
+alter table public.item_versions
+  -- 3 to 10 questions asked after the main answer of a voice item, written and approved by people (M4-28): an array of texts.
+  add column follow_ups jsonb null,
+  add column typing_passage text null check (char_length(typing_passage) between 200 and 1500),
+  add column typing_seconds smallint null check (typing_seconds between 60 and 300),
+  -- {"floorWpm", "targetWpm", "minAccuracyPermille"}, whole numbers (M5 spec 4.6).
+  add column typing_benchmark jsonb null;
+
+create function private.follow_ups_valid(p_value jsonb)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$
+  select coalesce(
+    case
+      when jsonb_typeof(p_value) = 'array' and jsonb_array_length(p_value) between 3 and 10 then
+        not exists (
+          select 1 from jsonb_array_elements(p_value) as q
+          where jsonb_typeof(q) is distinct from 'string' or char_length(btrim(q #>> '{}')) not between 1 and 300
+        )
+      else false
+    end,
+    false
+  )
+$$;
+create function private.typing_benchmark_valid(p_value jsonb)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$
+  select coalesce(
+    case
+      when jsonb_typeof(p_value) = 'object'
+        and (select array_agg(k order by k) from jsonb_object_keys(p_value) as k)
+          = array['floorWpm', 'minAccuracyPermille', 'targetWpm']::text[]
+        and not exists (
+          select 1 from jsonb_each(p_value) as e
+          where jsonb_typeof(e.value) <> 'number' or (e.value #>> '{}')::numeric <> trunc((e.value #>> '{}')::numeric)
+        ) then
+        (p_value ->> 'floorWpm')::numeric between 0 and 200
+        and (p_value ->> 'targetWpm')::numeric between 1 and 300
+        and (p_value ->> 'floorWpm')::numeric < (p_value ->> 'targetWpm')::numeric
+        and (p_value ->> 'minAccuracyPermille')::numeric between 1 and 1000
+      else false
+    end,
+    false
+  )
+$$;
+-- A CHECK runs with the rights of whoever writes the row: the roles that write item_versions need EXECUTE (as
+-- mcq_options_valid). rls_roles lines 197 and 198 list them by name.
+revoke execute on function private.follow_ups_valid(jsonb), private.typing_benchmark_valid(jsonb)
+  from public, anon, authenticated, service_role;
+grant execute on function private.follow_ups_valid(jsonb), private.typing_benchmark_valid(jsonb)
+  to authenticated, trace_authoring_worker;
+
+-- item_versions_check (from 20261222110000): the shape of a typing item. Its instruction is the stem; it lives in the bank.
+alter table public.item_versions drop constraint item_versions_check;
+alter table public.item_versions
+  add constraint item_versions_check check (
+    (format = 'mcq' and options is not null and private.mcq_options_valid(options) and rubric_version_id is null)
+    or (format = 'written' and options is null and rubric_version_id is not null)
+    or (format = 'voice' and options is null and rubric_version_id is null and char_length(stem) <= 2000)
+    or (format = 'typing' and options is null and rubric_version_id is null and char_length(stem) <= 2000)
+  ),
+  add constraint item_versions_typing_shape
+    check (num_nonnulls(typing_passage, typing_seconds, typing_benchmark) = case when format = 'typing' then 3 else 0 end),
+  add constraint item_versions_typing_benchmark check (typing_benchmark is null or private.typing_benchmark_valid(typing_benchmark)),
+  add constraint item_versions_typing_bank check (format <> 'typing' or section_id is null),
+  add constraint item_versions_follow_ups
+    check (follow_ups is null or (format = 'voice' and private.follow_ups_valid(follow_ups)));
+-- As a voice section: served once, in order.
+alter table public.sections add constraint sections_typing_forward_only
+  check (navigation is null or format <> 'typing' or navigation = 'forward_only');
+
+-- 1b. The typed inputs of scoring. The SessionDO works them out and the mirror writes them (M4); the scorer reads them (M5).
+alter table public.session_items add column assessable boolean null;
+comment on column public.session_items.assessable is
+  'False when the item could not be answered for a reason that is not the candidate''s choice (M5-11). Never the reason. Null (rows from before M4) reads as true. No app role reads it.';
+alter table public.responses add column active_ms int null check (active_ms >= 0);
+comment on column public.responses.active_ms is
+  'Time from the first edit to the end of the item, without pauses and credited outages, by the server''s clock (M5 spec 4.6). Null for rows from before M4.';
+grant insert (assessable) on public.session_items to trace_worker;
+grant insert (active_ms) on public.responses to trace_worker;
+-- session_items has had a column list for `authenticated` and trace_quality_worker since M3b (20261222110000:93-97), so
+-- `assessable` is closed to both without a revoke. The quality worker gets it here, with the attempt it must choose by.
+grant select (assessable, attempt, retake_of) on public.session_items to trace_quality_worker;
+-- responses: trace_quality_worker has SELECT on the whole table (20261014094801:1058), so it reads active_ms already.
+
+-- 1c. Which set of rules a ruleset is made of (M4-2). Null and 'b1' mean today's. Nobody but the owner can write it yet; M4-a
+-- adds the other pins and the move to 'b2'. It is here because the publish guard below, which M5 owns from now on, reads it.
+alter table public.ruleset_versions add column integrity_bundle text null check (integrity_bundle in ('b1', 'b2'));
+
+-- 1d. Whether the optional last question got an answer: written by the mirror (M4), read by M5's sweep, which could not see a
+-- lost `probe_check` message otherwise.
+alter table public.sessions add column probe_answered boolean null;
+comment on column public.sessions.probe_answered is
+  'Whether probe.json holds an answer (M4 spec 4.2). Null: no probe, or a session from before M4. No app role reads it.';
+grant insert (probe_answered), update (probe_answered) on public.sessions to trace_worker;
+grant select (probe_answered) on public.sessions to trace_quality_worker;
+
+-- ===== 2. public.session_facts (M4 spec 5.2) =====
+create table public.session_facts (
+  id uuid primary key default gen_random_uuid(),
+  org_id uuid not null references public.orgs (id) on delete restrict,
+  workspace_id uuid not null,
+  session_id uuid not null,
+  -- The session-wide item number that events and signals use, not session_items.position; null for the whole session.
+  session_position int null check (session_position between 1 and 200),
+  kind text not null check (kind in ('grader_instruction', 'second_speaker', 'probe_consistency')),
+  value int not null,
+  source_version text not null,
+  created_at timestamptz not null default now(),
+  ordinal bigint generated always as identity,
+  unique (org_id, id),
+  constraint session_facts_once unique nulls not distinct (org_id, session_id, kind, session_position, source_version),
+  -- A bounded whole number is all that can cross (rule 1): a count, a duration, one of three words.
+  constraint session_facts_value check (case kind
+    when 'grader_instruction' then value between 1 and 50
+    when 'second_speaker' then value between 0 and 3600000
+    when 'probe_consistency' then value between 0 and 2
+  end),
+  -- A fixed list per kind; a new source is a migration.
+  constraint session_facts_source check (case kind
+    when 'grader_instruction' then source_version in ('injection-v1')
+    when 'second_speaker' then source_version in ('stt-v1')
+    when 'probe_consistency' then source_version in ('consistency-v1')
+  end),
+  foreign key (org_id, session_id, workspace_id) references public.sessions (org_id, id, workspace_id) on delete restrict
+);
+comment on table public.session_facts is
+  'Neutral facts from the quality side for the integrity side (rule 1): fixed kinds, counts and durations, never a score. The row with the highest ordinal per kind and item counts; a correction is a new source_version.';
+create index session_facts_workspace_idx on public.session_facts (org_id, workspace_id);
+alter table public.session_facts enable row level security;
+
+create function private.session_facts_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_state text;
+begin
+  if current_setting('role') is distinct from 'trace_quality_worker' then
+    raise exception 'TRACE_GUARD: session facts are written by the scoring worker only' using errcode = '42501';
+  end if;
+  if new.workspace_id is not null then
+    raise exception 'TRACE_GUARD: the workspace is copied from the session' using errcode = '42501';
+  end if;
+  select s.workspace_id, s.state into new.workspace_id, v_state
+  from public.sessions as s where s.org_id = new.org_id and s.id = new.session_id;
+  if not found then
+    raise exception 'TRACE_GUARD: session not found' using errcode = '23503';
+  end if;
+  if v_state not in ('submitted', 'auto_submitted') then
+    raise exception 'TRACE_GUARD: only a submitted session has facts' using errcode = '42501';
+  end if;
+  if private.withdrawn_under_lock(new.org_id, new.session_id) then
+    raise exception 'TRACE_GUARD: a withdrawn candidate has no new facts' using errcode = '42501';
+  end if;
+  return new;
+end
+$$;
+revoke execute on function private.session_facts_guard() from public, anon, authenticated, service_role;
+create trigger session_facts_guard before insert on public.session_facts
+  for each row execute function private.session_facts_guard();
+create trigger session_facts_append_only before update or delete on public.session_facts
+  for each row execute function private.session_notes_append_only();
+create trigger session_facts_no_truncate before truncate on public.session_facts
+  for each statement execute function private.session_notes_append_only();
+alter table public.session_facts enable always trigger session_facts_guard;
+alter table public.session_facts enable always trigger session_facts_append_only;
+alter table public.session_facts enable always trigger session_facts_no_truncate;
+revoke update, delete, truncate on public.session_facts from postgres;
+
+-- workspace_id is not granted: a supplied value fails loudly. The two roles are the whole path, one way.
+grant insert (id, org_id, session_id, session_position, kind, value, source_version) on public.session_facts to trace_quality_worker;
+grant select on public.session_facts to trace_integrity_worker;
+create policy session_facts_insert_quality_worker on public.session_facts for insert to trace_quality_worker
+  with check (org_id = (select private.job_org_id()));
+create policy session_facts_select_integrity_worker on public.session_facts for select to trace_integrity_worker
+  using (org_id = (select private.job_org_id()));
+-- The writer cannot read the table, so it uses `on conflict do nothing` with no target and no RETURNING. That this needs no
+-- SELECT right under RLS is to be proved by rls_m4_facts before M5 relies on it; if it does, the quality worker gets SELECT on
+-- its own org's rows, which breaks nothing (it wrote them).
+
+-- ===== 3. private.seed_org in three parts =====
+-- seed_org keeps the policy row and the notices v1 and v2; each side seeds its own rows in its own function. seed_org calls
+-- both, so neither may ever name the other side's schema: seed_org_quality never names quality.* (MT-5b follows the calls).
+-- Rows that only the library org has (M5's grader configs) are inserted by their migration, never here.
+create function private.seed_org_integrity(p_org_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_rules jsonb := '[{"family":"paste","id":"D1-PASTE","kinds":["paste","drop"],"severity":"medium","tier":"T3",'
+    || '"validated":true},{"family":"input_origin","id":"D1-UNTRUSTED-INPUT","kinds":["untrusted_input"],'
+    || '"severity":"hard","tier":"T3","untrusted":true,"validated":true},{"family":"focus","id":"D1-TAB-HIDDEN",'
+    || '"kinds":["tab_hidden"],"minDurationMs":3000,"severity":"soft","tier":"T3","validated":false},'
+    || '{"family":"focus","id":"D1-FULLSCREEN-EXIT","kinds":["fullscreen_exit"],"severity":"soft","tier":"T3",'
+    || '"validated":false}]';
+begin
+  -- content_sha256 = SHA-256 of the canonical JSON (sorted keys) of the whole d1-v1 rule table
+  -- (version, coverageFloorPermille, coveragePhotoMissingFactorPermille, families, rules), D1 spec 5.2.
+  insert into integrity.band_rule_versions (org_id, version_no, families, coverage_floor_permille,
+      coverage_photo_missing_factor_permille, rules, content_sha256)
+    values (p_org_id, 1, array['paste', 'input_origin', 'focus'], 700, 750, v_rules,
+      'c862bf653c6284fbb4d2319c923cd1c8aa28bcc40a2a61ccbc10d6e6af96ca0e')
+    on conflict do nothing;
+end
+$$;
+create function private.seed_org_quality(p_org_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_criteria jsonb := '[{"id":"c1","label":"Answers the question asked","max_points":4,'
+    || '"anchors":{"0":"Does not answer","2":"Partly answers","4":"Fully answers"}}]';
+begin
+  insert into public.rubric_versions (org_id, rubric_key, version_no, criteria, content_sha256)
+    values (p_org_id, 'default', 1, v_criteria, encode(sha256(convert_to(v_criteria::text, 'UTF8')), 'hex'))
+    on conflict do nothing;
+end
+$$;
+revoke execute on function private.seed_org_integrity(uuid), private.seed_org_quality(uuid)
+  from public, anon, authenticated, service_role;
+-- [body] private.seed_org (from 20261222120000:193-331). Two changes only:
+--   the declarations v_rules and v_criteria and the two inserts that use them go;
+--   in their place, between the notices and the org_policies insert:
+--     perform private.seed_org_integrity(p_org_id);
+--     perform private.seed_org_quality(p_org_id);
+-- Its first line stays "-- m3b:seed_org"; "-- m4:seed_org" follows. No backfill: every org has these rows.
+
+-- ===== 4. The sweep =====
+-- 4a. The stages of both milestones. A mark is a hint for 3 hours, never a state.
+alter table private.sweep_marks drop constraint sweep_marks_stage_check;
+alter table private.sweep_marks add constraint sweep_marks_stage_check check (stage in (
+  'session_mirror', 'quality_score', 'integrity_band',
+  'media_check', 'match_keys', 'match_compare',
+  'scoring_fast', 'transcribe', 'grade', 'probe_check', 'speaking', 'scoring_final'));
+
+-- 4b. private.sweep_mark (from 20261222090000:32-67): the two scoring roles may mark too, each its own side's stages. The jobs
+-- cron goes on marking as trace_worker, which keeps the three stages it has today.
+-- [body] The same text, with this block after the length check:
+--   if current_setting('role') = 'trace_quality_worker' and exists (
+--     select 1 from jsonb_to_recordset(p_marks) as x(stage text)
+--     where x.stage is null or x.stage not in ('quality_score', 'scoring_fast', 'transcribe', 'grade', 'probe_check',
+--       'speaking', 'scoring_final')
+--   ) or current_setting('role') = 'trace_integrity_worker' and exists (
+--     select 1 from jsonb_to_recordset(p_marks) as x(stage text)
+--     where x.stage is null or x.stage not in ('integrity_band', 'media_check', 'match_keys', 'match_compare')
+--   ) then
+--     raise exception 'TRACE_GUARD: a worker marks the stages of its own side' using errcode = '42501';
+--   end if;
+grant execute on function private.sweep_mark(jsonb) to trace_quality_worker, trace_integrity_worker;
+
+-- 4c. private.sweep_pending in three (from 20261222120000:2433-2531). Each lists one stage, oldest first, and takes its own
+-- limit; the cron takes one row of each in turn, as the old round-robin did (workers/jobs/src/sweep/pending.ts). The old
+-- function is dropped and not kept as a wrapper: M4 and M5 will read integrity.* and quality.* in theirs, and one function
+-- that reaches both breaks rule 1 (MT-5b).
+create function private.sweep_pending_mirror(p_limit int)
+returns table (org_id uuid, session_id uuid, ruleset_version_id uuid, stage text)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select p.org_id, p.session_id, p.ruleset_version_id, p.stage
+  from (
+    -- A started invitation without a sessions row has no policy yet: conn-v1, the only one, gives the credit cap.
+    select i.org_id, i.session_id, v.ruleset_version_id, 'session_mirror'::text as stage, i.started_at as age_at
+    from public.invitations as i
+    join public.test_versions as v on v.org_id = i.org_id and v.id = i.test_version_id
+    where i.status = 'started'
+      and i.session_id is not null
+      and i.started_at is not null
+      and i.started_at
+        + make_interval(secs => v.total_time_seconds + v.total_time_seconds * coalesce((
+            select x.granted_pct from public.extra_time_requests as x where x.org_id = i.org_id and x.invitation_id = i.id
+          ), 0) / 100 + (select c.credit_max_seconds from private.conn_policy('conn-v1') as c) + 60 + 900)
+        + interval '15 minutes' < now()
+      and not exists (select 1 from public.sessions as s where s.org_id = i.org_id and s.id = i.session_id)
+      and not exists (
+        select 1 from private.sweep_marks as m
+        where m.org_id = i.org_id and m.session_id = i.session_id and m.stage = 'session_mirror' and m.marked_at > now() - interval '3 hours'
+      )
+    union all
+    -- The first bound lets sessions_in_progress_deadline_idx serve the scan; the second is the exact one.
+    select s.org_id, s.id, s.ruleset_version_id, 'session_mirror'::text, s.server_deadline_at
+    from public.sessions as s
+    cross join lateral private.conn_policy(s.connectivity_policy) as c
+    where s.state = 'in_progress'
+      and s.server_deadline_at < now() - interval '31 minutes'
+      and s.server_deadline_at + make_interval(secs => c.credit_max_seconds + 60 + 900) + interval '15 minutes' < now()
+      and not exists (
+        select 1 from private.sweep_marks as m
+        where m.org_id = s.org_id and m.session_id = s.id and m.stage = 'session_mirror' and m.marked_at > now() - interval '3 hours'
+      )
+  ) as p
+  order by p.age_at, p.org_id, p.session_id
+  limit greatest(coalesce(p_limit, 0), 0)
+$$;
+
+create function private.sweep_pending_scoring(p_limit int)
+returns table (org_id uuid, session_id uuid, ruleset_version_id uuid, stage text)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select s.org_id, s.id, s.ruleset_version_id, 'quality_score'::text
+  from public.sessions as s
+  where s.state in ('submitted', 'auto_submitted')
+    and coalesce(s.submitted_at, s.server_deadline_at) + interval '15 minutes' < now()
+    and not exists (
+      select 1 from public.withdrawal_requests as w where w.org_id = s.org_id and w.invitation_id = s.invitation_id
+    )
+    and not exists (select 1 from public.quality_cards as q where q.org_id = s.org_id and q.session_id = s.id)
+    -- M3b W1-1: until M5 scores speech, a test with a voice section gets no quality score.
+    and not exists (
+      select 1 from public.sections as v
+      where v.org_id = s.org_id and v.test_version_id = s.test_version_id and v.format = 'voice'
+    )
+    and not exists (
+      select 1 from private.sweep_marks as m
+      where m.org_id = s.org_id and m.session_id = s.id and m.stage = 'quality_score' and m.marked_at > now() - interval '3 hours'
+    )
+  order by coalesce(s.submitted_at, s.server_deadline_at), s.org_id, s.id
+  limit greatest(coalesce(p_limit, 0), 0)
+$$;
+
+create function private.sweep_pending_integrity(p_limit int)
+returns table (org_id uuid, session_id uuid, ruleset_version_id uuid, stage text)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select s.org_id, s.id, s.ruleset_version_id, 'integrity_band'::text
+  from public.sessions as s
+  where s.state in ('submitted', 'auto_submitted')
+    and coalesce(s.submitted_at, s.server_deadline_at) + interval '15 minutes' < now()
+    and not exists (
+      select 1 from public.withdrawal_requests as w where w.org_id = s.org_id and w.invitation_id = s.invitation_id
+    )
+    and (
+      not exists (
+        select 1 from public.integrity_cards as c
+        where c.org_id = s.org_id and c.session_id = s.id and c.ruleset_version_id = s.ruleset_version_id
+      )
+      or (
+        exists (
+          select 1 from public.integrity_cards as c
+          where c.org_id = s.org_id and c.session_id = s.id and c.review_state = 'awaiting_quality'
+        )
+        and exists (select 1 from public.quality_cards as q where q.org_id = s.org_id and q.session_id = s.id)
+      )
+    )
+    and not exists (
+      select 1 from private.sweep_marks as m
+      where m.org_id = s.org_id and m.session_id = s.id and m.stage = 'integrity_band' and m.marked_at > now() - interval '3 hours'
+    )
+  order by coalesce(s.submitted_at, s.server_deadline_at), s.org_id, s.id
+  limit greatest(coalesce(p_limit, 0), 0)
+$$;
+drop function private.sweep_pending(int);
+revoke execute on function private.sweep_pending_mirror(int), private.sweep_pending_scoring(int), private.sweep_pending_integrity(int)
+  from public, anon, authenticated, service_role;
+grant execute on function private.sweep_pending_mirror(int) to trace_worker;
+grant execute on function private.sweep_pending_scoring(int) to trace_quality_worker;
+grant execute on function private.sweep_pending_integrity(int) to trace_integrity_worker;
+
+-- ===== 5. Job scopes (from 20261014094801:1096-1103) =====
+alter policy idempotency_keys_select_quality_worker on public.idempotency_keys
+  using (scope in ('quality_score', 'scoring_fast', 'transcribe', 'grade', 'probe_check', 'speaking', 'scoring_final')
+    and org_id = (select private.job_org_id()));
+alter policy idempotency_keys_insert_quality_worker on public.idempotency_keys
+  with check (scope in ('quality_score', 'scoring_fast', 'transcribe', 'grade', 'probe_check', 'speaking', 'scoring_final')
+    and org_id = (select private.job_org_id()));
+alter policy idempotency_keys_select_integrity_worker on public.idempotency_keys
+  using (scope in ('integrity_band', 'media_check', 'match_keys', 'match_compare') and org_id = (select private.job_org_id()));
+alter policy idempotency_keys_insert_integrity_worker on public.idempotency_keys
+  with check (scope in ('integrity_band', 'media_check', 'match_keys', 'match_compare') and org_id = (select private.job_org_id()));
+
+-- ===== 6. responses_guard (from 20261222110000:2045-2081) =====
+-- [body] One line changes:
+--   if (v_format in ('written', 'typing')) is distinct from (new.answer_kind = 'text') then
+
+-- ===== 7. test_versions_guard (from 20261222110000:1446-1839). M5 owns this function from here on. =====
+-- [body] Three changes:
+-- (a) The notice of a draft may move while M4-a's trigger holds the marker (M4 spec 5.3; the trace.publishing pattern). In the
+--     UPDATE identity check the last term
+--       or new.notice_version_id is distinct from old.notice_version_id
+--     becomes
+--       or (new.notice_version_id is distinct from old.notice_version_id
+--         and not (old.status = 'draft' and new.status = 'draft'
+--           and current_setting('trace.bundle_move', true) is not distinct from new.id::text))
+--     The marker is transaction-local and only a DEFINER function of schema private sets it. `authenticated` has no UPDATE on
+--     notice_version_id (rls_d1_tests), so setting the marker by hand moves nothing.
+-- (b) Before "-- Package version (R3-1)", a typing section and bundle b2 belong together:
+--       if exists (select 1 from public.sections as s where s.org_id = new.org_id and s.test_version_id = new.id
+--           and s.format = 'typing') and v_bundle is distinct from 'b2' then
+--         raise exception 'TRACE_GUARD: a typing section needs the current integrity settings' using errcode = '42501';
+--       end if;
+--     with v_bundle text read next to v_band: select r.band_rule_version_id, r.settings, r.catalog_version, r.integrity_bundle.
+-- (c) TestPackageV4 is the package of bundle b2, whatever its sections are (ruling B-7):
+--       new.package_version := case when v_bundle = 'b2' then 4 when exists (... voice ...) then 3 else 2 end;
+alter table public.test_versions drop constraint test_versions_package_version_check;
+alter table public.test_versions add constraint test_versions_package_version_check check (package_version in (1, 2, 3, 4));
+-- [body] private.test_versions_snapshot_digest (from 20261222110000:1842-1880): `not in (2, 3)` becomes `not in (2, 3, 4)`.

@@ -1,0 +1,53 @@
+// DRAFT of workers/jobs/src/quality/register.ts as the bridge leaves it (then M5's, stream T3). It holds what moved out of
+// queue/wiring.ts (graderFor, GRADER_UNAVAILABLE, the mock's allow-list) and does what the mirror consumer does today.
+import { ScoringQueueMessage } from '@trace/shared/contracts/m5';
+import type { QualityContext, SideRegistration, SweepRow } from '@trace/shared/stage-registry';
+import { MockLlmGrader, type LlmGrader } from '@trace/vendors';
+import { runQuality } from './handler.js';
+
+/** The constant error of the grader in production: the mock never grades there. */
+export const GRADER_UNAVAILABLE = 'grader_unavailable';
+const MOCK_GRADER_ENVS: readonly string[] = ['dev', 'staging'];
+export const graderFor = (env: Env): LlmGrader =>
+  typeof env.TRACE_ENV === 'string' && MOCK_GRADER_ENVS.includes(env.TRACE_ENV)
+    ? new MockLlmGrader()
+    : { grade: () => Promise.reject(new Error(GRADER_UNAVAILABLE)) };
+
+/** Nothing sends to the queue before M5: a message here is a mistake, kept for the operator in the dead-letter queue. */
+export const SCORING_NOT_BUILT = 'quality_queue_not_built';
+
+export const SWEEP_SQL =
+  'select org_id::text as org_id, session_id::text as session_id, ruleset_version_id::text as ruleset_version_id, ' +
+  'stage from private.sweep_pending_scoring($1::int)';
+
+export const registerQuality = (
+  env: Env,
+  ctx: QualityContext<ScoringQueueMessage>,
+  grader: LlmGrader = graderFor(env),
+): SideRegistration<ScoringQueueMessage> => ({
+  side: 'quality',
+  message: ScoringQueueMessage,
+  // Today's stage: one transaction, the grader inside it. M5 keeps it for tests of an older scoring version.
+  afterMirror: (m) => ctx.db.run('quality', m.orgId, (tx) => runQuality(m, { tx, grader })),
+  handle: () => Promise.reject(new Error(SCORING_NOT_BUILT)),
+  sweep: {
+    replay: 'mirror',
+    list: (limit) =>
+      ctx.db.run('scoring_sweep', null, async (tx) =>
+        (
+          await tx.query<{
+            org_id: string;
+            session_id: string;
+            ruleset_version_id: string;
+            stage: string;
+          }>(SWEEP_SQL, [limit])
+        ).map((r): SweepRow => ({
+          orgId: r.org_id,
+          sessionId: r.session_id,
+          rulesetVersionId: r.ruleset_version_id,
+          stage: r.stage,
+        })),
+      ),
+  },
+  concurrency: 1,
+});
