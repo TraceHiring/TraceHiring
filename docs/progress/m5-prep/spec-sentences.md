@@ -1,6 +1,6 @@
 # M5: sentences of the spec that the rulings replace
 
-For the M5 BUILD lead: **apply this list to the spec in your first commit** (`docs(specs): m5 rulings of the prep`), then delete nothing here. All rulings: supervisor, 2026-12-23, but the rows with A5-37, which wait for their yes. Base: M5 spec `8f0ed7b`. Each quoted text occurs exactly once in that file (checked by script). Founder answers of 2026-12-23: see the head of `departures.md`; the rows of §14 without an answer of their own keep their defaults.
+For the M5 BUILD lead: **apply this list to the spec in your first commit** (`docs(specs): m5 rulings of the prep`), then delete nothing here. All rulings: supervisor, 2026-12-23. Base: M5 spec `8f0ed7b`. Each quoted text occurs exactly once in that file (checked by script). Founder answers of 2026-12-23: see the head of `departures.md`; the rows of §14 without an answer of their own keep their defaults.
 
 ## 1. Replace
 | # | Where | The spec says | Write instead | Ruling |
@@ -23,14 +23,13 @@ For the M5 BUILD lead: **apply this list to the spec in your first commit** (`do
 | 16 | §5.2 `rubric_versions` | A published test needs approved rubrics. | A published test needs approved rubrics for its pool questions. The rubric of an inline question counts as written by the org and is checked for forbidden words; the publish guard refuses it when it is a seeded draft or has the same content as one. Whether a version uses an org-written rubric is stored with the version at publish and frozen (`test_versions.has_org_rubric`: the column comes with M5-a, the guard that writes it with M5-b; `quality_cards_fill` works out `calibrated` from it and from the grader config); its results are "not calibrated" wherever the score is shown. | A5-35 |
 | 17 | §5.2 `rubric_versions` | so every old row is approved without an UPDATE; | so every old row is approved without an UPDATE, except the seeded `default` that no published test uses: M5-b drops the old trigger, sets it to `draft` and then creates the new guard and trigger, all in one file, because the old guard refuses every change of a rubric that an item names; | A5-8, F-M5-5 |
 | 18 | §5.2 `rubric_versions` | `seed_org`, library copy and import write `approved` for Trace's approved sources, the bank editor `draft`. | `seed_org_quality` writes `draft`; library copy and import write `approved` for Trace's approved sources, the bank editor `draft`. | A5-8, F-M5-5 |
-| 19 | §11.2 | `apps/recruiter/src/{bank,library}/**` and the quality card file. | `apps/recruiter/src/{bank,library,review}/**` and the quality card file. | A5-37 |
-| 20 | §5.2 read rights | `session_items (assessable, attempt, retake_of)`, | `session_items (assessable, attempt)` (`attempt` from M5-a on; never `retake_of` or `retake_reason`), | A5-31 |
-| 21 | §11.2 | The retry delay of the authoring and admin queues (M1-REV-5) is a bridge change in `wrangler.jsonc`. | The retry delay of the authoring and admin queues (M1-REV-5) is a commit of its own by the M4 lead, right after the bridge. | B-14 |
-| 22 | §11.2 | M4 owns the candidate app, the edge, the mirror and sweep, the integrity side and `authoring/`. | Same; the typing choice in the section editor is work of M4's stream S6. | A5-12 |
+| 19 | §5.2 read rights | `session_items (assessable, attempt, retake_of)`, | `session_items (assessable, attempt)` (`attempt` from M5-a on; never `retake_of` or `retake_reason`), | A5-31 |
+| 20 | §11.2 | The retry delay of the authoring and admin queues (M1-REV-5) is a bridge change in `wrangler.jsonc`. | The retry delay of the authoring and admin queues (M1-REV-5) is a commit of its own by the M4 lead, right after the bridge. | B-14 |
+| 21 | §11.2 | M4 owns the candidate app, the edge, the mirror and sweep, the integrity side and `authoring/`. | Same; the typing choice in the section editor and the marks in the results list and the review queue are work of M4's stream S6, on M5's contracts. | A5-12, A5-37 |
 
 ## 2. Add
 | # | Where | Text | Ruling |
 | --- | --- | --- | --- |
-| 23 | §2 and §5.2 `rubric_versions` | Api routes and screens for rubrics: list, create, read, change a draft, `review {approve}`. | A5-9 |
-| 24 | §7 "fails at start" | A Worker has no start: the registry throws a constant error for every scoring message, and the deploy check refuses half a configuration. | A5-25 |
-| 25 | §1.4, new row | A test with a typing section can be published only from M4's Wave 0 on (`b2`, notice v3). | B-7 |
+| 22 | §2 and §5.2 `rubric_versions` | Api routes and screens for rubrics: list, create, read, change a draft, `review {approve}`. | A5-9 |
+| 23 | §7 "fails at start" | A Worker has no start: the registry throws a constant error for every scoring message, and the deploy check refuses half a configuration. | A5-25 |
+| 24 | §1.4, new row | A test with a typing section can be published only from M4's Wave 0 on (`b2`, notice v3). | B-7 |
