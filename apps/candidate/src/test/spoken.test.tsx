@@ -9,6 +9,7 @@ import {
   nonceOf,
   SECTION_ID_3,
   STREAM_ID,
+  suspendedViewAt,
   STREAM_ID_2,
   viewV3At,
   voiceItem,
@@ -250,6 +251,46 @@ describe('the end of the session for this page (B-20, B-22)', () => {
     expect(micIsOff()).toBe(true);
     expect(kinds()).toEqual(before);
     expect(screen.takes.told.filter((l) => l.startsWith('finish'))).toEqual([]);
+  });
+
+  it.each([
+    ['superseded', 401],
+    ['withdrawn', 409],
+    ['token_invalid', 401],
+  ] as const)('the edge ends it (%s) in the middle of a recording', async (code, status) => {
+    const ended = vi.fn(() => dropConsent()); // the app's part (`mediaEnds`)
+    await screen.open(only(), { onEnd: ended });
+    await screen.press(say('voice.prep.ready'));
+    await screen.tick(3 * SEC);
+    mic.recorder().piece('one');
+    const before = kinds();
+    screen.over = refusal(code, status);
+    await screen.tick(12 * SEC);
+    expect(ended).toHaveBeenCalledTimes(1);
+    expect(micIsOff()).toBe(true);
+    expect(kinds()).toEqual(before);
+    expect(screen.takes.told.filter((l) => l.startsWith('finish'))).toEqual([]);
+  });
+
+  it('on hold: the pause has ended it, its end is carried, and no retake is offered or asked for', async () => {
+    const held = vi.fn(() => dropConsent());
+    screen.items.set(
+      1,
+      voiceItem(1, { maxAnswerSeconds: 300, servedAt: new Date().toISOString() }),
+    );
+    await screen.open(only(), { onSuspended: held });
+    await screen.press(say('voice.prep.ready'));
+    await screen.tick(3 * SEC);
+    mic.recorder().piece('one');
+    screen.up = false;
+    await screen.tick(130 * SEC);
+    expect(micIsOff()).toBe(true);
+    screen.next = suspendedViewAt(Date.now());
+    screen.up = true;
+    await screen.tick(20 * SEC);
+    expect(held).toHaveBeenCalledTimes(1);
+    expect(screen.events('answer.voice')).toMatchObject([{ endedBy: 'pause' }]);
+    expect(screen.calls.some((call) => call.startsWith('retake'))).toBe(false);
   });
 
   it('without a proof no microphone is asked for: the question says how to go on', async () => {

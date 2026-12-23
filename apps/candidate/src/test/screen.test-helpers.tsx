@@ -8,6 +8,7 @@ import {
   type SessionView,
   type SessionViewV2,
   type SessionViewV3,
+  type SuspendedSessionView,
   type VoiceView,
 } from '@trace/shared/contracts/candidate';
 import { act, StrictMode, useEffect, useState } from 'react';
@@ -64,6 +65,8 @@ export const createScreen = () => {
     up: true,
     /** An outage has retired this stream (M3a W2-6). */
     retired: null as string | null,
+    /** What every batch is refused with, as after the end of the session for this page. */
+    over: null as ApiFailure | null,
     /** What every ack says of the voice attempts; null: nothing. */
     voice: null as VoiceView[] | null,
     /** Kinds that the edge acknowledges and refuses. */
@@ -73,7 +76,7 @@ export const createScreen = () => {
     /** What `?retake=1` answers. */
     retake: undefined as AnyItem | ApiFailure | undefined,
     /** What an attach answers. */
-    next: undefined as AView | undefined,
+    next: undefined as AView | SuspendedSessionView | undefined,
     receipts: [] as Receipt[],
     lost: [] as number[],
     ends: [] as TestEnd[],
@@ -122,6 +125,7 @@ export const createScreen = () => {
     events: async (_token, batch) =>
       line('events', () => {
         const { events, streamId, origin } = EventBatchReqV3.parse(batch);
+        if (screen.over !== null) return screen.over;
         const from = origin?.streamId ?? streamId;
         const have = high.get(from) ?? 0;
         if (streamId === screen.retired)
