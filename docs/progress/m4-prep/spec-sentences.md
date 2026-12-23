@@ -46,7 +46,7 @@ For the M4 BUILD lead: **apply this list to the spec in your first commit** (`do
 ## 2. Add
 | # | Where | Text | Ruling |
 | --- | --- | --- | --- |
-| 38 | §7 `POST /v1/lobby/warmup/begin` | Checks again that no session exists, that no warm-up is stored and that the window (`startWindowEndsAt` of a drive, else `invitationEndsAt`) ends in 5 minutes or more; else it answers `left_out` and the app goes to the last screen of the warm-up. That screen has the "Start test" button. | A4-37 |
+| 38 | §7 `POST /v1/lobby/warmup/begin` | Checks again that no session exists, that no warm-up is stored and that the window (`startWindowEndsAt` of a drive, else `invitationEndsAt`) ends in 5 minutes or more; with `open` it names the parts to show, without a reason for a missing one; else it answers `left_out` and the app goes to the last screen of the warm-up. That screen has the "Start test" button. | A4-37 |
 | 39 | M4-26 | The tag is kept in `localStorage`, by one file of the app, made in the press that starts the test, and removed (every key with its prefix) at the receipt and at a withdrawal. | A4-38 |
 | 40 | §4.4, `focus_exits` | A help window goes on over a reconnect until `help.close` or the first answer edit of the new stream; the cap of 10 minutes stays. | A4-34 |
 | 41 | §1.4 M4-24, §4.4 and M4-27 | A "word" is a run of letters, marks and digits, counted by one shared function `wordsOf`, for 40, 60 and 60 words alike. | A4-32 |

@@ -2,6 +2,8 @@
 
 One list for M4 and M5. **Pinned at `80f5eda1`** (Wave 3 closed; before: `94e1f6e4`, `c24ed2f5`). Second pass: 2026-12-23. **Every row is closed at this pin.** What is left is the M3b fix round after its review.
 
+**Review of the second pass:** a fresh Opus reviewer read all texts nobody had reviewed and every change of this pass, in one round of findings and three confirmations: 0 Blocking, 0 High open. The last three corrections (the `parts` of `warmup/begin`, the S6 fixtures, the open recruiter page in A4-15) are its own wording and were not read again.
+
 **Look once more after the M3b fix round (short list):**
 1. `git diff --stat 80f5eda1 <reviewed tip> -- packages workers services apps supabase e2e scripts`. Nothing but tests and documents: then only the pin moves.
 2. A migration newer than `20261223110000`? Then move the two default timestamps in `bridge/assemble.py` behind it, and run `git grep -nE "create (or replace )?function (private|public|integrity)\.(NAMES)" <tip> -- supabase/migrations` with the names `rule_table_valid, test_versions_ruleset_seed, ruleset_versions_guard, integrity_flags_guard, integrity_results_guard, integrity_cards_fill, integrity_cards_guard, integrity_timeline_guard, reports_set_once, media_link_grant, media_view_grant, quality_cards_fill, rubric_versions_guard, blueprint_valid, library_browse, results_page, resolve_invitation_by_hash, cand_lobby, seed_org, sweep_pending, sweep_mark, responses_guard, test_versions_guard, test_versions_snapshot_digest, sessions_guard, media_objects_guard, media_viewer_check, cand_status, consents_guard, quality_scores_pin_cutoff, grader_runs_guard, session_items_guard, item_versions_guard, item_version_ready, import_item_batch, save_bank_draft, publish_source_v2, library_copy`.
