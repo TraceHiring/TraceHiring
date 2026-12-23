@@ -25,6 +25,7 @@ const verify = (h: Harness, code: string) =>
 const answerOf = async (res: Response) => [res.status, await res.json()];
 const apiCalls = (h: Harness, method: string) => h.calls.filter((c) => c.method === method);
 const kv = (h: Harness) => h.otp.kvs.get(INVITATION);
+const wrong = (code: string) => (code === '000000' ? '000001' : '000000');
 
 /** A harness whose link state a test can change. */
 const linked = async (state = 'sent', overrides: ApiImpl = {}) => {
@@ -41,8 +42,13 @@ const linked = async (state = 'sent', overrides: ApiImpl = {}) => {
   return { h, link };
 };
 
+const DEAD = [
+  ['expired', 'link_expired'],
+  ['revoked', 'link_revoked'],
+] as const;
+
 describe('purpose `status` (B-29)', () => {
-  it.each(['otp_verified', 'started', 'submitted', 'withdrawn'])(
+  it.each(['otp_verified', 'started', 'submitted', 'withdrawn', 'expired', 'revoked'])(
     'a %s invitation: api is asked first, the code is sent and gives a portal token for the status page',
     async (state) => {
       const { h } = await linked(state);
@@ -156,5 +162,62 @@ describe('purpose `status` (B-29)', () => {
     }
     expect(h.calls).toHaveLength(before);
     expect(h.session.names).toEqual([]);
+  });
+});
+
+describe('a link that expired or was revoked (W0-27, §3.6)', () => {
+  it.each(DEAD)('%s: a lobby or a manage code is still not sent', async (state, error) => {
+    const { h } = await linked(state);
+    for (const purpose of ['lobby', 'manage'] as const) {
+      expect(await answerOf(await send(h, purpose))).toEqual([410, { error }]);
+    }
+    expect(apiCalls(h, 'messagingSend')).toEqual([]);
+    expect(apiCalls(h, 'portalCheck')).toEqual([]);
+  });
+
+  it.each(DEAD)(
+    '%s: the right code of another purpose is the link’s answer, and is not used up',
+    async (state, error) => {
+      for (const purpose of ['lobby', 'manage'] as const) {
+        const { h, link } = await linked();
+        const code = await requestCode(h, purpose);
+        link.state = state;
+        expect(await answerOf(await verify(h, code))).toEqual([410, { error }]);
+        expect(apiCalls(h, 'lobbyMint')).toEqual([]);
+        expect(apiCalls(h, 'portalMint')).toEqual([]);
+        expect(kv(h)?.get('otp:challenge')).toBeDefined();
+      }
+    },
+  );
+
+  it.each(DEAD)(
+    '%s: a wrong code reads the same whatever code is pending, and the lock still counts',
+    async (state, error) => {
+      const answers = async (purpose: Purpose | null) => {
+        const { h, link } = await linked();
+        const code = purpose === null ? '123456' : await requestCode(h, purpose);
+        link.state = state;
+        const seen = [];
+        for (let n = 0; n < 6; n += 1) seen.push(await answerOf(await verify(h, wrong(code))));
+        return { h, code, seen };
+      };
+      const none = await answers(null);
+      expect(none.seen).toEqual(Array(6).fill([410, { error }]));
+      for (const purpose of ['lobby', 'manage', 'status'] as const) {
+        const pending = await answers(purpose);
+        expect(pending.seen).toEqual(none.seen);
+        expect(kv(pending.h)?.get('otp:lock_until')).toBeDefined();
+        expect(pending.h.lines.filter((l) => l.includes('otp.locked'))).toHaveLength(1);
+        // Locked: the right code reads the same too.
+        expect(await answerOf(await verify(pending.h, pending.code))).toEqual([410, { error }]);
+      }
+    },
+  );
+
+  it.each(DEAD)('%s: one mistyped status code, then the right one', async (state) => {
+    const { h } = await linked(state);
+    const code = await requestCode(h, 'status');
+    expect((await verify(h, wrong(code))).status).toBe(410);
+    expect((await verify(h, code)).status).toBe(200);
   });
 });

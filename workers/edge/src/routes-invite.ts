@@ -23,7 +23,8 @@
 //   applies the same refusal at send and at mint, and its answer wins. A started row has no `schedule` (R5-64 b): api
 //   alone decides it (`session_grant_exp`, R5-53). D1 rows keep the D1 path exactly.
 // - M3b (B-29): purpose `status`, the login for the status page, is asked of `portalCheck` before its issue as `manage`
-//   is, mints a portal token with that purpose and, like `manage`, is not closed by the lobby window.
+//   is, mints a portal token with that purpose and, like `manage`, is not closed by the lobby window. It also works on a
+//   link that expired or was revoked (W0-27); every other answer there stays `link_expired` or `link_revoked`.
 // - SEC-B6-1 (stream B2, server half): before a `manage` code is issued, api `portalCheck` answers whether a
 //   self-reschedule is still possible (allowed, unused, more than 2 h before the slot or after a missed window, not
 //   started, no live DO session); a refusal (409 `reschedule_used` / `too_late_to_reschedule`, or a dead-link code) is
@@ -105,8 +106,14 @@ const portalCheck = async (
 /** States in which no code may be sent or verified: the link is dead or the candidate is not eligible. */
 const refuseState = (state: InvitationState): void => {
   if (state === 'blocked_age') fail('not_eligible');
-  if (state === 'expired') fail('link_expired');
-  if (state === 'revoked') fail('link_revoked');
+  const over = linkOver(state);
+  if (over !== null) fail(over);
+};
+
+/** The answer of a link that ran out or was revoked. Only purpose `status` still passes it (W0-27, §3.6). */
+const linkOver = (state: InvitationState): 'link_expired' | 'link_revoked' | null => {
+  if (state === 'expired') return 'link_expired';
+  return state === 'revoked' ? 'link_revoked' : null;
 };
 
 type Resolved = RpcOut<'inviteResolve'>;
@@ -146,12 +153,6 @@ const lookUp = async (
     return fail('unavailable');
   }
   return { found: again, sessionLive: true };
-};
-
-const resolveLink = async (c: EdgeContext, deps: RouteDeps, token: string): Promise<Lookup> => {
-  const lookup = await lookUp(c, deps, token);
-  refuseState(lookup.found.state);
-  return lookup;
 };
 
 /** The schedule api answered, copied field by field (R5-23): only the contract's fields ever leave the edge. */
@@ -237,8 +238,10 @@ export const mountInviteRoutes = (
       const body = await readJson(c, OtpRequestReq);
       const purpose: OtpPurpose = body.purpose ?? 'lobby';
       await linkLimit(c, 'otp_request');
-      const lookup = await resolveLink(c, deps, body.token);
+      const lookup = await lookUp(c, deps, body.token);
       const found = lookup.found;
+      // A link that is over still asks for a status code; api decides (it needs a consent).
+      if (purpose !== 'status' || linkOver(found.state) === null) refuseState(found.state);
       if (purpose === 'lobby' && lobbyClosed(lookup)) return fail('lobby_closed');
       // A portal code only when api allows it, decided before any issue: `manage` while a self-reschedule is still
       // possible (SEC-B6-1), `status` after a consent (B-29).
@@ -288,19 +291,25 @@ export const mountInviteRoutes = (
     handle(async (c) => {
       const { token, code } = await readJson(c, OtpVerifyReq);
       await linkLimit(c, 'otp_verify');
-      const lookup = await resolveLink(c, deps, token);
+      const lookup = await lookUp(c, deps, token);
       const found = lookup.found;
+      const over = linkOver(found.state);
+      if (over === null) refuseState(found.state);
       const otp = otpFor(c, found.invitationId);
       // The purpose is the one stored at issue (R5-19); with the lobby closed only a portal code may verify.
-      const allowed: readonly OtpPurpose[] | undefined = lobbyClosed(lookup)
-        ? ['manage', 'status']
-        : undefined;
+      // On a link that is over only a status code may.
+      let allowed: readonly OtpPurpose[] | undefined;
+      if (over !== null) allowed = ['status'];
+      else if (lobbyClosed(lookup)) allowed = ['manage', 'status'];
       const verified = await otpCall(() => otp.verify(code, allowed));
       if (!verified.ok) {
         // Logged once, by the attempt that creates the lock; refusals during the lock log nothing (SR-7).
         if ('lockedNow' in verified && verified.lockedNow) {
           loggerFor(c, deps).warn('otp.locked', { invitationId: found.invitationId });
         }
+        // The object cannot say whether a status code is pending without telling what else is (no oracle), so on a link
+        // that is over every refusal is the link's own answer: a wrong code too, which is counted all the same.
+        if (over !== null) return fail(over);
         return refuse(verified);
       }
       if (verified.purpose !== 'lobby') {
