@@ -101,7 +101,7 @@ Not every new test was mutated: in the edge and api files one rule per behaviour
 E, the two open places of the first version, is closed; see the tests above.
 
 ## Database
-Measured on the scratch server `m3b_jobs` alone. The policies were changed one by one on the 49 migrations up to `20261223110000`; `20261223120000` changes no policy. All 85 `rls_*` files then ran once on all 50 migrations: 6,439 assertions, none failed; one more case came after that run and passed by itself (6,440). The two catalog files (`catalog_meta`, `catalog_probe`) were not run. The numbers of the real stack are the lead's run.
+Measured on the scratch server `m3b_jobs` alone. The policies were changed one by one on the 49 migrations up to `20261223110000`; `20261223120000` changes no policy. All 85 `rls_*` files then ran once on all 50 migrations: 6,442 assertions, none failed. The two catalog files (`catalog_meta`, `catalog_probe`) were not run. The numbers of the real stack are the lead's run.
 
 ### Policies: 256, each changed in 2 or 4 ways
 A `using` or `with check` was opened to `true` (a denied case must fail) and closed to `false` (an allowed case must fail); an UPDATE policy has both, so four changes. The change was made inside the test file's own transaction, right after its `begin`, so its rollback took it back. Only the files that name the table ran, until one noticed. An assertion that only compares the text of a policy does not count.
@@ -127,9 +127,9 @@ What this does not show: that each single condition inside a policy is needed. A
 ### Guards and functions
 `plpgsql_check` 2.8 over all 85 files, in a second database of the scratch server: 186 functions in PL/pgSQL, 2,783 statements. Before: 2,574 run. Now: 2,770. The 50 functions in plain SQL have no statements to count; each was called at least once.
 
-Nearly all of the missing ones were refusals that a grant, a policy or a check before them gives first. `rls_m3b_guards_alone.test.sql` (179 cases) asks the guard alone: as the owner of the table, with the role setting of the caller, as a DEFINER function with a mistake would. Among them: no start without the 18+ answer or a consent, no clear band below the coverage floor, a band that never changes, and the append-only tables against their own owner.
+Nearly all of the missing ones were refusals that a grant, a policy or a check before them gives first. `rls_m3b_guards_alone.test.sql` (181 cases) asks the guard alone: as the owner of the table, with the role setting of the caller, as a DEFINER function with a mistake would. Among them: no start without the 18+ answer or a consent, no clear band below the coverage floor, a band that never changes, and the append-only tables against their own owner.
 
-Each of the 204 places was then taken out of its function once: 183 times the new file failed. The others:
+These were 204 places. Two are an `if` whose inner statement is on the list too; the other 202 were taken out of their function, one at a time, and the new file ran: it failed 184 times, 177 times with a failed assertion and 7 times because the file stopped with an error (`import_item_batch` 5, `drives_audit` and `member_invites_audit`). The others:
 
 | Function | Why no case can notice |
 | --- | --- |
@@ -139,18 +139,18 @@ Each of the 204 places was then taken out of its function once: 183 times the ne
 | `memberships_isolation_guard` | pgTAP runs in one READ COMMITTED transaction; `scripts/test-concurrency-local.mjs` has the REPEATABLE READ case. Not run here |
 | `item_versions_guard`, two row locks | They matter only between two sessions at once. The cases run them and cannot see the lock |
 | `library_copy`: not an INSERT | Its trigger fires on INSERT only; `library_copy_requests_frozen` refuses the rest, and is tested |
-| `invitations_label`: no such drive | The next check refuses in the same words |
 | `test_versions_guard`: no such test | The guard of the ruleset it seeds refuses in the same words |
 | `import_jobs_audit`: nothing changed | The rest of the function does nothing for an open job, and a finished one is frozen before |
-| `member_invites_guard`, `test_versions_guard`: two `if` | The statement inside is on the list too |
 
-What this does not show: a statement that runs is not a rule that is checked. Only the 204 places were taken out, not the other 2,574 statements; and for an `if` without `else` it was not counted whether it was ever false.
+What this does not show: a statement that runs is not a rule that is checked. Only these 202 places were taken out, not the other 2,574 statements; and for an `if` without `else` it was not counted whether it was ever false.
 
 ## Not measured yet
 1. **Grants.** 942 rights (a table right, a column of a column right, EXECUTE of a function, each for one role) are being revoked one by one; an allowed case must then fail. Until that is done here: nothing is said about them, except that the files compare the lists of rights of many tables with a fixed text.
 2. **The TypeScript part on the merged code.** `m3b/integration` changed some of the measured files after `fd0550fa` (among them `session-core.ts`, `session-intake.ts`, `lobby-core.ts`, `otp-core.ts`, `steps.ts`, `service.ts`). `pnpm coverage` was not run again.
-3. **Single conditions inside a policy**, but for the three tables above; and single conditions inside a guard.
-4. **The real stack.** `pnpm test:rls` with these files, and `scripts/test-concurrency-local.mjs`, are the lead's run.
+3. **The binding of the triggers**: on which table, event and condition a trigger fires. Only statements inside the functions were taken out, never a trigger. Each of the 181 triggers is being dropped once now; this is running.
+4. **CHECKs, foreign keys and unique indexes.** None was dropped to see whether a case fails.
+5. **Single conditions inside a policy**, but for the three tables above; and single conditions inside a guard.
+6. **The real stack.** `pnpm test:rls` with these files, and `scripts/test-concurrency-local.mjs`, are the lead's run.
 
 ## How to repeat
 On any computer with the repo, Node 22, pnpm and Docker. Never use a `supabase_*` container for this. One test process at a time.

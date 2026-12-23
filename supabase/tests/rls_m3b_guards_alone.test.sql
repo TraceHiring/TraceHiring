@@ -7,7 +7,7 @@ begin;
 grant usage on schema extensions to authenticated;
 grant trace_candidate, trace_api, trace_worker, trace_quality_worker, trace_integrity_worker, trace_authoring_worker,
   trace_admin_worker, trace_messaging_worker to postgres with inherit false, set true;
-select plan(179);
+select plan(181);
 set local client_min_messages = warning;
 
 -- Org A with two workspaces, org B, and the library org of migration M1-a (@L). The recruiter is fenced to workspace A1.
@@ -201,16 +201,19 @@ select pg_temp.put('public.staff_access_grants', '(id, org_id, ticket_ref) value
 select pg_temp.put('public.teams', '(id, org_id, name) values (#895, @A, ''Team'')');
 select pg_temp.put('public.accommodations', '(org_id, invitation_id) values (@A, #101)');
 select pg_temp.put('public.item_exposure_events', '(org_id) values (@A)');
+select pg_temp.put('public.message_events', '(org_id) values (@A)');
 select pg_temp.put('public.reschedule_events', '(org_id, invitation_id) values (@A, #101)');
 select pg_temp.put('public.library_copy_requests', '(org_id, workspace_id) values (@A, @1)');
 select pg_temp.put('public.org_policy_versions', '(org_id, version) values (@A, 99)');
 
 -- ===== Kept as they were written =====
 -- The owner itself holds no right to change these; it gets them back here, for this transaction.
-grant update, delete, truncate on public.accommodations, public.org_policy_versions, public.item_exposure_events, public.reschedule_events to postgres;
+grant update, delete, truncate on public.accommodations, public.org_policy_versions, public.item_exposure_events, public.reschedule_events,
+  public.message_events, public.integrity_presets to postgres;
 select is(pg_temp.g('op', format('update %s set org_id = org_id', t)) || ' ' || pg_temp.g('op', 'delete from ' || t) || ' ' || pg_temp.g('op', 'truncate ' || t),
   'P0001 TRACE_APPEND_ONLY P0001 TRACE_APPEND_ONLY P0001 TRACE_APPEND_ONLY', 'G: ' || t || ' is append-only, also for its owner')
-from unnest(array['public.accommodations', 'public.org_policy_versions', 'public.item_exposure_events', 'public.reschedule_events']) as t;
+from unnest(array['public.accommodations', 'public.org_policy_versions', 'public.item_exposure_events', 'public.reschedule_events', 'public.message_events']) as t;
+select is(pg_temp.g('op', 'truncate public.integrity_presets'), '42501 TRACE_GUARD: the settings catalog and presets are immutable', 'G: public.integrity_presets is never emptied, also by its owner');
 
 -- ===== The guards. A "want" without a code is TRACE_GUARD with 42501; "nf:" is TRACE_GUARD with 23503. =====
 select is(pg_temp.g(who, sql), case when want ~ '^(\d{5}|OK) ' then want when want like 'nf:%' then '23503 TRACE_GUARD: ' || substr(want, 4)
@@ -234,7 +237,7 @@ from (values
 ('invitations: the messaging worker marks sent only', 'trace_messaging_worker', 'update public.invitations set status = ''otp_verified'' where id = #104', 'the messaging worker may only mark a created invitation sent'),
 ('invitations: a candidate withdraws the own one only', 'trace_candidate', 'update public.invitations set status = ''withdrawn'' where id = #101', 'the invitation is outside the claims'),
 ('invitations: made by org users', 'trace_api', 'insert into public.invitations (org_id) values (@A)', 'invitations are created by org users only'),
-('invitations: to a drive that is there', 'recruiter', 'insert into public.invitations (org_id, drive_id) values (@A, #399)', 'not allowed to invite to this test'),
+('invitations: to a drive that is there', 'op', 'insert into public.invitations (org_id, drive_id) values (@A, #399)', 'not allowed to invite to this test'),
 ('invitations: an open window has no slots', 'op', 'insert into public.invitations (org_id, drive_id, slot_id) values (@A, #302, #402)', 'an open-window drive invitation has no slot'),
 ('invitations: of an open upload', 'op', 'insert into public.invitations (org_id, drive_id, upload_id) values (@A, #302, #871)', 'the upload is not open'),
 ('invitations: to a candidate with a contact', 'op', 'insert into public.invitations (org_id, drive_id, candidate_ref_id) values (@A, #302, #902)', 'nf:candidate contact not found'),
@@ -253,7 +256,8 @@ from (values
 ('diary_entries: the workspace is the session''s', 'trace_worker', 'insert into public.diary_entries (org_id, session_id, workspace_id) values (@A, #221, @2)', 'the workspace is copied from the session'),
 ('nudges: the same', 'trace_worker', 'insert into public.nudges (org_id, session_id, workspace_id) values (@A, #221, @2)', 'the workspace is copied from the session'),
 ('media_objects: insert-only', 'trace_worker', 'update public.media_objects set kind = kind where id = #801', 'media objects are insert-only'),
-('media_view_grant: every view names its link', 'trace_api', 'select private.media_view_grant(#801, ''00000000-0000-4000-8000-000000000001'', ''aal2'', ''{}'', null)', 'media access denied'),
+-- No proof of that one line: without it the missing audit row of the link refuses in the same words.
+('media_view_grant: a view without a link id is refused', 'trace_api', 'select private.media_view_grant(#801, ''00000000-0000-4000-8000-000000000001'', ''aal2'', ''{}'', null)', 'media access denied'),
 ('responses: insert-only', 'trace_worker', 'update public.responses set session_id = session_id where id = #821', 'responses are insert-only'),
 ('responses: the mirror only', 'trace_api', 'insert into public.responses (org_id, session_id) values (@A, #221)', 'responses are written by the mirror only'),
 ('withdrawal_requests: of an invitation that is there', 'trace_worker', 'insert into public.withdrawal_requests (org_id, invitation_id) values (@A, #999)', 'nf:invitation not found'),
@@ -315,7 +319,8 @@ from (values
 ('invite_upload_errors: of an open upload', 'op', 'insert into public.invite_upload_errors (org_id, upload_id) values (@A, #871)', 'the upload is not open'),
 -- Tests, items and keys.
 ('tests: the invitation number only grows', 'op', 'update public.tests set invitation_seq = 1 where id = #501', 'invitation_seq only grows'),
-('test_versions: of a test that is there', 'op', 'insert into public.test_versions (org_id, test_id) values (@A, #999)', 'nf:test not found'),
+-- No proof of that one line: without it the guard of the ruleset it seeds refuses in the same words.
+('test_versions: one of a test that is not there is refused', 'op', 'insert into public.test_versions (org_id, test_id) values (@A, #999)', 'nf:test not found'),
 ('test_versions: starts as a draft', 'op', 'insert into public.test_versions (org_id, test_id, status) values (@A, #502, ''published'')', 'a test version starts as a draft'),
 ('test_versions: identity and pins', 'op', 'update public.test_versions set notice_version_id = #001 where id = #603', 'test version id, org, workspace, test, number, creator and pins are immutable'),
 ('test_versions: a retired one is final', 'op', 'update public.test_versions set total_time_seconds = 60 where id = #604', 'a retired test version is terminal'),
