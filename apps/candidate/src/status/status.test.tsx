@@ -406,6 +406,17 @@ describe('the facts', () => {
     ).toBe('English');
   });
 
+  it.each(['en', 'hi'] as const)(
+    'what is stored is not known yet: one sentence, and never that there is nothing, in %s',
+    async (language) => {
+      const c = await facts({ progress: 'submitted', media: null }, language);
+      expect(c.textContent).toContain(said('status.stored.later', language));
+      expect(c.textContent).not.toContain(said('status.photo.no', language));
+      expect(c.textContent).not.toContain(said('status.voice.no', language));
+      expect(c.querySelectorAll('li')).toHaveLength(0);
+    },
+  );
+
   it('nothing is promised or shown that is not there', async () => {
     const c = await facts({
       progress: 'on_hold',

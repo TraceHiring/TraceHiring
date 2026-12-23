@@ -31,6 +31,7 @@ import {
   type EdgeEnv,
 } from './http.js';
 import { withdrawInvitation } from './lobby-withdraw.js';
+import type { SessionWithdrawal } from './session-core.js';
 import {
   otpCall,
   otpFor,
@@ -46,9 +47,8 @@ import {
  * with its own time (W2-6); then the lobby record's (W2-1), unless it still waits and a test could run: that one may be answered
  * `conflict`, and a page must not show what is then taken back.
  */
-const heldWithdrawal = async (c: EdgeContext, invitationId: string) => {
+const heldWithdrawal = async (c: EdgeContext, invitationId: string, session: SessionWithdrawal) => {
   const { withdrawal } = await otpCall(() => otpFor(c, invitationId).lobbyRecord());
-  const session = await otpCall(() => sessionFor(c, invitationId).withdrawal());
   const status = 'recorded' as const;
   if (session.at !== null) return { status, requestedAt: session.at };
   if (withdrawal === null) return null;
@@ -56,16 +56,25 @@ const heldWithdrawal = async (c: EdgeContext, invitationId: string) => {
   return { status, requestedAt: new Date(withdrawal.at).toISOString() };
 };
 
-/** api's status answer, field by field; `held`: a withdrawal of this Worker's objects that api does not show. */
+/** api has not heard of the end of a test that began. */
+const runsForApi = ({ progress }: PortalStatusRes): boolean =>
+  progress === 'in_progress' || progress === 'not_started';
+
+/**
+ * api's status answer, field by field. `held`: a withdrawal of this Worker's objects that api does not show. `receipt`: the
+ * session object's, which stands for a test that api still takes for running: its last message waits for a recording
+ * (up to 15 minutes, B-20) or for a database that is away. Until that message nobody can say what is stored.
+ */
 const copyStatus = (
   out: PortalStatusRes,
   held: PortalStatusRes['withdrawal'],
+  receipt: SessionWithdrawal['receipt'],
 ): PortalStatusRes => ({
   title: out.title,
-  progress: held === null ? out.progress : 'withdrawn',
+  progress: held !== null ? 'withdrawn' : runsForApi(out) && receipt ? 'submitted' : out.progress,
   consentLanguage: out.consentLanguage,
-  submittedAt: out.submittedAt,
-  receiptRef: out.receiptRef,
+  submittedAt: out.submittedAt ?? receipt?.submittedAt ?? null,
+  receiptRef: out.receiptRef ?? receipt?.receiptRef ?? null,
   // Nothing is scored after a withdrawal: no report date stands next to one (W2-6).
   reportDueAt: held === null && out.withdrawal === null ? out.reportDueAt : null,
   extraTime:
@@ -82,15 +91,18 @@ const copyStatus = (
     out.withdrawal === null
       ? held
       : { status: out.withdrawal.status, requestedAt: out.withdrawal.requestedAt },
-  media: {
-    startPhoto: out.media.startPhoto,
-    voiceAnswers: out.media.voiceAnswers.map((answer) => ({
-      number: answer.number,
-      attempt: answer.attempt,
-      durationMs: answer.durationMs,
-      complete: answer.complete,
-    })),
-  },
+  media:
+    out.media === null || out.progress === 'in_progress' || (runsForApi(out) && receipt !== null)
+      ? null
+      : {
+          startPhoto: out.media.startPhoto,
+          voiceAnswers: out.media.voiceAnswers.map((answer) => ({
+            number: answer.number,
+            attempt: answer.attempt,
+            durationMs: answer.durationMs,
+            complete: answer.complete,
+          })),
+        },
 });
 
 /** Mounts the portal routes (app.ts mounts this under /v1/*, so noStore and candidateCors() apply). */
@@ -115,8 +127,12 @@ export const mountPortalRoutes: (app: Hono<EdgeEnv>, deps: RouteDeps) => void = 
     handle(async (c) => {
       const { portalToken, claims } = await portalAuth(c, deps, 'portal_status');
       const out = await rpc(c, deps, 'statusGet', { portalToken });
-      const held = out.withdrawal === null ? await heldWithdrawal(c, claims.invitation_id) : null;
-      return sendJson(c, PortalStatusRes, copyStatus(out, held));
+      // api's answer about a withdrawal is final: the objects are not asked.
+      if (out.withdrawal !== null) return sendJson(c, PortalStatusRes, copyStatus(out, null, null));
+      const id = claims.invitation_id;
+      const session = await otpCall(() => sessionFor(c, id).withdrawal());
+      const held = await heldWithdrawal(c, id, session);
+      return sendJson(c, PortalStatusRes, copyStatus(out, held, session.receipt));
     }),
   );
 

@@ -416,10 +416,12 @@ export type { VoiceChunk };
 export type VoiceChunkResult = { ok: true; chunk: number } | Refusal;
 export type SubmitResult = { ok: true; receipt: Receipt } | Refusal;
 export type WithdrawResult = { ok: true } | Refusal;
-/** For the status page (W2-6): when the candidate of this session withdrew, during the test or after its end. */
+/** For the status page: what this object knows of a withdrawal (W2-6) and of the end before api does. */
 export interface SessionWithdrawal {
   /** ISO time, or null: this object holds none. The mark that no test may start is the lobby record's to show. */
   at: string | null;
+  /** The receipt of a test that was handed in, by the candidate or at its end; null before, and on hold. */
+  receipt: Receipt | null;
 }
 /**
  * `mirrorFollows`: the session's last message is still to be built and will carry the withdrawal (§3.6, L8). `duringTest`: the
@@ -2670,7 +2672,10 @@ export class SessionCore implements SessionApi {
   withdrawal(): Promise<SessionWithdrawal> {
     const meta = this.#meta();
     const at = meta?.withdrawnAt ?? meta?.withdrawnAfterEndAt;
-    return Promise.resolve({ at: at === undefined ? null : iso(at) });
+    return Promise.resolve({
+      at: at === undefined ? null : iso(at),
+      receipt: meta !== undefined && finished(meta) ? this.#receipt(meta) : null,
+    });
   }
 
   // ---- submit, finalise, mirror ------------------------------------------------------------------------------------
