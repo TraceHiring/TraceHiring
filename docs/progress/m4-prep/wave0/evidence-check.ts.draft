@@ -95,7 +95,7 @@ export type EvidenceCheck =
     };
 
 /**
- * Whether every event number from 1 to `lastEventSeq` (of the final mirror) has a leaf in the (verified) chain and is accounted for
+ * Whether every event number from 1 to `lastEventSeq` (sessions.last_event_seq) has a leaf in the (verified) chain and is accounted for
  * exactly once. `leaves`: gseq to leaf from the chain's batches; `eventNumbers`: the gseq of the `events.ndjson` lines, already
  * checked by verifyEventLines. For sessions of bundle `b2` only: they start after M3a, so no event of theirs stands before the
  * chain, and a line or number outside it is damage like any other. A failure means that Trace's evidence is damaged: alert, no

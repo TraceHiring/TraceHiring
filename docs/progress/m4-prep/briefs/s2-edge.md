@@ -20,7 +20,7 @@ The session object issues media tickets, checks the client's text hashes, pauses
 - **Routes:** §7, plus the header `x-voice-part: follow_up` on the voice route (A4-7).
 
 ## Rulings that apply to you
-M4-7 (b), M4-8, M4-9, M4-12, M4-15, M4-16, M4-21, M4-26 to M4-30, M4-35 · **A4-1 with section 1a** (open lines with that event's own salt, closed lines for every other leaf without a line; `leafKey` never leaves the object; the salt goes into this one file and into no ack, view, mirror, log or error, with a test that searches for one; a second test compares kinds and counts of the closed lines with the stored events), A4-37 (the warm-up step between photo and start; `usesCamera` handed through), A4-38 (browser tag: dropped without a word in lab mode), A4-39 (follow-up shape; a plain read of a position never uses up a retake, W1-19, and pieces of an acknowledged first attempt are still taken after the second was served, W1-20: RC-22) · A4-3, A4-4, A4-6, A4-7, A4-9, A4-13, A4-14, A4-20 (contacts list), A4-21 (size), A4-25, A4-35 (item language) · B-7 (package v4 = `b2`), B-15 (one route list).
+M4-7 (b), M4-8, M4-9, M4-12, M4-15, M4-16, M4-21, M4-26 to M4-30, M4-35 · **A4-1 with section 1a** (open lines with that event's own salt, closed lines for every other leaf without a line; `leafKey` never leaves the object; the salt goes into this one file and into no ack, view, mirror, log or error, with a test that searches for one; a second test compares kinds and counts of the closed lines with the stored events), A4-37 (the warm-up step between photo and start; `usesCamera` handed through), A4-38 (browser tag: dropped without a word in lab mode), A4-39 (follow-up shape, `?followup=1`; a plain read of a position never uses up a retake, W1-19, and pieces of an acknowledged first attempt are still taken after the second was served, W1-20: RC-22) · A4-3, A4-4, A4-6, A4-7, A4-9, A4-13, A4-14, A4-20 (contacts list), A4-21 (size), A4-25, A4-35 (item language) · B-7 (package v4 = `b2`), B-15 (one route list).
 
 ## Acceptance tests
 AT-M4-07 (labels: `session-replay.test.ts`), 08 (`replay.property.test.ts`), 13, 18, 23 (`lobby-warmup.test.ts`), 24, 27 (`session-suppression.test.ts`), 28 (`session-nudge.test.ts`), 30 (`session-probe.test.ts`), 33 (`session-capture-set.test.ts`), 38 (`session-package-v4.test.ts`).
@@ -30,6 +30,7 @@ AT-M4-07 (labels: `session-replay.test.ts`), 08 (`replay.property.test.ts`), 13,
 - `integrity-input.json` lists **every** family for **every** session. It holds no counter of M3a, no `accommodation`, `kinds`, `suppressed`, `cameraOff`, `inputAssist`. `probe_not_possible` is recorded for accommodated and other people alike.
 - A pause and an outage must never credit the same second twice.
 - The settle window now has two reasons with ends of their own (A4-6). The final message is still written once.
+- The new `probe.*` events go through the same acceptance path as every event (number, leaf, chain in one step); today an event after the end other than `answer.voice` is acknowledged and not stored.
 - A reload during the last question must bring it back: the settle grant's scope widens to `probe.text`, `probe.skip` and `probe/finish`, to nothing else.
 - M3b's route list and lobby record may have changed in Wave 2: RC-1, RC-2, RC-7, RC-20 of `rechecks.md`.
 
