@@ -222,11 +222,12 @@ test('the whole way needs only a keyboard, and the focus is never lost, hidden o
     await keys.press('Enter');
     await expect(page.getByRole('heading', { name: 'Finish this section?' })).toBeVisible();
     await keys.toAndPress(en.button('finishNo'));
-    await expect(en.button('finish')).toBeVisible();
-    await keys.toAndPress(en.button('next'));
+    await keys.isOn(en.button('finish'));
+    await keys.press('Enter');
+    await keys.toAndPress(en.button('finishYes'));
 
     keys.at('written question');
-    await expect(ui.question(2, run.items)).toBeVisible();
+    await keys.isOn(ui.question(2, run.items));
     await keys.backTo(skip);
     await keys.press('Enter');
     await keys.to(en.field('answer'));

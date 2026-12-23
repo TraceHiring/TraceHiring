@@ -366,10 +366,12 @@ const filesOfPart = (page: Page, part: string): Promise<string[]> =>
   }, part);
 const START_WITHOUT_A_PART =
   'Your test has not started, because this page could not load everything it needs. Check your connection and press Start test again. If that does not help, open your invitation link again.';
+const TEST_NOT_HERE =
+  'We could not open your test on this page yet. Your time may be running. All answers that were saved are kept. Check your connection. This page keeps trying by itself. If your test is still not here after a minute, load this page again.';
 
 /**
  * Everything a test needs is on the device before it starts: without help nothing starts, and with the network gone right after the
- * start there is help, the recorder and the way to withdraw.
+ * start there is help, the recorder and the way to withdraw. A reload that finds the files away opens the test once they are back.
  */
 const withoutANetwork = async (context: BrowserContext): Promise<void> => {
   const spoken = await run.another(`E2E M3b offline ${RUN}`, SPOKEN, publishSpoken(SPOKEN));
@@ -381,7 +383,8 @@ const withoutANetwork = async (context: BrowserContext): Promise<void> => {
   const files = await filesOfPart(page, 'HelpPanel');
   expect(files.length).toBeGreaterThan(0);
   const isOne = (url: URL) => files.includes(url.pathname);
-  await page.route(isOne, (route) => route.abort('connectionfailed'));
+  const away: Parameters<Page['route']>[1] = (route) => route.abort('connectionfailed');
+  await page.route(isOne, away);
   await spoken.codeOnly(ui, invitation);
   await ui.consent(await ui.declareAdult());
   await ui.toPhoto();
@@ -404,12 +407,31 @@ const withoutANetwork = async (context: BrowserContext): Promise<void> => {
   await stopRecording(ui);
   await expect(voiceItem(page)).toHaveAttribute('data-phase', 'ended');
   await expect(page.getByTestId('timer')).toBeVisible();
-  await openDialog(ui);
-  await confirmWithdrawal(ui);
-  await expect(dialogOf(page).getByText(SCREEN_COPY.unconfirmed)).toBeVisible();
   // No code of the app was asked for on the way.
   const asked = ui.net.seen.slice(from).map((r) => r.path);
   expect(asked.filter((path) => /\.(js|css)$/.test(path))).toEqual([]);
+  await setNetwork(page, true);
+  await expectSaved(ui);
+
+  const ofTheTest = await filesOfPart(page, 'Test');
+  expect(ofTheTest.length).toBeGreaterThan(0);
+  const isOfTheTest = (url: URL) => ofTheTest.includes(url.pathname);
+  await page.route(isOfTheTest, away);
+  page.on('dialog', (dialog) => void dialog.accept());
+  await page.reload();
+  await expect(page.getByText(TEST_NOT_HERE, { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('timer')).toHaveCount(0);
+  await page.unroute(isOfTheTest);
+  // Nobody presses anything.
+  await expect(ui.question(1, spoken.items)).toBeVisible({ timeout: 60_000 });
+  await expectSaved(ui);
+  await waitConsentState(invitation.invitationId, standing('started', 'in_progress'));
+
+  await expectWithdrawalOffered(ui, true);
+  await openDialog(ui);
+  await setNetwork(page, false);
+  await confirmWithdrawal(ui);
+  await expect(dialogOf(page).getByText(SCREEN_COPY.unconfirmed)).toBeVisible();
   await setNetwork(page, true);
   await expect(ui.heading(SCREEN_COPY.withdrawnTitle)).toBeVisible({ timeout: 45_000 });
   await waitConsentState(invitation.invitationId, withdrawnAt('in_test', 'withdrawn', 'withdrawn'));
