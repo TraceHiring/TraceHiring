@@ -1,14 +1,421 @@
-// axe-core on the candidate's screens in a real Chromium against the local stack (specs/m3b-candidate-experience.md B-33;
-// DC-M3b-4, the baseline; AT-M3b-06 grows from here with each new screen, in English and Hindi).
-// Skipped unless E2E_LOCAL=1. Synthetic data only.
+// axe-core on the candidate's screens in a real Chromium against the local stack, in Hindi and in English
+// (specs/m3b-candidate-experience.md B-33, §4.6, AT-M3b-06, and AT-M3b-24's part in a browser). One candidate goes the whole way
+// in Hindi, from the link to the withdrawal; three others reach the states that this way does not pass. Each screen is scanned
+// in both languages, and nothing on it may be left in the other one.
+// On hold, and the status page then: m3b-voice-hold.spec.ts (HOLD_STATES).
+// Skipped unless E2E_LOCAL=1. Synthetic data only; no failure message holds a token, link or code.
 import { randomBytes } from 'node:crypto';
-import { expect, test } from '@playwright/test';
-import { M3aRun } from '../support/m3a.js';
-import { axeFindings } from '../support/m3b.js';
+import { chromium, expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { typeQuietly, type CandidateUi } from '../support/candidate-ui.js';
+import { readDb } from '../support/db.js';
+import { sleep } from '../support/http.js';
+import { M3A_COPY, M3aRun, POLICY, setNetwork } from '../support/m3a.js';
+import { axeFindings, publishSpoken, type SpokenShape } from '../support/m3b.js';
+import { onOwnDevice, sideBySide } from '../support/m3b-screens.js';
+import {
+  beginRecording,
+  expectAllTracksOff,
+  holdPieces,
+  recordUntil,
+  STANDARD,
+  stopRecording,
+  VOICE_COPY,
+  voiceItem,
+} from '../support/m3b-voice.js';
+import {
+  inLanguage,
+  scannerOf,
+  strayWords,
+  switchTo,
+  type Language,
+  type Words,
+} from '../support/m3b-walk.js';
 
 test.skip(process.env['E2E_LOCAL'] !== '1', 'set E2E_LOCAL=1 (scripts/e2e-local.mjs) to run');
 
 const RUN = randomBytes(4).toString('hex');
+const TEST_NAME = `E2E M3b axe ${RUN}`;
+const SHAPE: SpokenShape = {
+  ...{ mcq: 1, written: 1, voice: 1, durationMinutes: 60 },
+  ...{ prepSeconds: 120, maxAnswerSeconds: 300, settings: STANDARD },
+};
+
+/** Every state that has to be scanned (§4.6 and what stands between its states), by the words that only this screen shows. */
+const STATES = {
+  // The invitation and the practice test.
+  invitation: {
+    en: /^We will email a 6-digit code to the address .* Nothing starts until you enter it\.$/,
+    hi: /^हम उस पते पर 6 अंकों का कोड ईमेल करेंगे .* कुछ भी शुरू नहीं होता।$/,
+  },
+  'practice, choice': { en: 'Practice question 1 of 3', hi: 'अभ्यास प्रश्न 1, कुल 3' },
+  'practice, written': { en: 'Practice question 2 of 3', hi: 'अभ्यास प्रश्न 2, कुल 3' },
+  'practice, spoken': {
+    en: /^In this practice the microphone stays off\./,
+    hi: /^इस अभ्यास में माइक्रोफ़ोन बंद रहता है।/,
+  },
+  // Before the consent.
+  'code, empty': { en: 'Numbers only.', hi: 'केवल अंक।' },
+  'code, wrong': {
+    en: 'That code is not right. Check it and try again.',
+    hi: 'यह कोड सही नहीं है। इसे जाँचें और फिर से कोशिश करें।',
+  },
+  age: { en: 'Are you 18 or older?', hi: 'क्या आपकी उम्र 18 वर्ष या उससे अधिक है?' },
+  'age, asked once more': {
+    en: 'You said you are under 18. Is that correct?',
+    hi: 'आपने बताया कि आपकी उम्र 18 वर्ष से कम है। क्या यह सही है?',
+  },
+  blocked: { en: 'You can’t take this test', hi: 'आप यह टेस्ट नहीं दे सकते' },
+  notice: {
+    en: 'I have read this notice and agree',
+    hi: 'मैंने यह सूचना पढ़ ली है और मैं सहमति देता/देती हूँ',
+  },
+  'notice, not agreed yet': {
+    en: 'Tick the box to agree before you continue.',
+    hi: 'आगे बढ़ने से पहले सहमति देने के लिए बॉक्स पर निशान लगाएँ।',
+  },
+  'notice, the full text open': {
+    en: 'This test is only for people aged 18 or over.',
+    hi: 'यह टेस्ट केवल 18 वर्ष या उससे अधिक उम्र के लोगों के लिए है।',
+  },
+  // From the consent to the start.
+  'device check': { en: 'Start the check', hi: 'जाँच शुरू करें' },
+  'device check, all done': {
+    en: 'The microphone works: we heard a sound. It is off now.',
+    hi: 'माइक्रोफ़ोन काम करता है: हमें आवाज़ सुनाई दी। अभी वह बंद है।',
+  },
+  'device check, camera and microphone denied': {
+    en: /^Your browser did not let this page use the camera\. To allow it/,
+    hi: /^आपके ब्राउज़र ने इस पेज को कैमरा इस्तेमाल नहीं करने दिया। अनुमति देने के लिए/,
+  },
+  rules: { en: 'Do you need an accommodation?', hi: 'क्या आपको किसी विशेष सुविधा की ज़रूरत है?' },
+  'rules, not read yet': {
+    en: 'Tick the box to confirm you have read the rules.',
+    hi: 'नियम पढ़ लेने की पुष्टि के लिए बॉक्स पर निशान लगाएँ।',
+  },
+  'rules, more time than the employer gives': {
+    en: /^The employer has to agree to 50 %/,
+    hi: /^50 % के लिए नियोक्ता की सहमति ज़रूरी है/,
+  },
+  'extra time, waiting': {
+    en: 'Your request for extra time',
+    hi: 'अतिरिक्त समय के लिए आपका अनुरोध',
+  },
+  'start photo': { en: 'Turn on camera', hi: 'कैमरा चालू करें' },
+  'start photo, camera on': { en: 'Take photo', hi: 'फ़ोटो लें' },
+  'start photo, taken': {
+    en: 'Photo taken. The camera is off.',
+    hi: 'फ़ोटो ले ली गई है। कैमरा बंद है।',
+  },
+  'start photo, camera denied': {
+    en: 'The camera is not allowed',
+    hi: 'कैमरे की अनुमति नहीं है',
+  },
+  'ready to start': { en: 'Your photo is saved.', hi: 'आपकी फ़ोटो सहेज ली गई है।' },
+  // The test.
+  'choice question': { en: 'Choose one answer', hi: 'एक उत्तर चुनें' },
+  'full screen left': { en: 'You have left full screen', hi: 'आप फ़ुल स्क्रीन से बाहर आ गए हैं' },
+  'notes open': { en: 'Close notes', hi: 'नोट्स बंद करें' },
+  'diary open': { en: 'I had to step away', hi: 'मुझे उठकर जाना पड़ा' },
+  'help open': { en: 'Questions and answers', hi: 'सवाल और जवाब' },
+  'withdrawal dialog': {
+    en: 'Withdraw from this test?',
+    hi: 'क्या आप इस टेस्ट के लिए अपनी सहमति वापस लेना चाहते हैं?',
+  },
+  'finish the section?': {
+    en: 'Finish this section?',
+    hi: 'क्या आप यह भाग समाप्त करना चाहते हैं?',
+  },
+  'section closed': {
+    en: 'This section is closed. Its answers are saved and can no longer be changed.',
+    hi: 'यह भाग बंद हो गया है। इसके उत्तर सहेजे गए हैं और अब बदले नहीं जा सकते।',
+  },
+  'written question': { en: 'Your answer', hi: 'आपका उत्तर' },
+  'spoken question, preparing': { en: 'I’m ready', hi: 'मैं तैयार हूँ' },
+  'spoken question, recording': { en: 'Stop and save', hi: 'रोकें और सहेजें' },
+  'spoken question, saved': { en: 'Saved', hi: 'सहेजा गया' },
+  'spoken question, microphone denied': {
+    en: 'Allow the microphone to answer',
+    hi: 'उत्तर देने के लिए माइक्रोफ़ोन की अनुमति दें',
+  },
+  'spoken question, a new one offered': {
+    en: 'Record again with a new question',
+    hi: 'नए प्रश्न के साथ फिर से रिकॉर्ड करें',
+  },
+  paused: {
+    en: /^Connection lost\. Your time is paused\./,
+    hi: /^कनेक्शन टूट गया है। आपका समय रोक दिया गया है।/,
+  },
+  'submit the test?': { en: 'Submit your test?', hi: 'क्या आप अपना टेस्ट जमा करना चाहते हैं?' },
+  // After it.
+  'receipt, an answer is being sent': {
+    en: 'Your spoken answers are still being saved. Keep this page open.',
+    hi: 'आपके बोले हुए उत्तर अभी सहेजे जा रहे हैं। यह पेज खुला रखें।',
+  },
+  receipt: { en: 'Your spoken answers are saved.', hi: 'आपके बोले हुए उत्तर सहेज लिए गए हैं।' },
+  'status page, before the code': {
+    en: /^To see your status, confirm with a code that it is you\./,
+    hi: /^अपनी स्थिति देखने के लिए कोड से पुष्टि करें कि यह आप ही हैं।/,
+  },
+  'status page': {
+    en: 'Your test is submitted. Your answers have been received.',
+    hi: 'आपका टेस्ट जमा हो गया है। आपके उत्तर मिल गए हैं।',
+  },
+  withdrawn: { en: 'You have withdrawn from this test', hi: 'आपने अपनी सहमति वापस ले ली है' },
+} as const satisfies Record<string, Words>;
+
+/** What the author and the employer of this synthetic test wrote: the sections' names, and who the notice names. */
+const NAMES = [TEST_NAME, 'Reasoning', 'Writing', 'Speaking', 'E2E local'];
+const { scanned, found, scan } = scannerOf(STATES, NAMES);
+
+let run: M3aRun;
+test.beforeAll(async () => {
+  test.setTimeout(180_000);
+  run = await M3aRun.open('M3B_AXE', TEST_NAME, SHAPE, publishSpoken(SHAPE));
+});
+test.afterAll(() => run?.close());
+
+/** The edge sends a new code at the earliest 30 s after the last one. */
+const waitForNextCode = (lastCodeAt: number) =>
+  sleep(Math.max(0, lastCodeAt + 31_000 - Date.now()));
+
+/** The whole way in Hindi: every button and every field is found by its Hindi name. */
+const theWholeWayInHindi = async (context: BrowserContext): Promise<void> => {
+  const page = await context.newPage();
+  const ui = await run.candidate(page);
+  const hi = inLanguage(page, 'hi');
+  const invitation = await run.invite(`hindi-${RUN}`);
+
+  await ui.openLink(invitation.token, run.test.name);
+  await switchTo(page, 'hi');
+  await scan(ui, 'invitation');
+  await hi.button('practice').click();
+  await scan(ui, 'practice, choice');
+  await hi.button('next').click();
+  await scan(ui, 'practice, written');
+  await hi.button('next').click();
+  await scan(ui, 'practice, spoken');
+  await hi.button('back').click();
+
+  const code = await run.codeFor(invitation, async () => {
+    await hi.button('sendCode').click();
+    await expect(hi.field('code')).toBeVisible();
+  });
+  let codeAt = Date.now();
+  await scan(ui, 'code, empty');
+  await typeQuietly(hi.field('code'), code === '000000' ? '000001' : '000000');
+  await hi.button('continue').click();
+  await scan(ui, 'code, wrong');
+  await typeQuietly(hi.field('code'), code);
+  await hi.button('continue').click();
+
+  await scan(ui, 'age');
+  await hi.button('no').click();
+  await scan(ui, 'age, asked once more');
+  await hi.button('no').click();
+  await hi.button('yes').click();
+  await scan(ui, 'notice');
+  // Another language is another text: it has to be read and agreed to again.
+  const press = (key: 'agreeAndGo' | 'readFull') => (language: Language) =>
+    inLanguage(page, language).button(key).click();
+  await hi.button('agreeAndGo').click();
+  await scan(ui, 'notice, not agreed yet', press('agreeAndGo'));
+  await hi.button('readFull').click();
+  await scan(ui, 'notice, the full text open', press('readFull'));
+  await hi.field('agree').check();
+  await hi.button('agreeAndGo').click();
+
+  await scan(ui, 'device check');
+  await hi.button('startCheck').click();
+  await expect(page.getByText(STATES['device check, all done'].hi, { exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+  await scan(ui, 'device check, all done');
+  await hi.button('continue').click();
+  await scan(ui, 'rules');
+  await hi.button('continue').click();
+  await scan(ui, 'rules, not read yet');
+  await hi.field('halfMore').check();
+  await scan(ui, 'rules, more time than the employer gives');
+  await hi.field('noExtra').check();
+  await hi.field('rulesRead').check();
+  await hi.button('continue').click();
+
+  await scan(ui, 'start photo');
+  await hi.button('cameraOn').click();
+  await scan(ui, 'start photo, camera on');
+  await hi.button('takePhoto').click();
+  await expect(hi.button('usePhoto')).toBeEnabled({ timeout: 30_000 });
+  await scan(ui, 'start photo, taken');
+  await hi.button('usePhoto').click();
+  await scan(ui, 'ready to start');
+  await hi.button('start').click();
+
+  await expect(hi.question(1, run.items)).toBeVisible();
+  await scan(ui, 'choice question');
+  await page.getByRole('radio', { name: 'The correct option', exact: true }).check();
+  // The start asked for full screen; leaving it is what Escape does, which no script of the browser can press for real.
+  expect(await page.evaluate(() => document.fullscreenElement !== null)).toBe(true);
+  await page.evaluate(() => document.exitFullscreen());
+  await scan(ui, 'full screen left');
+  await hi.button('stay').click();
+  await hi.button('notes').click();
+  await scan(ui, 'notes open');
+  await hi.button('closeNotes').click();
+  await hi.button('diary').click();
+  await scan(ui, 'diary open');
+  await hi.button('steppedAway').click();
+  await hi.button('help').click();
+  for (const question of await page.locator('summary').all()) await question.click();
+  await scan(ui, 'help open');
+  await hi.button('withdraw').click();
+  // The page behind the dialog is out of reach, its language switch too: the two languages are two visits.
+  for (const language of ['hi', 'en'] as const) {
+    const now = inLanguage(page, language);
+    if (language === 'en') {
+      await switchTo(page, 'en');
+      await now.button('withdraw').click();
+    }
+    await scanDialog(page, language);
+    await now.button('cancel').click();
+  }
+  await switchTo(page, 'hi');
+  await hi.button('help').click();
+
+  await hi.button('finish').click();
+  await scan(ui, 'finish the section?');
+  await hi.button('finishYes').click();
+  await expect(hi.question(2, run.items)).toBeVisible();
+  await page.getByRole('button', { name: /^प्रश्न 1, कुल 3/ }).click();
+  await scan(ui, 'section closed');
+  await hi.button('next').click();
+  await scan(ui, 'written question');
+  await hi.field('answer').fill('एक क्यू, और दोबारा कोशिश।');
+  await hi.button('next').click();
+  await scan(ui, 'spoken question, preparing');
+  await hi.button('ready').click();
+  await scan(ui, 'spoken question, recording');
+  await hi.button('stop').click();
+  await scan(ui, 'spoken question, saved');
+  await hi.button('submit').click();
+  await scan(ui, 'submit the test?');
+  await hi.button('submitYes').click();
+  await scan(ui, 'receipt');
+
+  await hi.button('status').click();
+  await scan(ui, 'status page, before the code');
+  await waitForNextCode(codeAt);
+  const again = await run.codeFor(invitation, async () => {
+    await hi.button('sendCode').click();
+    await expect(hi.field('code')).toBeVisible();
+  });
+  codeAt = Date.now();
+  await typeQuietly(hi.field('code'), again);
+  await hi.button('continue').click();
+  await scan(ui, 'status page');
+  await expect(page.getByRole('definition').filter({ hasText: /^हिन्दी$/ })).toBeVisible();
+  // The consent is the one to the Hindi text.
+  expect(
+    readDb(
+      `select language from public.consents where invitation_id = :'inv' and event = 'granted';`,
+      { inv: invitation.invitationId },
+      'reading the language of the consent',
+    ),
+  ).toEqual(['hi']);
+  await hi.button('withdraw').click();
+  await hi.field('understood').check();
+  await hi.button('confirmWithdraw').click();
+  await scan(ui, 'withdrawn');
+  // A reload keeps the language.
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'hi');
+};
+
+const scanDialog = async (page: Page, language: Language): Promise<void> => {
+  const screen = `withdrawal dialog, ${language}`;
+  await expect(
+    page.getByRole('dialog').getByText(STATES['withdrawal dialog'][language], { exact: true }),
+  ).toBeVisible();
+  scanned.push(screen);
+  found.push(...(await axeFindings(page, screen)));
+  found.push(...(await strayWords(page, NAMES)).map((line) => `${screen}: ${line}`));
+};
+
+/** From the first spoken question: a recording that cannot leave, a pause, and a receipt that waits for it. */
+const aSlowLine = async (context: BrowserContext): Promise<void> => {
+  const page = await context.newPage();
+  const ui = await run.candidate(page);
+  await run.enter(ui, await run.invite(`slow-${RUN}`));
+  for (let n = 2; n <= run.items; n += 1) {
+    await ui.button('Next question').click();
+    await expect(ui.question(n, run.items)).toBeVisible();
+  }
+  const letGo = await holdPieces(page, run.items, 1);
+  await beginRecording(ui);
+  await recordUntil(ui, 6);
+  await stopRecording(ui);
+  await expect(ui.button(VOICE_COPY.again)).toBeVisible({ timeout: 60_000 });
+  await scan(ui, 'spoken question, a new one offered');
+  await setNetwork(page, false);
+  await expect(page.getByText(M3A_COPY.paused)).toBeVisible({
+    timeout: (POLICY.pauseAfterSeconds + 15) * 1_000,
+  });
+  await scan(ui, 'paused');
+  await setNetwork(page, true);
+  await expect(voiceItem(page)).toBeVisible({ timeout: 60_000 });
+  await ui.submit();
+  await scan(ui, 'receipt, an answer is being sent');
+  await letGo();
+  await expect(page.getByText(VOICE_COPY.uploadDone, { exact: true })).toBeVisible({
+    timeout: 60_000,
+  });
+};
+
+/** A browser that lets no page use the camera or the microphone, and a request for more time than the employer gives. */
+const nothingAllowed = async (): Promise<void> => {
+  const browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream'] });
+  try {
+    await onOwnDevice(browser, 'nothing-allowed', async (context) => {
+      const page = await context.newPage();
+      const ui = await run.candidate(page);
+      const invitation = await run.invite(`denied-${RUN}`);
+      await ui.openLink(invitation.token, run.test.name);
+      await run.codeOnly(ui, invitation);
+      await ui.consent(await ui.declareAdult());
+      const en = inLanguage(page, 'en');
+      await en.button('startCheck').click();
+      await scan(ui, 'device check, camera and microphone denied');
+      await ui.checkDevice();
+      await en.field('rulesRead').check();
+      await en.field('halfMore').check();
+      await en.button('ask').click();
+      await scan(ui, 'extra time, waiting');
+      await ui.button('Start now with 25 % extra time').click();
+      await en.button('cameraOn').click();
+      await scan(ui, 'start photo, camera denied');
+      await en.button('noPhoto').click();
+      await en.button('start').click();
+      for (let n = 1; n < run.items; n += 1) {
+        await expect(ui.question(n, run.items)).toBeVisible();
+        await en.button('next').click();
+      }
+      await en.button('ready').click();
+      await scan(ui, 'spoken question, microphone denied');
+      await expectAllTracksOff(page);
+    });
+  } finally {
+    await browser.close();
+  }
+};
+
+const under18 = async (context: BrowserContext): Promise<void> => {
+  const ui: CandidateUi = await run.candidate(await context.newPage());
+  const invitation = await run.invite(`minor-${RUN}`);
+  await ui.openLink(invitation.token, run.test.name);
+  await run.codeOnly(ui, invitation);
+  await ui.declareMinor();
+  await scan(ui, 'blocked');
+};
+
 test('the scan finds what it is for (control)', async ({ page }) => {
   await page.setContent(`<!doctype html><html lang="en"><title>Control</title><main><h1>Control</h1>
     <p style="color:#aaa;background:#fff">Pale text</p>
@@ -16,70 +423,30 @@ test('the scan finds what it is for (control)', async ({ page }) => {
   </main></html>`);
   const rules = (await axeFindings(page, 'control')).map((line) => line.split(' ')[1]);
   expect([...new Set(rules)].sort()).toEqual(['button-name', 'color-contrast', 'target-size']);
+
+  await page.setContent(`<!doctype html><html lang="hi"><title>Control</title><main><h1>नमस्ते Trace</h1>
+    <p>Left in English</p><p hidden>Nobody reads this</p><p lang="en">A question in English</p>
+    <p lang="en">सवाल</p><button aria-label="Close">बंद करें</button><p>TR-8F2K9QWE, someone@example.test</p>
+  </main></html>`);
+  expect(await strayWords(page, [])).toEqual([
+    'hi, p: Left in English',
+    'en, p: सवाल',
+    'hi, aria-label: Close',
+  ]);
 });
 
-test('every screen from the link to the receipt has no WCAG 2.2 AA finding', async ({
-  page,
-  context,
+test('every screen in Hindi and in English has no WCAG 2.2 AA finding and no word of the other language (AT-M3b-06, 24)', async ({
+  browser,
 }) => {
-  test.setTimeout(240_000);
-  const run = await M3aRun.open('M3B_AXE', `E2E M3b axe ${RUN}`, {
-    mcq: 1,
-    written: 1,
-    durationMinutes: 30,
+  test.setTimeout(600_000);
+  await sideBySide({
+    'the whole way in Hindi': () => onOwnDevice(browser, 'hindi', theWholeWayInHindi),
+    'a slow line': () => onOwnDevice(browser, 'slow', aSlowLine),
+    'nothing allowed': nothingAllowed,
+    'under 18': () => onOwnDevice(browser, 'minor', under18),
   });
-  const found: string[] = [];
-  const scanned: string[] = [];
-  const scan = async (screen: string, on = page) => {
-    scanned.push(screen);
-    found.push(...(await axeFindings(on, screen)));
-  };
-  const invitation = await run.invite(`axe-${RUN}`);
-  const ui = await run.candidate(page);
-  await ui.openLink(invitation.token, run.test.name);
-  await scan('one-time code');
-  await run.codeOnly(ui, invitation);
-  await scan('age');
-  const notice = await ui.declareAdult();
-  await scan('notice');
-  await ui.button('Agree and continue').click();
-  await scan('notice, not agreed yet');
-  await ui.consent(notice);
-  await scan('device check');
-  await ui.checkDevice();
-  await scan('rules');
-  await ui.acceptRules();
-  await scan('start photo');
-  await ui.button('Turn on camera').click();
-  await expect(ui.button('Take photo')).toBeVisible();
-  await scan('start photo, camera on');
-  await ui.button('Take photo').click();
-  await expect(ui.button('Use this photo')).toBeEnabled({ timeout: 30_000 });
-  await scan('start photo, taken');
-  await ui.button('Use this photo').click();
-  await expect(ui.heading('Ready to start')).toBeVisible();
-  await scan('ready to start');
-  await ui.startTest(run.items);
-  await scan('choice question');
-  await ui.button('Next question').click();
-  await scan('written question');
-  await page.getByLabel('Your answer').fill('A short answer.');
-  await ui.button('Submit test').click();
-  await expect(page.getByRole('heading', { level: 2, name: 'Submit your test?' })).toBeVisible();
-  await scan('submit question');
-  await ui.button('Yes, submit now').click();
-  await expect(ui.heading('Your test is submitted')).toBeVisible();
-  await scan('receipt');
-
-  const minor = await run.invite(`axe-minor-${RUN}`);
-  const other = await context.newPage();
-  const second = await run.candidate(other);
-  await second.openLink(minor.token, run.test.name);
-  await run.codeOnly(second, minor);
-  await second.declareMinor();
-  await scan('blocked', other);
-
-  await run.close();
-  expect(scanned).toHaveLength(15);
+  // A state without a scan is a failure, in each language.
+  const wanted = Object.keys(STATES).flatMap((s) => [`${s}, en`, `${s}, hi`]);
+  expect([...new Set(scanned)].sort()).toEqual(wanted.sort());
   expect(found).toEqual([]);
 });

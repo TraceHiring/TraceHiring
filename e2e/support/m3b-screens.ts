@@ -33,6 +33,8 @@ export const SCREEN_COPY = {
   statusCodeToWithdraw: /^To withdraw, first confirm with a code that it is you\./,
   statusNothing:
     'There is no status to show for this link. If you have a question, contact the person who invited you.',
+  storedLater:
+    'Your start photo and your spoken answers are listed here a little after the end of your test.',
   noLinkTitle: 'This link cannot be used',
   revoked:
     'This invitation is no longer valid. Contact the person who invited you if you think this is a mistake.',
