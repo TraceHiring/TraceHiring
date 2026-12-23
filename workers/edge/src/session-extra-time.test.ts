@@ -121,6 +121,17 @@ describe('extra time in the session (B-12)', () => {
     expect(view.extraTimeSeconds).toBe(300);
   });
 
+  it('the grant’s help contact is pinned and shown, also after a reload (W0-21)', async () => {
+    const support = { email: 'help@example.test', whatsapp: null };
+    const h = await sessionHarness({ grant: { support } });
+    const { token, view } = await h.startSession();
+    expect(view.support).toEqual(support);
+    const res = await h.request('POST', '/v1/session/attach', { token, json: {} });
+    expect(((await res.json()) as { view: { support: unknown } }).view.support).toEqual(support);
+    const without = await sessionHarness();
+    expect((await without.startSession()).view.support).toEqual({ email: null, whatsapp: null });
+  });
+
   it('a v2 view of a session without a grant says 0', async () => {
     const h: CoreHarness = await coreHarness(makePackageV2());
     await startCoreV2(h);

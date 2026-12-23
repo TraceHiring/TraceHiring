@@ -45,6 +45,17 @@ const marksOf = (kv: SessionKv): Marks => kv.get<Marks>(K.marks) ?? { diary: [],
 /** The scratchpad's text, or null when it was never used. */
 export const scratchText = (kv: SessionKv): string | null => kv.get<Pad>(K.pad)?.text ?? null;
 export const nudgesShown = (kv: SessionKv): number => marksOf(kv).nudges.length;
+/**
+ * What the page shows of them after a reload: the reminders so far and the text its next edit goes into. A finished session's
+ * view has no text of the candidate (SEC-C1b-5), its own notes included.
+ */
+export const notesView = (
+  kv: SessionKv,
+  finished: boolean,
+): { nudgesShown: number; scratch?: string } => {
+  const scratch = finished ? null : scratchText(kv);
+  return { nudgesShown: nudgesShown(kv), ...(scratch === null ? {} : { scratch }) };
+};
 /** `diary[]` and `nudges[]` of a last message, at the object's times. */
 export const notesMirror = (kv: SessionKv) => {
   const { diary, nudges } = marksOf(kv);

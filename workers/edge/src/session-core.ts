@@ -91,7 +91,14 @@ import {
   type Conn,
 } from './session-connectivity.js';
 import type { SyncKvLike } from './otp-core.js';
-import { isNoteEvent, Notes, notesMirror, nudgesShown, scratchText } from './session-notes.js';
+import {
+  isNoteEvent,
+  Notes,
+  notesMirror,
+  notesView,
+  nudgesShown,
+  scratchText,
+} from './session-notes.js';
 import { extrasView, extraTimeOf, scaledHeader, type Extras } from './session-extras.js';
 import { Intake, isVoiceEvent } from './session-intake.js';
 import {
@@ -1341,7 +1348,7 @@ export class SessionCore implements SessionApi {
       answers: viewAnswers,
       ...(finished(meta) ? { receipt: this.#receipt(meta) } : {}),
       ...extrasView(meta.extras, finished(meta)),
-      nudgesShown: nudgesShown(this.#kv),
+      ...notesView(this.#kv, finished(meta)),
     };
   }
 
@@ -1379,7 +1386,7 @@ export class SessionCore implements SessionApi {
       answers: this.#viewAnswers(meta, this.#delivery(meta)),
       ...(finished(meta) ? { receipt: this.#receipt(meta) } : {}),
       ...extrasView(meta.extras, finished(meta)),
-      nudgesShown: nudgesShown(this.#kv),
+      ...notesView(this.#kv, finished(meta)),
     };
     // A package v2 has no voice section (TestPackageV2), so its rows fit the v2 view.
     return meta.pkgV === 3

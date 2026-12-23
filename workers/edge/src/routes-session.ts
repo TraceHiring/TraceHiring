@@ -35,12 +35,11 @@ import {
   ServedItemV3,
   SessionAttachRes,
   SessionAttachResV2,
+  SessionAttachResV3,
   SessionStartReq,
   SessionStartResM3b,
-  SessionViewV3,
   SubmitReq,
   type CandidateTokenClaims,
-  type SuspendedSessionViewV3,
 } from '@trace/shared/contracts/candidate';
 import {
   DEVICE_CHECK_UNKNOWN,
@@ -49,7 +48,6 @@ import {
   WithdrawRes,
 } from '@trace/shared/contracts/m3b';
 import type { Hono } from 'hono';
-import { z } from 'zod';
 import {
   bearer,
   capBody,
@@ -80,7 +78,7 @@ import {
   type RouteDeps,
 } from './route-support.js';
 import { mountItemMediaRoute } from './item-media.js';
-import type { PhotoRef, Refusal, SessionApi, SessionAuth, ViewV3 } from './session-core.js';
+import type { PhotoRef, Refusal, SessionApi, SessionAuth } from './session-core.js';
 import { verifyCandidateToken } from './token.js';
 
 /** Answers a refusal of the SessionDO with its constant code (409 with `ackSeq`, 429 with `Retry-After`). */
@@ -93,15 +91,6 @@ export const refuseSession = (result: Refusal): never => {
   }
   return fail(result.error, result.retryAfterSeconds);
 };
-
-/** The attach answer of a session on a package v3, beside the contract's v1 and v2 ones. */
-const SessionAttachResV3 = z.strictObject({
-  view: SessionViewV3 as unknown as z.ZodType<
-    z.infer<typeof SessionViewV3> | SuspendedSessionViewV3,
-    ViewV3 | SuspendedSessionViewV3
-  >,
-  bufferKey: BufferKeyRes.shape.key.optional(),
-});
 
 /**
  * M3a A-5, A-20 (R3 SR2-5): an operator amnesty is in force while the request's time (seconds) is before
@@ -295,7 +284,7 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
             extraTimeSeconds: grant.extraTimeSeconds ?? 0,
             flags,
             device: body.device ?? DEVICE_CHECK_UNKNOWN,
-            support: { email: null, whatsapp: null },
+            support: grant.support ?? { email: null, whatsapp: null },
           },
         }),
       );

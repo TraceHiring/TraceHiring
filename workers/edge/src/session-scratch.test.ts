@@ -14,7 +14,17 @@ import {
   storedKinds,
 } from './session-notes.test-helpers.js';
 import { manifest, Q1, take, voicePage } from './session-voice.test-helpers.js';
-import { AUTH, heartbeat, liveView, serveCore, text, WRITTEN } from './session.test-helpers.js';
+import {
+  AUTH,
+  heartbeat,
+  liveView,
+  makePackageV2,
+  makePackageV3,
+  serveCore,
+  suspendAlarm,
+  text,
+  WRITTEN,
+} from './session.test-helpers.js';
 import { ORG, SESSION } from './token.test-helpers.js';
 
 const files = evidenceKeys(ORG, SESSION);
@@ -106,6 +116,33 @@ describe('the scratchpad (B-23)', () => {
     await page.must(pad(1, 0, 9, 'new'));
     expect(await carry([pad(3, 9, 0, 'late')])).toMatchObject({ ok: true, ackSeq: 3 });
     expect(padText(h)).toBe('new');
+  });
+
+  it('comes back with a reload, for the next edit to go on from; not once the test is over or on hold (Q49)', async () => {
+    for (const pkg of [undefined, makePackageV2(), makePackageV3()]) {
+      const page = await notePage(pkg);
+      const { h } = page;
+      expect(liveView(await h.core.attach(AUTH))).not.toHaveProperty('scratch');
+      page.stream = liveView(await h.core.attach(AUTH)).streamId;
+      await page.must(pad(1, 0, 0, NOTE));
+      const view = liveView(await h.core.attach(AUTH));
+      expect(view.scratch).toBe(NOTE);
+      page.stream = view.streamId;
+      await page.must(pad(1, NOTE.length, 0, ' = 56'));
+      expect(padText(h)).toBe(`${NOTE} = 56`);
+      const suspended = h.clock.ms;
+      page.seq = 1;
+      await page.submit();
+      // SEC-C1b-5: a finished session shows no text of the candidate.
+      expect(liveView(await h.core.attach(AUTH))).not.toHaveProperty('scratch');
+
+      const held = await notePage(pkg);
+      await held.must(pad(1, 0, 0, NOTE));
+      held.h.clock.ms = suspendAlarm(suspended) + 1;
+      const hold = await held.h.core.attach(AUTH);
+      expect(hold).toMatchObject({ ok: true, kind: 'suspended' });
+      expect(JSON.stringify(hold)).not.toContain('sums');
+    }
   });
 
   it('is no work on the test: carried answers keep their own time (FX-2)', async () => {
