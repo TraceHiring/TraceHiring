@@ -111,6 +111,8 @@ export class LobbyCore implements LobbyRecordApi {
   readonly #kv: SyncKvLike;
   readonly #deps: LobbyCoreDeps;
   readonly #now: () => number;
+  /** The try begun last. Not stored: the tries end with the object. */
+  #latest = 0;
 
   constructor(kv: SyncKvLike, deps: LobbyCoreDeps = {}) {
     this.#kv = kv;
@@ -224,13 +226,16 @@ export class LobbyCore implements LobbyRecordApi {
     if (pending === undefined) return { error: 'unavailable' };
     const final = token === null;
     if (pending.marked) return this.#ask(pending, token, final);
+    this.#latest += 1;
+    const mine = this.#latest;
     try {
       const session = this.#deps.session?.(pending.invitationId);
       if (session === undefined) throw new Error('unavailable');
       const found = await session.withdrawBeforeStart();
       if (found.session === 'in_progress') {
-        // The page uses its session token (SR3-7). Nothing was withdrawn.
-        await this.#close(null);
+        // The page uses its session token (SR3-7). Nothing was withdrawn. A try begun since then knows better: the test may
+        // have ended in between, and the request is that one's to finish (L8).
+        if (mine === this.#latest) await this.#close(null);
         return { error: 'conflict' };
       }
       if (found.session === 'none') {
