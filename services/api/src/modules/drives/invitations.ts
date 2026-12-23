@@ -23,6 +23,7 @@ import {
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { CryptoUnavailable } from '../candidates/org-keys.js';
+import { orgReader, withdrawalTimes } from '../reports/read.js';
 import { decodeCursor, encodeCursor } from '../reports/results.js';
 import { parseRows } from '../tests/authoring.js';
 import { answer, parseBody, readJson, readQuery } from '../tests/http.js';
@@ -101,9 +102,13 @@ const viewerOf = (caller: OrgCaller) => ({
   amr: caller.amr,
 });
 
-/** Rows of drive_invitations as InvitationRow; names decrypted for the staff this function already admitted. */
+/**
+ * Rows of drive_invitations as InvitationRow; names decrypted for the staff this function already admitted.
+ * `withdrawnAt` is read through `rest`, as the caller (M3b W2-5), whatever the status says.
+ */
 const toRows = async (
   backend: DriveBackend,
+  rest: Rest,
   orgId: string,
   rows: readonly DriveInvitationDbRow[],
 ): Promise<InvitationRow[]> => {
@@ -120,6 +125,10 @@ const toRows = async (
     throw err;
   }
   const nameOf = new Map(named.map((n, i) => [n.id, names[i]]));
+  const withdrawn = await withdrawalTimes(
+    orgReader(rest, orgId),
+    rows.map((r) => r.invitationId),
+  );
   return rows.map((r) => {
     const name = nameOf.get(r.invitationId);
     return {
@@ -136,6 +145,7 @@ const toRows = async (
         reschedule: statusOf(r.rescheduleStatus),
       },
       deliveryUncertain: r.deliveryUncertain,
+      withdrawnAt: withdrawn.get(r.invitationId) ?? null,
     };
   });
 };
@@ -164,6 +174,7 @@ const loadInvitation = async (
  */
 const oneRow = async (
   backend: DriveBackend,
+  rest: Rest,
   orgId: string,
   caller: OrgCaller,
   ref: InvitationRef,
@@ -177,7 +188,7 @@ const oneRow = async (
   );
   const hit = rows.find((r) => r.invitationId === ref.id);
   if (hit === undefined) return orgFail('unavailable');
-  const [row] = await toRows(backend, orgId, [hit]);
+  const [row] = await toRows(backend, rest, orgId, [hit]);
   return row ?? orgFail('unavailable');
 };
 
@@ -227,7 +238,7 @@ export const createDriveInvitationsRoutes = (
         const page = rows.slice(0, INVITATION_PAGE);
         const last = page.at(-1);
         return answer(DriveInvitationPage, {
-          invitations: await toRows(backend, orgId, page),
+          invitations: await toRows(backend, ctx.rest, orgId, page),
           nextCursor:
             rows.length > INVITATION_PAGE && last !== undefined
               ? encodeCursor({ createdAt: last.createdAt, id: last.invitationId })
@@ -273,7 +284,7 @@ export const createDriveInvitationsRoutes = (
         await move();
       }
       return withBackend(deps, c.env, async (backend) =>
-        answer(InvitationRow, await oneRow(backend, orgId, ctx.caller, ref)),
+        answer(InvitationRow, await oneRow(backend, ctx.rest, orgId, ctx.caller, ref)),
       );
     }),
   );
@@ -308,7 +319,7 @@ export const createDriveInvitationsRoutes = (
       );
       if (bumped.length !== 1) return orgFail('conflict');
       return withBackend(deps, c.env, async (backend) =>
-        answer(InvitationRow, await oneRow(backend, orgId, ctx.caller, ref)),
+        answer(InvitationRow, await oneRow(backend, ctx.rest, orgId, ctx.caller, ref)),
       );
     }),
   );
@@ -336,7 +347,7 @@ export const createDriveInvitationsRoutes = (
       );
       if (moved.length !== 1) return orgFail('conflict');
       return withBackend(deps, c.env, async (backend) =>
-        answer(InvitationRow, await oneRow(backend, orgId, ctx.caller, ref)),
+        answer(InvitationRow, await oneRow(backend, ctx.rest, orgId, ctx.caller, ref)),
       );
     }),
   );

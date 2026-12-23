@@ -426,3 +426,71 @@ describe('drive invitation names never reach a log line or an error report (AT-M
     expectNoPii(planted.all, [res.text, h.lines, h.reports]);
   });
 });
+
+// Ruling W2-5: the drive list and the row every action answers say when a candidate withdrew. The status is not changed.
+describe('drive invitations: a withdrawal (W2-5)', () => {
+  const AT = '2026-10-18T09:30:00+00:00';
+  const request = (invitationId: string, patch: Record<string, unknown> = {}) => ({
+    id: `request-${invitationId}`,
+    org_id: ORG,
+    workspace_id: 'mine',
+    invitation_id: invitationId,
+    stage: 'lobby',
+    status: 'recorded',
+    requested_at: AT,
+    ...patch,
+  });
+  const seeded = async (statuses: readonly string[]) => {
+    const h = await driveHarness();
+    const [, slotB] = h.seedDrive();
+    const ids = statuses.map((status) => String(seedInvitations(h, 1, { status })[0]));
+    h.db.tables.withdrawal_requests = [];
+    // RLS: the staff of the request's workspace only.
+    h.db.hooks.withdrawal_requests = { visible: (row) => row.workspace_id === 'mine' };
+    const rows = async () => {
+      const page = DriveInvitationPage.parse((await h.call('GET', listPath())).json);
+      const byId = new Map(page.invitations.map((r) => [r.invitationId, r]));
+      return ids.map((id) => [byId.get(id)?.status, byId.get(id)?.withdrawnAt]);
+    };
+    return { h, ids, rows, slotB };
+  };
+
+  it('names the time beside withdrawn, a held test, expired and revoked, and leaves the status', async () => {
+    const { h, ids, rows } = await seeded(['withdrawn', 'started', 'expired', 'revoked', 'sent']);
+    h.db.tables.withdrawal_requests = ids.slice(0, 4).map((id) => request(id));
+    expect(await rows()).toEqual([
+      ['withdrawn', AT],
+      ['started', AT],
+      ['expired', AT],
+      ['revoked', AT],
+      ['sent', null],
+    ]);
+    for (const c of h.db.calls.filter((call) => call.table === 'withdrawal_requests')) {
+      expect(c.query).toMatchObject({ select: 'invitation_id,requested_at', org_id: `eq.${ORG}` });
+    }
+  });
+
+  it('never shows a request of another org or of a workspace the caller is not staff of', async () => {
+    const { h, ids, rows } = await seeded(['sent', 'sent']);
+    h.db.tables.withdrawal_requests = [
+      request(String(ids[0]), { org_id: 'a1000000-0000-4000-8000-0000000000ff' }),
+      request(String(ids[1]), { workspace_id: 'other' }),
+    ];
+    expect(await rows()).toEqual([
+      ['sent', null],
+      ['sent', null],
+    ]);
+  });
+
+  it.each(['move', 'resend', 'revoke'])('the row %s answers carries it', async (action) => {
+    const { h, ids, slotB } = await seeded(['sent']);
+    h.db.tables.withdrawal_requests = [request(String(ids[0]))];
+    const res = await h.call(
+      'POST',
+      actionPath(String(ids[0]), action),
+      action === 'move' ? { toSlotId: slotB } : undefined,
+    );
+    expect(res.status).toBe(200);
+    expect(InvitationRow.parse(res.json).withdrawnAt).toBe(AT);
+  });
+});

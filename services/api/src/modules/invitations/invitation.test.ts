@@ -16,6 +16,7 @@ import {
   T_DRAFT,
   TOKEN,
   V1,
+  WS,
   callerFor,
   invitationsApp,
   rowsOf,
@@ -255,7 +256,14 @@ describe('GET …/invitations and revoke', () => {
       ['Candidate 2', 'blocked_age'],
     ]);
     for (const i of list)
-      expect(Object.keys(i).sort()).toEqual(['createdAt', 'expiresAt', 'id', 'label', 'status']);
+      expect(Object.keys(i).sort()).toEqual([
+        'createdAt',
+        'expiresAt',
+        'id',
+        'label',
+        'status',
+        'withdrawnAt',
+      ]);
   });
 
   it('serves exactly MAX_LIST_ROWS invitations and fails closed past it (DB review r3 m-3)', async () => {
@@ -356,5 +364,92 @@ describe('GET …/invitations and revoke', () => {
     const revoke = await call('POST', `${path()}/c8000000-0000-4000-8000-${hex(1)}/revoke`);
     expect(revoke.status).toBe(404);
     expect(rows.find((r) => r.id === `c8000000-0000-4000-8000-${hex(1)}`)?.status).toBe('sent');
+  });
+});
+
+// Ruling W2-5: the list says when a candidate withdrew, whatever the invitation's status says. The status is not changed.
+describe('GET …/invitations: a withdrawal (W2-5)', () => {
+  const AT = '2026-10-18T09:30:00+00:00';
+  const WS_2 = 'b1000000-0000-4000-8000-000000000002';
+
+  /** Four invitations in the four statuses a withdrawal can sit beside, and a fifth that nobody withdrew from. */
+  const seeded = async () => {
+    const app = invitationsApp('rec');
+    await app.call('POST', path(), invite());
+    const rows = app.db.tables.invitations ?? [];
+    const first = rows[0];
+    if (first === undefined) throw new Error('fixture: no invitation');
+    const ids = ['withdrawn', 'started', 'expired', 'revoked', 'sent'].map((status, i) => {
+      const id = `c7000000-0000-4000-8000-00000000000${String(i + 1)}`;
+      rows.push({ ...first, id, status, candidate_label: `Candidate ${String(i + 2)}` });
+      return id;
+    });
+    const request = (invitationId: string, patch: Record<string, unknown> = {}) => ({
+      id: `request-${invitationId}`,
+      org_id: ORG,
+      workspace_id: WS,
+      invitation_id: invitationId,
+      session_id: null,
+      stage: 'lobby',
+      status: 'recorded',
+      requested_at: AT,
+      ...patch,
+    });
+    app.db.tables.withdrawal_requests = ids.slice(0, 4).map((id) => request(id));
+    // RLS: the staff of the request's workspace only.
+    app.db.hooks.withdrawal_requests = { visible: (row) => row.workspace_id === WS };
+    return { ...app, ids, request };
+  };
+  const listed = async (res: Response) =>
+    InvitationListResponse.parse(await res.json()).invitations.slice(1);
+
+  it('names the time beside withdrawn, a held test, expired and revoked, and leaves the status', async () => {
+    const { call } = await seeded();
+    const list = await listed(await call('GET', path()));
+    expect(list.map((i) => [i.status, i.withdrawnAt])).toEqual([
+      ['withdrawn', AT],
+      ['started', AT],
+      ['expired', AT],
+      ['revoked', AT],
+      ['sent', null],
+    ]);
+    expect(JSON.stringify(list)).not.toMatch(/lobby|recorded|stage|session/);
+  });
+
+  it('is read as the caller, by invitation, in the path org, in chunks, and asks for nothing else', async () => {
+    const { db, call } = await seeded();
+    const rows = db.tables.invitations ?? [];
+    for (let n = 1; n <= 120; n += 1) {
+      rows.push({ ...rows[1], id: `c6000000-0000-4000-8000-${String(n).padStart(12, '0')}` });
+    }
+    await call('GET', path());
+    const asked = db.calls.filter((c) => c.table === 'withdrawal_requests');
+    expect(asked).toHaveLength(3);
+    for (const c of asked) {
+      expect(c.method).toBe('select');
+      expect(c.query).toMatchObject({
+        select: 'invitation_id,requested_at',
+        org_id: `eq.${ORG}`,
+      });
+      expect(String(c.query?.invitation_id).split(',').length).toBeLessThanOrEqual(50);
+    }
+  });
+
+  it('never shows a request of another org or of a workspace the caller is not staff of', async () => {
+    const { db, call, ids, request } = await seeded();
+    db.tables.withdrawal_requests = [
+      request(String(ids[0]), { org_id: ORG_B }),
+      request(String(ids[1]), { workspace_id: WS_2 }),
+    ];
+    const list = await listed(await call('GET', path()));
+    expect(list.map((i) => i.withdrawnAt)).toEqual([null, null, null, null, null]);
+  });
+
+  it('is in the list a revoke answers', async () => {
+    const { call, ids } = await seeded();
+    const res = await call('POST', `${path()}/${String(ids[4])}/revoke`);
+    expect(res.status).toBe(200);
+    const list = await listed(res);
+    expect(list.map((i) => i.withdrawnAt)).toEqual([AT, AT, AT, AT, null]);
   });
 });

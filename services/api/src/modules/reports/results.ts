@@ -35,7 +35,7 @@ import {
   type OrgCaller,
   type Rest,
 } from '../tests/org-context.js';
-import { orgReader, type OrgReader } from './read.js';
+import { orgReader, withdrawalTimes, type OrgReader } from './read.js';
 import {
   AssignedTest,
   InvitationLabel,
@@ -50,8 +50,6 @@ import {
   TestName,
   TestVersionCutoff,
   VoiceSection,
-  Withdrawal,
-  WITHDRAWAL_COLUMNS,
 } from './rows.js';
 
 /** Rows per results page (R5-31: at most 200); one more is asked for to know whether a next page exists. */
@@ -153,13 +151,10 @@ interface Place {
  * shown it), and for a result with no card whether its test has spoken answers, which nothing scores before M5 (W1-1).
  */
 const neutralStates = async (read: OrgReader, places: readonly Place[]) => {
-  const [withdrawals, voice] = await Promise.all([
-    read.rowsIn(
-      Withdrawal,
-      'withdrawal_requests',
-      'invitation_id',
+  const [at, voice] = await Promise.all([
+    withdrawalTimes(
+      read,
       places.map((p) => p.invitationId),
-      { select: WITHDRAWAL_COLUMNS },
     ),
     read.rowsIn(
       VoiceSection,
@@ -169,7 +164,6 @@ const neutralStates = async (read: OrgReader, places: readonly Place[]) => {
       { select: 'test_version_id', format: 'eq.voice' },
     ),
   ]);
-  const at = new Map(withdrawals.map((w) => [w.invitation_id, w.requested_at]));
   const spoken = new Set(voice.map((v) => v.test_version_id));
   return {
     withdrawnAt: (invitationId: string): string | null => at.get(invitationId) ?? null,

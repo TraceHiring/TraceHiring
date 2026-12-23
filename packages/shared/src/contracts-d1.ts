@@ -246,6 +246,8 @@ export const InvitationListResponse = z.strictObject({
       status: InvitationStatus,
       createdAt: time(),
       expiresAt: time(),
+      // M3b W2-5: when the candidate withdrew, for staff; null otherwise. The status is not changed by it.
+      withdrawnAt: time().nullable(),
     }),
   ),
 });

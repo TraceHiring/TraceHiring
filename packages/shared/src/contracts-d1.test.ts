@@ -380,10 +380,23 @@ describe('publish, assignments, invitations', () => {
   it('InvitationListResponse carries no contact field', () => {
     const list = {
       invitations: [
-        { id: id(10), label: 'Candidate 1', status: 'sent', createdAt: T0, expiresAt: T1 },
+        {
+          id: id(10),
+          label: 'Candidate 1',
+          status: 'sent',
+          createdAt: T0,
+          expiresAt: T1,
+          withdrawnAt: null,
+        },
       ],
     };
     expect(InvitationListResponse.parse(list)).toEqual(list);
+    // M3b W2-5: a withdrawal shows whatever the status says, and is never left out.
+    const row = list.invitations[0];
+    expect(ok(InvitationListResponse, { invitations: [{ ...row, withdrawnAt: T0 }] })).toBe(true);
+    expect(ok(InvitationListResponse, { invitations: [{ ...row, withdrawnAt: undefined }] })).toBe(
+      false,
+    );
     // M3b (B-27): one withdrawn candidate must not stop the whole list from parsing.
     const withdrawn = { invitations: [{ ...list.invitations[0], status: 'withdrawn' }] };
     expect(InvitationListResponse.parse(withdrawn)).toEqual(withdrawn);
