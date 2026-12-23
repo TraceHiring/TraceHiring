@@ -1,0 +1,175 @@
+# Milestone M3b review: Candidate experience
+2026-12-24 · Lead: an Opus 5.6 session that wrote none of the M3b code (`trace-milestone-review`, second-opinion mode: the
+local stack belongs to other chats tonight, so database, browser and full-suite gates rest on Linux CI). Five fresh Opus 5.6
+reviewers worked read-only, each with one area: session object, voice and jobs; database; candidate app; api, tokens and
+portal; acceptance tests and recruiter app. The lead ran the probes of both High findings and of three Medium ones again, and
+read the code behind the others that are marked so. Range **`0c1c1572..765288dc`**: 788 files, about +100,500/−5,500. Spec
+`specs/m3b-candidate-experience.md` revision 3; sections 1.9 and 1.10 win.
+
+## Verdict: BLOCK (two High findings, both small to fix)
+- **M3B-REV-1:** a spoken answer that was finished in time is cut when a short outage covers its start and the test or
+  section ends soon after.
+- **M3B-REV-2:** on the on-hold screen and on the status page nobody is told that recordings are still being sent; who
+  closes the page there can lose them.
+
+No rule 1 to 9 is broken in anything that was read, run or attacked. No withdrawal was lost, taken back or shown wrongly in
+any tested order. The FIX round is small: 2 High and 9 Medium findings, none asks for a redesign. Two proofs are also still
+missing (REV-9, REV-10): both need a CI run that somebody starts by hand.
+
+## Gates
+| Gate | Result | Evidence |
+| --- | --- | --- |
+| G1 clean install | PASS | Run here on a fresh copy of `765288dc`, exit 0 |
+| G2, G3, G4, G6 | PASS | CI run 51433080703, job `static`, on exactly `765288dc`. Its log: candidate 2,147, edge 1,331, api 1,348, jobs 1,305 tests, and the other packages |
+| G5 database and RLS | PASS | The same run, job `rls`: 87 files, 6,448 rls and 180 catalog assertions |
+| G7 browser | PASS | The same run, job `e2e-local`, log read: **60 passed, 2 skipped by design** (the bulk test with its own job; the smoke test). It ran; it is not a skipped job |
+| G7, M3a chaos | **NOT RUN on M3b code** | `e2e-m3a-chaos` is "skipped" in every M3b run found. See REV-10 |
+| G8 audit | PASS | Run here: no known vulnerabilities |
+| G9 secrets | PASS | gitleaks here over the range: 432 commits, no leaks. Full history: job `security`, 2,330 commits |
+| G10 skip, only | PASS | Only the environment switches of the browser files; no `.only`, `xit` or `todo` |
+| G11 escape hatches | PASS | 89 to 100 hits; the new ones are fixtures of lint rules and prose |
+| G12 coverage | PASS for lines, rest open | See "Coverage" below |
+| G13 accessibility | PASS with a gap | axe and keyboard green in the same run; the screens it leaves out: REV-8 |
+| G14 upload time | PASS | AT-M3b-01 green in the same run; its own limit is 120 s for each of the three cases |
+
+## Exit gate (build-order.md)
+| Item | Evidence | Would it fail if the product broke? | Status |
+| --- | --- | --- | --- |
+| Voice audio uploaded under 2 minutes after submit at 512 kbit/s | AT-M3b-01, `m3b-voice-gate.spec.ts`: 90 s of speech, sent while recording, after an outage, and with the test submitted at once | Yes: time, line speed, bytes and hashes are checked, and a case that fails is not hidden | Met on the measured path. **REV-1 and REV-2** are the paths it does not measure |
+| No camera or microphone before a consent record | AT-M3b-02, four cases, every way to a device watched, the consent row read before the first call; source guards | By reading yes. Shown in a browser: not yet (REV-9) | Met |
+| Withdrawal only by the explicit action | AT-M3b-04: closed tab, crash, reload, outage in five situations; every withdrawal rule broken in units was caught, but for one that the SQL enforces too | Units yes; browser not yet shown (REV-9) | Met |
+| axe clean on candidate screens | AT-M3b-06, English and Hindi, with a control test | Yes for what it visits | Met, gap REV-8 |
+| Keyboard-only run | AT-M3b-07 | Not yet shown (REV-9) | Met |
+| Extra time: automatic to +25 %, decided within 48 h above | AT-M3b-08, 09, 39: CHECK, guard, api, job and race cases | Yes | Met |
+| Only four clauses deferred, each with a proxy | AT-M3b-14, 17, 18, 20 | Yes | Met; other rows: REV-11 |
+
+All 43 acceptance rows have a test. Partial: 06 (REV-8); 14 (no listening exists before M4); 20 (the inventory against the
+bucket is proved in the browser, not in the unit file the row names); 27 (REV-10).
+
+## Findings
+Owner of every row is the M3b FIX round unless it says otherwise.
+
+### High
+| # | Where | Problem | Proof | Smallest fix |
+| --- | --- | --- | --- | --- |
+| M3B-REV-1 | `workers/edge/src/session-core.ts:2333`, `session-voice.ts` (`start`, `finish`); spec B-19, W1-16, E3 | The edge counts the time a recording may take from the **arrival** of `voice.start`. E3 allows to record while offline. When the start arrives a minute or two late and the test or section ends soon, the allowance is shorter than the answer that was given in time: the manifest is refused, the end of the sound is thrown away, the row says incomplete, and no retake is offered. A typed answer in the same backlog is kept | Real session object, 90 s of speech finished before the end, run again by the lead. Offline 60 s: all 90 s kept. 95 s: 70 kept. 110 s: 55. 119 s: 45. In a section, 125 s offline keeps all 90, because then the outage is credited | Date the start of a live stream with the estimate the code already has (`minLag + t`, never before the last contact). Keep "open" and the save limit on arrival time, so nobody gains time. Amend B-19 and W1-16. The table becomes the regression test |
+| M3B-REV-2 | `apps/candidate/src/steps/SuspendedStep.tsx`, `App.tsx` (cases `suspended`, `status`), `steps/SubmittedStep.tsx:24` | While recordings are still being sent, only the receipt says "Keep this page open" and warns before leaving. The on-hold screen does neither and says "Your answers so far are kept". On the receipt, one press on "Check your status or withdraw" takes both away. The pieces then leave the device only if the same link is opened in the same browser in time | The mounted app with a piece on its way, run again by the lead: hold: no line, no warning; receipt: both; receipt, then status page: neither | The upload line and the leave warning belong in `Flow`, for `submitted`, `suspended` and `status`. Fix CONF-2 with it: the status page can say "No spoken answer" while this page sends it |
+
+### Medium
+| # | Where | Problem | Proof | Smallest fix |
+| --- | --- | --- | --- | --- |
+| M3B-REV-3 | `voice/VoiceItem.tsx:125`, `test/Test.tsx` | The withdrawal dialog does not stop the preparation. The microphone opens by itself behind it, also after "Withdraw" was pressed and is not confirmed yet, and a piece is sent. "Stop and save" is out of reach. The same defect in the skip question was fixed as D7-SPEC-7 | Real app, store and uploader, run again by the lead: 0 microphone calls before, 1 after; then a voice request | No automatic start while the dialog is open or a withdrawal is unconfirmed; a running recording ends at the press |
+| M3B-REV-4 | `voice/VoiceItem.tsx:86-94` | The fix of SPEC-N-2 sees a sleep only where the page's clock stands still during it. Where it goes on, as Windows browsers are said to do, the overdue timer opens the microphone at the wake-up without the lead-in. The fakes move only `Date` | Both clocks moved by 60 s, run again by the lead: recording 0.25 s after the wake-up. The behaviour of Windows itself was not measured | When the timer fires clearly late, show the lead-in first; let the fake move both clocks |
+| M3B-REV-5 | `test/Test.module.css` (`.bar`), spec 4.6 | The bar with the time does not stay in view, although the spec asks for it. On a phone a long answer hides the time; the notices at 10, 5 and 1 minute are for screen readers only, and the answer locks at 00:00. Known to the lead as a Low; it is more | No `sticky` in any style of the app | A sticky bar that reserves its height; the keyboard test then checks what is behind it |
+| M3B-REV-6 | `test/SectionBar.tsx:30` | The time of a section is never announced, only the time of the whole test. With timed sections the answer locks without a word to somebody who uses a screen reader | Section at 00:25, every live region empty; run again by the lead | The same announcements as the whole test's timer |
+| M3B-REV-7 | `workers/jobs/src/integrity/handler.ts:99-180`; `integrity_cards_guard` | W0-24 says that the database refuses a band of a withdrawn candidate. It does so when a result is stored, not when a waiting card is finished later: a withdrawal that lands between the question and the write still gets flags and a finished card | A unit test of the reviewer; the lead read the handler and the three places that take the lock | `private.withdrawn_under_lock` in the card guard for any final state, one pgTAP case and one race |
+| M3B-REV-8 | `e2e/tests/m3b-axe.spec.ts` | axe never visits `resolving`, `unavailable`, `error`, the bar "could not confirm your withdrawal", "leave this question?" and the "part could not be opened" screens, nor the three M2 screens to choose and move a time. The gate says "candidate screens", the summary "every candidate screen" | `flow.ts:38-88` against the visited states | Add the first group; reach the M2 screens or name them with an owner before M8 |
+| M3B-REV-9 | the browser tests | No strict browser test has been shown to fail with its rule broken, and focus style and contrast are caught by nothing else (2,147 unit tests stay green) | Prepared here on three throw-away branches, see "Mutations" | Start the three runs, read them, sharpen what stays green |
+| M3B-REV-10 | `.github/workflows/ci.yml`, `e2e-m3a-chaos` | M3b changed the pause rule, the clocks, the last message and the mirror, but the tests of the M3a exit gate (20 minutes without a network, 30 minutes without Postgres) have not run since | List of all runs of the branch | One run on the fixed commit, before the confirming review |
+| M3B-REV-11 | `docs/milestones/M3b-summary.md` section 5 | Deferred without being allowed or named: NVDA to M8 (the gate lists four clauses, rule 6 adds only the external audit and TalkBack); the real delivery of the extra-time reminder; Safari; help windows as context (M4); spoken tests without a score until M5; "Preview as candidate" (M6) | Summary against `docs/build-order.md` | Add the rows with owner. NVDA needs the founder's word |
+
+### Low
+| # | Where | Problem and fix |
+| --- | --- | --- |
+| M3B-REV-12 | `services/api/src/modules/candidate/service.ts:519` | Rule 9: without the adult check in `sessionGrant` all 464 tests stay green. Other layers still refuse; add the one case |
+| M3B-REV-13 | `packages/shared/src/notice-v2.ts:86` | "An unreadable setting counts as on" is not pinned: a changed comparison survives 21 tests, and the notice would then say too little. Test each signal alone |
+| M3B-REV-14 | `consents_select_reviewer` | An assigned reviewer can read that and when a candidate withdrew, although W2-2 says that RLS prevents it. Rule on it; if W2-2 stands, filter the event and add the denied case |
+| M3B-REV-15 | `private.extra_time_reminders` | Reminders also go out for a cancelled drive and for a link that is over. Ask for both |
+| M3B-REV-16 | `supabase/tests` | No case fails without some constraints: `extra_time_auto`, the 0 to 25 CHECK, the constraints of `withdrawal_requests`, several workspace keys, `session_items_retake_of_fk`, the reminder outbox. A guard checks first in every case read: missing proof, no hole. The first two bullets now, the rest with the coverage list |
+| M3B-REV-17 | `.github/workflows/ci.yml:310` | The migration of staging has no `lock_timeout`, though Wave 0 asked for one. **Before the first staging deploy** |
+| M3B-REV-18 | edge entry routes | Whoever holds a link learns a little more about the state of an invitation than they need, before any code. Accept it in writing or change it; details went to the M3b notes, not here |
+| M3B-REV-19 | summary section 8 | The deploy window costs more than it says: up to 10 minutes until a new code, a grant that blocks a move or a revoke for the length of the test, and nobody can log in to a running test again. Name it |
+| M3B-REV-20 | `Test.tsx:1113`, `voice/uploader.ts` (`keep`) | With a full store the page says that answers are kept on this device while a recording is only in memory; a failed write is not tried again |
+| M3B-REV-21 | `stale.ts`, `App.tsx` | A clock that was more than 5 minutes fast and is set right deletes unsent words and recordings at the next load, and nobody is told |
+| M3B-REV-22 | `App.tsx` | After a crash with storage refused, a reload by hand drops words without a word. Fix with LAST-1 |
+| M3B-REV-23 | texts, both languages | The receipt says "received" above "0 of 2 parts are saved"; the rules send the candidate to the recruiter for deletion and do not name the button; the full-screen nudge may not be read out |
+| M3B-REV-24 | `NoticeSettingsPage.tsx:194`, `RequestsPage.tsx:203` | Recruiter: what is typed while a save runs is lost under "Saved."; a late refusal pulls the reader back to page 1 |
+| M3B-REV-25 | tests of the edge and the browser | Not pinned: the upper bound of the 6 hours; the deletion of the key when the window closes (it is deleted later as well); a session stored by M3a in the new code (tried here, it works). The allow-list test counts every GET as a read; late pieces after a take-over are counted at once |
+| M3B-REV-26 | spec row AT-M3b-01, summary section 3 | Both name the wrong file for the measurement, and the summary cites a run of an older commit: cite 51433080703 or later |
+
+**The Lows that were open before:** LAST-1 to LAST-4, CONF-1, CONF-2 and W3-LOW-1 are Low. CONF-2 belongs to REV-2, LAST-1 to
+REV-22. "The bar with the time" is a Medium (REV-5).
+
+## Mutations
+| Area | Broken | Caught |
+| --- | --- | --- |
+| Session object, voice, withdrawal, jobs | 51 | 48; two survivors are in REV-25, the third is enforced by the SQL as well |
+| Candidate app | 23 | 23 |
+| Api, tokens, portal, notices | 46 | 42; REV-12, REV-13, and one that a second comparison covers. The result of one more was not read |
+| Acceptance tests and recruiter app | 53 | The survivors that matter are REV-9 and REV-13; the others are covered by a second test or a second guard |
+| Browser | 0 of 22 run | See below |
+
+The session object was also driven through 12,000 random orders of recordings, outages, holds, submits, withdrawals and storage
+faults: no second, different final message, no lost withdrawal, no piece left behind.
+
+**Prepared for the browser, not run (REV-9).** `m3b/review-mutations` (`fac99bd5`), `m3b/review-mutations-2` (`f052148c`),
+`m3b/review-mutations-3` (`227899b7`): one broken rule per commit, all from `765288dc`, **never to be merged**. Eight are new:
+practice opens the microphone; the camera opens without the tick; a withdrawal leaves the tracks on (two forms); a device list
+before the code is checked; the sound check leaves the device; sound inside a JSON body; the photo leaves before it is used.
+The others are the lead's patches. The start of a workflow needs an approval that nobody could give at night.
+
+<!-- UNIT-MUTATIONS -->
+
+## Were tests or guards made weaker?
+No. Every test case of the base whose name is gone was looked up: it moved, was renamed by a ruling, or belongs to the
+messages from before M3a, which `8e40530d` refuses on purpose (OPEN-M3a-3). No pgTAP assertion was removed without a
+replacement; fixture dates moved from 2026 to 2030.
+- `candidate-guards.test.ts`: **stricter.** Before, any `lazy(() => import(…))` was allowed; now one file may load code, every
+  part is listed with whether a test needs it, and who may ask for a part is pinned behind the consent. The early import of the
+  voice code became one entry of that list.
+- `security-hygiene.test.ts`: **equal.** The second rule in `_headers` is pinned to one line, a cache time for built files; the
+  security headers still apply to every path.
+
+## Coverage list and M3A-REV-10
+The target of the skill, 90 % of the lines, is met: session authority 99 % of the statements, scoring 99 %, measured at
+`fd0550fa`. Every one of the 256 policies was opened and closed, and every trigger dropped once.
+
+<!-- COVERAGE -->
+
+What is open is missing proof and not a known hole: no role holds DELETE on the six tables of the open trigger events; six of the
+eight rights without a case are plain columns of `drives` behind RLS, one is used by its job, and one (INSERT of `consents.id` for
+`trace_worker`) is not needed and should be revoked. **Owner of the rest of the list: M3b lead, before the M8 review.**
+
+## Conditions that M3a handed over
+| Row | State |
+| --- | --- |
+| M3A-REV-10 coverage | Met; the rest as above |
+| M3A-REV-17 | **Closed**: `e2e-local` runs on every pull request, every milestone push and every dispatch |
+| M3A-REV-18 | **Closed**: the wording no longer says that such changes are lost |
+| M3A-REV-21 closed page | **Built and proved** in units and in Chromium on Linux (`m3a-links.spec.ts`). Still open: the phone (DC-M3b-8) and the final limit, founder, **before any real candidate** |
+| OPEN-M3a-3 | **Closed** `8e40530d` |
+| C-63, Wave 0 commits nobody had reviewed | **Closed**: `a1f8923` and `8c49334` to `072fc40` were read tonight. All right; `703f0e4` leaves REV-15 |
+
+## Product rules
+- **1, 2, 3:** no path from an accommodation, nudge, diary entry, help window, retake, extra time or withdrawal to a score, a band
+  or a rejection; a corrected nudge only takes a signal away. REV-7 is a card after a withdrawal, not a changed one. The recruiter
+  app has no bulk action or export yet.
+- **4, 6, 7:** not touched, nothing of the never-build list was added.
+- **5:** no token, stored session, recording or status answer crosses candidates, also in one tab. REV-18 is about the link itself.
+- **8:** only the start photo and recordings after an acknowledged start leave the device. REV-3 is a recording inside the test
+  that the candidate did not expect.
+- **9:** the block is set by the database and stays; a changed answer is refused. REV-12 is a missing test.
+
+## Not verified, and why
+- Phone, Safari, a device that really sleeps, a real screen reader: the founder and M8.
+- Staging, real Hyperdrive, lock times on real tables, the deploy window.
+- The database reviewer had no server: SQL was read, CI ran it.
+- The Hindi was read by the reviewers and says the same as the English; it needs its native review before M8.
+- "Deleted within 30 days" and the 72 hours to respond are promises of the notice that M7 and M6 have to keep.
+- This is an AI review, not a penetration test. The external VAPT (ABH-75) is still required before paid pilots.
+
+## What the verdict needs to change
+1. REV-1 and REV-2 fixed, test first. Then M4 and M5 may start on PASS WITH CONDITIONS.
+2. In the same FIX round: REV-3 to REV-8 and the rows of REV-11.
+3. Two proofs on the fixed commit: the chaos run (REV-10) and the three mutation runs, read (REV-9).
+4. A Medium that stays open needs a name and an owner before M8. Only REV-8 (the M2 screens) and REV-11 (NVDA) look fit for that.
+
+## For the founder (plain language)
+Not ready to close yet, but close. The most important promises hold: no camera or microphone before consent, nobody under 18 gets
+in, a closed tab never counts as a withdrawal, a withdrawal is never lost, and no candidate sees another one's data. Two faults
+need fixing first, both about spoken answers on a bad connection. If the line drops for a minute or two just as someone starts to
+speak near the end of a section, the end of their answer can be cut off, although they finished in time. And after the test is put
+on hold, the page does not say that recordings are still being sent, so someone may close it too early. Both are small repairs.
+
+**Two things only you can do:** approve the start of four test runs on GitHub (the supervisor's chat is waiting with that question),
+and say whether the test with the NVDA screen reader may move to M8.
