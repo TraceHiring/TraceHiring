@@ -12,7 +12,8 @@ export interface LobbyRecord {
   v: 1;
   /**
    * The three flags of the declaration, once api stored it. Cleared when the SessionDO acknowledged the first start (which
-   * pinned them), at the invitation's expiry and at withdrawal; a start that failed keeps them for the next try.
+   * pinned them), when the invitation is revoked or blocked, and at withdrawal; never because a link expired (W2-9). A start
+   * that failed keeps them for the next try.
    */
   flags: AccommodationFlags | null;
   /** The declaration was made: stays true after `flags` is cleared, so `next` does not go back to the device check (B-43). */

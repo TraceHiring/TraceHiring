@@ -1,6 +1,6 @@
 // M3b B-9, B-10, D1-SEC-6 (specs/m3b-candidate-experience.md E12, AT-M3b-14): the declared flags at the edge after the
 // declaration. No start photo is taken under "no camera", confirmed or still unanswered; a link that expired keeps the
-// flags, because it may be extended; a revoked or blocked invitation lets them go. Through the real app and the real
+// flags (W2-9); a revoked or blocked invitation lets them go. Through the real app and the real
 // object on fakes. Synthetic data only.
 import { OtpVerifyRes } from '@trace/shared/contracts/candidate';
 import { describe, expect, it } from 'vitest';
@@ -70,14 +70,14 @@ const linkRoutes = (code: string) =>
   ] as const;
 
 describe('the flags over the life of a link (D1-SEC-6)', () => {
-  it('a link that expired and was extended: the flags are still answered and the photo refused', async () => {
+  it('a link that was answered as expired and is live again: the flags are still answered and the photo refused', async () => {
     const { h, link } = await declared();
     h.clock.ms += 30_000;
     link.state = 'expired';
     for (const [path, json] of linkRoutes('000000')) await h.request('POST', path, { json });
     expect(record(h)?.flags).toEqual(NO_CAMERA);
 
-    // A longer drive moves the end: api answers the link as before.
+    // Were it live again (a longer drive moves the end of a live invitation), the flags still count.
     link.state = 'otp_verified';
     h.clock.ms += 10 * 60_000;
     const api = h.env.API as unknown as Api;

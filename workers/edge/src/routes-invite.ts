@@ -157,8 +157,9 @@ const resolveAndPeek = async (
 
 /**
  * Every link route resolves through this. A revoked or blocked invitation has no use left for the declared flags, so they
- * go (D1-SEC-6). Not those of an expired one: a longer drive moves its end, and a candidate who said "no camera" must not
- * be asked for one then.
+ * go (D1-SEC-6). Those of an expired one stay, as they do on every route (W2-9). Here that only saves a second rule: a stored
+ * `expired` is final, and a longer drive moves live invitations only. It matters where a lobby step answers `link_expired` by
+ * the clock alone (route-support.ts). M7 deletes the lobby record.
  */
 const lookUp: typeof resolveAndPeek = async (c, deps, token, onFirstInvalid) => {
   const lookup = await resolveAndPeek(c, deps, token, onFirstInvalid);

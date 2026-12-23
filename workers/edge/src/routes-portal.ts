@@ -1,7 +1,7 @@
 // Portal routes (specs/m2-scheduling-invites.md M2-11, R5-19, R5-24, §6.6; ADR-030 amendment 1): GET /v1/portal/slots
-// and POST /v1/portal/reschedule, Bearer `portal` token (1,800 s, minted after an OTP with purpose `manage`), the only
-// routes that accept it (`portalAuth`; every other route asks the verifier for `lobby` or `session`, so a portal token
-// is `token_invalid` there, and a lobby or session token is `token_invalid` here). Each checks the portal nonce and a
+// and POST /v1/portal/reschedule (M2, an OTP with purpose `manage`), and M3b's status and withdraw below. Only these four
+// accept a Bearer `portal` token (1,800 s; `portalAuth`; every other route asks the verifier for `lobby` or `session`, so a portal
+// token is `token_invalid` there, and a lobby or session token is `token_invalid` here). Each checks the portal nonce and a
 // per-invitation InviteOtpDO bucket (`portal_slots`, `portal_reschedule`); the ADR-032 link limiter covers only the
 // three link-token routes and is not called here. api re-verifies the raw portal token. Availability is a boolean,
 // never a count (E25, rule 5): the answers are checked against the strict contract and rebuilt field by field, so
@@ -12,8 +12,8 @@
 //
 // M3b (specs/m3b-candidate-experience.md B-29, §7.1): GET /v1/portal/status takes a `status` or a `manage` login. api's
 // answer is the caller's own facts, rebuilt field by field like the slots (rules 1, 2, 5). While the session object or the
-// lobby record holds a withdrawal that api does not show yet, the answer says withdrawn (rulings W2-1, W2-6). POST /v1/portal/withdraw takes either
-// login and the literal confirmation; `withdrawInvitation` does every stage of §3.6.
+// lobby record holds a withdrawal that api does not show yet, the answer says withdrawn (rulings W2-1, W2-6). POST
+// /v1/portal/withdraw takes either login and the literal confirmation; `withdrawInvitation` does every stage of §3.6.
 import {
   PortalRescheduleReq,
   PortalRescheduleRes,

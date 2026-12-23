@@ -343,7 +343,7 @@ export class OtpCore implements LobbyRecordApi {
   }
 
   /**
-   * One portal request (M2 R5-24): the portal token's nonce must be the current manage login's (a newer one answers
+   * One portal request (M2 R5-24): the portal token's nonce must be the current portal login's (a newer one answers
    * `superseded`, none answers `token_invalid`); then the route's per-minute limit counts it. Lobby nonces never pass, nor
    * does a `status` login where the route needs `manage` (M3b B-29). While a withdrawal stands no time slot is moved.
    */

@@ -1,9 +1,9 @@
 // AT-M2-34, portal part, and AT-M2-21 edge side (specs/m2-scheduling-invites.md M2-11, R5-19, R5-24, §6.6, E10, E11,
 // E25; ADR-030 amendment 1): GET /v1/portal/slots and POST /v1/portal/reschedule take a Bearer `portal` token (minted
-// after an OTP with purpose `manage`, 1,800 s) and are the only routes that accept it; a lobby or session token is
-// refused on them. Each counts against a per-invitation InviteOtpDO bucket (`portal_slots`, `portal_reschedule`); the
-// ADR-032 link limiter is not involved. Availability is a boolean only: the edge answers exactly the contract's fields
-// and an api answer with a count is refused (rule 5). api refusals reach the client with the contract's status.
+// after an OTP with purpose `manage`, 1,800 s); besides M3b's status and withdraw (portal-status.test.ts,
+// portal-withdraw.test.ts) no route accepts it, and a lobby or session token is refused on them. Each counts against
+// a per-invitation InviteOtpDO bucket (`portal_slots`, `portal_reschedule`); the ADR-032 link limiter is not
+// involved. Availability is a boolean only: the edge answers exactly the contract's fields and an api answer with a count is refused (rule 5). api refusals reach the client with the contract's status.
 // AT-M2-20 edge part: after a rotation the old link is 404 `invalid_link` (the spec's "not_found", decision d).
 import { PortalRescheduleRes, PortalSlotsRes } from '@trace/shared/contracts/candidate';
 import { describe, expect, it } from 'vitest';
@@ -135,8 +135,8 @@ describe('POST /v1/portal/reschedule (R5-24, M2-11, E10, E11)', () => {
   });
 });
 
-describe('the portal token is accepted on exactly the two portal routes (R5-19, R5-24, ADR-030 amendment 1)', () => {
-  it('a lobby token and a session token are refused on both portal routes (401 token_invalid)', async () => {
+describe('the portal token is accepted on the portal routes only (R5-19, R5-24, ADR-030 amendment 1)', () => {
+  it('a lobby token and a session token are refused on both M2 portal routes (401 token_invalid)', async () => {
     const h = await sessionHarness();
     const lobby = await h.login();
     h.clock.ms += 30_000; // the resend wait before the next login

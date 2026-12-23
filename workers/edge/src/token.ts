@@ -22,7 +22,7 @@ export const PORTAL_TTL_CAP_SECONDS = 1800;
 /** Allowed clock skew on `iat` (§4.3). */
 export const IAT_SKEW_SECONDS = 60;
 
-/** `portal` is accepted only on the two portal routes (R5-24), which are the only callers that ask for it. */
+/** `portal` is accepted only on the portal routes (R5-24, M3b B-29), which are the only callers that ask for it. */
 export type TokenTyp = 'lobby' | 'session' | 'portal';
 
 const CAP_SECONDS: Record<TokenTyp, number> = {
