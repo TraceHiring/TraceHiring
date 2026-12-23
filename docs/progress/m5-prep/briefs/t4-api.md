@@ -20,7 +20,7 @@ People can write and approve rubrics, add typing passages and voice questions wi
 - **From T1:** `rubricProblems` for the check on save. **Database:** migration M5-b (`results_page` with `partial`, `quality_percentiles`, `rubric_versions.status`).
 
 ## Rulings that apply to you
-M5-2, M5-11, M5-18 · B-7 (typing needs `b2`; follow-ups are left out below v4) · A5-1, A5-3 (text for voice tests), A5-8 (the old default rubric cannot be chosen), A5-9, A5-11, A5-13, A5-21, A5-22, A5-28 · F-M5-2, F-M5-5, F-M5-9 defaults · RC-4, RC-5 of `rechecks.md`.
+M5-2, M5-11, M5-18 · B-7 (typing needs `b2`; follow-ups are left out below v4) · A5-1, A5-3 (text for voice tests), A5-8 (the old default rubric cannot be chosen), A5-9, A5-11, A5-13, A5-21, A5-22, A5-28, A5-29 (`not_scored` stays for old voice tests), A5-30 (language per item) · F-M5-2, F-M5-5, F-M5-9 defaults · RC-4, RC-5, RC-23 of `rechecks.md`.
 
 ## Acceptance tests
 AT-M5-15 (`ai-drafts/*.test.ts`), 18 (api and recruiter tests), the card texts of 25. The M1 publish and import suites stay green.

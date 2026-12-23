@@ -22,7 +22,7 @@ The chain `scoring_fast` → `transcribe` → `grade` → `scoring_final` on its
 - `quality/fake-db.test-helpers.ts` is imported by M4's tests: keep its exports.
 
 ## Rulings that apply to you
-M5-1 to M5-5, M5-7 to M5-12, M5-16, M5-19, M5-22 · B-1, B-2, B-4 · A5-2 (old voice tests stay pending), A5-6 (retakes), A5-15 (budget), A5-16 (fixed share per invocation), A5-17 to A5-20, A5-24, A5-25.
+M5-1 to M5-5, M5-7 to M5-12, M5-16, M5-19, M5-22 · B-1, B-2, B-4 · A5-2 (old voice tests stay pending), A5-6 (retakes), A5-15 (budget), A5-16 (fixed share per invocation), A5-17 to A5-20, A5-24, A5-25 · RC-22, RC-24 of `rechecks.md` (which voice attempt counts).
 
 ## Acceptance tests
 AT-M5-01 (`quality/round-trips.test.ts`), 02 (`transcribe/*.test.ts`), 05 (refusals), 07 (`grading/injection.test.ts`), 13 (`grading/handler.test.ts`, `db-test/scoring.db.test.ts`), 14 (`grading/errors.test.ts`), 16 (`quality/voice-selection.test.ts`), 21 (`grading/probe-check.test.ts`), 23 (`transcribe/vendor-jobs.test.ts`), 24, 25 (`grading/limits.test.ts`).
