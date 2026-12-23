@@ -514,6 +514,74 @@ describe('after the pause', () => {
     expect(receipts).toEqual([RECEIPT]);
   });
 
+  // A device that was started with a wrong clock and then gets the time from the network: no time has passed.
+  describe('the clock of the device changes during the test', () => {
+    const setClock = (ms: number) => {
+      edge.device.aheadMs += ms;
+      vi.setSystemTime(Date.now() + ms);
+    };
+    const runs = () => {
+      expect(edge.state()).toBe('in_progress');
+      expect(receipts).toEqual([]);
+      expect(status()).not.toBe(testCopy['test.timeUp'].en);
+    };
+
+    it('an hour forward: nothing is submitted, the timer is the server’s, and the test ends when it is over', async () => {
+      await start();
+      await tick(MIN);
+      setClock(60 * MIN);
+      await tick(10 * SEC);
+      runs();
+      expect(clock()).toMatch(/^28:/);
+      await choose('a');
+      await tick(28 * MIN);
+      runs();
+      expect(edge.choices.get(1)).toBe('a');
+      await tick(MIN);
+      expect(receipts).toEqual([RECEIPT]);
+    });
+
+    it('an hour forward while an answer is on its way: the same', async () => {
+      await start();
+      await tick(MIN);
+      const { events } = edge.api;
+      edge.api.events = async (token, batch) => {
+        await new Promise((r) => setTimeout(r, 2 * SEC));
+        const res = await events(token, batch);
+        await new Promise((r) => setTimeout(r, 2 * SEC));
+        return res;
+      };
+      await choose('a');
+      await tick(4 * SEC); // the batch left and is not answered yet
+      expect(edge.choices.get(1)).toBe('a');
+      setClock(60 * MIN);
+      await tick(20 * SEC);
+      runs();
+      expect(clock()).toMatch(/^28:/);
+    });
+
+    it('an hour forward while offline: nothing is submitted when the connection is back', async () => {
+      await start();
+      await tick(MIN);
+      edge.net.up = false;
+      setClock(60 * MIN);
+      await tick(30 * SEC);
+      edge.net.up = true;
+      await tick(20 * SEC);
+      runs();
+      expect((radios()[0] as HTMLInputElement).disabled).toBe(false);
+    });
+
+    it('an hour back: the timer is the server’s again with its next answer', async () => {
+      await start();
+      await tick(MIN);
+      setClock(-60 * MIN);
+      await tick(20 * SEC);
+      runs();
+      expect(clock()).toMatch(/^28:/);
+    });
+  });
+
   it('answers lost on the way back (E9, E28): nothing is applied twice', async () => {
     await start();
     await toWritten();

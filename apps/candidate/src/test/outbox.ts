@@ -200,6 +200,8 @@ export interface Outbox {
   handOver(): Promise<Held[]>;
   /** Sends now; true once everything queued before the call is acknowledged, false if offline or ended. */
   flush(): Promise<boolean>;
+  /** `flush` with something to send in every case: true only when the edge has just answered, and told its time (`ack`). */
+  askTime(): Promise<boolean>;
   ackedSeq(): number;
   /**
    * The highest seq an item GET has to wait for (R5-45, R5-66 f): that of the newest queued event, else the acknowledged
@@ -740,6 +742,10 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
       if (!stopped || seq <= acked || seq > acked + queue.length) return;
       queue = queue.filter((e) => e.event.seq > seq);
       acked = seq;
+    },
+    askTime() {
+      if (!stopped && !closing) heartbeat();
+      return this.flush();
     },
     flush() {
       if (stopped || closing) return Promise.resolve(false);

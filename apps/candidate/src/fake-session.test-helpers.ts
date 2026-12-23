@@ -61,7 +61,9 @@ export const createFakeSession = ({
   durationMs = 30 * 60_000,
   sections,
 }: FakeSessionOptions = {}) => {
-  const now = () => Date.now();
+  /** How far the device's clock (Date.now) is ahead of this server's. */
+  const device = { aheadMs: 0 };
+  const now = () => Date.now() - device.aheadMs;
   const startedAt = now();
   const streams = new Map<string, Stream>();
   const texts = new Map<number, string>();
@@ -403,6 +405,7 @@ export const createFakeSession = ({
   return {
     api,
     net,
+    device,
     calls,
     texts,
     choices,

@@ -718,7 +718,7 @@ export function Test({
     if (res.code === 'suspended') void startRecovery(null);
     // SR-3: an item is 410 once the deadline passed, while the session may still run (the grace is for saves). An
     // attach now would open a new stream and supersede this one; submitting ends the session and returns the receipt.
-    else if (res.code === 'closed') void submit(true);
+    else if (res.code === 'closed') void submit('closed');
     else if (res.code === 'superseded' || res.code === 'withdrawn') onEnd(res.code);
     else if (res.code === 'token_invalid' || res.code === 'token_expired') onEnd('invalid');
     // R5-20: the section closed (or the position was passed): move on, never retry this GET.
@@ -813,10 +813,11 @@ export function Test({
     if (res !== null && haltRef.current === null) testMovedOn(res, position);
   };
 
-  const submit = async (automatic: boolean) => {
+  /** `clock`: this page's timer is at zero. `closed`: the edge said that the time is over. */
+  const submit = async (why: 'confirmed' | 'clock' | 'closed') => {
     if (submitting.current !== null || done.current || halted()) return;
     if (outboxRef.current === null) return; // no stream yet: the caller runs again once it is (SR-2)
-    let auto = automatic;
+    let auto = why !== 'confirmed';
     submitting.current = auto ? 'auto' : 'manual';
     submitRun.current += 1;
     const run = submitRun.current;
@@ -839,7 +840,7 @@ export function Test({
       setPhase('timeup');
     };
     confirmed.current = false;
-    if (!automatic) {
+    if (!auto) {
       unsaved.current = 0;
       clearLost(sessionToken);
       setNotRestored(false);
@@ -856,14 +857,14 @@ export function Test({
         submitting.current = null;
         return;
       }
-      const flushed = await outbox.flush();
+      const flushed = await (auto ? outbox.askTime() : outbox.flush());
       if (isOver()) return;
       if (flushed) {
+        // Only the edge's clock ends a test: this device's may have been set right, or wrong, while the page was open. That
+        // answer brought the time that is left. A submit the candidate confirmed goes on, unless edits were lost since.
+        if (timeIsLeft() && (why === 'clock' || unsaved.current > 0)) return backToWork();
         // W2-18: edits were lost since the candidate confirmed, perhaps in the batch this flush just sent (FX-8).
-        if (!auto && unsaved.current > 0) {
-          if (timeIsLeft()) return backToWork();
-          goOnByItself();
-        }
+        if (!auto && unsaved.current > 0) goOnByItself();
         signalsRef.current?.markSubmitting();
         const res = await api.submit(sessionToken, {
           streamId: outbox.streamId,
@@ -902,8 +903,8 @@ export function Test({
   // before its parent's, so the timer must not submit directly). A new stream (after a transition) runs it again; so
   // does a submit the candidate confirmed before recovery interrupted it.
   const goOnSubmitting = useEffectEvent(() => {
-    if (timeUp) void submit(true);
-    else if (confirmed.current) void submit(false);
+    if (timeUp) void submit('clock');
+    else if (confirmed.current) void submit('confirmed');
   });
   useEffect(() => {
     goOnSubmitting();
@@ -1228,7 +1229,7 @@ export function Test({
               <button
                 type="button"
                 className={ui.button}
-                onClick={() => void submit(false)}
+                onClick={() => void submit('confirmed')}
                 disabled={halt !== null}
               >
                 {t('test.confirm')}
