@@ -192,9 +192,9 @@ it('the prompt is answered when the section’s time is over: nothing begins, an
   await screen.open(only({ sections: [voiceSection({ position: 1, deadlineAt }), later] }));
   await screen.tick(6 * SEC); // the time to prepare is over: it asks by itself
   expect(mic.getUserMedia).toHaveBeenCalledTimes(1);
-  await screen.tick(4 * SEC + 100); // before the page closes the section
+  await screen.tick(4 * SEC + 20); // before the page closes the section
   mic.allow();
-  await screen.tick(100);
+  for (let k = 0; k < 4; k += 1) await screen.tick(20); // each lets the page draw what the one before changed
   expect(mic.getUserMedia).toHaveBeenCalledTimes(1);
   expect(micIsOff()).toBe(true);
   expect(kinds()).toEqual([]);
