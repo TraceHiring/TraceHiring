@@ -167,6 +167,9 @@ function IntegrityReady({ card }: { card: ReadyIntegrity }) {
   );
 }
 
+/** A test with spoken answers (M3b W2-11, W2-14): signals are shown only after an Answer Quality result (rule 6). */
+const NO_RESULT_TEXT = 'Not shown: there is no Answer Quality result';
+
 export function IntegrityCardView({ snapshot }: { snapshot: PollSnapshot<IntegrityCard> }) {
   const { state } = snapshot;
   const card = state.kind === 'value' ? state.value : null;
@@ -181,6 +184,8 @@ export function IntegrityCardView({ snapshot }: { snapshot: PollSnapshot<Integri
           </p>
           <p>Integrity signals for candidates below the cutoff are not used in any decision</p>
         </>
+      ) : card?.state === 'not_ready' ? (
+        <p role="status">{NO_RESULT_TEXT}</p>
       ) : (
         <Waiting snapshot={snapshot} pendingText={card === null ? '' : 'Pending'} />
       )}

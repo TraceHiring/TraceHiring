@@ -1,8 +1,10 @@
 // GET /v1/orgs/:orgId/reports/:reportId/integrity -> IntegrityCard (spec §6.2 "Three report payloads, three modules",
 // L-19, rule 1; §6.3 rule 6). Reads `reports`, `integrity_cards`, `integrity_timeline_entries` and only the boolean
 // `quality_cards.meets_cutoff`, every read as the caller (RLS decides) and filtered by the path org. No score is
-// selected, compared or returned. Below the cutoff it reads no integrity row at all. A report the caller cannot see is
-// 404. This module imports no neutral or quality module: it gets the structural row source from the lead's mount.
+// selected, compared or returned. Below the cutoff it reads no integrity row at all. With no quality card, a test with
+// spoken answers is `not_ready` and not `pending`: nothing scores speech before M5, and M5 keeps the state for test
+// versions published before it (M3b W2-11, W2-14; this module's own read of `sessions` and of `sections.format`). A
+// report the caller cannot see is 404. This module imports no neutral or quality module: it gets the structural row source from the lead's mount.
 import {
   IntegrityCard,
   IntegrityCardRow,
@@ -31,6 +33,8 @@ const ReportRow = z.strictObject({
   session_id: z.uuid(),
   integrity_card_id: z.uuid().nullable(),
 });
+const SessionRow = z.strictObject({ test_version_id: z.uuid() });
+const VoiceSection = z.strictObject({ format: z.literal('voice') });
 const CutoffRow = z.strictObject({ meets_cutoff: z.boolean() });
 
 const CARD_COLUMNS = Object.keys(IntegrityCardRow.shape).join(',');
@@ -60,6 +64,24 @@ export const loadIntegrityCard = async (
   const read = (table: string, query: Record<string, string>) =>
     source.select(request, env, table, { ...query, org_id: `eq.${orgId}` });
 
+  const hasSpokenAnswers = async (sessionId: string): Promise<boolean> => {
+    const session = atMostOne(
+      SessionRow,
+      await read('sessions', { select: 'test_version_id', id: `eq.${sessionId}` }),
+    );
+    if (session === null) return false;
+    const voice = atMostOne(
+      VoiceSection,
+      await read('sections', {
+        select: 'format',
+        test_version_id: `eq.${session.test_version_id}`,
+        format: 'eq.voice',
+        limit: '1',
+      }),
+    );
+    return voice !== null;
+  };
+
   const report = atMostOne(
     ReportRow,
     await read('reports', { select: 'id,session_id,integrity_card_id', id: `eq.${reportId}` }),
@@ -70,6 +92,9 @@ export const loadIntegrityCard = async (
     CutoffRow,
     await read('quality_cards', { select: 'meets_cutoff', session_id: `eq.${report.session_id}` }),
   );
+  if (cutoff === null && (await hasSpokenAnswers(report.session_id))) {
+    return { state: 'not_ready', reason: 'voice_answers' };
+  }
   const meetsCutoff = cutoff === null ? null : cutoff.meets_cutoff;
   // Below the cutoff, without a quality card, or before the card is attached: no integrity row is read (rule 6).
   if (meetsCutoff !== true || report.integrity_card_id === null) {

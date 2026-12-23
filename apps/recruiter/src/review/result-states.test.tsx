@@ -40,6 +40,7 @@ const ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')
 const AT = '2026-10-19T09:30:00.000Z';
 const WITHDRAWN = 'Withdrawn by the candidate, 19 Oct 2026, 15:00 IST';
 const NOT_SCORED = 'Not scored: this test has spoken answers';
+const NOT_READY = 'Not shown: there is no Answer Quality result';
 const INTEGRITY_WORDS = /integrity|flag|signal|\bband\b|strong concern|review suggested|\bclear\b/i;
 
 type Row = ResultsListResponse['rows'][number];
@@ -272,6 +273,23 @@ describe('the report', () => {
     expect(quality?.textContent).not.toMatch(INTEGRITY_WORDS);
     await page.later();
     expect(page.urls.filter((u) => u.endsWith('/quality'))).toHaveLength(1);
+    page.close();
+  });
+
+  // M3b W2-11, W2-14: no Answer Quality result, so no integrity value (rule 6) and no wait for one.
+  it('spoken answers: the integrity card says why, shows nothing else and is not asked for again', async () => {
+    const page = await open({
+      meta: () => json(META),
+      quality: () => json({ state: 'not_scored', reason: 'voice_answers' }),
+      integrity: () => json({ state: 'not_ready', reason: 'voice_answers' }),
+    });
+    const card = page.container.querySelector('[data-region="integrity-card"]');
+    expect(card?.textContent).toBe(`Integrity Signals${NOT_READY}`);
+    expect(card?.querySelector('[role="status"]')?.textContent).toBe(NOT_READY);
+    expect(page.container.querySelector('[data-region="integrity-evidence"]')).toBeNull();
+    expect(page.container.textContent).not.toMatch(/Pending|Scoring\.\.\.|\byet\b/);
+    await page.later();
+    expect(page.urls.filter((u) => u.endsWith('/integrity'))).toHaveLength(1);
     page.close();
   });
 

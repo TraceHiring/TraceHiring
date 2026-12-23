@@ -178,6 +178,14 @@ describe('rule 1: no payload blends the two results (AT-D3)', () => {
       expect(keys.filter((k) => QUALITY_VALUE.has(k))).toEqual([]);
       expect(JSON.stringify(body)).not.toMatch(/integrity_|band|flag|signal|strong_concern/i);
     }
+    // The integrity card of the same result: its own read, no quality value and no integrity row.
+    const integrity = await createReportIntegrityRoutes(source).request(
+      `http://api.test/v1/orgs/${ORG}/reports/${reportId(3)}/integrity`,
+      {},
+      ENV,
+    );
+    expect(await integrity.json()).toEqual({ state: 'not_ready', reason: 'voice_answers' });
+    expect(seen.filter((s) => s.table.startsWith('integrity'))).toEqual([]);
     // The lists say "withheld" (W2-10); the card route is not changed by a withdrawal.
     expect(JSON.stringify(bodies.slice(0, 2)).match(/"state":"withheld"/g)).toHaveLength(2);
     expect(bodies[3]).toEqual({ state: 'not_scored', reason: 'voice_answers' });

@@ -108,8 +108,28 @@ export const qualityRow = (meets: boolean, patch: Row = {}): Row => ({
   ...patch,
 });
 
+export const TV = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+
+export const sessionRow = (patch: Row = {}): Row => ({
+  id: SESSION,
+  org_id: ORG,
+  test_version_id: TV,
+  ...patch,
+});
+
+export const sectionRow = (format: string, patch: Row = {}): Row => ({
+  id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+  org_id: ORG,
+  test_version_id: TV,
+  name: 'Part A',
+  format,
+  ...patch,
+});
+
 export interface Tables {
   reports?: Row[];
+  sessions?: Row[];
+  sections?: Row[];
   quality_cards?: Row[];
   integrity_cards?: Row[];
   integrity_timeline_entries?: Row[];
@@ -167,7 +187,7 @@ export const runSelect = (rows: readonly Row[], query: Readonly<Record<string, s
   );
 };
 
-/** The RLS view an org user has of the four tables (§3.2): integrity rows only while the card is `reviewed`. */
+/** The RLS view an org user has of these tables (§3.2): integrity rows only while the card is `reviewed`. */
 const visible = (tables: Tables, table: string, row: Row): boolean => {
   if (row.org_id !== ORG && row.org_id !== ORG_B) return false;
   if (table === 'integrity_cards') return row.review_state === 'reviewed';

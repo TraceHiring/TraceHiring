@@ -368,6 +368,9 @@ const entryShapeOk = (e: {
 
 export const IntegrityCard = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('pending') }),
+  // M3b W2-11: a test with spoken answers has no Answer Quality result, and rule 6 shows integrity only after one. M5
+  // keeps the state for test versions published before it (W2-14).
+  z.strictObject({ state: z.literal('not_ready'), reason: z.literal('voice_answers') }),
   z.strictObject({ state: z.literal('not_used_below_cutoff') }),
   z.strictObject({
     state: z.literal('ready'),

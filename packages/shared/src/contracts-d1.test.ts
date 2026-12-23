@@ -715,7 +715,18 @@ describe('QualityCard and IntegrityCard (rule 1, rule 6)', () => {
     expect(ok(QualityCard, { ...notScored, score: 0 })).toBe(false);
     expect(ok(IntegrityCard, notScored)).toBe(false);
   });
-  it('IntegrityCard: pending | ready | not_used_below_cutoff, and nothing else', () => {
+  // M3b W2-11: a test with spoken answers has no Answer Quality result, and rule 6 shows integrity only after one.
+  it('IntegrityCard: not_ready names its one reason and carries no value', () => {
+    const notReady = { state: 'not_ready', reason: 'voice_answers' };
+    expect(IntegrityCard.parse(notReady)).toEqual(notReady);
+    expect(ok(IntegrityCard, { state: 'not_ready' })).toBe(false);
+    expect(ok(IntegrityCard, { ...notReady, reason: 'other' })).toBe(false);
+    for (const extra of [{ band: 'clear' }, { flags: [] }, { score: 0 }, { photoMissing: true }]) {
+      expect(ok(IntegrityCard, { ...notReady, ...extra }), JSON.stringify(extra)).toBe(false);
+    }
+    expect(ok(QualityCard, notReady)).toBe(false);
+  });
+  it('IntegrityCard: pending | not_ready | ready | not_used_below_cutoff, and nothing else', () => {
     expect(IntegrityCard.parse({ state: 'pending' })).toEqual({ state: 'pending' });
     expect(IntegrityCard.parse({ state: 'not_used_below_cutoff' })).toEqual({
       state: 'not_used_below_cutoff',

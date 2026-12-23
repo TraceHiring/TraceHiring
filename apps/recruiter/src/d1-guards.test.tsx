@@ -474,6 +474,7 @@ async function screens(): Promise<Record<string, string>> {
     'report-not-scored': await reportHtml({
       ...allReady,
       quality: () => json({ state: 'not_scored', reason: 'voice_answers' }),
+      integrity: () => json({ state: 'not_ready', reason: 'voice_answers' }),
     }),
     'report-below-cutoff': await reportHtml({
       ...allReady,
