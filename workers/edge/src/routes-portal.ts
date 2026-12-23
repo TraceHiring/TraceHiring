@@ -11,8 +11,8 @@
 // A failed peek fails closed (503).
 //
 // M3b (specs/m3b-candidate-experience.md B-29, §7.1): GET /v1/portal/status takes a `status` or a `manage` login. api's
-// answer is the caller's own facts, rebuilt field by field like the slots (rules 1, 2, 5). While the lobby record holds a
-// withdrawal that api does not show yet, the answer says withdrawn (ruling W2-1). POST /v1/portal/withdraw takes either
+// answer is the caller's own facts, rebuilt field by field like the slots (rules 1, 2, 5). While the session object or the
+// lobby record holds a withdrawal that api does not show yet, the answer says withdrawn (rulings W2-1, W2-6). POST /v1/portal/withdraw takes either
 // login and the literal confirmation; `withdrawInvitation` does every stage of §3.6.
 import {
   PortalRescheduleReq,
@@ -31,16 +31,31 @@ import {
   type EdgeEnv,
 } from './http.js';
 import { withdrawInvitation } from './lobby-withdraw.js';
-import { otpCall, otpFor, portalAuth, rpc, sessionLive, type RouteDeps } from './route-support.js';
+import {
+  otpCall,
+  otpFor,
+  portalAuth,
+  rpc,
+  sessionFor,
+  sessionLive,
+  type RouteDeps,
+} from './route-support.js';
 
-/** The withdrawal the lobby record holds, in the status page's shape, or null (W2-1). */
+/**
+ * The withdrawal this Worker's objects hold, in the status page's shape, or null. One the session object holds comes first,
+ * with its own time (W2-6); then the lobby record's (W2-1), unless it still waits while a test runs: that one may be answered
+ * `conflict`. The session is asked last, so what it says is not older than the record.
+ */
 const heldWithdrawal = async (c: EdgeContext, invitationId: string) => {
   const { withdrawal } = await otpCall(() => otpFor(c, invitationId).lobbyRecord());
-  if (withdrawal === null) return null;
-  return { status: 'recorded' as const, requestedAt: new Date(withdrawal.at).toISOString() };
+  const session = await otpCall(() => sessionFor(c, invitationId).withdrawal());
+  const status = 'recorded' as const;
+  if (session.at !== null) return { status, requestedAt: session.at };
+  if (withdrawal === null || (withdrawal.state === 'pending' && session.running)) return null;
+  return { status, requestedAt: new Date(withdrawal.at).toISOString() };
 };
 
-/** api's status answer, field by field; `held`: a withdrawal of this Worker's record that api does not show. */
+/** api's status answer, field by field; `held`: a withdrawal of this Worker's objects that api does not show. */
 const copyStatus = (
   out: PortalStatusRes,
   held: PortalStatusRes['withdrawal'],
@@ -50,7 +65,8 @@ const copyStatus = (
   consentLanguage: out.consentLanguage,
   submittedAt: out.submittedAt,
   receiptRef: out.receiptRef,
-  reportDueAt: out.reportDueAt,
+  // Nothing is scored after a withdrawal: no report date stands next to one (W2-6).
+  reportDueAt: held === null && out.withdrawal === null ? out.reportDueAt : null,
   extraTime:
     out.extraTime === null
       ? null

@@ -1,0 +1,75 @@
+// Ruling W2-6 (docs/progress/m3b-wave2-preflight.md; specs/m3b-candidate-experience.md §3.6): `SessionDO.withdrawal()`, what the
+// status page asks the session object: whether a test runs, and when its candidate withdrew. It only reads: no upgrade, no
+// settling, no write, no alarm. Synthetic data only.
+import { describe, expect, it } from 'vitest';
+import {
+  AUTH,
+  coreHarness,
+  DURATION_SECONDS,
+  startCore,
+  suspendAlarm,
+  type CoreHarness,
+} from './session.test-helpers.js';
+import { seed } from './session-upgrade.test-helpers.js';
+
+const iso = (ms: number) => new Date(ms).toISOString();
+const stored = (h: CoreHarness) => ({
+  kv: structuredClone([...h.kv.map]),
+  alarm: h.alarm.at,
+  sent: h.queue.sent.length,
+});
+/** The answer, asked twice; the object is after it what it was before. */
+const asked = async (h: CoreHarness) => {
+  const before = stored(h);
+  const answer = await h.core.withdrawal();
+  expect(await h.core.withdrawal()).toEqual(answer);
+  expect(stored(h)).toEqual(before);
+  return answer;
+};
+
+describe('SessionDO.withdrawal (W2-6)', () => {
+  it('without a session: nothing runs and nothing is held, also after the mark that none may start', async () => {
+    const h = await coreHarness();
+    expect(await asked(h)).toEqual({ running: false, at: null });
+    expect(h.kv.map.size).toBe(0);
+    await h.core.withdrawBeforeStart();
+    expect(await asked(h)).toEqual({ running: false, at: null });
+  });
+
+  it('a running test, and the time of a withdrawal during it', async () => {
+    const h = await coreHarness();
+    await startCore(h);
+    expect(await asked(h)).toEqual({ running: true, at: null });
+    h.clock.ms += 5_000;
+    await h.core.withdraw(AUTH);
+    const at = iso(h.clock.ms);
+    h.clock.ms += 60_000;
+    expect(await asked(h)).toEqual({ running: false, at });
+  });
+
+  it.each(['submitted', 'suspended'])('a %s test, and a withdrawal after its end', async (kind) => {
+    const h = await coreHarness();
+    const { view } = await startCore(h);
+    if (kind === 'submitted') {
+      await h.core.submit(AUTH, { streamId: view.streamId, finalSeq: 0 });
+    } else {
+      h.clock.ms = suspendAlarm(h.clock.ms) + 1;
+      await h.core.alarm();
+    }
+    expect(await asked(h)).toEqual({ running: false, at: null });
+    h.clock.ms += 5_000;
+    await h.core.withdrawAfterEnd();
+    const at = iso(h.clock.ms);
+    h.clock.ms += 60_000;
+    expect(await asked(h)).toEqual({ running: false, at });
+  });
+
+  it('a test whose time is over and a session stored before M3a are left as they are', async () => {
+    const h = await coreHarness();
+    await startCore(h);
+    h.clock.ms += (DURATION_SECONDS + 3_600) * 1000;
+    expect(await asked(h)).toEqual({ running: true, at: null });
+    const old = await seed();
+    expect(await asked(old.h)).toEqual({ running: true, at: null });
+  });
+});

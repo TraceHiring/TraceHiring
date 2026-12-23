@@ -1,11 +1,13 @@
-// GET /v1/portal/status (specs/m3b-candidate-experience.md B-29, §7.1, §11, ruling W2-1; CLAUDE.md rules 1, 2, 5, 6):
-// api's answer for the caller's own invitation, rebuilt field by field, with the withdrawal the lobby record holds while
-// api does not show it yet. No score, band, flag, person or outcome. Through the real app and objects on fakes.
+// GET /v1/portal/status (specs/m3b-candidate-experience.md B-29, §7.1, §11, rulings W2-1, W2-6; CLAUDE.md rules 1, 2, 5, 6):
+// api's answer for the caller's own invitation, rebuilt field by field, with the withdrawal that the session object or the
+// lobby record holds while api does not show it yet (W2-1, W2-6). No score, band, flag, person or outcome. Through the real
+// app and objects on fakes.
 import { PortalStatusRes } from '@trace/shared/contracts/m3b';
 import { describe, expect, it } from 'vitest';
 import { createHarness, NOW_MS, type ApiImpl, type Harness } from './edge.test-helpers.js';
 import type { LobbyRecord, LobbyWithdrawal } from './lobby-record.js';
-import { PORTAL_LIMITS } from './otp-core.js';
+import { PORTAL_LIMITS, RESEND_AFTER_MS } from './otp-core.js';
+import { sessionHarness, suspendAlarm } from './session.test-helpers.js';
 import { INVITATION } from './token.test-helpers.js';
 
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -90,19 +92,21 @@ describe('GET /v1/portal/status', () => {
       expect(await (await status(h, token)).json()).toEqual({
         ...STATUS,
         progress: 'withdrawn',
+        reportDueAt: null,
         withdrawal: { status: 'recorded', requestedAt: iso(NOW_MS - 60_000) },
       });
     },
   );
 
-  it('W2-1: once api shows the withdrawal, its answer stands', async () => {
+  it('W2-1: once api shows the withdrawal, its answer stands, without a report date (W2-6)', async () => {
     const answer = {
       ...STATUS,
       withdrawal: { status: 'processing', requestedAt: iso(NOW_MS - 30_000) },
     };
     const { h, token } = await setup(answer);
     hold(h, 'recorded');
-    expect(await (await status(h, token)).json()).toEqual(answer);
+    expect(await (await status(h, token)).json()).toEqual({ ...answer, reportDueAt: null });
+    expect(h.session.calls).toEqual([]);
   });
 
   it('an error shows its constant code and no more; a failing object call too', async () => {
@@ -131,5 +135,78 @@ describe('GET /v1/portal/status', () => {
       expect((await status(h, token)).status).toBe(200);
     }
     expect((await status(h, token)).status).toBe(429);
+  });
+});
+
+describe('the withdrawal a session object holds (W2-6)', () => {
+  /** A started test whose candidate is on the status page; api shows no withdrawal. */
+  const started = async () => {
+    const h = await sessionHarness({
+      overrides: { statusGet: async () => ({ ...STATUS, progress: 'in_progress' }) },
+    });
+    const { token: session, view } = await h.startSession();
+    h.clock.ms += RESEND_AFTER_MS;
+    const token = await h.loginPortal();
+    const found = h.session.sessions.get(INVITATION);
+    if (found === undefined) throw new Error('no session object');
+    return { h, token, session, streamId: view.streamId, core: found.core };
+  };
+  const shown = async (h: Harness, token: string) => {
+    const res = await status(h, token);
+    expect(res.status).toBe(200);
+    return PortalStatusRes.parse(await res.json());
+  };
+  const withdrawnAt = (ms: number) => ({
+    ...STATUS,
+    progress: 'withdrawn',
+    reportDueAt: null,
+    withdrawal: { status: 'recorded', requestedAt: iso(ms) },
+  });
+
+  it('withdrawn during the test: shown with its time before the last message lands', async () => {
+    const { h, token, session } = await started();
+    h.queue.state.fail = 1_000;
+    const json = { confirm: 'withdraw' };
+    const res = await h.request('POST', '/v1/session/withdraw', { token: session, json });
+    expect(res.status).toBe(200);
+    const at = h.clock.ms;
+    h.clock.ms += 5_000;
+    expect(await shown(h, token)).toEqual(withdrawnAt(at));
+  });
+
+  it.each(['submitted', 'suspended'])('withdrawn after a %s test: the same', async (kind) => {
+    const { h, session, streamId, core } = await started();
+    if (kind === 'submitted') {
+      const json = { streamId, finalSeq: 0 };
+      await h.request('POST', '/v1/session/submit', { token: session, json });
+    } else {
+      h.clock.ms = suspendAlarm(h.clock.ms) + 1;
+      await core.alarm();
+    }
+    h.clock.ms += RESEND_AFTER_MS;
+    const token = await h.loginPortal();
+    expect((await shown(h, token)).withdrawal).toBeNull();
+    await core.withdrawAfterEnd();
+    const at = h.clock.ms;
+    h.clock.ms += 5_000;
+    // Its own time, also while the request of the lobby record still waits.
+    hold(h, 'pending');
+    expect(await shown(h, token)).toEqual(withdrawnAt(at));
+  });
+
+  it('while the test runs a request that is only pending is not shown: it may be answered `conflict`', async () => {
+    const { h, token, core } = await started();
+    hold(h, 'pending');
+    const running = { ...STATUS, progress: 'in_progress' };
+    expect(await shown(h, token)).toEqual(running);
+    core.withdrawal = () => Promise.resolve({ running: false, at: null });
+    expect(await shown(h, token)).toEqual(withdrawnAt(NOW_MS - 60_000));
+  });
+
+  it('a session object that does not answer is 503, never "not withdrawn"', async () => {
+    const { h, token, core } = await started();
+    core.withdrawal = () => Promise.reject(new Error('object reset'));
+    const res = await status(h, token);
+    expect([res.status, await res.json()]).toEqual([503, { error: 'unavailable' }]);
   });
 });
