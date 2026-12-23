@@ -576,6 +576,22 @@ describe('an outage (A-6, B-17 d, W1-13)', () => {
     expect(says(test('test.paused'))).toBe(true);
   });
 
+  // SPEC-N-2: at the wake-up the time to prepare is over, but nobody has seen it go.
+  it('the device sleeps through the end of the preparation: the recording says first that it is about to start', async () => {
+    screen.items.set(1, voiceItem(1, { servedAt: new Date().toISOString() }));
+    await screen.open(only());
+    await screen.tick(3 * SEC);
+    expect(clock()).toBe('Get ready: 0:27');
+    vi.setSystemTime(Date.now() + 60 * SEC); // short of a pause: no new stream, and no time back
+    await screen.tick(1 * SEC); // the edge has told its time by now
+    expect(mic.getUserMedia).not.toHaveBeenCalled();
+    expect(clock()).toMatch(/^Get ready: 0:0[45]$/);
+    await screen.tick(3 * SEC);
+    expect(mic.getUserMedia).not.toHaveBeenCalled();
+    await screen.tick(2 * SEC);
+    expect(mic.getUserMedia).toHaveBeenCalledTimes(1);
+  });
+
   it('the device sleeps during the preparation: nothing starts at the wake-up, and that time is given back', async () => {
     screen.items.set(1, voiceItem(1, { prepSeconds: 120, servedAt: new Date().toISOString() }));
     await screen.open(only());
