@@ -11,6 +11,9 @@ import { VOICE_COPY, voiceItem, watchDevices } from '../support/m3b-voice.js';
 
 test.skip(process.env['E2E_LOCAL'] !== '1', 'set E2E_LOCAL=1 (scripts/e2e-local.mjs) to run');
 test.describe.configure({ mode: 'serial' });
+// Words from elsewhere come over the clipboard, which a page may fill only when it is allowed to. The list names all that is
+// allowed, so the camera of the start photo is in it: nothing in practice asks for one (`watchDevices`).
+test.use({ permissions: ['camera', 'clipboard-read', 'clipboard-write'] });
 
 const RUN = randomBytes(4).toString('hex');
 let run: M3aRun;
