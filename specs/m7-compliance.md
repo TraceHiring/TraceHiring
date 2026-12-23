@@ -266,19 +266,21 @@ The two results come from two functions and stand in two parts of the file (rule
 ## 5. Data model (lead only; `m7` prefix; timestamps provisional)
 | Migration | Content |
 | --- | --- |
-| M7-a `<ts>_m7_privacy.sql` | role `trace_privacy_worker`; `private.data_inventory`; `retention_policies`; `holds`; `dsr_requests`; `deletion_jobs`; `deletion_receipts`; the erase, scan and purge functions of "Functions" below; append-only functions re-derived; `consents.ip_ct`; `ops_dead_letters`; partition functions; `idempotency_keys` cleanup |
+| M7-a `<ts>_m7_privacy.sql` | role `trace_privacy_worker`; `private.data_inventory`; `retention_policies`; `holds`; `dsr_requests`; `private.erase_marks`, `private.erase_state`; `deletion_jobs`; `deletion_receipts`; the erase, scan and purge functions of "Functions" below; the guards re-derived; `media_objects.erased_at`; purpose `deletion_receipt` with its template and send rules (§4.3); the stub `private.session_recourse`; `consents.ip_ct`; `ops_dead_letters`; partition functions; `idempotency_keys` cleanup |
 | M7-b `<ts>_m7_billing.sql` | `price_lists`, `credit_lots`, `credit_ledger`, `payment_orders`, `payment_events`, `billing_profiles`, `invoices`, `invoice_series`, `plans` |
 | M7-c `<ts>_m7_api.sql` | `api_keys`, `webhook_endpoints`, `event_outbox`, `webhook_deliveries` |
-| M7-d `<ts>_m7_packs_admin.sql` | `client_packs`, `client_pack_items`, `org_policies` columns, `private.cand_viewers()`, admin functions |
+| M7-d `<ts>_m7_packs_admin.sql` | `client_packs`, `client_pack_items`, `org_policies` columns, `private.cand_viewers()`, `cand_export_quality()`, `cand_export_integrity()`, `notice-v4`, `reply_window` and `release_due_reports` re-derived, last-owner refusals, admin functions |
 
 **Key columns**
 - **Fate of request rows:** `withdrawal_requests`, `dsr_requests`, `holds`, `client_pack_items` refer to the invitation or report and are deleted in step 5; their final state lives on `deletion_jobs` (random subject reference, no foreign key), which the admin list reads.
 - **Tables without a customer org** (`data_inventory`, `price_lists`, `invoice_series`, `ops_dead_letters`, unmatched `payment_events`) carry the library org's id, so MT-2 holds without an exemption.
-- **Guards that learn the erase mark:** consents, grader_runs, scores, signals, flags, results, both cards, timeline, reports, responses, session_items, disconnects, media_objects and checks, reschedule_events, exposure events, message_events, outbound_messages, invitations, and every insert-only table of M3b, M4, M5 and M6. The inventory names guard and subject path of each; tables without a `session_id` are reached through the invitation.
-- `holds`: session, `kind in ('recourse','legal')`, reason category, `ends_at`, `created_by`, `released_at`.
+- **Guards that learn the erase mark:** every table that §5.1 gives a deleting step, the **state** tables of M6 included (`candidate_selections`, `review_cases`, `review_flags`, `grading_items`), not only the append-only ones. The way: one BEFORE DELETE trigger per table, `private.erase_only()`, `ENABLE ALWAYS`, which allows the row only when its subject path (trigger argument) leads to the subject marked in this transaction. It reads `private.erase_marks` and the parent on the path, and no result table. The DELETE arm leaves today's guards (§5.1, last column), so that a delete on a neutral table never reaches a body that knows both sides, `reports_set_once` above all (MT-18). Tables that have **no** DELETE trigger today get it too: `sessions`, `session_items`, `responses`, `media_objects`, `invitations`, `candidates`, `candidate_contacts`.
+- **Two guards also learn an UPDATE:** `media_objects_guard`, which refuses every UPDATE today, allows `erased_at` from null under the mark; `withdrawal_requests_guard`, which allows only the correction of `stage` today, allows `status` from `recorded` to `processing` under the mark. Nothing else changes in either row.
+- `private.erase_state`: `(org_id, invitation_id)` primary key, `session_id null`, `erasing_since`, `media_since`, `voice_since`, `events_since`, each set once; no grant to any role; read by guards, jobs and sweeps through `private.erasing(p_org, p_invitation, p_class)`; its row goes last in step 5.
+- `holds`: legal holds only (a recourse hold is computed, M7-9); session, reason category, `ends_at`, `created_by`, `released_at`.
 - `dsr_requests`: `kind in ('access','correction','erasure','grievance')`, invitation, candidate, `status in ('open','waiting_decision','running','done','closed')`, `due_at` (30 days; grievance 30, never above 90), note ≤ 1,000 characters encrypted.
-- `deletion_jobs`: `receipt_token_sha256`; session or invitation, `cause in ('retention','request','withdrawal','org_close')`, classes, state, step, attempts, `due_at`; unique where state is not final.
-- `deletion_receipts`: as §4.3; insert-only; no foreign key to erased rows; opaque `subject_ref` = HMAC of the invitation id.
+- `deletion_jobs`: `receipt_token_sha256`; session or invitation, `request_group`, `cause in ('retention','request','withdrawal','org_close','operator')`, `ticket_ref` (cause `operator` only), classes, state, step, attempts, `due_at`; unique where state is not final.
+- `deletion_receipts`: as §4.3; insert-only; no foreign key to erased rows; opaque `subject_ref` = HMAC of the invitation id under another secret than the receipt link, because admins can read it.
 - `credit_ledger`: `kind`, `credits` (signed integer), `billing_ref`, `payment_order_id`, `reason_code`, `balance_after`, `idempotency_key` unique, insert-only; `credit_allocations`; `billing_accounts (org_id, balance, debt)`. A later attempt of the same person copies the first session's `billing_ref` **[M6]**.
 - `payment_orders`: amount in paise, currency `INR`, `status in ('created','paid','failed','refunded')`, provider ids. `payment_events`: provider event id unique, type, received, processed; **no** payer data stored from the body.
 - `invoices`: number ≤ 16 characters `TR/27-28/000123`, seller and buyer blocks as frozen JSON, SAC, place of supply, taxable value, CGST/SGST/IGST in paise, `kind in ('invoice','credit_note')`, references; insert-only; one invoice per payment order and one credit note per refund or dispute reference (two partial unique indexes); number, credits and invoice are written in one transaction, so a retried payment job cannot issue a second one. The series is Trace's, across all orgs.
@@ -292,10 +294,12 @@ The two results come from two functions and stand in two parts of the file (rule
 | Table | S | I | U | D |
 | --- | --- | --- | --- | --- |
 | `retention_policies`, `org_policies` | owner, admin, recruiter | through functions | owner, admin (guard: only shorter) | ✗ |
-| `holds` | owner, admin; privacy worker | owner (AAL2); `trace_worker` for appeals | release only | ✗ |
-| `dsr_requests` | owner, admin; privacy worker; candidate own through `cand_*` | `trace_candidate` own | `trace_privacy_worker`; admin only the answer to correction and grievance | ✗ |
-| `deletion_jobs` | owner, admin (random reference only); privacy worker | definer functions only | step and state by the privacy worker | ✗ |
-| `erase_marks` | ✗ every role | erase functions | ✗ | erase functions |
+| `holds` | owner, admin; privacy worker (only legal holds are rows; an open recourse is shown to no org role here) | owner (AAL2) | release only | ✗ |
+| `dsr_requests` | owner, admin, with `waiting_decision` in the same words for everybody; privacy worker; candidate own through `cand_*` | `trace_candidate` own | `trace_privacy_worker`; admin only the answer to correction and grievance | ✗ |
+| `deletion_jobs` | owner, admin (random reference, cause, state; never why a job waits); privacy worker | definer functions only | step and state by the privacy worker | ✗ |
+| `media_objects` (new cells) | as M6 | as M3b, M4 | `erased_at` from null, only inside an erase function under the mark; every other column and every role ✗ | erase functions |
+| `withdrawal_requests` (new cells) | as M3b | as M3b | `stage` as M3b; `status` `recorded` → `processing`, only under the mark; every role ✗ | erase functions |
+| `erase_marks`, `erase_state` | ✗ every role | erase functions | `erase_marks` ✗; `erase_state` each column once, by the same functions | erase functions |
 | `deletion_receipts` | owner, admin; candidate own | privacy worker | ✗ | ✗ |
 | billing tables | owner; admin read; recruiter only `credit_balance()`; `trace_admin_worker` | `trace_admin_worker` (jobs), operator functions; `payment_events` also `trace_api` (webhook route) | status columns by `trace_admin_worker` | ✗ |
 | `invoice_series` | ✗ | function only | function only | ✗ |
@@ -303,11 +307,103 @@ The two results come from two functions and stand in two parts of the file (rule
 | `event_outbox` | `trace_messaging_worker` | triggers | delivered mark | nightly function |
 | `client_packs*` | staff of the workspace | recruiter, admin, owner of the workspace | revoke | ✗ |
 | `ops_dead_letters` | ✗ app roles | workers | operator | nightly function |
-| all of them for `trace_quality_worker`, `trace_integrity_worker`, hiring manager, client viewer, anon | ✗ | ✗ | ✗ | ✗ |
+| all of M7's own tables for `trace_quality_worker`, `trace_integrity_worker`, hiring manager, client viewer, anon | ✗ | ✗ | ✗ | ✗ |
 
-**Functions.** `private.erase_public_first`, `erase_quality`, `erase_integrity`, `erase_public_last` (each `(p_job uuid)`, SECURITY DEFINER, `search_path = ''`, all in schema `private`; EXECUTE for exactly one role: privacy, quality, integrity, privacy) read the target from the job. No body names both schemas, and no role can execute both middle ones. `private.purge_expired(kind)` removes the `ops` class. `private.audit_partitions_drop()` (EXECUTE for no app or worker role) takes no argument, reads the bounds from the catalog, never drops anything younger than 12 months or the default partition, and sets a `lock_timeout`. `private.api_*` functions serve the public API and packs: they take the key or pack id, check workspace, scope, expiry and review state inside, and are executable by `trace_api` only. `private.webhook_claim(p_limit)` hands due deliveries with the encrypted secret to `trace_messaging_worker`, and `private.webhook_result(...)` stores an attempt; `private.order_create(p_pack)` (EXECUTE `trace_api`, owner checked inside, amount from the price list) inserts a payment order, and `private.order_attach_ref(p_order, p_ref)` (EXECUTE `trace_api`, once per order) stores Razorpay's order id; the buyer is redirected only after that has committed. `private.correct_contact` replaces a candidate's contact row and moves `candidate_ref_id` under its own marker (OPEN-M7-2). `private.cand_viewers()` returns role label, organisation, day.
+**Functions.** Five erase functions, each `(p_job uuid)`, SECURITY DEFINER, `search_path = ''`, in schema `private`, EXECUTE for exactly one role, reading the target from the job:
+| Function | Role | Reaches |
+| --- | --- | --- |
+| `erase_review`, `erase_integrity` | `trace_integrity_worker` | integrity and review list of MT-18 |
+| `erase_reports`, `erase_public` | `trace_privacy_worker` | neutral tables only |
+| `erase_quality` | `trace_quality_worker` | quality list |
+No body names both sides, and no role can execute functions of both. For an early class the same functions delete only the rows §5.1 names for it. `private.erase_mark(p_job, p_session_ended)` (EXECUTE `trace_privacy_worker`) does step 1, moves `withdrawal_requests.status` to `processing`, and `private.media_erased(p_job)` sets `erased_at`. `private.purge_expired(kind)` removes the `ops` class. `private.receipt_state(p_sha256)` (EXECUTE `trace_api`) answers state, dates and receipt of a `request_group`, no id. `private.audit_partitions_drop()` (EXECUTE for no app or worker role) takes no argument, reads the bounds from the catalog, never drops anything younger than 12 months or the default partition, and sets a `lock_timeout`. `private.api_*` functions serve the public API and packs: they take the key or pack id, check workspace, scope, expiry and M6's `review_finished` or `session_stage` inside, and are executable by `trace_api` only. `private.webhook_claim(p_limit)` hands due deliveries with the encrypted secret to `trace_messaging_worker`, and `private.webhook_result(...)` stores an attempt; `private.order_create(p_pack)` (EXECUTE `trace_api`, owner checked inside, amount from the price list) inserts a payment order, and `private.order_attach_ref(p_order, p_ref)` (EXECUTE `trace_api`, once per order) stores Razorpay's order id; the buyer is redirected only after that has committed. `private.correct_contact` replaces a candidate's contact row and moves `candidate_ref_id` under its own marker (OPEN-M7-2). `private.cand_viewers()` returns what §4.11 allows: a label, the organisation, the day; it reads `audit_log` and `candidate_selections` (`candidate_state`, `stage_at`) and no result table. `private.cand_export_quality()` and `cand_export_integrity()` (EXECUTE `trace_candidate`) return the two parts of §4.12.
 
-**Invariants.** I-M7-1 No deletion without a job, no `done` without a clean scan and a receipt. I-M7-2 A running or suspended-with-tail session is never erased. I-M7-3 `sum(credits)` per lot is never above the lot; a charge exists at most once per attempt group. I-M7-4 Invoice numbers have no gap and no reuse within a financial year. I-M7-5 No public API or webhook payload holds a contact without `contacts:read`, or an unconfirmed flag ever. I-M7-6 No table of M7 has a column named for a rejection. I-M7-7 A legal hold never outlives `ends_at`; a recourse hold ends with the final decision, when no flag is left, or by withdrawal.
+**Invariants.** I-M7-1 No deletion without a job, no `done` without a clean scan and a receipt. I-M7-2 A running or suspended-with-tail session is never erased; whether it runs is answered by the row, and after a withdrawal by the SessionDO. I-M7-3 `sum(credits)` per lot is never above the lot; a charge exists at most once per attempt group. I-M7-4 Invoice numbers have no gap and no reuse within a financial year. I-M7-5 No public API or webhook payload holds a contact without `contacts:read`, or an unconfirmed flag ever. I-M7-6 No table of M7 has a column named for a rejection. I-M7-7 A legal hold never outlives `ends_at`; a recourse hold exists exactly while `private.session_recourse(session).open` is true and is never a row. I-M7-8 What an outsider reads (pack, API, webhooks) and what a candidate reads (status page, viewer list, download) is the same for a person in `late_review` and for an unflagged person with the same decision. I-M7-9 No salt of an edit exists after the answers, the mirror or the chain of its session have gone.
+
+### 5.1 Deletion inventory
+One row per table, object or key; `private.data_inventory` is generated from it and checked by AT-02. **Step** = step of §4.2; 5.1 to 5.5 are the five transactions of step 5. **e** = also deleted alone when its early class is due (step 0), by the same login. **G** = the owner's DELETE right was revoked and is granted back. Every row with a step 5.x gets `private.erase_only()`; the last column names the guard whose DELETE arm it takes over today. D1 to M3b are read from the merged code; **[M4]**, **[M5]**, **[M6]** come from their specs and are checked by DC-M7-1.
+| Table, object or key | Class | Subject path | Deleted by, step | Guard that must learn the mark |
+| --- | --- | --- | --- | --- |
+| **Integrity and review side** | | | | |
+| `text_redactions` **[M6]** | `results` | call → flag → session | integrity login, 5.1 | append-only trigger |
+| `flag_calls`, `review_notice_flags`, `notice_replies`, `notice_resends`, `review_notices`, `review_submissions` **[M6]**, in this order | `results` | `session_id`, or notice or case → session | integrity login, 5.1 | append-only triggers; the guard of `review_notices` |
+| `review_flags`, then `review_cases` **[M6]** | `results` | `session_id` | integrity login, 5.1 | their state guards |
+| `stage_commands` with a `session_id` **[M6]** (bulk commands name nobody and stay) | `results` | `session_id` | integrity login, 5.4 | append-only trigger |
+| `integrity_timeline_entries` | `results` | `session_id` | integrity login, 5.4 | `integrity_timeline_append_only`; **G** |
+| `integrity_cards` | `results` | `session_id` | integrity login, 5.4 | `integrity_cards_fill`, `integrity_cards_guard` |
+| `media_checks` **[M4]** | `results` | media object → session | integrity login, 5.4 | append-only trigger |
+| `integrity.flags`, `integrity.results` | `results` | `session_id` | integrity login, 5.4 | `integrity_flags_guard`, `integrity_results_guard` |
+| `integrity.input_checks` **[M4]** (stays with the results: without it the sweep would start the job again) | `results` | `session_id` | integrity login, 5.4 | none today |
+| `integrity.signals` | `events` | `session_id` | integrity login, 5.4 **e** | `signals_append_only`; **G** |
+| `integrity.answer_fingerprints`, `match_keys` **[M4]** | `events` | `session_id` | integrity login, 5.4 **e** | none today |
+| `integrity.pair_facts` **[M4]**, on either side of the pair | `events` | `session_a` or `session_b` | integrity login, 5.4 **e** | append-only trigger and its insert guard |
+| **Quality side** | | | | |
+| `quality_item_reasons`, `answer_cuts` **[M6]** | `results` | `session_id` | quality login, 5.3 | read-model guards |
+| `manual_grades`, then `grading_items` **[M6]** | `results` | session item → session; `session_id` | quality login, 5.3 | append-only trigger; its guard |
+| `triage_commands` with a `session_id` **[M6]** | `results` | `session_id` | quality login, 5.3 | append-only trigger |
+| `speaking_cards`, `quality_progress` **[M5]** | `results` | `session_id` | quality login, 5.3 | insert-only trigger; its guard |
+| `quality_cards` | `results` | `session_id` | quality login, 5.3 | `quality_cards_fill` |
+| `quality.item_scores`, `item_holds`, `job_state`, `speaking_levels` **[M5]** | `results` | `session_id` or session item | quality login, 5.3 | insert-only triggers |
+| `quality.transcripts`, `quality.vendor_jobs` **[M5]** (the latter once `deleted_at` is set or the receipt names the vendor's period) | `voice` | `session_id` | quality login, 5.3 **e** | insert-only trigger; its guard |
+| `quality.grader_runs` | `results` | `session_id` | quality login, 5.3 | `grader_runs_append_only`; **G** |
+| `quality.scores` | `results` | `session_id` | quality login, 5.3 | `quality_scores_pin_cutoff` |
+| **Neutral tables, before the cards** | | | | |
+| `client_pack_items` | `results` | report → session | privacy login, 5.2 | new |
+| `report_versions`, `report_releases`, `candidate_selections`, then `selection_events` **[M6]** | `results` | `session_id` | privacy login, 5.2 | append-only triggers; `candidate_selections_guard` |
+| `reports` | `results` | `session_id` | privacy login, 5.2 | `reports_set_once` |
+| **Neutral tables, the rest, in this order** | | | | |
+| `session_facts` **[M4]** | `results` | `session_id` | privacy login, 5.5 | append-only trigger |
+| `item_exposure_events` (added to a count per item first) | `results` | session item → session | privacy login, 5.5 | `item_exposure_events_append_only`; **G** |
+| `responses` | `results` | `session_id` | privacy login, 5.5 | none today |
+| `media_objects` (its bytes earlier, then `erased_at`) | row `results`; bytes `media`, `voice` | `session_id` | privacy login, 5.5; `erased_at` **e** | none on DELETE; `media_objects_guard` for the UPDATE |
+| `session_items`, second attempts of a question first | `results` | `session_id` | privacy login, 5.5 | none today |
+| `session_disconnects`, `diary_entries`, `nudges` | `events` | `session_id` | privacy login, 5.5 **e** | `session_disconnects_append_only`, `diary_entries_append_only`, `nudges_append_only`; **G** |
+| `assignments` of scope `candidate` **[M6]** | `results` | `session_id` | privacy login, 5.5, before the session | none today |
+| `sessions` | `results` | `id` | privacy login, 5.5 | none today |
+| `withdrawal_requests` | `results` | `invitation_id` | privacy login, 5.5 | `withdrawal_requests_guard` (also the UPDATE) |
+| `dsr_requests`, `holds` | `results` | `invitation_id`; session → invitation | privacy login, 5.5 | new |
+| `consents` | `results` | `invitation_id` | privacy login, 5.5 | `consents_append_only`; **G** |
+| `accommodations` | `results` | `invitation_id` | privacy login, 5.5 | `accommodations_append_only`; **G** |
+| `private.extra_time_reminder_sends`, then `extra_time_requests` | `results` | request → invitation | privacy login, 5.5 | cascade from the request; `extra_time_requests_guard` |
+| `message_events`, then `outbound_messages` (the receipt mail too) | `results` | message → invitation | privacy login, 5.5 | `message_events_append_only`, `outbound_messages_guard` |
+| `reschedule_events` | `results` | `invitation_id` | privacy login, 5.5 | `reschedule_events_append_only`; **G** |
+| `private.invitation_links`, `attempt_requests` **[M6]** | `results` | `invitation_id` | privacy login, 5.5, before the invitation | set-once guard; append-only trigger |
+| `private.sweep_marks` | `results` | invitation's `session_id` | cascade from the invitation, 5.5 | none |
+| `invitations` (gives the seat back) | `results`, or `blocked` | `id` | privacy login, 5.5 | none today |
+| `candidate_contacts`, then `candidates`, when no invitation is left | `contacts` | `candidate_ref_id` | privacy login, 5.5 | none on DELETE |
+| `private.erase_state` | with the job | `invitation_id` | privacy login, 5.5, last | new |
+| `idempotency_keys`: `quality_score` and M5's scopes · `integrity_band` and M4's scopes · `session_mirror` and all others of the person | `ops` (90 days) | session id inside the key | quality login 5.3 · integrity login 5.4 · privacy login 5.5 | none; `trace_worker` lost DELETE in D1, functions run as the owner |
+| **R2** | | | | |
+| `media/{org}/{session}/start_photo.jpg`, `start_photo.upload.jpg` (also of people who never started) | `media` | prefix | privacy worker, 3 **e** | – |
+| `media/{org}/{session}/{snapshot_still,server_still,flag_still,flag_clip}/*` **[M4]**, and any other key of the prefix outside `voice/` | `media` | prefix without `voice/` | privacy worker, 3 **e** | – |
+| `media/{org}/{session}/voice/*`: answers, `…-follow-up.*` **[M4]**, files copied to a successor **[M6]** | `voice` | prefix of every session of the group | privacy worker, 3 **e** | – |
+| `voice-parts/{org}/{session}/*` (R2 itself deletes them after 3 days) | `voice` | prefix | privacy worker, 3 **e** | – |
+| `sessions/{org}/{session}/transcripts/*` **[M5]** | `voice` | prefix | privacy worker, 3 **e** | – |
+| `sessions/{org}/{session}/`: `events.ndjson`, `suspend.json`, `scratchpad.json`; `edits.ndjson`, `integrity-input.json`, `warmup.json`, `probe.json` **[M4]**; `replay/{position}.json` **[M6]** | `events` | exact names, `replay/` as prefix | privacy worker, 3 **e** | – |
+| `sessions/{org}/{session}/`: `final.json`, `mirror.json`, `chain.ndjson`, `proof.json`, and every name not listed here | `results` | prefix | privacy worker, 3 | – |
+| `exports/{org}/{invitation}/*` (24 hours), pack zips that hold the person (24 hours) | `ops` | prefix; pack → items | privacy worker, 3 | – |
+| Daily copy (M7-25) | 14 days | none, whole files | lifecycle rule | – |
+| Locked bucket: ledger lines, daily roots | 12 months | opaque ids only | lock, then lifecycle rule | – |
+| Calibration set of M5 (own private bucket) **[M5]** | 12 months after its last run | no candidate of an org; writers' consent | operator script; the nightly job alerts when it is due | – |
+| **Durable Objects** | | | | |
+| `SessionDO` (addressed by the invitation id): `meta`, `pkg`, `p2:*`, `seeds`, draws, `served`, `ev:*`, `ans:*`, `fin:*`, `stream:*`, `nonce:*`, `chain:*`, `rate:*`, `mirror`, `pmirror:*`, `voice:*`, `voicetrash:*`, `scratch`, `notes`, `leafkey`, `bufkey`, `withdrawn:before_start`; tickets, facts, probe **[M4]**; the carry bundle in **both** objects **[M6]** | `events` | invitation of every attempt | `purge`, 2 **e** (`deleteAll()`, then a tombstone) | refuses a running session |
+| `InviteOtpDO` (same address): `otp:*`, `lobby:record`, `lobby:withdraw`, `lobby:proposed_earlier`, `lobby:netcheck`, `lobby:nonce_hash`, `portal:nonce_hash`, `portal:purpose`, `photo:uploads`, `photo:closed`, `rate:*`; the warm-up blob **[M4]** (gone at the start already) | `results` | invitation of every attempt | `purge`, 2 | – |
+| `DriveBoardDO` `{org}:{drive}:{shard}`, entry per invitation **[M6]** | 48 hours | `invitation_id` | `BoardRpc.forget`, 2, for every attempt | a late report is refused |
+| `DemoOutboxDO`, one per org, dev and staging only: message texts by candidate label | with the invitation | label (a code mail has no other link to the person; a namesake label of another test goes too, which is accepted for demo data) | **new** `forget(label)`, 2 | – |
+| `MediaLinkDO`, one per link and one per viewer | one hour | link id | its own alarm (A-067) | – |
+| **Outside** | | | | |
+| Speech vendor's copies **[M5]** | `voice` | `vendor_jobs.job_ref` | quality worker, 4 **e** | – |
+| Message provider's records | provider's period | provider message id | 4, where offered; else named in the receipt | – |
+| Workers Logs (7 days), Sentry (its own period): constant codes and at most ids, no content | – | session id | age out; log scan of §4.3; the receipt names Sentry's period | – |
+| **Kept, or removed by age only** | | | | |
+| `audit_log` | `audit` | ids only | whole partitions, operator | no exception |
+| `deletion_jobs`, `deletion_receipts` | 12 months after the end | opaque reference | `purge_expired` | – |
+| Billing tables | `billing` | random `billing_ref`, no session | – | – |
+| `event_outbox`, `webhook_deliveries` (ids and states only), `ops_dead_letters` | `ops` (30 days) | ids only | `purge_expired` | – |
+| `message_events_unmatched` | `ops` (24 hours) | provider message id | existing `private.purge_unmatched_events()` | – |
+| `private.preview_links`, `command_progress` **[M6]** | `ops` | no person; `last_session_id` is cleared at the end of the command | `purge_expired` | – |
+| **No candidate data** (`none`, `staff`) | | | | |
+| `orgs`, `workspaces`, `teams`, `tests`, `rubric_versions`, `notice_versions`, `ruleset_versions`, `test_versions`, `sections`, `item_versions`, `item_answer_keys`, `integrity.band_rule_versions`, `skill_taxonomy`, `items`, `item_variants`, `item_variant_keys`, `pools`, `pool_items`, `library_copy_requests`, `role_templates`, `jobs`, `section_pool_snapshot`, `integrity_setting_defs`, `integrity_presets`, `org_integrity_locks`, `import_jobs`, `import_row_errors`, `ai_draft_jobs`, `drives`, `slots`, `invite_uploads`, `invite_upload_errors`, `message_templates`, `org_keys`, `org_policies`, `org_policy_versions`; `quality.{grader_configs,calibration_runs,speaking_configs,test_version_graders}`, `private.app_settings` **[M5]**; M7's own settings, keys, endpoints and packs without their items | `none` | – | with the org | – |
+| `memberships`, `member_invites`, `platform_staff`, `staff_access_grants`, `assignments` of scope `test` and `drive` | `staff` | – | with the org | – |
 
 ## 6. Contracts
 **New** `packages/shared/src/contracts-m7.ts` (billing, DSR, keys, packs, webhook events) and `contracts-public-v1.ts` (public API; changes only by adding). `Payments` in `packages/vendors/src/payments.ts`:
