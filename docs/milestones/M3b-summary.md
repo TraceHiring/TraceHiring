@@ -82,8 +82,10 @@ Day-one checks (spec §10): DC-M3b-1, 2, 4 to 7 pass. **DC-M3b-3 and DC-M3b-8 ne
 
 | Found by | Defect | Fixed |
 | --- | --- | --- |
+| First browser test of the status page, runs 51390905753 and 51393136766 | **High. The code for the status page was never sent** (503), so nobody could see the status or withdraw after the end; the self-reschedule of M2 takes the same line, so it is broken since M2, on `main` and staging too. The api was called in a way that a service binding does not have; the fakes of the unit tests did | `aaa2d909`; the fake api now refuses what the runtime refuses, 29 tests failed with it |
+| Browser test of a held recording, run 51393136766 | **Medium.** The page counted an outage from its last event, the edge from the last request: a recording could be cut off with "your time is paused", and then there was no time back and no new question | `d0908b2b`, four tests that failed first |
 | Coverage list | A withdrawal before the test could stay at "refused" in the lobby record although the api held it, when two tries overlapped | `59a80dc1`, two tests that failed first |
-| D1 slice, CI run 51389001982 | **High, older than M3b (also on `main` and staging).** When the device's clock jumped forward while the test was open, for example a wrong clock set right by the network, the page submitted the test by itself with time left | `cae76638`: the page asks the edge for the time first; four tests, two of them failed first |
+| D1 slice, CI run 51389001982 | **High, since D1 (also on `main` and staging today).** When the device's clock jumped forward while the test was open, for example a wrong clock set right by the network, the page submitted the test by itself with time left | `cae76638`: the page asks the edge for the time first; four tests, two of them failed first |
 | Coverage list | A test with more than 20 different rubrics can be published and never scored; older than M3b | Not here: owner M5 |
 
 **Older open Lows closed here:** D1-DB-2, the id of a media link is used once for good in the database too, not only for 330 seconds (`20261223120000_m3b_media_link_once.sql`, four cases in `rls_d1_media_view`).
