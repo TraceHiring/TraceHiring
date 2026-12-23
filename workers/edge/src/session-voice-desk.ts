@@ -114,8 +114,10 @@ export class VoiceDesk {
   /** What a contact says about the recording that may be running: an outage hit it, or no sound came. */
   contact(meta: Meta, now: number, outage: boolean): void {
     const a = this.#latest(meta);
-    if (a?.state !== 'open') return;
-    const next = outage ? failed(a, 'interrupted', true) : inContact(a, meta.conn.L, now);
+    if (a === undefined) return;
+    // Once the manifest is here the recording was over before the outage.
+    const cut = outage && a.state === 'open';
+    const next = cut ? failed(a, 'interrupted', true) : outage ? a : inContact(a, meta.conn.L, now);
     if (next !== a) this.book.put(next);
   }
 
@@ -234,6 +236,18 @@ export class VoiceDesk {
 
   // ---- one chunk (B-19, §7.3) ---------------------------------------------------------------------------------------------
 
+  /** This very chunk was received before: its answer may have been lost, so it is given again, whatever happened since. */
+  has(input: VoiceChunk, sha256: string): boolean {
+    const a = this.book.get(input.position, input.attempt);
+    const kept = a?.chunks[input.chunk];
+    return (
+      kept?.stored === true &&
+      kept.sha256 === sha256 &&
+      sha256 === input.sha256 &&
+      a?.mime === input.mime
+    );
+  }
+
   /**
    * Before R2 is asked: `sha256` is the object's own hash of the body. `put` answers the key the body goes to, its index
    * reserved for that hash, so of two bodies for one index one wins.
@@ -243,7 +257,7 @@ export class VoiceDesk {
     input: VoiceChunk,
     sha256: string,
     now: number,
-  ): { put: string } | 'again' | CandidateErrorCode {
+  ): { put: string } | CandidateErrorCode {
     const { position, attempt, body, mime } = input;
     if (body.byteLength === 0 || sha256 !== input.sha256) return 'bad_request';
     const a = this.book.get(position, attempt);

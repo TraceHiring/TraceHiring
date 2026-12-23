@@ -222,10 +222,15 @@ export const givenUp = (a: VoiceAttempt): VoiceAttempt => ({
 export const closed = (a: VoiceAttempt): VoiceAttempt =>
   storedPrefix(a).length === 0 ? givenUp(a) : { ...a, closing: true };
 
-export const assembled = (a: VoiceAttempt, recording: Recording, whole: boolean): VoiceAttempt =>
-  whole
-    ? { ...a, state: 'complete', closing: false, failure: null, recording }
-    : { ...givenUp(a), recording };
+/**
+ * W1-13: sound that came late after all is no loss, so `no_audio` goes. An outage took the time to speak: `interrupted` stays,
+ * however much of the recording arrives.
+ */
+export const assembled = (a: VoiceAttempt, recording: Recording, whole: boolean): VoiceAttempt => {
+  if (!whole) return { ...givenUp(a), recording };
+  const failure = a.failure === 'interrupted' ? a.failure : null;
+  return { ...a, state: 'complete', closing: false, failure, recording };
+};
 
 /**
  * B-20: at the end of the test the one recording that still ran keeps what it may have recorded by then; its upload goes on.
@@ -244,9 +249,9 @@ export const atEnd = (a: VoiceAttempt, ran: boolean, endAt: number): VoiceAttemp
 /** The page sends something every 10 s: a longer silence is time without contact. */
 const CONTACT_GAP_MS = 15_000;
 
-/** A contact at `now` after one at `last`, no outage between them. */
+/** A contact at `now` after one at `last`, no outage between them. The manifest may be here before the first chunk (W1-14). */
 export const inContact = (a: VoiceAttempt, last: number, now: number): VoiceAttempt => {
-  if (a.state !== 'open' || a.failure !== null || a.chunks[0]?.stored === true) return a;
+  if (!unsettled(a) || a.closing || a.failure !== null || a.chunks[0]?.stored === true) return a;
   if (a.startedAt === null || now - last > CONTACT_GAP_MS) return a;
   const contactMs = a.contactMs + Math.max(0, now - Math.max(last, a.startedAt));
   const next = { ...a, contactMs };
@@ -270,7 +275,7 @@ export interface StartContext {
   at: number;
   streamId: string;
   maxAnswerSeconds: number;
-  /** The last instant a save is taken: the deadline and its grace. */
+  /** The last instant a save is taken: the section's or the test's deadline, whichever is first, and its grace (W1-16). */
   lastSaveAt: number;
   /** The attempt started last in the session, which may still be recording. */
   latest: VoiceAttempt | undefined;
@@ -360,12 +365,11 @@ export interface ChunkInput {
   mime: VoiceMime;
 }
 
-/** `again`: R2 already has these bytes. `put`: store them. Else why not. */
-export const admit = (a: VoiceAttempt, c: ChunkInput): 'again' | 'put' | CandidateErrorCode => {
+/** `put`: store it (one that R2 already has is answered before this). Else why not. */
+export const admit = (a: VoiceAttempt, c: ChunkInput): 'put' | CandidateErrorCode => {
   if (a.startedAt === null) return 'conflict';
   if (c.mime !== a.mime) return 'bad_media';
   const kept = a.chunks[c.index];
-  if (kept?.stored === true && kept.sha256 === c.sha256) return 'again';
   if (c.index >= voiceChunksMax(a.allowedMs / 1000) || c.bytes > VOICE_POLICY_V1.chunkMaxBytes) {
     return 'too_large';
   }
@@ -427,10 +431,9 @@ export const retakeOffered = (a: VoiceAttempt, here: boolean): boolean =>
   a.attempt === 1 &&
   a.retakeGranted &&
   !a.retakeUnavailable &&
-  a.state !== 'complete' &&
   a.state !== 'skipped' &&
-  // All here and about to be put together: nothing is lost.
-  !(unsettled(a) && allStored(a));
+  // All here, or about to be put together: nothing is lost, unless an outage cut into it (W1-13).
+  (a.failure === 'interrupted' || !(a.state === 'complete' || (unsettled(a) && allStored(a))));
 
 /** The attempts a view or an ack shows: those that were started or skipped. */
 export const viewOf = (

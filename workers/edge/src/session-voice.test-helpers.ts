@@ -137,8 +137,9 @@ export const voicePage = async (
   options: Parameters<typeof makePackageV3>[0] = {},
   start: Partial<StartInput> = {},
   newNonce?: (position: number) => string,
+  pkg = makePackageV3(options),
 ): Promise<VoicePage> => {
-  const h = await coreHarness(makePackageV3(options), newNonce);
+  const h = await coreHarness(pkg, newNonce);
   const { view } = await startCoreV3(h, start);
   const page = new VoicePage(h, view.streamId);
   await page.serve(Q1);

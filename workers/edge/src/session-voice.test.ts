@@ -19,6 +19,7 @@ import {
   S,
   stored,
   take,
+  VoicePage,
   voicePage,
   voiceRows,
   vStart,
@@ -26,10 +27,16 @@ import {
 } from './session-voice.test-helpers.js';
 import {
   AUTH,
+  coreHarness,
   extras,
+  finish,
   heartbeat,
   makePackageV3,
+  POOL,
+  SECTION_SECONDS,
   sessionHarness,
+  startCoreV3,
+  startInput,
   suspendAlarm,
   VOICE_SECONDS,
 } from './session.test-helpers.js';
@@ -103,7 +110,20 @@ describe('a voice answer (B-19)', () => {
     // The manifest is an answer: it has a leaf in the chain and no line in the events file, and no hash of audio is in either.
     const files = evidenceKeys(ORG, SESSION);
     const chain = objectText(h.evidence, files.chain);
-    expect(chainKinds(chain)).toContain('voice_complete');
+    const whole = chain
+      .trimEnd()
+      .split('\n')
+      .map((l) => JSON.parse(l) as { kind: string; data?: unknown })
+      .filter((e) => e.kind === 'voice_complete');
+    expect(whole.map((e) => e.data)).toEqual([
+      {
+        sectionId: stored(h, Q1).sectionId,
+        position: Q1,
+        attempt: 1,
+        chunks: 3,
+        bytes: joined(chunks).length,
+      },
+    ]);
     const lines = objectText(h.evidence, files.events);
     expect(lines).not.toContain('answer.voice');
     expect(JSON.parse(lines.split('\n')[1] ?? '')).toMatchObject({ kind: 'voice.start', item: Q1 });
@@ -278,6 +298,53 @@ describe('the start and the manifest (B-16, B-19, SEC2-1)', () => {
     page.seq = 0;
     await page.start(Q2);
     expect(stored(h, Q2).state).toBe('open');
+  });
+
+  it('each page’s recording keeps its own bounds; after the end only the latest may still be sent (W1-15)', async () => {
+    const page = await voicePage();
+    const { h } = page;
+    const [one = new Uint8Array(), two = new Uint8Array(), three = new Uint8Array()] = take(
+      1,
+      15,
+      3,
+    );
+    await page.start(Q1);
+    await page.chunk(Q1, 0, one);
+    await page.serve(Q2);
+    h.clock.ms += 5 * S;
+    const attached = await h.core.attach(AUTH);
+    if (!attached.ok || attached.kind !== 'live') throw new Error('attach');
+    page.stream = attached.view.streamId;
+    page.seq = 0;
+    await page.start(Q2);
+    await page.chunk(Q2, 0, one);
+    expect(await page.chunk(Q1, 1, two)).toMatchObject({ ok: true });
+    h.clock.ms += 5 * S;
+    await page.submit();
+    expect(await page.chunk(Q1, 2, three)).toEqual({ ok: false, error: 'upload_closed' });
+    expect(await page.chunk(Q2, 1, two)).toMatchObject({ ok: true });
+    expect([stored(h, Q1).allowedMs, stored(h, Q2).allowedMs]).toEqual([90 * S, 10 * S]);
+  });
+
+  it('in a timed section it may last until the section’s last save, not the test’s (W1-16)', async () => {
+    const h = await coreHarness(makePackageV3({ timed: true }));
+    const { view } = await startCoreV3(h);
+    const page = new VoicePage(h, view.streamId);
+    await page.must(finish(page.next(), POOL));
+    // The voice section opened just now and closes in 400 s, 1,200 s into the test.
+    const opened = h.clock.ms;
+    await page.serve(Q1);
+    await page.wait(SECTION_SECONDS * S - 10 * S);
+    await page.start(Q1);
+    expect(stored(h, Q1).allowedMs).toBe(70 * S);
+    const chunks = take(1, 71, 2);
+    expect((await page.finish(Q1, chunks, { durationMs: 71_001 })).refusedSeqs).toHaveLength(1);
+    // Fourteen pieces of five seconds and two more.
+    expect(await page.chunk(Q1, 16, chunks[0] ?? new Uint8Array())).toMatchObject({
+      error: 'too_large',
+    });
+    expect((await page.finish(Q1, chunks, { durationMs: 71_000 })).refusedSeqs).toBeUndefined();
+    expect(h.clock.ms).toBeLessThan(opened + SECTION_SECONDS * S);
   });
 
   it('a recording whose time is over does not hold the next one up either', async () => {
@@ -540,6 +607,63 @@ describe('a session that is over takes no recording', () => {
     expect(chainKinds(objectText(h.evidence, evidenceKeys(ORG, SESSION).chain)).at(-1)).toBe(
       'tail_close',
     );
+  });
+});
+
+describe('a chunk is a contact, and a lost answer is given again', () => {
+  it('chunks alone keep a session running: no outage, no pause (A-1)', async () => {
+    const page = await voicePage();
+    const { h } = page;
+    const [body = new Uint8Array()] = take();
+    await page.start(Q1);
+    for (let n = 0; n < 4; n += 1) {
+      h.clock.ms += 100 * S;
+      expect(await page.chunk(Q1, n, body)).toMatchObject({ ok: true });
+    }
+    const meta = h.kv.get<{ conn: object }>('meta');
+    expect(meta?.conn).toMatchObject({ L: h.clock.ms, outageCount: 0, creditedSeconds: 0 });
+  });
+
+  it('a chunk that was stored is acknowledged again, also once the session is settled', async () => {
+    const page = await voicePage();
+    const { h } = page;
+    const chunks = take();
+    await page.start(Q1);
+    await page.chunk(Q1, 0, chunks[0] ?? new Uint8Array());
+    await page.finish(Q1, chunks);
+    await page.submit();
+    const last = chunks[1] ?? new Uint8Array();
+    await page.chunk(Q1, 1, last);
+    await alarms(h);
+    expect(h.queue.sent).toHaveLength(1);
+    const writes = h.ops.length;
+    expect(await page.chunk(Q1, 1, last)).toEqual({ ok: true, chunk: 1 });
+    const closed = { ok: false, error: 'upload_closed' };
+    expect(await page.chunk(Q1, 1, chunks[0] ?? last)).toEqual(closed);
+    expect(await page.chunk(Q1, 2, last)).toEqual(closed);
+    expect(h.ops).toHaveLength(writes);
+    // A withdrawal is said first.
+    await h.core.withdrawAfterEnd();
+    expect(await page.chunk(Q1, 1, last)).toEqual({ ok: false, error: 'withdrawn' });
+  });
+
+  it('a new login’s tail grant delivers them on a suspended session', async () => {
+    const page = await voicePage();
+    const { h } = page;
+    const chunks = take();
+    await page.start(Q1);
+    await page.chunk(Q1, 0, chunks[0] ?? new Uint8Array());
+    h.clock.ms = suspendAlarm(h.clock.ms) + 1;
+    await alarms(h);
+    const nonce = 'session-nonce-0002-abcdef';
+    const login = await h.core.start(startInput(h.sha256, { nonce }));
+    expect(login).toMatchObject({ kind: 'suspended', tail: true });
+    page.auth = { ...AUTH, nonce };
+    expect(await page.chunk(Q1, 1, chunks[1] ?? new Uint8Array())).toEqual({ ok: true, chunk: 1 });
+    page.auth = { ...AUTH, nonce: 'session-nonce-0009-abcdef' };
+    expect(await page.chunk(Q1, 2, chunks[1] ?? new Uint8Array())).toMatchObject({
+      error: 'superseded',
+    });
   });
 });
 

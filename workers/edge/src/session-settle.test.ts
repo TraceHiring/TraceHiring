@@ -154,10 +154,14 @@ describe('the settle window (B-20)', () => {
     expect(h.clock.ms).toBe(deadline + GRACE_MS);
     expect(h.queue.sent).toEqual([]);
     expect(h.alarm.at).toBe(deadline + GRACE_MS + 15 * MIN + 1);
+    // The page comes back after the auto-submit: what it recorded before is still taken.
+    const [late = none] = take(1, 5, 1);
+    expect(await page.chunk(Q1, 0, late)).toEqual({ ok: true, chunk: 0 });
     await alarms(h, 1);
     expect(h.queue.sent[0]).toMatchObject({ state: 'auto_submitted' });
+    expect(h.evidence.objects.get(recordingKey(1, 1))?.body).toEqual(late);
     expect(voiceRows(h.queue.sent[0])).toMatchObject([
-      { r2Key: null, failure: 'no_audio', complete: false },
+      { r2Key: recordingKey(1, 1), failure: 'no_audio', complete: false, chunksAfterEnd: 1 },
     ]);
   });
 });
@@ -331,6 +335,22 @@ describe('a new login in the window (E7, SEC2-7)', () => {
     expect(await h.core.attach(AUTH)).not.toHaveProperty('bufferKey');
   });
 
+  it('two newer logins at a time, and the page that submitted; a third login ends the first', async () => {
+    const { page, chunks } = await submitted();
+    const { h } = page;
+    const nonces = [2, 3, 4].map((n) => `session-nonce-000${n}-abcdef`);
+    const as = (nonce: string) => {
+      page.auth = { ...AUTH, nonce };
+      return page.chunk(Q1, 1, chunks[1] ?? none);
+    };
+    for (const nonce of nonces.slice(0, 2)) await h.core.start(startInput(h.sha256, { nonce }));
+    for (const nonce of nonces.slice(0, 2)) expect(await as(nonce)).toMatchObject({ ok: true });
+    await h.core.start(startInput(h.sha256, { nonce: nonces[2] ?? '' }));
+    expect(await as(nonces[0] ?? '')).toEqual({ ok: false, error: 'superseded' });
+    for (const nonce of nonces.slice(1)) expect(await as(nonce)).toMatchObject({ ok: true });
+    expect(await as(AUTH.nonce)).toMatchObject({ ok: true });
+  });
+
   it('through the routes: the token works for the voice route', async () => {
     const h = await sessionHarness({ pkg: makePackageV3() });
     const { token, view } = await h.startSession();
@@ -375,7 +395,11 @@ describe('a withdrawal in the window (§3.6 after_end)', () => {
     const { page, chunks } = await submitted();
     const { h } = page;
     h.clock.ms += MIN;
-    expect(await h.core.withdrawAfterEnd()).toEqual({ ok: true, mirrorFollows: true });
+    expect(await h.core.withdrawAfterEnd()).toEqual({
+      ok: true,
+      mirrorFollows: true,
+      duringTest: false,
+    });
     expect(h.kv.get('bufkey')).toBeUndefined();
     expect(await page.chunk(Q1, 1, chunks[1] ?? none)).toEqual({ ok: false, error: 'withdrawn' });
     await alarms(h);
@@ -393,7 +417,11 @@ describe('a withdrawal in the window (§3.6 after_end)', () => {
         .map((e) => e.kind),
     ).toEqual(['withdraw_after_end', 'settle', 'finalise']);
     // Again: the same answer, and nothing more is sent.
-    expect(await h.core.withdrawAfterEnd()).toEqual({ ok: true, mirrorFollows: true });
+    expect(await h.core.withdrawAfterEnd()).toEqual({
+      ok: true,
+      mirrorFollows: true,
+      duringTest: false,
+    });
     expect(h.alarm.at).toBeNull();
   });
 
@@ -407,7 +435,7 @@ describe('a withdrawal in the window (§3.6 after_end)', () => {
       return put(key, body, options);
     };
     await alarms(h, 1);
-    expect(during).toEqual({ ok: true, mirrorFollows: true });
+    expect(during).toEqual({ ok: true, mirrorFollows: true, duringTest: false });
     expect(recordings(h)).toEqual([]);
     expect(partsLeft(h)).toEqual([]);
     expect(h.queue.sent).toHaveLength(1);

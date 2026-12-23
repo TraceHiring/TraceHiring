@@ -3,11 +3,13 @@
 // Synthetic audio only.
 import { ServedItemV3, SessionMirrorMessage } from '@trace/shared/contracts/candidate';
 import type { ClientEventV3 } from '@trace/shared/contracts/candidate';
+import { sha256HexSync } from '@trace/shared/sha256-sync';
 import { describe, expect, it } from 'vitest';
 import { objectText, serveNonce } from './edge.test-helpers.js';
 import { evidenceKeys } from './session-core.js';
 import {
   alarms,
+  manifest,
   partsLeft,
   Q1,
   Q2,
@@ -27,6 +29,8 @@ import {
   finish,
   heartbeat,
   liveView,
+  makePackageV3,
+  mediaPath,
   suspendAlarm,
   VOICE,
   VOICE_POSITIONS,
@@ -34,6 +38,7 @@ import {
 import { ORG, SESSION } from './token.test-helpers.js';
 
 const OFFERED = [{ position: Q1, attempt: 1, retakeOffered: true }];
+const none = new Uint8Array();
 const body = (seed = 1) => take(seed)[0] ?? new Uint8Array();
 const failEvent = (seq: number, reason: string, attempt = 1) =>
   ({ seq, t: seq * 100, kind: 'voice.fail', item: Q1, attempt, reason }) as ClientEventV3;
@@ -145,6 +150,70 @@ describe('the failures the object sees (B-17)', () => {
     expect(stored(page.h, Q1).failure).toBe('corrupt');
     expect(partsLeft(page.h)).toEqual([]);
     expect(recordings(page.h)).toEqual([]);
+  });
+
+  it('an outage that cut into it: the retake and the label stay when every piece arrives after all (W1-13)', async () => {
+    const page = await voicePage();
+    const { h } = page;
+    const chunks = take(1, 20, 4);
+    const [one = none, two = none, three = none, four = none] = chunks;
+    await page.start(Q1);
+    h.clock.ms += 10 * S;
+    await page.chunk(Q1, 0, one);
+    await page.chunk(Q1, 1, two);
+    const old = { stream: page.stream, seq: page.seq };
+    await outage(page, 150 * S);
+    // As the app does it: first what it kept, by carry and by the voice route, then the question.
+    const events = [await manifest(old.seq + 1, Q1, chunks, { endedBy: 'pause' })];
+    const carry = { streamId: page.stream, origin: { streamId: old.stream }, events };
+    expect(await h.core.events(AUTH, carry)).toMatchObject({ ok: true });
+    await page.chunk(Q1, 2, three);
+    await page.chunk(Q1, 3, four);
+    expect(await page.voice()).toMatchObject(OFFERED);
+    await alarms(h);
+    expect(await page.voice()).toMatchObject([{ state: 'complete', retakeOffered: true }]);
+
+    expect(ServedItemV3.parse(await page.serve(Q1))).toMatchObject({ attempt: 2 });
+    await page.submit();
+    const final = SessionMirrorMessage.parse(h.queue.sent[0]);
+    expect(voiceRows(final)).toMatchObject([
+      { attempt: 1, complete: true, failure: 'interrupted', r2Key: recordingKey(1, 1) },
+    ]);
+    expect(final.served).toMatchObject([
+      { itemVersionId: stored(h, Q1).itemVersionId },
+      { attempt: 2, retakeReason: 'interrupted' },
+    ]);
+  });
+
+  it('the same when the question is asked for before the alarm put the pieces together', async () => {
+    const page = await voicePage();
+    const { h } = page;
+    const chunks = take();
+    await page.start(Q1);
+    await page.chunk(Q1, 0, chunks[0] ?? none);
+    await outage(page, 150 * S);
+    await page.finish(Q1, chunks);
+    await page.chunk(Q1, 1, chunks[1] ?? none);
+    expect(ServedItemV3.parse(await page.serve(Q1))).toMatchObject({ attempt: 2 });
+    await alarms(h);
+    expect(stored(h, Q1)).toMatchObject({ state: 'complete', failure: 'interrupted' });
+  });
+
+  it('a short answer whose first piece never comes: the manifest does not hide it (W1-14)', async () => {
+    const page = await voicePage();
+    const chunks = take(1, 15, 3);
+    await page.start(Q1);
+    await page.wait(8 * S);
+    await page.finish(Q1, chunks);
+    await page.chunk(Q1, 1, chunks[1] ?? none);
+    await page.wait(11 * S);
+    expect((await page.voice())[0]?.retakeOffered).toBe(false);
+    await page.wait(2 * S);
+    expect(await page.voice()).toMatchObject([{ state: 'recorded', retakeOffered: true }]);
+    expect(stored(page.h, Q1).failure).toBe('no_audio');
+    expect(ServedItemV3.parse(await page.serve(Q1))).toMatchObject({ attempt: 2 });
+    await alarms(page.h);
+    expect(stored(page.h, Q1)).toMatchObject({ state: 'incomplete', recording: null });
   });
 
   it('a part that changed or went missing in R2 is found when it is read again', async () => {
@@ -309,6 +378,35 @@ describe('the other question (B-18)', () => {
       expect(drawn).not.toContain(picked);
       if (free.length > 0) expect(free).toContain(picked);
     }
+  });
+});
+
+describe('the images of a retake question', () => {
+  it('are its own: the retake names and may read them, the question it replaced no longer', async () => {
+    const pkg = makePackageV3();
+    const hashOf = (id: string) => sha256HexSync(id);
+    const items = pkg.items.map((item) => {
+      const hash = hashOf(item.itemVersionId);
+      const objectPath = mediaPath(ORG, hash, 'png');
+      const media = [{ hash, ext: 'png' as const, alt: '[synthetic] figure', objectPath }];
+      return item.kind === 'voice' ? { ...item, media } : item;
+    });
+    const page = await voicePage({}, {}, undefined, { ...pkg, items });
+    const { h } = page;
+    const first = hashOf(stored(h, Q1).itemVersionId);
+    expect(await h.core.media(AUTH, first)).toMatchObject({ ok: true });
+    await page.start(Q1);
+    await page.wait(20 * S);
+    const again = ServedItemV3.parse(await page.serve(Q1));
+    const second = hashOf(stored(h, Q1, 2).itemVersionId);
+    expect(second).not.toBe(first);
+    expect(again.media).toEqual([{ hash: second, alt: '[synthetic] figure' }]);
+    expect(await h.core.media(AUTH, second)).toEqual({
+      ok: true,
+      objectPath: mediaPath(ORG, second, 'png'),
+      contentType: 'image/png',
+    });
+    expect(await h.core.media(AUTH, first)).toEqual({ ok: false, error: 'invalid_link' });
   });
 });
 

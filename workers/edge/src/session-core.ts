@@ -2286,7 +2286,7 @@ export class SessionCore implements SessionApi {
             at,
             streamId,
             maxAnswerSeconds: voiceSeconds(body.item, at),
-            lastSaveAt: meta.deadlineAt + GRACE_MS,
+            lastSaveAt: (nav?.deadlineOf(body.item, at) ?? meta.deadlineAt) + GRACE_MS,
             outage: retired,
             running: meta.state === 'in_progress',
             micMonitoringOff: meta.extras?.flags.micMonitoringOff === true,
@@ -2510,6 +2510,10 @@ export class SessionCore implements SessionApi {
         }
         return cache.get(position);
       },
+      /** When the position's section closes at the latest: a timed one's own deadline, never after the test's (W1-16). */
+      deadlineOf: (position: number, at: number): number =>
+        (at === now ? clocks : clocksAt(at))[sectionOfPosition(header, position)]?.deadlineAt ??
+        meta.deadlineAt,
     };
   }
 
@@ -2775,11 +2779,13 @@ export class SessionCore implements SessionApi {
       if (typeof who !== 'string' || stored === undefined) return who as Refusal;
       const { meta } = this.#enter(stored, now, who);
       const over = this.#uploadRefused(meta);
-      if (over !== null) return this.#done(refuse(over), now);
+      if (over === 'withdrawn') return refuse(over);
       const limited = this.#limit('voice', now);
       if (limited !== null) return this.#done(limited, now);
+      // Also after the session settled: the page asks again when the last answer was lost (D1-SPEC-5).
+      if (this.#voice.has(input, sha256)) return this.#done(done, now);
+      if (over !== null) return this.#done(refuse(over), now);
       const out = this.#voice.receive(meta, input, sha256, now);
-      if (out === 'again') return this.#done(done, now);
       return this.#done(typeof out === 'string' ? refuse(out) : out, now);
     });
     let result: VoiceChunkResult;
