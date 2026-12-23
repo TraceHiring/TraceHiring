@@ -43,7 +43,7 @@ const record: NonNullable<VoiceItemProps['record']> = (onPhase) => {
     consent: proof,
     take: { item: 3, attempt: 1 },
     sink: { ...sink, finish: async (result) => void results.push(result) },
-    limit: { ms: 90_000, by: 'max' },
+    limit: () => ({ ms: 90_000, by: 'max' }),
     prepUsedMs: () => edgeNow() - servedAt,
     onPhase,
   });

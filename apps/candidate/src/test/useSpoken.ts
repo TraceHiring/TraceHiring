@@ -120,7 +120,6 @@ export const useSpoken = (deps: SpokenDeps) => {
   /** Starts a recording for the question on the screen. */
   const record = (spoken: SpokenItem, onPhase: (phase: RecordingPhase) => void): Recording => {
     const { position, attempt, maxAnswerSeconds, sectionId, nonce } = spoken;
-    const left = Math.max(0, deps.deadlineMs() - deps.serverNowMs());
     const most = maxAnswerSeconds * 1_000;
     const { emit } = deps;
     const sink = (takesRef.current as VoiceTakes).sink({
@@ -130,7 +129,10 @@ export const useSpoken = (deps: SpokenDeps) => {
       consent: deps.consent,
       take: { item: position, attempt },
       sink,
-      limit: left < most ? { ms: left, by: 'deadline' } : { ms: most, by: 'max' },
+      limit() {
+        const left = deps.deadlineMs() - deps.serverNowMs();
+        return left < most ? { ms: left, by: 'deadline' } : { ms: most, by: 'max' };
+      },
       prepUsedMs: () => deps.serverNowMs() - Date.parse(spoken.servedAt),
       onPhase(phase) {
         if (phase.kind === 'recording') {

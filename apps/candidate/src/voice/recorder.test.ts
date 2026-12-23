@@ -1,10 +1,12 @@
 // AT-M3b-16 (B-16, B-22): the recorder. The microphone is on only while something is being recorded, every end turns it off, and
 // `begin` never comes before the recorder started.
+import { ClientEventV3 } from '@trace/shared/contracts/candidate';
 import { VOICE_MIMES } from '@trace/shared/voice-policy';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dropConsent, proofFromConsent, type ConsentProof } from '../media/consent';
 import { fakeMicrophone, FakeRecorder } from './fake-recorder.test-helpers';
 import {
+  PREP_USED_MAX_MS,
   startRecording,
   STARTS_WITHIN_MS,
   STOPS_WITHIN_MS,
@@ -45,7 +47,7 @@ const record = (sink: VoiceSink, over: Partial<RecordingOptions> = {}) =>
     consent: proof,
     take: TAKE,
     sink,
-    limit: { ms: 90_000, by: 'max' },
+    limit: () => ({ ms: 90_000, by: 'max' }),
     prepUsedMs: () => 12_345.6,
     onPhase: (phase) => phases.push(phase),
     ...over,
@@ -147,6 +149,64 @@ describe('the start', () => {
     expect(log).toHaveLength(1);
   });
 
+  it('its limit is what is left then, not before the prompt was answered', async () => {
+    const mic = fakeMicrophone({ hold: true });
+    const { sink, results } = listeningSink();
+    const deadline = performance.now() + 30_000;
+    record(sink, { limit: () => ({ ms: deadline - performance.now(), by: 'deadline' }) });
+    await tick(20_000);
+    mic.allow();
+    await tick();
+    expect(phases.at(-1)).toMatchObject({ kind: 'recording', limitMs: 10_000 });
+    await tick(10_000);
+    expect(mic.tracks[0]?.readyState).toBe('ended');
+    expect(results).toMatchObject([{ durationMs: 10_000, endedBy: 'deadline' }]);
+  });
+
+  it('no time is left when the prompt is answered: nothing begins, and the microphone is off', async () => {
+    const mic = fakeMicrophone({ hold: true });
+    const { sink, log } = listeningSink();
+    record(sink, { limit: () => ({ ms: 0, by: 'deadline' }) });
+    await tick(1_000);
+    mic.allow();
+    await tick();
+    expect(log).toEqual([]);
+    expect(mic.tracks[0]?.readyState).toBe('ended');
+    expect(phases).toEqual([{ kind: 'dropped' }]);
+  });
+
+  it('the consent ended just before the recorder says that it started: nothing begins', async () => {
+    const mic = fakeMicrophone();
+    FakeRecorder.starts = false;
+    const { sink, log } = listeningSink();
+    const recording = record(sink);
+    await tick();
+    dropConsent();
+    mic.recorder().onstart?.(new Event('start')); // before the browser tells that its track is over
+    await tick(STOPS_WITHIN_MS);
+    expect(log).toEqual([]);
+    expect(phases).toEqual([]);
+    expect(recording.phase()).toEqual({ kind: 'dropped' });
+    expect(mic.tracks[0]?.readyState).toBe('ended');
+  });
+
+  it('a preparation longer than the edge takes is told as the longest it takes', async () => {
+    const mic = fakeMicrophone();
+    const { sink, results } = listeningSink();
+    const recording = record(sink, { prepUsedMs: () => 9 * 3_600_000 });
+    await tick();
+    mic.recorder().piece('a');
+    await recording.end('stop');
+    expect(results[0]?.prepUsedMs).toBe(PREP_USED_MAX_MS);
+    const manifest = (prepUsedMs: number) => ({
+      ...{ seq: 1, t: 1, kind: 'answer.voice', item: 3, attempt: 1, n: 'n'.repeat(22) },
+      ...{ mime: 'audio/mp4', bytes: 1, chunkSha256: ['c'.repeat(64)], durationMs: 1_000 },
+      ...{ endedBy: 'stop', prepUsedMs, ttfsMs: null, onsetMethod: 'energy-v1' },
+    });
+    expect(ClientEventV3.safeParse(manifest(PREP_USED_MAX_MS)).success).toBe(true);
+    expect(ClientEventV3.safeParse(manifest(PREP_USED_MAX_MS + 1)).success).toBe(false);
+  });
+
   it('without a proof no microphone is asked for', async () => {
     const mic = fakeMicrophone();
     const { sink } = listeningSink();
@@ -212,7 +272,7 @@ describe('the end', () => {
   });
 
   it.each(['max', 'deadline'] as const)('ends by itself at its limit (%s)', async (by) => {
-    const { mic, log, results } = await running({ limit: { ms: 10_000, by } });
+    const { mic, log, results } = await running({ limit: () => ({ ms: 10_000, by }) });
     await tick(5_999);
     expect(mic.tracks[0]?.readyState).toBe('live');
     await tick(1);
@@ -222,7 +282,7 @@ describe('the end', () => {
   });
 
   it('a late timer gives no more than the limit', async () => {
-    const { recording, results } = await running({ limit: { ms: 10_000, by: 'max' } });
+    const { recording, results } = await running({ limit: () => ({ ms: 10_000, by: 'max' }) });
     // The device slept: the clock is far on, and no timer has run yet.
     vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 60_000);
     await recording.end('stop');

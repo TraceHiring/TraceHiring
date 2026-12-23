@@ -121,7 +121,7 @@ export default function DeviceCheck({ uses, consent, netcheck, onDone }: DeviceC
           heard = ttfsMs !== null;
         },
       },
-      limit: { ms: MICROPHONE_MS, by: 'max' },
+      limit: () => ({ ms: MICROPHONE_MS, by: 'max' }),
       prepUsedMs: () => 0,
       onPhase(phase) {
         if (!alive.current) return;
@@ -399,7 +399,7 @@ function PracticeAnswer({
                 consent,
                 take: { item: 1, attempt: 1 },
                 sink,
-                limit: { ms: PRACTICE.maxAnswerSeconds * 1_000, by: 'max' },
+                limit: () => ({ ms: PRACTICE.maxAnswerSeconds * 1_000, by: 'max' }),
                 prepUsedMs: () => 0,
                 onPhase(phase) {
                   onPhase(phase);

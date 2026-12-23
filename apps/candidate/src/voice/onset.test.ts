@@ -1,6 +1,11 @@
 // AT-M3b-16: time to first speech, from fixture sound (B-16, `energy-v1`). Context only; nothing here knows who speaks.
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createOnset, ONSET_WAIT_MS, onsetOf } from './onset';
+
+setFlagsFromString('--expose-gc');
+const collectGarbage = runInNewContext('gc') as () => void;
 
 const RATE = 16_000;
 /** A room with a little noise in which a tone begins at `fromMs`. The noise is the same at every run. */
@@ -83,6 +88,30 @@ describe('createOnset', () => {
     const onset = createOnset();
     for (let k = 0; k < 7; k += 1) onset.add(second());
     expect(Math.abs(((await onset.result()) ?? 0) - 5_300)).toBeLessThanOrEqual(30);
+  });
+
+  it.each([
+    ['the first word', 2_500, false],
+    ['the end of a recording without one', 90_000, true],
+  ])('lets go of the sound after %s', async (_when, fromMs, ends) => {
+    const sizes = decoder(sound(20_000, [{ fromMs }]));
+    const onset = createOnset();
+    const held = (() => {
+      const pieces = Array.from({ length: 5 }, second);
+      for (const piece of pieces) onset.add(piece);
+      return pieces.map((piece) => new WeakRef(piece));
+    })();
+    if (ends) await onset.result();
+    for (let k = 0; k < 20 && held.some((ref) => ref.deref() !== undefined); k += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      collectGarbage();
+    }
+    expect(held.filter((ref) => ref.deref() !== undefined)).toEqual([]);
+    // And takes no more of it.
+    const looks = sizes.length;
+    onset.add(second());
+    await onset.result();
+    expect(sizes).toHaveLength(looks);
   });
 
   it('is null where the browser cannot decode, has no decoder, or takes too long', async () => {

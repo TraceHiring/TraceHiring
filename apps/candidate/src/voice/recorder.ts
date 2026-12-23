@@ -29,8 +29,11 @@ export interface RecordingOptions {
   consent: ConsentProof | null;
   take: Omit<VoiceTake, 'mime'>;
   sink: VoiceSink;
-  /** The longest this recording may last, and what ends it then. */
-  limit: { ms: number; by: 'max' | 'deadline' };
+  /**
+   * The longest this recording may last from now on, and what ends it then. Asked when the recorder has started: the prompt for
+   * the microphone may have taken some of the time that is left.
+   */
+  limit(): { ms: number; by: 'max' | 'deadline' };
   /** From the serve to now. Asked when the recorder has started, so a permission prompt counts as preparation. */
   prepUsedMs(): number;
   onPhase(phase: RecordingPhase): void;
@@ -51,6 +54,8 @@ export interface Recording {
 export const STARTS_WITHIN_MS = 5_000;
 /** The last piece comes right after `stop`; a recorder that says nothing more is not waited for. */
 export const STOPS_WITHIN_MS = 3_000;
+/** The longest preparation the edge takes (`answer.voice`): a longer one must not cost the candidate the recording. */
+export const PREP_USED_MAX_MS = 7_200_000;
 
 const typeToRecord = (): string | null => {
   if (typeof MediaRecorder === 'undefined') return null;
@@ -58,13 +63,14 @@ const typeToRecord = (): string | null => {
 };
 
 export const startRecording = (options: RecordingOptions): Recording => {
-  const { consent, take, sink, limit } = options;
+  const { consent, take, sink } = options;
   let phase: RecordingPhase = { kind: 'opening' };
   let stream: MediaStream | null = null;
   let recorder: MediaRecorder | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let pieces = 0;
   let prepUsedMs = 0;
+  let limitMs = 0;
   let ending: Promise<void> | null = null;
   const onset = createOnset();
   let recorderStopped = () => undefined as void;
@@ -105,7 +111,7 @@ export const startRecording = (options: RecordingOptions): Recording => {
     const ttfsMs = await onset.result();
     // A timer that fired late did not give more time to answer, and the edge takes no longer one (B-19).
     await sink.finish({
-      durationMs: Math.min(measured, limit.ms),
+      durationMs: Math.min(measured, limitMs),
       endedBy: by,
       prepUsedMs,
       ttfsMs,
@@ -150,10 +156,13 @@ export const startRecording = (options: RecordingOptions): Recording => {
 
   const begin = (mime: VoiceTake['mime']) => {
     clearTimeout(timer);
-    prepUsedMs = Math.max(0, Math.round(options.prepUsedMs()));
+    const limit = options.limit();
+    if (limit.ms <= 0) return void end(limit.by); // nothing was recorded, and there is no time to
+    limitMs = limit.ms;
+    prepUsedMs = Math.min(PREP_USED_MAX_MS, Math.max(0, Math.round(options.prepUsedMs())));
     sink.begin({ ...take, mime });
-    timer = setTimeout(() => void end(limit.by), limit.ms);
-    enter({ kind: 'recording', startedAtMono: performance.now(), limitMs: limit.ms });
+    timer = setTimeout(() => void end(limit.by), limitMs);
+    enter({ kind: 'recording', startedAtMono: performance.now(), limitMs });
   };
 
   const run = async () => {
@@ -176,7 +185,7 @@ export const startRecording = (options: RecordingOptions): Recording => {
       });
       const { mimeType } = recorder;
       recorder.onstart = () => {
-        if (phase.kind !== 'opening') return;
+        if (phase.kind !== 'opening' || consentEnded()) return;
         const mime = voiceMime(recorder?.mimeType || mimeType);
         if (mime === null) refuse('unsupported');
         else begin(mime);
