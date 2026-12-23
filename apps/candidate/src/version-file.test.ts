@@ -169,23 +169,24 @@ const ABSOLUTE_URL = /https?:\/\//i;
 /**
  * Media capture and reporting names that must not reach the built candidate bundle (rule 8). Two chunks may name one thing each
  * (M3b B-22): the one with src/media/permissions.ts the devices, the one with src/voice/recorder.ts the recorder. Both are
- * found by the file they hold, never by the chunk's name; everything else stays banned in every chunk.
+ * found by the file they hold, never by the chunk's name; everything else stays banned in every chunk. A chunk may hold other
+ * files too, so each name stands there exactly as often as its one module says it (RE7-3).
  */
 const BUNDLE_FORBIDDEN =
   /getUserMedia|getDisplayMedia|mediaDevices|enumerateDevices|MediaRecorder|ImageCapture|sentry|\bcapture\s*=|setAttribute\(\s*['"]capture['"]/i;
-const ALLOWED: { module: string; names: RegExp }[] = [
-  { module: 'src/media/permissions.ts', names: /getUserMedia|mediaDevices/g },
-  { module: 'src/voice/recorder.ts', names: /MediaRecorder/g },
+const ALLOWED: { module: string; names: Record<string, number> }[] = [
+  { module: 'src/media/permissions.ts', names: { getUserMedia: 2, mediaDevices: 1 } },
+  { module: 'src/voice/recorder.ts', names: { MediaRecorder: 3 } },
 ];
-/** What is wrong with the chunks of a build: each banned name, and each allowed one in a second place. */
+/** What is wrong with the chunks of a build: each banned name, and each allowed one in a second place or once too often. */
 const mediaProblems = (chunks: Pick<BuiltFile, 'fileName' | 'text' | 'modules'>[]): string[] =>
   chunks.flatMap(({ fileName, text, modules }) => {
-    const rest = ALLOWED.filter(({ module }) => modules.includes(module)).reduce(
-      (left, { names }) => left.replace(names, ''),
-      text,
-    );
+    const here = ALLOWED.filter(({ module }) => modules.includes(module));
+    const names = here.flatMap((allowed) => Object.entries(allowed.names));
+    const rest = names.reduce((left, [name]) => left.replaceAll(name, ''), text);
+    const exact = names.every(([name, times]) => text.split(name).length - 1 === times);
     return [
-      ...(BUNDLE_FORBIDDEN.test(rest) ? [`${fileName}: a banned name`] : []),
+      ...(BUNDLE_FORBIDDEN.test(rest) || !exact ? [`${fileName}: a banned name`] : []),
       ...(AUDIO_TRUE.test(text) ? [`${fileName}: audio: true`] : []),
     ];
   });
@@ -297,21 +298,27 @@ describe('built-output patterns (negative controls)', () => {
   });
 
   it('mediaProblems flags a second recorder, a second way to a device, and both in one another’s chunk', () => {
-    const record = 'new MediaRecorder(s)';
-    const openDevice = 'navigator.mediaDevices.getUserMedia({video:!0,audio:!1})';
+    const record = 'typeof MediaRecorder;MediaRecorder.isTypeSupported(t);new MediaRecorder(s)';
+    const asks = (what: string) =>
+      `let d=navigator.mediaDevices;typeof d.getUserMedia;d.getUserMedia(${what})`;
+    const openDevice = asks('{video:!0,audio:!1}');
     const chunk = (text: string, ...modules: string[]) => ({ fileName: 'x.js', text, modules });
     const gate = 'src/media/permissions.ts';
     const recorder = 'src/voice/recorder.ts';
-    expect(mediaProblems([chunk(openDevice, gate), chunk(record, recorder)])).toEqual([]);
+    const onset = 'src/voice/onset.ts';
+    expect(mediaProblems([chunk(openDevice, gate), chunk(record, recorder, onset)])).toEqual([]);
     for (const bad of [
+      // By another file of the same chunk (RE7-3).
+      chunk(`${record};new MediaRecorder(s)`, onset, recorder),
+      chunk(`${openDevice};navigator.mediaDevices`, gate, 'src/photo/camera.ts'),
       chunk(record, 'src/test/Test.tsx'),
       chunk(record, 'src/device-check/recorder.ts'),
       chunk(record, gate),
       chunk(openDevice, recorder),
       chunk(openDevice, 'src/photo/camera.ts'),
       chunk(`${record};s.getDisplayMedia()`, recorder),
-      chunk('navigator.mediaDevices.enumerateDevices()', gate),
-      chunk('m.getUserMedia({audio:!0})', gate),
+      chunk(`${openDevice};d.enumerateDevices()`, gate),
+      chunk(asks('{audio:!0}'), gate),
     ])
       expect(mediaProblems([bad]), `${bad.modules.join()}: ${bad.text}`).toHaveLength(1);
   });
