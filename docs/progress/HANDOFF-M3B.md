@@ -44,7 +44,7 @@ On `80f5eda1` (the last code commit is `bf2b8e7a`); only this file changed since
 | A rule about phones in the test: the plan names one (section 3.2), no source says which | founder, with M4 or M6 |
 | W2R-SEC-4 (M6), the runbook of `withdrawal.unrecorded` (M8) | M6, M8 |
 | W3-LOW-1: the edge's list of recordings names a place, not whose recording it is (`m3b-wave3-review-findings.md`) | M3b FIX |
-| **Deploy order of the first M3b staging deploy: app, then edge, then api.** Both sides check answers strictly, and M3b adds optional fields | lead, at that deploy |
+| **Order of the first M3b staging deploy: CI's own (api, jobs, edge, pages).** An earlier note here said the reverse; that is worse. What breaks and for how long: `docs/milestones/M3b-summary.md` section 8 | lead, at that deploy |
 ## Rulings of this chat (they win over the text they name)
 - **W3-1:** the edge lists a `voice.start` that was not taken in `refusedSeqs`, unstored as before, and a carried manifest never ends a recording that another page began later.
 - Whoever may record again although the first recording may be kept is told that the new one counts when it arrives in full (W1-19, M5-12).
