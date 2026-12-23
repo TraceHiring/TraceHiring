@@ -185,13 +185,109 @@ describe('a test that ended before api heard of it (B-20, B-29)', () => {
     await submit();
     expect(await shown()).toEqual(STATUS);
   });
+
+  it('its link ran out before api heard of the submit: submitted all the same', async () => {
+    const { shown, submit } = await ended({ ...RUNNING, progress: 'closed' });
+    const { receiptRef, submittedAt } = await submit();
+    expect(await shown()).toEqual({
+      ...RUNNING,
+      ...{ progress: 'submitted', submittedAt, receiptRef, media: null },
+    });
+  });
+
+  it.each(['in_progress', 'not_started', 'closed'] as const)(
+    'runs, and then is on hold, while api says %s: the session object knows, and nothing is called empty',
+    async (progress) => {
+      const media = { startPhoto: false, voiceAnswers: [] };
+      const { h, shown } = await ended({ ...RUNNING, progress, media });
+      // A link that ran out stays "closed" for a test that runs: nobody can open it again.
+      const runs = progress === 'closed' ? 'closed' : 'in_progress';
+      expect(await shown()).toEqual({ ...RUNNING, progress: runs, media: null });
+      h.clock.ms = suspendAlarm(h.clock.ms) + 1;
+      await h.session.sessions.get(INVITATION)?.core.alarm();
+      h.clock.ms += RESEND_AFTER_MS;
+      const token = await h.loginPortal();
+      const res = PortalStatusRes.parse(await (await status(h, token)).json());
+      expect(res).toEqual({ ...RUNNING, progress: 'on_hold', media: null });
+    },
+  );
+});
+
+describe('a start photo of somebody who never started (B-29, rule 8)', () => {
+  /** api finds a photo by its session only, so it says that there is none. */
+  const NONE = { startPhoto: false, voiceAnswers: [] };
+  const LOBBY: PortalStatusRes = {
+    ...RUNNING,
+    ...{ progress: 'not_started', reportDueAt: null, media: NONE },
+  };
+  const uploaded = (h: Harness) => h.otp.cores.get(INVITATION)?.takePhotoSlot();
+  const mediaOf = async (h: Harness, token: string) => {
+    const res = await status(h, token);
+    expect(res.status).toBe(200);
+    return PortalStatusRes.parse(await res.json()).media;
+  };
+
+  it.each(['not_started', 'closed'] as const)(
+    '%s: the page says what the lobby has, before and after the upload',
+    async (progress) => {
+      const { h, token } = await setup({ ...LOBBY, progress });
+      expect(await mediaOf(h, token)).toEqual(NONE);
+      uploaded(h);
+      expect(await mediaOf(h, token)).toEqual({ ...NONE, startPhoto: true });
+    },
+  );
+
+  it('also after a withdrawal from the lobby, whether api knows of it or not', async () => {
+    const { h, token } = await setup(LOBBY);
+    uploaded(h);
+    hold(h, 'recorded');
+    expect(await mediaOf(h, token)).toEqual({ ...NONE, startPhoto: true });
+    const withdrawal = { status: 'recorded', requestedAt: iso(NOW_MS) };
+    const later = await setup({ ...LOBBY, progress: 'withdrawn', withdrawal });
+    uploaded(later.h);
+    expect(await mediaOf(later.h, later.token)).toEqual({ ...NONE, startPhoto: true });
+  });
+
+  it('while it is being deleted nobody can say; once that is done, api can', async () => {
+    const withdrawal = { status: 'processing', requestedAt: iso(NOW_MS) };
+    const { h, token } = await setup({ ...LOBBY, progress: 'withdrawn', withdrawal });
+    uploaded(h);
+    expect(await mediaOf(h, token)).toBeNull();
+    const done = { ...withdrawal, status: 'done' };
+    const later = await setup({ ...LOBBY, progress: 'withdrawn', withdrawal: done });
+    uploaded(later.h);
+    expect(await mediaOf(later.h, later.token)).toEqual(NONE);
+  });
+
+  it('a withdrawal that api has before the list of its test: not called empty', async () => {
+    const answer: PortalStatusRes = {
+      ...LOBBY,
+      progress: 'withdrawn',
+      withdrawal: { status: 'recorded', requestedAt: iso(NOW_MS) },
+    };
+    const h = await sessionHarness({ overrides: { statusGet: async () => answer } });
+    await h.startSession();
+    h.clock.ms += RESEND_AFTER_MS;
+    expect(await mediaOf(h, await h.loginPortal())).toBeNull();
+  });
+
+  it('a lobby that does not answer is 503, never "no photo"', async () => {
+    const { h, token } = await setup(LOBBY);
+    const core = h.otp.cores.get(INVITATION);
+    if (core === undefined) throw new Error('no object');
+    core.photoKept = () => {
+      throw new Error('object reset');
+    };
+    const res = await status(h, token);
+    expect([res.status, await res.json()]).toEqual([503, { error: 'unavailable' }]);
+  });
 });
 
 describe('the withdrawal a session object holds (W2-6)', () => {
   /** A started test whose candidate is on the status page; api shows no withdrawal. */
-  const started = async () => {
+  const started = async (answer: PortalStatusRes = RUNNING) => {
     const h = await sessionHarness({
-      overrides: { statusGet: async () => RUNNING },
+      overrides: { statusGet: async () => answer },
     });
     const { token: session, view } = await h.startSession();
     h.clock.ms += RESEND_AFTER_MS;
@@ -222,6 +318,17 @@ describe('the withdrawal a session object holds (W2-6)', () => {
     const at = h.clock.ms;
     h.clock.ms += 5_000;
     expect(await shown(h, token)).toEqual(withdrawnAt(at));
+  });
+
+  it('the same when api has not even heard of the start: nothing is called empty', async () => {
+    const { h, token, session } = await started({
+      ...{ ...RUNNING, progress: 'not_started' },
+      media: { startPhoto: false, voiceAnswers: [] },
+    });
+    h.queue.state.fail = 1_000;
+    const json = { confirm: 'withdraw' };
+    await h.request('POST', '/v1/session/withdraw', { token: session, json });
+    expect(await shown(h, token)).toEqual(withdrawnAt(h.clock.ms));
   });
 
   it.each(['submitted', 'suspended'])('withdrawn after a %s test: the same', async (kind) => {

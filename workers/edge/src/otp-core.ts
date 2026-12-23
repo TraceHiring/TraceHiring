@@ -425,6 +425,14 @@ export class OtpCore implements LobbyRecordApi {
     return { ok: true, n };
   }
 
+  /**
+   * For the status page of somebody whose test never began: whether an uploaded start photo is still there. An upload that is
+   * on its way counts too. Nothing deletes such a photo before the deletion after a withdrawal (M7), and the page asks only until then.
+   */
+  photoKept(): boolean {
+    return this.#photoSlots().length > 0;
+  }
+
   /** Gives back slot `n` after its upload failed to store (SEC-4). A slot not in use is a no-op. */
   releasePhotoSlot(n: number): void {
     const used = this.#photoSlots();

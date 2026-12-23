@@ -34,6 +34,8 @@ export interface OtpApi extends LobbyRecordApi {
   takePhotoSlot(): PhotoSlot | Promise<PhotoSlot>;
   /** Gives back the slot of an upload whose R2 put failed (SEC-4). */
   releasePhotoSlot(n: number): void | Promise<void>;
+  /** Read only: whether an uploaded photo waits for a start (B-29). */
+  photoKept(): boolean | Promise<boolean>;
   /** Set-once: no photo slot after this (session start calls it before reading the photo, SEC-1). */
   closePhotos(): void | Promise<void>;
 }
@@ -122,6 +124,10 @@ export class InviteOtpDO extends DurableObject<Env> implements OtpApi {
 
   releasePhotoSlot(n: number): void {
     this.#core.releasePhotoSlot(n);
+  }
+
+  photoKept(): boolean {
+    return this.#core.photoKept();
   }
 
   closePhotos(): void {

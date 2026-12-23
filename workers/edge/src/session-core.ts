@@ -422,6 +422,8 @@ export interface SessionWithdrawal {
   at: string | null;
   /** The receipt of a test that was handed in, by the candidate or at its end; null before, and on hold. */
   receipt: Receipt | null;
+  /** Whether a test began, and where it stands: api may not have heard of it. `over`: handed in, or withdrawn from. */
+  test: 'none' | 'running' | 'on_hold' | 'over';
 }
 /**
  * `mirrorFollows`: the session's last message is still to be built and will carry the withdrawal (§3.6, L8). `duringTest`: the
@@ -2671,10 +2673,12 @@ export class SessionCore implements SessionApi {
   /** W2-6: reads one key and changes nothing, like `peek`. */
   withdrawal(): Promise<SessionWithdrawal> {
     const meta = this.#meta();
-    const at = meta?.withdrawnAt ?? meta?.withdrawnAfterEndAt;
+    if (meta === undefined) return Promise.resolve({ at: null, receipt: null, test: 'none' });
+    const at = meta.withdrawnAt ?? meta.withdrawnAfterEndAt;
     return Promise.resolve({
       at: at === undefined ? null : iso(at),
-      receipt: meta !== undefined && finished(meta) ? this.#receipt(meta) : null,
+      receipt: finished(meta) ? this.#receipt(meta) : null,
+      test: meta.state === 'in_progress' ? 'running' : suspended(meta) ? 'on_hold' : 'over',
     });
   }
 

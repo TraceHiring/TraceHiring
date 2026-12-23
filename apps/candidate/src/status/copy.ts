@@ -211,8 +211,8 @@ export const statusCopy = defineCopy({
     review: 'pending',
   },
   'status.stored.later': {
-    en: 'Your start photo and your spoken answers are listed here a little after the end of your test.',
-    hi: 'आपकी शुरू की फ़ोटो और आपके बोले हुए उत्तर टेस्ट ख़त्म होने के कुछ देर बाद यहाँ दिखाए जाते हैं।',
+    en: 'What is stored is listed here a little after the end of your test.',
+    hi: 'क्या रखा गया है, इसकी सूची टेस्ट ख़त्म होने के कुछ देर बाद यहाँ दिखाई जाती है।',
     review: 'pending',
   },
   'status.voice.no': {
