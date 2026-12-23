@@ -8,10 +8,14 @@ Kept by the lead. From the reports of streams D1, D2 and D3 (2026-12-23). The sp
 - A lobby one-time code after a withdrawal answers 409 `withdrawn` (W0-14).
 - `refuseState`: on `expired`, call `otp.clearFlags()`.
 - Photo route: refuse early with 409 `conflict` when `flagsInForce(record)?.cameraOff`; `takePhotoSlot` refuses it already.
-- `POST /v1/portal/withdraw`: `portalAuth(c, deps, 'portal_withdraw')`, then `withdrawInvitation(c, deps, claims, portalToken)`. The status route uses bucket `portal_status`.
+- `POST /v1/portal/withdraw`: `portalAuth(c, deps, 'portal_withdraw')`, then `withdrawInvitation(c, claims, portalToken)`. The status route uses bucket `portal_status`.
 - `consentWithdraw`: `conflict`, `step_required`, `not_eligible` and `token_invalid` are final; `token_expired` means "ask for a fresh token".
 
+- `confirmDeclaration` takes the declaration's id (optional), `dropProposal` requires it (`lobby-record.ts`).
+- Set the grievance contact of the orgs on staging before the first M3b deploy, else nothing can be published there (lead).
+
 ## D5 (recruiter)
+- `notice_contact_missing` on publishing: link it to the notice settings.
 - The list of extra-time requests is the page `/accommodations` (W1-6). A grant answers the decided row; a lost race is 409.
 - "Withdrawn by the candidate" comes from `withdrawal_requests` (W1-12): such a candidate has a report row and never a result.
 - No screen puts "accommodation applied" next to "no start photo" (pre-flight §4).

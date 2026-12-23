@@ -82,7 +82,7 @@ Five db-test runs of stream D3 went to `supabase_db_trace` because the address d
 | D2-SPEC-1 | As D2-DB-3 | Fixed on `m3b/d2-api`, merged in `ae5c1309` |
 | D2-SPEC-2 | The status page's inventory of a suspended session is untested; its comparison with R2 and `voice-parts/` has no owner | Fixed on `m3b/d2-api`, merged in `ae5c1309`; the comparison: lead, BUILD 5 (E2E, AT-M3b-20) |
 | D2-SPEC-3 | Nothing tests that two gateway calls are wired in production | Fixed on `m3b/d2-api`, merged in `ae5c1309` |
-| D2-SPEC-4 | `language`, `lobby`, `grantedPct`, `extraTimeSeconds` are still optional, so a missing value would silently take extra time away | Open, lead, at the merge of D1. `lobby` stays optional: api leaves it out when a started session is resumed without its second login |
+| D2-SPEC-4 | `language`, `lobby`, `grantedPct`, `extraTimeSeconds` are still optional, so a missing value would silently take extra time away | Fixed by the lead with the merge of D1: a grant without them is refused. `lobby` stays optional: api leaves it out when a started session is resumed without its second login |
 | D2-SPEC-5 to 8 | Workspace filter, voice republish, a denial's stored amount, four small clauses | Fixed on `m3b/d2-api`, merged in `ae5c1309` |
 | D2-SPEC-9 | Two edits outside the brief's files | Confirmed by the lead: both are the lead's own commit `cc8ca9b3` |
 | Opinion | A pending request stops a first start only, never a resume; §7.2 says "refuse" | Accepted, spec §7.2 corrected |
@@ -93,25 +93,27 @@ Two objections of the writer, accepted: a grant that moved no row is refused onl
 ## D1 edge, spec review of `54af0ac8`: PASS WITH FINDINGS (1 High, 1 Medium, 3 Low, 5 test gaps)
 | Ref | Finding | Outcome |
 | --- | --- | --- |
-| D1-SPEC-1 | **High.** An interrupted recording loses its retake, and its failure label, as soon as its missing pieces arrive; the app always sends those first | Open, fix round (W1-13) |
-| D1-SPEC-2 | A recording whose first piece never arrives is not seen as failed once its manifest is in, so an answer shorter than 20 s gets no retake | Open, fix round (W1-14) |
-| D1-SPEC-3 | A withdrawal repeated from the lobby after one during the test can store the wrong stage | Open, fix round |
-| D1-SPEC-4 | A declaration that api refused for good keeps its proposal: the photo is refused and the start says "accommodation applied" | Open, fix round |
-| D1-SPEC-5 | The last piece sent again after the session settled answers 409, not "received" | Open, fix round |
-| D1-SPEC-6 | Five things no test pins: the data of `voice_complete`, pieces after an automatic submit, the tail grant on the voice route, images of a retake question, a piece as contact (and the second settle nonce) | Open, fix round |
+| D1-SPEC-1 | **High.** An interrupted recording loses its retake, and its failure label, as soon as its missing pieces arrive; the app always sends those first | Fixed on `m3b/d1-edge`, merged in `adf860f8` (W1-13) |
+| D1-SPEC-2 | A recording whose first piece never arrives is not seen as failed once its manifest is in, so an answer shorter than 20 s gets no retake | Fixed on `m3b/d1-edge`, merged in `adf860f8` (W1-14) |
+| D1-SPEC-3 | A withdrawal repeated from the lobby after one during the test can store the wrong stage | Fixed on `m3b/d1-edge`, merged in `adf860f8` |
+| D1-SPEC-4 | A declaration that api refused for good keeps its proposal: the photo is refused and the start says "accommodation applied" | Fixed on `m3b/d1-edge`, merged in `adf860f8` |
+| D1-SPEC-5 | The last piece sent again after the session settled answers 409, not "received" | Fixed on `m3b/d1-edge`, merged in `adf860f8` |
+| D1-SPEC-6 | Five things no test pins: the data of `voice_complete`, pieces after an automatic submit, the tail grant on the voice route, images of a retake question, a piece as contact (and the second settle nonce) | Fixed on `m3b/d1-edge`, merged in `adf860f8` |
 
 ## D1 edge, security review of `54af0ac8` to `dcc265ac`: PASS WITH FINDINGS (3 Medium, 6 Low)
 | Ref | Finding | Outcome |
 | --- | --- | --- |
-| D1-SEC-1 | The second try of a voice question is measured by the time limit of the question it replaced: an honest answer can be refused, or be three times too long | Open, fix round |
-| D1-SEC-2 | A voice question can still be answered after the candidate moved on or its section closed | Open, fix round (W1-17) |
-| D1-SEC-3 | A lobby withdrawal is lost when the Worker dies between its two steps: every start is refused, but the database never learns of it | Open, fix round (W1-18) |
-| D1-SEC-4 | A crash between storing a recording and noting it leaves the audio in R2 after a withdrawal | Open, fix round |
-| D1-SEC-5 | Two unanswered declarations can turn the camera back on | Open, fix round: the union of the flags while one is unanswered |
-| D1-SEC-6 | A link that expired and is then extended loses the declared flags | Open, fix round: cleared on a terminal status only |
-| D1-SEC-7 | 300 copies of one piece at once hold 60 MiB in the object | Open, fix round: one put in flight per piece, a small cap per object |
-| D1-SEC-8 | A stalled R2 call holds the session's only alarm | Open, fix round: a time limit on each R2 call |
-| D1-SEC-9 | Protections no test pins: two nonces, a start in a closed section, the byte cap with pieces in flight, two clock rules, the carry window, a proposal after a withdrawal, an outdated scratch edit | Open, fix round |
+| D1-SEC-1 | The second try of a voice question is measured by the time limit of the question it replaced: an honest answer can be refused, or be three times too long | Fixed on `m3b/d1-edge`, merged in `adf860f8` |
+| D1-SEC-2 | A voice question can still be answered after the candidate moved on or its section closed | Fixed on `m3b/d1-edge`, merged in `adf860f8` (W1-17) |
+| D1-SEC-3 | A lobby withdrawal is lost when the Worker dies between its two steps: every start is refused, but the database never learns of it | Fixed on `m3b/d1-edge`, merged in `adf860f8` (W1-18) |
+| D1-SEC-4 | A crash between storing a recording and noting it leaves the audio in R2 after a withdrawal | Fixed on `m3b/d1-edge`, merged in `adf860f8` |
+| D1-SEC-5 | Two unanswered declarations can turn the camera back on | Fixed on `m3b/d1-edge`, merged in `adf860f8`: the union of the flags while one is unanswered |
+| D1-SEC-6 | A link that expired and is then extended loses the declared flags | Fixed on `m3b/d1-edge`, merged in `adf860f8`: cleared on a terminal status only |
+| D1-SEC-7 | 300 copies of one piece at once hold 60 MiB in the object | Fixed on `m3b/d1-edge`, merged in `adf860f8`: one put in flight per piece, a small cap per object |
+| D1-SEC-8 | A stalled R2 call holds the session's only alarm | Fixed on `m3b/d1-edge`, merged in `adf860f8`: a time limit on each R2 call |
+| D1-SEC-9 | Protections no test pins: two nonces, a start in a closed section, the byte cap with pieces in flight, two clock rules, the carry window, a proposal after a withdrawal, an outdated scratch edit | Fixed on `m3b/d1-edge`, merged in `adf860f8` |
+
+Remaining risk, named by the writer of D1 (accepted): a recording whose R2 write finishes only after the object itself was evicted stays until M7's deletion by prefix; a stalled evidence write of a suspended session could land after a newer one. The fix rounds of D1 have no review yet: they go to the fresh re-review of the merged result.
 
 ## Lead changes that land with D2 (not reviewed yet)
 Notice pin on version 2 and the BPO Voice template v2 (`20261222150000`), the legal-name rules, `create_org` with a grievance contact in the operator script and the local seeds, the key-rotation wait of 18,060 s.

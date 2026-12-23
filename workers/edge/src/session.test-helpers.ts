@@ -784,6 +784,9 @@ export const sessionHarness = async (
         consentId: CONSENT,
         adultConfirmed: true,
         sessionId: SESSION,
+        grantedPct: 0,
+        extraTimeSeconds: 0,
+        support: { email: null, whatsapp: null },
         ...(window === null ? {} : { sw: { nb: window.nb, na: window.na } }),
         ...options.grant,
       };

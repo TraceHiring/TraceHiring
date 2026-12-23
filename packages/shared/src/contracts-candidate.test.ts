@@ -838,8 +838,15 @@ describe('CandidateRpc method schemas (§4.2)', () => {
       consentId: id(61),
       adultConfirmed: true,
       sessionId: id(60),
+      grantedPct: 0,
+      extraTimeSeconds: 0,
+      support: { email: null, whatsapp: null },
     };
     expect(SessionGrantRpcOut.parse(out)).toEqual(out);
+    // M3b B-12, W0-21: a grant that forgot the extra time is no grant without extra time.
+    for (const field of ['grantedPct', 'extraTimeSeconds', 'support']) {
+      expect(ok(SessionGrantRpcOut, { ...out, [field]: undefined }), field).toBe(false);
+    }
     expect(ok(SessionGrantRpcOut, { ...out, resume: true, startedAt: T0 })).toBe(true);
     expect(ok(SessionGrantRpcOut, { ...out, resume: true, startedAt: null })).toBe(true);
     expect(ok(SessionGrantRpcOut, { ...out, resume: false, startedAt: T0 })).toBe(false); // F4
@@ -2082,6 +2089,9 @@ describe('M2: OTP purpose, grant window and live session (R5-19, R5-22, R5-63, R
       consentId: id(3),
       adultConfirmed: true,
       sessionId: id(4),
+      grantedPct: 0,
+      extraTimeSeconds: 0,
+      support: { email: null, whatsapp: null },
     };
     expect(ok(SessionGrantRpcOut, grant)).toBe(true);
     expect(ok(SessionGrantRpcOut, { ...grant, sw: { nb: T0, na: T1 } })).toBe(true);

@@ -280,11 +280,11 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
           grantIat: granted.iat,
           extras: {
             // B-12: from the decided request in the database, never from the client.
-            grantedPct: grant.grantedPct ?? 0,
-            extraTimeSeconds: grant.extraTimeSeconds ?? 0,
+            grantedPct: grant.grantedPct,
+            extraTimeSeconds: grant.extraTimeSeconds,
             flags,
             device: body.device ?? DEVICE_CHECK_UNKNOWN,
-            support: grant.support ?? { email: null, whatsapp: null },
+            support: grant.support,
           },
         }),
       );

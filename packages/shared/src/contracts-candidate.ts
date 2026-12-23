@@ -1632,10 +1632,11 @@ export const SessionGrantRpcOut = z
     adultConfirmed: z.literal(true),
     sessionId: Uuid,
     sw: StartWindow.optional(),
-    // M3b B-12: from the decided request in the database, never from the client. D2 makes them required.
-    grantedPct: z.int().min(0).max(100).optional(),
-    extraTimeSeconds: z.int().min(0).max(7200).optional(),
-    support: SupportContact.optional(), // W0-21: the session pins it for the help panel
+    // M3b B-12: from the decided request in the database, never from the client. Required: a missing value would take
+    // granted time away without a word. The seconds are an upper bound: a timed test sums its sections' floors.
+    grantedPct: z.int().min(0).max(100),
+    extraTimeSeconds: z.int().min(0).max(7200),
+    support: SupportContact, // W0-21: the session pins it for the help panel
   })
   // `startedAt` is the stored, set-once start of a session that already began: only a resume has one.
   .refine((out) => out.startedAt === null || out.resume, {
