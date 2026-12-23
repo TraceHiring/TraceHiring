@@ -1,6 +1,9 @@
 // Synthetic fixtures for the queue tests: a valid SessionMirrorMessage (spec §4.4) and a fake Workers
 // Message / MessageBatch. All ids are made-up UUIDs; nothing here is real data.
-import type { SessionMirrorMessageV1 } from '@trace/shared/contracts/candidate';
+import type {
+  SessionMirrorMessageV1,
+  SessionProgressMessage,
+} from '@trace/shared/contracts/candidate';
 
 // Realistic (random-looking) v4 ids: the redactor treats long digit runs, such as all zeros, as numbers.
 const uuid = (n: number): string =>
@@ -52,28 +55,74 @@ export const validMessage = (
   ...patch,
 });
 
+const AUTHORITY: SessionProgressMessage['authority'] = {
+  policyId: 'conn-v1',
+  creditedSeconds: 0,
+  creditedResumes: 0,
+  reloginCount: 0,
+  amnestyRelogins: 0,
+  streamCount: 1,
+  outageCount: 0,
+  outageSecondsSum: 0,
+  outagesNearThreshold: 0,
+  pausedEditRefusals: 0,
+  nonceMismatches: 0,
+  clockRegressions: 0,
+  chainHead: HEX,
+  chainLength: 1,
+  lastEventSeq: 0,
+  suspendedAt: null,
+  outages: [],
+  tails: [],
+};
+
+/** A valid progress message (M3a §3.7) of the same session; `patch` overrides top-level fields. */
+export const validProgress = (
+  patch: Partial<SessionProgressMessage> = {},
+): SessionProgressMessage => ({
+  v: 1,
+  jobKind: 'session_progress',
+  mirrorSeq: 1,
+  kind: 'start',
+  sessionId: SESSION_ID,
+  orgId: ORG_ID,
+  invitationId: uuid(41),
+  testVersionId: uuid(50),
+  rulesetVersionId: RULESET_ID,
+  consentId: uuid(61),
+  receiptRef: 'ABCD1234',
+  state: 'in_progress',
+  startedAt: '2026-10-15T09:00:00.000Z',
+  deadlineAt: '2026-10-15T10:00:00.000Z',
+  authority: AUTHORITY,
+  ...patch,
+});
+
 export interface FakeMessage extends Message<unknown> {
   readonly acked: () => number;
   readonly retried: () => number;
+  /** The options of each retry() call, in order (M3a A-24: every retry carries a delay). */
+  readonly retryOptions: () => (QueueRetryOptions | undefined)[];
 }
 
-/** A Message whose ack() and retry() calls are counted. */
-export const fakeMessage = (body: unknown, id = 'msg-1'): FakeMessage => {
+/** A Message whose ack() and retry() calls are counted; `attempts` is the platform's count, from 1. */
+export const fakeMessage = (body: unknown, id = 'msg-1', attempts = 1): FakeMessage => {
   let acks = 0;
-  let retries = 0;
+  const retries: (QueueRetryOptions | undefined)[] = [];
   return {
     id,
     timestamp: new Date('2026-10-15T09:30:00.000Z'),
     body,
-    attempts: 1,
+    attempts,
     ack() {
       acks++;
     },
-    retry() {
-      retries++;
+    retry(options?: QueueRetryOptions) {
+      retries.push(options);
     },
     acked: () => acks,
-    retried: () => retries,
+    retried: () => retries.length,
+    retryOptions: () => [...retries],
   };
 };
 

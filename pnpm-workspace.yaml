@@ -34,9 +34,11 @@ catalog:
   # 2026-11-18) is the newest release past the two-week rule.
   react-router: 8.5.2
   # Security bump (2026-11-27): GHSA-4m76-xfj5-7975, GHSA-h7mg-cq63-vhpq, GHSA-46wx-v44x-9hh2, GHSA-4h7h-rv7c-7m2v
-  # (medium) and GHSA-3gg2-335m-rxc6 (low), all published 2026-11-12, fixed in 4.13.16. 4.13.18 (published
-  # 2026-11-11) is the newest release past the two-week rule.
-  hono: 4.13.18
+  # (medium) and GHSA-3gg2-335m-rxc6 (low), all published 2026-11-12, fixed in 4.13.16.
+  # Security bump (2026-12-23): GHSA-fchq-xxfc-3c5m (low, AWS Lambda adapters, which Trace does not use; < 4.13.26).
+  # 4.13.26 (published 2026-12-12) is 11 days old: a three-day exception to the two-week rule, rather than an ignore
+  # for a package that ships (docs/build-notes.md "Autopilot changes", 2026-12-23).
+  hono: 4.13.26
   # Security bump (2026-10-24): GHSA-mrhx-c7xc-m3w5 (high, memory exhaustion on large arrays, < 4.6.6). 4.6.6
   # (published 2026-10-11) was 13 days old: a one-day exception to the two-week rule because the api parses
   # untrusted request bodies with zod (docs/build-notes.md "Autopilot changes", 2026-10-24).
@@ -56,6 +58,9 @@ catalog:
   # 21.0.4 (published 2026-10-20, past the two-week rule) fixes GHSA-834v-8h66-3h79 and GHSA-c8p4-j97h-3vg8
   # (2026-11-27). Not jsdom: jsdom 30 needs undici 8, which the undici security override below pins to 7.
   happy-dom: 21.0.4
+  # IndexedDB for apps/candidate unit tests only (specs/m3a-session-authority.md W2-1): neither happy-dom nor Node has one.
+  # Never shipped. 6.2.9 (published 2026-12-04, Apache-2.0, no dependencies) is past the two-week rule.
+  fake-indexeddb: 6.2.9
   # Sentry adapter (m0-foundations §9.2, d1 AT-D22): recruiter app, workers/jobs, services/api only.
   '@sentry/cloudflare': 11.1.0
   '@sentry/react': 11.1.0
@@ -119,6 +124,10 @@ overrides:
   # happy-dom 21.0.4 (dev tooling only, never shipped). 8.23.0 (published 2026-11-12) is past the two-week rule.
   # Remove once happy-dom's range resolves to 8.23.0 or later on its own.
   ws: 8.23.0
+  # es-toolkit 1.52.0 (GHSA-mc5p-3gj7-h877, high, code injection through template options; 2026-12-23) via commitlint
+  # (dev tooling only, never shipped). 1.53.2 (published 2026-11-06) is past the two-week rule. Remove once commitlint's
+  # range resolves to 1.53.1 or later on its own.
+  es-toolkit: 1.53.2
 
 # braces <= 3.0.3 (GHSA-vfj7-8cjw-p6xm, high: stack exhaustion on deeply nested brace patterns) has no
 # fixed release. It is reached only through eslint-plugin-boundaries > micromatch at lint time, with

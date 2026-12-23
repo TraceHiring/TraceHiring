@@ -144,16 +144,22 @@ async function generate(dir, kid = KID, more = [], extra = {}) {
 const b64u = (bytes) => Buffer.from(bytes).toString('base64url');
 
 describe('kid validation', () => {
-  it.each(['d1-2026-01', 'd1-2026-10', 'd1-2026-12', 'd1-2030-09', 'd1-2099-11'])(
-    'accepts %s',
-    async (kid) => {
-      expect(isValidKid(kid)).toBe(true);
-      const dir = tempDir();
-      const r = await run(['--kid', kid, '--out-dir', dir]);
-      expect(r.code).toBe(0);
-      expect(readdirSync(dir).sort()).toEqual([names(kid).priv, names(kid).pub].sort());
-    },
-  );
+  // M3a A-20: a second key in one month carries one lower-case letter (d1-YYYY-MM-x).
+  it.each([
+    'd1-2026-01',
+    'd1-2026-10',
+    'd1-2026-12',
+    'd1-2030-09',
+    'd1-2099-11',
+    'd1-2026-10-a',
+    'd1-2026-12-z',
+  ])('accepts %s', async (kid) => {
+    expect(isValidKid(kid)).toBe(true);
+    const dir = tempDir();
+    const r = await run(['--kid', kid, '--out-dir', dir]);
+    expect(r.code).toBe(0);
+    expect(readdirSync(dir).sort()).toEqual([names(kid).priv, names(kid).pub].sort());
+  });
 
   it.each([
     'd1-2026-13', // not a month
@@ -166,6 +172,12 @@ describe('kid validation', () => {
     'd2-2026-10',
     'd1_2026_10',
     'd1-2026-10-extra',
+    'd1-2026-10-',
+    'd1-2026-10-A',
+    'd1-2026-10-ab',
+    'd1-2026-10-1',
+    'd1-2026-10b',
+    'd1-2026-10-b\n',
     'd1-2026-10\n',
     ' d1-2026-10',
     'd1-2026-10 ',

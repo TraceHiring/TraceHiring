@@ -82,6 +82,19 @@ const MEDIA_PATH = `item-media/${'00000000-0000-4000-8000-000000000777'}/${HEX}.
 const LINK = 'L'.repeat(43);
 const FAKE_JWS = ['hdr', 'body', 'sig'].join('.'); // not a real token: three fake parts
 const NONCE = 'n'.repeat(22);
+/** The pinned policy and the credit so far, as every view carries them (M3a §5). */
+const connectivity = {
+  policyId: 'conn-v1',
+  creditedSeconds: 0,
+  creditedResumes: 0,
+  creditMaxSeconds: 1800,
+  resumesMax: 3,
+};
+/** What every events ack carries since M3a (§5, A-13). */
+const ACK_M3A = {
+  ackStreamId: '00000000-0000-4000-8000-0000000000a1',
+  connectivity: { creditedSeconds: 0, creditedResumes: 0 },
+};
 
 const ok = (schema: z.ZodType, value: unknown) => schema.safeParse(value).success;
 
@@ -127,6 +140,7 @@ describe('identity keys are discarded before parsing, never accepted', () => {
         { streamId: id(5), events: [{ seq: 1, t: 0, kind: 'heartbeat' }] },
       ],
       ['SubmitReq', SubmitReq, { streamId: id(5), finalSeq: 3 }],
+      ['BufferKeyReq', Candidate.BufferKeyReq, { key: 'K'.repeat(43) }],
     ];
     for (const [name, schema, valid] of requests) {
       expect(ok(schema, valid), name).toBe(true);
@@ -204,6 +218,7 @@ const view = {
   serverNow: T0,
   startedAt: T0,
   deadlineAt: T1,
+  connectivity,
   streamId: id(31),
   heartbeatSeconds: 10,
   pasteBlocked: true,
@@ -265,13 +280,17 @@ describe('session start, attach, view and items', () => {
   });
   it('SessionStartRes is the live form or the submitted-receipt form, never a mix', () => {
     const live = { sessionToken: FAKE_JWS, expiresAt: T2, view };
-    const done = { state: 'submitted', receipt: { receiptRef: 'ABCD1234', submittedAt: T2 } };
+    const done = {
+      state: 'submitted',
+      sessionId: id(1),
+      receipt: { receiptRef: 'ABCD1234', submittedAt: T2 },
+    };
     expect(SessionStartRes.parse(live)).toEqual(live);
     expect(SessionStartRes.parse(done)).toEqual(done);
     expect(ok(SessionStartRes, { ...live, receipt: done.receipt })).toBe(false);
     expect(ok(SessionStartRes, { ...done, sessionToken: FAKE_JWS })).toBe(false);
-    expect(ok(SessionStartRes, { state: 'submitted' })).toBe(false);
-    expect(ok(SessionStartRes, { state: 'in_progress', receipt: done.receipt })).toBe(false);
+    expect(ok(SessionStartRes, { state: 'submitted', sessionId: id(1) })).toBe(false);
+    expect(ok(SessionStartRes, { ...done, state: 'in_progress' })).toBe(false);
   });
   it('ServedItem: mcq carries options, written does not', () => {
     const mcq = {
@@ -284,6 +303,7 @@ describe('session start, attach, view and items', () => {
         { id: 'b', label: 'Second' },
       ],
       servedAt: T0,
+      nonce: NONCE,
     };
     const written = {
       position: 2,
@@ -292,6 +312,7 @@ describe('session start, attach, view and items', () => {
       prompt: 'Explain',
       maxChars: 2000,
       servedAt: T0,
+      nonce: NONCE,
     };
     expect(ServedItem.parse(mcq)).toEqual(mcq);
     expect(ServedItem.parse(written)).toEqual(written);
@@ -308,10 +329,19 @@ describe('session start, attach, view and items', () => {
 describe('ClientEvent and batches', () => {
   const env = { seq: 1, t: 1500 };
   const events = {
-    'answer.text': { ...env, kind: 'answer.text', item: 2, p: 0, d: 0, i: 'Hello' },
-    'answer.text+len': { ...env, kind: 'answer.text', item: 2, p: 5, d: 1, i: '', len: 4 },
-    'answer.choice': { ...env, kind: 'answer.choice', item: 1, option: 'a' },
-    'answer.choice cleared': { ...env, kind: 'answer.choice', item: 1, option: null },
+    'answer.text': { ...env, kind: 'answer.text', item: 2, p: 0, d: 0, i: 'Hello', n: NONCE },
+    'answer.text+len': {
+      ...env,
+      kind: 'answer.text',
+      item: 2,
+      p: 5,
+      d: 1,
+      i: '',
+      len: 4,
+      n: NONCE,
+    },
+    'answer.choice': { ...env, kind: 'answer.choice', item: 1, option: 'a', n: NONCE },
+    'answer.choice cleared': { ...env, kind: 'answer.choice', item: 1, option: null, n: NONCE },
     paste: { ...env, kind: 'signal', sig: 'paste', item: 2, len: 120 },
     'paste outside an item': { ...env, kind: 'signal', sig: 'paste', item: null, len: 0 },
     drop: { ...env, kind: 'signal', sig: 'drop', item: 2, len: 10, dt: 'files' },
@@ -390,7 +420,13 @@ describe('ClientEvent and batches', () => {
     expect(ok(EventBatchReq, { ...batch(1), streamId: 'x' })).toBe(false);
   });
   it('EventBatchAck and SubmitReq', () => {
-    const ack = { ackSeq: 12, serverNow: T0, deadlineAt: T1, state: 'in_progress' };
+    const ack = {
+      ackSeq: 12,
+      serverNow: T0,
+      deadlineAt: T1,
+      state: 'in_progress',
+      ...ACK_M3A,
+    };
     expect(EventBatchAck.parse(ack)).toEqual(ack);
     expect(ok(EventBatchAck, { ...ack, state: 'auto_submitted' })).toBe(true);
     expect(ok(EventBatchAck, { ...ack, ackSeq: -1 })).toBe(false);
@@ -450,6 +486,9 @@ describe('CandidateError codes (§4.2)', () => {
     reschedule_used: 409,
     too_late_to_reschedule: 409,
     slot_full: 409,
+    // M3a §5: a session waiting for a reschedule, and a stream retired after an outage.
+    suspended: 409,
+    stream_closed: 409,
     too_large: 413,
     bad_media: 415,
     otp_locked: 429,
@@ -671,7 +710,9 @@ describe('SessionMirrorMessage (§4.4 code block)', () => {
     ['extra key', { score: 1 }],
     ['v 2', { v: 2 }],
     ['wrong jobKind', { jobKind: 'quality_score' }],
-    ['mirrorSeq 2', { mirrorSeq: 2 }],
+    // M3a §5: one counter per session across progress and final mirrors, so any integer from 1 is a final's number.
+    ['mirrorSeq 0', { mirrorSeq: 0 }],
+    ['a fractional mirrorSeq', { mirrorSeq: 1.5 }],
     ['bad receiptRef', { receiptRef: 'abc' }],
     ['unknown state', { state: 'in_progress' }],
     ['negative lastEventSeq', { lastEventSeq: -1 }],
@@ -860,6 +901,9 @@ describe('candidate-facing responses carry no score, band, grade, outcome, cutof
     ['OtpVerifyPortalRes', Candidate.OtpVerifyPortalRes],
     ['OtpVerifyAnyRes', Candidate.OtpVerifyAnyRes],
     ['PortalRescheduleRes', Candidate.PortalRescheduleRes],
+    // M3a (§5): the buffer key answer and the retired-stream body.
+    ['BufferKeyRes', Candidate.BufferKeyRes],
+    ['StreamClosedBody', Candidate.StreamClosedBody],
   ];
   it.each(responses)('%s', (_name, schema) => {
     expect(keysMatching(schema, FORBIDDEN)).toEqual([]);
@@ -878,6 +922,8 @@ describe('candidate-facing responses carry no score, band, grade, outcome, cutof
       ClientEvent,
       CandidateTokenClaims,
       SessionMirrorMessage,
+      Candidate.SessionProgressMessage,
+      Candidate.MirrorQueueMessage,
       TestPackageV2,
       ...Object.values(CandidateRpcSchemas).flatMap((pair) => [pair.in, pair.out]),
       ...Object.values(Candidate.PortalRpcSchemas).flatMap((pair) => [pair.in, pair.out]),
@@ -984,7 +1030,8 @@ describe('EvidenceEventLine (events.ndjson, L-21, rule 7)', () => {
 /** Keys of the signal envelope and payload (everything in ClientEvent except answer-only keys). */
 function isSignalKey(key: string): boolean {
   // Answer-edit keys, and section.finish's sectionId (M1): neither kind is an evidence line.
-  return !['p', 'd', 'i', 'option', 'sectionId'].includes(key);
+  // `n` is the serve nonce an answer edit carries (M3a A-11).
+  return !['p', 'd', 'i', 'n', 'option', 'sectionId'].includes(key);
 }
 
 describe('FinalAnswers (final.json, §4.4)', () => {
@@ -1063,7 +1110,9 @@ describe('exported types', () => {
     expectTypeOf<Candidate.EventBatchReq>().toHaveProperty('events').toEqualTypeOf<ClientEvent[]>();
     expectTypeOf<Candidate.SessionGrantRpcOut>().toHaveProperty('resume').toEqualTypeOf<boolean>();
     expectTypeOf<Candidate.SessionStartRes>().toMatchTypeOf<
-      { sessionToken: string } | { state: 'submitted' }
+      | { sessionToken: string }
+      | { state: 'submitted'; sessionId: string }
+      | { state: 'suspended_awaiting_reschedule'; sessionId: string; tail: object | null }
     >();
   });
 });
@@ -1100,6 +1149,10 @@ describe('every candidate schema export (F6)', () => {
       'TestPackage',
       'SessionGrantRpcOut',
       'CandidateTokenClaims',
+      'SessionAuthorityMirror', // M3a
+      'SessionProgressMessage', // M3a
+      'MirrorQueueMessage', // M3a
+      'BufferKeyReq', // M3a
       ...SCALAR_EXPORTS,
     ]) {
       expect(names, name).toContain(name);
@@ -1144,7 +1197,16 @@ describe('candidate text is storable (no NUL, no lone surrogate)', () => {
   });
 
   it('an answer.text edit event with such text is refused', () => {
-    const event = (i: string) => ({ seq: 1, t: 0, kind: 'answer.text', item: 1, p: 0, d: 0, i });
+    const event = (i: string) => ({
+      seq: 1,
+      t: 0,
+      kind: 'answer.text',
+      item: 1,
+      p: 0,
+      d: 0,
+      i,
+      n: NONCE,
+    });
     expect(Candidate.ClientEvent.safeParse(event('ok')).success).toBe(true);
     for (const s of BAD) expect(Candidate.ClientEvent.safeParse(event(s)).success).toBe(false);
   });
@@ -1193,7 +1255,13 @@ describe('M1 client events and ack (R5-20)', () => {
     const line = { gseq: 1, streamId: id(31), t: 0, tServer: T1, kind: 'section.finish' };
     expect(ok(EvidenceEventLine, { ...line, sectionId: id(20) })).toBe(false);
   });
-  const ack = { ackSeq: 12, serverNow: T0, deadlineAt: T1, state: 'in_progress' };
+  const ack = {
+    ackSeq: 12,
+    serverNow: T0,
+    deadlineAt: T1,
+    state: 'in_progress',
+    ...ACK_M3A,
+  };
   it('the ack may list refusedSeqs: acknowledged, never applied', () => {
     expect(EventBatchAck.parse(ack)).toEqual(ack);
     const refused = { ...ack, refusedSeqs: [11, 12] };
@@ -1522,6 +1590,7 @@ const servedV2 = {
   media: [{ hash: HEX, alt: 'A chart' }],
   variantId: id(3001),
   servedAt: T0,
+  nonce: NONCE,
 };
 const sectionViewA = {
   id: sectionA,
@@ -1548,6 +1617,7 @@ const viewV2 = {
   serverNow: T0,
   startedAt: T0,
   deadlineAt: T1,
+  connectivity,
   streamId: id(31),
   heartbeatSeconds: 10,
   title: 'Sample v2 test',
@@ -1692,7 +1762,7 @@ describe('ServedItemV2 and SessionViewV2 (R5-9, §4.6)', () => {
       true,
     );
     const receipt = { receiptRef: 'ABCD1234', submittedAt: T1 };
-    expect(ok(SessionStartResV2, { state: 'submitted', receipt })).toBe(true);
+    expect(ok(SessionStartResV2, { state: 'submitted', sessionId: id(1), receipt })).toBe(true);
   });
 });
 
@@ -2099,5 +2169,504 @@ describe('M2: the portal (R5-21, R5-24, E25, rule 5)', () => {
     const move = { portalToken: FAKE_JWS, toSlotId: id(6) };
     expect(ok(portal.portalReschedule.in, { ...move, sessionLive: true })).toBe(true);
     expect(ok(portal.portalSlots.in, { portalToken: FAKE_JWS, sessionLive: true })).toBe(false);
+  });
+});
+
+// ==== M3a session authority (specs/m3a-session-authority.md §3.4-§3.7, §5) ==========================================
+
+describe('M3a: states and error codes (§5)', () => {
+  it('a session may be suspended_awaiting_reschedule; no other state joined', () => {
+    expect(Candidate.SessionState.options).toEqual([
+      'in_progress',
+      'submitted',
+      'auto_submitted',
+      'suspended_awaiting_reschedule',
+    ]);
+  });
+  it('suspended and stream_closed are 409', () => {
+    expect(CANDIDATE_ERROR_STATUS.suspended).toBe(409);
+    expect(CANDIDATE_ERROR_STATUS.stream_closed).toBe(409);
+    expect(ok(CandidateErrorBody, { error: 'suspended' })).toBe(true);
+  });
+  it('409 stream_closed names the closed stream and its ackSeq, so the client knows what to carry (§3.4, W2-6)', () => {
+    const body = {
+      error: 'stream_closed',
+      ackSeq: 7,
+      streamId: '3f2b8c1e-9a47-4d6b-8e15-7c0a2d94b0aa',
+    };
+    expect(Candidate.StreamClosedBody.parse(body)).toEqual(body);
+    expect(ok(Candidate.StreamClosedBody, { error: 'stream_closed' })).toBe(false);
+    expect(ok(Candidate.StreamClosedBody, { ...body, streamId: undefined })).toBe(false);
+    expect(ok(Candidate.StreamClosedBody, { ...body, ackSeq: -1 })).toBe(false);
+    expect(ok(Candidate.StreamClosedBody, { ...body, error: 'suspended' })).toBe(false);
+    expect(ok(Candidate.StreamClosedBody, { ...body, extra: 1 })).toBe(false);
+  });
+  it('409 stream_closed lists the closed stream refusedSeqs, as out_of_order does (R5-67, W2-16)', () => {
+    const body = {
+      error: 'stream_closed',
+      ackSeq: 107,
+      streamId: '3f2b8c1e-9a47-4d6b-8e15-7c0a2d94b0aa',
+    };
+    const refused = { ...body, refusedSeqs: [11, 107] };
+    expect(Candidate.StreamClosedBody.parse(refused)).toEqual(refused);
+    const bad = [[108], [0], [11, 11], [1.5], Array.from({ length: 101 }, (_v, i) => i + 1)];
+    for (const refusedSeqs of bad) {
+      expect(ok(Candidate.StreamClosedBody, { ...body, refusedSeqs })).toBe(false);
+    }
+    expectTypeOf<Candidate.StreamClosedBody>().toEqualTypeOf<{
+      error: 'stream_closed';
+      ackSeq: number;
+      streamId: string;
+      refusedSeqs?: number[] | undefined;
+    }>();
+  });
+});
+
+/** Not 22 base64url characters. */
+const BAD_NONCES = [
+  '',
+  'n'.repeat(21),
+  'n'.repeat(23),
+  `${'n'.repeat(21)}=`,
+  `${'n'.repeat(21)}+`,
+  `${'n'.repeat(22)}\n`,
+  22,
+  null,
+];
+
+describe('M3a: the serve nonce (A-11, AT-M3a-09)', () => {
+  const text = { seq: 1, t: 5, kind: 'answer.text', item: 2, p: 0, d: 0, i: 'Hello', n: NONCE };
+  const choice = { seq: 1, t: 5, kind: 'answer.choice', item: 1, option: 'a', n: NONCE };
+  it('answer.text and answer.choice carry n (22 base64url characters)', () => {
+    expect(ClientEvent.parse(text)).toEqual(text);
+    expect(ClientEvent.parse(choice)).toEqual(choice);
+    expect(ClientEvent.parse({ ...choice, option: null })).toEqual({ ...choice, option: null });
+  });
+  it.each(BAD_NONCES)('refuses n = %j on both kinds', (n) => {
+    expect(ok(ClientEvent, { ...text, n })).toBe(false);
+    expect(ok(ClientEvent, { ...choice, n })).toBe(false);
+  });
+  // E12, W2-4: an answer without n is a bad batch (400).
+  it('an answer without n is refused', () => {
+    const batchOf = (event: object) => ({ streamId: id(31), events: [event] });
+    for (const answer of [text, choice]) {
+      const bare = { ...answer, n: undefined };
+      expect(ok(EventBatchReq, batchOf(answer))).toBe(true);
+      expect(ok(ClientEvent, bare)).toBe(false);
+      expect(ok(EventBatchReq, batchOf(bare))).toBe(false);
+    }
+  });
+  it('no other event kind carries n', () => {
+    expect(ok(ClientEvent, { seq: 1, t: 0, kind: 'heartbeat', n: NONCE })).toBe(false);
+    const paste = { seq: 1, t: 0, kind: 'signal', sig: 'paste', item: 2, len: 1 };
+    expect(ok(ClientEvent, { ...paste, n: NONCE })).toBe(false);
+    const finish = { seq: 1, t: 0, kind: 'section.finish', sectionId: id(20) };
+    expect(ok(ClientEvent, { ...finish, n: NONCE })).toBe(false);
+    const line = { gseq: 1, streamId: id(31), t: 0, tServer: T1, kind: 'heartbeat' };
+    expect(ok(EvidenceEventLine, { ...line, n: NONCE })).toBe(false);
+  });
+  it('a served item (v1, v2) carries its nonce', () => {
+    const item = {
+      position: 2,
+      kind: 'written',
+      sectionId: id(21),
+      prompt: 'Explain',
+      servedAt: T0,
+      nonce: NONCE,
+    };
+    for (const schema of [ServedItem, ServedItemV2]) {
+      expect(schema.parse(item)).toEqual(item);
+      expect(ok(schema, { ...item, nonce: undefined })).toBe(false);
+      for (const nonce of BAD_NONCES) expect(ok(schema, { ...item, nonce })).toBe(false);
+    }
+  });
+});
+
+describe('M3a: event batches and acks (§3.4, A-13)', () => {
+  const batch = { streamId: id(31), events: [{ seq: 1, t: 0, kind: 'heartbeat' }] };
+  it('a batch may name the stream it continues: origin {streamId}', () => {
+    const carried = { ...batch, origin: { streamId: id(32) } };
+    expect(EventBatchReq.parse(carried)).toEqual(carried);
+    expect(ok(EventBatchReq, { ...batch, origin: { streamId: 'x' } })).toBe(false);
+    expect(ok(EventBatchReq, { ...batch, origin: {} })).toBe(false);
+    expect(ok(EventBatchReq, { ...batch, origin: null })).toBe(false);
+    expect(ok(EventBatchReq, { ...batch, origin: { streamId: id(32), sessionId: id(1) } })).toBe(
+      false,
+    );
+  });
+  it('the ack names the stream it acknowledges and the credit so far', () => {
+    const ack = {
+      ackSeq: 12,
+      serverNow: T0,
+      deadlineAt: T1,
+      state: 'in_progress',
+      ackStreamId: id(32),
+      connectivity: { creditedSeconds: 900, creditedResumes: 1 },
+    };
+    expect(EventBatchAck.parse(ack)).toEqual(ack);
+    expect(ok(EventBatchAck, { ...ack, state: 'suspended_awaiting_reschedule' })).toBe(true);
+    expect(ok(EventBatchAck, { ...ack, ackStreamId: undefined })).toBe(false);
+    expect(ok(EventBatchAck, { ...ack, connectivity: undefined })).toBe(false);
+    expect(ok(EventBatchAck, { ...ack, ackStreamId: 'x' })).toBe(false);
+    const credit = (patch: object) =>
+      ok(EventBatchAck, { ...ack, connectivity: { ...ack.connectivity, ...patch } });
+    expect(credit({ creditedSeconds: -1 })).toBe(false);
+    expect(credit({ creditedSeconds: 1.5 })).toBe(false);
+    expect(credit({ creditedResumes: -1 })).toBe(false);
+    expect(credit({ creditedResumes: undefined })).toBe(false);
+    // Rule 3, A-8: the context counters never reach the candidate.
+    for (const key of ['outageCount', 'nonceMismatches', 'pausedEditRefusals', 'reloginCount']) {
+      expect(credit({ [key]: 1 }), key).toBe(false);
+    }
+  });
+});
+
+/** Copies `value` without `keys` (a suspended view omits them). */
+const without = (value: object, ...keys: string[]): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key)));
+const SUSPENDED = 'suspended_awaiting_reschedule';
+
+const viewCases: [string, z.ZodType, Record<string, unknown>][] = [
+  ['SessionView', SessionView, view],
+  ['SessionViewV2', SessionViewV2, viewV2],
+];
+describe.each(viewCases)(
+  'M3a: %s connectivity and the suspended view (§5)',
+  (_name, schema, live) => {
+    const suspended = {
+      ...without(live, 'streamId', 'items', 'answers'),
+      state: SUSPENDED,
+      connectivity,
+    };
+    it('carries the pinned policy values and the credit so far', () => {
+      expect(schema.parse({ ...live, connectivity })).toEqual({ ...live, connectivity });
+      expect(ok(schema, without(live, 'connectivity'))).toBe(false);
+      const patched = (patch: object) =>
+        ok(schema, { ...live, connectivity: { ...connectivity, ...patch } });
+      expect(patched({ policyId: 'conn-v2' })).toBe(true);
+      expect(patched({ policyId: 'v1' })).toBe(false);
+      expect(patched({ policyId: undefined })).toBe(false);
+      expect(patched({ creditedSeconds: 0.5 })).toBe(false);
+      expect(patched({ resumesMax: -1 })).toBe(false);
+      expect(patched({ pausedEditRefusals: 1 })).toBe(false); // A-8: context only, never to the candidate
+    });
+    it('a suspended view has no items, answers or stream', () => {
+      expect(schema.parse(suspended)).toEqual(suspended);
+      expect(ok(schema, { ...suspended, items: live.items })).toBe(false);
+      expect(ok(schema, { ...suspended, items: [] })).toBe(false);
+      expect(ok(schema, { ...suspended, answers: [] })).toBe(false);
+      expect(ok(schema, { ...suspended, answers: live.answers })).toBe(false);
+      expect(ok(schema, { ...suspended, streamId: id(31) })).toBe(false);
+      // CT-SR-4: a suspended session was not submitted, so it has no receipt.
+      const receipt = { receiptRef: 'ABCD1234', submittedAt: T2 };
+      expect(ok(schema, { ...suspended, receipt })).toBe(false);
+      expect(ok(schema, { ...live, state: 'submitted', receipt })).toBe(true);
+      expect(ok(schema, { ...live, state: SUSPENDED })).toBe(false);
+    });
+    it.each(['streamId', 'items', 'answers'])('every other state still needs %s', (key) => {
+      for (const state of ['in_progress', 'submitted', 'auto_submitted']) {
+        expect(ok(schema, { ...without(live, key), state }), state).toBe(false);
+        expect(ok(schema, { ...live, state }), state).toBe(true);
+      }
+    });
+  },
+);
+
+const BUFFER_KEY = 'K'.repeat(43); // not a key: one letter 43 times
+const BAD_BUFFER_KEYS = ['', 'K'.repeat(42), 'K'.repeat(44), `${'K'.repeat(42)}=`, 43, null];
+
+describe('M3a: the buffer key and the suspended start (§3.6, §5)', () => {
+  it('BufferKeyReq and BufferKeyRes hold one key of 43 base64url characters', () => {
+    for (const schema of [Candidate.BufferKeyReq, Candidate.BufferKeyRes]) {
+      expect(schema.parse({ key: BUFFER_KEY })).toEqual({ key: BUFFER_KEY });
+      for (const key of BAD_BUFFER_KEYS) expect(ok(schema, { key })).toBe(false);
+      expect(ok(schema, { key: BUFFER_KEY, sessionId: id(1) })).toBe(false);
+    }
+  });
+  const pairs: [string, z.ZodType, z.ZodType, object][] = [
+    ['v1', SessionStartRes, SessionAttachRes, view],
+    ['v2', SessionStartResV2, SessionAttachResV2, viewV2],
+  ];
+  it.each(pairs)('%s: bufferKey travels beside the view, never in it', (_v, start, attach, v) => {
+    const bodies: [z.ZodType, object][] = [
+      [start, { sessionToken: FAKE_JWS, expiresAt: T2, view: v }],
+      [attach, { view: v }],
+    ];
+    for (const [schema, body] of bodies) {
+      expect(ok(schema, body)).toBe(true);
+      const keyed = { ...body, bufferKey: BUFFER_KEY };
+      expect(schema.parse(keyed)).toEqual(keyed);
+      for (const bufferKey of BAD_BUFFER_KEYS) {
+        expect(ok(schema, { ...body, bufferKey })).toBe(false);
+      }
+      expect(ok(schema, { ...body, view: { ...v, bufferKey: BUFFER_KEY } })).toBe(false);
+    }
+  });
+  it.each(pairs)('%s: attach answers a suspended view', (_v, _start, attach, v) => {
+    const suspended = { ...without(v, 'streamId', 'items', 'answers'), state: SUSPENDED };
+    expect(attach.parse({ view: suspended })).toEqual({ view: suspended });
+  });
+  it.each(pairs)(
+    '%s: a suspended start is a tail grant or nothing, never a view',
+    (_v, start, _attach, v) => {
+      const suspendedView = { ...without(v, 'streamId', 'items', 'answers'), state: SUSPENDED };
+      const live = { sessionToken: FAKE_JWS, expiresAt: T2, view: v };
+      expect(ok(start, live)).toBe(true);
+      for (const body of [live, { ...live, bufferKey: BUFFER_KEY }]) {
+        expect(ok(start, { ...body, view: suspendedView })).toBe(false); // CT-SR-4: attach only (§3.4)
+      }
+      const none = { state: SUSPENDED, sessionId: id(1), tail: null };
+      expect(ok(start, { ...none, view: suspendedView })).toBe(false);
+      const tail = { sessionToken: FAKE_JWS, expiresAt: T2 };
+      const grant = { ...none, tail };
+      expect(start.parse(grant)).toEqual(grant);
+      const keyed = { ...none, tail: { ...tail, bufferKey: BUFFER_KEY } };
+      expect(start.parse(keyed)).toEqual(keyed);
+      expect(start.parse(none)).toEqual(none);
+      expect(ok(start, without(none, 'tail'))).toBe(false); // the answer says whether there is a grant
+      expect(ok(start, { ...grant, view })).toBe(false);
+      expect(ok(start, { ...grant, sessionToken: FAKE_JWS })).toBe(false);
+      expect(ok(start, { ...grant, bufferKey: BUFFER_KEY })).toBe(false);
+      expect(ok(start, { ...none, tail: { expiresAt: T2 } })).toBe(false);
+      expect(ok(start, { ...none, tail: { ...tail, view } })).toBe(false);
+      const receipt = { receiptRef: 'ABCD1234', submittedAt: T2 };
+      expect(ok(start, { ...grant, receipt })).toBe(false);
+      expect(ok(start, { ...grant, state: 'in_progress' })).toBe(false);
+    },
+  );
+  // FX-6: with no live view the app still has to know whose edits this device may hold.
+  it.each(pairs)(
+    '%s: a finished start and a suspended one, with a tail or without, name their session',
+    (_v, start) => {
+      const receipt = { receiptRef: 'ABCD1234', submittedAt: T2 };
+      const tail = { sessionToken: FAKE_JWS, expiresAt: T2 };
+      for (const body of [
+        { state: 'submitted', receipt },
+        { state: SUSPENDED, tail: null },
+        { state: SUSPENDED, tail },
+      ]) {
+        const named = { ...body, sessionId: id(1) };
+        expect(start.parse(named)).toEqual(named);
+        expect(ok(start, body)).toBe(false);
+        for (const sessionId of [null, '', 'session-1']) {
+          expect(ok(start, { ...body, sessionId })).toBe(false);
+        }
+      }
+    },
+  );
+});
+
+const outage = {
+  from: T0,
+  to: T1,
+  seconds: 1800,
+  credited: true,
+  endedBy: 'contact',
+  servedBefore: [1, 2],
+};
+const tailRow = { streamId: id(31), events: 12, delaySeconds: 40 };
+const authority = {
+  policyId: 'conn-v1',
+  creditedSeconds: 1800,
+  creditedResumes: 1,
+  reloginCount: 2,
+  amnestyRelogins: 1,
+  streamCount: 3,
+  outageCount: 1,
+  outageSecondsSum: 1800,
+  outagesNearThreshold: 0,
+  pausedEditRefusals: 0,
+  nonceMismatches: 0,
+  clockRegressions: 0,
+  chainHead: HEX,
+  chainLength: 9,
+  lastEventSeq: 42,
+  suspendedAt: null,
+  outages: [outage],
+  tails: [tailRow],
+};
+
+describe('M3a: SessionAuthorityMirror (§3.7, SR2-5)', () => {
+  const accepts = (patch: object) =>
+    ok(Candidate.SessionAuthorityMirror, { ...authority, ...patch });
+  it('accepts the block, also suspended and with no outage', () => {
+    expect(Candidate.SessionAuthorityMirror.parse(authority)).toEqual(authority);
+    expect(accepts({ suspendedAt: T1, outages: [{ ...outage, endedBy: 'suspend' }] })).toBe(true);
+    expect(accepts({ outages: [], tails: [], outageCount: 0, outageSecondsSum: 0 })).toBe(true);
+  });
+  it.each(Object.keys(authority))('needs %s', (key) => {
+    expect(ok(Candidate.SessionAuthorityMirror, without(authority, key))).toBe(false);
+  });
+  it('holds at most 50 outages and 50 tails; the counts go on beyond them', () => {
+    const many = (n: number, row: object) => Array.from({ length: n }, () => row);
+    expect(accepts({ outages: many(50, outage), tails: many(50, tailRow), outageCount: 70 })).toBe(
+      true,
+    );
+    expect(accepts({ outages: many(51, outage) })).toBe(false);
+    expect(accepts({ tails: many(51, tailRow) })).toBe(false);
+  });
+  it.each([
+    ['a policy id of another shape', { policyId: 'v1' }],
+    ['a negative count', { nonceMismatches: -1 }],
+    ['a fractional count', { creditedSeconds: 1.5 }],
+    ['no stream', { streamCount: 0 }],
+    ['a chain head that is not a hash', { chainHead: 'x' }],
+    ['an unknown outage end', { outages: [{ ...outage, endedBy: 'revoke' }] }],
+    ['an outage position 0', { outages: [{ ...outage, servedBefore: [0] }] }],
+    ['an outage with an extra key', { outages: [{ ...outage, reason: 'x' }] }],
+    ['a tail with an extra key', { tails: [{ ...tailRow, text: 'x' }] }],
+    ['an ip', { ip: 'x' }],
+    ['the database name of the outage sum (L2)', { outageSecondsTotal: 1 }],
+  ])('refuses %s', (_label, patch) => {
+    expect(accepts(patch)).toBe(false);
+  });
+});
+
+const progress = {
+  v: 1,
+  jobKind: 'session_progress',
+  mirrorSeq: 1,
+  kind: 'start',
+  sessionId: id(60),
+  orgId: id(42),
+  invitationId: id(41),
+  testVersionId: id(50),
+  rulesetVersionId: id(51),
+  consentId: id(61),
+  receiptRef: 'ABCD1234',
+  state: 'in_progress',
+  startedAt: T0,
+  deadlineAt: T1,
+  authority,
+};
+
+describe('M3a: SessionProgressMessage (§3.7)', () => {
+  const accepts = (patch: object) =>
+    ok(Candidate.SessionProgressMessage, { ...progress, ...patch });
+  it('accepts the four kinds, in progress or suspended', () => {
+    expect(Candidate.SessionProgressMessage.parse(progress)).toEqual(progress);
+    for (const kind of ['start', 'section', 'suspend', 'tail'])
+      expect(accepts({ kind })).toBe(true);
+    expect(accepts({ kind: 'suspend', state: SUSPENDED, mirrorSeq: 4 })).toBe(true);
+  });
+  it.each(Object.keys(progress))('needs %s', (key) => {
+    expect(ok(Candidate.SessionProgressMessage, without(progress, key))).toBe(false);
+  });
+  it.each([
+    ['v 2', { v: 2 }],
+    ['the final job kind', { jobKind: 'session_mirror' }],
+    ['mirrorSeq 0', { mirrorSeq: 0 }],
+    ['a fractional mirrorSeq', { mirrorSeq: 1.5 }],
+    ['kind final', { kind: 'final' }],
+    ['a final state', { state: 'submitted' }],
+    ['a bad receiptRef', { receiptRef: 'abc' }],
+    ['a null authority', { authority: null }],
+  ])('refuses %s', (_label, patch) => {
+    expect(accepts(patch)).toBe(false);
+  });
+  it.each([
+    'answers',
+    'answer',
+    'text',
+    'event',
+    'nonce',
+    'nonces',
+    'n',
+    'bufferKey',
+    'key',
+    'served',
+    'submittedAt',
+    'evidence',
+    'photo',
+    'score',
+    'band',
+    'ip',
+    'userAgent',
+    'extra',
+  ])('carries no %s: an unknown key is refused at every level', (key) => {
+    expect(accepts({ [key]: 'x' })).toBe(false);
+    expect(accepts({ authority: { ...authority, [key]: 'x' } })).toBe(false);
+    expect(accepts({ authority: { ...authority, outages: [{ ...outage, [key]: 'x' }] } })).toBe(
+      false,
+    );
+    expect(accepts({ authority: { ...authority, tails: [{ ...tailRow, [key]: 'x' }] } })).toBe(
+      false,
+    );
+  });
+  it('carries no event list (a tail has an event count only)', () => {
+    expect(accepts({ events: [] })).toBe(false);
+    expect(accepts({ authority: { ...authority, tails: [{ ...tailRow, events: [] }] } })).toBe(
+      false,
+    );
+  });
+  it('names no answer, raw nonce, key, score or identity beyond ids', () => {
+    const hits = keysMatching(
+      Candidate.SessionProgressMessage,
+      /signals|text|answer|score|band|email|ip$|nonce|key|photo|agent/i,
+    );
+    expect(hits).toEqual(['nonceMismatches']); // a count
+  });
+});
+
+describe('M3a: the final mirror and the mirror queue (§3.7, §5)', () => {
+  it('mirrorSeq is any integer from 1 (the final takes the next number)', () => {
+    for (const mirror of [mirrorV1, mirrorV2]) {
+      expect(ok(SessionMirrorMessage, { ...mirror, mirrorSeq: 2 })).toBe(true);
+      expect(ok(SessionMirrorMessage, { ...mirror, mirrorSeq: 37 })).toBe(true);
+      expect(ok(SessionMirrorMessage, { ...mirror, mirrorSeq: 0 })).toBe(false);
+      expect(ok(SessionMirrorMessage, { ...mirror, mirrorSeq: 1.5 })).toBe(false);
+    }
+  });
+  it.each([
+    ['v1', mirrorV1, mirrorV1.served[0]],
+    ['v2', mirrorV2, servedPool],
+  ])('%s may carry authority, nonceSha256 and the chain evidence', (_v, mirror, row) => {
+    const full = {
+      ...mirror,
+      mirrorSeq: 5,
+      authority,
+      served: [{ ...row, nonceSha256: HEX }],
+      evidence: { ...mirror.evidence, chainKey: 'sessions/o/s/chain.ndjson', chainSha256: HEX },
+    };
+    expect(SessionMirrorMessage.parse(full)).toEqual(full);
+    expect(ok(SessionMirrorMessage, { ...full, served: [{ ...row, nonceSha256: NONCE }] })).toBe(
+      false,
+    );
+    expect(ok(SessionMirrorMessage, { ...full, served: [{ ...row, nonce: NONCE }] })).toBe(false);
+    expect(ok(SessionMirrorMessage, { ...full, authority: { ...authority, text: 'x' } })).toBe(
+      false,
+    );
+    const badHash = { ...full, evidence: { ...full.evidence, chainSha256: 'x' } };
+    expect(ok(SessionMirrorMessage, badHash)).toBe(false);
+  });
+  // OPEN-M3a-3: legacy for one release, so a stored pre-M3a mirror.json keeps parsing in the sweep.
+  it('a pre-M3a mirror.json (no authority, nonce hashes or chain keys) still parses', () => {
+    for (const mirror of [mirrorV1, mirrorV2]) {
+      expect(ok(SessionMirrorMessage, JSON.parse(JSON.stringify(mirror)))).toBe(true);
+      expect(ok(Candidate.MirrorQueueMessage, JSON.parse(JSON.stringify(mirror)))).toBe(true);
+    }
+  });
+  it('the queue holds final or progress messages, told apart by jobKind', () => {
+    expect(Candidate.MirrorQueueMessage.parse(mirrorV1)).toEqual(mirrorV1);
+    expect(Candidate.MirrorQueueMessage.parse(mirrorV2)).toEqual(mirrorV2);
+    const parsed = Candidate.MirrorQueueMessage.parse(progress);
+    expect(parsed).toEqual(progress);
+    if (parsed.jobKind === 'session_progress') {
+      expectTypeOf(parsed).toEqualTypeOf<Candidate.SessionProgressMessage>();
+    } else {
+      expectTypeOf(parsed).toEqualTypeOf<SessionMirrorMessage>();
+    }
+    const refused: object[] = [
+      { ...mirrorV1, jobKind: 'session_progress' },
+      { ...mirrorV2, jobKind: 'session_progress' },
+      { ...progress, jobKind: 'session_mirror' },
+      { ...progress, jobKind: 'quality_score' },
+      { ...mirrorV2, v: 3 },
+    ];
+    for (const message of refused) expect(ok(Candidate.MirrorQueueMessage, message)).toBe(false);
+  });
+  it('a progress message is never a final one (the D1 consumer), nor a final one progress', () => {
+    expect(ok(SessionMirrorMessage, progress)).toBe(false);
+    expect(ok(Candidate.SessionProgressMessage, mirrorV1)).toBe(false);
   });
 });

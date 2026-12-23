@@ -51,6 +51,7 @@ describe('sessionItemsV2: one row per drawn pool item, inline rows as served (R5
         item_variant_id: V2.v2b,
         option_order: ['d', 'c', 'b', 'a'],
         draw_seed_sha256: SEED_P,
+        nonce_sha256: null,
       },
       {
         item_version_id: V2.b1,
@@ -60,6 +61,7 @@ describe('sessionItemsV2: one row per drawn pool item, inline rows as served (R5
         item_variant_id: null,
         option_order: ['c', 'a', 'd', 'b'],
         draw_seed_sha256: SEED_P,
+        nonce_sha256: null,
       },
       {
         item_version_id: V2.b3,
@@ -69,6 +71,7 @@ describe('sessionItemsV2: one row per drawn pool item, inline rows as served (R5
         item_variant_id: null,
         option_order: null,
         draw_seed_sha256: null,
+        nonce_sha256: null,
       },
     ]);
   });
@@ -434,5 +437,28 @@ describe('mirror stage v2: the layout check before any write (R5-62 b, R5-59 a)'
     );
     expect(log.some(isLayoutRead)).toBe(false);
     expect(table(w.db, 'idempotency_keys')).toHaveLength(1);
+  });
+});
+
+// M3a A-11 (spec m3a §3.7, §4.2): each served row carries the hash of its serve nonce; a drawn item never served
+// and a pre-M3a served row have none.
+describe('package v2: nonce hashes (M3a A-11)', () => {
+  it('stores served[].nonceSha256 on the served pool and inline rows, null elsewhere', async () => {
+    const w = await sessionWorldV2();
+    const hashOf = (n: number) => n.toString(16).repeat(64).slice(0, 64);
+    const message: SessionMirrorMessageV2 = {
+      ...w.message,
+      served: w.message.served.map((s) =>
+        s.itemVersionId === V2.iA2 ? s : { ...s, nonceSha256: hashOf(s.position) },
+      ),
+    };
+    await run(w, message);
+    const nonceOf = (item: string) =>
+      table(w.db, 'session_items').find((r) => r['item_version_id'] === item)?.['nonce_sha256'];
+    expect(nonceOf(V2.iA1)).toBe(hashOf(1));
+    expect(nonceOf(V2.iA2)).toBeNull(); // served before M3a: no hash
+    expect(nonceOf(V2.b2)).toBe(hashOf(3));
+    expect(nonceOf(V2.b1)).toBe(hashOf(4));
+    expect(nonceOf(V2.b3)).toBeNull(); // drawn, never served
   });
 });

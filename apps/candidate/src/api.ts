@@ -22,20 +22,35 @@ import type {
   Receipt,
   ServedItem,
   ServedItemV2,
-  SessionAttachRes,
-  SessionAttachResV2,
+  SessionAttachAnswer,
+  SessionStartAnswer,
   SessionStartReq,
-  SessionStartRes,
-  SessionStartResV2,
   SessionView,
   SessionViewV2,
   SubmitReq,
+  SuspendedSessionView,
+  SuspendedSessionViewV2,
 } from '@trace/shared/contracts/candidate';
 
-/** A v1 (D1) or v2 (M1, R5-9) session view: `v: 2` tells them apart. */
+/** A v1 (D1) or v2 (M1, R5-9) view of a live or finished session: `v: 2` tells them apart. */
 export type AnyView = SessionView | SessionViewV2;
+/** What attach answers on a suspended session (M3a §3.4, W2-5): no stream, items, answers or receipt. */
+export type SuspendedView = SuspendedSessionView | SuspendedSessionViewV2;
+/** An item with its serve nonce (M3a A-11, W2-4): every answer event of the position carries it back as `n`. */
+export type Served<Item> = Item & { nonce: string };
 /** A v1 or v2 served item. */
-export type AnyItem = ServedItem | ServedItemV2;
+export type AnyItem = Served<ServedItem> | Served<ServedItemV2>;
+/** An ack with the fields M3a adds (W2-4). */
+export type FullAck = EventBatchAck & {
+  ackStreamId: string;
+  connectivity: { creditedSeconds: number; creditedResumes: number };
+};
+
+export const isSuspendedView = (view: SessionAttachAnswer['view']): view is SuspendedView =>
+  view.state === 'suspended_awaiting_reschedule';
+
+/** The time a view says was given back so far, in seconds (M3a §5). */
+export const creditedSecondsOf = (view: AnyView): number => view.connectivity?.creditedSeconds ?? 0;
 
 export const isV2 = (view: AnyView): view is SessionViewV2 => 'v' in view && view.v === 2;
 
@@ -71,6 +86,8 @@ export const ERROR_STATUS: Record<CandidateErrorCode, number> = {
   reschedule_used: 409,
   too_late_to_reschedule: 409,
   slot_full: 409,
+  suspended: 409,
+  stream_closed: 409,
   too_large: 413,
   bad_media: 415,
   otp_locked: 429,
@@ -88,11 +105,13 @@ export interface ApiFailure {
   /** HTTP status, 0 for a network failure. */
   status: number;
   retryAfterSeconds?: number;
-  /** 409 `out_of_order`: the stream's high-water mark; resend from `ackSeq + 1`. */
+  /** 409 `out_of_order` or `stream_closed`: the stream's high-water mark; resend or carry from `ackSeq + 1`. */
   ackSeq?: number;
+  /** 409 `stream_closed` (M3a W2-6): the closed stream, which `ackSeq` counts. */
+  streamId?: string;
   /**
-   * 409 `out_of_order` on events (R5-67): the seqs of the part the edge kept that it recorded as refused, checked as
-   * an ack's (distinct, each <= `ackSeq`, at most 100). Absent when none.
+   * 409 `out_of_order` on events (R5-67) and `stream_closed` (W2-16): the seqs of what the edge has that it recorded as
+   * refused, checked as an ack's (distinct, each <= `ackSeq`, at most 100). Absent when none.
    */
   refusedSeqs?: number[];
 }
@@ -150,6 +169,11 @@ const oneOf =
     typeof v === 'string' && (values as string[]).includes(v);
 const isOptionId = (v: unknown): v is string => isText(v, 64);
 const isPosition = (v: unknown): v is number => isInt(v, 1);
+const isServeNonce = (v: unknown): v is string =>
+  typeof v === 'string' && /^[A-Za-z0-9_-]{22}$/.test(v);
+const isBufferKey = (v: unknown): v is string =>
+  typeof v === 'string' && /^[A-Za-z0-9_-]{43}$/.test(v);
+const optionalBufferKey = (v: unknown): boolean => v === undefined || isBufferKey(v);
 
 const isInvitationState = oneOf(
   'created',
@@ -161,7 +185,10 @@ const isInvitationState = oneOf(
   'revoked',
   'blocked_age',
 );
-const isSessionState = oneOf('in_progress', 'submitted', 'auto_submitted');
+/** A live or finished session: the states whose view has a stream, items and answers. */
+const isOpenState = oneOf('in_progress', 'submitted', 'auto_submitted');
+const SUSPENDED = 'suspended_awaiting_reschedule';
+const isSessionState = (v: unknown): boolean => isOpenState(v) || v === SUSPENDED;
 const isLobbyNext = oneOf('age', 'consent', 'photo', 'start');
 const isItemKind = oneOf('mcq', 'written');
 
@@ -274,26 +301,56 @@ const isAnswer = (v: unknown): boolean =>
   ((typeof v['text'] === 'string' && v['choice'] === undefined) ||
     (isOptionId(v['choice']) && v['text'] === undefined));
 
+/** None of these keys has a value. */
+const without = (v: Obj, keys: readonly string[]): boolean => keys.every((k) => v[k] === undefined);
+
 const isArrayOf = (v: unknown, check: (x: unknown) => boolean, min: number, max: number) =>
   Array.isArray(v) && v.length >= min && v.length <= max && v.every(check);
 
-export const isSessionView = (v: unknown): v is SessionView =>
+/** The pinned policy's limits and the credit so far (M3a §5). */
+const isViewConnectivity = (v: unknown): boolean =>
   isObj(v) &&
+  typeof v['policyId'] === 'string' &&
+  /^conn-v[0-9]{1,10}$/.test(v['policyId']) &&
+  isInt(v['creditedSeconds']) &&
+  isInt(v['creditedResumes']) &&
+  isInt(v['creditMaxSeconds']) &&
+  isInt(v['resumesMax']);
+
+/** The fields of a v1 view that every state has. */
+const isViewBase = (v: Obj): boolean =>
   isUuid(v['sessionId']) &&
-  isSessionState(v['state']) &&
   isTime(v['serverNow']) &&
   isTime(v['startedAt']) &&
   isTime(v['deadlineAt']) &&
-  isUuid(v['streamId']) &&
+  isViewConnectivity(v['connectivity']) &&
   v['heartbeatSeconds'] === 10 &&
+  isText(v['title'], 200);
+
+/** A suspended view has none of these (M3a §3.4). */
+const hasNoContent = (v: Obj): boolean =>
+  v['state'] === SUSPENDED && without(v, ['streamId', 'items', 'answers', 'receipt']);
+
+/** A live or finished view: a finished one has its receipt, and only that one has. */
+const isOpenView = (v: Obj): boolean =>
+  isOpenState(v['state']) &&
+  (v['state'] === 'in_progress' ? v['receipt'] === undefined : isReceipt(v['receipt']));
+
+const isBaseV1 = (v: Obj): boolean =>
+  isViewBase(v) &&
   typeof v['pasteBlocked'] === 'boolean' &&
-  isText(v['title'], 200) &&
   isArrayOf(
     v['sections'],
     (s) => isObj(s) && isUuid(s['id']) && isText(s['title'], 120) && isPosition(s['position']),
     1,
     10,
-  ) &&
+  );
+
+export const isSessionView = (v: unknown): v is SessionView =>
+  isObj(v) &&
+  isBaseV1(v) &&
+  isOpenView(v) &&
+  isUuid(v['streamId']) &&
   isArrayOf(
     v['items'],
     (i) =>
@@ -305,8 +362,7 @@ export const isSessionView = (v: unknown): v is SessionView =>
     1,
     100,
   ) &&
-  isArrayOf(v['answers'], isAnswer, 0, 100) &&
-  (v['receipt'] === undefined || isReceipt(v['receipt']));
+  isArrayOf(v['answers'], isAnswer, 0, 100);
 
 const isNavigation = oneOf('free', 'forward_only');
 const isPasteRule = oneOf('blocked', 'allowed_logged');
@@ -330,23 +386,15 @@ const isSectionV2 = (s: unknown): boolean =>
   (s['deadlineAt'] === undefined || isTime(s['deadlineAt'])) &&
   sectionRulesOk(s);
 
+const isBaseV2 = (v: Obj): boolean =>
+  v['v'] === 2 &&
+  isViewBase(v) &&
+  v['pasteBlocked'] === undefined &&
+  isArrayOf(v['sections'], isSectionV2, 1, 10);
+
 /** The v2 view (M1, R5-9): sections carry format, navigation, paste rule, state and deadline; no `pasteBlocked`. */
 export const isSessionViewV2 = (v: unknown): v is SessionViewV2 => {
-  if (
-    !isObj(v) ||
-    v['v'] !== 2 ||
-    !isUuid(v['sessionId']) ||
-    !isSessionState(v['state']) ||
-    !isTime(v['serverNow']) ||
-    !isTime(v['startedAt']) ||
-    !isTime(v['deadlineAt']) ||
-    !isUuid(v['streamId']) ||
-    v['heartbeatSeconds'] !== 10 ||
-    v['pasteBlocked'] !== undefined ||
-    !isText(v['title'], 200) ||
-    !isArrayOf(v['sections'], isSectionV2, 1, 10)
-  )
-    return false;
+  if (!isObj(v) || !isBaseV2(v) || !isOpenView(v) || !isUuid(v['streamId'])) return false;
   const sectionIds = new Set((v['sections'] as Obj[]).map((s) => s['id']));
   return (
     isArrayOf(
@@ -360,9 +408,7 @@ export const isSessionViewV2 = (v: unknown): v is SessionViewV2 => {
         (i['servedAt'] === null || isTime(i['servedAt'])),
       1,
       100,
-    ) &&
-    isArrayOf(v['answers'], isAnswer, 0, 100) &&
-    (v['receipt'] === undefined || isReceipt(v['receipt']))
+    ) && isArrayOf(v['answers'], isAnswer, 0, 100)
   );
 };
 
@@ -370,13 +416,39 @@ export const isSessionViewV2 = (v: unknown): v is SessionViewV2 => {
 export const isAnyView = (v: unknown): v is AnyView =>
   isObj(v) && (v['v'] === undefined ? isSessionView(v) : isSessionViewV2(v));
 
-export const isSessionStartRes = (v: unknown): v is SessionStartRes | SessionStartResV2 =>
-  isObj(v) &&
-  ((isJws(v['sessionToken']) && isTime(v['expiresAt']) && isAnyView(v['view'])) ||
-    (v['state'] === 'submitted' && isReceipt(v['receipt'])));
+/** A suspended v1 or v2 view (M3a §3.4). */
+const isAnySuspendedView = (v: unknown): v is SuspendedView =>
+  isObj(v) && hasNoContent(v) && (v['v'] === undefined ? isBaseV1(v) : isBaseV2(v));
 
-export const isSessionAttachRes = (v: unknown): v is SessionAttachRes | SessionAttachResV2 =>
-  isObj(v) && isAnyView(v['view']);
+const LIVE_KEYS = ['sessionToken', 'expiresAt', 'view', 'bufferKey'] as const;
+
+/** A session token with its end and, when the session has one, the buffer key (beside the view, A-12). */
+const isGrant = (v: Obj): boolean =>
+  isJws(v['sessionToken']) && isTime(v['expiresAt']) && optionalBufferKey(v['bufferKey']);
+
+/**
+ * A live start, a finished one (the receipt), or a suspended one: its tail grant, or null after the window. Exactly one
+ * of the three: an answer with the fields of two says nothing certain. The last two name their session (FX-6).
+ */
+export const isSessionStartRes = (v: unknown): v is SessionStartAnswer =>
+  isObj(v) &&
+  ((isGrant(v) && isAnyView(v['view']) && without(v, ['state', 'receipt', 'tail'])) ||
+    (v['state'] === 'submitted' &&
+      isUuid(v['sessionId']) &&
+      isReceipt(v['receipt']) &&
+      without(v, [...LIVE_KEYS, 'tail'])) ||
+    (v['state'] === SUSPENDED &&
+      isUuid(v['sessionId']) &&
+      without(v, [...LIVE_KEYS, 'receipt']) &&
+      (v['tail'] === null || (isObj(v['tail']) && isGrant(v['tail'])))));
+
+export const isSessionAttachRes = (v: unknown): v is SessionAttachAnswer =>
+  isObj(v) &&
+  (isAnyView(v['view']) || isAnySuspendedView(v['view'])) &&
+  optionalBufferKey(v['bufferKey']);
+
+/** POST /v1/session/buffer-key: the key the session uses. */
+const isBufferKeyRes = (v: unknown): v is { key: string } => isObj(v) && isBufferKey(v['key']);
 
 /** The fields a v1 and a v2 item share, and the mcq/written shape rule. */
 const isItemBase = (v: Obj): boolean => {
@@ -385,7 +457,8 @@ const isItemBase = (v: Obj): boolean => {
     !isItemKind(v['kind']) ||
     !isUuid(v['sectionId']) ||
     !isText(v['prompt'], 4000) ||
-    !isTime(v['servedAt'])
+    !isTime(v['servedAt']) ||
+    !isServeNonce(v['nonce'])
   )
     return false;
   if (v['maxChars'] !== undefined && !isInt(v['maxChars'], 1, 10000)) return false;
@@ -403,10 +476,10 @@ const isItemBase = (v: Obj): boolean => {
   return v['options'] === undefined;
 };
 
-export const isServedItem = (v: unknown): v is ServedItem => isObj(v) && isItemBase(v);
+export const isServedItem = (v: unknown): v is Served<ServedItem> => isObj(v) && isItemBase(v);
 
 /** A v2 item: options already in served order, images by hash (1-4), a variant id on mcq items only. */
-export const isServedItemV2 = (v: unknown): v is ServedItemV2 =>
+export const isServedItemV2 = (v: unknown): v is Served<ServedItemV2> =>
   isObj(v) &&
   isItemBase(v) &&
   (v['media'] === undefined ||
@@ -418,9 +491,13 @@ const isRefusedSeqs = (v: unknown, ackSeq: number): boolean =>
   isArrayOf(v, (s) => isPosition(s) && s <= ackSeq, 0, 100) &&
   new Set(v as number[]).size === (v as number[]).length;
 
-export const isEventBatchAck = (v: unknown): v is EventBatchAck =>
+export const isEventBatchAck = (v: unknown): v is FullAck =>
   isObj(v) &&
   isInt(v['ackSeq'], 0) &&
+  isUuid(v['ackStreamId']) &&
+  isObj(v['connectivity']) &&
+  isInt(v['connectivity']['creditedSeconds']) &&
+  isInt(v['connectivity']['creditedResumes']) &&
   isTime(v['serverNow']) &&
   isTime(v['deadlineAt']) &&
   isSessionState(v['state']) &&
@@ -459,6 +536,15 @@ const failureOf = (res: Response, body: unknown): ApiFailure => {
       if (!isRefusedSeqs(refused, ackSeq)) return { ok: false, code: 'unexpected', status };
       return { ok: false, code: named, status, ackSeq, refusedSeqs: refused as number[] };
     }
+    if (named === 'stream_closed') {
+      // W2-6: without the closed stream and its mark the app cannot tell what to carry or drop.
+      const { ackSeq, streamId, refusedSeqs } = isObj(body) ? body : {};
+      if (!isInt(ackSeq, 0) || !isUuid(streamId)) return { ok: false, code: 'unexpected', status };
+      if (refusedSeqs === undefined) return { ok: false, code: named, status, ackSeq, streamId };
+      if (!isRefusedSeqs(refusedSeqs, ackSeq)) return { ok: false, code: 'unexpected', status };
+      const listed = refusedSeqs as number[];
+      return { ok: false, code: named, status, ackSeq, streamId, refusedSeqs: listed };
+    }
     return { ok: false, code: named, status, ...extra };
   }
   const fallback = BY_STATUS[status];
@@ -494,17 +580,16 @@ export interface CandidateApi {
   notice(lobbyToken: string): Promise<ApiResult<NoticeRes>>;
   consent(lobbyToken: string, body: ConsentReq): Promise<ApiResult<OkRes>>;
   photo(lobbyToken: string, jpeg: Uint8Array, sha256: string): Promise<ApiResult<PhotoRes>>;
-  start(
-    lobbyToken: string,
-    body: SessionStartReq,
-  ): Promise<ApiResult<SessionStartRes | SessionStartResV2>>;
-  attach(sessionToken: string): Promise<ApiResult<SessionAttachRes | SessionAttachResV2>>;
+  start(lobbyToken: string, body: SessionStartReq): Promise<ApiResult<SessionStartAnswer>>;
+  attach(sessionToken: string): Promise<ApiResult<SessionAttachAnswer>>;
   /**
    * One served item. `afterSeq` (v2 sessions only, R5-45, R5-59 d): the highest seq the outbox has enqueued; a v1
    * session sends none, as in D1.
    */
   item(sessionToken: string, position: number, afterSeq?: number): Promise<ApiResult<AnyItem>>;
-  events(sessionToken: string, batch: EventBatchReq): Promise<ApiResult<EventBatchAck>>;
+  events(sessionToken: string, batch: EventBatchReq): Promise<ApiResult<FullAck>>;
+  /** Posts this device's buffer key (M3a A-12); the answer is the key the session uses (set once, E25). */
+  bufferKey(sessionToken: string, body: { key: string }): Promise<ApiResult<{ key: string }>>;
   submit(sessionToken: string, body: SubmitReq): Promise<ApiResult<Receipt>>;
   /** An item image's bytes (R5-10): png, jpeg or webp up to 1 MiB, else a failure. */
   media(sessionToken: string, hash: string): Promise<ApiResult<ItemImage>>;
@@ -667,6 +752,11 @@ export const createApi = (origin: string): CandidateApi & PortalApi => {
     },
     events: (bearer, batch) =>
       send({ method: 'POST', path: '/v1/session/events', bearer, json: batch }, isEventBatchAck),
+    bufferKey: (bearer, body) =>
+      send(
+        { method: 'POST', path: '/v1/session/buffer-key', bearer, json: { key: body.key } },
+        isBufferKeyRes,
+      ),
     submit: (bearer, body) =>
       send({ method: 'POST', path: '/v1/session/submit', bearer, json: body }, isReceipt),
     media: async (bearer, hash) => {

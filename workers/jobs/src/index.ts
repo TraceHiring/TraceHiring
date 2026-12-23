@@ -21,7 +21,7 @@ import { membersDepsFor } from './members/wiring.js';
 import { createMessagesConsumer } from './messaging/consumer.js';
 import { messagingDepsFor } from './messaging/wiring.js';
 import { createQueueHandlers } from './queue/handlers.js';
-import { dispatchQueue, pendingStagesFor, stagesFor } from './queue/wiring.js';
+import { dispatchQueue, markSweptFor, pendingStagesFor, stagesFor } from './queue/wiring.js';
 import { messagesClaimFor } from './scheduler/claim-stage.js';
 
 const app = createApp({ reporter: sentryReporter });
@@ -30,6 +30,7 @@ const { queue: mirrorQueue, scheduled } = createQueueHandlers({
   reporter: sentryReporter,
   stages: (env) => stagesFor(env),
   pendingStages: (limit, env) => pendingStagesFor(limit, env),
+  markSwept: (rows, env) => markSweptFor(rows, env),
   draftSweep: (env) => draftSweepFor(env),
   messagesClaim: async (env) => messagesClaimFor(env),
 });

@@ -1,22 +1,25 @@
 // AT-D16 sweep case (spec d1 §5.1 "Sweep (L-18)"): a missing card or an `awaiting_quality` card is re-run from the
 // R2 mirror.json once; a second sweep is a no-op. The fake below answers private.sweep_pending with the §3.4
 // conditions over the shared fake tables (the age threshold is left out; the real function is proven in db-test/ and
-// pgTAP rls_d1_sweep).
-import type { SessionMirrorMessage } from '@trace/shared/contracts/candidate';
+// pgTAP rls_d1_sweep). M3a (§4.3, DB-1, DB-14): an in_progress row is listed for the mirror (replayed from
+// mirror.json or suspend.json), and only submitted sessions for scoring and banding, so a suspended one never is.
+import type { MirrorQueueMessage } from '@trace/shared/contracts/candidate';
 import { createLogger } from '@trace/shared/log';
 import { MockLlmGrader, type LlmGrader } from '@trace/vendors';
 import { describe, expect, it } from 'vitest';
 import { inTx, table, type FakeDb, type Handler } from '../mirror/fake-db.test-helpers.js';
 import {
   ALL_HANDLERS,
+  authority,
   fakeStages,
+  progressOf,
   sessionWorld,
   type SessionWorld,
 } from '../mirror/world.test-helpers.js';
 import { processBatch } from '../queue/consumer.js';
 import { runSweep } from '../queue/sweep.js';
 import { fakeBatch, fakeMessage } from '../queue/test-fixtures.js';
-import { MAX_SWEEP_LIMIT, SWEEP_SQL, sweepPending } from './pending.js';
+import { MAX_SWEEP_LIMIT, SWEEP_MARK_SQL, SWEEP_SQL, markSwept, sweepPending } from './pending.js';
 
 const log = createLogger({ service: 'jobs', version: 'dev', sink: () => undefined });
 
@@ -42,7 +45,13 @@ const sweepHandler: Handler = (db: FakeDb, [limit]) => {
     }
   }
   for (const s of sessions) {
-    if (s['state'] === 'in_progress') continue;
+    const row0 = {
+      org_id: s['org_id'],
+      session_id: s['id'],
+      ruleset_version_id: s['ruleset_version_id'],
+    };
+    if (s['state'] === 'in_progress') out.push({ ...row0, stage: 'session_mirror' });
+    if (s['state'] !== 'submitted' && s['state'] !== 'auto_submitted') continue;
     const q = table(db, 'quality_cards').some((c) => c['session_id'] === s['id']);
     const card = table(db, 'integrity_cards').find((c) => c['session_id'] === s['id']);
     const row = {
@@ -55,13 +64,39 @@ const sweepHandler: Handler = (db: FakeDb, [limit]) => {
       out.push({ ...row, stage: 'integrity_band' });
     }
   }
-  return out.slice(0, Number(limit));
+  // W1-14: a marked row is left out before the limit (the 3 hours are the database's; tests delete marks instead).
+  const marked = table(db, 'sweep_marks');
+  const listed = out.filter(
+    (r) =>
+      !marked.some(
+        (m) =>
+          m['org_id'] === r['org_id'] &&
+          m['session_id'] === r['session_id'] &&
+          m['stage'] === r['stage'],
+      ),
+  );
+  return listed.slice(0, Number(limit));
 };
-const HANDLERS: Record<string, Handler> = { ...ALL_HANDLERS, [SWEEP_SQL]: sweepHandler };
+/** private.sweep_mark over the fake: upserts one mark per (org, session, stage). */
+const markHandler: Handler = (db: FakeDb, [json]) => {
+  const marks = table(db, 'sweep_marks');
+  const rows = JSON.parse(String(json)) as Record<string, unknown>[];
+  marks.push(...rows);
+  return [{ marked: rows.length }];
+};
+const HANDLERS: Record<string, Handler> = {
+  ...ALL_HANDLERS,
+  [SWEEP_SQL]: sweepHandler,
+  [SWEEP_MARK_SQL]: markHandler,
+};
+/** Three hours later: every mark has expired. */
+const expireMarks = (w: SessionWorld): void => {
+  table(w.db, 'sweep_marks').length = 0;
+};
 
 /** One cron tick: sweep_pending as trace_worker (no job org), mirror.json from R2, sends collected. */
 const tick = async (w: SessionWorld) => {
-  const sent: SessionMirrorMessage[] = [];
+  const sent: MirrorQueueMessage[] = [];
   const result = await runSweep({
     pendingStages: (limit) => inTx(w.db, null, HANDLERS, (tx) => sweepPending(tx, limit)),
     readMirror: async (key) => {
@@ -72,6 +107,7 @@ const tick = async (w: SessionWorld) => {
       sent.push(m);
       return Promise.resolve();
     },
+    mark: (rows) => inTx(w.db, null, HANDLERS, (tx) => markSwept(tx, rows)),
     log,
   });
   return { result, sent };
@@ -80,7 +116,7 @@ const tick = async (w: SessionWorld) => {
 /** The consumer delivering what the sweep re-enqueued. */
 const deliver = async (
   w: SessionWorld,
-  messages: readonly SessionMirrorMessage[],
+  messages: readonly MirrorQueueMessage[],
   grader: LlmGrader,
 ) => {
   const raws = messages.map((m, i) => fakeMessage(m, `m${i}`));
@@ -134,6 +170,62 @@ describe('sweep (AT-D16, L-18)', () => {
     const { result, sent } = await tick(w);
     expect(result).toMatchObject({ pending: 1, enqueued: 0, skipped: 1 });
     expect(sent).toHaveLength(0);
+  });
+
+  // M3a §3.7, §4.3: the suspend progress was lost (the row stays in_progress past its cap); the DO's suspend.json
+  // replays it, the row becomes suspended, and a suspended session is then listed for no stage at all (DB-1).
+  it('a lost suspend mirror is replayed from suspend.json once; the suspended session is never scored or banded', async () => {
+    const w = await sessionWorld();
+    await fakeStages(w, new MockLlmGrader()).progress(progressOf(w));
+    w.evidence.objects.delete(`sessions/${w.message.orgId}/${w.message.sessionId}/mirror.json`);
+    const suspend = progressOf(w, {
+      mirrorSeq: 3,
+      kind: 'suspend',
+      state: 'suspended_awaiting_reschedule',
+      authority: authority({ suspendedAt: '2026-10-15T09:40:00.000Z', chainLength: 3 }),
+    });
+    w.evidence.put(
+      `sessions/${w.message.orgId}/${w.message.sessionId}/suspend.json`,
+      JSON.stringify(suspend),
+    );
+
+    const first = await tick(w);
+    expect(first.sent).toEqual([suspend]);
+    expect(await deliver(w, first.sent, new MockLlmGrader())).toEqual(['ack']);
+    expect(table(w.db, 'sessions')[0]?.['state']).toBe('suspended_awaiting_reschedule');
+
+    expect(await tick(w)).toEqual({ result: { pending: 0, enqueued: 0, skipped: 0 }, sent: [] });
+    for (const t of ['quality_cards', 'integrity_cards', 'idempotency_keys']) {
+      expect(table(w.db, t)).toHaveLength(0);
+    }
+  });
+
+  // M3a W1-14: without a memory, a row that can never land was replayed every minute for good.
+  it('a stuck row is replayed once, then left alone until its mark expires', async () => {
+    const w = await sessionWorld();
+    expect((await tick(w)).sent).toEqual([w.message]);
+    // The message never lands (its stages keep failing): the next ticks list nothing.
+    for (let i = 0; i < 3; i += 1) {
+      expect(await tick(w)).toEqual({ result: { pending: 0, enqueued: 0, skipped: 0 }, sent: [] });
+    }
+    expireMarks(w);
+    expect((await tick(w)).sent).toEqual([w.message]);
+  });
+
+  it('a row without mirror.json is skipped once, not every minute', async () => {
+    const w = await sessionWorld();
+    w.evidence.objects.delete(`sessions/${w.message.orgId}/${w.message.sessionId}/mirror.json`);
+    expect((await tick(w)).result).toMatchObject({ pending: 1, skipped: 1 });
+    expect((await tick(w)).result).toEqual({ pending: 0, enqueued: 0, skipped: 0 });
+  });
+
+  it('a mark names one stage: a session mirrored late is still swept for its cards', async () => {
+    const w = await sessionWorld();
+    await tick(w); // marks session_mirror
+    await fakeStages(w, new MockLlmGrader()).mirror(w.message);
+    const { result, sent } = await tick(w);
+    expect(result).toMatchObject({ pending: 2, enqueued: 1 });
+    expect(sent).toEqual([w.message]);
   });
 
   it('refuses a limit outside 0..MAX', async () => {

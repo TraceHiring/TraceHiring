@@ -20,6 +20,7 @@
     "@trace/config": "workspace:*",
     "@types/node": "catalog:",
     "eslint": "catalog:",
+    "fake-indexeddb": "catalog:",
     "fast-check": "catalog:",
     "happy-dom": "catalog:",
     "typescript": "catalog:",

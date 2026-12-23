@@ -9,7 +9,8 @@
 // salts generated at run time here.
 //   apply: two runs in one transaction (create path, then the alter path with new passwords); after each, every
 //          login can log in, is NOINHERIT and holds exactly one membership (its trace_* role, inherit false,
-//          set true, no admin), and pg_authid.rolpassword is exactly the verifier the script computed.
+//          set true, no admin), reaches exactly that role with SET ROLE (the candidate gateway's role alone leads on
+//          to trace_candidate: MT-14, M3a A-16), and pg_authid.rolpassword is exactly the verifier the script computed.
 //   TR001: with one trace_* role renamed away, the run stops with SQLSTATE TR001.
 //   TR002: with a login already holding a second trace_* role, the run stops with SQLSTATE TR002.
 // Not covered here (hosted only): Supavisor accepting `<login>.<ref>` users, TLS, and the hosted postgres role's
@@ -73,6 +74,10 @@ export function verifiersOf(full) {
   return out;
 }
 
+/** The trace_* roles a login may reach with SET ROLE, through every chain: its own, and trace_candidate behind the
+ * gateway role (M3a A-16). */
+const reachOf = (role) => (role === 'trace_candidate_gateway' ? ['trace_candidate', role] : [role]);
+
 /** One `<check>|t|f` line per login and property, after a run whose verifiers are `verifiers`. */
 export function checksSql(label, verifiers) {
   const out = [];
@@ -92,6 +97,11 @@ export function checksSql(label, verifiers) {
       `select '${label}:settings:${login}', coalesce((select s.setconfig @> array[${settings}]::text[]` +
         ` from pg_catalog.pg_db_role_setting s join pg_catalog.pg_roles l on l.oid = s.setrole` +
         ` where l.rolname = '${login}' and s.setdatabase = 0), false);`,
+      `select '${label}:reach:${login}', coalesce((select array_agg(r.rolname::text order by r.rolname::text)` +
+        ` = array[${reachOf(role)
+          .map((r) => `'${r}'`)
+          .join(', ')}] from pg_catalog.pg_roles r where starts_with(r.rolname::text, 'trace_')` +
+        ` and pg_catalog.pg_has_role('${login}', r.oid, 'SET')), false);`,
     );
   }
   return out.join('\n');
@@ -105,7 +115,7 @@ const settings = Object.entries(LOGIN_TIMEOUTS)
 /** The names `checksSql(label, …)` prints, in order. */
 export const checkNames = (label) =>
   LOGIN_ROLES.flatMap(({ login }) =>
-    ['attrs', 'grant', 'scram', 'settings'].map((k) => `${label}:${k}:${login}`),
+    ['attrs', 'grant', 'scram', 'settings', 'reach'].map((k) => `${label}:${k}:${login}`),
   );
 
 /** Scenario `apply`: two real runs (create, then alter) in one rolled-back transaction. */

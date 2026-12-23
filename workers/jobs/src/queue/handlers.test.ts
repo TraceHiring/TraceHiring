@@ -18,6 +18,7 @@ const okStages: Stages = {
   mirror: () => Promise.resolve(),
   quality: () => Promise.resolve(),
   integrity: () => Promise.resolve(),
+  progress: () => Promise.resolve(),
 };
 
 const pendingRow: PendingStage = {
@@ -43,6 +44,7 @@ const setup = (stages: Stages = okStages, rows: readonly PendingStage[] = []) =>
       limits.push(limit);
       return Promise.resolve(rows);
     },
+    markSwept: () => Promise.resolve(),
     sink: (line) => lines.push(line),
   });
   return { handlers, reports, lines, limits };
@@ -144,6 +146,23 @@ describe('scheduled()', () => {
     expect(sent).toEqual([{ body: message, options: { contentType: 'json' } }]);
   });
 
+  it('reports a session with nothing to replay to the error reporter, and the tick still succeeds (M3a W1-19)', async () => {
+    const { queue, evidence, sent } = bindings();
+    const { handlers, reports, lines } = setup(okStages, [pendingRow]);
+    const { ctx } = execution();
+
+    await handlers.scheduled(controller, envWith({ MIRROR_QUEUE: queue, EVIDENCE: evidence }), ctx);
+
+    expect(sent).toEqual([]);
+    // The name is what reaches Sentry and what its alert filters on; a message never does.
+    expect(reports.map((r) => r.name)).toEqual(['SessionStrandedError']);
+    // The report names no session; the log line beside it does (docs/infra/session-recovery.md).
+    expect(JSON.stringify(reports)).not.toContain(SESSION_ID);
+    expect(lines.some((l) => l.includes('sweep.mirror_missing') && l.includes(SESSION_ID))).toBe(
+      true,
+    );
+  });
+
   it.each([
     ['MIRROR_QUEUE', (b: ReturnType<typeof bindings>) => ({ EVIDENCE: b.evidence })],
     ['EVIDENCE', (b: ReturnType<typeof bindings>) => ({ MIRROR_QUEUE: b.queue })],
@@ -167,6 +186,7 @@ describe('scheduled()', () => {
       reporter: { capture() {} },
       stages: okStages,
       pendingStages: () => Promise.reject(new Error('db down')),
+      markSwept: () => Promise.resolve(),
     });
     const { ctx, pending } = execution();
 
@@ -185,6 +205,7 @@ describe('scheduled(): the stranded drafting-job sweep (R5-64 m)', () => {
       reporter: { capture() {} },
       stages: okStages,
       pendingStages: () => Promise.resolve([]),
+      markSwept: () => Promise.resolve(),
       draftSweep,
     });
 
@@ -225,6 +246,7 @@ describe('scheduled(): the stranded drafting-job sweep (R5-64 m)', () => {
       reporter: { capture() {} },
       stages: okStages,
       pendingStages: () => Promise.resolve([pendingRow]),
+      markSwept: () => Promise.resolve(),
       draftSweep: () => Promise.reject(new Error('db down')),
     });
     const { ctx, pending } = execution();
@@ -247,6 +269,7 @@ describe('scheduled(): the messaging claim (M2 R5-9)', () => {
       reporter: { capture() {} },
       stages: okStages,
       pendingStages: () => Promise.resolve([]),
+      markSwept: () => Promise.resolve(),
       draftSweep: () => {
         order.push('draft');
         return Promise.resolve(0);
@@ -275,6 +298,7 @@ describe('scheduled(): the messaging claim (M2 R5-9)', () => {
       reporter: { capture() {} },
       stages: okStages,
       pendingStages: () => Promise.resolve([pendingRow]),
+      markSwept: () => Promise.resolve(),
       draftSweep: () => {
         drafted += 1;
         return Promise.resolve(0);
@@ -297,6 +321,7 @@ describe('scheduled(): the messaging claim (M2 R5-9)', () => {
       reporter: { capture() {} },
       stages: okStages,
       pendingStages: () => Promise.resolve([]),
+      markSwept: () => Promise.resolve(),
     });
     const { ctx } = execution();
     await expect(
@@ -315,6 +340,7 @@ describe('stages and the sweep database part built per invocation env (lead wiri
         return okStages;
       },
       pendingStages: () => Promise.resolve([]),
+      markSwept: () => Promise.resolve(),
     });
     const env = envWith({ JOBS_MIRROR_DB_URL: 'synthetic' });
     const message = fakeMessage(validMessage());
@@ -336,6 +362,7 @@ describe('stages and the sweep database part built per invocation env (lead wiri
         seen.push(env);
         return Promise.resolve([]);
       },
+      markSwept: () => Promise.resolve(),
     });
     const env = envWith({ MIRROR_QUEUE: b.queue, EVIDENCE: b.evidence });
     const { ctx } = execution();
@@ -343,5 +370,27 @@ describe('stages and the sweep database part built per invocation env (lead wiri
     await handlers.scheduled(controller, env, ctx);
 
     expect(seen).toEqual([env]);
+  });
+
+  // M3a W1-14: the sweep's marks are written through the same invocation's env.
+  it('markSwept receives the rows whose message was sent and the env of the scheduled() call', async () => {
+    const b = bindings({ [mirrorKey(ORG_ID, SESSION_ID)]: JSON.stringify(validMessage()) });
+    const seen: { rows: readonly PendingStage[]; env: Env }[] = [];
+    const handlers = createQueueHandlers({
+      reporter: { capture() {} },
+      stages: okStages,
+      pendingStages: () => Promise.resolve([pendingRow]),
+      markSwept: (rows, env) => {
+        seen.push({ rows, env });
+        return Promise.resolve();
+      },
+    });
+    const env = envWith({ MIRROR_QUEUE: b.queue, EVIDENCE: b.evidence });
+    const { ctx } = execution();
+
+    await handlers.scheduled(controller, env, ctx);
+
+    expect(b.sent).toHaveLength(1);
+    expect(seen).toEqual([{ rows: [pendingRow], env }]);
   });
 });

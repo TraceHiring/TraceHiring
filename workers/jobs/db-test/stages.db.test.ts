@@ -10,7 +10,7 @@ import { heartbeat, paste, tabHidden, untrusted } from '../src/integrity/world.t
 import { runMirror } from '../src/mirror/handler.js';
 import { runQuality } from '../src/quality/handler.js';
 import { SQL as QUALITY_SQL } from '../src/quality/store.js';
-import { sweepPending } from '../src/sweep/pending.js';
+import { markSwept, sweepPending } from '../src/sweep/pending.js';
 import { seedOrg, seedSession, type OrgFixture, type SessionFixture } from './fixtures.js';
 import {
   SCHEMA_STATE_SQL,
@@ -261,6 +261,10 @@ describe('full chain against the real schema', () => {
         (r) => r.sessionId === s.session,
       );
     expect((await pending()).map((r) => r.stage)).toEqual(['quality_score']);
+    // M3a W1-14: a marked row is left out; the other stage, listed later, has its own mark.
+    const listed = await pending();
+    await h.stage('trace_worker', null, (tx) => markSwept(tx, listed));
+    expect(await pending()).toEqual([]);
 
     await quality(s);
     expect((await pending()).map((r) => r.stage)).toEqual(['integrity_band']);

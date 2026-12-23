@@ -48,7 +48,7 @@ describe('the receipt is exactly {receiptRef, submittedAt} (AT-D11 d)', () => {
     expect(Receipt.parse(submitted)).toEqual(submitted);
     expect(repeated).toEqual(submitted);
     expect((attached as { view: { receipt: unknown } }).view.receipt).toEqual(submitted);
-    expect(restarted).toEqual({ state: 'submitted', receipt: submitted });
+    expect(restarted).toEqual({ state: 'submitted', sessionId: SESSION, receipt: submitted });
     for (const body of [submitted, repeated, attached, restarted]) {
       expect(keysOf(body).filter((key) => FORBIDDEN.test(key))).toEqual([]);
     }

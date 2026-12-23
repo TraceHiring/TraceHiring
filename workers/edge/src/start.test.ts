@@ -22,9 +22,12 @@ import {
   WRITTEN,
   installPackage,
   type SessionRouteHarness,
+  finalsOf,
+  keepAliveHttp,
 } from './session.test-helpers.js';
+import { amnestyAt } from './routes-session.js';
 import { sha256HexBytes } from './encoding.js';
-import { testJpeg } from './edge.test-helpers.js';
+import { serveNonce, testJpeg } from './edge.test-helpers.js';
 import { INVITATION, ORG, SESSION } from './token.test-helpers.js';
 
 const startBody = { rulesAcknowledged: true, photo: { skippedReason: 'declined' } };
@@ -270,7 +273,7 @@ describe('session/start (AT-D35)', () => {
     const lobby = await h.login();
     const res = await tryStart(h, lobby);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ state: 'submitted', receipt });
+    expect(await res.json()).toEqual({ state: 'submitted', sessionId: SESSION, receipt });
   });
 
   it('a declared start photo must exist under its working key with the same sha256', async () => {
@@ -324,8 +327,12 @@ describe('GET /v1/session/items/:pos', () => {
       prompt: 'Synthetic question two.',
       maxChars: 10_000,
       servedAt,
+      // M3a A-11: the position's serve nonce, the same on every serve.
+      nonce: expect.stringMatching(/^[A-Za-z0-9_-]{22}$/),
     });
-    expect(((await second.json()) as { servedAt: string }).servedAt).toBe(servedAt);
+    const again = (await second.json()) as { servedAt: string; nonce: string };
+    expect(again.servedAt).toBe(servedAt);
+    expect(again.nonce).toBe(item.nonce);
   });
 
   it.each(['0', '4', 'abc', '1e2', '-1'])('refuses position %s with 400', async (pos) => {
@@ -366,8 +373,17 @@ describe('session tokens after submit (SR-5, RT-3; SEC-C1b-5)', () => {
     await serveHttp(h, token, [WRITTEN, 1]);
     const answer = 'synthetic answer text kept in the object';
     const edits = [
-      { seq: 1, t: 100, kind: 'answer.text', item: WRITTEN, p: 0, d: 0, i: answer },
-      { seq: 2, t: 200, kind: 'answer.choice', item: 1, option: 'a' },
+      {
+        seq: 1,
+        t: 100,
+        kind: 'answer.text',
+        item: WRITTEN,
+        p: 0,
+        d: 0,
+        i: answer,
+        n: serveNonce(WRITTEN),
+      },
+      { seq: 2, t: 200, kind: 'answer.choice', item: 1, option: 'a', n: serveNonce(1) },
     ] as Parameters<typeof postEvents>[3];
     expect((await postEvents(h, token, view.streamId, edits)).status).toBe(200);
     const live = await h.request('POST', '/v1/session/attach', { token });
@@ -563,7 +579,7 @@ describe('session start pins the photo from the working key (SEC-1 residual)', (
       json: { streamId: resumed.view.streamId, finalSeq: 0 },
     });
     expect(submitted.status).toBe(200);
-    expect(SessionMirrorMessage.parse(h.queue.sent[0]).photo).toEqual({
+    expect(SessionMirrorMessage.parse(finalsOf(h.queue.sent)[0]).photo).toEqual({
       key: PHOTO_KEY,
       sha256: s1,
       bytes: p1.length,
@@ -660,5 +676,36 @@ describe('session start pins the photo from the working key (SEC-1 residual)', (
     const source = Object.values(sources)[0] ?? '';
     expect(source).toContain('startPhotoUploadKey(');
     expect(source).not.toMatch(/start_photo\.jpg|\bstartPhotoKey\b/);
+  });
+});
+
+describe('session/start passes the amnesty and the grant time (M3a A-5, A-9, A-20)', () => {
+  it('RELOGIN_AMNESTY_UNTIL in the future: a re-login consumes no credited resume and is counted; empty or 0 means off', async () => {
+    const h = await sessionHarness();
+    let current = await h.startSession();
+    const meta = () =>
+      h.session.sessions.values().next().value?.kv.get<{
+        conn: { creditedResumes: number; reloginCount: number; amnestyRelogins: number };
+      }>('meta')?.conn;
+    const env = h.env as unknown as Record<string, unknown>;
+    // In contact for 4 minutes between logins (no outage), and under the OTP limit of 3 per 10 minutes.
+    const relogin = async (until: string) => {
+      await keepAliveHttp(h, current.token, current.view.streamId, 1, h.clock.ms + 4 * 60_000);
+      env.RELOGIN_AMNESTY_UNTIL = until;
+      current = await h.startSession();
+    };
+    await relogin(String(Math.floor(h.clock.ms / 1000) + 3600));
+    expect(meta()).toMatchObject({ creditedResumes: 0, reloginCount: 1, amnestyRelogins: 1 });
+    await relogin('0');
+    await relogin('');
+    expect(meta()).toMatchObject({ creditedResumes: 2, reloginCount: 3, amnestyRelogins: 1 });
+  });
+
+  it('amnestyAt: only a positive whole number of seconds still ahead is an amnesty', () => {
+    expect(amnestyAt('2000', 1999)).toBe(true);
+    expect(amnestyAt('2000', 2000)).toBe(false);
+    for (const off of [undefined, '', '0', '-5', '1e9', 'soon', ' 2000']) {
+      expect(amnestyAt(off, 1)).toBe(false);
+    }
   });
 });

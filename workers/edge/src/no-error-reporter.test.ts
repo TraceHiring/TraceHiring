@@ -39,6 +39,8 @@ export type EnvHoldsOnlyD1Bindings = Assert<
     | 'CANDIDATE_TOKEN_PUBLIC_JWK'
     | 'CANDIDATE_APP_ORIGIN'
     | 'MIRROR_TRANSPORT'
+    // M3a A-20: a public var (epoch seconds; "0" is off).
+    | 'RELOGIN_AMNESTY_UNTIL'
     | 'SESSION'
     | 'OTP'
     | 'PACKAGES'
@@ -50,8 +52,8 @@ export type EnvHoldsOnlyD1Bindings = Assert<
     | 'LINK_LIMITER'
   >
 >;
-/** The app factory accepts a clock and a log sink, and no reporter. */
-export type DepsHaveNoReporter = Assert<Equal<keyof AppDeps, 'now' | 'sink'>>;
+/** The app factory accepts a clock, a log sink and the invite cache's store (M3a A-21 b), and no reporter. */
+export type DepsHaveNoReporter = Assert<Equal<keyof AppDeps, 'now' | 'sink' | 'linkCacheStore'>>;
 
 const FORBIDDEN = /reportError|noopErrorReporter|ErrorReporter|@sentry\//;
 

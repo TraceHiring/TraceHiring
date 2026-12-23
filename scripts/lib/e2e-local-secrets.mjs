@@ -4,6 +4,7 @@
 // the media-link HMAC key and (M2 BUILD 4 lead decision L1) the DevKeyManager key-encryption key the api and jobs
 // share. Pure functions; the caller runs the SQL, writes the files and removes them. No function puts a value into an
 // error message.
+import { isCandidateKid } from './candidate-kids.mjs';
 
 /** The operator-created login roles and the one trace_* role each may SET (spec §3, L-29, MT-14). */
 export const LOGIN_ROLES = Object.freeze([
@@ -18,6 +19,11 @@ export const LOGIN_ROLES = Object.freeze([
   // M2 R5-9 (specs/m2-scheduling-invites.md): the messaging worker (cron claim stage and trace-messages consumer).
   // Its NOLOGIN role comes from migration M2-a.
   Object.freeze({ login: 'jobs_messaging_login', role: 'trace_messaging_worker' }),
+  // M3a A-16 (specs/m3a-session-authority.md): the candidate gateway. It is granted the gateway role only; that role,
+  // and no login, is a member of trace_candidate (MT-14).
+  Object.freeze({ login: 'candidate_gateway_login', role: 'trace_candidate_gateway' }),
+  // M3a A-21: the link-path RPCs, a second login on trace_api with its own connection budget.
+  Object.freeze({ login: 'api_link_login', role: 'trace_api' }),
 ]);
 
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
@@ -25,7 +31,6 @@ const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const PASSWORD = /^[0-9a-f]{32,128}$/;
 /** A login-role password as both operator steps generate it: 32-128 lower-case hex characters (shared with ops). */
 export const isLoginPassword = (pw) => typeof pw === 'string' && PASSWORD.test(pw);
-const KID = /^d1-\d{4}-(?:0[1-9]|1[0-2])$/;
 /** Standard (not url-safe) padded base64, the alphabet devKekFromBase64 (packages/vendors key-manager.ts) reads. */
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 /** DEV_KEK_MIN_BYTES of packages/vendors key-manager-dev.ts. */
@@ -70,7 +75,7 @@ export function redactValues(text, values) {
 const ENV_NAME = /^[A-Z][A-Z0-9_]*$/;
 
 /**
- * The SQL that (re)creates the six login roles with the given passwords, run as `postgres` on the local stack
+ * The SQL that (re)creates the login roles with the given passwords, run as `postgres` on the local stack
  * (roles are cluster-global and survive `db reset`, so an earlier run's roles are dropped first). The text goes to
  * psql on stdin, never on a command line. Throws (naming the login only) on a password that is not plain hex.
  */
@@ -93,7 +98,7 @@ export function loginRolesSql(passwords) {
   return lines.join('\n');
 }
 
-/** The SQL that removes the six login roles again at the end of a run. */
+/** The SQL that removes the login roles again at the end of a run. */
 export function dropLoginRolesSql() {
   return [
     'begin;',
@@ -141,8 +146,8 @@ export const kidFor = (ms) => {
  * in memory only.
  */
 export async function candidateTokenKeys(subtle, kid) {
-  if (!KID.test(String(kid)))
-    throw new Error('e2e-local: the candidate-token kid must be d1-YYYY-MM');
+  if (!isCandidateKid(kid))
+    throw new Error('e2e-local: the candidate-token kid must be d1-YYYY-MM or d1-YYYY-MM-x');
   const pair = await subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, [
     'sign',
     'verify',
@@ -157,7 +162,8 @@ export async function candidateTokenKeys(subtle, kid) {
 }
 
 /**
- * The values per Worker (spec §4.2 bindings table; each Worker's Env): api gets its database login, the signing key,
+ * The values per Worker (spec §4.2 bindings table; each Worker's Env): api gets its three database logins (the M3a gateway
+ * and link ones too, A-16 and A-21: the local-only twins of API_CANDIDATE_DB and API_LINK_DB), the signing key,
  * the verify list, the media-link key, the local Supabase URL and publishable key and the DevKeyManager KEK; edge gets
  * only the public key list (it holds no secret and no database credential); jobs gets its six logins (the three D1
  * stages, the M1 drafting and member provisioning jobs, R5-11, and the M2 messaging worker, R5-9) and the same KEK as
@@ -176,6 +182,8 @@ export function workerSecrets({ stack, passwords, keys, hmacKey, devKek }) {
   return {
     api: {
       API_DB_URL: url('api_login'),
+      API_CANDIDATE_DB_URL: url('candidate_gateway_login'),
+      API_LINK_DB_URL: url('api_link_login'),
       CANDIDATE_TOKEN_PRIVATE_JWK: keys.privateJwk,
       CANDIDATE_TOKEN_KID: keys.kid,
       CANDIDATE_TOKEN_PUBLIC_JWK: keys.publicJwkList,

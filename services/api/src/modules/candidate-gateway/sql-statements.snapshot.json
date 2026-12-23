@@ -1,0 +1,10 @@
+{
+  "statements": {
+    "SQL.setRole": "set local role trace_candidate",
+    "SQL.setClaims": "select set_config('request.jwt.claims', $1, true)",
+    "SQL.invitation": "select id, org_id, candidate_id, status::text as status, adult_confirmed_by_inviter, adult_self_declared, session_id, test_version_id, to_char(expires_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') as expires_at, drive_id from public.invitations where org_id = $1 and id = $2",
+    "SQL.lobby": "select test_version_id, ruleset_version_id, notice_version_id, notice_body_template, consent_id from private.cand_lobby()",
+    "SQL.declareAge": "update public.invitations set adult_self_declared = $3::boolean where org_id = $1 and id = $2 and adult_self_declared is null returning status::text as status",
+    "SQL.insertConsent": "insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id, rendered_sha256, language, event) values ($1, $2, $3, $4, $5, $6, $7, 'en', 'granted') on conflict (org_id, invitation_id, event) do nothing"
+  }
+}

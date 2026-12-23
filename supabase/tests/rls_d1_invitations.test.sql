@@ -125,7 +125,7 @@ insert into public.assignments (org_id, membership_id, scope, test_id, as_role, 
   from public.memberships m where m.org_id = 'a1000000-0000-4000-8000-000000000001' and m.user_id = '00000000-0000-4000-8000-000000000007';
 
 -- Fixtures. k1 created, k2 sent, k3 otp_verified, k4 adult-declared, k5 consented (session_id minted), k6 started (no session row),
--- k7 started with an in_progress session, k8 created (revoked in the body), k9 sent (revoked in the body), k10 sent (expired in the body),
+-- k7 started with a submitted session, k8 created (revoked in the body), k9 sent (revoked in the body), k10 sent (expired in the body),
 -- k11 on T2 (workspace A2), k12 in org B. Labels are Candidate <n> per test in insert order.
 reset role;
 reset request.jwt.claims;
@@ -223,7 +223,7 @@ reset trace.job_org_id;
 reset trace.api_org_id;
 set local role trace_worker;
 set local trace.job_org_id = 'a1000000-0000-4000-8000-000000000001';
-insert into public.sessions (id, org_id, test_version_id, ruleset_version_id, invitation_id, consent_id, state, submit_kind, submitted_at, adult_confirmed_at_start, started_at, server_deadline_at, mirror_seq, receipt_ref) values ('43000000-0000-4000-8000-000000000007', 'a1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', pg_temp.rs('f1000000-0000-4000-8000-000000000001'), '41000000-0000-4000-8000-000000000007', '42000000-0000-4000-8000-000000000007', 'in_progress', null, null, true, '2026-10-14 10:00:00+00', '2026-10-14 11:00:00+00', 1, 'RC000007');
+insert into public.sessions (id, org_id, test_version_id, ruleset_version_id, invitation_id, consent_id, state, submit_kind, submitted_at, adult_confirmed_at_start, started_at, server_deadline_at, mirror_seq, receipt_ref) values ('43000000-0000-4000-8000-000000000007', 'a1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', pg_temp.rs('f1000000-0000-4000-8000-000000000001'), '41000000-0000-4000-8000-000000000007', '42000000-0000-4000-8000-000000000007', 'submitted', 'candidate', '2026-10-14 10:20:00+00', true, '2026-10-14 10:00:00+00', '2026-10-14 11:00:00+00', 1, 'RC000007');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
@@ -724,7 +724,7 @@ reset trace.api_org_id;
 set local role trace_worker;
 set local trace.job_org_id = 'a1000000-0000-4000-8000-000000000001';
 select matches(pg_temp.try($$update public.invitations set status = 'submitted' where id = '41000000-0000-4000-8000-000000000006'$$), '^(42501 TRACE_GUARD|P0001 TRACE_FROZEN)', 'L-35: submitted is refused without a sessions row (k6)');
-select is(pg_temp.try($$update public.invitations set status = 'submitted' where id = '41000000-0000-4000-8000-000000000007'$$), 'OK 1', 'L-35: submitted succeeds once the sessions row exists (k7)');
+select is(pg_temp.try($$update public.invitations set status = 'submitted' where id = '41000000-0000-4000-8000-000000000007'$$), 'OK 1', 'L-35: submitted succeeds once the sessions row is submitted (k7, M3a DB-S-2)');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;

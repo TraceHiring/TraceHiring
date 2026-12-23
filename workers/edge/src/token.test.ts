@@ -148,6 +148,23 @@ describe('verifyCandidateToken (AT-D23)', () => {
     );
   });
 
+  // M3a A-20: a second key in one month carries a letter.
+  it('accepts a kid with a letter, and only that form', async () => {
+    const lettered = await makeKey(`${KID}-b`);
+    const rotated = { ...env, CANDIDATE_TOKEN_PUBLIC_JWK: publicVar(key, lettered) } as Env;
+    for (const k of [key, lettered]) {
+      expect(await verify(await signToken(k, lobbyClaims(NOW)), 'lobby', NOW, rotated)).toBe(
+        'passed',
+      );
+    }
+    for (const kid of [`${KID}-B`, `${KID}-bc`, `${KID}-1`, `${KID}b`, `${KID}-`]) {
+      const other = await makeKey(kid);
+      const list = { ...env, CANDIDATE_TOKEN_PUBLIC_JWK: publicVar(key, other) } as Env;
+      const token = await signToken(key, lobbyClaims(NOW));
+      expect(await verify(token, 'lobby', NOW, list), kid).toBe('unavailable');
+    }
+  });
+
   it('rejects a session lifetime over 10 800 s', async () => {
     const token = await signToken(key, lobbyClaims(NOW, { typ: 'session', exp: NOW + 10_801 }));
     expect(await verify(token, 'session')).toBe('token_invalid');

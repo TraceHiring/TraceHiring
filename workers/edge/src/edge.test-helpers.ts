@@ -7,6 +7,7 @@
 import type { SessionMirrorMessage } from '@trace/shared/contracts/candidate';
 import { createLogger } from '@trace/shared/log';
 import { createApp } from './app.js';
+import type { LinkCacheStore } from './link-cache.js';
 import { OtpCore } from './otp-core.js';
 import { SessionCore, type SessionKv } from './session-core.js';
 import type { EdgeMethod } from './rpc.js';
@@ -242,6 +243,17 @@ export const fakeQueue = (ops: string[] = []) => {
   return { queue, sent, state };
 };
 
+/** A Map-backed Cache API slice for the invite negative cache (M3a A-21 b): one per harness. */
+export const memoryLinkCacheStore = (): LinkCacheStore => {
+  const entries = new Map<string, Response>();
+  return {
+    match: async (request) => entries.get(request.url)?.clone(),
+    put: async (request, response) => {
+      entries.set(request.url, response);
+    },
+  };
+};
+
 /** A deterministic v4-shaped uuid for stream ids. */
 export const counterIds = () => {
   let n = 0;
@@ -264,6 +276,16 @@ export interface FakeSession {
   kv: MapKv;
   alarm: { at: number | null };
 }
+
+/**
+ * The harnesses' serve nonce of a position (M3a A-11): 22 base64url characters derived from it, so the event builders can
+ * send the right `n` without reading the item answer. Production draws 128 random bits (session-do.nonce.test.ts).
+ */
+export const serveNonce = (position: number): string =>
+  `serve${String(position).padStart(17, '0')}`;
+
+/** The harnesses' leaf key (FX-5). Production draws 32 random bytes (session-do.real.test.ts). */
+export const LEAF_KEY = '0f'.repeat(32);
 
 /** One SessionCore on a Map-backed KV with the shared clock, buckets and queue. */
 export const fakeSession = (parts: SessionParts): FakeSession => {
@@ -299,6 +321,8 @@ export const fakeSession = (parts: SessionParts): FakeSession => {
     log: createLogger({ service: 'edge', version: 'dev', sink: parts.sink }),
     now: () => parts.clock.ms,
     newId: counterIds(),
+    newNonce: serveNonce,
+    newLeafKey: () => LEAF_KEY,
   });
   return { core, kv, alarm };
 };
@@ -536,7 +560,14 @@ export const createHarness = async (overrides: ApiImpl = {}): Promise<Harness> =
     LINK_LIMITER: limiter.limiter,
   } as unknown as Env;
 
-  const app = createApp({ now: () => new Date(clock.ms), sink: (line) => lines.push(line) });
+  // M3a A-21 b: each harness gets its own empty invite negative cache, so an `invalid_link` answer in one test is
+  // never served to the next (workerd's `caches.default` persists across the tests of a file).
+  const linkCache = memoryLinkCacheStore();
+  const app = createApp({
+    now: () => new Date(clock.ms),
+    sink: (line) => lines.push(line),
+    linkCacheStore: () => linkCache,
+  });
 
   const request: Harness['request'] = (method, path, init = {}) => {
     const headers: Record<string, string> = { ...(init.headers ?? {}) };

@@ -13,6 +13,9 @@ import {
   E2E_M2_BULK_IF,
   E2E_M2_BULK_JOB,
   E2E_M2_BULK_MAX_MINUTES,
+  E2E_M3A_CHAOS_IF,
+  E2E_M3A_CHAOS_JOB,
+  E2E_M3A_CHAOS_MAX_MINUTES,
   E2E_STAGING_ARTIFACT_PATHS,
   E2E_STAGING_IF,
   E2E_STAGING_JOB,
@@ -155,6 +158,7 @@ describe('parseYaml (the subset GitHub workflows use)', () => {
       ...REQUIRED_JOBS,
       'e2e-local',
       'e2e-m2-bulk',
+      'e2e-m3a-chaos',
       'deploy-staging',
       'e2e-staging',
     ]);
@@ -172,8 +176,14 @@ describe('parseYaml (the subset GitHub workflows use)', () => {
       type: 'boolean',
       default: false,
     });
+    expect(d.on.workflow_dispatch.inputs.run_m3a_chaos).toEqual({
+      description: 'Run the M3a chaos E2E job (AT-M3a-01, AT-M3a-13)',
+      type: 'boolean',
+      default: false,
+    });
     expect(d.jobs['e2e-local']['timeout-minutes']).toBe(25);
     expect(d.jobs['e2e-m2-bulk']['timeout-minutes']).toBe(40);
+    expect(d.jobs['e2e-m3a-chaos']['timeout-minutes']).toBe(120);
     expect(d.permissions).toEqual({ contents: 'read' });
     expect(d.jobs.static.steps[0].with['persist-credentials']).toBe(false);
     expect(d.jobs['deploy-staging'].if).toBe(DEPLOY_IF);
@@ -744,6 +754,8 @@ describe('checkWorkflow', () => {
           // Workers with --var from GitHub variables (never secrets) and checked first
           'CANDIDATE_TOKEN_KID',
           'CANDIDATE_TOKEN_PUBLIC_JWK',
+          // M3a A-20: the re-login amnesty end, to the edge Worker (public; may be unset)
+          'RELOGIN_AMNESTY_UNTIL',
           // d1 §7.1, AT-D1 (R5): the e2e-staging contract, its preflight and Playwright steps only
           'E2E_STAGING',
           'E2E_CANDIDATE_URL',
@@ -1629,6 +1641,8 @@ describe('deploy-staging chain (d1 §7.1)', () => {
       [JOBS, 'SENTRY_DSN_WORKERS'],
       [EDGE, 'VERSION'],
       [EDGE, 'CANDIDATE_TOKEN_PUBLIC_JWK'],
+      // M3a A-20: wrangler deploy replaces the Worker's vars, so a deploy without it would drop the amnesty.
+      [EDGE, 'RELOGIN_AMNESTY_UNTIL'],
     ])('rejects %s without --var %s', (step, name) => {
       expect(check((d) => removeVar(name)(find(d, step)))).toMatch(
         new RegExp(`--var ${name} is missing`),
@@ -1641,6 +1655,8 @@ describe('deploy-staging chain (d1 §7.1)', () => {
       [EDGE, 'SUPABASE_URL', 'SUPABASE_STAGING_URL'],
       [JOBS, 'CANDIDATE_TOKEN_PUBLIC_JWK', 'CANDIDATE_TOKEN_PUBLIC_JWK'],
       [JOBS, 'SUPABASE_URL', 'SUPABASE_STAGING_URL'],
+      [JOBS, 'RELOGIN_AMNESTY_UNTIL', 'RELOGIN_AMNESTY_UNTIL'],
+      [API, 'RELOGIN_AMNESTY_UNTIL', 'RELOGIN_AMNESTY_UNTIL'],
       [API, 'TRACE_ENV', 'GITHUB_SHA'],
       [API, 'DEMO_OUTBOX', 'GITHUB_SHA'],
     ])('rejects %s with an extra --var %s', (step, name, source) => {
@@ -1712,6 +1728,19 @@ describe('deploy-staging chain (d1 §7.1)', () => {
       ).toMatch(/--var SUPABASE_URL (must be|is missing)/);
     });
 
+    it.each([
+      ['a literal', '"RELOGIN_AMNESTY_UNTIL:0"'],
+      ['another variable', '"RELOGIN_AMNESTY_UNTIL:$GITHUB_SHA"'],
+      ['an expression', '"RELOGIN_AMNESTY_UNTIL:${{ vars.RELOGIN_AMNESTY_UNTIL }}"'],
+    ])('rejects the edge RELOGIN_AMNESTY_UNTIL given as %s (M3a A-20)', (_label, value) => {
+      expect(
+        check((d) => {
+          const s = find(d, EDGE);
+          s.run = s.run.replace('"RELOGIN_AMNESTY_UNTIL:$RELOGIN_AMNESTY_UNTIL"', value);
+        }),
+      ).toMatch(/--var RELOGIN_AMNESTY_UNTIL (must be|is missing)/);
+    });
+
     it('rejects a version that is not the commit SHA', () => {
       expect(
         check((d) => {
@@ -1732,6 +1761,8 @@ describe('deploy-staging chain (d1 §7.1)', () => {
       ['SENTRY_DSN_WORKERS', JOBS],
       ['CANDIDATE_TOKEN_KID', GUARD],
       ['CANDIDATE_TOKEN_PUBLIC_JWK', GUARD],
+      ['RELOGIN_AMNESTY_UNTIL', EDGE],
+      ['RELOGIN_AMNESTY_UNTIL', GUARD],
     ])('rejects %s on %s taken from a secret, a literal or another variable', (name, step) => {
       for (const value of [
         `\${{ secrets.${name} }}`,
@@ -1746,7 +1777,7 @@ describe('deploy-staging chain (d1 §7.1)', () => {
       }
     });
 
-    it('lists the six public deploy variables and their vars sources', () => {
+    it('lists the seven public deploy variables and their vars sources', () => {
       expect(PUBLIC_DEPLOY_ENV).toEqual({
         CANDIDATE_TOKEN_KID: '${{ vars.CANDIDATE_TOKEN_KID }}',
         CANDIDATE_TOKEN_PUBLIC_JWK: '${{ vars.CANDIDATE_TOKEN_PUBLIC_JWK }}',
@@ -1754,6 +1785,7 @@ describe('deploy-staging chain (d1 §7.1)', () => {
         SUPABASE_STAGING_URL: '${{ vars.SUPABASE_STAGING_URL }}',
         SUPABASE_STAGING_PUBLISHABLE_KEY: '${{ vars.SUPABASE_STAGING_PUBLISHABLE_KEY }}',
         API_STAGING_ORIGIN: '${{ vars.API_STAGING_ORIGIN }}',
+        RELOGIN_AMNESTY_UNTIL: '${{ vars.RELOGIN_AMNESTY_UNTIL }}',
       });
       expect(Object.isFrozen(PUBLIC_DEPLOY_ENV)).toBe(true);
     });
@@ -1761,6 +1793,9 @@ describe('deploy-staging chain (d1 §7.1)', () => {
     it('rejects a deploy step that uses a source variable it does not set', () => {
       expect(check((d) => delete find(d, API).env.CANDIDATE_TOKEN_KID)).toMatch(
         /\$CANDIDATE_TOKEN_KID .*env:/,
+      );
+      expect(check((d) => delete find(d, EDGE).env.RELOGIN_AMNESTY_UNTIL)).toMatch(
+        /\$RELOGIN_AMNESTY_UNTIL .*env:/,
       );
     });
   });
@@ -1804,6 +1839,15 @@ describe('deploy-staging chain (d1 §7.1)', () => {
           s.splice(s.indexOf(find(d, EDGE)), 0, g);
         }),
       ).toMatch(/check-deploy-vars\.mjs.*before/);
+    });
+
+    // M3a A-20: the variable may be unset (empty or "0" is off), so check-deploy-vars cannot list it as required;
+    // the step must still hand it over, or a bad value would deploy unchecked.
+    it('must see RELOGIN_AMNESTY_UNTIL, which is not a required variable', () => {
+      expect(check((d) => delete find(d, GUARD).env.RELOGIN_AMNESTY_UNTIL)).toMatch(
+        /check-deploy-vars step must set RELOGIN_AMNESTY_UNTIL in env: \(\$\{\{ vars\.RELOGIN_AMNESTY_UNTIL \}\}\)/,
+      );
+      expect(REQUIRED_VARS).not.toContain('RELOGIN_AMNESTY_UNTIL');
     });
 
     it('must see all four required values and hold no secret', () => {
@@ -1971,7 +2015,7 @@ describe('deploy-staging chain (d1 §7.1)', () => {
       expect(WORKER_DEPLOY_CMD).toBe(
         'pnpm exec wrangler deploy dist/index.js --no-bundle --env staging',
       );
-      expect([...DEPLOY_GUARD_ENV]).toEqual([...REQUIRED_VARS]);
+      expect([...DEPLOY_GUARD_ENV]).toEqual([...REQUIRED_VARS, 'RELOGIN_AMNESTY_UNTIL']);
       expect(buildStep(doc()).run).toContain(WORKER_BUILD_CMD);
       expect(BUILD).toBe('Build');
     });
@@ -2406,9 +2450,18 @@ describe('e2e-local job (d1 §7.1, DC-D9)', () => {
       (d) => (d.on.workflow_dispatch.inputs.run_m2_bulk.default = true),
     ],
     ['no run_m2_bulk', (d) => delete d.on.workflow_dispatch.inputs.run_m2_bulk],
-  ])('requires the run_e2e dispatch input: rejects %s', (_label, edit) => {
+    [
+      'run_m3a_chaos on by default',
+      (d) => (d.on.workflow_dispatch.inputs.run_m3a_chaos.default = true),
+    ],
+    [
+      'run_m3a_chaos as a string',
+      (d) => (d.on.workflow_dispatch.inputs.run_m3a_chaos.type = 'string'),
+    ],
+    ['no run_m3a_chaos', (d) => delete d.on.workflow_dispatch.inputs.run_m3a_chaos],
+  ])('requires the three dispatch inputs: rejects %s', (_label, edit) => {
     expect(check(edit)).toMatch(
-      /workflow_dispatch must declare exactly two inputs, run_e2e \(type: boolean, default: true\) and run_m2_bulk \(type: boolean, default: false\)/,
+      /workflow_dispatch must declare exactly three inputs, run_e2e \(type: boolean, default: true\), run_m2_bulk \(type: boolean, default: false\) and run_m3a_chaos \(type: boolean, default: false\)/,
     );
   });
 });
@@ -2501,6 +2554,115 @@ describe('e2e-m2-bulk job (M2 R5-28)', () => {
     expect(check((d) => edit(step(d, /upload-artifact/).with))).toMatch(
       /e2e-m2-bulk artifacts must be only e2e\/playwright-report and e2e\/test-results, kept at most 7 days/,
     );
+  });
+});
+
+// M3a A-25 (specs/m3a-session-authority.md): the chaos specs run in real time (20 min offline, 30 min without
+// Postgres), so they get their own dispatch-only job with 120 minutes: the local stack with the Postgres fault proxy,
+// no secret, no environment, never on a push or a pull request.
+describe('e2e-m3a-chaos job (M3a A-25)', () => {
+  const job = (d) => d.jobs[E2E_M3A_CHAOS_JOB];
+  const step = (d, re) => job(d).steps.find((s) => re.test(s.run ?? s.uses ?? ''));
+  const check = (mutate) => {
+    const d = doc();
+    mutate(d);
+    return msgs(checkWorkflow(d, 'ci.yml', ctx));
+  };
+
+  it('pins the job id, the dispatch-only condition, the time limit and passes as committed', () => {
+    expect(E2E_M3A_CHAOS_JOB).toBe('e2e-m3a-chaos');
+    expect(E2E_M3A_CHAOS_IF).toBe(
+      "github.event_name == 'workflow_dispatch' && inputs.run_m3a_chaos",
+    );
+    expect(E2E_M3A_CHAOS_MAX_MINUTES).toBe(120);
+    expect(job(doc()).if).toBe(E2E_M3A_CHAOS_IF);
+    expect(check(() => {})).toBe('');
+  });
+
+  it.each([
+    ['no if', (j) => delete j.if],
+    ['every pull request', (j) => (j.if = "github.event_name == 'pull_request'")],
+    ['every dispatch', (j) => (j.if = "github.event_name == 'workflow_dispatch'")],
+    [
+      'the run_m2_bulk input',
+      (j) => (j.if = "github.event_name == 'workflow_dispatch' && inputs.run_m2_bulk"),
+    ],
+    ['always()', (j) => (j.if = 'always()')],
+  ])('rejects %s', (_label, edit) => {
+    expect(check((d) => edit(job(d)))).toMatch(/e2e-m3a-chaos must have exactly if:/);
+  });
+
+  it.each([
+    ['no timeout', (j) => delete j['timeout-minutes']],
+    ['121 minutes', (j) => (j['timeout-minutes'] = 121)],
+    ['a string', (j) => (j['timeout-minutes'] = '120')],
+  ])('rejects a time limit with %s', (_label, edit) => {
+    expect(check((d) => edit(job(d)))).toMatch(/e2e-m3a-chaos must set timeout-minutes: 1 to 120/);
+  });
+
+  it('rejects another runner, a container, an environment or a secret', () => {
+    expect(check((d) => (job(d)['runs-on'] = 'self-hosted'))).toMatch(
+      /e2e-m3a-chaos must run on ubuntu-24.04/,
+    );
+    expect(check((d) => (job(d).services = { db: { image: 'postgres:17' } }))).toMatch(
+      /e2e-m3a-chaos may not use container: or services:/,
+    );
+    expect(check((d) => (job(d).environment = 'staging'))).toMatch(/only deploy-staging may use/);
+    expect(
+      check((d) => (step(d, /e2e-local\.mjs/).env = { X: '${{ secrets.CLOUDFLARE_API_TOKEN }}' })),
+    ).toMatch(/not allowed outside deploy-staging/);
+  });
+
+  it.each([
+    [
+      'without --pg-fault-proxy',
+      (d) => (step(d, /e2e-local\.mjs/).run = 'node scripts/e2e-local.mjs --ci'),
+    ],
+    [
+      'without --ci',
+      (d) => (step(d, /e2e-local\.mjs/).run = 'node scripts/e2e-local.mjs --pg-fault-proxy'),
+    ],
+    [
+      'with the bulk flag',
+      (d) => (step(d, /e2e-local\.mjs/).run = 'node scripts/e2e-local.mjs --ci --test-scheduled'),
+    ],
+    [
+      'with its failure hidden',
+      (d) =>
+        (step(d, /e2e-local\.mjs/).run =
+          'node scripts/e2e-local.mjs --ci --pg-fault-proxy || true'),
+    ],
+    [
+      'twice',
+      (d) =>
+        job(d).steps.push({
+          name: 'again',
+          run: 'node scripts/e2e-local.mjs --ci --pg-fault-proxy',
+        }),
+    ],
+    ['a step if:', (d) => (step(d, /e2e-local\.mjs/).if = 'false')],
+  ])('requires one step running exactly the stack with the fault proxy: rejects %s', (_l, edit) => {
+    expect(check(edit)).toMatch(
+      /e2e-m3a-chaos must run exactly node scripts\/e2e-local\.mjs --ci --pg-fault-proxy/,
+    );
+  });
+
+  it.each([
+    ['30 days', (w) => (w['retention-days'] = 30)],
+    ['the whole e2e folder', (w) => (w.path = 'e2e')],
+  ])('keeps the uploaded artifact small and synthetic: rejects %s', (_label, edit) => {
+    expect(check((d) => edit(step(d, /upload-artifact/).with))).toMatch(
+      /e2e-m3a-chaos artifacts must be only e2e\/playwright-report and e2e\/test-results, kept at most 7 days/,
+    );
+  });
+
+  it('requires the dispatch inputs even when it is the only e2e job', () => {
+    expect(
+      check((d) => {
+        for (const id of ['e2e-local', 'e2e-m2-bulk', 'e2e-staging']) delete d.jobs[id];
+        d.on.workflow_dispatch = null;
+      }),
+    ).toMatch(/workflow_dispatch must declare exactly three inputs/);
   });
 });
 
@@ -2951,7 +3113,7 @@ describe('e2e-staging job (d1 §7.1, AT-D1, AT-D20)', () => {
           delete d.jobs['e2e-local'];
           d.on.workflow_dispatch = null;
         }),
-      ).toMatch(/workflow_dispatch must declare exactly two inputs, run_e2e/);
+      ).toMatch(/workflow_dispatch must declare exactly three inputs, run_e2e/);
     });
 
     // Security review SEC-W6-3: the browser cache is exactly e2e-local's (same path, same key), once.
@@ -3041,6 +3203,7 @@ describe('the real ci.yml deploy chain (d1 §7.1)', () => {
     expect(real.on.workflow_dispatch.inputs).toEqual({
       run_e2e: expect.objectContaining({ type: 'boolean', default: true }),
       run_m2_bulk: expect.objectContaining({ type: 'boolean', default: false }),
+      run_m3a_chaos: expect.objectContaining({ type: 'boolean', default: false }),
     });
     expect(checkWorkflow(real, 'ci.yml', ctx)).toEqual([]);
   });
@@ -3053,6 +3216,16 @@ describe('the real ci.yml deploy chain (d1 §7.1)', () => {
     expect(bulk.steps.filter((s) => /e2e-local\.mjs/.test(s.run ?? '')).map((s) => s.run)).toEqual([
       'node scripts/e2e-local.mjs --ci --test-scheduled',
     ]);
+  });
+
+  // M3a A-25: the chaos job is dispatch-only, 120 minutes, the stack with the Postgres fault proxy.
+  it('runs the M3a chaos stack in its own dispatch-only job (M3a A-25)', () => {
+    const chaos = real.jobs[E2E_M3A_CHAOS_JOB];
+    expect(chaos.if).toBe(E2E_M3A_CHAOS_IF);
+    expect(chaos['timeout-minutes']).toBe(E2E_M3A_CHAOS_MAX_MINUTES);
+    expect(chaos.steps.filter((s) => /e2e-local\.mjs/.test(s.run ?? '')).map((s) => s.run)).toEqual(
+      ['node scripts/e2e-local.mjs --ci --pg-fault-proxy'],
+    );
   });
 
   it('runs the slice spec against staging after the deploy, on a d1/** or milestone/** dispatch with run_e2e', () => {

@@ -70,7 +70,7 @@ const bodyLines = sqlText.slice(Math.max(bodyStart, 0)).split('\n');
 const ASSERTION =
   /^select (?:is|isnt|matches|doesnt_match|imatches|ok|cmp_ok|throws_ok|lives_ok|results_eq|set_eq|bag_eq|pass|fail)\(/;
 const LABEL_TAIL = /, '((?:[^']|'')*)'\);$/;
-const OTHER_LABELS = ['readback of setSessionId', 'RLS proof', 'guard'];
+const OTHER_LABELS = ['RLS proof', 'guard'];
 const headOf = (statement) => {
   const c = collapse(statement);
   const beforeParam = c.split(/\$\d/)[0].trim();
@@ -220,11 +220,9 @@ describe('rls_m2_api_statements.test.sql copies of the trace_api statements', ()
     const ok = `select is(${tryOf(exp)}, 'OK 1', 'SQL.markExpired: allowed');`;
     expect(bodyProblems([ok])).toEqual([]);
     // A copy labelled as something else (or as a non-statement label) is caught by its head.
+    expect(bodyProblems([`select is(${tryOf(exp)}, 'OK 1', 'guard: x');`])).toHaveLength(1);
     expect(
-      bodyProblems([`select is(${tryOf(exp)}, 'OK 1', 'readback of setSessionId: x');`]),
-    ).toHaveLength(1);
-    expect(
-      bodyProblems([`select is(${tryOf(exp)}, 'OK 1', 'SQL.setSessionId: x');`]).length,
+      bodyProblems([`select is(${tryOf(exp)}, 'OK 1', 'SQL.moveGrantExp: x');`]).length,
     ).toBeGreaterThan(0);
     // No label, a label without `name: text`, an unknown or lowercase name: unparsable or unknown.
     expect(bodyProblems([`select is(${tryOf(exp)}, 'OK 1');`])).toHaveLength(1);

@@ -6,7 +6,8 @@
 //  - dynamic: synthetic PII, link tokens, codes and tokens are planted in the request (body, query string, headers,
 //    Bearer) and in the failures (the thrown error's message from api, the OTP object and the mirror queue, and the
 //    test package's bytes), every logging path is driven (rpc unavailable, otp lock, an invalid package at session
-//    start, a mirror that fails for 24 h, the shared 500 path), and none of the planted values appears in a line.
+//    start, final and progress mirrors that fail for 24 h, the shared 500 path), and none of the planted values
+//    appears in a line. AT-M3a-28 adds the serve nonce, the buffer key and the session token's claims.
 // Synthetic values are built at run time (no literal PII-shaped fixture sits in the repo).
 import { describe, expect, it } from 'vitest';
 import { sha256HexBytes, utf8 } from './encoding.js';
@@ -14,6 +15,7 @@ import {
   createHarness,
   NOTICE_ID,
   NOTICE_SHA,
+  serveNonce,
   testJpeg,
   type Harness,
 } from './edge.test-helpers.js';
@@ -48,7 +50,7 @@ const LOG_EVENTS = [
   'edge.rate_limiter_error',
 ];
 /** Every field a production log call may pass: ids, cause constants, route labels and counts only. */
-const LOG_FIELDS = ['method', 'invitationId', 'sessionId', 'pkg', 'n', 'route'];
+const LOG_FIELDS = ['method', 'invitationId', 'sessionId', 'pkg', 'failures', 'route'];
 /** The shared error path of @trace/workers-http (its message is dropped by serialize-error). */
 const SHARED_EVENTS = ['request.failed'];
 
@@ -428,13 +430,22 @@ describe('edge log lines carry no payload, token or code (AT-D32, edge half)', (
     },
   );
 
-  it('a mirror that fails for 24 h logs session.mirror_failed with sessionId and n only', async () => {
+  it('a mirror that fails for 24 h logs session.mirror_failed with sessionId and failures only', async () => {
     const h = await sessionHarness();
     const { token, view } = await h.startSession();
     await serveHttp(h, token, [WRITTEN]);
     const answer = `${SECRETS.answer} ${SECRETS.email} ${SECRETS.mobile} ${SECRETS.label}`;
     const typed = await postEvents(h, token, view.streamId, [
-      { seq: 1, t: 100, kind: 'answer.text', item: WRITTEN, p: 0, d: 0, i: answer },
+      {
+        seq: 1,
+        t: 100,
+        kind: 'answer.text',
+        item: WRITTEN,
+        p: 0,
+        d: 0,
+        i: answer,
+        n: serveNonce(WRITTEN),
+      },
     ]);
     expect(typed.status).toBe(200);
     // R5-59 b: the planted answer lands (its position was served), so it reaches the final and mirror path.
@@ -460,8 +471,95 @@ describe('edge log lines carry no payload, token or code (AT-D32, edge half)', (
     expect(events(h.lines)).toEqual(['session.mirror_failed']);
     const line = JSON.parse(h.lines[0] ?? '{}') as { level: string; data: Record<string, unknown> };
     expect(line.level).toBe('error');
-    expect(Object.keys(line.data).sort()).toEqual(['n', 'sessionId']);
-    expect(typeof line.data.n).toBe('number');
+    expect(Object.keys(line.data).sort()).toEqual(['failures', 'sessionId']);
+    expect(typeof line.data.failures).toBe('number');
     expectClean(h.lines, [...tokenParts(token), answer]);
+  });
+
+  /** A live session with one served item, its buffer key held and an answer sent: every value M3a must not log. */
+  const m3aSession = async () => {
+    const h = await sessionHarness();
+    const { token, view } = await h.startSession();
+    const item = await h.request('GET', `/v1/session/items/${WRITTEN}`, { token });
+    const { nonce } = (await item.json()) as { nonce: string };
+    const key = letters(43, 21);
+    const kept = await h.request('POST', '/v1/session/buffer-key', { token, json: { key } });
+    expect(kept.status).toBe(200);
+    const sent = await postEvents(h, token, view.streamId, [
+      {
+        seq: 1,
+        t: 100,
+        kind: 'answer.text',
+        item: WRITTEN,
+        p: 0,
+        d: 0,
+        i: SECRETS.answer,
+        n: nonce,
+      },
+    ]);
+    expect(sent.status).toBe(200);
+    expect(await sent.json()).not.toHaveProperty('refusedSeqs');
+    const claims = JSON.parse(
+      atob((token.split('.')[1] ?? '').replace(/-/g, '+').replace(/_/g, '/')),
+    ) as Record<string, unknown>;
+    const ids = [claims.nonce, claims.candidate_id, claims.invitation_id, claims.org_id].map(
+      String,
+    );
+    const leafKey = h.session.sessions.get(INVITATION)?.kv.get<string>('leafkey');
+    if (leafKey === undefined) throw new Error('no leaf key');
+    const planted = [...tokenParts(token), nonce, key, leafKey, ...ids];
+    return { h, token, view, nonce, key, planted };
+  };
+
+  it('a progress mirror that fails for 24 h logs an id and a count, never a nonce, key, claim or answer (AT-M3a-28)', async () => {
+    const { h, planted } = await m3aSession();
+    h.queue.queue.send = () => Promise.reject(boom());
+    const session = h.session.sessions.get(INVITATION);
+    if (session === undefined) throw new Error('no session');
+    let guard = 0;
+    while (session.alarm.at !== null && guard < 1000) {
+      h.clock.ms = Math.max(h.clock.ms, session.alarm.at);
+      await session.core.alarm();
+      guard += 1;
+    }
+    expect(session.alarm.at).toBeNull();
+    expect(events(h.lines)).toEqual(['session.mirror_failed']);
+    const line = JSON.parse(h.lines[0] ?? '{}') as { data: Record<string, unknown> };
+    expect(Object.keys(line.data).sort()).toEqual(['failures', 'sessionId']);
+    expectClean(h.lines, planted);
+  });
+
+  it('a session route that throws logs request.failed only, never a nonce, key, claim or answer (AT-M3a-28)', async () => {
+    const { h, token, view, nonce, key, planted } = await m3aSession();
+    h.env.SESSION = {
+      idFromName: () => {
+        throw new Error(`no object for ${planted.join(' ')} ${SECRETS.answer}`);
+      },
+    } as unknown as NonNullable<typeof h.env.SESSION>;
+    const headers = noisyHeaders();
+    const statuses = [
+      await h.request('POST', '/v1/session/attach' + query(), { token, json: {}, headers }),
+      await h.request('POST', '/v1/session/buffer-key' + query(), {
+        token,
+        json: { key },
+        headers,
+      }),
+      await h.request('GET', `/v1/session/items/${WRITTEN}` + query(), { token, headers }),
+      await postEvents(h, token, view.streamId, [
+        {
+          seq: 2,
+          t: 200,
+          kind: 'answer.text',
+          item: WRITTEN,
+          p: 0,
+          d: 0,
+          i: SECRETS.answer,
+          n: nonce,
+        },
+      ]),
+    ].map((res) => res.status);
+    expect(statuses).toEqual([500, 500, 500, 500]);
+    expect(events(h.lines)).toEqual(Array(4).fill('request.failed'));
+    expectClean(h.lines, planted);
   });
 });

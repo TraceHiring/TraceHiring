@@ -12,6 +12,20 @@ declare global {
     API_DB?: Hyperdrive;
     /** The local stack only (wrangler dev, e2e-local): api_login's URL on a loopback host; refused anywhere else. */
     API_DB_URL?: string;
+    /**
+     * Staging: the Hyperdrive binding of candidate_gateway_login (M3a A-16), pending until its id is committed
+     * (scripts/lib/hyperdrive.mjs PENDING_BINDINGS). Only modules/candidate-gateway/db.ts reads it or its URL twin.
+     */
+    API_CANDIDATE_DB?: Hyperdrive;
+    /** The local stack only: candidate_gateway_login's URL on a loopback host; refused anywhere else. */
+    API_CANDIDATE_DB_URL?: string;
+    /**
+     * Staging: the Hyperdrive binding of api_link_login (M3a A-21, the link-path RPCs), pending as above. Only
+     * candidate-rpc.ts reads it or its URL twin.
+     */
+    API_LINK_DB?: Hyperdrive;
+    /** The local stack only: api_link_login's URL on a loopback host; refused anywhere else. */
+    API_LINK_DB_URL?: string;
     /** The ES256 private JWK; tokens are signed under its own `kid` (security review wave0-rest S4). */
     CANDIDATE_TOKEN_PRIVATE_JWK?: string;
     /** HMAC-SHA-256 key for the 5-minute media links (spec §6.2 R3-4). */

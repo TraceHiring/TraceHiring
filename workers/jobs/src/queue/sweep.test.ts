@@ -2,17 +2,25 @@
 // missing (private.sweep_pending, injected here as pendingStages), reads each session's mirror.json
 // from R2 and re-enqueues that message. The consumer's stages are idempotent, so a re-enqueue is safe.
 import { createLogger } from '@trace/shared/log';
-import type { SessionMirrorMessage } from '@trace/shared/contracts/candidate';
+import type { MirrorQueueMessage, SessionMirrorMessage } from '@trace/shared/contracts/candidate';
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_SWEEP_LIMIT,
   NOT_IMPLEMENTED_SWEEP,
+  SWEEP_MARK_EVERY,
   notImplementedPendingStages,
   r2TextReader,
   runSweep,
   type PendingStage,
 } from './sweep.js';
-import { mirrorKey, ORG_ID, RULESET_ID, SESSION_ID, validMessage } from './test-fixtures.js';
+import {
+  mirrorKey,
+  ORG_ID,
+  RULESET_ID,
+  SESSION_ID,
+  validMessage,
+  validProgress,
+} from './test-fixtures.js';
 
 const row = (patch: Partial<PendingStage> = {}): PendingStage => ({
   orgId: ORG_ID,
@@ -29,7 +37,8 @@ const setup = (
 ) => {
   const limits: number[] = [];
   const reads: string[] = [];
-  const sent: SessionMirrorMessage[] = [];
+  const sent: MirrorQueueMessage[] = [];
+  const marks: PendingStage[][] = [];
   const lines: string[] = [];
   const deps = {
     pendingStages: (limit: number) => {
@@ -40,14 +49,18 @@ const setup = (
       reads.push(key);
       return Promise.resolve(files[key] ?? null);
     },
-    send: (message: SessionMirrorMessage) => {
+    send: (message: MirrorQueueMessage) => {
       if (sendError !== undefined) return Promise.reject(sendError);
       sent.push(message);
       return Promise.resolve();
     },
+    mark: (listed: readonly PendingStage[]) => {
+      marks.push([...listed]);
+      return Promise.resolve();
+    },
     log: createLogger({ service: 'jobs', version: 'dev', sink: (line) => lines.push(line) }),
   };
-  return { deps, limits, reads, sent, lines };
+  return { deps, limits, reads, sent, marks, lines };
 };
 
 const fileFor = (msg: SessionMirrorMessage = validMessage()): Record<string, string> => ({
@@ -230,6 +243,85 @@ describe('runSweep', () => {
   });
 });
 
+// M3a W1-19: private.sweep_pending lists a session only long after its last possible moment, so one with nothing usable
+// in R2 is lost unless a person acts: the session's own object still holds it.
+describe('runSweep: a session with nothing to replay reaches a person (M3a W1-19)', () => {
+  const other = '3f2b8c1e-9a47-4d6b-8e15-7c0a2d94b0aa';
+  const reported = async (rows: readonly unknown[], files: Record<string, string> = {}) => {
+    const errors: string[] = [];
+    const { deps, sent, marks } = setup(rows, files);
+    await runSweep({ ...deps, report: (e) => errors.push(`${e.name}:${e.message}`) });
+    return { errors, sent, marks };
+  };
+
+  it.each([
+    ['neither file', {}],
+    ['a file that is no message', { [mirrorKey(ORG_ID, SESSION_ID)]: '{not json' }],
+    [
+      "another session's message",
+      { [mirrorKey(ORG_ID, SESSION_ID)]: JSON.stringify(validMessage({ sessionId: other })) },
+    ],
+  ])('%s: one report, which names nobody, and the row is still marked', async (_label, files) => {
+    const { errors, marks } = await reported([row()], files);
+    expect(errors).toEqual(['SessionStrandedError:']);
+    expect(marks).toEqual([[row()]]);
+  });
+
+  it('one report for a whole sweep, however many sessions it is about, and the others are still sent', async () => {
+    const ids = ['a1', 'a2', 'a3'].map((end) => `3f2b8c1e-9a47-4d6b-8e15-7c0a2d94b0${end}`);
+    const message = validMessage();
+    const { errors, sent } = await reported(
+      [...ids.map((sessionId) => row({ sessionId })), row()],
+      fileFor(message),
+    );
+    expect(errors).toEqual(['SessionStrandedError:']);
+    expect(sent).toEqual([message]);
+  });
+
+  it('is reported before the rows are marked: a run cut short in between must not hide the session for 3 hours', async () => {
+    const order: string[] = [];
+    const { deps } = setup([row()]);
+    await runSweep({
+      ...deps,
+      report: () => order.push('report'),
+      mark: () => {
+        order.push('mark');
+        return Promise.resolve();
+      },
+    });
+    expect(order).toEqual(['report', 'mark']);
+  });
+
+  it('a failed read or send and a failed mark have names of their own: a message never reaches Sentry', async () => {
+    const { deps } = setup([row()], fileFor(validMessage()));
+    const failed = { ...deps, send: () => Promise.reject(new Error('queue down')) };
+    await expect(runSweep(failed)).rejects.toMatchObject({
+      name: 'SweepEnqueueError',
+      message: 'sweep_enqueue_failed',
+    });
+    const unmarked = { ...deps, mark: () => Promise.reject(new Error('db down')) };
+    await expect(runSweep(unmarked)).rejects.toMatchObject({
+      name: 'SweepMarkError',
+      message: 'sweep_mark_failed',
+    });
+  });
+
+  it('no report when everything was sent, nothing was listed, or a read failed (that has its own error)', async () => {
+    expect((await reported([row()], fileFor(validMessage()))).errors).toEqual([]);
+    expect((await reported([])).errors).toEqual([]);
+    const { deps } = setup([row()]);
+    const errors: string[] = [];
+    await expect(
+      runSweep({
+        ...deps,
+        readMirror: () => Promise.reject(new Error('r2 down')),
+        report: (e) => errors.push(`${e.name}:${e.message}`),
+      }),
+    ).rejects.toThrow('sweep_enqueue_failed');
+    expect(errors).toEqual([]);
+  });
+});
+
 describe('notImplementedPendingStages', () => {
   it('rejects with a constant error until stream R2 backs it with private.sweep_pending', async () => {
     await expect(notImplementedPendingStages(10)).rejects.toThrow(NOT_IMPLEMENTED_SWEEP);
@@ -250,5 +342,246 @@ describe('r2TextReader', () => {
 
     expect(await read('a/b.json')).toBe('{"x":1}');
     expect(await read('missing.json')).toBeNull();
+  });
+});
+
+// M3a §3.7 (A-24), §4.3: a session with no mirror.json may have been suspended; its latest progress message sits in
+// suspend.json and is replayed instead. The final (mirror.json) wins when both exist.
+describe('runSweep: suspend.json (M3a)', () => {
+  const suspendKey = (orgId: string, sessionId: string): string =>
+    `sessions/${orgId}/${sessionId}/suspend.json`;
+  const suspended = validProgress({
+    mirrorSeq: 4,
+    kind: 'suspend',
+    state: 'suspended_awaiting_reschedule',
+    authority: { ...validProgress().authority, suspendedAt: '2026-10-15T09:40:00.000Z' },
+  });
+
+  it('replays suspend.json when there is no mirror.json', async () => {
+    const { deps, reads, sent } = setup([row()], {
+      [suspendKey(ORG_ID, SESSION_ID)]: JSON.stringify(suspended),
+    });
+
+    const result = await runSweep(deps);
+
+    expect(reads).toEqual([mirrorKey(ORG_ID, SESSION_ID), suspendKey(ORG_ID, SESSION_ID)]);
+    expect(sent).toEqual([suspended]);
+    expect(result).toEqual({ pending: 1, enqueued: 1, skipped: 0 });
+  });
+
+  it('mirror.json wins when both exist (suspend.json is not read)', async () => {
+    const { deps, reads, sent } = setup([row()], {
+      ...fileFor(),
+      [suspendKey(ORG_ID, SESSION_ID)]: JSON.stringify(suspended),
+    });
+
+    await runSweep(deps);
+
+    expect(reads).toEqual([mirrorKey(ORG_ID, SESSION_ID)]);
+    expect(sent).toEqual([validMessage()]);
+  });
+
+  it('an invalid suspend.json is skipped without logging its content', async () => {
+    const { deps, sent, lines } = setup([row()], {
+      [suspendKey(ORG_ID, SESSION_ID)]: JSON.stringify({ ...suspended, note: 'secret words' }),
+    });
+
+    const result = await runSweep(deps);
+
+    expect(sent).toEqual([]);
+    expect(result.skipped).toBe(1);
+    expect(JSON.parse(lines[0] ?? '')).toMatchObject({ event: 'sweep.mirror_invalid' });
+    expect(lines.join('\n')).not.toContain('secret words');
+  });
+
+  it('a suspend.json of another session, org or ruleset is skipped', async () => {
+    for (const patch of [
+      { sessionId: '3f2b8c1e-9a47-4d6b-8e15-7c0a2d94b0aa' },
+      { orgId: '3f2b8c1e-9a47-4d6b-8e15-7c0a2d94b0bb' },
+      { rulesetVersionId: '3f2b8c1e-9a47-4d6b-8e15-7c0a2d94b0cc' },
+    ]) {
+      const { deps, sent, lines } = setup([row()], {
+        [suspendKey(ORG_ID, SESSION_ID)]: JSON.stringify({ ...suspended, ...patch }),
+      });
+
+      const result = await runSweep(deps);
+
+      expect(sent).toEqual([]);
+      expect(result.skipped).toBe(1);
+      expect(JSON.parse(lines[0] ?? '')).toMatchObject({ event: 'sweep.mirror_mismatch' });
+    }
+  });
+
+  it('a row with neither file is skipped as missing', async () => {
+    const { deps, sent, lines } = setup([row()]);
+
+    const result = await runSweep(deps);
+
+    expect(sent).toEqual([]);
+    expect(result.skipped).toBe(1);
+    expect(JSON.parse(lines[0] ?? '')).toMatchObject({ event: 'sweep.mirror_missing' });
+  });
+});
+
+// Spec m3a W1-14: a row that was replayed, or that has nothing to replay, is marked, so private.sweep_pending leaves it
+// out for 3 hours. A row whose R2 read or send failed is not: the next minute's sweep tries it again.
+describe('runSweep: sweep marks (M3a W1-14)', () => {
+  const OTHER = '3f2b8c1e-9a47-4d6b-8e15-7c0a2d94b0aa';
+
+  it('marks rows after their messages were sent, a few in one call', async () => {
+    const other = validMessage({ sessionId: OTHER });
+    const { deps, marks } = setup([row(), row({ sessionId: OTHER })], {
+      ...fileFor(),
+      ...fileFor(other),
+    });
+    const order: string[] = [];
+
+    await runSweep({
+      ...deps,
+      send: (m) => Promise.resolve(void order.push(`send:${m.sessionId}`)),
+      mark: (rows) => {
+        order.push('mark');
+        return deps.mark(rows);
+      },
+    });
+
+    expect(order).toEqual([`send:${SESSION_ID}`, `send:${OTHER}`, 'mark']);
+    expect(marks).toEqual([[row(), row({ sessionId: OTHER })]]);
+  });
+
+  it('marks every listed stage of a session, not only the one that sent the message', async () => {
+    const rows = [row({ stage: 'quality_score' }), row({ stage: 'integrity_band' })];
+    const { deps, sent, marks } = setup(rows, fileFor());
+
+    await runSweep(deps);
+
+    expect(sent).toHaveLength(1);
+    expect(marks).toEqual([rows]);
+  });
+
+  it.each([
+    ['missing', undefined],
+    ['invalid', '{not json'],
+    ['mismatching', JSON.stringify(validMessage({ sessionId: OTHER }))],
+  ])('marks every listed stage of a skipped row (%s mirror.json)', async (_label, text) => {
+    const rows = [row({ stage: 'quality_score' }), row({ stage: 'integrity_band' })];
+    const { deps, marks } = setup(
+      rows,
+      text === undefined ? {} : { [mirrorKey(ORG_ID, SESSION_ID)]: text },
+    );
+
+    const result = await runSweep(deps);
+
+    expect(result).toEqual({ pending: 2, enqueued: 0, skipped: 1 });
+    expect(marks).toEqual([rows]);
+  });
+
+  it('marks nothing for a failed send or a failed R2 read, on any stage, and still marks the others', async () => {
+    const other = validMessage({ sessionId: OTHER });
+    const rows = [
+      row({ stage: 'quality_score' }),
+      row({ sessionId: OTHER }),
+      row({ stage: 'integrity_band' }),
+    ];
+    const files = { ...fileFor(), ...fileFor(other) };
+
+    const send = setup(rows, files);
+    await expect(
+      runSweep({
+        ...send.deps,
+        send: (m) =>
+          m.sessionId === SESSION_ID ? Promise.reject(new Error('down')) : Promise.resolve(),
+      }),
+    ).rejects.toThrow('sweep_enqueue_failed');
+    expect(send.marks).toEqual([[row({ sessionId: OTHER })]]);
+
+    const read = setup(rows, files);
+    await expect(
+      runSweep({
+        ...read.deps,
+        readMirror: (key) =>
+          key.includes(SESSION_ID)
+            ? Promise.reject(new Error('r2 down'))
+            : read.deps.readMirror(key),
+      }),
+    ).rejects.toThrow('sweep_enqueue_failed');
+    expect(read.marks).toEqual([[row({ sessionId: OTHER })]]);
+  });
+
+  // Security review: one call at the end would leave nothing marked if the invocation is killed every time.
+  it('marks in small groups, so a sweep that is cut short keeps the marks of what it already sent', async () => {
+    const ids = Array.from(
+      { length: SWEEP_MARK_EVERY + 1 },
+      (_, i) => `3f2b8c1e-9a47-4d6b-8e15-7c0a2d95${i.toString(16).padStart(4, '0')}`,
+    );
+    const files = Object.assign({}, ...ids.map((id) => fileFor(validMessage({ sessionId: id }))));
+    const { deps, sent, marks } = setup(
+      ids.map((sessionId) => row({ sessionId })),
+      files as Record<string, string>,
+    );
+    const seenAtSend: number[] = [];
+
+    await runSweep({
+      ...deps,
+      send: (m) => {
+        seenAtSend.push(marks.flat().length);
+        return deps.send(m);
+      },
+    });
+
+    expect(sent).toHaveLength(ids.length);
+    expect(marks.map((m) => m.length)).toEqual([SWEEP_MARK_EVERY, 1]);
+    // The last message goes out when the first group is already marked.
+    expect(seenAtSend.at(-1)).toBe(SWEEP_MARK_EVERY);
+  });
+
+  it('a failed mark does not stop the sweep: the other rows are still sent and marked', async () => {
+    const ids = Array.from(
+      { length: SWEEP_MARK_EVERY + 1 },
+      (_, i) => `3f2b8c1e-9a47-4d6b-8e15-7c0a2d95${i.toString(16).padStart(4, '0')}`,
+    );
+    const files = Object.assign({}, ...ids.map((id) => fileFor(validMessage({ sessionId: id }))));
+    const { deps, sent, marks } = setup(
+      ids.map((sessionId) => row({ sessionId })),
+      files as Record<string, string>,
+    );
+    let calls = 0;
+
+    await expect(
+      runSweep({
+        ...deps,
+        mark: (rows) => {
+          calls += 1;
+          return calls === 1 ? Promise.reject(new Error('down')) : deps.mark(rows);
+        },
+      }),
+    ).rejects.toThrow(/^sweep_mark_failed$/);
+    expect(sent).toHaveLength(ids.length);
+    expect(marks.map((m) => m.length)).toEqual([1]);
+  });
+
+  it('never marks a malformed row, and does not call mark when there is nothing to mark', async () => {
+    const malformed = setup([row({ sessionId: 'not-a-uuid' }), null]);
+    await runSweep(malformed.deps);
+    expect(malformed.marks).toEqual([]);
+
+    const empty = setup([]);
+    await runSweep(empty.deps);
+    expect(empty.marks).toEqual([]);
+  });
+
+  it('reports a failed mark by a constant: the messages were sent, and the next sweep repeats them', async () => {
+    const { deps, sent, lines } = setup([row()], fileFor());
+
+    await expect(
+      runSweep({ ...deps, mark: () => Promise.reject(new Error('secret words')) }),
+    ).rejects.toThrow(/^sweep_mark_failed$/);
+
+    expect(sent).toHaveLength(1);
+    expect(lines.map((l) => (JSON.parse(l) as { event: string }).event)).toEqual([
+      'sweep.mark_failed',
+      'sweep.completed',
+    ]);
+    expect(lines.join('\n')).not.toContain('secret words');
   });
 });

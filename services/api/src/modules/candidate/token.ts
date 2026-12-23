@@ -3,6 +3,7 @@
 // tokens minted between `secret put` and the deploy still verify against the phase-1 public list). Every CandidateRpc
 // method after lobbyMint re-verifies the raw token here against CANDIDATE_TOKEN_PUBLIC_JWK: a JSON array of one or two
 // public JWKs, the signing key first. Errors carry a constant code only, never token or key material.
+import { KID_RE } from '@trace/shared/contracts';
 import { CandidateTokenClaims } from '@trace/shared/contracts/candidate';
 import { z } from 'zod';
 import { base64UrlDecode, base64UrlEncode, utf8 } from './encoding.js';
@@ -21,6 +22,13 @@ export const SESSION_TTL_CAP_SECONDS = 10_800;
 
 export type CandidateTokenTyp = 'lobby' | 'session' | 'portal';
 
+declare const VERIFIED: unique symbol;
+/**
+ * The claims of a token this module verified (M3a §5, SEC-4): only verifyCandidateToken constructs one, so code that
+ * takes VerifiedClaims (the candidate gateway's transaction) cannot be handed claims parsed from anything else.
+ */
+export type VerifiedClaims = CandidateTokenClaims & { readonly [VERIFIED]: true };
+
 const VERIFY_CAP: Readonly<Record<CandidateTokenTyp, number>> = {
   lobby: LOBBY_VERIFY_CAP_SECONDS,
   session: SESSION_TTL_CAP_SECONDS,
@@ -29,7 +37,6 @@ const VERIFY_CAP: Readonly<Record<CandidateTokenTyp, number>> = {
 /** Allowed clock skew on `iat` (spec §4.3). */
 export const IAT_SKEW_SECONDS = 60;
 
-const KID = /^d1-\d{4}-(0[1-9]|1[0-2])$/;
 const COORD = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 
 const PrivateJwk = z.strictObject({
@@ -38,7 +45,7 @@ const PrivateJwk = z.strictObject({
   x: COORD,
   y: COORD,
   d: COORD,
-  kid: z.string().regex(KID),
+  kid: z.string().regex(KID_RE),
   alg: z.literal('ES256').optional(),
   use: z.literal('sig').optional(),
   key_ops: z.array(z.string()).optional(),
@@ -51,7 +58,7 @@ const PublicJwk = z.strictObject({
   crv: z.literal('P-256'),
   x: COORD,
   y: COORD,
-  kid: z.string().regex(KID),
+  kid: z.string().regex(KID_RE),
   alg: z.literal('ES256'),
   use: z.literal('sig'),
 });
@@ -148,7 +155,7 @@ export const verifyCandidateToken = async (
   keys: VerifyKeys,
   typ: CandidateTokenTyp,
   now: number,
-): Promise<CandidateTokenClaims> => {
+): Promise<VerifiedClaims> => {
   const parts = token.split('.');
   if (parts.length !== 3) return invalid();
   const [h, p, s] = parts as [string, string, string];
@@ -171,5 +178,6 @@ export const verifyCandidateToken = async (
   if (exp - iat > VERIFY_CAP[typ]) return invalid();
   if (iat > now + IAT_SKEW_SECONDS) return invalid();
   if (exp <= now) throw new Error('token_expired');
-  return claims.data;
+  // The one place the brand is given: every check above passed.
+  return claims.data as VerifiedClaims;
 };

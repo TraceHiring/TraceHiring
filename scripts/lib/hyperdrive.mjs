@@ -58,19 +58,36 @@ export const HYPERDRIVE_PLAN = Object.freeze([
     login: 'jobs_messaging_login',
     config: 'trace-staging-jobs-messaging-login',
   }),
+  // M3a A-16 (specs/m3a-session-authority.md): the candidate gateway module of services/api; A-21: its link-path RPCs.
+  // 9 of the 10 Free configs.
+  Object.freeze({
+    worker: 'api',
+    binding: 'API_CANDIDATE_DB',
+    login: 'candidate_gateway_login',
+    config: 'trace-staging-candidate-gateway-login',
+  }),
+  Object.freeze({
+    worker: 'api',
+    binding: 'API_LINK_DB',
+    login: 'api_link_login',
+    config: 'trace-staging-api-link-login',
+  }),
 ]);
 
 /**
- * Planned bindings whose configs the founder has not created yet (M1 R5-11, M2 R5-9:
- * scripts/ops/staging-worker-secrets.mjs creates them at the next staging go-ahead and prints their ids). The committed wrangler.jsonc may leave out all of
- * them (never a D1 binding, never only some), which the repository's bindings test accepts with `allowPending`; the
- * deploy (check-deploy-vars) never sets it, so a staging deploy stays refused until every id is committed. When the
+ * Planned bindings whose configs the founder has not created yet (M1 R5-11, M2 R5-9, M3a F-M3a-4:
+ * scripts/ops/staging-worker-secrets.mjs creates them at the next staging go-ahead and prints their ids). Each
+ * committed wrangler.jsonc may leave out all of its own (never a binding that is not listed here, such as API_DB, and
+ * never only some), which the repository's bindings test accepts with `allowPending`; the deploy
+ * (check-deploy-vars) never sets it, so a staging deploy stays refused until every id is committed. When the
  * ids land, empty this list (scripts/test/wrangler-bindings.test.mjs refuses a committed binding still listed here).
  */
 export const PENDING_BINDINGS = Object.freeze([
   'JOBS_AUTHORING_DB',
   'JOBS_ADMIN_DB',
   'JOBS_MESSAGING_DB',
+  'API_CANDIDATE_DB',
+  'API_LINK_DB',
 ]);
 
 /** A Hyperdrive config id as Cloudflare issues it. */
@@ -83,9 +100,10 @@ export const HYPERDRIVE_ID_RE = /^[0-9a-f]{32}$/;
 export const HYPERDRIVE_SSLMODES = Object.freeze(['verify-full', 'verify-ca']);
 
 /**
- * Each Hyperdrive config's origin connection cap. To confirm on staging (database review Minor 4): that Cloudflare
- * accepts 5 (the create call fails otherwise), and that 6 x 5 (4 x 5 in D1) stays within the Supabase session pooler's limits
- * (believed per user and database). The staging e2e run records both.
+ * Each Hyperdrive config's origin connection cap, the same for all nine. 5 is also Cloudflare's documented minimum on
+ * every plan, so SEC2-6's 3 for the link config (specs/m3a-session-authority.md A-21) cannot be created. To confirm
+ * on staging (database review Minor 4): that 9 x 5 = 45 origin connections at most stays within the Supabase session
+ * pooler's limits (believed per user and database). The staging e2e run records it.
  */
 export const ORIGIN_CONNECTION_LIMIT = 5;
 

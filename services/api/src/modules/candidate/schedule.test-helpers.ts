@@ -4,7 +4,7 @@
 import { createLogger } from '@trace/shared/log';
 import { createDemoOutbox } from '../outbox/outbox-writer.js';
 import { fakeOutboxNamespace } from '../outbox/outbox.test-helpers.js';
-import { runCandidateMethod, type CandidateMethod } from './candidate-rpc.js';
+import { runCandidateMethod, type ServiceMethod } from './candidate-rpc.js';
 import { ORG, fakeStore, makeTestKeys } from './candidate.test-helpers.js';
 import { sha256Hex } from './encoding.js';
 import type { OtpMail } from './otp-mail.js';
@@ -46,7 +46,7 @@ export const m2Setup = async (opts: { mailer?: boolean } = {}) => {
   const svc = createCandidateService(deps);
   const lines: string[] = [];
   const log = createLogger({ service: 'api', version: 'dev', sink: (l) => lines.push(l) });
-  const run = <M extends CandidateMethod>(method: M, input: unknown) =>
+  const run = <M extends ServiceMethod>(method: M, input: unknown) =>
     runCandidateMethod(method, input, () => ({ deps, close: async () => {} }), log);
   /** Moves both clocks (the api's and the database's). */
   const setNow = (ms: number) => {
@@ -74,7 +74,11 @@ export const claimsOf = (token: string): Record<string, unknown> => {
   return JSON.parse(atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4))) as Record<string, unknown>;
 };
 
-/** OTP verified, age declared, consent recorded (the lobby steps), at the current clock. */
+/**
+ * OTP verified, age declared, consent recorded (the lobby steps), at the current clock. Since M3a the age and consent
+ * steps run on the candidate gateway (tested in modules/candidate-gateway); here the fake database applies their
+ * committed effect, the session id and a drive row's grant minted as private.consent_mints_session does.
+ */
 export const toConsented = async (ctx: M2Ctx, invitationId: string, sessionLive?: boolean) => {
   const minted = await ctx.svc.lobbyMint({
     invitationId,
@@ -82,14 +86,7 @@ export const toConsented = async (ctx: M2Ctx, invitationId: string, sessionLive?
     nonce: NONCE,
     ...(sessionLive === undefined ? {} : { sessionLive }),
   });
-  await ctx.svc.ageDeclare({ lobbyToken: minted.lobbyToken, adult: true });
-  const notice = await ctx.svc.noticeGet({ lobbyToken: minted.lobbyToken });
-  await ctx.svc.consentRecord({
-    lobbyToken: minted.lobbyToken,
-    noticeVersionId: notice.noticeVersionId,
-    renderedSha256: notice.renderedSha256,
-    accepted: true,
-  });
+  ctx.fake.lobbyAsGateway(invitationId);
   return minted;
 };
 

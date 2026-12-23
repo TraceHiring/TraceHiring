@@ -37,7 +37,8 @@ const insertUnique = (
   row: Row,
   keys: readonly (readonly string[])[],
 ): void => {
-  if (db.jobOrg === null || row['org_id'] !== db.jobOrg) throw new Error('42501 rls');
+  if (db.jobOrg === null || row['org_id'] !== db.jobOrg)
+    throw Object.assign(new Error('42501 rls'), { code: '42501' });
   const rows = table(db, name);
   const clash = keys.some((k) => rows.some((r) => k.every((c) => r[c] === row[c])));
   if (!clash) rows.push(row);
@@ -235,8 +236,10 @@ export const qualityHandlers: Record<string, Handler> = {
       adapter,
     ] = p;
     const pinned = table(db, 'test_versions').find((r) => r['id'] === tv);
-    if (pinned?.['quality_cutoff'] !== cutoff) throw new Error('42501 cutoff pin');
-    if (meets !== Number(score) >= Number(cutoff)) throw new Error('23514 meets_cutoff');
+    if (pinned?.['quality_cutoff'] !== cutoff)
+      throw Object.assign(new Error('42501 cutoff pin'), { code: '42501' });
+    if (meets !== Number(score) >= Number(cutoff))
+      throw Object.assign(new Error('23514 meets_cutoff'), { code: '23514' });
     insertUnique(
       db,
       'scores',
@@ -265,7 +268,7 @@ export const qualityHandlers: Record<string, Handler> = {
       .map((r) => ({ id: r['id'] })),
   [SQL.insertCard]: (db, [org, s, scoreId]) => {
     const score = table(db, 'scores').find((r) => r['id'] === scoreId && r['session_id'] === s);
-    if (score === undefined) throw new Error('23503 score');
+    if (score === undefined) throw Object.assign(new Error('23503 score'), { code: '23503' });
     insertUnique(
       db,
       'quality_cards',

@@ -1,7 +1,11 @@
 // The common edge rules (specs/d1-demo-slice.md §4.2): JSON in and out, `cache-control: no-store` on every answer,
 // constant `{ "error": "<code>" }` bodies, CORS for exactly CANDIDATE_APP_ORIGIN, body caps before parsing, identity
 // keys discarded before the strict parse, Bearer only.
-import { CANDIDATE_ERROR_CODES, CANDIDATE_ERROR_STATUS } from '@trace/shared/contracts/candidate';
+import {
+  CANDIDATE_ERROR_CODES,
+  CANDIDATE_ERROR_STATUS,
+  StreamClosedBody,
+} from '@trace/shared/contracts/candidate';
 import { createHttpApp } from '@trace/workers-http';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -12,6 +16,7 @@ import {
   capBody,
   errorResponse,
   fail,
+  failStreamClosed,
   handle,
   noStore,
   readJson,
@@ -47,6 +52,10 @@ const probeApp = () => {
     handle(async () => fail('rate_limited', 42)),
   );
   app.get(
+    '/v1/stream-closed',
+    handle(async () => failStreamClosed(7, '3f2b8c1e-9a47-4d6b-8e15-7c0a2d94b0aa')),
+  );
+  app.get(
     '/v1/bad-answer',
     handle(async (c) =>
       sendJson(c, z.strictObject({ ok: z.literal(true) }), { ok: false } as never),
@@ -67,6 +76,18 @@ const post = (body: string, headers: Record<string, string> = {}) =>
   );
 
 describe('error bodies', () => {
+  it('409 stream_closed names the closed stream beside its ackSeq, exactly as the contract (M3a W2-6)', async () => {
+    const res = await probeApp().request('https://edge.test/v1/stream-closed', {}, ENV);
+    expect(res.status).toBe(409);
+    const body: unknown = await res.json();
+    expect(body).toEqual({
+      error: 'stream_closed',
+      ackSeq: 7,
+      streamId: '3f2b8c1e-9a47-4d6b-8e15-7c0a2d94b0aa',
+    });
+    expect(StreamClosedBody.safeParse(body).success).toBe(true);
+  });
+
   it.each(CANDIDATE_ERROR_CODES)(
     '%s answers exactly {"error":"%s"} with its status',
     async (code) => {

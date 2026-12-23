@@ -23,6 +23,8 @@ export interface ServedItem {
   kind: 'mcq' | 'written';
   options?: { id: string; label: string }[];
   maxChars?: number;
+  /** The serve nonce (M3a A-11): every answer event of the position sends it back as `n`. */
+  nonce: string;
 }
 export interface Receipt {
   receiptRef: string;

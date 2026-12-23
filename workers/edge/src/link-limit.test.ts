@@ -319,14 +319,14 @@ describe('wrangler.jsonc binds LINK_LIMITER in dev and staging only', () => {
   });
 
   it.each(['dev', 'staging'])(
-    'env.%s has exactly one LINK_LIMITER: simple, 300 per 10 s',
+    'env.%s has exactly one LINK_LIMITER: simple, 1,000 per 10 s (M3a A-21 c)',
     (env) => {
       const block = config.env[env];
       expect(block?.ratelimits).toEqual([
         {
           name: 'LINK_LIMITER',
           namespace_id: expect.stringMatching(/^[0-9]+$/),
-          simple: { limit: 300, period: 10 },
+          simple: { limit: 1000, period: 10 },
         },
       ]);
     },

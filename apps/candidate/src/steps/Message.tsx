@@ -4,11 +4,14 @@ import { COPY } from '../copy';
 import type { ErrorWhy, UnavailableWhy } from '../flow';
 import { StepHeading, ui } from '../ui';
 
-export function ResolvingStep() {
+/** `restoring` (M3a W2-8): what an earlier page kept on this device is being sent first. */
+export function ResolvingStep({ restoring = false }: { restoring?: boolean }) {
   return (
     <section aria-busy="true">
       <StepHeading>{COPY.resolving.title}</StepHeading>
-      <p className={ui.text}>{COPY.resolving.body}</p>
+      <p className={ui.text} role="status">
+        {restoring ? COPY.resolving.restoring : COPY.resolving.body}
+      </p>
     </section>
   );
 }

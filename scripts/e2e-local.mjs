@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // The local E2E stack (specs/d1-demo-slice.md §7.1, §7.2; day-one checks DC-D9 and the Linux half
 // of DC-D6, §8). Lead-only: it starts and resets the shared local Supabase stack.
-//   node scripts/e2e-local.mjs [--ci] [--stop] [--test-scheduled]
+//   node scripts/e2e-local.mjs [--ci] [--stop] [--test-scheduled | --pg-fault-proxy]
+//                              [--spec=<file>.spec.ts]... [--outage-minutes=<3..29>]
 // 1. Docker check, the test-rls lock, `supabase start -x …` and `supabase db reset` (withLocalStack).
 // 2. Reads the local stack's URLs and publishable key (`supabase status`) and builds both apps
 //    (`pnpm --filter @trace/candidate --filter @trace/recruiter build`) with the demo outbox on
@@ -47,6 +48,17 @@
 // spec runs as before and the bulk spec skips itself (AT-M2-28); L6 the bulk spec's own recruiter (USERS M2_BULK).
 // SPEC-H-4: with --test-scheduled the run also fails unless e2e/test-results/m2-at01.json exists, is newer than the
 // run's start and says `finished: true` (a skipped or cut-off spec can exit Playwright green).
+// --pg-fault-proxy (M3a A-25, the e2e-m3a-chaos CI job, 120 minutes) starts scripts/lib/pg-fault-proxy.mjs in front of
+// the local Postgres and points ONLY the api and jobs Workers' database URLs at it: the role SQL, the operator scripts
+// and Playwright's own database reads keep the direct URL. Playwright runs only its m3a-chaos project
+// (tests/m3a-chaos-*.spec.ts, which every other run leaves out) with E2E_M3A_CHAOS=1 and the proxy's loopback control
+// URL in E2E_PG_FAULT_URL; every other run blanks both variables. The run also fails unless
+// e2e/test-results/m3a-chaos.json, the project's JSON report, shows a passed test in each exit-gate spec
+// (CHAOS_GATE_SPECS) and no chaos test that was skipped or did not pass, and unless the proxy forwarded and then cut
+// Worker connections. Not together with --test-scheduled.
+// --spec=<file> (repeatable) and --outage-minutes=<n> (with --pg-fault-proxy) are for a local try while a spec is being
+// written (M3a BUILD 4): only the named e2e/tests files, or a chaos outage shorter than the exit gates ask for. Both
+// are refused with --ci, and the manifest then says `partial-pass`, never `pass`: such a run proves no gate.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -77,11 +89,54 @@ import {
   realDeps,
   runSql,
 } from './ops/lib.mjs';
+import { proxiedDbUrl, startPgFaultProxy } from './lib/pg-fault-proxy.mjs';
 import { defaultDeps as stackDefaults, redact, withLocalStack } from './test-rls.mjs';
 
 export const LIMIT_MS = 25 * 60 * 1000;
 /** The e2e-m2-bulk job's limit (M2 R5-28), used with --test-scheduled. */
 export const BULK_LIMIT_MS = 40 * 60 * 1000;
+/** The e2e-m3a-chaos job's limit (M3a A-25: the chaos runs in real time), used with --pg-fault-proxy. */
+export const CHAOS_LIMIT_MS = 120 * 60 * 1000;
+/** The Playwright project of the chaos specs (e2e/playwright.config.ts), the only one --pg-fault-proxy runs. */
+export const CHAOS_PROJECT = 'm3a-chaos';
+/** That project's Playwright JSON report (e2e/playwright.config.ts writes it), read after the run. */
+export const CHAOS_REPORT = 'e2e/test-results/m3a-chaos.json';
+/** The same of a local try (--spec, --outage-minutes), so that it is never read as the gate's. */
+export const CHAOS_TRY_REPORT = 'e2e/test-results/m3a-chaos-try.json';
+/** A chaos spec's file name in that report. */
+const CHAOS_FILE = /(?:^|\/)(m3a-chaos-[^/]*\.spec\.ts)$/;
+/** The two chaos specs the M3a exit gates name (specs/m3a-session-authority.md §9): each must run and pass. */
+export const CHAOS_GATE_SPECS = Object.freeze({
+  'm3a-chaos-network.spec.ts': 'AT-M3a-01',
+  'm3a-chaos-postgres.spec.ts': 'AT-M3a-13',
+});
+/** The gate spec that cuts Postgres. */
+const CHAOS_PG_SPEC = 'm3a-chaos-postgres.spec.ts';
+/** Blanks the chaos variables a developer's shell may hold: runInherit passes its own environment on. */
+export const CHAOS_ENV_OFF = Object.freeze({
+  E2E_M3A_CHAOS: '',
+  E2E_PG_FAULT_URL: '',
+  E2E_M3A_OUTAGE_MINUTES: '',
+  E2E_M3A_CHAOS_TRY: '',
+});
+/** `--spec=`: a bare file name of e2e/tests, never a path or an option. */
+const SPEC_FLAG = /^--spec=([a-z0-9][a-z0-9-]*\.spec\.ts)$/;
+/**
+ * `--outage-minutes=`: over the 2-minute pause and under the 30 minutes a session can be given back, so a shortened
+ * outage takes the same path as the real one (packages/shared/src/connectivity-policy.ts).
+ */
+const OUTAGE_FLAG = /^--outage-minutes=([3-9]|1\d|2\d)$/;
+/** The local tries among the arguments, and what is left of them; null when they do not fit together. */
+export function localTry(argv) {
+  const specs = argv.flatMap((a) => SPEC_FLAG.exec(a)?.[1] ?? []);
+  const minutes = argv.flatMap((a) => OUTAGE_FLAG.exec(a)?.[1] ?? []).map(Number);
+  const rest = argv.filter((a) => !SPEC_FLAG.test(a) && !OUTAGE_FLAG.test(a));
+  const partial = specs.length > 0 || minutes.length > 0;
+  if (minutes.length > 1 || (minutes.length === 1 && !rest.includes('--pg-fault-proxy')))
+    return null;
+  if (partial && (rest.includes('--ci') || rest.includes('--test-scheduled'))) return null;
+  return { rest, partial, specs, outageMinutes: minutes[0] ?? null };
+}
 /**
  * DC-M2-6: POST here (JSON body with `cron`) on the edge+jobs session's origin runs the jobs Worker's scheduled
  * handler; the plain /__scheduled route would reach the edge Worker only.
@@ -169,6 +224,21 @@ export const USERS = Object.freeze(
       roles: 'recruiter',
       name: 'E2E bulk recruiter',
     },
+    // M3a BUILD 4: one recruiter per spec file, so the files can run at the same time.
+    ...[
+      'power-cut',
+      'second-device',
+      'deadline',
+      'links',
+      'section-end',
+      'chaos-network',
+      'chaos-postgres',
+    ].map((spec) => ({
+      key: `M3A_${spec.replace('-', '_').toUpperCase()}`,
+      email: `e2e-m3a-${spec}@example.test`,
+      roles: 'recruiter',
+      name: `E2E M3a ${spec} recruiter`,
+    })),
   ].map((u) => Object.freeze(u)),
 );
 /**
@@ -184,7 +254,9 @@ export const WRANGLER_CHILD_ENV = Object.freeze({
 });
 const WRANGLER = 'node_modules/wrangler/bin/wrangler.js';
 const VITE = (app) => `apps/${app}/node_modules/vite/bin/vite.js`;
-const USAGE = 'usage: node scripts/e2e-local.mjs [--ci] [--stop] [--test-scheduled]';
+const USAGE =
+  'usage: node scripts/e2e-local.mjs [--ci] [--stop] [--test-scheduled | --pg-fault-proxy] ' +
+  '[--spec=<file>.spec.ts]... [--outage-minutes=<3..29>] (the last two: local tries, not with --ci)';
 const TAIL_LINES = 20;
 const TOOL = 'e2e-local';
 
@@ -269,10 +341,31 @@ const tail = (text, values = []) =>
 
 /**
  * L5: what Playwright runs. With --test-scheduled only the AT-M2-01 spec, with the flag and the jobs scheduled route
- * (E2E_EDGE_URL + JOBS_SCHEDULED_PATH, a local origin); otherwise every spec and neither variable.
+ * (E2E_EDGE_URL + JOBS_SCHEDULED_PATH, a local origin). With the fault proxy's control URL (M3a A-25) only the chaos
+ * project, with its flag and that URL. Otherwise every spec of the local projects and none of those variables. A local
+ * try (localTry) names its specs; `--no-deps` keeps Playwright from running the projects theirs waits for.
  */
-export function playwrightRun(testScheduled) {
-  if (!testScheduled) return { args: ['test'], env: {} };
+export function playwrightRun(
+  testScheduled,
+  pgFaultUrl = null,
+  { specs = [], outageMinutes = null } = {},
+) {
+  const files = specs.map((spec) => `tests/${spec}`);
+  if (pgFaultUrl !== null) {
+    return {
+      // The files first: `--project` takes every word after it as one more project.
+      args: ['test', ...files, '--project', CHAOS_PROJECT],
+      env: {
+        E2E_M3A_CHAOS: '1',
+        E2E_PG_FAULT_URL: pgFaultUrl,
+        ...(files.length === 0 && outageMinutes === null ? {} : { E2E_M3A_CHAOS_TRY: '1' }),
+        ...(outageMinutes === null ? {} : { E2E_M3A_OUTAGE_MINUTES: String(outageMinutes) }),
+      },
+    };
+  }
+  if (!testScheduled) {
+    return { args: files.length === 0 ? ['test'] : ['test', '--no-deps', ...files], env: {} };
+  }
   return {
     args: ['test', BULK_SPEC],
     env: {
@@ -364,6 +457,60 @@ export function bulkMeasurementProblem(found, runStartMs) {
     // reported below
   }
   if (record?.finished !== true) return `${BULK_MEASUREMENT} does not say finished: true`;
+  return null;
+}
+
+/**
+ * M3a A-25: why the chaos project's JSON report does not show a real chaos run of THIS invocation, or null when it
+ * does: each exit-gate spec (CHAOS_GATE_SPECS) has a test that passed as a plain test, and no chaos test was skipped or
+ * ended any other way (a skipped or flaky test exits Playwright green). Same arguments as bulkMeasurementProblem; a
+ * local try passes the specs it named, and only the gate specs among them are asked for.
+ */
+export function chaosReportProblem(found, runStartMs, only = []) {
+  if (found === null) return `Playwright wrote no ${CHAOS_REPORT}`;
+  if (!(found.mtimeMs > runStartMs)) return `${CHAOS_REPORT} is older than this run`;
+  const passed = new Set();
+  let skipped = 0;
+  let other = 0;
+  const walk = (suite) => {
+    for (const spec of suite?.specs ?? []) {
+      const file = CHAOS_FILE.exec(String(spec?.file ?? ''))?.[1];
+      if (file === undefined) continue;
+      for (const test of spec?.tests ?? []) {
+        if (test?.status === 'skipped') skipped += 1;
+        else if (test?.status === 'expected' && test?.expectedStatus === 'passed') passed.add(file);
+        else other += 1;
+      }
+    }
+    for (const inner of suite?.suites ?? []) walk(inner);
+  };
+  try {
+    for (const suite of JSON.parse(found.text)?.suites ?? []) walk(suite);
+  } catch {
+    passed.clear();
+  }
+  if (passed.size === 0) return `no chaos spec ran and passed (${CHAOS_REPORT})`;
+  if (skipped > 0) {
+    return `${skipped} chaos ${skipped === 1 ? 'test was' : 'tests were'} skipped (${CHAOS_REPORT})`;
+  }
+  if (other > 0) {
+    return `${other} chaos ${other === 1 ? 'test' : 'tests'} did not pass (${CHAOS_REPORT})`;
+  }
+  for (const [file, gate] of Object.entries(CHAOS_GATE_SPECS)) {
+    if (only.length > 0 && !only.includes(file)) continue;
+    if (!passed.has(file)) return `no test passed in ${file} (${gate}) (${CHAOS_REPORT})`;
+  }
+  return null;
+}
+
+/**
+ * M3a A-25: why the fault proxy's counters (its `state()` after Playwright) do not show a Postgres outage, or null when
+ * they do: the Workers connected through it, and it then cut or refused connections. Without this a chaos run in which
+ * the database never went away could pass.
+ */
+export function faultProxyProblem({ accepted, refused, dropped }) {
+  if (!(accepted > 0)) return 'no Worker connected through the Postgres fault proxy';
+  if (!(refused + dropped > 0)) return 'the Postgres fault proxy never cut a connection';
   return null;
 }
 
@@ -542,9 +689,14 @@ async function operator(deps, step, run, argv, extraEnv = {}) {
  * Step 2b: the login-role passwords, the keys, the Worker files and the synthetic users and org.
  * Writes only into the state folder (`config`, configPaths()). Returns the extra Playwright env. Every generated
  * value goes into `generated` (when given) as soon as it exists, so the caller can redact it from logs (L1).
+ * `workerDbUrl` is the database URL the api and jobs Workers get their logins on (the fault proxy's with
+ * --pg-fault-proxy); everything else here uses the stack's own.
  * @returns {Promise<{ ok: true, playwrightEnv: Record<string, string> } | { ok: false, problems: string[] }>}
  */
-export async function prepareLocal(deps, { stack, config, root, generated = [] }) {
+export async function prepareLocal(
+  deps,
+  { stack, config, root, generated = [], workerDbUrl = stack.dbUrl },
+) {
   try {
     const passwords = Object.fromEntries(
       LOGIN_ROLES.map(({ login }) => [login, deps.randomHex(24)]),
@@ -561,7 +713,13 @@ export async function prepareLocal(deps, { stack, config, root, generated = [] }
     // L1: one KEK per run for both the api and jobs; it lives only in the two files of the state folder.
     const devKek = deps.randomBase64(DEV_KEK_BYTES);
     generated.push(hmacKey, devKek, keys.privateJwk, JSON.parse(keys.privateJwk).d);
-    const secrets = workerSecrets({ stack, passwords, keys, hmacKey, devKek });
+    const secrets = workerSecrets({
+      stack: { ...stack, dbUrl: workerDbUrl },
+      passwords,
+      keys,
+      hmacKey,
+      devKek,
+    });
     const jobsDir = path.join(root, 'workers', 'jobs');
     const jobsConfig = jobsDevConfig(
       deps.readText(path.join(jobsDir, 'wrangler.jsonc')),
@@ -659,6 +817,7 @@ export function defaultDeps(overrides) {
     randomBase64: (bytes) => randomBytes(bytes).toString('base64'),
     readText: (file) => readFileSync(file, 'utf8'),
     readMeasurement,
+    startPgFaultProxy,
     // Owner-only on POSIX; never overwrites (the state folder is new for every run).
     writeSecret: (file, text) => {
       mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -672,7 +831,11 @@ export function defaultDeps(overrides) {
 export async function main(options) {
   const deps = { ...defaultDeps(options), tool: TOOL };
   const { argv = [], root, run, now, sleep, log, error, start, fetch, env } = deps;
-  if (!argv.every((a) => a === '--ci' || a === '--stop' || a === '--test-scheduled')) {
+  const FLAGS = ['--ci', '--stop', '--test-scheduled', '--pg-fault-proxy'];
+  // The bulk run and the chaos run are two different runs (L5, A-25), never one.
+  const both = argv.includes('--test-scheduled') && argv.includes('--pg-fault-proxy');
+  const attempt = localTry(argv);
+  if (both || attempt === null || !attempt.rest.every((a) => FLAGS.includes(a))) {
     error(USAGE);
     return 2;
   }
@@ -685,7 +848,8 @@ export async function main(options) {
   }
   const ci = argv.includes('--ci');
   const testScheduled = argv.includes('--test-scheduled');
-  const limitMs = testScheduled ? BULK_LIMIT_MS : LIMIT_MS;
+  const pgFaultProxy = argv.includes('--pg-fault-proxy');
+  const limitMs = testScheduled ? BULK_LIMIT_MS : pgFaultProxy ? CHAOS_LIMIT_MS : LIMIT_MS;
   const t0 = now();
   const phases = {};
   let playwright = null;
@@ -693,11 +857,12 @@ export async function main(options) {
   // never runs on Ctrl+C, and on POSIX the detached process groups would survive. This handler is
   // registered first, so it runs first: it kills every process tree, removes the state folder and
   // (security review SEC-E2) drops the login roles once they were set, best effort and synchronous.
-  const live = { handles: [], stateDir: null, rolesDbUrl: null };
+  const live = { handles: [], proxy: null, stateDir: null, rolesDbUrl: null };
   /** L1: every value generated in this run, redacted by value from each printed tail and process log. */
   const generated = [];
   const onSignal = () => {
     for (const h of live.handles) h.killNow();
+    live.proxy?.killNow();
     if (live.stateDir !== null) deps.removeDir(live.stateDir);
     if (live.rolesDbUrl !== null) {
       try {
@@ -745,11 +910,27 @@ export async function main(options) {
       }
       if (problems.length > 0) return problems;
 
+      // M3a A-25: the Workers' way to Postgres, before any value names it.
+      let workerDbUrl = stack.dbUrl;
+      if (pgFaultProxy) {
+        log(`${TOOL}: starting the Postgres fault proxy (api and jobs Workers only)`);
+        try {
+          const db = new URL(stack.dbUrl);
+          live.proxy = await deps.startPgFaultProxy({
+            targetHost: db.hostname,
+            targetPort: Number(db.port || '5432'),
+          });
+        } catch (e) {
+          return [`could not start the Postgres fault proxy (${codeOf(e)})`];
+        }
+        workerDbUrl = proxiedDbUrl(stack.dbUrl, live.proxy);
+      }
+
       log(`${TOOL}: setting up the local logins, keys, users and org`);
       const tl = now();
       rolesTouched = true;
       live.rolesDbUrl = stack.dbUrl;
-      const local = await prepareLocal(deps, { stack, config, root, generated });
+      const local = await prepareLocal(deps, { stack, config, root, generated, workerDbUrl });
       phases.setup_ms = now() - tl;
       if (!local.ok) return local.problems;
 
@@ -785,34 +966,65 @@ export async function main(options) {
       phases.stack_ms = now() - ts;
       if (problems.length > 0) return problems;
 
-      const run_ = playwrightRun(testScheduled);
-      log(
-        `${TOOL}: the stack is up; running Playwright${testScheduled ? ` (${BULK_SPEC} only)` : ''}`,
-      );
+      const run_ = playwrightRun(testScheduled, live.proxy?.controlUrl ?? null, attempt);
+      const only = attempt.partial
+        ? run_.args.slice(1).join(' ')
+        : testScheduled
+          ? BULK_SPEC
+          : pgFaultProxy
+            ? `project ${CHAOS_PROJECT}`
+            : null;
+      log(`${TOOL}: the stack is up; running Playwright${only === null ? '' : ` (${only} only)`}`);
       const tp = now();
       playwright = await deps.runInherit(
         process.execPath,
         [path.join(root, PLAYWRIGHT_CLI), ...run_.args],
         {
           cwd: path.join(root, 'e2e'),
-          env: { ...E2E_ENV, ...local.playwrightEnv, ...run_.env },
+          // The objects' files only: a spec reads what no other place holds (e2e/support/session-object.ts).
+          env: {
+            ...E2E_ENV,
+            ...local.playwrightEnv,
+            E2E_OBJECTS_DIR: path.join(stateDir, 'v3', 'do'),
+            ...CHAOS_ENV_OFF,
+            ...run_.env,
+          },
         },
       );
       phases.playwright_ms = now() - tp;
       if (playwright !== 0) problems.push(`Playwright exited ${playwright}`);
-      // SPEC-H-4: the e2e-m2-bulk job passes only on a finished AT-M2-01 record written by this run.
-      if (testScheduled) {
+      // Read now: the clean-up below stops the proxy.
+      // Only the Postgres spec cuts it; a local try of another spec leaves it alone.
+      const cuts = attempt.specs.length === 0 || attempt.specs.includes(CHAOS_PG_SPEC);
+      const uncut = live.proxy === null || !cuts ? null : faultProxyProblem(live.proxy.state());
+      if (uncut !== null) problems.push(uncut);
+      // SPEC-H-4: the e2e-m2-bulk job passes only on a finished AT-M2-01 record written by this run; A-25: the
+      // e2e-m3a-chaos job only on both exit-gate specs.
+      const chaosReport = attempt.partial ? CHAOS_TRY_REPORT : CHAOS_REPORT;
+      const record = testScheduled ? BULK_MEASUREMENT : pgFaultProxy ? chaosReport : null;
+      if (record !== null) {
+        const problemOf = testScheduled ? bulkMeasurementProblem : chaosReportProblem;
         try {
-          const file = path.join(root, ...BULK_MEASUREMENT.split('/'));
-          const problem = bulkMeasurementProblem(deps.readMeasurement(file), t0);
+          const problem = problemOf(
+            deps.readMeasurement(path.join(root, ...record.split('/'))),
+            t0,
+            attempt.specs,
+          );
           if (problem !== null) problems.push(problem);
         } catch (e) {
-          problems.push(`could not read ${BULK_MEASUREMENT} (${codeOf(e)})`);
+          problems.push(`could not read ${record} (${codeOf(e)})`);
         }
       }
       return problems;
     } finally {
       await Promise.all(handles.map((h) => h.stop()));
+      // After the Workers that use it; its own try, so the state folder below always goes.
+      try {
+        await live.proxy?.stop();
+      } catch (e) {
+        deps.warn(`${TOOL}: warning: could not stop the Postgres fault proxy (${codeOf(e)})`);
+      }
+      live.proxy = null;
       // Security review SEC-E3: the state folder (with the generated env files) goes first, in its
       // own try, so nothing after it can leave those files behind. The warning has no path.
       try {
@@ -858,14 +1070,16 @@ export async function main(options) {
       'Docker is not running: the local E2E stack cannot start. Start Docker Desktop.',
     );
   if (totalMs > limitMs) {
+    const job = testScheduled ? 'e2e-m2-bulk' : pgFaultProxy ? 'e2e-m3a-chaos' : 'DC-D9';
     problems.push(
-      `the run took ${Math.round(totalMs / 1000)} s, over the ${limitMs / 60000}-minute CI job limit (${testScheduled ? 'e2e-m2-bulk' : 'DC-D9'})`,
+      `the run took ${Math.round(totalMs / 1000)} s, over the ${limitMs / 60000}-minute CI job limit (${job})`,
     );
   }
   const manifest = {
     check: 'DC-D9',
     ci,
     test_scheduled: testScheduled,
+    ...(pgFaultProxy ? { pg_fault_proxy: true } : {}),
     sha: env.GITHUB_SHA ?? null,
     platform: process.platform,
     node: process.version,
@@ -874,7 +1088,10 @@ export async function main(options) {
     limit_ms: limitMs,
     within_limit: totalMs <= limitMs,
     playwright_exit: playwright,
-    result: problems.length === 0 ? 'pass' : 'fail',
+    ...(attempt.partial
+      ? { partial: { specs: attempt.specs, outage_minutes: attempt.outageMinutes } }
+      : {}),
+    result: problems.length > 0 ? 'fail' : attempt.partial ? 'partial-pass' : 'pass',
   };
   deps.writeFile(path.join(root, ...MANIFEST.split('/')), `${JSON.stringify(manifest, null, 2)}\n`);
   log(`${TOOL}: ${JSON.stringify(manifest)}`);
@@ -883,7 +1100,8 @@ export async function main(options) {
     error(`${TOOL}: FAILED`);
     return 1;
   }
-  log(`${TOOL}: OK in ${Math.round(totalMs / 1000)} s`);
+  const what = attempt.partial ? 'OK (a local try: it proves no gate)' : 'OK';
+  log(`${TOOL}: ${what} in ${Math.round(totalMs / 1000)} s`);
   return 0;
 }
 

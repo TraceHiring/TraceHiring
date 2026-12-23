@@ -1,6 +1,6 @@
 # ADR-032: Coarse rate limit on the edge link routes
 
-- **Status:** Accepted (autopilot, 2026-10-19). A new Cloudflare product feature on an existing vendor; recorded under AUTOPILOT §4. Closes `specs/d1-demo-slice.md` §11 OPEN-13 (C1a security review SEC-2, `docs/reviews/D1-review-c1a.md`).
+- **Status:** Accepted (autopilot, 2026-10-19); amended 2026-12-11 (amendment 1, M3a: the limit of Decision 1 and the guard behind api). A new Cloudflare product feature on an existing vendor; recorded under AUTOPILOT §4. Closes `specs/d1-demo-slice.md` §11 OPEN-13 (C1a security review SEC-2, `docs/reviews/D1-review-c1a.md`).
 - **Source:** spec revision 4d (OPEN-13), revision 4k; stream branch `d1/open13-edge-limit`.
 
 ## Context
@@ -24,3 +24,31 @@
 - **A Durable Object counter:** exact, but adds a DO round-trip to every link call and a new hot object.
 - **A zone WAF rate-limiting rule:** the staging Workers run on `workers.dev`, which has no zone of ours; it would also move the rule outside the repo.
 - **Signing link tokens so the edge can reject forgeries:** the edge holds no secret (L-10); a public-key scheme for links is a larger change for M3a, not D1.
+
+## Amendment 1 (M3a, Accepted (autopilot), 2026-12-11): the link guard
+From `specs/m3a-session-authority.md` A-21, as narrowed by §1.7 (SEC2-6, the SEC-13 nit). It is the "before pilot (M3a)"
+work of "Consequences": a limit sized from real drives, and a database guard behind api.
+1. **`LINK_LIMITER`: 1,000 calls per 10 s** per route per Cloudflare location (was 300). Sizing: a 20k drive arriving
+   mostly in the lobby's last 5 minutes is about 67 resolves/s nationally; one location carrying 60 % of it sees about
+   400 per 10 s; times 2.5. The constant per-route keys, the order for every other case, and failing closed are unchanged.
+2. **The database guard is a separate login.** The link RPCs (`inviteResolve`, `lobbyMint`, `messagingSend` and
+   `portalMint`) use `api_link_login` with its own Hyperdrive config (ADR-031 amendment 2; `origin_connection_limit` 5, the
+   smallest Cloudflare allows, where SEC2-6 asked for 3). A flood of link calls exhausts its own pool first; `sessionGrant`,
+   `sessionStarted` and the lobby steps have theirs. That is not a hard wall: the limit is soft, and whether the Supabase
+   pooler carries every pool at once is unchecked (ADR-031 amendment 2, item 4). Only the link opener in `candidate-rpc.ts` reads the binding.
+3. **A per-isolate cap of 8 calls in flight** around the link RPCs is a cheap first stop. Isolates multiply it, so it is
+   **not** a database guard.
+4. **Negative cache at the edge.** For `invite/resolve` only, the edge keeps `inviteResolve`'s `invalid_link` answer for
+   300 s in the Cache API, keyed by the token's SHA-256, and looks it up **before** `LINK_LIMITER`. Nothing else is cached.
+   It cannot hide a good link: a token's hash is stored before the token is sent (M2 R2-4), so an unknown token never
+   becomes valid later. A cache error falls through. The cache may be a no-op on `*.workers.dev`, which is accepted
+   (DC-M3a-6; its staging half is founder-gated).
+
+**Residual risk (recorded and accepted for M3a):** `LINK_LIMITER` is a per-location circuit breaker, not a global one, and
+the negative cache does not help against tokens that differ on every call. A cheap flood can still make the link routes of
+one location answer 429 or 503 to honest candidates for as long as it lasts. **Session start and running tests are not
+affected, with one exception:** a candidate who must log in again in the middle of a test (a lost page or device, or an
+emergency key rotation) comes back through these link routes, so a flood can delay that return. Signed link tokens the edge could verify (the rejected alternative above) are left to M8, if the load test
+needs them.
+
+The two staging pieces, the link config (F-M3a-4) and the deployed limit, are not proven until a staging run.

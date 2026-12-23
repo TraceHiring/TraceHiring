@@ -13,14 +13,22 @@
 //   - SUPABASE_STAGING_PUBLISHABLE_KEY is a secret key (`sb_secret_…` or a service_role JWT),
 //   - API_STAGING_ORIGIN is not exactly the staging api Worker origin (the recruiter CSP reads it).
 // Security review S3/S8 (docs/reviews/D1-security-review-wave0-rest.md): every key is allow-listed
-// (only kty, crv, x, y, kid, alg, use; an ES256 P-256 signing key; kid d1-YYYY-MM), and
-// CANDIDATE_TOKEN_KID must be exactly d1-YYYY-MM with no surrounding whitespace (--var deploys it as is).
+// (only kty, crv, x, y, kid, alg, use; an ES256 P-256 signing key; kid d1-YYYY-MM, or d1-YYYY-MM-x for a second key
+// in one month, M3a A-20), and CANDIDATE_TOKEN_KID must be exactly that with no surrounding whitespace (--var deploys
+// it as is).
+// M3a A-20, SEC2-3 (specs/m3a-session-authority.md), offline half of the two-way kid check: the api and the edge take
+// the one list and the one signing kid of this deploy, so the kid-in-list rules above hold for both, and a wrangler
+// file that commits its own value (a second source) is refused. What is live on each Worker, which a dashboard
+// rollback or a `wrangler secret put` changes, is scripts/ops/candidate-key-probe.mjs (run after every deploy).
+// RELOGIN_AMNESTY_UNTIL (optional, the emergency rotation): empty or 0 is off; otherwise epoch seconds no later than
+// 3 hours from now.
 // ADR-031 amendment 1 (d1 revision 4o): it also reads the three wrangler.jsonc files and fails unless the staging
 // blocks carry exactly the Hyperdrive bindings of scripts/lib/hyperdrive.mjs with well-formed, distinct config ids
 // (the Workers reach staging Postgres only through them; the ids are committed after the founder creates the
 // configs), so a dispatch without them stops before any Worker deploy. That includes the two M1 jobs logins
 // (JOBS_AUTHORING_DB, JOBS_ADMIN_DB; specs/m1-test-authoring.md R5-11) and the M2 messaging login
-// (JOBS_MESSAGING_DB; specs/m2-scheduling-invites.md R5-9): PENDING_BINDINGS never applies here.
+// (JOBS_MESSAGING_DB; specs/m2-scheduling-invites.md R5-9) and the two M3a api logins (API_CANDIDATE_DB,
+// API_LINK_DB; specs/m3a-session-authority.md A-16, A-21): PENDING_BINDINGS never applies here.
 // Two deploy steps (security review INF-1): `--vars` before the migrations, `--hyperdrive` after the migrations and
 // catalog checks. The M1 configs need the roles migration M1-a creates, so the deploy must apply it before it stops
 // for their missing ids. No argument runs both (a local run).
@@ -31,6 +39,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseJsonc } from './check-boundaries.mjs';
 import { WORKER_DIRS } from './check-staging-secrets.mjs';
+import { isCandidateKid } from './lib/candidate-kids.mjs';
 import { isEntryPoint } from './lib/cli.mjs';
 import { allHyperdriveProblems } from './lib/hyperdrive.mjs';
 
@@ -61,8 +70,13 @@ export const API_STAGING_ORIGIN = 'https://trace-api-staging.abhayraj.workers.de
 /** The only members a public candidate-token key may carry (as scripts/ops/candidate-token-key.mjs writes). */
 const PUBLIC_MEMBERS = Object.freeze(['kty', 'crv', 'x', 'y', 'kid', 'alg', 'use']);
 
-/** Spec §4.3: `d1-YYYY-MM`, a real month. */
-const KID_RE = /^d1-\d{4}-(?:0[1-9]|1[0-2])$/;
+/** M3a A-20, SEC2-3: how far ahead RELOGIN_AMNESTY_UNTIL may lie (the 10,800 s session cap). */
+const AMNESTY_MAX_AHEAD_S = 3 * 60 * 60;
+/** Epoch seconds in plain decimal: no sign, fraction, exponent, leading zero or whitespace. */
+const EPOCH_SECONDS_RE = /^[1-9]\d{0,11}$/;
+
+/** The candidate-token vars only a deploy sets; a committed value would be a second source (M3a A-20). */
+const DEPLOY_ONLY_VARS = Object.freeze(['CANDIDATE_TOKEN_PUBLIC_JWK', 'CANDIDATE_TOKEN_KID']);
 
 const isText = (x) => typeof x === 'string' && x !== '';
 
@@ -96,8 +110,24 @@ export function parseJwkSet(text) {
   return { keys: value };
 }
 
-/** Violations for one environment mapping ({ NAME: value }). Never includes a value. */
-export function checkDeployVars(env) {
+/** Violations of the staging blocks that commit a deploy-only var ({ edge, api, jobs } parsed wrangler configs). */
+export function committedVarProblems(configs) {
+  const out = [];
+  for (const [worker, config] of Object.entries(configs)) {
+    for (const name of DEPLOY_ONLY_VARS) {
+      const value = config?.env?.staging?.vars?.[name];
+      if (value !== undefined && value !== '') {
+        out.push(
+          `${worker}: env.staging.vars.${name} must be empty (only the deploy sets it, the same on every Worker)`,
+        );
+      }
+    }
+  }
+  return out;
+}
+
+/** Violations for one environment mapping ({ NAME: value }) at a time in ms. Never includes a value. */
+export function checkDeployVars(env, nowMs = Date.now()) {
   const out = [];
   const raw = (name) => (typeof env[name] === 'string' ? env[name] : '');
   const empty = new Set();
@@ -116,9 +146,9 @@ export function checkDeployVars(env) {
       kids = [];
       let sound = true;
       parsed.keys.forEach((key, i) => {
-        if (typeof key.kid !== 'string' || !KID_RE.test(key.kid)) {
+        if (!isCandidateKid(key.kid)) {
           out.push(
-            `CANDIDATE_TOKEN_PUBLIC_JWK: key ${i} has no kid of the form d1-YYYY-MM (every key needs one)`,
+            `CANDIDATE_TOKEN_PUBLIC_JWK: key ${i} has no kid of the form d1-YYYY-MM or d1-YYYY-MM-x (every key needs one)`,
           );
           sound = false;
         } else if (kids.includes(key.kid)) {
@@ -161,9 +191,11 @@ export function checkDeployVars(env) {
 
   // Only the current kid signs (spec §4.3), and it is the first key of the array.
   const kid = raw('CANDIDATE_TOKEN_KID');
-  const kidWellFormed = KID_RE.test(kid);
+  const kidWellFormed = isCandidateKid(kid);
   if (!empty.has('CANDIDATE_TOKEN_KID') && !kidWellFormed) {
-    out.push('CANDIDATE_TOKEN_KID: must be exactly d1-YYYY-MM, with no surrounding whitespace');
+    out.push(
+      'CANDIDATE_TOKEN_KID: must be exactly d1-YYYY-MM or d1-YYYY-MM-x, with no surrounding whitespace',
+    );
   }
   if (kids !== null && !empty.has('CANDIDATE_TOKEN_KID') && kidWellFormed) {
     if (!kids.includes(kid)) {
@@ -192,6 +224,15 @@ export function checkDeployVars(env) {
       out.push('SUPABASE_STAGING_PUBLISHABLE_KEY: is a secret key, not a publishable one');
     else if (jwtRole(key) === 'service_role')
       out.push('SUPABASE_STAGING_PUBLISHABLE_KEY: is a service_role key, not a publishable one');
+  }
+  const amnesty = raw('RELOGIN_AMNESTY_UNTIL');
+  if (amnesty !== '' && amnesty !== '0') {
+    const latest = Math.floor(nowMs / 1000) + AMNESTY_MAX_AHEAD_S;
+    if (!EPOCH_SECONDS_RE.test(amnesty) || Number(amnesty) > latest) {
+      out.push(
+        'RELOGIN_AMNESTY_UNTIL: must be empty, 0, or epoch seconds no later than 3 hours from now',
+      );
+    }
   }
   if (!empty.has('API_STAGING_ORIGIN') && raw('API_STAGING_ORIGIN') !== API_STAGING_ORIGIN) {
     out.push(`API_STAGING_ORIGIN: must be exactly ${API_STAGING_ORIGIN}`);
@@ -239,7 +280,7 @@ export function main({
     return 2;
   }
   const violations = [
-    ...(mode.vars ? checkDeployVars(env) : []),
+    ...(mode.vars ? [...checkDeployVars(env), ...committedVarProblems(configs)] : []),
     ...(mode.hyperdrive ? allHyperdriveProblems(configs, { requireStaging: true }) : []),
   ];
   for (const line of violations) err(`check-deploy-vars: ${line}`);

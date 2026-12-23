@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Operator script: generate the ES256 key pair that signs and verifies candidate tokens
 // (specs/d1-demo-slice.md §4.3, ADR-030, docs/progress/FOUNDER-QUEUE.md "D1: candidate-token key pair").
-//   node scripts/ops/candidate-token-key.mjs --kid d1-YYYY-MM --out-dir <dir> [--previous-public <file>]
-// Run once, locally, before the first staging deploy (and again with --previous-public to rotate).
+//   node scripts/ops/candidate-token-key.mjs --kid d1-YYYY-MM[-x] --out-dir <dir> [--previous-public <file>]
+// Run once, locally, before the first staging deploy (and again with --previous-public to rotate; from M3a on a
+// rotation uses candidate-key-new.mjs, which writes no file: docs/infra/candidate-token-keys.md).
 // It writes two files into --out-dir and prints only public material plus the exact next commands:
 //   candidate-token-<kid>.private.jwk.json  {kty,crv,x,y,d,kid,alg:'ES256',use:'sig'}  mode 0600 on POSIX
 //       -> the api secret CANDIDATE_TOKEN_PRIVATE_JWK (`wrangler secret put`), then delete the file
@@ -18,6 +19,7 @@ import { rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { isCandidateKid } from '../lib/candidate-kids.mjs';
 import { isEntryPoint } from '../lib/cli.mjs';
 import { line, parseFlags, realDeps } from './lib.mjs';
 
@@ -34,9 +36,8 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const P256 = { name: 'ECDSA', namedCurve: 'P-256' };
 const ES256 = { name: 'ECDSA', hash: 'SHA-256' };
 
-/** Spec §4.3: `d1-YYYY-MM`, a real month. */
-const KID_RE = /^d1-\d{4}-(?:0[1-9]|1[0-2])$/;
-export const isValidKid = (kid) => typeof kid === 'string' && KID_RE.test(kid);
+/** Spec §4.3, M3a A-20: `d1-YYYY-MM`, a real month, or `d1-YYYY-MM-x` for a second key in one month. */
+export const isValidKid = isCandidateKid;
 
 /** JWK members that only a private or symmetric key has (RFC 7517/7518), as in check-deploy-vars. */
 const PRIVATE_MEMBERS = Object.freeze(['d', 'p', 'q', 'dp', 'dq', 'qi', 'oth', 'k']);
@@ -74,7 +75,8 @@ function checkPublicKey(key, i) {
   }
   if (key.kty !== 'EC' || key.crv !== 'P-256') return { error: `key ${i} is not an EC P-256 key` };
   if (!isText(key.x) || !isText(key.y)) return { error: `key ${i} has no x and y` };
-  if (!isValidKid(key.kid)) return { error: `key ${i} needs a kid like d1-YYYY-MM` };
+  if (!isValidKid(key.kid))
+    return { error: `key ${i} needs a kid like d1-YYYY-MM or d1-YYYY-MM-x` };
   if (key.alg !== undefined && key.alg !== 'ES256') return { error: `key ${i} is not ES256` };
   if (key.use !== undefined && key.use !== 'sig') return { error: `key ${i} is not a signing key` };
   return { jwk: publicJwkOf(key, key.kid) };
@@ -184,7 +186,7 @@ function insideWorkingTree(dir, repoRoot) {
 // --- keys -----------------------------------------------------------------------------------------
 
 /** Generates the pair and returns the two JWKs; the private one exists only in memory and the file. */
-async function generateJwks(subtle, kid) {
+export async function generateJwks(subtle, kid) {
   const pair = await subtle.generateKey(P256, true, ['sign', 'verify']);
   const priv = await subtle.exportKey('jwk', pair.privateKey);
   const pub = await subtle.exportKey('jwk', pair.publicKey);
@@ -213,7 +215,7 @@ async function generateJwks(subtle, kid) {
  * Signs with the private JWK and verifies with the public one (ES256, raw IEEE-P1363 r||s), and checks
  * that a changed message does not verify. Works on the JWKs exactly as they will be written.
  */
-async function selfTest(subtle, privateJwk, publicJwk) {
+export async function selfTest(subtle, privateJwk, publicJwk) {
   const signKey = await subtle.importKey('jwk', privateJwk, P256, false, ['sign']);
   const verifyKey = await subtle.importKey('jwk', publicJwk, P256, false, ['verify']);
   const message = new TextEncoder().encode('trace candidate-token key self-test');
@@ -253,7 +255,7 @@ export async function main({ argv, deps = realDeps() }) {
   if (bad.length > 0) {
     line(deps.stderr, `${TAG}: invalid argument(s): ${bad.join(', ')}`);
     if (bad.includes('kid'))
-      line(deps.stderr, '  --kid is required: d1-YYYY-MM with a month 01-12');
+      line(deps.stderr, '  --kid is required: d1-YYYY-MM with a month 01-12, or d1-YYYY-MM-x');
     if (bad.includes('out-dir'))
       line(deps.stderr, '  --out-dir is required: a folder outside the repository');
     return 2;

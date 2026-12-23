@@ -12,7 +12,7 @@ import {
   main,
   parseJwkSet,
 } from '../check-deploy-vars.mjs';
-import { PENDING_BINDINGS } from '../lib/hyperdrive.mjs';
+import { PENDING_BINDINGS, bindingsFor } from '../lib/hyperdrive.mjs';
 
 const PUBLIC_KEY = {
   kty: 'EC',
@@ -31,7 +31,19 @@ const jwt = (payload) => [b64url({ alg: 'HS256' }), b64url(payload), 'c2lnbmF0dX
 const hid = (n) => n.toString(16).padStart(2, '0').repeat(16);
 const GOOD_CONFIGS = () => ({
   edge: { env: { dev: {}, staging: {} } },
-  api: { env: { dev: {}, staging: { hyperdrive: [{ binding: 'API_DB', id: hid(1) }] } } },
+  api: {
+    env: {
+      dev: {},
+      staging: {
+        hyperdrive: [
+          { binding: 'API_DB', id: hid(1) },
+          // M3a A-16, A-21: the candidate gateway and link logins.
+          { binding: 'API_CANDIDATE_DB', id: hid(8) },
+          { binding: 'API_LINK_DB', id: hid(9) },
+        ],
+      },
+    },
+  },
   jobs: {
     env: {
       dev: {},
@@ -318,8 +330,137 @@ describe('checkDeployVars', () => {
     expect(m).not.toContain(value);
   });
 
+  // M3a A-20: a second key in one month carries one lower-case letter.
+  it('accepts a kid with a letter suffix, as the signing key and as the previous one', () => {
+    const env = GOOD();
+    env.CANDIDATE_TOKEN_KID = 'd1-2026-10-b';
+    env.CANDIDATE_TOKEN_PUBLIC_JWK = JSON.stringify([key('d1-2026-10-b'), key('d1-2026-10')]);
+    expect(checkDeployVars(env)).toEqual([]);
+    env.CANDIDATE_TOKEN_KID = 'd1-2026-10';
+    env.CANDIDATE_TOKEN_PUBLIC_JWK = JSON.stringify([key('d1-2026-10'), key('d1-2026-10-b')]);
+    expect(checkDeployVars(env)).toEqual([]);
+  });
+
+  it.each(['d1-2026-10-', 'd1-2026-10-B', 'd1-2026-10-ab', 'd1-2026-10-1', 'd1-2026-10b'])(
+    'fails the kid %s (one lower-case letter after a dash, or nothing)',
+    (kid) => {
+      const env = GOOD();
+      env.CANDIDATE_TOKEN_KID = kid;
+      env.CANDIDATE_TOKEN_PUBLIC_JWK = JSON.stringify([key(kid)]);
+      const m = checkDeployVars(env).join('\n');
+      expect(m).toMatch(/key 0 .*kid/);
+      expect(m).toMatch(/CANDIDATE_TOKEN_KID: must be exactly d1-YYYY-MM/);
+      expect(m).not.toContain(kid);
+    },
+  );
+
   it('reports every problem, not only the first', () => {
     expect(checkDeployVars({}).length).toBe(REQUIRED_VARS.length);
+  });
+});
+
+// M3a A-20: the api signs with CANDIDATE_TOKEN_KID and the edge verifies with CANDIDATE_TOKEN_PUBLIC_JWK; one deploy
+// hands both Workers the same list. Offline the check sees only what this deploy ships; what is live on each Worker
+// is scripts/ops/candidate-key-probe.mjs.
+describe('the candidate-token kids, both ways (A-20, SEC2-3, AT-M3a-32)', () => {
+  const run = (kid, list) =>
+    checkDeployVars({
+      ...GOOD(),
+      CANDIDATE_TOKEN_KID: kid,
+      CANDIDATE_TOKEN_PUBLIC_JWK: JSON.stringify(list.map((k) => key(k))),
+    });
+  const OLD = 'd1-2026-10';
+  const NEW = 'd1-2026-10-b';
+
+  it('passes every step of the emergency order: [old, new], then [new, old], then [new]', () => {
+    expect(run(OLD, [OLD, NEW])).toEqual([]);
+    expect(run(NEW, [NEW, OLD])).toEqual([]);
+    expect(run(NEW, [NEW])).toEqual([]);
+  });
+
+  it('refuses an api whose kid the edge list lacks (a list rolled back under a new key)', () => {
+    expect(run(NEW, [OLD]).join()).toMatch(/CANDIDATE_TOKEN_KID: is not the kid of any key/);
+  });
+
+  it('refuses an edge list that dropped the kid the api still signs with', () => {
+    expect(run(OLD, [NEW]).join()).toMatch(/CANDIDATE_TOKEN_KID: is not the kid of any key/);
+  });
+
+  // The edge and the api must take the list from the one deploy variable: a committed value on one of them is a
+  // second source that a deploy without --var would ship.
+  it.each([
+    ['edge', 'CANDIDATE_TOKEN_PUBLIC_JWK'],
+    ['api', 'CANDIDATE_TOKEN_PUBLIC_JWK'],
+    ['api', 'CANDIDATE_TOKEN_KID'],
+  ])(
+    'refuses a %s wrangler config that commits its own %s, without printing it',
+    (worker, name) => {
+      const configs = GOOD_CONFIGS();
+      configs[worker].env.staging.vars = { [name]: 'committed-marker' };
+      const errs = [];
+      const go = () =>
+        main({
+          argv: ['--vars'],
+          env: GOOD(),
+          configs,
+          out: () => {},
+          err: (l) => errs.push(l),
+        });
+      expect(go()).toBe(1);
+      expect(errs.join('\n')).toContain(`${worker}: env.staging.vars.${name} must be empty`);
+      expect(errs.join('\n')).not.toContain('committed-marker');
+      configs[worker].env.staging.vars[name] = '';
+      expect(go()).toBe(0);
+    },
+  );
+});
+
+// M3a A-5, A-20: while it is in force a forced re-login consumes no credited resume, so it is bounded to 3 hours.
+describe('RELOGIN_AMNESTY_UNTIL (A-20, SEC2-3, AT-M3a-32)', () => {
+  const NOW_MS = Date.UTC(2026, 11, 11, 6, 0, 0);
+  const NOW = NOW_MS / 1000;
+  const run = (value) => checkDeployVars({ ...GOOD(), RELOGIN_AMNESTY_UNTIL: value }, NOW_MS);
+
+  it.each([undefined, '', '0'])('is off, and passes, when it is %j', (value) => {
+    expect(run(value)).toEqual([]);
+  });
+
+  it.each([NOW + 10_800, NOW + 1, NOW, NOW - 1, 1])('accepts the epoch second %d', (value) => {
+    expect(run(String(value))).toEqual([]);
+  });
+
+  it.each([
+    ['one second past 3 hours', String(NOW + 10_801)],
+    ['milliseconds', String(NOW_MS)],
+    ['a huge number', '9'.repeat(40)],
+    ['negative', '-1'],
+    ['a fraction', `${NOW}.5`],
+    ['an exponent', '1e9'],
+    ['a leading zero', `0${NOW}`],
+    ['two zeros', '00'],
+    ['a plus sign', `+${NOW}`],
+    ['leading whitespace', ` ${NOW}`],
+    ['a trailing newline', `${NOW}\n`],
+    ['whitespace only', '  '],
+    ['hex', '0x10'],
+    ['a date', '2026-12-11T06:00:00Z'],
+    ['a word', 'amnesty-marker'],
+  ])('refuses %s, naming the variable and never the value', (_label, value) => {
+    const v = run(value);
+    expect(v).toHaveLength(1);
+    expect(v[0]).toMatch(/^RELOGIN_AMNESTY_UNTIL: must be empty, 0, or epoch seconds/);
+    if (value.trim().length > 2) expect(v[0]).not.toContain(value.trim());
+  });
+
+  it('uses the clock of the run by default', () => {
+    const now = Math.floor(Date.now() / 1000);
+    const at = (s) => checkDeployVars({ ...GOOD(), RELOGIN_AMNESTY_UNTIL: String(s) });
+    expect(at(now + 3600)).toEqual([]);
+    expect(at(now + 5 * 3600)).toHaveLength(1);
+  });
+
+  it('is not a required variable: a deploy without it passes --vars', () => {
+    expect(REQUIRED_VARS).not.toContain('RELOGIN_AMNESTY_UNTIL');
   });
 });
 
@@ -432,7 +573,21 @@ describe('main', () => {
     });
     if (PENDING_BINDINGS.length === 0) return;
     expect(code).toBe(1);
-    expect(errs.join('\n')).toMatch(/jobs: env.staging.hyperdrive must be exactly \[/);
+    for (const worker of ['api', 'jobs']) {
+      if (!bindingsFor(worker).some((p) => PENDING_BINDINGS.includes(p.binding))) continue;
+      expect(errs.join('\n')).toContain(`${worker}: env.staging.hyperdrive must be exactly [`);
+    }
+  });
+
+  it('exits 1 when only API_DB is present on the api (F-M3a-4: the gateway and link ids are required)', () => {
+    const configs = GOOD_CONFIGS();
+    configs.api.env.staging.hyperdrive = configs.api.env.staging.hyperdrive.slice(0, 1);
+    const errs = [];
+    const argv = ['--hyperdrive'];
+    expect(main({ argv, env: {}, configs, out: () => {}, err: (l) => errs.push(l) })).toBe(1);
+    expect(errs.join('\n')).toMatch(
+      /api: env.staging.hyperdrive must be exactly \[API_DB, API_CANDIDATE_DB, API_LINK_DB\] in this order$/m,
+    );
   });
 
   it('exits 1 on a malformed or shared Hyperdrive id, naming the binding only', () => {

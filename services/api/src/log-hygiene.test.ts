@@ -14,7 +14,7 @@ import { createHttpApp } from '@trace/workers-http';
 import type { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 import { createApp } from './app.js';
-import { runCandidateMethod } from './modules/candidate/candidate-rpc.js';
+import { dispatchCandidateMethod, runCandidateMethod } from './modules/candidate/candidate-rpc.js';
 import {
   callerFor,
   fakeDelivery,
@@ -489,5 +489,38 @@ describe('api log hygiene, CandidateRpc (AT-D32)', () => {
       ),
     ).rejects.toThrow('unavailable');
     expectClean(c.lines);
+  });
+
+  it('a gateway failure whose text and fields carry the claims JSON and the lobby token logs neither (AT-M3a-28)', async () => {
+    const c = capture();
+    const log = createLogger({ service: 'api', version: 'dev', sink: c.sink });
+    const lobbyToken = 'eyJhbGciOiJFUzI1NiJ9.synthetic-lobby-token.synthetic-signature';
+    const ids = ['a1000000-0000-4000-8000-00000000c1a1', 'a1000000-0000-4000-8000-00000000c1a2'];
+    const claims = JSON.stringify({ sub: ids[0], invitation_id: ids[1], typ: 'lobby' });
+    const err = Object.assign(new Error(`unrecognized configuration ${claims} ${lobbyToken}`), {
+      code: '57P01',
+      detail: claims,
+      parameters: [claims, lobbyToken],
+      query: "select set_config('request.jwt.claims', $1, true)",
+    });
+    const fail = () => {
+      throw err;
+    };
+    const input = {
+      lobbyToken,
+      noticeVersionId: 'a1000000-0000-4000-8000-00000000c1a3',
+      renderedSha256: 'ab'.repeat(32),
+      accepted: true,
+    };
+    const gateway = { ageDeclare: fail, noticeGet: fail, consentRecord: fail };
+    await expect(
+      dispatchCandidateMethod('consentRecord', input, { main: fail, link: fail, gateway }, log),
+    ).rejects.toThrow('unavailable');
+    expect(c.lines).toHaveLength(1);
+    expectClean(c.lines);
+    expect(c.lines[0]).toContain('57P01');
+    for (const secret of [claims, lobbyToken, ...ids, 'request.jwt', 'invitation_id']) {
+      expect(c.lines[0]).not.toContain(secret);
+    }
   });
 });

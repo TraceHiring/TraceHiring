@@ -26,6 +26,7 @@ import {
   serveCore,
   sessionHarness,
   startCore,
+  startInput,
   text,
   WRITTEN,
   type CoreHarness,
@@ -277,4 +278,87 @@ describe('the stored-byte cap (SEC-C1b-2)', () => {
     },
     HEAVY_MS,
   );
+});
+
+// FX-13: `attach` is limited before the object looks at the session's state.
+describe('attach: 6 a minute, whatever the state of the session (FX-13)', () => {
+  const MIN = 60_000;
+  const attach = (h: CoreHarness, auth = AUTH) => h.core.attach(auth);
+  const running = async () => {
+    const h = await coreHarness();
+    const { view } = await startCore(h);
+    await serveCore(h, [WRITTEN]);
+    return { h, streamId: view.streamId };
+  };
+  const states: [string, (h: CoreHarness, streamId: string) => Promise<unknown>, object][] = [
+    ['running', () => Promise.resolve(), { kind: 'live', view: { state: 'in_progress' } }],
+    [
+      'finished',
+      (h, streamId) => h.core.submit(AUTH, { streamId, finalSeq: 0 }),
+      { kind: 'live', view: { state: 'submitted' } },
+    ],
+    [
+      'suspended',
+      async (h) => {
+        h.clock.ms = h.alarm.at ?? 0;
+        await h.core.alarm();
+      },
+      { kind: 'suspended' },
+    ],
+  ];
+  it.each(states)(
+    'a %s session: the seventh in a minute is refused with the wait, then it goes on',
+    async (_state, reach, answer) => {
+      const { h, streamId } = await running();
+      await reach(h, streamId);
+      for (let k = 0; k < 6; k += 1) expect(await attach(h)).toMatchObject({ ok: true, ...answer });
+      h.clock.ms += 20_000;
+      expect(await attach(h)).toEqual({
+        ok: false,
+        error: 'rate_limited',
+        retryAfterSeconds: 40,
+      });
+      h.clock.ms += 40_000;
+      expect(await attach(h)).toMatchObject({ ok: true, ...answer });
+    },
+  );
+
+  it('an honest recovery stays inside it: attach, carry, attach again; then the same on a tail grant', async () => {
+    const { h, streamId: old } = await running();
+    h.clock.ms += 1_000;
+    await h.core.events(AUTH, { streamId: old, events: [text(1, WRITTEN, 0, 0, 'a', 1_000)] });
+    h.clock.ms += 10 * MIN;
+    const first = await attach(h);
+    if (!first.ok || first.kind !== 'live') throw new Error('attach refused');
+    const carry = { origin: { streamId: old }, events: [text(2, WRITTEN, 1, 0, 'b', 2_000)] };
+    expect(await h.core.events(AUTH, { streamId: first.view.streamId, ...carry })).toMatchObject({
+      ok: true,
+      ackSeq: 2,
+    });
+    const second = await attach(h);
+    if (!second.ok || second.kind !== 'live') throw new Error('attach refused');
+    // The page is reloaded at once and recovers again: four in the same minute.
+    expect(await attach(h)).toMatchObject({ ok: true, kind: 'live' });
+    expect(await attach(h)).toMatchObject({ ok: true, kind: 'live' });
+
+    h.clock.ms = h.alarm.at ?? 0;
+    await h.core.alarm();
+    const grant = { nonce: 'session-nonce-0009-abcdef', orgId: ORG };
+    expect(await h.core.start(startInput(h.sha256, { nonce: grant.nonce }))).toMatchObject({
+      kind: 'suspended',
+      tail: true,
+    });
+    const tail = second.view.streamId;
+    for (const seq of [1, 2]) {
+      expect(await attach(h, grant)).toMatchObject({ ok: true, kind: 'suspended' });
+      expect(
+        await h.core.events(grant, {
+          streamId: tail,
+          origin: { streamId: tail },
+          events: [heartbeat(seq, seq * 1_000)],
+        }),
+      ).toMatchObject({ ok: true, ackSeq: seq });
+    }
+    expect(await attach(h, grant)).toMatchObject({ ok: true, kind: 'suspended' });
+  });
 });

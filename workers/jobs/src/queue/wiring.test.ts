@@ -7,7 +7,7 @@ import { DRAFTING_NOT_IMPLEMENTED, draftingConsumer } from '../drafting/stub.js'
 import { MEMBERS_NOT_IMPLEMENTED, membersConsumer } from '../members/stub.js';
 import { MESSAGES_NOT_IMPLEMENTED, messagesConsumer } from '../messaging/stub.js';
 import { BINDING_UNAVAILABLE } from './handlers.js';
-import { ORG_ID, fakeBatch, fakeMessage, validMessage } from './test-fixtures.js';
+import { ORG_ID, fakeBatch, fakeMessage, validMessage, validProgress } from './test-fixtures.js';
 import type { StageDbName } from './stage-db.js';
 import {
   GRADER_UNAVAILABLE,
@@ -15,6 +15,7 @@ import {
   UNKNOWN_QUEUE,
   dispatchQueue,
   graderFor,
+  markSweptFor,
   pendingStagesFor,
   queueKindOf,
   stagesFor,
@@ -28,7 +29,9 @@ const recorder = () => {
   const opened: { stage: StageDbName; orgId: string | null }[] = [];
   const open: OpenStage = (_env, stage, orgId) => {
     opened.push({ stage, orgId });
-    return Promise.reject(new Error('stop_before_sql'));
+    // A TypeError, our own bug, is never classed as a database outage (mirror/pipeline.ts isDbUnavailable), so the
+    // sentinel comes back as it is; an unknown plain Error from opening would rightly be db_unavailable.
+    return Promise.reject(new TypeError('stop_before_sql'));
   };
   return { opened, open };
 };
@@ -52,6 +55,18 @@ describe('stagesFor', () => {
   });
 });
 
+// M3a §3.7 (replaces the Wave 0 placeholder that refused every progress message): the progress stage opens its own
+// transaction on the mirror's login as trace_worker (stage-db.ts STAGE_DB.progress), with the message org.
+describe('stagesFor: progress (M3a §3.7)', () => {
+  it('opens the progress stage with the message org as the job org', async () => {
+    const { opened, open } = recorder();
+    await expect(stagesFor(env(), open).progress(validProgress())).rejects.toThrow(
+      'stop_before_sql',
+    );
+    expect(opened).toEqual([{ stage: 'progress', orgId: ORG_ID }]);
+  });
+});
+
 describe('pendingStagesFor', () => {
   it('runs the sweep as the sweep stage (trace_worker) with no job org', async () => {
     const { opened, open } = recorder();
@@ -70,6 +85,41 @@ describe('pendingStagesFor', () => {
     const open: OpenStage = (_e, _s, _o, fn) => fn(tx);
     await expect(pendingStagesFor(7, env(), open)).resolves.toEqual([]);
     expect(seen).toEqual([[7]]);
+  });
+});
+
+// M3a W1-14: private.sweep_mark, on the sweep's own login with no job org.
+describe('markSweptFor', () => {
+  const rows = [
+    {
+      orgId: '3f2b8c1e-9a47-4d6b-8e15-7c0a2d94b001',
+      sessionId: '3f2b8c1e-9a47-4d6b-8e15-7c0a2d94b002',
+      rulesetVersionId: '3f2b8c1e-9a47-4d6b-8e15-7c0a2d94b003',
+      stage: 'quality_score' as const,
+    },
+  ];
+
+  it('runs as the sweep stage (trace_worker) with no job org', async () => {
+    const { opened, open } = recorder();
+    await expect(markSweptFor(rows, env(), open)).rejects.toThrow('stop_before_sql');
+    expect(opened).toEqual([{ stage: 'sweep', orgId: null }]);
+  });
+
+  it('sends the ids and stage as one bound JSON parameter: no time, no ruleset', async () => {
+    const seen: { text: string; params: unknown[] }[] = [];
+    const tx: SqlTx = {
+      query: (text, params = []) => {
+        seen.push({ text, params: [...params] });
+        return Promise.resolve([]);
+      },
+    };
+    const open: OpenStage = (_e, _s, _o, fn) => fn(tx);
+    await expect(markSweptFor(rows, env(), open)).resolves.toBeUndefined();
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.text).toBe('select private.sweep_mark($1::text::jsonb) as marked');
+    expect(JSON.parse(String(seen[0]?.params[0]))).toEqual([
+      { org_id: rows[0]?.orgId, session_id: rows[0]?.sessionId, stage: 'quality_score' },
+    ]);
   });
 });
 

@@ -5,22 +5,35 @@
 import {
   SessionViewV2,
   type ClientEvent,
+  type SessionProgressMessage,
   type SessionView,
   type TestPackage,
   type TestPackageV2,
 } from '@trace/shared/contracts/candidate';
+import { CONNECTIVITY_POLICY_V1 } from '@trace/shared/connectivity-policy';
+import { createLogger } from '@trace/shared/log';
 import { sha256HexBytes } from './encoding.js';
 import {
+  counterIds,
   createHarness,
   fakeBucket,
   fakeQueue,
-  fakeSession,
+  LEAF_KEY,
+  MapKv,
+  mapTransaction,
   NOW_MS,
+  serveNonce,
   type ApiImpl,
   type Clock,
   type Harness,
 } from './edge.test-helpers.js';
-import type { StartInput } from './session-core.js';
+import {
+  SessionCore,
+  type AttachResult,
+  type StartInput,
+  type View,
+  type ViewV2,
+} from './session-core.js';
 import { CANDIDATE, INVITATION, ORG, SESSION, signToken } from './token.test-helpers.js';
 
 export const TEST_VERSION = '77777777-7777-4777-8777-777777777777';
@@ -298,13 +311,14 @@ export const makeLargePackageV2 = (): TestPackageV2 => {
   );
 };
 
-/** Starts the bare core on a v2 package and returns the v2 view (throws on a refusal). */
+/** Starts the bare core on a v2 package, fires the alarm it armed, and returns the v2 view (throws on a refusal). */
 export const startCoreV2 = async (
   h: CoreHarness,
   overrides: Partial<StartInput> = {},
 ): Promise<{ view: SessionViewV2; startedAt: string }> => {
   const out = await h.core.start(startInput(h.sha256, overrides));
   if (!out.ok || out.kind !== 'live') throw new Error(`start refused: ${JSON.stringify(out)}`);
+  await fireDue(h);
   const view = SessionViewV2.parse(out.view);
   return { view, startedAt: out.startedAt };
 };
@@ -312,7 +326,10 @@ export const startCoreV2 = async (
 export const finish = (seq: number, sectionId: string, t = seq * 100) =>
   ({ seq, t, kind: 'section.finish', sectionId }) as ClientEvent;
 
-/** A grant input as the route builds it, for the bare-core tests. */
+/** The clock of the test's latest coreHarness; none in the real-object tests, which run on the real clock. */
+let harnessClock: Clock | undefined;
+
+/** A grant input as the route builds it, for the bare-core tests: granted just now (the route asks api for it first). */
 export const startInput = (sha256: string, overrides: Partial<StartInput> = {}): StartInput => ({
   sessionId: SESSION,
   orgId: ORG,
@@ -328,34 +345,217 @@ export const startInput = (sha256: string, overrides: Partial<StartInput> = {}):
   adultConfirmed: true,
   photo: null,
   photoSkippedReason: 'declined',
+  amnesty: false,
+  grantIat: Math.floor((harnessClock?.ms ?? Date.now()) / 1000),
   ...overrides,
 });
 
 export const AUTH = { nonce: 'session-nonce-0001-abcdef', orgId: ORG };
 
-/** A bare SessionCore on fakes, on its own clock. */
-export const coreHarness = async (pkg: unknown = makePackage()) => {
+/** S + 1 ms after a contact at `l` with nothing credited yet: `l + (creditMax + 1) s` (session-connectivity.ts). */
+export const suspendAlarm = (l: number): number =>
+  l + (CONNECTIVITY_POLICY_V1.creditMaxSeconds + 1) * 1000;
+
+/**
+ * Synthetic serve nonces (22 base64url characters), numbered in the order the core asks for them, so a second nonce for a
+ * position would show. The harnesses use `serveNonce` (edge.test-helpers.ts) instead: the event builders know it.
+ */
+export const counterNonces = () => {
+  let n = 0;
+  return () => {
+    n += 1;
+    return `nonce${String(n).padStart(17, '0')}`;
+  };
+};
+
+/**
+ * A bare SessionCore on fakes, on its own clock. Final mirrors go to `queue` (as the D1 tests read them); progress
+ * mirrors (M3a A-14) to `progress`, so a test sees each kind on its own. Production sends both to the one queue.
+ */
+export const coreHarness = async (
+  pkg: unknown = makePackage(),
+  newNonce: (position: number) => string = serveNonce,
+  newLeafKey: () => string = () => LEAF_KEY,
+) => {
   const clock: Clock = { ms: NOW_MS };
+  harnessClock = clock;
   const ops: string[] = [];
   const lines: string[] = [];
   const evidence = fakeBucket(ops);
   const packages = fakeBucket();
   const queue = fakeQueue(ops);
-  const session = fakeSession({ clock, evidence, packages, queue, sink: (l) => lines.push(l) });
+  const progress: SessionProgressMessage[] = [];
+  /** `fail`: how many sends reject; `hang`: called for each send, which then never settles. */
+  const progressState: { fail: number; hang: (() => void) | null } = { fail: 0, hang: null };
+  const kv = new MapKv();
+  const alarm = { at: null as number | null };
+  const core = new SessionCore({
+    kv,
+    transaction: mapTransaction(kv),
+    alarm: {
+      set: (atMs) => {
+        alarm.at = atMs;
+      },
+      clear: () => {
+        alarm.at = null;
+      },
+    },
+    packages: {
+      get: async (key) => {
+        const found = await packages.bucket.get(key);
+        if (found === null) return null;
+        return { size: found.size, bytes: async () => new Uint8Array(await found.arrayBuffer()) };
+      },
+    },
+    evidence: {
+      put: async (key, body, contentType) => {
+        await evidence.bucket.put(key, body, { httpMetadata: { contentType } });
+      },
+    },
+    mirror: { send: (message) => queue.queue.send(message) },
+    progress: {
+      send: (message) => {
+        if (progressState.hang !== null) {
+          progressState.hang();
+          return new Promise<void>(() => undefined);
+        }
+        if (progressState.fail > 0) {
+          progressState.fail -= 1;
+          ops.push('progress:fail');
+          return Promise.reject(new Error('queue unavailable'));
+        }
+        if (message.jobKind !== 'session_progress') throw new Error('not a progress message');
+        progress.push(structuredClone(message));
+        ops.push('progress');
+        return Promise.resolve();
+      },
+    },
+    log: createLogger({ service: 'edge', version: 'dev', sink: (l) => lines.push(l) }),
+    now: () => clock.ms,
+    newId: counterIds(),
+    newNonce,
+    newLeafKey,
+  });
   const sha256 = await installPackage(packages, pkg);
-  return { clock, ops, lines, evidence, packages, queue, sha256, ...session };
+  return {
+    clock,
+    ops,
+    lines,
+    evidence,
+    packages,
+    queue,
+    progress,
+    progressState,
+    sha256,
+    core,
+    kv,
+    alarm,
+  };
 };
 
 export type CoreHarness = Awaited<ReturnType<typeof coreHarness>>;
 
-/** Starts the bare core and returns the view (throws on a refusal). */
+/**
+ * Fires the alarm as long as it is due, as the runtime does: the routes only store a progress mirror and arm the alarm
+ * for it (W1-10). Throws when the alarm keeps coming back without time passing (an alarm loop).
+ */
+export const fireDue = async (h: Pick<CoreHarness, 'clock' | 'core' | 'alarm'>): Promise<void> => {
+  for (let fired = 0; h.alarm.at !== null && h.alarm.at <= h.clock.ms; fired += 1) {
+    if (fired === 10) throw new Error('alarm loop');
+    await h.core.alarm();
+  }
+};
+
+/** Starts the bare core, fires the alarm the start armed, and returns the view (throws on a refusal). */
 export const startCore = async (
   h: CoreHarness,
   overrides: Partial<StartInput> = {},
 ): Promise<{ view: SessionView; startedAt: string }> => {
   const out = await h.core.start(startInput(h.sha256, overrides));
   if (!out.ok || out.kind !== 'live') throw new Error(`start refused: ${JSON.stringify(out)}`);
+  await fireDue(h);
   return { view: out.view as SessionView, startedAt: out.startedAt };
+};
+
+/**
+ * The final mirrors among the messages a route harness's queue received: there (the lead's fake namespace) progress
+ * mirrors (M3a A-14) share the queue with the final, as in production.
+ */
+export const finalsOf = (sent: readonly unknown[]): unknown[] =>
+  sent.filter((m) => (m as { jobKind?: unknown }).jobKind === 'session_mirror');
+
+/** The progress mirrors among the messages a route harness's queue received. */
+export const progressOf = (sent: readonly unknown[]): SessionProgressMessage[] =>
+  sent.filter(
+    (m): m is SessionProgressMessage => (m as { jobKind?: unknown }).jobKind === 'session_progress',
+  );
+
+/** The live view of an attach (throws on a refusal or a suspended session). */
+export const liveView = (out: AttachResult): View | ViewV2 => {
+  if (!out.ok || out.kind !== 'live') throw new Error(`attach: ${JSON.stringify(out)}`);
+  return out.view;
+};
+
+/** The view of a v1 session's attach (throws unless live). */
+export const attachView = (out: AttachResult): SessionView => liveView(out) as SessionView;
+
+/**
+ * M3a: a silence over 120 s is an outage (A-2). Moves the clock to `to` with a heartbeat on `streamId` at least every
+ * `step` ms (default 100 s), so a test that jumps in time keeps testing what it tested. Returns the next seq.
+ */
+export const keepAlive = async (
+  h: { clock: Clock; core: SessionCore },
+  streamId: string,
+  seq: number,
+  to: number,
+  auth: { nonce: string; orgId: string } = AUTH,
+  step = 100_000,
+): Promise<number> => {
+  let next = seq;
+  while (h.clock.ms + step < to) {
+    h.clock.ms += step;
+    const out = await h.core.events(auth, { streamId, events: [heartbeat(next, next * 100)] });
+    if (!out.ok) throw new Error(`keepAlive refused: ${out.error}`);
+    next += 1;
+  }
+  h.clock.ms = to;
+  return next;
+};
+
+/**
+ * A timed v2 session on the bare core whose client clock is its own: `items` served at once, then in contact until
+ * `at` (ms from the start), where one last heartbeat is acknowledged with that stamp. So that moment is both the last
+ * contact and the stream's last acknowledged stamp, and an edit stamped `x` was typed `x` ms into the test.
+ */
+export const timedUntil = async (h: CoreHarness, at: number, items: readonly number[]) => {
+  const { view } = await startCoreV2(h);
+  const t0 = h.clock.ms;
+  await serveCore(h, items);
+  const seq = await keepAlive(h, view.streamId, 1, t0 + at);
+  const last = { streamId: view.streamId, events: [heartbeat(seq, at)] };
+  const out = await h.core.events(AUTH, last);
+  if (!out.ok) throw new Error(`last contact refused: ${out.error}`);
+  return { t0, stream: view.streamId, next: seq + 1 };
+};
+
+/** keepAlive through the routes (POST /v1/session/events heartbeats); returns the next seq. */
+export const keepAliveHttp = async (
+  h: Harness,
+  token: string,
+  streamId: string,
+  seq: number,
+  to: number,
+  step = 100_000,
+): Promise<number> => {
+  let next = seq;
+  while (h.clock.ms + step < to) {
+    h.clock.ms += step;
+    const res = await postEvents(h, token, streamId, [heartbeat(next, next * 100)]);
+    if (res.status !== 200) throw new Error(`keepAliveHttp answered ${res.status}`);
+    next += 1;
+  }
+  h.clock.ms = to;
+  return next;
 };
 
 /**
@@ -385,12 +585,12 @@ export const serveHttp = async (
   }
 };
 
-// ---- event builders (seq and t set by the caller) --------------------------------------------------------------
+// ---- event builders (seq and t set by the caller; `n` is the harness's nonce of the position) --------------------------------------------------------------
 
 export const text = (seq: number, item: number, p: number, d: number, i: string, t = seq * 100) =>
-  ({ seq, t, kind: 'answer.text', item, p, d, i }) as ClientEvent;
+  ({ seq, t, kind: 'answer.text', item, p, d, i, n: serveNonce(item) }) satisfies ClientEvent;
 export const choice = (seq: number, item: number, option: string | null, t = seq * 100) =>
-  ({ seq, t, kind: 'answer.choice', item, option }) as ClientEvent;
+  ({ seq, t, kind: 'answer.choice', item, option, n: serveNonce(item) }) satisfies ClientEvent;
 export const heartbeat = (seq: number, t = seq * 100) =>
   ({ seq, t, kind: 'heartbeat' }) as ClientEvent;
 export const paste = (seq: number, item: number | null, len: number, t = seq * 100) =>
@@ -423,7 +623,7 @@ export interface SessionRouteHarness extends Harness {
   /** The api's set-once started_at (as services/api stores it) and the drive row's window. */
   api: FakeApiState;
   packageSha: string;
-  /** OTP login, then POST /v1/session/start with a skipped photo; returns the session token and view. */
+  /** OTP login, then POST /v1/session/start with a skipped photo, then the due alarm; returns the token and view. */
   startSession: (photo?: unknown) => Promise<{ token: string; view: SessionView; res: Response }>;
 }
 
@@ -496,6 +696,10 @@ export const sessionHarness = async (
       json: { rulesAcknowledged: true, photo },
     });
     if (res.status !== 200) throw new Error(`session start ${res.status}`);
+    // The runtime fires the alarm the start armed (its progress mirror, W1-10).
+    for (const session of h.session.sessions.values()) {
+      await fireDue({ clock: h.clock, core: session.core, alarm: session.alarm });
+    }
     const body = (await res.clone().json()) as { sessionToken: string; view: SessionView };
     return { token: body.sessionToken, view: body.view, res };
   };

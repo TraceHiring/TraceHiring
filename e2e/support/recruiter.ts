@@ -36,6 +36,14 @@ export const WRITTEN_ANCHORS = ['queue', 'retry', 'idempotent'] as const;
 /** The editor's default Answer Quality cutoff (spec §6.2, L-15). */
 export const DEFAULT_CUTOFF = 40;
 
+/** What a published test holds: MCQ items first, then written ones. */
+export interface TestShape {
+  mcq: number;
+  written: number;
+  durationMinutes: number;
+}
+const DEFAULT_SHAPE: TestShape = { mcq: 3, written: 1, durationMinutes: 30 };
+
 const org = (ctx: RecruiterCtx, path: string) => `${ctx.api}/v1/orgs/${ctx.orgId}${path}`;
 const authed = (ctx: RecruiterCtx) => ({ Authorization: `Bearer ${ctx.jwt}` });
 
@@ -63,13 +71,14 @@ export const getTestDetail = async (
   );
 
 /**
- * Saves the content into an existing draft (30 minutes, 3 MCQ items, 1 written item with rubric anchors, cutoff 40)
- * and publishes it. Returns the publish answer's status and cutoff.
+ * Saves the content into an existing draft (by default 30 minutes, 3 MCQ items, 1 written item with rubric anchors,
+ * cutoff 40) and publishes it. Returns the publish answer's status and cutoff.
  */
 export const fillAndPublish = async (
   request: APIRequestContext,
   ctx: RecruiterCtx,
   draft: PublishedTest,
+  shape: TestShape = DEFAULT_SHAPE,
 ): Promise<{ status: string; qualityCutoff: number }> => {
   const { testId, versionId, name } = draft;
   const mcq = (n: number) => ({
@@ -78,37 +87,34 @@ export const fillAndPublish = async (
     options: MCQ_OPTIONS.map((text, i) => ({ id: ['a', 'b', 'c'][i], text })),
     correctOptionId: 'a',
   });
+  const written = (n: number) => ({
+    format: 'written',
+    // The first prompt is the one the D1 specs name.
+    prompt: `Synthetic task${n === 1 ? '' : ` ${n}`}: explain how a background job avoids doing work twice.`,
+    rubric: {
+      criteria: [
+        {
+          id: 'c1',
+          label: 'Names the delivery ideas',
+          maxPoints: 10,
+          anchors: [...WRITTEN_ANCHORS],
+          minHits: 2,
+        },
+      ],
+    },
+  });
+  const many = <T>(count: number, item: (n: number) => T) =>
+    Array.from({ length: count }, (_, k) => item(k + 1));
   await jsonOf<unknown>(
     await request.put(org(ctx, `/tests/${testId}`), {
       headers: authed(ctx),
       data: {
         name,
-        durationMinutes: 30,
+        durationMinutes: shape.durationMinutes,
         qualityCutoff: DEFAULT_CUTOFF,
         sections: [
-          { format: 'mcq', name: 'Reasoning', weight: 60, items: [mcq(1), mcq(2), mcq(3)] },
-          {
-            format: 'written',
-            name: 'Writing',
-            weight: 40,
-            items: [
-              {
-                format: 'written',
-                prompt: 'Synthetic task: explain how a background job avoids doing work twice.',
-                rubric: {
-                  criteria: [
-                    {
-                      id: 'c1',
-                      label: 'Names the delivery ideas',
-                      maxPoints: 10,
-                      anchors: [...WRITTEN_ANCHORS],
-                      minHits: 2,
-                    },
-                  ],
-                },
-              },
-            ],
-          },
+          { format: 'mcq', name: 'Reasoning', weight: 60, items: many(shape.mcq, mcq) },
+          { format: 'written', name: 'Writing', weight: 40, items: many(shape.written, written) },
         ],
       },
     }),
@@ -125,22 +131,23 @@ export const fillAndPublish = async (
   );
 };
 
-/** Creates a 30-minute test with 3 MCQ items and 1 written item, and publishes it. */
+/** Creates a test (by default 30 minutes, 3 MCQ items and 1 written item) and publishes it. */
 export const createPublishedTest = async (
   request: APIRequestContext,
   ctx: RecruiterCtx,
   name: string,
+  shape: TestShape = DEFAULT_SHAPE,
 ): Promise<PublishedTest> => {
   const created = await jsonOf<{ test: { id: string }; version: { id: string } }>(
     await request.post(org(ctx, '/tests'), {
       headers: authed(ctx),
-      data: { name, durationMinutes: 30 },
+      data: { name, durationMinutes: shape.durationMinutes },
     }),
     201,
     'creating the test',
   );
   const draft = { testId: created.test.id, versionId: created.version.id, name };
-  await fillAndPublish(request, ctx, draft);
+  await fillAndPublish(request, ctx, draft, shape);
   return draft;
 };
 

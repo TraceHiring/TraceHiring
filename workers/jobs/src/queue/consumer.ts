@@ -3,30 +3,85 @@
 // mirror -> quality -> integrity, and settles the message:
 //   - invalid message: ack and log (constant event, no payload); retrying could never fix it;
 //   - v1 or v2 (spec m1 R5-8): both parse; a v2 message that breaks a cross-field invariant (checkMirrorV2) runs no
-//     stage and is retried, so it reaches the DLQ after 5 tries, logged and reported by its code only;
+//     stage and is retried, so it reaches the DLQ, logged and reported by its code only;
+//   - `session_progress` (M3a §3.7): the progress stage alone, never mirror, quality or integrity; a failure is
+//     retried. One whose shape is wrong is retried too, never acked as invalid: it may be all that says a session was
+//     suspended, so it must reach the DLQ;
 //   - mirror fails: nothing else runs, retry();
 //   - quality fails: integrity still runs (it finds no quality card), then retry();
 //   - integrity fails: retry();
 //   - all succeed: ack().
-// Each stage is idempotent under its own key, so a retry re-runs only what is missing. After the
-// queue's max_retries (5) the message goes to the DLQ. Stage errors are logged by stage name and ids
+// Each stage is idempotent under its own key, so a retry re-runs only what is missing. Every retry waits
+// min(30 * 2^a, 600) s, a = attempts - 1 (M3a A-24, lead ruling W1-3: an outage nobody recognised must not spend the
+// retries in seconds); after the queue's max_retries (15, 6,930 s in all) the message goes to the DLQ. A stage
+// failure is classed `db_unavailable` (the pipeline's wrapper names a lost connection that way) or `stage_failed`,
+// and the class is logged. Stage errors are logged by stage name and ids
 // only and reported through reportError (serialised and redacted); a message body never reaches a log.
 import {
   MirrorInvariantError,
-  SessionMirrorMessage,
+  MirrorQueueMessage,
   checkMirrorV2,
+  type SessionMirrorMessage,
   type SessionMirrorMessageV2,
+  type SessionProgressMessage,
 } from '@trace/shared/contracts/candidate';
 import { reportError, type ErrorReporter, type Logger } from '@trace/shared/log';
 
-export type StageName = 'mirror' | 'quality' | 'integrity';
+export type StageName = 'mirror' | 'quality' | 'integrity' | 'progress';
 
-/** The three stages, injected. Stream R2 implements them; each opens its own transaction. */
+/** The stages, injected; each opens its own transaction. A message reaches either the first three or `progress`. */
 export interface Stages {
   mirror(message: SessionMirrorMessage): Promise<void>;
   quality(message: SessionMirrorMessage): Promise<void>;
   integrity(message: SessionMirrorMessage): Promise<void>;
+  progress(message: SessionProgressMessage): Promise<void>;
 }
+
+/**
+ * The constant error of a stage whose database connection or transaction failed (M3a A-24, DC-M3a-5); the pipeline
+ * (mirror/pipeline.ts) classifies driver errors into it before a stage turns them into its own constant code.
+ */
+export const DB_UNAVAILABLE = 'db_unavailable';
+
+/** What `attempt` learned of a failed stage: an outage of the database, or any other failure. */
+export type StageErrorClass = 'db_unavailable' | 'stage_failed';
+
+const errorClassOf = (err: unknown): StageErrorClass =>
+  err instanceof Error && err.message === DB_UNAVAILABLE ? 'db_unavailable' : 'stage_failed';
+
+/** The shape of a constant code a stage throws: its name, then lower-case words. No other text has it. */
+export const STAGE_CODE = /^(?:mirror|progress|quality|integrity|sweep)_[a-z0-9_]{2,60}$/;
+/** The constant codes the stage database throws (queue/stage-db.ts, queue/handlers.ts). */
+const DB_CODES: ReadonlySet<string> = new Set([
+  DB_UNAVAILABLE,
+  'stage_db_unavailable',
+  'binding_unavailable',
+  'bad_org',
+]);
+
+/** What the log may say of a stage error: its constant code, or `unknown`, never any other text (M3a W1-14). */
+const failureOf = (err: unknown): string =>
+  err instanceof Error && (DB_CODES.has(err.message) || STAGE_CODE.test(err.message))
+    ? err.message
+    : 'unknown';
+
+/** Retry delay cap and first delay (A-24). */
+const FIRST_DELAY_SECONDS = 30;
+const MAX_DELAY_SECONDS = 600;
+
+/**
+ * The delay of a retry: min(30 * 2^(attempts - 1), 600) s. `Message.attempts` counts from 1; anything else (never
+ * expected) is treated as the first attempt.
+ */
+export const retryDelaySeconds = (attempts: number): number => {
+  const a = Number.isInteger(attempts) && attempts >= 1 ? attempts - 1 : 0;
+  // 2^5 * 30 = 960 > 600: no exponent past 5 is needed, so the arithmetic never overflows.
+  return Math.min(FIRST_DELAY_SECONDS * 2 ** Math.min(a, 5), MAX_DELAY_SECONDS);
+};
+
+const retryWithDelay = (raw: Message<unknown>): void => {
+  raw.retry({ delaySeconds: retryDelaySeconds(raw.attempts) });
+};
 
 /** The constant message of the placeholder stages. */
 export const NOT_IMPLEMENTED = 'stage_not_implemented';
@@ -41,6 +96,7 @@ export const notImplementedStages: Stages = {
   mirror: notImplemented,
   quality: notImplemented,
   integrity: notImplemented,
+  progress: notImplemented,
 };
 
 export interface ConsumerDeps {
@@ -52,20 +108,23 @@ export interface ConsumerDeps {
   release?: string | undefined;
 }
 
-/** Runs one stage and returns whether it succeeded. Never throws. */
+/** Runs one stage: null when it succeeded, else the class of its failure. Never throws. */
 const attempt = async (
   stage: StageName,
-  message: SessionMirrorMessage,
+  message: MirrorQueueMessage,
   deps: ConsumerDeps,
-): Promise<boolean> => {
+  run: () => Promise<void>,
+): Promise<StageErrorClass | null> => {
   try {
-    await deps.stages[stage](message);
-    return true;
+    await run();
+    return null;
   } catch (err) {
-    // Ids only: never the message text, the message body or anything else of the payload.
+    const errorClass = errorClassOf(err);
+    // Ids, the class and a known constant code only: never another message text, the message body or anything else of
+    // the payload. The key is `failure`: the logger redacts keys that contain `reason` or `code`.
     deps.log.error(
       'queue.stage_failed',
-      { stage, sessionId: message.sessionId },
+      { stage, sessionId: message.sessionId, errorClass, failure: failureOf(err) },
       { err, orgId: message.orgId },
     );
     if (deps.reporter !== undefined) {
@@ -75,7 +134,7 @@ const attempt = async (
         deps.release === undefined ? undefined : { release: deps.release },
       );
     }
-    return false;
+    return errorClass;
   }
 };
 
@@ -101,6 +160,24 @@ const invariantsHold = (message: SessionMirrorMessageV2, deps: ConsumerDeps): bo
   }
 };
 
+/** Is this body a progress message, whatever the rest of its shape? */
+const claimsProgress = (body: unknown): boolean =>
+  typeof body === 'object' &&
+  body !== null &&
+  (body as { jobKind?: unknown }).jobKind === 'session_progress';
+
+/** Logs and reports a progress message that does not parse, by a constant only. Never throws. */
+const progressInvalid = (deps: ConsumerDeps): void => {
+  deps.log.error('queue.progress_invalid');
+  if (deps.reporter !== undefined) {
+    reportError(
+      deps.reporter,
+      new Error('progress message invalid'),
+      deps.release === undefined ? undefined : { release: deps.release },
+    );
+  }
+};
+
 /** Sessions handled side by side in one batch. Each runs one stage at a time, which holds one DB socket and reads
  * R2 one object at a time, so three sessions hold at most six DB and R2 connections (an error report's fetch may
  * queue behind them; review of 48f6e8d, M1; D1R-SEC-1). */
@@ -119,20 +196,37 @@ const oneAtATime = (): (<T>(fn: () => Promise<T>) => Promise<T>) => {
   };
 };
 
+const retryQuietly = (raw: Message<unknown>): void => {
+  try {
+    retryWithDelay(raw);
+  } catch {
+    // Nothing more to do: the platform redelivers an unsettled message.
+  }
+};
+
 const settle = async (
   raw: Message<unknown>,
-  message: SessionMirrorMessage,
+  message: MirrorQueueMessage,
   deps: ConsumerDeps,
   integritySlot: <T>(fn: () => Promise<T>) => Promise<T>,
 ): Promise<void> => {
-  if (!(await attempt('mirror', message, deps))) {
-    raw.retry();
+  const { stages } = deps;
+  if (message.jobKind === 'session_progress') {
+    const failed = await attempt('progress', message, deps, async () => stages.progress(message));
+    if (failed === null) raw.ack();
+    else retryWithDelay(raw);
     return;
   }
-  const qualityOk = await attempt('quality', message, deps);
-  const integrityOk = await integritySlot(() => attempt('integrity', message, deps));
-  if (qualityOk && integrityOk) raw.ack();
-  else raw.retry();
+  if ((await attempt('mirror', message, deps, async () => stages.mirror(message))) !== null) {
+    retryWithDelay(raw);
+    return;
+  }
+  const quality = await attempt('quality', message, deps, async () => stages.quality(message));
+  const integrity = await integritySlot(() =>
+    attempt('integrity', message, deps, async () => stages.integrity(message)),
+  );
+  if (quality === null && integrity === null) raw.ack();
+  else retryWithDelay(raw);
 };
 
 /**
@@ -147,23 +241,28 @@ export const processBatch = async (
   batch: MessageBatch<unknown>,
   deps: ConsumerDeps,
 ): Promise<void> => {
-  const lanes = new Map<string, { raw: Message<unknown>; message: SessionMirrorMessage }[]>();
+  const lanes = new Map<string, { raw: Message<unknown>; message: MirrorQueueMessage }[]>();
   for (const raw of batch.messages) {
-    const parsed = SessionMirrorMessage.safeParse(raw.body);
+    const parsed = MirrorQueueMessage.safeParse(raw.body);
+    if (!parsed.success && claimsProgress(raw.body)) {
+      progressInvalid(deps);
+      retryQuietly(raw);
+      continue;
+    }
     if (!parsed.success) {
       // A malformed message can never become valid: ack so it is not retried forever, and log nothing of it.
       deps.log.warn('queue.message_invalid');
       raw.ack();
       continue;
     }
-    if (parsed.data.v === 2 && !invariantsHold(parsed.data, deps)) {
+    if (
+      parsed.data.jobKind === 'session_mirror' &&
+      parsed.data.v === 2 &&
+      !invariantsHold(parsed.data, deps)
+    ) {
       // Spec m1 R5-8, R5-42: a v2 message that parses but breaks a cross-field invariant is retried, then reaches
       // the DLQ after max_retries, with an error report; the session stays in the DO and R2 for repair.
-      try {
-        raw.retry();
-      } catch {
-        // Nothing more to do: the platform redelivers an unsettled message.
-      }
+      retryQuietly(raw);
       continue;
     }
     const lane = lanes.get(parsed.data.sessionId) ?? [];
@@ -181,11 +280,7 @@ export const processBatch = async (
           // A throw from ack/retry or the reporter must not reject the batch while other sessions are mid-stage
           // (review of 48f6e8d, M3): retry this message; every stage is idempotent under its own key.
           deps.log.error('queue.settle_failed', { sessionId: message.sessionId }, { err });
-          try {
-            raw.retry();
-          } catch {
-            // Nothing more to do: the platform redelivers an unsettled message.
-          }
+          retryQuietly(raw);
         }
       }
     }

@@ -44,6 +44,14 @@ import {
   seatSetupSql,
   seatVerdict,
   seatsSql,
+  M3A_SCENARIOS,
+  consentHoldSql,
+  consentInsertSql,
+  consentReadySql,
+  consentSetupSql,
+  consentStateSql,
+  consentVerdict,
+  consentsWaitingSql,
   upFrontVerdict,
   verdict,
   waitingSql,
@@ -464,5 +472,75 @@ describe('test-concurrency-local: opposite reschedules at once (M2 R2-22)', () =
     expect(swapVerdict({ ...ok, state: `1|1|0|1|${2 * n}` })).toMatch(/not where 5 swaps leave/);
     expect(swapVerdict({ ...ok, state: `2|0|1|1|${2 * n}` })).toMatch(/hold 2 and 0 seats/);
     expect(swapVerdict({ ...ok, state: '1|1|1|1|2' })).toMatch(/2 reschedule events/);
+  });
+});
+
+// A double click on "I agree": the first insert holds the invitation's row lock and waits on a third session (its foreign
+// key check needs the version row), the second waits on the first, then the third lets go. With FOR SHARE in
+// consents_guard both hold the invitation and the minting trigger of the first deadlocks with the second.
+describe('test-concurrency-local: two consents at once (M3a A-18, DB-10)', () => {
+  const ids = () => ({
+    orgId: randomUUID(),
+    invitationId: randomUUID(),
+    candidateId: randomUUID(),
+    versionId: randomUUID(),
+    rulesetId: randomUUID(),
+    noticeId: randomUUID(),
+  });
+
+  it('runs after the M2 scenarios', () => {
+    expect(M3A_SCENARIOS.map((s) => s.name)).toEqual(['two consents at once']);
+  });
+
+  it('sets up one invitation of the seat drive, past the one-time code with an adult answer', () => {
+    const setup = consentSetupSql({ owner: randomUUID(), suffix: '0a1b2c3d' });
+    expect(setup.match(/insert into public\.invitations/g)).toHaveLength(1);
+    for (const k of ['ORG', 'INV', 'CAND', 'VER', 'RS', 'NV'])
+      expect(setup).toContain(`'${k} ' ||`);
+    expect(() => consentSetupSql({ owner: 'x', suffix: '0a1b2c3d' })).toThrow();
+    const a = ids();
+    const ready = consentReadySql(a);
+    expect(ready).toContain('set local role trace_api;');
+    expect(ready).toContain("set status = 'otp_verified', adult_self_declared = true");
+    expect(() => consentReadySql({ ...a, orgId: 'x' })).toThrow();
+  });
+
+  it('consents as trace_candidate under a lobby token, as the gateway does, then commits', () => {
+    const a = ids();
+    const sql = consentInsertSql({ ...a, marker: 'A_DONE' });
+    expect(sql).toContain('begin isolation level read committed;');
+    expect(sql).toContain('set local role trace_candidate;');
+    expect(sql).toContain(
+      `'{"sub": "${a.candidateId}", "org_id": "${a.orgId}", "invitation_id": "${a.invitationId}", "candidate_id": "${a.candidateId}", "typ": "lobby"}'`,
+    );
+    expect(sql).toContain('on conflict (org_id, invitation_id, event) do nothing;');
+    expect(sql.indexOf('commit;')).toBeLessThan(sql.indexOf('\\echo A_DONE'));
+    for (const k of Object.keys(a))
+      expect(() => consentInsertSql({ ...a, [k]: "x'", marker: 'A_DONE' })).toThrow();
+    expect(() => consentInsertSql({ ...a, marker: 'a;b' })).toThrow();
+  });
+
+  it('holds the version row the first insert needs, and counts only consents blocked on a lock', () => {
+    const a = ids();
+    const hold = consentHoldSql({ versionId: a.versionId, marker: 'C_HELD' });
+    expect(hold).toMatch(/from public\.test_versions where id = '[0-9a-f-]{36}' for update;/);
+    expect(hold).not.toMatch(/^commit;$/m);
+    expect(() => consentHoldSql({ versionId: 'x', marker: 'C_HELD' })).toThrow();
+    expect(consentsWaitingSql(a.invitationId)).toContain("wait_event_type = 'Lock'");
+    expect(consentsWaitingSql(a.invitationId)).toContain(
+      `query like 'insert into public.consents %${a.invitationId}%'`,
+    );
+    expect(() => consentsWaitingSql('x')).toThrow();
+    expect(() => consentStateSql('x')).toThrow();
+  });
+
+  it('passes only when the second waited, neither failed, and one consent, session id and audit row exist', () => {
+    const ok = { waited: true, deadlocks: 0, errored: false, state: '1|1|1' };
+    expect(consentVerdict(ok)).toBeNull();
+    expect(consentVerdict({ ...ok, waited: false })).toMatch(/did not wait/);
+    expect(consentVerdict({ ...ok, deadlocks: 1, errored: true })).toMatch(/deadlock/);
+    expect(consentVerdict({ ...ok, errored: true })).toMatch(/a consent failed/);
+    for (const state of ['0|0|0', '2|1|1', '1|0|1', '1|1|2', ''])
+      expect(consentVerdict({ ...ok, state })).toMatch(/not one of each/);
   });
 });

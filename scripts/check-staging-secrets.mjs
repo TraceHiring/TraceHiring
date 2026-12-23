@@ -17,8 +17,8 @@ import { isEntryPoint } from './lib/cli.mjs';
  * Secret names each staging Worker may hold (m0 §7.2 step 6; d1 §7.1). Changing it is a spec change.
  * The Supabase URL and publishable key, SENTRY_DSN_WORKERS and VITE_SENTRY_DSN are public vars (L-10).
  * On staging the database logins live in Hyperdrive configs reached through Hyperdrive bindings (ADR-031
- * amendment 1, d1 revision 4o), so API_DB_URL and the three JOBS_*_DB_URL secrets are retired there; a leftover
- * one is a stale credential and fails this check (scripts/ops/staging-worker-secrets.mjs deletes them).
+ * amendment 1, d1 revision 4o), so no *_DB_URL secret (M3a's API_CANDIDATE_DB_URL and API_LINK_DB_URL included)
+ * may exist there; a leftover one is a stale credential and fails this check (scripts/ops/staging-worker-secrets.mjs deletes them).
  * M1 R5-12 (specs/m1-test-authoring.md; d1 revision 4q) widens it for member provisioning (M1-20): the invite pepper
  * on api (issues invites) and jobs (provisions members), and the Supabase secret key on jobs only (the admin API
  * "create user" call, DC-M1-5). M2 R5-27 (specs/m2-scheduling-invites.md; d1 revision 4r) widens it for SES and

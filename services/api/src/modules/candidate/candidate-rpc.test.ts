@@ -11,11 +11,9 @@ import {
   CandidateRpc,
   depsFromEnv,
   runCandidateMethod,
-  type CandidateMethod,
+  type ServiceMethod,
 } from './candidate-rpc.js';
 import {
-  NOTICE,
-  NOTICE_TEXT,
   ORG,
   ORG_B,
   TV,
@@ -53,7 +51,7 @@ const setup = async (opts: { keys?: TestKeys; now?: number } = {}) => {
   const svc = createCandidateService(deps);
   const lines: string[] = [];
   const log = createLogger({ service: 'api', version: 'dev', sink: (l) => lines.push(l) });
-  const run = <M extends CandidateMethod>(method: M, input: unknown) =>
+  const run = <M extends ServiceMethod>(method: M, input: unknown) =>
     runCandidateMethod(method, input, () => ({ deps, close: async () => {} }), log);
   return { fake, keys, ns, outbox, svc, deps, run, lines };
 };
@@ -76,16 +74,13 @@ const toLobby = async (ctx: Ctx, patch = {}) => {
   return { inv, token: minted.lobbyToken, next: minted.next };
 };
 
+/**
+ * Walks it through the lobby steps: since M3a the age answer and the consent run on the candidate gateway (its own
+ * tests, modules/candidate-gateway); the fake database applies their committed effect (session id minted at consent).
+ */
 const toConsented = async (ctx: Ctx, patch = {}) => {
   const lobby = await toLobby(ctx, patch);
-  await ctx.svc.ageDeclare({ lobbyToken: lobby.token, adult: true });
-  const notice = await ctx.svc.noticeGet({ lobbyToken: lobby.token });
-  await ctx.svc.consentRecord({
-    lobbyToken: lobby.token,
-    noticeVersionId: notice.noticeVersionId,
-    renderedSha256: notice.renderedSha256,
-    accepted: true,
-  });
+  ctx.fake.lobbyAsGateway(lobby.inv.id);
   return lobby;
 };
 
@@ -326,20 +321,10 @@ describe('lobbyMint', () => {
   });
 });
 
-describe('every method after lobbyMint re-verifies the lobby token (AT-D33)', () => {
+// The gateway's three lobby steps re-verify too: modules/candidate-gateway/lobby.test.ts.
+describe('every trace_api method after lobbyMint re-verifies the lobby token (AT-D33)', () => {
   const lobbyMethods = (token: string) =>
     [
-      ['ageDeclare', { lobbyToken: token, adult: true }],
-      ['noticeGet', { lobbyToken: token }],
-      [
-        'consentRecord',
-        {
-          lobbyToken: token,
-          noticeVersionId: NOTICE,
-          renderedSha256: 'a'.repeat(64),
-          accepted: true,
-        },
-      ],
       ['photoPermit', { lobbyToken: token }],
       [
         'sessionGrant',
@@ -401,65 +386,44 @@ describe('every method after lobbyMint re-verifies the lobby token (AT-D33)', ()
       iat: Math.floor(NOW / 1000),
       exp: Math.floor(NOW / 1000) + 600,
     });
-    expect(await code(ctx.run('noticeGet', { lobbyToken: other }))).toBe('token_invalid');
+    expect(await code(ctx.run('photoPermit', { lobbyToken: other }))).toBe('token_invalid');
+    expect(await code(grant(ctx, other))).toBe('token_invalid');
   });
 
   it('discards nothing silently: an identity key in the input is a bad_request', async () => {
     const ctx = await setup();
     const { inv, token } = await toLobby(ctx);
-    expect(await code(ctx.run('noticeGet', { lobbyToken: token, invitationId: inv.id }))).toBe(
+    expect(await code(ctx.run('photoPermit', { lobbyToken: token, invitationId: inv.id }))).toBe(
       'bad_request',
     );
   });
 });
 
+// The age, notice and consent steps themselves (their order, the set-once answer and the under-18 block) are the
+// gateway's: modules/candidate-gateway/{age,lobby}.test.ts (AT-M3a-17). Here: the trace_api steps after them.
 describe('server step order (AT-D34) and under-18 (AT-D12)', () => {
-  it('refuses the notice, consent, photo and grant before the age step', async () => {
+  it('refuses the photo and the grant before the age step', async () => {
     const ctx = await setup();
     const { token } = await toLobby(ctx);
-    expect(await code(ctx.svc.noticeGet({ lobbyToken: token }))).toBe('step_required');
-    expect(
-      await code(
-        ctx.svc.consentRecord({
-          lobbyToken: token,
-          noticeVersionId: NOTICE,
-          renderedSha256: 'a'.repeat(64),
-          accepted: true,
-        }),
-      ),
-    ).toBe('step_required');
     expect(await code(ctx.svc.photoPermit({ lobbyToken: token }))).toBe('step_required');
     expect(await code(grant(ctx, token))).toBe('step_required');
     expect(ctx.fake.consents.size).toBe(0);
   });
 
-  it('a self-declared minor is blocked, nothing else is created, and an adult answer cannot undo it', async () => {
+  it('a self-declared minor is refused every later step; nothing else is created', async () => {
     const ctx = await setup();
     const { inv, token } = await toLobby(ctx);
-    expect(await ctx.run('ageDeclare', { lobbyToken: token, adult: false })).toEqual({
-      blocked: true,
-    });
+    ctx.fake.lobbyAsGateway(inv.id, false);
     expect(ctx.fake.invitations.get(inv.id)).toMatchObject({
       status: 'blocked_age',
       adultSelfDeclared: false,
     });
-    expect(await ctx.run('ageDeclare', { lobbyToken: token, adult: true })).toEqual({
-      blocked: true,
-    });
-    expect(ctx.fake.invitations.get(inv.id)?.status).toBe('blocked_age');
-    for (const p of [
-      ctx.svc.noticeGet({ lobbyToken: token }),
-      ctx.svc.consentRecord({
-        lobbyToken: token,
-        noticeVersionId: NOTICE,
-        renderedSha256: 'a'.repeat(64),
-        accepted: true,
-      }),
-      ctx.svc.photoPermit({ lobbyToken: token }),
-      grant(ctx, token),
-    ]) {
+    for (const p of [ctx.svc.photoPermit({ lobbyToken: token }), grant(ctx, token)]) {
       expect(await code(p)).toBe('not_eligible');
     }
+    expect(await code(ctx.svc.lobbyMint({ invitationId: inv.id, orgId: ORG, nonce: NONCE }))).toBe(
+      'not_eligible',
+    );
     expect(ctx.fake.consents.size).toBe(0);
     expect(ctx.fake.invitations.get(inv.id)?.sessionId).toBeNull();
   });
@@ -481,43 +445,15 @@ describe('server step order (AT-D34) and under-18 (AT-D12)', () => {
       ),
     ).toBe('not_eligible');
   });
-
-  it('an adult answer is set once: a changed answer is refused', async () => {
-    const ctx = await setup();
-    const { token } = await toLobby(ctx);
-    expect(await ctx.svc.ageDeclare({ lobbyToken: token, adult: true })).toEqual({
-      blocked: false,
-    });
-    expect(await ctx.svc.ageDeclare({ lobbyToken: token, adult: true })).toEqual({
-      blocked: false,
-    });
-    expect(await code(ctx.svc.ageDeclare({ lobbyToken: token, adult: false }))).toBe(
-      'step_required',
-    );
-  });
 });
 
-describe('notice and consent (AT-D33: the consent row exists before photoPermit succeeds)', () => {
-  it('renders the pinned notice and stores its hash with the consent, then mints the session id', async () => {
+describe('the consent row exists before photoPermit succeeds (AT-D33)', () => {
+  it('an adult without a consent is step_required; after the consent the photo key names the session', async () => {
     const ctx = await setup();
     const { inv, token } = await toLobby(ctx);
-    await ctx.svc.ageDeclare({ lobbyToken: token, adult: true });
+    inv.adultSelfDeclared = true;
     expect(await code(ctx.svc.photoPermit({ lobbyToken: token }))).toBe('step_required');
-    const notice = await ctx.run('noticeGet', { lobbyToken: token });
-    expect(notice).toEqual({
-      noticeVersionId: NOTICE,
-      language: 'en',
-      bodyText: NOTICE_TEXT,
-      renderedSha256: await sha256Hex(NOTICE_TEXT),
-    });
-    expect(
-      await ctx.run('consentRecord', {
-        lobbyToken: token,
-        noticeVersionId: NOTICE,
-        renderedSha256: notice.renderedSha256,
-        accepted: true,
-      }),
-    ).toEqual({ ok: true });
+    ctx.fake.lobbyAsGateway(inv.id);
     const sessionId = ctx.fake.invitations.get(inv.id)?.sessionId;
     expect(sessionId).toMatch(/^[0-9a-f-]{36}$/);
     expect(await ctx.run('photoPermit', { lobbyToken: token })).toEqual({
@@ -525,38 +461,6 @@ describe('notice and consent (AT-D33: the consent row exists before photoPermit 
       sessionId,
       locked: false,
     });
-  });
-
-  it('a replayed consent is a no-op and keeps the same session id', async () => {
-    const ctx = await setup();
-    const { inv, token } = await toConsented(ctx);
-    const first = ctx.fake.invitations.get(inv.id)?.sessionId;
-    const notice = await ctx.svc.noticeGet({ lobbyToken: token });
-    await ctx.svc.consentRecord({
-      lobbyToken: token,
-      noticeVersionId: notice.noticeVersionId,
-      renderedSha256: notice.renderedSha256,
-      accepted: true,
-    });
-    expect(ctx.fake.consents.size).toBe(1);
-    expect(ctx.fake.invitations.get(inv.id)?.sessionId).toBe(first);
-  });
-
-  it('refuses a consent for another notice text or version', async () => {
-    const ctx = await setup();
-    const { token } = await toLobby(ctx);
-    await ctx.svc.ageDeclare({ lobbyToken: token, adult: true });
-    expect(
-      await code(
-        ctx.svc.consentRecord({
-          lobbyToken: token,
-          noticeVersionId: NOTICE,
-          renderedSha256: 'a'.repeat(64),
-          accepted: true,
-        }),
-      ),
-    ).toBe('bad_request');
-    expect(ctx.fake.consents.size).toBe(0);
   });
 });
 

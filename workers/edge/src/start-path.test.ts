@@ -22,7 +22,7 @@ import {
   type DriveHarness,
   type SessionRouteHarness,
 } from './session.test-helpers.js';
-import { INVITATION } from './token.test-helpers.js';
+import { INVITATION, SESSION } from './token.test-helpers.js';
 
 const MIN = 60_000;
 const startBody = { rulesAcknowledged: true, photo: { skippedReason: 'declined' } };
@@ -380,7 +380,7 @@ describe('a live DO session counts as started (R5-66 c) and a submitted row gets
     h.clock.ms += 10 * MIN;
     const res = await start(h, await h.login());
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ state: 'submitted', receipt });
+    expect(await res.json()).toEqual({ state: 'submitted', sessionId: SESSION, receipt });
   });
 });
 

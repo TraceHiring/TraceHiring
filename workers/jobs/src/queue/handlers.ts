@@ -7,7 +7,7 @@
 // retried by the next cron tick), never a `!`. The consumer needs neither today: its stages are
 // injected and stream R2 brings their own bindings.
 import { resolveVersion } from '@trace/shared';
-import { createLogger, type ErrorReporter, type Logger } from '@trace/shared/log';
+import { createLogger, reportError, type ErrorReporter, type Logger } from '@trace/shared/log';
 import { processBatch, type Stages } from './consumer.js';
 import { queueSender, r2TextReader, runSweep, type PendingStage } from './sweep.js';
 
@@ -26,6 +26,8 @@ export interface QueueHandlerDeps {
   stages: Stages | ((env: Env) => Stages);
   /** The database part of the sweep: private.sweep_pending(limit), with the invocation's env. */
   pendingStages(limit: number, env: Env): Promise<readonly PendingStage[]>;
+  /** The sweep's marks: private.sweep_mark for the rows it settled (M3a W1-14), with the invocation's env. */
+  markSwept(rows: readonly PendingStage[], env: Env): Promise<void>;
   /**
    * The stranded drafting-job sweep (R5-64 m), run on every tick beside the mirror sweep and independent of its
    * bindings. Absent: not run.
@@ -76,11 +78,13 @@ export const createQueueHandlers = (deps: QueueHandlerDeps): QueueHandlers => ({
       const queue = env.MIRROR_QUEUE;
       const evidence = env.EVIDENCE;
       if (queue === undefined || evidence === undefined) throw new Error(BINDING_UNAVAILABLE);
-      const { log } = loggerFor(env, deps.sink);
+      const { log, release } = loggerFor(env, deps.sink);
       await runSweep({
         pendingStages: (limit) => deps.pendingStages(limit, env),
         readMirror: r2TextReader(evidence),
         send: queueSender(queue),
+        mark: (rows) => deps.markSwept(rows, env),
+        report: (error) => reportError(deps.reporter, error, { release }),
         log,
       });
     };

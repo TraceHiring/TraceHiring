@@ -13,7 +13,14 @@ import {
   startInput,
   type SessionRouteHarness,
 } from './session.test-helpers.js';
-import { CANDIDATE, INVITATION, OTHER_INVITATION, ORG, signToken } from './token.test-helpers.js';
+import {
+  CANDIDATE,
+  INVITATION,
+  OTHER_INVITATION,
+  ORG,
+  SESSION,
+  signToken,
+} from './token.test-helpers.js';
 
 const SESSION_B = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const NONCE_B = 'session-nonce-bbbb-abcdef';
@@ -34,7 +41,7 @@ const withSessionB = async (h: SessionRouteHarness) => {
   if (!started.ok || started.kind !== 'live') throw new Error('B did not start');
   // The fakes number stream ids per object; one attach gives B a stream id that A's object never issued.
   const attached = await b.core.attach({ nonce: NONCE_B, orgId: ORG });
-  if (!attached.ok) throw new Error('B did not attach');
+  if (!attached.ok || attached.kind !== 'live') throw new Error('B did not attach');
   h.session.sessions.set(OTHER_INVITATION, b);
   const snapshot = () => JSON.stringify([...b.kv.map.entries()]);
   return { b, streamB: attached.view.streamId, snapshot };
@@ -152,7 +159,12 @@ describe("AT-D11 (c): token A never reaches B's session or receipt", () => {
         invitationId: OTHER_INVITATION,
       },
     });
-    expect(await again.json()).toEqual({ state: 'submitted', receipt: receiptA });
+    // A's own session id, not B's (FX-6).
+    expect(await again.json()).toEqual({
+      state: 'submitted',
+      sessionId: SESSION,
+      receipt: receiptA,
+    });
     expect(new Set(h.session.names)).toEqual(new Set([INVITATION]));
   });
 

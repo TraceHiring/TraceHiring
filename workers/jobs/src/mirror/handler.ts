@@ -3,7 +3,8 @@
 // facts only and knows no score or band.
 //
 // Order: message checks -> lock the invitation -> `session_mirror` key present: done (duplicate; spec F5, before any
-// R2 read, so a redelivery after success never depends on R2) -> invitation revoked/expired/blocked_age:
+// R2 read, so a redelivery after success never depends on R2) -> a stored sessions row the final can never land over
+// (M3a, below) -> invitation revoked/expired/blocked_age:
 // `mirror_dead_invitation` (retried, then the DLQ for an operator look) -> the invitation's session id must be the
 // message's -> the consent row must exist for the message's consentId, invitation and ruleset -> both adult answers
 // (rule 9) -> package v2: the served layout against the pinned version (R5-62 b, below) -> hash-check final.json
@@ -21,6 +22,14 @@
 // and nothing is stored. Two different bodies for one session can therefore never be scored from the first body's
 // mapping (R5-62 b).
 //
+// M3a (spec m3a §3.7; DB-5, DB-6, AT-M3a-11): a progress mirror may have stored the sessions row first, so the row is
+// inserted or moved forward from in_progress by the higher seq (./writes.ts upsertSession), never left as it was. Right
+// after the key check, before any R2 read, a stored row of another session (`mirror_session_mismatch`), a suspended
+// row or an in_progress row at this seq or above (`mirror_session_not_final`), and a pre-M3a message over an
+// in_progress row (`mirror_authority_missing`) are refused (a final row goes on: a replay whose key was lost). The
+// authority block's counters go on the row, its outages into session_disconnects after the row, and each served
+// item carries its nonce hash. A pre-M3a message without the block reads as zero counters (OPEN-M3a-3).
+//
 // The job writes the rows itself rather than through private.mirror_session because the carried C1b binding needs
 // a photo the head check refused to be dropped while the message still names it, and mirror_session refuses a
 // message with neither a photo nor a skip reason (see docs/reviews/D1-r2-writer-report.md).
@@ -30,19 +39,26 @@ import { sessionItemsV2 } from './draws.js';
 import { readFinalAnswers, sha256Hex, verifiedPhoto } from './evidence.js';
 import { MIRROR_LAYOUT_CODES, checkServedLayout } from '../quality/layout.js';
 import {
+  authorityColumns,
   consentExists,
+  insertDisconnects,
   insertKey,
   insertMedia,
   insertReport,
   insertResponses,
+  isFinalState,
   keyExists,
   loadLayout,
   lockInvitation,
+  outagesValid,
+  readSession,
+  samePins,
   submitInvitation,
   upsertItems,
   upsertItemsV2,
   upsertSession,
   type ResponseInsert,
+  type SessionInsert,
 } from './writes.js';
 
 export interface MirrorDeps {
@@ -54,7 +70,8 @@ const fail = (code: string): never => {
   throw new Error(code);
 };
 
-const DEAD = new Set(['revoked', 'expired', 'blocked_age']);
+/** Invitation states no mirror may write a session for (the sessions guard refuses them too). */
+export const DEAD = new Set(['revoked', 'expired', 'blocked_age']);
 
 /** final.json's answers as response rows (hash-checked, served positions only, storable text only). */
 const readAnswers = async (
@@ -122,12 +139,48 @@ const runMirrorUnsafe = async (message: SessionMirrorMessage, deps: MirrorDeps):
   if (message.served.some((s) => !Number.isInteger(s.position) || s.position < 1)) {
     return fail('mirror_bad_message');
   }
+  // A final is never suspended: a suspension time on it would fail the sessions CHECK on every redelivery.
+  if (message.authority !== undefined && message.authority.suspendedAt !== null) {
+    return fail('mirror_bad_message');
+  }
+  // Every outage must hold the session_disconnects CHECKs (writes.ts outagesValid), before anything is read.
+  if (!outagesValid(message.authority?.outages ?? [])) return fail('mirror_bad_message');
   // Package v2 (spec m1 R5-42): every row is built, and every invariant checked, before anything is read or written.
   const rowsV2 = message.v === 2 ? sessionItemsV2(message) : null;
 
   const invitation = await lockInvitation(tx, orgId, message.invitationId);
   if (invitation === null) return fail('mirror_invitation_missing');
   if (await keyExists(tx, orgId, key)) return; // duplicate: the first mirror committed everything
+
+  const row: SessionInsert = {
+    sessionId,
+    testVersionId: message.testVersionId,
+    rulesetVersionId: message.rulesetVersionId,
+    invitationId: message.invitationId,
+    consentId: message.consentId,
+    state: message.state,
+    startedAt: message.startedAt,
+    deadlineAt: message.deadlineAt,
+    submittedAt: message.submittedAt,
+    mirrorSeq: message.mirrorSeq,
+    receiptRef: message.receiptRef,
+    authority: authorityColumns(message.authority, message),
+  };
+  // Fail fast, before any R2 read: a final that can never land over the stored row (another session's row; a
+  // suspended row; an in_progress row this seq cannot move; or a pre-M3a message whose zero counters the guard would
+  // refuse) is a constant code, retried and then dead-lettered. A final row goes on (a replay whose key was lost).
+  const stored = await readSession(tx, orgId, sessionId);
+  if (stored !== null) {
+    if (stored.invitation_id !== message.invitationId || !samePins(stored, row)) {
+      return fail('mirror_session_mismatch');
+    }
+    if (!isFinalState(stored.state)) {
+      if (stored.state !== 'in_progress' || stored.mirror_seq >= message.mirrorSeq) {
+        return fail('mirror_session_not_final');
+      }
+      if (message.authority === undefined) return fail('mirror_authority_missing');
+    }
+  }
   if (DEAD.has(invitation.status)) return fail('mirror_dead_invitation');
   if (invitation.session_id !== sessionId) return fail('mirror_session_mismatch');
   if (
@@ -155,19 +208,9 @@ const runMirrorUnsafe = async (message: SessionMirrorMessage, deps: MirrorDeps):
   const answers = await readAnswers(evidence, message);
   const photo = await verifiedPhoto(evidence, message);
 
-  await upsertSession(tx, orgId, {
-    sessionId,
-    testVersionId: message.testVersionId,
-    rulesetVersionId: message.rulesetVersionId,
-    invitationId: message.invitationId,
-    consentId: message.consentId,
-    state: message.state,
-    startedAt: message.startedAt,
-    deadlineAt: message.deadlineAt,
-    submittedAt: message.submittedAt,
-    mirrorSeq: message.mirrorSeq,
-    receiptRef: message.receiptRef,
-  });
+  await upsertSession(tx, orgId, row);
+  // DB-6: the final carries every outage too (a progress mirror may never have landed); after the row exists.
+  await insertDisconnects(tx, orgId, sessionId, message.authority?.outages ?? []);
   const sessionItem =
     rowsV2 === null
       ? await upsertItems(
@@ -178,6 +221,7 @@ const runMirrorUnsafe = async (message: SessionMirrorMessage, deps: MirrorDeps):
             item_version_id: s.itemVersionId,
             position: s.position,
             served_at: s.servedAt,
+            nonce_sha256: s.nonceSha256 ?? null,
           })),
         )
       : await upsertItemsV2(tx, orgId, sessionId, rowsV2);
@@ -200,6 +244,8 @@ const runMirrorUnsafe = async (message: SessionMirrorMessage, deps: MirrorDeps):
 };
 
 const FALLBACK = 'mirror_failed';
+/** The constant error of the progress stage (./progress.ts) for a driver or database error. */
+export const PROGRESS_FALLBACK = 'progress_failed';
 
 const CONSTANT_CODE = /^[a-z][a-z0-9_]{2,63}$/;
 const SQLSTATE = /^[0-9A-Z]{5}$/;
@@ -209,9 +255,9 @@ const SQLSTATE = /^[0-9A-Z]{5}$/;
  * error, whose fields may quote row values) becomes `FALLBACK`, keeping only a well-formed SQLSTATE in `code` so a
  * caller can still tell a serialization failure (40001) from other failures.
  */
-const constantError = (err: unknown): Error => {
+export const constantError = (err: unknown, fallback: string = FALLBACK): Error => {
   if (err instanceof Error && CONSTANT_CODE.test(err.message)) return err;
-  const out = new Error(FALLBACK);
+  const out = new Error(fallback);
   const code =
     typeof err === 'object' && err !== null ? (err as { code?: unknown }).code : undefined;
   if (typeof code === 'string' && SQLSTATE.test(code)) Object.assign(out, { code });

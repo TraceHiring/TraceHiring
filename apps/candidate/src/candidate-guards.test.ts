@@ -40,6 +40,7 @@ import {
   type Mounted,
 } from './dom.test-helpers';
 import {
+  ackFields,
   json,
   LINK_TOKEN,
   LOBBY_TOKEN,
@@ -62,6 +63,9 @@ const sources = Object.entries(all).filter(([file]) => !/\.test(?:-helpers)?\.ts
 
 /** The one module that may touch the camera (§4.7 item 1). */
 const CAMERA_MODULE = './photo/camera.ts';
+
+/** The one module that may touch IndexedDB (M3a A-12, W2-2). */
+const BUFFER_STORE = './buffer/store.ts';
 
 /** Camera access names: allowed only in CAMERA_MODULE. */
 const CAMERA_ACCESS = /getUserMedia|mediaDevices/;
@@ -91,9 +95,12 @@ const FETCH = /\bfetch\s*\(|XMLHttpRequest|sendBeacon|new\s+WebSocket|EventSourc
 const specifiers = (text: string): string[] =>
   [...text.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*['"]([^'"]+)['"]/g)].map((m) => m[1] ?? '');
 
-/** Packages the app may import: React, the logger, the candidate contracts (types only) and the token stylesheet. */
+/**
+ * Packages the app may import: React, the logger, the candidate contracts (types only), the connectivity policy (plain
+ * constants without zod, so the 120 s pause has one source; M3a W2-3) and the token stylesheet.
+ */
 const ALLOWED_PACKAGE =
-  /^(?:react|react-dom|react-dom\/client|react\/jsx-runtime|@trace\/shared\/log|@trace\/shared\/contracts\/candidate|@trace\/ui\/tokens\.css)$/;
+  /^(?:react|react-dom|react-dom\/client|react\/jsx-runtime|@trace\/shared\/log|@trace\/shared\/contracts\/candidate|@trace\/shared\/connectivity-policy|@trace\/ui\/tokens\.css)$/;
 
 /** A relative specifier from `file` (like './photo/x.ts') that stays inside src/. */
 const insideSrc = (file: string, spec: string): boolean => {
@@ -168,8 +175,13 @@ describe('candidate sources', () => {
     expect(ITEM_IMAGE_MAX_BYTES).toBe(1_048_576);
   });
 
-  it('never write an image or an answer to local storage, IndexedDB or the cache API', () => {
-    expect(where(/localStorage|indexedDB|caches\s*\./)).toEqual([]);
+  // M3a W2-2 (A-12, Q40): unacknowledged events are kept on the device, encrypted, by one module. It sees sealed records
+  // only: it never names an event, an answer or the key. Local storage and the cache API stay banned everywhere.
+  it('never write an image or an answer to local storage or the cache API; IndexedDB only in the sealed buffer store', () => {
+    expect(where(/localStorage|caches\s*\./)).toEqual([]);
+    expect(all[BUFFER_STORE]).toBeDefined();
+    expect(where(/indexedDB|\bIDB[A-Z]/)).toEqual([BUFFER_STORE]);
+    expect(all[BUFFER_STORE]).not.toMatch(/ClientEvent|answer|bufferKey|CryptoKey/i);
     expect(all['./test/media.ts']).toBeDefined();
     expect(all['./test/media.ts']).not.toMatch(/sessionStorage/);
   });
@@ -215,12 +227,14 @@ describe('candidate sources', () => {
     expect(indexHtml).not.toMatch(REPORTING_OR_ANALYTICS);
   });
 
-  it('import @trace/shared only as the logger and the candidate contracts, and no zod', () => {
+  it('import @trace/shared only as the logger, the candidate contracts and the connectivity policy, and no zod', () => {
     const imported = sources.flatMap(([, text]) => specifiers(text));
     const shared = imported.filter((s) => s === '@trace/shared' || s.startsWith('@trace/shared/'));
-    expect(new Set(shared)).toEqual(
-      new Set(['@trace/shared/log', '@trace/shared/contracts/candidate']),
-    );
+    expect([...new Set(shared)].sort()).toEqual([
+      '@trace/shared/connectivity-policy',
+      '@trace/shared/contracts/candidate',
+      '@trace/shared/log',
+    ]);
     expect(imported.filter((s) => /^zod(\/|$)/.test(s))).toEqual([]);
   });
 
@@ -463,6 +477,7 @@ const edgeRoutes = (opts: { consent?: Promise<Response> } = {}) => {
     'POST /v1/session/events': () =>
       json(200, {
         ackSeq: 0,
+        ...ackFields(),
         serverNow: new Date().toISOString(),
         deadlineAt: new Date(now + 1_800_000).toISOString(),
         state: 'in_progress',

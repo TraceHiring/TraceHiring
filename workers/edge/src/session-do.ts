@@ -4,16 +4,15 @@
 // (get only), the evidence bucket and the mirror queue (tested on fakes: the test pool has no SESSION binding).
 // The object never reads Postgres and holds no secret.
 import { DurableObject } from 'cloudflare:workers';
-import type {
-  ClientEvent,
-  SessionMirrorMessage,
-  SessionPeekRes,
-} from '@trace/shared/contracts/candidate';
+import type { MirrorQueueMessage, SessionPeekRes } from '@trace/shared/contracts/candidate';
 import { edgeLogger } from './route-support.js';
 import {
   SessionCore,
   type AttachResult,
+  type BufferKeyResult,
+  type EventBatch,
   type EventsResult,
+  type MirrorQueueTransport,
   type ItemResult,
   type MediaResult,
   type SessionApi,
@@ -30,6 +29,18 @@ export class SessionDO extends DurableObject<Env> implements SessionApi {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     const storage = ctx.storage;
+    // Final and progress mirrors share the one queue (M3a §5 MirrorQueueMessage, A-14).
+    const queueTransport: MirrorQueueTransport = {
+      send: async (message: MirrorQueueMessage) => {
+        // MIRROR_TRANSPORT 'service' (DC-D2 fallback) has no binding on the edge yet: the send fails, the mirror
+        // stays pending and the jobs sweep recovers the session from mirror.json (or suspend.json).
+        const queue = env.MIRROR_QUEUE;
+        if (env.MIRROR_TRANSPORT !== 'queue' || queue === undefined) {
+          throw new Error('mirror_transport_unavailable');
+        }
+        await queue.send(message, { contentType: 'json' });
+      },
+    };
     this.#core = new SessionCore({
       kv: storage.kv,
       transaction: (fn) => storage.transactionSync(fn),
@@ -55,17 +66,8 @@ export class SessionDO extends DurableObject<Env> implements SessionApi {
           await bucket.put(key, body, { httpMetadata: { contentType } });
         },
       },
-      mirror: {
-        send: async (message: SessionMirrorMessage) => {
-          // MIRROR_TRANSPORT 'service' (DC-D2 fallback) has no binding on the edge yet: the send fails, the mirror
-          // stays pending and the jobs sweep recovers the session from mirror.json.
-          const queue = env.MIRROR_QUEUE;
-          if (env.MIRROR_TRANSPORT !== 'queue' || queue === undefined) {
-            throw new Error('mirror_transport_unavailable');
-          }
-          await queue.send(message, { contentType: 'json' });
-        },
-      },
+      mirror: queueTransport,
+      progress: queueTransport,
       log: edgeLogger(env.VERSION),
     });
   }
@@ -104,11 +106,13 @@ export class SessionDO extends DurableObject<Env> implements SessionApi {
     return this.#core.media(auth, hash);
   }
 
-  events(
-    auth: SessionAuth,
-    batch: { streamId: string; events: ClientEvent[] },
-  ): Promise<EventsResult> {
+  events(auth: SessionAuth, batch: EventBatch): Promise<EventsResult> {
     return this.#core.events(auth, batch);
+  }
+
+  /** M3a A-12: the set-once buffer key. */
+  bufferKey(auth: SessionAuth, key: string): Promise<BufferKeyResult> {
+    return this.#core.bufferKey(auth, key);
   }
 
   submit(

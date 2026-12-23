@@ -468,6 +468,7 @@ test.describe('candidate store on the real database (spec review r3a #1)', () =>
               kind: 'answer.choice',
               item: item.position,
               option: 'a',
+              n: served.nonce,
             });
           } else {
             events.push({
@@ -478,6 +479,7 @@ test.describe('candidate store on the real database (spec review r3a #1)', () =>
               p: 0,
               d: 0,
               i: `Put each job on a ${ANCHORS[0]}, ${ANCHORS[1]} on failure, and keep every step ${ANCHORS[2]} with a stable key.`,
+              n: served.nonce,
             });
           }
         }
@@ -530,7 +532,7 @@ test.describe('candidate store on the real database (spec review r3a #1)', () =>
           'verifying the second OTP',
         );
         expect(verified.next).toBe('start');
-        const again = await jsonOf<{ state?: string; receipt?: Receipt }>(
+        const again = await jsonOf<{ state?: string; sessionId?: string; receipt?: Receipt }>(
           await edge.lobbyPost('/v1/session/start', verified.lobbyToken, {
             rulesAcknowledged: true,
             photo: { skippedReason: 'declined' },
@@ -538,7 +540,8 @@ test.describe('candidate store on the real database (spec review r3a #1)', () =>
           200,
           'starting again after submit',
         );
-        expect(keysOf(again)).toEqual(['receipt', 'state']);
+        expect(keysOf(again)).toEqual(['receipt', 'sessionId', 'state']);
+        expect(again.sessionId).toBe(done.sessionId);
         expect(again.state).toBe('submitted');
         expect(again.receipt).toEqual(done.receipt);
       },
@@ -660,7 +663,7 @@ test.describe('candidate store on the real database (spec review r3a #1)', () =>
            update public.invitations set expires_at = created_at + interval '1 millisecond'
             where id = :'inv' and status in ('created', 'sent') and session_id is null;
            alter table public.invitations enable trigger invitations_audit;
-           alter table public.invitations enable trigger invitations_guard;
+           alter table public.invitations enable always trigger invitations_guard;
            select count(*) from public.invitations where id = :'inv' and expires_at < now();
            commit;`,
           { inv: x.invitationId },

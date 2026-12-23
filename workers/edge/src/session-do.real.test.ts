@@ -5,6 +5,10 @@
 // proves the wrapper wires it: start reads the package from R2, an events batch with a resend is deduped in storage,
 // attach supersedes the older stream, the deadline alarm is set, and running it after the deadline auto-submits,
 // writes final.json, events.ndjson and mirror.json to EVIDENCE and sends exactly one queue message. Synthetic data only.
+// M3a: the object's clock is pinned with fake timers so the contact times are known: right after start the alarm is
+// the suspension S + 1 ms (A-31), and a heartbeat shortly before the deadline keeps the session in contact so the
+// alarm at deadline + 60 s auto-submits. The start progress mirror goes out with the alarm the start arms, before the
+// watched send.
 import { SessionMirrorMessage } from '@trace/shared/contracts/candidate';
 import { runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
@@ -20,6 +24,7 @@ import {
   PACKAGE_KEY,
   paste,
   startInput,
+  suspendAlarm,
   text,
   WRITTEN,
 } from './session.test-helpers.js';
@@ -49,16 +54,40 @@ describe('SessionDO (real class, SQLite-backed storage, local R2 and queue)', ()
     const sessionId = crypto.randomUUID();
     const stub = sessionStub();
     const sha256 = await installRealPackage();
+    // Now on the real clock (an alarm set in the past would run at once), pinned to a whole second.
+    const t0 = Math.ceil(Date.now() / 1000) * 1000;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(t0);
 
     const started = await stub.start(startInput(sha256, { sessionId }));
     if (!started.ok || started.kind !== 'live') throw new Error('start refused');
     const first = started.view.streamId;
-    const alarmAt = Date.parse(started.startedAt) + DURATION_SECONDS * 1000 + GRACE_MS;
+    // The start armed the alarm for its progress mirror (A-14, W1-10); it runs at once and empties the outbox. (The
+    // runtime may have fired it already, so whether this call ran it says nothing.)
+    await runDurableObjectAlarm(stub);
+    const unsent = () =>
+      runInDurableObject(
+        stub,
+        (_instance, state) =>
+          state.storage.kv.get<{ progress: { pending: number[] } }>('meta')?.progress.pending,
+      );
+    // Not vi.waitFor: it would move the pinned clock.
+    for (let k = 0; k < 100 && (await unsent())?.length !== 0; k += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(await unsent()).toEqual([]);
+    expect(started.startedAt).toBe(new Date(t0).toISOString());
+    const alarmAt = t0 + DURATION_SECONDS * 1000 + GRACE_MS;
     // The DO accepts answers only at a position it has served (R5-59 b).
-    expect((await stub.item(AUTH, WRITTEN)).ok).toBe(true);
+    // The real object draws a random serve nonce (A-11); an answer has to carry the one it was served with.
+    const served = await stub.item(AUTH, WRITTEN);
+    if (!served.ok || !('item' in served) || served.item.nonce === undefined)
+      throw new Error('item refused');
+    const n = served.item.nonce;
+    expect(n).toMatch(/^[A-Za-z0-9_-]{22}$/);
 
     // One batch, then a resend of it with one new event: acked to the high-water mark, stored once each.
-    const batch = [text(1, WRITTEN, 0, 0, 'hello'), heartbeat(2)];
+    const batch = [{ ...text(1, WRITTEN, 0, 0, 'hello'), n }, heartbeat(2)];
     expect(await stub.events(AUTH, { streamId: first, events: batch })).toMatchObject({
       ok: true,
       ackSeq: 2,
@@ -69,7 +98,7 @@ describe('SessionDO (real class, SQLite-backed storage, local R2 and queue)', ()
 
     // A reload: the new stream supersedes the first, and the session-wide gseq keeps counting.
     const attached = await stub.attach(AUTH);
-    if (!attached.ok) throw new Error('attach refused');
+    if (!attached.ok || attached.kind !== 'live') throw new Error('attach refused');
     const second = attached.view.streamId;
     expect(second).not.toBe(first);
     expect(await stub.events(AUTH, { streamId: first, events: [heartbeat(4)] })).toMatchObject({
@@ -77,14 +106,17 @@ describe('SessionDO (real class, SQLite-backed storage, local R2 and queue)', ()
       error: 'superseded',
     });
     expect(
-      await stub.events(AUTH, { streamId: second, events: [text(1, WRITTEN, 5, 0, ' world')] }),
+      await stub.events(AUTH, {
+        streamId: second,
+        events: [{ ...text(1, WRITTEN, 5, 0, ' world'), n }],
+      }),
     ).toMatchObject({ ok: true, ackSeq: 1 });
 
     const stored = await runInDurableObject(stub, async (_instance, state) => ({
       gseqs: [...state.storage.kv.list<{ gseq: number }>({ prefix: 'ev:' })].map(([, e]) => e.gseq),
       alarm: await state.storage.getAlarm(),
     }));
-    expect(stored).toEqual({ gseqs: [1, 2, 3, 4], alarm: alarmAt });
+    expect(stored).toEqual({ gseqs: [1, 2, 3, 4], alarm: suspendAlarm(t0) });
 
     // Watch the object's own MIRROR_QUEUE binding (the real send still runs).
     const sends: unknown[][] = [];
@@ -98,8 +130,20 @@ describe('SessionDO (real class, SQLite-backed storage, local R2 and queue)', ()
       });
     });
 
+    // In contact (a heartbeat every 100 s) until 30 s before the deadline, so the session is not paused at
+    // deadline + 60 s.
+    let seq = 2;
+    for (let at = t0 + 100_000; at <= alarmAt - GRACE_MS - 30_000; at += 100_000) {
+      vi.setSystemTime(at);
+      expect(
+        await stub.events(AUTH, { streamId: second, events: [heartbeat(seq, seq * 100)] }),
+      ).toMatchObject({ ok: true, ackSeq: seq });
+      seq += 1;
+    }
+    const armed = await runInDurableObject(stub, (_instance, state) => state.storage.getAlarm());
+    expect(armed).toBe(alarmAt);
+
     // Past deadline + grace on the object's clock: the alarm auto-submits.
-    vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(alarmAt + 1_000);
     expect(await runDurableObjectAlarm(stub)).toBe(true);
 
@@ -117,12 +161,13 @@ describe('SessionDO (real class, SQLite-backed storage, local R2 and queue)', ()
     expect(lines.map((l) => [l.gseq, l.kind])).toEqual([
       [2, 'heartbeat'],
       [3, 'signal'],
+      ...Array.from({ length: seq - 2 }, (_, i) => [5 + i, 'heartbeat']),
     ]);
     const mirror = SessionMirrorMessage.parse(JSON.parse(await evidenceText(keys.mirror)));
     expect(mirror).toMatchObject({
       sessionId,
       state: 'auto_submitted',
-      lastEventSeq: 4,
+      lastEventSeq: 4 + seq - 2,
       streamCount: 2,
       replay: 'ok',
     });
@@ -161,5 +206,18 @@ describe('SessionDO (real class, SQLite-backed storage, local R2 and queue)', ()
     const started = await stub.start(startInput(sha256, { sessionId: crypto.randomUUID() }));
     expect(started.ok).toBe(true);
     expect(await stub.peek()).toEqual({ live: true });
+  });
+
+  it('each session draws its own leaf key of 32 random bytes and keeps it in its storage (FX-5)', async () => {
+    const sha256 = await installRealPackage();
+    const keyOf = async () => {
+      const stub = sessionStub();
+      const out = await stub.start(startInput(sha256, { sessionId: crypto.randomUUID() }));
+      expect(out.ok).toBe(true);
+      return runInDurableObject(stub, (_instance, state) => state.storage.kv.get('leafkey'));
+    };
+    const keys = [await keyOf(), await keyOf()];
+    for (const key of keys) expect(key).toMatch(/^[0-9a-f]{64}$/);
+    expect(keys[0]).not.toBe(keys[1]);
   });
 });

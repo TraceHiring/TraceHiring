@@ -583,6 +583,16 @@ export const E2E_M2_BULK_MAX_MINUTES = 40;
 const E2E_M2_BULK_RUN = /^\s*node scripts\/e2e-local\.mjs --ci --test-scheduled\s*$/;
 
 /**
+ * M3a A-25 (specs/m3a-session-authority.md): the chaos specs run in real time (20 min offline, 30 min without Postgres),
+ * so the local stack with the Postgres fault proxy (`--pg-fault-proxy`) runs in its own job, only on a manual dispatch
+ * with run_m3a_chaos (never a push, never a pull request), with the same rules as e2e-m2-bulk otherwise.
+ */
+export const E2E_M3A_CHAOS_JOB = 'e2e-m3a-chaos';
+export const E2E_M3A_CHAOS_IF = "github.event_name == 'workflow_dispatch' && inputs.run_m3a_chaos";
+export const E2E_M3A_CHAOS_MAX_MINUTES = 120;
+const E2E_M3A_CHAOS_RUN = /^\s*node scripts\/e2e-local\.mjs --ci --pg-fault-proxy\s*$/;
+
+/**
  * d1 §7.1, AT-D1, AT-D20 (stream R5): the slice spec against staging. It runs after deploy-staging,
  * only on a manual dispatch from d1/** or milestone/** in this repository with run_e2e (the dispatch
  * half of DEPLOY_IF: never a push, never a pull request), in the staging environment, which holds
@@ -734,10 +744,15 @@ export const PUBLIC_DEPLOY_ENV = Object.freeze({
   SUPABASE_STAGING_PUBLISHABLE_KEY: '${{ vars.SUPABASE_STAGING_PUBLISHABLE_KEY }}',
   // Security review S8: check-deploy-vars pins it to the exact staging api origin.
   API_STAGING_ORIGIN: '${{ vars.API_STAGING_ORIGIN }}',
+  // M3a A-20: the end of a re-login amnesty (epoch seconds), to edge only; unset, empty or "0" is off.
+  RELOGIN_AMNESTY_UNTIL: '${{ vars.RELOGIN_AMNESTY_UNTIL }}',
 });
 
-/** What the guard step must see: exactly the variables scripts/check-deploy-vars.mjs requires. */
-export const DEPLOY_GUARD_ENV = REQUIRED_VARS;
+/**
+ * What the guard step must see: the variables scripts/check-deploy-vars.mjs requires, and RELOGIN_AMNESTY_UNTIL, which
+ * it bounds but cannot require (M3a A-20: it is usually unset).
+ */
+export const DEPLOY_GUARD_ENV = Object.freeze([...REQUIRED_VARS, 'RELOGIN_AMNESTY_UNTIL']);
 
 /**
  * S3B-1 (m0-foundations §7.2 step 5): the no-secret build step writes each Worker's staging bundle
@@ -757,7 +772,8 @@ const SCAN_RUN = /^\s*node scripts\/scan-dist\.mjs\s*$/;
  * `--var "NAME:$SOURCE"`. These are the wrangler.jsonc vars the deploy supplies (empty
  * placeholders or "dev"): VERSION everywhere, the Sentry DSN to jobs and api only (never edge,
  * m0-foundations §9.2), the candidate-token public values and the Supabase pair as the bindings
- * table (d1 §4.2) assigns them. Changing the set is a spec change.
+ * table (d1 §4.2) assigns them, and the amnesty end to edge (M3a A-20: without it here each deploy would drop a
+ * running amnesty). Changing the set is a spec change.
  */
 export const WORKER_DEPLOYS = Object.freeze([
   {
@@ -777,7 +793,11 @@ export const WORKER_DEPLOYS = Object.freeze([
   },
   {
     dir: 'workers/edge',
-    vars: { VERSION: 'GITHUB_SHA', CANDIDATE_TOKEN_PUBLIC_JWK: 'CANDIDATE_TOKEN_PUBLIC_JWK' },
+    vars: {
+      VERSION: 'GITHUB_SHA',
+      CANDIDATE_TOKEN_PUBLIC_JWK: 'CANDIDATE_TOKEN_PUBLIC_JWK',
+      RELOGIN_AMNESTY_UNTIL: 'RELOGIN_AMNESTY_UNTIL',
+    },
   },
 ]);
 
@@ -950,6 +970,8 @@ export const ENV_ALLOW_LIST = Object.freeze([
   // the api/edge deploy steps read them (PUBLIC_DEPLOY_ENV: exactly a GitHub variable, never a secret).
   'CANDIDATE_TOKEN_KID',
   'CANDIDATE_TOKEN_PUBLIC_JWK',
+  // M3a A-20: the re-login amnesty end, read by the check-deploy-vars step and the edge deploy step.
+  'RELOGIN_AMNESTY_UNTIL',
   // specs/m0b-tenancy.md AT-B9 [R5]: the org sign-in smoke step (public variables, then the three
   // smoke secrets bound by STAGING_SECRET_USERS).
   'SUPABASE_STAGING_URL',
@@ -1484,9 +1506,8 @@ export function checkWorkflow(doc, file, ctx = {}) {
   checkE2eLocal(doc, file, out);
   checkE2eStaging(doc, file, out);
   if (
-    isObj(doc.jobs[E2E_JOB]) ||
     isObj(doc.jobs[E2E_STAGING_JOB]) ||
-    isObj(doc.jobs[E2E_M2_BULK_JOB])
+    LOCAL_STACK_JOBS.some((spec) => isObj(doc.jobs[spec.job]))
   )
     checkRunE2eInput(doc, file, out);
   checkBuildOnlyEnv(doc, file, out);
@@ -1817,7 +1838,8 @@ function checkDeployChain(d, where, file, out) {
 }
 
 /**
- * A job that runs the local E2E stack: e2e-local (DC-D9) and e2e-m2-bulk (M2 R5-28). Its exact if:, runner and
+ * A job that runs the local E2E stack: e2e-local (DC-D9), e2e-m2-bulk (M2 R5-28) and e2e-m3a-chaos (M3a A-25). Its
+ * exact if:, runner and
  * time limit, no container or services, one unconditional step running exactly its scripts/e2e-local.mjs command,
  * artifacts only from E2E_ARTIFACT_PATHS and kept at most E2E_ARTIFACT_MAX_DAYS (checkRunE2eInput pins the dispatch
  * inputs they read). Secrets and environments are already refused for every job but deploy-staging and e2e-staging.
@@ -1838,6 +1860,14 @@ const LOCAL_STACK_JOBS = Object.freeze([
     limitNote: ' (M2 R5-28)',
     run: E2E_M2_BULK_RUN,
     cmd: 'node scripts/e2e-local.mjs --ci --test-scheduled',
+  }),
+  Object.freeze({
+    job: E2E_M3A_CHAOS_JOB,
+    if: E2E_M3A_CHAOS_IF,
+    maxMinutes: E2E_M3A_CHAOS_MAX_MINUTES,
+    limitNote: ' (M3a A-25)',
+    run: E2E_M3A_CHAOS_RUN,
+    cmd: 'node scripts/e2e-local.mjs --ci --pg-fault-proxy',
   }),
 ]);
 
@@ -1905,8 +1935,9 @@ function checkLocalStackJob(doc, file, out, spec) {
 }
 
 /**
- * The e2e jobs read inputs.run_e2e (on by default) and e2e-m2-bulk reads inputs.run_m2_bulk (off by default, M2
- * R5-28); the dispatch declares exactly those two boolean inputs.
+ * The e2e jobs read inputs.run_e2e (on by default), e2e-m2-bulk reads inputs.run_m2_bulk (off by default, M2 R5-28)
+ * and e2e-m3a-chaos reads inputs.run_m3a_chaos (off by default, M3a A-25); the dispatch declares exactly those three
+ * boolean inputs.
  */
 function checkRunE2eInput(doc, file, out) {
   const wd = isObj(doc.on) ? doc.on.workflow_dispatch : undefined;
@@ -1914,21 +1945,25 @@ function checkRunE2eInput(doc, file, out) {
   const input = (key) => (inputs !== undefined && isObj(inputs[key]) ? inputs[key] : undefined);
   const runE2e = input('run_e2e');
   const runBulk = input('run_m2_bulk');
+  const runChaos = input('run_m3a_chaos');
   if (
     inputs === undefined ||
-    Object.keys(inputs).length !== 2 ||
+    Object.keys(inputs).length !== 3 ||
     runE2e === undefined ||
     runE2e.type !== 'boolean' ||
     runE2e.default !== true ||
     runBulk === undefined ||
     runBulk.type !== 'boolean' ||
-    runBulk.default !== false
+    runBulk.default !== false ||
+    runChaos === undefined ||
+    runChaos.type !== 'boolean' ||
+    runChaos.default !== false
   ) {
     out.push(
       v(
         file,
         'on.workflow_dispatch',
-        'workflow_dispatch must declare exactly two inputs, run_e2e (type: boolean, default: true) and run_m2_bulk (type: boolean, default: false)',
+        'workflow_dispatch must declare exactly three inputs, run_e2e (type: boolean, default: true), run_m2_bulk (type: boolean, default: false) and run_m3a_chaos (type: boolean, default: false)',
       ),
     );
   }

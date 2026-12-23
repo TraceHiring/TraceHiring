@@ -14,7 +14,9 @@ import type {
   SessionViewV2,
 } from '@trace/shared/contracts/candidate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ApiFailure, ApiResult, CandidateApi } from '../api';
+import type { ApiFailure, ApiResult, CandidateApi, Served } from '../api';
+import { attachWaitMs } from '../attach';
+import { retryAfterMs } from '../buffer/retry-after';
 import { COPY } from '../copy';
 import {
   buttonByText,
@@ -29,6 +31,7 @@ import {
   type Mounted,
 } from '../dom.test-helpers';
 import {
+  ackFields,
   mcqItemV2,
   mcqSection,
   PNG_BYTES,
@@ -45,8 +48,9 @@ import {
   MCQ_ITEM,
   WRITTEN_ITEM,
 } from '../fixtures.test-helpers';
+import { createSessionBuffers } from '../session-buffers';
+import { fakeDevice, fakeRecover } from '../session-fakes.test-helpers';
 import { Test, type TestEnd } from './Test';
-import { attachWaitMs } from './useSectionTransition';
 
 type Fn<K extends keyof CandidateApi> = ReturnType<typeof vi.fn<CandidateApi[K]>>;
 
@@ -66,7 +70,7 @@ interface Fake {
   sent: () => (ClientEvent & { streamId: string })[];
 }
 
-const servedOf = (view: SessionViewV2, position: number): ServedItemV2 | null => {
+const servedOf = (view: SessionViewV2, position: number): Served<ServedItemV2> | null => {
   const meta = view.items.find((i) => i.position === position);
   const section = view.sections.find((s) => s.id === meta?.sectionId);
   if (meta === undefined || section === undefined) return null;
@@ -89,6 +93,7 @@ const fakeApi = (view: SessionView | SessionViewV2): Fake => {
       ok: true,
       value: {
         ackSeq: state.hw,
+        ...ackFields(batch.streamId),
         serverNow: new Date().toISOString(),
         deadlineAt: state.view.deadlineAt,
         state: 'in_progress',
@@ -121,6 +126,7 @@ const fakeApi = (view: SessionView | SessionViewV2): Fake => {
     item,
     events,
     submit,
+    bufferKey: unused,
     media,
   };
   const sent = () =>
@@ -139,6 +145,10 @@ const render = async (view: SessionView | SessionViewV2, fake: Fake, offsetMs = 
       sessionToken={SESSION_TOKEN}
       view={view}
       offsetMs={offsetMs}
+      buffers={createSessionBuffers(fakeDevice().openBuffer, fake.api)}
+      sentAtMono={performance.now()}
+      recover={fakeRecover}
+      onSuspended={() => undefined}
       onReceipt={(r) => receipts.push(r)}
       onEnd={(why) => ends.push(why)}
     />,
@@ -371,6 +381,7 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
         ok: true,
         value: {
           ackSeq: fake.state.hw,
+          ...ackFields(batch.streamId),
           serverNow: new Date().toISOString(),
           deadlineAt: view.deadlineAt,
           state: 'in_progress',
@@ -496,7 +507,7 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
       served: [1],
     });
     const fake = fakeApi(view);
-    const held = deferred<ApiResult<ServedItemV2>>();
+    const held = deferred<ApiResult<Served<ServedItemV2>>>();
     fake.item.mockImplementation(async (_t, position) =>
       position === 2 ? held.promise : { ok: true, value: writtenItemV2(position) },
     );
@@ -535,7 +546,7 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
       served: [1],
     });
     const fake = fakeApi(view);
-    const held = deferred<ApiResult<ServedItemV2>>();
+    const held = deferred<ApiResult<Served<ServedItemV2>>>();
     let failNext = true;
     fake.item.mockImplementation(async (_t, position) => {
       if (position === 2 && failNext) {
@@ -594,11 +605,12 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
     await waitFor(() => itemCalls(fake, 2).length === 2, 'retry');
     expect(afterSeqs[0]).toBe(0);
     const [first, second] = itemCalls(fake, 2);
-    // The edit and the untrusted-input signal the synthetic typing raised: seq 2 was the highest enqueued.
-    expect(first?.[2]).toBe(2);
+    // The stream's first heartbeat (W2-13), the untrusted-input signal the synthetic typing raised and the edit: seq 3
+    // was the highest enqueued.
+    expect(first?.[2]).toBe(3);
     // R5-68 f: the retry after the flush sends the acknowledged seq (>= the first afterSeq), not new heartbeats.
     expect(second?.[2]).toBe(ackedAt.at(-1));
-    expect(second?.[2]).toBeGreaterThanOrEqual(2);
+    expect(second?.[2]).toBeGreaterThanOrEqual(3);
     // The edit went out between the refused GET and the retry.
     const textOrder = fake.events.mock.invocationCallOrder[0] ?? Infinity;
     const getOrders = fake.item.mock.invocationCallOrder.slice(-2);
@@ -672,7 +684,6 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
       [fail('not_eligible', 403), 'invalid'],
       [fail('bad_request', 400), 'invalid'],
       [fail('closed', 410), 'invalid'],
-      [fail('unexpected', 500), 'network'],
     ] as const) {
       ends = [];
       const fake = fakeApi(viewV2At(Date.now()));
@@ -688,6 +699,17 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
     }
   });
 
+  it('W2-20: an attach that fits no contract goes through recovery, not to an error screen', async () => {
+    const fake = fakeApi(viewV2At(Date.now()));
+    fake.item.mockImplementationOnce(async () => fail('section_closed', 410));
+    fake.attach.mockImplementationOnce(async () => fail('unexpected', 500));
+    fake.state.next.push(afterFirstCloses());
+    const container = await render(fake.state.view, fake);
+    await textarea(container);
+    expect(fake.attach).toHaveBeenCalledTimes(2);
+    expect(ends).toEqual([]);
+  });
+
   it('R5-68 g: an attach 429 waits for its Retry-After, a 503 backs off, then the screen continues', async () => {
     const fake = fakeApi(viewV2At(Date.now()));
     fake.item.mockImplementationOnce(async () => fail('section_closed', 410));
@@ -701,6 +723,26 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
     expect(ends).toEqual([]);
   });
 
+  it('an item 429 waits for its Retry-After, at least 1 s', async () => {
+    const at: number[] = [];
+    const fake = fakeApi(viewV2At(Date.now()));
+    const answer = fake.item.getMockImplementation() as CandidateApi['item'];
+    fake.item.mockImplementation(async (...args) => {
+      at.push(performance.now());
+      if (at.length === 1) return fail('rate_limited', 429, { retryAfterSeconds: 0 });
+      return answer(...args);
+    });
+    const container = await render(fake.state.view, fake);
+    await radio(container, 'a');
+    expect(at).toHaveLength(2);
+    expect((at[1] ?? 0) - (at[0] ?? 0)).toBeGreaterThan(990);
+  });
+
+  it('a Retry-After is honoured between 1 s and 60 s', () => {
+    const waits = [0, 1, 59, 60, 61, 99_999].map((s) => retryAfterMs(s));
+    expect(waits).toEqual([1_000, 1_000, 59_000, 60_000, 60_000, 60_000]);
+  });
+
   it('an attach Retry-After is capped at 60 s, like the D1 boot path; else the backoff runs', () => {
     const failure = (code: string, status: number, extra: object = {}) =>
       ({ ok: false, code, status, ...extra }) as ApiFailure;
@@ -708,6 +750,7 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
       60_000,
     );
     expect(attachWaitMs(failure('rate_limited', 429, { retryAfterSeconds: 5 }), 0)).toBe(5_000);
+    expect(attachWaitMs(failure('rate_limited', 429, { retryAfterSeconds: 0 }), 0)).toBe(1_000);
     expect(attachWaitMs(failure('network', 0), 0)).toBe(1_000);
     expect(attachWaitMs(failure('unavailable', 503), 3)).toBe(8_000);
     expect(attachWaitMs(failure('network', 0), 9)).toBe(10_000);

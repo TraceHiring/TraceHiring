@@ -23,6 +23,11 @@ on:
         description: Run the M2 bulk-invite E2E job (AT-M2-01)
         type: boolean
         default: false
+      # M3a A-25: the real-time chaos E2E job (up to 120 minutes) runs only when this is turned on.
+      run_m3a_chaos:
+        description: Run the M3a chaos E2E job (AT-M3a-01, AT-M3a-13)
+        type: boolean
+        default: false
 
 # Read-only token for every job. A job that needs more must ask for it explicitly.
 permissions:
@@ -197,6 +202,40 @@ jobs:
             e2e/test-results
           retention-days: 7
 
+  # Not a required check. M3a A-25: the local stack with the Postgres fault proxy between the api/jobs Workers and the
+  # database, for the real-time chaos specs (e2e/tests/m3a-chaos-*.spec.ts: 20 min offline, 30 min without Postgres),
+  # only on a manual dispatch with run_m3a_chaos. Fails when no chaos spec ran. No secret, no environment; synthetic
+  # data only.
+  e2e-m3a-chaos:
+    if: github.event_name == 'workflow_dispatch' && inputs.run_m3a_chaos
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up toolchain and install
+        uses: ./.github/actions/setup
+      - name: Cache the Playwright browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Install Chromium
+        run: pnpm --filter @trace/e2e exec playwright install --with-deps chromium
+      - name: Local E2E stack with the Postgres fault proxy
+        run: node scripts/e2e-local.mjs --ci --pg-fault-proxy
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: e2e-m3a-chaos-report
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+          retention-days: 7
+
   # Not a required check. Deploys main (push) or a d1/** or milestone/** branch (manual
   # workflow_dispatch) to staging (§7.2; d1 §7.1). The steps follow the §15.1 states:
   # built -> output_scanned -> vars_checked -> migrated -> catalog_checked -> resources_ready ->
@@ -262,6 +301,8 @@ jobs:
           SUPABASE_STAGING_URL: ${{ vars.SUPABASE_STAGING_URL }}
           SUPABASE_STAGING_PUBLISHABLE_KEY: ${{ vars.SUPABASE_STAGING_PUBLISHABLE_KEY }}
           API_STAGING_ORIGIN: ${{ vars.API_STAGING_ORIGIN }}
+          # M3a A-20: may be unset (no re-login amnesty).
+          RELOGIN_AMNESTY_UNTIL: ${{ vars.RELOGIN_AMNESTY_UNTIL }}
         run: node scripts/check-deploy-vars.mjs --vars
       # §7.2 step 3. --yes answers the CLI's "push these migrations?" prompt.
       - name: Apply migrations to staging
@@ -299,7 +340,8 @@ jobs:
       # scripts/test/deploy-staging-job.test.mjs pin all of it).
       # Sentry DSN: jobs and api only (d1 AT-D22, L-24); edge never (no reporter on the edge Worker,
       # m0-foundations §9.2). The candidate-token public JWK goes to api and edge, the Supabase URL and
-      # publishable key to api only.
+      # publishable key to api only, and the re-login amnesty end (M3a A-20; unset is off) to edge only: a deploy
+      # replaces every var, so without it each deploy would drop a running amnesty.
       - name: Deploy the api Worker
         working-directory: services/api
         env:
@@ -338,12 +380,14 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CANDIDATE_TOKEN_PUBLIC_JWK: ${{ vars.CANDIDATE_TOKEN_PUBLIC_JWK }}
+          RELOGIN_AMNESTY_UNTIL: ${{ vars.RELOGIN_AMNESTY_UNTIL }}
         run: |
           set -euo pipefail
           export WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/wrangler-output.ndjson"
           pnpm exec wrangler deploy dist/index.js --no-bundle --env staging \
             --var "VERSION:$GITHUB_SHA" \
-            --var "CANDIDATE_TOKEN_PUBLIC_JWK:$CANDIDATE_TOKEN_PUBLIC_JWK"
+            --var "CANDIDATE_TOKEN_PUBLIC_JWK:$CANDIDATE_TOKEN_PUBLIC_JWK" \
+            --var "RELOGIN_AMNESTY_UNTIL:$RELOGIN_AMNESTY_UNTIL"
       # §7.2 step 6: the staging Workers' secrets must be a subset of the allow-list (AT-15).
       - name: Check Worker secrets
         env:

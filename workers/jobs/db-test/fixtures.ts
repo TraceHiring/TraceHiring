@@ -180,6 +180,8 @@ export interface SessionOptions {
   lines: readonly EvidenceEventLine[];
   photo?: 'ok' | 'other_sha';
   evidence?: MemoryEvidence;
+  /** M3a E16: stop at `otp_verified` with the session id minted (the start mirror may land before the start). */
+  stopAt?: 'otp_verified';
 }
 
 const STARTED = '2026-10-15T09:00:00.000Z';
@@ -220,6 +222,7 @@ export const seedSession = async (
       invitation,
       session,
     ]);
+    if (o.stopAt === 'otp_verified') return;
     await tx.query(
       "update public.invitations set status = 'started', started_at = $2::timestamptz where id = $1::uuid",
       [invitation, STARTED],

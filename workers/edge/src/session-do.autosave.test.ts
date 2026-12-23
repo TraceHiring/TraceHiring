@@ -177,6 +177,31 @@ describe('SessionDO events: dedupe, high-water, gaps, streams (AT-D24)', () => {
     expect(new Set(h.session.names)).toEqual(new Set(['11111111-1111-4111-8111-111111111111']));
   });
 
+  // M3a W1 (C1) replaces the Wave 0 case "a carry batch (origin) is 400 and stores nothing": the DO now carries an
+  // older stream's tail on its own numbering (A-13). What stays refused is a carry that names the active stream or a
+  // stream the session never issued; the rest of the carry rules are in session-do.origin.test.ts.
+  it('a carry batch (origin) naming the active stream or an unknown one is 400; the active stream is untouched', async () => {
+    const h = await sessionHarness();
+    const { token, view } = await h.startSession();
+    for (const streamId of ['00000000-0000-4000-8000-0000000000ff', view.streamId]) {
+      h.clock.ms += 1000;
+      const res = await h.request('POST', '/v1/session/events', {
+        token,
+        json: {
+          streamId: view.streamId,
+          events: [heartbeat(1), heartbeat(2)],
+          origin: { streamId },
+        },
+      });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: 'bad_request' });
+    }
+    h.clock.ms += 1000;
+    const plain = await postEvents(h, token, view.streamId, [heartbeat(1)]);
+    expect(plain.status).toBe(200);
+    expect(await plain.json()).toMatchObject({ ackSeq: 1, ackStreamId: view.streamId });
+  });
+
   it('caps the batch at 5 per second per session (429 with Retry-After)', async () => {
     const h = await coreHarness();
     const { view } = await startCore(h);
@@ -202,7 +227,7 @@ describe('SessionDO events: dedupe, high-water, gaps, streams (AT-D24)', () => {
     await send(h, view.streamId, [heartbeat(1), text(2, WRITTEN, 0, 0, 'draft'), heartbeat(3)]);
 
     const attached = await h.core.attach(AUTH);
-    if (!attached.ok) throw new Error('attach refused');
+    if (!attached.ok || attached.kind !== 'live') throw new Error('attach refused');
     const stream2 = attached.view.streamId;
     expect(stream2).not.toBe(view.streamId);
     // seq restarts at 1 on the new stream; the paste is not a duplicate of stream 1's seq 1.
@@ -452,7 +477,7 @@ describe('final answer = replay of every edit in gseq order (AT-D25)', () => {
           if (step.attach) {
             h.clock.ms += 11_000; // attach is limited to 6 per minute
             const attached = await h.core.attach(AUTH);
-            if (!attached.ok) throw new Error('attach refused');
+            if (!attached.ok || attached.kind !== 'live') throw new Error('attach refused');
             streamId = attached.view.streamId;
             seq = 0;
             sent = [];

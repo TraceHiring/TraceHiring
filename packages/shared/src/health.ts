@@ -7,5 +7,6 @@ export const healthBody = (
   service: HealthResponse['service'],
   version: string,
   now: Date = new Date(),
+  keyIds: Pick<HealthResponse, 'kids' | 'signingKid'> = {},
 ): HealthResponse =>
-  HealthResponse.parse({ status: 'ok', service, version, time: now.toISOString() });
+  HealthResponse.parse({ status: 'ok', service, version, time: now.toISOString(), ...keyIds });

@@ -278,6 +278,52 @@ describe('POST …/tests/:testId/publish', () => {
   });
 });
 
+// AT-M3a-26 (specs/m3a-session-authority.md §1.2: an immutable test package in R2 per published version): once a
+// version is published its R2 bytes never change, whatever is published after it, and its stored content_sha256 is the
+// SHA-256 of exactly those bytes (the SessionDO refuses changed bytes: session-do.package-v2.test.ts).
+describe('an immutable package per published version (AT-M3a-26)', () => {
+  it('republishing never changes a published version’s bytes; the stored hash is the hash of the bytes', async () => {
+    const s = await setup();
+    const first = PublishTestResponse.parse(await (await s.publish()).json());
+    const key1 = `packages/${s.versionId}.json`;
+    const bytes1 = s.bucket.objects.get(key1) ?? '';
+    expect(bytes1.length).toBeGreaterThan(0);
+    expect(await sha256Hex(bytes1)).toBe(first.contentSha256);
+    const stored = () => rowsOf(s.db, 'test_versions').find((v) => v.id === s.versionId);
+    expect(stored()).toMatchObject({ status: 'published', content_sha256: first.contentSha256 });
+
+    // The same version again: refused, and its bytes and hash stay.
+    expect((await s.publish()).status).toBe(409);
+    expect(s.bucket.objects.get(key1)).toBe(bytes1);
+
+    // Edit as a new version, change it and publish it: a new key; version 1 is untouched.
+    const clone = TestDraftView.parse(
+      await (await s.call('POST', `/v1/orgs/${ORG}/tests/${s.testId}/versions`)).json(),
+    );
+    const edited = await s.call(
+      'PUT',
+      `/v1/orgs/${ORG}/tests/${s.testId}`,
+      draftBody({ name: 'Synthetic Support Test, version 2' }),
+    );
+    expect(edited.status).toBe(200);
+    const second = PublishTestResponse.parse(await (await s.publish(clone.version.id)).json());
+    const key2 = `packages/${clone.version.id}.json`;
+    expect(key2).not.toBe(key1);
+    expect(second.contentSha256).not.toBe(first.contentSha256);
+    expect(await sha256Hex(s.bucket.objects.get(key2) ?? '')).toBe(second.contentSha256);
+    expect(TestPackage.parse(JSON.parse(s.bucket.objects.get(key2) ?? '{}')).title).toBe(
+      'Synthetic Support Test, version 2',
+    );
+    expect(s.bucket.objects.get(key1)).toBe(bytes1);
+    expect(stored()).toMatchObject({ status: 'published', content_sha256: first.contentSha256 });
+
+    // Version 1 once more, after version 2: still refused, still the same bytes.
+    expect((await s.publish(s.versionId)).status).toBe(409);
+    expect(s.bucket.objects.get(key1)).toBe(bytes1);
+    expect(await sha256Hex(s.bucket.objects.get(key1) ?? '')).toBe(stored()?.content_sha256);
+  });
+});
+
 describe('PUT …/tests/:testId (cutoff required, draft only)', () => {
   it('refuses a null, missing, fractional or out-of-range cutoff with 400 cutoff_required', async () => {
     const s = await setup();
