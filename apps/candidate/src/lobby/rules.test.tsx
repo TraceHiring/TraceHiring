@@ -113,7 +113,7 @@ describe.each(['en', 'hi'] as const)('the rules in %s', (language) => {
     ]);
   });
 
-  it('name what this test records: spoken answers, scratchpad, notes, help (B-4)', async () => {
+  it('name what every test records: spoken answers, scratchpad, notes, help (B-4)', async () => {
     const c = await open({ language });
     const text = c.textContent ?? '';
     const words = {
@@ -123,6 +123,57 @@ describe.each(['en', 'hi'] as const)('the rules in %s', (language) => {
     for (const word of words) expect(text).toMatch(word);
     // No longer true since M3b records spoken answers.
     expect(text).not.toContain('We never record camera video, sound or your screen.');
+  });
+
+  // An open-book test stores neither (candidate-summary.ts), and this screen does not know which test it is.
+  it('name no event that some tests do not record, and point to the notice, which is exact', async () => {
+    const text = (await open({ language })).textContent ?? '';
+    const [sometimes, notice, sound] = {
+      en: [
+        /full screen|leave this tab|leave the test tab|another program/i,
+        'The notice you agreed to names everything this test records.',
+        'The microphone is on only while you record a spoken answer, and for a short sound check that stays on your device and sends nothing.',
+      ],
+      hi: [
+        /फ़ुल स्क्रीन|टैब|प्रोग्राम ने/,
+        'यह टेस्ट जो कुछ रिकॉर्ड करता है, वह सब उस सूचना में लिखा है जिस पर आपने सहमति दी है।',
+        'माइक्रोफ़ोन केवल तब चालू रहता है जब आप बोलकर उत्तर रिकॉर्ड करते हैं, और एक छोटी आवाज़ जाँच के दौरान, जो आपके डिवाइस पर ही रहती है और कुछ नहीं भेजती।',
+      ],
+    }[language] as [RegExp, string, string];
+    expect(text).not.toMatch(sometimes);
+    expect(text).toContain(notice);
+    expect(text).toContain(sound);
+  });
+
+  it('allow rough paper, grade neither it nor the notes, and say nothing of a phone (§3.3)', async () => {
+    const text = (await open({ language })).textContent ?? '';
+    expect(text).toContain(
+      {
+        en: 'You may use rough paper. Neither the paper nor the notes you make in the test are graded.',
+        hi: 'आप रफ़ काम के लिए कागज़ इस्तेमाल कर सकते हैं। न उस कागज़ पर अंक दिए जाते हैं, न टेस्ट में लिखे आपके नोट पर।',
+      }[language],
+    );
+    expect(text).not.toMatch(/\bphone|mobile|(?<!माइक्रो)फ़ोन|मोबाइल/i); // no such rule exists
+  });
+});
+
+// The successors of copy.test.ts (W2-14) and test/TestV2.test.tsx (R5-66 c, R5-68 a), on the texts a candidate sees.
+describe('the rules that are fixed word for word', () => {
+  it('W2-14: the connectivity rule, and no longer that the timer keeps running', async () => {
+    const text = (await open()).textContent ?? '';
+    expect(text).toContain(
+      'The timer starts when you press Start test. If your connection is lost or this page is closed for more than 2 minutes, your time is paused until you are back: up to 3 times, and up to 30 minutes in all. After that your test is put on hold and the recruiter will contact you. Your answers are saved as you type.',
+    );
+    expect(text).not.toMatch(/keeps running/);
+  });
+
+  it('R5-66 c, R5-68 a: no paste rule before the start, and no promise about a section', async () => {
+    const c = await open();
+    expect(c.textContent).not.toMatch(/Pasting and dropping text are blocked/);
+    expect(c.textContent).not.toMatch(/each section/i);
+    expect(c.querySelector('li')?.textContent).toBe(
+      'Answer on your own. Where you type an answer, the screen shows whether pasting text is allowed. Dropping text is turned off. Paste and drop attempts are recorded.',
+    );
   });
 });
 

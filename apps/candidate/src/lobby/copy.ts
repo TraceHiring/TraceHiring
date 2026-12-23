@@ -95,7 +95,7 @@ export const lobbyCopy = defineCopy({
   },
   'otp.takes': {
     en: 'It takes {time}.',
-    hi: 'इसमें {time} लगते हैं।',
+    hi: 'इसमें {time} का समय लगता है।',
     review: 'pending',
   },
   'otp.explain': {
@@ -223,7 +223,7 @@ export const lobbyCopy = defineCopy({
     hi: 'इस बीच सूचना बदल गई है। कृपया इसे फिर से पढ़ें और सहमति दें।',
     review: 'pending',
   },
-  /** What M3b records is named here too (§3.3); the notice has the whole list. */
+  /** The same for every test (§3.3): what one test records and another does not is in the notice alone. */
   'rules.title': {
     en: 'Test rules',
     hi: 'टेस्ट के नियम',
@@ -239,9 +239,16 @@ export const lobbyCopy = defineCopy({
     hi: 'उत्तर खुद दें। जहाँ आप उत्तर लिखते हैं, वहाँ स्क्रीन बताती है कि टेक्स्ट पेस्ट करने की अनुमति है या नहीं। टेक्स्ट खींचकर डालना बंद है। पेस्ट करने और खींचकर डालने की कोशिशें रिकॉर्ड होती हैं।',
     review: 'pending',
   },
+  /** Plan §11 #7. Nothing about a phone: no setting has such a rule. */
+  'rules.item.paper': {
+    en: 'You may use rough paper. Neither the paper nor the notes you make in the test are graded.',
+    hi: 'आप रफ़ काम के लिए कागज़ इस्तेमाल कर सकते हैं। न उस कागज़ पर अंक दिए जाते हैं, न टेस्ट में लिखे आपके नोट पर।',
+    review: 'pending',
+  },
+  /** Only what every test records: an open-book test stores no left tab and no full screen (candidate-summary.ts). */
   'rules.item.record': {
-    en: 'We record your start photo, your answers and every edit, paste and drop attempts, when you leave this tab, when you leave full screen, and a regular signal that the page is still connected.',
-    hi: 'हम आपकी शुरू की फ़ोटो, आपके उत्तर और उनमें हर बदलाव, पेस्ट करने और खींचकर डालने की कोशिशें, आप यह टैब कब छोड़ते हैं, आप फ़ुल स्क्रीन से कब बाहर निकलते हैं, और पेज के जुड़े होने का नियमित संकेत रिकॉर्ड करते हैं।',
+    en: 'We record your start photo, your answers and every edit, paste and drop attempts, and a regular signal that the page is still connected. The notice you agreed to names everything this test records.',
+    hi: 'हम आपकी शुरू की फ़ोटो, आपके उत्तर और उनमें हर बदलाव, पेस्ट करने और खींचकर डालने की कोशिशें, और पेज के जुड़े होने का नियमित संकेत रिकॉर्ड करते हैं। यह टेस्ट जो कुछ रिकॉर्ड करता है, वह सब उस सूचना में लिखा है जिस पर आपने सहमति दी है।',
     review: 'pending',
   },
   'rules.item.also': {
@@ -250,8 +257,8 @@ export const lobbyCopy = defineCopy({
     review: 'pending',
   },
   'rules.item.never': {
-    en: 'We never record camera video or your screen. The microphone is on only while you record a spoken answer.',
-    hi: 'हम कैमरे का वीडियो या आपकी स्क्रीन कभी रिकॉर्ड नहीं करते। माइक्रोफ़ोन केवल तब चालू रहता है जब आप बोलकर उत्तर रिकॉर्ड करते हैं।',
+    en: 'We never record camera video or your screen. The microphone is on only while you record a spoken answer, and for a short sound check that stays on your device and sends nothing.',
+    hi: 'हम कैमरे का वीडियो या आपकी स्क्रीन कभी रिकॉर्ड नहीं करते। माइक्रोफ़ोन केवल तब चालू रहता है जब आप बोलकर उत्तर रिकॉर्ड करते हैं, और एक छोटी आवाज़ जाँच के दौरान, जो आपके डिवाइस पर ही रहती है और कुछ नहीं भेजती।',
     review: 'pending',
   },
   /** M3a W2-14: the connectivity rule (policy conn-v1). rules.test.tsx holds its numbers to the policy. */
@@ -267,7 +274,7 @@ export const lobbyCopy = defineCopy({
   },
   'rules.item.people': {
     en: 'The people who invited you see your answers and this record. To ask for your data to be deleted, contact the person who invited you.',
-    hi: 'जिन लोगों ने आपको आमंत्रित किया है, वे आपके उत्तर और यह रिकॉर्ड देखते हैं। अपना डेटा हटाने के लिए कहने को उस व्यक्ति से संपर्क करें जिसने आपको आमंत्रित किया है।',
+    hi: 'जिन लोगों ने आपको आमंत्रित किया है, वे आपके उत्तर और यह रिकॉर्ड देखते हैं। अगर आप अपना डेटा हटवाना चाहते हैं, तो उस व्यक्ति से संपर्क करें जिसने आपको आमंत्रित किया है।',
     review: 'pending',
   },
   'rules.ackLabel': {
@@ -344,7 +351,7 @@ export const lobbyCopy = defineCopy({
   },
   'extra.automatic': {
     en: 'The employer gives up to {pct} % without being asked, and has to agree to more.',
-    hi: 'नियोक्ता बिना पूछे {pct} % तक अतिरिक्त समय देता है। उससे ज़्यादा के लिए नियोक्ता की सहमति ज़रूरी है।',
+    hi: 'नियोक्ता अलग से मंज़ूरी के बिना {pct} % तक अतिरिक्त समय देता है। उससे ज़्यादा के लिए नियोक्ता की सहमति ज़रूरी है।',
     review: 'pending',
   },
   'extra.automaticNone': {

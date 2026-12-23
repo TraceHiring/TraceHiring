@@ -35,7 +35,7 @@ interface Props {
 
 type Pct = NonNullable<AccommodationsReq['extraTime']>['pct'];
 
-const RULES = ['own', 'record', 'also', 'never', 'time', 'end', 'people'] as const;
+const RULES = ['own', 'paper', 'record', 'also', 'never', 'time', 'end', 'people'] as const;
 const KINDS: readonly AccommodationKind[] = [
   'assistive_input',
   'screen_reader',
