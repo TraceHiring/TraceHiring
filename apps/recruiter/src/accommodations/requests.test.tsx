@@ -118,8 +118,10 @@ describe('the waiting requests', () => {
     expect(rows(el)[0]?.textContent).toContain(shown);
     expect(rows(el)[0]?.querySelectorAll('button')).toHaveLength(0);
     expect(rows(el)[1]?.querySelectorAll('button')).toHaveLength(2);
-    // Focus stays on the row that was answered, not on the page.
-    expect(document.activeElement?.textContent).toContain(shown);
+    // Focus is on the answer itself, not on the page around it.
+    const cell = rows(el)[0]?.querySelector('td:last-child');
+    expect(cell?.textContent).toBe(shown);
+    expect(document.activeElement).toBe(cell);
   });
 
   it('409 says that the request was decided or has ended, and reads the list again', async () => {

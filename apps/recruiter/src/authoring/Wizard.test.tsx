@@ -379,19 +379,26 @@ describe('a v2 draft (R5-69 b-e)', () => {
   });
 
   // M3b B-31: the refusal that only the settings of the candidate notice can fix links to them.
-  it('a publish refused for a missing grievance contact links to the notice settings', async () => {
-    const code = 'notice_contact_missing';
-    const { c } = await mountBody(draftView(templateSections), integrityView('standard'), {
-      [`POST /tests/${TEST}/publish`]: () => ({ status: 422, body: { error: { code } } }),
-    });
-    await click(button(c, 'Publish...'));
-    await click(button(c, 'Publish test'));
-    const alert = c.querySelector('[role="alert"]');
-    expect(alert?.textContent).toContain(errorText(code));
-    const link = alert?.querySelector('a');
-    expect(link?.getAttribute('href')).toBe('/settings/candidate-info');
-    expect(link?.textContent).toBe('Open Candidate information and support');
-  });
+  it.each([
+    ['the v2 editor', templateSections, integrityView('standard')],
+    ["D1's editor", d1Sections, integrityView(null)],
+  ])(
+    '%s: a publish refused for a missing grievance contact links to its settings',
+    async (...at) => {
+      const [, sections, integrity] = at;
+      const code = 'notice_contact_missing';
+      const { c } = await mountBody(draftView(sections), integrity, {
+        [`POST /tests/${TEST}/publish`]: () => ({ status: 422, body: { error: { code } } }),
+      });
+      await click(button(c, 'Publish...'));
+      await click(button(c, 'Publish test'));
+      const alert = c.querySelector('[role="alert"]');
+      expect(alert?.textContent).toContain(errorText(code));
+      const link = alert?.querySelector('a');
+      expect(link?.getAttribute('href')).toBe('/settings/candidate-info');
+      expect(link?.textContent).toBe('Open Candidate information and support');
+    },
+  );
 
   it('a save refused because the version is frozen (409) says so and does not publish', async () => {
     const { c, calls } = await mountBody(draftView(templateSections), integrityView('standard'), {
