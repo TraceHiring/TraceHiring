@@ -796,6 +796,31 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
     expect(itemCalls(fake, 1)).toHaveLength(1);
   });
 
+  // SPEC-B-4: the button and its question are gone with the section, and with them the place on the page.
+  it.each([true, false])(
+    'after "Finish this section" the new question has the focus, unless it is elsewhere (stays: %s)',
+    async (stays) => {
+      const view = viewV2At(Date.now());
+      const fake = fakeApi(view);
+      fake.state.next.push(afterFirstCloses(undefined, [{ position: 1, choice: 'a' }]));
+      const container = await render(view, fake);
+      await radio(container, 'a');
+      const heading = () => container.querySelector('#question');
+      const before = heading()?.textContent;
+      const ask = await waitForButton(container, testCopy['test.finishSection'].en);
+      ask.focus();
+      await click(ask);
+      const yes = await waitForButton(container, testCopy['test.finishConfirm'].en);
+      yes.focus();
+      await click(yes);
+      const other = container.querySelector('h1') as HTMLElement;
+      if (!stays) other.focus();
+      await waitFor(() => heading()?.textContent !== before, 'the next question', 6_000);
+      await textarea(container);
+      expect(document.activeElement).toBe(stays ? heading() : other);
+    },
+  );
+
   it('R5-68 b (SR-4): a signal raised during the last flush round arrives on the new stream with its own t', async () => {
     const view = viewV2At(Date.now());
     const fake = fakeApi(view);

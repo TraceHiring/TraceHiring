@@ -2,6 +2,7 @@
 // (the server's `deadlineAt` through the server-clock offset), its rules (order, paste, drop) and "Finish this
 // section" with a confirm that says finishing is final. Neutral copy only: a closed section is never worded as
 // suspicion. Expiry is handled by the screen, not here (the deadline may pass while another section is shown).
+import type { Ref } from 'react';
 import { useCopy } from '../i18n/language';
 import { ui } from '../ui';
 import { formatRemaining, remainingMs, useNow } from './clock';
@@ -34,6 +35,7 @@ function SectionTimer({ deadlineAtMs, offsetMs, standsAtMs }: SectionTimerProps)
 }
 
 interface Props {
+  ref: Ref<HTMLDivElement>;
   section: SectionInfo;
   of: number;
   offsetMs: number;
@@ -48,11 +50,11 @@ interface Props {
 }
 
 export function SectionBar(props: Props) {
-  const { section, of, offsetMs, standsAtMs, canFinish, confirming } = props;
+  const { ref, section, of, offsetMs, standsAtMs, canFinish, confirming } = props;
   const t = useCopy(testCopy);
   const open = section.state === 'open';
   return (
-    <div className={styles.section}>
+    <div ref={ref} className={styles.section}>
       <div className={styles.bar}>
         <p className={styles.sectionTitle}>
           {t('test.section', { n: section.index + 1, of, title: section.title })}

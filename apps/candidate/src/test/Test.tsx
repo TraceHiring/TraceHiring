@@ -252,6 +252,9 @@ export function Test({
   const credit = useRef(creditOf(initialView));
   const itemRef = useRef<HTMLDivElement>(null);
   const questionRef = useRef<HTMLHeadingElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
+  /** The candidate has finished a section, and the next view shows where they go on. */
+  const finished = useRef(false);
   const focusBack = useRef<FocusPlace | null>(null);
 
   /** The stream that takes new events, or null between two streams. */
@@ -741,6 +744,15 @@ export function Test({
     }
   }, [isHalted]);
 
+  // SPEC-B-4: "Yes" is gone with the finished section. The focus goes to the question that comes, unless the candidate moved it.
+  useEffect(() => {
+    if (!finished.current) return;
+    finished.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body || barRef.current?.contains(active) === true)
+      questionRef.current?.focus();
+  }, [view]);
+
   /** The section whose end the edge is being asked about. */
   const endingSection = useRef<string | null>(null);
   /**
@@ -1070,6 +1082,7 @@ export function Test({
     const outbox = outboxRef.current;
     if (outbox === null || !alive.current || done.current || halted()) return;
     outbox.finish(section.id);
+    finished.current = true;
     setConfirmFinish(false);
     closeHere(section.id);
   };
@@ -1206,6 +1219,7 @@ export function Test({
 
       {v2 && section !== undefined ? (
         <SectionBar
+          ref={barRef}
           section={section}
           of={layout.sections.length}
           offsetMs={clock.offsetMs}
