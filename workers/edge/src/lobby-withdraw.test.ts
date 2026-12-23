@@ -487,7 +487,7 @@ describe('a withdrawal from a lobby tab when a session exists (SR3-7)', () => {
 
 describe('two withdrawals at once, the session object slow (L8)', () => {
   /** The object on a session object whose answers the test gives one by one, and an api that can be down. */
-  const slow = async () => {
+  const slow = async ({ failFirst = false } = {}) => {
     const answers: ((found: WithdrawBeforeStart) => void)[] = [];
     const s = { up: false, told: 0, alarm: null as number | null, now: 1_000_000 };
     const kv = new MapKv();
@@ -507,7 +507,10 @@ describe('two withdrawals at once, the session object slow (L8)', () => {
       },
       session: () => ({
         withdrawBeforeStart: () =>
-          new Promise<WithdrawBeforeStart>((resolve) => answers.push(resolve)),
+          new Promise<WithdrawBeforeStart>((resolve, reject) => {
+            const lost = failFirst && answers.length === 0;
+            answers.push(lost ? () => reject(new Error('object reset')) : resolve);
+          }),
         withdrawAfterEnd: async () => ({ ok: true, duringTest: false, mirrorFollows: false }),
       }),
     });
@@ -545,13 +548,86 @@ describe('two withdrawals at once, the session object slow (L8)', () => {
     }
   });
 
-  it('the newest one that hears "in progress" ends it: nothing was withdrawn', async () => {
+  it('the newest one that hears "in progress" after the other ends it: nothing was withdrawn', async () => {
+    const { s, core, answers, token, standing } = await slow();
+    const both = [core.withdraw(token), core.withdraw(token)];
+    await expect.poll(() => answers.length).toBe(2);
+    for (const answer of answers) answer({ session: 'in_progress' });
+    expect(await Promise.all(both)).toEqual([{ error: 'conflict' }, { error: 'conflict' }]);
+    expect(standing()).toBeUndefined();
+    expect(s.alarm).toBeNull();
+  });
+
+  it('while another is out the newest one ends nothing: the alarm asks again, and ends it', async () => {
     const { s, core, answers, token, standing } = await slow();
     const both = [core.withdraw(token), core.withdraw(token)];
     await expect.poll(() => answers.length).toBe(2);
     for (const answer of [...answers].reverse()) answer({ session: 'in_progress' });
     expect(await Promise.all(both)).toEqual([{ error: 'conflict' }, { error: 'conflict' }]);
+    expect(standing()).toBe('pending');
+    expect(s.alarm).toBe(s.now + 60_000);
+    s.now = s.alarm ?? 0;
+    const again = core.alarm();
+    await expect.poll(() => answers.length).toBe(3);
+    answers[2]?.({ session: 'in_progress' });
+    await again;
     expect(standing()).toBeUndefined();
     expect(s.alarm).toBeNull();
+    expect(s.told).toBe(0);
+  });
+
+  /** The alarm's next try, with api up again, tells api once and ends the request. */
+  const told = async ({ s, core, answers, standing }: Awaited<ReturnType<typeof slow>>) => {
+    expect(standing()).toBe('pending');
+    expect(s.alarm).not.toBeNull();
+    s.up = true;
+    s.now = s.alarm ?? 0;
+    const n = answers.length;
+    const again = core.alarm();
+    await expect.poll(() => answers.length).toBe(n + 1);
+    answers[n]?.({ session: 'over' });
+    await again;
+    expect(s.told).toBe(1);
+    expect(standing()).toBeUndefined();
+    expect(s.alarm).toBeNull();
+  };
+
+  it.each([
+    ['the newest one hears "in progress" first, the older one then that the test is over', true],
+    ['the older one hears that the test is over first, the newest one then "in progress"', false],
+  ])('%s, and api is down: the request stands until api has it', async (_name, newestFirst) => {
+    const all = await slow();
+    const { core, answers, token } = all;
+    const older = core.withdraw(token);
+    await expect.poll(() => answers.length).toBe(1);
+    const newest = core.withdraw(token);
+    await expect.poll(() => answers.length).toBe(2);
+    const hears = {
+      older: async () => {
+        answers[0]?.({ session: 'over' });
+        expect(await older).toEqual({ error: 'unavailable' });
+      },
+      newest: async () => {
+        answers[1]?.({ session: 'in_progress' });
+        expect(await newest).toEqual({ error: 'conflict' });
+      },
+    };
+    await hears[newestFirst ? 'newest' : 'older']();
+    await hears[newestFirst ? 'older' : 'newest']();
+    await told(all);
+  });
+
+  it('the older one got no answer: the newest one’s "in progress" does not end what the older one may have found', async () => {
+    const all = await slow({ failFirst: true });
+    const { core, answers, token } = all;
+    const older = core.withdraw(token);
+    await expect.poll(() => answers.length).toBe(1);
+    const newest = core.withdraw(token);
+    await expect.poll(() => answers.length).toBe(2);
+    answers[0]?.({ session: 'over' });
+    expect(await older).toEqual({ error: 'unavailable' });
+    answers[1]?.({ session: 'in_progress' });
+    expect(await newest).toEqual({ error: 'conflict' });
+    await told(all);
   });
 });
