@@ -55,6 +55,8 @@ For the M4 BUILD lead: **apply this list to the spec in your first commit** (`do
 | 43 | §14 or M7 inventory | `edits.ndjson` holds every edit and one salt per edit: deleted with the answers, never part of an export. | A4-1 |
 | 45 | §4.4, table of derived kinds, and §5.2 | Count and length of help windows are context for a reviewer (C-79): derived kind `help_windows`, one line for each session with a window, `count` and total length; in no rule, no family, no effect on band, coverage or strength; in the timeline a `context` entry with offset 0, never a time or a question. | A4-43 |
 | 46 | §6.1 notice and §14 | Notice v3 names the storage region of answers in a test (F-M8-3): **a marked gap until the founder has answered.** Until then no text names a place where data is stored or processed. Owner of the line: the M4 lead until M4-a runs on staging, then notice v4 (M7); latest before real candidates. | A4-44 |
+| 47 | §1.4 M4-2 | Which bundle a new or saved draft takes is decided in one function, `private.current_integrity_bundle()`, and nowhere else; the settings catalog and every other pin follow from it. M8 lets it read a release switch. The test "the answers of a `b1` test are the same byte for byte as before" stays in `pnpm verify`. | A4-45 |
+| 48 | §7, CSP and model files, and §3 | Every file needed between Start and the receipt, capture included, is loaded before Start, after the consent; the parts stay lazy chunks. A detector that cannot be loaded never holds up the start. | A4-46 |
 
 ## 3. For M6's section 5.7 (what M6 changes on purpose)
 | Place | Left by M4 and M5 | M6 |

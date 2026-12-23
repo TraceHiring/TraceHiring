@@ -8,7 +8,7 @@ again on the day: a replacement that no longer finds its text stops with an erro
 import pathlib, re, sys
 
 root, out = pathlib.Path(sys.argv[1]) / 'supabase/migrations', pathlib.Path(sys.argv[2])
-ts = sys.argv[3:5] if len(sys.argv) > 4 else ['20261224100000', '20261224110000']  # newer than M3b's 20261223110000
+ts = sys.argv[3:5] if len(sys.argv) > 4 else ['20261224100000', '20261224110000']  # newer than M3b's 20261223120000
 here = pathlib.Path(__file__).parent
 
 

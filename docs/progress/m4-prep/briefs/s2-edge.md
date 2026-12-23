@@ -26,6 +26,7 @@ M4-7 (b), M4-8, M4-9, M4-12, M4-15, M4-16, M4-21, M4-26 to M4-30, M4-35 · **A4-
 AT-M4-07 (labels: `session-replay.test.ts`), 08 (`replay.property.test.ts`), 13, 18, 23 (`lobby-warmup.test.ts`), 24, 27 (`session-suppression.test.ts`), 28 (`session-nudge.test.ts`), 30 (`session-probe.test.ts`), 33 (`session-capture-set.test.ts`), 38 (`session-package-v4.test.ts`).
 
 ## Easy to get wrong
+- The answers of a `b1` test stay the same byte for byte as before. That test stays in `pnpm verify` for good; never record its answers again to make it pass (A4-45).
 - Do the async work (hashing, reading a body) first, then read, decide and write in one synchronous transaction. Reserve the ticket and hash **before** the R2 put.
 - `integrity-input.json` lists **every** family for **every** session. It holds no counter of M3a, no `accommodation`, `kinds`, `suppressed`, `cameraOff`, `inputAssist`. `probe_not_possible` is recorded for accommodated and other people alike.
 - A pause and an outage must never credit the same second twice.

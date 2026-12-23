@@ -23,7 +23,7 @@ The candidate sees the warm-up, a small "Camera on" sign, helpful nudges, the St
 - **The typing item** gets `typing: { passage, seconds }` from the package v4. The benchmark is never sent, so do not ask for it. Paste and drop are blocked in it.
 
 ## Rulings that apply to you
-M4-12, M4-13, M4-19, M4-21, M4-26 (browser tag: made per drive, sent hashed, removed at the receipt, **never** in lab mode), M4-27 to M4-30 · A4-10, A4-13, A4-33, A4-35 (`lang` on the question) · F-M4-7, F-M4-8 defaults. **F-M4-9, founder, 2026-12-23: the last question is typed only; build no recording after the test and no switch for it.** No text may say that nobody can listen to a voice answer or follow-up: staff may play them from M6 on.
+M4-12, M4-13, M4-19, M4-21, M4-26 (browser tag: made per drive, sent hashed, removed at the receipt, **never** in lab mode), M4-27 to M4-30 · A4-10, A4-13, A4-33, A4-35 (`lang` on the question), **A4-46** (load before Start: warm-up, capture with worker, WASM and model, pause, follow-up, typing question, declaration, last question) · F-M4-7, F-M4-8 defaults. **F-M4-9, founder, 2026-12-23: the last question is typed only; build no recording after the test and no switch for it.** No text may say that nobody can listen to a voice answer or follow-up: staff may play them from M6 on.
 
 ## Acceptance tests
 AT-M4-23 (`warmup/*.test.tsx`), 38 (`test/TypingItem.test.tsx`), the app half of 18, 24, 27, 28, 30; you prepare the screens for 12 and 39, which the lead runs.
@@ -35,7 +35,7 @@ AT-M4-23 (`warmup/*.test.tsx`), 38 (`test/TypingItem.test.tsx`), the app half of
 - The camera opens after consent only, through `permissions.ts`, each time with a proof. Model **files** may be fetched on the invite page before that (K-11).
 - The mid-test declaration works from the next event on. Nothing on the screen or in a request later says which one was made.
 - No sentence may hint at cheating, a flag or an outcome; the banned-word tests run in both languages.
-- First load stays within 150 kB: everything of yours is a lazy chunk.
+- First load stays within 150 kB: everything of yours is a lazy chunk. **But every file needed between Start and the receipt, capture included, is loaded before Start (A4-46)**, with the mechanism M3b leaves in the final code (loading before Start, a boundary around each on-demand part). Build no second one. Tests: `preload.test.tsx`.
 
 ## Rules of this project (all of them apply to you)
 - `CLAUDE.md` rules 1 to 9. If something that touches them is unclear, stop that part and ask the lead. Do not guess.
