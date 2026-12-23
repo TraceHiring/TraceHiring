@@ -1,7 +1,7 @@
 # M4: the approved spec against the real M3b code
 
 **Pinned:** spec `m4/spec` @ `7a15102`; code `trace/m3b/integration` @ `94e1f6e4`. Paths are of that commit; `rt` = `supabase/migrations/20261222110000_m3b_runtime.sql`, `cand` = `…20261222120000_m3b_candidate.sql`, `d1r` = `…20261014151833_d1_results.sql`, `m1t` = `…20261023020000_m1_tests.sql`, `cc` = `packages/shared/src/contracts-candidate.ts`, `m3b` = `…/contracts-m3b.ts`.
-This closes DC-M4-8 for everything that exists at the pin. **⚑ = the ruling changes or completes a spec sentence; it waits for the supervisor.** `recheck` = M3b Wave 2 or 3 can still change it.
+This closes DC-M4-8 for everything that exists at the pin. **All rulings that change or complete a spec sentence are ruled by the supervisor, 2026-12-23; the sentences they replace: `spec-sentences.md`.** `recheck` = M3b Wave 2 or 3 can still change it.
 
 ## 1. Differences that need a ruling
 | # | Spec | Code | Proposed ruling |
