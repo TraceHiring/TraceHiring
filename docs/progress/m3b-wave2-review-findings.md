@@ -6,18 +6,20 @@ Kept by the lead. First reviews by fresh Opus reviewers on 2026-12-23. No Blocki
 Each of the eight points was undone and a test failed each time (30 undos). The three changed cases "gets no OTP" are not weaker: they list the exact object calls instead of "none" (D1-SEC-6, W0-27).
 | Ref | Finding | Outcome |
 | --- | --- | --- |
-| D4-SEC-1 | **Medium.** The status page can show a withdrawal that a running test then answers with `conflict` | W2-6, fix round |
-| D4-SEC-2, D4-SPEC-4 | **Medium.** It can also miss one that the session object holds, until the last message lands | W2-6, fix round |
-| D4-SPEC-1, D4-SEC-6, D4-SPEC-3 | **Medium.** A status code typed late or twice reads as the end of the link; the partial help for a mistyped one has no ruling | W2-7: the app words it, the partial help is removed |
-| D4-SPEC-2 | **Medium.** The reason for keeping the flags on `expired` does not hold for the link routes | W2-9: they stay, the reason is corrected |
-| D4-SEC-3 | Low. Flags null after a start whose confirmation failed: an app could read that as "no accommodation" | W2-8, fix round, and a rule for Wave 3 |
-| D4-SEC-4 | Low. A report date next to a withdrawal | W2-6, fix round |
+| D4-SEC-1 | **Medium.** The status page can show a withdrawal that a running test then answers with `conflict` | Fixed: `11154ce9` (W2-6) |
+| D4-SEC-2, D4-SPEC-4 | **Medium.** It can also miss one that the session object holds, until the last message lands | Fixed: `11154ce9` (W2-6) |
+| D4-SPEC-1, D4-SEC-6, D4-SPEC-3 | **Medium.** A status code typed late or twice reads as the end of the link; the partial help for a mistyped one has no ruling | Fixed: `37938330` (W2-7); the words are D6's |
+| D4-SPEC-2 | **Medium.** The reason for keeping the flags on `expired` does not hold for the link routes | Fixed: `cf9db0d2` (W2-9): they stay, the reason is corrected |
+| D4-SEC-3 | Low. Flags null after a start whose confirmation failed: an app could read that as "no accommodation" | Fixed: `a090bbae` (W2-8); a rule for Wave 3 |
+| D4-SEC-4 | Low. A report date next to a withdrawal | Fixed: `11154ce9` |
 | D4-SEC-5 | Low. A dead link with a consent can ask for codes without an end, 3 in 10 minutes, as a live one can today | Accepted: a cap would also stop an honest withdrawal. Owner M8: an alert on many codes for one invitation |
-| D4-SEC-7 | Low. One order of two withdrawals at once is left open | Fix round, point 4 |
-| D4-SEC-8 | Low. A reschedule passes while a withdrawal waits | Fix round, point 5 |
-| D4-SPEC-5 | Low. Clearing flags writes a record nobody needs, and its failure hides the right screen | Fix round, point 6 |
+| D4-SEC-7 | Low. One order of two withdrawals at once is left open | Fixed: `aa9c75c7`, one more order included |
+| D4-SEC-8 | Low. A reschedule passes while a withdrawal waits | Fixed: `687bc6b4` |
+| D4-SPEC-5 | Low. Clearing flags writes a record nobody needs, and its failure hides the right screen | Fixed: `2f45e02f` |
 | D4-SPEC-6 | Low. Nobody derives `next: 'deviceCheck'` yet (B-43) | Lead, with the candidate files of Wave 3 |
-| D4-SPEC-7 | Low. Old texts, AT-M3b-37, ADR-030 | Fix round, point 7; the lead corrects the spec and the ADR |
+| D4-SPEC-7 | Low. Old texts, AT-M3b-37, ADR-030 | Fixed: `cf9db0d2`; spec and ADR-030 by the lead |
+
+Merged with its fix round in `5b303fc3`. To look at in the confirming re-review: after two withdrawals at once on a running test both pages are told `conflict`, while the request can stay for up to a minute; if the test ends in that minute, the alarm completes it.
 
 ## D5 recruiter (`df5e52ff`): security PASS WITH FINDINGS (1 Medium, 3 Low), spec PASS WITH FINDINGS (1 High, 5 Medium, 7 Low)
 39 things were undone, 37 were caught. Every column the new reads select is granted to `authenticated` (read against the migrations).
