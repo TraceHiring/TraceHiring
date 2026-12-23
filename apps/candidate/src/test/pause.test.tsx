@@ -228,6 +228,36 @@ describe('the pause', () => {
     expect(asks()).toBe(false);
   });
 
+  // The edge counts the outage from the last request that it got (A-1), and says nothing of one that is shorter than 120 s.
+  it('a question that was read after the last event counts: the pause begins when the edge’s does', async () => {
+    await start();
+    await tick(8 * SEC);
+    const readAt = performance.now();
+    await toWritten();
+    edge.net.up = false;
+    expect(readAt).toBeGreaterThan(openedMono + tMaxAcked() + 5 * SEC);
+    await untilAfterAck(123 * SEC);
+    expect(box()).not.toBeNull();
+    await tick(readAt + 120.5 * SEC - performance.now());
+    expect(box()).toBeNull();
+    edge.net.up = true;
+    await tick(15 * SEC);
+    expect(edge.creditedSeconds()).toBeGreaterThanOrEqual(120);
+    expect(box()).not.toBeNull();
+  });
+
+  it('but only for 10 s: later edits could be refused as made during the pause (A-7)', async () => {
+    await start();
+    await tick(3 * SEC);
+    edge.api.events = async () => ({ ok: false, code: 'network', status: 0 });
+    await tick(30 * SEC);
+    await toWritten(); // the edge answers this one
+    await untilAfterAck(129 * SEC);
+    expect(box()).not.toBeNull();
+    await untilAfterAck(130.5 * SEC);
+    expect(box()).toBeNull();
+  });
+
   it('while paused the clock stands and says nothing, for as long as it takes', async () => {
     await start({ durationMs: 12 * MIN });
     await tick(3 * SEC);

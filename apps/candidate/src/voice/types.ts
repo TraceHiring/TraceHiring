@@ -68,6 +68,8 @@ export interface VoiceTakes {
   startRefused(position: number, attempt: number): void;
   /** The candidate took the retake of this question (W1-20): what an acknowledged manifest does not name goes. */
   retaken(position: number): void;
+  /** `performance.now()` when the newest piece that the edge took was sent; null before one. The edge has heard of the page then. */
+  heardAt(): number | null;
   /** Answers the same object until something changes. */
   take(position: number, attempt: number): VoiceTakeState;
   /** Calls back on every change of a recording until the returned function is called. */

@@ -203,6 +203,31 @@ describe('a recording on its way', () => {
   });
 });
 
+describe('when the edge heard of the page (A-1)', () => {
+  it('is when the newest piece that it took was sent, not when it was answered', async () => {
+    const { takes } = await page();
+    const sink = sinkOf(takes);
+    begin(sink);
+    takes.known([view('open')]);
+    expect(takes.heardAt()).toBeNull();
+    answer = () => OFFLINE;
+    say(sink, 'one');
+    await until(() => sent.length > 0, 'a try');
+    await quiet();
+    expect(takes.heardAt()).toBeNull();
+    let reached = 0;
+    answer = async () => {
+      reached = performance.now();
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      return null;
+    };
+    const before = performance.now();
+    await until(() => takes.take(3, 1).sent === 1, 'the piece arrived');
+    expect(takes.heardAt()).toBeGreaterThanOrEqual(before);
+    expect(takes.heardAt()).toBeLessThanOrEqual(reached);
+  });
+});
+
 describe('an outage', () => {
   it('sends the same piece again until it arrives, later and later', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });

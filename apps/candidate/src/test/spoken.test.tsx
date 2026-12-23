@@ -303,6 +303,16 @@ describe('an outage (A-6, B-17 d, W1-13)', () => {
     screen.up = false;
   };
 
+  it('the two minutes begin with the last piece that the edge took, up to 10 s after the last event', async () => {
+    await pausedWhileRecording();
+    screen.takes.heard.at = performance.now();
+    await screen.tick(119 * SEC);
+    expect(micIsOff()).toBe(false);
+    await screen.tick(2 * SEC);
+    expect(micIsOff()).toBe(true);
+    expect(screen.takes.told).toContain('finish 1/1 pause');
+  });
+
   it('up to two minutes: the recording goes on', async () => {
     await pausedWhileRecording();
     await screen.tick(110 * SEC);

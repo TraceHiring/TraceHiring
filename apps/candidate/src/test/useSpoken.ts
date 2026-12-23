@@ -197,6 +197,7 @@ export const useSpoken = (deps: SpokenDeps) => {
     startRefused: (position: number, attempt: number) =>
       takesRef.current?.startRefused(position, attempt),
     retaken: (position: number) => takesRef.current?.retaken(position),
+    heardAt: () => takesRef.current?.heardAt() ?? null,
     skip: (position: number, attempt: number) =>
       setSkipped((s) => new Set(s).add(nameOf(position, attempt))),
     setRetake: (position: number, state: RetakeState | undefined) =>

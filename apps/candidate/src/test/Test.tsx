@@ -79,6 +79,11 @@ const SECTION_DEADLINE_SLACK_MS = 250;
 const ITEM_TRIES = 3;
 /** The pause starts this long after the newest acknowledged event (A-6). */
 const PAUSE_MS = POLICY.pauseAfterSeconds * 1_000;
+/**
+ * How far a piece of a recording or an item read may move the pause beyond the last acknowledged event. The edge counts every
+ * request as a contact (A-1), but refuses edits by the last event it has (A-7): the rest of its tolerance is for late timers.
+ */
+const BESIDE_EVENTS_MS = (POLICY.pausedEditToleranceSeconds - 5) * 1_000;
 
 export type TestEnd = SessionOver | 'network';
 
@@ -233,6 +238,8 @@ export function Test({
   const [halt, setHalt] = useState<Halt | null>(null);
   /** The same, for handlers that run before the next render. */
   const haltRef = useRef<Halt | null>(null);
+  /** When the newest item that the edge answered was asked for. */
+  const readAt = useRef(-Infinity);
   /** The newest acknowledged moment on this device's clock, and when the pause it leads to begins, server time. */
   const contact = useRef<{ mono: number; pausesAtMs: number } | null>(null);
   const pauseTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -334,13 +341,22 @@ export function Test({
     };
   };
 
+  /** The last the edge heard of this page: its events, or a little later a piece of a recording or an item read. */
+  const lastContact = () => {
+    const c = contact.current;
+    if (c === null) return null;
+    const beside = Math.max(readAt.current, spoken.heardAt() ?? -Infinity) - c.mono;
+    const later = Math.min(Math.max(0, beside), BESIDE_EVENTS_MS);
+    return { mono: c.mono + later, pausesAtMs: c.pausesAtMs + later };
+  };
+
   /**
    * Whether the test is halted, pausing it first if that is due (W2-11: only when the pause begins before the
    * deadline; else the time simply runs out). Asked wherever something is about to happen, since a timer may be late.
    */
   const halted = (): boolean => {
     if (haltRef.current !== null) return true;
-    const c = contact.current;
+    const c = lastContact();
     if (done.current || c === null || performance.now() <= c.mono + PAUSE_MS) return false;
     if (c.pausesAtMs >= clockRef.current.deadlineAtMs) return false;
     log.info('candidate.paused');
@@ -360,8 +376,9 @@ export function Test({
 
   const armPause = () => {
     clearTimeout(pauseTimer.current);
-    if (contact.current === null) return;
-    const left = contact.current.mono + PAUSE_MS - performance.now();
+    const c = lastContact();
+    if (c === null) return;
+    const left = c.mono + PAUSE_MS - performance.now();
     if (left < 0) halted();
     else pauseTimer.current = setTimeout(armPause, left + 1);
   };
@@ -737,20 +754,26 @@ export function Test({
     setItemFailed(position);
   });
 
+  const readItem: CandidateApi['item'] = async (...request) => {
+    const sentAt = performance.now();
+    const res = await api.item(...request);
+    if (res.ok) readAt.current = Math.max(readAt.current, sentAt);
+    return res;
+  };
   /**
    * v2 (R5-45, R5-59 d): `afterSeq` is the highest enqueued seq; on 409 flush, then ask again. `retake`: only from the button
    * that asks for it (M3b W1-19).
    */
   const fetchItem = async (position: number, retake = false) => {
     const outbox = outboxRef.current;
-    if (!v2) return api.item(sessionToken, position);
+    if (!v2) return readItem(sessionToken, position);
     if (outbox === null) return null;
     setAsked((a) => (a.has(position) ? a : new Set(a).add(position)));
     let afterSeq = outbox.enqueuedSeq();
     for (let attempt = 1; ; attempt += 1) {
       const res = await (retake
-        ? api.item(sessionToken, position, afterSeq, true)
-        : api.item(sessionToken, position, afterSeq));
+        ? readItem(sessionToken, position, afterSeq, true)
+        : readItem(sessionToken, position, afterSeq));
       if (res.ok || res.code !== 'out_of_order' || attempt >= ITEM_TRIES) return res;
       if (!(await outbox.flush())) return res;
       // Everything enqueued before the first GET is acknowledged now.
