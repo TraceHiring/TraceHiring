@@ -26,9 +26,9 @@ Collected 2026-12-23. 118 rows. nobody 44 · done 25 · M8 20 · M4 9 · founder
 | A-M0a-13 | M0a (N11, N13) | No secret is hidden in packed or encrypted build output, or in a key over 8,192 bytes. | Reviewer reads the production `dist/` file list by hand | Claude (reviewer) | Production build | Every review; again at M8 | A line in the M8 review | M8 | M0a-sum:49, 69; m0-spec:987; rev/M0a.md:107 | open, "re-checked at M8" | M8 |
 | A-M0a-14 | M0a | Known limits of the log redactor and `serializeError` do not hide a real leak. | Reviewer checklist of the M0a draft section 4.4 | Claude (reviewer) | - | "Next review of each area" | A line in a later review | next review (no milestone) | M0a-sum:52 | open; no later review found that names it | nobody |
 | A-M0a-15 | M0a | The ignored `braces` advisory (High, lint time only) is reviewed again. | Look for a fixed release; delete the ignore | Claude | - | before 2027-01-11 and before M8 | Ignore removed or renewed with a date | M8 | M0a-sum:53; rev/M0a.md:106 | open: `pnpm-workspace.yaml:138-144` (m3b tip) still ignores it and has no expiry date; the dated entry in `osv-scanner.toml` was removed on 2026-10-24 | M8 |
-| A-M0a-16 | M0a, D1 (S1, L1) | Only an approved person can start a run that reaches the `staging` secrets. | Required reviewer on the `staging` environment, read back with `gh api` | Founder | GitHub setting (free on a public repo) | - | Settings read back | Founder (optional); re-check at M8 | M0a-sum:70; rev/M0a.md:108; FQ:11; rev/D1-sec-wave0-rest:12 | open; detail with the supervisor | M8 |
+| A-M0a-16 | M0a, D1 (S1, L1) | Repository settings for runs with secrets are read back. | Test or read-back | Founder | GitHub setting (free on a public repo) | - | Record with the supervisor | Founder (optional); re-check at M8 | M0a-sum:70; rev/M0a.md:108; FQ:11; rev/D1-sec-wave0-rest:12 | open; detail with the supervisor | M8 |
 | A-M0a-17 | M0a | The merge rule also requires an up-to-date branch; fork PRs need approval; Dependabot security updates are on. | Ruleset 25633431 and repo settings read back | Founder | GitHub settings | first item: when M3b goes to `main` | Settings read back | Founder (optional) | M0a-sum:39, 105; rev/M0a.md:87; FQ:74 | open; only the up-to-date rule has a queue row | founder |
-| A-M0a-18 | M0a | Workflow changes reach `main` only by a reviewed PR (the workflow checker is "a deny rule, not a sandbox"). | Standing reviewer rule | Claude (reviewer) | - | every PR | - | Standing reviewer item | M0a-sum:66; rev/M0a.md:87 | standing. The ruleset needs 0 approvals, so "human review stays a process rule" | standing |
+| A-M0a-18 | M0a | Repository settings for workflow changes are read back. | Test or read-back | Claude (reviewer) | - | every PR | Record with the supervisor | Standing reviewer item | M0a-sum:66; rev/M0a.md:87 | open; detail with the supervisor | standing |
 | A-M0a-19 | M0a (Q55, D5) | Production lives in its own Cloudflare account and Supabase organisation; no staging credential reaches it. | Create both, repeat login roles, own Hyperdrive set, catalog checks, DC-4 and DC-9 there; try a staging credential and see it refused | Founder creates, Claude scripts | Second Cloudflare account, second Supabase org, paid plans | Founder yes | Catalog checks green on production; environment list | M8 | m0-spec:288, 1040; ADR-027:52; ADR-031:49; BN:38; environments.md:6 | open; no script or workflow for production exists (the ops script refuses anything but staging) | M8 |
 | A-M0a-20 | M0a | The build runs on a supported Node version (22 leaves maintenance on 2027-04-30). | Upgrade to Node 24 in its own small PR, full verify | Claude | - | "before M8" | Green CI on Node 24 | M8 | BN:626 (risk 18) | open (`engines` = 22 on the m3b tip); no spec or summary carries it | M8 |
 | A-M0a-21 | M0a | No long-lived AWS key is kept in GitHub. | OIDC role, or delete the two secrets if CI never calls AWS | Founder | AWS console | "the first milestone that calls Bedrock or SES from CI" | `gh secret list` without them | Founder | FQ:6; BN:58; environments.md (AWS) | open. M2 decided that CI never calls AWS (ADR-034:12), so the stored keys have no reader (none in ci.yml) | founder |
@@ -41,18 +41,18 @@ Collected 2026-12-23. 118 rows. nobody 44 · done 25 · M8 20 · M4 9 · founder
 | A-M0b-04 | M0b | Trace staff can read tenant data only through a path that writes an audit row the tenant sees. | Database and api tests | Claude | - | M6 | AT-M6-30 | M6 | M0b-sum:56, 82; m0b-spec:45 | open, planned (m6 spec:57, 738) | M6 |
 | A-M0b-05 | M0b | Audit partitions exist ahead of time (they end at 2027-12). | Nightly horizon job with alert; operator script | Claude; founder runs it monthly | - | M7; "must run before 2027-09" | AT-M7-21 | M7 | M0b-sum:57, 82; m0b-spec:93 | open, planned (m7 spec:189, 348) | M7 |
 | A-M0b-06 | M0b (E9) | A data-only restore in replica mode keeps the rules intact. | Runbook, then the M8 drill follows it | Claude | - | M7, M8 | `docs/runbooks/restore.md` used in the drill | M7 (ABH-80) | M0b-sum:58, 82; rev/M0b.md:151 | open, planned (m7 spec:193) | M7 |
-| A-M0b-07 | M0b (M0B-DB-1) | Operator access cannot remove an org's last owner without a refusal or an audit row. | Revoke or guards, with database tests | Claude | - | M7 | Tests with denied cases | M7 | M0b-sum:59, 82; rev/M0b.md:46, 108; rev/D1.md:94 | open. The M7 spec only plans "warnings" in the restore runbook (m7 spec:193), not the revoke or guards the review asked for | M7 |
+| A-M0b-07 | M0b (M0B-DB-1) | One operator item (M0B-DB-1) is closed. | Test or read-back | Claude | - | M7 | Record with the supervisor | M7 | M0b-sum:59, 82; rev/M0b.md:46, 108; rev/D1.md:94 | open; detail with the supervisor | M7 |
 | A-M0b-08 | M0b (FR-1) | The catalog check catches open access rules built with CASE, COALESCE, nested OR or a sub-select. | MT-11 with fixtures | Claude | - | before M1 tables | Fixtures | M1 | M0b-sum:51, 60; rev/M0b.md:114, 131; rev/D1.md:93 | done (`b811408`, m1-sum:17). MT-11 still names shapes it does not follow; "each table's rls_* tests remain the proof" | done |
 | A-M0b-09 | M0b (B0-SP7 rest) | The candidate gateway role switch and a pure owner are tested in the database. | pgTAP | Claude | - | M1 | `rls_m1_carried` | M1 | M0b-sum:60; rev/M0b.md:65 | apparently done: the file exists; the M1 summary does not say so | done |
-| A-M0b-10 | M0b (M0B-DB-3) | The checks on the audit log also see rights given on single columns. | Column rights in MT-13 and MT-14, with a fixture | Claude | - | M1 | Fixture red, then green | M1 | M0b-sum:62, 67; rev/M0b.md:47 | open in part: MT-4 reads column rights, MT-13 and MT-14 do not (m3b tip). Not in the M1 spec section 1.5; M1 is closed | nobody |
-| A-M0b-11 | M0b (M0B-SEC-1) | A first second-factor enrolment needs proof of the mailbox. | Unit test plus staging check | Claude | Working e-mail codes (A-M0b-19) | M1 invite acceptance | A denied test case | M1 | M0b-sum:62, 67; rev/M0b.md:50 | open. Not in the M1 spec; M1 is closed | nobody |
+| A-M0b-10 | M0b (M0B-DB-3) | One catalog check (M0B-DB-3) is widened. | Test or read-back | Claude | - | M1 | Record with the supervisor | M1 | M0b-sum:62, 67; rev/M0b.md:47 | open; detail with the supervisor | nobody |
+| A-M0b-11 | M0b (M0B-SEC-1) | One sign-in hardening item (M0B-SEC-1) is closed. | Test or read-back | Claude | Working e-mail codes (A-M0b-19) | M1 invite acceptance | Record with the supervisor | M1 | M0b-sum:62, 67; rev/M0b.md:50 | open; detail with the supervisor | nobody |
 | A-M0b-12 | M0b (B0-SEC4) | Org sessions end after a fixed time and after inactivity. | Settings on hosted Auth; an expired session is refused | Founder | Supabase Pro | paid plan | Settings read back | Founder, "revisit with a paid plan" | M0b-sum:70, 83; FQ:98; rev/M0b.md:58 | open (`config.toml:287, 289` commented) | founder |
 | A-M0b-13 | M0b (B0-DB3) | One change that both renames and archives, or removes and re-roles, leaves a complete audit trail. | pgTAP | Claude | - | M1 admin screens | Test | M1 | M0b-sum:67; rev/M0b.md:56 | open; no later document names it (behaviour not re-tested by me) | nobody |
 | A-M0b-14 | M0b (B0-SEC5) | The repo pins the Auth rate limit, redirect addresses and SMS switch, and staging and production match. | Check in `check-boundaries`; dashboard comparison | Claude, founder | Dashboard | M1 | Check red on a changed value; list of hosted settings | M1 | M0b-sum:67; rev/M0b.md:59, 91; audit B-013 | open (`max_frequency = "1s"`, m3b tip). The hosted settings are "not visible from the repo" | nobody |
 | A-M0b-15 | M0b (B0-SEC6) | The check behind review item "rule 10" sees indirect imports, not only the direct path. | Boundary test | Claude | - | M3a | Test | M3a | M0b-sum:68; rev/M0b.md:60, 157 | not found in any M3a document; the present state was not judged | nobody |
 | A-M0b-16 | M0b (B0-SEC7) | Audit details hold ids and counts, never free text. | pgTAP | Claude | - | first free-value writer | AT-M1-25 | M1 | M0b-sum:67; rev/M0b.md:61 | done (m1-spec:71, 519); repeat the look for M4 to M7 writers | done |
-| A-M0b-17 | M0b (B0-SEC8) | The smoke-user scripts refuse any project but staging. | Pin the project reference, with a test | Claude | - | M1 | Refusal test | M1 | M0b-sum:67; rev/M0b.md:62 | open: no pin in `enrol-smoke-user.mjs` or `smoke-staging-auth.mjs` (m3b tip); only `staging-worker-secrets.mjs` has one | nobody |
-| A-M0b-18 | M0b (B4-SEC-4, -5, -6), D1 (SEC I-2) | Operator database sessions check the server certificate, pass on only named variables, and the smoke reads a fixed deployment. | Allow-list, `verify-full` with the CA, tests | Claude | Supabase CA file | M8 (I-2), M1 (rest) | Tests; one operator run with `verify-full` | M1; M8 for the certificate | M0b-sum:67; rev/M0b.md:66-68; rev/D1-chat-e3 "SEC I-2" | open: `childEnvOf` still removes three names, `require` is still accepted (`scripts/ops/lib.mjs`). URL parsing half done | M8 |
+| A-M0b-17 | M0b (B0-SEC8) | Operator scripts pin their target (B0-SEC8). | Test or read-back | Claude | - | M1 | Record with the supervisor | M1 | M0b-sum:67; rev/M0b.md:62 | open; detail with the supervisor | nobody |
+| A-M0b-18 | M0b (B4-SEC-4, -5, -6), D1 (SEC I-2) | Operator sessions follow the rules of B4-SEC and SEC I-2. | Test or read-back | Claude | Supabase CA file | M8 (I-2), M1 (rest) | Record with the supervisor | M1; M8 for the certificate | M0b-sum:67; rev/M0b.md:66-68; rev/D1-chat-e3 "SEC I-2" | open; detail with the supervisor | M8 |
 | A-M0b-19 | M0b (H8 part 2) | Recruiters get the six-digit sign-in code by e-mail. | Custom SMTP with the code template; sign in with a real mailbox | Founder, then Claude | SES out of the sandbox, SMTP credentials | SES production access (F-5) | One sign-in with a mailed code on staging | "Real recruiter email sign-in"; no milestone | M0b-sum:70; FQ:10; m0b-spec:52 | open | nobody |
 | A-M0b-20 | M0b (B2-SEC-1, -4, -5) | The recruiter app refuses http outside dev, notices an ended session and hides whether an account exists. | Unit tests | Claude | - | M1 | `carried-m1.test.tsx` | M1 / founder "hide it" | M0b-sum:67; rev/M0b.md:69-71 | done (m1-sum:17) | done |
 | A-M0b-21 | M0b (M0B-DB-4) | Changes to Trace staff records are audited. | Trigger and pgTAP | Claude | - | M6 | `platform_staff_audit` | M6 | M0b-sum:69; rev/M0b.md:48 | open, planned (m6 spec:57, 487, 738) | M6 |
@@ -69,8 +69,8 @@ Collected 2026-12-23. 118 rows. nobody 44 · done 25 · M8 20 · M4 9 · founder
 | A-D1-10 | D1 (D1R-DB-2); audit A-109 | The mirror consumer never asks for more database connections than its login has. | `max_concurrency` and a test, checked on staging | Claude | Staging | M3a | Config, test, staging timing | M3a | D1-sum:43; rev/D1.md:212 | open: no limit on `trace-session-mirror-*` (m3b tip jobs `wrangler.jsonc:79-85, 142-148`). Not named in any M3a document; M3a is closed | nobody |
 | A-D1-11 | D1 (D1R-SEC-1) | The consumer stays within six connections. | Test that counts sockets | Claude | - | M3a | Test | M3a | D1-sum:44; rev/D1.md:213 | partly: `consumer.test.ts:298` counts parallel stages, not sockets | nobody |
 | A-D1-12 | D1 (D1R-SPEC-7) | The cause of cancelled mail calls on staging is known (3 of 5). | Tail on staging | Claude | Staging | with OPEN-8a | Cause written down | M3a | D1-sum:45; rev/D1.md:219 | open; not named in any M3a document | nobody |
-| A-D1-13 | D1 (D1-DB-2) | A used media link can never be granted again, also later. | pgTAP | Claude | - | M3a | Denied test | M3a | D1-sum:46; rev/D1.md:61 | open; detail with the supervisor | nobody |
-| A-D1-14 | D1 (D1-SEC-3 c, d) | A failing staging test can never write a password into its report. | Pin test on the Playwright internal; a spec that fails on purpose | Claude | - | M1 | Both tests | M1 | D1-sum:47; rev/D1.md:65 | open: "Partial or not found" (m1-sum:17); not found on the m3b tip | nobody |
+| A-D1-13 | D1 (D1-DB-2) | One media item (D1-DB-2) is closed. | Test or read-back | Claude | - | M3a | Record with the supervisor | M3a | D1-sum:46; rev/D1.md:61 | open; detail with the supervisor | nobody |
+| A-D1-14 | D1 (D1-SEC-3 c, d) | Hygiene of test reports (D1-SEC-3 c, d) is closed. | Test or read-back | Claude | - | M1 | Record with the supervisor | M1 | D1-sum:47; rev/D1.md:65 | open; detail with the supervisor | nobody |
 | A-D1-15 | D1 | End-to-end tests never take another person's code from a shared outbox. | Use `newOtp` in `candidate-store.spec.ts` | Claude | - | M1 | No `nextOtp` call left | M1 | rev/D1.md:80 | open: `candidate-store.spec.ts:327, 527` (main); local only | nobody |
 | A-D1-16 | D1 | A second deploy cannot slip in between a deploy and its staging test. | Join the two jobs, or a recorded watch | Claude | - | M1 | Workflow change or record | M1 | rev/D1.md:79 | open: "no flake seen cannot be stated" (m1-sum:17); fails closed | nobody |
 | A-D1-17 | D1 (D1-LEAD-1) | The slow secret-scan tests pass on Windows without looser limits. | Split performance test | Claude | - | M1 | `1d44139` | M1 | D1-sum:48; rev/D1.md:69 | done (m1-sum:17) | done |
@@ -85,7 +85,7 @@ Collected 2026-12-23. 118 rows. nobody 44 · done 25 · M8 20 · M4 9 · founder
 | A-D1-26 | D1 (DB-10); audit A-003 | A long timeline is shown in full, and a cut is visible. | Paging with one shared constant | Claude | - | M4 | AT-M4-36 | M4 | rev/D1-r2:20; audit:106 | open: writer 1,000, reader 500 (`band-call.ts:17`, `routes.ts:38`); planned (m4 spec:366, 541) | M4 |
 | A-D1-27 | D1 (DB-12) | Outage entries never share a number with another event when a session is mirrored again. | Test with two mirrors | Claude | - | M3a | Test | M3a | rev/D1.md:92 | open or unproven: `load.ts:168` still numbers the same way (m3b tip); M3a added repeated mirrors | nobody |
 | A-D1-28 | D1 (n-7) | The recovery sweep stays fast with many sessions. | Index, plan at load | Claude | - | M4 | Query plan at the load test | M4 | rev/D1-db-m3:37 | not named in the M4 spec; no such index found (m3b tip) | nobody |
-| A-D1-29 | D1 (SEC-W1-1, OPEN-13); audit A-096 | A burst of links does not lock out honest candidates. | Link flood during the load test, on the deployed limit | Claude | Staging, Workers Paid | load test | 429 and 503 counts per route | M3a, rest M8 | ADR-032:18-19, 36-54 | built in M3a (own login, 1,000 per 10 s, negative cache); "not proven until a staging run"; signed links left to M8 | M8 |
+| A-D1-29 | D1 (SEC-W1-1, OPEN-13); audit A-096 | A full lobby does not lock out honest candidates; see ADR-032. | Test or read-back | Claude | Staging, Workers Paid | load test | Record with the supervisor | M3a, rest M8 | ADR-032:18-19, 36-54 | open; detail with the supervisor | M8 |
 | A-D1-30 | D1 (chat E3) | Caching is still off on every live Hyperdrive config. | Staging and production smoke reads each config | Claude | Cloudflare token right | M8 | Smoke step red on a changed config | M8 | rev/D1-chat-e3 "DB Nit 4" | open (only the ops script sets it) | M8 |
 | A-D1-31 | D1 (chat E3) | Database passwords can be changed without an outage. | New role per rotation; rehearsal | Claude, founder | - | M8 production ops | Rehearsal without a failed request | M8 | rev/D1-chat-e3 "Zero-downtime rotation"; ops README "Re-running and rotation" | open; not in the M7 or M8 lists I read | M8 |
 | A-D1-32 | D1 (chat E3) | The extra round trip per query through Hyperdrive is affordable. | Measure in the load test | Claude | Staging | load test | Latency figure | M8 | rev/D1-chat-e3 "DB Nit 3" | open | M8 |
@@ -95,9 +95,9 @@ Collected 2026-12-23. 118 rows. nobody 44 · done 25 · M8 20 · M4 9 · founder
 | A-D1-36 | D1 (R-12, D1-6); audit A-030 | The two signals that may already raise the band (paste, synthetic input) are right often enough. | 500-session study: precision 90 %, false alarms under 5 %; allow-list for assistive input | Founder + outside persons | 500 consenting adults, labelled | M4 on staging | Study report | M4 / M8 study | d1-spec:150, 570; audit:142; FQ:18 | open; founder default F-M4-1 lets blocked paste and synthetic input count before the study | M8 |
 | A-D1-37 | D1 | A candidate who first says "adult" can still say "under 18", and is then blocked. | Founder answer, then a test | Founder | - | M3a | Answer in chat; test | Founder (row says M3a) | FQ:19; rev/D1-spec-r3a:21; audit A-046, A-047 | open: the first answer still stands (`20261222120000_m3b_candidate.sql:1938`) | founder |
 | A-D1-38 | D1, M0a | The business gates have an owner and a date: design partner, counsel, item writers, Bedrock quota, speech vendor, calibration set, study, SMS and WhatsApp registration. | Each named and dated | Founder | - | before M8 | List with dates | Founder | FQ:14, 39; build-order:91, 122 | open; only the design partner has its own later row | founder |
-| A-D1-39 | D1 (F1) | No picture is sent without an audit row, on every path of the api. | Static test over the media path; evidence bucket private | Claude | R2 settings (not in the repo) | M4 media, M8 | Test; bucket settings read back | M4 (revisit) | rev/D1-sec-m4:15; audit:681, 777 | api rule built in D1; the bucket's privacy setting was never verified | nobody |
+| A-D1-39 | D1 (F1) | Pictures leave only with an audit row (F1). | Test or read-back | Claude | R2 settings (not in the repo) | M4 media, M8 | Record with the supervisor | M4 (revisit) | rev/D1-sec-m4:15; audit:681, 777 | open; detail with the supervisor | nobody |
 | A-D1-40 | D1 (RR-2, RR-4, h.stop, n-1, n-5) | Small test and query notes of the D1 stream reviews are closed. | Unit tests | Claude | - | M3a | Tests | M3a | rev/D1.md:95; rev/D1-c2:54; rev/D1-db-m2:17; rev/D1-db-m3:35 | not named in the M3a documents; not checked one by one | nobody |
-| A-AUD-01 | Audit A-001 (High) | The start photo of a candidate who is not up for review cannot be opened by any route (rule 6). | Database rule, pgTAP, api and browser test | Claude | - | M4; "before any real candidate" | AT-M4-31 | D1 FIX, now M4 | audit:104; FQ:37; m1-sum:199 | open on every branch; planned (m4 spec:99, 314) | M4 |
+| A-AUD-01 | Audit A-001 (High) | One rule 6 item (A-001) is closed. | Test or read-back | Claude | - | M4; "before any real candidate" | Record with the supervisor | D1 FIX, now M4 | audit:104; FQ:37; m1-sum:199 | open; detail with the supervisor | M4 |
 | A-AUD-02 | Audit A-002 (Low after re-read) | A flag that needs a picture counts only when the picture exists. | Card guard with the media check | Claude | - | M4 | Database test | M4 | audit:82, 105 | open, planned (m4 spec:311) | M4 |
 | A-AUD-03 | Audit A-004 (Low after re-read) | A published test keeps the band engine it was published with. | Engine version in the pinned set | Claude | - | M4 | Tests of M4-2 | M4 | audit:84, 107 | open, planned (m4 spec:69) | M4 |
 | A-AUD-04 | Audit A-005 | Two weak signals of one kind: Clear or Review. | Founder answer, property test | Founder | - | before a weak rule is validated | Answer | M4 / founder | audit:85, 108; FQ:44 | open with default "Clear" (F-M4-5) | founder |
@@ -110,25 +110,25 @@ Collected 2026-12-23. 118 rows. nobody 44 · done 25 · M8 20 · M4 9 · founder
 | A-AUD-11 | Audit A-012 | Nobody can lower the number of database tests unseen. | Ratchet against the last closed milestone | Claude | - | M2 REVIEW | Floor at tag | M2 lead | audit:75, 115 | done in effect: `m3a-reviewed` holds 5,411 and the ratchet reads `m*-reviewed` tags. The per-file floor was not built | done |
 | A-AUD-12 | Audit A-014 | The upload tables have allowed and denied cases for every role. | pgTAP | Claude | - | M2 FIX | M2-REV-7 cases | M2 | audit:76, 117 | done (`rls_m2_uploads.test.sql:691-754`, M2 FIX) | done |
 | A-AUD-13 | Audit A-015 | A new table without database tests turns the check red. | Meta-test over the catalog | Claude | - | before new tables merge | Red on a planted table | M2 lead | audit:90, 118 | not found (m3b tip). CLAUDE.md asks for tests with every table; nothing enforces it | nobody |
-| A-AUD-14 | Audit A-016 | Demo codes and links in the staging outbox are deleted after 24 hours, or the spec says otherwise. | Alarm with a test | Claude | - | D1 CLOSE or M2 | Test | D1 CLOSE or M2 | audit:91, 119 | open: only the 200-entry limit (`outbox-store.ts:71`, m3b tip) | nobody |
-| A-AUD-15 | Audit A-017 | The tests of the org sign-in check would fail if a check were removed. | Tokens signed by the trusted key; RSA, expiry, refresh | Claude | - | M2 REVIEW | Mutation shows red | M2 REVIEW | audit:92, 120 | open: `org-context.test.ts:111-121` unchanged (m3b tip); the check itself was judged sound | nobody |
-| A-AUD-16 | Audit A-018 | Coverage rests on server-side facts only. | Property test | Claude | - | M4 | M4 test 37 | M4; "decision needed before pilot" | audit:93, 121 | open; planned (m4 spec:87, 542) | M4 |
+| A-AUD-14 | Audit A-016 | Lifetime of entries in the staging outbox (A-016) is settled. | Test or read-back | Claude | - | D1 CLOSE or M2 | Record with the supervisor | D1 CLOSE or M2 | audit:91, 119 | open; detail with the supervisor | nobody |
+| A-AUD-15 | Audit A-017 | Tests of the org sign-in check are strengthened (A-017). | Test or read-back | Claude | - | M2 REVIEW | Record with the supervisor | M2 REVIEW | audit:92, 120 | open; detail with the supervisor | nobody |
+| A-AUD-16 | Audit A-018 | Coverage rests on server-side facts only (A-018). | Test or read-back | Claude | - | M4 | Record with the supervisor | M4; "decision needed before pilot" | audit:93, 121 | open; detail with the supervisor | M4 |
 | A-AUD-17 | Audit A-019 | A short database outage at the start costs the candidate no test time. | Test: start call down for N seconds | Claude | - | M3a | Test | M3a | audit:88, 122 | open: M3a kept the start path on purpose (A-15, m3a-spec:69) and gives only the 20,000-start capacity to M8, not the lost seconds | nobody |
 | A-AUD-18 | Audit A-020 | A session that can never finish does not block the sweep. | Marks table and tests | Claude | - | M3a | `rls_m3a_sweep` | M3a | audit:95, 123 | done (`20261222090000_m3a_sweep_marks.sql`, ruling W1-14) | done |
 | A-AUD-19 | Audit A-021 | A mail whose outcome is unknown is never sent twice. | Consumer tests | Claude | - | M2 | M2-REV-4 tests | M2 | audit:68, 124 | done in M2 FIX: it ends as failed and is not sent again. Real SES stays with M8 | done |
 | A-AUD-20 | Audit A-022 | A refused team invitation leaves no login account behind. | Database test; clean-up | Claude | - | M2; M7 at the latest | No orphan account | M2 / M7 | audit:96, 125 | open: no delete call in `workers/jobs/src/members` (m3b tip); the M7 spec does not name it | nobody |
 | A-AUD-21 | Audit A-023 | Team invitations work on staging (DC-M1-5). | Pass the public Supabase address to the jobs Worker; invite one member on staging | Claude, founder sets two secrets | `MEMBER_INVITE_PEPPER`, `SUPABASE_SECRET_KEY_JOBS` | M1 staging half | One member provisioned on staging | M1 staging half | audit:94, 126; m1-sum:110 | open: the deploy step still passes only two values (ci.yml:364-375, m3b tip) and `wrangler.jsonc` has none, so the founder's two secrets alone will not make it work | nobody |
-| A-AUD-22 | Audit A-024 | The secret scanner knows the project's own kinds of secrets. | Three custom rules with run-time cases | Claude | - | M2 CLOSE | Cases in `gitleaks-config.test.mjs` | lead, before M2 CLOSE | audit:78, 127 | open | nobody |
+| A-AUD-22 | Audit A-024 | The rules of the secret scanner are extended (A-024). | Test or read-back | Claude | - | M2 CLOSE | Record with the supervisor | lead, before M2 CLOSE | audit:78, 127 | open; detail with the supervisor | nobody |
 | A-AUD-23 | Audit A-025 (Low after re-read) | No Worker or shared package can print unredacted text. | `no-console` lint rule; hygiene test over all of `workers/jobs` | Claude | - | M2 | Lint red on a planted call | M2 | audit:97, 128 | partly: hygiene tests for messaging and mirror exist; no lint rule | nobody |
 | A-AUD-24 | Audit A-026 (Low after re-read) | Contact keys can be replaced and old rows re-encrypted. | Rehearsed rotation | Claude | - | M7 | Rotation test | M2; M7 for deletion | audit:77, 129 | open: M7 plans a corrected-contact path (OPEN-M7-2) and a `key-rotation.md`; re-encryption is not specified | M7 |
-| A-AUD-25 | Audit A-027, A-111, A-119 | The founder accepts, or removes, account details in the public git history. | Answer (a) or (b) | Founder | - | - | Answer in the queue | founder | audit:98, 130; FQ:30 | open: current files are redacted, history is not | founder |
+| A-AUD-25 | Audit A-027, A-111, A-119 | An open founder question about the repository is answered. | Test or read-back | Founder | - | - | Record with the supervisor | founder | audit:98, 130; FQ:30 | open; detail with the supervisor | founder |
 | A-AUD-26 | Audit B-001 | Every jobs queue has its own login on staging. | Hyperdrive check | Claude, founder | - | M2 | Nine ids | M2 | audit:64, 131 | done (`40f6d362`) | done |
 | A-AUD-27 | Audit B-002 to B-007 | D1, M1 and M2 merge without losing fixes. | Merges | Claude | - | CLOSEs | Merged | D1, M1, M2 CLOSE | audit:65-74, 132-137 | done or refuted (B-003): all three are on `main` | done |
 | A-AUD-28 | Audit, unfinished part | The ten areas the audit never reached are reviewed: spec against code for M0a, M0b, D1 (two), M1 (two), M2; process docs; review docs; shared packages. Six more had only a nine-minute sweep. | Fresh-context review per area | Claude | Usage budget | before real candidates | Report per area | nobody ("optionally") | audit:3, 13, 646-657; FQ:36 | open. M1, M2 and M3a had their own reviews since; M0a, M0b and D1 were not read again | nobody |
 | A-AUD-29 | Audit, 74 of 109 findings below High without second reader; Lows | Each remaining Low is fixed, accepted or given an owner. | Triage table | Claude | - | M8 ("zero open Critical/High" does not cover Lows) | Table in build-notes | "build-notes 2026-12-05" | FQ:36; BN:678 | open: 88 Lows are named in no later document (ids in the section "Unowned") | nobody |
 | A-AUD-30 | Audit A-068, A-071 (rest), A-074, A-076, A-077, B-022 | The api hardening the auditors put at M8 is done: a limit on how long old sign-in keys are trusted, retry keys on create calls, security headers on JSON, failed candidate calls reported, import pictures cleaned, zip reader hardened. | One test each | Claude | - | M8 | Tests | M8 (named by the auditors only) | audit:180, 183, 186, 188, 189, 245 | open or not re-checked; only the zip reader (m1-sum:113) and the draft half of A-071 (m5 spec:324) are in a milestone document | M8 |
 | A-AUD-31 | Audit A-092, B-017; M0a SPEC-F3 | The candidate app is built for the production address, not the staging one. | Header template; `check-headers` refuses `workers.dev` for production | Claude | Production domain | first production deploy | Served header on production | M8 | audit:204, 240 | open: the staging address is a literal in `_headers` (m3b tip); "deploy blocker for production" | M8 |
-| A-AUD-32 | Audit A-114, B-010 | Production and staging use only the named AWS key, never the development key. | Tests; deploy check | Claude, founder (IAM policy) | AWS policy page | F-2 | Refusal tests; policy read back | M2 | audit:226, 233 | not re-checked; in no later document | nobody |
+| A-AUD-32 | Audit A-114, B-010 | Key use follows the rules of A-114 and B-010. | Test or read-back | Claude, founder (IAM policy) | AWS policy page | F-2 | Record with the supervisor | M2 | audit:226, 233 | open; detail with the supervisor | nobody |
 
 ## 2. Search log
 
@@ -195,8 +195,8 @@ Also searched: every finding id (`M0B-*`, `B0-*`, `B2-*`, `B4-*`, `FR-*`, `D1-*`
 9. **Workers Paid:** D1-sum:61 says "decide before any load test (M3a)". The load test moved to M8 on 2026-12-22, so the decision has no date.
 10. **`braces` ignore:** M0a-sum:53 says it stops on 2027-01-11 in `osv-scanner.toml`. That entry was deleted on 2026-10-24; the ignore in `pnpm-workspace.yaml` has no end date.
 11. **AWS keys:** environments.md and FQ:6 list two AWS secrets in GitHub; ADR-034:12 and SPEC-M1-M2 F-2 say "GitHub and CI hold no AWS keys".
-12. **Required reviewer on `staging`:** FQ:11 says GitHub Free does not offer it on a private repo. The repo has been public since 2026-10-22, so it is available (M0a-sum:70, rev/M0a:108); the row was not updated.
-13. **Where deploys start:** ADR-027:51 says "only on a push to `main`"; `ci.yml` also deploys by dispatch from `d1/**` and `milestone/**` (founder, 2026-10-14).
+12. One row of the queue about a repository setting is out of date; detail with the supervisor.
+13. ADR-027 and `ci.yml` describe the start of deploys differently (founder, 2026-10-14).
 14. **setup-checklist lines 6 to 9** (private repo, Workers Paid first, three Supabase projects, separate AWS account and ECS) contradict the founder answers in BN:18, 69 and the public repo.
 15. **environments.md** still says: `API_STAGING_ORIGIN` not set, SES status unknown, any branch may deploy to `staging`, and an `apac` Bedrock profile that "needs a founder decision". FQ and BN show all four settled.
 16. **Test floors and audits:** the audit's A-012 says the ratchet stands at M0b; the later tags moved it to 5,411. Outdated, not wrong.
@@ -205,50 +205,50 @@ Also searched: every finding id (`M0B-*`, `B0-*`, `B2-*`, `B4-*`, `FR-*`, `D1-*`
 
 44 rows:
 
-- **A-M0a-04** (M0a): Error reports reach Sentry scrubbed (AT-9-sentry, H6).
-- **A-M0a-11** (M0a (D6, D7, E1)): A person checks by hand that no M4 or M5 migration mixes quality and integrity through triggers, dynamic SQL, operators or crafted literals.
-- **A-M0a-14** (M0a): Known limits of the log redactor and `serializeError` do not hide a real leak.
-- **A-M0a-22** (M0a): The pinned GitHub Actions are really the tagged versions; the Cloudflare token and the AWS policy have only the needed rights.
-- **A-M0b-10** (M0b (M0B-DB-3)): The checks on the audit log also see rights given on single columns.
-- **A-M0b-11** (M0b (M0B-SEC-1)): A first second-factor enrolment needs proof of the mailbox.
-- **A-M0b-13** (M0b (B0-DB3)): One change that both renames and archives, or removes and re-roles, leaves a complete audit trail.
-- **A-M0b-14** (M0b (B0-SEC5)): The repo pins the Auth rate limit, redirect addresses and SMS switch, and staging and production match.
-- **A-M0b-15** (M0b (B0-SEC6)): The check behind review item "rule 10" sees indirect imports, not only the direct path.
-- **A-M0b-17** (M0b (B0-SEC8)): The smoke-user scripts refuse any project but staging.
-- **A-M0b-19** (M0b (H8 part 2)): Recruiters get the six-digit sign-in code by e-mail.
-- **A-D1-02** (D1): The same flow passes on staging with the code of M1 and later.
-- **A-D1-10** (D1 (D1R-DB-2); audit A-109): The mirror consumer never asks for more database connections than its login has.
-- **A-D1-11** (D1 (D1R-SEC-1)): The consumer stays within six connections.
-- **A-D1-12** (D1 (D1R-SPEC-7)): The cause of cancelled mail calls on staging is known (3 of 5).
-- **A-D1-13** (D1 (D1-DB-2)): A used media link can never be granted again, also later.
-- **A-D1-14** (D1 (D1-SEC-3 c, d)): A failing staging test can never write a password into its report.
-- **A-D1-15** (D1): End-to-end tests never take another person's code from a shared outbox.
-- **A-D1-16** (D1): A second deploy cannot slip in between a deploy and its staging test.
-- **A-D1-18** (D1 (N-1)): The catalog check notices changed extension functions on hosted Supabase.
-- **A-D1-19** (D1): The worst accepted session fits into 128 MB, in the jobs consumer and in the session object.
-- **A-D1-20** (D1 (C2 SEC-3)): A session object that is lost and made again keeps the photo that exists.
-- **A-D1-25** (D1 (DB-9)): The default rubric every org gets can be graded.
-- **A-D1-27** (D1 (DB-12)): Outage entries never share a number with another event when a session is mirrored again.
-- **A-D1-28** (D1 (n-7)): The recovery sweep stays fast with many sessions.
-- **A-D1-33** (D1 (chat E3)): Constant SQL without parameters cannot end a transaction.
-- **A-D1-34** (D1 (chat E3)): When a client disconnects, Hyperdrive rolls the open transaction back; a lost connection does not crash the Worker.
-- **A-D1-35** (D1 (OPEN-7)): The test package hash needs no second check in the database.
-- **A-D1-39** (D1 (F1)): No picture is sent without an audit row, on every path of the api.
-- **A-D1-40** (D1 (RR-2, RR-4, h.stop, n-1, n-5)): Small test and query notes of the D1 stream reviews are closed.
-- **A-AUD-08** (Audit A-009, A-038): The results list shows the cutoff each person was measured against.
-- **A-AUD-09** (Audit A-010 = A-013): The catalog check has no leftover exemption for the job ledger table.
-- **A-AUD-10** (Audit A-011 (Low after re-read)): The slot functions take the invitation only from the verified token.
-- **A-AUD-13** (Audit A-015): A new table without database tests turns the check red.
-- **A-AUD-14** (Audit A-016): Demo codes and links in the staging outbox are deleted after 24 hours, or the spec says otherwise.
-- **A-AUD-15** (Audit A-017): The tests of the org sign-in check would fail if a check were removed.
-- **A-AUD-17** (Audit A-019): A short database outage at the start costs the candidate no test time.
-- **A-AUD-20** (Audit A-022): A refused team invitation leaves no login account behind.
-- **A-AUD-21** (Audit A-023): Team invitations work on staging (DC-M1-5).
-- **A-AUD-22** (Audit A-024): The secret scanner knows the project's own kinds of secrets.
-- **A-AUD-23** (Audit A-025 (Low after re-read)): No Worker or shared package can print unredacted text.
-- **A-AUD-28** (Audit, unfinished part): The ten areas the audit never reached are reviewed: spec against code for M0a, M0b, D1 (two), M1 (two), M2; process docs; review docs; shared packages. Six more had only a nine-minute sweep.
-- **A-AUD-29** (Audit, 74 of 109 findings below High without second reader; Lows): Each remaining Low is fixed, accepted or given an owner.
-- **A-AUD-32** (Audit A-114, B-010): Production and staging use only the named AWS key, never the development key.
+- A-M0a-04
+- A-M0a-11
+- A-M0a-14
+- A-M0a-22
+- A-M0b-10
+- A-M0b-11
+- A-M0b-13
+- A-M0b-14
+- A-M0b-15
+- A-M0b-17
+- A-M0b-19
+- A-D1-02
+- A-D1-10
+- A-D1-11
+- A-D1-12
+- A-D1-13
+- A-D1-14
+- A-D1-15
+- A-D1-16
+- A-D1-18
+- A-D1-19
+- A-D1-20
+- A-D1-25
+- A-D1-27
+- A-D1-28
+- A-D1-33
+- A-D1-34
+- A-D1-35
+- A-D1-39
+- A-D1-40
+- A-AUD-08
+- A-AUD-09
+- A-AUD-10
+- A-AUD-13
+- A-AUD-14
+- A-AUD-15
+- A-AUD-17
+- A-AUD-20
+- A-AUD-21
+- A-AUD-22
+- A-AUD-23
+- A-AUD-28
+- A-AUD-29
+- A-AUD-32
 
 **Low audit findings that no later document names** (88; the auditors proposed a milestone for each, nobody took them over): A-028 to A-034, A-038 to A-041, A-043, A-046 to A-048, A-052, A-054 to A-059, A-062 to A-066, A-068 to A-070, A-072, A-074 to A-080, A-082 to A-092, A-094 to A-096, A-098 to A-105, A-109 to A-120, B-010 to B-025. Some are certainly settled by later work without the id (for example A-054, A-096, A-120, B-014, B-020, B-021); I did not check each. Medium findings that the second reader lowered to Low: A-002, A-004, A-008, A-011, A-025, A-026, B-001, B-002, B-004, B-005, B-006, B-009 (B-003 refuted).
 

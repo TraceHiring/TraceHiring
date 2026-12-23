@@ -21,7 +21,7 @@ Collected read-only on 2026-12-23. Base of the copies: `scratchpad/src`. Code fa
 | C-05 | M3a | DC-M3a-2: gateway and link logins work through Hyperdrive on staging (set local role, bound claims, one transaction) | One candidate flow and one link flow on staging | Claude | Staging | F-M3a-4 (done 2026-12-23, FQ:135) | Result written into SPEC-A §10 | M3a staging dispatch, "at the latest M8" | SPEC-A:430, 511; SUM-A:74, 112; REV-A:135 | open, no longer blocked: nine configs exist, staging deploy 51260358317 green; no result line for DC-M3a-2 found |
 | C-06 | M3a | DC-M3a-6, staging half: does the negative link cache work on `*.workers.dev`, or is it a no-op | Two requests with one unknown token | Claude | Staging | – | Hit/miss recorded in SPEC-A §10 | nobody (founder-gated) | SPEC-A:434; SUM-A:60; ADR-032:44 | open; a no-op is accepted in advance |
 | C-07 | M3a | The Supabase session pooler takes nine pools of 5 (45 connections) at once | Read the plan limit, watch connections in the load run | Claude | Staging / prod database plan | C-02 | Connections per config in the load report | DC-M3a-2 / AT-M3a-27 | ADR-031:73-75; ADR-032:37 | open, "not yet checked" |
-| C-08 | M3a | The deployed link limit is right for a real drive, and it is decided whether signed link tokens are needed | Load test on the link routes; honest burst beside unknown tokens | Claude | Staging | C-02 | Refusals per route in the report, decision in ADR-032 | M8 ("if the load test needs it") | SPEC-A:89; ADR-032:51-54 | open |
+| C-08 | M3a | The link limit fits a real drive; see ADR-032. | Test or read-back | Claude | Staging | C-02 | Record with the supervisor | M8 ("if the load test needs it") | SPEC-A:89; ADR-032:51-54 | open; detail with the supervisor |
 | C-09 | M3a | Two Sentry alerts (`SessionStrandedError` on every event, `SweepEnqueueError` 5 an hour) reach the person on call | Create both, send test notifications | Founder and lead | Sentry project `trace-workers`, on-call mail | "before any real drive" | Date noted in `docs/infra/environments.md` | M3a staging dispatch | REC:35-43; SUM-A:113 | open; `environments.md` has no such date; S7 does not name them |
 | C-10 | M3a | A session object that gave up after 24 h can be made to deliver again | Build an operator tool, test it on a real SQLite-backed object | Claude | – | "before the first real drive" | Tool, test, REC step 4 rewritten | M8 at the latest | SPEC-A:216 (B4-3); REC:59-61; SUM-A:114; FA4:37 | open; S7:191 replays "from `mirror.json` in R2", which does not help when R2 holds nothing |
 | C-11 | M3a | Messages in the mirror dead-letter queue are seen and handled | Consumer that stores id and code, alerts, replays | Claude | – | M7 | AT-M7-22 | nobody in M3a; M7 takes it | REC:73-76 ("That queue has no consumer"); S7:191, 349 | accepted by M7 |
@@ -40,7 +40,7 @@ Collected read-only on 2026-12-23. Base of the copies: `scratchpad/src`. Code fa
 | C-24 | M3a (REV-18) | Softer words when an answer was lost on its way | Text | Claude | – | M3b | commit | M3b | REV-A:102 | done `59151bb5` |
 | C-25 | M3a (REV-21), M3b | A closed test page asks for link and code again, and the limit (1 or 2 minutes) is final | Tests on real devices, then one constant `SEEN_LIMIT_MS` | Founder decides, Claude sets | Phone and desktop (C-55) | phone test | DC-M3b-8 table filled, founder's answer | M3b, "before any real candidate" | REV-A:194-200; SUM-A:119; SPEC-B:234, 263; P3:61-69; HO-B:37 | built (AT-M3b-43); value open: 60 s in code, recommendation 2 minutes |
 | C-26 | M3a | Founder decision F-M3a-1: live revoke of a running test (default: not built) | Answer | Founder | – | – | Queue row resolved | founder | SPEC-A:76; SUM-A:122; FQ:31 | open, default stands |
-| C-27 | M3a | Founder has seen the accepted risk F-M3a-5 ("silence earns time"), with its widening by FX-2 | Answer or a tighter rule | Founder | – | – | Queue row resolved | founder (FYI) | SPEC-A:82, 219; REV-A:202-206; FQ:34 | open, "No action needed if you accept" |
+| C-27 | M3a | The accepted timer risk F-M3a-5 is seen by the founder. | Test or read-back | Founder | – | – | Record with the supervisor | founder (FYI) | SPEC-A:82, 219; REV-A:202-206; FQ:34 | open; detail with the supervisor |
 | C-28 | M3a | Wording of the rules line about the timer is accepted (F-M3a-7) | Read | Founder | – | with C-56 | Queue row resolved | founder | SPEC-A:207; SUM-A:128; FQ:38 | open, default built; must be checked again if C-25 changes to 2 minutes (P3:67-68 says it then fits) |
 | C-29 | M3a | The "Done when" line of ABH-30 is known | Copy from Linear | Founder | Linear | – | Line in the repo | founder | SPEC-A:24, 517; SUM-A:130 | open; default is the exit gate |
 | C-30 | M3a (W2-17) | A link never opens another candidate's session, also on `main` | Merge M3a | Claude | – | M3a merge | merge commit | M3a merge | SUM-A:121; REV-A:131 | done: PR 20 merged as `0c1c157` (SUM-A:138) |
@@ -52,7 +52,7 @@ Collected read-only on 2026-12-23. Base of the copies: `scratchpad/src`. Code fa
 | C-36 | D1, handed to M3a | Rule 9: what happens when somebody who said "adult" says "under 18" later | Founder answer | Founder | – | "M3a (not blocking D1)" | Queue row resolved | M3a | FQ:19 (2026-10-18) | open; M3a closed without it; no later spec names it. M3b only added one confirming question after a "No" |
 | C-37 | M3a | PUBLIC has no TEMP right on hosted Supabase | Catalog check in the staging deploy | Claude | Staging | M3a on `main` | Green check | M3a staging | REV-A:136; `m3a-wave1-notes.md`:39 | done: run 51245264202 (HO-M:29-30) |
 | C-38 | M3a | The deployed candidate page answers a changed address as the local one does | Open changed addresses on Pages | Claude | Staging | – | Result noted | nobody | REV-A:135 | open, unowned |
-| C-39 | M3a (audit A-019) | A short database fault at the start does not cost the candidate test time | Fault at start under load; decide on a fix | Claude | Local proxy, then staging | C-01 | Test, or a recorded acceptance | nobody | `audit/2026-11-28-full-audit.md`:88, 122 | open; no M3a or later document names A-019; the start still waits for `sessionGrant` and `sessionStarted` (SPEC-A:69) |
+| C-39 | M3a (audit A-019) | A database fault at the start costs no test time (A-019). | Test or read-back | Claude | Local proxy, then staging | C-01 | Record with the supervisor | nobody | `audit/2026-11-28-full-audit.md`:88, 122 | open; detail with the supervisor |
 | C-40 | M3a | Every real candidate comes after M8 (the lead's reading of the postponed load test) | Policy check at every staging or prod step | Founder and lead | – | M8 | M8 PASS | M8 | SPEC-A:217 (B4-4); HO-M:47 | open condition |
 | C-41 | M3b (ABH-20) | Signal suppression after an accommodation is instant | AT-M4-27 | Claude | – | M4 | Test | M4 | SPEC-B:605 | accepted by M4 (S4:58, 532) |
 | C-42 | M3b (ABH-22) | Diary entries appear on the reviewer's timeline | AT-M6-22 | Claude | – | M6 | Test | M6 | SPEC-B:606 | accepted by M6 (S6:50, 730) |
@@ -205,7 +205,7 @@ The estimate also predates M3b: voice pieces, notes, diary, status and withdrawa
 ### 3.4 Limits a load test meets
 | Limit | Value | Scope | Where |
 | --- | --- | --- | --- |
-| `LINK_LIMITER` | 1,000 per 10 s, then 429 with `Retry-After: 10`; fails closed with 503 | per route (resolve, otp request, otp verify) and Cloudflare location; **never per IP, link or org** | `workers/edge/wrangler.jsonc`:112-118; ADR-032:10-14, 31 |
+| Link routes | see ADR-032 | – | ADR-032 |
 | Sizing behind it | 20k drive, last 5 min of the lobby: 67 resolves/s; one location with 60 %: 400 per 10 s; × 2.5 | – | SPEC-A:75; ADR-032:31-33 |
 | Link calls in the api | 8 in flight per isolate, 30 s each at most, else 503 | isolate | `services/api/src/modules/candidate/candidate-rpc.ts`:91, 98 |
 | Unknown link cached | 300 s | location | `workers/edge/src/link-cache.ts`:16 |
@@ -216,9 +216,8 @@ The estimate also predates M3b: voice pieces, notes, diary, status and withdrawa
 | Voice | piece every 5 s, ≤ 4 bodies at once in the object, recording ≤ 5 MiB, late upload 900 s | session | `voice-policy.ts`:17-22; `session-voice-desk.ts`:51 |
 | Recruiter library reads | 60/min | user | `services/api/wrangler.jsonc`:98-103 |
 | Token life | lobby 1,800 s (drive 5,460 s), portal 1,800 s, session ≤ 18,000 s; start at most 60 s after its grant | – | `candidate/token.ts`:12-22; `session-core.ts`:301 |
-| Per org | no request limit on the candidate path was found | – | – |
 
-One generator in one location is itself held to 1,000 calls per 10 s on each link route; 20,000 logins from one location need at least 200 s per route (derived).
+One generator in one location needs at least 200 s for 20,000 logins on each link route (derived).
 
 ### 3.5 Database, queues, sweep
 - Nine Hyperdrive configs, `origin_connection_limit` 5 each, at most 45 connections, caching off (ADR-031:41, 59-75; `scripts/lib/hyperdrive.mjs`:100). A tenth is the last on the Free plan and M7 wants it (S7:299).

@@ -93,7 +93,7 @@ jobs Worker turns the message into an alert. No secret on the edge, no personal 
 Each alert is fired once on purpose, and the time is written into `docs/infra/environments.md`. **Two minutes are measured three times**, once at night, with the phone on silent and the
 caller allowed through. "Drive hours" are a list kept in `drive-day.md`.
 
-**Who answers when the founder sleeps or is ill?** Nobody today. F-M8-12.
+**On-call cover:** F-M8-12.
 
 **Logs.** Workers Logs last 7 days, database logs 1 day on Free and 7 on Pro. The directions of CERT-In of 28 April 2022, in force now and also for a sole proprietor, ask for logs of the
 last **180 days**, and DPDP Rule 6 for **one year** from May 2027. **No document of ours names this.** M8-O2 (**new**): the redacted Worker logs and the database's sign-in logs go to a private R2
