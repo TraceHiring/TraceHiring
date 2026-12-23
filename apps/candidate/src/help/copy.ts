@@ -117,9 +117,10 @@ export const helpCopy = defineCopy({
     hi: 'क्या आप इस टेस्ट के लिए अपनी सहमति वापस लेना चाहते हैं?',
     review: 'pending',
   },
+  /** The dialog opens before, in and after the test. */
   'withdraw.ends': {
-    en: 'The test ends now, and you cannot come back to it.',
-    hi: 'टेस्ट अभी समाप्त हो जाता है, और आप उसमें वापस नहीं आ सकते।',
+    en: 'If your test is still open, it ends now. You cannot come back to it.',
+    hi: 'अगर आपका टेस्ट अभी खुला है, तो वह अभी समाप्त हो जाएगा। आप उसमें वापस नहीं आ सकते।',
     review: 'pending',
   },
   'withdraw.stops': {
@@ -151,6 +152,12 @@ export const helpCopy = defineCopy({
   'withdraw.sending': {
     en: 'Sending your withdrawal…',
     hi: 'सहमति की वापसी भेजी जा रही है…',
+    review: 'pending',
+  },
+  /** While the first request is on its way: the click cannot be taken back. */
+  'withdraw.onItsWay': {
+    en: 'Your request is already on its way, and closing this window does not stop it. To see whether your withdrawal is recorded, open your invitation link again.',
+    hi: 'आपका अनुरोध भेजा जा चुका है, और यह विंडो बंद करने से वह नहीं रुकता। सहमति की वापसी दर्ज हुई है या नहीं, यह देखने के लिए अपना आमंत्रण लिंक फिर से खोलें।',
     review: 'pending',
   },
   'withdraw.unconfirmed': {

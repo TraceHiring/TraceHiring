@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buttonByText, click } from '../dom.test-helpers';
 import { SUPPORT } from '../fixtures.test-helpers';
 import type { StepName } from '../flow';
+import { commonCopy } from '../i18n/common';
 import type { Language } from '../i18n/define';
 import { englishIn, OUTCOME, show, unnamed, type Screen } from '../steps/screens.test-helpers';
 import { helpCopy } from './copy';
@@ -89,6 +90,60 @@ describe('the parts of the panel', () => {
     screen = undefined;
     expect(seen.size).toBe(1);
   });
+
+  // The step changes nothing; what changes are the contacts, the withdrawal and Trace's own line (D6-SPEC-10).
+  it.each(['en', 'hi'] as const)(
+    'stand in the same order whatever is there of them, in %s',
+    async (language) => {
+      const words = (key: keyof typeof helpCopy) => helpCopy[key][language].split('{')[0] ?? '';
+      const ORDER = [
+        words('help.questions'),
+        words('help.connection.q'),
+        words('help.contact'),
+        words('help.noContact'),
+        words('help.employer'),
+        words('help.email'),
+        words('help.whatsapp'),
+        words('help.trace'),
+        words('withdraw.any'),
+        words('withdraw.open'),
+        words('withdraw.byLink'),
+      ];
+      const seen = new Set<string>();
+      for (const support of [SUPPORT, { ...SUPPORT, whatsapp: null }, null])
+        for (const withdraw of [
+          { from: 'here', open: openDialog },
+          { from: 'link' },
+          null,
+        ] as const)
+          for (const address of ['support@example.test', null]) {
+            config.address = address;
+            const c = await open({ support, withdraw }, language);
+            // The parts that are there, by the place of each in the page.
+            const parts = [...c.querySelectorAll('h3, summary, p, a, button')].map((el) =>
+              ORDER.findIndex((part) => el.textContent?.startsWith(part)),
+            );
+            const known = parts.filter((k) => k >= 0);
+            expect(known).toEqual([...known].sort((a, b) => a - b));
+            for (const [key, there] of [
+              ['help.noContact', support === null],
+              ['help.employer', support !== null],
+              ['help.trace', address !== null],
+              ['withdraw.any', withdraw !== null],
+              ['withdraw.open', withdraw?.from === 'here'],
+              ['withdraw.byLink', withdraw?.from === 'link'],
+            ] as const)
+              expect([key, known.includes(ORDER.indexOf(words(key)))]).toEqual([key, there]);
+            // The way out is the last thing, always.
+            const all = [...c.querySelectorAll('button, a, summary')];
+            expect(all.at(-1)?.textContent).toBe(commonCopy['common.close'][language]);
+            seen.add(known.join());
+            await screen?.unmount();
+          }
+      screen = undefined;
+      expect(seen.size).toBe(18);
+    },
+  );
 
   it.each(['en', 'hi'] as const)(
     'are named, in order, and hold no word of an outcome, in %s',

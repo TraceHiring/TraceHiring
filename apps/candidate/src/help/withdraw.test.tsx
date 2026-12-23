@@ -5,6 +5,7 @@
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buttonByText, click, deferred } from '../dom.test-helpers';
+import { commonCopy } from '../i18n/common';
 import type { Language } from '../i18n/define';
 import { englishIn, OUTCOME, show, unnamed, type Screen } from '../steps/screens.test-helpers';
 import type { WithdrawOutcome } from '../withdraw';
@@ -65,7 +66,11 @@ afterEach(async () => {
 
 describe.each(['en', 'hi'] as const)('the dialog in %s', (language) => {
   it('is a modal with a name, says what a withdrawal does, and has the focus on Cancel', async () => {
+    // Only `showModal` puts the page behind it out of reach.
+    const modal = vi.spyOn(HTMLDialogElement.prototype, 'showModal');
     const d = await open(language);
+    expect(modal).toHaveBeenCalledTimes(1);
+    modal.mockRestore();
     expect(d.open).toBe(true);
     const title = d.querySelector(`#${CSS.escape(d.getAttribute('aria-labelledby') ?? '')}`);
     expect(title?.textContent).toBe(said('withdraw.title', language));
@@ -75,6 +80,41 @@ describe.each(['en', 'hi'] as const)('the dialog in %s', (language) => {
     expect(d.textContent).not.toMatch(OUTCOME);
     expect(unnamed(d)).toEqual([]);
     if (language === 'hi') expect(englishIn(d)).toEqual([]);
+  });
+
+  // It opens in the lobby, in the test and after it, and the notice promises the 30 days (F-M3b-4).
+  it('says what holds before, in and after the test, and until when everything is deleted', async () => {
+    const [ends, deleted] = {
+      en: [
+        'If your test is still open, it ends now. You cannot come back to it.',
+        'Your answers and recordings are deleted within 30 days.',
+      ],
+      hi: [
+        'अगर आपका टेस्ट अभी खुला है, तो वह अभी समाप्त हो जाएगा। आप उसमें वापस नहीं आ सकते।',
+        'आपके उत्तर और रिकॉर्डिंग 30 दिनों के भीतर हटा दी जाती हैं।',
+      ],
+    }[language];
+    const lines = [...(await open(language)).querySelectorAll('li')].map((li) => li.textContent);
+    expect(lines).toEqual([ends, said('withdraw.stops', language), deleted]);
+  });
+
+  // D6-SPEC-7, D6-SEC-2: a click that is on its way cannot be called back, and nobody may think that closing does it.
+  it('while the first request is on its way it says that closing stops nothing, and where to look', async () => {
+    send.mockReturnValue(deferred<never>().promise);
+    const d = await open(language);
+    await withdraw(d, language);
+    expect(d.querySelector('[role="status"]')?.textContent).toBe(
+      said('withdraw.sending', language),
+    );
+    expect(d.textContent).toContain(
+      {
+        en: 'Your request is already on its way, and closing this window does not stop it. To see whether your withdrawal is recorded, open your invitation link again.',
+        hi: 'आपका अनुरोध भेजा जा चुका है, और यह विंडो बंद करने से वह नहीं रुकता। सहमति की वापसी दर्ज हुई है या नहीं, यह देखने के लिए अपना आमंत्रण लिंक फिर से खोलें।',
+      }[language],
+    );
+    expect(d.textContent).not.toMatch(CLAIM);
+    if (language === 'hi') expect(englishIn(d)).toEqual([]);
+    expect(buttonByText(d, commonCopy['common.close'][language])).toBeDefined();
   });
 
   it.each([
@@ -174,6 +214,29 @@ describe('a withdrawal that nobody can confirm yet (E17)', () => {
     const all = send.mock.calls.length;
     await pass(300_000);
     expect(send).toHaveBeenCalledTimes(all);
+  });
+
+  it('after 3, 6 and 12 seconds, then every 30', async () => {
+    await unconfirmed();
+    let sent = 1;
+    for (const wait of [3_000, 6_000, 12_000, 30_000, 30_000]) {
+      await pass(wait - 1);
+      expect([wait, send.mock.calls.length]).toEqual([wait, sent]);
+      await pass(1);
+      sent += 1;
+      expect([wait, send.mock.calls.length]).toEqual([wait, sent]);
+    }
+  });
+
+  it('after a limit that names no time, in 10 seconds', async () => {
+    await unconfirmed();
+    send.mockResolvedValue({ kind: 'wait', seconds: undefined });
+    await pass(3_000);
+    expect(send).toHaveBeenCalledTimes(2);
+    await pass(9_999);
+    expect(send).toHaveBeenCalledTimes(2);
+    await pass(1);
+    expect(send).toHaveBeenCalledTimes(3);
   });
 
   it.each(['Escape', 'the button', 'unmounting', 'the browser'])(

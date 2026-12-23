@@ -180,6 +180,7 @@ export default function WithdrawDialog({ send, onClose, onNewCode }: WithdrawDia
               ? t('withdraw.newCodeByLink')
               : t(`withdraw.${now.kind}`)}
           </p>
+          {now.kind === 'sending' ? <p className={ui.muted}>{t('withdraw.onItsWay')}</p> : null}
           {now.kind === 'unconfirmed' ? <p className={ui.muted}>{t('withdraw.ifClosed')}</p> : null}
           <div className={ui.actions}>
             {now.kind === 'newCode' && onNewCode !== null ? (
