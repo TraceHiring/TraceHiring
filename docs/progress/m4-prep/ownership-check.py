@@ -81,8 +81,8 @@ RULES = [
     ('BR', r'supabase/(seed\.sql|config\.toml|\.gitignore|templates/.*|catalog-checks/.*)'),
     # --- scripts, e2e, docs, root
     ('L4', r'scripts/(races/m4\.mjs|fixtures/m4-.*)'),
-    ('L5', r'scripts/(races/m5\.mjs|measure-scoring\.mjs|eval-injection\.mjs|lib/sim-.*|ops/(requeue-scoring|grader-config|bedrock-check)\.mjs)'),
-    ('BR', r'scripts/(?!races/m[45]\.mjs|fixtures/m4-|measure-scoring|eval-injection|lib/sim-|ops/(requeue-scoring|grader-config|bedrock-check)).*'),
+    ('L5', r'scripts/(races/m5\.mjs|measure-scoring\.mjs|eval-injection\.mjs|lib/sim-.*|ops/(requeue-scoring|grader-config|bedrock-check|grade-spread)\.mjs)'),
+    ('BR', r'scripts/(?!races/m[45]\.mjs|fixtures/m4-|measure-scoring|eval-injection|lib/sim-|ops/(requeue-scoring|grader-config|bedrock-check|grade-spread)).*'),
     ('L4', r'e2e/(tests/m4-.*|dc/.*)'),
     ('L5', r'e2e/tests/m5-.*'),
     ('BR', r'e2e/(?!tests/m4-|tests/m5-|dc/).*'),
