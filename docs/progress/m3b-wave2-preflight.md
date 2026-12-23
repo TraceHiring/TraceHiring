@@ -31,3 +31,13 @@ Kept by the lead. From the reports of streams D1, D2 and D3 (2026-12-23). The sp
 ## M4 and M8
 - M4: help windows as review context (W1-10); a reconnect closes a help window, look at it before the `tab_hidden` rule is validated.
 - M8: an alert on `extra_time.reminder_not_sent`, `withdrawal.unrecorded` and `session.voice_lost`; real recordings of Chrome, Firefox and Safari through the duration reader.
+
+## Conditions of the M3a verdict that M3b carries
+- **REV-10:** a coverage run for session authority, scoring and RLS, before the M3b REVIEW.
+- **REV-21:** the closed test page (spec W1-8), before any real candidate.
+- **REV-17 (Low):** a pull request to `main` counts the skipped `e2e-local` job as passed, so the required check proves nothing by itself: show a dispatched run with `run_e2e=true` at every merge until that is changed.
+- **REV-18 (Low):** see `docs/reviews/M3a.md`.
+- `e2e-local` and the outage tests are heavy: run them on GitHub, not on the shared PC.
+
+## Before the beta (people's work)
+- The BPO Voice template needs voice questions in the bank before a test from it can be published; the Trace library has none (ABH-84).
