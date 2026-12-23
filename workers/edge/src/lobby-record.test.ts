@@ -200,7 +200,7 @@ describe('the declaration (W0-22)', () => {
     expect(await record(h)).toMatchObject({ flags: CAMERA_OFF, proposed: null, declared: true });
   });
 
-  it('an invitation that is over lets the flags go; an expired one may be extended and keeps them (D1-SEC-6)', async () => {
+  it('an invitation that is over lets the flags go; `link_expired` keeps them (D1-SEC-6, W2-9)', async () => {
     for (const [code, kept] of [
       ['link_expired', CAMERA_OFF],
       ['unavailable', CAMERA_OFF],

@@ -1,7 +1,7 @@
 // Portal routes (specs/m2-scheduling-invites.md M2-11, R5-19, R5-24, §6.6; ADR-030 amendment 1): GET /v1/portal/slots
-// and POST /v1/portal/reschedule, Bearer `portal` token (1,800 s, minted after an OTP with purpose `manage`), the only
-// routes that accept it (`portalAuth`; every other route asks the verifier for `lobby` or `session`, so a portal token
-// is `token_invalid` there, and a lobby or session token is `token_invalid` here). Each checks the portal nonce and a
+// and POST /v1/portal/reschedule (M2, an OTP with purpose `manage`), and M3b's status and withdraw below. Only these four
+// accept a Bearer `portal` token (1,800 s; `portalAuth`; every other route asks the verifier for `lobby` or `session`, so a portal
+// token is `token_invalid` there, and a lobby or session token is `token_invalid` here). Each checks the portal nonce and a
 // per-invitation InviteOtpDO bucket (`portal_slots`, `portal_reschedule`); the ADR-032 link limiter covers only the
 // three link-token routes and is not called here. api re-verifies the raw portal token. Availability is a boolean,
 // never a count (E25, rule 5): the answers are checked against the strict contract and rebuilt field by field, so
@@ -9,16 +9,90 @@
 // A reschedule carries `sessionLive` from a read-only `SessionDO.peek()` of the claims' invitation (R5-66 c, build-notes
 // "B4 first reviews" a): api refuses a self-reschedule while the object holds a session (409 `too_late_to_reschedule`).
 // A failed peek fails closed (503).
+//
+// M3b (specs/m3b-candidate-experience.md B-29, §7.1): GET /v1/portal/status takes a `status` or a `manage` login. api's
+// answer is the caller's own facts, rebuilt field by field like the slots (rules 1, 2, 5). While the session object or the
+// lobby record holds a withdrawal that api does not show yet, the answer says withdrawn (rulings W2-1, W2-6). POST
+// /v1/portal/withdraw takes either login and the literal confirmation; `withdrawInvitation` does every stage of §3.6.
 import {
   PortalRescheduleReq,
   PortalRescheduleRes,
   PortalSlotsRes,
 } from '@trace/shared/contracts/candidate';
+import { PortalStatusRes, WithdrawReq, WithdrawRes } from '@trace/shared/contracts/m3b';
 import type { Hono } from 'hono';
-import { capBody, handle, LOBBY_BODY_LIMIT, readJson, sendJson, type EdgeEnv } from './http.js';
-import { portalAuth, rpc, sessionLive, type RouteDeps } from './route-support.js';
+import {
+  capBody,
+  handle,
+  LOBBY_BODY_LIMIT,
+  readJson,
+  sendJson,
+  type EdgeContext,
+  type EdgeEnv,
+} from './http.js';
+import { withdrawInvitation } from './lobby-withdraw.js';
+import {
+  otpCall,
+  otpFor,
+  portalAuth,
+  rpc,
+  sessionFor,
+  sessionLive,
+  type RouteDeps,
+} from './route-support.js';
 
-/** Mounts the two portal routes (app.ts mounts this under /v1/*, so noStore and candidateCors() apply). */
+/**
+ * The withdrawal this Worker's objects hold, in the status page's shape, or null. One the session object holds comes first,
+ * with its own time (W2-6); then the lobby record's (W2-1), unless it still waits while a test runs: that one may be answered
+ * `conflict`. The session is asked last, so what it says is not older than the record.
+ */
+const heldWithdrawal = async (c: EdgeContext, invitationId: string) => {
+  const { withdrawal } = await otpCall(() => otpFor(c, invitationId).lobbyRecord());
+  const session = await otpCall(() => sessionFor(c, invitationId).withdrawal());
+  const status = 'recorded' as const;
+  if (session.at !== null) return { status, requestedAt: session.at };
+  if (withdrawal === null || (withdrawal.state === 'pending' && session.running)) return null;
+  return { status, requestedAt: new Date(withdrawal.at).toISOString() };
+};
+
+/** api's status answer, field by field; `held`: a withdrawal of this Worker's objects that api does not show. */
+const copyStatus = (
+  out: PortalStatusRes,
+  held: PortalStatusRes['withdrawal'],
+): PortalStatusRes => ({
+  title: out.title,
+  progress: held === null ? out.progress : 'withdrawn',
+  consentLanguage: out.consentLanguage,
+  submittedAt: out.submittedAt,
+  receiptRef: out.receiptRef,
+  // Nothing is scored after a withdrawal: no report date stands next to one (W2-6).
+  reportDueAt: held === null && out.withdrawal === null ? out.reportDueAt : null,
+  extraTime:
+    out.extraTime === null
+      ? null
+      : {
+          status: out.extraTime.status,
+          requestedPct: out.extraTime.requestedPct,
+          grantedPct: out.extraTime.grantedPct,
+          decisionDueAt: out.extraTime.decisionDueAt,
+        },
+  support: { email: out.support.email, whatsapp: out.support.whatsapp },
+  withdrawal:
+    out.withdrawal === null
+      ? held
+      : { status: out.withdrawal.status, requestedAt: out.withdrawal.requestedAt },
+  media: {
+    startPhoto: out.media.startPhoto,
+    voiceAnswers: out.media.voiceAnswers.map((answer) => ({
+      number: answer.number,
+      attempt: answer.attempt,
+      durationMs: answer.durationMs,
+      complete: answer.complete,
+    })),
+  },
+});
+
+/** Mounts the portal routes (app.ts mounts this under /v1/*, so noStore and candidateCors() apply). */
 export const mountPortalRoutes: (app: Hono<EdgeEnv>, deps: RouteDeps) => void = (app, deps) => {
   app.get(
     '/v1/portal/slots',
@@ -32,6 +106,26 @@ export const mountPortalRoutes: (app: Hono<EdgeEnv>, deps: RouteDeps) => void = 
           available: slot.available,
         })),
       });
+    }),
+  );
+
+  app.get(
+    '/v1/portal/status',
+    handle(async (c) => {
+      const { portalToken, claims } = await portalAuth(c, deps, 'portal_status');
+      const out = await rpc(c, deps, 'statusGet', { portalToken });
+      const held = out.withdrawal === null ? await heldWithdrawal(c, claims.invitation_id) : null;
+      return sendJson(c, PortalStatusRes, copyStatus(out, held));
+    }),
+  );
+
+  app.post(
+    '/v1/portal/withdraw',
+    capBody(LOBBY_BODY_LIMIT),
+    handle(async (c) => {
+      const { portalToken, claims } = await portalAuth(c, deps, 'portal_withdraw');
+      await readJson(c, WithdrawReq);
+      return sendJson(c, WithdrawRes, await withdrawInvitation(c, claims, portalToken));
     }),
   );
 

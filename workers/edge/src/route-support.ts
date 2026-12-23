@@ -65,7 +65,10 @@ export const otpFor = (c: EdgeContext, invitationId: string): OtpApi => {
   return ns.get(ns.idFromName(invitationId)) as unknown as OtpApi;
 };
 
-/** The invitation is over for good. An expired link is not: its time may be extended (D1-SEC-6). */
+/**
+ * The invitation is over for good. `link_expired` is not among them: api may answer it by the clock alone, before anything is
+ * stored, and a longer drive still moves such an invitation's end (D1-SEC-6, W2-9).
+ */
 const TERMINAL: ReadonlySet<string> = new Set(['link_revoked', 'withdrawn', 'not_eligible']);
 
 /**
@@ -134,8 +137,9 @@ export interface PortalAuth {
 
 /**
  * Authenticates a portal request (M2 R5-19, R5-24): Bearer, the token checks of §4.3 with typ `portal` (1,800 s cap),
- * then the portal nonce held by the invitation's InviteOtpDO (a newer manage login supersedes the token) and the
- * route's per-invitation portal limit. Only the two portal routes call this, so `portal` is accepted nowhere else.
+ * then the portal nonce held by the invitation's InviteOtpDO (a newer portal login supersedes the token) and the
+ * route's per-invitation portal limit. Only the portal routes (routes-portal.ts) call this, so `portal` is accepted
+ * nowhere else.
  */
 export const portalAuth = async (
   c: EdgeContext,

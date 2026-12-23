@@ -111,8 +111,12 @@ export class LobbyCore implements LobbyRecordApi {
   readonly #kv: SyncKvLike;
   readonly #deps: LobbyCoreDeps;
   readonly #now: () => number;
-  /** The try begun last. Not stored: the tries end with the object. */
+  /**
+   * The try begun last, counted on by one that learned, or may have learned, that no test runs any more: an "in progress"
+   * still on its way is then the older answer. And how many tries are out. Not stored: the tries end with the object.
+   */
   #latest = 0;
+  #out = 0;
 
   constructor(kv: SyncKvLike, deps: LobbyCoreDeps = {}) {
     this.#kv = kv;
@@ -175,8 +179,14 @@ export class LobbyCore implements LobbyRecordApi {
   }
 
   clearFlags(): Promise<void> {
-    this.#kv.delete(K.earlier);
-    this.#write({ ...this.#read(), flags: null, proposed: null });
+    const record = this.#read();
+    const some =
+      record.flags !== null || record.proposed !== null || earlierOf(this.#kv).length > 0;
+    // Any holder of a dead link comes here again and again: nothing to clear is nothing to write.
+    if (some) {
+      this.#kv.delete(K.earlier);
+      this.#write({ ...record, flags: null, proposed: null });
+    }
     return Promise.resolve();
   }
 
@@ -227,17 +237,20 @@ export class LobbyCore implements LobbyRecordApi {
     const final = token === null;
     if (pending.marked) return this.#ask(pending, token, final);
     this.#latest += 1;
+    this.#out += 1;
     const mine = this.#latest;
     try {
       const session = this.#deps.session?.(pending.invitationId);
       if (session === undefined) throw new Error('unavailable');
       const found = await session.withdrawBeforeStart();
       if (found.session === 'in_progress') {
-        // The page uses its session token (SR3-7). Nothing was withdrawn. A try begun since then knows better: the test may
-        // have ended in between, and the request is that one's to finish (L8).
-        if (mine === this.#latest) await this.#close(null);
+        // The page uses its session token (SR3-7). Nothing was withdrawn. But the test may have ended since: while another try
+        // may know that, or may still hear it, the request stays and the alarm asks again (L8). A lobby closed for a minute
+        // more is better than a withdrawal that is lost.
+        if (mine === this.#latest && this.#out === 1) await this.#close(null);
         return { error: 'conflict' };
       }
+      this.#latest += 1;
       if (found.session === 'none') {
         const marked = this.#mark();
         return marked === null ? { pending: true } : await this.#ask(marked, token, final);
@@ -260,9 +273,12 @@ export class LobbyCore implements LobbyRecordApi {
       await this.#failed(code, final);
       return { error: code };
     } catch (err) {
+      this.#latest += 1;
       const code = codeOf(err);
       await this.#failed(code, false);
       return { error: code };
+    } finally {
+      this.#out -= 1;
     }
   }
 

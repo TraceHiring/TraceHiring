@@ -18,6 +18,7 @@ import {
   type MediaResult,
   type SessionApi,
   type SessionAuth,
+  type SessionWithdrawal,
   type StartInput,
   type StartResult,
   type StartWindowCheck,
@@ -154,6 +155,11 @@ export class SessionDO extends DurableObject<Env> implements SessionApi {
 
   withdrawAfterEnd(): Promise<WithdrawAfterEndResult> {
     return this.#core.withdrawAfterEnd();
+  }
+
+  /** M3b W2-6: read only; what the status page asks. */
+  withdrawal(): Promise<SessionWithdrawal> {
+    return this.#core.withdrawal();
   }
 
   submit(

@@ -15,7 +15,8 @@
 //
 // M3b (specs/m3b-candidate-experience.md B-29, §3.6): purpose `status` mints a portal nonce too; the purpose is kept with it,
 // and a route that needs `manage` refuses a `status` login. While a withdrawal stands in the lobby record (lobby-core.ts),
-// every lobby request but the withdrawal's own, a lobby code and a photo slot are refused `withdrawn`, whatever Postgres says.
+// every lobby request but the withdrawal's own, a lobby code, a photo slot and a reschedule are refused `withdrawn`, whatever
+// Postgres says.
 import type { OtpPurpose, PortalPurpose } from '@trace/shared/contracts/candidate';
 import type { AccommodationFlags } from '@trace/shared/contracts/m3b';
 import { base64UrlEncode, constantTimeEqual, sha256Hex } from './encoding.js';
@@ -342,15 +343,16 @@ export class OtpCore implements LobbyRecordApi {
   }
 
   /**
-   * One portal request (M2 R5-24): the portal token's nonce must be the current manage login's (a newer one answers
+   * One portal request (M2 R5-24): the portal token's nonce must be the current portal login's (a newer one answers
    * `superseded`, none answers `token_invalid`); then the route's per-minute limit counts it. Lobby nonces never pass, nor
-   * does a `status` login where the route needs `manage` (M3b B-29).
+   * does a `status` login where the route needs `manage` (M3b B-29). While a withdrawal stands no time slot is moved.
    */
   async portalGate(nonce: string, bucket: PortalBucket): Promise<GateResult> {
     if (!Object.hasOwn(PORTAL_LIMITS, bucket)) return { ok: false, error: 'token_invalid' };
     return this.#gate(K.portalNonce, nonce, bucket, PORTAL_LIMITS[bucket], () => {
       const purpose = this.#kv.get<PortalPurpose>(K.portalPurpose) ?? 'manage';
-      return purpose !== 'manage' && MANAGE_ONLY.has(bucket) ? 'token_invalid' : null;
+      if (purpose !== 'manage' && MANAGE_ONLY.has(bucket)) return 'token_invalid';
+      return bucket === 'portal_reschedule' && this.#withdrawn() ? 'withdrawn' : null;
     });
   }
 

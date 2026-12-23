@@ -1148,7 +1148,7 @@ describe('exported types', () => {
   it('infer the wire shapes (compile-time; typecheck is the assertion)', () => {
     expectTypeOf<Candidate.OtpRequestReq>().toEqualTypeOf<{
       token: string;
-      purpose?: 'lobby' | 'manage' | undefined;
+      purpose?: 'lobby' | 'manage' | 'status' | undefined;
     }>();
     expectTypeOf<Candidate.OtpVerifyReq>().toEqualTypeOf<{ token: string; code: string }>();
     expectTypeOf<Candidate.AgeDeclareReq>().toEqualTypeOf<{ adult: boolean }>();
@@ -2110,8 +2110,8 @@ describe('M2: OTP purpose, grant window and live session (R5-19, R5-22, R5-63, R
     expect(ok(OtpRequestReq, { token: LINK })).toBe(true);
     expect(ok(OtpRequestReq, { token: LINK, purpose: 'manage' })).toBe(true);
     expect(ok(OtpRequestReq, { token: LINK, purpose: 'portal' })).toBe(false);
-    // M3b B-29: the edge takes `status` from outside once stream D4 can answer it (it would mint a lobby token today).
-    expect(ok(OtpRequestReq, { token: LINK, purpose: 'status' })).toBe(false);
+    // M3b B-29: the login for the status page.
+    expect(ok(OtpRequestReq, { token: LINK, purpose: 'status' })).toBe(true);
   });
   it('the grant may carry the start window, first start only', () => {
     const grant = {
