@@ -21,8 +21,8 @@
 // after the test deadline), its `section.finish`, the test deadline or submit; a closed section never reopens. Every
 // state is computed from the DO's own clock and the stored finish times; the client's clock never decides. A section
 // is drawn when it opens and the draw is stored before its first serve; one never opened is never drawn.
-import { drawSection, type DrawnItem } from '@trace/item-delivery';
-import type { TestPackageV2 } from '@trace/shared/contracts/candidate';
+import { drawReplacement, drawSection, type DrawnItem } from '@trace/item-delivery';
+import type { TestPackageV2, TestPackageV3 } from '@trace/shared/contracts/candidate';
 
 /** The R2 object of a package v2 is at most 5 MB (§5; E22 refuses larger ones at publish). */
 export const PACKAGE_V2_MAX_BYTES = 5 * 1024 * 1024;
@@ -31,9 +31,10 @@ export const VALUE_BUDGET_UNITS = 256 * 1024;
 /** Every stored draw's key starts with this. */
 export const DRAW_PREFIX = 'draw:';
 
-export type PackageV2 = TestPackageV2;
-export type PackageV2Section = TestPackageV2['sections'][number];
-export type PackageV2Item = TestPackageV2['items'][number];
+/** A package v3 (M3b B-15) is a v2 with voice sections: stored, drawn and clocked the same way. */
+export type PackageV2 = TestPackageV2 | TestPackageV3;
+export type PackageV2Section = TestPackageV3['sections'][number];
+export type PackageV2Item = TestPackageV3['items'][number];
 
 /** The minimal synchronous KV these helpers use (the object's `ctx.storage.kv`). */
 export interface V2Kv {
@@ -172,6 +173,10 @@ export const readHeader = (kv: V2Kv): V2Header => {
 export const readItemMedia = (kv: V2Kv, s: number, i: number): PackageV2Item['media'] =>
   kv.get<StoredItem>(K2.item(s, i))?.media;
 
+/** A stored item without its variants: enough to draw a voice item, which has none. */
+export const readBareItem = (kv: V2Kv, s: number, i: number): PackageV2Item | undefined =>
+  kv.get<StoredItem>(K2.item(s, i));
+
 /** One stored item with its variants put back together. */
 export const readItem = (kv: V2Kv, s: number, i: number): PackageV2Item => {
   const stored = kv.get<StoredItem>(K2.item(s, i));
@@ -210,6 +215,47 @@ export const computeDraw = (kv: V2Kv, meta: V2SectionMeta): StoredDraw => {
     itemIndex: draw.items.map((d) => items.findIndex((i) => i.itemVersionId === d.itemVersionId)),
     seedSha256: seed.sha256,
   };
+};
+
+/**
+ * The question a voice retake is served with (M3b B-18, W0-16), and its index in its section: from the same section's pool, in
+ * no stored draw and not in `served`. Null when none is left. The stream is made from the section's seed and the place in the
+ * draw, so the same session always gets the same one.
+ */
+export const computeReplacement = (
+  kv: V2Kv,
+  header: V2Header,
+  slot: { meta: V2SectionMeta; k: number },
+  failed: string,
+  served: readonly string[],
+): { itemVersionId: string; itemIndex: number } | null => {
+  const { section, index, itemCount } = slot.meta;
+  const seed = kv.get<StoredSeeds>(K2.seeds)?.[section.id];
+  if (seed === undefined) throw new Error('session_seed_missing');
+  // Every section's items: another version of a question used anywhere is used too.
+  const items = header.sections.flatMap((meta) =>
+    Array.from({ length: meta.itemCount }, (_, i) => readBareItem(kv, meta.index, i)).filter(
+      (item) => item !== undefined,
+    ),
+  );
+  const drawn = header.sections.flatMap(
+    (meta) => readDraw(kv, meta.index)?.items.map((i) => i.itemVersionId) ?? [],
+  );
+  const pick = drawReplacement({
+    section,
+    items,
+    used: new Set([...drawn, ...served]),
+    failed,
+    seed: hexToBytes(seed.seed),
+    position: slot.k + 1,
+  });
+  if (pick === null) return null;
+  for (let i = 0; i < itemCount; i += 1) {
+    if (readBareItem(kv, index, i)?.itemVersionId === pick.itemVersionId) {
+      return { itemVersionId: pick.itemVersionId, itemIndex: i };
+    }
+  }
+  throw new Error('session_draw_invalid');
 };
 
 // ---- section clock -------------------------------------------------------------------------------------------------
@@ -322,4 +368,31 @@ export const slotContent = (item: PackageV2Item, drawn: DrawnItem): SlotContent 
           return option;
         });
   return { item, drawn, prompt: variant?.prompt ?? item.prompt, options };
+};
+
+/** An item's images as the page gets them: by hash, never by path. */
+export const mediaOf = (item: PackageV2Item) =>
+  item.media === undefined ? {} : { media: item.media.map((m) => ({ hash: m.hash, alt: m.alt })) };
+
+/** One drawn slot of the session. */
+export interface Slot {
+  meta: V2SectionMeta;
+  /** 0-based index within the section's draw. */
+  k: number;
+  draw: StoredDraw;
+  content: SlotContent;
+}
+
+/** The drawn slot at a position, or undefined (outside the session, or its section not drawn). */
+export const slotAt = (kv: V2Kv, header: V2Header, position: number): Slot | undefined => {
+  const s = sectionOfPosition(header, position);
+  const meta = header.sections[s];
+  if (meta === undefined) return undefined;
+  const draw = readDraw(kv, s);
+  if (draw === undefined) return undefined;
+  const k = position - meta.first;
+  const drawn = draw.items[k];
+  const index = draw.itemIndex[k];
+  if (drawn === undefined || index === undefined) return undefined;
+  return { meta, k, draw, content: slotContent(readItem(kv, s, index), drawn) };
 };

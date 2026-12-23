@@ -28,19 +28,25 @@ import {
   BufferKeyReq,
   BufferKeyRes,
   EventBatchAck,
-  EventBatchReq,
+  EventBatchReqV3,
   ItemGetQuery,
   Receipt,
   ServedItem,
-  ServedItemV2,
+  ServedItemV3,
   SessionAttachRes,
   SessionAttachResV2,
+  SessionAttachResV3,
   SessionStartReq,
-  SessionStartRes,
-  SessionStartResV2,
+  SessionStartResM3b,
   SubmitReq,
   type CandidateTokenClaims,
 } from '@trace/shared/contracts/candidate';
+import {
+  DEVICE_CHECK_UNKNOWN,
+  NO_ACCOMMODATION,
+  WithdrawReq,
+  WithdrawRes,
+} from '@trace/shared/contracts/m3b';
 import type { Hono } from 'hono';
 import {
   bearer,
@@ -58,8 +64,10 @@ import {
   type EdgeEnv,
 } from './http.js';
 import { sha256HexBytes } from './encoding.js';
+import { flagsInForce } from './lobby-core.js';
 import {
   lobbyAuth,
+  lobbyRpc,
   loggerFor,
   nowSec,
   otpCall,
@@ -70,19 +78,11 @@ import {
   type RouteDeps,
 } from './route-support.js';
 import { mountItemMediaRoute } from './item-media.js';
-import type {
-  PhotoRef,
-  Refusal,
-  SessionApi,
-  SessionAuth,
-  SuspendedView,
-  View,
-  ViewV2,
-} from './session-core.js';
+import type { PhotoRef, Refusal, SessionApi, SessionAuth } from './session-core.js';
 import { verifyCandidateToken } from './token.js';
 
 /** Answers a refusal of the SessionDO with its constant code (409 with `ackSeq`, 429 with `Retry-After`). */
-const refuseSession = (result: Refusal): never => {
+export const refuseSession = (result: Refusal): never => {
   if (result.error === 'out_of_order') {
     return failOutOfOrder(result.ackSeq ?? 0, result.refusedSeqs);
   }
@@ -91,9 +91,6 @@ const refuseSession = (result: Refusal): never => {
   }
   return fail(result.error, result.retryAfterSeconds);
 };
-
-const isV2 = <V extends View | ViewV2 | SuspendedView>(view: V): view is Extract<V, { v: 2 }> =>
-  'v' in view && view.v === 2;
 
 /**
  * M3a A-5, A-20 (R3 SR2-5): an operator amnesty is in force while the request's time (seconds) is before
@@ -112,7 +109,7 @@ interface SessionRequest {
 }
 
 /** Bearer, the token checks of §4.3 with typ `session`, then the invitation's SessionDO from the verified claims. */
-const sessionAuth = async (c: EdgeContext, deps: RouteDeps): Promise<SessionRequest> => {
+export const sessionAuth = async (c: EdgeContext, deps: RouteDeps): Promise<SessionRequest> => {
   const claims = await verifyCandidateToken(bearer(c), c.env, 'session', nowSec(deps));
   return {
     claims,
@@ -213,12 +210,18 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
     handle(async (c) => {
       const { lobbyToken, claims } = await lobbyAuth(c, deps, 'start');
       const body = await readJson(c, SessionStartReq);
+      const otp = otpFor(c, claims.invitation_id);
+      // M3b B-10, B-9: the declared flags, never from the client. With the camera off no photo is taken over, also one that
+      // was uploaded before the declaration (its working copy goes below).
+      const declared = flagsInForce(await otpCall(() => otp.lobbyRecord()));
+      const flags = declared ?? NO_ACCOMMODATION;
+      const choice = flags.cameraOff ? { skippedReason: 'declined' as const } : body.photo;
       // M2 R5-66 c: a session the object already holds makes this a resume for a drive row (api skips the window).
       const live = await sessionLive(c, claims.invitation_id);
-      const grant = await rpc(c, deps, 'sessionGrant', {
+      const grant = await lobbyRpc(c, deps, claims.invitation_id, 'sessionGrant', {
         lobbyToken,
         rulesAcknowledged: true,
-        photo: body.photo,
+        photo: choice,
         sessionLive: live,
       });
       // The token api minted must be a session token of this invitation carrying the grant's nonce.
@@ -250,11 +253,10 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
       // the photo checked below is the session's. Only after a granted start (a refused grant must not lock uploads),
       // and on the skip path too. Set-once, so a retried start closes again harmlessly. If the close fails the start
       // fails closed (503, no SessionDO start) and the lobby token stays alive for a retry.
-      const otp = otpFor(c, claims.invitation_id);
       await otpCall(() => otp.closePhotos());
       const photo =
-        'sha256' in body.photo
-          ? await verifiedPhoto(c, claims.org_id, grant.sessionId, body.photo.sha256)
+        'sha256' in choice
+          ? await verifiedPhoto(c, claims.org_id, grant.sessionId, choice.sha256)
           : null;
       const started = await otpCall(() =>
         session.start({
@@ -271,11 +273,19 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
           nonce: grant.nonce,
           adultConfirmed: grant.adultConfirmed,
           photo: photo?.ref ?? null,
-          photoSkippedReason: 'skippedReason' in body.photo ? body.photo.skippedReason : null,
+          photoSkippedReason: 'skippedReason' in choice ? choice.skippedReason : null,
           // M2 R5-63: a drive row's first-start window; the object re-checks it only when it creates the session.
           sw,
           amnesty: amnestyAt(c.env.RELOGIN_AMNESTY_UNTIL, nowSec(deps)),
           grantIat: granted.iat,
+          extras: {
+            // B-12: from the decided request in the database, never from the client.
+            grantedPct: grant.grantedPct ?? 0,
+            extraTimeSeconds: grant.extraTimeSeconds ?? 0,
+            flags,
+            device: body.device ?? DEVICE_CHECK_UNKNOWN,
+            support: grant.support ?? { email: null, whatsapp: null },
+          },
         }),
       );
       if (!started.ok) {
@@ -287,6 +297,13 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
         }
         return refuseSession(started);
       }
+      if (started.kind === 'withdrawn') {
+        // W0-10: its state and nothing else. No start to report, and no working photo is kept.
+        await dropWorkingPhoto(c, claims.org_id, grant.sessionId);
+        return sendJson(c, SessionStartResM3b, { state: 'withdrawn' });
+      }
+      // The session holds them now (B-10).
+      if (declared !== null) await otpCall(() => otp.clearFlags());
       // Pin the canonical photo only with the bytes whose hash the SessionDO stored (set once, at creation). A resume
       // that declares another photo (one that landed on the working key after the first start) writes nothing: the
       // session keeps its stored photo, which the first start pinned before it could answer a token. A failed pin is
@@ -305,17 +322,21 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
       // The working copy is never the session's photo once start succeeded: pinned, superseded by the stored photo, or
       // uploaded and then declined on the skip path (rule 8: no face photo kept after declining; re-review note 1).
       await dropWorkingPhoto(c, claims.org_id, grant.sessionId);
+      const expiresAt = new Date(granted.exp * 1000).toISOString();
       if (started.kind === 'submitted') {
-        return sendJson(c, SessionStartRes, {
+        return sendJson(c, SessionStartResM3b, {
           state: 'submitted',
           sessionId: started.sessionId,
           receipt: started.receipt,
+          // M3b B-20: recordings may still arrive; this token delivers them and nothing else.
+          ...(started.settle === null
+            ? {}
+            : { settle: { sessionToken: grant.sessionToken, expiresAt, ...started.settle } }),
         });
       }
-      const expiresAt = new Date(granted.exp * 1000).toISOString();
       if (started.kind === 'suspended') {
         // §3.3: the tail grant (this token, usable for carry and buffer-key only) inside the tail window; no view.
-        return sendJson(c, SessionStartRes, {
+        return sendJson(c, SessionStartResM3b, {
           state: 'suspended_awaiting_reschedule',
           sessionId: started.sessionId,
           tail: started.tail
@@ -327,21 +348,11 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
             : null,
         });
       }
-      const view = started.view;
-      const key = started.bufferKey === undefined ? {} : { bufferKey: started.bufferKey };
-      if (isV2(view)) {
-        return sendJson(c, SessionStartResV2, {
-          sessionToken: grant.sessionToken,
-          expiresAt,
-          view,
-          ...key,
-        });
-      }
-      return sendJson(c, SessionStartRes, {
+      return sendJson(c, SessionStartResM3b, {
         sessionToken: grant.sessionToken,
         expiresAt,
-        view,
-        ...key,
+        view: started.view,
+        ...(started.bufferKey === undefined ? {} : { bufferKey: started.bufferKey }),
       });
     }),
   );
@@ -355,7 +366,11 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
       if (!out.ok) return refuseSession(out);
       const view = out.view;
       const key = out.bufferKey === undefined ? {} : { bufferKey: out.bufferKey };
-      if (isV2(view)) return sendJson(c, SessionAttachResV2, { view, ...key });
+      if ('v' in view) {
+        return view.v === 3
+          ? sendJson(c, SessionAttachResV3, { view, ...key })
+          : sendJson(c, SessionAttachResV2, { view, ...key });
+      }
       return sendJson(c, SessionAttachRes, { view, ...key });
     }),
   );
@@ -373,7 +388,7 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
       const afterSeq = query.data.afterSeq;
       const out = await otpCall(() => session.item(auth, Number(raw), afterSeq));
       if (!out.ok) return refuseSession(out);
-      if ('v2' in out) return sendJson(c, ServedItemV2, out.v2);
+      if ('v2' in out) return sendJson(c, ServedItemV3, out.v2);
       return sendJson(c, ServedItem, out.item);
     }),
   );
@@ -383,7 +398,7 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
     capBody(EVENTS_BODY_LIMIT),
     handle(async (c) => {
       const { session, auth } = await sessionAuth(c, deps);
-      const batch = await readJson(c, EventBatchReq);
+      const batch = await readJson(c, EventBatchReqV3);
       const out = await otpCall(() => session.events(auth, batch));
       if (!out.ok) return refuseSession(out);
       return sendJson(c, EventBatchAck, {
@@ -394,6 +409,7 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
         state: out.state,
         connectivity: out.connectivity,
         ...(out.refusedSeqs === undefined ? {} : { refusedSeqs: out.refusedSeqs }),
+        ...(out.voice === undefined ? {} : { voice: out.voice }),
       });
     }),
   );
@@ -407,6 +423,19 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
       const out = await otpCall(() => session.submit(auth, request));
       if (!out.ok) return refuseSession(out);
       return sendJson(c, Receipt, out.receipt);
+    }),
+  );
+
+  // M3b B-27, §3.6: the literal confirmation, then the session object alone; Postgres learns it from the last message.
+  app.post(
+    '/v1/session/withdraw',
+    capBody(LOBBY_BODY_LIMIT),
+    handle(async (c) => {
+      const { session, auth } = await sessionAuth(c, deps);
+      await readJson(c, WithdrawReq);
+      const out = await otpCall(() => session.withdraw(auth));
+      if (!out.ok) return refuseSession(out);
+      return sendJson(c, WithdrawRes, { state: 'withdrawn', pending: true });
     }),
   );
 

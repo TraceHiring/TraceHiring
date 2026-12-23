@@ -12,8 +12,15 @@
 // anything sent at verify. A `manage` success stores its nonce hash under its own key (`portal:nonce_hash`), so a
 // manage login and a lobby login never supersede each other. The resend wait, the 3-per-10-min budget and the lock
 // are shared across purposes. Portal requests check the portal nonce and count against their own per-route limits.
-import type { OtpPurpose } from '@trace/shared/contracts/candidate';
+//
+// M3b (specs/m3b-candidate-experience.md B-29, §3.6): purpose `status` mints a portal nonce too; the purpose is kept with it,
+// and a route that needs `manage` refuses a `status` login. While a withdrawal stands in the lobby record (lobby-core.ts),
+// every lobby request but the withdrawal's own, a lobby code and a photo slot are refused `withdrawn`, whatever Postgres says.
+import type { OtpPurpose, PortalPurpose } from '@trace/shared/contracts/candidate';
+import type { AccommodationFlags } from '@trace/shared/contracts/m3b';
 import { base64UrlEncode, constantTimeEqual, sha256Hex } from './encoding.js';
+import { flagsInForce, LobbyCore, readLobbyRecord, type LobbyCoreDeps } from './lobby-core.js';
+import type { LobbyRecord, LobbyRecordApi, WithdrawAnswer } from './lobby-record.js';
 
 export const CODE_TTL_MS = 10 * 60 * 1000;
 export const RESEND_AFTER_MS = 30 * 1000;
@@ -32,6 +39,11 @@ export const LOBBY_LIMITS = {
   consent: 10,
   photo: 10,
   start: 6,
+  accommodations: 10,
+  extra_time: 10,
+  /** Next to its own 3 in 10 minutes (lobby-core.ts). */
+  netcheck: 10,
+  withdraw: 6,
 } as const;
 export type LobbyBucket = keyof typeof LOBBY_LIMITS;
 
@@ -42,8 +54,12 @@ export type LobbyBucket = keyof typeof LOBBY_LIMITS;
 export const PORTAL_LIMITS = {
   portal_slots: 10,
   portal_reschedule: 6,
+  portal_status: 10,
+  portal_withdraw: 6,
 } as const;
 export type PortalBucket = keyof typeof PORTAL_LIMITS;
+/** The routes a `status` login may not call (M3b B-29): M2's own. */
+const MANAGE_ONLY: ReadonlySet<PortalBucket> = new Set(['portal_slots', 'portal_reschedule']);
 
 /** The slice of `ctx.storage.kv` this logic uses (a Map-backed fake implements it in tests). */
 export interface SyncKvLike {
@@ -74,17 +90,16 @@ const K = {
   failures: 'otp:failures',
   lobbyNonce: 'lobby:nonce_hash',
   portalNonce: 'portal:nonce_hash',
+  /** What the portal login was for; absent is `manage` (M2). */
+  portalPurpose: 'portal:purpose',
   photoUploads: 'photo:uploads',
   photosClosed: 'photo:closed',
   rate: (bucket: LobbyBucket | PortalBucket) => `rate:${bucket}`,
 } as const;
 
-/** The nonce key a verified purpose writes: a manage login never touches the lobby nonce, or the reverse. */
-const nonceKey = (purpose: OtpPurpose): string =>
-  purpose === 'manage' ? K.portalNonce : K.lobbyNonce;
-
-const purposeOf = (challenge: Challenge): OtpPurpose =>
-  challenge.purpose === 'manage' ? 'manage' : 'lobby';
+/** Anything that is no known purpose is a lobby one. */
+const boundPurpose = (purpose: unknown): OtpPurpose =>
+  purpose === 'manage' || purpose === 'status' ? purpose : 'lobby';
 
 export type Refusal =
   | {
@@ -92,7 +107,10 @@ export type Refusal =
       error: 'otp_locked' | 'resend_too_soon' | 'rate_limited';
       retryAfterSeconds: number;
     }
-  | { ok: false; error: 'otp_wrong' | 'token_invalid' | 'superseded' | 'lobby_closed' };
+  | {
+      ok: false;
+      error: 'otp_wrong' | 'token_invalid' | 'superseded' | 'lobby_closed' | 'withdrawn';
+    };
 
 export type IssueResult =
   | {
@@ -109,10 +127,16 @@ export type VerifyResult =
   | Refusal
   | { ok: false; error: 'otp_locked'; retryAfterSeconds: number; lockedNow: true };
 export type GateResult = { ok: true } | Refusal;
-/** A photo upload slot, or why not: the 3 uploads are used (`rate_limited`) or the session started (`closed`). */
-export type PhotoSlot = { ok: true; n: number } | { ok: false; error: 'rate_limited' | 'closed' };
+/**
+ * A photo upload slot, or why not: the 3 uploads are used (`rate_limited`), the session started (`closed`), the candidate
+ * withdrew, or their accommodation keeps the camera off (`conflict`, M3b B-9).
+ */
+export type PhotoSlot =
+  | { ok: true; n: number }
+  | { ok: false; error: 'rate_limited' | 'closed' | 'withdrawn' | 'conflict' };
 
-export interface OtpCoreDeps {
+/** `now` counts for the lobby record too; the rest of its deps are for a withdrawal's retries. */
+export interface OtpCoreDeps extends LobbyCoreDeps {
   /** Epoch milliseconds (the object's own clock). */
   now?: () => number;
   /** Fills a buffer with random bytes. */
@@ -121,15 +145,49 @@ export interface OtpCoreDeps {
 
 const seconds = (ms: number): number => Math.max(1, Math.ceil(ms / 1000));
 
-export class OtpCore {
+export class OtpCore implements LobbyRecordApi {
   readonly #kv: SyncKvLike;
+  readonly #lobby: LobbyCore;
   readonly #now: () => number;
   readonly #random: (bytes: Uint8Array) => Uint8Array;
 
   constructor(kv: SyncKvLike, deps: OtpCoreDeps = {}) {
     this.#kv = kv;
     this.#now = deps.now ?? (() => Date.now());
+    this.#lobby = new LobbyCore(kv, { ...deps, now: this.#now });
     this.#random = deps.random ?? ((bytes) => crypto.getRandomValues(bytes));
+  }
+
+  // ---- the lobby record (lobby-core.ts) -------------------------------------------------------------------------------
+
+  lobbyRecord(): Promise<LobbyRecord> {
+    return this.#lobby.lobbyRecord();
+  }
+  proposeDeclaration(declarationId: string, flags: AccommodationFlags): Promise<boolean> {
+    return this.#lobby.proposeDeclaration(declarationId, flags);
+  }
+  confirmDeclaration(declarationId?: string): Promise<AccommodationFlags | null> {
+    return this.#lobby.confirmDeclaration(declarationId);
+  }
+  dropProposal(declarationId: string): Promise<void> {
+    return this.#lobby.dropProposal(declarationId);
+  }
+  clearFlags(): Promise<void> {
+    return this.#lobby.clearFlags();
+  }
+  withdraw(token: string): Promise<WithdrawAnswer> {
+    return this.#lobby.withdraw(token);
+  }
+  netcheck(): Promise<GateResult> {
+    return this.#lobby.netcheck();
+  }
+  /** The object's one alarm: only a pending withdrawal sets it. */
+  alarm(): Promise<void> {
+    return this.#lobby.alarm();
+  }
+
+  #withdrawn(): boolean {
+    return readLobbyRecord(this.#kv).withdrawal !== null;
   }
 
   /** A uniform 6-digit code (rejection sampling, no modulo bias). */
@@ -158,13 +216,14 @@ export class OtpCore {
    * refuses with the wait. The budget is shared across purposes.
    */
   async issue(purpose: OtpPurpose = 'lobby'): Promise<IssueResult> {
-    const bound: OtpPurpose = purpose === 'manage' ? 'manage' : 'lobby';
+    const bound = boundPurpose(purpose);
     const code = this.#newCode();
     const salt = this.#token(16);
     const id = this.#token(16);
     const hash = await sha256Hex(`${salt}:${code}`);
     // From here on, synchronous: read, decide, write.
     const now = this.#now();
+    if (bound === 'lobby' && this.#withdrawn()) return { ok: false, error: 'withdrawn' };
     const locked = this.#locked(now);
     if (locked !== null) return locked;
     const issues = (this.#kv.get<number[]>(K.issues) ?? []).filter(
@@ -244,15 +303,18 @@ export class OtpCore {
       this.#kv.delete(K.challenge);
       return { ok: false, error: 'otp_wrong' };
     }
-    const purpose = purposeOf(challenge);
+    const purpose = boundPurpose(challenge.purpose);
     if (constantTimeEqual(candidate, challenge.hash)) {
+      if (purpose === 'lobby' && this.#withdrawn()) return { ok: false, error: 'withdrawn' };
       // A correct code of a purpose not allowed now: refused, not consumed (it still works once allowed again).
       if (allowed !== undefined && !allowed.includes(purpose)) {
         return { ok: false, error: 'lobby_closed' };
       }
       this.#kv.delete(K.challenge);
       this.#kv.delete(K.failures);
-      this.#kv.put(nonceKey(purpose), nonceHash);
+      // A portal login never touches the lobby nonce, or the reverse.
+      this.#kv.put(purpose === 'lobby' ? K.lobbyNonce : K.portalNonce, nonceHash);
+      if (purpose !== 'lobby') this.#kv.put<PortalPurpose>(K.portalPurpose, purpose);
       return { ok: true, nonce, purpose };
     }
     // Wrong code: counted per invitation, across codes (SEC-3).
@@ -269,20 +331,27 @@ export class OtpCore {
 
   /**
    * One lobby request: the token's nonce must be the current one (a newer login answers `superseded`, none stored
-   * answers `token_invalid`), then the route's per-minute limit counts it. A stale token never uses the budget.
+   * answers `token_invalid`), then the route's per-minute limit counts it. A stale token never uses the budget. After a
+   * withdrawal only its own route is let through, to repeat its answer (M3b W0-14).
    */
   async lobbyGate(nonce: string, bucket: LobbyBucket): Promise<GateResult> {
     if (!Object.hasOwn(LOBBY_LIMITS, bucket)) return { ok: false, error: 'token_invalid' };
-    return this.#gate(K.lobbyNonce, nonce, bucket, LOBBY_LIMITS[bucket]);
+    return this.#gate(K.lobbyNonce, nonce, bucket, LOBBY_LIMITS[bucket], () =>
+      bucket !== 'withdraw' && this.#withdrawn() ? 'withdrawn' : null,
+    );
   }
 
   /**
    * One portal request (M2 R5-24): the portal token's nonce must be the current manage login's (a newer one answers
-   * `superseded`, none answers `token_invalid`); then the route's per-minute limit counts it. Lobby nonces never pass.
+   * `superseded`, none answers `token_invalid`); then the route's per-minute limit counts it. Lobby nonces never pass, nor
+   * does a `status` login where the route needs `manage` (M3b B-29).
    */
   async portalGate(nonce: string, bucket: PortalBucket): Promise<GateResult> {
     if (!Object.hasOwn(PORTAL_LIMITS, bucket)) return { ok: false, error: 'token_invalid' };
-    return this.#gate(K.portalNonce, nonce, bucket, PORTAL_LIMITS[bucket]);
+    return this.#gate(K.portalNonce, nonce, bucket, PORTAL_LIMITS[bucket], () => {
+      const purpose = this.#kv.get<PortalPurpose>(K.portalPurpose) ?? 'manage';
+      return purpose !== 'manage' && MANAGE_ONLY.has(bucket) ? 'token_invalid' : null;
+    });
   }
 
   async #gate(
@@ -290,6 +359,7 @@ export class OtpCore {
     nonce: string,
     bucket: LobbyBucket | PortalBucket,
     limit: number,
+    closed: () => 'withdrawn' | 'token_invalid' | null,
   ): Promise<GateResult> {
     if (typeof nonce !== 'string' || nonce.length < 16 || nonce.length > 128) {
       return { ok: false, error: 'token_invalid' };
@@ -299,6 +369,8 @@ export class OtpCore {
     const stored = this.#kv.get<string>(nonceKeyName);
     if (stored === undefined) return { ok: false, error: 'token_invalid' };
     if (!constantTimeEqual(presented, stored)) return { ok: false, error: 'superseded' };
+    const error = closed();
+    if (error !== null) return { ok: false, error };
     const key = K.rate(bucket);
     const window = this.#kv.get<RateWindow>(key);
     const current =
@@ -339,6 +411,9 @@ export class OtpCore {
    * The slots in use are stored as their numbers, so a release gives back exactly the slot it names.
    */
   takePhotoSlot(): PhotoSlot {
+    const record = readLobbyRecord(this.#kv);
+    if (record.withdrawal !== null) return { ok: false, error: 'withdrawn' };
+    if (flagsInForce(record)?.cameraOff === true) return { ok: false, error: 'conflict' };
     if (this.#kv.get<boolean>(K.photosClosed) === true) return { ok: false, error: 'closed' };
     const used = this.#photoSlots();
     if (used.length >= PHOTO_UPLOADS_PER_SESSION) return { ok: false, error: 'rate_limited' };

@@ -13,10 +13,11 @@ import { fail } from './http.js';
 /**
  * The verifier's lifetime cap per `typ` (ADR-030 amendment 1; M2 R5-19, R5-66 f): `lobby` 5,460 s (lobby up to 60 min
  * early + start window up to 30 min + 60 s; the tighter `na + 60 s` and D1's 1,800 s are mint-side rules in api
- * `lobbyMint`, since no claim tells a verifier the row kind), `session` 10,800 s (unchanged), `portal` 1,800 s.
+ * `lobbyMint`, since no claim tells a verifier the row kind), `session` 18,000 s (M3b B-14: the longest test, its extra time and
+ * an hour), `portal` 1,800 s.
  */
 export const LOBBY_TTL_CAP_SECONDS = 5460;
-export const SESSION_TTL_CAP_SECONDS = 10_800;
+export const SESSION_TTL_CAP_SECONDS = 18_000;
 export const PORTAL_TTL_CAP_SECONDS = 1800;
 /** Allowed clock skew on `iat` (§4.3). */
 export const IAT_SKEW_SECONDS = 60;

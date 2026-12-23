@@ -4,7 +4,7 @@
 import type { CandidateTokenClaims } from '@trace/shared/contracts/candidate';
 import { resolveVersion } from '@trace/shared';
 import { createLogger, type Logger } from '@trace/shared/log';
-import { fail, bearer, type EdgeContext } from './http.js';
+import { fail, bearer, isEdgeError, type EdgeContext } from './http.js';
 import type { OtpApi } from './otp-do.js';
 import type { LobbyBucket, PortalBucket, Refusal } from './otp-core.js';
 import { candidateRpc, RpcFailure, type EdgeMethod, type RpcIn, type RpcOut } from './rpc.js';
@@ -63,6 +63,30 @@ export const otpFor = (c: EdgeContext, invitationId: string): OtpApi => {
   const ns = c.env.OTP;
   if (ns === undefined) return fail('unavailable');
   return ns.get(ns.idFromName(invitationId)) as unknown as OtpApi;
+};
+
+/** The invitation is over for good. An expired link is not: its time may be extended (D1-SEC-6). */
+const TERMINAL: ReadonlySet<string> = new Set(['link_revoked', 'withdrawn', 'not_eligible']);
+
+/**
+ * An api call of a lobby request. When api says that the invitation is over, the declared flags have no use left and go
+ * (M3b B-10).
+ */
+export const lobbyRpc = async <M extends EdgeMethod>(
+  c: EdgeContext,
+  deps: RouteDeps,
+  invitationId: string,
+  method: M,
+  input: RpcIn<M>,
+): Promise<RpcOut<M>> => {
+  try {
+    return await rpc(c, deps, method, input);
+  } catch (err) {
+    if (isEdgeError(err) && TERMINAL.has(err.code)) {
+      await otpCall(() => otpFor(c, invitationId).clearFlags());
+    }
+    throw err;
+  }
 };
 
 /** Runs one object call; a runtime failure (object unavailable, reset) is `unavailable`. */

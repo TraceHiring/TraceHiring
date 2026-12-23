@@ -20,7 +20,7 @@ export interface ChainHead {
   length: number;
 }
 
-export type TransitionKind = 'start' | 'relogin' | 'outage' | 'suspend' | 'tail_close' | 'finalise';
+export type TransitionKind = Exclude<ChainEntry['kind'], 'batch'>;
 
 const CHAIN_PREFIX = 'chain:';
 const chainKey = (n: number): string => `${CHAIN_PREFIX}${String(n).padStart(10, '0')}`;
@@ -38,7 +38,7 @@ const append = (kv: SessionKv, chain: ChainHead, entry: ChainEntry): ChainHead =
   return { head: hash, length: entry.n };
 };
 
-/** A server transition (start, relogin, outage, suspend, tail_close, finalise) at DO time `at`. */
+/** A server transition (the contract's own list) at DO time `at`. */
 export const linkTransition = (
   kv: SessionKv,
   chain: ChainHead,

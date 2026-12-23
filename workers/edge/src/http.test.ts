@@ -213,7 +213,7 @@ describe('Bearer only', () => {
 describe('CORS on /v1 (the real app)', () => {
   const app = createApp();
 
-  it('allows exactly CANDIDATE_APP_ORIGIN, with the three headers and max-age 600', async () => {
+  it('allows exactly CANDIDATE_APP_ORIGIN, with the four headers and max-age 600', async () => {
     const res = await app.request(
       'https://edge.test/v1/otp/request',
       {
@@ -229,7 +229,8 @@ describe('CORS on /v1 (the real app)', () => {
     expect(res.status).toBe(204);
     expect(res.headers.get('access-control-allow-origin')).toBe(ORIGIN);
     expect(res.headers.get('access-control-allow-headers')).toBe(
-      'authorization,content-type,x-photo-sha256',
+      // M3b B-19: a voice chunk names its hash.
+      'authorization,content-type,x-photo-sha256,x-chunk-sha256',
     );
     expect(res.headers.get('access-control-max-age')).toBe('600');
     expect(res.headers.get('access-control-allow-credentials')).toBeNull();
