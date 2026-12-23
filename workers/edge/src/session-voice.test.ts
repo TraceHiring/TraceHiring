@@ -875,6 +875,38 @@ describe('how long an outage keeps a question open whose section closed meanwhil
     await page.serve(6);
     expect(await send(2)).toEqual(closed);
   });
+
+  // The first question of all was served by the very request that ended an earlier outage: that is no work counted.
+  it('also when no work was ever counted', async () => {
+    const pkg = makePackageV3({ timed: true }, { durationSeconds: HOUR });
+    const h = await coreHarness(pkg);
+    const { view } = await startCoreV3(h, { durationSeconds: HOUR });
+    const page = new VoicePage(h, view.streamId);
+    // Nothing is opened until the first section is over by itself; then the connection is lost.
+    await page.wait(SECTION_SECONDS * S + 10 * S);
+    h.clock.ms += 150 * S;
+    await page.serve(Q1);
+    const again = await h.core.attach(AUTH);
+    if (!again.ok || again.kind !== 'live') throw new Error('attach');
+    page.stream = again.view.streamId;
+    page.seq = 0;
+    await page.wait(SECTION_SECONDS * S - 30 * S);
+    // The recording begins as the connection is lost again: its start arrives with the backlog.
+    const begun = vStart(page.next(), Q1, { t: (page.seq - 1) * 100 + S });
+    const chunks = take();
+    h.clock.ms += 300 * S;
+    const attached = await h.core.attach(AUTH);
+    if (!attached.ok || attached.kind !== 'live') throw new Error('attach');
+    expect(await h.core.item(AUTH, Q1)).toEqual({ ok: false, error: 'section_closed' });
+    const carry = {
+      ...{ streamId: attached.view.streamId, origin: { streamId: page.stream } },
+      events: [begun],
+    };
+    expect(await h.core.events(AUTH, carry)).not.toHaveProperty('refusedSeqs');
+    expect(h.kv.get<{ lastWorkAt?: number }>('meta')?.lastWorkAt).toBeUndefined();
+    expect(await page.chunk(Q1, 0, chunks[0] ?? none)).toEqual({ ok: true, chunk: 0 });
+    expect(stored(h, Q1).state).toBe('open');
+  });
 });
 
 describe('a question that is not answered by voice (B-8, W0-19)', () => {
