@@ -33,7 +33,7 @@ AT-M4-07 (labels: `session-replay.test.ts`), 08 (`replay.property.test.ts`), 13,
 - The new `probe.*` events go through the same acceptance path as every event (number, leaf, chain in one step); today an event after the end other than `answer.voice` is acknowledged and not stored.
 - **The last question is typed only** (founder, 2026-12-23, F-M4-9): no recording after the test, no route, message kind or setting for one, and no switch prepared.
 - A reload during the last question must bring it back: the settle grant's scope widens to `probe.text`, `probe.skip` and `probe/finish`, to nothing else.
-- The warm-up is no answer of `LobbyNext`: you turn `lobby.warmup` to false when it is stored already, when a session exists, or when the window ends within 5 minutes (A4-37), with a test for each. An open last question is answered by the attach of a settling session **and** next to `settle` in the start answer (RC-14).
+- The warm-up is no answer of `LobbyNext`: you turn `lobby.warmup` to false when it is stored already, when a session exists, or when the window ends within 5 minutes, and **`warmup/begin` checks the same three again and answers `left_out`** (A4-37 has the exact conditions). Tests in `lobby-warmup.test.ts`: each of the three at the login; "logged in 60 minutes early, begins with 3 minutes left: left out"; "`clearFlags` failed after the start: no warm-up at the next login"; "a D1 row causes no peek". An open last question is answered by the attach of a settling session **and** next to `settle` in the start answer (RC-14).
 - Facts of M3b's routes, lobby record and views: RC-1, RC-2, RC-8, RC-10, RC-14, RC-20, RC-26 of `rechecks.md`.
 
 ## Rules of this project (all of them apply to you)

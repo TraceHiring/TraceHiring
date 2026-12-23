@@ -46,10 +46,12 @@ For the M4 BUILD lead: **apply this list to the spec in your first commit** (`do
 ## 2. Add
 | # | Where | Text | Ruling |
 | --- | --- | --- | --- |
-| 38 | §4.4, `focus_exits` | A help window goes on over a reconnect until `help.close` or the first answer edit of the new stream; the cap of 10 minutes stays. | A4-34 |
-| 39 | §1.4 M4-24, §4.4 and M4-27 | A "word" is a run of letters, marks and digits, counted by one shared function `wordsOf`, for 40, 60 and 60 words alike. | A4-32 |
-| 40 | §1.4 M4-30 | `inputAssist` is optional for one release and reads as false when absent; a declaration stored before the deploy cannot be upgraded. | A4-13 |
-| 41 | §14 or M7 inventory | `edits.ndjson` holds every edit and one salt per edit: deleted with the answers, never part of an export. | A4-1 |
+| 38 | §6 `POST /v1/lobby/warmup/begin` | Checks again that no session exists, that no warm-up is stored and that the window (`startWindowEndsAt` of a drive, else `invitationEndsAt`) ends in 5 minutes or more; else it answers `left_out` and the app goes to the last screen of the warm-up. That screen has the "Start test" button. | A4-37 |
+| 39 | M4-26 | The tag is kept in `localStorage`, by one file of the app, and removed at the receipt and at a withdrawal. | A4-38 |
+| 40 | §4.4, `focus_exits` | A help window goes on over a reconnect until `help.close` or the first answer edit of the new stream; the cap of 10 minutes stays. | A4-34 |
+| 41 | §1.4 M4-24, §4.4 and M4-27 | A "word" is a run of letters, marks and digits, counted by one shared function `wordsOf`, for 40, 60 and 60 words alike. | A4-32 |
+| 42 | §1.4 M4-30 | `inputAssist` is optional for one release and reads as false when absent; a declaration stored before the deploy cannot be upgraded. | A4-13 |
+| 43 | §14 or M7 inventory | `edits.ndjson` holds every edit and one salt per edit: deleted with the answers, never part of an export. | A4-1 |
 
 ## 3. For M6's section 5.7 (what M6 changes on purpose)
 | Place | Left by M4 and M5 | M6 |
