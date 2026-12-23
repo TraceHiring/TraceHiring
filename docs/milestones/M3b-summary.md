@@ -43,6 +43,7 @@ Begun 2026-12-23 by the lead of BUILD 6 on `m3b/integration`. The REVIEW session
 | Practice mirrors the test, counts nothing (ABH-17) | AT-M3b-10 | unit in verify; `m3b-practice.spec.ts` **open** |
 | Device check never blocks (ABH-18) | AT-M3b-11 | verify |
 | Notice per language, hash per session (ABH-19); age check (rule 9) | AT-M3b-12, 13, 38 | verify |
+| A spoken answer from the microphone to the bucket and the database | first test of `m3b-voice-upload.spec.ts` | green on Linux (51390052582) |
 | Retake only on a failure the server saw | AT-M3b-21, 22, 30 | verify; in a browser **open** |
 | Rule 8 allow-list of what leaves the device | AT-M3b-25 `m3b-network-allowlist.spec.ts` | **open** |
 | Status page | AT-M3b-20, 37 `m3b-status.spec.ts` | units in verify; browser **open** |
@@ -81,6 +82,7 @@ Day-one checks (spec §10): DC-M3b-1, 2, 4 to 7 pass. **DC-M3b-3 and DC-M3b-8 ne
 | Found by | Defect | Fixed |
 | --- | --- | --- |
 | Coverage list | A withdrawal before the test could stay at "refused" in the lobby record although the api held it, when two tries overlapped | `59a80dc1`, two tests that failed first |
+| D1 slice, CI run 51389001982 | **High, older than M3b (also on `main` and staging).** When the device's clock jumped forward while the test was open, for example a wrong clock set right by the network, the page submitted the test by itself with time left | `cae76638`: the page asks the edge for the time first; four tests, two of them failed first |
 | Coverage list | A test with more than 20 different rubrics can be published and never scored; older than M3b | Not here: owner M5 |
 
 ## 7. Autopilot decisions
