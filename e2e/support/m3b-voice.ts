@@ -229,11 +229,13 @@ export interface VoiceRow {
   section_id: string;
   item_version_id: string;
   retake_reason: string | null;
+  /** When the row was written. */
+  created_at: string;
 }
 export const voiceRows = (sessionId: string): VoiceRow[] =>
   readDb(
     `select to_jsonb(x) from (
-       select m.r2_key, m.sha256, m.bytes, m.mime, m.duration_ms, m.complete,
+       select m.r2_key, m.sha256, m.bytes, m.mime, m.duration_ms, m.complete, m.created_at,
               i.position, i.attempt, i.section_id, i.item_version_id, i.retake_reason
        from public.media_objects m
        join public.session_items i on i.org_id = m.org_id and i.id = m.session_item_id
