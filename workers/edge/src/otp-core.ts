@@ -87,6 +87,8 @@ const K = {
   challenge: 'otp:challenge',
   issues: 'otp:issues',
   lockUntil: 'otp:lock_until',
+  /** The standing lock came from wrong codes against a `status` challenge. */
+  lockedStatus: 'otp:locked_status',
   failures: 'otp:failures',
   lobbyNonce: 'lobby:nonce_hash',
   portalNonce: 'portal:nonce_hash',
@@ -121,11 +123,17 @@ export type IssueResult =
       expiresInSeconds: number;
     }
   | Refusal;
-/** `lockedNow` is set only on the wrong attempt that creates the lock (the route logs `otp.locked` once, SR-7). */
+/**
+ * `lockedNow` is set only on the wrong attempt that creates the lock (the route logs `otp.locked` once, SR-7).
+ * `statusPending`: the wrong code, or the lock, met a `status` challenge. The route needs it on a link that is over, where
+ * everything else reads as the link's answer and an honest candidate would take a mistyped code for the end. Only somebody
+ * with the link who asked for that code can have one pending, so it tells nobody anything new. No other purpose is named.
+ */
 export type VerifyResult =
   | { ok: true; nonce: string; purpose: OtpPurpose }
-  | Refusal
-  | { ok: false; error: 'otp_locked'; retryAfterSeconds: number; lockedNow: true };
+  | ((Refusal | { ok: false; error: 'otp_locked'; retryAfterSeconds: number; lockedNow: true }) & {
+      statusPending?: true;
+    });
 export type GateResult = { ok: true } | Refusal;
 /**
  * A photo upload slot, or why not: the 3 uploads are used (`rate_limited`), the session started (`closed`), the candidate
@@ -294,7 +302,9 @@ export class OtpCore implements LobbyRecordApi {
     // From here on, synchronous.
     const now = this.#now();
     const locked = this.#locked(now);
-    if (locked !== null) return locked;
+    if (locked !== null) {
+      return this.#kv.get(K.lockedStatus) === true ? { ...locked, statusPending: true } : locked;
+    }
     const challenge = this.#kv.get<Challenge>(K.challenge);
     if (challenge === undefined || before === undefined || challenge.id !== before.id) {
       return { ok: false, error: 'otp_wrong' };
@@ -318,15 +328,24 @@ export class OtpCore implements LobbyRecordApi {
       return { ok: true, nonce, purpose };
     }
     // Wrong code: counted per invitation, across codes (SEC-3).
+    const pending = purpose === 'status' ? { statusPending: true as const } : {};
     const failures = (this.#kv.get<number>(K.failures) ?? 0) + 1;
     if (failures >= FAILURES_BEFORE_LOCK) {
       this.#kv.delete(K.challenge);
       this.#kv.delete(K.failures); // the end of this lock starts a fresh count
       this.#kv.put(K.lockUntil, now + LOCK_MS);
-      return { ok: false, error: 'otp_locked', retryAfterSeconds: LOCK_MS / 1000, lockedNow: true };
+      this.#kv.put(K.lockedStatus, purpose === 'status');
+      const wait = LOCK_MS / 1000;
+      return {
+        ok: false,
+        error: 'otp_locked',
+        retryAfterSeconds: wait,
+        lockedNow: true,
+        ...pending,
+      };
     }
     this.#kv.put(K.failures, failures);
-    return { ok: false, error: 'otp_wrong' };
+    return { ok: false, error: 'otp_wrong', ...pending };
   }
 
   /**

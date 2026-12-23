@@ -24,7 +24,8 @@
 //   alone decides it (`session_grant_exp`, R5-53). D1 rows keep the D1 path exactly.
 // - M3b (B-29): purpose `status`, the login for the status page, is asked of `portalCheck` before its issue as `manage`
 //   is, mints a portal token with that purpose and, like `manage`, is not closed by the lobby window. It also works on a
-//   link that expired or was revoked (W0-27); every other answer there stays `link_expired` or `link_revoked`.
+//   link that expired or was revoked (W0-27); every other answer there stays `link_expired` or `link_revoked`,
+//   but for a mistyped status code and its lock (`otp_wrong`, `otp_locked`).
 // - SEC-B6-1 (stream B2, server half): before a `manage` code is issued, api `portalCheck` answers whether a
 //   self-reschedule is still possible (allowed, unused, more than 2 h before the slot or after a missed window, not
 //   started, no live DO session); a refusal (409 `reschedule_used` / `too_late_to_reschedule`, or a dead-link code) is
@@ -321,9 +322,10 @@ export const mountInviteRoutes = (
         if ('lockedNow' in verified && verified.lockedNow) {
           loggerFor(c, deps).warn('otp.locked', { invitationId: found.invitationId });
         }
-        // The object cannot say whether a status code is pending without telling what else is (no oracle), so on a link
-        // that is over every refusal is the link's own answer: a wrong code too, which is counted all the same.
-        if (over !== null) return fail(over);
+        // On a link that is over every refusal is the link's own answer, so nothing tells what else is pending. But a
+        // mistyped status code, and the lock it leads to, keep their own: an honest candidate would take the link's answer
+        // for the end, and only somebody with the link who asked for that code learns that one is pending.
+        if (over !== null && verified.statusPending !== true) return fail(over);
         return refuse(verified);
       }
       if (verified.purpose !== 'lobby') {

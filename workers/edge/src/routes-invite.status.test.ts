@@ -190,21 +190,22 @@ describe('a link that expired or was revoked (W0-27, §3.6)', () => {
     },
   );
 
+  const sixWrong = async (state: string, purpose: Purpose | null) => {
+    const { h, link } = await linked();
+    const code = purpose === null ? '123456' : await requestCode(h, purpose);
+    link.state = state;
+    const seen = [];
+    for (let n = 0; n < 6; n += 1) seen.push(await answerOf(await verify(h, wrong(code))));
+    return { h, code, seen };
+  };
+
   it.each(DEAD)(
-    '%s: a wrong code reads the same whatever code is pending, and the lock still counts',
+    '%s: without a pending status code a wrong one is the link’s answer, and the lock still counts',
     async (state, error) => {
-      const answers = async (purpose: Purpose | null) => {
-        const { h, link } = await linked();
-        const code = purpose === null ? '123456' : await requestCode(h, purpose);
-        link.state = state;
-        const seen = [];
-        for (let n = 0; n < 6; n += 1) seen.push(await answerOf(await verify(h, wrong(code))));
-        return { h, code, seen };
-      };
-      const none = await answers(null);
+      const none = await sixWrong(state, null);
       expect(none.seen).toEqual(Array(6).fill([410, { error }]));
-      for (const purpose of ['lobby', 'manage', 'status'] as const) {
-        const pending = await answers(purpose);
+      for (const purpose of ['lobby', 'manage'] as const) {
+        const pending = await sixWrong(state, purpose);
         expect(pending.seen).toEqual(none.seen);
         expect(kv(pending.h)?.get('otp:lock_until')).toBeDefined();
         expect(pending.h.lines.filter((l) => l.includes('otp.locked'))).toHaveLength(1);
@@ -214,10 +215,24 @@ describe('a link that expired or was revoked (W0-27, §3.6)', () => {
     },
   );
 
+  it.each(DEAD)(
+    '%s: a pending status code that is mistyped is otp_wrong, then otp_locked',
+    async (state) => {
+      const { h, code, seen } = await sixWrong(state, 'status');
+      const wrongOne = [401, { error: 'otp_wrong' }];
+      const locked = [429, { error: 'otp_locked' }];
+      expect(seen).toEqual([wrongOne, wrongOne, wrongOne, wrongOne, locked, locked]);
+      expect(h.lines.filter((l) => l.includes('otp.locked'))).toHaveLength(1);
+      const res = await verify(h, code);
+      expect(Number(res.headers.get('retry-after'))).toBeGreaterThan(0);
+      expect(await answerOf(res)).toEqual(locked);
+    },
+  );
+
   it.each(DEAD)('%s: one mistyped status code, then the right one', async (state) => {
     const { h } = await linked(state);
     const code = await requestCode(h, 'status');
-    expect((await verify(h, wrong(code))).status).toBe(410);
+    expect(await answerOf(await verify(h, wrong(code)))).toEqual([401, { error: 'otp_wrong' }]);
     expect((await verify(h, code)).status).toBe(200);
   });
 });
