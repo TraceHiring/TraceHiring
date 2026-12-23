@@ -6,13 +6,21 @@ import { expect, type Locator, type Page, type Request } from '@playwright/test'
 import { createHash } from 'node:crypto';
 import { cameraRecord, type CandidateUi } from './candidate-ui.js';
 import { readDb } from './db.js';
-import { env, poll } from './http.js';
+import { env, poll, sleep } from './http.js';
+import type { M3aRun } from './m3a.js';
+import type { Invitation } from './recruiter.js';
 
 /** apps/candidate/src/voice/copy.ts, test/copy.ts and status/copy.ts, typed by hand: a change to that copy is a change here. */
 export const VOICE_COPY = {
   ready: 'I’m ready',
   stop: 'Stop and save',
   saved: 'Saved',
+  cut: /^This recording stopped when the page was closed or reloaded\./,
+  again: 'Record again with a new question',
+  interruptedOffer:
+    'The connection was lost while you were speaking. What you said until then is saved. If you like, you can record your answer again once, with a new question.',
+  slowOffer: /^Saving this answer is taking longer than it should/,
+  uploadSending: 'Your spoken answers are still being saved. Keep this page open.',
   uploadDone: 'Your spoken answers are saved.',
 } as const;
 
@@ -270,4 +278,119 @@ export const expectStoredWhole = async (
   expect(object.length).toBe(whole.length);
   expect(sha256Of(object)).toBe(sha256Of(whole));
   expect(row).toMatchObject({ sha256: sha256Of(object), bytes: object.length });
+};
+
+// ---- a slow or absent network ----------------------------------------------------------------------------------------
+
+/** 512 kbit/s in bytes, the gate's upload speed (AT-M3b-01, DC-M3b-1). */
+export const UPLOAD_BYTES_PER_SECOND = 64_000;
+
+/**
+ * Holds this page's upload to the gate's speed, and takes the network away and gives it back. One switch for both: Playwright's
+ * `setOffline` sets the same thing in Chromium and would lift the limit.
+ */
+export const slowUpload = async (page: Page): Promise<{ online(on: boolean): Promise<void> }> => {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Network.enable');
+  const online = async (on: boolean): Promise<void> => {
+    await cdp.send('Network.emulateNetworkConditions', {
+      ...{ offline: !on, latency: 0, downloadThroughput: -1 },
+      uploadThroughput: UPLOAD_BYTES_PER_SECOND,
+    });
+  };
+  await online(true);
+  return { online };
+};
+
+/**
+ * DC-M3b-1 against the local edge: how long 1 MiB takes from this page, as four pieces of the largest size. They name no
+ * question, so the edge reads each one and refuses it.
+ */
+export const measureUpload = (page: Page, sessionToken: string) =>
+  page.evaluate(
+    async ({ origin, token }) => {
+      const body = new Uint8Array(262_144);
+      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', body));
+      const hash = Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('');
+      const statuses: number[] = [];
+      const from = performance.now();
+      for (let k = 0; k < 4; k += 1) {
+        const res = await fetch(`${origin}/v1/session/voice/999/1/${k}`, {
+          method: 'PUT',
+          headers: {
+            authorization: `Bearer ${token}`,
+            'content-type': 'audio/webm;codecs=opus',
+            'x-chunk-sha256': hash,
+          },
+          body,
+        });
+        await res.text();
+        statuses.push(res.status);
+      }
+      return { bytes: 4 * body.length, ms: Math.round(performance.now() - from), statuses };
+    },
+    { origin: new URL(env('E2E_EDGE_URL')).origin, token: sessionToken },
+  );
+
+/** No piece of this attempt reaches the edge until the returned function is called. Everything else does. */
+export const holdPieces = async (page: Page, position: number, attempt: number) => {
+  const pieces = new RegExp(`/v1/session/voice/${position}/${attempt}/\\d+$`);
+  await page.route(pieces, (route) => route.abort('connectionfailed'));
+  return () => page.unroute(pieces);
+};
+
+/** The question's own text. */
+export const prompt = async (page: Page): Promise<string> => {
+  const text = page.getByText(/\[synthetic\] .* tell the caller/);
+  await expect(text).toBeVisible();
+  return (await text.textContent()) ?? '';
+};
+
+// ---- the status page (B-29, AT-M3b-20) ---------------------------------------------------------------------------------
+
+/** "1 minute 5 seconds", as the page words a length (apps/candidate/src/status/StatusFacts.tsx). */
+const lengthOf = (ms: number): string => {
+  const all = Math.round(ms / 1_000);
+  const [m, s] = [Math.floor(all / 60), all % 60];
+  const words = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+  return [m > 0 ? words(m, 'minute') : '', s > 0 || m === 0 ? words(s, 'second') : '']
+    .filter(Boolean)
+    .join(' ');
+};
+
+/**
+ * From the last screen of a test to the status page. The edge sends a new code at the earliest 30 s after the last one, so this
+ * may wait for that.
+ */
+export const openStatus = async (
+  run: M3aRun,
+  ui: CandidateUi,
+  invitation: Invitation,
+  lastCodeAt: number,
+): Promise<void> => {
+  await ui.button('Check your status or withdraw').click();
+  await sleep(Math.max(0, lastCodeAt + 31_000 - Date.now()));
+  await run.sendCode(ui, invitation);
+  await expect(ui.page.getByRole('term').filter({ hasText: 'What is stored' })).toBeVisible();
+};
+
+/** The page names the start photo and every recording, and these are exactly the objects that the bucket holds of the session. */
+export const expectInventory = async (
+  page: Page,
+  ids: { orgId: string; sessionId: string },
+  rows: readonly VoiceRow[],
+): Promise<void> => {
+  const media = `media/${ids.orgId}/${ids.sessionId}/`;
+  expect(await storedKeys(media)).toEqual(
+    [`${media}start_photo.jpg`, ...rows.map((r) => r.r2_key)].sort(),
+  );
+  const lines = rows.map(
+    (r) =>
+      `Spoken answer ${r.position}${r.attempt === 1 ? '' : ', recorded again'}: ` +
+      `${lengthOf(r.duration_ms)}, ${r.complete ? 'complete' : 'a part is missing'}`,
+  );
+  expect(await page.getByRole('definition').getByRole('listitem').allTextContents()).toEqual([
+    'Your start photo',
+    ...lines,
+  ]);
 };
