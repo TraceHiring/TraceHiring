@@ -2,7 +2,9 @@
 // d1-demo-slice.md §4.2): each of its methods runs that method, on the real openers and a network that is shut; each
 // key, outbox or key service that is missing or unreadable answers `unavailable`. Found by the coverage list (M3A-REV-10).
 // Synthetic data only.
+import { encryptField } from '@trace/pii-crypto';
 import { createLogger } from '@trace/shared/log';
+import { DevKeyManager } from '@trace/vendors';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeOutboxNamespace } from '../outbox/outbox.test-helpers.js';
 import type { ApiDbHandle } from './api-db.js';
@@ -159,6 +161,46 @@ describe('what the env gives a method', () => {
     const kek = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
     const dev = { TRACE_ENV: 'dev', KEY_MANAGER_PROVIDER: 'dev', KEY_MANAGER_DEV_KEK: kek };
     expect(deps(dev).keyManager()).not.toBeNull();
+  });
+
+  it('the code of a drive invitation goes out by its own key service and its own messaging', async () => {
+    const kek = crypto.getRandomValues(new Uint8Array(32));
+    const dk = await new DevKeyManager('dev', { kek }).generateDataKey(ORG, 'contacts', {
+      keyVersion: 1,
+    });
+    const field = { orgId: ORG, field: 'email', keyVersion: 1 } as const;
+    const mail = {
+      ...{ orgId: ORG, candidateLabel: 'Candidate 1', purpose: 'lobby' as const },
+      ...{ code: '246810', idempotencyKey: 'challenge-1' },
+      recipient: {
+        emailCt: await encryptField(dk.plaintext, field, 'cand1@example.test'),
+        keyVersion: 1,
+      },
+      contactsKey: {
+        ...{ purpose: 'contacts' as const, keyVersion: 1 },
+        ...{ kmsKeyRef: dk.kmsKeyRef, wrappedDek: dk.wrapped },
+      },
+    };
+    const outbox = fakeOutboxNamespace();
+    const messaging = { DEMO_OUTBOX: '1', MESSAGING_EMAIL_PROVIDER: 'outbox', OUTBOX: outbox };
+    const keyed = {
+      KEY_MANAGER_PROVIDER: 'dev',
+      KEY_MANAGER_DEV_KEK: btoa(String.fromCharCode(...kek)),
+    };
+    const sent = () => outbox.stores.get(ORG)?.list() ?? [];
+    const send = async (env: object) => {
+      const { mailer } = deps({ TRACE_ENV: 'dev', ...env });
+      if (!mailer) throw new Error('no mailer');
+      await mailer.send(mail);
+    };
+    for (const env of [messaging, keyed]) {
+      expect(await codeOf(send(env))).toBe('unavailable');
+    }
+    expect(sent()).toEqual([]);
+    await send({ ...messaging, ...keyed });
+    expect(sent()).toHaveLength(1);
+    expect(sent()[0]).toMatchObject({ kind: 'otp', candidateLabel: 'Candidate 1' });
+    expect(sent()[0]?.bodyText).toContain('246810');
   });
 });
 
