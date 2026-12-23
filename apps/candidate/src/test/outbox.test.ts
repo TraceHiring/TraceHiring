@@ -359,6 +359,23 @@ describe('acks and the server clock', () => {
     expect(o.pending()).toBe(0);
   });
 
+  it('flush tries at once when the line may be back, whatever the wait after an outage is', async () => {
+    const o = make();
+    edge.state.mode = { kind: 'network' };
+    o.choice(1, 'a', N1);
+    await vi.advanceTimersByTimeAsync(25_000); // by now the outbox waits up to 10 s between two tries
+    const { length } = edge.state.requests;
+    const refused = o.flush();
+    await vi.advanceTimersByTimeAsync(OUTBOX.minGapMs);
+    expect(await refused).toBe(false); // it asked, and the line is still away
+    expect(edge.state.requests.length).toBeGreaterThan(length);
+    edge.state.mode = { kind: 'ok' };
+    const done = o.flush();
+    await vi.advanceTimersByTimeAsync(OUTBOX.minGapMs);
+    await expect(done).resolves.toBe(true);
+    expect(o.pending()).toBe(0);
+  });
+
   it('A-6: an ack names the moment its newest event was raised, not the moment it arrived', async () => {
     const o = make([], { originMono: -5_000 });
     await vi.advanceTimersByTimeAsync(700);
