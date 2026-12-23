@@ -1,7 +1,7 @@
 # The M4 bridge commit, in exact content
 
 **Pinned:** `trace/m3b/integration` @ `80f5eda1` (Waves 1 to 3 merged; first pinned at `94e1f6e4`, then `c24ed2f5`, moved on 2026-12-23). Line numbers are of that commit. **Specs:** M4 `7a15102` §12.2, §12.3, §5.1; M5 `8f0ed7b` §3, §5, §6, §11.2.
-**Status:** draft for the M4 lead. The TypeScript drafts were typechecked and linted in a scratch copy of the pinned commit (`packages/shared`, `workers/jobs`, `services/api`: clean). **The SQL drafts were run on a scratch server on 2026-12-23 (section 13).** The drafts lie next to this file in `bridge/`. This is the only copy: M5's documents point here.
+**Status:** draft for the M4 lead. The TypeScript drafts were typechecked in a scratch copy of the pinned commit (`packages/shared`, `workers/jobs`, `services/api`, `workers/edge`: clean at `80f5eda1`; the linter ran at `c24ed2f5`). **The SQL drafts were run on a scratch server on 2026-12-23 (section 13).** The drafts lie next to this file in `bridge/`. This is the only copy: M5's documents point here.
 What the M3b FIX round can still change is collected in `rechecks.md`.
 
 ## 1. What the bridge is, in five lines
@@ -273,7 +273,8 @@ Server `m3b_api` (Postgres 17.11.0.004, the image of the local stack), through `
   | Baseline of `c24ed2f5` | 85 files, **6,387 assertions pass, 0 fail; MT-14 is green** |
   | Both migrations, the four new files, the by-name changes of section 10 | 89 files, **6,616 assertions pass, 0 fail; MT-14 is green** |
 
-  `supabase/**` is the same in both pins, so are the migrations made by `assemble.py`. After two full runs `postgres` still has only the admin option on the worker roles, so no test of ours leaves a right behind; the old fault of that server came from something else. Of the supervisor's condition, the clean database is met; **Linux CI is left.** `base` prints `schema "private" does not exist` twice: two triggers of the copied `auth` schema, which the migrations then create.
+  `supabase/**` is the same in `94e1f6e4` and `c24ed2f5`, so are the migrations made by `assemble.py`. After two full runs `postgres` still has only the admin option on the worker roles, so no test of ours leaves a right behind; the old fault of that server came from something else. Of the supervisor's condition, the clean database is met; **Linux CI is left.** `base` prints `schema "private" does not exist` twice: two triggers of the copied `auth` schema, which the migrations then create.
 - **Short second run, same day** (documents of `9ba61cf4` with the one change below; the migrations are byte for byte those of the first run): `rls_m4_bridge` 61 of 61, `rls_m4_bridge_sweep` 73 of 73. Changed since the first run: "a typing item is never inline" uses a real typing section and names its constraint (before, it could pass for another reason), and a new line says that nobody writes `scoring_version`. **Proof that it fails for the right reason:** with `item_versions_typing_bank` dropped in the scratch database the inline item is stored (`OK 1`), and this test alone fails, 60 of 61. The full set was not run a second time. The server is back at the pin.
+- **On `80f5eda1`: not run yet.** M3b added two migrations (`cand_lobby`, an invite template) and three assertions; the bridge touches neither, and `assemble.py` gives the same SQL. The whole set runs when the supervisor gives the slot; the counts then stand here.
 - **Not run:** `db-test/**`, the concurrency races, `pnpm db:types`, the Workers and api tests.
 - `rls-min-count` and `plan(n)`: the drafts count by `no_plan()`; the lead writes the numbers in (facts 58, bridge 61, bridge_sweep 73, bodies_live 5).
