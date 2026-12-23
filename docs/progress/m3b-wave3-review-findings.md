@@ -74,3 +74,22 @@ hunk by the spec reviewer; only labels, imports and the confirming click differ,
 
 A confirmed "No" to the age question that never reached the edge blocks the open page only (older than D6): accepted. Nothing about it is stored on
 the device, and the server asks again; the block is sticky as soon as the edge has it (rule 9, F-M3b-11).
+
+## D7: voice, practice, device check, test screen (`e14b3bc0..fcb15470`)
+First reviews by fresh Opus reviewers, 2026-12-23. Spec: PASS WITH FINDINGS (1 High, 6 Medium, 8 Low; 45 behaviours undone, 16 survived). Security: PASS WITH
+FINDINGS (1 High, 1 Medium, 6 Low; 56 protections undone, 23 survived). No violation of rules 1 to 9, and no way by which sound or pictures of the practice
+or the device check leave the device. "Fix round" is the branch `m3b/d7-fix`.
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| D7-SPEC-1 | **High.** The answer to "Record again" is lost on the way: the offer goes for good, and with it the only retake | Fix round: the offer stays until an answer came; asking again is safe |
+| D7-SEC-1, D7-SPEC-2 | **High.** In the device check the sound check and the practice answer share one place: two microphones, of which one stays on after "Continue"; a late prompt opens one after the screen has gone. The sound stays in memory | Fix round: every recording is held and ended; the two exclude each other |
+| D7-SEC-2 | **Medium.** After the session is settled its recordings stay on the device (sealed) until the purge, and the receipt can say "being saved" for ever | App: deleted at a receipt that no longer takes them. Uploader: fix round |
+| D7-SPEC-3, 4 | **Medium.** The offer of a retake is not announced; the focus is lost at the steps of a recording | Fix round |
+| D7-SPEC-5, 6, 7 | **Medium.** Two sentences that lead the candidate wrong; the recording starts while the question about skipping is open | Fix round |
+| D7-SPEC-8 to 14, D7-SEC-3 to 6 | Low. Order of manifest and retake, the limit against the prompt, a manifest that comes late, wordings, an attempt matched by its place, endless tries, the consent at the recorder's start | Fix round |
+| D7-SEC-7 | Low. The import and network guards could be passed by another spelling | Lead: they follow built names and workers, know every file, and forbid the word itself |
+| D7-SPEC-15, D7-SEC-8 | Low. Survivors | Fix round: a test for each that can hurt somebody; a fixed IV first |
+| Lead ask 1 | The build guard of D1 forbids every recorder | At the merge: exact by module, one chunk each, neither in the first load nor in practice |
+| Lead ask 2 | After a hold the uploader does not hear of a start that recovery delivered | At the merge, with tests through the app: a piece that still arrives, one that is refused and goes |
+
+Ruled by the lead: whoever may record again although the first recording may be kept is told that the new one counts when it arrives in full (W1-19, M5-12).
