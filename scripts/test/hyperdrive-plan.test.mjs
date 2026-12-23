@@ -25,7 +25,7 @@ const apiOk = () =>
     { binding: 'API_CANDIDATE_DB', id: id(8) },
     { binding: 'API_LINK_DB', id: id(9) },
   ]);
-/** The committed api state while the two M3a configs are pending (F-M3a-4): API_DB alone. */
+/** An api block without the two M3a configs: API_DB alone. */
 const apiD1 = () => staging([{ binding: 'API_DB', id: id(1) }]);
 const jobsOk = () =>
   staging([
@@ -36,14 +36,23 @@ const jobsOk = () =>
     { binding: 'JOBS_ADMIN_DB', id: id(6) },
     { binding: 'JOBS_MESSAGING_DB', id: id(7) },
   ]);
-/** The D1 jobs bindings only: the committed state while the M1 and M2 configs are pending (R5-11, M2 R5-9). */
+/** A jobs block with the D1 bindings only, without the M1 and M2 ones (R5-11, M2 R5-9). */
 const jobsD1 = () => {
   const cfg = jobsOk();
   cfg.env.staging.hyperdrive = cfg.env.staging.hyperdrive.slice(0, 3);
   return cfg;
 };
 const STRICT = { requireStaging: true };
-const PENDING_OK = { requireStaging: true, allowPending: true };
+const PENDING_OK = {
+  requireStaging: true,
+  allowPending: true,
+  pendingBindings: ['JOBS_AUTHORING_DB', 'JOBS_ADMIN_DB', 'JOBS_MESSAGING_DB'],
+};
+const API_PENDING_OK = {
+  requireStaging: true,
+  allowPending: true,
+  pendingBindings: ['API_CANDIDATE_DB', 'API_LINK_DB'],
+};
 
 describe('HYPERDRIVE_PLAN', () => {
   it('gives each login role exactly one config and one binding, api three and jobs six', () => {
@@ -128,14 +137,7 @@ describe('HYPERDRIVE_PLAN', () => {
   });
 
   it('marks pending only planned bindings, at the end of their Worker list (frozen)', () => {
-    expect([...PENDING_BINDINGS]).toEqual([
-      'JOBS_AUTHORING_DB',
-      'JOBS_ADMIN_DB',
-      'JOBS_MESSAGING_DB',
-      // M3a F-M3a-4: the founder creates both in one staging-worker-secrets run.
-      'API_CANDIDATE_DB',
-      'API_LINK_DB',
-    ]);
+    expect([...PENDING_BINDINGS]).toEqual([]);
     expect(Object.isFrozen(PENDING_BINDINGS)).toBe(true);
     for (const worker of ['api', 'jobs']) {
       const list = bindingsFor(worker).map((p) => p.binding);
@@ -180,7 +182,13 @@ describe('hyperdriveProblems', () => {
     expect(hyperdriveProblems('edge', { env: { dev: {}, staging: {} } }, STRICT)).toEqual([]);
   });
 
-  it('while M1 configs are pending, accepts their absence only when allowPending is set', () => {
+  it('refuses a missing binding, even with allowPending, now that none is pending', () => {
+    const opts = { requireStaging: true, allowPending: true };
+    expect(hyperdriveProblems('api', apiD1(), opts)).toHaveLength(1);
+    expect(hyperdriveProblems('jobs', jobsD1(), opts)).toHaveLength(1);
+  });
+
+  it('for a pending config, accepts its absence only when allowPending is set', () => {
     expect(hyperdriveProblems('jobs', jobsD1(), PENDING_OK)).toEqual([]);
     expect(hyperdriveProblems('jobs', jobsOk(), PENDING_OK)).toEqual([]);
     // The deploy never sets allowPending: a staging deploy without every id is refused.
@@ -201,9 +209,9 @@ describe('hyperdriveProblems', () => {
 
   // M3a: the api Worker has a committed binding (API_DB) beside pending ones, so only the pending names may be
   // absent, and only both at once.
-  it('while the M3a configs are pending, accepts the api with API_DB alone, and nothing between that and all three', () => {
-    expect(hyperdriveProblems('api', apiD1(), PENDING_OK)).toEqual([]);
-    expect(hyperdriveProblems('api', apiOk(), PENDING_OK)).toEqual([]);
+  it('for the two M3a configs pending, accepts the api with API_DB alone, and nothing between that and all three', () => {
+    expect(hyperdriveProblems('api', apiD1(), API_PENDING_OK)).toEqual([]);
+    expect(hyperdriveProblems('api', apiOk(), API_PENDING_OK)).toEqual([]);
     expect(hyperdriveProblems('api', apiD1(), STRICT)).toEqual([
       'api: env.staging.hyperdrive must be exactly [API_DB, API_CANDIDATE_DB, API_LINK_DB] in this order',
     ]);
@@ -217,13 +225,13 @@ describe('hyperdriveProblems', () => {
       [gateway, main, link],
       [main, link, gateway],
     ]) {
-      const got = hyperdriveProblems('api', staging(entries), PENDING_OK);
+      const got = hyperdriveProblems('api', staging(entries), API_PENDING_OK);
       expect(got, JSON.stringify(entries)).toEqual([
         'api: env.staging.hyperdrive must be exactly [API_DB, API_CANDIDATE_DB, API_LINK_DB] in this order (or without the pending API_CANDIDATE_DB, API_LINK_DB)',
       ]);
     }
     // A staging block with no hyperdrive key at all is refused too: API_DB is not pending.
-    expect(hyperdriveProblems('api', { env: { dev: {}, staging: {} } }, PENDING_OK)).toEqual([
+    expect(hyperdriveProblems('api', { env: { dev: {}, staging: {} } }, API_PENDING_OK)).toEqual([
       'api: env.staging has no hyperdrive bindings (API_DB, API_CANDIDATE_DB, API_LINK_DB)',
     ]);
   });
