@@ -340,7 +340,7 @@ describe('a withdrawal (B-27)', () => {
 
     it.each([
       ['on hold', () => test?.onSuspended(0), COPY.suspended.title],
-      ['the receipt', () => test?.onReceipt(RECEIPT, 0), COPY.submitted.title],
+      ['the receipt', () => test?.onReceipt(RECEIPT, 0), statusCopy['receipt.title'].en],
     ] as const)('the test ends under it (%s)', async (_name, end, title) => {
       const c = await inTest(away, LINK_TOKEN);
       await openDialog(c);
@@ -364,7 +364,7 @@ describe('a withdrawal (B-27)', () => {
       await openDialog(c);
       await send();
       await act(async () => test?.onReceipt(RECEIPT, 0));
-      await at(c, COPY.submitted.title);
+      await at(c, statusCopy['receipt.title'].en);
       expect(c.querySelector('[role="alert"]')?.textContent).toBe(
         `${NOTE} ${commonCopy['common.unconfirmed.byLink'].en}`,
       );
@@ -419,7 +419,7 @@ describe('a withdrawal (B-27)', () => {
       await at(c, 'the status page');
       await act(async () => page?.onWithdrawal(async () => ({ ok: true }) as never));
       await act(async () => page?.onBack?.());
-      await at(c, COPY.submitted.title);
+      await at(c, statusCopy['receipt.title'].en);
       expect(c.textContent).not.toContain(NOTE);
     });
   });
