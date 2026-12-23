@@ -30,10 +30,10 @@ coverageV2(params: DetectorParamsV1, evidence: DeriveEvidence): { permille: numb
 ```
 
 ## Rulings that apply to you
-M4-1 to M4-6, M4-8 to M4-11, M4-20, M4-34 · A4-5 (input version `m4-input-v1`) · A4-8 (catalog v2) · A4-31 (facts numbered 900,000 + n) · A4-32 (what a word is) · A4-34 (a help window survives a reconnect) · the help and nudge rules of `workers/jobs/src/integrity/input-version.ts` are taken over with the same limits.
+M4-1 to M4-6, M4-8 to M4-11, M4-20, M4-34 · A4-5 (input version `m4-input-v1`) · A4-8 (catalog v2) · A4-31 (facts numbered 900,000 + n) · A4-32 (what a word is) · A4-34 (a help window survives a reconnect), **A4-43** (you derive `help_windows`: count and total length, one line for each session, in no rule) · the help and nudge rules of `workers/jobs/src/integrity/input-version.ts` are taken over with the same limits.
 
 ## Acceptance tests
-AT-M4-01, 02 (engines), 03, 04, 05, 06, 15, 17, 25, 26, 28 (nudges), 30 (facts), 37. Files as named in §13.
+AT-M4-01, 02 (engines), 03, 04, 05, 06, 15, 17, 25, 26, 28 (nudges), 30 (facts), 37. The four cases of A4-43 stand in `nudges.test.ts`. Files as named in §13.
 
 ## Easy to get wrong
 - `M4-REPLAY` is `validated: false` on `m4-v1`. The exit gate is proved with a fixture ruleset, never by switching it on.

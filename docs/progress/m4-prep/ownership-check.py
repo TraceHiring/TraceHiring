@@ -128,7 +128,7 @@ apps/recruiter/src/reports/IntegrityCard.tsx apps/recruiter/src/bank/rubrics/Rub
 supabase/migrations/20270101000000_m4_bridge.sql supabase/migrations/20270101000001_m4_settings.sql
 supabase/migrations/20270101000002_m5_quality.sql supabase/tests/rls_m4_facts.test.sql supabase/tests/rls_roles_m5.test.sql
 supabase/tests/rls_m5_runs.test.sql scripts/races/m4.mjs scripts/races/m5.mjs scripts/measure-scoring.mjs scripts/lib/sim-bedrock.mjs
-scripts/ops/requeue-scoring.mjs scripts/fixtures/m4-frames.mjs e2e/tests/m4-axe.spec.ts e2e/tests/m5-scoring.spec.ts e2e/dc/page.html
+scripts/ops/requeue-scoring.mjs scripts/ops/grade-spread.mjs scripts/fixtures/m4-frames.mjs e2e/tests/m4-axe.spec.ts e2e/tests/m5-scoring.spec.ts e2e/dc/page.html
 docs/adr/ADR-036-face-detector.md docs/adr/ADR-038-bedrock-signing.md docs/infra/bedrock.md
 """.split()
 

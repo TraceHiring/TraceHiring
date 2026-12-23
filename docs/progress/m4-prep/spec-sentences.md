@@ -42,6 +42,7 @@ For the M4 BUILD lead: **apply this list to the spec in your first commit** (`do
 | 35 | §15 F-M4-9 | Typed only until you answer | Founder, 2026-12-23: typed only, no spoken last question in the beta | F-M4-9 |
 | 36 | §6.1 notice | the optional last question; and, for M5, | the optional last question; under "Who sees it": "People of the hiring team who are assigned to your test can listen to your voice answers." (Hindi in A4-40); and, for M5, | A4-40; M6 |
 | 37 | §4.2 Follow-up, end | one attempt, no retake, inside the section's time. | one attempt, no retake, inside the section's time. "Go on" without a complete first recording ends the offer and answers no follow-up, because M4-28 asks one only about a stored answer. | A4-39 |
+| 44 | §6.1 notice | that a computer program run in India helps to grade written and spoken answers, | that a computer program helps to grade written and spoken answers ("run in India" only after DC-M5-1 has shown both places), | A4-44 |
 
 ## 2. Add
 | # | Where | Text | Ruling |
@@ -52,6 +53,8 @@ For the M4 BUILD lead: **apply this list to the spec in your first commit** (`do
 | 41 | §1.4 M4-24, §4.4 and M4-27 | A "word" is a run of letters, marks and digits, counted by one shared function `wordsOf`, for 40, 60 and 60 words alike. | A4-32 |
 | 42 | §1.4 M4-30 | `inputAssist` is optional for one release and reads as false when absent; it stays inside the edge and goes to no page; a declaration stored before the deploy cannot be upgraded. | A4-13 |
 | 43 | §14 or M7 inventory | `edits.ndjson` holds every edit and one salt per edit: deleted with the answers, never part of an export. | A4-1 |
+| 45 | §4.4, table of derived kinds, and §5.2 | Count and length of help windows are context for a reviewer (C-79): derived kind `help_windows`, one line for each session with a window, `count` and total length; in no rule, no family, no effect on band, coverage or strength; in the timeline a `context` entry with offset 0, never a time or a question. | A4-43 |
+| 46 | §6.1 notice and §14 | Notice v3 names the storage region of answers in a test (F-M8-3): **a marked gap until the founder has answered.** Until then no text names a place where data is stored or processed. Owner of the line: the M4 lead until M4-a runs on staging, then notice v4 (M7); latest before real candidates. | A4-44 |
 
 ## 3. For M6's section 5.7 (what M6 changes on purpose)
 | Place | Left by M4 and M5 | M6 |
