@@ -1,6 +1,7 @@
 // What the InviteOtpDO keeps about a candidate's lobby (specs/m3b-candidate-experience.md B-10, B-43, §3.6; W0-14). The lead
 // fixes the shape and the methods here in Wave 0; stream D1 builds them in otp-core.ts and otp-do.ts, stream D4 reads them
 // from the portal and photo routes. Never an accommodation kind, an answer or an address: ids, flags and times only.
+import type { CandidateErrorCode } from '@trace/shared/contracts/candidate';
 import type { AccommodationFlags } from '@trace/shared/contracts/m3b';
 import type { GateResult } from './otp-core.js';
 
@@ -63,22 +64,27 @@ export interface LobbyRecordApi {
   /**
    * api stored it (its answer, or `accommodationsDeclared` in a later lobby answer): the proposed flags become the record's,
    * and are what is answered. Without a proposal nothing changes and the answer is the record's flags.
-   * `declarationId`: the one api answered, when it is known; else the latest.
+   * `declarationId`: the one api answered, when it is known; else, of several unanswered ones, the union of their flags.
    */
   confirmDeclaration(declarationId?: string): Promise<AccommodationFlags | null>;
   /** api refused it for good. Not after a transient failure (503, a dead token): that one may have been stored. */
   dropProposal(declarationId: string): Promise<void>;
-  /** The SessionDO acknowledged the first start, or the invitation expired. */
+  /** The SessionDO acknowledged the first start, or the invitation reached a terminal status (never on a link that expired). */
   clearFlags(): Promise<void>;
   /**
-   * Step 2 of a lobby withdrawal (§3.6), after `SessionDO.withdrawBeforeStart()` said that no session exists: stores the
-   * withdrawal, then tries it with the request's own token. `pending` is true when api did not commit it yet. A repeated call
-   * changes nothing.
+   * A withdrawal from the lobby or the status page (§3.6, W1-18): stores it, asks the session object what exists, then tells api
+   * with the request's own token. What is missing after that the alarm repeats. A repeated call changes nothing.
    */
-  withdraw(token: string): Promise<{ pending: boolean }>;
+  withdraw(token: string): Promise<WithdrawAnswer>;
   /** The `netcheck` bucket: 3 in 10 minutes. */
   netcheck(): Promise<GateResult>;
 }
+
+/**
+ * `pending`: whether Postgres has yet to learn of it. `error`: it did not go through now: `conflict` for a running test, which is
+ * withdrawn from with its own token; any other code says that the alarm goes on trying and that asking again is right (L8).
+ */
+export type WithdrawAnswer = { pending: boolean } | { error: CandidateErrorCode };
 
 /** What `SessionDO.withdrawBeforeStart()` answers (SR3-7): the edge picks the path from it, never from Postgres. */
 export type WithdrawBeforeStart =
@@ -86,6 +92,6 @@ export type WithdrawBeforeStart =
   | { session: 'in_progress' } // 409 `conflict`: the page uses its session token
   /**
    * Finished, settling or suspended: the after-end path. It needs a **portal** token: the database refuses `after_end` under a
-   * lobby one, so the edge first asks `portalMint` (purpose `status`) for a fresh one, as the object's own retry does.
+   * lobby one, so the InviteOtpDO first asks `portalMint` (purpose `status`) for a fresh one.
    */
   | { session: 'over' };

@@ -128,7 +128,7 @@ export const mountLobbyRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void => {
     handle(async (c) => {
       const { lobbyToken, claims } = await lobbyAuth(c, deps, 'withdraw');
       await readJson(c, WithdrawReq);
-      return sendJson(c, WithdrawRes, await withdrawInvitation(c, deps, claims, lobbyToken));
+      return sendJson(c, WithdrawRes, await withdrawInvitation(c, claims, lobbyToken));
     }),
   );
 

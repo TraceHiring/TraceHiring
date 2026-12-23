@@ -5,7 +5,7 @@
 import type { OtpPurpose } from '@trace/shared/contracts/candidate';
 import type { AccommodationFlags } from '@trace/shared/contracts/m3b';
 import { DurableObject } from 'cloudflare:workers';
-import type { LobbyRecord, LobbyRecordApi } from './lobby-record.js';
+import type { LobbyRecord, LobbyRecordApi, WithdrawAnswer } from './lobby-record.js';
 import {
   OtpCore,
   type GateResult,
@@ -17,6 +17,7 @@ import {
 } from './otp-core.js';
 import { edgeLogger } from './route-support.js';
 import { candidateRpc } from './rpc.js';
+import type { SessionApi } from './session-core.js';
 
 /** What the edge routes call on the object (the RPC stub and the test fake both have this shape). */
 export interface OtpApi extends LobbyRecordApi {
@@ -52,6 +53,10 @@ export class InviteOtpDO extends DurableObject<Env> implements OtpApi {
         portalMint: (input) => candidateRpc(env).call('portalMint', input),
         consentWithdraw: (input) => candidateRpc(env).call('consentWithdraw', input),
       },
+      session: (invitationId) => {
+        if (env.SESSION === undefined) throw new Error('unavailable');
+        return env.SESSION.get(env.SESSION.idFromName(invitationId)) as unknown as SessionApi;
+      },
       log: edgeLogger(env.VERSION),
     });
   }
@@ -80,7 +85,7 @@ export class InviteOtpDO extends DurableObject<Env> implements OtpApi {
   clearFlags(): Promise<void> {
     return this.#core.clearFlags();
   }
-  withdraw(token: string): Promise<{ pending: boolean }> {
+  withdraw(token: string): Promise<WithdrawAnswer> {
     return this.#core.withdraw(token);
   }
   netcheck(): Promise<GateResult> {

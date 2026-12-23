@@ -126,7 +126,10 @@ const recordingStub = <T extends object>(target: T, onCall: (method: string) => 
  * `kvs` holds each object's storage so a test can check what was (not) written; `calls` records every method called
  * through a stub, in order (M2 AT-M2-10: the start makes no `issue` or `verify` call).
  */
-export const fakeOtpNamespace = (clock: Clock, deps: Pick<LobbyCoreDeps, 'api' | 'log'> = {}) => {
+export const fakeOtpNamespace = (
+  clock: Clock,
+  deps: Pick<LobbyCoreDeps, 'api' | 'log' | 'session'> = {},
+) => {
   const cores = new Map<string, OtpCore>();
   const kvs = new Map<string, MapKv>();
   const alarms = new Map<string, number | null>();
@@ -500,6 +503,7 @@ export const createHarness = async (overrides: ApiImpl = {}): Promise<Harness> =
       portalMint: (input) => rpcCall('portalMint', input),
       consentWithdraw: (input) => rpcCall('consentWithdraw', input),
     },
+    session: (id) => session.ns.get({ name: id }),
     log: createLogger({ service: 'edge', version: 'dev', sink: (line) => lines.push(line) }),
   });
   const ops: string[] = [];

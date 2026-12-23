@@ -200,17 +200,64 @@ describe('the declaration (W0-22)', () => {
     expect(await record(h)).toMatchObject({ flags: CAMERA_OFF, proposed: null, declared: true });
   });
 
-  it('an expired invitation lets the flags go', async () => {
-    let answer: () => Promise<unknown> = accepts;
-    const h = await createHarness({
-      accommodationDeclare: () => answer(),
-      noticeGet: boom('link_expired'),
+  it('an invitation that is over lets the flags go; an expired one may be extended and keeps them (D1-SEC-6)', async () => {
+    for (const [code, kept] of [
+      ['link_expired', CAMERA_OFF],
+      ['unavailable', CAMERA_OFF],
+      ['link_revoked', null],
+      ['withdrawn', null],
+      ['not_eligible', null],
+    ] as const) {
+      const h = await createHarness({ accommodationDeclare: accepts, noticeGet: boom(code) });
+      const token = await h.login();
+      await declare(h, token, 1, ['no_camera']);
+      expect((await h.request('GET', '/v1/lobby/notice', { token })).ok).toBe(false);
+      expect(await record(h), code).toMatchObject({ flags: kept, declared: true });
+    }
+  });
+
+  it('while several are unanswered, what any of them switched off stays off (D1-SEC-5)', async () => {
+    let answer: () => Promise<unknown> = boom('unavailable');
+    const h = await createHarness({ accommodationDeclare: () => answer() });
+    const token = await h.login();
+    // api stored the first and its answer was lost; the page then declared nothing, twice.
+    await declare(h, token, 1, ['no_camera']);
+    await declare(h, token, 2, []);
+    await declare(h, token, 3, ['no_voice']);
+    const both = { applied: true, cameraOff: true, micMonitoringOff: true };
+    expect((await record(h)).proposed?.flags).toEqual(both);
+    expect((await putPhoto(h, token)).status).toBe(409);
+    // One that api refused for good counts no more.
+    answer = boom('step_required');
+    await declare(h, token, 3, []);
+    expect((await record(h)).proposed?.flags).toEqual(CAMERA_OFF);
+    // A lobby answer says that one is stored, not which.
+    expect(await h.otp.cores.get(INVITATION)?.confirmDeclaration()).toEqual(CAMERA_OFF);
+    expect(await record(h)).toMatchObject({ flags: CAMERA_OFF, declared: true, proposed: null });
+  });
+
+  it('after a withdrawal no declaration is taken, also one that was on its way', async () => {
+    const h = await sessionHarness({
+      overrides: {
+        accommodationDeclare: accepts,
+        consentWithdraw: async () => ({ state: 'withdrawn' }),
+      },
     });
     const token = await h.login();
-    await declare(h, token, 1, ['no_camera']);
-    answer = boom('unavailable');
-    expect((await h.request('GET', '/v1/lobby/notice', { token })).status).toBe(410);
-    expect(await record(h)).toMatchObject({ flags: null, declared: true });
+    const core = h.otp.cores.get(INVITATION);
+    if (core === undefined) throw new Error('no object');
+    // The gate let the request through, then the withdrawal came.
+    const gate = core.lobbyGate.bind(core);
+    core.lobbyGate = async (nonce, bucket) => {
+      const out = await gate(nonce, bucket);
+      if (bucket === 'accommodations') await core.withdraw(token);
+      return out;
+    };
+    const res = await declare(h, token, 1, ['no_camera']);
+    expect(await res.json()).toEqual({ error: 'withdrawn' });
+    expect(h.calls.map((c) => c.method)).not.toContain('accommodationDeclare');
+    expect(await record(h)).toMatchObject({ flags: null, proposed: null });
+    expect(await core.proposeDeclaration(ID(2), CAMERA_OFF)).toBe(false);
   });
 });
 

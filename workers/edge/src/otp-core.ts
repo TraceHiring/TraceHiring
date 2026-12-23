@@ -20,7 +20,7 @@ import type { OtpPurpose, PortalPurpose } from '@trace/shared/contracts/candidat
 import type { AccommodationFlags } from '@trace/shared/contracts/m3b';
 import { base64UrlEncode, constantTimeEqual, sha256Hex } from './encoding.js';
 import { flagsInForce, LobbyCore, readLobbyRecord, type LobbyCoreDeps } from './lobby-core.js';
-import type { LobbyRecord, LobbyRecordApi } from './lobby-record.js';
+import type { LobbyRecord, LobbyRecordApi, WithdrawAnswer } from './lobby-record.js';
 
 export const CODE_TTL_MS = 10 * 60 * 1000;
 export const RESEND_AFTER_MS = 30 * 1000;
@@ -175,7 +175,7 @@ export class OtpCore implements LobbyRecordApi {
   clearFlags(): Promise<void> {
     return this.#lobby.clearFlags();
   }
-  withdraw(token: string): Promise<{ pending: boolean }> {
+  withdraw(token: string): Promise<WithdrawAnswer> {
     return this.#lobby.withdraw(token);
   }
   netcheck(): Promise<GateResult> {

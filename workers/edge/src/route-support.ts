@@ -65,8 +65,11 @@ export const otpFor = (c: EdgeContext, invitationId: string): OtpApi => {
   return ns.get(ns.idFromName(invitationId)) as unknown as OtpApi;
 };
 
+/** The invitation is over for good. An expired link is not: its time may be extended (D1-SEC-6). */
+const TERMINAL: ReadonlySet<string> = new Set(['link_revoked', 'withdrawn', 'not_eligible']);
+
 /**
- * An api call of a lobby request. When api says the invitation has expired, the declared flags have no use left and go
+ * An api call of a lobby request. When api says that the invitation is over, the declared flags have no use left and go
  * (M3b B-10).
  */
 export const lobbyRpc = async <M extends EdgeMethod>(
@@ -79,7 +82,7 @@ export const lobbyRpc = async <M extends EdgeMethod>(
   try {
     return await rpc(c, deps, method, input);
   } catch (err) {
-    if (isEdgeError(err) && err.code === 'link_expired') {
+    if (isEdgeError(err) && TERMINAL.has(err.code)) {
       await otpCall(() => otpFor(c, invitationId).clearFlags());
     }
     throw err;

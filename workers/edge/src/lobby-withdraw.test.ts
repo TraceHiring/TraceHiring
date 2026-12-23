@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { sha256HexBytes } from './encoding.js';
 import { LINK, NOTICE_ID, NOTICE_SHA, testJpeg, type Harness } from './edge.test-helpers.js';
 import type { LobbyRecord } from './lobby-record.js';
-import { fireDue, sessionHarness, suspendAlarm } from './session.test-helpers.js';
+import { fireDue, sessionHarness, startInput, suspendAlarm } from './session.test-helpers.js';
 import { INVITATION, ORG } from './token.test-helpers.js';
 
 const boom = (code: string) => () => Promise.reject(new Error(code));
@@ -232,16 +232,130 @@ describe('a withdrawal api did not take (W0-14)', () => {
   });
 });
 
-describe('a withdrawal from a lobby tab when a session exists (SR3-7)', () => {
-  /** Another tab started the test; this one still holds a lobby token (its nonce put back). */
-  const oldTab = async (api = done) => {
-    const { h } = await harness(api);
-    const { token: session, view } = await h.startSession();
-    h.clock.ms += 30_000;
-    const lobby = await h.login();
-    return { h, session, view, lobby };
+/** Another tab started the test; this one still holds a lobby token (its nonce put back). */
+const oldTab = async (api = done) => {
+  const { h } = await harness(api);
+  const { token: session, view } = await h.startSession();
+  h.clock.ms += 30_000;
+  const lobby = await h.login();
+  return { h, session, view, lobby };
+};
+
+describe('a Worker that dies in between, and a candidate who never comes back (W1-18, D1-SEC-3)', () => {
+  /** The first request of the withdrawal, cut off for good where `die` puts itself. */
+  const cutOff = async (die: (h: Harness, dead: Promise<never>) => void, answer = done) => {
+    const { h, api } = await harness(answer);
+    const token = await h.login();
+    const dead = new Promise<never>(() => undefined);
+    die(h, dead);
+    void withdraw(h, token);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return { h, api, token };
+  };
+  const sessionCore = (h: Harness) => {
+    h.session.ns.get({ name: INVITATION });
+    const core = h.session.sessions.get(INVITATION)?.core;
+    if (core === undefined) throw new Error('no session object');
+    return core;
+  };
+  const settledByAlarm = async (h: Harness) => {
+    expect(record(h)?.withdrawal).toMatchObject({ state: 'pending' });
+    await h.otp.fireAlarm(INVITATION);
+    expect(record(h)?.withdrawal).toMatchObject({ state: 'recorded' });
+    const start = await sessionCore(h).start(startInput('0'.repeat(64)));
+    expect(start).toEqual({ ok: false, error: 'withdrawn' });
+    expect(h.otp.alarms.get(INVITATION)).toBeNull();
   };
 
+  it('after the request was written down: the alarm marks the session and tells api', async () => {
+    const { h } = await cutOff((x, dead) => {
+      const core = sessionCore(x);
+      const real = core.withdrawBeforeStart.bind(core);
+      let first = true;
+      core.withdrawBeforeStart = () => {
+        if (!first) return real();
+        first = false;
+        return dead;
+      };
+    });
+    expect(tries(h)).toEqual([]);
+    expect(h.session.sessions.get(INVITATION)?.kv.map.size).toBe(0);
+    await settledByAlarm(h);
+    expect(tries(h)).toHaveLength(1);
+  });
+
+  it('after the mark, before its answer: the same', async () => {
+    const { h } = await cutOff((x, dead) => {
+      const core = sessionCore(x);
+      const real = core.withdrawBeforeStart.bind(core);
+      let first = true;
+      core.withdrawBeforeStart = async () => {
+        const out = await real();
+        if (!first) return out;
+        first = false;
+        return dead;
+      };
+    });
+    expect(h.session.sessions.get(INVITATION)?.kv.map.size).toBe(1);
+    await settledByAlarm(h);
+  });
+
+  it('after api took it, before its answer: told again, and recorded once', async () => {
+    let n = 0;
+    const { h } = await cutOff(
+      () => undefined,
+      () => {
+        n += 1;
+        return n === 1 ? new Promise(() => undefined) : Promise.reject(new Error('withdrawn'));
+      },
+    );
+    expect(tries(h)).toHaveLength(1);
+    await settledByAlarm(h);
+    expect(tries(h)).toHaveLength(2);
+  });
+
+  it('the session object does not answer: 503, the lobby is closed, and the alarm finds out', async () => {
+    const { h } = await harness();
+    const token = await h.login();
+    const core = sessionCore(h);
+    const real = core.withdrawBeforeStart.bind(core);
+    core.withdrawBeforeStart = () => Promise.reject(new Error('object reset'));
+    expect((await withdraw(h, token)).status).toBe(503);
+    expect((await h.request('GET', '/v1/lobby/notice', { token })).status).toBe(409);
+    core.withdrawBeforeStart = real;
+    await settledByAlarm(h);
+  });
+
+  it('a session that turns out to run takes the request back, by the alarm too', async () => {
+    const { h, lobby } = await oldTab();
+    const core = sessionCore(h);
+    const real = core.withdrawBeforeStart.bind(core);
+    core.withdrawBeforeStart = () => Promise.reject(new Error('object reset'));
+    expect((await withdraw(h, lobby)).status).toBe(503);
+    core.withdrawBeforeStart = real;
+    await h.otp.fireAlarm(INVITATION);
+    expect(record(h)?.withdrawal).toBeNull();
+    expect(h.otp.alarms.get(INVITATION)).toBeNull();
+    expect(tries(h)).toEqual([]);
+    expect((await h.request('GET', '/v1/lobby/notice', { token: lobby })).status).toBe(200);
+  });
+
+  it('after the end of a test: the alarm closes the session’s windows and tells api', async () => {
+    const { h, session, view, lobby } = await oldTab(boom('unavailable') as typeof done);
+    const json = { streamId: view.streamId, finalSeq: 0 };
+    await h.request('POST', '/v1/session/submit', { token: session, json });
+    expect((await withdraw(h, lobby)).status).toBe(503);
+    (h.env.API as unknown as Record<string, unknown>).consentWithdraw = done;
+    await h.otp.fireAlarm(INVITATION);
+    // The test was withdrawn from, not the lobby: the receipt is still the answer of a login.
+    expect(record(h)?.withdrawal).toBeNull();
+    expect(h.otp.alarms.get(INVITATION)).toBeNull();
+    const meta = h.session.sessions.get(INVITATION)?.kv.get<object>('meta');
+    expect(meta).toMatchObject({ withdrawnAfterEndAt: expect.any(Number) });
+  });
+});
+
+describe('a withdrawal from a lobby tab when a session exists (SR3-7)', () => {
   it('a running one is not touched: 409 conflict, no mark, no call', async () => {
     const { h, session, lobby } = await oldTab();
     const res = await withdraw(h, lobby);
@@ -262,7 +376,8 @@ describe('a withdrawal from a lobby tab when a session exists (SR3-7)', () => {
     expect((await withdraw(h, lobby)).status).toBe(503);
     expect(tries(h)[0]?.input.token).not.toBe(lobby);
     expect(h.calls.at(-2)).toMatchObject({ method: 'portalMint', input: { purpose: 'status' } });
-    expect(record(h)?.withdrawal ?? null).toBeNull();
+    // Written down all the same: the alarm goes on if the candidate does not.
+    expect(record(h)?.withdrawal).toMatchObject({ state: 'pending' });
     const api = h.env.API as unknown as Record<string, unknown>;
     // api took an earlier one whose answer was lost: the same yes.
     api.consentWithdraw = boom('withdrawn');
