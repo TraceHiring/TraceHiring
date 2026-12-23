@@ -70,6 +70,32 @@ const progressNow = (
   return test === 'running' && progress === 'not_started' ? 'in_progress' : progress;
 };
 
+/** api lists something that is stored. An empty list of its own says little: it knows of a photo and an answer by the session. */
+const listsSome = ({ media }: PortalStatusRes): boolean =>
+  media !== null && (media.startPhoto || media.voiceAnswers.length > 0);
+
+/** Whether api's answer about a withdrawal needs nothing more: the objects are not asked then. */
+const apiKnowsAll = (out: PortalStatusRes): boolean =>
+  out.withdrawal !== null &&
+  (listsSome(out) || out.progress === 'submitted' || out.withdrawal.status !== 'recorded');
+
+/**
+ * What is stored, or null while nobody can say it (`copyStatus`). Of a test that never began it is the photo that waits in the
+ * lobby, if there is one (`photoKept`). Once the deletion runs that is no longer known, and when it is done api's word stands.
+ */
+const storedNow = (
+  out: PortalStatusRes,
+  session: SessionWithdrawal | null,
+  photoKept: boolean,
+): PortalStatusRes['media'] => {
+  if (out.media === null || out.progress === 'in_progress') return null;
+  if (listsSome(out) && !maybeBehind(out)) return out.media;
+  if (session === null) return out.withdrawal?.status === 'processing' ? null : out.media;
+  if (!maybeBehind(out) && out.progress !== 'withdrawn') return out.media;
+  if (session.test !== 'none') return null;
+  return listsSome(out) ? out.media : { startPhoto: photoKept, voiceAnswers: [] };
+};
+
 /**
  * api's status answer, field by field. `held`: a withdrawal of this Worker's objects that api does not show. `session`: what the
  * session object says, which stands while api can be behind it: a test's last message waits for a recording (up to 15 minutes,
@@ -80,6 +106,7 @@ const copyStatus = (
   out: PortalStatusRes,
   held: PortalStatusRes['withdrawal'],
   session: SessionWithdrawal | null,
+  stored: PortalStatusRes['media'],
 ): PortalStatusRes => ({
   title: out.title,
   progress:
@@ -108,13 +135,11 @@ const copyStatus = (
       ? held
       : { status: out.withdrawal.status, requestedAt: out.withdrawal.requestedAt },
   media:
-    out.media === null ||
-    out.progress === 'in_progress' ||
-    (maybeBehind(out) && session !== null && session.test !== 'none')
+    stored === null
       ? null
       : {
-          startPhoto: out.media.startPhoto,
-          voiceAnswers: out.media.voiceAnswers.map((answer) => ({
+          startPhoto: stored.startPhoto,
+          voiceAnswers: stored.voiceAnswers.map((answer) => ({
             number: answer.number,
             attempt: answer.attempt,
             durationMs: answer.durationMs,
@@ -145,12 +170,18 @@ export const mountPortalRoutes: (app: Hono<EdgeEnv>, deps: RouteDeps) => void = 
     handle(async (c) => {
       const { portalToken, claims } = await portalAuth(c, deps, 'portal_status');
       const out = await rpc(c, deps, 'statusGet', { portalToken });
-      // api's answer about a withdrawal is final: the objects are not asked.
-      if (out.withdrawal !== null) return sendJson(c, PortalStatusRes, copyStatus(out, null, null));
+      if (apiKnowsAll(out)) {
+        const stored = storedNow(out, null, false);
+        return sendJson(c, PortalStatusRes, copyStatus(out, null, null, stored));
+      }
       const id = claims.invitation_id;
       const session = await otpCall(() => sessionFor(c, id).withdrawal());
-      const held = await heldWithdrawal(c, id, session);
-      return sendJson(c, PortalStatusRes, copyStatus(out, held, session));
+      // api's answer about a withdrawal is final.
+      const held = out.withdrawal === null ? await heldWithdrawal(c, id, session) : null;
+      const photoKept =
+        session.test === 'none' && (await otpCall(async () => otpFor(c, id).photoKept()));
+      const stored = storedNow(out, session, photoKept);
+      return sendJson(c, PortalStatusRes, copyStatus(out, held, session, stored));
     }),
   );
 
