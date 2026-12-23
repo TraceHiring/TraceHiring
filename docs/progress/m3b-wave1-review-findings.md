@@ -78,5 +78,15 @@ Five db-test runs of stream D3 went to `supabase_db_trace` because the address d
 | Opinion | A pending request stops a first start only, never a resume; §7.2 says "refuse" | Accepted, spec §7.2 corrected |
 | Opinion 3 | In a mixed test nothing marks the Hindi questions, so a screen reader reads them as English | Recorded, owner M5 (per-item language in the package) |
 
+## D1 edge, spec review of `54af0ac8`: PASS WITH FINDINGS (1 High, 1 Medium, 3 Low, 5 test gaps)
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| D1-SPEC-1 | **High.** An interrupted recording loses its retake, and its failure label, as soon as its missing pieces arrive; the app always sends those first | Open, fix round (W1-13) |
+| D1-SPEC-2 | A recording whose first piece never arrives is not seen as failed once its manifest is in, so an answer shorter than 20 s gets no retake | Open, fix round (W1-14) |
+| D1-SPEC-3 | A withdrawal repeated from the lobby after one during the test can store the wrong stage | Open, fix round |
+| D1-SPEC-4 | A declaration that api refused for good keeps its proposal: the photo is refused and the start says "accommodation applied" | Open, fix round |
+| D1-SPEC-5 | The last piece sent again after the session settled answers 409, not "received" | Open, fix round |
+| D1-SPEC-6 | Five things no test pins: the data of `voice_complete`, pieces after an automatic submit, the tail grant on the voice route, images of a retake question, a piece as contact (and the second settle nonce) | Open, fix round |
+
 ## Lead changes that land with D2 (not reviewed yet)
 Notice pin on version 2 and the BPO Voice template v2 (`20261222150000`), the legal-name rules, `create_org` with a grievance contact in the operator script and the local seeds, the key-rotation wait of 18,060 s.
