@@ -122,6 +122,8 @@ export const publishSpoken =
         })),
       },
     ].filter((s) => s.items.length > 0);
+    // The weights of a test make 100, also of one that leaves a section out.
+    const weight = 100 - sections.reduce((sum, s) => sum + s.weight, 0);
     await jsonOf<unknown>(
       await request.put(url(`/tests/${id}/draft`), {
         headers,
@@ -131,7 +133,7 @@ export const publishSpoken =
             ...sections,
             {
               ...common,
-              ...{ mode: 'pool', format: 'voice', name: 'Speaking', weight: 30, items: [] },
+              ...{ mode: 'pool', format: 'voice', name: 'Speaking', weight, items: [] },
               ...{ navigation: 'forward_only', poolId: pool.id, drawCount: shape.voice },
             },
           ],

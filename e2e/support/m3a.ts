@@ -200,6 +200,17 @@ export class M3aRun {
     return new M3aRun(request, ctx, published, items, outbox);
   }
 
+  /** Another published test of the same recruiter, for the same file: only the first run is closed. */
+  async another(
+    name: string,
+    shape: TestShape,
+    publish: typeof createPublishedTest = createPublishedTest,
+  ): Promise<M3aRun> {
+    const published = await publish(this.request, this.ctx, name, shape);
+    const items = shape.mcq + shape.written + (shape.voice ?? 0);
+    return new M3aRun(this.request, this.ctx, published, items, this.outbox);
+  }
+
   async close(): Promise<void> {
     await this.request.dispose();
   }
@@ -243,6 +254,20 @@ export class M3aRun {
   /** The link's page asks for a code and takes it: the age step is next. */
   async codeOnly(ui: CandidateUi, invitation: Invitation): Promise<void> {
     await inOtpTurn(() => ui.enterCode(this.outbox, invitation.label));
+  }
+
+  /** The code that `ask` makes the edge send, for a page in Hindi, a wrong code first, or one that only a keyboard drives. */
+  async codeFor(invitation: Invitation, ask: () => Promise<void>): Promise<string> {
+    return inOtpTurn(async () => {
+      const baseline = await this.outbox.ids();
+      await ask();
+      return (await this.outbox.newOtp(invitation.label, baseline)).code;
+    });
+  }
+
+  /** The page asks for a code and takes it; what comes next is for the caller to assert (the status page, the rules). */
+  async sendCode(ui: CandidateUi, invitation: Invitation): Promise<void> {
+    await inOtpTurn(() => ui.sendCode(this.outbox, invitation.label));
   }
 
   /**

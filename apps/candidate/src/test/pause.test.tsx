@@ -228,6 +228,36 @@ describe('the pause', () => {
     expect(asks()).toBe(false);
   });
 
+  // The edge counts the outage from the last request that it got (A-1), and says nothing of one that is shorter than 120 s.
+  it('a question that was read after the last event counts: the pause begins when the edge’s does', async () => {
+    await start();
+    await tick(8 * SEC);
+    const readAt = performance.now();
+    await toWritten();
+    edge.net.up = false;
+    expect(readAt).toBeGreaterThan(openedMono + tMaxAcked() + 5 * SEC);
+    await untilAfterAck(123 * SEC);
+    expect(box()).not.toBeNull();
+    await tick(readAt + 120.5 * SEC - performance.now());
+    expect(box()).toBeNull();
+    edge.net.up = true;
+    await tick(15 * SEC);
+    expect(edge.creditedSeconds()).toBeGreaterThanOrEqual(120);
+    expect(box()).not.toBeNull();
+  });
+
+  it('but only for 10 s: later edits could be refused as made during the pause (A-7)', async () => {
+    await start();
+    await tick(3 * SEC);
+    edge.api.events = async () => ({ ok: false, code: 'network', status: 0 });
+    await tick(30 * SEC);
+    await toWritten(); // the edge answers this one
+    await untilAfterAck(129 * SEC);
+    expect(box()).not.toBeNull();
+    await untilAfterAck(130.5 * SEC);
+    expect(box()).toBeNull();
+  });
+
   it('while paused the clock stands and says nothing, for as long as it takes', async () => {
     await start({ durationMs: 12 * MIN });
     await tick(3 * SEC);
@@ -512,6 +542,74 @@ describe('after the pause', () => {
     // When the credited time is over it does submit.
     await tick(5 * MIN);
     expect(receipts).toEqual([RECEIPT]);
+  });
+
+  // A device that was started with a wrong clock and then gets the time from the network: no time has passed.
+  describe('the clock of the device changes during the test', () => {
+    const setClock = (ms: number) => {
+      edge.device.aheadMs += ms;
+      vi.setSystemTime(Date.now() + ms);
+    };
+    const runs = () => {
+      expect(edge.state()).toBe('in_progress');
+      expect(receipts).toEqual([]);
+      expect(status()).not.toBe(testCopy['test.timeUp'].en);
+    };
+
+    it('an hour forward: nothing is submitted, the timer is the server’s, and the test ends when it is over', async () => {
+      await start();
+      await tick(MIN);
+      setClock(60 * MIN);
+      await tick(10 * SEC);
+      runs();
+      expect(clock()).toMatch(/^28:/);
+      await choose('a');
+      await tick(28 * MIN);
+      runs();
+      expect(edge.choices.get(1)).toBe('a');
+      await tick(MIN);
+      expect(receipts).toEqual([RECEIPT]);
+    });
+
+    it('an hour forward while an answer is on its way: the same', async () => {
+      await start();
+      await tick(MIN);
+      const { events } = edge.api;
+      edge.api.events = async (token, batch) => {
+        await new Promise((r) => setTimeout(r, 2 * SEC));
+        const res = await events(token, batch);
+        await new Promise((r) => setTimeout(r, 2 * SEC));
+        return res;
+      };
+      await choose('a');
+      await tick(4 * SEC); // the batch left and is not answered yet
+      expect(edge.choices.get(1)).toBe('a');
+      setClock(60 * MIN);
+      await tick(20 * SEC);
+      runs();
+      expect(clock()).toMatch(/^28:/);
+    });
+
+    it('an hour forward while offline: nothing is submitted when the connection is back', async () => {
+      await start();
+      await tick(MIN);
+      edge.net.up = false;
+      setClock(60 * MIN);
+      await tick(30 * SEC);
+      edge.net.up = true;
+      await tick(20 * SEC);
+      runs();
+      expect((radios()[0] as HTMLInputElement).disabled).toBe(false);
+    });
+
+    it('an hour back: the timer is the server’s again with its next answer', async () => {
+      await start();
+      await tick(MIN);
+      setClock(-60 * MIN);
+      await tick(20 * SEC);
+      runs();
+      expect(clock()).toMatch(/^28:/);
+    });
   });
 
   it('answers lost on the way back (E9, E28): nothing is applied twice', async () => {

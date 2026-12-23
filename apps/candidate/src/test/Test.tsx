@@ -49,6 +49,7 @@ import { voiceCopy } from '../voice/copy';
 import { remainingMs } from './clock';
 import { testCopy } from './copy';
 import { Diary } from './Diary';
+import { InPlaceQuestion } from './InPlaceQuestion';
 import { DEFAULT_MAX_CHARS, ItemPane, type Missing } from './ItemPane';
 import { Nudge } from './Nudge';
 import { createOutbox, type AckInfo, type EndReason, type MomentBody, type Outbox } from './outbox';
@@ -79,6 +80,11 @@ const SECTION_DEADLINE_SLACK_MS = 250;
 const ITEM_TRIES = 3;
 /** The pause starts this long after the newest acknowledged event (A-6). */
 const PAUSE_MS = POLICY.pauseAfterSeconds * 1_000;
+/**
+ * How far a piece of a recording or an item read may move the pause beyond the last acknowledged event. The edge counts every
+ * request as a contact (A-1), but refuses edits by the last event it has (A-7): the rest of its tolerance is for late timers.
+ */
+const BESIDE_EVENTS_MS = (POLICY.pausedEditToleranceSeconds - 5) * 1_000;
 
 export type TestEnd = SessionOver | 'network';
 
@@ -233,6 +239,8 @@ export function Test({
   const [halt, setHalt] = useState<Halt | null>(null);
   /** The same, for handlers that run before the next render. */
   const haltRef = useRef<Halt | null>(null);
+  /** When the newest item that the edge answered was asked for. */
+  const readAt = useRef(-Infinity);
   /** The newest acknowledged moment on this device's clock, and when the pause it leads to begins, server time. */
   const contact = useRef<{ mono: number; pausesAtMs: number } | null>(null);
   const pauseTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -334,13 +342,22 @@ export function Test({
     };
   };
 
+  /** The last the edge heard of this page: its events, or a little later a piece of a recording or an item read. */
+  const lastContact = () => {
+    const c = contact.current;
+    if (c === null) return null;
+    const beside = Math.max(readAt.current, spoken.heardAt() ?? -Infinity) - c.mono;
+    const later = Math.min(Math.max(0, beside), BESIDE_EVENTS_MS);
+    return { mono: c.mono + later, pausesAtMs: c.pausesAtMs + later };
+  };
+
   /**
    * Whether the test is halted, pausing it first if that is due (W2-11: only when the pause begins before the
    * deadline; else the time simply runs out). Asked wherever something is about to happen, since a timer may be late.
    */
   const halted = (): boolean => {
     if (haltRef.current !== null) return true;
-    const c = contact.current;
+    const c = lastContact();
     if (done.current || c === null || performance.now() <= c.mono + PAUSE_MS) return false;
     if (c.pausesAtMs >= clockRef.current.deadlineAtMs) return false;
     log.info('candidate.paused');
@@ -360,8 +377,9 @@ export function Test({
 
   const armPause = () => {
     clearTimeout(pauseTimer.current);
-    if (contact.current === null) return;
-    const left = contact.current.mono + PAUSE_MS - performance.now();
+    const c = lastContact();
+    if (c === null) return;
+    const left = c.mono + PAUSE_MS - performance.now();
     if (left < 0) halted();
     else pauseTimer.current = setTimeout(armPause, left + 1);
   };
@@ -718,7 +736,7 @@ export function Test({
     if (res.code === 'suspended') void startRecovery(null);
     // SR-3: an item is 410 once the deadline passed, while the session may still run (the grace is for saves). An
     // attach now would open a new stream and supersede this one; submitting ends the session and returns the receipt.
-    else if (res.code === 'closed') void submit(true);
+    else if (res.code === 'closed') void submit('closed');
     else if (res.code === 'superseded' || res.code === 'withdrawn') onEnd(res.code);
     else if (res.code === 'token_invalid' || res.code === 'token_expired') onEnd('invalid');
     // R5-20: the section closed (or the position was passed): move on, never retry this GET.
@@ -737,20 +755,26 @@ export function Test({
     setItemFailed(position);
   });
 
+  const readItem: CandidateApi['item'] = async (...request) => {
+    const sentAt = performance.now();
+    const res = await api.item(...request);
+    if (res.ok) readAt.current = Math.max(readAt.current, sentAt);
+    return res;
+  };
   /**
    * v2 (R5-45, R5-59 d): `afterSeq` is the highest enqueued seq; on 409 flush, then ask again. `retake`: only from the button
    * that asks for it (M3b W1-19).
    */
   const fetchItem = async (position: number, retake = false) => {
     const outbox = outboxRef.current;
-    if (!v2) return api.item(sessionToken, position);
+    if (!v2) return readItem(sessionToken, position);
     if (outbox === null) return null;
     setAsked((a) => (a.has(position) ? a : new Set(a).add(position)));
     let afterSeq = outbox.enqueuedSeq();
     for (let attempt = 1; ; attempt += 1) {
       const res = await (retake
-        ? api.item(sessionToken, position, afterSeq, true)
-        : api.item(sessionToken, position, afterSeq));
+        ? readItem(sessionToken, position, afterSeq, true)
+        : readItem(sessionToken, position, afterSeq));
       if (res.ok || res.code !== 'out_of_order' || attempt >= ITEM_TRIES) return res;
       if (!(await outbox.flush())) return res;
       // Everything enqueued before the first GET is acknowledged now.
@@ -813,10 +837,11 @@ export function Test({
     if (res !== null && haltRef.current === null) testMovedOn(res, position);
   };
 
-  const submit = async (automatic: boolean) => {
+  /** `clock`: this page's timer is at zero. `closed`: the edge said that the time is over. */
+  const submit = async (why: 'confirmed' | 'clock' | 'closed') => {
     if (submitting.current !== null || done.current || halted()) return;
     if (outboxRef.current === null) return; // no stream yet: the caller runs again once it is (SR-2)
-    let auto = automatic;
+    let auto = why !== 'confirmed';
     submitting.current = auto ? 'auto' : 'manual';
     submitRun.current += 1;
     const run = submitRun.current;
@@ -839,7 +864,7 @@ export function Test({
       setPhase('timeup');
     };
     confirmed.current = false;
-    if (!automatic) {
+    if (!auto) {
       unsaved.current = 0;
       clearLost(sessionToken);
       setNotRestored(false);
@@ -856,14 +881,14 @@ export function Test({
         submitting.current = null;
         return;
       }
-      const flushed = await outbox.flush();
+      const flushed = await (auto ? outbox.askTime() : outbox.flush());
       if (isOver()) return;
       if (flushed) {
+        // Only the edge's clock ends a test: this device's may have been set right, or wrong, while the page was open. That
+        // answer brought the time that is left. A submit the candidate confirmed goes on, unless edits were lost since.
+        if (timeIsLeft() && (why === 'clock' || unsaved.current > 0)) return backToWork();
         // W2-18: edits were lost since the candidate confirmed, perhaps in the batch this flush just sent (FX-8).
-        if (!auto && unsaved.current > 0) {
-          if (timeIsLeft()) return backToWork();
-          goOnByItself();
-        }
+        if (!auto && unsaved.current > 0) goOnByItself();
         signalsRef.current?.markSubmitting();
         const res = await api.submit(sessionToken, {
           streamId: outbox.streamId,
@@ -902,8 +927,8 @@ export function Test({
   // before its parent's, so the timer must not submit directly). A new stream (after a transition) runs it again; so
   // does a submit the candidate confirmed before recovery interrupted it.
   const goOnSubmitting = useEffectEvent(() => {
-    if (timeUp) void submit(true);
-    else if (confirmed.current) void submit(false);
+    if (timeUp) void submit('clock');
+    else if (confirmed.current) void submit('confirmed');
   });
   useEffect(() => {
     goOnSubmitting();
@@ -1220,34 +1245,22 @@ export function Test({
       </div>
 
       <div className={styles.submitArea}>
-        {phase === 'confirm' ? (
-          <div className={styles.confirm}>
-            <h2 className={ui.h2}>{t('test.confirmTitle')}</h2>
-            <p className={ui.text}>{t('test.confirmBody')}</p>
-            <div className={ui.actions}>
-              <button
-                type="button"
-                className={ui.button}
-                onClick={() => void submit(false)}
-                disabled={halt !== null}
-              >
-                {t('test.confirm')}
-              </button>
-              <button type="button" className={ui.secondary} onClick={() => setPhase('working')}>
-                {t('test.keepWorking')}
-              </button>
-            </div>
-          </div>
-        ) : (
-          <button
-            type="button"
-            className={ui.button}
-            onClick={() => setPhase('confirm')}
-            disabled={locked}
-          >
-            {t('test.submit')}
-          </button>
-        )}
+        <InPlaceQuestion
+          words={{
+            ask: t('test.submit'),
+            title: t('test.confirmTitle'),
+            body: t('test.confirmBody'),
+            yes: t('test.confirm'),
+            no: t('test.keepWorking'),
+          }}
+          asking={phase === 'confirm'}
+          disabled={locked}
+          waits={halt !== null}
+          main
+          onAsk={() => setPhase('confirm')}
+          onYes={() => void submit('confirmed')}
+          onNo={() => setPhase('working')}
+        />
       </div>
     </section>
   );

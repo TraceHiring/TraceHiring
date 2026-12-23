@@ -416,10 +416,14 @@ export type { VoiceChunk };
 export type VoiceChunkResult = { ok: true; chunk: number } | Refusal;
 export type SubmitResult = { ok: true; receipt: Receipt } | Refusal;
 export type WithdrawResult = { ok: true } | Refusal;
-/** For the status page (W2-6): when the candidate of this session withdrew, during the test or after its end. */
+/** For the status page: what this object knows of a withdrawal (W2-6) and of the end before api does. */
 export interface SessionWithdrawal {
   /** ISO time, or null: this object holds none. The mark that no test may start is the lobby record's to show. */
   at: string | null;
+  /** The receipt of a test that was handed in, by the candidate or at its end; null before, and on hold. */
+  receipt: Receipt | null;
+  /** Whether a test began, and where it stands: api may not have heard of it. `over`: handed in, or withdrawn from. */
+  test: 'none' | 'running' | 'on_hold' | 'over';
 }
 /**
  * `mirrorFollows`: the session's last message is still to be built and will carry the withdrawal (§3.6, L8). `duringTest`: the
@@ -2669,8 +2673,13 @@ export class SessionCore implements SessionApi {
   /** W2-6: reads one key and changes nothing, like `peek`. */
   withdrawal(): Promise<SessionWithdrawal> {
     const meta = this.#meta();
-    const at = meta?.withdrawnAt ?? meta?.withdrawnAfterEndAt;
-    return Promise.resolve({ at: at === undefined ? null : iso(at) });
+    if (meta === undefined) return Promise.resolve({ at: null, receipt: null, test: 'none' });
+    const at = meta.withdrawnAt ?? meta.withdrawnAfterEndAt;
+    return Promise.resolve({
+      at: at === undefined ? null : iso(at),
+      receipt: finished(meta) ? this.#receipt(meta) : null,
+      test: meta.state === 'in_progress' ? 'running' : suspended(meta) ? 'on_hold' : 'over',
+    });
   }
 
   // ---- submit, finalise, mirror ------------------------------------------------------------------------------------

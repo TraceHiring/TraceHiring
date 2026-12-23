@@ -1,0 +1,14 @@
+Must fail: m3b-withdrawal.spec.ts, 'before the test', 'in the test' and 'after the test': leaveDialog (a request was sent)
+
+diff --git a/apps/candidate/src/help/WithdrawDialog.tsx b/apps/candidate/src/help/WithdrawDialog.tsx
+index ba5d9f90..1e808040 100644
+--- a/apps/candidate/src/help/WithdrawDialog.tsx
++++ b/apps/candidate/src/help/WithdrawDialog.tsx
+@@ -77,6 +77,7 @@ export default function WithdrawDialog({ send, onClose, onNewCode }: WithdrawDia
+     void ask(0);
+   };
+   const close = () => {
++    void send();
+     click.current?.stop();
+     onClose();
+   };

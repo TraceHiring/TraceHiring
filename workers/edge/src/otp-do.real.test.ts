@@ -74,7 +74,9 @@ describe('InviteOtpDO (real class, SQLite-backed storage)', () => {
   it('closePhotos is set-once: takePhotoSlot is refused afterwards, also after eviction and a fresh stub', async () => {
     const name = crypto.randomUUID();
     const stub = otpStub(name);
+    expect(await stub.photoKept()).toBe(false);
     expect(await stub.takePhotoSlot()).toEqual({ ok: true, n: 1 });
+    expect(await stub.photoKept()).toBe(true);
 
     await stub.closePhotos();
     expect(await stub.takePhotoSlot()).toEqual({ ok: false, error: 'closed' });

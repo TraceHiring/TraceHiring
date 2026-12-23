@@ -106,18 +106,45 @@ export interface ObjectCall {
 }
 
 /**
+ * A method of another Worker or object is no plain function: on the runtime every name on it, `call` and `apply` too, stands
+ * for a method over there, which has none of that name. It can only be called as `stub.method(input)`.
+ */
+const asRpcMethod = <F extends (...args: never[]) => Promise<unknown>>(run: F): F => {
+  const noSuchMethod = (name: string) => ({
+    value: () =>
+      Promise.reject(new TypeError(`The RPC receiver does not implement the method "${name}".`)),
+  });
+  return Object.defineProperties(run, {
+    call: noSuchMethod('call'),
+    apply: noSuchMethod('apply'),
+    bind: noSuchMethod('bind'),
+  });
+};
+
+/**
  * A stub over `target` that records every method call (`onCall(method)`) and runs it on the target itself (the cores
- * keep private fields, so `this` must be the core, never the proxy).
+ * keep private fields, so `this` must be the core, never the proxy). As strict as the runtime's: every name is a method and an
+ * unknown one is refused, arguments and answers are copies, an answer is always a promise, and of an error only its message
+ * arrives.
  */
 const recordingStub = <T extends object>(target: T, onCall: (method: string) => void): T =>
   new Proxy(target, {
     get(obj, prop) {
-      const value: unknown = Reflect.get(obj, prop, obj);
-      if (typeof value !== 'function' || typeof prop !== 'string') return value;
-      return (...args: unknown[]) => {
+      // A stub is not awaited itself.
+      if (typeof prop !== 'string' || prop === 'then') return undefined;
+      return asRpcMethod(async (...args: unknown[]) => {
+        const value: unknown = Reflect.get(obj, prop, obj);
+        if (typeof value !== 'function') {
+          throw new TypeError(`The RPC receiver does not implement the method "${prop}".`);
+        }
         onCall(prop);
-        return (value as (...a: unknown[]) => unknown).apply(obj, args);
-      };
+        const sent = structuredClone(args);
+        try {
+          return structuredClone(await (value as (...a: unknown[]) => unknown).apply(obj, sent));
+        } catch (err) {
+          throw new Error(err instanceof Error ? err.message : String(err));
+        }
+      });
     },
   });
 
@@ -597,10 +624,10 @@ export const createHarness = async (overrides: ApiImpl = {}): Promise<Harness> =
   const api = Object.fromEntries(
     (Object.keys(defaults) as FakeApiMethod[]).map((method) => [
       method,
-      async (input: Record<string, unknown>) => {
+      asRpcMethod(async (input: Record<string, unknown>) => {
         calls.push({ method, input });
         return (overrides[method] ?? defaults[method])(input);
-      },
+      }),
     ]),
   );
 

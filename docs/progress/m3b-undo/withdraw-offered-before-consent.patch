@@ -1,0 +1,14 @@
+Must fail: m3b-withdrawal.spec.ts, 'before the test': the help panel on the notice offers a withdrawal (expectWithdrawalOffered, false)
+
+diff --git a/apps/candidate/src/flow.ts b/apps/candidate/src/flow.ts
+index e95c323c..9a79f82d 100644
+--- a/apps/candidate/src/flow.ts
++++ b/apps/candidate/src/flow.ts
+@@ -276,6 +276,7 @@ export const withdrawalPath = ({
+   switch (step.name) {
+     case 'test':
+       return 'session';
++    case 'consent':
+     case 'deviceCheck':
+     case 'rules':
+     case 'extraTime':

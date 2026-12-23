@@ -38,7 +38,6 @@ import {
   OtpVerifyPortalRes,
   OtpVerifyReq,
   OtpVerifyRes,
-  PortalRpcSchemas,
   type CandidateSchedule,
   type InvitationState,
   type LobbyMintRpcOut,
@@ -47,7 +46,6 @@ import {
   type LobbyNext,
 } from '@trace/shared/contracts/candidate';
 import type { Hono } from 'hono';
-import { z } from 'zod';
 import {
   capBody,
   errorResponse,
@@ -73,37 +71,7 @@ import {
   sessionLive,
   type RouteDeps,
 } from './route-support.js';
-import { codeOf, type RpcOut } from './rpc.js';
-
-/** SEC-B6-1: the manage pre-check input, the portalMint input without its nonce (shared PortalRpcSchemas.portalCheck). */
-const PortalCheckIn = PortalRpcSchemas.portalCheck.in;
-
-/**
- * Calls api `portalCheck` over the `API` binding, zod-checked both ways as the RPC client does (rpc.ts): a missing
- * binding or method, or an answer that does not fit, is `unavailable`; a thrown constant code is answered as is.
- */
-const portalCheck = async (
-  c: EdgeContext,
-  deps: RouteDeps,
-  input: z.input<typeof PortalCheckIn>,
-): Promise<void> => {
-  const parsed = PortalCheckIn.safeParse(input);
-  if (!parsed.success) return fail('bad_request');
-  const api = c.env.API as unknown as { portalCheck?: unknown } | undefined | null;
-  const method = api?.portalCheck;
-  if (typeof method !== 'function') return fail('unavailable');
-  let answer: unknown;
-  try {
-    answer = await (method as (i: unknown) => Promise<unknown>).call(api, parsed.data);
-  } catch (err) {
-    const code = codeOf(err);
-    if (code === 'unavailable') {
-      loggerFor(c, deps).warn('candidate_rpc.unavailable', { method: 'portalCheck' });
-    }
-    return fail(code);
-  }
-  if (!PortalRpcSchemas.portalCheck.out.safeParse(answer).success) return fail('unavailable');
-};
+import type { RpcOut } from './rpc.js';
 
 /** States in which no code may be sent or verified: the link is dead or the candidate is not eligible. */
 const refuseState = (state: InvitationState): void => {
@@ -278,7 +246,7 @@ export const mountInviteRoutes = (
       // A portal code only when api allows it, decided before any issue: `manage` while a self-reschedule is still
       // possible (SEC-B6-1), `status` after a consent (B-29).
       if (purpose !== 'lobby') {
-        await portalCheck(c, deps, {
+        await rpc(c, deps, 'portalCheck', {
           invitationId: found.invitationId,
           orgId: found.orgId,
           ...liveField(lookup),

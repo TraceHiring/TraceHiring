@@ -312,7 +312,7 @@ export const isPortalStatusRes = (v: unknown): v is PortalStatusRes =>
     withdrawal: orNull((x) =>
       isExactly(x, { status: oneOf('recorded', 'processing', 'done'), requestedAt: isTime }),
     ),
-    media: (x) =>
+    media: orNull((x) =>
       isExactly(x, {
         startPhoto: isBool,
         voiceAnswers: (list) =>
@@ -329,6 +329,7 @@ export const isPortalStatusRes = (v: unknown): v is PortalStatusRes =>
             200,
           ),
       }),
+    ),
   });
 
 /** One attempt at a voice question, in a view or an ack (B-17). */

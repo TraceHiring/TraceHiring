@@ -31,6 +31,7 @@ import {
   type EdgeEnv,
 } from './http.js';
 import { withdrawInvitation } from './lobby-withdraw.js';
+import type { SessionWithdrawal } from './session-core.js';
 import {
   otpCall,
   otpFor,
@@ -46,9 +47,8 @@ import {
  * with its own time (W2-6); then the lobby record's (W2-1), unless it still waits and a test could run: that one may be answered
  * `conflict`, and a page must not show what is then taken back.
  */
-const heldWithdrawal = async (c: EdgeContext, invitationId: string) => {
+const heldWithdrawal = async (c: EdgeContext, invitationId: string, session: SessionWithdrawal) => {
   const { withdrawal } = await otpCall(() => otpFor(c, invitationId).lobbyRecord());
-  const session = await otpCall(() => sessionFor(c, invitationId).withdrawal());
   const status = 'recorded' as const;
   if (session.at !== null) return { status, requestedAt: session.at };
   if (withdrawal === null) return null;
@@ -56,16 +56,68 @@ const heldWithdrawal = async (c: EdgeContext, invitationId: string) => {
   return { status, requestedAt: new Date(withdrawal.at).toISOString() };
 };
 
-/** api's status answer, field by field; `held`: a withdrawal of this Worker's objects that api does not show. */
+/** api has no word of an end: it can be behind the session object. */
+const maybeBehind = ({ progress }: PortalStatusRes): boolean =>
+  progress === 'in_progress' || progress === 'not_started' || progress === 'closed';
+
+/** Where the test stands, by whoever knows more. A link that ran out opens no test again, so a running one stays "closed". */
+const progressNow = (
+  { progress }: PortalStatusRes,
+  { receipt, test }: SessionWithdrawal,
+): PortalStatusRes['progress'] => {
+  if (receipt !== null) return 'submitted';
+  if (test === 'on_hold') return 'on_hold';
+  return test === 'running' && progress === 'not_started' ? 'in_progress' : progress;
+};
+
+/** api lists something that is stored. An empty list of its own says little: it knows of a photo and an answer by the session. */
+const listsSome = ({ media }: PortalStatusRes): boolean =>
+  media !== null && (media.startPhoto || media.voiceAnswers.length > 0);
+
+/** Whether api's answer about a withdrawal needs nothing more: the objects are not asked then. */
+const apiKnowsAll = (out: PortalStatusRes): boolean =>
+  out.withdrawal !== null &&
+  (listsSome(out) || out.progress === 'submitted' || out.withdrawal.status !== 'recorded');
+
+/**
+ * What is stored, or null while nobody can say it (`copyStatus`). Of a test that never began it is the photo that waits in the
+ * lobby, if there is one (`photoKept`). Once the deletion runs that is no longer known, and when it is done api's word stands.
+ */
+const storedNow = (
+  out: PortalStatusRes,
+  session: SessionWithdrawal | null,
+  photoKept: boolean,
+): PortalStatusRes['media'] => {
+  if (out.media === null || out.progress === 'in_progress') return null;
+  if (listsSome(out) && !maybeBehind(out)) return out.media;
+  if (session === null) return out.withdrawal?.status === 'processing' ? null : out.media;
+  if (!maybeBehind(out) && out.progress !== 'withdrawn') return out.media;
+  if (session.test !== 'none') return null;
+  return listsSome(out) ? out.media : { startPhoto: photoKept, voiceAnswers: [] };
+};
+
+/**
+ * api's status answer, field by field. `held`: a withdrawal of this Worker's objects that api does not show. `session`: what the
+ * session object says, which stands while api can be behind it: a test's last message waits for a recording (up to 15 minutes,
+ * B-20) or for a database that is away, and api may even have missed the start. Until that message nobody can say what is
+ * stored, so the list is left out and never called empty.
+ */
 const copyStatus = (
   out: PortalStatusRes,
   held: PortalStatusRes['withdrawal'],
+  session: SessionWithdrawal | null,
+  stored: PortalStatusRes['media'],
 ): PortalStatusRes => ({
   title: out.title,
-  progress: held === null ? out.progress : 'withdrawn',
+  progress:
+    held !== null
+      ? 'withdrawn'
+      : session !== null && maybeBehind(out)
+        ? progressNow(out, session)
+        : out.progress,
   consentLanguage: out.consentLanguage,
-  submittedAt: out.submittedAt,
-  receiptRef: out.receiptRef,
+  submittedAt: out.submittedAt ?? session?.receipt?.submittedAt ?? null,
+  receiptRef: out.receiptRef ?? session?.receipt?.receiptRef ?? null,
   // Nothing is scored after a withdrawal: no report date stands next to one (W2-6).
   reportDueAt: held === null && out.withdrawal === null ? out.reportDueAt : null,
   extraTime:
@@ -82,15 +134,18 @@ const copyStatus = (
     out.withdrawal === null
       ? held
       : { status: out.withdrawal.status, requestedAt: out.withdrawal.requestedAt },
-  media: {
-    startPhoto: out.media.startPhoto,
-    voiceAnswers: out.media.voiceAnswers.map((answer) => ({
-      number: answer.number,
-      attempt: answer.attempt,
-      durationMs: answer.durationMs,
-      complete: answer.complete,
-    })),
-  },
+  media:
+    stored === null
+      ? null
+      : {
+          startPhoto: stored.startPhoto,
+          voiceAnswers: stored.voiceAnswers.map((answer) => ({
+            number: answer.number,
+            attempt: answer.attempt,
+            durationMs: answer.durationMs,
+            complete: answer.complete,
+          })),
+        },
 });
 
 /** Mounts the portal routes (app.ts mounts this under /v1/*, so noStore and candidateCors() apply). */
@@ -115,8 +170,18 @@ export const mountPortalRoutes: (app: Hono<EdgeEnv>, deps: RouteDeps) => void = 
     handle(async (c) => {
       const { portalToken, claims } = await portalAuth(c, deps, 'portal_status');
       const out = await rpc(c, deps, 'statusGet', { portalToken });
-      const held = out.withdrawal === null ? await heldWithdrawal(c, claims.invitation_id) : null;
-      return sendJson(c, PortalStatusRes, copyStatus(out, held));
+      if (apiKnowsAll(out)) {
+        const stored = storedNow(out, null, false);
+        return sendJson(c, PortalStatusRes, copyStatus(out, null, null, stored));
+      }
+      const id = claims.invitation_id;
+      const session = await otpCall(() => sessionFor(c, id).withdrawal());
+      // api's answer about a withdrawal is final.
+      const held = out.withdrawal === null ? await heldWithdrawal(c, id, session) : null;
+      const photoKept =
+        session.test === 'none' && (await otpCall(async () => otpFor(c, id).photoKept()));
+      const stored = storedNow(out, session, photoKept);
+      return sendJson(c, PortalStatusRes, copyStatus(out, held, session, stored));
     }),
   );
 

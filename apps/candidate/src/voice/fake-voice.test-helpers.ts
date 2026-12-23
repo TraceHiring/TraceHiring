@@ -25,6 +25,7 @@ export const fakeOpenVoice =
         refused: () => undefined,
         startRefused: () => undefined,
         retaken: () => undefined,
+        heardAt: () => null,
         take: () => ({ state: 'none', sent: 0, total: 0 }),
         onTake: () => () => undefined,
       },
@@ -49,6 +50,8 @@ export const fakeTakes = () => {
   const told: string[] = [];
   const states = new Map<string, VoiceTakeState>();
   const listeners = new Set<() => void>();
+  /** When the newest piece that the edge took was sent. */
+  const heard = { at: null as number | null };
   const nameOf = (position: number, attempt: number) => `${position}/${attempt}`;
   const set = (name: string, state: VoiceTakeState['state'], sent = 0, total = 0) => {
     states.set(name, { state, sent, total });
@@ -94,11 +97,12 @@ export const fakeTakes = () => {
     },
     startRefused: (position, attempt) => void told.push(`not begun ${nameOf(position, attempt)}`),
     retaken: (position) => void told.push(`retaken ${position}`),
+    heardAt: () => heard.at,
     take: (position, attempt) => states.get(nameOf(position, attempt)) ?? NO_TAKE,
     onTake(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
   };
-  return { takes, told, set };
+  return { takes, told, set, heard };
 };

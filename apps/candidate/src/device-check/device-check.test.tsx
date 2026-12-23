@@ -197,6 +197,18 @@ describe('"Continue" is always there', () => {
     ]);
   });
 
+  it('the focus goes on to the results when the start button leaves (§4.6)', async () => {
+    await show();
+    expect(document.activeElement?.tagName).not.toBe('BUTTON');
+    buttonByText(c(), en('device.start'))?.focus();
+    await start();
+    const results = document.activeElement;
+    expect(results).not.toBe(document.body);
+    expect(results?.getAttribute('role')).toBe('group');
+    expect(results?.getAttribute('aria-label')).toBe(en('device.results'));
+    expect(results?.textContent).toContain(en('device.camera'));
+  });
+
   it('while both prompts are open: they open nothing when they are answered later', async () => {
     media = fakeMedia({ hold: true });
     await show({ netcheck: () => new Promise(() => undefined) });

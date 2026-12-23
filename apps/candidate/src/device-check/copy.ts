@@ -15,6 +15,8 @@ export const deviceCheckCopy = defineCopy({
     review: 'pending',
   },
   'device.start': { en: 'Start the check', hi: 'जाँच शुरू करें', review: 'pending' },
+  /** Names the list of results for a screen reader. */
+  'device.results': { en: 'What we checked', hi: 'हमने क्या जाँचा', review: 'pending' },
   'device.again': { en: 'Check again', hi: 'फिर से जाँचें', review: 'pending' },
   'device.waiting': { en: 'Not checked yet.', hi: 'अभी जाँच नहीं हुई है।', review: 'pending' },
   'device.checking': { en: 'Checking…', hi: 'जाँच हो रही है…', review: 'pending' },

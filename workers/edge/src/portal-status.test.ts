@@ -11,6 +11,7 @@ import { sessionHarness, suspendAlarm } from './session.test-helpers.js';
 import { INVITATION } from './token.test-helpers.js';
 
 const iso = (ms: number) => new Date(ms).toISOString();
+const VOICE = { number: 1, attempt: 2, durationMs: 41_000, complete: false } as const;
 const STATUS: PortalStatusRes = {
   title: 'Demo assessment',
   progress: 'submitted',
@@ -23,7 +24,7 @@ const STATUS: PortalStatusRes = {
   withdrawal: null,
   media: {
     startPhoto: true,
-    voiceAnswers: [{ number: 1, attempt: 2, durationMs: 41_000, complete: false }],
+    voiceAnswers: [VOICE],
   },
 };
 // §11. `decisionDueAt` is the contract's own field: when the extra-time request is answered, not a hiring decision.
@@ -75,7 +76,7 @@ describe('GET /v1/portal/status', () => {
       'another field on a voice answer',
       {
         ...STATUS,
-        media: { startPhoto: true, voiceAnswers: [{ ...STATUS.media.voiceAnswers[0], id: 'x' }] },
+        media: { startPhoto: true, voiceAnswers: [{ ...VOICE, id: 'x' }] },
       },
     ],
   ])('an api answer with %s is 503, never passed on', async (_name, answer) => {
@@ -138,11 +139,155 @@ describe('GET /v1/portal/status', () => {
   });
 });
 
+/** While api knows only that the test began, nobody can say yet what is stored of it. */
+const RUNNING = {
+  ...STATUS,
+  progress: 'in_progress',
+  submittedAt: null,
+  receiptRef: null,
+} as const;
+
+describe('a test that ended before api heard of it (B-20, B-29)', () => {
+  /** Its last message waits for a recording, or the queue is away: api still answers "in progress". */
+  const ended = async (answer: PortalStatusRes = RUNNING) => {
+    const h = await sessionHarness({ overrides: { statusGet: async () => answer } });
+    const { token: session, view } = await h.startSession();
+    h.queue.state.fail = 1_000;
+    h.clock.ms += RESEND_AFTER_MS;
+    const token = await h.loginPortal();
+    const shown = async () => PortalStatusRes.parse(await (await status(h, token)).json());
+    const submit = async () => {
+      const json = { streamId: view.streamId, finalSeq: 0 };
+      const res = await h.request('POST', '/v1/session/submit', { token: session, json });
+      return (await res.json()) as { receiptRef: string; submittedAt: string };
+    };
+    return { h, shown, submit };
+  };
+
+  it('is submitted, with the time and the reference of the receipt, and no list of what is stored', async () => {
+    const { shown, submit } = await ended();
+    expect(await shown()).toEqual({ ...RUNNING, media: null });
+    const { receiptRef, submittedAt } = await submit();
+    expect(await shown()).toEqual({
+      ...RUNNING,
+      ...{ progress: 'submitted', submittedAt, receiptRef, media: null },
+    });
+  });
+
+  it('also when api does not even know that it began', async () => {
+    const { shown, submit } = await ended({ ...RUNNING, progress: 'not_started' });
+    const { receiptRef } = await submit();
+    expect(await shown()).toMatchObject({ progress: 'submitted', receiptRef, media: null });
+  });
+
+  it('once api has it, its answer stands', async () => {
+    const { shown, submit } = await ended(STATUS);
+    await submit();
+    expect(await shown()).toEqual(STATUS);
+  });
+
+  it('its link ran out before api heard of the submit: submitted all the same', async () => {
+    const { shown, submit } = await ended({ ...RUNNING, progress: 'closed' });
+    const { receiptRef, submittedAt } = await submit();
+    expect(await shown()).toEqual({
+      ...RUNNING,
+      ...{ progress: 'submitted', submittedAt, receiptRef, media: null },
+    });
+  });
+
+  it.each(['in_progress', 'not_started', 'closed'] as const)(
+    'runs, and then is on hold, while api says %s: the session object knows, and nothing is called empty',
+    async (progress) => {
+      const media = { startPhoto: false, voiceAnswers: [] };
+      const { h, shown } = await ended({ ...RUNNING, progress, media });
+      // A link that ran out stays "closed" for a test that runs: nobody can open it again.
+      const runs = progress === 'closed' ? 'closed' : 'in_progress';
+      expect(await shown()).toEqual({ ...RUNNING, progress: runs, media: null });
+      h.clock.ms = suspendAlarm(h.clock.ms) + 1;
+      await h.session.sessions.get(INVITATION)?.core.alarm();
+      h.clock.ms += RESEND_AFTER_MS;
+      const token = await h.loginPortal();
+      const res = PortalStatusRes.parse(await (await status(h, token)).json());
+      expect(res).toEqual({ ...RUNNING, progress: 'on_hold', media: null });
+    },
+  );
+});
+
+describe('a start photo of somebody who never started (B-29, rule 8)', () => {
+  /** api finds a photo by its session only, so it says that there is none. */
+  const NONE = { startPhoto: false, voiceAnswers: [] };
+  const LOBBY: PortalStatusRes = {
+    ...RUNNING,
+    ...{ progress: 'not_started', reportDueAt: null, media: NONE },
+  };
+  const uploaded = (h: Harness) => h.otp.cores.get(INVITATION)?.takePhotoSlot();
+  const mediaOf = async (h: Harness, token: string) => {
+    const res = await status(h, token);
+    expect(res.status).toBe(200);
+    return PortalStatusRes.parse(await res.json()).media;
+  };
+
+  it.each(['not_started', 'closed'] as const)(
+    '%s: the page says what the lobby has, before and after the upload',
+    async (progress) => {
+      const { h, token } = await setup({ ...LOBBY, progress });
+      expect(await mediaOf(h, token)).toEqual(NONE);
+      uploaded(h);
+      expect(await mediaOf(h, token)).toEqual({ ...NONE, startPhoto: true });
+    },
+  );
+
+  it('also after a withdrawal from the lobby, whether api knows of it or not', async () => {
+    const { h, token } = await setup(LOBBY);
+    uploaded(h);
+    hold(h, 'recorded');
+    expect(await mediaOf(h, token)).toEqual({ ...NONE, startPhoto: true });
+    const withdrawal = { status: 'recorded', requestedAt: iso(NOW_MS) };
+    const later = await setup({ ...LOBBY, progress: 'withdrawn', withdrawal });
+    uploaded(later.h);
+    expect(await mediaOf(later.h, later.token)).toEqual({ ...NONE, startPhoto: true });
+  });
+
+  it('while it is being deleted nobody can say; once that is done, api can', async () => {
+    const withdrawal = { status: 'processing', requestedAt: iso(NOW_MS) };
+    const { h, token } = await setup({ ...LOBBY, progress: 'withdrawn', withdrawal });
+    uploaded(h);
+    expect(await mediaOf(h, token)).toBeNull();
+    const done = { ...withdrawal, status: 'done' };
+    const later = await setup({ ...LOBBY, progress: 'withdrawn', withdrawal: done });
+    uploaded(later.h);
+    expect(await mediaOf(later.h, later.token)).toEqual(NONE);
+  });
+
+  it('a withdrawal that api has before the list of its test: not called empty', async () => {
+    const answer: PortalStatusRes = {
+      ...LOBBY,
+      progress: 'withdrawn',
+      withdrawal: { status: 'recorded', requestedAt: iso(NOW_MS) },
+    };
+    const h = await sessionHarness({ overrides: { statusGet: async () => answer } });
+    await h.startSession();
+    h.clock.ms += RESEND_AFTER_MS;
+    expect(await mediaOf(h, await h.loginPortal())).toBeNull();
+  });
+
+  it('a lobby that does not answer is 503, never "no photo"', async () => {
+    const { h, token } = await setup(LOBBY);
+    const core = h.otp.cores.get(INVITATION);
+    if (core === undefined) throw new Error('no object');
+    core.photoKept = () => {
+      throw new Error('object reset');
+    };
+    const res = await status(h, token);
+    expect([res.status, await res.json()]).toEqual([503, { error: 'unavailable' }]);
+  });
+});
+
 describe('the withdrawal a session object holds (W2-6)', () => {
   /** A started test whose candidate is on the status page; api shows no withdrawal. */
-  const started = async () => {
+  const started = async (answer: PortalStatusRes = RUNNING) => {
     const h = await sessionHarness({
-      overrides: { statusGet: async () => ({ ...STATUS, progress: 'in_progress' }) },
+      overrides: { statusGet: async () => answer },
     });
     const { token: session, view } = await h.startSession();
     h.clock.ms += RESEND_AFTER_MS;
@@ -157,9 +302,10 @@ describe('the withdrawal a session object holds (W2-6)', () => {
     return PortalStatusRes.parse(await res.json());
   };
   const withdrawnAt = (ms: number) => ({
-    ...STATUS,
+    ...RUNNING,
     progress: 'withdrawn',
     reportDueAt: null,
+    media: null,
     withdrawal: { status: 'recorded', requestedAt: iso(ms) },
   });
 
@@ -174,11 +320,24 @@ describe('the withdrawal a session object holds (W2-6)', () => {
     expect(await shown(h, token)).toEqual(withdrawnAt(at));
   });
 
+  it('the same when api has not even heard of the start: nothing is called empty', async () => {
+    const { h, token, session } = await started({
+      ...{ ...RUNNING, progress: 'not_started' },
+      media: { startPhoto: false, voiceAnswers: [] },
+    });
+    h.queue.state.fail = 1_000;
+    const json = { confirm: 'withdraw' };
+    await h.request('POST', '/v1/session/withdraw', { token: session, json });
+    expect(await shown(h, token)).toEqual(withdrawnAt(h.clock.ms));
+  });
+
   it.each(['submitted', 'suspended'])('withdrawn after a %s test: the same', async (kind) => {
     const { h, session, streamId, core } = await started();
+    let receipt = {};
     if (kind === 'submitted') {
       const json = { streamId, finalSeq: 0 };
-      await h.request('POST', '/v1/session/submit', { token: session, json });
+      const res = await h.request('POST', '/v1/session/submit', { token: session, json });
+      receipt = (await res.json()) as object;
     } else {
       h.clock.ms = suspendAlarm(h.clock.ms) + 1;
       await core.alarm();
@@ -191,13 +350,13 @@ describe('the withdrawal a session object holds (W2-6)', () => {
     h.clock.ms += 5_000;
     // Its own time, also while the request of the lobby record still waits.
     hold(h, 'pending');
-    expect(await shown(h, token)).toEqual(withdrawnAt(at));
+    expect(await shown(h, token)).toEqual({ ...withdrawnAt(at), ...receipt });
   });
 
   it('a request is shown once no test can start any more; before that it may be answered `conflict` (W2-6)', async () => {
     const { h, token } = await started();
     hold(h, 'pending', false);
-    expect(await shown(h, token)).toEqual({ ...STATUS, progress: 'in_progress' });
+    expect(await shown(h, token)).toEqual({ ...RUNNING, media: null });
     hold(h, 'pending', true);
     expect(await shown(h, token)).toEqual(withdrawnAt(NOW_MS - 60_000));
   });

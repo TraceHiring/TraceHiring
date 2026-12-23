@@ -117,7 +117,7 @@ interface StatusRow extends ExtraTimeColumns {
   withdrawal_status: 'recorded' | 'processing' | 'done' | null;
   withdrawal_requested_at: string | null;
   start_photo_stored: boolean;
-  voice_answers: PortalStatusRes['media']['voiceAnswers'];
+  voice_answers: NonNullable<PortalStatusRes['media']>['voiceAnswers'];
   support_email: string | null;
   support_whatsapp: string | null;
 }

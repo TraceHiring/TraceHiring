@@ -210,6 +210,11 @@ export const statusCopy = defineCopy({
     hi: 'शुरू की कोई फ़ोटो नहीं',
     review: 'pending',
   },
+  'status.stored.later': {
+    en: 'What is stored is listed here a little after the end of your test.',
+    hi: 'क्या रखा गया है, इसकी सूची टेस्ट ख़त्म होने के कुछ देर बाद यहाँ दिखाई जाती है।',
+    review: 'pending',
+  },
   'status.voice.no': {
     en: 'No spoken answer',
     hi: 'बोला हुआ कोई उत्तर नहीं',

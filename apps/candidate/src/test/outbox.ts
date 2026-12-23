@@ -200,6 +200,8 @@ export interface Outbox {
   handOver(): Promise<Held[]>;
   /** Sends now; true once everything queued before the call is acknowledged, false if offline or ended. */
   flush(): Promise<boolean>;
+  /** `flush` with something to send in every case: true only when the edge has just answered, and told its time (`ack`). */
+  askTime(): Promise<boolean>;
   ackedSeq(): number;
   /**
    * The highest seq an item GET has to wait for (R5-45, R5-66 f): that of the newest queued event, else the acknowledged
@@ -281,6 +283,8 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
   let offline = false;
   let failures = 0;
   let notBefore = -Infinity;
+  /** That wait was asked for by the edge (429), not chosen here after a failure. */
+  let limited = false;
   let lastSentAt = -Infinity;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let waiters: { until: number; resolve: (ok: boolean) => void }[] = [];
@@ -518,6 +522,7 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
     failures += 1;
     const wait = OUTBOX.backoffMs[Math.min(failures, OUTBOX.backoffMs.length) - 1] ?? 10_000;
     notBefore = mono() + wait;
+    limited = false;
     if (!offline) {
       offline = true;
       on.status('offline');
@@ -643,6 +648,7 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
     }
     if (failure.status === 429) {
       notBefore = mono() + retryAfterMs(failure.retryAfterSeconds ?? 1);
+      limited = true;
       return later(notBefore - mono());
     }
     if (isOffline(failure)) return goOffline();
@@ -741,6 +747,10 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
       queue = queue.filter((e) => e.event.seq > seq);
       acked = seq;
     },
+    askTime() {
+      if (!stopped && !closing) heartbeat();
+      return this.flush();
+    },
     flush() {
       if (stopped || closing) return Promise.resolve(false);
       if (queue.length === 0) return Promise.resolve(true);
@@ -748,10 +758,13 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
         waiters.push({ until: mono(), resolve });
       });
       if (!inFlight) {
-        if (mono() < notBefore) {
-          // Offline: say so now; the retry timer keeps trying.
-          settleWaiters(false);
-        } else void pump();
+        // Somebody waits for this one, perhaps after pressing "Submit" when the line had just come back: a wait that was chosen
+        // here ends, and the answer says how the line is. A wait that the edge asked for is kept: say so now.
+        if (limited && mono() < notBefore) settleWaiters(false);
+        else {
+          notBefore = -Infinity;
+          void pump();
+        }
       }
       return promise;
     },

@@ -37,7 +37,7 @@ Candidate flow order (founder, 2026-10-10, Q36): **invite link → OTP → age c
 | ABH-22 "Diary entries appear on the reviewer timeline" | plan §5 C | **deferred → M6**; proxy AT-M3b-17 |
 | ABH-23 "A nudge the candidate corrects is never a flag" | plan §5 C | **deferred → M4**; proxy AT-M3b-18 (+ cap AT-M3b-19) |
 | ABH-24 "The candidate can see every stored image and clip" | plan §5 C | **deferred → M6**; proxy AT-M3b-20 (status page inventory equals the stored objects) |
-| ABH-25 "External audit before launch (Phase 2)"; NVDA and TalkBack | plan §5 C, §12 | **deferred → Phase 2** (build-order rule 6, build-notes Q58 pending); proxy AT-M3b-06, 07 |
+| ABH-25 "External audit before launch (Phase 2)"; NVDA and TalkBack | plan §5 C, §12 | **deferred:** the external audit and TalkBack → Phase 2 (build-order rule 6, build-notes Q58 pending); **NVDA → M8 at the latest** (rule 6 does not name it; corrected 2026-12-23); proxy AT-M3b-06, 07 |
 | Voice: prep timer, time-to-first-speech on the device, retake only on technical failure with a new variant | build-order; plan §4, §7.1; Q33, Q44 | AT-M3b-15, 16, 21, 22 |
 | Consent withdrawal with a confirmation step; `withdrawn` state | build-order; Q39 | AT-M3b-04, 05, 23 |
 | English + Hindi for every candidate string | plan §3.2 step 5; Q48 | AT-M3b-24 |
@@ -267,6 +267,9 @@ Lead decisions that follow (AUTOPILOT §4): an undecided request ends as `expire
 | W0-24 (§3.6, I-M3b-1; security review M1 to M3) | **The withdrawal request is the one fact everything asks for.** It is written first and the `withdrawn` consent second; a consent `withdrawn` without a request is refused for every role. At every stage it cancels what is planned for the candidate and stops reminders and new messages. Both scoring workers ask `private.session_withdrawn(p_org, p_session)` (DEFINER, a boolean, bound to the job's org) **before** they load an answer, and the database refuses a grader run, a score and a band for such a session under a lock on the invitation |
 | W0-25 (B-26, W0-8; security re-review M2) | **A nudge exists only where its signal is recorded.** The app shows the full-screen nudge, and the DO accepts `nudge.shown` and `nudge.corrected`, only when the package's `captureSignals` has `fullscreen_exit`. An open-book test stores no full-screen exits and its notice says nothing of them, so it may not store them as nudges either. Such an event is acknowledged and not stored, like any signal the test does not capture |
 | W0-26 (B-36; security re-review M4) | `DeviceCheckSummary` has no `lowLight`: it is worked out from camera frames, and the notice says that everything but the start photo stays on the device. The advice is shown there and goes nowhere |
+| BUILD 6 (§3.1, §11; asked by the M8 chat, 2026-12-24) | **Every file that can be needed between Start and the receipt (help, withdrawal dialog, voice, capture) is loaded before Start.** In the background from the device check on, never before the consent; "Start test" waits for them and starts no session without them. A part that cannot be loaded, or that fails, takes only itself away: question, timer and answers stay |
+| BUILD 6 (M3a A-6) | The page pauses 120 s after the last request that the edge answered: its events, or a piece of a recording or an item read up to 10 s later, so that page and edge count the same outage and A-7 refuses no edit made before the pause |
+| BUILD 6 (M3a W2-11) | Before the page submits by itself it asks the edge for the time and goes on when time is left: a device's clock can change during a test |
 | W0-27 (§3.6, B-29; security re-review M3) | **A revoked invitation with a granted consent can still be withdrawn** ("at any time", DPDP s.6): stage `lobby`, the status stays `revoked`. The status OTP and `cand_status` admit it for that reason and show the withdrawal and nothing new |
 
 ## 2. Users and permissions
@@ -489,7 +492,7 @@ Recruiter api (rev 2): `GET /v1/orgs/:orgId/workspaces/:workspaceId/extra-time-r
 **Results (Wave 0, 2026-12-22; Playwright 1.63 Chromium on Windows; `docs/progress/m3b-wave0-drafts/dc/run.mjs`)**
 | # | Result |
 | --- | --- |
-| DC-M3b-1 | **Pass.** `Network.emulateNetworkConditions` still works and covers `fetch` bodies: 1 MiB took 16.4 s at 64,000 B/s. No proxy is needed. To repeat against the local edge with the E2E |
+| DC-M3b-1 | **Pass.** `Network.emulateNetworkConditions` still works and covers `fetch` bodies: 1 MiB took 16.4 s at 64,000 B/s. No proxy is needed. Repeated against the local edge on Linux, 2026-12-24: 16.4 s (run 51414578513) |
 | DC-M3b-2 | **Pass.** Chunks at 5.0, 10.1 and 12.5 s (19, 21 and 10 KB at a 32 kbps hint), WebM signature `1A 45 DF A3`, the concatenation decodes, `energy-v1` finds the onset 17 ms from the first loud sample. The fake microphone plays from `getUserMedia` on, about 0.3 s before the recorder starts: a fixture's onset is never its place in the file |
 | DC-M3b-4 | **Pass.** `e2e/tests/m3b-axe.spec.ts`: 13 states of today's screens, from the link to the receipt and the under-18 screen, no finding with B-33's tags and `target-size`; a control page proves that the scan reports an unnamed button, pale text and a small target. AT-M3b-06 grows from this spec |
 | DC-M3b-5 | **Pass with a tighter subset.** The published subset is 157 KB for two weights; without hinting and the Vedic blocks it is 103 KB, with the same word widths (ADR-035) |
@@ -606,7 +609,8 @@ Then REVIEW (fresh chat, `trace-milestone-review`, M3b row), FIX, CLOSE (§13.1)
 | ABH-22 "diary entries appear on the reviewer timeline" | AT-M3b-17 | M6 |
 | ABH-23 "a nudge the candidate corrects is never a flag" | AT-M3b-18 | M4 |
 | ABH-24 "the candidate can see every stored image and clip" | AT-M3b-20 | M6 |
-| ABH-25 external audit, NVDA, TalkBack | AT-M3b-06, 07 | Phase 2 (build-order rule 6; build-notes Q58 pending) |
+| ABH-25 external audit, TalkBack | AT-M3b-06, 07 | Phase 2 (build-order rule 6; build-notes Q58 pending) |
+| ABH-25 NVDA | AT-M3b-06, 07 | M8 at the latest (corrected 2026-12-23) |
 | Voice upload on a real low-end phone and on staging | AT-M3b-01 locally + DC-M3b-3 | M8 load test |
 | *Not an exit-gate deferral:* nudges for signals other than fullscreen exit (M4 builds those signals) | AT-M3b-18 | M4 |
 | Hindi native review and counsel sign-off of the notice (Q48, ABH-89) | catalog completeness (AT-M3b-24), every Hindi string `review: 'pending'` | before M8 (founder) |

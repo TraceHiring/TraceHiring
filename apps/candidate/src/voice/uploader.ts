@@ -83,6 +83,7 @@ export interface Uploader {
   refused(position: number, attempt: number): void;
   startRefused(position: number, attempt: number): void;
   retaken(position: number): void;
+  heardAt(): number | null;
   take(position: number, attempt: number): VoiceTakeState;
   upload(): VoiceUpload;
   subscribe(listener: () => void): () => void;
@@ -107,6 +108,7 @@ export const createUploader = ({
   /** Places whose recording here the edge never began, also of recordings that are not read from the store yet. */
   const notBegun = new Set<string>();
   let upload: VoiceUpload = NOTHING;
+  let heardAt: number | null = null;
 
   // ---- what the screens see ----------------------------------------------------------------------------------------
 
@@ -181,8 +183,10 @@ export const createUploader = ({
       void pump();
     }, ms);
   };
+  /** A recording that the candidate replaced goes last: the new one counts when it arrives in full (M5-12). */
   const next = (): { t: Take; chunk: number; piece: Piece } | null => {
-    for (const t of takes.values()) {
+    const inOrder = [...takes.values()].sort((a, b) => Number(a.replaced) - Number(b.replaced));
+    for (const t of inOrder) {
       if (!canSend(t)) continue;
       const chunk = Math.min(...t.pieces.keys());
       const piece = t.pieces.get(chunk);
@@ -257,10 +261,12 @@ export const createUploader = ({
           continue;
         }
         const { mime, bytes: body } = sound;
+        const sentAt = performance.now();
         const res = await api.voiceChunk(sessionToken, {
           ...{ position, attempt, chunk, mime, body },
           sha256: sound.sha256,
         });
+        if (res.ok) heardAt = sentAt;
         if (closed) return;
         if (t.pieces.get(chunk) !== piece) continue; // given up meanwhile
         if (res.ok) {
@@ -438,6 +444,7 @@ export const createUploader = ({
       if (!t.recorded) giveUp(t, false);
       changed();
     },
+    heardAt: () => heardAt,
     take: (position, attempt) => takes.get(nameOf(position, attempt))?.told ?? NO_TAKE,
     upload: () => upload,
     subscribe(listener) {

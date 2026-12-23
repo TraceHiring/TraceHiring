@@ -1,0 +1,15 @@
+Must fail: m3b-withdrawal.spec.ts, 'during an upload', at the end: a second recording is kept, or its piece stays
+
+diff --git a/workers/edge/src/session-core.ts b/workers/edge/src/session-core.ts
+index 2fae33f0..64ecdf58 100644
+--- a/workers/edge/src/session-core.ts
++++ b/workers/edge/src/session-core.ts
+@@ -2639,7 +2639,7 @@ export class SessionCore implements SessionApi {
+         return { ok: true, mirrorFollows: meta.mirror.state !== 'failed', duringTest: true };
+       }
+       if (meta.withdrawnAfterEndAt === undefined) {
+-        meta = { ...this.#voice.drop(meta, now), withdrawnAfterEndAt: now };
++        meta = { ...meta, withdrawnAfterEndAt: now };
+         const tail = suspended(meta) && (!meta.tailClosed || meta.tailClosing === true);
+         if (tail || meta.settle !== undefined) {
+           // The chain is still open: whatever window there was ends here.
