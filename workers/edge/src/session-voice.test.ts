@@ -401,6 +401,29 @@ describe('the start and the manifest (B-16, B-19, SEC2-1)', () => {
     expect(stored(h, Q1).state).toBe('recorded');
   });
 
+  it('a manifest from a stream opened after the recording began is its manifest, whoever carries it (W3-1)', async () => {
+    const page = await voicePage();
+    const { h } = page;
+    const goOn = async () => {
+      const attached = await h.core.attach(AUTH);
+      if (!attached.ok || attached.kind !== 'live') throw new Error('attach');
+      page.stream = attached.view.streamId;
+      page.seq = 0;
+    };
+    await page.start(Q1);
+    h.clock.ms += 5 * S;
+    await goOn(); // a short outage: the same recording goes on, and its end is told on the next stream
+    const second = page.stream;
+    h.clock.ms += 200 * S;
+    await goOn();
+    const end = [await manifest(1, Q1, take())];
+    const carry = { streamId: page.stream, origin: { streamId: second }, events: end };
+    const out = await h.core.events(AUTH, carry);
+    expect(out).toMatchObject({ ok: true, ackSeq: 1 });
+    expect(out).not.toHaveProperty('refusedSeqs');
+    expect(stored(h, Q1)).toMatchObject({ state: 'recorded', manifest: { durationMs: 10_000 } });
+  });
+
   it('one recording at a time; a page that is gone does not hold the next one up', async () => {
     const page = await voicePage({}, {}, undefined, twoVoiceSections());
     const { h } = page;
