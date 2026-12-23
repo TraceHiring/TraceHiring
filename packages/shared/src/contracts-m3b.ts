@@ -390,7 +390,8 @@ export const M3bRpcSchemas = {
   /** The api's candidate module encrypts the kinds; the gateway behind it gets `AccommodationDeclareGatewayIn` only. */
   accommodationDeclare: {
     in: AccommodationsReq.extend({ lobbyToken: Jws }),
-    out: AccommodationsRes,
+    /** `flags` is null for a declaration that was stored before: nobody can read its kinds, so the edge answers its record's. */
+    out: AccommodationsRes.extend({ flags: AccommodationFlags.nullable() }),
   },
   extraTimeStartNow: { in: z.strictObject({ lobbyToken: Jws }), out: ExtraTimeStartNowRes },
   consentWithdraw: {

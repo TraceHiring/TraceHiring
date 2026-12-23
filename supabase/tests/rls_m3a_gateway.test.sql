@@ -817,7 +817,7 @@ grant execute on function pg_temp.claims(text, text, jsonb), pg_temp.clraw(text)
   pg_temp.d1inv(text, text), pg_temp.otp(text), pg_temp.csql(text, jsonb), pg_temp.cconsent(text, text, jsonb),
   pg_temp.cage(text, boolean, text), pg_temp.started(text, text, timestamptz), pg_temp.ssql(text, jsonb),
   pg_temp.sorg(text), pg_temp.sins(text, jsonb), pg_temp.supd(text, jsonb) to public;
-select plan(223);
+select plan(225);
 -- Fixtures: ta = a published version of org A, tb of org B. D1 rows (no drive): see each section. Drives of ta:
 --   ds scheduled mode, slots near (+30 min: last start +45 min) and far (+48 h); dw open window, 30 days; dn open window,
 --   deadline in 40 min.
@@ -1225,6 +1225,7 @@ prepare "SQL.invitation" as select id, org_id, candidate_id, status::text as sta
 prepare "SQL.lobby" as select test_version_id, ruleset_version_id, notice_version_id, notice_body_template, consent_id, notice_version, notice_hi_id, notice_hi_body_template, org_policies_version, fiduciary_legal_name, grievance_contact, support_email, support_whatsapp, signal_settings, extra_time_auto_max_pct, accommodations_declared, extra_time_status, extra_time_requested_pct, extra_time_granted_pct, to_char(extra_time_decision_due_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as extra_time_decision_due_at, settings, settings_catalog_version, has_voice_section from private.cand_lobby();
 prepare "SQL.declareAge" as update public.invitations set adult_self_declared = $3::boolean where org_id = $1 and id = $2 and adult_self_declared is null returning status::text as status;
 prepare "SQL.insertConsent" as insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id, rendered_sha256, language, event) values ($1, $2, $3, $4, $5, $6, $7, $8, 'granted') on conflict (org_id, invitation_id, event) do nothing;
+prepare "SQL.consentGiven" as select notice_version_id, rendered_sha256 from public.consents where org_id = $1 and invitation_id = $2 and event = 'granted';
 prepare "SQL.declareAccommodation" as insert into public.accommodations (id, org_id, invitation_id, payload_ct, key_version, declaration_id) values ($1, $2, $3, $4, $5, $6);
 prepare "SQL.requestExtraTime" as insert into public.extra_time_requests (id, org_id, invitation_id, requested_pct, choice) values ($1, $2, $3, $4, $5);
 prepare "SQL.startNow" as update public.extra_time_requests set choice = 'start_now' where org_id = $1 and invitation_id = $2 and status = 'pending';
@@ -1300,6 +1301,8 @@ execute "SQL.setClaims"(pg_temp.gc('g5'));
 select is(pg_temp.gj('SQL.declareAge', pg_temp.id('A')::text, pg_temp.id('g5')::text, 'true') ->> 'status', 'otp_verified', 'SQL.declareAge: g5 is an adult');
 select is(pg_temp.g('SQL.requestWithdrawal', gen_random_uuid()::text, pg_temp.id('A')::text, pg_temp.id('g5')::text), '23514 TRACE_GUARD: a withdrawal needs a granted consent', 'SQL.requestWithdrawal: refused before a consent (the text the gateway maps)');
 select is(pg_temp.g('SQL.insertConsent', gen_random_uuid()::text, pg_temp.id('A')::text, pg_temp.id('g5')::text, pg_temp.gv('tv'), pg_temp.gv('rv'), pg_temp.gv('nv'), repeat('d', 64), 'en'), 'OK 0', 'SQL.insertConsent: g5 consents');
+select is(pg_temp.gj('SQL.consentGiven', pg_temp.id('A')::text, pg_temp.id('g5')::text), jsonb_build_object('notice_version_id', pg_temp.gv('nv'), 'rendered_sha256', repeat('d', 64)), 'SQL.consentGiven: what the stored consent was given to (D2-SEC-5)');
+select is(pg_temp.g('SQL.consentGiven', pg_temp.id('A')::text, pg_temp.id('g1')::text), 'OK 0', 'SQL.consentGiven: denied: another candidate of the same org');
 select is(pg_temp.g('SQL.declareAccommodation', gen_random_uuid()::text, pg_temp.id('A')::text, pg_temp.id('g5')::text, 'v1.1.' || repeat('a', 78), '1', '00000000-0000-4000-8000-0000000000d2'), 'OK 0', 'SQL.declareAccommodation: stored');
 select is(pg_temp.g('SQL.declareAccommodation', gen_random_uuid()::text, pg_temp.id('A')::text, pg_temp.id('g5')::text, 'v1.1.' || repeat('b', 78), '1', '00000000-0000-4000-8000-0000000000d2'), 'OK 0', 'SQL.declareAccommodation: the same declaration again is a no-op');
 select is(left(pg_temp.g('SQL.declareAccommodation', gen_random_uuid()::text, pg_temp.id('A')::text, pg_temp.id('g5')::text, 'v1.1.' || repeat('b', 78), '1', '00000000-0000-4000-8000-0000000000d3'), 5), '23505', 'SQL.declareAccommodation: another one meets the unique constraint');

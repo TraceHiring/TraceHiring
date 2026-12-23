@@ -180,7 +180,9 @@ describe('when a declaration is possible', () => {
     const first = await s.declare(inv, { extraTime: ask });
     expect(first.extraTime?.status).toBe('pending');
     const stored = structuredClone([...s.fake.accommodations]);
-    expect(await s.declare(inv, { extraTime: ask })).toEqual(first);
+    // T4: a replay with other kinds answers no flags at all, never its own.
+    const replay = await s.declare(inv, { extraTime: ask, kinds: ['no_camera'] });
+    expect(replay).toEqual({ extraTime: first.extraTime, flags: null });
     // A replay adds no request that the first did not make.
     const plain = s.consented();
     await s.declare(plain, { declarationId: OTHER_ID });

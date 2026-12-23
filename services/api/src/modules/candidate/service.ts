@@ -54,6 +54,7 @@ import {
   accommodationFlags,
   encodeDeclaration,
   type AccommodationDeclareGatewayIn,
+  type AccommodationFlags,
   type AccommodationsReq,
   type AccommodationsRes,
   type ExtraTimeState,
@@ -471,7 +472,7 @@ export const createCandidateService = (deps: CandidateDeps) => {
      */
     async accommodationDeclare(
       input: AccommodationsReq & { lobbyToken: string },
-    ): Promise<AccommodationsRes> {
+    ): Promise<Omit<AccommodationsRes, 'flags'> & { flags: AccommodationFlags | null }> {
       const { orgId, id } = await withLobby(input.lobbyToken, async (s, inv) => {
         await refuseDeadLink(s, inv);
         return inv;
@@ -482,14 +483,15 @@ export const createCandidateService = (deps: CandidateDeps) => {
         { orgId, field: `accommodations:${id}`, keyVersion },
         encodeDeclaration(input.kinds, new Date(deps.now())),
       ).catch(() => fail('unavailable'));
-      const { extraTime } = await deps.gateway.accommodationDeclare({
+      const { extraTime, replayed } = await deps.gateway.accommodationDeclare({
         lobbyToken: input.lobbyToken,
         declarationId: input.declarationId,
         payloadCt,
         keyVersion,
         extraTime: input.extraTime,
       });
-      return { extraTime, flags: accommodationFlags(input.kinds) };
+      // The stored kinds cannot be read, and a replay's may differ from them (D2-SEC-3).
+      return { extraTime, flags: replayed ? null : accommodationFlags(input.kinds) };
     },
 
     async photoPermit(input: PhotoPermitRpcIn): Promise<PhotoPermitRpcOut> {
