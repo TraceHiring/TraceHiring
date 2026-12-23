@@ -79,8 +79,16 @@ export const reportRow = (patch: Row = {}): Row => ({
   ...patch,
 });
 
+export const sessionRow = (patch: Row = {}): Row => ({
+  id: SESSION,
+  org_id: ORG,
+  test_version_id: TV,
+  ...patch,
+});
+
 export interface Tables {
   reports?: Row[];
+  sessions?: Row[];
   quality_cards?: Row[];
   sections?: Row[];
 }

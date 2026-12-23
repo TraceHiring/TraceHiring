@@ -19,7 +19,9 @@ import {
   merge,
   ORG,
   reportId,
+  invitationId,
   TEST,
+  TV,
   type Tables,
 } from './reports.test-helpers.js';
 import { createReportsRoutes } from './routes.js';
@@ -135,6 +137,46 @@ describe('rule 1: no payload blends the two results (AT-D3)', () => {
     }
     return out;
   };
+
+  // M3b W1-1, W1-12: the two neutral states come with no score, no integrity word and no integrity read.
+  it('a withdrawn result and one that is not scored yet blend nothing either', async () => {
+    const tables = merge(baseTables(), candidateRows({ n: 3, score: null }), {
+      sections: [{ id: 'voice-section', org_id: ORG, test_version_id: TV, format: 'voice' }],
+      withdrawal_requests: [
+        { org_id: ORG, invitation_id: invitationId(3), requested_at: '2026-10-18T09:30:00+00:00' },
+      ],
+    });
+    const { rest, seen } = fakeRest(tables);
+    const deps = { context: () => Promise.resolve({ caller: callerOf('aal2'), rest }) };
+    const source = {
+      select: (_r: Request, _e: Env, table: string, query: Readonly<Record<string, string>>) =>
+        rest.select(table, query),
+    };
+    const paths = [
+      `/v1/orgs/${ORG}/tests/${TEST}/results`,
+      `/v1/orgs/${ORG}/review/reports`,
+      `/v1/orgs/${ORG}/reports/${reportId(3)}`,
+    ];
+    const bodies: unknown[] = [];
+    for (const path of paths) {
+      const res = await createReportsRoutes(deps).request(`http://api.test${path}`, {}, ENV);
+      bodies.push(await res.json());
+    }
+    const card = await createReportQualityRoutes(source).request(
+      `http://api.test/v1/orgs/${ORG}/reports/${reportId(3)}/quality`,
+      {},
+      ENV,
+    );
+    bodies.push(await card.json());
+    expect(seen.filter((s) => s.table.startsWith('integrity'))).toEqual([]);
+    for (const body of bodies) {
+      const keys = keysDeep(body);
+      expect(keys.filter((k) => INTEGRITY_VALUE.has(k) || FORBIDDEN_KEY.test(k))).toEqual([]);
+      expect(keys.filter((k) => QUALITY_VALUE.has(k))).toEqual([]);
+      expect(JSON.stringify(body)).not.toMatch(/integrity_|band|flag|signal|strong_concern/i);
+    }
+    expect(JSON.stringify(bodies)).toContain('not_scored');
+  });
 
   it('every payload holds quality values or integrity values, never both, and no blended key', async () => {
     const all = await payloads();

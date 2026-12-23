@@ -61,6 +61,7 @@ describe('GET /v1/orgs/:orgId/reports/:reportId (AT-D3)', () => {
         testName: 'Sample test',
         testVersion: 1,
         submittedAt: '2026-10-17T08:01:00+00:00',
+        withdrawnAt: null,
         receiptRefPrefix: 'ABCD1001',
         noticeHashPrefix: 'bb'.repeat(8),
       },
@@ -120,6 +121,7 @@ describe('GET /v1/orgs/:orgId/reports/:reportId (AT-D3)', () => {
       'sessions',
       'test_versions',
       'tests',
+      'withdrawal_requests',
     ]);
     for (const s of seen) {
       expect(s.query.org_id).toBe(`eq.${ORG}`);

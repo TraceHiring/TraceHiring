@@ -12,6 +12,8 @@ import {
   REPORT,
   reportRow,
   sectionRows,
+  sessionRow,
+  TV,
   type Tables,
 } from './quality.test-helpers.js';
 import { createReportQualityRoutes } from './routes.js';
@@ -75,6 +77,59 @@ describe('quality card readiness (AT-D17)', () => {
       reports: [reportRow({ integrity_card_id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' })],
     });
     expect(a).toStrictEqual(b);
+  });
+
+  // M3b W1-1: a test with spoken answers gets no card before M5.
+  const voice = {
+    id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1',
+    org_id: ORG,
+    test_version_id: TV,
+    name: 'Spoken',
+    format: 'voice',
+  };
+  const noCard = [reportRow({ quality_card_id: null })];
+  const notScored = { state: 'not_scored', reason: 'voice_answers' };
+
+  it.each<[string, Tables, object]>([
+    [
+      'no card and a voice section',
+      { reports: noCard, sessions: [sessionRow()], sections: [...sectionRows(), voice] },
+      notScored,
+    ],
+    [
+      'a card pointer that leads nowhere and a voice section',
+      { reports: [reportRow()], sessions: [sessionRow()], sections: [voice] },
+      notScored,
+    ],
+    [
+      'no card and no voice section',
+      { reports: noCard, sessions: [sessionRow()], sections: sectionRows() },
+      { state: 'pending' },
+    ],
+    [
+      'the voice section of another org',
+      { reports: noCard, sessions: [sessionRow()], sections: [{ ...voice, org_id: ORG_B }] },
+      { state: 'pending' },
+    ],
+    [
+      'a session the caller cannot see',
+      { reports: noCard, sections: [voice] },
+      { state: 'pending' },
+    ],
+  ])('%s', async (_name, tables, expected) => {
+    const { status, body } = await stateOf(tables);
+    expect(status).toBe(200);
+    expect(body).toStrictEqual(expected);
+  });
+
+  it('a card that is there wins over the voice section', async () => {
+    const { body } = await stateOf({
+      reports: [reportRow()],
+      quality_cards: [qualityCardRow()],
+      sessions: [sessionRow()],
+      sections: [...sectionRows(), voice],
+    });
+    expect(body.state).toBe('ready');
   });
 
   it('a report the caller cannot see is 404 not_found', async () => {

@@ -1,7 +1,8 @@
 // GET /v1/orgs/:orgId/reports/:reportId/quality -> QualityCard (spec §6.2 "Three report payloads, three modules",
 // L-19, rule 1). Reads `reports` and `quality_cards` (plus the section names of the card's test version), every read
 // as the caller (RLS decides) and filtered by the path org. Nothing integrity-related is read or returned. A report the
-// caller cannot see is 404; no attached or visible card is `pending`. This module imports no neutral or integrity
+// caller cannot see is 404; with no attached or visible card it is `pending`, or `not_scored` when the test has spoken
+// answers, which nothing scores before M5 (M3b W1-1; `sessions` and `sections` are read for that). This module imports no neutral or integrity
 // module: it gets the structural row source from the lead's mount.
 import { QualityCard, QualityCardRow } from '@trace/shared/contracts/d1';
 import { Hono } from 'hono';
@@ -28,6 +29,8 @@ const ReportRow = z.strictObject({
   quality_card_id: z.uuid().nullable(),
 });
 const SectionRow = z.strictObject({ id: z.uuid(), name: z.string().min(1).max(120) });
+const SessionRow = z.strictObject({ test_version_id: z.uuid() });
+const VoiceSection = z.strictObject({ id: z.uuid() });
 
 const CARD_COLUMNS = Object.keys(QualityCardRow.shape).join(',');
 
@@ -59,7 +62,25 @@ export const loadQualityCard = async (
     await read('reports', { select: 'id,session_id,quality_card_id', id: `eq.${reportId}` }),
   );
   if (report === null) return qualityFail('not_found');
-  if (report.quality_card_id === null) return { state: 'pending' };
+
+  const noCard = async (): Promise<QualityCard> => {
+    const session = atMostOne(
+      SessionRow,
+      await read('sessions', { select: 'test_version_id', id: `eq.${report.session_id}` }),
+    );
+    if (session === null) return { state: 'pending' };
+    const voice = atMostOne(
+      VoiceSection,
+      await read('sections', {
+        select: 'id',
+        test_version_id: `eq.${session.test_version_id}`,
+        format: 'eq.voice',
+        limit: '1',
+      }),
+    );
+    return voice === null ? { state: 'pending' } : { state: 'not_scored', reason: 'voice_answers' };
+  };
+  if (report.quality_card_id === null) return noCard();
 
   const card = atMostOne(
     QualityCardRow,
@@ -69,7 +90,7 @@ export const loadQualityCard = async (
       session_id: `eq.${report.session_id}`,
     }),
   );
-  if (card?.org_id !== orgId) return { state: 'pending' };
+  if (card?.org_id !== orgId) return noCard();
 
   const sections = z.array(SectionRow).safeParse(
     await read('sections', {

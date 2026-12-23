@@ -1,6 +1,8 @@
 // GET /v1/orgs/:orgId/tests/:testId/results -> ResultsListResponse and GET /v1/orgs/:orgId/review/reports ->
 // ReviewQueueResponse (spec §6.1, §6.2, §6.3). Answer Quality only (rule 1): a row is the report id, the candidate
-// label, the submit time and `quality` (pending, or the score with the boolean `belowCutoff`, never null, L-15). No
+// label, the submit time, `withdrawnAt` and `quality` (pending, not scored, or the score with the boolean
+// `belowCutoff`, never null, L-15). M3b (W1-1, W1-12): "withdrawn" and "not scored" are neutral states, read as the
+// caller after the page is chosen, so neither orders, filters nor pages anything (rules 1, 2 and 6). No
 // row has an integrity field, and nothing here reads an integrity table, so no band can be sorted or filtered on.
 // "Below cutoff" is a plain mark with no action (rule 6; D1 has no bulk action).
 //
@@ -43,8 +45,13 @@ import {
   QUALITY_SUMMARY_COLUMNS,
   ReportRef,
   REPORT_REF_COLUMNS,
+  SessionPlace,
+  SESSION_PLACE_COLUMNS,
   TestName,
   TestVersionCutoff,
+  VoiceSection,
+  Withdrawal,
+  WITHDRAWAL_COLUMNS,
 } from './rows.js';
 
 /** Rows per results page (R5-31: at most 200); one more is asked for to know whether a next page exists. */
@@ -122,14 +129,70 @@ const ResultsPageRow = z.strictObject({
 const QueueSession = z.strictObject({
   id: z.uuid(),
   test_id: z.uuid(),
+  test_version_id: z.uuid(),
   invitation_id: z.uuid(),
   submitted_at: Iso,
 });
 type QueueSession = z.infer<typeof QueueSession>;
-const QUEUE_SESSION_COLUMNS = 'id,test_id,invitation_id,submitted_at';
+const QUEUE_SESSION_COLUMNS = 'id,test_id,test_version_id,invitation_id,submitted_at';
 
 const ms = (iso: string): number => Date.parse(iso);
 const msIso = (t: number): string => new Date(t).toISOString();
+
+type Quality = ResultRow['quality'];
+const PENDING: Quality = { state: 'pending' };
+
+interface Place {
+  invitationId: string;
+  testVersionId: string;
+  hasCard: boolean;
+}
+
+/**
+ * The neutral states of the given results: when each candidate withdrew (null when they did not, or the caller is not
+ * shown it), and for a result with no card whether its test has spoken answers, which nothing scores before M5 (W1-1).
+ */
+const neutralStates = async (read: OrgReader, places: readonly Place[]) => {
+  const [withdrawals, voice] = await Promise.all([
+    read.rowsIn(
+      Withdrawal,
+      'withdrawal_requests',
+      'invitation_id',
+      places.map((p) => p.invitationId),
+      { select: WITHDRAWAL_COLUMNS },
+    ),
+    read.rowsIn(
+      VoiceSection,
+      'sections',
+      'test_version_id',
+      places.filter((p) => !p.hasCard).map((p) => p.testVersionId),
+      { select: 'test_version_id', format: 'eq.voice' },
+    ),
+  ]);
+  const at = new Map(withdrawals.map((w) => [w.invitation_id, w.requested_at]));
+  const spoken = new Set(voice.map((v) => v.test_version_id));
+  return {
+    withdrawnAt: (invitationId: string): string | null => at.get(invitationId) ?? null,
+    noCard: (testVersionId: string): Quality =>
+      spoken.has(testVersionId) ? { state: 'not_scored', reason: 'voice_answers' } : PENDING,
+  };
+};
+
+/** The session (invitation and test version) of each report of a results page, read as the caller. */
+const placesOf = async (read: OrgReader, reportIds: readonly string[]) => {
+  const reports = await read.rowsIn(ReportRef, 'reports', 'id', reportIds, {
+    select: REPORT_REF_COLUMNS,
+  });
+  const sessions = await read.rowsIn(
+    SessionPlace,
+    'sessions',
+    'id',
+    reports.map((r) => r.session_id),
+    { select: SESSION_PLACE_COLUMNS },
+  );
+  const sessionOf = new Map(sessions.map((s) => [s.id, s]));
+  return new Map(reports.map((r) => [r.id, sessionOf.get(r.session_id)]));
+};
 
 /**
  * One page of the results list in D1's score-first order (R5-44, R5-65 b). The test is confirmed in the path org
@@ -179,17 +242,41 @@ export const loadResults = async (
           reportId: last.report_id,
         })
       : null;
+  const places = await placesOf(
+    read,
+    page.map((r) => r.report_id),
+  );
+  const states = await neutralStates(
+    read,
+    page.flatMap((r) => {
+      const s = places.get(r.report_id);
+      return s === undefined
+        ? []
+        : [
+            {
+              invitationId: s.invitation_id,
+              testVersionId: s.test_version_id,
+              hasCard: r.score !== null,
+            },
+          ];
+    }),
+  );
   return {
     cutoff: pinned.quality_cutoff,
-    rows: page.map((r) => ({
-      reportId: r.report_id,
-      label: r.candidate_label,
-      submittedAt: r.submitted_at,
-      quality:
-        r.score === null || r.meets_cutoff === null
-          ? { state: 'pending' }
-          : { state: 'ready', score: r.score, belowCutoff: !r.meets_cutoff },
-    })),
+    rows: page.map((r) => {
+      const s = places.get(r.report_id);
+      const unscored = s === undefined ? PENDING : states.noCard(s.test_version_id);
+      return {
+        reportId: r.report_id,
+        label: r.candidate_label,
+        submittedAt: r.submitted_at,
+        withdrawnAt: s === undefined ? null : states.withdrawnAt(s.invitation_id),
+        quality:
+          r.score === null || r.meets_cutoff === null
+            ? unscored
+            : { state: 'ready', score: r.score, belowCutoff: !r.meets_cutoff },
+      };
+    }),
     nextCursor,
   };
 };
@@ -218,19 +305,32 @@ const queueRows = async (
   ]);
   const labelOf = new Map(labels.map((l) => [l.id, l.candidate_label]));
   const qualityOf = new Map(quality.map((q) => [q.id, q]));
+  const cardOf = (report: ReportRef) => {
+    const q = qualityOf.get(report.quality_card_id ?? '');
+    return q?.session_id === report.session_id ? q : undefined;
+  };
+  const states = await neutralStates(
+    read,
+    pairs.map((p) => ({
+      invitationId: p.session.invitation_id,
+      testVersionId: p.session.test_version_id,
+      hasCard: cardOf(p.report) !== undefined,
+    })),
+  );
   const rows: (ResultRow & { testId: string })[] = [];
   for (const { report, session } of pairs) {
     const label = labelOf.get(session.invitation_id);
     if (label === undefined) continue;
-    const q = report.quality_card_id === null ? undefined : qualityOf.get(report.quality_card_id);
+    const q = cardOf(report);
     rows.push({
       testId: report.test_id,
       reportId: report.id,
       label,
       submittedAt: session.submitted_at,
+      withdrawnAt: states.withdrawnAt(session.invitation_id),
       quality:
-        q === undefined || q.session_id !== report.session_id
-          ? { state: 'pending' }
+        q === undefined
+          ? states.noCard(session.test_version_id)
           : { state: 'ready', score: q.score, belowCutoff: !q.meets_cutoff },
     });
   }
@@ -352,10 +452,7 @@ export const loadReviewQueue = async (
   return {
     reports: rows.flatMap((row) => {
       const testName = nameOf.get(row.testId);
-      const { reportId, label, submittedAt, quality } = row;
-      return testName === undefined
-        ? []
-        : [{ reportId, label, submittedAt, quality, testId: row.testId, testName }];
+      return testName === undefined ? [] : [{ ...row, testName }];
     }),
     nextCursor,
   };
