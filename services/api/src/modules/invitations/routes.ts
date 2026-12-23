@@ -105,9 +105,9 @@ const LIST_COLS = 'id,candidate_label,status,created_at,expires_at';
 export const inviteBody = (inviteUrl: string): string =>
   `You are invited to take an online assessment on Trace. Open this personal link to begin: ${inviteUrl} . Do not share it.`;
 
-const listOf = async (ctx: OrgContext, orgId: string, testId: string) => {
+const rowsOf = async (ctx: OrgContext, orgId: string, testId: string) =>
   // One past the cap, failing closed instead of a list PostgREST's max_rows cut silently (DB review r3 m-3).
-  const rows = capped(
+  capped(
     parseRows(
       ListRow,
       await ctx.rest.select('invitations', {
@@ -120,21 +120,26 @@ const listOf = async (ctx: OrgContext, orgId: string, testId: string) => {
       }),
     ),
   );
-  const withdrawn = await withdrawalTimes(
+
+const withdrawalsOf = (ctx: OrgContext, orgId: string, rows: readonly { id: string }[]) =>
+  withdrawalTimes(
     orgReader(ctx.rest, orgId),
     rows.map((r) => r.id),
   );
-  return {
-    invitations: rows.map((r) => ({
-      id: r.id,
-      label: r.candidate_label,
-      status: r.status,
-      createdAt: r.created_at,
-      expiresAt: r.expires_at,
-      withdrawnAt: withdrawn.get(r.id) ?? null,
-    })),
-  };
-};
+
+const listOf = (
+  rows: readonly z.infer<typeof ListRow>[],
+  withdrawn: ReadonlyMap<string, string>,
+) => ({
+  invitations: rows.map((r) => ({
+    id: r.id,
+    label: r.candidate_label,
+    status: r.status,
+    createdAt: r.created_at,
+    expiresAt: r.expires_at,
+    withdrawnAt: withdrawn.get(r.id) ?? null,
+  })),
+});
 
 const answer = <T>(
   schema: { safeParse(v: unknown): { success: true; data: T } | { success: false } },
@@ -261,7 +266,8 @@ export const createInvitationsRoutes = (deps: InvitationRouteDeps): Hono<{ Bindi
       const ctx = await deps.org.context(c.req.raw, c.env);
       await requireRole(ctx.rest, ctx.caller, orgId, STAFF);
       if ((await findTest(ctx.rest, orgId, testId)) === null) return orgFail('not_found');
-      return answer(InvitationListResponse, await listOf(ctx, orgId, testId));
+      const rows = await rowsOf(ctx, orgId, testId);
+      return answer(InvitationListResponse, listOf(rows, await withdrawalsOf(ctx, orgId, rows)));
     }),
   );
 
@@ -285,6 +291,8 @@ export const createInvitationsRoutes = (deps: InvitationRouteDeps): Hono<{ Bindi
       if (current === undefined) return orgFail('not_found');
       // R-14: from created or sent only; a started session finishes (a live revoke is M3a).
       if (current.status !== 'created' && current.status !== 'sent') return orgFail('conflict');
+      // Read before the write, so a failed read answers 503 with nothing revoked (D5-SEC-4).
+      const withdrawn = await withdrawalsOf(ctx, orgId, await rowsOf(ctx, orgId, testId));
       const moved = await ctx.rest.update(
         'invitations',
         {
@@ -298,7 +306,7 @@ export const createInvitationsRoutes = (deps: InvitationRouteDeps): Hono<{ Bindi
         { status: 'revoked' },
       );
       if (moved.length !== 1) return orgFail('conflict');
-      return answer(InvitationListResponse, await listOf(ctx, orgId, testId));
+      return answer(InvitationListResponse, listOf(await rowsOf(ctx, orgId, testId), withdrawn));
     }),
   );
 

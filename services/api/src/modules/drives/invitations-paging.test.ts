@@ -493,4 +493,22 @@ describe('drive invitations: a withdrawal (W2-5)', () => {
     expect(res.status).toBe(200);
     expect(InvitationRow.parse(res.json).withdrawnAt).toBe(AT);
   });
+
+  // D5-SEC-4: a 503 after the write would make a recruiter resend an invite that has already gone out.
+  it.each(['move', 'resend', 'revoke'])(
+    'when it cannot be read, %s answers 503 and has changed nothing',
+    async (action) => {
+      const { h, ids, slotB } = await seeded(['sent']);
+      const before = structuredClone(h.db.tables.invitations);
+      h.db.failNext('select', 'withdrawal_requests', new RestError(503, null));
+      const res = await h.call(
+        'POST',
+        actionPath(String(ids[0]), action),
+        action === 'move' ? { toSlotId: slotB } : undefined,
+      );
+      expect(res.status).toBe(503);
+      expect(h.db.calls.filter((c) => c.method === 'update' || c.method === 'rpc')).toEqual([]);
+      expect(h.db.tables.invitations).toEqual(before);
+    },
+  );
 });

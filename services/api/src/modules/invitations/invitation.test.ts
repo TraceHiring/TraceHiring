@@ -5,7 +5,7 @@
 import { CreateInvitationResponse, InvitationListResponse } from '@trace/shared/contracts/d1';
 import { describe, expect, it } from 'vitest';
 import { sha256Hex } from '../candidate/encoding.js';
-import { MAX_LIST_ROWS } from '../tests/org-context.js';
+import { MAX_LIST_ROWS, RestError } from '../tests/org-context.js';
 import {
   NOW,
   ORG,
@@ -451,5 +451,14 @@ describe('GET …/invitations: a withdrawal (W2-5)', () => {
     expect(res.status).toBe(200);
     const list = await listed(res);
     expect(list.map((i) => i.withdrawnAt)).toEqual([AT, AT, AT, AT, null]);
+  });
+
+  // D5-SEC-4: no 503 after the write for a read that could have come first.
+  it('when it cannot be read, a revoke answers 503 and has changed nothing', async () => {
+    const { db, call, ids } = await seeded();
+    db.failNext('select', 'withdrawal_requests', new RestError(503, null));
+    const res = await call('POST', `${path()}/${String(ids[4])}/revoke`);
+    expect(res.status).toBe(503);
+    expect(db.tables.invitations?.find((i) => i.id === ids[4])?.status).toBe('sent');
   });
 });
