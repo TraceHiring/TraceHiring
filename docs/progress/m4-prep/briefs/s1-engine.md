@@ -38,7 +38,7 @@ AT-M4-01, 02 (engines), 03, 04, 05, 06, 15, 17, 25, 26, 28 (nudges), 30 (facts),
 ## Easy to get wrong
 - `M4-REPLAY` is `validated: false` on `m4-v1`. The exit gate is proved with a fixture ruleset, never by switching it on.
 - Below the floor the result is never Clear, but a validated flag still wins (founder, 2026-10-14).
-- A session without a warm-up, however that came about, gives no flag and no lower coverage; only typing provenance is unusable (A4-37, with a test).
+- A session without a warm-up, however that came about, gives no flag and no lower coverage; only typing provenance is unusable. Skipped, left out by the server and never begun give the same result in every field, evidence strength (§4.6) included (A4-37, with a test).
 - An unusable camera, a denied one, a missing one and an accommodation must give the **same** strength. Families suppressed by `inputAssist` are not applicable, so they do not lower it. If your test can tell the cases apart from the output, so can a recruiter.
 - Integer arithmetic only; shuffled event order must not change a byte of the output.
 
