@@ -116,8 +116,13 @@ export class SessionDO extends DurableObject<Env> implements SessionApi {
     return this.#core.attach(auth);
   }
 
-  item(auth: SessionAuth, position: number, afterSeq?: number): Promise<ItemResult> {
-    return this.#core.item(auth, position, afterSeq);
+  item(
+    auth: SessionAuth,
+    position: number,
+    afterSeq?: number,
+    retake?: boolean,
+  ): Promise<ItemResult> {
+    return this.#core.item(auth, position, afterSeq, retake);
   }
 
   media(auth: SessionAuth, hash: string): Promise<MediaResult> {

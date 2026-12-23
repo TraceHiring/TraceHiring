@@ -219,9 +219,9 @@ export class VoiceDesk {
   // ---- serving (B-15 to B-18) -------------------------------------------------------------------------------------------
 
   /**
-   * A voice question: the attempt its position is at, with its own nonce. The first call after a failure the object saw serves
-   * the retake: another question of the pool, in the same place, once. The failed attempt is closed; what came of it is kept.
-   * The caller has checked that the section is open and this is its current question.
+   * A voice question: the attempt its position is at, with its own nonce. When the candidate asks for the retake that a failure
+   * the object saw has earned (W1-19), another question of the pool takes the same place, once. The failed attempt is closed;
+   * what came of it is kept. A plain read never changes the attempt. The caller has checked that the section is open and this is its current question.
    */
   serve(
     meta: Meta,
@@ -231,6 +231,7 @@ export class VoiceDesk {
       position: number;
       servedAt: number;
       now: number;
+      retake: boolean;
       nonce: () => string;
       newNonce: () => string;
     },
@@ -254,7 +255,12 @@ export class VoiceDesk {
         retakeOf: null,
       });
       this.book.put(a);
-    } else if (retakeOffered(a, true) && a.failure !== null && a.failure !== 'incomplete') {
+    } else if (
+      at.retake &&
+      retakeOffered(a, true) &&
+      a.failure !== null &&
+      a.failure !== 'incomplete'
+    ) {
       const { failure, itemVersionId } = a;
       const served = this.book.all().map((b) => b.itemVersionId);
       const pick = computeReplacement(kv, header, slot, itemVersionId, served);

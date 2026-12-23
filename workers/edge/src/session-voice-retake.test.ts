@@ -6,6 +6,7 @@ import type { ClientEventV3 } from '@trace/shared/contracts/candidate';
 import { sha256HexSync } from '@trace/shared/sha256-sync';
 import { describe, expect, it } from 'vitest';
 import { objectText, serveNonce } from './edge.test-helpers.js';
+import { sha256HexBytes } from './encoding.js';
 import { evidenceKeys } from './session-core.js';
 import {
   alarms,
@@ -21,6 +22,7 @@ import {
   VoicePage,
   voicePage,
   voiceRows,
+  vStart,
   WEBM,
 } from './session-voice.test-helpers.js';
 import {
@@ -31,6 +33,8 @@ import {
   liveView,
   makePackageV3,
   mediaPath,
+  postEvents,
+  sessionHarness,
   suspendAlarm,
   VOICE,
   VOICE_POSITIONS,
@@ -92,7 +96,7 @@ describe('the failures the object sees (B-17)', () => {
       expect(await page.voice()).toMatchObject(OFFERED);
       expect(stored(h, Q1).failure).toBe(failure);
 
-      const again = ServedItemV3.parse(await page.serve(Q1));
+      const again = ServedItemV3.parse(await page.retake(Q1));
       expect(again).toMatchObject({ position: Q1, sectionId: VOICE, kind: 'voice', attempt: 2 });
       expect(again.prompt).not.toBe(first.prompt);
       expect(again.nonce).not.toBe(first.nonce);
@@ -173,7 +177,7 @@ describe('the failures the object sees (B-17)', () => {
     await alarms(h);
     expect(await page.voice()).toMatchObject([{ state: 'complete', retakeOffered: true }]);
 
-    expect(ServedItemV3.parse(await page.serve(Q1))).toMatchObject({ attempt: 2 });
+    expect(ServedItemV3.parse(await page.retake(Q1))).toMatchObject({ attempt: 2 });
     await page.submit();
     const final = SessionMirrorMessage.parse(h.queue.sent[0]);
     expect(voiceRows(final)).toMatchObject([
@@ -232,7 +236,7 @@ describe('the failures the object sees (B-17)', () => {
     await outage(page, 150 * S);
     await page.finish(Q1, chunks);
     await page.chunk(Q1, 1, chunks[1] ?? none);
-    expect(ServedItemV3.parse(await page.serve(Q1))).toMatchObject({ attempt: 2 });
+    expect(ServedItemV3.parse(await page.retake(Q1))).toMatchObject({ attempt: 2 });
     await alarms(h);
     expect(stored(h, Q1)).toMatchObject({ state: 'complete', failure: 'interrupted' });
   });
@@ -249,7 +253,7 @@ describe('the failures the object sees (B-17)', () => {
     await page.wait(2 * S);
     expect(await page.voice()).toMatchObject([{ state: 'recorded', retakeOffered: true }]);
     expect(stored(page.h, Q1).failure).toBe('no_audio');
-    expect(ServedItemV3.parse(await page.serve(Q1))).toMatchObject({ attempt: 2 });
+    expect(ServedItemV3.parse(await page.retake(Q1))).toMatchObject({ attempt: 2 });
     await alarms(page.h);
     expect(stored(page.h, Q1)).toMatchObject({ state: 'incomplete', recording: null });
   });
@@ -272,6 +276,84 @@ describe('the failures the object sees (B-17)', () => {
   });
 });
 
+describe('a retake is served when the candidate asks for it (W1-19)', () => {
+  it.each(FAILURES)(
+    '%s: a read answers the attempt the position is at and changes none',
+    async (_f, bring) => {
+      const page = await voicePage();
+      const first = await page.serve(Q1);
+      await bring(page);
+      const before = stored(page.h, Q1);
+      expect(await page.serve(Q1)).toEqual(first);
+      expect(await page.serve(Q1)).toEqual(first);
+      expect(stored(page.h, Q1)).toEqual(before);
+      expect(await page.voice()).toMatchObject(OFFERED);
+
+      const again = await page.retake(Q1);
+      expect(again).toMatchObject({ attempt: 2 });
+      // Its answer may be lost: asked again, and read again, it is the same one.
+      expect(await page.retake(Q1)).toEqual(again);
+      expect(await page.serve(Q1)).toEqual(again);
+    },
+  );
+
+  it('a recording that an outage cut into and that is whole: a reload does not replace it', async () => {
+    const page = await voicePage();
+    const chunks = take();
+    await page.start(Q1);
+    await page.chunk(Q1, 0, chunks[0] ?? none);
+    await outage(page, 150 * S);
+    await page.finish(Q1, chunks);
+    await page.chunk(Q1, 1, chunks[1] ?? none);
+    await alarms(page.h);
+    expect(await page.serve(Q1)).toMatchObject({ attempt: 1 });
+    expect(await page.voice()).toMatchObject([{ state: 'complete', retakeOffered: true }]);
+    expect(await page.retake(Q1)).toMatchObject({ attempt: 2 });
+  });
+
+  it('asked for with none offered, it is the same question', async () => {
+    const page = await voicePage();
+    const first = await page.serve(Q1);
+    expect(await page.retake(Q1)).toEqual(first);
+    await page.start(Q1);
+    expect(await page.retake(Q1)).toEqual(first);
+    expect(await page.retake(1)).toEqual(await page.serve(1));
+  });
+
+  it('through the route: `retake=1`; any other value or key of the query is 400', async () => {
+    const h = await sessionHarness({ pkg: makePackageV3() });
+    const { token, view } = await h.startSession();
+    const get = (query: string) => h.request('GET', `/v1/session/items/${Q1}${query}`, { token });
+    const first = ServedItemV3.parse(await (await get('')).json());
+    await postEvents(h, token, view.streamId, [vStart(1, Q1)]);
+    const noise = new Uint8Array(500).fill(3);
+    const put = await h.request('PUT', `/v1/session/voice/${Q1}/1/0`, {
+      token,
+      body: noise,
+      headers: { 'content-type': WEBM, 'x-chunk-sha256': await sha256HexBytes(noise) },
+    });
+    expect(put.status).toBe(415);
+    for (const query of [
+      ...['?retake=0', '?retake=', '?retake', '?retake=true', '?retake=1&retake=1'],
+      ...[
+        '?retake=1&retake=0',
+        '?retake=1&attempt=2',
+        '?Retake=1',
+        '?x=1',
+        '?afterSeq=1&afterSeq=1',
+      ],
+    ]) {
+      const res = await get(query);
+      expect([query, res.status, await res.json()]).toEqual([query, 400, { error: 'bad_request' }]);
+    }
+    expect(ServedItemV3.parse(await (await get('')).json())).toEqual(first);
+    expect(ServedItemV3.parse(await (await get('?afterSeq=1')).json())).toEqual(first);
+    const again = ServedItemV3.parse(await (await get('?afterSeq=1&retake=1')).json());
+    expect(again).toMatchObject({ position: Q1, attempt: 2 });
+    expect(ServedItemV3.parse(await (await get('?retake=1')).json())).toEqual(again);
+  });
+});
+
 describe('what grants none', () => {
   it('a word of the page: voice.fail alone, whatever it says', async () => {
     const page = await voicePage();
@@ -284,7 +366,7 @@ describe('what grants none', () => {
     expect(await page.voice()).toEqual([
       { position: Q1, attempt: 1, state: 'open', retakeOffered: false },
     ]);
-    expect(ServedItemV3.parse(await page.serve(Q1))).toMatchObject({ attempt: 1 });
+    expect(ServedItemV3.parse(await page.retake(Q1))).toMatchObject({ attempt: 1 });
   });
 
   it('a question that was served and never started, however long', async () => {
@@ -292,7 +374,7 @@ describe('what grants none', () => {
     await page.wait(60 * S);
     await page.must(failEvent(page.next(), 'mic_denied'));
     expect(await page.voice()).toEqual([]);
-    expect(ServedItemV3.parse(await page.serve(Q1))).toMatchObject({ attempt: 1 });
+    expect(ServedItemV3.parse(await page.retake(Q1))).toMatchObject({ attempt: 1 });
   });
 
   it('a short time offline: it is not time in contact, and the recording goes on (E3)', async () => {
@@ -327,7 +409,7 @@ describe('what grants none', () => {
     await page.upload(Q1, chunks);
     await page.finish(Q1, chunks);
     expect((await page.voice())[0]?.retakeOffered).toBe(false);
-    expect(ServedItemV3.parse(await page.serve(Q1))).toMatchObject({ attempt: 1 });
+    expect(ServedItemV3.parse(await page.retake(Q1))).toMatchObject({ attempt: 1 });
     await alarms(page.h);
     expect(stored(page.h, Q1)).toMatchObject({ state: 'complete', failure: null });
   });
@@ -336,12 +418,12 @@ describe('what grants none', () => {
     const page = await voicePage();
     await page.start(Q1);
     await page.wait(20 * S);
-    await page.serve(Q1);
+    await page.retake(Q1);
     await page.start(Q1, { attempt: 2 });
     await page.wait(20 * S);
     expect(stored(page.h, Q1, 2)).toMatchObject({ failure: 'no_audio', retakeGranted: false });
     expect((await page.voice()).map((v) => v.retakeOffered)).toEqual([false, false]);
-    expect(ServedItemV3.parse(await page.serve(Q1))).toMatchObject({ attempt: 2 });
+    expect(ServedItemV3.parse(await page.retake(Q1))).toMatchObject({ attempt: 2 });
   });
 
   it('a question the candidate has left, a section that is finished, a deadline that passed', async () => {
@@ -350,14 +432,20 @@ describe('what grants none', () => {
     await left.wait(20 * S);
     await left.serve(Q2);
     expect((await left.voice())[0]?.retakeOffered).toBe(false);
-    expect(await left.h.core.item(AUTH, Q1)).toEqual({ ok: false, error: 'section_closed' });
+    expect(await left.h.core.item(AUTH, Q1, undefined, true)).toEqual({
+      ok: false,
+      error: 'section_closed',
+    });
 
     const done = await voicePage();
     await done.start(Q1);
     await done.wait(20 * S);
     await done.must(finish(done.next(), VOICE));
     expect((await done.voice())[0]?.retakeOffered).toBe(false);
-    expect(await done.h.core.item(AUTH, Q1)).toEqual({ ok: false, error: 'section_closed' });
+    expect(await done.h.core.item(AUTH, Q1, undefined, true)).toEqual({
+      ok: false,
+      error: 'section_closed',
+    });
 
     const late = await voicePage();
     const end = late.h.kv.get<{ deadlineAt: number }>('meta')?.deadlineAt ?? 0;
@@ -366,7 +454,10 @@ describe('what grants none', () => {
     await late.wait(20 * S);
     expect(stored(late.h, Q1).retakeGranted).toBe(true);
     expect((await late.voice())[0]?.retakeOffered).toBe(false);
-    expect(await late.h.core.item(AUTH, Q1)).toEqual({ ok: false, error: 'closed' });
+    expect(await late.h.core.item(AUTH, Q1, undefined, true)).toEqual({
+      ok: false,
+      error: 'closed',
+    });
   });
 
   it('a suspension: the session does not go on', async () => {
@@ -385,12 +476,13 @@ describe('the other question (B-18)', () => {
     const { h } = page;
     await page.start(Q1);
     await page.wait(20 * S);
-    await page.serve(Q1);
+    await page.retake(Q1);
     await page.serve(Q2);
     await page.start(Q2);
     await page.wait(20 * S);
     expect((await page.voice()).at(-1)).toMatchObject({ position: Q2, retakeOffered: true });
-    expect(await h.core.item(AUTH, Q2)).toEqual({ ok: false, error: 'retake_unavailable' });
+    const refused = await h.core.item(AUTH, Q2, undefined, true);
+    expect(refused).toEqual({ ok: false, error: 'retake_unavailable' });
     expect((await page.voice()).at(-1)).toMatchObject({ position: Q2, retakeOffered: false });
     // The question itself is still there, and nothing was lost.
     expect(ServedItemV3.parse(await page.serve(Q2))).toMatchObject({ attempt: 1 });
@@ -405,7 +497,7 @@ describe('the other question (B-18)', () => {
       const drawn = page.h.kv.get<{ itemIndex: number[] }>('draw:01')?.itemIndex ?? [];
       await page.start(Q1);
       await page.wait(20 * S);
-      await page.serve(Q1);
+      await page.retake(Q1);
       // The first three of the pool are of one skill, the rest of another (makePackageV3).
       const kind = (index: number) => index < 3;
       const failedKind = kind(drawn[0] ?? 0);
@@ -436,7 +528,7 @@ describe('the time of a retake question (D1-SEC-1)', () => {
     await page.start(Q1);
     expect(stored(h, Q1).allowedMs).toBe(first * S);
     await page.wait(20 * S);
-    expect(await page.serve(Q1)).toMatchObject({ attempt: 2, maxAnswerSeconds: other });
+    expect(await page.retake(Q1)).toMatchObject({ attempt: 2, maxAnswerSeconds: other });
     await page.start(Q1, { attempt: 2 });
     expect(stored(h, Q1, 2).allowedMs).toBe(other * S);
     const long = take(4, 60, 12);
@@ -461,7 +553,7 @@ describe('the images of a retake question', () => {
     expect(await h.core.media(AUTH, first)).toMatchObject({ ok: true });
     await page.start(Q1);
     await page.wait(20 * S);
-    const again = ServedItemV3.parse(await page.serve(Q1));
+    const again = ServedItemV3.parse(await page.retake(Q1));
     const second = hashOf(stored(h, Q1, 2).itemVersionId);
     expect(second).not.toBe(first);
     expect(again.media).toEqual([{ hash: second, alt: '[synthetic] figure' }]);

@@ -425,7 +425,13 @@ export interface SessionApi {
   canStart(input: StartWindowCheck): Promise<boolean>;
   start(input: StartInput): Promise<StartResult>;
   attach(auth: SessionAuth): Promise<AttachResult>;
-  item(auth: SessionAuth, position: number, afterSeq?: number): Promise<ItemResult>;
+  /** `retake` (M3b W1-19): the candidate asks for the retake the position may be offered. */
+  item(
+    auth: SessionAuth,
+    position: number,
+    afterSeq?: number,
+    retake?: boolean,
+  ): Promise<ItemResult>;
   events(auth: SessionAuth, batch: EventBatch): Promise<EventsResult>;
   submit(auth: SessionAuth, request: { streamId: string; finalSeq: number }): Promise<SubmitResult>;
   media(auth: SessionAuth, hash: string): Promise<MediaResult>;
@@ -1804,7 +1810,12 @@ export class SessionCore implements SessionApi {
    * for saves already in flight, not for new reads (SEC-C1b-4), so after the deadline it answers `closed`. M3a: every
    * serve carries the position's serve nonce (A-11); a suspended session serves nothing (409 `suspended`).
    */
-  async item(auth: SessionAuth, position: number, afterSeq?: number): Promise<ItemResult> {
+  async item(
+    auth: SessionAuth,
+    position: number,
+    afterSeq = 0,
+    retake = false,
+  ): Promise<ItemResult> {
     const presented = await sha256Hex(auth.nonce);
     const result = this.#tx((): ItemResult => {
       const now = this.#now();
@@ -1818,7 +1829,7 @@ export class SessionCore implements SessionApi {
       const limited = this.#limit('items', now);
       if (limited !== null) return this.#done(limited, now);
       if (meta.pkgV !== undefined) {
-        const served = this.#itemV2(meta, position, afterSeq ?? 0, now);
+        const served = this.#itemV2(meta, position, { afterSeq, retake }, now);
         if (served.out.ok && !credited) this.#save({ ...served.meta, lastWorkAt: now });
         return this.#done(served.out, now);
       }
@@ -1860,7 +1871,7 @@ export class SessionCore implements SessionApi {
   #itemV2(
     meta: Meta,
     position: number,
-    afterSeq: number,
+    { afterSeq, retake }: { afterSeq: number; retake: boolean },
     now: number,
   ): { out: ItemResult; meta: Meta } {
     const no = (out: Refusal) => ({ out, meta });
@@ -1893,7 +1904,7 @@ export class SessionCore implements SessionApi {
     }
     if (slot.content.item.kind === 'voice') {
       const spoken = this.#voice.serve(meta, {
-        ...{ header, slot, position, servedAt: at, now },
+        ...{ header, slot, position, servedAt: at, now, retake },
         nonce: () => this.#nonceFor(position),
         newNonce: () => this.#newNonce(position),
       });

@@ -48,6 +48,7 @@ import {
   WithdrawRes,
 } from '@trace/shared/contracts/m3b';
 import type { Hono } from 'hono';
+import { z } from 'zod';
 import {
   bearer,
   capBody,
@@ -119,6 +120,11 @@ export const sessionAuth = async (c: EdgeContext, deps: RouteDeps): Promise<Sess
 };
 
 const POSITION = /^[1-9][0-9]{0,2}$/;
+
+/** Of an item: `afterSeq` (R5-45, v2 on) and `retake=1` (M3b W1-19), each at most once. Any other key or value is 400. */
+const ItemQuery = ItemGetQuery.extend({ retake: z.literal('1').optional() });
+const onceEach = (all: Record<string, string[]>): Record<string, string | string[] | undefined> =>
+  Object.fromEntries(Object.entries(all).map(([key, v]) => [key, v.length === 1 ? v[0] : v]));
 
 /**
  * The canonical R2 key of a session's start photo (§4.5): the key the session, the mirror, `media_objects` (its DB
@@ -381,12 +387,12 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
       const { session, auth } = await sessionAuth(c, deps);
       const raw = c.req.param('pos') ?? '';
       if (!POSITION.test(raw)) return fail('bad_request');
-      // R5-45: `afterSeq` (digits only) is the only query key read; v1 sessions never need it.
-      const afterRaw = c.req.query('afterSeq');
-      const query = ItemGetQuery.safeParse(afterRaw === undefined ? {} : { afterSeq: afterRaw });
+      const query = ItemQuery.safeParse(onceEach(c.req.queries()));
       if (!query.success) return fail('bad_request');
-      const afterSeq = query.data.afterSeq;
-      const out = await otpCall(() => session.item(auth, Number(raw), afterSeq));
+      const { afterSeq, retake } = query.data;
+      const out = await otpCall(() =>
+        session.item(auth, Number(raw), afterSeq, retake !== undefined),
+      );
       if (!out.ok) return refuseSession(out);
       if ('v2' in out) return sendJson(c, ServedItemV3, out.v2);
       return sendJson(c, ServedItem, out.item);
