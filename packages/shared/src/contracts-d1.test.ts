@@ -475,6 +475,30 @@ describe('results list and review queue: Answer Quality only', () => {
       expect(ok(ResultRow, { ...row, quality }), JSON.stringify(quality)).toBe(false);
     }
   });
+  // M3b W2-10: no score and no cutoff mark of a candidate who withdrew, on either list.
+  it('ResultRow and the queue row: withheld names its one reason and nothing else', () => {
+    const withheld = { state: 'withheld', reason: 'withdrawn' };
+    const queued = { ...row, testId: id(1), testName: 'Sample test' };
+    const both = (quality: object) => [
+      ok(ResultRow, { ...row, withdrawnAt: T0, quality }),
+      ok(ReviewQueueResponse, {
+        reports: [{ ...queued, withdrawnAt: T0, quality }],
+        nextCursor: null,
+      }),
+    ];
+    expect(both(withheld)).toEqual([true, true]);
+    for (const quality of [
+      { state: 'withheld' },
+      { ...withheld, reason: 'voice_answers' },
+      { ...withheld, score: 72 },
+      { ...withheld, belowCutoff: false },
+    ]) {
+      expect(both(quality), JSON.stringify(quality)).toEqual([false, false]);
+    }
+    // A state of a list row only: neither card has it.
+    expect(ok(QualityCard, withheld)).toBe(false);
+    expect(ok(IntegrityCard, withheld)).toBe(false);
+  });
   it('ResultsListResponse: the pinned cutoff plus rows', () => {
     const list = { cutoff: 40, rows: [row], nextCursor: null };
     expect(ResultsListResponse.parse(list)).toEqual(list);

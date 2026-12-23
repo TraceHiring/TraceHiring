@@ -31,7 +31,9 @@ export function QualityCell({
   quality: Row['quality'];
   withdrawnAt: string | null;
 }) {
-  if (withdrawnAt !== null) return <span>{withdrawnText(withdrawnAt)}</span>;
+  if (withdrawnAt !== null || quality.state === 'withheld') {
+    return <span>{withdrawnText(withdrawnAt)}</span>;
+  }
   if (quality.state === 'pending') return <span>Scoring...</span>;
   if (quality.state === 'not_scored') return <span>{NOT_SCORED_TEXT}</span>;
   return (

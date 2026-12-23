@@ -51,12 +51,15 @@ const row = (n: number, quality: Row['quality'], withdrawnAt: string | null = nu
   quality,
 });
 const notScored: Row['quality'] = { state: 'not_scored', reason: 'voice_answers' };
+const withheld: Row['quality'] = { state: 'withheld', reason: 'withdrawn' };
 const rows: Row[] = [
-  row(1, { state: 'ready', score: 35, belowCutoff: true }, AT),
-  row(2, { state: 'ready', score: 83, belowCutoff: false }, AT),
+  row(1, withheld, AT),
+  // The api sends no such row (W2-10); the screen would still show no score.
+  row(2, { state: 'ready', score: 83, belowCutoff: true }, AT),
   row(3, { state: 'pending' }, AT),
   row(4, notScored),
-  row(5, notScored, AT),
+  // Withheld with no time: still a withdrawal, never a score or "Scoring...".
+  row(5, withheld),
   row(6, { state: 'ready', score: 61, belowCutoff: false }),
 ];
 
@@ -74,7 +77,7 @@ const cells = (html: string) =>
     );
     return all[at]?.textContent ?? '';
   });
-const EXPECTED = [WITHDRAWN, WITHDRAWN, WITHDRAWN, NOT_SCORED, WITHDRAWN, '61'];
+const EXPECTED = [WITHDRAWN, WITHDRAWN, WITHDRAWN, NOT_SCORED, 'Withdrawn by the candidate', '61'];
 
 describe('the results list and the review queue', () => {
   const results = renderToString(

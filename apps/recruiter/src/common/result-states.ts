@@ -7,8 +7,10 @@ import { formatTime } from './format';
 export const NOT_SCORED_TEXT =
   'Not ready: this test has spoken answers, which cannot be scored yet';
 
-export const withdrawnText = (at: string): string =>
-  `Withdrawn by the candidate, ${formatTime(at)}`;
+const WITHDRAWN = 'Withdrawn by the candidate';
+/** With the time when the api names one (it withholds a score only beside a time, W2-10). */
+export const withdrawnText = (at: string | null): string =>
+  at === null ? WITHDRAWN : `${WITHDRAWN}, ${formatTime(at)}`;
 
 /**
  * The status cell of an invitation list (ruling W2-5): the withdrawal and its time whenever there is one, after the

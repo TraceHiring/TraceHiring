@@ -1,7 +1,8 @@
 // The two neutral states of a result (specs/m3b-candidate-experience.md W1-1, W1-12, B-27; rules 1, 2 and 6), in the
 // results list, the report header and the reviewer queue. `withdrawnAt` is read as the caller (RLS shows the request to
 // staff only, so a caller who cannot see it gets null); `not_scored` is a result with no card on a test version with a
-// voice section. Neither carries a score or an integrity value, and neither moves a row. Synthetic data only.
+// voice section. Neither carries a score or an integrity value, and neither moves a row. The quality of a withdrawn row
+// is `withheld` (W2-10). Synthetic data only.
 import {
   ReportMetaResponse,
   ResultsListResponse,
@@ -14,6 +15,7 @@ import {
   candidateRows,
   ENV,
   fakeDeps,
+  fakeRest,
   invitationId,
   merge,
   ORG,
@@ -23,6 +25,7 @@ import {
   TV,
   type Tables,
 } from './reports.test-helpers.js';
+import type { Rest } from '../tests/org-context.js';
 import { createReportsRoutes } from './routes.js';
 
 const AT = '2026-10-18T09:30:00+00:00';
@@ -84,9 +87,42 @@ describe('withdrawn by the candidate (W1-12)', () => {
       ['Candidate 4', null],
       ['Candidate 3', AT],
     ]);
-    // The score stays what it was: the api states both, the screen shows the withdrawal.
-    expect(body.rows[0]?.quality).toEqual({ state: 'ready', score: 72, belowCutoff: false });
   });
+
+  it('its score and cutoff mark do not leave the api, on either list (W2-10)', async () => {
+    const all = merge(tables(), withdrawn(2), voiceSection());
+    const lists = [(await results(all)).body.rows, (await queue(all)).body.reports];
+    for (const rows of lists) {
+      const gone = rows.filter((r) => r.withdrawnAt !== null);
+      expect(gone.map((r) => r.label).sort()).toEqual([
+        'Candidate 1',
+        'Candidate 2',
+        'Candidate 3',
+      ]);
+      for (const r of gone) expect(r.quality).toEqual({ state: 'withheld', reason: 'withdrawn' });
+      expect(JSON.stringify(rows)).not.toMatch(/score"|belowCutoff/);
+      expect(rows.find((r) => r.label === 'Candidate 4')?.quality.state).toBe('not_scored');
+    }
+  });
+
+  it.each(['reports', 'sessions'])(
+    'a results row whose %s row cannot be read again is unavailable, never "not withdrawn"',
+    async (table) => {
+      const { rest } = fakeRest(tables());
+      const gone: Rest = {
+        ...rest,
+        select: (t, query) => (t === table ? Promise.resolve([]) : rest.select(t, query)),
+      };
+      const deps = { context: () => Promise.resolve({ caller: callerOf('aal2'), rest: gone }) };
+      const res = await createReportsRoutes(deps).request(
+        `http://api.test/v1/orgs/${ORG}/tests/${TEST}/results`,
+        {},
+        ENV,
+      );
+      expect(res.status).toBe(503);
+      expect(await res.json()).toEqual({ error: { code: 'unavailable' } });
+    },
+  );
 
   it('is in the queue row and at the top of the report', async () => {
     const q = (await queue(tables())).body;

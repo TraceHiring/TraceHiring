@@ -259,6 +259,8 @@ const resultQuality = () =>
     z.strictObject({ state: z.literal('pending') }),
     // M3b W1-1: a result that will not come before M5 can score speech. A neutral state: no number, no cutoff mark.
     z.strictObject({ state: z.literal('not_scored'), reason: z.literal('voice_answers') }),
+    // M3b W2-10: the candidate withdrew, so the api sends no score and no cutoff mark, whether there was one or not.
+    z.strictObject({ state: z.literal('withheld'), reason: z.literal('withdrawn') }),
     z.strictObject({ state: z.literal('ready'), score: percent(), belowCutoff: z.boolean() }),
   ]);
 const resultRowShape = () => ({

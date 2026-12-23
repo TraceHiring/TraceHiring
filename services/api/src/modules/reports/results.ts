@@ -1,9 +1,10 @@
 // GET /v1/orgs/:orgId/tests/:testId/results -> ResultsListResponse and GET /v1/orgs/:orgId/review/reports ->
 // ReviewQueueResponse (spec §6.1, §6.2, §6.3). Answer Quality only (rule 1): a row is the report id, the candidate
-// label, the submit time, `withdrawnAt` and `quality` (pending, not scored, or the score with the boolean
+// label, the submit time, `withdrawnAt` and `quality` (pending, not scored, withheld, or the score with the boolean
 // `belowCutoff`, never null, L-15). M3b (W1-1, W1-12): "withdrawn" and "not scored" are neutral states, read as the
-// caller after the page is chosen, so neither orders, filters nor pages anything (rules 1, 2 and 6). No
-// row has an integrity field, and nothing here reads an integrity table, so no band can be sorted or filtered on.
+// caller after the page is chosen, so neither orders, filters nor pages anything (rules 1, 2 and 6). The quality of a
+// candidate who withdrew is `withheld`: no score and no cutoff mark is sent (W2-10). No row has an integrity field, and
+// nothing here reads an integrity table, so no band can be sorted or filtered on.
 // "Below cutoff" is a plain mark with no action (rule 6; D1 has no bulk action).
 //
 // M2 paging (specs/m2-scheduling-invites.md R5-31, R5-44, R5-64 g, R5-65 b, AT-M2-29; lead-part reviews DB-9,
@@ -138,7 +139,6 @@ const ms = (iso: string): number => Date.parse(iso);
 const msIso = (t: number): string => new Date(t).toISOString();
 
 type Quality = ResultRow['quality'];
-const PENDING: Quality = { state: 'pending' };
 
 interface Place {
   invitationId: string;
@@ -147,8 +147,9 @@ interface Place {
 }
 
 /**
- * The neutral states of the given results: when each candidate withdrew (null when they did not, or the caller is not
- * shown it), and for a result with no card whether its test has spoken answers, which nothing scores before M5 (W1-1).
+ * The neutral part of a row for the given results: when its candidate withdrew (null when they did not, or the caller
+ * is not shown it) and the quality to send. A withdrawal withholds the quality (W2-10); a result with no card is
+ * `not_scored` when its test has spoken answers, which nothing scores before M5 (W1-1).
  */
 const neutralStates = async (read: OrgReader, places: readonly Place[]) => {
   const [at, voice] = await Promise.all([
@@ -165,14 +166,32 @@ const neutralStates = async (read: OrgReader, places: readonly Place[]) => {
     ),
   ]);
   const spoken = new Set(voice.map((v) => v.test_version_id));
-  return {
-    withdrawnAt: (invitationId: string): string | null => at.get(invitationId) ?? null,
-    noCard: (testVersionId: string): Quality =>
-      spoken.has(testVersionId) ? { state: 'not_scored', reason: 'voice_answers' } : PENDING,
+  const noCard = (testVersionId: string): Quality =>
+    spoken.has(testVersionId)
+      ? { state: 'not_scored', reason: 'voice_answers' }
+      : { state: 'pending' };
+  return (
+    place: Pick<Place, 'invitationId' | 'testVersionId'>,
+    card: { score: number; meetsCutoff: boolean } | null,
+  ): Pick<ResultRow, 'withdrawnAt' | 'quality'> => {
+    const withdrawnAt = at.get(place.invitationId) ?? null;
+    if (withdrawnAt !== null) {
+      return { withdrawnAt, quality: { state: 'withheld', reason: 'withdrawn' } };
+    }
+    return {
+      withdrawnAt,
+      quality:
+        card === null
+          ? noCard(place.testVersionId)
+          : { state: 'ready', score: card.score, belowCutoff: !card.meetsCutoff },
+    };
   };
 };
 
-/** The session (invitation and test version) of each report of a results page, read as the caller. */
+/**
+ * The session (invitation and test version) of each report of a results page, read as the caller. A report or session
+ * that cannot be read again fails the page: its row would say "not withdrawn" without knowing (W2-10).
+ */
 const placesOf = async (read: OrgReader, reportIds: readonly string[]) => {
   const reports = await read.rowsIn(ReportRef, 'reports', 'id', reportIds, {
     select: REPORT_REF_COLUMNS,
@@ -185,7 +204,8 @@ const placesOf = async (read: OrgReader, reportIds: readonly string[]) => {
     { select: SESSION_PLACE_COLUMNS },
   );
   const sessionOf = new Map(sessions.map((s) => [s.id, s]));
-  return new Map(reports.map((r) => [r.id, sessionOf.get(r.session_id)]));
+  const placeOf = new Map(reports.map((r) => [r.id, sessionOf.get(r.session_id)]));
+  return reportIds.map((id) => placeOf.get(id) ?? orgFail('unavailable'));
 };
 
 /**
@@ -240,37 +260,29 @@ export const loadResults = async (
     read,
     page.map((r) => r.report_id),
   );
-  const states = await neutralStates(
+  const rows = page.map((r, i) => {
+    const s = places[i] ?? orgFail('unavailable');
+    return {
+      row: r,
+      place: { invitationId: s.invitation_id, testVersionId: s.test_version_id },
+      card:
+        r.score === null || r.meets_cutoff === null
+          ? null
+          : { score: r.score, meetsCutoff: r.meets_cutoff },
+    };
+  });
+  const stateOf = await neutralStates(
     read,
-    page.flatMap((r) => {
-      const s = places.get(r.report_id);
-      return s === undefined
-        ? []
-        : [
-            {
-              invitationId: s.invitation_id,
-              testVersionId: s.test_version_id,
-              hasCard: r.score !== null,
-            },
-          ];
-    }),
+    rows.map(({ place, card }) => ({ ...place, hasCard: card !== null })),
   );
   return {
     cutoff: pinned.quality_cutoff,
-    rows: page.map((r) => {
-      const s = places.get(r.report_id);
-      const unscored = s === undefined ? PENDING : states.noCard(s.test_version_id);
-      return {
-        reportId: r.report_id,
-        label: r.candidate_label,
-        submittedAt: r.submitted_at,
-        withdrawnAt: s === undefined ? null : states.withdrawnAt(s.invitation_id),
-        quality:
-          r.score === null || r.meets_cutoff === null
-            ? unscored
-            : { state: 'ready', score: r.score, belowCutoff: !r.meets_cutoff },
-      };
-    }),
+    rows: rows.map(({ row, place, card }) => ({
+      reportId: row.report_id,
+      label: row.candidate_label,
+      submittedAt: row.submitted_at,
+      ...stateOf(place, card),
+    })),
     nextCursor,
   };
 };
@@ -303,7 +315,7 @@ const queueRows = async (
     const q = qualityOf.get(report.quality_card_id ?? '');
     return q?.session_id === report.session_id ? q : undefined;
   };
-  const states = await neutralStates(
+  const stateOf = await neutralStates(
     read,
     pairs.map((p) => ({
       invitationId: p.session.invitation_id,
@@ -321,11 +333,10 @@ const queueRows = async (
       reportId: report.id,
       label,
       submittedAt: session.submitted_at,
-      withdrawnAt: states.withdrawnAt(session.invitation_id),
-      quality:
-        q === undefined
-          ? states.noCard(session.test_version_id)
-          : { state: 'ready', score: q.score, belowCutoff: !q.meets_cutoff },
+      ...stateOf(
+        { invitationId: session.invitation_id, testVersionId: session.test_version_id },
+        q === undefined ? null : { score: q.score, meetsCutoff: q.meets_cutoff },
+      ),
     });
   }
   return rows;
