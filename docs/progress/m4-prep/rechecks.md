@@ -27,3 +27,6 @@ One list for M4 and M5. Pinned at `94e1f6e4`. **When M3b is reviewed:** for each
 | RC-19 | `workers/jobs/src/{quality,mirror,integrity}`: fixes of the M3b review | FIX round | bridge §3.2 and its drafts; A5-6 |
 | RC-20 | `AccommodationFlags` still three fields; the lobby record's shape | D4, D6 | A4-13 |
 | RC-21 | Which tests exist: names in bridge §10 | all | bridge §10 |
+| RC-22 | Which voice attempt counts: a question read again after an interrupted but complete answer serves attempt 2 (RE-SPEC-1, open), and pieces of attempt 1 are then refused (RE-SPEC-2, open) | FIX round, D7 | M5-12, A5-6; M5 T3 `voice-selection` |
+| RC-23 | New state `{ state: 'not_scored', reason: 'voice_answers' }` and `withdrawnAt` in `contracts-d1.ts`, results list and report | D5, Wave 2 | A5-3; M5 T4, M5 lead (contract) |
+| RC-24 | When `interrupted` is set, and pieces taken after a suspension (RE-SPEC-4, RE-SPEC-5, open) | FIX round | `assessable` in M4 S2; M5 T3 |

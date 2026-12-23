@@ -20,7 +20,7 @@ The session object issues media tickets, checks the client's text hashes, pauses
 - **Routes:** §7, plus the header `x-voice-part: follow_up` on the voice route (A4-7).
 
 ## Rulings that apply to you
-M4-7 (b), M4-8, M4-9, M4-12, M4-15, M4-16, M4-21, M4-26 to M4-30, M4-35 · **A4-1** (each `edits.ndjson` line carries that event's own salt; `leafKey` never leaves the object, not into a file, a log or a message) · A4-3, A4-4, A4-6, A4-7, A4-9, A4-13, A4-14, A4-20 (contacts list), A4-21 (size), A4-25 · B-7 (package v4 = `b2`), B-15 (one route list).
+M4-7 (b), M4-8, M4-9, M4-12, M4-15, M4-16, M4-21, M4-26 to M4-30, M4-35 · **A4-1** (each `edits.ndjson` line carries that event's own salt; `leafKey` never leaves the object, not into a file, a log or a message) · A4-3, A4-4, A4-6, A4-7, A4-9, A4-13, A4-14, A4-20 (contacts list), A4-21 (size), A4-25, A4-35 (item language) · B-7 (package v4 = `b2`), B-15 (one route list).
 
 ## Acceptance tests
 AT-M4-07 (labels: `session-replay.test.ts`), 08 (`replay.property.test.ts`), 13, 18, 23 (`lobby-warmup.test.ts`), 24, 27 (`session-suppression.test.ts`), 28 (`session-nudge.test.ts`), 30 (`session-probe.test.ts`), 33 (`session-capture-set.test.ts`), 38 (`session-package-v4.test.ts`).

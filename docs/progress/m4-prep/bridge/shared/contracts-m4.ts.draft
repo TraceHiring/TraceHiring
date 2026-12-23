@@ -2,6 +2,7 @@
 // bridge the file is M4's; the parts marked (shared) are read by M5 and change only with a word to it.
 import { z } from 'zod';
 import { checkPackageV4, PackageV3Fields } from './contracts-candidate.js';
+import { Language } from './contracts-m3b.js';
 
 const Uuid = z.uuid();
 const Sha256Hex = z.string().regex(/^[0-9a-f]{64}$/);
@@ -80,6 +81,7 @@ export const TestPackageV4 = PackageV3Fields.extend({
     .array(
       PackageV3Fields.shape.items.element.extend({
         kind: z.enum(['mcq', 'written', 'voice', 'typing']),
+        language: Language.optional(), // A4-35: absent = the language of the package
         followUps: z.array(FollowUpV4).min(3).max(10).optional(),
         typing: PackageTypingV4.optional(),
       }),
