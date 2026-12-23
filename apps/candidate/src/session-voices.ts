@@ -121,14 +121,14 @@ export const createSessionVoices = (
   return {
     open,
     async openAtLast(session) {
-      const { sessionId, sessionToken, bufferKey } = session;
+      const { sessionId } = session;
       const before = ends;
       const isWanted = () => ends === before && !wiped.has(sessionId);
       const voice = await open(session);
       if (voice !== null || !isWanted() || !(await codeIsThere(isWanted)) || !isWanted())
         return voice;
       // What it was told the first time still waits, or something newer does.
-      return open({ sessionId, sessionToken, bufferKey });
+      return open({ ...session, notBegun: [], known: undefined });
     },
     known(sessionId, attempts) {
       if (current?.sessionId === sessionId && current.opened !== undefined)
