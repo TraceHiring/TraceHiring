@@ -18,3 +18,17 @@ First reviews by fresh Opus reviewers, 2026-12-23. Security: PASS WITH FINDINGS 
 | W3-SEC-10 | Low. An accommodation without a camera was enforced by each screen, not by the gate | Fixed: `switchCameraOff` in the gate |
 | W3-SEC-11 | Low. The status page got the whole client | Fixed: four calls |
 
+Spec: PASS WITH FINDINGS (2 High, 5 Medium, 4 Low, 11 gaps for D6 and D7); 26 things were undone, 15 survived.
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| W3-SPEC-1 | **High.** After a reload on the receipt or on hold, the candidate's own link did nothing in that tab, so the status page and the withdrawal were out of reach there; the same on the waiting screen and on a status page without a way back | Fixed: these screens take the link again |
+| W3-SPEC-2 | **High.** A candidate who had agreed and then moved to a later time could not withdraw before the lobby opened | Fixed: the status page is offered while waiting, to whoever entered a code before |
+| W3-SPEC-3 | **Medium.** A new code did nothing on the status page itself | Fixed: the page starts again |
+| W3-SPEC-4 | **Medium.** The employer's contact was lost after a reload on the last screens | Fixed |
+| W3-SPEC-5 | **Medium.** Nobody told a returning candidate what came of the extra-time request | Fixed: a sentence before "Start test" (B-11) |
+| W3-SPEC-6 | **Medium.** The Hindi words for a withdrawal differed from the notice | Fixed: the notice's words |
+| W3-SPEC-7 | **Medium.** Fifteen undone behaviours that no test saw | Tests for each |
+| W3-SPEC-8 | Low (4). A button that offered a second withdrawal, full screen after a withdrawal, full screen asked for too late, the words of `running` | Fixed; the words are in the brief of D6 |
+| W3-SPEC-9 | Texts, English and Hindi | Fixed, but for the native review (F-M3b-6) |
+| W3-SPEC-10 | Gaps for D6: the splitter of the notice, the end of the link (E15), `notice_unavailable` (E25), Trace's address | Closed: guard, `LobbyContext.invitationEndsAt`, problem `notReady`, `TRACE_SUPPORT` in `config.ts` |
+| W3-SPEC-11 | Gaps for D7: whether a test stores full-screen exits (W0-25), a second store, the fake of the recordings, the language of the questions | Closed: no `nudgesShown` in a view means no reminder; guard; `voice/fake-voice.test-helpers.ts`; `language` in the view |

@@ -4,13 +4,18 @@
 // `blurOutsideOval` onto the visible canvas, which is also the canvas the JPEG is exported from, so no sharp pixel
 // outside the oval is in any uploaded buffer. Every track stops as soon as the shot is taken, on Retake-exit, on skip
 // and on unmount. Only the processed JPEG leaves the device. No face, gaze or emotion model runs here (rule 7).
-import type { CandidateSchedule, PhotoSkippedReason } from '@trace/shared/contracts/candidate';
+import type {
+  CandidateSchedule,
+  LobbyContext,
+  PhotoSkippedReason,
+} from '@trace/shared/contracts/candidate';
 import { useEffect, useRef, useState } from 'react';
 import type { ApiFailure, CandidateApi } from '../api';
 import { COPY } from '../copy';
 import type { PhotoChoice } from '../flow';
 import { useCopy, useProblemText } from '../i18n/language';
 import { lobbyCopy } from '../lobby/copy';
+import { ExtraTimeNote } from '../lobby/ExtraTimeNote';
 import type { ConsentProof } from '../media/consent';
 import type { Problem } from '../refusal';
 import { startWindowText } from '../schedule/time';
@@ -26,6 +31,8 @@ interface Props {
   lobbyToken: string;
   /** The camera opens with this only (M3b B-22). */
   consent: ConsentProof;
+  /** For what came of a request for extra time, told before the start. */
+  lobby: LobbyContext | null;
   /** M2: a drive invitation's start time (absent for D1 rows). */
   schedule?: CandidateSchedule | undefined;
   /** "Start test", the last button of the lobby. Null when the app moved on, else what to show here. */
@@ -57,7 +64,7 @@ const toJpeg = (canvas: HTMLCanvasElement): Promise<Blob | null> =>
     }
   });
 
-export function PhotoStep({ api, lobbyToken, consent, schedule, onStart, refuse }: Props) {
+export function PhotoStep({ api, lobbyToken, consent, lobby, schedule, onStart, refuse }: Props) {
   /** The photo is saved, or the candidate goes on without one: "Start test" is next, and the camera is off for good. */
   const [choice, setChoice] = useState<PhotoChoice | null>(null);
   const [phase, setPhase] = useState<Phase>('intro');
@@ -269,7 +276,8 @@ export function PhotoStep({ api, lobbyToken, consent, schedule, onStart, refuse 
             ? COPY.photo.shotTaken
             : '';
 
-  if (choice !== null) return <StartTest photo={choice} schedule={schedule} onStart={onStart} />;
+  if (choice !== null)
+    return <StartTest photo={choice} lobby={lobby} schedule={schedule} onStart={onStart} />;
   return (
     <section>
       <StepHeading>
@@ -365,9 +373,10 @@ export function PhotoStep({ api, lobbyToken, consent, schedule, onStart, refuse 
 /** The end of the step: the timer starts with this button, not with the photo. */
 function StartTest({
   photo,
+  lobby,
   schedule,
   onStart,
-}: { photo: PhotoChoice } & Pick<Props, 'schedule' | 'onStart'>) {
+}: { photo: PhotoChoice } & Pick<Props, 'lobby' | 'schedule' | 'onStart'>) {
   const t = useCopy(lobbyCopy);
   const problemText = useProblemText();
   const [busy, setBusy] = useState(false);
@@ -386,6 +395,7 @@ function StartTest({
       <ErrorSummary message={error} />
       <p className={ui.text}>{t('sha256' in photo ? 'start.photoSaved' : 'start.noPhoto')}</p>
       {startWindow === null ? null : <p className={ui.text}>{startWindow}</p>}
+      <ExtraTimeNote lobby={lobby} />
       <p className={ui.text}>{t('start.timer')}</p>
       <div className={ui.actions}>
         <button type="button" className={ui.button} onClick={() => void start()} disabled={busy}>

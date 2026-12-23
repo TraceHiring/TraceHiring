@@ -96,7 +96,7 @@ import {
   Notes,
   notesMirror,
   notesView,
-  nudgesShown,
+  nudgesView,
   scratchText,
 } from './session-notes.js';
 import { extrasView, extraTimeOf, scaledHeader, type Extras } from './session-extras.js';
@@ -1367,6 +1367,7 @@ export class SessionCore implements SessionApi {
       ...(finished(meta) ? { receipt: this.#receipt(meta) } : {}),
       ...extrasView(meta.extras, finished(meta)),
       ...notesView(this.#kv, finished(meta)),
+      language: pkg.language,
     };
   }
 
@@ -1404,7 +1405,8 @@ export class SessionCore implements SessionApi {
       answers: this.#viewAnswers(meta, this.#delivery(meta)),
       ...(finished(meta) ? { receipt: this.#receipt(meta) } : {}),
       ...extrasView(meta.extras, finished(meta)),
-      ...notesView(this.#kv, finished(meta)),
+      ...notesView(this.#kv, finished(meta), header.captureSignals),
+      ...(header.language === undefined ? {} : { language: header.language }),
     };
     // A package v2 has no voice section (TestPackageV2), so its rows fit the v2 view.
     return meta.pkgV === 3
@@ -1426,15 +1428,25 @@ export class SessionCore implements SessionApi {
       connectivity: this.#connectivityView(meta),
       heartbeatSeconds: 10 as const,
       ...extrasView(meta.extras, finished(meta)),
-      nudgesShown: nudgesShown(this.#kv),
     };
     if (meta.pkgV === undefined) {
       const pkg = this.#pkg();
-      return { ...base, pasteBlocked: pkg.pasteBlocked, title: pkg.title, sections: pkg.sections };
+      return {
+        ...base,
+        ...nudgesView(this.#kv),
+        pasteBlocked: pkg.pasteBlocked,
+        title: pkg.title,
+        sections: pkg.sections,
+      };
     }
     const header = readHeader(this.#kv);
     const clocks = sectionClocks(header, this.#times(meta), this.#clockNow(meta, now));
-    const view = { ...base, title: header.title, sections: viewSections(header, clocks) };
+    const view = {
+      ...base,
+      ...nudgesView(this.#kv, header.captureSignals),
+      title: header.title,
+      sections: viewSections(header, clocks),
+    };
     return meta.pkgV === 3 ? { v: 3, ...view } : ({ v: 2, ...view } as SuspendedSessionViewV2);
   }
 

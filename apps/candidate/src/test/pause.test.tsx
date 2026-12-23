@@ -202,6 +202,27 @@ describe('the pause', () => {
     expect(edge.creditedSeconds()).toBe(0);
   });
 
+  it('a reload is warned about from the outage to its end, and never while the line is up (M3A-REV-21)', async () => {
+    const asks = () => {
+      const event = new Event('beforeunload', { cancelable: true });
+      globalThis.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    await start();
+    await toWritten();
+    await tick(3 * SEC);
+    expect(asks()).toBe(false);
+    edge.net.up = false;
+    await type('offline words');
+    await tick(20 * SEC);
+    expect(asks()).toBe(true);
+    await untilAfterAck(125 * SEC); // paused
+    expect(asks()).toBe(true);
+    edge.net.up = true;
+    await tick(30 * SEC);
+    expect(asks()).toBe(false);
+  });
+
   it('while paused the clock stands and says nothing, for as long as it takes', async () => {
     await start({ durationMs: 12 * MIN });
     await tick(3 * SEC);

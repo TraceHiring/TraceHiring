@@ -38,8 +38,11 @@ export type Step =
   | { name: 'resolving'; restoring?: boolean }
   | { name: 'unavailable'; why: UnavailableWhy }
   | { name: 'otp'; title?: string; durationMinutes?: number }
-  /** M2: a drive invitation before the lobby opens, or after its start window without a start. */
-  | { name: 'schedule'; title?: string; durationMinutes?: number }
+  /**
+   * M2: a drive invitation before the lobby opens, or after its start window without a start. `loggedInBefore`: somebody entered a
+   * code for it, so there may be a consent to withdraw (the candidate moved to a later time, M3b B-11).
+   */
+  | { name: 'schedule'; title?: string; durationMinutes?: number; loggedInBefore?: boolean }
   /** M2: the self-reschedule (manage OTP, portal token, slots). The portal token lives in that screen only. */
   | { name: 'manage' }
   /** M2: the reschedule went through; the new invitation email carries the new link. */
@@ -75,9 +78,10 @@ export type Step =
   | { name: 'submitted'; receipt: Receipt; unsaved?: boolean }
   /**
    * The status page (B-29): its own code, then the facts. The portal token lives in that screen only. `withdraw`: the
-   * candidate came to withdraw. `back`: the screen it was opened from; null when the link led here.
+   * candidate came to withdraw. `back`: the screen it was opened from; null when the link led here. `visit`: a new one starts with
+   * a new code.
    */
-  | { name: 'status'; withdraw: boolean; back: Step | null }
+  | { name: 'status'; withdraw: boolean; back: Step | null; visit: number }
   /** The candidate withdrew (B-27). `pending`: recorded, and completed shortly. */
   | { name: 'withdrawn'; pending: boolean }
   /** `waitSeconds`: with `rate_limited`, how long "Try again" stays disabled (the edge's Retry-After). */
@@ -178,7 +182,11 @@ const afterSchedule = (res: InviteResolveRes, schedule: CandidateSchedule): Step
     case 'wait_lobby':
     case 'window_missed':
     case 'reschedule_offer':
-      return { name: 'schedule', ...intro(res) };
+      return {
+        name: 'schedule',
+        ...intro(res),
+        ...(res.state === 'otp_verified' ? { loggedInBefore: true } : {}),
+      };
     case 'closed':
       return { name: 'unavailable', why: 'closed' };
   }
@@ -198,7 +206,7 @@ const afterResolve = (res: InviteResolveRes): Step => {
     // start answers the test, the receipt with what is left to upload, or the hold screen.
     case 'submitted':
     case 'withdrawn':
-      return { name: 'status', withdraw: false, back: null };
+      return { name: 'status', withdraw: false, back: null, visit: 0 };
     // Whether a consent exists is not said here (W0-27), so these screens offer the status page and it words a refusal.
     case 'expired':
       return { name: 'unavailable', why: 'expired' };
@@ -244,7 +252,11 @@ export const offersStatus = ({ step, schedule }: Pick<FlowState, 'step' | 'sched
     case 'unavailable':
       return step.why === 'expired' || step.why === 'revoked' || step.why === 'closed';
     case 'schedule':
-      return schedule?.phase === 'window_missed' || schedule?.phase === 'reschedule_offer';
+      return (
+        step.loggedInBefore === true ||
+        schedule?.phase === 'window_missed' ||
+        schedule?.phase === 'reschedule_offer'
+      );
     default:
       return false;
   }
@@ -375,10 +387,13 @@ export const reducer = (state: FlowState, action: Action): FlowState => {
     case 'status': {
       const withdraw = action.withdraw ?? false;
       if (offersStatus(state))
-        return { ...state, step: { name: 'status', withdraw, back: state.step } };
+        return { ...state, step: { name: 'status', withdraw, back: state.step, visit: 0 } };
+      // The login of the status page is over: the same page again, with a new code.
+      if (state.step.name === 'status')
+        return { ...state, step: { ...state.step, withdraw, visit: state.step.visit + 1 } };
       // To withdraw with a code of its own, once this step's login or its test is over. There is no way back to it.
       if (!withdraw || withdrawalPath(state) === null) return state;
-      return outside({ name: 'status', withdraw, back: null }, support);
+      return outside({ name: 'status', withdraw, back: null, visit: 0 }, support);
     }
     case 'statusLeft':
       if (state.step.name !== 'status' || state.step.back === null) return state;

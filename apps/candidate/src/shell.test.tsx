@@ -425,6 +425,26 @@ describe('a withdrawal (B-27)', () => {
     expect(page).toMatchObject({ withdraw: true, onBack: null, linkToken: LINK_TOKEN });
   });
 
+  it('on the status page itself a login that ran out starts the page again (30 minutes)', async () => {
+    const c = await open('start', {
+      'POST /v1/invite/resolve': () => json(200, { state: 'submitted' }),
+      'POST /v1/portal/withdraw': () => json(401, { error: 'token_expired' }),
+    });
+    await at(c, 'the status page');
+    const first = page;
+    await act(async () =>
+      first?.onWithdrawal(() => first.api.portalWithdraw(PORTAL_TOKEN) as never),
+    );
+    await act(async () => page?.onWithdraw());
+    await waitFor(() => dialog, 'the dialog');
+    expect(await send()).toEqual({ kind: 'newCode' });
+    await act(async () => dialog?.onNewCode?.());
+    expect(page?.withdraw).toBe(true);
+    expect(c.querySelector('[role="dialog"]')).toBeNull();
+    // The old login's way to send is gone with it.
+    expect((await help(c)).withdraw).toBeNull();
+  });
+
   it('after the test goes through the status page, whose login brings the way to send it', async () => {
     const c = await lobby('start', COPY.rules.title, {
       'POST /v1/session/start': () =>

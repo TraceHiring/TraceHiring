@@ -190,6 +190,7 @@ describe('lobbyMint', () => {
     const out = await ctx.run('lobbyMint', { invitationId: inv.id, orgId: ORG, nonce: NONCE });
     expect(ctx.gateway.lobbyTokens).toEqual([out.lobbyToken]);
     expect(out.lobby).toEqual({
+      invitationEndsAt: new Date(inv.expiresAt).toISOString(), // E15
       uses: { voice: false, microphone: false },
       extraTimeAutoMaxPct: 25,
       accommodationsDeclared: false,

@@ -275,6 +275,7 @@ const isSupport = (v: unknown): boolean =>
 const isLobbyContext = (v: unknown): v is LobbyContext =>
   isExactly(v, {
     uses: (x) => isExactly(x, { voice: isBool, microphone: isBool }),
+    'invitationEndsAt?': isTime,
     extraTimeAutoMaxPct: intBetween(0, 25),
     accommodationsDeclared: isBool,
     extraTime: orNull(isExtraTime),
@@ -469,6 +470,7 @@ const isM3bView = (v: Obj): boolean => {
   return (
     optional('extraTimeSeconds', (x) => isInt(x)) &&
     optional('nudgesShown', intBetween(0, 3)) &&
+    optional('language', isLanguage) &&
     optional('accommodationFlags', isFlags) &&
     optional('support', isSupport) &&
     optional('scratch', (x) => typeof x === 'string' && x.length <= 10_000)

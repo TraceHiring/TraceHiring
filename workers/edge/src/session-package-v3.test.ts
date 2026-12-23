@@ -38,6 +38,7 @@ describe('package v3 sessions (B-15)', () => {
       ...VOICE_POSITIONS,
     ]);
     expect(view.voice).toEqual([]);
+    expect(view.language).toBe('en'); // for the `lang` of its questions (B-41)
     expect(SessionViewV3.parse(liveView(await h.core.attach(AUTH))).v).toBe(3);
   });
 

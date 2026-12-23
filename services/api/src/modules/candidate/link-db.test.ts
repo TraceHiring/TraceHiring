@@ -396,7 +396,7 @@ describe('the two service methods that end in the gateway get it bound to this e
     const { env, spy, routes } = await world();
     const input = { invitationId: INV, orgId: ORG, nonce: NONCE };
     const out = await dispatchCandidateMethod('lobbyMint', input, routes, log);
-    expect(out.lobby).toEqual(LOBBY_CONTEXT);
+    expect(out.lobby).toEqual({ ...LOBBY_CONTEXT, invitationEndsAt: expect.any(String) });
     expect(spy.calls).toEqual([{ fn: 'lobbyContext', args: [env, out.lobbyToken] }]);
   });
 

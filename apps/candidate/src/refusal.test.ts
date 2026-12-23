@@ -29,6 +29,7 @@ describe('a refused call of a lobby step', () => {
     expect(of('rate_limited', { retryAfterSeconds: 7 })).toEqual({
       problem: { why: 'wait', seconds: 7 },
     });
+    expect(of('notice_unavailable')).toEqual({ problem: { why: 'notReady' } }); // E25
     expect(of('bad_request')).toEqual({ problem: { why: 'generic' } });
   });
 

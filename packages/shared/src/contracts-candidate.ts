@@ -295,7 +295,10 @@ const VIEW_STATE_MESSAGE =
 /** M3b (§6), on every view. Optional until stream D1 sends them. */
 const M3bView = {
   extraTimeSeconds: Tally.optional(),
+  /** M3b W0-25: absent when this test does not store full-screen exits; then the page shows no reminder about them. */
   nudgesShown: z.int().min(0).max(3).optional(),
+  /** The language the questions are written in, for their `lang` (B-41, WCAG 3.1.2). Absent for a session from before M3b. */
+  language: Language.optional(),
   accommodationFlags: AccommodationFlags.optional(), // the candidate's own, so a reload keeps them (B-10)
   support: SupportContact.optional(), // W0-21: pinned at the start, for the help panel
   // Q49: the candidate's own notes. A reloaded page edits from this text; a suspended session's view leaves them out.

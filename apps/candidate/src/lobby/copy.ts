@@ -34,7 +34,7 @@ export const lobbyCopy = defineCopy({
   },
   'consent.changed': {
     en: 'The notice has changed in the meantime. Please read it again and agree to it.',
-    hi: 'इस बीच सूचना बदल गई है। कृपया इसे फिर पढ़ें और सहमति दें।',
+    hi: 'इस बीच सूचना बदल गई है। कृपया इसे फिर से पढ़ें और सहमति दें।',
     review: 'pending',
   },
   'start.title': { en: 'Ready to start', hi: 'शुरू करने के लिए तैयार', review: 'pending' },
@@ -61,12 +61,27 @@ export const lobbyCopy = defineCopy({
   },
   'extra.waiting': {
     en: 'The employer has not answered your request yet. Open your invitation link again later to see the answer.',
-    hi: 'नियोक्ता ने अभी आपके अनुरोध का उत्तर नहीं दिया है। उत्तर देखने के लिए बाद में अपना आमंत्रण लिंक फिर खोलें।',
+    hi: 'नियोक्ता ने अभी आपके अनुरोध का उत्तर नहीं दिया है। उत्तर देखने के लिए बाद में अपना आमंत्रण लिंक फिर से खोलें।',
     review: 'pending',
   },
   'extra.startNow': {
-    en: 'Start now with +{pct} % time',
-    hi: 'अभी +{pct} % समय के साथ शुरू करें',
+    en: 'Start now with {pct} % extra time',
+    hi: 'अभी {pct} % अतिरिक्त समय के साथ शुरू करें',
+    review: 'pending',
+  },
+  'extra.startNowWithout': {
+    en: 'Start now without extra time',
+    hi: 'अभी बिना अतिरिक्त समय के शुरू करें',
+    review: 'pending',
+  },
+  'extra.added': {
+    en: 'Your test has {pct} % extra time.',
+    hi: 'आपके टेस्ट में {pct} % अतिरिक्त समय जोड़ा गया है।',
+    review: 'pending',
+  },
+  'extra.none': {
+    en: 'No extra time is added to your test.',
+    hi: 'आपके टेस्ट में अतिरिक्त समय नहीं जोड़ा गया है।',
     review: 'pending',
   },
 });

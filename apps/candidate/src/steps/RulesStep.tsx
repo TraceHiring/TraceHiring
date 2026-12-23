@@ -12,13 +12,14 @@ import { useId, useState } from 'react';
 import { COPY } from '../copy';
 import { commonCopy } from '../i18n/common';
 import { useCopy, useProblemText } from '../i18n/language';
+import { ExtraTimeNote } from '../lobby/ExtraTimeNote';
 import type { Problem } from '../refusal';
 import { startWindowText } from '../schedule/time';
 import { ErrorSummary, StepHeading, ui } from '../ui';
 
 interface Props {
   declare: boolean;
-  /** What the last login said (B-43): the employer's automatic maximum. */
+  /** What the last login said (B-43): the employer's automatic maximum, and what came of a request. */
   lobby: LobbyContext | null;
   /** M2: a drive invitation's schedule (absent for D1 rows). */
   schedule?: CandidateSchedule | undefined;
@@ -27,7 +28,7 @@ interface Props {
   onStart(): Promise<Problem | null>;
 }
 
-export function RulesStep({ declare, schedule, onDeclare, onStart }: Props) {
+export function RulesStep({ declare, lobby, schedule, onDeclare, onStart }: Props) {
   const checkId = useId();
   const common = useCopy(commonCopy);
   const problemText = useProblemText();
@@ -57,6 +58,7 @@ export function RulesStep({ declare, schedule, onDeclare, onStart }: Props) {
       <StepHeading>{COPY.rules.title}</StepHeading>
       <p className={ui.text}>{COPY.rules.intro}</p>
       {startWindow === null ? null : <p className={ui.text}>{startWindow}</p>}
+      {declare ? null : <ExtraTimeNote lobby={lobby} />}
       <ErrorSummary message={error} />
       <ul className={ui.list}>
         {COPY.rules.items.map((rule) => (

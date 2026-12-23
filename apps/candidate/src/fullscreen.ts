@@ -9,6 +9,16 @@ export const onComputer = (): boolean => {
   }
 };
 
+export const leaveFullscreen = (): void => {
+  try {
+    if (document.fullscreenElement !== null && typeof document.exitFullscreen === 'function') {
+      void document.exitFullscreen().catch(() => undefined);
+    }
+  } catch {
+    // tolerated
+  }
+};
+
 export const askFullscreen = (): void => {
   try {
     const el = document.documentElement;

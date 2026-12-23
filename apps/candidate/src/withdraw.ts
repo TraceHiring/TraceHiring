@@ -11,7 +11,10 @@ export type WithdrawOutcome =
    * not be confirmed, asks to keep the page open, and asks again while it is open; a second request changes nothing.
    */
   | { kind: 'unconfirmed' }
-  /** The test runs, and it is withdrawn from on its own page. Nothing was withdrawn. */
+  /**
+   * The test runs, on this device or another, and is withdrawn from on its own page. Nothing was withdrawn. The candidate may be at
+   * "Start test" of that very test, so the words fit both.
+   */
   | { kind: 'running' }
   | { kind: 'wait'; seconds: number | undefined }
   /** This login is over, or the test ended meanwhile: the status page and its code lead on. */

@@ -17,7 +17,7 @@ interface Props {
   /** Resolve the link again (the phase may have moved on). */
   onCheckAgain(): void;
   onManage(): void;
-  /** After the start time: the status page, for a candidate who had agreed and wants to withdraw (B-29, L9). */
+  /** The status page, for a candidate who may have agreed before and wants to withdraw (B-27, B-29, L9). */
   onStatus: (() => void) | null;
   /** While the candidate waits for the lobby (M3b B-2). */
   onPractice(): void;
@@ -93,6 +93,7 @@ export function ScheduleStep({
           <PracticeButton onPractice={onPractice} />
           <ManageEntry onManage={onManage} />
         </div>
+        {onStatus === null ? null : <StatusButton onStatus={onStatus} />}
       </section>
     );
   }

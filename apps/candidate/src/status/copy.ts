@@ -5,13 +5,15 @@ import { defineCopy } from '../i18n/define';
 export const statusCopy = defineCopy({
   'status.entry': {
     en: 'Check your status or withdraw',
-    hi: 'अपनी स्थिति देखें या टेस्ट से हटें',
+    hi: 'अपनी स्थिति देखें या सहमति वापस लें',
     review: 'pending',
   },
+  /** After a withdrawal. */
+  'status.check': { en: 'Check your status', hi: 'अपनी स्थिति देखें', review: 'pending' },
   'status.title': { en: 'Your test status', hi: 'आपके टेस्ट की स्थिति', review: 'pending' },
   'status.over': {
     en: 'This test is over. Thank you.',
-    hi: 'यह टेस्ट पूरा हो चुका है। धन्यवाद।',
+    hi: 'यह टेस्ट समाप्त हो गया है। धन्यवाद।',
     review: 'pending',
   },
   'status.upload.sending': {
@@ -31,17 +33,17 @@ export const statusCopy = defineCopy({
   },
   'status.withdrawn.title': {
     en: 'You have withdrawn from this test',
-    hi: 'आप इस टेस्ट से हट गए हैं',
+    hi: 'आपने अपनी सहमति वापस ले ली है',
     review: 'pending',
   },
   'status.withdrawn.body': {
     en: 'Your withdrawal is recorded. The test has ended.',
-    hi: 'आपका हटना दर्ज कर लिया गया है। टेस्ट समाप्त हो गया है।',
+    hi: 'आपकी सहमति की वापसी दर्ज कर ली गई है। टेस्ट समाप्त हो गया है।',
     review: 'pending',
   },
   'status.withdrawn.pending': {
     en: 'Your withdrawal is recorded and will be completed shortly. The test has ended.',
-    hi: 'आपका हटना दर्ज कर लिया गया है और जल्द ही पूरा हो जाएगा। टेस्ट समाप्त हो गया है।',
+    hi: 'आपकी सहमति की वापसी दर्ज कर ली गई है और जल्द ही पूरी हो जाएगी। टेस्ट समाप्त हो गया है।',
     review: 'pending',
   },
 });

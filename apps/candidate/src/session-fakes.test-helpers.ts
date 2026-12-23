@@ -7,6 +7,7 @@ import { attachTimed, attachWaitMs } from './attach';
 import type { BufferStatus, OpenBuffer, Recover, Recovered, StreamTail } from './buffer/types';
 import { isEdit } from './buffer/seal';
 import type { SessionDeps } from './session-deps';
+import { fakeOpenVoice } from './voice/fake-voice.test-helpers';
 import type { VoiceUpload } from './voice/types';
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -188,23 +189,7 @@ export const fakeDeps = (device: FakeDevice = fakeDevice()): SessionDeps => ({
   deleteVoice: async (sessionId) => {
     device.log.push(`voice:delete:${sessionId}`);
   },
-  openVoice: async ({ sessionId, sessionToken }) => {
-    device.log.push(`voice:open:${sessionToken}`);
-    return {
-      sessionId,
-      upload: () => device.upload.now,
-      onUpload(listener) {
-        device.upload.listeners.add(listener);
-        return () => device.upload.listeners.delete(listener);
-      },
-      async wipe() {
-        device.log.push('voice:wipe');
-      },
-      close() {
-        device.log.push('voice:close');
-      },
-    };
-  },
+  openVoice: fakeOpenVoice(device),
 });
 
 /** The props of the test screen that a test of something else does not look at (M3b). */

@@ -159,7 +159,12 @@ describe('where a link leads (B-29, AT-M3b-37)', () => {
     // A started one keeps the lobby code: a resume, the tail grant and the settle grant depend on it.
     expect(resolved('started').step.name).toBe('otp');
     for (const state of ['submitted', 'withdrawn'])
-      expect(resolved(state).step).toEqual({ name: 'status', withdraw: false, back: null });
+      expect(resolved(state).step).toEqual({
+        name: 'status',
+        withdraw: false,
+        back: null,
+        visit: 0,
+      });
     expect(resolved('expired').step).toEqual({ name: 'unavailable', why: 'expired' });
     expect(resolved('revoked').step).toEqual({ name: 'unavailable', why: 'revoked' });
     expect(resolved('blocked_age').step).toEqual({ name: 'blocked' });
@@ -178,11 +183,16 @@ describe('where a link leads (B-29, AT-M3b-37)', () => {
       resolved('revoked'),
       run({ type: 'unavailable', why: 'closed' }),
       run(missed),
+      // Moved to a later time after the consent (B-11): "at any time" also means before the lobby opens.
+      run({
+        type: 'resolved',
+        res: { state: 'otp_verified', schedule: scheduled('wait_lobby') },
+      }),
     ];
     for (const state of offering) {
       expect(offersStatus(state)).toBe(true);
       const page = reducer(state, { type: 'status' });
-      expect(page.step).toEqual({ name: 'status', withdraw: false, back: state.step });
+      expect(page.step).toEqual({ name: 'status', withdraw: false, back: state.step, visit: 0 });
       expect(reducer(page, { type: 'statusLeft' }).step).toBe(state.step);
     }
     const not = [
@@ -198,6 +208,17 @@ describe('where a link leads (B-29, AT-M3b-37)', () => {
       expect(offersStatus(state)).toBe(false);
       expect(reducer(state, { type: 'status' })).toBe(state);
     }
+  });
+
+  it('a login that ran out starts the same page again, with the way back it had', () => {
+    const page = reducer(run(RECEIVED), { type: 'status' });
+    const again = reducer(page, { type: 'status', withdraw: true });
+    expect(again.step).toEqual({
+      name: 'status',
+      withdraw: true,
+      back: { name: 'submitted', receipt: RECEIPT },
+      visit: 1,
+    });
   });
 
   it('there is no way back from a status page that the link itself opened', () => {

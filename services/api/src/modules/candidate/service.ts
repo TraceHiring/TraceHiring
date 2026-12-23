@@ -452,6 +452,7 @@ export const createCandidateService = (deps: CandidateDeps) => {
         return {
           running: live || isStarted(current.status),
           token: { lobbyToken, expiresAt: isoSec(exp), next: await nextStep(s, current) },
+          invitationEndsAt: new Date(current.expiresAt).toISOString(),
         };
       });
       // M3b B-43, W1-5: read by the gateway under the token just minted (trace_api sees neither the policy nor the settings).
@@ -462,7 +463,9 @@ export const createCandidateService = (deps: CandidateDeps) => {
         if (minted.running) return undefined;
         throw err;
       });
-      return { ...minted.token, ...(lobby === undefined ? {} : { lobby }) };
+      if (lobby === undefined) return minted.token;
+      // E15: the waiting screen says when the link ends before the employer has to answer.
+      return { ...minted.token, lobby: { ...lobby, invitationEndsAt: minted.invitationEndsAt } };
     },
 
     /**

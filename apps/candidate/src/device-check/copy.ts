@@ -5,7 +5,7 @@ export const deviceCheckCopy = defineCopy({
   'device.title': { en: 'Check your device', hi: 'अपना डिवाइस जाँचें', review: 'pending' },
   'device.intro': {
     en: 'You can continue in every case.',
-    hi: 'आप हर हाल में आगे बढ़ सकते हैं।',
+    hi: 'जाँच में जो भी निकले, आप आगे बढ़ सकते हैं।',
     review: 'pending',
   },
 });

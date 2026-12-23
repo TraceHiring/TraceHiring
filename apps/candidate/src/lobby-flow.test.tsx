@@ -5,7 +5,7 @@
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
-import type { Boot } from './boot';
+import { linkHashOf, type Boot } from './boot';
 import { COPY } from './copy';
 import { deviceCheckCopy } from './device-check/copy';
 import {
@@ -33,6 +33,7 @@ import {
   RECEIPT,
   SESSION_ID,
   SESSION_TOKEN,
+  SUPPORT,
   viewAt,
   viewV3At,
 } from './fixtures.test-helpers';
@@ -59,12 +60,16 @@ const TAKEN = { ...PENDING, status: 'auto_approved', grantedPct: 25 } as const;
 const inAnHour = () => new Date(Date.now() + 3_600_000).toISOString();
 
 vi.mock('./help/HelpPanel', () => ({
-  default: ({ withdraw }: HelpPanelProps) =>
-    withdraw?.from === 'here' ? (
-      <button type="button" onClick={withdraw.open}>
-        open the dialog
-      </button>
-    ) : null,
+  default: ({ withdraw, support }: HelpPanelProps) => (
+    <>
+      <p>contact: {support?.email}</p>
+      {withdraw?.from === 'here' ? (
+        <button type="button" onClick={withdraw.open}>
+          open the dialog
+        </button>
+      ) : null}
+    </>
+  ),
 }));
 vi.mock('./help/WithdrawDialog', () => ({
   default: ({ send }: WithdrawDialogProps) => (
@@ -129,6 +134,13 @@ const withdrawHere = async (c: HTMLElement) => {
   await click(await waitForButton(c, 'open the dialog'));
   await click(await waitForButton(c, 'send'));
 };
+/** Somebody opens a link in this very tab. */
+const arrive = (token: string) =>
+  act(async () => {
+    history.replaceState(null, '', '/i');
+    location.hash = token;
+    window.dispatchEvent(new Event('hashchange'));
+  });
 const bodiesOf = (path: string) => net.calls.filter((k) => k.path === path).map((k) => k.body);
 const WITHDRAWN = statusCopy['status.withdrawn.title'].en;
 
@@ -199,6 +211,64 @@ describe('extra time that waits for the employer (B-11)', () => {
     await at(c, EXTRA);
     await click(await takeButton(c));
     await at(c, COPY.photo.title);
+  });
+
+  it('names this employer’s own amount, none in its own words, and offers a drive another time', async () => {
+    const waiting = (extraTimeAutoMaxPct: number) => ({
+      next: 'photo',
+      lobby: lobbyContext({
+        accommodationsDeclared: true,
+        extraTime: PENDING,
+        flags: NO_FLAGS,
+        extraTimeAutoMaxPct,
+      }),
+    });
+    let c = await open({}, waiting(10));
+    await logIn(c);
+    await at(c, EXTRA);
+    expect(buttonByText(c, 'Start now with 10 % extra time')).toBeDefined();
+    expect(buttonByText(c, COPY.manage.entry)).toBeUndefined();
+    await app?.unmount();
+    c = await open(
+      { 'POST /v1/invite/resolve': () => json(200, driveResolve(scheduled('lobby_open'))) },
+      waiting(0),
+    );
+    await logIn(c);
+    await at(c, EXTRA);
+    expect(buttonByText(c, lobbyCopy['extra.startNowWithout'].en)).toBeDefined();
+    await click(await waitForButton(c, COPY.manage.entry));
+    await at(c, COPY.manage.title);
+  });
+
+  it('the answer is told before the test starts (B-11)', async () => {
+    for (const [status, grantedPct, text] of [
+      ['approved', 50, 'Your test has 50 % extra time.'],
+      ['denied', 25, 'Your test has 25 % extra time.'],
+      ['expired', 0, lobbyCopy['extra.none'].en],
+    ] as const) {
+      const extraTime = { ...PENDING, status, grantedPct };
+      const lobby = lobbyContext({ accommodationsDeclared: true, extraTime, flags: NO_FLAGS });
+      const c = await open({}, { next: 'photo', lobby });
+      await logIn(c);
+      await at(c, COPY.photo.title);
+      await click(await waitForButton(c, COPY.photo.skip));
+      await at(c, lobbyCopy['start.title'].en);
+      expect(c.textContent).toContain(text);
+      await app?.unmount();
+    }
+  });
+
+  it('the same link opened on the waiting screen asks again: the answer may be there', async () => {
+    const lobby = lobbyContext({
+      accommodationsDeclared: true,
+      extraTime: PENDING,
+      flags: NO_FLAGS,
+    });
+    const c = await open({}, { next: 'photo', lobby });
+    await logIn(c);
+    await at(c, EXTRA);
+    await arrive(LINK_TOKEN);
+    await at(c, COPY.otp.title);
   });
 
   it('is shown again after a reload; an employer who answers at the same moment sends to the link', async () => {
@@ -308,9 +378,117 @@ describe('the answer to the start picks the screen (B-29)', () => {
     expect(voiceLog()).toEqual([]);
   });
 
+  it('410 closed: the time for this test is over, with the way to the status page', async () => {
+    const c = await resume({ error: 'closed' }, 410);
+    await waitFor(() => c.textContent?.includes(COPY.unavailable.closed), 'it says so');
+    expect(buttonByText(c, statusCopy['status.entry'].en)).toBeDefined();
+  });
+
+  it('a tail grant whose session was withdrawn meanwhile: the withdrawn screen', async () => {
+    const c = await open(
+      {
+        'POST /v1/session/start': () =>
+          json(200, {
+            state: 'suspended_awaiting_reschedule',
+            sessionId: SESSION_ID,
+            tail: { sessionToken: SESSION_TOKEN, expiresAt: inAnHour() },
+          }),
+        'POST /v1/session/attach': () => json(409, { error: 'withdrawn' }),
+      },
+      { next: 'start' },
+    );
+    await logIn(c);
+    await startAgain(c);
+    await at(c, WITHDRAWN);
+  });
+
   it('409: a request for extra time stands that this page knows nothing of, so the link again', async () => {
     const c = await resume({ error: 'conflict' }, 409);
     await waitFor(() => c.textContent?.includes(COPY.error.step), 'the link again');
+  });
+});
+
+describe('a reload on the last screens', () => {
+  const reload = async (view: object) => {
+    const linkHash = await linkHashOf(LINK_TOKEN);
+    const stored = { sessionToken: SESSION_TOKEN, streamId: 'x', view: viewV3At(Date.now()) };
+    saveSession({ ...stored, linkHash });
+    return open(
+      { 'POST /v1/session/attach': () => json(200, { view }) },
+      {},
+      { ...BOOT, linkToken: null },
+    );
+  };
+  const receipt = () => ({ ...viewV3At(Date.now(), { receipt: RECEIPT }), support: SUPPORT });
+  const onHold = () => ({ ...JSON.parse(JSON.stringify(suspendedViewV3())), support: SUPPORT });
+  const suspendedViewV3 = () => ({
+    ...viewV3At(Date.now()),
+    state: 'suspended_awaiting_reschedule',
+    ...{ streamId: undefined, items: undefined, answers: undefined, voice: undefined },
+  });
+
+  it.each([
+    ['the receipt', receipt, COPY.submitted.title],
+    ['on hold', onHold, COPY.suspended.title],
+  ])(
+    '%s: recordings go on being sent, the employer can be asked, and the link leads to the status page',
+    async (_name, view, title) => {
+      const c = await reload(view());
+      await at(c, title);
+      await waitFor(() => device.log.includes(`voice:open:${SESSION_TOKEN}`), 'the recordings');
+      await click(await waitForButton(c, commonCopy['common.help'].en));
+      await waitFor(() => c.textContent?.includes(`contact: ${SUPPORT.email}`), 'the contact');
+      // The page forgot its link; the candidate opens it again in this very tab (B-27).
+      expect(buttonByText(c, statusCopy['status.entry'].en)).toBeUndefined();
+      await arrive(LINK_TOKEN);
+      await waitForButton(c, statusCopy['status.entry'].en);
+      expect(h1Text(c)).toBe(title);
+    },
+  );
+});
+
+describe('full screen (§3.3, RT-14)', () => {
+  const asked = vi.fn(async () => undefined);
+  const left = vi.fn(async () => undefined);
+  const screenOf = (pointer: string, element: Element | null = null) => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === `(pointer: ${pointer})`,
+    }));
+    Object.assign(document.documentElement, { requestFullscreen: asked });
+    Object.assign(document, { exitFullscreen: left });
+    Object.defineProperty(document, 'fullscreenElement', { value: element, configurable: true });
+  };
+  beforeEach(() => {
+    asked.mockClear();
+    left.mockClear();
+  });
+  afterEach(() => screenOf('none'));
+
+  it.each([
+    ['fine', 1],
+    ['coarse', 0],
+  ])('is asked for by "Start test" with a %s pointer: %i time', async (pointer, times) => {
+    screenOf(pointer);
+    const c = await open(
+      { 'POST /v1/session/start': () => json(503, { error: 'unavailable' }) },
+      { next: 'start' },
+    );
+    await logIn(c);
+    await startAgain(c);
+    expect(asked).toHaveBeenCalledTimes(times);
+  });
+
+  it('is left when the candidate has withdrawn', async () => {
+    screenOf('fine', document.body);
+    const c = await open(
+      { 'POST /v1/lobby/withdraw': () => json(200, { state: 'withdrawn', pending: true }) },
+      { next: 'deviceCheck' },
+    );
+    await logIn(c);
+    await at(c, deviceCheckCopy['device.title'].en);
+    await withdrawHere(c);
+    await at(c, WITHDRAWN);
+    expect(left).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -323,7 +501,7 @@ describe('the candidate withdrew on another page (W0-14)', () => {
     await logIn(c);
     await declare(c);
     await at(c, WITHDRAWN);
-    expect(buttonByText(c, statusCopy['status.entry'].en)).toBeDefined();
+    expect(buttonByText(c, statusCopy['status.check'].en)).toBeDefined();
   });
 
   it('asking for a code says so too, on the code screen and for a new time (W0-14)', async () => {
@@ -331,7 +509,7 @@ describe('the candidate withdrew on another page (W0-14)', () => {
     let c = await open(withdrawn, {});
     await click(await waitForButton(c, COPY.otp.send));
     await at(c, WITHDRAWN);
-    expect(buttonByText(c, statusCopy['status.entry'].en)).toBeDefined();
+    expect(buttonByText(c, statusCopy['status.check'].en)).toBeDefined();
     await app?.unmount();
     c = await open(
       {
@@ -375,7 +553,7 @@ describe('the candidate withdrew on another page (W0-14)', () => {
     await at(c, WITHDRAWN);
     expect(sessionStorage.getItem(SESSION_KEY)).toBeNull();
     // This page has no link in its memory, and the status page needs one.
-    expect(buttonByText(c, statusCopy['status.entry'].en)).toBeUndefined();
+    expect(buttonByText(c, statusCopy['status.check'].en)).toBeUndefined();
   });
 
   it('a running test that hears of it ends, and both stores of this device go', async () => {

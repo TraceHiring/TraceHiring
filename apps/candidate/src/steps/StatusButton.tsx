@@ -4,12 +4,19 @@ import { useCopy } from '../i18n/language';
 import { statusCopy } from '../status/copy';
 import { ui } from '../ui';
 
-export function StatusButton({ onStatus }: { onStatus(): void }) {
+/** `withdrawn`: there is nothing left to withdraw. */
+export function StatusButton({
+  onStatus,
+  withdrawn = false,
+}: {
+  onStatus(): void;
+  withdrawn?: boolean;
+}) {
   const t = useCopy(statusCopy);
   return (
     <div className={ui.actions}>
       <button type="button" className={ui.secondary} onClick={onStatus}>
-        {t('status.entry')}
+        {t(withdrawn ? 'status.check' : 'status.entry')}
       </button>
     </div>
   );

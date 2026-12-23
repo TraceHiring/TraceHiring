@@ -6,7 +6,7 @@ import type { Action } from './flow';
 
 /** A problem the step shows; the candidate can try again there. `useProblemText` has the words. */
 export type Problem =
-  | { why: 'network' | 'generic' | 'changed' | 'outsideWindow' }
+  | { why: 'network' | 'generic' | 'changed' | 'outsideWindow' | 'notReady' }
   | { why: 'wait'; seconds?: number | undefined };
 
 export type Refusal = { go: Action } | { problem: Problem };
@@ -34,6 +34,9 @@ export const refusalOf = (f: ApiFailure): Refusal => {
       return { go: { type: 'error', why: 'step' } };
     case 'conflict':
       return { problem: { why: 'changed' } };
+    // The employer has not completed its details (E25).
+    case 'notice_unavailable':
+      return { problem: { why: 'notReady' } };
     case 'outside_start_window':
       return { problem: { why: 'outsideWindow' } };
     default:

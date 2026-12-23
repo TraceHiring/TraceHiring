@@ -11,7 +11,8 @@ the guard tests (lead); `test`, `voice`, `practice`, `device-check`, `buffer` (D
 - `RulesStep { declare, lobby, schedule, onDeclare(body), onStart() }`. `declare`: rules, accommodations, extra time, one `onDeclare`. With `no_camera` and
   nothing to wait for, the same press starts the test (the app does it), so the button then says "Start test" and asks for nothing else.
   Not `declare`: rules and "Start test". Both calls answer `Problem | null`.
-- `ExtraTimeStep { extraTime, automaticPct, schedule, onStartNow(), onManage }`. `PhotoStep { …, schedule, onStart(photo), refuse }`: the timer starts with
+- `ExtraTimeStep { extraTime, automaticPct, endsAt, schedule, onStartNow(), onManage }`: when `endsAt` comes before `decisionDueAt`, say that the link ends before
+  the employer has to answer (E15). `lobby/ExtraTimeNote.tsx` tells the answer before the start; keep it on both start screens. `PhotoStep { …, schedule, onStart(photo), refuse }`: the timer starts with
   its last button, never with the photo.
 - `StatusPage { api, linkToken, withdraw, onBack, onBlocked, onWithdrawal(send), onWithdraw(), onSupport }`: its own code form with purpose `status`; the portal
   token lives inside this component. After the login `onWithdrawal(() => api.portalWithdraw(token))` when `withdrawal` is null, else
@@ -19,11 +20,17 @@ the guard tests (lead); `test`, `voice`, `practice`, `device-check`, `buffer` (D
 - `HelpPanel { where, support, withdraw, onClose }`: `withdraw` is null (not offered), `{ from: 'here', open }` or `{ from: 'link' }` (the page has no link: say
   "open your invitation link again to withdraw"). The header has the button and takes the focus back.
 - `WithdrawDialog { send(), onClose, onNewCode }`: words for every `WithdrawOutcome` of `withdraw.ts`. `unconfirmed`: "We could not confirm it yet. Keep this
-  page open, we are asking again"; never "kept", never "it did not work". `running`: "Your test is open on another page. Withdraw
-  there". `send` is called by the click on "Withdraw", and again only by the tries that this click started; they end when the dialog closes or
+  page open, we are asking again"; never "kept", never "it did not work". `running` also comes to a
+  candidate who stands at "Start test" of the running test, so: "Your test has started. Open the test and withdraw there: Help, at the top". `send` is called by the click on "Withdraw", and again only by the tries that this click started; they end when the dialog closes or
   goes. Tests: mounting, unmounting, Escape, Cancel, a hidden page and a second click send nothing more. After `done` the app has left the step.
 - `SubmittedStep { receipt, unsaved, upload, onStatus }`, `WithdrawnStep`, `SuspendedStep`, `UnavailableStep`, `ScheduleStep`, `BlockedStep`: `onStatus` and `onPractice` as they
   stand. `ConsentStep` reads the notice in the page's language, sends `language: notice.language`, and reads it again after 409.
+
+## Built for you
+- `splitNotice` of `@trace/shared/notice-v2` cuts the server's text into the cards; the guard allows it. `Problem` `notReady` is E25. `TRACE_SUPPORT` in `config.ts` is
+  Trace's address or null.
+- The Hindi word for withdrawing is the notice's: सहमति वापस लेना. Use no other.
+- A literal `href="https://…"` fails the hygiene guard; build the address from the digits.
 
 ## Build, a commit each
 1. **Age** (§4.1, F-M3b-11): two equal buttons; a "No" is confirmed once with the question and nothing else; nothing sent or logged before. The
@@ -41,7 +48,7 @@ the guard tests (lead); `test`, `voice`, `practice`, `device-check`, `buffer` (D
 6. **Withdraw** (B-27): Cancel has the focus; a checkbox; "Withdraw" stays off without it; the focus stays inside; Escape is Cancel. No other way to
    trigger `send`.
 7. **Status page** (B-29, §4.5): the facts of `PortalStatusRes`, media included; W2-6, W2-7, W2-15 and the table in the pre-flight. A refusal without a
-   consent is worded kindly and says nothing about why.
+   consent is worded kindly and says nothing about why. The page is mounted anew for a new code (`key`), so keep no login outside it.
 8. **Receipt** (B-28): time in IST, reference, state of the voice upload, "Check your status with the same link".
 9. Schedule and reschedule in both languages.
 

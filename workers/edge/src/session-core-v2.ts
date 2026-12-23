@@ -59,6 +59,8 @@ export interface V2Header {
   testVersionId: string;
   rulesetVersionId: string;
   title: string;
+  /** The questions' language; absent in a session stored before M3b (B-41). */
+  language?: PackageV2['language'];
   durationSeconds: number;
   signalCatalogVersion: string;
   /** The signal kinds the package captures (R2-12, R5-59 c): the DO acks but never stores any other kind. */
@@ -140,6 +142,7 @@ export const headerOf = (pkg: PackageV2): V2Header => {
     testVersionId: pkg.testVersionId,
     rulesetVersionId: pkg.rulesetVersionId,
     title: pkg.title,
+    language: pkg.language,
     durationSeconds: pkg.durationSeconds,
     signalCatalogVersion: pkg.signalCatalogVersion,
     captureSignals: [...pkg.captureSignals],

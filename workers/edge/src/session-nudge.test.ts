@@ -61,7 +61,8 @@ describe('nudges (B-26)', () => {
       expect(ack).toMatchObject({ ackSeq: 2 });
       expect(ack.refusedSeqs).toBeUndefined();
       expect(storedKinds(h)).toEqual([]);
-      expect(liveView(await h.core.attach(AUTH)).nudgesShown).toBe(0);
+      // Without a number the page shows no reminder at all: it cannot know the package (W3-SPEC-11).
+      expect(liveView(await h.core.attach(AUTH)).nudgesShown).toBeUndefined();
       await h.core.submit(AUTH, {
         streamId: liveView(await h.core.attach(AUTH)).streamId,
         finalSeq: 0,

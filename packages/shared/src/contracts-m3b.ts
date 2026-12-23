@@ -128,6 +128,8 @@ export type SupportContact = z.infer<typeof SupportContact>;
 export const LobbyContext = z.strictObject({
   /** Which probes the device check runs (B-6): a voice section exists; the test uses the microphone at all. */
   uses: z.strictObject({ voice: z.boolean(), microphone: z.boolean() }),
+  /** When the link stops working (E15): a decision on extra time may come later. Absent in an older answer. */
+  invitationEndsAt: Time.optional(),
   extraTimeAutoMaxPct: z.int().min(0).max(25),
   accommodationsDeclared: z.boolean(),
   extraTime: ExtraTimeState.nullable(),

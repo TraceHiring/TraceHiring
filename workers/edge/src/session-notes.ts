@@ -52,10 +52,16 @@ export const nudgesShown = (kv: SessionKv): number => marksOf(kv).nudges.length;
 export const notesView = (
   kv: SessionKv,
   finished: boolean,
-): { nudgesShown: number; scratch?: string } => {
+  captured?: readonly string[],
+): { nudgesShown?: number; scratch?: string } => {
   const scratch = finished ? null : scratchText(kv);
-  return { nudgesShown: nudgesShown(kv), ...(scratch === null ? {} : { scratch }) };
+  return { ...nudgesView(kv, captured), ...(scratch === null ? {} : { scratch }) };
 };
+/** The reminders so far, or nothing where the test stores no full-screen exits (W0-25). `captured` absent: a D1 test. */
+export const nudgesView = (kv: SessionKv, captured?: readonly string[]) =>
+  captured === undefined || captured.includes('fullscreen_exit')
+    ? { nudgesShown: nudgesShown(kv) }
+    : {};
 /** `diary[]` and `nudges[]` of a last message, at the object's times. */
 export const notesMirror = (kv: SessionKv) => {
   const { diary, nudges } = marksOf(kv);

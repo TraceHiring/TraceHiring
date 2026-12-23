@@ -12,6 +12,8 @@ interface Props {
   extraTime: ExtraTimeState;
   /** What the employer gives without being asked, 0 to 25. */
   automaticPct: number;
+  /** When the link stops working (E15): before the decision is due, the request alone is no help. */
+  endsAt: string | undefined;
   schedule?: CandidateSchedule | undefined;
   /** Null when the app moved on, else what to show here. */
   onStartNow(): Promise<Problem | null>;
@@ -38,7 +40,9 @@ export function ExtraTimeStep({ automaticPct, onStartNow, onManage }: Props) {
       <p className={ui.text}>{t('extra.waiting')}</p>
       <div className={ui.actions}>
         <button type="button" className={ui.button} onClick={() => void startNow()} disabled={busy}>
-          {t('extra.startNow', { pct: automaticPct })}
+          {automaticPct > 0
+            ? t('extra.startNow', { pct: automaticPct })
+            : t('extra.startNowWithout')}
         </button>
         {onManage === null ? null : <ManageEntry onManage={onManage} disabled={busy} />}
       </div>

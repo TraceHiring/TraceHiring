@@ -49,7 +49,7 @@ import {
   type StepName,
   type UnavailableWhy,
 } from './flow';
-import { askFullscreen } from './fullscreen';
+import { askFullscreen, leaveFullscreen } from './fullscreen';
 import { cameraAllowed, deviceUses } from './media/accommodations';
 import { refusalOf, type Problem } from './refusal';
 import { log } from './log';
@@ -321,6 +321,7 @@ function Flow({
   const toWithdrawn = useCallback(
     (pending: boolean) => {
       mediaEnds();
+      leaveFullscreen();
       void wipeWithdrawn();
       clearSession();
       dispatch({ type: 'withdrawn', pending });
@@ -358,6 +359,9 @@ function Flow({
   const enter = useCallback(
     async (sessionToken: string, attached: Attached | null) => {
       if (api === null || buffers === null || voices === null) return;
+      // Whatever screen comes next: after a reload only this answer knows whom to ask for help (W0-21).
+      const contact = attached?.answer.view.support;
+      if (contact !== undefined) dispatch({ type: 'support', support: contact });
       /** A v3 session's recordings that are still here go on being sent, in the test and after it (B-20, B-21). */
       const sendVoice = (id: string) =>
         void voices.open({
@@ -416,6 +420,8 @@ function Flow({
         return toReceipt(out.receipt, lost);
       }
       if (out.kind === 'suspended') {
+        if (out.view.support !== undefined)
+          dispatch({ type: 'support', support: out.view.support });
         if ('v' in out.view && out.view.v === 3) sendVoice(out.view.sessionId);
         return toSuspended(lost);
       }
@@ -511,6 +517,8 @@ function Flow({
   const declare = useCallback(
     async (body: AccommodationsReq): Promise<Problem | null> => {
       if (api === null || lobbyToken === null) return { why: 'generic' };
+      // Without a photo step this press starts the test: full screen is asked for while it still counts as one.
+      if (body.kinds.includes('no_camera')) askFullscreen();
       const from = stepNow.current;
       const res = await api.accommodations(lobbyToken, body);
       if (leftFor(from)) return null;
@@ -679,11 +687,16 @@ function Flow({
   useEffect(() => {
     onNeedsLink(
       step.name === 'unavailable' ||
-        (step.name === 'error' && (step.why === 'invalid' || step.why === 'step')),
+        (step.name === 'error' && (step.why === 'invalid' || step.why === 'step')) ||
+        // M3b: these screens send the candidate to the link too: to see an answer, to go back to the test from a status page
+        // that has no way back, and after a reload, which forgot the link, to the status page and a withdrawal.
+        step.name === 'extraTime' ||
+        (step.name === 'status' && step.back === null) ||
+        ((step.name === 'submitted' || step.name === 'suspended') && boot.linkToken === null),
     );
     const onDamaged = onDamagedIn(step);
     if (onDamaged !== null) onDamagedNow(onDamaged);
-  }, [onNeedsLink, onDamagedNow, step]);
+  }, [boot.linkToken, onNeedsLink, onDamagedNow, step]);
 
   /** Help and the withdrawal belong to the step they were opened on: the next step starts without them. */
   const where: StepName | 'practice' = state.practice ? 'practice' : step.name;
@@ -766,6 +779,7 @@ function Flow({
         ) : (
           <Suspense fallback={<Loading />}>
             <StatusPage
+              key={step.visit}
               api={api}
               linkToken={boot.linkToken}
               withdraw={step.withdraw}
@@ -907,6 +921,7 @@ function Flow({
           <ExtraTimeStep
             extraTime={step.extraTime}
             automaticPct={lobby?.extraTimeAutoMaxPct ?? 0}
+            endsAt={lobby?.invitationEndsAt}
             schedule={schedule}
             onStartNow={takeAutomatic}
             onManage={schedule === undefined || schedule.phase === 'closed' ? null : toManage}
@@ -920,6 +935,7 @@ function Flow({
               api={api}
               lobbyToken={lobbyToken}
               consent={consent}
+              lobby={lobby}
               schedule={schedule}
               onStart={startTest}
               refuse={refuse}

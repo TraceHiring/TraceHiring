@@ -29,7 +29,7 @@ export const COPY = {
       'We could not find a test for this link. Check that you opened the full link from your invitation.',
     expired: 'This link has expired. Contact the person who invited you for a new one.',
     revoked:
-      'This invitation has been withdrawn. Contact the person who invited you if you think this is a mistake.',
+      'This invitation is no longer valid. Contact the person who invited you if you think this is a mistake.',
     submitted: 'This test has already been submitted. Thank you.',
     closed: 'The time for this test has ended.',
     config: 'The test service is not available right now. Please try again later.',

@@ -30,6 +30,7 @@ import { attachTimed, RECOVER_AGAIN_MS } from '../attach';
 import { retryAfterMs } from '../buffer/retry-after';
 import type { Attached, Recover, StreamTail } from '../buffer/types';
 import { COPY } from '../copy';
+import { leaveFullscreen } from '../fullscreen';
 import { useLeaveWarning } from '../leave-guard';
 import { log } from '../log';
 import type { ConsentProof } from '../media/consent';
@@ -156,16 +157,6 @@ const tailOf = (stream: Outbox): StreamTail => ({
     return stream.tail().events;
   },
 });
-
-const leaveFullscreen = () => {
-  try {
-    if (document.fullscreenElement !== null && typeof document.exitFullscreen === 'function') {
-      void document.exitFullscreen().catch(() => undefined);
-    }
-  } catch {
-    // tolerated
-  }
-};
 
 const startPosition = (view: AnyView): number => {
   const layout = layoutOf(view);

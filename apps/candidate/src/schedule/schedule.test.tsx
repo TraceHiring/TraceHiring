@@ -87,7 +87,7 @@ describe('step machine: state first, then the schedule phase (R5-64 b)', () => {
       durationMinutes: 30,
     });
     expect(resolved({ ...driveResolve(scheduled('lobby_open')), state: 'submitted' }).step).toEqual(
-      { name: 'status', withdraw: false, back: null }, // M3b B-29
+      { name: 'status', withdraw: false, back: null, visit: 0 }, // M3b B-29
     );
     const blocked = resolved({
       ...driveResolve(scheduled('reschedule_offer')),

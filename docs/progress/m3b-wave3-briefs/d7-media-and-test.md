@@ -30,6 +30,11 @@ tests (lead), everything of D6. Dependencies stay as they are.
 - `DeviceCheck { uses, consent, netcheck(), onDone(summary) }`. `Practice { load(), onLeave }`: `load` gives the static file unchecked, or null. Practice gets no proof and
   may not reach `media/permissions.ts`, so the shared voice component takes its recorder as a prop.
 - `api.item(token, position, afterSeq, true)` is the retake; `api.voiceChunk` sends one piece; `voice[]` is in every ack and v3 view.
+- `view.nudgesShown` is absent when the test stores no full-screen exits: then no reminder at all (W0-25). `view.language` is the language of the questions: put it on
+  the prompt and the options as `lang` (absent: leave it out).
+- `voice/store.ts` is the second file that may use IndexedDB, under the rules of `buffer/store.ts`: it sees sealed records and never names an event, an answer or a key.
+- `voice/fake-voice.test-helpers.ts` is yours: a new member of `SessionVoice` goes in there too, and the app's tests go on working.
+- The guard against analytics knows the word "amplitude": say "level" in `onset.ts`.
 - `id={QUESTION_ID}` on the question's heading is where the skip link goes. `useLeaveWarning` is wired in `Test.tsx`; keep it.
 
 ## Build, a commit each

@@ -78,6 +78,8 @@ const CONSENT = './media/consent.ts';
 
 /** The one module that may touch IndexedDB (M3a A-12, W2-2). */
 const BUFFER_STORE = './buffer/store.ts';
+/** Its twin for the recordings (M3b B-21, §11), under the same rules. */
+const VOICE_STORE = './voice/store.ts';
 
 /** Device access names: allowed only in MEDIA_GATE. */
 const CAMERA_ACCESS =
@@ -126,10 +128,11 @@ const unreadableImports = (text: string): string[] =>
 
 /**
  * Packages the app may import: React, the logger, the candidate contracts (types only), the policies (plain constants
- * without zod, so their numbers have one source: connectivity, M3a W2-3; voice and device, M3b §6) and the token stylesheet.
+ * without zod, so their numbers have one source: connectivity, M3a W2-3; voice and device, M3b §6), the notice's own
+ * splitter (no zod either; B-3) and the token stylesheet.
  */
 const ALLOWED_PACKAGE =
-  /^(?:react|react-dom|react-dom\/client|react\/jsx-runtime|@trace\/shared\/log|@trace\/shared\/contracts\/candidate|@trace\/shared\/connectivity-policy|@trace\/shared\/(?:voice|device)-policy|@trace\/ui\/tokens\.css)$/;
+  /^(?:react|react-dom|react-dom\/client|react\/jsx-runtime|@trace\/shared\/log|@trace\/shared\/contracts\/candidate|@trace\/shared\/connectivity-policy|@trace\/shared\/(?:voice|device)-policy|@trace\/shared\/notice-v2|@trace\/ui\/tokens\.css)$/;
 
 /** A relative specifier from `file` (like './photo/x.ts') that stays inside src/. */
 const insideSrc = (file: string, spec: string): boolean => {
@@ -333,8 +336,9 @@ describe('candidate sources', () => {
   it('never write an image or an answer to local storage or the cache API; IndexedDB only in the sealed buffer store', () => {
     expect(where(/localStorage|caches\s*\./)).toEqual([]);
     expect(all[BUFFER_STORE]).toBeDefined();
-    expect(where(/indexedDB|\bIDB[A-Z]/)).toEqual([BUFFER_STORE]);
-    expect(all[BUFFER_STORE]).not.toMatch(/ClientEvent|answer|bufferKey|CryptoKey/i);
+    expect(where(/indexedDB|\bIDB[A-Z]/).filter((f) => f !== VOICE_STORE)).toEqual([BUFFER_STORE]);
+    for (const store of [BUFFER_STORE, VOICE_STORE])
+      expect(all[store] ?? '', store).not.toMatch(/ClientEvent|answer|bufferKey|CryptoKey/i);
     expect(all['./test/media.ts']).toBeDefined();
     expect(all['./test/media.ts']).not.toMatch(/sessionStorage/);
   });
@@ -384,7 +388,8 @@ describe('candidate sources', () => {
   it('import @trace/shared only as the logger, the candidate contracts and the policies, and no zod', () => {
     const imported = sources.flatMap(([, text]) => specifiers(text));
     const shared = imported.filter((s) => s === '@trace/shared' || s.startsWith('@trace/shared/'));
-    expect([...new Set(shared)].sort()).toEqual([
+    const splitter = '@trace/shared/notice-v2'; // comes with the cards of the notice (stream D6)
+    expect([...new Set(shared)].filter((s) => s !== splitter).sort()).toEqual([
       '@trace/shared/connectivity-policy',
       '@trace/shared/contracts/candidate',
       '@trace/shared/device-policy',

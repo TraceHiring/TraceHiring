@@ -17,7 +17,7 @@ export function WithdrawnStep({
     <section>
       <StepHeading>{t('status.withdrawn.title')}</StepHeading>
       <p className={ui.text}>{t(pending ? 'status.withdrawn.pending' : 'status.withdrawn.body')}</p>
-      {onStatus === null ? null : <StatusButton onStatus={onStatus} />}
+      {onStatus === null ? null : <StatusButton onStatus={onStatus} withdrawn />}
     </section>
   );
 }
