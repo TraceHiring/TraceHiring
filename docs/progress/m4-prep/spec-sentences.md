@@ -1,6 +1,6 @@
 # M4: sentences of the spec that the rulings replace
 
-For the M4 BUILD lead: **apply this list to the spec in your first commit** (`docs(specs): m4 rulings of the prep`), then delete nothing here. All rulings: supervisor, 2026-12-23. Base: M4 spec `7a15102`. Each quoted text occurs exactly once in that file (checked by script). Founder answers of 2026-12-23: see the head of `departures.md`; the rows of §15 without an answer of their own keep their defaults.
+For the M4 BUILD lead: **apply this list to the spec in your first commit** (`docs(specs): m4 rulings of the prep`), then delete nothing here. All rulings: supervisor, 2026-12-23, but the rows with A5-37, which wait for their yes. Base: M4 spec `7a15102`. Each quoted text occurs exactly once in that file (checked by script). Founder answers of 2026-12-23: see the head of `departures.md`; the rows of §15 without an answer of their own keep their defaults.
 
 ## 1. Replace
 | # | Where | The spec says | Write instead | Ruling |
