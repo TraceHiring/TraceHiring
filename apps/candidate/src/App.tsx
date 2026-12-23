@@ -58,7 +58,8 @@ import { ScheduleStep } from './schedule/ScheduleStep';
 import { createSessionBuffers } from './session-buffers';
 import { createSessionVoices } from './session-voices';
 import { commonCopy } from './i18n/common';
-import { LanguageProvider, useCopy } from './i18n/language';
+import { useCopy } from './i18n/language';
+import { LanguageProvider } from './i18n/LanguageProvider';
 import { Shell } from './Shell';
 import { SESSION_DEPS, type SessionDeps } from './session-deps';
 import {
@@ -144,6 +145,7 @@ type SendWithdrawal = () => Promise<ApiResult<WithdrawRes>>;
 const NOTHING: VoiceUpload = { kind: 'none' };
 const NOTHING_TO_SEND = () => NOTHING;
 const NEVER = () => () => undefined;
+const NO_PRACTICE = async () => null;
 
 interface AppProps {
   boot?: Boot;
@@ -898,7 +900,10 @@ function Flow({
     >
       {state.practice ? (
         <Suspense fallback={<Loading />}>
-          <Practice onLeave={() => dispatch({ type: 'practice', open: false })} />
+          <Practice
+            load={api === null ? NO_PRACTICE : api.practiceTest}
+            onLeave={() => dispatch({ type: 'practice', open: false })}
+          />
         </Suspense>
       ) : (
         body

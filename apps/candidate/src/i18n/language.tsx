@@ -1,40 +1,21 @@
-// The language of the page (specs/m3b-candidate-experience.md B-5): one choice for every screen, in memory and in the tab's
-// storage, so a reload keeps it. It is on <html>, which is what the Hindi font and a screen reader's voice go by. The
-// questions of a test stay in the test's own language.
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-} from 'react';
+// The language of the page for the screens (specs/m3b-candidate-experience.md B-5): the choice, and an area's texts in it. The
+// provider is a file of its own (LanguageProvider.tsx), because it reads the tab's storage and the practice test may reach
+// no such code (SEC-13). The questions of a test stay in the test's own language.
+import { createContext, useCallback, useContext, useMemo } from 'react';
 import type { Problem } from '../refusal';
-import { loadLanguage, saveLanguage } from '../session-store';
 import { commonCopy } from './common';
 import { say, type CopyArea, type Language, type ValuesFor } from './define';
 
-interface LanguageChoice {
+export interface LanguageChoice {
   language: Language;
   choose(language: Language): void;
 }
-const Choice = createContext<LanguageChoice>({ language: 'en', choose: () => undefined });
+export const LanguageContext = createContext<LanguageChoice>({
+  language: 'en',
+  choose: () => undefined,
+});
 
-export function LanguageProvider({ children }: { children: ReactNode }) {
-  const [language, setLanguage] = useState(loadLanguage);
-  useEffect(() => {
-    document.documentElement.lang = language;
-  }, [language]);
-  const choose = useCallback((next: Language) => {
-    saveLanguage(next);
-    setLanguage(next);
-  }, []);
-  const choice = useMemo(() => ({ language, choose }), [language, choose]);
-  return <Choice value={choice}>{children}</Choice>;
-}
-
-export const useLanguage = (): LanguageChoice => useContext(Choice);
+export const useLanguage = (): LanguageChoice => useContext(LanguageContext);
 
 /** The texts of one area in the page's language: `const t = useCopy(lobbyCopy); t('age.title')`. */
 export type Copy<A extends CopyArea> = <K extends keyof A & string>(

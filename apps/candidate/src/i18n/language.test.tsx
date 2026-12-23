@@ -8,7 +8,8 @@ import { buttonByText, click, mount, type Mounted } from '../dom.test-helpers';
 import { LANGUAGE_KEY, clearSession, loadLanguage } from '../session-store';
 import { ErrorSummary } from '../ui';
 import { defineCopy } from './define';
-import { LanguageProvider, useCopy, useDurations, useLanguage } from './language';
+import { useCopy, useDurations, useLanguage } from './language';
+import { LanguageProvider } from './LanguageProvider';
 
 const area = defineCopy({
   'x.plain': { en: 'Plain', hi: 'सादा', review: 'pending' },

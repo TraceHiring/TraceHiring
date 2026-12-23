@@ -5,8 +5,9 @@
 //   (1) `getUserMedia`, `mediaDevices`, `navigator.permissions` and the device listing appear only in
 //       src/media/permissions.ts (M3b B-22: the one gate), and only App.tsx makes a consent proof for it;
 //   (2) its camera call asks for `audio: false`, its microphone call for `video: false`, and `audio: true` appears
-//       nowhere; the microphone has no caller yet (streams D7);
-//   no screen capture, recorder, ImageCapture or HTML Media Capture (`capture=`) anywhere;
+//       nowhere; the microphone is opened by the voice recorder only;
+//   no screen capture, ImageCapture or HTML Media Capture (`capture=`) anywhere; a recorder and an audio graph only in the
+//       modules that M3b B-22 names; what practice and the device check can reach (SEC-13); who may send a withdrawal (B-27);
 //   no error reporter, Sentry or analytics; `fetch(` only in src/api.ts;
 //   imports: React, local files under src/, the logger, the token stylesheet, and the candidate contracts as a
 //   top-level `import type` only (a runtime import would pull zod into the bundle, spec D3).
@@ -82,11 +83,16 @@ const BUFFER_STORE = './buffer/store.ts';
 const CAMERA_ACCESS = /getUserMedia|mediaDevices|enumerateDevices|navigator\s*\.\s*permissions/;
 
 /**
- * Media capture that is banned everywhere (rule 8): screen capture, recording, ImageCapture, and
- * HTML Media Capture (`capture=` / `capture:` on an input or prop, which opens the camera or recorder).
+ * Media capture that is banned everywhere (rule 8): screen capture, ImageCapture, and HTML Media Capture (`capture=` /
+ * `capture:` on an input or prop, which opens the camera or recorder).
  */
-const MEDIA_CAPTURE =
-  /getDisplayMedia|MediaRecorder|ImageCapture|\bcapture\s*[=:]|['"]capture['"]\s*[,:]/i;
+const MEDIA_CAPTURE = /getDisplayMedia|ImageCapture|\bcapture\s*[=:]|['"]capture['"]\s*[,:]/i;
+
+/** B-22, module by module: recording, and working with decoded sound. Each name stands in these files and in no other. */
+const RECORDER = /MediaRecorder/;
+const RECORDER_MODULE = './voice/recorder.ts';
+const AUDIO_GRAPH = /AudioContext/;
+const AUDIO_GRAPH_MODULES = ['./voice/onset.ts', './voice/playback.ts'];
 
 /** Asking for the microphone. */
 const AUDIO_TRUE = /\baudio\s*:\s*(?:true|!0|1\b)/;
@@ -141,6 +147,36 @@ const TEST_IMPORT = /\.test(?:-helpers)?(?:\.[cm]?[jt]sx?)?$/;
 const where = (pattern: RegExp): string[] =>
   sources.filter(([, text]) => pattern.test(text)).map(([file]) => file);
 
+/** The file a relative specifier names, or null (a package, a stylesheet). */
+const fileOf = (from: string, spec: string): string | null => {
+  if (!/^\.\.?\//.test(spec)) return null;
+  const parts = from.split('/').slice(0, -1);
+  for (const part of spec.split('/')) {
+    if (part === '..') parts.pop();
+    else if (part !== '.') parts.push(part);
+  }
+  const base = parts.join('/');
+  return [base, `${base}.ts`, `${base}.tsx`].find((f) => f in texts) ?? null;
+};
+const texts = Object.fromEntries(sources);
+/** What runs when a file loads or calls: `import type` and `export type` are gone in the build. */
+const runtimeImports = (text: string): string[] =>
+  specifiers(text.replace(/(?:^|\n)\s*(?:import|export)\s+type\s[^;]*;/g, '\n'));
+/** Every file that a folder's files reach, through any number of imports, dynamic ones included. */
+const reachable = (folder: string): string[] => {
+  const seen = new Set<string>();
+  const queue = Object.keys(texts).filter((f) => f.startsWith(folder));
+  for (let file = queue.pop(); file !== undefined; file = queue.pop()) {
+    if (seen.has(file)) continue;
+    seen.add(file);
+    for (const spec of runtimeImports(texts[file] ?? '')) {
+      const next = fileOf(file, spec);
+      if (next !== null) queue.push(next);
+    }
+  }
+  return [...seen].sort();
+};
+
 describe('candidate sources', () => {
   it('are found (the guards cannot pass on an empty glob)', () => {
     const files = sources.map(([file]) => file);
@@ -184,11 +220,50 @@ describe('candidate sources', () => {
     expect(asked[0]).toMatch(/\bvideo\s*:\s*\{[\s\S]*\baudio\s*:\s*false\b/);
     expect(asked[1]).toMatch(/\baudio\s*:\s*\{[\s\S]*\bvideo\s*:\s*false\b/);
     expect(where(AUDIO_TRUE)).toEqual([]);
-    expect(where(/openMicrophone/)).toEqual([MEDIA_GATE]); // no caller before the voice screens (D7)
   });
 
-  it('never capture the screen, record, or use HTML Media Capture (rule 8)', () => {
+  it('(2) open the microphone only for a recording, and the camera only for the photo and the device check (B-22)', () => {
+    expect(where(/openMicrophone/).filter((f) => f !== RECORDER_MODULE)).toEqual([MEDIA_GATE]);
+    const camera = where(/openCamera/).filter((f) => !f.startsWith('./device-check/'));
+    expect(camera.sort()).toEqual([MEDIA_GATE, './photo/PhotoStep.tsx', './photo/camera.ts']);
+  });
+
+  it('record only in voice/recorder.ts, and decode or play sound only in voice/onset.ts and voice/playback.ts (B-22)', () => {
+    expect(where(RECORDER).filter((f) => f !== RECORDER_MODULE)).toEqual([]);
+    expect(where(AUDIO_GRAPH).filter((f) => !AUDIO_GRAPH_MODULES.includes(f))).toEqual([]);
+  });
+
+  it('never capture the screen or use HTML Media Capture (rule 8)', () => {
     expect(where(MEDIA_CAPTURE)).toEqual([]);
+  });
+
+  // SEC-13, B-2, Q36, Q51: not by a rule for authors but by what can be reached at all, through any number of files.
+  it('practice reaches no api, no store, no uploader and no device; the device check reaches the device only', () => {
+    const sends =
+      /^\.\/(?:api|session-\w+)\.ts$|^\.\/buffer\/|^\.\/voice\/(?:store|uploader|session-voice)\.ts$/;
+    const practice = reachable('./practice/');
+    const check = reachable('./device-check/');
+    expect(practice).toContain('./ui.tsx'); // the walk follows imports
+    expect(check).toContain('./ui.tsx');
+    expect(practice.filter((f) => sends.test(f) || f === MEDIA_GATE)).toEqual([]);
+    expect(check.filter((f) => sends.test(f))).toEqual([]);
+    // Nor does either write anything down.
+    const stores = /sessionStorage|localStorage|indexedDB|document\s*\.\s*cookie/;
+    expect(where(stores).filter((f) => practice.includes(f) || check.includes(f))).toEqual([]);
+  });
+
+  // B-27: a closed tab, a crash or a lost connection never withdraws. One screen can send the request, and no code that
+  // hears of the page going away is anywhere near it.
+  it('send a withdrawal only from App.tsx and the status page, and never where the page’s end is heard', () => {
+    expect(where(/\.(?:lobby|session)Withdraw\b/)).toEqual(['./App.tsx']);
+    expect(where(/\.portalWithdraw\b/).filter((f) => f !== './status/StatusPage.tsx')).toEqual([]);
+    const leaving = where(/pagehide|beforeunload|['"]unload['"]|visibilitychange|['"]freeze['"]/);
+    expect(leaving).toEqual(expect.arrayContaining(['./leave-guard.ts', './session-store.ts']));
+    expect(leaving.filter((f) => /withdraw(?!n)/i.test(texts[f] ?? ''))).toEqual([]);
+  });
+
+  it('write Hindi only in the files that the catalog lists, so its checks see every word', () => {
+    expect(where(/[\u0900-\u097F]/).filter((f) => !(f in AREAS))).toEqual([]);
   });
 
   it('have no error reporter, Sentry or analytics (spec §9.2, build-notes Q17)', () => {
@@ -338,7 +413,6 @@ describe('guard patterns (negative controls)', () => {
   it('flag media capture', () => {
     for (const bad of [
       'await navigator.mediaDevices.getDisplayMedia()',
-      'new MediaRecorder(stream)',
       'new ImageCapture(track)',
       '<input type="file" accept="video/*" capture="user">',
       '<input capture = environment>',
@@ -348,6 +422,30 @@ describe('guard patterns (negative controls)', () => {
       "document.addEventListener('paste', h, { capture: true })",
     ])
       expect(MEDIA_CAPTURE.test(bad), bad).toBe(true);
+  });
+
+  it('flag a recorder and an audio graph', () => {
+    expect(RECORDER.test('new MediaRecorder(stream)')).toBe(true);
+    for (const bad of ['new AudioContext()', 'new OfflineAudioContext(1, 1, 48000)'])
+      expect(AUDIO_GRAPH.test(bad), bad).toBe(true);
+  });
+
+  it('follow the imports that run, and only those', () => {
+    const code = [
+      "import type { A } from './types';",
+      "import type {\n  B,\n  C,\n} from '../api';",
+      "import { type D, e } from './real';",
+      "export type { F } from './gone';",
+      "const g = () => import('./lazy');",
+      "import './style.css';",
+    ].join('\n');
+    expect(runtimeImports(code)).toEqual(['./real', './lazy', './style.css']);
+    expect(fileOf('./practice/Practice.tsx', '../ui')).toBe('./ui.tsx');
+    expect(fileOf('./App.tsx', './buffer/store')).toBe('./buffer/store.ts');
+    expect(fileOf('./App.tsx', 'react')).toBeNull();
+    expect(reachable('./test/')).toEqual(
+      expect.arrayContaining(['./api.ts', './session-store.ts']),
+    );
   });
 
   it('flag audio: true', () => {

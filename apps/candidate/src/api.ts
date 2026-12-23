@@ -827,12 +827,18 @@ export interface M3bApi {
   sessionWithdraw(sessionToken: string): Promise<ApiResult<WithdrawRes>>;
   portalWithdraw(portalToken: string): Promise<ApiResult<WithdrawRes>>;
   portalStatus(portalToken: string): Promise<ApiResult<PortalStatusRes>>;
+  /**
+   * The practice test's questions (B-2): a static file of this app's own origin, not of the edge, so nothing is told to anybody.
+   * Null when it cannot be read; `practice/` checks what is in it.
+   */
+  practiceTest(): Promise<unknown>;
   /** With the session token, or a settle or tail grant. */
   voiceChunk(sessionToken: string, piece: VoiceChunk): Promise<ApiResult<VoiceChunkRes>>;
 }
 /** Everything the app can ask the edge. */
 export type TraceApi = CandidateApi & PortalApi & M3bApi;
 
+const PRACTICE_FILE = '/practice/practice-v1.json';
 const NETCHECK_BYTES = 65_536;
 const CONFIRM: WithdrawReq = { confirm: 'withdraw' };
 
@@ -1069,6 +1075,18 @@ export const createApi = (origin: string): TraceApi => {
     portalWithdraw: (bearer) => withdraw('/v1/portal/withdraw', bearer),
     portalStatus: (bearer) =>
       send({ method: 'GET', path: '/v1/portal/status', bearer }, isPortalStatusRes),
+    practiceTest: async () => {
+      try {
+        const res = await globalThis.fetch(PRACTICE_FILE, {
+          credentials: 'omit',
+          redirect: 'error',
+          referrerPolicy: 'no-referrer',
+        });
+        return res.ok ? ((await res.json()) as unknown) : null;
+      } catch {
+        return null;
+      }
+    },
     voiceChunk: async (bearer, { position, attempt, chunk, mime, sha256, body }) => {
       const fits =
         isInt(position, 1, 999) &&

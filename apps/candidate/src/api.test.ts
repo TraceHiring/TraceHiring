@@ -960,6 +960,20 @@ describe('M3b: the lobby, withdrawal, status and voice routes (§7.1)', () => {
     expect(await api.netcheck(LOBBY_TOKEN)).toMatchObject({ ok: false, code: 'network' });
   });
 
+  it('the practice questions come from the app’s own origin, without a token; nothing else is asked for', async () => {
+    answer = always(json(200, { v: 1 }));
+    expect(await api.practiceTest()).toEqual({ v: 1 });
+    expect(calls.map((c) => c.url)).toEqual(['/practice/practice-v1.json']);
+    expect(calls[0]?.init).toMatchObject({ credentials: 'omit' });
+    expect(headersOf(calls[0])).toEqual({});
+    answer = always(new Response('<html>', { status: 200 }));
+    expect(await api.practiceTest()).toBeNull();
+    answer = always(json(404, {}));
+    expect(await api.practiceTest()).toBeNull();
+    answer = () => Promise.reject(new TypeError('offline'));
+    expect(await api.practiceTest()).toBeNull();
+  });
+
   it('a v3 view has the rules of a v2 one', () => {
     expect([isV2(viewAt(NOW)), isV2(viewV2At(NOW)), isV2(viewV3At(NOW))]).toEqual([
       false,
