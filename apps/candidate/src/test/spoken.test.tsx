@@ -18,7 +18,7 @@ import {
 } from '../fixtures.test-helpers';
 import { dropConsent } from '../media/consent';
 import { createSessionBuffers } from '../session-buffers';
-import { fakeDevice } from '../session-fakes.test-helpers';
+import { fakeDevice, fakeRecover } from '../session-fakes.test-helpers';
 import { fakeMicrophone, type FakeMicrophone } from '../voice/fake-recorder.test-helpers';
 import { voiceCopy } from '../voice/copy';
 import { HANDS_OVER_MS } from '../voice/fake-voice.test-helpers';
@@ -181,6 +181,152 @@ describe('the edge’s clock and the page’s', () => {
     await screen.tick(2 * SEC);
     expect(micIsOff()).toBe(true);
     expect(screen.events('answer.voice')).toMatchObject([{ endedBy: 'deadline' }]);
+  });
+});
+
+// Only the edge ends a recording for the time (SPEC-B-1): the page asks it first, and the answer runs on meanwhile.
+describe('the time is over on this page while an answer is recorded', () => {
+  /** The device's clock is set right, or wrong: no time has passed, and the edge's clock does not change. */
+  const setClock = (ms: number) => {
+    screen.aheadMs -= ms;
+    vi.setSystemTime(Date.now() + ms);
+  };
+  const goesOn = async () => {
+    expect(micIsOff()).toBe(false);
+    expect(says(test('test.timeUp'))).toBe(false);
+    expect(screen.calls).not.toContain('attach');
+    expect(screen.calls).not.toContain('submit');
+    await screen.tick(3 * SEC);
+    await screen.press(say('voice.stop'));
+    await screen.tick(3 * SEC);
+    expect(screen.events('answer.voice')).toMatchObject([{ endedBy: 'stop' }]);
+  };
+
+  it('the clock of the device jumps by an hour: the recording goes on', async () => {
+    await recording();
+    setClock(3_600 * SEC);
+    await screen.tick(5 * SEC);
+    await goesOn();
+  });
+
+  it('it jumps beyond the end of the section: the recording goes on, and nothing attaches', async () => {
+    const deadlineAt = new Date(Date.now() + 600 * SEC).toISOString();
+    const later = mcqSection({ position: 2, state: 'not_entered' });
+    await recording({ sections: [voiceSection({ position: 1, deadlineAt }), later] });
+    setClock(28 * 60 * SEC);
+    await screen.tick(5 * SEC);
+    await goesOn();
+  });
+
+  // SPEC-B-2, SPEC-B-3. Nothing here waits for an answer of the edge: the line is gone right after the jump.
+  it('it jumps beyond the end of the section while an answer travels: nothing closes, and the clock of the recording is right', async () => {
+    const deadlineAt = new Date(Date.now() + 600 * SEC).toISOString();
+    const later = mcqSection({ position: 2, state: 'not_entered' });
+    await recording({ sections: [voiceSection({ position: 1, deadlineAt }), later] });
+    setClock(28 * 60 * SEC);
+    screen.up = false;
+    await screen.tick(3 * SEC);
+    expect(clock()).toBe('Recording, 0:08 of 1:30');
+    expect(says(test('test.sectionClosed'))).toBe(false);
+    screen.up = true;
+    await screen.tick(3 * SEC);
+    await goesOn();
+  });
+
+  it.each([3_600, -3_600])(
+    'it jumps by %i s while the candidate prepares: nothing starts by itself',
+    async (by) => {
+      await screen.open(only());
+      await screen.tick(4 * SEC);
+      expect(clock()).toBe('Get ready: 0:26');
+      setClock(by * SEC);
+      screen.up = false;
+      await screen.tick(3 * SEC);
+      expect(clock()).toBe('Get ready: 0:23');
+      expect(mic.getUserMedia).not.toHaveBeenCalled();
+    },
+  );
+
+  it('a recording that starts right after a jump has its whole time', async () => {
+    await screen.open(only({ durationMs: 1_800 * SEC }));
+    await screen.tick(4 * SEC);
+    setClock((1_800 - 12) * SEC);
+    screen.up = false;
+    await screen.press(say('voice.prep.ready'));
+    await screen.tick(1 * SEC);
+    expect(clock()).toBe('Recording, 0:01 of 1:30');
+  });
+
+  it.each(['test', 'section'] as const)(
+    'the %s is over and nobody confirms it: the recording ends with the edge’s answer',
+    async (whose) => {
+      const deadlineAt = new Date(Date.now() + 20 * SEC).toISOString();
+      const later = mcqSection({ position: 2, state: 'not_entered' });
+      const sections = [voiceSection({ position: 1, deadlineAt }), later];
+      await recording(whose === 'test' ? { durationMs: 20 * SEC } : { sections });
+      screen.next = viewV3At(Date.now(), {
+        streamId: STREAM_ID_2,
+        sections: [voiceSection({ position: 1, state: 'closed' }), { ...later, state: 'open' }],
+        voice: [attempt('recorded')],
+      });
+      screen.up = false;
+      await screen.tick(18 * SEC);
+      expect(micIsOff()).toBe(false);
+      screen.up = true;
+      await screen.tick(8 * SEC);
+      expect(micIsOff()).toBe(true);
+      expect(screen.events('answer.voice')).toMatchObject([{ endedBy: 'deadline' }]);
+      expect(screen.calls).toContain(whose === 'test' ? 'submit' : 'attach');
+    },
+  );
+
+  // SPEC-N-1: as at the end of the test, nothing can be changed any more; only what is being said goes on.
+  describe('the time of a section is over, and the edge’s answer takes a while', () => {
+    const later = mcqSection({ position: 2, state: 'not_entered' });
+    const inSeconds = (s: number) => new Date(Date.now() + s * SEC).toISOString();
+    const locked = () =>
+      screen.c.querySelector<HTMLFieldSetElement>('fieldset:has(input[type="radio"])')?.disabled;
+
+    it('the answers are locked at 00:00, and open again if the edge says that time is left', async () => {
+      const first = mcqSection({ position: 1, deadlineAt: inSeconds(20) });
+      await screen.open(viewV3At(Date.now(), { sections: [first, voiceSection({ position: 2 })] }));
+      await screen.tick(15 * SEC);
+      screen.slowMs = 4 * SEC;
+      await screen.tick(4_900);
+      expect(locked()).toBe(false);
+      await screen.tick(200);
+      expect(locked()).toBe(true);
+      screen.aheadMs = -30 * SEC; // this page's clock was early
+      await screen.tick(12 * SEC);
+      expect(locked()).toBe(false);
+      expect(screen.calls).not.toContain('attach');
+    });
+
+    it('a recording goes on meanwhile', async () => {
+      await recording({
+        sections: [voiceSection({ position: 1, deadlineAt: inSeconds(20) }), later],
+      });
+      await screen.tick(10 * SEC);
+      screen.slowMs = 4 * SEC;
+      await screen.tick(5_100);
+      expect(says(test('test.sectionClosed'))).toBe(true);
+      expect(micIsOff()).toBe(false);
+    });
+  });
+
+  it('and at the latest half a minute later, before the edge would refuse it as too long', async () => {
+    await recording({ durationMs: 20 * SEC });
+    screen.up = false;
+    await screen.tick(44 * SEC);
+    expect(micIsOff()).toBe(false);
+    await screen.tick(2 * SEC);
+    expect(micIsOff()).toBe(true);
+    screen.up = true;
+    await screen.tick(12 * SEC);
+    const [end] = screen.events('answer.voice') as unknown as { durationMs: number }[];
+    expect(end).toMatchObject({ endedBy: 'deadline' });
+    expect(end?.durationMs).toBeGreaterThan(48 * SEC);
+    expect(end?.durationMs).toBeLessThanOrEqual(50 * SEC);
   });
 });
 
@@ -428,6 +574,22 @@ describe('an outage (A-6, B-17 d, W1-13)', () => {
     await screen.press(say('voice.prep.ready'));
     expect(mic.getUserMedia).not.toHaveBeenCalled();
     expect(says(test('test.paused'))).toBe(true);
+  });
+
+  // SPEC-N-2: at the wake-up the time to prepare is over, but nobody has seen it go.
+  it('the device sleeps through the end of the preparation: the recording says first that it is about to start', async () => {
+    screen.items.set(1, voiceItem(1, { servedAt: new Date().toISOString() }));
+    await screen.open(only());
+    await screen.tick(3 * SEC);
+    expect(clock()).toBe('Get ready: 0:27');
+    vi.setSystemTime(Date.now() + 60 * SEC); // short of a pause: no new stream, and no time back
+    await screen.tick(1 * SEC); // the edge has told its time by now
+    expect(mic.getUserMedia).not.toHaveBeenCalled();
+    expect(clock()).toMatch(/^Get ready: 0:0[45]$/);
+    await screen.tick(3 * SEC);
+    expect(mic.getUserMedia).not.toHaveBeenCalled();
+    await screen.tick(2 * SEC);
+    expect(mic.getUserMedia).toHaveBeenCalledTimes(1);
   });
 
   it('the device sleeps during the preparation: nothing starts at the wake-up, and that time is given back', async () => {
@@ -729,6 +891,33 @@ describe('what the edge does not take', () => {
     expect(says(test('test.notRestored'))).toBe(true);
   });
 
+  // SEC-N-3, rule 8: the recordings hear it when they are open at last.
+  it('a refused start that is learned while the recordings are not open is kept for them', async () => {
+    const kept: string[] = [];
+    const quiet = { upload: () => ({ kind: 'none' }) as const, subscribe: () => () => undefined };
+    await screen.open(only(), {
+      voices: {
+        ...{
+          ...quiet,
+          open: async () => null,
+          openAtLast: async () => null,
+          known: () => undefined,
+        },
+        startRefused: (id, ...place) => void kept.push(`${id} ${place.join('/')}`),
+        ...{ wipe: async () => undefined, close: () => undefined },
+      },
+      // What an outage makes of it: recovery carries an earlier page's stream, and the edge does not take that start.
+      recover: async (deps) => {
+        deps.onRefusedStart?.(1, 1);
+        return fakeRecover(deps);
+      },
+    });
+    screen.retired = STREAM_ID;
+    screen.next = only({ streamId: STREAM_ID_2 });
+    await screen.tick(3 * SEC);
+    expect(kept).toEqual([`${only().sessionId} 1/1`]);
+  });
+
   it('the code of the recorder cannot be loaded: said, and tried again', async () => {
     const { takes } = screen.takes;
     let there = false;
@@ -740,7 +929,8 @@ describe('what the edge does not take', () => {
     await screen.open(only(), {
       voices: {
         ...quiet,
-        open: async () => (there ? voice : null),
+        ...{ open: async () => (there ? voice : null), openAtLast: async () => null },
+        ...{ known: () => undefined, startRefused: () => undefined },
         ...{ wipe: async () => undefined, close: () => undefined },
       },
     });

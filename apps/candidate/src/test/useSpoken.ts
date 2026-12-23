@@ -18,6 +18,11 @@ import type { VoiceEventBody, VoiceTakes, VoiceTakeState } from '../voice/types'
 export type SpokenItem = Extract<AnyItem, { kind: 'voice' }>;
 export const isSpoken = (item: AnyItem | undefined): item is SpokenItem => item?.kind === 'voice';
 
+/**
+ * How long a recording waits for the edge to say that the time is over (SPEC-B-1). The edge takes what was recorded up to 60 s
+ * after the deadline (B-19); the rest is for this page's reading of its clock.
+ */
+const WAITS_FOR_THE_EDGE_MS = 30_000;
 const NO_TAKE: VoiceTakeState = { state: 'none', sent: 0, total: 0 };
 const NEVER = () => () => undefined;
 const nameOf = (position: number, attempt: number) => `${position}/${attempt}`;
@@ -108,6 +113,12 @@ export const useSpoken = (deps: SpokenDeps) => {
     };
   }, [active, voices, sessionToken, sessionId, tries]);
 
+  // Their code was missing and came later: the app has opened them then.
+  useEffect(() => {
+    if (takes !== null) return;
+    return voices.subscribe(() => setTries((n) => n + 1));
+  }, [takes, voices]);
+
   const take = useSyncExternalStore(
     takes?.onTake ?? NEVER,
     () => (item === null ? NO_TAKE : (takes?.take(item.position, item.attempt) ?? NO_TAKE)),
@@ -115,12 +126,17 @@ export const useSpoken = (deps: SpokenDeps) => {
   );
 
   /** What an ack or a view says of the attempts. */
-  const known = useCallback((list: readonly VoiceView[]) => {
-    takesRef.current?.known(list);
-    if (JSON.stringify(list) === JSON.stringify(latest.current)) return;
-    latest.current = list;
-    setAttempts(list);
-  }, []);
+  const known = useCallback(
+    (list: readonly VoiceView[]) => {
+      if (takesRef.current === null)
+        voices.known(sessionId, list); // told when they are open
+      else takesRef.current.known(list);
+      if (JSON.stringify(list) === JSON.stringify(latest.current)) return;
+      latest.current = list;
+      setAttempts(list);
+    },
+    [voices, sessionId],
+  );
 
   /** Ends the recording that runs, if one does, and resolves when its end is queued. Null: there is none. */
   const end = useCallback((by: EndedBy): Promise<void> | null => {
@@ -147,7 +163,9 @@ export const useSpoken = (deps: SpokenDeps) => {
       sink,
       limit() {
         const left = timeLeft();
-        return left < most ? { ms: left, by: 'deadline' } : { ms: most, by: 'max' };
+        if (left >= most) return { ms: most, by: 'max' };
+        const atMostMs = Math.min(most, left + WAITS_FOR_THE_EDGE_MS);
+        return { ms: left, by: atMostMs === most ? 'max' : 'deadline', atMostMs };
       },
       prepUsedMs: () => deps.serverNowMs() - Date.parse(spoken.servedAt),
       onPhase(phase) {
@@ -194,8 +212,10 @@ export const useSpoken = (deps: SpokenDeps) => {
     },
     known,
     refused: (position: number, attempt: number) => takesRef.current?.refused(position, attempt),
-    startRefused: (position: number, attempt: number) =>
-      takesRef.current?.startRefused(position, attempt),
+    startRefused(position: number, attempt: number) {
+      if (takesRef.current === null) voices.startRefused(sessionId, position, attempt);
+      else takesRef.current.startRefused(position, attempt);
+    },
     retaken: (position: number) => takesRef.current?.retaken(position),
     heardAt: () => takesRef.current?.heardAt() ?? null,
     skip: (position: number, attempt: number) =>

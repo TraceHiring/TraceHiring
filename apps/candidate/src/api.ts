@@ -774,6 +774,26 @@ const timeoutSignal = (): AbortSignal | undefined =>
     ? AbortSignal.timeout(TIMEOUT_MS)
     : undefined;
 
+/**
+ * Brings a file of this app into the browser's cache, for the import that follows (parts.ts). False: it did not arrive, or
+ * something else came: for a file that a release took away the host may answer with the page itself and 200.
+ */
+export const fetchAppFile = async (path: string): Promise<boolean> => {
+  try {
+    const signal = timeoutSignal();
+    const res = await globalThis.fetch(path, {
+      cache: 'no-cache', // a wrong answer that is still in the cache is asked for again
+      redirect: 'error',
+      ...(signal === undefined ? {} : { signal }),
+    });
+    await res.arrayBuffer();
+    const type = res.headers.get('content-type') ?? '';
+    return res.ok && (path.endsWith('.css') ? /^text\/css\b/ : /javascript/).test(type);
+  } catch {
+    return false;
+  }
+};
+
 export interface CandidateApi {
   resolve(linkToken: string): Promise<ApiResult<InviteResolveRes>>;
   /** `purpose` (R5-19, B-29): absent or `lobby` sends D1's body; `manage` and `status` ask for a portal token's code. */

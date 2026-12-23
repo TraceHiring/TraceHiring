@@ -18,11 +18,12 @@ import type { ClientEventV3, SessionAttachAnswer } from '@trace/shared/contracts
 import { isOffline, sessionOver, type ApiFailure, type SessionOver } from '../api';
 import { offsetOf } from '../flow';
 import { log } from '../log';
+import { pageNow } from '../page-clock';
 import { retryAfterMs } from './retry-after';
 import { isEdit, placeOfEdit } from './seal';
 import type { Attached, Recover, Recovered, SessionBuffer, StreamTail } from './types';
 
-const CARRY = {
+export const CARRY = {
   /** At most 4 batches a second (the edge allows 5). */
   minGapMs: 250,
   maxEvents: 100,
@@ -101,6 +102,10 @@ const firstBatch = (events: readonly ClientEventV3[], max: number, envelope: num
   }
   return out;
 };
+
+/** The first events that fit one request with this head. */
+export const batchOf = (head: object, events: readonly ClientEventV3[]): ClientEventV3[] =>
+  firstBatch(events, CARRY.maxEvents, bytesOf({ ...head, events: [] }));
 
 /**
  * Asks a store that may be slow or failing until it answers, for `time.left` ms in all, which it uses up. Null when it
@@ -210,11 +215,11 @@ export const recover: Recover = async (deps) => {
   const attach = async (): Promise<Attached | Recovered> => {
     while (mayRun()) {
       const sentAtMono = performance.now();
-      const sentAt = Date.now();
+      const sentAt = pageNow();
       const res = await api.attach(sessionToken);
       if (res.ok) {
         failures = 0;
-        const offsetMs = offsetOf(res.value.view.serverNow, sentAt, Date.now());
+        const offsetMs = offsetOf(res.value.view.serverNow, sentAt, pageNow());
         return { answer: res.value, offsetMs, sentAtMono };
       }
       if (!(await passes(res))) {

@@ -6,6 +6,7 @@ import { isSuspendedView, sessionOver, type ApiFailure, type SessionOver } from 
 import { attachTimed, attachWaitMs } from './attach';
 import type { BufferStatus, OpenBuffer, Recover, Recovered, StreamTail } from './buffer/types';
 import { isEdit } from './buffer/seal';
+import { createParts } from './parts';
 import type { SessionDeps } from './session-deps';
 import { fakeOpenVoice } from './voice/fake-voice.test-helpers';
 import type { VoiceUpload } from './voice/types';
@@ -183,6 +184,7 @@ export const fakeRecover: Recover = async (deps) => {
 };
 
 export const fakeDeps = (device: FakeDevice = fakeDevice()): SessionDeps => ({
+  parts: createParts(),
   openBuffer: device.openBuffer,
   deleteStaleStores: async () => {
     device.log.push('stale');
@@ -200,7 +202,8 @@ export const testDefaults = () => ({
   consent: null,
   helpOpen: false,
   voices: {
-    open: async () => null,
+    ...{ open: async () => null, openAtLast: async () => null, known: () => undefined },
+    startRefused: () => undefined,
     upload: () => ({ kind: 'none' }) as const,
     subscribe: () => () => undefined,
     wipe: async () => undefined,

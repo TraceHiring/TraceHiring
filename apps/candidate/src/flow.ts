@@ -421,6 +421,6 @@ export const reducer = (state: FlowState, action: Action): FlowState => {
   }
 };
 
-/** `serverNow − midpoint(send, receive)` (§4.7): add to Date.now() to read the server clock. */
+/** `serverNow − midpoint(send, receive)` (§4.7): add to `pageNow()` to read the server clock. */
 export const offsetOf = (serverNow: string, sentAt: number, receivedAt: number): number =>
   Math.round(Date.parse(serverNow) - (sentAt + receivedAt) / 2);

@@ -63,6 +63,8 @@ export const createScreen = () => {
     calls: [] as string[],
     /** The line is there. */
     up: true,
+    /** How long an answer to a batch travels. */
+    slowMs: 0,
     /** An outage has retired this stream (M3a W2-6). */
     retired: null as string | null,
     /** What every batch is refused with, as after the end of the session for this page. */
@@ -143,8 +145,9 @@ export const createScreen = () => {
         return { ok: true, value: answer ?? standard } as const;
       });
     },
-    events: async (_token, batch) =>
-      line('events', () => {
+    events: async (_token, batch) => {
+      if (screen.slowMs > 0) await new Promise((resolve) => setTimeout(resolve, screen.slowMs));
+      return line('events', () => {
         const { events, streamId, origin } = EventBatchReqV3.parse(batch);
         if (screen.over !== null) return screen.over;
         const from = origin?.streamId ?? streamId;
@@ -169,7 +172,8 @@ export const createScreen = () => {
             ...(screen.voice === null ? {} : { voice: screen.voice }),
           },
         } as const;
-      }),
+      });
+    },
     submit: async () => line('submit', () => ({ ok: true, value: RECEIPT }) as const),
   });
 
@@ -178,6 +182,11 @@ export const createScreen = () => {
     async open(view: AView, over: Partial<TestProps> = {}, inLanguage: Language = 'en') {
       const api = apiOf(view);
       const { takes } = screen.takes;
+      const open = async () => ({
+        ...{ sessionId: view.sessionId, takes },
+        ...{ upload: () => ({ kind: 'none' }) as const, onUpload: () => () => undefined },
+        ...{ wipe: async () => undefined, close: () => undefined },
+      });
       const props: TestProps = {
         api,
         ...{ sessionToken: SESSION_TOKEN, view, offsetMs: 0, sentAtMono: performance.now() },
@@ -185,11 +194,7 @@ export const createScreen = () => {
         recover: fakeRecover,
         consent: proofFromConsent({ ok: true }),
         voices: {
-          open: async () => ({
-            ...{ sessionId: view.sessionId, takes },
-            ...{ upload: () => ({ kind: 'none' }) as const, onUpload: () => () => undefined },
-            ...{ wipe: async () => undefined, close: () => undefined },
-          }),
+          ...{ open, openAtLast: open, known: () => undefined, startRefused: () => undefined },
           ...{ upload: () => ({ kind: 'none' }) as const, subscribe: () => () => undefined },
           ...{ wipe: async () => undefined, close: () => undefined },
         },
