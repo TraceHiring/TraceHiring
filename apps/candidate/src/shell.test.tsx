@@ -2,7 +2,7 @@
 // What stands around every step (specs/m3b-candidate-experience.md B-25, B-27, B-33, §3.6): the help button in one place, the skip
 // link, and the withdrawal: which request a step sends, what each answer does, and that nothing but the dialog's own call
 // sends one. The panel, the dialog, the status page and the test are stand-ins that show what they were given.
-import { act } from 'react';
+import { act, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { Boot } from './boot';
@@ -48,6 +48,7 @@ let panel: HelpPanelProps | null = null;
 let dialog: WithdrawDialogProps | null = null;
 let page: StatusPageProps | null = null;
 let test: TestProps | null = null;
+let pageMounts = 0;
 vi.mock('./help/HelpPanel', () => ({
   default: (props: HelpPanelProps) => {
     panel = props;
@@ -65,8 +66,11 @@ vi.mock('./help/WithdrawDialog', () => ({
   },
 }));
 vi.mock('./status/StatusPage', () => ({
-  default: (props: StatusPageProps) => {
+  default: function Page(props: StatusPageProps) {
     page = props;
+    useState(() => {
+      pageMounts += 1;
+    });
     return <h1>the status page</h1>;
   },
 }));
@@ -438,11 +442,37 @@ describe('a withdrawal (B-27)', () => {
     await act(async () => page?.onWithdraw());
     await waitFor(() => dialog, 'the dialog');
     expect(await send()).toEqual({ kind: 'newCode' });
+    const mounts = pageMounts;
     await act(async () => dialog?.onNewCode?.());
     expect(page?.withdraw).toBe(true);
+    expect(pageMounts).toBe(mounts + 1); // nothing of the old login is left in it
     expect(c.querySelector('[role="dialog"]')).toBeNull();
     // The old login's way to send is gone with it.
     expect((await help(c)).withdraw).toBeNull();
+  });
+
+  it('the same link opened on a status page without a way back starts over: the way back to the test', async () => {
+    const c = await lobby('deviceCheck', DEVICE, {
+      'POST /v1/lobby/withdraw': () => json(401, { error: 'token_expired' }),
+    });
+    await openDialog(c);
+    await send();
+    await act(async () => dialog?.onNewCode?.());
+    await at(c, 'the status page');
+    await act(async () => {
+      history.replaceState(null, '', '/i');
+      location.hash = LINK_TOKEN;
+      window.dispatchEvent(new Event('hashchange'));
+    });
+    await at(c, COPY.otp.title);
+  });
+
+  it('counts as done also when the code that clears the recordings cannot be loaded', async () => {
+    const c = await inTest({ 'POST /v1/session/withdraw': () => json(200, DONE) });
+    device.failDelete = true;
+    await openDialog(c);
+    expect(await send()).toEqual({ kind: 'done' });
+    await at(c, WITHDRAWN);
   });
 
   it('after the test goes through the status page, whose login brings the way to send it', async () => {

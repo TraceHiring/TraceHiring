@@ -80,6 +80,8 @@ export const fakeDevice = () => {
     stores,
     log,
     upload,
+    /** The code behind `deleteVoice` cannot be loaded. */
+    failDelete: false,
     openBuffer,
     setStatus(next: BufferStatus) {
       status = next;
@@ -187,6 +189,7 @@ export const fakeDeps = (device: FakeDevice = fakeDevice()): SessionDeps => ({
   },
   recover: fakeRecover,
   deleteVoice: async (sessionId) => {
+    if (device.failDelete) throw new Error('chunk');
     device.log.push(`voice:delete:${sessionId}`);
   },
   openVoice: fakeOpenVoice(device),

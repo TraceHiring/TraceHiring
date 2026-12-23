@@ -64,6 +64,11 @@ export const lobbyCopy = defineCopy({
     hi: 'नियोक्ता ने अभी आपके अनुरोध का उत्तर नहीं दिया है। उत्तर देखने के लिए बाद में अपना आमंत्रण लिंक फिर से खोलें।',
     review: 'pending',
   },
+  'extra.linkEndsFirst': {
+    en: 'Your invitation link works only until {when}. That is before the employer has to answer.',
+    hi: 'आपका आमंत्रण लिंक केवल {when} तक काम करेगा। यह नियोक्ता के उत्तर की अंतिम सीमा से पहले है।',
+    review: 'pending',
+  },
   'extra.startNow': {
     en: 'Start now with {pct} % extra time',
     hi: 'अभी {pct} % अतिरिक्त समय के साथ शुरू करें',

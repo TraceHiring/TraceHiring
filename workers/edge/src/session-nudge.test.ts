@@ -9,7 +9,13 @@ import {
   shown,
   storedKinds,
 } from './session-notes.test-helpers.js';
-import { AUTH, liveView, makePackageV2, makePackageV3 } from './session.test-helpers.js';
+import {
+  AUTH,
+  liveView,
+  makePackageV2,
+  makePackageV3,
+  suspendAlarm,
+} from './session.test-helpers.js';
 
 const iso = (ms: number) => new Date(ms).toISOString();
 /** What the open-book preset stores: no full-screen exit. */
@@ -51,6 +57,26 @@ describe('nudges (B-26)', () => {
       { nudgeNo: 3, key: 'fullscreen_exit', shownAt: iso(t0 + 5_000), endedAt: null },
     ]);
     expect(evidenceLines(h).map((l) => l.nudgeNo)).toEqual([1, 1, 2, 3]);
+  });
+
+  it('a test on hold says the same as a running one: the number, or nothing where none are stored (W0-25)', async () => {
+    const packages = [undefined, makePackageV2(), ...openBook()];
+    const numbers = [];
+    for (const pkg of packages) {
+      const { h } = await notePage(pkg);
+      h.clock.ms = suspendAlarm(h.clock.ms) + 1;
+      const hold = await h.core.attach(AUTH);
+      if (!hold.ok || hold.kind !== 'suspended') throw new Error('not on hold');
+      numbers.push(hold.view.nudgesShown);
+    }
+    expect(numbers).toEqual([0, 0, undefined, undefined]);
+  });
+
+  it('every package version names the language of its questions (B-41)', async () => {
+    for (const pkg of [undefined, makePackageV2(), makePackageV3()]) {
+      const { h } = await notePage(pkg);
+      expect(liveView(await h.core.attach(AUTH)).language).toBe('en');
+    }
   });
 
   it('a test that stores no full-screen exits stores none, and says nothing of them (W0-25)', async () => {

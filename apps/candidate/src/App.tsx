@@ -50,7 +50,7 @@ import {
   type UnavailableWhy,
 } from './flow';
 import { askFullscreen, leaveFullscreen } from './fullscreen';
-import { cameraAllowed, deviceUses } from './media/accommodations';
+import { cameraAllowed, deviceUses, startsTheTest } from './media/accommodations';
 import { refusalOf, type Problem } from './refusal';
 import { log } from './log';
 import { RescheduledStep, RescheduleStep } from './reschedule/RescheduleStep';
@@ -312,7 +312,12 @@ function Flow({
   const wipeWithdrawn = useCallback(async () => {
     const id = sessionId.current;
     await Promise.all([voices?.wipe(), id === null ? null : buffers?.wipeSession(id)]);
-    if (id !== null) await deps.deleteVoice(id);
+    if (id === null) return;
+    try {
+      await deps.deleteVoice(id);
+    } catch {
+      // Its code could not be loaded: the purge takes them (buffer/stale.ts).
+    }
   }, [buffers, deps, voices]);
   /**
    * The candidate withdrew, here or on another page (B-27): every camera and microphone track stops, the consent proof is
@@ -320,6 +325,7 @@ function Flow({
    */
   const toWithdrawn = useCallback(
     (pending: boolean) => {
+      if (!alive.current) return; // the next candidate has the page: their proof and their session are not touched (rule 5)
       mediaEnds();
       leaveFullscreen();
       void wipeWithdrawn();
@@ -518,7 +524,7 @@ function Flow({
     async (body: AccommodationsReq): Promise<Problem | null> => {
       if (api === null || lobbyToken === null) return { why: 'generic' };
       // Without a photo step this press starts the test: full screen is asked for while it still counts as one.
-      if (body.kinds.includes('no_camera')) askFullscreen();
+      if (startsTheTest(body)) askFullscreen();
       const from = stepNow.current;
       const res = await api.accommodations(lobbyToken, body);
       if (leftFor(from)) return null;
@@ -832,6 +838,7 @@ function Flow({
             title={step.title}
             durationMinutes={step.durationMinutes}
             onVerified={({ lobbyToken: token, next, lobby: context }) => {
+              if (!alive.current) return; // an answer for the candidate before
               setConsent(proofFromLobby(next));
               if (!cameraAllowed(context ?? null)) switchCameraOff();
               dispatch({ type: 'lobby', lobbyToken: token, next, lobby: context });

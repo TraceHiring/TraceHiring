@@ -6,6 +6,7 @@ import { deviceCheckCopy } from '../device-check/copy';
 import { helpCopy } from '../help/copy';
 import { lobbyCopy } from '../lobby/copy';
 import { practiceCopy } from '../practice/copy';
+import { scheduleCopy } from '../schedule/copy';
 import { statusCopy } from '../status/copy';
 import { testCopy } from '../test/copy';
 import { voiceCopy } from '../voice/copy';
@@ -16,6 +17,7 @@ import type { CopyArea } from './define';
 export const AREAS: Readonly<Record<string, CopyArea>> = {
   './i18n/common.ts': commonCopy,
   './lobby/copy.ts': lobbyCopy,
+  './schedule/copy.ts': scheduleCopy,
   './status/copy.ts': statusCopy,
   './help/copy.ts': helpCopy,
   './test/copy.ts': testCopy,

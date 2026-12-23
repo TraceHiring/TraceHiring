@@ -216,6 +216,23 @@ describe('schedule screens against a fake edge', () => {
     expect(text).not.toContain(COPY.schedule.testTime);
   });
 
+  it('wait_lobby: whoever entered a code before can reach the status page and withdraw (B-27)', async () => {
+    for (const [state, offered] of [
+      ['otp_verified', true],
+      ['sent', false],
+    ] as const) {
+      mockFetch({
+        'POST /v1/invite/resolve': () => json(200, driveResolve(scheduled('wait_lobby'), state)),
+      });
+      app = await mount(<App boot={boot} />);
+      const { container } = app;
+      await waitFor(() => h1Text(container) === COPY.schedule.waitTitle, 'waiting screen');
+      expect(buttonByText(container, statusCopy['status.entry'].en) !== undefined).toBe(offered);
+      await app.unmount();
+    }
+    app = undefined;
+  });
+
   it('window_missed and reschedule_offer: each screen offers the manage entry (lead decision g)', async () => {
     mockFetch({
       'POST /v1/invite/resolve': () => json(200, driveResolve(scheduled('window_missed'))),

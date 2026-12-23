@@ -278,6 +278,7 @@ export const SUPPORT = { email: 'help@example.test', whatsapp: '+919800000000' }
 /** What a lobby login answers beside the token: nothing declared yet, a test with a voice section. */
 export const lobbyContext = (over: Partial<LobbyContext> = {}): LobbyContext => ({
   uses: { voice: true, microphone: true },
+  invitationEndsAt: '2026-11-30T18:30:00.000Z',
   extraTimeAutoMaxPct: 25,
   accommodationsDeclared: false,
   extraTime: null,

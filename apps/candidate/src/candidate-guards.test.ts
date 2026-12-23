@@ -162,6 +162,9 @@ const TEST_IMPORT = /\.test(?:-helpers)?(?:\.[cm]?[jt]sx?)?$/;
 const where = (pattern: RegExp): string[] =>
   sources.filter(([, text]) => pattern.test(text)).map(([file]) => file);
 
+/** Where the server's notice is cut into cards (stream D6 uses one of them). */
+const NOTICE_FILES = ['./steps/ConsentStep.tsx', './lobby/NoticeCards.tsx'];
+
 /** The voice files that the practice test and the device check may use: they record or play, and send and store nothing. */
 const VOICE_WITHOUT_NETWORK = [
   './voice/VoiceItem.tsx',
@@ -417,6 +420,13 @@ describe('candidate sources', () => {
         .map((s) => `${file}: ${s}`),
     );
     expect(bad).toEqual([]);
+  });
+
+  // B-3: the cards are cut from the server's text by its own splitter. The renderer beside it would let the app write a notice.
+  it('use the splitter of the notice in the consent step only, and never its renderer', () => {
+    const files = where(/@trace\/shared\/notice-v2/);
+    expect(files.filter((f) => !NOTICE_FILES.includes(f))).toEqual([]);
+    expect(where(/\brenderNotice\w*/)).toEqual([]);
   });
 
   it('import nothing by a computed name, so the walks above see every file', () => {

@@ -7,7 +7,7 @@ First reviews by fresh Opus reviewers, 2026-12-23. Security: PASS WITH FINDINGS 
 | Ref | Finding | Outcome |
 | --- | --- | --- |
 | W3-SEC-1 | **Medium.** A 503 at a withdrawal was worded "your request is kept", also when it had never arrived | Fixed: one outcome, `unconfirmed`; the table of the pre-flight is corrected |
-| W3-SEC-2 | **Medium.** After some withdrawals (on hold, a reload, another link meanwhile) this device kept the encrypted store of the session until the purge | Fixed: the flow remembers its session, and both stores of it go. Left: a start that answers `withdrawn` without a session id (the purge) |
+| W3-SEC-2 | **Medium.** After some withdrawals (on hold, a reload, another link meanwhile) this device kept the encrypted store of the session until the purge | Fixed: the flow remembers its session, and both stores of it go. Left to the purge: where this page never knew the session id (a start that answers `withdrawn`, a status page that the link itself opened) |
 | W3-SEC-3 | **Medium.** The consent proof outlived the test at the receipt, on hold and at other ends | Fixed: it ends with the session, and every track with it |
 | W3-SEC-4 | **Medium.** The tab's storage would have held the notes and the accommodation of a view in clear | Fixed: left out, with a test |
 | W3-SEC-5 | **Medium.** Several ways to write forbidden code passed the guards | Fixed: other spellings, computed imports, speech recognition, the exports of the proof module, a list of the voice files that practice may use. What a text check cannot see is a test in the brief of D6 or D7 |
@@ -32,3 +32,14 @@ Spec: PASS WITH FINDINGS (2 High, 5 Medium, 4 Low, 11 gaps for D6 and D7); 26 th
 | W3-SPEC-9 | Texts, English and Hindi | Fixed, but for the native review (F-M3b-6) |
 | W3-SPEC-10 | Gaps for D6: the splitter of the notice, the end of the link (E15), `notice_unavailable` (E25), Trace's address | Closed: guard, `LobbyContext.invitationEndsAt`, problem `notReady`, `TRACE_SUPPORT` in `config.ts` |
 | W3-SPEC-11 | Gaps for D7: whether a test stores full-screen exits (W0-25), a second store, the fake of the recordings, the language of the questions | Closed: no `nudgesShown` in a view means no reminder; guard; `voice/fake-voice.test-helpers.ts`; `language` in the view |
+
+Confirming review of the fixes by a fresh Opus reviewer on `964de59d`: PASS WITH FINDINGS, all 22 rows fixed in code (43 fixes undone one by one).
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| W3C-1 | **Medium.** A late answer for one candidate could switch the camera off, or end the session, of the next one in the same tab | Fixed: an answer for a flow that is gone does nothing, with the reviewer's two tests |
+| W3C-2 | Low. Full screen was asked for although the candidate then waits for the employer | Fixed |
+| W3C-3 | Low. The leftover of W3-SEC-2 is wider than its row said | The row is corrected; accepted: sealed, its key is gone, at most until the purge |
+| W3C-4 | Low. Twelve fixes without a test | Tests |
+| W3C-5 | Low. The notice's module was allowed in every file | Fixed: the consent step only, never the renderer |
+| W3C-6 | Low. A withdrawal could end in an unhandled error when code did not load | Fixed |
+| W3C-7 | Two gaps in the brief of D6: notices of version 1, and where the texts of four folders go | Closed: brief, `schedule/copy.ts` |

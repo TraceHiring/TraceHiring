@@ -6,6 +6,7 @@ import { useCopy, useProblemText } from '../i18n/language';
 import { lobbyCopy } from '../lobby/copy';
 import type { Problem } from '../refusal';
 import { ManageEntry } from '../schedule/ScheduleStep';
+import { istTime } from '../schedule/time';
 import { ErrorSummary, StepHeading, ui } from '../ui';
 
 interface Props {
@@ -21,11 +22,13 @@ interface Props {
   onManage: (() => void) | null;
 }
 
-export function ExtraTimeStep({ automaticPct, onStartNow, onManage }: Props) {
+export function ExtraTimeStep({ extraTime, automaticPct, endsAt, onStartNow, onManage }: Props) {
   const t = useCopy(lobbyCopy);
   const problemText = useProblemText();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const due = extraTime.decisionDueAt;
+  const endsFirst = endsAt !== undefined && due !== null && Date.parse(endsAt) < Date.parse(due);
   const startNow = async () => {
     setBusy(true);
     setError(null);
@@ -38,6 +41,9 @@ export function ExtraTimeStep({ automaticPct, onStartNow, onManage }: Props) {
       <StepHeading>{t('extra.title')}</StepHeading>
       <ErrorSummary message={error} />
       <p className={ui.text}>{t('extra.waiting')}</p>
+      {endsFirst ? (
+        <p className={ui.text}>{t('extra.linkEndsFirst', { when: istTime(endsAt) })}</p>
+      ) : null}
       <div className={ui.actions}>
         <button type="button" className={ui.button} onClick={() => void startNow()} disabled={busy}>
           {automaticPct > 0

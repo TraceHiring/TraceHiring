@@ -1,7 +1,7 @@
 // What the candidate's own accommodation switches off on this device (specs/m3b-candidate-experience.md B-7, B-10, W2-8): the
 // one place that turns the flags of the lobby answer into "may the camera be asked for". It acts from the answer to the
 // declaration on, before the next screen, and after a reload from the next login's answer.
-import type { LobbyContext } from '@trace/shared/contracts/candidate';
+import type { AccommodationsReq, LobbyContext } from '@trace/shared/contracts/candidate';
 
 /**
  * Whether a screen may open the camera. Declared without flags means that a session holds them and nobody here knows them,
@@ -22,3 +22,7 @@ export const deviceUses = (lobby: LobbyContext | null): DeviceUses => {
   const listening = lobby?.uses.microphone === true && lobby.flags?.micMonitoringOff !== true;
   return { camera: cameraAllowed(lobby), microphone: voice || listening, voice };
 };
+
+/** Whether sending this declaration starts the test at once: no photo step follows, and there is no answer to wait for (§3.3). */
+export const startsTheTest = ({ kinds, extraTime }: AccommodationsReq): boolean =>
+  kinds.includes('no_camera') && extraTime?.choice !== 'ask';

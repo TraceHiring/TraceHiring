@@ -41,7 +41,8 @@ import type { HelpPanelProps } from './help/HelpPanel';
 import type { WithdrawDialogProps } from './help/WithdrawDialog';
 import { commonCopy } from './i18n/common';
 import { lobbyCopy } from './lobby/copy';
-import { dropConsent } from './media/consent';
+import { startsTheTest } from './media/accommodations';
+import { dropConsent, isCameraOff } from './media/consent';
 import { driveResolve, scheduled } from './schedule/fixtures.test-helpers';
 import { fakeDeps, fakeDevice, type FakeDevice } from './session-fakes.test-helpers';
 import { saveSession, SESSION_KEY } from './session-store';
@@ -193,6 +194,96 @@ describe('the declaration', () => {
   });
 });
 
+describe('answers for the candidate before (rule 5, W2-17)', () => {
+  const CAMERA_OFF = { applied: true, cameraOff: true, micMonitoringOff: false };
+  const codeForm = (c: HTMLElement) => waitForButton(c, COPY.otp.send);
+
+  it('a login that comes late does not switch the next candidate’s camera off', async () => {
+    const held = deferred<Response>();
+    const lobbyAnswer = (flags: object) =>
+      json(200, {
+        lobbyToken: LOBBY_TOKEN,
+        expiresAt: inAnHour(),
+        next: 'photo',
+        lobby: { ...lobbyContext({ accommodationsDeclared: true }), flags },
+      });
+    let asked = 0;
+    const c = await open(
+      { 'POST /v1/otp/verify': () => (asked++ === 0 ? held.promise : lobbyAnswer(NO_FLAGS)) },
+      {},
+    );
+    await logIn(c);
+    await arrive('C'.repeat(43));
+    await codeForm(c);
+    held.resolve(lobbyAnswer(CAMERA_OFF));
+    await settle(20);
+    expect(isCameraOff()).toBe(false);
+    await logIn(c);
+    await at(c, COPY.photo.title);
+    expect(isCameraOff()).toBe(false);
+  });
+
+  it('a "withdrawn" that comes late leaves the next candidate’s session alone', async () => {
+    const held = deferred<Response>();
+    let asked = 0;
+    const c = await open(
+      {
+        'POST /v1/otp/request': () =>
+          asked++ === 0
+            ? held.promise
+            : json(200, { resendAfterSeconds: 30, expiresInSeconds: 600, channel: 'email' }),
+      },
+      {},
+    );
+    await click(await codeForm(c));
+    await arrive('C'.repeat(43));
+    await codeForm(c);
+    saveSession({ sessionToken: SESSION_TOKEN, streamId: 'x', view: viewV3At(Date.now()) });
+    held.resolve(json(409, { error: 'withdrawn' }));
+    await settle(20);
+    expect(sessionStorage.getItem(SESSION_KEY)).not.toBeNull();
+    expect(h1Text(c)).toBe(COPY.otp.title);
+  });
+});
+
+describe('the gate of the camera knows the accommodation (E12, W3-SEC-10)', () => {
+  const CAMERA_OFF = { applied: true, cameraOff: true, micMonitoringOff: false };
+
+  it('from the login', async () => {
+    const lobby = lobbyContext({ accommodationsDeclared: true, flags: CAMERA_OFF });
+    const c = await open({}, { next: 'photo', lobby });
+    await logIn(c);
+    await at(c, COPY.rules.title);
+    expect(isCameraOff()).toBe(true);
+  });
+
+  it('from the answer to the declaration, before the next screen', async () => {
+    const c = await open(
+      {
+        'POST /v1/lobby/accommodations': () => json(200, { extraTime: PENDING, flags: CAMERA_OFF }),
+      },
+      { next: 'deviceCheck' },
+    );
+    await logIn(c);
+    expect(isCameraOff()).toBe(false);
+    await declare(c);
+    await at(c, lobbyCopy['extra.title'].en);
+    expect(isCameraOff()).toBe(true);
+  });
+
+  it('from the running session after a reload', async () => {
+    saveSession({ sessionToken: SESSION_TOKEN, streamId: 'x', view: viewV3At(Date.now()) });
+    const view = { ...viewV3At(Date.now()), accommodationFlags: CAMERA_OFF };
+    const c = await open(
+      { 'POST /v1/session/attach': () => json(200, { view }) },
+      {},
+      { ...BOOT, linkToken: null },
+    );
+    await at(c, 'Synthetic sectioned test');
+    expect(isCameraOff()).toBe(true);
+  });
+});
+
 describe('extra time that waits for the employer (B-11)', () => {
   const EXTRA = lobbyCopy['extra.title'].en;
   const takeButton = (c: HTMLElement) =>
@@ -256,6 +347,62 @@ describe('extra time that waits for the employer (B-11)', () => {
       expect(c.textContent).toContain(text);
       await app?.unmount();
     }
+  });
+
+  it('says when the link ends before the employer has to answer (E15), and only then', async () => {
+    for (const [invitationEndsAt, told] of [
+      ['2026-10-20T10:00:00.000Z', true],
+      ['2026-10-22T10:00:00.000Z', false],
+    ] as const) {
+      const lobby = lobbyContext({
+        accommodationsDeclared: true,
+        extraTime: PENDING,
+        flags: NO_FLAGS,
+        invitationEndsAt,
+      });
+      const c = await open({}, { next: 'photo', lobby });
+      await logIn(c);
+      await at(c, EXTRA);
+      expect(c.textContent?.includes('Your invitation link works only until')).toBe(told);
+      await app?.unmount();
+    }
+    app = undefined;
+  });
+
+  it('is told on the rules too, where there is no photo step', async () => {
+    const lobby = lobbyContext({
+      accommodationsDeclared: true,
+      extraTime: { ...PENDING, status: 'approved', grantedPct: 50 },
+      flags: { applied: true, cameraOff: true, micMonitoringOff: false },
+    });
+    const c = await open({}, { next: 'photo', lobby });
+    await logIn(c);
+    await at(c, COPY.rules.title);
+    expect(c.textContent).toContain('Your test has 50 % extra time.');
+  });
+
+  it('an answer that comes after the candidate has withdrawn moves nothing', async () => {
+    const held = deferred<Response>();
+    const lobby = lobbyContext({
+      accommodationsDeclared: true,
+      extraTime: PENDING,
+      flags: NO_FLAGS,
+    });
+    const c = await open(
+      {
+        'POST /v1/lobby/extra-time/start-now': () => held.promise,
+        'POST /v1/lobby/withdraw': () => json(200, { state: 'withdrawn', pending: true }),
+      },
+      { next: 'photo', lobby },
+    );
+    await logIn(c);
+    await at(c, EXTRA);
+    await click(await takeButton(c));
+    await withdrawHere(c);
+    await at(c, WITHDRAWN);
+    held.resolve(json(429, { error: 'rate_limited' }));
+    await settle(20);
+    expect(h1Text(c)).toBe(WITHDRAWN);
   });
 
   it('the same link opened on the waiting screen asks again: the answer may be there', async () => {
@@ -402,6 +549,24 @@ describe('the answer to the start picks the screen (B-29)', () => {
     await at(c, WITHDRAWN);
   });
 
+  it('a start answered after a withdrawal shows no error over it', async () => {
+    const held = deferred<Response>();
+    const c = await open(
+      {
+        'POST /v1/session/start': () => held.promise,
+        'POST /v1/lobby/withdraw': () => json(200, { state: 'withdrawn', pending: true }),
+      },
+      { next: 'start' },
+    );
+    await logIn(c);
+    await startAgain(c);
+    await withdrawHere(c);
+    await at(c, WITHDRAWN);
+    held.resolve(json(410, { error: 'closed' }));
+    await settle(20);
+    expect(h1Text(c)).toBe(WITHDRAWN);
+  });
+
   it('409: a request for extra time stands that this page knows nothing of, so the link again', async () => {
     const c = await resume({ error: 'conflict' }, 409);
     await waitFor(() => c.textContent?.includes(COPY.error.step), 'the link again');
@@ -476,6 +641,17 @@ describe('full screen (§3.3, RT-14)', () => {
     await logIn(c);
     await startAgain(c);
     expect(asked).toHaveBeenCalledTimes(times);
+  });
+
+  it('is asked for by a declaration only when that press starts the test (W3-SPEC-8)', () => {
+    const body = { declarationId: SESSION_ID, extraTime: null };
+    const ask = { pct: 50, choice: 'ask' } as const;
+    expect(startsTheTest({ ...body, kinds: ['no_camera'] })).toBe(true);
+    expect(startsTheTest({ ...body, kinds: ['no_camera'], extraTime: ask })).toBe(false);
+    expect(
+      startsTheTest({ ...body, kinds: ['no_camera'], extraTime: { ...ask, choice: 'start_now' } }),
+    ).toBe(true);
+    expect(startsTheTest({ ...body, kinds: ['no_voice'] })).toBe(false);
   });
 
   it('is left when the candidate has withdrawn', async () => {

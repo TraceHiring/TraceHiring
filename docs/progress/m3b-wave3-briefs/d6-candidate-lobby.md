@@ -27,7 +27,11 @@ the guard tests (lead); `test`, `voice`, `practice`, `device-check`, `buffer` (D
   stand. `ConsentStep` reads the notice in the page's language, sends `language: notice.language`, and reads it again after 409.
 
 ## Built for you
-- `splitNotice` of `@trace/shared/notice-v2` cuts the server's text into the cards; the guard allows it. `Problem` `notReady` is E25. `TRACE_SUPPORT` in `config.ts` is
+- `splitNotice` of `@trace/shared/notice-v2` cuts the server's text into the cards; the guard allows it in `steps/ConsentStep.tsx` and `lobby/NoticeCards.tsx`. A test
+  pinned to a notice of version 1 still sends an English text without markers, on which it throws: then show the whole text as today, with a test.
+- The texts of `steps/`, `lobby/` and `photo/` go into `lobby/copy.ts`, those of `schedule/` and `reschedule/` into `schedule/copy.ts`; `status/` and `help/` have their own.
+- The screens in place show the extra-time answer and E15 already; keep that when you rebuild them.
+- `Problem` `notReady` is E25. `TRACE_SUPPORT` in `config.ts` is
   Trace's address or null.
 - The Hindi word for withdrawing is the notice's: सहमति वापस लेना. Use no other.
 - A literal `href="https://…"` fails the hygiene guard; build the address from the digits.
