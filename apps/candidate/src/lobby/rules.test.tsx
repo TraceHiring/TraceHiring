@@ -44,6 +44,13 @@ import { lobbyCopy } from './copy';
 
 const said = (key: keyof typeof lobbyCopy, language: Language = 'en') => lobbyCopy[key][language];
 const CONTINUE = commonCopy['common.continue'].en;
+const CAMERA_OFF = { applied: true, cameraOff: true, micMonitoringOff: false };
+const WAITING = {
+  status: 'pending',
+  requestedPct: 25,
+  grantedPct: null,
+  decisionDueAt: '2026-10-21T10:00:00.000Z',
+} as const;
 
 let screen: Screen | undefined;
 const onDeclare = vi.fn<(body: AccommodationsReq) => Promise<Problem | null>>();
@@ -515,6 +522,57 @@ describe('without a camera, through the real app (E12, W3-SPEC-8)', () => {
     await waitFor(() => h1Text(c) === said('extra.title'), 'the waiting screen');
     expect(c.textContent).toContain('You asked for 25 % extra time.');
     expect(net.paths()).not.toContain('POST /v1/session/start');
+  });
+
+  // RE6-2: the login told 25 %, the employer lowered it to what the database then fixed with the request.
+  it.each([
+    [
+      10,
+      'Without an answer by then, your test gets 10 % extra time.',
+      'Start now with 10 % extra time',
+    ],
+    [0, 'Without an answer by then, no extra time is added.', 'Start now without extra time'],
+  ])(
+    'the waiting screen promises the maximum fixed with the request (%i %%), not the one of the login',
+    async (extraTimeAutoMaxPct, due, now) => {
+      const c = await toRules(() =>
+        json(200, {
+          extraTime: { ...WAITING, requestedPct: 25 },
+          flags: NO_FLAGS,
+          extraTimeAutoMaxPct,
+        }),
+      );
+      await pick(c, more(25));
+      await press(c, CONTINUE);
+      await waitFor(() => h1Text(c) === said('extra.title'), 'the waiting screen');
+      expect(c.textContent).toContain(due);
+      expect(buttons(c.querySelector('main') as Element)).toEqual([now]);
+      expect(c.textContent?.match(/\d+ %/g)?.filter((pct) => pct === '25 %')).toHaveLength(1); // what was asked
+    },
+  );
+
+  it('full screen that this very press asked for is left when the candidate then waits (RE6-2)', async () => {
+    const left = vi.fn(async () => undefined);
+    Object.assign(document, { exitFullscreen: left });
+    const show = (element: Element | null) =>
+      Object.defineProperty(document, 'fullscreenElement', { value: element, configurable: true });
+    asked.mockImplementationOnce(async () => void show(document.documentElement));
+    const c = await toRules(() => json(200, { extraTime: WAITING, flags: CAMERA_OFF }));
+    await pick(c, said('need.no_camera'));
+    await pick(c, more(25));
+    await press(c, said('start.button'));
+    await waitFor(() => h1Text(c) === said('extra.title'), 'the waiting screen');
+    expect([asked.mock.calls.length, left.mock.calls.length]).toEqual([1, 1]);
+    await app?.unmount();
+    // Of a press that did not ask for it nothing is taken back.
+    show(document.documentElement);
+    const other = await toRules(() => json(200, { extraTime: WAITING, flags: CAMERA_OFF }));
+    await pick(other, said('need.no_camera'));
+    await pick(other, more(50));
+    await press(other, 'Ask the employer');
+    await waitFor(() => h1Text(other) === said('extra.title'), 'the waiting screen');
+    expect(left).toHaveBeenCalledTimes(1);
+    Reflect.deleteProperty(document, 'exitFullscreen');
   });
 
   // AT-M3b-14, from the tick itself: no screen of the way asks for the camera, and the photo counts as declined (W0-19).

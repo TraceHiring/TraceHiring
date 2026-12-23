@@ -1314,8 +1314,13 @@ describe('hand checks agree with the zod contracts', () => {
       [
         { extraTime: null, flags: NO_FLAGS },
         { extraTime: PENDING, flags: NO_FLAGS },
+        { extraTime: PENDING, flags: NO_FLAGS, extraTimeAutoMaxPct: 0 },
+        { extraTime: PENDING, flags: NO_FLAGS, extraTimeAutoMaxPct: 25 },
       ],
       [
+        { extraTime: PENDING, flags: NO_FLAGS, extraTimeAutoMaxPct: 26 },
+        { extraTime: PENDING, flags: NO_FLAGS, extraTimeAutoMaxPct: null },
+        { extraTime: PENDING, flags: NO_FLAGS, extraTimeAutoMaxPct: '10' },
         { extraTime: null },
         { extraTime: null, flags: null },
         { extraTime: null, flags: { ...NO_FLAGS, kinds: [] } },

@@ -565,15 +565,18 @@ function Flow({
     async (body: AccommodationsReq): Promise<Problem | null> => {
       if (api === null || lobbyToken === null) return { why: 'generic' };
       // Without a photo step this press starts the test: full screen is asked for while it still counts as one.
-      if (startsTheTest(body, lobby?.extraTimeAutoMaxPct ?? 0)) askFullscreen();
+      const starts = startsTheTest(body, lobby?.extraTimeAutoMaxPct ?? 0);
+      if (starts) askFullscreen();
       const from = stepNow.current;
       const res = await api.accommodations(lobbyToken, body);
       if (leftFor(from)) return null;
       if (res.ok) {
         const { extraTime, flags } = res.value;
         if (flags.cameraOff) switchCameraOff(); // at once, before the next screen (B-7)
-        dispatch({ type: 'declared', extraTime, flags });
-        return flags.cameraOff && extraTime?.status !== 'pending' ? startTest(NO_PHOTO) : null;
+        dispatch({ type: 'declared', ...res.value });
+        const waits = extraTime?.status === 'pending';
+        if (waits && starts) leaveFullscreen(); // the maximum was lowered meanwhile: this press started nothing
+        return flags.cameraOff && !waits ? startTest(NO_PHOTO) : null;
       }
       // Another page declared something else: only a new login knows what holds.
       if (res.code !== 'conflict') return refuse(res);

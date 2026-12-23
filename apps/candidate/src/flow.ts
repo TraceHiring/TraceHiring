@@ -12,7 +12,7 @@
 // extra-time request come before the photo; `status` is the status page with its own code, and `withdrawn` the end the
 // candidate chose. The practice test lies over a step (`practice`), so leaving it goes back to exactly that step.
 import type {
-  AccommodationFlags,
+  AccommodationsRes,
   CandidateSchedule,
   DeviceCheckSummary,
   ExtraTimeState,
@@ -115,7 +115,7 @@ export type Action =
   | { type: 'consented' }
   | { type: 'deviceChecked'; device: DeviceCheckSummary }
   /** The answer to the declaration. */
-  | { type: 'declared'; extraTime: ExtraTimeState | null; flags: AccommodationFlags }
+  | ({ type: 'declared' } & AccommodationsRes)
   /** The candidate took the automatic extra time instead of waiting. */
   | { type: 'extraTime'; extraTime: ExtraTimeState }
   | {
@@ -355,8 +355,12 @@ export const reducer = (state: FlowState, action: Action): FlowState => {
       if (state.step.name !== 'rules') return state;
       if (state.lobby === null)
         return { ...state, step: { name: 'error', why: 'step', retry: false } };
-      const { extraTime, flags } = action;
-      const lobby = { ...state.lobby, accommodationsDeclared: true, extraTime, flags };
+      // With the maximum fixed with the request, where the answer names one: the login's may be out of date (B-11).
+      const { extraTime, flags, extraTimeAutoMaxPct = state.lobby.extraTimeAutoMaxPct } = action;
+      const lobby = {
+        ...state.lobby,
+        ...{ accommodationsDeclared: true, extraTime, flags, extraTimeAutoMaxPct },
+      };
       return { ...state, lobby, step: afterDeclaration(lobby) };
     }
     case 'extraTime': {

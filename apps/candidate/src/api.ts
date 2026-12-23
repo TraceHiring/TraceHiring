@@ -284,7 +284,11 @@ const isLobbyContext = (v: unknown): v is LobbyContext =>
   });
 
 export const isAccommodationsRes = (v: unknown): v is AccommodationsRes =>
-  isExactly(v, { extraTime: orNull(isExtraTime), flags: isFlags });
+  isExactly(v, {
+    extraTime: orNull(isExtraTime),
+    flags: isFlags,
+    'extraTimeAutoMaxPct?': intBetween(0, 25),
+  });
 export const isExtraTimeStartNowRes = (v: unknown): v is ExtraTimeStartNowRes =>
   isExactly(v, { extraTime: isExtraTime });
 /** `pending`: recorded, and completed shortly. */

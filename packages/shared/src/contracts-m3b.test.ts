@@ -114,6 +114,12 @@ describe('accommodations and extra time', () => {
       expect(ok(M3b.AccommodationsReq, { ...req, ...bad }), JSON.stringify(bad)).toBe(false);
     }
   });
+  it('an answer that names no maximum is still one, from api and from the edge (RE6-2)', () => {
+    const out = { extraTime: null, flags: M3b.NO_ACCOMMODATION };
+    expect(M3b.AccommodationsRes.parse(out)).toEqual(out);
+    const rpc = { ...out, flags: null, extraTimeAutoMaxPct: 0 };
+    expect(M3b.M3bRpcSchemas.accommodationDeclare.out.parse(rpc)).toEqual(rpc);
+  });
   it('a pending request has no granted amount and a decided one always has', () => {
     const base = { requestedPct: 50, decisionDueAt: T0 };
     for (const status of M3b.ExtraTimeStatus.options) {
@@ -542,6 +548,12 @@ describe('withdrawal, status and org policies', () => {
     }
   });
   const cases: [string, z.ZodType, object, object[]][] = [
+    [
+      'AccommodationsRes',
+      M3b.AccommodationsRes,
+      { extraTime, flags: M3b.NO_ACCOMMODATION, extraTimeAutoMaxPct: 10 },
+      [{ kinds: [] }, { extraTimeAutoMaxPct: 26 }, { extraTimeAutoMaxPct: null }, { flags: null }],
+    ],
     ['LobbyContext', M3b.LobbyContext, lobby, [{ kinds: [] }, { extraTimeAutoMaxPct: 26 }]],
     ['PortalStatusRes', M3b.PortalStatusRes, status, [{ score: 71 }, { progress: 'rejected' }]],
     [
