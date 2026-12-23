@@ -3,9 +3,8 @@
 // action on several candidates (rules 1, 2 and 6).
 import { formatTime } from './format';
 
-/** M5 scores speech and takes this state away. */
-export const NOT_SCORED_TEXT =
-  'Not ready: this test has spoken answers, which cannot be scored yet';
+/** Promises no later score: a test version published before M5 can score speech is never scored (W2-14). */
+export const NOT_SCORED_TEXT = 'Not scored: this test has spoken answers';
 
 const WITHDRAWN = 'Withdrawn by the candidate';
 /** With the time when the api names one (it withholds a score only beside a time, W2-10). */

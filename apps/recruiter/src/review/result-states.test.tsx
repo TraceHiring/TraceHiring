@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The neutral states of a result (specs/m3b-candidate-experience.md W1-1, W1-12, B-27, ruling W2-2; rules 1, 2 and 6)
 // on the results list, the review queue, the report and the invitation lists. "Withdrawn by the candidate" and "not
-// scored yet" carry no score, no cutoff mark and no integrity word, move no row, offer nothing to do, and end the
+// scored" carry no score, no cutoff mark and no integrity word, move no row, offer nothing to do, and end the
 // polling. Synthetic data only.
 import type {
   QualityCard,
@@ -39,7 +39,7 @@ import { ReviewQueueView } from './ReviewQueuePage';
 const ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const AT = '2026-10-19T09:30:00.000Z';
 const WITHDRAWN = 'Withdrawn by the candidate, 19 Oct 2026, 15:00 IST';
-const NOT_SCORED = 'Not ready: this test has spoken answers, which cannot be scored yet';
+const NOT_SCORED = 'Not scored: this test has spoken answers';
 const INTEGRITY_WORDS = /integrity|flag|signal|\bband\b|strong concern|review suggested|\bclear\b/i;
 
 type Row = ResultsListResponse['rows'][number];
@@ -259,7 +259,7 @@ describe('the report', () => {
     page.close();
   });
 
-  it('not scored yet: the quality card says why and is not asked for again', async () => {
+  it('not scored: the quality card says why and is not asked for again', async () => {
     const card: QualityCard = { state: 'not_scored', reason: 'voice_answers' };
     const page = await open({
       meta: () => json(META),

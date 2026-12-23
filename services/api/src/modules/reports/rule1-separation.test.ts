@@ -140,7 +140,7 @@ describe('rule 1: no payload blends the two results (AT-D3)', () => {
   };
 
   // M3b W1-1, W1-12: the two neutral states come with no score, no integrity word and no integrity read.
-  it('a withdrawn result and one that is not scored yet blend nothing either', async () => {
+  it('a withdrawn result and one that is not scored blend nothing either', async () => {
     const tables = merge(baseTables(), candidateRows({ n: 3, score: null }), {
       sections: [{ id: uuidOf('8', 1), org_id: ORG, test_version_id: TV, format: 'voice' }],
       withdrawal_requests: [

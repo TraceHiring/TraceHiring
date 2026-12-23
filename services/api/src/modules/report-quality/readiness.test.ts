@@ -79,7 +79,7 @@ describe('quality card readiness (AT-D17)', () => {
     expect(a).toStrictEqual(b);
   });
 
-  // M3b W1-1: a test with spoken answers gets no card before M5.
+  // M3b W1-1: a test version with spoken answers that was published before M5 gets no card (W2-14).
   const voice = {
     id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1',
     org_id: ORG,

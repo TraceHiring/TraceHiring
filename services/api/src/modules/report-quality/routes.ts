@@ -2,8 +2,9 @@
 // L-19, rule 1). Reads `reports` and `quality_cards` (plus the section names of the card's test version), every read
 // as the caller (RLS decides) and filtered by the path org. Nothing integrity-related is read or returned. A report the
 // caller cannot see is 404; with no attached or visible card it is `pending`, or `not_scored` when the test has spoken
-// answers, which nothing scores before M5 (M3b W1-1; `sessions` and `sections` are read for that). This module imports no neutral or integrity
-// module: it gets the structural row source from the lead's mount.
+// answers: nothing scores speech before M5, and M5 keeps the state for test versions published before it (M3b W1-1, W2-14;
+// `sessions` and `sections` are read for that). This module imports no neutral or integrity module: it gets the
+// structural row source from the lead's mount.
 import { QualityCard, QualityCardRow } from '@trace/shared/contracts/d1';
 import { Hono } from 'hono';
 import { z } from 'zod';

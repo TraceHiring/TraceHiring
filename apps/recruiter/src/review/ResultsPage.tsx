@@ -1,6 +1,6 @@
 // Results of one test (specs/d1-demo-slice.md §6.1, §6.3): Answer Quality only. The cutoff is shown read-only;
 // "Below cutoff" is plain text, not a control. There is no band column, no row selection, no bulk bar, no export.
-// M3b (W1-1, W1-12): a withdrawal and a test that cannot be scored yet are neutral states of a row, in plain text.
+// M3b (W1-1, W1-12): a withdrawal and a test that is not scored are neutral states of a row, in plain text.
 // The list is paged (R5-31, R5-44): the api returns score-first pages and this screen renders each page in the order
 // received; there is no client re-sort, so no page is reordered against another.
 import type { ResultsListResponse } from '@trace/shared/contracts/d1';

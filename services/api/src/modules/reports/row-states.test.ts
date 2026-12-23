@@ -154,7 +154,7 @@ describe('withdrawn by the candidate (W1-12)', () => {
   });
 });
 
-describe('not scored yet: spoken answers (W1-1)', () => {
+describe('not scored: spoken answers (W1-1)', () => {
   const notScored = { state: 'not_scored', reason: 'voice_answers' };
 
   it('is the state of a result with no card when the version has a voice section', async () => {

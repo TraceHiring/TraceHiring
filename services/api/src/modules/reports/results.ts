@@ -149,7 +149,7 @@ interface Place {
 /**
  * The neutral part of a row for the given results: when its candidate withdrew (null when they did not, or the caller
  * is not shown it) and the quality to send. A withdrawal withholds the quality (W2-10); a result with no card is
- * `not_scored` when its test has spoken answers, which nothing scores before M5 (W1-1).
+ * `not_scored` when its test has spoken answers (W1-1); M5 keeps that for test versions published before it (W2-14).
  */
 const neutralStates = async (read: OrgReader, places: readonly Place[]) => {
   const [at, voice] = await Promise.all([
