@@ -753,20 +753,26 @@ function Flow({
   /** Help and the withdrawal belong to the step they were opened on: the next step starts without them. */
   const where: StepName | 'practice' = state.practice ? 'practice' : step.name;
   const place = state.practice ? 'practice' : step;
-  const [shown, setShown] = useState({ place, help: false, dialog: false });
-  if (shown.place !== place) setShown({ place, help: false, dialog: false });
+  /** `byLine`: the dialog was opened from the line about a withdrawal that nobody confirmed, which gets the focus back. */
+  const closed = { place, help: false, dialog: false, byLine: false };
+  const [shown, setShown] = useState(closed);
+  if (shown.place !== place) setShown(closed);
   const helpOpen = shown.help && shown.place === place;
   const showHelp = (help: boolean) => setShown((s) => ({ ...s, help }));
-  const showDialog = useCallback((dialog: boolean) => setShown((s) => ({ ...s, dialog })), []);
+  const closeDialog = useCallback(() => setShown((s) => ({ ...s, dialog: false })), []);
+  const openDialog = useCallback(
+    () => setShown((s) => ({ ...s, dialog: true, byLine: false })),
+    [],
+  );
   /** The status page's own way to withdraw, once its login allows it; the portal token is inside (M2 R5-19). */
   const [viaStatus, setViaStatus] = useState<{ step: Step; send: SendWithdrawal } | null>(null);
-  /** A withdrawal was asked for and never confirmed. The page says so until it knows better, also when the dialog is gone. */
-  const [unsure, setUnsure] = useState(false);
+  /**
+   * A withdrawal was asked for on this step and never confirmed, so many times. The page says so until the status page has read
+   * whether one is recorded, also when the dialog is gone.
+   */
+  const [unsure, setUnsure] = useState<{ step: Step; times: number } | null>(null);
   const onWithdrawal = useCallback(
-    (send: SendWithdrawal | null) => {
-      setViaStatus(send === null ? null : { step, send });
-      if (send !== null) setUnsure(false); // the status page has read that none is recorded, and offers it
-    },
+    (send: SendWithdrawal | null) => setViaStatus(send === null ? null : { step, send }),
     [step],
   );
   const path = state.practice ? null : withdrawalPath(state);
@@ -780,7 +786,6 @@ function Flow({
   /** The status page with its code, there to withdraw. */
   const toWithdrawByCode =
     boot.linkToken === null ? null : () => dispatch({ type: 'status', withdraw: true });
-  const openDialog = useCallback(() => showDialog(true), [showDialog]);
   const entry = ((): WithdrawEntry => {
     if (sendWithdrawal !== null) return { from: 'here', open: openDialog };
     if (path !== 'status') return null;
@@ -802,8 +807,22 @@ function Flow({
     }
     if (outcome.kind === 'done') toWithdrawn(res.ok && res.value.pending);
     // Nobody hears any other answer when the dialog has gone meanwhile.
-    else if (outcome.kind === 'unconfirmed' || !dialogNow.current) setUnsure(true);
+    else if (outcome.kind === 'unconfirmed' || !dialogNow.current)
+      setUnsure((u) => ({ step, times: (u?.times ?? 0) + 1 }));
     return outcome;
+  };
+
+  /**
+   * On the status page only about a request sent from there: whoever comes to it to check is told by its facts. The dialog has words
+   * of its own.
+   */
+  const saysUnsure =
+    unsure !== null &&
+    !dialogOpen &&
+    (where === 'status' ? unsure.step === step : where !== 'practice' && where !== 'withdrawn');
+  const checkUnsure = (open: () => void) => () => {
+    open();
+    setShown((s) => ({ ...s, byLine: s.dialog }));
   };
 
   const body = (() => {
@@ -850,6 +869,8 @@ function Flow({
               onBack={step.back === null ? null : () => dispatch({ type: 'statusLeft' })}
               onBlocked={toBlocked}
               onWithdrawal={onWithdrawal}
+              onFacts={() => setUnsure(null)}
+              unconfirmed={unsure?.step === step && !dialogOpen ? unsure.times : 0}
               onWithdraw={openDialog}
               onSupport={(support) => dispatch({ type: 'support', support })}
             />
@@ -1027,8 +1048,12 @@ function Flow({
         ) : null
       }
     >
-      {unsure && !dialogOpen && !['practice', 'status', 'withdrawn'].includes(where) ? (
-        <UnconfirmedWithdrawal onCheck={entry?.from === 'here' ? entry.open : null} />
+      {saysUnsure ? (
+        <UnconfirmedWithdrawal
+          onCheck={entry?.from === 'here' ? checkUnsure(entry.open) : null}
+          byLink={where !== 'status'}
+          focused={shown.byLine}
+        />
       ) : null}
       {state.practice ? (
         <Suspense fallback={<Loading />}>
@@ -1044,7 +1069,7 @@ function Flow({
         <Suspense fallback={null}>
           <WithdrawDialog
             send={() => withdraw(sendWithdrawal)}
-            onClose={() => showDialog(false)}
+            onClose={closeDialog}
             onNewCode={toWithdrawByCode}
           />
         </Suspense>
@@ -1054,17 +1079,31 @@ function Flow({
 }
 
 /** Said at once, and it stays (D6-SEC-1). Nothing is sent from here: the button leads to the dialog or the status page. */
-function UnconfirmedWithdrawal({ onCheck }: { onCheck: (() => void) | null }) {
+function UnconfirmedWithdrawal({
+  onCheck,
+  byLink,
+  focused,
+}: {
+  onCheck: (() => void) | null;
+  /** Without a button: the link leads to the status page. Not said on that page itself. */
+  byLink: boolean;
+  /** The dialog that the button opened is closed, and it was not there meanwhile to take the focus back (RE6-5). */
+  focused: boolean;
+}) {
   const t = useCopy(commonCopy);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (focused) button.current?.focus();
+  }, [focused]);
   return (
     <div role="alert" className={ui.error}>
       <p className={ui.errorBody}>
         {t('common.unconfirmed')}
-        {onCheck === null ? ` ${t('common.unconfirmed.byLink')}` : null}
+        {onCheck === null && byLink ? ` ${t('common.unconfirmed.byLink')}` : null}
       </p>
       {onCheck === null ? null : (
         <div className={ui.actions}>
-          <button type="button" className={ui.secondary} onClick={onCheck}>
+          <button ref={button} type="button" className={ui.secondary} onClick={onCheck}>
             {t('common.unconfirmed.check')}
           </button>
         </div>
