@@ -2,7 +2,7 @@
 // them is still loading.
 import { describe, expect, it, vi } from 'vitest';
 import { createSessionVoices } from './session-voices';
-import type { OpenVoice, SessionVoice, VoiceUpload } from './voice/types';
+import type { OpenVoice, SessionVoice, VoiceTakes, VoiceUpload } from './voice/types';
 
 const api = {} as never;
 const session = (sessionId: string, sessionToken = 't') => ({ sessionId, sessionToken });
@@ -22,6 +22,7 @@ const setup = () => {
         },
         wipe: async () => void log.push(`wipe ${sessionId}`),
         close: () => void log.push(`close ${sessionId}`),
+        takes: {} as VoiceTakes, // this file only passes it on
       };
       pending.push(() => resolve(voice));
     });

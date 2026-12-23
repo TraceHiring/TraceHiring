@@ -18,6 +18,7 @@ import type {
   DeviceCheckSummary,
   Receipt,
   SessionStartAnswer,
+  VoiceView,
   WithdrawRes,
 } from '@trace/shared/contracts/candidate';
 import {
@@ -374,20 +375,38 @@ function Flow({
       // Whatever screen comes next: after a reload only this answer knows whom to ask for help (W0-21).
       const contact = attached?.answer.view.support;
       if (contact !== undefined) dispatch({ type: 'support', support: contact });
-      /** A v3 session's recordings that are still here go on being sent, in the test and after it (B-20, B-21). */
-      const sendVoice = (id: string) =>
-        void voices.open({
+      /** What recovery hears of the recordings. They are opened after it, and an older list never replaces a newer one. */
+      let listed: readonly VoiceView[] | undefined;
+      const notBegun: [position: number, attempt: number][] = [];
+      /**
+       * A v3 session's recordings that are still here go on being sent, in the test and after it (B-20, B-21): those the edge
+       * lists, and none whose start it did not take (rule 8). A test on hold has no list but the one of the carry.
+       */
+      const sendVoice = async (id: string, ofView?: readonly VoiceView[]) => {
+        const voice = await voices.open({
           sessionToken,
           sessionId: id,
           bufferKey: attached?.answer.bufferKey,
         });
+        if (voice === null) return;
+        for (const place of notBegun) voice.takes.startRefused(...place);
+        const newest = listed ?? ofView;
+        if (newest !== undefined) voice.takes.known(newest);
+      };
       const buffer = (id: string) => {
         sessionId.current = id;
         return buffers.open(sessionToken, id);
       };
       const recover = (first: Attached | null) =>
         deps.recover({
-          api,
+          api: {
+            attach: api.attach,
+            async events(token, batch) {
+              const res = await api.events(token, batch);
+              if (res.ok) listed = res.value.voice ?? listed;
+              return res;
+            },
+          },
           sessionToken,
           attached: first,
           buffer,
@@ -395,6 +414,7 @@ function Flow({
           mayRun: () => alive.current,
           onCarrying: () => dispatch({ type: 'restoring' }),
           onLost: (count) => addLost(sessionToken, count),
+          onRefusedStart: (...place) => notBegun.push(place),
         });
       const before = lostOf(sessionToken); // told by an earlier page, until a submit is confirmed (FX-7)
       let out = await recover(attached);
@@ -409,7 +429,7 @@ function Flow({
       if (!alive.current) return;
       if (out.kind === 'live') {
         const { view, offsetMs, sentAtMono } = out;
-        if (isV3(view)) sendVoice(view.sessionId);
+        if (isV3(view)) void sendVoice(view.sessionId, 'voice' in view ? view.voice : undefined); // before the test screen opens them
         if (view.accommodationFlags?.cameraOff === true) switchCameraOff();
         setConsent(proofFromSession(view));
         updateSession(sessionToken, view);
@@ -430,7 +450,7 @@ function Flow({
           // Settled, the answer comes without the key: nothing more is taken, and nobody can open the pieces (B-21).
           if ('v' in view && view.v === 3) {
             if (attached.answer.bufferKey === undefined) void dropVoice(view.sessionId);
-            else sendVoice(view.sessionId);
+            else void sendVoice(view.sessionId, 'voice' in view ? view.voice : undefined);
           }
         }
         return toReceipt(out.receipt, lost);
@@ -438,7 +458,7 @@ function Flow({
       if (out.kind === 'suspended') {
         if (out.view.support !== undefined)
           dispatch({ type: 'support', support: out.view.support });
-        if ('v' in out.view && out.view.v === 3) sendVoice(out.view.sessionId);
+        if ('v' in out.view && out.view.v === 3) void sendVoice(out.view.sessionId);
         return toSuspended(lost);
       }
       if (out.why === 'withdrawn') return toWithdrawn(false);

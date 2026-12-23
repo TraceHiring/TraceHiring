@@ -80,8 +80,8 @@ export interface SessionVoice {
   upload(): VoiceUpload;
   /** Calls back on every change until the returned function is called. */
   onUpload(listener: (upload: VoiceUpload) => void): () => void;
-  /** What the test screen records with. Optional for the fakes of the app's own tests; `openVoice` always gives it. */
-  readonly takes?: VoiceTakes;
+  /** What the test screen records with, and what the app tells of the edge's lists. */
+  readonly takes: VoiceTakes;
   /** Stops sending and deletes the session's store (a withdrawal, a settled session). */
   wipe(): Promise<void>;
   /** Stops sending and keeps the store: another page, or the next load, goes on. */

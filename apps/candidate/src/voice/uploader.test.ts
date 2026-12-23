@@ -63,7 +63,6 @@ const page = async (over: { bufferKey?: string | undefined; token?: string } = {
     ...('bufferKey' in over ? { bufferKey: over.bufferKey } : { bufferKey: key }),
   });
   pages.push(voice);
-  if (voice.takes === undefined) throw new Error('no takes');
   return { voice, takes: voice.takes };
 };
 const view = (state: VoiceView['state'], over: Partial<VoiceView> = {}): VoiceView => ({
