@@ -142,7 +142,7 @@ describe('the report', () => {
         root.unmount();
       });
     };
-    return { container, urls, later, close };
+    return { container, controller, urls, later, close };
   };
 
   const withdrawn: ReportMetaResponse = {
@@ -178,9 +178,9 @@ describe('the report', () => {
       const t = page.container.textContent;
       expect(t).not.toContain(String(QUALITY_READY.state === 'ready' && QUALITY_READY.score));
       expect(t).not.toMatch(/cutoff|Scoring\.\.\.|Pending|Review suggested|reject|decline/i);
-      const asked = page.urls.length;
+      expect(page.urls.filter((u) => /\/(quality|integrity)$/.test(u))).toEqual([]);
       await page.later();
-      expect(page.urls).toHaveLength(asked);
+      expect(page.urls).toHaveLength(1);
       page.close();
     },
   );
@@ -192,6 +192,67 @@ describe('the report', () => {
       integrity: () => json(INTEGRITY_READY),
     });
     expect(page.container.querySelectorAll('[data-region]')).toHaveLength(0);
+    page.close();
+  });
+
+  // Fix round, point 1: only a header that answered and says "nobody withdrew" starts the two cards.
+  const cards = (urls: readonly string[]) => urls.filter((u) => /\/(quality|integrity)$/.test(u));
+  const down = () => json({ error: { code: 'unavailable' } }, 503);
+
+  it('header 503 with both cards ready: no result is asked for and none is drawn', async () => {
+    const page = await open({
+      meta: down,
+      quality: () => json(QUALITY_READY),
+      integrity: () => json(INTEGRITY_READY),
+    });
+    await page.later();
+    expect(page.container.querySelectorAll('[data-region]')).toHaveLength(0);
+    expect(page.container.textContent).not.toMatch(/78|Review suggested/);
+    expect(cards(page.urls)).toEqual([]);
+    page.close();
+  });
+
+  it.each<[string, ReportMetaResponse, number]>([
+    ['nobody withdrew: the cards are asked for once and drawn', META, 2],
+    ['the candidate withdrew: no result is asked for or drawn', withdrawn, 0],
+  ])('the header answers later, and %s', async (_name, meta, asked) => {
+    let calls = 0;
+    const page = await open({
+      meta: () => {
+        calls += 1;
+        return calls === 1 ? down() : json(meta);
+      },
+      quality: () => json(QUALITY_READY),
+      integrity: () => json(INTEGRITY_READY),
+    });
+    expect(cards(page.urls)).toEqual([]);
+    await page.later();
+    expect(calls).toBe(2);
+    expect(cards(page.urls)).toHaveLength(asked);
+    expect(page.container.querySelectorAll('[data-region="quality-card"]')).toHaveLength(asked / 2);
+    page.close();
+  });
+
+  it('a later failure of the header or of a card hides nothing that is drawn', async () => {
+    let failing = false;
+    const answer = (body: unknown) => () => (failing ? down() : json(body));
+    const page = await open({
+      meta: answer(META),
+      quality: answer(QUALITY_READY),
+      integrity: answer(INTEGRITY_READY),
+    });
+    const drawn = page.container.innerHTML;
+    expect(drawn).toContain('data-region="integrity-evidence"');
+    failing = true;
+    // The page is read again from the start (a remount): every answer fails now.
+    page.controller.stop();
+    page.controller.start();
+    await page.later();
+    expect(page.urls.length).toBeGreaterThan(3);
+    for (const region of ['quality-card', 'integrity-card', 'integrity-evidence']) {
+      expect(page.container.querySelector(`[data-region="${region}"]`), region).not.toBeNull();
+    }
+    expect(page.container.textContent).toContain('78');
     page.close();
   });
 

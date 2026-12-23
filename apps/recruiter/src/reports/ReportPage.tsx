@@ -163,15 +163,15 @@ export function ReportPage({ controller }: { controller: ReportController }) {
       controller.stop();
     };
   }, [controller]);
-  // A terminal header answer (not found, sign-in needed) ends the page: the cards have stopped and are not drawn.
+  // Until the header has answered, and after a final failure of it, no card is asked for or drawn.
   const { state } = usePoller(controller.meta);
-  const withdrawn = state.kind === 'value' && state.value.report.withdrawnAt !== null;
+  const withdrawnAt = state.kind === 'value' ? state.value.report.withdrawnAt : undefined;
   return (
     <div className={styles.page}>
       <ReportHeader poller={controller.meta} />
-      {!withdrawn && <p className={styles.info}>{INFO_LINE}</p>}
-      {/* Nothing before the header has answered: a withdrawn candidate's result must not show for a moment. */}
-      {state.kind !== 'loading' && state.kind !== 'terminal' && !withdrawn && (
+      {typeof withdrawnAt !== 'string' && <p className={styles.info}>{INFO_LINE}</p>}
+      {/* Only after the header has said that nobody withdrew: a withdrawn candidate's result never shows. */}
+      {withdrawnAt === null && (
         <>
           <div className={styles.cards}>
             <QualityCardPanel poller={controller.quality} />

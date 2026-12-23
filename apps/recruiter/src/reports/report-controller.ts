@@ -15,6 +15,8 @@ export class ReportController {
   readonly quality: CardPoller<QualityCard>;
   readonly integrity: CardPoller<IntegrityCard>;
   readonly photo: StartPhotoController;
+  /** One start per run, so a header that is asked again never asks for a finished card again. */
+  private cardsStarted = false;
 
   constructor(api: ApiClient, reportId: string, photoDeps?: PhotoDeps) {
     this.meta = new CardPoller<ReportMetaResponse>({
@@ -25,15 +27,12 @@ export class ReportController {
       // These cannot be fixed by waiting (the report is not there, or the sign-in must be redone).
       isTerminal: isTerminalCode,
     });
-    // A terminal header ends the whole page: the cards stop polling too (a card itself never fails). So does a
-    // withdrawal (M3b W1-12): no result will come, and none is shown.
+    // The page fails closed (M3b W1-12, ruling W2-10): the cards are asked for only once the header has answered and
+    // says that nobody withdrew. A header that fails, ends the page or names a withdrawal asks for no result.
     this.meta.subscribe(() => {
       const { state } = this.meta.getSnapshot();
-      const withdrawn = state.kind === 'value' && state.value.report.withdrawnAt !== null;
-      if (state.kind === 'terminal' || withdrawn) {
-        this.quality.stop();
-        this.integrity.stop();
-      }
+      if (state.kind === 'value' && state.value.report.withdrawnAt === null) this.startCards();
+      else this.stopCards();
     });
     this.quality = new CardPoller<QualityCard>({
       fetchCard: () =>
@@ -58,12 +57,22 @@ export class ReportController {
 
   start(): void {
     this.meta.start();
-    this.quality.start();
-    this.integrity.start();
   }
 
   stop(): void {
     this.meta.stop();
+    this.stopCards();
+  }
+
+  private startCards(): void {
+    if (this.cardsStarted) return;
+    this.cardsStarted = true;
+    this.quality.start();
+    this.integrity.start();
+  }
+
+  private stopCards(): void {
+    this.cardsStarted = false;
     this.quality.stop();
     this.integrity.stop();
   }
