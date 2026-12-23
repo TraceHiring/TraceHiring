@@ -1,6 +1,6 @@
 # T2: Bedrock client, vendor interfaces, mocks
 
-**Branch** `m5/t2-vendors`. **Model and reviews:** **Opus**; first reviews by spec-reviewer and security-reviewer, then one confirming re-review. **Documents** are on `m4/prep` and `m5/prep` until the leads merge them; written against M3b `c24ed2f5`, so check line numbers.
+**Branch** `m5/t2-vendors`. **Model and reviews:** **Opus**; first reviews by spec-reviewer and security-reviewer, then one confirming re-review. **Documents** are on `m4/prep` and `m5/prep` until the leads merge them; written against M3b `80f5eda1`, so check line numbers.
 
 ## Goal
 One signed client for Claude on Bedrock in India, three adapters over it (grader, drafter, consistency check), the speech-to-text interface with a deterministic mock. No call to a real vendor in any test.

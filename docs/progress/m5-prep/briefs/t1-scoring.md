@@ -1,6 +1,6 @@
 # T1: pure scoring
 
-**Branch** `m5/t1-scoring`. **Model and reviews:** **Opus**; first reviews by spec-reviewer and security-reviewer (the guard), then one confirming re-review. **Documents** are on `m4/prep` and `m5/prep` until the leads merge them; written against M3b `c24ed2f5`, so check line numbers.
+**Branch** `m5/t1-scoring`. **Model and reviews:** **Opus**; first reviews by spec-reviewer and security-reviewer (the guard), then one confirming re-review. **Documents** are on `m4/prep` and `m5/prep` until the leads merge them; written against M3b `80f5eda1`, so check line numbers.
 
 ## Goal
 One pure package with everything that can be decided without a database or a model: totals, passes, medians, typing, the injection guard, forbidden rubric words, the speaking level, calibration metrics. Whole numbers only.
