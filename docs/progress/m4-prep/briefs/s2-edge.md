@@ -1,6 +1,6 @@
 # S2: edge: tickets, pause, warm-up, probe, evidence files
 
-**Branch** `m4/s2-edge`. **Model and reviews:** **Opus**; first reviews by spec-reviewer and security-reviewer, then one confirming re-review. **Documents** are on `m4/prep` and `m5/prep` until the leads merge them; written against M3b `94e1f6e4`, so check line numbers.
+**Branch** `m4/s2-edge`. **Model and reviews:** **Opus**; first reviews by spec-reviewer and security-reviewer, then one confirming re-review. **Documents** are on `m4/prep` and `m5/prep` until the leads merge them; written against M3b `c24ed2f5`, so check line numbers.
 
 ## Goal
 The session object issues media tickets, checks the client's text hashes, pauses a Strict test, runs the warm-up, the last question and the voice follow-up, serves typing items, and writes the evidence files the jobs read. A session of an old test behaves exactly as today.

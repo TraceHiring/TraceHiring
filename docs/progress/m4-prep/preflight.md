@@ -1,6 +1,6 @@
 # M4 pre-flight: what the lead adds before the writers start
 
-**Pinned:** spec `7a15102`, code `94e1f6e4`. **Before this list:** the bridge (`bridge.md`), merged and M5 told. Ruling numbers `A4-n` are in `spec-vs-code.md`, `B-n` in `bridge.md`. Owner of everything here: the M4 lead. **Order = order of work.** "Red first" = the test is written and fails before the thing is added.
+**Pinned:** spec `7a15102`, code `c24ed2f5`. **Before this list:** the bridge (`bridge.md`), merged and M5 told. Ruling numbers `A4-n` are in `spec-vs-code.md`, `B-n` in `bridge.md`. Owner of everything here: the M4 lead. **Order = order of work.** "Red first" = the test is written and fails before the thing is added.
 
 **First commit of all:** apply `spec-sentences.md` to the spec.
 

@@ -1,6 +1,6 @@
 # S5: candidate app: warm-up, camera, pause, last question, typing
 
-**Branch** `m4/s5-candidate`. **Model and reviews:** **Opus**; first reviews by spec-reviewer and security-reviewer (consent gate, rule 8), then one confirming re-review. **Documents** are on `m4/prep` and `m5/prep` until the leads merge them; written against M3b `94e1f6e4`, so check line numbers.
+**Branch** `m4/s5-candidate`. **Model and reviews:** **Opus**; first reviews by spec-reviewer and security-reviewer (consent gate, rule 8), then one confirming re-review. **Documents** are on `m4/prep` and `m5/prep` until the leads merge them; written against M3b `c24ed2f5`, so check line numbers.
 
 ## Goal
 The candidate sees the warm-up, a small "Camera on" sign, helpful nudges, the Strict pause with a way out, a follow-up in voice questions, the typing test and one optional last question. In English and Hindi, by keyboard alone, with no word of suspicion.

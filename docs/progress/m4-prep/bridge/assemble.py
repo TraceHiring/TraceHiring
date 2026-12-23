@@ -3,7 +3,7 @@
 
   python assemble.py <checkout with supabase/migrations> <out dir> [timestamp-1 timestamp-2]
 
-Used on 2026-12-23 against 94e1f6e4 on a scratch server. The M4 lead runs it again on the day: a replacement that no longer
+Used on 2026-12-23 against 94e1f6e4 and c24ed2f5 (the same SQL) on a scratch server. The M4 lead runs it again on the day: a replacement that no longer
 finds its text stops with an error, and then the body changed and must be read."""
 import pathlib, re, sys
 

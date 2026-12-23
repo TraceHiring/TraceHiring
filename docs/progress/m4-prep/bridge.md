@@ -1,8 +1,8 @@
 # The M4 bridge commit, in exact content
 
-**Pinned:** `trace/m3b/integration` @ `94e1f6e4` (Wave 1 merged). Line numbers are of that commit. **Specs:** M4 `7a15102` §12.2, §12.3, §5.1; M5 `8f0ed7b` §3, §5, §6, §11.2.
+**Pinned:** `trace/m3b/integration` @ `c24ed2f5` (Waves 1 and 2 merged; first pinned at `94e1f6e4`, moved on 2026-12-23). Line numbers are of that commit. **Specs:** M4 `7a15102` §12.2, §12.3, §5.1; M5 `8f0ed7b` §3, §5, §6, §11.2.
 **Status:** draft for the M4 lead. The TypeScript drafts were typechecked and linted in a scratch copy of the pinned commit (`packages/shared`, `workers/jobs`, `services/api`: clean). **The SQL drafts were run on a scratch server on 2026-12-23 (section 13).** The drafts lie next to this file in `bridge/`. This is the only copy: M5's documents point here.
-Rows marked **recheck** can still change with M3b Waves 2 and 3; they are collected in `rechecks.md`.
+Rows marked **recheck** can still change with M3b Wave 3 and the FIX round; they are collected in `rechecks.md`.
 
 ## 1. What the bridge is, in five lines
 It makes, once, every place where M4 and M5 meet, and then nobody edits it from two sides. **It changes nothing a candidate, a recruiter, a test or a report sees.** M4's lead builds it first of all on `m4/integration`; M5 merges it before its own Wave 0. Later changes to a bridge file are small commits by the M4 lead, announced to M5 and merged by both.
@@ -86,7 +86,7 @@ It makes, once, every place where M4 and M5 meet, and then nobody edits it from 
 The package bytes of a v2 or v3 test do not change by one byte: `publish.test.ts`, `publish-voice.test.ts` and `package.test.ts` compare hashes.
 
 ### 3.4 `apps/recruiter/src/reports`
-`Cards.tsx` splits into `CardShell.tsx` (`CardShell`, `Waiting`; bridge), `QualityCard.tsx` (**M5**) and `IntegrityCard.tsx` (**M4**); `Cards.tsx` stays with three re-export lines (imported by `ReportPage.tsx`, `RuleTable.test.tsx`, `d1-guards.test.tsx`). The style sheet `Report.module.css` stays with M4; M5 puts new styles into `QualityCard.module.css`. **Recheck:** stream D5 (Wave 2) touches the report view for "Withdrawn by the candidate".
+`Cards.tsx` splits into `CardShell.tsx` (`CardShell`, `Waiting`; bridge), `QualityCard.tsx` (**M5**) and `IntegrityCard.tsx` (**M4**); `Cards.tsx` stays with three re-export lines (imported by `ReportPage.tsx`, `RuleTable.test.tsx`, `d1-guards.test.tsx`, `review/result-states.test.tsx`). The style sheet `Report.module.css` stays with M4; M5 puts new styles into `QualityCard.module.css`. Wave 2 changed the file: the quality card's state `not_scored` (text `NOT_SCORED_TEXT` from `common/result-states.ts`) goes with `QualityCard.tsx`, the integrity card's `not_ready` (`NO_RESULT_TEXT`) with `IntegrityCard.tsx`. `ReportPage.tsx` draws no card before the header has answered, and none for a candidate who withdrew: keep that.
 
 ### 3.5 Scripts, e2e, ADRs, root
 | File | After | Owner |
@@ -171,7 +171,7 @@ Each `routes.inventory.ts` is `export const ROUTES: readonly string[] = [ … ]`
 | **M5** | `report-quality`: `GET …/reports/:p/quality` · `reports`: `GET …/tests/:p/results`, `GET …/reports/:p`, `GET …/review/reports` · `tests`: the five test routes of D1, `PUT …/tests/:p/draft`, `POST …/tests/:p/versions` · `templates`: the three · `bank`: the ten · `pools`: the six · `library`: the two · `imports`: the six · `ai-drafts`: the two |
 | neither (frozen for both) | `assignments`, `invitations`, `outbox`, `members`, `drives` (with `drives/invitations.ts`), `slots`, `uploads`, `webhooks`, `accommodations`, `org-policies` |
 
-M4 will add `GET …/reports/:p/integrity/timeline`; M5 the rubric routes (see A5-14). **Recheck:** Wave 2 may add api routes.
+M4 will add `GET …/reports/:p/integrity/timeline`; M5 the rubric routes (A5-9). Wave 2 added no api route; the list is that of `c24ed2f5`.
 
 ## 9. Red tests to write first, by name
 The four pgTAP files `rls_m4_{facts,bridge,bridge_sweep,bodies_live}` are **written**: `bridge/tests/`, put together by `bridge/assemble_tests.py`. Of the first three it is known that they are red without the migrations (section 13).
@@ -215,7 +215,7 @@ The four pgTAP files `rls_m4_{facts,bridge,bridge_sweep,bodies_live}` are **writ
 | `queue/wiring.test.ts:95-107` ("passes the limit … as a bound parameter") | `[[7]]` becomes `[[7], [7], [7]]` | B-5 |
 | `queue/wiring.test.ts` "names exactly the three queues …", `stage-db.test.ts:44, 244`, `index.test.ts` | the two new kinds and stages | §6 |
 | `quality/voice-pending.test.ts:9` | the import path of the moved layout check | B-11 |
-| `db-test/{stages.db.test.ts:260, m3b-mirror.db.test.ts:120, progress.db.test.ts:532}` | read the three lists, each as its own role, through one helper in `db-test/` | B-5 |
+| `db-test/{stages.db.test.ts:260, m3b-mirror.db.test.ts:120, progress.db.test.ts:500}` | read the three lists, each as its own role, through one helper in `db-test/` | B-5 |
 | `scripts/test/{ensure-staging-resources,wrangler-bindings,check-boundaries,check-staging-secrets}.test.mjs` | the new names | §3.5 |
 | `services/api/src/route-inventory.test.ts` | reads the lists | §8 |
 

@@ -1,6 +1,6 @@
 # S6: api and recruiter: timeline, settings, media, package
 
-**Branch** `m4/s6-api`. **Model and reviews:** **Sonnet** writer; first reviews by **Opus** (spec-reviewer and security-reviewer), then one confirming re-review. The parts in `candidate/**` and `candidate-gateway/**` touch consent and tokens: if a finding there is High, the fix writer is Opus. **Documents** are on `m4/prep` and `m5/prep` until the leads merge them; written against M3b `94e1f6e4`, so check line numbers.
+**Branch** `m4/s6-api`. **Model and reviews:** **Sonnet** writer; first reviews by **Opus** (spec-reviewer and security-reviewer), then one confirming re-review. The parts in `candidate/**` and `candidate-gateway/**` touch consent and tokens: if a finding there is High, the fix writer is Opus. **Documents** are on `m4/prep` and `m5/prep` until the leads merge them; written against M3b `c24ed2f5`, so check line numbers.
 
 ## Goal
 The recruiter's api gives the card to staff and the timeline only to people assigned to the test; the settings screen gets the 14th setting; a published `b2` test gets its integrity block; the notice v3 reaches the candidate.

@@ -1,6 +1,6 @@
 # S4: integrity jobs
 
-**Branch** `m4/s4-jobs`. **Model and reviews:** **Opus**; first reviews by spec-reviewer, security-reviewer and database-reviewer, then one confirming re-review. **Documents** are on `m4/prep` and `m5/prep` until the leads merge them; written against M3b `94e1f6e4`, so check line numbers.
+**Branch** `m4/s4-jobs`. **Model and reviews:** **Opus**; first reviews by spec-reviewer, security-reviewer and database-reviewer, then one confirming re-review. **Documents** are on `m4/prep` and `m5/prep` until the leads merge them; written against M3b `c24ed2f5`, so check line numbers.
 
 ## Goal
 The jobs that turn a finished session into a band, for `b2` tests through their own queue and for old tests exactly as today: picture check, band with revisions, similarity in a drive, faster mirror, sweep.

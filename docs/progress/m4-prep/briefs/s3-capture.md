@@ -1,6 +1,6 @@
 # S3: capture package and picture check
 
-**Branch** `m4/s3-capture`. **Model and reviews:** **Opus**; first reviews by spec-reviewer and security-reviewer, then one confirming re-review. **Documents** are on `m4/prep` and `m5/prep` until the leads merge them; written against M3b `94e1f6e4`, so check line numbers.
+**Branch** `m4/s3-capture`. **Model and reviews:** **Opus**; first reviews by spec-reviewer and security-reviewer, then one confirming re-review. **Documents** are on `m4/prep` and `m5/prep` until the leads merge them; written against M3b `c24ed2f5`, so check line numbers.
 
 ## Goal
 Two packages. `capture` listens, samples and blurs in the candidate's browser, without ever slowing the test. `jpeg-check` proves in a Worker that a picture was blurred outside its mask, without decoding it fully.
