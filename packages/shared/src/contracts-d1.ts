@@ -255,12 +255,17 @@ export const InvitationListResponse = z.strictObject({
 const resultQuality = () =>
   z.discriminatedUnion('state', [
     z.strictObject({ state: z.literal('pending') }),
+    // M3b W1-1: a result that will not come before M5 can score speech. A neutral state: no number, no cutoff mark.
+    z.strictObject({ state: z.literal('not_scored'), reason: z.literal('voice_answers') }),
     z.strictObject({ state: z.literal('ready'), score: percent(), belowCutoff: z.boolean() }),
   ]);
 const resultRowShape = () => ({
   reportId: uuid(),
   label: z.string().regex(/^Candidate [1-9][0-9]{0,8}$/),
   submittedAt: time(),
+  // M3b W1-12: when the candidate withdrew, for staff; null otherwise (RLS shows a reviewer none). Never a rejection,
+  // a reason or a filter (rules 1 and 2).
+  withdrawnAt: time().nullable(),
   quality: resultQuality(),
 });
 
@@ -301,6 +306,7 @@ export const ReportMetaResponse = z.strictObject({
     testName: z.string().min(1).max(200),
     testVersion: posInt(),
     submittedAt: time(),
+    withdrawnAt: time().nullable(),
     receiptRefPrefix: z.string().regex(/^[0-9A-HJKMNP-TV-Z]{1,8}$/),
     noticeHashPrefix: z.string().regex(/^[0-9a-f]{1,64}$/),
   }),
@@ -319,6 +325,7 @@ export const ReportMetaResponse = z.strictObject({
 
 export const QualityCard = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('pending') }),
+  z.strictObject({ state: z.literal('not_scored'), reason: z.literal('voice_answers') }),
   z.strictObject({
     state: z.literal('ready'),
     score: z.int().min(0).max(100),

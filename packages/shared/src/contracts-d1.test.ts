@@ -401,7 +401,14 @@ describe('publish, assignments, invitations', () => {
 // ---- Results, report, cards ---------------------------------------------------------------------------------------
 
 const qualityReady = { state: 'ready', score: 72, belowCutoff: false };
-const row = { reportId: id(20), label: 'Candidate 1', submittedAt: T0, quality: qualityReady };
+const row = {
+  reportId: id(20),
+  label: 'Candidate 1',
+  submittedAt: T0,
+  withdrawnAt: null,
+  quality: qualityReady,
+};
+const notScored = { state: 'not_scored', reason: 'voice_answers' };
 
 describe('results list and review queue: Answer Quality only', () => {
   it('ResultRow: pending or ready; belowCutoff is a boolean, never null', () => {
@@ -430,11 +437,31 @@ describe('results list and review queue: Answer Quality only', () => {
       'belowCutoff',
       'label',
       'quality',
+      'reason',
       'reportId',
       'score',
       'state',
       'submittedAt',
+      'withdrawnAt',
     ]);
+  });
+  // M3b W1-1, W1-12: two neutral states of a row. Neither carries a score, a cutoff mark or an integrity value.
+  it('ResultRow: withdrawnAt is a time or null and always present', () => {
+    expect(ok(ResultRow, { ...row, withdrawnAt: T0 })).toBe(true);
+    expect(ok(ResultRow, { ...row, withdrawnAt: 'yesterday' })).toBe(false);
+    const { withdrawnAt: _, ...without } = row;
+    expect(ok(ResultRow, without)).toBe(false);
+  });
+  it('ResultRow: not_scored names its one reason and nothing else', () => {
+    expect(ok(ResultRow, { ...row, quality: notScored })).toBe(true);
+    for (const quality of [
+      { state: 'not_scored' },
+      { ...notScored, reason: 'withdrawn' },
+      { ...notScored, score: 0 },
+      { ...notScored, belowCutoff: true },
+    ]) {
+      expect(ok(ResultRow, { ...row, quality }), JSON.stringify(quality)).toBe(false);
+    }
   });
   it('ResultsListResponse: the pinned cutoff plus rows', () => {
     const list = { cutoff: 40, rows: [row], nextCursor: null };
@@ -523,6 +550,7 @@ describe('ReportMetaResponse (§6.2): metadata and versions only', () => {
       testName: 'Sample test',
       testVersion: 1,
       submittedAt: T0,
+      withdrawnAt: null,
       receiptRefPrefix: 'ABCD',
       noticeHashPrefix: 'bbbbbbbb',
     },
@@ -542,6 +570,11 @@ describe('ReportMetaResponse (§6.2): metadata and versions only', () => {
     expect(ok(ReportMetaResponse, { ...meta, extra: 1 })).toBe(false);
     expect(ok(ReportMetaResponse, { ...meta, report: { ...meta.report, extra: 1 } })).toBe(false);
   });
+  it('names the time of a withdrawal, or null, and always says which (M3b W1-12)', () => {
+    const at = (withdrawnAt: unknown) => ({ ...meta, report: { ...meta.report, withdrawnAt } });
+    expect(ok(ReportMetaResponse, at(T0))).toBe(true);
+    expect(ok(ReportMetaResponse, at(undefined))).toBe(false);
+  });
   it('has exactly the §6.2 keys and no card field', () => {
     expect(schemaKeys(ReportMetaResponse)).toEqual([
       'id',
@@ -558,6 +591,7 @@ describe('ReportMetaResponse (§6.2): metadata and versions only', () => {
       'testName',
       'testVersion',
       'versions',
+      'withdrawnAt',
     ]);
     expect(
       keysMatching(
@@ -636,6 +670,14 @@ describe('QualityCard and IntegrityCard (rule 1, rule 6)', () => {
       }),
     ).toBe(false);
     expect(ok(QualityCard, { state: 'not_used_below_cutoff' })).toBe(false);
+  });
+  it('QualityCard: not_scored names its one reason and carries no number (M3b W1-1)', () => {
+    const notScored = { state: 'not_scored', reason: 'voice_answers' };
+    expect(QualityCard.parse(notScored)).toEqual(notScored);
+    expect(ok(QualityCard, { state: 'not_scored' })).toBe(false);
+    expect(ok(QualityCard, { ...notScored, reason: 'other' })).toBe(false);
+    expect(ok(QualityCard, { ...notScored, score: 0 })).toBe(false);
+    expect(ok(IntegrityCard, notScored)).toBe(false);
   });
   it('IntegrityCard: pending | ready | not_used_below_cutoff, and nothing else', () => {
     expect(IntegrityCard.parse({ state: 'pending' })).toEqual({ state: 'pending' });
