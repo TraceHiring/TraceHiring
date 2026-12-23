@@ -57,3 +57,9 @@ F-M5-7: AWS model access, quota request, retention `none` in Mumbai and Hyderaba
 
 ## 5. Shared with M4 while both build
 As section 5 of `docs/progress/m4-prep/preflight.md`: timestamps, `rls-min-count`, generated files, one lead at a time on the local stack.
+
+**Order of deploys (rule for both milestones): whoever reads a new field goes first, whoever sends it goes last,** because app, edge and api refuse a field they do not know. The full table is in section 5 of M4's pre-flight. For M5:
+- **Recruiter app before api:** the states `needs_attention` and `not_scorable`, `partial`, `calibrated`, the typing and rubric fields. `ResultsListResponse` and `QualityCard` are strict in the app (`apps/recruiter/src/api/client.ts:142`), so an api that is ahead shows staff an error instead of the list.
+- **Jobs before api and edge:** `scoring_version` and every new field of an outbox or queue message.
+- **Candidate app, then edge, then api:** `typing`, `followUps` and `language` of an item (package v4).
+- **The first test pinned to `m5-scoring-v1` is published only after jobs, api and both apps run the new version.** Before that nothing new is sent, and old tests answer as today.
