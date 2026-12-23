@@ -401,6 +401,21 @@ describe('the start and the manifest (B-16, B-19, SEC2-1)', () => {
     expect(stored(h, Q1).state).toBe('recorded');
   });
 
+  it('a carried manifest of a recording that never began here makes none', async () => {
+    const page = await voicePage();
+    const { h } = page;
+    const old = page.stream;
+    h.clock.ms += 200 * S;
+    const attached = await h.core.attach(AUTH);
+    if (!attached.ok || attached.kind !== 'live') throw new Error('attach');
+    const carry = {
+      ...{ streamId: attached.view.streamId, origin: { streamId: old } },
+      events: [await manifest(1, Q1, take())],
+    };
+    expect(await h.core.events(AUTH, carry)).toMatchObject({ ok: true, refusedSeqs: [1] });
+    expect(stored(h, Q1)).toMatchObject({ startedAt: null, manifest: null });
+  });
+
   it('a manifest from a stream opened after the recording began is its manifest, whoever carries it (W3-1)', async () => {
     const page = await voicePage();
     const { h } = page;
