@@ -13,6 +13,10 @@ export const VOICE_COPY = {
   ready: 'I’m ready',
   stop: 'Stop and save',
   saved: 'Saved',
+  cut: /^This recording stopped when the page was closed or reloaded\./,
+  again: 'Record again with a new question',
+  slowOffer: /^Saving this answer is taking longer than it should/,
+  uploadSending: 'Your spoken answers are still being saved. Keep this page open.',
   uploadDone: 'Your spoken answers are saved.',
 } as const;
 
@@ -270,4 +274,70 @@ export const expectStoredWhole = async (
   expect(object.length).toBe(whole.length);
   expect(sha256Of(object)).toBe(sha256Of(whole));
   expect(row).toMatchObject({ sha256: sha256Of(object), bytes: object.length });
+};
+
+// ---- a slow or absent network ----------------------------------------------------------------------------------------
+
+/** 512 kbit/s in bytes, the gate's upload speed (AT-M3b-01, DC-M3b-1). */
+export const UPLOAD_BYTES_PER_SECOND = 64_000;
+
+/**
+ * Holds this page's upload to the gate's speed, and takes the network away and gives it back. One switch for both: Playwright's
+ * `setOffline` sets the same thing in Chromium and would lift the limit.
+ */
+export const slowUpload = async (page: Page): Promise<{ online(on: boolean): Promise<void> }> => {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Network.enable');
+  const online = async (on: boolean): Promise<void> => {
+    await cdp.send('Network.emulateNetworkConditions', {
+      ...{ offline: !on, latency: 0, downloadThroughput: -1 },
+      uploadThroughput: UPLOAD_BYTES_PER_SECOND,
+    });
+  };
+  await online(true);
+  return { online };
+};
+
+/**
+ * DC-M3b-1 against the local edge: how long 1 MiB takes from this page, as four pieces of the largest size. They name no
+ * question, so the edge reads each one and refuses it.
+ */
+export const measureUpload = (page: Page, sessionToken: string) =>
+  page.evaluate(
+    async ({ origin, token }) => {
+      const body = new Uint8Array(262_144);
+      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', body));
+      const hash = Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('');
+      const statuses: number[] = [];
+      const from = performance.now();
+      for (let k = 0; k < 4; k += 1) {
+        const res = await fetch(`${origin}/v1/session/voice/999/1/${k}`, {
+          method: 'PUT',
+          headers: {
+            authorization: `Bearer ${token}`,
+            'content-type': 'audio/webm;codecs=opus',
+            'x-chunk-sha256': hash,
+          },
+          body,
+        });
+        await res.text();
+        statuses.push(res.status);
+      }
+      return { bytes: 4 * body.length, ms: Math.round(performance.now() - from), statuses };
+    },
+    { origin: new URL(env('E2E_EDGE_URL')).origin, token: sessionToken },
+  );
+
+/** No piece of this attempt reaches the edge until the returned function is called. Everything else does. */
+export const holdPieces = async (page: Page, position: number, attempt: number) => {
+  const pieces = new RegExp(`/v1/session/voice/${position}/${attempt}/\\d+$`);
+  await page.route(pieces, (route) => route.abort('connectionfailed'));
+  return () => page.unroute(pieces);
+};
+
+/** The question's own text. */
+export const prompt = async (page: Page): Promise<string> => {
+  const text = page.getByText(/\[synthetic\] .* tell the caller/);
+  await expect(text).toBeVisible();
+  return (await text.textContent()) ?? '';
 };
