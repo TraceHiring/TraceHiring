@@ -751,7 +751,12 @@ test.describe('the D1 slice (spec §7.2 steps 1-10)', () => {
           : 'reloads mid-test: same answers, timer not larger',
         async () => {
           const before = await ui.timerSeconds();
-          if (plan.shiftClock) await ui.page.addInitScript({ content: CLOCK_SHIFT_SCRIPT });
+          if (plan.shiftClock) {
+            // The device's clock is ahead, so the open page has it too: it notes when it was last open (M3b W1-8), and a page
+            // whose time does not fit asks for the code again.
+            await ui.page.evaluate(CLOCK_SHIFT_SCRIPT);
+            await ui.page.addInitScript({ content: CLOCK_SHIFT_SCRIPT });
+          }
           await ui.page.reload();
           await expect(ui.page.getByTestId('timer')).toBeVisible();
           if (plan.shiftClock) {
