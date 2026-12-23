@@ -17,6 +17,7 @@ If you say nothing, we build what the third column says. "Part" is the piece of 
 | 7 | The typing score is measured against a role benchmark (§7.1) | Starting values for both beta roles: 15 to 35 words a minute, 90 % accuracy. The value sits on each typing question and a customer can change it. (F-M5-6) | We found no reliable published norm for these roles | Give us other values; it is a small change | T4 |
 | 8 | Rubrics with criteria and examples (§7.1), checked by a paid expert (§4) | Seeded rubrics are drafts. A published test cannot use them until an expert approves them. (F-M5-5) | A bad rubric is a bad score for everybody | Unchecked rubrics grade beta candidates | T4 |
 | 9 | (nothing) | The patterns that find such sentences, and the grader's instructions, are in our public repository. (F-M5-4) | The repository is public on purpose; the risk is small in a closed beta | We move them to a private package now | T1, T2 |
+| 18 | Questions and answer keys are checked by an expert or a second person (§4, §7.1) | A question typed straight into a test, not taken from the question bank, is graded by the customer's own rubric **without a second person's approval**. We refuse forbidden criteria and our own unapproved drafts, and the result says "not calibrated" wherever the score is shown | Such questions have no approval step today; if we asked for one now, no test with such a question could be published | Customers use questions from the bank only, until an approval step for typed-in questions is built | T4 |
 
 ## 2. Smaller differences
 

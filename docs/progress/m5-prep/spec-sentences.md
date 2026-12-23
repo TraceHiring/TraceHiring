@@ -19,13 +19,14 @@ For the M5 BUILD lead: **apply this list to the spec in your first commit** (`do
 | 12 | §5.1 M5-a | and covers old scoring versions; it replaces the bridge's version of the same function) | and lists only versions with a `scoring_version`: its name is `private.sweep_pending_scoring_m5`. `private.sweep_pending_scoring` keeps today's rules for tests without one and leaves out voice and typing). **Also in M5-a:** a default rubric that can be graded, for new and existing orgs | bridge section 4, A5-34, A5-8 |
 | 13 | §5.1 M5-b | templates v3 with typing available; | templates `bpo_voice` 3 and `customer_support` 2 with typing available; the four typing and follow-up columns join the frozen content in `item_versions_guard`, above their grants; `results_page` with `partial`; | A5-11, A5-33, A5-28 |
 | 14 | §5.2 `test_versions` | `text null` (null = the old rule by package version), frozen at publish. | `text null` (null = the old rule by package version), frozen at publish. The column comes with the bridge; M5-b pins it. | B-17, A5-4 |
-| 15 | §5.2 read rights | `session_items (assessable, attempt, retake_of)`, | `session_items (assessable, attempt)` (`attempt` from M5-a on; never `retake_of` or `retake_reason`), | A5-31 |
-| 16 | §11.2 | The retry delay of the authoring and admin queues (M1-REV-5) is a bridge change in `wrangler.jsonc`. | The retry delay of the authoring and admin queues (M1-REV-5) is a commit of its own by the M4 lead, right after the bridge. | B-14 |
-| 17 | §11.2 | M4 owns the candidate app, the edge, the mirror and sweep, the integrity side and `authoring/`. | Same; the typing choice in the section editor is work of M4's stream S6. | A5-12 |
+| 15 | §5.2 `rubric_versions` | A published test needs approved rubrics. | A published test needs approved rubrics for its pool questions. The rubric of an inline question counts as written by the org and is checked for forbidden words; the publish guard refuses it when it is a seeded draft or has the same content as one. Whether a version uses an org-written rubric is stored with the version at publish and frozen; its results are "not calibrated" wherever the score is shown. | A5-35 |
+| 16 | §5.2 read rights | `session_items (assessable, attempt, retake_of)`, | `session_items (assessable, attempt)` (`attempt` from M5-a on; never `retake_of` or `retake_reason`), | A5-31 |
+| 17 | §11.2 | The retry delay of the authoring and admin queues (M1-REV-5) is a bridge change in `wrangler.jsonc`. | The retry delay of the authoring and admin queues (M1-REV-5) is a commit of its own by the M4 lead, right after the bridge. | B-14 |
+| 18 | §11.2 | M4 owns the candidate app, the edge, the mirror and sweep, the integrity side and `authoring/`. | Same; the typing choice in the section editor is work of M4's stream S6. | A5-12 |
 
 ## 2. Add
 | # | Where | Text | Ruling |
 | --- | --- | --- | --- |
-| 18 | §2 and §5.2 `rubric_versions` | Api routes and screens for rubrics: list, create, read, change a draft, `review {approve}`. | A5-9 |
-| 19 | §7 "fails at start" | A Worker has no start: the registry throws a constant error for every scoring message, and the deploy check refuses half a configuration. | A5-25 |
-| 20 | §1.4, new row | A test with a typing section can be published only from M4's Wave 0 on (`b2`, notice v3). | B-7 |
+| 19 | §2 and §5.2 `rubric_versions` | Api routes and screens for rubrics: list, create, read, change a draft, `review {approve}`. | A5-9 |
+| 20 | §7 "fails at start" | A Worker has no start: the registry throws a constant error for every scoring message, and the deploy check refuses half a configuration. | A5-25 |
+| 21 | §1.4, new row | A test with a typing section can be published only from M4's Wave 0 on (`b2`, notice v3). | B-7 |
