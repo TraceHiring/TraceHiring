@@ -282,6 +282,25 @@ export const expectStoredWhole = async (
   expect(row).toMatchObject({ sha256: sha256Of(object), bytes: object.length });
 };
 
+/** When a recording was whole, by the clock of the session's object: from the chain, which is written at the very end. */
+export const completeAt = async (
+  run: M3aRun,
+  sessionId: string,
+  position: number,
+  attempt = 1,
+): Promise<number> => {
+  const line = (await run.chain(sessionId, 60_000)).find(
+    ({ kind, data }) =>
+      kind === 'voice_complete' && data?.['position'] === position && data['attempt'] === attempt,
+  );
+  if (line === undefined) throw new Error('the recording was never complete');
+  return Date.parse(line.at);
+};
+
+/** What the edge said last of an attempt. */
+export const attemptNow = (watch: VoiceWatch, position: number, attempt: number) =>
+  watch.views.at(-1)?.find((a) => a.position === position && a.attempt === attempt);
+
 // ---- a slow or absent network ----------------------------------------------------------------------------------------
 
 /** 512 kbit/s in bytes, the gate's upload speed (AT-M3b-01, DC-M3b-1). */
