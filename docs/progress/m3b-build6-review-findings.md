@@ -28,6 +28,12 @@ In all, the reviewers undid 20 fixes and protections for real; a test failed eac
 | SPEC-N-3, SEC-N-1, N-2 | **Medium**, Low. During a test an invitation link reloads the page although only a part that is not needed failed; the way it does so leaves traces it should not | Fixed `3e68f647` |
 | SEC-N-3, N-4, SPEC-N-4 | Low. A refused start while the voice code is missing; two missing tests; the timer after a sleep without a line | Fixed `a1fbe61f`, `5ca89d40`, `d02cfd47`; the timer (SPEC-N-4) is accepted: without a line a sleep and a changed clock look the same, and the first answer corrects it |
 | LAST-1 | Low, by reading. After a crash of the test screen and with an expired login, words that were only in memory are dropped without a word: they are matched to the token, not to the session | Open: M3b FIX |
+| LAST-2 | Low. `App.tsx`, `linkArrived`: after the wait of up to 5 s it does not look again whether a needed part is still hurt; and while "Try again" restores a test, a link still reloads the page | Open: M3b FIX, first of the Lows |
+| LAST-3 | Low. A section that locks and opens again takes the focus of whoever types; "section closed" can stand on the page while the microphone records its last seconds | Open: M3b FIX |
+| LAST-4 | Low. With a full store, words that came back can still be counted as lost: errs on the safe side | Open: M3b FIX |
+| LAST-5 | WebKit is not measured: the link that loads the page anew, and repeated loads of a part | The iPhone check of M8 |
 | Note | Without an answer from the edge the microphone runs at most 30 s past the deadline; the edge takes 60 s | Accepted |
+
+**Last look at the six commits of `m3b/parts-last`, by reading:** PASS, LAST-2 to LAST-5.
 
 Not reviewed: the browser specs in depth, pgTAP and the migration `20261223120000` on a database (CI runs both), the coverage branch.
