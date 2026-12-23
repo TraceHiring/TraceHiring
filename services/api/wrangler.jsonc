@@ -156,8 +156,13 @@
           "simple": { "limit": 60, "period": 60 },
         },
       ],
-      // Config trace-staging-api-login (scripts/lib/hyperdrive.mjs); the id is public and works only in this account.
-      "hyperdrive": [{ "binding": "API_DB", "id": "1063006219694669b2a7417f307164fd" }],
+      // Configs trace-staging-api-login, trace-staging-candidate-gateway-login and trace-staging-api-link-login
+      // (scripts/lib/hyperdrive.mjs); the ids are public and work only in this account.
+      "hyperdrive": [
+        { "binding": "API_DB", "id": "1063006219694669b2a7417f307164fd" },
+        { "binding": "API_CANDIDATE_DB", "id": "a21b5ca946124ee396525a97b082560c" },
+        { "binding": "API_LINK_DB", "id": "b6c56079999a41c8842c1b004c3000a2" },
+      ],
     },
   },
 }
