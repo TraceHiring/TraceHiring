@@ -20,6 +20,7 @@ import {
   liveView,
   makePackageV2,
   mediaHash,
+  paste,
   serveCore,
   startCore,
   startCoreV2,
@@ -191,6 +192,19 @@ describe('a batch the object cannot place', () => {
     );
     expect(h.kv.get(`stream:${view.streamId}`)).toMatchObject({ hw: 0 });
     expect([...h.kv.list({ prefix: 'ev:' })]).toEqual([]);
+  });
+
+  it('an event with a field the contract does not know is refused with its whole batch (A-10)', async () => {
+    const h = await coreHarness();
+    const { view } = await startCore(h);
+    await serveCore(h, [WRITTEN]);
+    // The route's schema refuses it first; nothing may ever be stored that the chain cannot attest.
+    const odd = { ...paste(2, WRITTEN, 5), note: 'x' };
+    const events = [text(1, WRITTEN, 0, 0, 'a'), odd];
+    const out = await h.core.events(AUTH, { streamId: view.streamId, events });
+    expect(out).toEqual({ ok: false, error: 'bad_request' });
+    expect([...h.kv.list({ prefix: 'ev:' })]).toEqual([]);
+    expect(h.kv.get(`ans:${WRITTEN}`)).toBeUndefined();
   });
 
   it('a submit on a stream that a reload replaced is superseded, and the test goes on', async () => {

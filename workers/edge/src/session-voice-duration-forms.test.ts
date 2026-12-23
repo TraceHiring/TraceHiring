@@ -4,7 +4,7 @@
 // Found by the coverage list (M3A-REV-10). Synthetic containers only.
 import { describe, expect, it } from 'vitest';
 import { durationOf } from './session-voice-duration.js';
-import { webm } from './voice.test-helpers.js';
+import { ogg, webm } from './voice.test-helpers.js';
 
 type Bytes = readonly number[];
 const be = (value: number, length: number): number[] =>
@@ -112,5 +112,43 @@ describe('WebM', () => {
     const last = whole.length - 44;
     expect(durationOf('audio/webm;codecs=opus', whole)).toBe(2_000);
     expect(durationOf('audio/webm;codecs=opus', whole.slice(0, last + 1))).toBe(1_900);
+  });
+});
+
+describe('a file that was cut off, at every byte', () => {
+  const files: [string, Parameters<typeof durationOf>[0], Uint8Array][] = [
+    ['WebM', 'audio/webm;codecs=opus', webm(2)],
+    ['Ogg', 'audio/ogg;codecs=opus', ogg(2)],
+    ['MP4', 'audio/mp4', mp4()],
+    ['MP4 with 64-bit sizes', 'audio/mp4', mp4({ size: 'large', tfhd: [0x8, be(100, 4)] })],
+    [
+      'MP4 with its durations one by one',
+      'audio/mp4',
+      mp4({ trun: [0x100, [], five(be(100, 4))] }),
+    ],
+  ];
+  it.each(files)(
+    '%s: never longer than the whole, and never shorter for one byte more',
+    (_n, mime, whole) => {
+      const full = durationOf(mime, whole);
+      expect(full).toBeGreaterThanOrEqual(1_000);
+      let before = -1;
+      for (let end = 0; end <= whole.length; end += 1) {
+        const ms = durationOf(mime, whole.slice(0, end)) ?? -1;
+        expect(ms, `cut at ${String(end)}`).toBeGreaterThanOrEqual(before);
+        before = ms;
+      }
+      expect(before).toBe(full);
+    },
+  );
+
+  it('a movie without its media header tells no time', () => {
+    const track = [...box('tfdt', [...head(1, 0), ...be(0, 8)]), ...box('trun', be(0, 8))];
+    const file = [
+      ...box('ftyp', [...ascii('iso5'), ...be(0, 4)]),
+      ...box('moov', box('trak', box('mdia', []))),
+      ...box('moof', box('traf', track)),
+    ];
+    expect(durationOf('audio/mp4', new Uint8Array(file))).toBeNull();
   });
 });

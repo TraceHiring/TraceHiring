@@ -7,7 +7,7 @@ import { env } from 'cloudflare:workers';
 import { describe, expect, it, vi } from 'vitest';
 import { base64UrlEncode, sha256HexBytes, utf8 } from './encoding.js';
 import { bound, otpStub, sessionStub } from './real.test-helpers.js';
-import { Q1, vStart, WEBM } from './session-voice.test-helpers.js';
+import { manifest, Q1, vStart, WEBM } from './session-voice.test-helpers.js';
 import { AUTH, LIBRARY_ORG, makePackageV3, mediaPath, startInput } from './session.test-helpers.js';
 import { lobbyClaims, ORG } from './token.test-helpers.js';
 
@@ -91,6 +91,37 @@ describe('SessionDO (real class)', () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
     expect(await left()).toEqual([]);
+  });
+
+  it('a piece that R2 lost is seen as lost: the recording is corrupt, and a retake is offered', async () => {
+    const { stub, sessionId, streamId } = await running();
+    const item = await stub.item(AUTH, Q1);
+    if (!item.ok || !('v2' in item)) throw new Error('item refused');
+    const { nonce: n } = item.v2;
+    await stub.events(AUTH, { streamId, events: [vStart(1, Q1, { n })] });
+    const body = new Uint8Array(500).fill(1);
+    body.set([0x1a, 0x45, 0xdf, 0xa3]);
+    const sha256 = await sha256HexBytes(body);
+    const part = { position: Q1, attempt: 1, chunk: 0, mime: WEBM, sha256, body };
+    expect(await stub.voiceChunk(AUTH, part)).toEqual({ ok: true, chunk: 0 });
+    const evidence = bound('EVIDENCE');
+    const { objects } = await evidence.list({ prefix: `voice-parts/${ORG}/${sessionId}/` });
+    expect(objects).toHaveLength(1);
+    await evidence.delete(objects.map((o) => o.key));
+    await stub.events(AUTH, { streamId, events: [await manifest(2, Q1, [body], { n })] });
+    const attempt = () =>
+      runInDurableObject(stub, (_o, state) =>
+        state.storage.kv.get<{ state: string }>(`voice:${String(Q1).padStart(3, '0')}:1`),
+      );
+    for (let k = 0; k < 100 && (await attempt())?.state === 'recorded'; k += 1) {
+      await runDurableObjectAlarm(stub);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(await attempt()).toMatchObject({
+      state: 'incomplete',
+      failure: 'corrupt',
+      retakeGranted: true,
+    });
   });
 
   it('answers no web request, nor does InviteOtpDO', async () => {

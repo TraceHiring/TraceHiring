@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { sha256HexBytes } from './encoding.js';
 import { testJpeg } from './edge.test-helpers.js';
+import { VOICE_CHUNK_LIMIT } from './http.js';
 import {
   CONSENT,
   sessionHarness,
@@ -164,6 +165,17 @@ describe('the other session routes', () => {
     expect(await res.json()).toEqual({ error: 'closed' });
   });
 
+  it('withdraw passes it on too: a test that is over is withdrawn from the status page', async () => {
+    const h = await sessionHarness();
+    const { token, view } = await h.startSession();
+    const json = { streamId: view.streamId, finalSeq: 0 };
+    expect((await h.request('POST', '/v1/session/submit', { token, json })).status).toBe(200);
+    const confirm = { confirm: 'withdraw' };
+    const res = await h.request('POST', '/v1/session/withdraw', { token, json: confirm });
+    expect(res.status).toBe(410);
+    expect(await res.json()).toEqual({ error: 'closed' });
+  });
+
   it('a start on a suspended session that never set a key: the tail grant has none', async () => {
     for (const keyed of [false, true]) {
       const h = await sessionHarness();
@@ -179,6 +191,20 @@ describe('the other session routes', () => {
         'sessionToken',
       ]);
     }
+  });
+
+  it('a voice chunk that is longer than it says is 413: its bytes are counted, not its header', async () => {
+    const h = await sessionHarness();
+    const { token } = await h.startSession();
+    const before = h.session.calls.length;
+    const body = new Uint8Array(VOICE_CHUNK_LIMIT + 1);
+    const headers = {
+      ...{ 'content-type': 'audio/webm;codecs=opus', 'content-length': '10' },
+      'x-chunk-sha256': await sha256HexBytes(body),
+    };
+    const res = await h.request('PUT', '/v1/session/voice/1/1/0', { token, body, headers });
+    expect([res.status, await res.json()]).toEqual([413, { error: 'too_large' }]);
+    expect(h.session.calls).toHaveLength(before);
   });
 
   it('a voice chunk without a type is 415, without its hash 400; the object is not asked', async () => {

@@ -27,8 +27,8 @@ import {
   startCoreV2,
 } from './session.test-helpers.js';
 import { within } from './session-timeout.js';
-import { parsePublicJwks } from './token.js';
-import { makeKey, ORG, publicVar, SESSION } from './token.test-helpers.js';
+import { parsePublicJwks, verifyCandidateToken } from './token.js';
+import { lobbyClaims, makeKey, ORG, publicVar, SESSION, signToken } from './token.test-helpers.js';
 
 describe('a part of a stored test that is missing or does not fit', () => {
   const draw = (kv: MapKv): StoredDraw => {
@@ -197,5 +197,22 @@ describe('a public key that has the right form and is no key', () => {
     const bad = { ...good, publicJwk: { ...good.publicJwk, y: String(good.publicJwk.x) } };
     await expect(parsePublicJwks(publicVar(bad))).rejects.toThrow('verify_keys_invalid');
     expect((await parsePublicJwks(publicVar(good))).size).toBe(1);
+  });
+});
+
+describe('a signature that is no base64url', () => {
+  it('is refused like a wrong one', async () => {
+    const key = await makeKey();
+    const now = 1_790_000_000;
+    const env = { CANDIDATE_TOKEN_PUBLIC_JWK: publicVar(key) } as Env;
+    const token = await signToken(key, lobbyClaims(now));
+    await expect(verifyCandidateToken(token, env, 'lobby', now)).resolves.toBeDefined();
+    const [head, claims] = token.split('.');
+    for (const signature of ['a', 'a+/=', '%%%%']) {
+      const forged = `${String(head)}.${String(claims)}.${signature}`;
+      await expect(verifyCandidateToken(forged, env, 'lobby', now)).rejects.toMatchObject({
+        code: 'token_invalid',
+      });
+    }
   });
 });
