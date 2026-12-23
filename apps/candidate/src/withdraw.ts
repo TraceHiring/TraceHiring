@@ -26,8 +26,8 @@ export const withdrawOutcome = (f: ApiFailure): WithdrawOutcome => {
   switch (f.code) {
     // Withdrawn before, here or on another page: it stands.
     case 'withdrawn':
-      return { kind: 'done' };
     case 'unavailable':
+      return { kind: 'done' };
     case 'network':
     case 'unexpected':
       return { kind: 'unconfirmed' };
