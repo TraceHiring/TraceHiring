@@ -10,7 +10,7 @@ Drafted 2026-12-22 during M3a BUILD 4 from `m3a/b4-merge` @ `801ff74`. The REVIE
 | Spec | `specs/m3a-session-authority.md` revision 3, approved 2026-11-28 (§16). Build rulings L1 to L7, W1-1 to W1-19, W2-1 to W2-20 and B4-1 to B4-3 are in §1.8 and win |
 | Dates | SPEC 2026-11-27 to 2026-11-28; Wave 0 2026-12-11 to 2026-12-13; Wave 1 2026-12-12 to 2026-12-22; Wave 2 and BUILD 4 2026-12-22 (`git log`, spec §1.8, `docs/progress/LOG.md` on `m1/integration`) |
 | Pull request | TraceHiring/TraceHiring#20 (`m3a/integration` to `main`, draft, CI only; `docs/progress/HANDOFF-M3A-B2.md`) |
-| Review | `docs/reviews/M3a.md` (branch `m3a/review`): BLOCK on `dca7d81`, 2026-12-22; FIX round on `m3a/fix-merge`, rulings FX-1 to FX-14 in spec §1.8. Stream reviews: `docs/progress/m3a-wave1-review-findings.md`, `m3a-wave2-review-findings.md`; BUILD 4 reviews in §6 |
+| Review | `docs/reviews/M3a.md`: BLOCK on `dca7d81`, 2026-12-22; **PASS WITH CONDITIONS on `373059b`** (confirming review, `dfd6da0`), conditions REV-10 (coverage, before the M3b review) and REV-21 (before any real candidate), both M3b; FIX round on `m3a/fix-merge`, rulings FX-1 to FX-14 in spec §1.8. Stream reviews: `docs/progress/m3a-wave1-review-findings.md`, `m3a-wave2-review-findings.md`; BUILD 4 reviews in §6 |
 | CI evidence (PR #20 and dispatch) | Green: 49002896715 (`167fb13`), 49010103419 (`1651d18`), 51017927517 (`3701a3d`), 51049455338 (`83f42a1`). BUILD 4: 51072890743 (`b86d745`) `e2e-local` green, `static` red on one unit test that hit its 5 s limit, limit raised; 51075012086 (`bd2ddfb`) static, rls, security and migrations green. Chaos on Linux: AT-M3a-01 green in all of 51070407283, 51072890743 and 51077920395; AT-M3a-13 **red in the same three**, on a mistake in the test (the receipt compared without its `TR-`; review finding REV-3), fixed in `0149213`. Both green, full length, on `0149213`: 51079962195 |
 | Full verify | Serial `pnpm verify` exit 0 on `83f42a1` (`LOG.md` on `m1/integration`: rls 5408, catalog 172). BUILD 4: exit 0 on `bd2ddfb` (2026-12-22): scripts 3,277 passed and 2 skipped, api 1,046, jobs 1,036, edge 751, shared 2,656, recruiter 1,303, candidate 656; rls 5,408, catalog 172; build and scans OK |
 | Final evidence | On `373059b`: full serial `pnpm verify` exit 0 (2026-12-22; scripts 3,280 passed and 2 skipped, api 1,046, jobs 1,036, edge 794, shared 2,667, recruiter 1,303, candidate 756; rls 5,411, catalog 180; build and scans OK). Linux 51127451454, all green: static, rls, security, migrations, `e2e-local` (40 passed, 2 skipped by design), `e2e-m3a-chaos` (AT-M3a-01 and AT-M3a-13, full length) |
@@ -133,4 +133,8 @@ F-M3a-1 to 6 are rows in `docs/progress/FOUNDER-QUEUE.md`; F-M3a-7 is recorded i
 
 ## 9. Close record
 
-To fill at CLOSE: REVIEW verdict and file, FIX commits, final CI run id, full `pnpm verify` on the merge tip, merge commit, tag `m3a-reviewed`, date, Linear changes (ABH-14, 21, 30).
+- Verdict: PASS WITH CONDITIONS on `373059b` (`docs/reviews/M3a.md`, last section). After it only documents changed.
+- Evidence: full serial `pnpm verify` exit 0 and Linux 51127451454, both on `373059b` (§1). The pull request's own checks run on its head.
+- Merge: PR TraceHiring/TraceHiring#20 with a merge commit, only with the founder's go-ahead in chat; then tag `m3a-reviewed` on the merge commit.
+- Staging: the push to `main` applies the three M3a migrations, then stops red at "Check the Hyperdrive bindings" (F-M3a-4). No Worker or page is deployed.
+- Linear: not changed from here; ABH-14, ABH-21 and ABH-30 are the issues of this milestone.
