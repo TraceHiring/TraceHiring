@@ -55,6 +55,11 @@
       "status": "owed",
       "reason": "M3b call of the definer private.reschedule_for_extra_time; rls_m3b_extra_time tests the function, the case for this text as trace_api is owed by the lead",
       "text": "select private.reschedule_for_extra_time($1::uuid, $2::uuid, $3::uuid) as slot_id"
+    },
+    "SQL.support": {
+      "status": "owed",
+      "reason": "M3b read of the employer's help contact by sessionGrant; run once as trace_api on the scratch server by stream D2, the pgTAP case (own org, another org) is owed by the lead",
+      "text": "select support_email as email, support_whatsapp as whatsapp from public.org_policies where org_id = $1"
     }
   }
 }

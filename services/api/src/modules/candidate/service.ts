@@ -573,6 +573,7 @@ export const createCandidateService = (deps: CandidateDeps) => {
           sessionId: inv.sessionId,
           grantedPct,
           extraTimeSeconds,
+          support: (await s.support()) ?? fail('unavailable'),
           ...(sw === undefined ? {} : { sw }),
         };
       });

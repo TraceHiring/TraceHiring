@@ -78,6 +78,16 @@ describe('the granted extra time (B-12)', () => {
     });
   });
 
+  it('carries the employer’s help contact into the session (W0-21)', async () => {
+    const { ctx, lobbyToken } = await world(null);
+    const policy = ctx.fake.policies.get(ORG);
+    if (policy !== undefined) policy.supportEmail = 'help@example.test';
+    expect((await grant(ctx, lobbyToken)).support).toEqual({
+      email: 'help@example.test',
+      whatsapp: null,
+    });
+  });
+
   it('rounds down to whole seconds, as the database’s cap does', async () => {
     const { ctx, lobbyToken } = await world(decided({ requestedPct: 25, grantedPct: 25 }), 1801);
     expect((await grant(ctx, lobbyToken)).extraTimeSeconds).toBe(450);

@@ -400,6 +400,10 @@ export const fakeStore = () => {
               grantedPct: x.grantedPct,
             };
       },
+      async support() {
+        const p = policies.get(orgId);
+        return p === undefined ? null : { email: p.supportEmail, whatsapp: p.supportWhatsapp };
+      },
       // private.reschedule_for_extra_time: its own guard texts, the booking rules, the grant for the new slot (DB2-6).
       async extraTimeReschedule(id, toSlotId) {
         writes.push('extra_time_reschedule');

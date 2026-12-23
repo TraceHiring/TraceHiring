@@ -46,6 +46,7 @@ const EXPECTED_NOT_COPIED: Record<string, NotCopied['status']> = {
   'SQL.markStarted': 'owed',
   'SQL.moveStatus': 'owed',
   'SQL.notice': 'excluded',
+  'SQL.support': 'owed',
   'SQL.testTitle': 'excluded',
   'SQL.testVersion': 'excluded',
 };
@@ -274,6 +275,12 @@ const PARAM_CASES: ParamCase[] = [
     org: ORG,
     run: (db) => inOrg(db, (s) => s.extraTime(INV)),
     binds: { org_id: ORG, invitation_id: INV },
+  },
+  {
+    name: 'SQL.support',
+    org: ORG,
+    run: (db) => inOrg(db, (s) => s.support()),
+    binds: { org_id: ORG },
   },
   {
     name: 'SQL.extraTimeReschedule',

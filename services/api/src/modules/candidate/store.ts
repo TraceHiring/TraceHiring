@@ -13,7 +13,7 @@
 //
 // M3a (A-17, AT-M3a-20): the age answer, the consent and the session id are written by the candidate gateway as
 // trace_candidate (modules/candidate-gateway); this store has no statement for them (store.test.ts).
-import type { ExtraTimePct, ExtraTimeStatus } from '@trace/shared/contracts/m3b';
+import type { ExtraTimePct, ExtraTimeStatus, SupportContact } from '@trace/shared/contracts/m3b';
 import { sqlOrgKeys } from '../candidates/org-keys.js';
 import type { ApiDb, SqlTx } from './api-db.js';
 
@@ -170,6 +170,8 @@ export interface OrgStore {
   insertOrgKey(key: StoredOrgKey): Promise<void>;
   /** M3b B-11: the one extra-time request of the invitation, or null. */
   extraTime(invitationId: string): Promise<ExtraTimeRow | null>;
+  /** M3b W0-21: the employer's help contact (null when the org has no policy row; private.seed_org makes one). */
+  support(): Promise<SupportContact | null>;
   /**
    * M3b B-11: private.reschedule_for_extra_time in a savepoint, so a GuardRefusal leaves the transaction usable; anything
    * else is rethrown (40P01 included).
@@ -223,6 +225,8 @@ export const SQL = {
   selfReschedule: 'select private.self_reschedule($1::uuid, $2::uuid, $3::uuid) as slot_id',
   extraTime:
     'select choice, status, requested_pct, granted_pct from public.extra_time_requests where org_id = $1 and invitation_id = $2',
+  support:
+    'select support_email as email, support_whatsapp as whatsapp from public.org_policies where org_id = $1',
   extraTimeReschedule:
     'select private.reschedule_for_extra_time($1::uuid, $2::uuid, $3::uuid) as slot_id',
 } as const;
@@ -433,6 +437,9 @@ const orgStore = (tx: SqlTx, orgId: string): OrgStore => ({
           requestedPct: r.requested_pct,
           grantedPct: r.granted_pct,
         };
+  },
+  async support() {
+    return (await tx.query<SupportContact>(SQL.support, [orgId]))[0] ?? null;
   },
   async extraTimeReschedule(id, toSlotId) {
     if (tx.savepoint === undefined) throw new Error('savepoint_required');
