@@ -31,6 +31,7 @@ AT-M5-15 (`ai-drafts/*.test.ts`), 18 (api and recruiter tests), the card texts o
 - No route name may match `reject|decision|decide|confirm|overturn|appeal|notice|shortlist`.
 - The quality card never reads an integrity field; `report-quality` imports nothing neutral (lint wall).
 - The bytes of v2 and v3 packages do not change.
+- No text may say that nobody can listen to a voice answer: staff may play them from M6 on (founder, 2026-12-23). M5 adds no way to play them.
 - Percentiles are for M6 to show: build no screen.
 
 ## Rules of this project (all of them apply to you)

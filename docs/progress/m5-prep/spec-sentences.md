@@ -1,6 +1,6 @@
 # M5: sentences of the spec that the rulings replace
 
-For the M5 BUILD lead: **apply this list to the spec in your first commit** (`docs(specs): m5 rulings of the prep`), then delete nothing here. All rulings: supervisor, 2026-12-23. Base: M5 spec `8f0ed7b`. Each quoted text occurs exactly once in that file (checked by script). Founder answers to `departures.md` may add rows.
+For the M5 BUILD lead: **apply this list to the spec in your first commit** (`docs(specs): m5 rulings of the prep`), then delete nothing here. All rulings: supervisor, 2026-12-23. Base: M5 spec `8f0ed7b`. Each quoted text occurs exactly once in that file (checked by script). Founder answers of 2026-12-23: see the head of `departures.md`; the rows of §14 without an answer of their own keep their defaults.
 
 ## 1. Replace
 | # | Where | The spec says | Write instead | Ruling |
