@@ -5,14 +5,29 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiFailure, CandidateApi } from '../api';
 import { act } from 'react';
-import { click, fakeCamera, fakeCanvasAndVideo, h1Text, waitFor } from '../dom.test-helpers';
+import {
+  blobControl,
+  deferred,
+  fakeCamera,
+  fakeCanvasAndVideo,
+  h1Text,
+  waitFor,
+} from '../dom.test-helpers';
 import { LOBBY_TOKEN, lobbyContext, SHA } from '../fixtures.test-helpers';
 import { lobbyCopy } from '../lobby/copy';
 import { dropConsent, proofFromConsent, type ConsentProof } from '../media/consent';
 import { refusalOf, type Problem } from '../refusal';
 import { scheduled } from '../schedule/fixtures.test-helpers';
 import { startWindowText } from '../schedule/time';
-import { englishIn, OUTCOME, show, unnamed, type Screen } from '../steps/screens.test-helpers';
+import {
+  englishIn,
+  focusFixup,
+  OUTCOME,
+  pressFocused as click,
+  show,
+  unnamed,
+  type Screen,
+} from '../steps/screens.test-helpers';
 import PhotoStep from './PhotoStep';
 
 const hi = (key: keyof typeof lobbyCopy) => lobbyCopy[key].hi;
@@ -45,6 +60,8 @@ const button = (c: Element, label: string) =>
   );
 const press = async (c: Element, key: keyof typeof lobbyCopy | 'retry') =>
   click(await button(c, key === 'retry' ? 'फिर से कोशिश करें' : hi(key)));
+const take = (c: Element) =>
+  [...c.querySelectorAll('button')].find((b) => b.textContent === hi('photo.take'));
 const checked = (c: Element) => {
   expect(englishIn(c)).toEqual([]);
   expect(c.textContent).not.toMatch(OUTCOME);
@@ -84,6 +101,7 @@ describe('the start photo on a Hindi page', () => {
     await press(c, 'photo.use');
     await waitFor(() => h1Text(c) === hi('start.title'), 'the start');
     expect(c.textContent).toContain(startWindowText(scheduled('lobby_open'), 'hi'));
+    expect(c.textContent).toContain(hi('start.timer'));
     checked(c);
     // The timer starts with this button and never with the photo.
     expect(onStart).not.toHaveBeenCalled();
@@ -143,5 +161,45 @@ describe('the start photo on a Hindi page', () => {
     expect(alert(c)).toContain('यह टेस्ट अभी शुरू नहीं हो सकता');
     await screen?.speak('en');
     expect(alert(c)).toContain('This test cannot start right now');
+  });
+
+  // Each button of the camera takes the place of the one before it (D6-SPEC-6).
+  it('the focus goes on to the next button, and to the heading when the title changes', async () => {
+    fakeCamera();
+    let c = await open();
+    await press(c, 'photo.start');
+    await waitFor(() => document.activeElement === take(c), 'the focus on "Take photo"');
+    blobControl.hold = true;
+    await click(take(c) as HTMLElement);
+    // Nothing to press but "Continue without a photo", and nobody is put on that.
+    expect(document.activeElement).toBe(document.body);
+    await act(async () => blobControl.pending.forEach((done) => done()));
+    const use = await button(c, hi('photo.use'));
+    await waitFor(() => document.activeElement === use, 'the focus on "Use this photo"');
+    const saving = deferred<Awaited<ReturnType<CandidateApi['photo']>>>();
+    photo.mockReturnValueOnce(saving.promise);
+    await click(use);
+    focusFixup();
+    expect(document.activeElement).toBe(document.body);
+    await act(async () => saving.resolve({ ok: false, code: 'network', status: 0 }));
+    await waitFor(() => document.activeElement === use, 'the focus back on "Use this photo"');
+    await screen?.unmount();
+
+    fakeCamera('NotAllowedError');
+    c = await open();
+    await press(c, 'photo.start');
+    await waitFor(() => h1Text(c) === hi('photo.deniedTitle'), 'no camera');
+    expect(document.activeElement).toBe(c.querySelector('h1'));
+  });
+
+  it('a refusal that leads elsewhere shows nothing here', async () => {
+    photo.mockResolvedValue({ ok: false, code: 'withdrawn', status: 409 });
+    fakeCamera();
+    const c = await open();
+    await press(c, 'photo.start');
+    await press(c, 'photo.take');
+    await press(c, 'photo.use');
+    await button(c, hi('photo.use'));
+    expect(alert(c)).toBe('');
   });
 });

@@ -73,6 +73,8 @@ export default function StatusPage(props: StatusPageProps) {
   const [portalToken, setPortalToken] = useState<string | null>(null);
   const [status, setStatus] = useState<PortalStatusRes | null>(null);
   const [nothing, setNothing] = useState(false);
+  /** Tries after the first: "Try again" goes meanwhile, and the focus starts again at the top. */
+  const [tries, setTries] = useState(0);
   const [busy, run] = useBusy();
   const [problem, setProblem] = useState<CodeProblem | 'didNotWork' | 'loginOver' | null>(null);
   /** An answer that comes after the page was left is for nobody. */
@@ -134,6 +136,7 @@ export default function StatusPage(props: StatusPageProps) {
   const again = (token: string) =>
     run(async () => {
       setProblem(null);
+      setTries((n) => n + 1);
       await load(token);
     });
 
@@ -176,7 +179,7 @@ export default function StatusPage(props: StatusPageProps) {
   if (portalToken !== null)
     return (
       <section key="loading">
-        <StepHeading>{t('status.title')}</StepHeading>
+        <StepHeading key={tries}>{t('status.title')}</StepHeading>
         <ErrorSummary message={error} />
         {error === null ? <p className={ui.text}>{common('common.loading')}</p> : null}
         <div className={ui.actions}>

@@ -8,7 +8,6 @@ import { App } from '../App';
 import type { Boot } from '../boot';
 import {
   buttonByText,
-  click,
   fakeCamera,
   fakeCanvasAndVideo,
   h1Text,
@@ -39,6 +38,7 @@ import { dropConsent, onConsentDropped } from '../media/consent';
 import { fakeDeps, fakeDevice, type FakeDevice } from '../session-fakes.test-helpers';
 import { saveSession, SESSION_KEY } from '../session-store';
 import { statusCopy } from '../status/copy';
+import { pressFocused as click } from '../steps/screens.test-helpers';
 import { helpCopy } from './copy';
 
 const ORIGIN = 'https://edge.example.test';

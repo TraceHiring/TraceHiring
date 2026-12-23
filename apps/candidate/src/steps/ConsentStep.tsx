@@ -84,7 +84,8 @@ export function ConsentStep({ api, lobbyToken, onConsented, refuse }: Props) {
   const parts = notice === null ? null : partsOf(notice.bodyText);
   return (
     <section>
-      <StepHeading>{t('consent.title')}</StepHeading>
+      {/* Read again, the text and its buttons go for a moment: the focus starts again at the top. */}
+      <StepHeading key={attempt}>{t('consent.title')}</StepHeading>
       <p className={ui.text}>{t('consent.intro')}</p>
       <div id={errorId}>
         <ErrorSummary message={error} />

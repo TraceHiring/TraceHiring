@@ -100,7 +100,7 @@ export function OtpStep(props: Props) {
         codeWrong={problem?.why === 'wrong' || problem?.why === 'digits'}
         onSend={() => void send()}
         onVerify={(code) => void verify(code)}
-        before={<PracticeButton onPractice={props.onPractice} />}
+        before={<PracticeButton onPractice={props.onPractice} disabled={busy} />}
         actions={
           onManage === undefined ? null : <ManageEntry onManage={onManage} disabled={busy} />
         }

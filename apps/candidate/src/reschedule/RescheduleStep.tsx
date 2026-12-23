@@ -65,6 +65,8 @@ export function RescheduleStep(props: Props) {
   const [slots, setSlots] = useState<Slot[] | null>(null);
   /** The slot list did not load while the portal token may still work: "Try again" with the same token (B6-1). */
   const [slotsFailed, setSlotsFailed] = useState(false);
+  /** How often the list was asked for: its buttons go meanwhile, and the focus starts again at the top. */
+  const [loads, setLoads] = useState(0);
   const [choice, setChoice] = useState<string | null>(null);
   const [stopped, setStopped] = useState(false);
   const [busy, run] = useBusy();
@@ -103,6 +105,7 @@ export function RescheduleStep(props: Props) {
   const loadSlots = async (token: string) => {
     setSlots(null);
     setSlotsFailed(false);
+    setLoads((n) => n + 1);
     const res = await api.portalSlots(token);
     if (res.ok) return setSlots(res.value.slots);
     // An ended token leaves this screen (back to the code); anything else (429 from the per-invitation bucket, no
@@ -173,7 +176,7 @@ export function RescheduleStep(props: Props) {
     const loading = slots === null && !slotsFailed;
     return (
       <section key="slots">
-        <StepHeading>{t('manage.slotsTitle')}</StepHeading>
+        <StepHeading key={loads}>{t('manage.slotsTitle')}</StepHeading>
         <div id={errorId}>
           <ErrorSummary message={error} />
         </div>

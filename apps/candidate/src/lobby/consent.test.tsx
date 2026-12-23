@@ -7,12 +7,19 @@ import type { NoticeRes } from '@trace/shared/contracts/candidate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiFailure, CandidateApi } from '../api';
 import { act } from 'react';
-import { buttonByText, click, deferred, h1Text, settle } from '../dom.test-helpers';
+import { buttonByText, deferred, h1Text, settle } from '../dom.test-helpers';
 import { LOBBY_TOKEN, NOTICE, NOTICE_ID } from '../fixtures.test-helpers';
 import type { Language } from '../i18n/define';
 import { refusalOf } from '../refusal';
 import { ConsentStep } from '../steps/ConsentStep';
-import { describedBy, englishIn, show, unnamed, type Screen } from '../steps/screens.test-helpers';
+import {
+  describedBy,
+  englishIn,
+  pressFocused as click,
+  show,
+  unnamed,
+  type Screen,
+} from '../steps/screens.test-helpers';
 import { lobbyCopy } from './copy';
 
 const said = (key: keyof typeof lobbyCopy, language: Language = 'en') => lobbyCopy[key][language];
@@ -239,6 +246,8 @@ describe('the consent', () => {
     await agree(c);
     await settle();
     expect(alert(c)).toContain(said('consent.changed'));
+    // The button went with the text: whoever cannot see the page starts again at its top (D6-SPEC-6).
+    expect(document.activeElement).toBe(c.querySelector('h1'));
     expect(read).toHaveBeenCalledTimes(2);
     expect(box(c).checked).toBe(false);
     await screen?.speak('hi');
@@ -287,6 +296,7 @@ describe('the consent', () => {
     expect(alert(c)).toContain('We could not reach the test service');
     await click(buttonByText(c, 'Try again') as HTMLElement);
     await settle();
+    expect(document.activeElement).toBe(c.querySelector('h1'));
     expect(alert(c)).toBe('');
     expect(shown(c)?.textContent).toBe(notice('en').bodyText);
   });

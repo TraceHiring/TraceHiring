@@ -1,7 +1,7 @@
 // What the screen tests of stream D6 share (specs/m3b-candidate-experience.md B-5, B-32, B-33): one screen in one language, the
 // switch while it is open, and the three checks that every screen gets in both languages.
 import { act, useState, type ReactNode } from 'react';
-import { mount, type Mounted } from '../dom.test-helpers';
+import { click, mount, type Mounted } from '../dom.test-helpers';
 import type { Language } from '../i18n/define';
 import { LanguageContext } from '../i18n/language';
 
@@ -19,6 +19,23 @@ export const show = async (node: ReactNode, language: Language = 'en'): Promise<
   }
   const mounted = await mount(<Page />);
   return { ...mounted, speak: (next) => act(async () => choose(next)) };
+};
+
+/**
+ * A press as a person makes it: the button has the focus. A bare `click()` leaves the focus where it was, so that no check after it
+ * could notice a screen that lost it.
+ */
+export const pressFocused = async (el: HTMLElement): Promise<void> => {
+  el.focus();
+  await click(el);
+};
+/** What a browser does to a button that has the focus while it is switched off (HTML, "focus fixup"); happy-dom does not. */
+export const focusFixup = (): void => {
+  if (document.activeElement?.matches(':disabled') !== true) return;
+  const other = document.createElement('button');
+  document.body.append(other);
+  other.focus();
+  other.remove();
 };
 
 /** Names and marks that stay as they are in a Hindi text (docs/progress/m3b-wave3-briefs/common.md). */

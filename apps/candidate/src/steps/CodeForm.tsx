@@ -2,7 +2,15 @@
 // Nothing is sent before the candidate asks. The code goes to the address on the invitation, which this app never sees, and is never
 // logged or stored. Each screen sends its own requests; this file has the form, the refusals that all of them share, and
 // their words.
-import { useCallback, useId, useState, type FormEvent, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from 'react';
 import type { ApiFailure } from '../api';
 import type { UnavailableWhy } from '../flow';
 import { commonCopy } from '../i18n/common';
@@ -96,6 +104,12 @@ export function CodeForm(props: Props) {
   const common = useCopy(commonCopy);
   const { minutes } = useDurations();
   const [code, setCode] = useState('');
+  const field = useRef<HTMLInputElement>(null);
+  const asked = sent !== null;
+  // The button that had the focus is gone, and the field is what comes next.
+  useEffect(() => {
+    if (asked) field.current?.focus();
+  }, [asked]);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     onVerify(code);
@@ -126,6 +140,7 @@ export function CodeForm(props: Props) {
               {t('otp.label')}
             </label>
             <input
+              ref={field}
               id={inputId}
               className={ui.input}
               inputMode="numeric"

@@ -153,6 +153,18 @@ export function PhotoStep({ api, lobbyToken, consent, lobby, schedule, onStart, 
     return () => cancelAnimationFrame(frame);
   }, [phase]);
 
+  // Each button takes the place of the one that was pressed. The focus goes on with them, unless the candidate has put it
+  // elsewhere, and never by itself to the last one, which goes on without a photo.
+  const buttons = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (document.activeElement !== document.body) return;
+    const all = [...(buttons.current?.querySelectorAll('button') ?? [])];
+    all
+      .slice(0, -1)
+      .find((button) => !button.disabled)
+      ?.focus();
+  }, [phase, jpegState]);
+
   const startCamera = async () => {
     // SEC-1: one camera at a time. A held stream stops first, and a request that a newer one (or leaving the camera)
     // overtook is stopped when it arrives, never stored.
@@ -281,17 +293,13 @@ export function PhotoStep({ api, lobbyToken, consent, lobby, schedule, onStart, 
             ? t('photo.shotTaken')
             : '';
 
+  const title =
+    phase === 'denied' ? 'photo.deniedTitle' : phase === 'none' ? 'photo.noneTitle' : 'photo.title';
   if (choice !== null)
     return <StartTest photo={choice} lobby={lobby} schedule={schedule} onStart={onStart} />;
   return (
     <section>
-      <StepHeading>
-        {phase === 'denied'
-          ? t('photo.deniedTitle')
-          : phase === 'none'
-            ? t('photo.noneTitle')
-            : t('photo.title')}
-      </StepHeading>
+      <StepHeading key={title}>{t(title)}</StepHeading>
       <ErrorSummary message={problem === null ? null : t(`photo.problem.${problem}`)} />
       {phase === 'denied' || phase === 'none' ? (
         <p className={ui.text}>{phase === 'denied' ? t('photo.denied') : t('photo.none')}</p>
@@ -321,7 +329,7 @@ export function PhotoStep({ api, lobbyToken, consent, lobby, schedule, onStart, 
           </svg>
         </div>
       ) : null}
-      <div className={ui.actions}>
+      <div ref={buttons} className={ui.actions}>
         {phase === 'intro' || phase === 'starting' ? (
           <button
             type="button"

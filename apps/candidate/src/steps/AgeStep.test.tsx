@@ -5,13 +5,21 @@
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CandidateApi } from '../api';
-import { buttonByText, click, deferred, h1Text } from '../dom.test-helpers';
+import { buttonByText, deferred, h1Text } from '../dom.test-helpers';
 import { LOBBY_TOKEN } from '../fixtures.test-helpers';
 import { lobbyCopy } from '../lobby/copy';
 import { refusalOf } from '../refusal';
 import { AgeStep } from './AgeStep';
 import { BlockedStep } from './Message';
-import { englishIn, OUTCOME, show, unnamed, type Screen } from './screens.test-helpers';
+import {
+  englishIn,
+  focusFixup,
+  OUTCOME,
+  pressFocused as click,
+  show,
+  unnamed,
+  type Screen,
+} from './screens.test-helpers';
 
 const said = (key: keyof typeof lobbyCopy, language: 'en' | 'hi' = 'en') =>
   lobbyCopy[key][language];
@@ -160,6 +168,17 @@ describe('what is sent', () => {
     expect(onBlocked).toHaveBeenCalledTimes(1);
   });
 
+  it('a button that was off while the answer was on its way has the focus again (D6-SPEC-6)', async () => {
+    const held = deferred<Awaited<ReturnType<CandidateApi['age']>>>();
+    age.mockReturnValue(held.promise);
+    const c = await open();
+    await press('age.yes');
+    focusFixup();
+    expect(document.activeElement).toBe(document.body);
+    await act(async () => held.resolve({ ok: false, code: 'network', status: 0 }));
+    expect(document.activeElement).toBe(buttonByText(c, said('age.yes')));
+  });
+
   it('two presses of "Yes" at once send one answer', async () => {
     const c = await open();
     const yes = buttonByText(c, said('age.yes')) as HTMLElement;
@@ -178,6 +197,7 @@ describe('what is sent', () => {
     const c = await open();
     await press('age.yes');
     const alert = () => c.querySelector('[role="alert"]')?.textContent ?? '';
+    expect(document.activeElement).toBe(buttonByText(c, said('age.yes')));
     expect(alert()).toContain('We could not reach the test service');
     await screen?.speak('hi');
     expect(alert()).toContain('हम टेस्ट सेवा तक नहीं पहुँच सके');

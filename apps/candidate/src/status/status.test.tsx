@@ -6,7 +6,7 @@ import type { PortalStatusRes, WithdrawRes } from '@trace/shared/contracts/candi
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiFailure, ApiResult } from '../api';
-import { buttonByText, click, deferred, h1Text, settle, typeInto } from '../dom.test-helpers';
+import { buttonByText, deferred, h1Text, settle, typeInto } from '../dom.test-helpers';
 import { LINK_TOKEN, statusRes, SUPPORT } from '../fixtures.test-helpers';
 import { helpCopy } from '../help/copy';
 import { commonCopy } from '../i18n/common';
@@ -17,6 +17,7 @@ import {
   describedBy,
   englishIn,
   OUTCOME,
+  pressFocused as click,
   show,
   unnamed,
   type Screen,
@@ -110,6 +111,7 @@ describe('the login of the status page', () => {
     expect(otpRequest).not.toHaveBeenCalled();
     await send(c);
     expect(otpRequest.mock.calls).toEqual([[LINK_TOKEN, 'status']]);
+    expect(document.activeElement).toBe(c.querySelector('input'));
     await enter(c);
     expect(otpVerify.mock.calls).toEqual([[LINK_TOKEN, '123456']]);
     expect(portalStatus.mock.calls).toEqual([[PORTAL_TOKEN]]);
@@ -262,11 +264,18 @@ describe('when the status does not come', () => {
     expect(alert(c)).toContain('We could not reach the test service');
     expect(c.textContent).not.toMatch(/withdr/i);
     expect(onWithdrawal.mock.calls.flat().filter((s) => s !== null)).toEqual([]);
+    // The button goes while the page asks again: the focus does not fall out of the page with it, whatever the answer.
+    portalStatus.mockResolvedValueOnce(no('unavailable', 503));
     await click(buttonByText(c, 'Try again') as HTMLElement);
     await settle();
+    expect(alert(c)).toContain('We could not reach the test service');
+    expect(document.activeElement).toBe(c.querySelector('h1'));
+    await click(buttonByText(c, 'Try again') as HTMLElement);
+    await settle();
+    expect(document.activeElement).toBe(c.querySelector('h1'));
     expect(alert(c)).toBe('');
     expect(c.textContent).toContain(TITLE);
-    expect(portalStatus.mock.calls).toEqual([[PORTAL_TOKEN], [PORTAL_TOKEN]]);
+    expect(portalStatus.mock.calls).toEqual([[PORTAL_TOKEN], [PORTAL_TOKEN], [PORTAL_TOKEN]]);
     expect(otpRequest).toHaveBeenCalledTimes(1);
   });
 
