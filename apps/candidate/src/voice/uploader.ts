@@ -183,8 +183,10 @@ export const createUploader = ({
       void pump();
     }, ms);
   };
+  /** A recording that the candidate replaced goes last: the new one counts when it arrives in full (M5-12). */
   const next = (): { t: Take; chunk: number; piece: Piece } | null => {
-    for (const t of takes.values()) {
+    const inOrder = [...takes.values()].sort((a, b) => Number(a.replaced) - Number(b.replaced));
+    for (const t of inOrder) {
       if (!canSend(t)) continue;
       const chunk = Math.min(...t.pieces.keys());
       const piece = t.pieces.get(chunk);
