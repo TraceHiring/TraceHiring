@@ -12,6 +12,7 @@ import {
   M3bRpcSchemas,
   NudgeMirror,
   RetakeReason,
+  SCRATCH_MAX_CHARS,
   SupportContact,
   VoiceMirror,
   VoiceView,
@@ -274,6 +275,8 @@ const M3bView = {
   nudgesShown: z.int().min(0).max(3).optional(),
   accommodationFlags: AccommodationFlags.optional(), // the candidate's own, so a reload keeps them (B-10)
   support: SupportContact.optional(), // W0-21: pinned at the start, for the help panel
+  // Q49: the candidate's own notes. A reloaded page edits from this text; a suspended session's view leaves them out.
+  scratch: z.string().max(SCRATCH_MAX_CHARS).optional(),
 };
 
 export const SessionView = z
@@ -1134,6 +1137,15 @@ export const SessionAttachResV2 = z.strictObject({
   bufferKey: BufferKey.optional(),
 });
 export type SessionAttachResV2 = z.infer<typeof SessionAttachResV2>;
+/** The attach answer of a session on a package v3. */
+export const SessionAttachResV3 = z.strictObject({
+  view: SessionViewV3 as unknown as z.ZodType<
+    SessionViewV3 | SuspendedSessionViewV3,
+    SessionViewV3 | SuspendedSessionViewV3
+  >,
+  bufferKey: BufferKey.optional(),
+});
+export type SessionAttachResV3 = z.infer<typeof SessionAttachResV3>;
 
 const AnyView = z.union([SessionView, SessionViewV2, SessionViewV3]);
 /**
