@@ -213,7 +213,9 @@ describe('the declaration', () => {
     expect(bodies()[0]?.kinds).toEqual(['assistive_input', 'no_voice']);
   });
 
-  it('extra time within this employer’s maximum goes on at once', async () => {
+  // As a question, though the edge says yes at once: were the maximum lowered meanwhile, "start now" would cut the time
+  // without a word, and a question leads to the waiting screen (E13).
+  it('extra time within this employer’s maximum is one press, and goes as a question', async () => {
     const c = await open({ max: 25 });
     expect(c.textContent).toContain('The employer gives up to 25 % without being asked');
     expect(field(c, said('extra.no')).checked).toBe(true);
@@ -221,7 +223,7 @@ describe('the declaration', () => {
     await pick(c, more(25));
     expect(buttons(c)).toEqual([CONTINUE]);
     await press(c, CONTINUE);
-    expect(bodies()[0]?.extraTime).toEqual({ pct: 25, choice: 'start_now' });
+    expect(bodies()[0]?.extraTime).toEqual({ pct: 25, choice: 'ask' });
   });
 
   it.each([
@@ -270,6 +272,17 @@ describe('the declaration', () => {
     await press(c, said('start.button'));
     expect(bodies()).toMatchObject([{ kinds: ['no_camera'], extraTime: null }]);
     expect(onStart).not.toHaveBeenCalled(); // the app starts the test, with the answer to the declaration
+  });
+
+  it('the same with an amount within the maximum: "Start test", and the question goes with it', async () => {
+    const c = await open({ max: 25 });
+    await read(c);
+    await pick(c, said('need.no_camera'));
+    await pick(c, more(25));
+    await press(c, said('start.button'));
+    expect(bodies()).toMatchObject([
+      { kinds: ['no_camera'], extraTime: { pct: 25, choice: 'ask' } },
+    ]);
   });
 
   it('after a lost answer the same choices go again with the same id, and cannot be changed (B-10)', async () => {
@@ -408,6 +421,7 @@ describe('without a camera, through the real app (E12, W3-SPEC-8)', () => {
 
   it.each([
     ['starts the test', null, said('start.button'), 1],
+    ['starts the test with an amount within the maximum', 25, said('start.button'), 1],
     ['starts the test with the automatic time', 50, 'Start now with 25 % extra time', 1],
     ['asks the employer', 50, 'Ask the employer', 0],
   ] as const)('the press that %s', async (_name, pct, label, times) => {
@@ -420,6 +434,26 @@ describe('without a camera, through the real app (E12, W3-SPEC-8)', () => {
     await press(c, label);
     expect(asked).toHaveBeenCalledTimes(times);
     held.resolve(json(409, { error: 'conflict' }));
+  });
+
+  it('an amount that was within the maximum and waits after all: the waiting screen, no start (E13)', async () => {
+    const c = await toRules(() =>
+      json(200, {
+        extraTime: {
+          status: 'pending',
+          requestedPct: 25,
+          grantedPct: null,
+          decisionDueAt: '2026-10-21T10:00:00.000Z',
+        },
+        flags: { applied: true, cameraOff: true, micMonitoringOff: false },
+      }),
+    );
+    await pick(c, said('need.no_camera'));
+    await pick(c, more(25));
+    await press(c, said('start.button'));
+    await waitFor(() => h1Text(c) === said('extra.title'), 'the waiting screen');
+    expect(c.textContent).toContain('You asked for 25 % extra time.');
+    expect(net.paths()).not.toContain('POST /v1/session/start');
   });
 
   // AT-M3b-14, from the tick itself: no screen of the way asks for the camera, and the photo counts as declined (W0-19).

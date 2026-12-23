@@ -81,10 +81,13 @@ export function RulesStep({ declare, lobby, schedule, onDeclare, onStart }: Prop
     kinds: KINDS.filter((kind) => kinds.includes(kind)),
     extraTime: pct === null ? null : { pct, choice },
   });
-  /** One button for each way on. */
+  /**
+   * One button for each way on. An amount within the maximum is asked for too: the edge says yes at once, and had the maximum been
+   * lowered meanwhile, the candidate would get the waiting screen and not less time without a word (E13).
+   */
   const ways = (() => {
     if (unanswered !== null) return [unanswered];
-    return needsYes ? [bodyWith('ask'), bodyWith('start_now')] : [bodyWith('start_now')];
+    return needsYes ? [bodyWith('ask'), bodyWith('start_now')] : [bodyWith('ask')];
   })();
   const labelOf = (body: AccommodationsReq): string => {
     if (needsYes) {
@@ -93,7 +96,7 @@ export function RulesStep({ declare, lobby, schedule, onDeclare, onStart }: Prop
         ? t('extra.startNow', { pct: automaticPct })
         : t('extra.startNowWithout');
     }
-    return startsTheTest(body) ? t('start.button') : common('common.continue');
+    return startsTheTest(body, automaticPct) ? t('start.button') : common('common.continue');
   };
 
   return (
