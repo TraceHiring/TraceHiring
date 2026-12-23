@@ -264,6 +264,9 @@ describe('a withdrawal from a lobby tab when a session exists (SR3-7)', () => {
     expect(h.calls.at(-2)).toMatchObject({ method: 'portalMint', input: { purpose: 'status' } });
     expect(record(h)?.withdrawal ?? null).toBeNull();
     const api = h.env.API as unknown as Record<string, unknown>;
+    // api took an earlier one whose answer was lost: the same yes.
+    api.consentWithdraw = boom('withdrawn');
+    expect(await (await withdraw(h, lobby)).json()).toEqual({ state: 'withdrawn', pending: false });
     api.consentWithdraw = done;
     expect(await (await withdraw(h, lobby)).json()).toEqual({
       state: 'withdrawn',

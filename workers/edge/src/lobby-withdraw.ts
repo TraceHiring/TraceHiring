@@ -38,6 +38,8 @@ export const withdrawInvitation = async (
     }
     await rpc(c, deps, 'consentWithdraw', { token: portalToken, confirm: 'withdraw' });
   } catch (err) {
+    // An earlier request got through and its answer was lost.
+    if (isEdgeError(err) && err.code === 'withdrawn') return { state: 'withdrawn', pending: false };
     // The session's last message still carries it; without one the page has to try again.
     if (!isEdgeError(err) || !ended.mirrorFollows) throw err;
     return { state: 'withdrawn', pending: true };

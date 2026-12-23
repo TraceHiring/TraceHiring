@@ -128,10 +128,14 @@ describe('the declaration (W0-22)', () => {
 
   it('the answer is this record’s and never api’s: not on a replay, not when the record has let go (D2-SEC-3)', async () => {
     let during: (() => Promise<unknown>) | null = null;
+    // The first time api read the kinds; a replay it answers without knowing them, so with no flags at all.
+    let known: typeof VOICE_OFF | null = VOICE_OFF;
     const h = await createHarness({
       accommodationDeclare: async () => {
         await during?.();
-        return { extraTime: null, flags: VOICE_OFF };
+        const flags = known;
+        known = null;
+        return { extraTime: null, flags };
       },
     });
     const token = await h.login();
