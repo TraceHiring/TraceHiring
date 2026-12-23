@@ -200,6 +200,17 @@ export class M3aRun {
     return new M3aRun(request, ctx, published, items, outbox);
   }
 
+  /** Another published test of the same recruiter, for the same file: only the first run is closed. */
+  async another(
+    name: string,
+    shape: TestShape,
+    publish: typeof createPublishedTest = createPublishedTest,
+  ): Promise<M3aRun> {
+    const published = await publish(this.request, this.ctx, name, shape);
+    const items = shape.mcq + shape.written + (shape.voice ?? 0);
+    return new M3aRun(this.request, this.ctx, published, items, this.outbox);
+  }
+
   async close(): Promise<void> {
     await this.request.dispose();
   }
