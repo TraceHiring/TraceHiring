@@ -2,6 +2,8 @@
 import { defineCopy } from '../i18n/define';
 
 export const voiceCopy = defineCopy({
+  /** The name of the part of the page that takes the answer, for a screen reader. */
+  'voice.group': { en: 'Your spoken answer', hi: 'आपका बोला हुआ उत्तर', review: 'pending' },
   /** §4.4, before the recording. `{left}` and the like are times such as 0:27. */
   'voice.prep.left': { en: 'Get ready: {left}', hi: 'तैयार हो जाइए: {left}', review: 'pending' },
   'voice.prep.about': {
@@ -33,6 +35,27 @@ export const voiceCopy = defineCopy({
     hi: 'रिकॉर्डिंग रुक गई है।',
     review: 'pending',
   },
+  /** The retake, said when it is offered. The whole offer stands on the screen. */
+  'voice.announce.retake.lost': {
+    en: 'Your answer did not get saved. You can record again once.',
+    hi: 'आपका उत्तर सहेजा नहीं गया। आप एक बार फिर से रिकॉर्ड कर सकते हैं।',
+    review: 'pending',
+  },
+  'voice.announce.retake.slow': {
+    en: 'Your answer is still being saved. You can wait, or record again once.',
+    hi: 'आपका उत्तर अभी सहेजा जा रहा है। आप इंतज़ार कर सकते हैं, या एक बार फिर से रिकॉर्ड कर सकते हैं।',
+    review: 'pending',
+  },
+  'voice.announce.retake.interrupted': {
+    en: 'Your recording was interrupted, and what you said until then is saved. You can record again once.',
+    hi: 'आपकी रिकॉर्डिंग बीच में रुक गई, और तब तक आपने जो कहा वह सहेजा गया है। आप एक बार फिर से रिकॉर्ड कर सकते हैं।',
+    review: 'pending',
+  },
+  'voice.announce.retake.cut': {
+    en: 'Your recording was interrupted. You can record again once.',
+    hi: 'आपकी रिकॉर्डिंग बीच में रुक गई। आप एक बार फिर से रिकॉर्ड कर सकते हैं।',
+    review: 'pending',
+  },
   'voice.saving': {
     en: 'Saving your answer…',
     hi: 'आपका उत्तर सहेजा जा रहा है…',
@@ -48,16 +71,34 @@ export const voiceCopy = defineCopy({
     hi: 'इस बीच आप टेस्ट जारी रख सकते हैं। यह पेज खुला रखें।',
     review: 'pending',
   },
+  /** This device has nothing of it to send: the page need not stay open for it. */
+  'voice.saving.meanwhile': {
+    en: 'You can go on with the test meanwhile.',
+    hi: 'इस बीच आप टेस्ट जारी रख सकते हैं।',
+    review: 'pending',
+  },
   'voice.saved': { en: 'Saved', hi: 'सहेजा गया', review: 'pending' },
   'voice.lost': {
     en: 'We couldn’t save this answer. Your other answers are safe. Move to the next question.',
     hi: 'हम यह उत्तर नहीं सहेज सके। आपके बाकी उत्तर सुरक्षित हैं। अगले प्रश्न पर जाएँ।',
     review: 'pending',
   },
-  /** The page was reloaded or closed during the recording (E7). */
+  /** The recording broke on this device, and the edge has not said yet whether there is a new one. Going on would end that chance. */
+  'voice.failed': {
+    en: 'This recording did not work because of a technical problem. A new one may be offered here in about 20 seconds. If none is offered, go on with the test.',
+    hi: 'तकनीकी समस्या के कारण यह रिकॉर्डिंग नहीं हो सकी। लगभग 20 सेकंड में आपको यहीं एक नई रिकॉर्डिंग का मौका मिल सकता है। अगर मौका न मिले, तो टेस्ट जारी रखें।',
+    review: 'pending',
+  },
+  /** The page was reloaded or closed during the recording (E7). Nobody can say yet how much of it arrived. */
   'voice.cut': {
-    en: 'This recording stopped when the page was closed or reloaded. What had been recorded until then is kept. If no sound arrived, you will be offered one more recording here in about 20 seconds.',
-    hi: 'पेज बंद या रीलोड होने पर यह रिकॉर्डिंग रुक गई। तब तक जो रिकॉर्ड हुआ था वह रखा गया है। अगर कोई आवाज़ नहीं पहुँची, तो लगभग 20 सेकंड में आपको यहीं एक और रिकॉर्डिंग का मौका मिलेगा।',
+    en: 'This recording stopped when the page was closed or reloaded. If this device still has some of it, it is being sent now. If no sound arrives, you will be offered one more recording here in about 20 seconds.',
+    hi: 'पेज बंद या रीलोड होने पर यह रिकॉर्डिंग रुक गई। अगर इसका कोई हिस्सा इस डिवाइस पर बचा है, तो वह अभी भेजा जा रहा है। अगर कोई आवाज़ नहीं पहुँची, तो लगभग 20 सेकंड में आपको यहीं एक और रिकॉर्डिंग का मौका मिलेगा।',
+    review: 'pending',
+  },
+  /** The same for the second recording of a question: there is no third. */
+  'voice.cut.last': {
+    en: 'This recording stopped when the page was closed or reloaded. If this device still has some of it, it is being sent now. Go on with the test.',
+    hi: 'पेज बंद या रीलोड होने पर यह रिकॉर्डिंग रुक गई। अगर इसका कोई हिस्सा इस डिवाइस पर बचा है, तो वह अभी भेजा जा रहा है। टेस्ट जारी रखें।',
     review: 'pending',
   },
   /** The one retake (B-17): why it is offered, and that it ends with this question. */
@@ -74,6 +115,17 @@ export const voiceCopy = defineCopy({
   'voice.retake.interrupted': {
     en: 'The connection was lost while you were speaking. What you said until then is saved. If you like, you can record your answer again once, with a new question.',
     hi: 'जब आप बोल रहे थे तब कनेक्शन टूट गया। तब तक आपने जो कहा वह सहेजा गया है। अगर आप चाहें, तो एक बार फिर से, एक नए प्रश्न के साथ, अपना उत्तर रिकॉर्ड कर सकते हैं।',
+    review: 'pending',
+  },
+  'voice.retake.cut': {
+    en: 'This recording was interrupted, and we cannot tell yet how much of it arrived. If you like, you can record your answer again once, with a new question.',
+    hi: 'यह रिकॉर्डिंग बीच में रुक गई, और हम अभी नहीं बता सकते कि इसका कितना हिस्सा पहुँचा है। अगर आप चाहें, तो एक बार फिर से, एक नए प्रश्न के साथ, अपना उत्तर रिकॉर्ड कर सकते हैं।',
+    review: 'pending',
+  },
+  /** M5-12, W1-19: the newest recording that arrives in full counts. Wherever the first one may be kept. */
+  'voice.retake.replaces': {
+    en: 'If you record again and the new recording arrives in full, it is used instead of this one.',
+    hi: 'अगर आप फिर से रिकॉर्ड करते हैं और नई रिकॉर्डिंग पूरी पहुँच जाती है, तो इसकी जगह वही इस्तेमाल की जाएगी।',
     review: 'pending',
   },
   'voice.retake.ends': {

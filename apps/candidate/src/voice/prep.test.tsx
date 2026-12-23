@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // AT-M3b-34 (Q44, B-8, B-16, B-37): a spoken question from the preparation to its outcome. The countdown runs from the edge's serve
 // time, "I'm ready" starts early, zero starts by itself, and the microphone opens only then.
-import { act, type ReactNode } from 'react';
+import { act, useEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buttonByText, click, mount, type Mounted } from '../dom.test-helpers';
 import type { Language } from '../i18n/define';
@@ -53,10 +53,17 @@ const hide = async () => {
   await app?.unmount();
   app = undefined;
 };
-const show = async (over: Partial<VoiceItemProps> = {}, language: Language = 'en') => {
-  await hide();
-  const element: ReactNode = (
-    <LanguageContext value={{ language, choose: () => undefined }}>
+type Over = Partial<VoiceItemProps>;
+let give: (over: Over) => void = () => undefined;
+/** The question as its parent shows it, between two other fields of the page. */
+function Question({ first }: { first: Over }) {
+  const [over, setOver] = useState(first);
+  useEffect(() => {
+    give = (next) => setOver((now) => ({ ...now, ...next }));
+  }, []);
+  return (
+    <>
+      <input id="elsewhere" />
       <VoiceItem
         prepSeconds={30}
         maxAnswerSeconds={90}
@@ -68,10 +75,27 @@ const show = async (over: Partial<VoiceItemProps> = {}, language: Language = 'en
         disabled={false}
         {...over}
       />
-    </LanguageContext>
+    </>
   );
-  app = await mount(element);
+}
+const show = async (over: Over = {}, language: Language = 'en') => {
+  await hide();
+  app = await mount(
+    <LanguageContext value={{ language, choose: () => undefined }}>
+      <Question first={over} />
+    </LanguageContext>,
+  );
   await tick();
+};
+/** The parent learns something: the question stays the one that is on the screen. */
+const change = async (over: Over) => {
+  await act(async () => give(over));
+  await tick();
+};
+const box = () => c().querySelector<HTMLElement>('[data-testid="voice-item"]');
+const focusOn = (key: keyof typeof voiceCopy) => {
+  buttonByText(c(), en(key))?.focus();
+  expect(document.activeElement?.textContent).toBe(en(key));
 };
 
 /** Every end of the question that is no recording, and its words. */
@@ -80,7 +104,9 @@ const outcomes: [VoiceStatus, string][] = [
   [{ kind: 'saving', sent: 3, total: 5 }, 'Saving your answer… 3 of 5 parts are saved.'],
   [{ kind: 'saved' }, 'Saved'],
   [{ kind: 'lost' }, en('voice.lost')],
-  [{ kind: 'cut' }, en('voice.cut')],
+  [{ kind: 'failed' }, en('voice.failed')],
+  [{ kind: 'cut', last: false }, en('voice.cut')],
+  [{ kind: 'cut', last: true }, en('voice.cut.last')],
   [{ kind: 'skipped' }, en('voice.skipped')],
 ];
 
@@ -157,6 +183,42 @@ describe('the time to prepare', () => {
     expect(mic.tracks[0]?.readyState).toBe('ended');
   });
 
+  it('not while the candidate is asked whether to leave the question; after "Go back" at zero, at once (SPEC-7)', async () => {
+    await show();
+    await tick(20_000);
+    await press('voice.skip');
+    await tick(15_000);
+    expect(mic.getUserMedia).not.toHaveBeenCalled();
+    expect(clock()).toBe('Get ready: 0:00');
+    expect(c().textContent).toContain(en('voice.skip.title'));
+    await press('voice.skip.cancel');
+    expect(mic.getUserMedia).toHaveBeenCalledTimes(1);
+    expect(clock()).toBe('Recording, 0:00 of 1:30');
+  });
+
+  it('"Go back" before zero: the countdown went on, and the recording starts at its end', async () => {
+    await show();
+    await press('voice.skip');
+    await tick(20_000);
+    await press('voice.skip.cancel');
+    expect(clock()).toBe('Get ready: 0:10');
+    await tick(9_999);
+    expect(mic.getUserMedia).not.toHaveBeenCalled();
+    await tick(1);
+    expect(mic.getUserMedia).toHaveBeenCalledTimes(1);
+  });
+
+  it('"Yes, leave it" after zero leaves it: nobody was recorded', async () => {
+    await show();
+    await press('voice.skip');
+    await tick(40_000);
+    await press('voice.skip.confirm');
+    await change({ status: { kind: 'skipped' } });
+    await tick(10_000);
+    expect(skipped).toBe(1);
+    expect(mic.getUserMedia).not.toHaveBeenCalled();
+  });
+
   it('nothing starts once the test is being submitted', async () => {
     await show({ disabled: true });
     expect(buttonByText(c(), en('voice.prep.ready'))?.disabled).toBe(true);
@@ -182,6 +244,22 @@ describe('the recording', () => {
     expect(results[0]?.endedBy).toBe('max');
   });
 
+  it('with less than 30 s to speak the last 15 are not announced: that would be right after the start', async () => {
+    const short: NonNullable<VoiceItemProps['record']> = (onPhase) =>
+      startRecording({
+        ...{ consent: proof, take: { item: 3, attempt: 1 }, sink: createMemorySink(), onPhase },
+        ...{ limit: () => ({ ms: 29_000, by: 'deadline' }), prepUsedMs: () => 0 },
+      });
+    await show({ record: short });
+    await press('voice.prep.ready');
+    const heard = new Set<string | null | undefined>();
+    for (let s = 0; s < 28; s += 1) {
+      heard.add(spoken());
+      await tick(1_000);
+    }
+    expect([...heard]).toEqual([en('voice.announce.started')]);
+  });
+
   it('goes off with the screen, and hands over nothing', async () => {
     await show();
     await press('voice.prep.ready');
@@ -189,6 +267,77 @@ describe('the recording', () => {
     await tick(5_000);
     expect(mic.tracks[0]?.readyState).toBe('ended');
     expect(results).toEqual([]);
+  });
+});
+
+describe('the keyboard focus (SPEC-4)', () => {
+  it('goes from "I’m ready" to "Stop and save", and at the end to what became of the answer', async () => {
+    await show();
+    focusOn('voice.prep.ready');
+    await press('voice.prep.ready');
+    expect(document.activeElement?.textContent).toBe(en('voice.stop'));
+    await press('voice.stop');
+    expect(document.activeElement).toBe(box());
+    await change({ status: { kind: 'saved' } });
+    expect(document.activeElement).toBe(box());
+    expect(box()?.textContent).toContain('Saved');
+    expect(box()?.getAttribute('aria-label')).toBe(en('voice.group'));
+  });
+
+  it('stays in the question while the browser asks for the microphone, and when it is refused', async () => {
+    mic = fakeMicrophone({ hold: true, deny: 'NotAllowedError' });
+    await show();
+    focusOn('voice.prep.ready');
+    await press('voice.prep.ready');
+    expect(document.activeElement).toBe(box());
+    mic.allow();
+    await tick();
+    expect(c().textContent).toContain(en('voice.denied.title'));
+    expect(document.activeElement).toBe(box());
+  });
+
+  it('a recording that starts by itself takes it along from inside the question', async () => {
+    await show();
+    focusOn('voice.skip');
+    await tick(30_000);
+    expect(document.activeElement?.textContent).toBe(en('voice.stop'));
+    await tick(90_000); // and ends by itself
+    expect(document.activeElement).toBe(box());
+  });
+
+  it('the question "Leave it?" has it while it is open, and it is not lost afterwards', async () => {
+    await show();
+    focusOn('voice.skip');
+    await press('voice.skip');
+    expect(document.activeElement?.textContent).toBe(en('voice.skip.title'));
+    focusOn('voice.skip.cancel');
+    await press('voice.skip.cancel');
+    expect(document.activeElement).toBe(box());
+    await press('voice.skip');
+    focusOn('voice.skip.confirm');
+    await press('voice.skip.confirm');
+    await change({ status: { kind: 'skipped' } });
+    expect(document.activeElement).toBe(box());
+  });
+
+  it('is never taken from elsewhere: not at the start, not at the end, not by an offer', async () => {
+    await show();
+    const other = c().querySelector<HTMLElement>('#elsewhere');
+    other?.focus();
+    await tick(30_000);
+    expect(clock()).toContain('Recording');
+    expect(document.activeElement).toBe(other);
+    await tick(90_000);
+    expect(document.activeElement).toBe(other);
+    await change({
+      ...{ status: { kind: 'lost' } },
+      retake: { why: 'lost', state: 'offered', ask: () => undefined },
+    });
+    expect(document.activeElement).toBe(other);
+    other?.blur();
+    await show();
+    await tick(30_000);
+    expect(document.activeElement).toBe(document.body); // nobody was in the question
   });
 });
 
@@ -242,6 +391,21 @@ describe('what became of the answer', () => {
     expect(buttonByText(c(), en('voice.retake.button'))).toBeUndefined();
   });
 
+  it('asks to keep the page open only while this device has something to send (SPEC-14)', async () => {
+    await show({ status: { kind: 'saving', sent: 0, total: 0 } });
+    expect(c().textContent).toContain(en('voice.saving.meanwhile'));
+    expect(c().textContent).not.toMatch(/keep this page/i);
+    await change({ status: { kind: 'saving', sent: 1, total: 2 } });
+    expect(c().textContent).toContain(en('voice.saving.goOn'));
+  });
+
+  it('claims of a recording that was cut off neither that it is kept nor that it is lost (SPEC-10)', () => {
+    for (const key of ['voice.cut', 'voice.cut.last', 'voice.retake.cut'] as const)
+      expect(en(key), key).not.toMatch(/saved|kept|lost|could not/i);
+    expect(en('voice.cut.last')).not.toMatch(/offered|again|20 seconds/i); // there is none (SPEC-5)
+    expect(en('voice.failed')).not.toMatch(/next question/i); // that would give the offer away (SPEC-6)
+  });
+
   const offer = (over: Partial<RetakeOffer>): { retake: RetakeOffer; asked: () => number } => {
     let asked = 0;
     return {
@@ -254,6 +418,7 @@ describe('what became of the answer', () => {
     ['lost', { kind: 'lost' }],
     ['slow', { kind: 'saving', sent: 0, total: 2 }],
     ['interrupted', { kind: 'saved' }],
+    ['cut', { kind: 'cut', last: false }],
   ] as const)(
     'a retake (%s) is asked for by the button and by nothing else',
     async (why, status) => {
@@ -261,12 +426,55 @@ describe('what became of the answer', () => {
       await show({ status, retake });
       expect(c().textContent).toContain(en(`voice.retake.${why}`));
       expect(c().textContent).toContain(en('voice.retake.ends'));
+      // The newest recording that arrives in full counts (M5-12): said wherever the first one may be kept.
+      expect(c().textContent?.includes(en('voice.retake.replaces'))).toBe(why !== 'lost');
       await tick(120_000);
       expect(asked()).toBe(0);
       await press('voice.retake.button');
       expect(asked()).toBe(1);
     },
   );
+
+  it.each([
+    ['lost', { kind: 'lost' }],
+    ['slow', { kind: 'saving', sent: 0, total: 2 }],
+    ['interrupted', { kind: 'saved' }],
+    ['cut', { kind: 'cut', last: false }],
+  ] as const)(
+    'an offer (%s) is announced: when it comes, and when the question comes back with it (SPEC-3)',
+    async (why, status) => {
+      const region = () => c().querySelector('span[aria-live="polite"]');
+      await show({ status: { kind: 'saving', sent: 0, total: 0 } });
+      await tick(1_000);
+      const before = region();
+      expect(before?.textContent).toBe('');
+      await change({ status, retake: offer({ why }).retake });
+      expect(region()).toBe(before); // a region that was there before, or nothing is read out
+      expect(before?.textContent).toBe(en(`voice.announce.retake.${why}`));
+
+      // After a pause the question is a new one on the page: its region is empty first.
+      await hide();
+      app = await mount(
+        <LanguageContext value={{ language: 'en', choose: () => undefined }}>
+          <Question first={{ status, retake: offer({ why }).retake }} />
+        </LanguageContext>,
+      );
+      expect(region()?.textContent).toBe('');
+      await tick(500);
+      expect(region()?.textContent).toBe(en(`voice.announce.retake.${why}`));
+    },
+  );
+
+  it('that there is no new question is announced too', async () => {
+    await show({ status: { kind: 'lost' }, retake: offer({ state: 'asking' }).retake });
+    const region = [...c().querySelectorAll('[role="status"]')].find(
+      (el) => el.textContent === en('voice.retake.asking'),
+    );
+    expect(region).toBeDefined();
+    await change({ retake: offer({ state: 'none' }).retake });
+    expect(region?.isConnected).toBe(true);
+    expect(region?.textContent).toBe(en('voice.retake.none'));
+  });
 
   it('a retake that is being fetched, could not be, or does not exist', async () => {
     await show({ status: { kind: 'lost' }, retake: offer({ state: 'asking' }).retake });
@@ -292,15 +500,22 @@ describe('in Hindi (AT-M3b-24)', () => {
     await tick();
     expect(clock()).toBe('रिकॉर्डिंग चल रही है, 1:30 में से 0:00');
     expect(latin()).toEqual([]);
-    for (const [status] of outcomes) {
-      await show({ status, retake: offerHi() }, 'hi');
-      expect(latin()).toEqual([]);
-    }
+    for (const [status] of outcomes)
+      for (const why of ['slow', 'lost', 'interrupted', 'cut'] as const) {
+        await show({ status, retake: offerHi(why) }, 'hi');
+        await tick(500);
+        expect(latin()).toEqual([]);
+        expect(box()?.getAttribute('aria-label')).toBe(voiceCopy['voice.group'].hi);
+      }
     mic = fakeMicrophone({ deny: 'NotAllowedError' });
     await show({}, 'hi');
     await click(buttonByText(c(), voiceCopy['voice.prep.ready'].hi) as HTMLElement);
     await tick();
     expect(latin()).toEqual([]);
   });
-  const offerHi = (): RetakeOffer => ({ why: 'slow', state: 'offline', ask: () => undefined });
+  const offerHi = (why: RetakeOffer['why']): RetakeOffer => ({
+    why,
+    state: 'offline',
+    ask: () => undefined,
+  });
 });

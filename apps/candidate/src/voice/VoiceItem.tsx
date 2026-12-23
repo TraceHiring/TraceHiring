@@ -2,7 +2,16 @@
 // the recording, and what became of it. The same component in the test, in practice and in the device check; each hands it
 // its recorder as a prop, and practice hands it none (B-2, Q36). Every state is in words. A retake is asked for by the
 // button and by nothing else (W1-19).
-import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from 'react';
+import {
+  Component,
+  createRef,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { useCopy } from '../i18n/language';
 import { useNow } from '../test/clock';
 import { ErrorSummary, Status, ui } from '../ui';
@@ -14,18 +23,23 @@ import type { Recording, RecordingPhase, RefusedWhy } from './recorder';
 export type VoiceStatus =
   /** Nothing was recorded yet. */
   | { kind: 'fresh' }
-  /** Pieces are on their way. Without a total: the edge is still putting them together. */
+  /** Pieces are on their way. Without a total: this device has none of them, and the edge is putting them together. */
   | { kind: 'saving'; sent: number; total: number }
   | { kind: 'saved' }
   | { kind: 'lost' }
-  /** A page before this one was recording it. */
-  | { kind: 'cut' }
+  /** It broke on this device, and the edge may still offer a new one (B-17). */
+  | { kind: 'failed' }
+  /** A page before this one was recording it. `last`: the second recording, after which there is no other. */
+  | { kind: 'cut'; last: boolean }
   | { kind: 'skipped' };
 
 /** The retake the edge offers (B-17). */
 export interface RetakeOffer {
-  /** The recording is lost, is still on its way, or was cut into by an outage and saved. */
-  why: 'lost' | 'slow' | 'interrupted';
+  /**
+   * The recording is lost, is still on its way, was cut into by an outage and saved, or was cut off with an earlier page and
+   * nobody can say yet how much of it arrived.
+   */
+  why: 'lost' | 'slow' | 'interrupted' | 'cut';
   state: 'offered' | 'asking' | 'offline' | 'none';
   ask(): void;
 }
@@ -55,6 +69,8 @@ type Phase = { kind: 'prep' } | { kind: 'practised' } | RecordingPhase;
 
 /** Below this an announcement so soon after the start would only get in the way (E27). */
 const SPEAKS_OF_THE_END_FROM_MS = 30_000;
+/** A screen reader reads out what changes in a region it knows: one that is new on the page stays empty for so long. */
+const REGION_IS_KNOWN_AFTER_MS = 200;
 
 export function VoiceItem(props: VoiceItemProps) {
   const { maxAnswerSeconds, offsetMs, record, status, disabled } = props;
@@ -74,6 +90,11 @@ export function VoiceItem(props: VoiceItemProps) {
   const [startedAt, setStartedAt] = useState(0);
   const [asksToSkip, setAsksToSkip] = useState(false);
   const recording = useRef<Recording | null>(null);
+  const [regionIsKnown, setRegionIsKnown] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setRegionIsKnown(true), REGION_IS_KNOWN_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, []);
   const max = elapsed(maxAnswerSeconds * 1_000);
 
   // The screen goes away: the microphone goes off. A recording that is ending already hands over its end.
@@ -92,7 +113,8 @@ export function VoiceItem(props: VoiceItemProps) {
 
   const fresh = status.kind === 'fresh';
   const left = endsAtMs - (now + offsetMs);
-  const preparing = phase.kind === 'prep' && fresh && !disabled;
+  // Nobody is recorded while deciding whether to answer at all: the time goes on, and the start waits for the "no".
+  const preparing = phase.kind === 'prep' && fresh && !disabled && !asksToSkip;
   const startNow = useEffectEvent(start);
   useEffect(() => {
     if (!preparing) return;
@@ -101,7 +123,10 @@ export function VoiceItem(props: VoiceItemProps) {
     return () => clearTimeout(timer);
   }, [preparing, endsAtMs, offsetMs]);
 
+  const stop = useRef<HTMLButtonElement>(null);
   const running = phase.kind === 'recording' ? phase : null;
+  const offer =
+    !fresh && props.retake != null && props.retake.state !== 'none' ? props.retake : null;
   const announcement = (() => {
     if (running !== null) {
       const rest = running.limitMs - (now - startedAt);
@@ -109,16 +134,15 @@ export function VoiceItem(props: VoiceItemProps) {
         ? t('voice.announce.fifteen')
         : t('voice.announce.started');
     }
+    if (offer !== null) return regionIsKnown ? t(`voice.announce.retake.${offer.why}`) : '';
     return phase.kind === 'ending' || phase.kind === 'ended' ? t('voice.announce.stopped') : '';
   })();
 
   const skipping =
     props.onSkip === null || disabled ? null : asksToSkip ? (
       <SkipQuestion
-        onConfirm={() => {
-          setAsksToSkip(false);
-          props.onSkip?.();
-        }}
+        // It stays open until the parent says that the question was left: nothing may start in between.
+        onConfirm={props.onSkip}
         onCancel={() => setAsksToSkip(false)}
       />
     ) : (
@@ -144,6 +168,7 @@ export function VoiceItem(props: VoiceItemProps) {
             </p>
             <div className={ui.actions}>
               <button
+                ref={stop}
                 type="button"
                 className={ui.button}
                 onClick={() => void recording.current?.end('stop')}
@@ -210,21 +235,68 @@ export function VoiceItem(props: VoiceItemProps) {
   })();
 
   return (
-    <div data-testid="voice-item" data-phase={phase.kind}>
+    <KeepsFocus label={t('voice.group')} phase={phase.kind} stop={stop}>
       {body}
       <span className={ui.srOnly} aria-live="polite">
         {announcement}
       </span>
-    </div>
+    </KeepsFocus>
   );
+}
+
+interface KeepsFocusProps {
+  label: string;
+  phase: Phase['kind'];
+  stop: { readonly current: HTMLButtonElement | null };
+  children: ReactNode;
+}
+/**
+ * The buttons of the question come and go with its states. Keyboard focus that was in the question stays in it: on "Stop and
+ * save" when the recording starts, else on the question's box when its element is gone. It is never taken from elsewhere. A
+ * class, because only a class is asked before the page changes where the focus is.
+ */
+class KeepsFocus extends Component<KeepsFocusProps> {
+  readonly box = createRef<HTMLDivElement>();
+
+  readonly holds = () => this.box.current?.contains(document.activeElement) === true;
+
+  override getSnapshotBeforeUpdate(): boolean {
+    return this.holds();
+  }
+
+  override componentDidUpdate(before: KeepsFocusProps, _state: unknown, held: boolean) {
+    if (!held) return;
+    const { phase, stop } = this.props;
+    if (phase === 'recording' && before.phase !== 'recording') stop.current?.focus();
+    else if (!this.holds()) this.box.current?.focus();
+  }
+
+  override render() {
+    const { label, phase, children } = this.props;
+    return (
+      <div
+        ref={this.box}
+        role="group"
+        aria-label={label}
+        tabIndex={-1}
+        data-testid="voice-item"
+        data-phase={phase}
+      >
+        {children}
+      </div>
+    );
+  }
 }
 
 function SkipQuestion({ onConfirm, onCancel }: { onConfirm(): void; onCancel(): void }) {
   const t = useCopy(voiceCopy);
   const title = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  // Only a press opens it.
+  useEffect(() => heading.current?.focus(), []);
   return (
     <div role="group" aria-labelledby={title}>
-      <h3 id={title} className={ui.h2}>
+      <h3 id={title} ref={heading} tabIndex={-1} className={ui.h2}>
         {t('voice.skip.title')}
       </h3>
       <p className={ui.text}>{t('voice.skip.body')}</p>
@@ -269,18 +341,25 @@ function Outcome({ status, retake }: { status: VoiceStatus; retake: RetakeOffer 
         return t('voice.saved');
       case 'skipped':
         return t('voice.skipped');
+      case 'failed':
+        return t('voice.failed');
       case 'cut':
-        return t('voice.cut');
+        return t(status.last ? 'voice.cut.last' : 'voice.cut');
       default:
         return t('voice.lost');
     }
   })();
-  // An offer says itself what became of a recording that is lost.
-  const spoken = retake !== null && retake.state !== 'none' && retake.why === 'lost';
+  // An offer says itself what became of a recording that is lost or was cut off.
+  const spoken =
+    retake !== null && retake.state !== 'none' && (retake.why === 'lost' || retake.why === 'cut');
   return (
     <>
       <Status message={spoken ? '' : line} />
-      {status.kind === 'saving' ? <p className={ui.muted}>{t('voice.saving.goOn')}</p> : null}
+      {status.kind === 'saving' ? (
+        <p className={ui.muted}>
+          {t(status.total === 0 ? 'voice.saving.meanwhile' : 'voice.saving.goOn')}
+        </p>
+      ) : null}
       {retake === null ? null : <Retake {...retake} />}
     </>
   );
@@ -288,23 +367,29 @@ function Outcome({ status, retake }: { status: VoiceStatus; retake: RetakeOffer 
 
 function Retake({ why, state, ask }: RetakeOffer) {
   const t = useCopy(voiceCopy);
-  if (state === 'none') return <p className={ui.text}>{t('voice.retake.none')}</p>;
+  const result =
+    state === 'asking' ? t('voice.retake.asking') : state === 'none' ? t('voice.retake.none') : '';
   return (
     <>
       <ErrorSummary message={state === 'offline' ? t('voice.retake.offline') : null} />
-      <Status message={state === 'asking' ? t('voice.retake.asking') : ''} />
-      <p className={ui.text}>{t(`voice.retake.${why}`)}</p>
-      <p className={ui.muted}>{t('voice.retake.ends')}</p>
-      <div className={ui.actions}>
-        <button
-          type="button"
-          className={ui.button}
-          disabled={state === 'asking'}
-          onClick={() => ask()}
-        >
-          {t('voice.retake.button')}
-        </button>
-      </div>
+      <Status message={result} />
+      {state === 'none' ? null : (
+        <>
+          <p className={ui.text}>{t(`voice.retake.${why}`)}</p>
+          {why === 'lost' ? null : <p className={ui.text}>{t('voice.retake.replaces')}</p>}
+          <p className={ui.muted}>{t('voice.retake.ends')}</p>
+          <div className={ui.actions}>
+            <button
+              type="button"
+              className={ui.button}
+              disabled={state === 'asking'}
+              onClick={() => ask()}
+            >
+              {t('voice.retake.button')}
+            </button>
+          </div>
+        </>
+      )}
     </>
   );
 }

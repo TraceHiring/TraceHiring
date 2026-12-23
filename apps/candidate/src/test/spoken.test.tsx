@@ -18,6 +18,7 @@ import {
 import { dropConsent } from '../media/consent';
 import { fakeMicrophone, type FakeMicrophone } from '../voice/fake-recorder.test-helpers';
 import { voiceCopy } from '../voice/copy';
+import { HANDS_OVER_MS } from '../voice/fake-voice.test-helpers';
 import { testCopy } from './copy';
 import { createScreen, fakeClock, refusal, type Screen } from './screen.test-helpers';
 import { statusOf } from './useSpoken';
@@ -84,6 +85,8 @@ describe('one answer', () => {
     mic.recorder().piece('one');
     await screen.press(say('voice.stop'));
     expect(micIsOff()).toBe(true);
+    expect(says('Saving your answer…')).toBe(true);
+    await screen.tick(HANDS_OVER_MS);
     expect(says('Saving your answer… 0 of 1 parts are saved.')).toBe(true);
     await screen.tick(2 * SEC);
     expect(screen.events('answer.voice')).toEqual([
@@ -384,7 +387,9 @@ describe('after a reload (E7)', () => {
     expect(mic.getUserMedia).not.toHaveBeenCalled();
     screen.voice = [attempt('open', { retakeOffered: true })];
     await screen.tick(12 * SEC);
-    expect(says(say('voice.retake.lost'))).toBe(true);
+    // Cut off with the page before: neither lost nor saved, as far as anybody here knows (SPEC-10).
+    expect(says(say('voice.retake.cut'))).toBe(true);
+    expect(says(say('voice.retake.lost'))).toBe(false);
   });
 
   it('the view goes to the recordings before anything else can', async () => {
@@ -483,16 +488,32 @@ describe('statusOf', () => {
     [undefined, 'none', false, 'fresh'],
     [undefined, 'sending', false, 'fresh'], // an earlier page's, whose start never arrived: record again
     [undefined, 'sending', true, 'saving'],
+    [undefined, 'lost', true, 'lost'],
     ['open', 'sent', true, 'saved'],
     ['open', 'sending', false, 'cut'],
     ['recorded', 'sending', false, 'saving'],
     ['recorded', 'none', false, 'saving'],
-    ['recorded', 'lost', false, 'lost'],
-    ['open', 'lost', true, 'lost'],
     ['complete', 'lost', true, 'saved'],
     ['incomplete', 'sent', true, 'lost'],
+    ['incomplete', 'lost', true, 'lost'],
     ['skipped', 'none', false, 'skipped'],
   ] as const)('%s at the edge, %s here, made here: %s -> %s', (server, state, madeHere, kind) => {
-    expect(statusOf(server, take(state), madeHere).kind).toBe(kind);
+    for (const attempt of [1, 2] as const)
+      expect(statusOf(server, take(state), madeHere, attempt).kind).toBe(kind);
+  });
+
+  // SPEC-6: while the edge may still offer a new recording, the first one is not given up. The second has no other.
+  it.each([
+    ['open', true],
+    ['recorded', true],
+    ['recorded', false],
+  ] as const)('%s at the edge, broken here (made here: %s)', (server, madeHere) => {
+    expect(statusOf(server, take('lost'), madeHere, 1)).toEqual({ kind: 'failed' });
+    expect(statusOf(server, take('lost'), madeHere, 2)).toEqual({ kind: 'lost' });
+  });
+
+  it('cut off by a reload: the second recording is the last (SPEC-5)', () => {
+    expect(statusOf('open', take('none'), false, 1)).toEqual({ kind: 'cut', last: false });
+    expect(statusOf('open', take('none'), false, 2)).toEqual({ kind: 'cut', last: true });
   });
 });

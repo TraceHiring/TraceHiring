@@ -27,24 +27,35 @@ export const statusOf = (
   server: VoiceView['state'] | undefined,
   take: VoiceTakeState,
   madeHere: boolean,
+  attempt: 1 | 2,
 ): VoiceStatus => {
+  // The edge offers a new recording some 20 s after it began one whose first piece never comes (B-17 a). Until it closes the
+  // attempt, moving on would end that chance.
+  const mayBeOffered = attempt === 1 && (server === 'open' || server === 'recorded');
+  const broken: VoiceStatus = { kind: mayBeOffered ? 'failed' : 'lost' };
   if (server === 'skipped') return { kind: 'skipped' };
   if (server === 'complete') return { kind: 'saved' };
   if (server === 'incomplete') return { kind: 'lost' };
   if (madeHere) {
-    if (take.state === 'lost') return { kind: 'lost' };
+    if (take.state === 'lost') return broken;
     if (take.state === 'sent') return { kind: 'saved' };
     return { kind: 'saving', sent: take.sent, total: take.total };
   }
-  if (server === 'open') return { kind: 'cut' };
+  if (server === 'open') return { kind: 'cut', last: attempt === 2 };
   // An earlier page recorded it to its end. What this device still holds of it is on its way; else the edge puts it together.
   if (server === 'recorded') {
-    if (take.state === 'lost') return { kind: 'lost' };
+    if (take.state === 'lost') return broken;
     return take.state === 'sending'
       ? { kind: 'saving', sent: take.sent, total: take.total }
       : { kind: 'saving', sent: 0, total: 0 };
   }
   return { kind: 'fresh' };
+};
+
+const whyOf = ({ kind }: VoiceStatus): RetakeOffer['why'] => {
+  if (kind === 'saved') return 'interrupted';
+  if (kind === 'saving') return 'slow';
+  return kind === 'cut' ? 'cut' : 'lost';
 };
 
 export interface SpokenDeps {
@@ -117,10 +128,15 @@ export const useSpoken = (deps: SpokenDeps) => {
     return recording === null ? null : recording.end(by);
   }, []);
 
-  /** Starts a recording for the question on the screen. */
-  const record = (spoken: SpokenItem, onPhase: (phase: RecordingPhase) => void): Recording => {
+  /** Starts a recording for the question on the screen. Null: no time is left for one. */
+  const record = (
+    spoken: SpokenItem,
+    onPhase: (phase: RecordingPhase) => void,
+  ): Recording | null => {
     const { position, attempt, maxAnswerSeconds, sectionId, nonce } = spoken;
     const most = maxAnswerSeconds * 1_000;
+    const timeLeft = () => deps.deadlineMs() - deps.serverNowMs();
+    if (timeLeft() <= 0) return null;
     const { emit } = deps;
     const sink = (takesRef.current as VoiceTakes).sink({
       ...{ sectionId, position, attempt, nonce, emit },
@@ -130,7 +146,7 @@ export const useSpoken = (deps: SpokenDeps) => {
       take: { item: position, attempt },
       sink,
       limit() {
-        const left = deps.deadlineMs() - deps.serverNowMs();
+        const left = timeLeft();
         return left < most ? { ms: left, by: 'deadline' } : { ms: most, by: 'max' };
       },
       prepUsedMs: () => deps.serverNowMs() - Date.parse(spoken.servedAt),
@@ -155,15 +171,19 @@ export const useSpoken = (deps: SpokenDeps) => {
       ? { kind: 'fresh' }
       : skipped.has(nameOf(item.position, item.attempt))
         ? { kind: 'skipped' }
-        : statusOf(server?.state, take, made.has(nameOf(item.position, item.attempt)));
+        : statusOf(
+            server?.state,
+            take,
+            made.has(nameOf(item.position, item.attempt)),
+            item.attempt,
+          );
   const asked = item === null ? undefined : retakes[item.position];
+  // Once it was asked for, the offer stays until there is an answer, whatever an ack says: the edge may have served the new
+  // question and ended the offer while its answer was lost on the way. It then answers with that question again.
   const offer: Omit<RetakeOffer, 'ask'> | null =
-    item?.attempt !== 1 || running || (server?.retakeOffered !== true && asked !== 'none')
+    item?.attempt !== 1 || running || (server?.retakeOffered !== true && asked === undefined)
       ? null
-      : {
-          why: status.kind === 'saved' ? 'interrupted' : status.kind === 'saving' ? 'slow' : 'lost',
-          state: asked ?? 'offered',
-        };
+      : { why: whyOf(status), state: asked ?? 'offered' };
 
   return {
     ready: takes,

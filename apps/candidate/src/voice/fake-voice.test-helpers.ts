@@ -37,6 +37,8 @@ export const fakeOpenVoice =
     };
   };
 
+/** The end of a real recording waits for its last piece to be read. */
+export const HANDS_OVER_MS = 20;
 const NO_TAKE: VoiceTakeState = { state: 'none', sent: 0, total: 0 };
 
 /**
@@ -68,6 +70,7 @@ export const fakeTakes = () => {
         chunk: () => void (pieces += 1),
         async finish(result) {
           told.push(`finish ${name} ${result.endedBy}`);
+          await new Promise((resolve) => setTimeout(resolve, HANDS_OVER_MS));
           if (pieces === 0) {
             set(name, 'lost');
             return emit({ kind: 'voice.fail', ...whose, reason: 'recorder_error' });

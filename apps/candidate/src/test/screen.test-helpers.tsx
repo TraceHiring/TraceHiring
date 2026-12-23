@@ -73,8 +73,14 @@ export const createScreen = () => {
     refuses: [] as ClientEventV3['kind'][],
     /** The questions, where they are not the standard ones. */
     items: new Map<number, AnyItem>(),
-    /** What `?retake=1` answers. */
+    /** What `?retake=1` answers. A served retake ends the offer in every ack from then on. */
     retake: undefined as AnyItem | ApiFailure | undefined,
+    /** The edge serves the next retake, and its answer is lost on the way. */
+    losesRetake: false,
+    /** What was carried from an older stream, a part of `sent`. */
+    carried: [] as ClientEventV3[],
+    /** How far the edge's clock is ahead of this page's, as every ack says. */
+    aheadMs: 0,
     /** What an attach answers. */
     next: undefined as AView | SuspendedSessionView | undefined,
     receipts: [] as Receipt[],
@@ -113,6 +119,17 @@ export const createScreen = () => {
       line(retake === true ? `retake ${position}` : `item ${position}`, () => {
         const answer = retake === true ? screen.retake : screen.items.get(position);
         if (answer !== undefined && 'ok' in answer) return answer;
+        if (retake === true && answer !== undefined && 'attempt' in answer) {
+          screen.voice &&= screen.voice.map((v) =>
+            v.position === position && v.attempt < answer.attempt
+              ? { ...v, state: v.state === 'open' ? 'incomplete' : v.state, retakeOffered: false }
+              : v,
+          );
+          if (screen.losesRetake) {
+            screen.losesRetake = false;
+            return refusal('network', 0);
+          }
+        }
         const meta = view.items.find((i) => i.position === position);
         const standard =
           meta?.kind === 'mcq'
@@ -131,7 +148,9 @@ export const createScreen = () => {
         if (streamId === screen.retired)
           return { ...refusal('stream_closed', 409), ackSeq: have, streamId };
         // As the edge: what it has already is acknowledged and not taken again.
-        screen.sent.push(...events.filter((e) => e.seq > have));
+        const taken = events.filter((e) => e.seq > have);
+        screen.sent.push(...taken);
+        if (origin !== undefined) screen.carried.push(...taken);
         high.set(from, Math.max(have, events.at(-1)?.seq ?? 0));
         const refusedSeqs = events.filter((e) => screen.refuses.includes(e.kind)).map((e) => e.seq);
         return {
@@ -139,7 +158,7 @@ export const createScreen = () => {
           value: {
             ackSeq: events.at(-1)?.seq ?? 0,
             ...ackFields(from),
-            serverNow: new Date().toISOString(),
+            serverNow: new Date(Date.now() + screen.aheadMs).toISOString(),
             deadlineAt: view.deadlineAt,
             state: 'in_progress',
             ...(refusedSeqs.length === 0 ? {} : { refusedSeqs }),
