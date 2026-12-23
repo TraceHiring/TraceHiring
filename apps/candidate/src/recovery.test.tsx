@@ -8,7 +8,6 @@ import { act, StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { Boot } from './boot';
-import { COPY } from './copy';
 import {
   click,
   deferred,
@@ -35,6 +34,9 @@ import {
 import { fakeDeps, fakeDevice, type FakeDevice } from './session-fakes.test-helpers';
 import { saveSession, SESSION_KEY } from './session-store';
 import { statusCopy } from './status/copy';
+import { commonCopy } from './i18n/common';
+import { lobbyCopy } from './lobby/copy';
+import { testCopy } from './test/copy';
 
 const ORIGIN = 'https://trace-edge-staging.example-sub.workers.dev';
 const TITLE = 'Synthetic aptitude test';
@@ -106,22 +108,22 @@ const run = async (b: Boot) => {
   return { net, container: app.container };
 };
 const login = async (c: HTMLElement) => {
-  await click(await waitForButton(c, COPY.otp.send));
+  await click(await waitForButton(c, lobbyCopy['otp.send'].en));
   const code = await waitFor(
     () => c.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]'),
     'code',
   );
   await typeInto(code, '123456');
-  await click(await waitForButton(c, COPY.otp.verify));
-  await waitFor(() => h1Text(c) === COPY.rules.title, 'rules');
+  await click(await waitForButton(c, commonCopy['common.continue'].en));
+  await waitFor(() => h1Text(c) === lobbyCopy['rules.title'].en, 'rules');
   await click(
     await waitFor(() => c.querySelector<HTMLInputElement>('input[type="checkbox"]'), 'box'),
   );
-  await click(await waitForButton(c, COPY.rules.start));
+  await click(await waitForButton(c, lobbyCopy['start.button'].en));
 };
 const inTest = (c: HTMLElement) => waitFor(() => h1Text(c) === TITLE, 'the test');
 const writtenAnswer = async (c: HTMLElement) => {
-  await click(await waitForButton(c, COPY.test.next));
+  await click(await waitForButton(c, testCopy['test.next'].en));
   return waitFor(() => c.querySelector('textarea'), 'textarea');
 };
 
@@ -198,7 +200,7 @@ describe('what recovery could not do', { timeout: 20_000 }, () => {
     );
     const { container } = app;
     await inTest(container);
-    expect(container.textContent).toContain(COPY.test.notRestored);
+    expect(container.textContent).toContain(testCopy['test.notRestored'].en);
   });
 
   it('a reload that cannot reach the edge tries again by itself, and one that gives up starts over', async () => {
@@ -219,7 +221,7 @@ describe('what recovery could not do', { timeout: 20_000 }, () => {
       app = await mount(<App boot={reload()} deps={{ ...deps, recover }} />);
       const { container } = app;
       await tick(0);
-      expect(container.textContent).toContain(COPY.error.network);
+      expect(container.textContent).toContain(commonCopy['common.problem.network'].en);
       const tries = edge.calls.length;
       edge.net.up = true;
       await tick(9_000);
@@ -238,7 +240,7 @@ describe('what recovery could not do', { timeout: 20_000 }, () => {
     const { container } = app as Mounted;
     await inTest(container);
     // What the first round lost is told, though the second lost nothing.
-    expect(container.textContent).toContain(COPY.test.notRestored);
+    expect(container.textContent).toContain(testCopy['test.notRestored'].en);
   });
 });
 
@@ -246,7 +248,7 @@ describe(
   'FX-7: the number of lost edits stays with the stored session',
   { timeout: 20_000 },
   () => {
-    const says = (c: HTMLElement) => c.textContent?.includes(COPY.test.notRestored);
+    const says = (c: HTMLElement) => c.textContent?.includes(testCopy['test.notRestored'].en);
     const stored = () =>
       JSON.parse(sessionStorage.getItem(SESSION_KEY) ?? '{}') as { lost?: number };
     /** An earlier page left an edit the edge will refuse: it has the nonce of another position. */
@@ -285,15 +287,15 @@ describe(
       expect(says(third)).toBe(true);
       expect(stored().lost).toBe(2);
 
-      await click(await waitForButton(third, COPY.test.submit));
+      await click(await waitForButton(third, testCopy['test.submit'].en));
       expect(stored().lost).toBe(2); // asked, not confirmed
-      await click(await waitForButton(third, COPY.test.confirm));
+      await click(await waitForButton(third, testCopy['test.confirm'].en));
       await waitFor(() => h1Text(third) === statusCopy['receipt.title'].en, 'receipt', 6_000);
-      expect(third.textContent).not.toContain(COPY.unsaved);
+      expect(third.textContent).not.toContain(statusCopy['receipt.unsaved'].en);
       expect(stored().lost).toBeUndefined();
       const receipt = await next();
       await waitFor(() => h1Text(receipt) === statusCopy['receipt.title'].en, 'receipt');
-      expect(receipt.textContent).not.toContain(COPY.unsaved);
+      expect(receipt.textContent).not.toContain(statusCopy['receipt.unsaved'].en);
     });
 
     it('a session that ends without a confirmed submit says it on its last screen, also after a reload', async () => {
@@ -307,7 +309,7 @@ describe(
       for (let k = 0; k < 2; k += 1) {
         const c = await next();
         await waitFor(() => h1Text(c) === statusCopy['receipt.title'].en, 'receipt');
-        expect(c.textContent).toContain(COPY.unsaved);
+        expect(c.textContent).toContain(statusCopy['receipt.unsaved'].en);
       }
     });
   },
@@ -326,7 +328,7 @@ describe('the stored session at each start (C4b security 6)', { timeout: 20_000 
       reload(); // stored after the boot was read
       app = await mount(<App boot={boot({ linkToken: null })} deps={fakeDeps(device)} />);
       await tick(0);
-      expect(app.container.textContent).toContain(COPY.error.network);
+      expect(app.container.textContent).toContain(commonCopy['common.problem.network'].en);
       for (const attaches of [2, 3]) {
         await tick(10_000);
         expect(edge.routes().filter((r) => r === 'attach')).toHaveLength(attaches);
@@ -355,7 +357,7 @@ describe('the stored session at each start (C4b security 6)', { timeout: 20_000 
     saveSession({ sessionToken: other, streamId: 'y', view: viewAt(Date.now()) });
     answered.resolve();
     const { container } = app;
-    await waitFor(() => h1Text(container) === COPY.unavailable.title, 'the end');
+    await waitFor(() => h1Text(container) === lobbyCopy['unavailable.title'].en, 'the end');
     expect(sessionStorage.getItem(SESSION_KEY)).toContain(other);
   });
 });
@@ -364,8 +366,8 @@ describe('the end of a store', { timeout: 20_000 }, () => {
   it('goes at the receipt', async () => {
     const { container } = await run(reload());
     await inTest(container);
-    await click(await waitForButton(container, COPY.test.submit));
-    await click(await waitForButton(container, COPY.test.confirm));
+    await click(await waitForButton(container, testCopy['test.submit'].en));
+    await click(await waitForButton(container, testCopy['test.confirm'].en));
     await waitFor(() => h1Text(container) === statusCopy['receipt.title'].en, 'receipt', 6_000);
     expect(device.stores.has(SESSION_ID)).toBe(false);
     expect(device.log.at(-1)).toBe('wipe');
@@ -391,7 +393,7 @@ describe('the end of a store', { timeout: 20_000 }, () => {
       );
       const { container } = app;
       await waitFor(() => h1Text(container) === statusCopy['receipt.title'].en, 'receipt');
-      expect(container.textContent?.includes(COPY.unsaved)).toBe(refused > 0);
+      expect(container.textContent?.includes(statusCopy['receipt.unsaved'].en)).toBe(refused > 0);
       await app.unmount();
     }
     app = undefined;
@@ -413,7 +415,7 @@ describe('the end of a store', { timeout: 20_000 }, () => {
     edge.supersede();
     await typeInto(box, 'last words');
     await waitFor(
-      () => container.textContent?.includes(COPY.error.superseded),
+      () => container.textContent?.includes(lobbyCopy['error.superseded'].en),
       'superseded',
       6_000,
     );

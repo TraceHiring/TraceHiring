@@ -5,9 +5,9 @@ import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { Boot } from './boot';
-import { COPY } from './copy';
 import { PRODUCT_NAME } from './Shell';
 import { APP_VERSION } from './version';
+import { lobbyCopy } from './lobby/copy';
 
 const ORIGIN = 'https://trace-edge-staging.example-sub.workers.dev';
 const boot = (over: Partial<Boot> = {}): Boot => ({
@@ -45,20 +45,20 @@ describe('candidate App shell', () => {
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);
     const html = renderToString(<App boot={boot({ origin: null, linkToken: 'x'.repeat(43) })} />);
-    expect(h1s(html)).toEqual([COPY.unavailable.title]);
-    expect(html).toContain(COPY.unavailable.config);
+    expect(h1s(html)).toEqual([lobbyCopy['unavailable.title'].en]);
+    expect(html).toContain(lobbyCopy['unavailable.config'].en);
     expect(fetch).not.toHaveBeenCalled();
   });
 
   it('asks for the invitation link when there is none, and says a bad fragment is invalid', () => {
-    expect(renderToString(<App boot={boot()} />)).toContain(COPY.unavailable.noLink);
+    expect(renderToString(<App boot={boot()} />)).toContain(lobbyCopy['unavailable.no_link'].en);
     expect(renderToString(<App boot={boot({ badLink: true })} />)).toContain(
-      COPY.unavailable.invalid,
+      lobbyCopy['unavailable.invalid'].en,
     );
   });
 
   it('starts at "resolving" with a link or a stored session', () => {
     const html = renderToString(<App boot={boot({ linkToken: 'A'.repeat(43) })} />);
-    expect(h1s(html)).toEqual([COPY.resolving.title]);
+    expect(h1s(html)).toEqual([lobbyCopy['resolving.title'].en]);
   });
 });

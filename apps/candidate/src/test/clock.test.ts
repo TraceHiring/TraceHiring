@@ -2,7 +2,6 @@
 // through `offset = serverNow − midpoint(send, receive)`, so a shifted client clock changes nothing; the polite
 // announcement changes only at 10, 5 and 1 minutes and 30 seconds; the visible clock rounds up.
 import { describe, expect, it } from 'vitest';
-import { COPY } from '../copy';
 import { offsetOf } from '../flow';
 import { announcementFor, formatRemaining, remainingMs } from './clock';
 import { testCopy } from './copy';
@@ -40,14 +39,14 @@ describe('announcementFor', () => {
     const cases: [number, string][] = [
       [60 * 60_000, ''],
       [10 * 60_000 + 1, ''],
-      [10 * 60_000, COPY.test.announce.tenMinutes],
-      [5 * 60_000 + 1, COPY.test.announce.tenMinutes],
-      [5 * 60_000, COPY.test.announce.fiveMinutes],
-      [60_000 + 1, COPY.test.announce.fiveMinutes],
-      [60_000, COPY.test.announce.oneMinute],
-      [30_001, COPY.test.announce.oneMinute],
-      [30_000, COPY.test.announce.thirtySeconds],
-      [1, COPY.test.announce.thirtySeconds],
+      [10 * 60_000, testCopy['test.announce.tenMinutes'].en],
+      [5 * 60_000 + 1, testCopy['test.announce.tenMinutes'].en],
+      [5 * 60_000, testCopy['test.announce.fiveMinutes'].en],
+      [60_000 + 1, testCopy['test.announce.fiveMinutes'].en],
+      [60_000, testCopy['test.announce.oneMinute'].en],
+      [30_001, testCopy['test.announce.oneMinute'].en],
+      [30_000, testCopy['test.announce.thirtySeconds'].en],
+      [1, testCopy['test.announce.thirtySeconds'].en],
       [0, ''],
     ];
     for (const [ms, text] of cases) expect(announced(ms), String(ms)).toBe(text);
@@ -60,10 +59,10 @@ describe('announcementFor', () => {
       if (v !== values.at(-1)) values.push(v);
     }
     expect(values.filter((v) => v !== '')).toEqual([
-      COPY.test.announce.tenMinutes,
-      COPY.test.announce.fiveMinutes,
-      COPY.test.announce.oneMinute,
-      COPY.test.announce.thirtySeconds,
+      testCopy['test.announce.tenMinutes'].en,
+      testCopy['test.announce.fiveMinutes'].en,
+      testCopy['test.announce.oneMinute'].en,
+      testCopy['test.announce.thirtySeconds'].en,
     ]);
   });
 });

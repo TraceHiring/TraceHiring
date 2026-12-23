@@ -9,7 +9,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import type { Boot } from '../boot';
-import { COPY } from '../copy';
 import {
   buttonByText,
   deferred,
@@ -28,6 +27,10 @@ import { statusCopy } from '../status/copy';
 import { driveResolve, openWindow, scheduled, SLOT_A_STARTS } from './fixtures.test-helpers';
 import { pressFocused as click } from '../steps/screens.test-helpers';
 import { istTime } from './time';
+import { commonCopy } from '../i18n/common';
+import { lobbyCopy } from '../lobby/copy';
+import { scheduleCopy } from './copy';
+import { say } from '../i18n/define';
 
 const ORIGIN = 'https://trace-edge-staging.example-sub.workers.dev';
 const boot: Boot = { linkToken: LINK_TOKEN, badLink: false, stored: null, origin: ORIGIN };
@@ -181,24 +184,26 @@ describe('schedule screens against a fake edge', () => {
     });
     app = await mount(<App boot={boot} />);
     const { container } = app;
-    await waitFor(() => h1Text(container) === COPY.schedule.waitTitle, 'wait screen');
+    await waitFor(() => h1Text(container) === scheduleCopy['schedule.waitTitle'].en, 'wait screen');
     const text = container.textContent ?? '';
     expect(text).toContain(istTime(SLOT_A_STARTS));
     expect(text).toContain(istTime(scheduled('wait_lobby').lobbyOpensAt ?? ''));
-    expect(text).toContain(COPY.schedule.enterFrom);
+    expect(text).toContain(scheduleCopy['schedule.enterFrom'].en);
     expect(text).toMatch(/IST/);
     expect(text).not.toMatch(COUNT_OR_OUTCOME);
     expect(container.querySelector('time')?.getAttribute('datetime')).toBe(SLOT_A_STARTS);
     expect(document.activeElement).toBe(container.querySelector('h1'));
-    expect(buttonByText(container, COPY.manage.entry)).toBeDefined();
-    expect(buttonByText(container, COPY.otp.send)).toBeUndefined();
+    expect(buttonByText(container, scheduleCopy['manage.entry'].en)).toBeDefined();
+    expect(buttonByText(container, lobbyCopy['otp.send'].en)).toBeUndefined();
     expect(edge.paths()).toEqual(['POST /v1/invite/resolve']);
 
     phase = 'lobby_open';
-    await click(await waitForButton(container, COPY.schedule.checkAgain));
-    await waitFor(() => h1Text(container) === COPY.otp.title, 'otp step');
-    expect(container.textContent).toContain(COPY.schedule.otpWhen(istTime(SLOT_A_STARTS)));
-    expect(buttonByText(container, COPY.manage.entry)).toBeDefined();
+    await click(await waitForButton(container, scheduleCopy['schedule.checkAgain'].en));
+    await waitFor(() => h1Text(container) === lobbyCopy['otp.title'].en, 'otp step');
+    expect(container.textContent).toContain(
+      say(scheduleCopy['schedule.otpWhen'], 'en', { when: istTime(SLOT_A_STARTS) }),
+    );
+    expect(buttonByText(container, scheduleCopy['manage.entry'].en)).toBeDefined();
     expect(edge.paths()).toEqual(['POST /v1/invite/resolve', 'POST /v1/invite/resolve']);
   });
 
@@ -207,13 +212,13 @@ describe('schedule screens against a fake edge', () => {
     mockFetch({ 'POST /v1/invite/resolve': () => json(200, driveResolve(schedule)) });
     app = await mount(<App boot={boot} />);
     const { container } = app;
-    await waitFor(() => h1Text(container) === COPY.schedule.waitTitle, 'wait screen');
+    await waitFor(() => h1Text(container) === scheduleCopy['schedule.waitTitle'].en, 'wait screen');
     const text = container.textContent ?? '';
-    expect(text).toContain(COPY.schedule.startFrom);
-    expect(text).toContain(COPY.schedule.startBy);
+    expect(text).toContain(scheduleCopy['schedule.startFrom'].en);
+    expect(text).toContain(scheduleCopy['schedule.startBy'].en);
     expect(text).toContain(istTime(schedule.lobbyOpensAt ?? ''));
     expect(text).toContain(istTime(schedule.startWindowEndsAt ?? ''));
-    expect(text).not.toContain(COPY.schedule.testTime);
+    expect(text).not.toContain(scheduleCopy['schedule.testTime'].en);
   });
 
   it('wait_lobby: whoever entered a code before can reach the status page and withdraw (B-27)', async () => {
@@ -226,7 +231,10 @@ describe('schedule screens against a fake edge', () => {
       });
       app = await mount(<App boot={boot} />);
       const { container } = app;
-      await waitFor(() => h1Text(container) === COPY.schedule.waitTitle, 'waiting screen');
+      await waitFor(
+        () => h1Text(container) === scheduleCopy['schedule.waitTitle'].en,
+        'waiting screen',
+      );
       expect(buttonByText(container, statusCopy['status.entry'].en) !== undefined).toBe(offered);
       await app.unmount();
     }
@@ -239,10 +247,13 @@ describe('schedule screens against a fake edge', () => {
     });
     app = await mount(<App boot={boot} />);
     let { container } = app;
-    await waitFor(() => h1Text(container) === COPY.schedule.missedTitle, 'missed screen');
-    expect(container.textContent).toContain(COPY.schedule.missed);
+    await waitFor(
+      () => h1Text(container) === scheduleCopy['schedule.missedTitle'].en,
+      'missed screen',
+    );
+    expect(container.textContent).toContain(scheduleCopy['schedule.missed'].en);
     expect(container.textContent).not.toMatch(COUNT_OR_OUTCOME);
-    expect(buttonByText(container, COPY.manage.entry)).toBeDefined();
+    expect(buttonByText(container, scheduleCopy['manage.entry'].en)).toBeDefined();
     await app.unmount();
 
     mockFetch({
@@ -250,11 +261,14 @@ describe('schedule screens against a fake edge', () => {
     });
     app = await mount(<App boot={boot} />);
     container = app.container;
-    await waitFor(() => h1Text(container) === COPY.schedule.missedTitle, 'offer screen');
-    expect(container.textContent).toContain(COPY.schedule.offer);
+    await waitFor(
+      () => h1Text(container) === scheduleCopy['schedule.missedTitle'].en,
+      'offer screen',
+    );
+    expect(container.textContent).toContain(scheduleCopy['schedule.offer'].en);
     // The change of the time, and the status page for a candidate who had agreed and wants to withdraw (M3b B-29).
     expect([...container.querySelectorAll('main button')].map((b) => b.textContent)).toEqual([
-      COPY.manage.entry,
+      scheduleCopy['manage.entry'].en,
       statusCopy['status.entry'].en,
     ]);
   });
@@ -265,9 +279,9 @@ describe('schedule screens against a fake edge', () => {
     });
     app = await mount(<App boot={boot} />);
     const { container } = app;
-    await waitFor(() => h1Text(container) === COPY.unavailable.title, 'ended screen');
-    expect(container.textContent).toContain(COPY.unavailable.closed);
-    expect(buttonByText(container, COPY.manage.entry)).toBeUndefined();
+    await waitFor(() => h1Text(container) === lobbyCopy['unavailable.title'].en, 'ended screen');
+    expect(container.textContent).toContain(lobbyCopy['unavailable.closed'].en);
+    expect(buttonByText(container, scheduleCopy['manage.entry'].en)).toBeUndefined();
     expect([...container.querySelectorAll('main button')].map((b) => b.textContent)).toEqual([
       statusCopy['status.entry'].en,
     ]);
@@ -281,8 +295,8 @@ describe('schedule screens against a fake edge', () => {
     });
     app = await mount(<App boot={boot} />);
     const { container } = app;
-    await waitFor(() => h1Text(container) === COPY.otp.title, 'otp step');
-    expect(buttonByText(container, COPY.manage.entry)).toBeUndefined();
+    await waitFor(() => h1Text(container) === lobbyCopy['otp.title'].en, 'otp step');
+    expect(buttonByText(container, scheduleCopy['manage.entry'].en)).toBeUndefined();
     expect(container.textContent).not.toMatch(/IST/);
   });
 
@@ -293,8 +307,8 @@ describe('schedule screens against a fake edge', () => {
     });
     app = await mount(<App boot={boot} />);
     const { container } = app;
-    await waitFor(() => h1Text(container) === COPY.otp.title, 'otp step');
-    expect(buttonByText(container, COPY.manage.entry)).toBeUndefined();
+    await waitFor(() => h1Text(container) === lobbyCopy['otp.title'].en, 'otp step');
+    expect(buttonByText(container, scheduleCopy['manage.entry'].en)).toBeUndefined();
   });
 
   it('409 lobby_closed on the code request resolves the link again and shows the current phase', async () => {
@@ -308,8 +322,11 @@ describe('schedule screens against a fake edge', () => {
     });
     app = await mount(<App boot={boot} />);
     const { container } = app;
-    await click(await waitForButton(container, COPY.otp.send));
-    await waitFor(() => h1Text(container) === COPY.schedule.missedTitle, 'offer screen');
+    await click(await waitForButton(container, lobbyCopy['otp.send'].en));
+    await waitFor(
+      () => h1Text(container) === scheduleCopy['schedule.missedTitle'].en,
+      'offer screen',
+    );
     expect(edge.paths()).toEqual([
       'POST /v1/invite/resolve',
       'POST /v1/otp/request',
@@ -330,24 +347,27 @@ describe('schedule screens against a fake edge', () => {
     });
     app = await mount(<App boot={boot} />);
     const { container } = app;
-    await click(await waitForButton(container, COPY.otp.send));
+    await click(await waitForButton(container, lobbyCopy['otp.send'].en));
     const input = await waitFor(
       () => container.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]'),
       'code input',
     );
-    expect(buttonByText(container, COPY.manage.entry)?.disabled).toBe(false);
+    expect(buttonByText(container, scheduleCopy['manage.entry'].en)?.disabled).toBe(false);
     await typeInto(input, '123456');
-    await click(await waitForButton(container, COPY.otp.verify));
-    await waitFor(() => buttonByText(container, COPY.otp.verify)?.disabled, 'verify in flight');
-    const entry = buttonByText(container, COPY.manage.entry);
+    await click(await waitForButton(container, commonCopy['common.continue'].en));
+    await waitFor(
+      () => buttonByText(container, commonCopy['common.continue'].en)?.disabled,
+      'verify in flight',
+    );
+    const entry = buttonByText(container, scheduleCopy['manage.entry'].en);
     expect(entry?.disabled).toBe(true);
     await click(entry as HTMLElement);
-    expect(h1Text(container)).toBe(COPY.otp.title);
+    expect(h1Text(container)).toBe(lobbyCopy['otp.title'].en);
 
     held.resolve(
       json(200, { lobbyToken: LOBBY_TOKEN, expiresAt: '2026-12-01T04:46:00.000Z', next: 'age' }),
     );
-    await waitFor(() => h1Text(container) === COPY.age.title, 'age step');
+    await waitFor(() => h1Text(container) === lobbyCopy['age.title'].en, 'age step');
   });
 
   it('409 outside_start_window keeps the candidate on the rules and says when the test can start', async () => {
@@ -364,30 +384,32 @@ describe('schedule screens against a fake edge', () => {
     });
     app = await mount(<App boot={boot} />);
     const { container } = app;
-    await click(await waitForButton(container, COPY.otp.send));
+    await click(await waitForButton(container, lobbyCopy['otp.send'].en));
     const input = await waitFor(
       () => container.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]'),
       'code input',
     );
     await typeInto(input, '123456');
-    await click(await waitForButton(container, COPY.otp.verify));
-    await waitFor(() => h1Text(container) === COPY.rules.title, 'rules step');
-    const startText = COPY.rules.startBetween(
-      istTime(SLOT_A_STARTS),
-      istTime(scheduled('lobby_open').startWindowEndsAt ?? ''),
-    );
+    await click(await waitForButton(container, commonCopy['common.continue'].en));
+    await waitFor(() => h1Text(container) === lobbyCopy['rules.title'].en, 'rules step');
+    const startText = say(scheduleCopy['schedule.startBetween'], 'en', {
+      from: istTime(SLOT_A_STARTS),
+      until: istTime(scheduled('lobby_open').startWindowEndsAt ?? ''),
+    });
     expect(container.textContent).toContain(startText);
     await click(container.querySelector<HTMLInputElement>('input[type="checkbox"]') as HTMLElement);
-    await click(await waitForButton(container, COPY.rules.start));
+    await click(await waitForButton(container, lobbyCopy['start.button'].en));
     await waitFor(
       () =>
-        container.querySelector('[role="alert"]')?.textContent?.includes(COPY.rules.outsideWindow),
+        container
+          .querySelector('[role="alert"]')
+          ?.textContent?.includes(commonCopy['common.problem.outsideWindow'].en),
       'outside window message',
     );
     await settle(20);
-    expect(h1Text(container)).toBe(COPY.rules.title);
+    expect(h1Text(container)).toBe(lobbyCopy['rules.title'].en);
     expect(edge.calls.at(-1)?.headers['authorization']).toBe(`Bearer ${LOBBY_TOKEN}`);
     // Pressing Start test again is allowed (the lobby token is still in memory).
-    expect(buttonByText(container, COPY.rules.start)?.disabled).toBe(false);
+    expect(buttonByText(container, lobbyCopy['start.button'].en)?.disabled).toBe(false);
   });
 });

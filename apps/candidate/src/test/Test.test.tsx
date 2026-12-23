@@ -11,7 +11,6 @@ import type {
 } from '@trace/shared/contracts/candidate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiResult, CandidateApi } from '../api';
-import { COPY } from '../copy';
 import {
   buttonByText,
   click,
@@ -34,6 +33,7 @@ import {
 import { createSessionBuffers } from '../session-buffers';
 import { fakeDevice, fakeRecover, testDefaults } from '../session-fakes.test-helpers';
 import { Test, type TestEnd } from './Test';
+import { testCopy } from './copy';
 
 type Fn<K extends keyof CandidateApi> = ReturnType<typeof vi.fn<CandidateApi[K]>>;
 
@@ -140,8 +140,8 @@ describe('Test screen endings', { timeout: 20_000 }, () => {
     const fake = fakeApi(view);
     const container = await render(view, fake);
     await click(await radio(container, 'b'));
-    await click(buttonByText(container, COPY.test.submit) as HTMLButtonElement);
-    await click(await waitForButton(container, COPY.test.confirm));
+    await click(buttonByText(container, testCopy['test.submit'].en) as HTMLButtonElement);
+    await click(await waitForButton(container, testCopy['test.confirm'].en));
     await waitFor(() => receipts.length === 1, 'receipt');
     expect(receipts).toEqual([RECEIPT]);
     const sent = fake.events.mock.calls.flatMap(([, b]) => b.events);
@@ -219,14 +219,14 @@ describe('Test screen endings', { timeout: 20_000 }, () => {
     fake.submit.mockImplementation(async () => fail('network', 0));
     const container = await render(view, fake);
     await radio(container, 'a');
-    await click(buttonByText(container, COPY.test.submit) as HTMLButtonElement);
-    await click(await waitForButton(container, COPY.test.confirm));
+    await click(buttonByText(container, testCopy['test.submit'].en) as HTMLButtonElement);
+    await click(await waitForButton(container, testCopy['test.confirm'].en));
     await waitFor(() => container.querySelector('[role="alert"]'), 'error');
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-      COPY.test.submitOffline,
+      testCopy['test.submitOffline'].en,
     );
     expect((await radio(container, 'a')).closest('fieldset')?.disabled).toBe(false);
-    expect(buttonByText(container, COPY.test.submit)?.disabled).toBe(false);
+    expect(buttonByText(container, testCopy['test.submit'].en)?.disabled).toBe(false);
     expect(receipts).toEqual([]);
   });
 
@@ -264,8 +264,8 @@ describe('Test screen endings', { timeout: 20_000 }, () => {
       });
     const container = await render(view, fake);
     await radio(container, 'a');
-    await click(buttonByText(container, COPY.test.submit) as HTMLButtonElement);
-    await click(await waitForButton(container, COPY.test.confirm));
+    await click(buttonByText(container, testCopy['test.submit'].en) as HTMLButtonElement);
+    await click(await waitForButton(container, testCopy['test.confirm'].en));
     await waitFor(() => fake.submit.mock.calls.length === 1, 'first submit');
     // Time runs out while the manual submit is in flight; then it fails offline.
     await settle(1_500);
@@ -273,7 +273,7 @@ describe('Test screen endings', { timeout: 20_000 }, () => {
     await settle(50);
     expect(container.querySelector('[role="alert"]')).toBeNull();
     expect((await radio(container, 'a')).closest('fieldset')?.disabled).toBe(true);
-    expect(container.textContent).toContain(COPY.test.timeUp);
+    expect(container.textContent).toContain(testCopy['test.timeUp'].en);
     await waitFor(() => receipts.length === 1, 'receipt', 9_000);
     expect(fake.submit).toHaveBeenCalledTimes(2);
   });

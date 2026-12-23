@@ -6,7 +6,6 @@ import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { Boot } from './boot';
-import { COPY } from './copy';
 import {
   click,
   h1Text,
@@ -33,6 +32,8 @@ import { fakeDeps } from './session-fakes.test-helpers';
 import { saveSession } from './session-store';
 import type { TestProps } from './test/Test';
 import { statusCopy } from './status/copy';
+import { commonCopy } from './i18n/common';
+import { lobbyCopy } from './lobby/copy';
 
 let shown: TestProps[] = [];
 vi.mock('./test/Test', () => ({
@@ -101,17 +102,17 @@ describe('the proof of a running session', () => {
 
   it('comes from the start as well, for a candidate who logs in again', async () => {
     const c = await reload(viewV3At(Date.now()), { linkToken: LINK_TOKEN }); // another link's session: forgotten
-    await click(await waitForButton(c, COPY.otp.send));
+    await click(await waitForButton(c, lobbyCopy['otp.send'].en));
     const code = await waitFor(
       () => c.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]'),
       'code',
     );
     await typeInto(code, '123456');
-    await click(await waitForButton(c, COPY.otp.verify));
+    await click(await waitForButton(c, commonCopy['common.continue'].en));
     await click(
       await waitFor(() => c.querySelector<HTMLInputElement>('input[type="checkbox"]'), 'box'),
     );
-    await click(await waitForButton(c, COPY.rules.start));
+    await click(await waitForButton(c, lobbyCopy['start.button'].en));
     await inTest(c);
     expect(isProof(proofNow())).toBe(true);
   });
@@ -121,7 +122,7 @@ describe('the proof of a running session', () => {
     await waitFor(() => h1Text(over) === statusCopy['receipt.title'].en, 'the receipt');
     await app?.unmount();
     const held = await reload(suspendedViewV2At(Date.now()));
-    await waitFor(() => h1Text(held) === COPY.suspended.title, 'on hold');
+    await waitFor(() => h1Text(held) === statusCopy['hold.title'].en, 'on hold');
     expect(shown).toEqual([]);
   });
 

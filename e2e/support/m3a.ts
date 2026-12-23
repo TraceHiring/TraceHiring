@@ -33,7 +33,7 @@ export const POLICY = {
   tailWindowSeconds: 900,
 } as const;
 
-/** The candidate copy these specs wait for (apps/candidate/src/copy.ts); a change to that copy is a change here. */
+/** The candidate copy these specs wait for (test/copy.ts and status/copy.ts of apps/candidate/src); a change to that copy is a change here. */
 export const M3A_COPY = {
   paused: 'Connection lost. Your time is paused.',
   connectionLost: 'Connection lost.',

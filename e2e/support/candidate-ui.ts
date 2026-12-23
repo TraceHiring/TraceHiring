@@ -302,7 +302,7 @@ export interface Notice {
 export const OUTCOME_WORDS =
   /\b(scores?|bands?|clear|review|strong concern|integrity|quality|rank(ed|ing)?|rating|percent(age)?|pass(ed)?|fail(ed)?|shortlist(ed)?|rejected?|flags?|flagged)\b|%/i;
 
-/** The screens of apps/candidate, driven the way a person does (labels from apps/candidate/src/copy.ts). */
+/** The screens of apps/candidate, driven the way a person does (labels from the copy.ts files of apps/candidate/src). */
 export class CandidateUi {
   readonly page: Page;
   readonly net: NetworkWatch;
@@ -568,13 +568,13 @@ export class CandidateUi {
 }
 
 // ---- M2 drive invitations: schedule, self-reschedule and start window (M2 BUILD 4 lead decision L9) -------------
-// Role + exact text from apps/candidate/src/copy.ts `schedule`, `manage`, `rules` (startBetween, startUntil,
+// Role + exact text from apps/candidate/src/schedule/copy.ts and i18n/common.ts (startBetween, startUntil,
 // outsideWindow) and the screens that render them: schedule/ScheduleStep.tsx, reschedule/RescheduleStep.tsx,
 // steps/OtpStep.tsx, steps/RulesStep.tsx. A change to that copy is a change here. Not yet exercised by an M2 E2E: the
 // local stack has no seam that hands a spec a drive invitation's link (the link token is only in the sent message),
 // so these wait for that seam (deferred, BUILD 4 summary).
 
-/** The candidate copy of M2 drive invitations, verbatim (apps/candidate/src/copy.ts). */
+/** The candidate copy of M2 drive invitations, verbatim (apps/candidate/src/schedule/copy.ts). */
 export const DRIVE_COPY = {
   waitTitle: 'Your test is not open yet',
   checkAgain: 'Check again',

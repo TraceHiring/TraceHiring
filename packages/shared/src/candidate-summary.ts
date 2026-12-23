@@ -13,7 +13,7 @@
 // Copy rules: rule 7 terms never appear, nor D1's recruiter guard words (ANYWHERE_WORDS, COMBINED, NEVER_BUILD in
 // apps/recruiter/src/d1-guards.test.tsx), because the recruiter integrity step shows these lines too; the summary may over-state but never under-state what is recorded, so every
 // captured signal has a line, and the always-on D1 records (start photo, answers and edits, connection signal; see
-// apps/candidate/src/copy.ts) are listed whatever the settings. Nothing here claims camera, microphone or identity
+// apps/candidate/src/lobby/copy.ts) are listed whatever the settings. Nothing here claims camera, microphone or identity
 // checks. Changing any line, its order or the mapping is a new CANDIDATE_SUMMARY_VERSION.
 import {
   INTEGRITY_CATALOG_VERSION,

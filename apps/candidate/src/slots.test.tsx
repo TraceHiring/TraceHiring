@@ -5,7 +5,6 @@
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
-import { COPY } from './copy';
 import type { DeviceCheckProps } from './device-check/DeviceCheck';
 import {
   click,
@@ -38,6 +37,7 @@ import { fakeDeps, fakeDevice } from './session-fakes.test-helpers';
 import { saveSession } from './session-store';
 import { statusCopy } from './status/copy';
 import type { TestProps } from './test/Test';
+import { commonCopy } from './i18n/common';
 
 let check: DeviceCheckProps | null = null;
 let practice: PracticeProps | null = null;
@@ -101,13 +101,13 @@ const open = async (
 };
 
 const logIn = async (c: HTMLElement) => {
-  await click(await waitForButton(c, COPY.otp.send));
+  await click(await waitForButton(c, lobbyCopy['otp.send'].en));
   const code = await waitFor(
     () => c.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]'),
     'code',
   );
   await typeInto(code, '123456');
-  await click(await waitForButton(c, COPY.otp.verify));
+  await click(await waitForButton(c, commonCopy['common.continue'].en));
 };
 
 beforeEach(() => {
@@ -197,7 +197,7 @@ describe('the recordings at the receipt (B-20, B-21, D7-SEC-2)', () => {
       await click(
         await waitFor(() => c.querySelector<HTMLElement>('input[type="checkbox"]'), 'the rules'),
       );
-      await click(await waitForButton(c, COPY.rules.start));
+      await click(await waitForButton(c, lobbyCopy['start.button'].en));
     }
     await waitFor(() => h1Text(c) === statusCopy['receipt.title'].en, 'the receipt');
     await settleDown();

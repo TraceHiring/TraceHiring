@@ -22,7 +22,6 @@ import pkg from '../package.json';
 import { ITEM_IMAGE_MAX_BYTES, ITEM_IMAGE_TYPES } from './api';
 import { App } from './App';
 import type { Boot } from './boot';
-import { COPY } from './copy';
 import { deviceCheckCopy } from './device-check/copy';
 import { AREAS } from './i18n/catalog';
 import { commonCopy } from './i18n/common';
@@ -395,11 +394,11 @@ describe('candidate sources', () => {
   it('M2: name no seat count and no rejection on the schedule screens or in the copy (rules 2, 5; E25)', () => {
     const m2 = sources.filter(
       ([file]) =>
-        file.startsWith('./schedule/') || file.startsWith('./reschedule/') || file === './copy.ts',
+        file.startsWith('./schedule/') || file.startsWith('./reschedule/') || file in AREAS,
     );
     expect(m2.map(([file]) => file)).toEqual(
       expect.arrayContaining([
-        './copy.ts',
+        ...Object.keys(AREAS), // every text of the app
         './schedule/ScheduleStep.tsx',
         './reschedule/RescheduleStep.tsx',
       ]),
@@ -836,13 +835,13 @@ describe(
 
     /** Link → OTP → 18+; stops on the consent screen with the box ticked. */
     const toConsent = async (container: HTMLElement) => {
-      await click(await waitForButton(container, COPY.otp.send));
+      await click(await waitForButton(container, lobbyCopy['otp.send'].en));
       const input = await waitFor(
         () => container.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]'),
         'code input',
       );
       await typeInto(input, '123456');
-      await click(await waitForButton(container, COPY.otp.verify));
+      await click(await waitForButton(container, commonCopy['common.continue'].en));
       await click(await waitForButton(container, lobbyCopy['age.yes'].en));
       const notice = await waitFor(
         () => container.querySelector('[data-testid="notice-text"]'),
@@ -864,7 +863,7 @@ describe(
       await acceptRules(container);
     };
     const acceptRules = async (container: HTMLElement) => {
-      await waitFor(() => h1Text(container) === COPY.rules.title, 'rules');
+      await waitFor(() => h1Text(container) === lobbyCopy['rules.title'].en, 'rules');
       await click(
         container.querySelector<HTMLInputElement>('input[type="checkbox"]') as HTMLInputElement,
       );
@@ -881,7 +880,7 @@ describe(
       app = await mount(createElement(App, { boot: BOOT }));
       const { container } = app;
       await toConsent(container);
-      await click(await waitForButton(container, COPY.consent.agree));
+      await click(await waitForButton(container, lobbyCopy['consent.agree'].en));
       // The consent call is in flight: no photo step, no camera.
       await settle(50);
       expect(edge.paths()).toContain('POST /v1/lobby/consent');
@@ -893,11 +892,11 @@ describe(
       await toPhoto(container);
       expect(camera.getUserMedia).not.toHaveBeenCalled(); // the stub of the device check asks for nothing (D7)
       // The photo step loads, but the camera waits for the candidate.
-      const turnOn = await waitForButton(container, COPY.photo.start);
-      expect(h1Text(container)).toBe(COPY.photo.title);
+      const turnOn = await waitForButton(container, lobbyCopy['photo.start'].en);
+      expect(h1Text(container)).toBe(lobbyCopy['photo.title'].en);
       expect(camera.getUserMedia).not.toHaveBeenCalled();
       await click(turnOn);
-      const take = await waitForButton(container, COPY.photo.take);
+      const take = await waitForButton(container, lobbyCopy['photo.take'].en);
       expect(camera.getUserMedia).toHaveBeenCalledTimes(1);
       expect(camera.calls[0]?.order).toBeGreaterThan(consentAnsweredAt);
       expect(camera.calls[0]?.constraints).toEqual({
@@ -912,7 +911,7 @@ describe(
       await click(take);
       // (4) the track stops as soon as the shot is taken.
       expect(camera.tracks[0]?.stop).toHaveBeenCalled();
-      await click(await waitForButton(container, COPY.photo.use));
+      await click(await waitForButton(container, lobbyCopy['photo.use'].en));
       await waitFor(() => h1Text(container) === READY, 'the start');
       expect(edge.paths()).not.toContain('POST /v1/session/start'); // the timer waits for the button
 
@@ -924,7 +923,7 @@ describe(
       expect([...body].some((b, k) => b === 0xff && body[k + 1] === 0xe2)).toBe(false);
       expect(upload?.headers['x-photo-sha256']).toBe(await sha256HexOf(body));
 
-      await click(await waitForButton(container, COPY.rules.start));
+      await click(await waitForButton(container, lobbyCopy['start.button'].en));
       await waitFor(() => h1Text(container) === 'Synthetic aptitude test', 'test screen');
       await waitFor(() => container.querySelector('input[type="radio"]'), 'first item');
       expect(startOf(edge)).toEqual({
@@ -947,10 +946,10 @@ describe(
       app = await mount(createElement(App, { boot: BOOT }));
       const { container } = app;
       await toConsent(container);
-      await click(await waitForButton(container, COPY.consent.agree));
+      await click(await waitForButton(container, lobbyCopy['consent.agree'].en));
       await toPhoto(container);
-      await click(await waitForButton(container, COPY.photo.start));
-      await waitForButton(container, COPY.photo.take);
+      await click(await waitForButton(container, lobbyCopy['photo.start'].en));
+      await waitForButton(container, lobbyCopy['photo.take'].en);
       expect(camera.tracks).toHaveLength(1);
       expect(camera.tracks[0]?.stop).not.toHaveBeenCalled();
       await app.unmount();
@@ -964,11 +963,11 @@ describe(
       app = await mount(createElement(App, { boot: BOOT }));
       const { container } = app;
       await toConsent(container);
-      await click(await waitForButton(container, COPY.consent.agree));
+      await click(await waitForButton(container, lobbyCopy['consent.agree'].en));
       await toPhoto(container);
-      await click(await waitForButton(container, COPY.photo.start));
-      await waitForButton(container, COPY.photo.take);
-      await click(buttonByText(container, COPY.photo.skip) as HTMLButtonElement);
+      await click(await waitForButton(container, lobbyCopy['photo.start'].en));
+      await waitForButton(container, lobbyCopy['photo.take'].en);
+      await click(buttonByText(container, lobbyCopy['photo.skip'].en) as HTMLButtonElement);
       expect(camera.tracks[0]?.stop).toHaveBeenCalled();
       await waitFor(() => h1Text(container) === READY, 'the start');
       expect(edge.calls.some((c) => c.method === 'PUT')).toBe(false);
@@ -980,9 +979,9 @@ describe(
       app = await mount(createElement(App, { boot: BOOT }));
       const { container } = app;
       await toConsent(container);
-      await click(await waitForButton(container, COPY.consent.agree));
+      await click(await waitForButton(container, lobbyCopy['consent.agree'].en));
       await toPhoto(container);
-      const turnOn = await waitForButton(container, COPY.photo.start);
+      const turnOn = await waitForButton(container, lobbyCopy['photo.start'].en);
       // Two clicks before React re-renders the button as disabled.
       await act(async () => {
         turnOn.click();
@@ -993,8 +992,8 @@ describe(
         camera.release(0);
         camera.release(1);
       });
-      await click(await waitForButton(container, COPY.photo.take));
-      await waitForButton(container, COPY.photo.use);
+      await click(await waitForButton(container, lobbyCopy['photo.take'].en));
+      await waitForButton(container, lobbyCopy['photo.use'].en);
       expect(camera.tracks).toHaveLength(2);
       for (const track of camera.tracks) expect(track.stop).toHaveBeenCalled();
     });
@@ -1006,26 +1005,31 @@ describe(
       app = await mount(createElement(App, { boot: BOOT }));
       const { container } = app;
       await toConsent(container);
-      await click(await waitForButton(container, COPY.consent.agree));
+      await click(await waitForButton(container, lobbyCopy['consent.agree'].en));
       await toPhoto(container);
-      await click(await waitForButton(container, COPY.photo.start));
-      await click(await waitForButton(container, COPY.photo.take));
-      const use = await waitFor(() => buttonByText(container, COPY.photo.use), 'use button');
-      const retake = buttonByText(container, COPY.photo.retake);
+      await click(await waitForButton(container, lobbyCopy['photo.start'].en));
+      await click(await waitForButton(container, lobbyCopy['photo.take'].en));
+      const use = await waitFor(
+        () => buttonByText(container, lobbyCopy['photo.use'].en),
+        'use button',
+      );
+      const retake = buttonByText(container, lobbyCopy['photo.retake'].en);
       expect(use.disabled).toBe(true);
       expect(retake?.disabled).toBe(true);
-      expect(container.querySelector('[role="status"]')?.textContent).toBe(COPY.photo.preparing);
+      expect(container.querySelector('[role="status"]')?.textContent).toBe(
+        lobbyCopy['photo.preparing'].en,
+      );
       await click(use);
       expect(edge.calls.some((c) => c.method === 'PUT')).toBe(false);
       await act(async () => {
         for (const answer of blobControl.pending) answer();
       });
       await waitFor(
-        () => !(buttonByText(container, COPY.photo.use)?.disabled ?? true),
+        () => !(buttonByText(container, lobbyCopy['photo.use'].en)?.disabled ?? true),
         'photo ready',
       );
-      expect(buttonByText(container, COPY.photo.retake)?.disabled).toBe(false);
-      await click(buttonByText(container, COPY.photo.use) as HTMLButtonElement);
+      expect(buttonByText(container, lobbyCopy['photo.retake'].en)?.disabled).toBe(false);
+      await click(buttonByText(container, lobbyCopy['photo.use'].en) as HTMLButtonElement);
       await waitFor(() => h1Text(container) === READY, 'the start');
     });
 
@@ -1036,17 +1040,19 @@ describe(
       app = await mount(createElement(App, { boot: BOOT }));
       const { container } = app;
       await toConsent(container);
-      await click(await waitForButton(container, COPY.consent.agree));
+      await click(await waitForButton(container, lobbyCopy['consent.agree'].en));
       await toPhoto(container);
-      await click(await waitForButton(container, COPY.photo.start));
-      await click(await waitForButton(container, COPY.photo.take));
+      await click(await waitForButton(container, lobbyCopy['photo.start'].en));
+      await click(await waitForButton(container, lobbyCopy['photo.take'].en));
       await waitFor(() => container.querySelector('[role="alert"]'), 'error summary');
-      expect(container.querySelector('[role="alert"]')?.textContent).toContain(COPY.photo.unusable);
-      expect(buttonByText(container, COPY.photo.use)?.disabled ?? true).toBe(true);
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+        lobbyCopy['photo.problem.unusable'].en,
+      );
+      expect(buttonByText(container, lobbyCopy['photo.use'].en)?.disabled ?? true).toBe(true);
       blobControl.bytes = CANVAS_JPEG;
-      await click(await waitForButton(container, COPY.photo.retake));
-      await click(await waitForButton(container, COPY.photo.take));
-      await waitForButton(container, COPY.photo.use);
+      await click(await waitForButton(container, lobbyCopy['photo.retake'].en));
+      await click(await waitForButton(container, lobbyCopy['photo.take'].en));
+      await waitForButton(container, lobbyCopy['photo.use'].en);
       expect(camera.getUserMedia).toHaveBeenCalledTimes(2);
       for (const track of camera.tracks) expect(track.stop).toHaveBeenCalled();
     });
@@ -1057,15 +1063,15 @@ describe(
       app = await mount(createElement(App, { boot: BOOT }));
       const { container } = app;
       await toConsent(container);
-      await click(await waitForButton(container, COPY.consent.agree));
+      await click(await waitForButton(container, lobbyCopy['consent.agree'].en));
       await toPhoto(container);
-      await click(await waitForButton(container, COPY.photo.start));
-      await waitFor(() => h1Text(container) === COPY.photo.deniedTitle, 'denied screen');
-      expect(container.textContent).toContain(COPY.photo.denied);
-      expect(buttonByText(container, COPY.photo.retry)).toBeDefined();
-      await click(await waitForButton(container, COPY.photo.skip));
+      await click(await waitForButton(container, lobbyCopy['photo.start'].en));
+      await waitFor(() => h1Text(container) === lobbyCopy['photo.deniedTitle'].en, 'denied screen');
+      expect(container.textContent).toContain(lobbyCopy['photo.denied'].en);
+      expect(buttonByText(container, commonCopy['common.retry'].en)).toBeDefined();
+      await click(await waitForButton(container, lobbyCopy['photo.skip'].en));
       await waitFor(() => h1Text(container) === READY, 'the start');
-      await click(await waitForButton(container, COPY.rules.start));
+      await click(await waitForButton(container, lobbyCopy['start.button'].en));
       await waitFor(() => h1Text(container) === 'Synthetic aptitude test', 'test screen');
       expect(startOf(edge)).toMatchObject({ photo: { skippedReason: 'camera_denied' } });
       expect(edge.calls.some((c) => c.method === 'PUT')).toBe(false);
@@ -1079,13 +1085,16 @@ describe(
       app = await mount(createElement(App, { boot: BOOT }));
       const { container } = app;
       await toConsent(container);
-      await click(await waitForButton(container, COPY.consent.agree));
+      await click(await waitForButton(container, lobbyCopy['consent.agree'].en));
       await toPhoto(container);
-      await click(await waitForButton(container, COPY.photo.start));
-      await waitFor(() => h1Text(container) === COPY.photo.noneTitle, 'no-camera screen');
-      await click(await waitForButton(container, COPY.photo.skip));
+      await click(await waitForButton(container, lobbyCopy['photo.start'].en));
+      await waitFor(
+        () => h1Text(container) === lobbyCopy['photo.noneTitle'].en,
+        'no-camera screen',
+      );
+      await click(await waitForButton(container, lobbyCopy['photo.skip'].en));
       await waitFor(() => h1Text(container) === READY, 'the start');
-      await click(await waitForButton(container, COPY.rules.start));
+      await click(await waitForButton(container, lobbyCopy['start.button'].en));
       await waitFor(() => startOf(edge), 'start');
       expect(startOf(edge)).toMatchObject({ photo: { skippedReason: 'no_camera' } });
     });
@@ -1097,7 +1106,7 @@ describe(
       app = await mount(createElement(App, { boot: BOOT }));
       const { container } = app;
       await toConsent(container);
-      await click(await waitForButton(container, COPY.consent.agree));
+      await click(await waitForButton(container, lobbyCopy['consent.agree'].en));
       await toPhoto(container);
       await waitFor(() => h1Text(container) === 'Synthetic aptitude test', 'test screen');
       expect(startOf(edge)).toMatchObject({ photo: { skippedReason: 'declined' } });
@@ -1114,18 +1123,18 @@ describe(
       const edge = edgeRoutes({ login: { next: 'photo', lobby } });
       app = await mount(createElement(App, { boot: BOOT }));
       const { container } = app;
-      await click(await waitForButton(container, COPY.otp.send));
+      await click(await waitForButton(container, lobbyCopy['otp.send'].en));
       const input = await waitFor(
         () => container.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]'),
         'code input',
       );
       await typeInto(input, '123456');
-      await click(await waitForButton(container, COPY.otp.verify));
-      await waitFor(() => h1Text(container) === COPY.rules.title, 'rules');
+      await click(await waitForButton(container, commonCopy['common.continue'].en));
+      await waitFor(() => h1Text(container) === lobbyCopy['rules.title'].en, 'rules');
       await click(
         container.querySelector<HTMLInputElement>('input[type="checkbox"]') as HTMLInputElement,
       );
-      await click(await waitForButton(container, COPY.rules.start));
+      await click(await waitForButton(container, lobbyCopy['start.button'].en));
       await waitFor(() => startOf(edge), 'start');
       expect(startOf(edge)).toMatchObject({ photo: { skippedReason: 'declined' } });
       expect(edge.paths()).not.toContain('POST /v1/lobby/accommodations');
@@ -1137,13 +1146,13 @@ describe(
       const edge = edgeRoutes();
       app = await mount(createElement(App, { boot: BOOT }));
       const { container } = app;
-      await click(await waitForButton(container, COPY.otp.send));
+      await click(await waitForButton(container, lobbyCopy['otp.send'].en));
       const input = await waitFor(
         () => container.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]'),
         'code input',
       );
       await typeInto(input, '123456');
-      await click(await waitForButton(container, COPY.otp.verify));
+      await click(await waitForButton(container, commonCopy['common.continue'].en));
       await click(await waitForButton(container, lobbyCopy['age.no'].en));
       await click(await waitForButton(container, lobbyCopy['age.yes'].en));
       await waitFor(() => h1Text(container) === lobbyCopy['age.blocked.title'].en, 'blocked');

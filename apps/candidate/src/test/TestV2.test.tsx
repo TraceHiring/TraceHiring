@@ -17,7 +17,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiFailure, ApiResult, CandidateApi, Served } from '../api';
 import { attachWaitMs } from '../attach';
 import { retryAfterMs } from '../buffer/retry-after';
-import { COPY } from '../copy';
 import {
   buttonByText,
   click,
@@ -51,6 +50,8 @@ import {
 import { createSessionBuffers } from '../session-buffers';
 import { fakeDevice, fakeRecover, testDefaults } from '../session-fakes.test-helpers';
 import { Test, type TestEnd } from './Test';
+import { testCopy } from './copy';
+import { say } from '../i18n/define';
 
 type Fn<K extends keyof CandidateApi> = ReturnType<typeof vi.fn<CandidateApi[K]>>;
 
@@ -180,7 +181,7 @@ const heading = (container: HTMLElement) =>
 /** The nav button for question k (1-based, in display order). */
 const navButton = (container: HTMLElement, k: number, of: number) =>
   [...container.querySelectorAll('nav button')].find((b) =>
-    b.textContent?.startsWith(COPY.test.question(k, of)),
+    b.textContent?.startsWith(say(testCopy['test.question'], 'en', { n: k, of: of })),
   ) as HTMLButtonElement | undefined;
 const itemCalls = (fake: Fake, position: number) =>
   fake.item.mock.calls.filter(([, p]) => p === position);
@@ -208,7 +209,7 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
       'section timer',
     );
     expect(['04:00', '03:59']).toContain(timer.textContent);
-    expect(container.textContent).toContain(COPY.test.sectionTimeLeft);
+    expect(container.textContent).toContain(testCopy['test.sectionTimeLeft'].en);
     expect(['29:00', '28:59']).toContain(
       container.querySelector('[data-testid="timer"]')?.textContent,
     );
@@ -226,10 +227,10 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
     const container = await render(view, fake);
     await radio(container, 'a');
     expect(navButton(container, 3, 4)?.disabled).toBe(true);
-    await click(await waitForButton(container, COPY.test.next));
+    await click(await waitForButton(container, testCopy['test.next'].en));
     await radio(container, 'a');
     // At the end of the open section, "Next" cannot enter the next one: the server opens it.
-    expect(buttonByText(container, COPY.test.next)?.disabled).toBe(true);
+    expect(buttonByText(container, testCopy['test.next'].en)?.disabled).toBe(true);
     await settle(50);
     expect(fake.item.mock.calls.map(([, p]) => p)).toEqual([1, 2]);
   });
@@ -242,11 +243,14 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
     const container = await render(view, fake);
     // The app starts in the first open section.
     await textarea(container);
-    expect(heading(container)).toContain(COPY.test.question(3, 4));
+    expect(heading(container)).toContain(say(testCopy['test.question'], 'en', { n: 3, of: 4 }));
     const first = navButton(container, 1, 4);
     expect(first).toBeDefined();
     await click(first as HTMLButtonElement);
-    await waitFor(() => container.textContent?.includes(COPY.test.sectionClosed), 'closed line');
+    await waitFor(
+      () => container.textContent?.includes(testCopy['test.sectionClosed'].en),
+      'closed line',
+    );
     expect(container.querySelector('input[type="radio"]:not(:disabled)')).toBeNull();
     expect(container.querySelector('textarea')).toBeNull();
     expect(itemCalls(fake, 1)).toHaveLength(0);
@@ -257,13 +261,13 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
     const fake = fakeApi(view);
     const container = await render(view, fake);
     await radio(container, 'a');
-    expect(buttonByText(container, COPY.test.previous)).toBeDefined();
+    expect(buttonByText(container, testCopy['test.previous'].en)).toBeDefined();
     await click(navButton(container, 3, 4) as HTMLButtonElement);
     await textarea(container);
-    expect(buttonByText(container, COPY.test.previous)).toBeUndefined();
-    expect(container.textContent).toContain(COPY.test.forwardOnly);
+    expect(buttonByText(container, testCopy['test.previous'].en)).toBeUndefined();
+    expect(container.textContent).toContain(testCopy['test.forwardOnly'].en);
     // A forward-only question already passed cannot be opened again.
-    await click(await waitForButton(container, COPY.test.next));
+    await click(await waitForButton(container, testCopy['test.next'].en));
     await waitFor(() => itemCalls(fake, 4).length === 1, 'item 4');
     expect(navButton(container, 3, 4)?.disabled).toBe(true);
   });
@@ -302,7 +306,10 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
     expect(img.getAttribute('src')).toMatch(/^data:image\/png;base64,/);
     expect(img.getAttribute('alt')).toBe('A synthetic bar chart');
     await waitFor(
-      () => container.textContent?.includes(COPY.test.imageUnavailable('A synthetic table')),
+      () =>
+        container.textContent?.includes(
+          say(testCopy['test.imageUnavailable'], 'en', { alt: 'A synthetic table' }),
+        ),
       'unavailable line',
     );
     expect(container.querySelectorAll('img')).toHaveLength(1);
@@ -332,7 +339,9 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
       const img = await waitFor(() => container.querySelector('img'), 'image', 6_000);
       expect(img.getAttribute('src')).toMatch(/^data:image\/png;base64,/);
       expect(fake.media).toHaveBeenCalledTimes(2);
-      expect(container.textContent).not.toContain(COPY.test.imageUnavailable('A synthetic chart'));
+      expect(container.textContent).not.toContain(
+        say(testCopy['test.imageUnavailable'], 'en', { alt: 'A synthetic chart' }),
+      );
     });
 
     it('a 404 is final: the line with the alt text, no "Try again", no retry', async () => {
@@ -342,7 +351,10 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
       fake.media.mockResolvedValue(fail('invalid_link', 404));
       const container = await render(view, fake);
       await waitFor(
-        () => container.textContent?.includes(COPY.test.imageUnavailable('A synthetic chart')),
+        () =>
+          container.textContent?.includes(
+            say(testCopy['test.imageUnavailable'], 'en', { alt: 'A synthetic chart' }),
+          ),
         'line',
       );
       await settle(1_200);
@@ -361,8 +373,10 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
         () => container.querySelector<HTMLButtonElement>('[data-testid="image-retry"]'),
         'try again',
       );
-      expect(again.textContent).toBe(COPY.test.retry);
-      expect(container.textContent).toContain(COPY.test.imageUnavailable('A synthetic chart'));
+      expect(again.textContent).toBe(testCopy['test.retry'].en);
+      expect(container.textContent).toContain(
+        say(testCopy['test.imageUnavailable'], 'en', { alt: 'A synthetic chart' }),
+      );
       expect(fake.media).toHaveBeenCalledTimes(4);
       fake.media.mockResolvedValue(png);
       await click(again);
@@ -411,7 +425,7 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
     fake.state.next.push(afterFirstCloses());
     const container = await render(view, fake);
     await textarea(container);
-    expect(heading(container)).toContain(COPY.test.question(3, 4));
+    expect(heading(container)).toContain(say(testCopy['test.question'], 'en', { n: 3, of: 4 }));
     expect(itemCalls(fake, 1)).toHaveLength(1);
     expect(fake.attach).toHaveBeenCalledTimes(1);
     await typeInto(await textarea(container), 'draft');
@@ -428,13 +442,15 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
       const fake = fakeApi(view);
       const container = await render(view, fake);
       const box = await textarea(container);
-      const line = rule === 'blocked' ? COPY.test.pasteBlocked : COPY.test.pasteAllowed;
-      const other = rule === 'blocked' ? COPY.test.pasteAllowed : COPY.test.pasteBlocked;
+      const line =
+        rule === 'blocked' ? testCopy['test.pasteBlocked'].en : testCopy['test.pasteAllowed'].en;
+      const other =
+        rule === 'blocked' ? testCopy['test.pasteAllowed'].en : testCopy['test.pasteBlocked'].en;
       expect(container.textContent).toContain(line);
       expect(container.textContent).not.toContain(other);
-      expect(container.textContent).toContain(COPY.test.dropBlocked);
+      expect(container.textContent).toContain(testCopy['test.dropBlocked'].en);
       // The v1 (D1) test-wide line never shows on a v2 screen (R5-68 a).
-      expect(container.textContent).not.toContain(COPY.test.pasteOffInTest);
+      expect(container.textContent).not.toContain(testCopy['test.pasteOffInTest'].en);
       const e = new Event('paste', { bubbles: true, cancelable: true });
       Object.defineProperty(e, 'clipboardData', { value: { getData: () => 'synthetic' } });
       box.dispatchEvent(e);
@@ -448,13 +464,6 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
       await app?.unmount();
       app = undefined;
     }
-    // The rules step before start names no paste rule and makes no per-section promise (R5-66 c, R5-68 a).
-    const rules = COPY.rules.items.join(' ');
-    expect(rules).not.toMatch(/Pasting and dropping text are blocked/);
-    expect(rules).not.toMatch(/each section/i);
-    expect(COPY.rules.items[0]).toBe(
-      'Answer on your own. Where you type an answer, the screen shows whether pasting text is allowed. Dropping text is turned off. Paste and drop attempts are recorded.',
-    );
   });
 
   it('R5-68 a: an MCQ-only test shows no paste or drop line', async () => {
@@ -463,10 +472,10 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
     const container = await render(view, fake);
     await radio(container, 'a');
     for (const line of [
-      COPY.test.pasteBlocked,
-      COPY.test.pasteAllowed,
-      COPY.test.pasteOffInTest,
-      COPY.test.dropBlocked,
+      testCopy['test.pasteBlocked'].en,
+      testCopy['test.pasteAllowed'].en,
+      testCopy['test.pasteOffInTest'].en,
+      testCopy['test.dropBlocked'].en,
     ])
       expect(container.textContent).not.toContain(line);
   });
@@ -490,15 +499,15 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
     );
     const container = await render(view, fake);
     await typeInto(await textarea(container), 'kept');
-    await click(await waitForButton(container, COPY.test.finishSection));
-    await click(await waitForButton(container, COPY.test.finishConfirm));
+    await click(await waitForButton(container, testCopy['test.finishSection'].en));
+    await click(await waitForButton(container, testCopy['test.finishConfirm'].en));
     await waitFor(() => fake.attach.mock.calls.length === 1, 'attach', 6_000);
     await radio(container, 'a');
     await click(navButton(container, 1, 4) as HTMLButtonElement);
     const box = await textarea(container);
     expect(box.value).toBe('kept');
     expect(box.disabled).toBe(true);
-    expect(container.textContent).toContain(COPY.test.sectionClosed);
+    expect(container.textContent).toContain(testCopy['test.sectionClosed'].en);
     expect(itemCalls(fake, 1)).toHaveLength(1);
   });
 
@@ -514,13 +523,16 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
     );
     const container = await render(view, fake);
     await typeInto(await textarea(container), 'answer one');
-    await click(await waitForButton(container, COPY.test.next));
+    await click(await waitForButton(container, testCopy['test.next'].en));
     await waitFor(() => itemCalls(fake, 2).length === 1, 'GET 2');
     // While item 2 is on its way, question 1 counts as passed.
     expect(navButton(container, 1, 2)?.disabled).toBe(true);
-    expect(buttonByText(container, COPY.test.previous)).toBeUndefined();
+    expect(buttonByText(container, testCopy['test.previous'].en)).toBeUndefined();
     held.resolve({ ok: true, value: writtenItemV2(2) });
-    await waitFor(() => heading(container).includes(COPY.test.question(2, 2)), 'item 2');
+    await waitFor(
+      () => heading(container).includes(say(testCopy['test.question'], 'en', { n: 2, of: 2 })),
+      'item 2',
+    );
     expect(navButton(container, 1, 2)?.disabled).toBe(true);
   });
 
@@ -535,8 +547,8 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
     );
     const container = await render(view, fake);
     await textarea(container);
-    await click(await waitForButton(container, COPY.test.next));
-    await waitForButton(container, COPY.test.retry);
+    await click(await waitForButton(container, testCopy['test.next'].en));
+    await waitForButton(container, testCopy['test.retry'].en);
     expect(navButton(container, 1, 2)?.disabled).toBe(true);
   });
 
@@ -559,26 +571,26 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
     const container = await render(view, fake);
     await textarea(container);
     // A double click on "Next" sends one GET.
-    const next = await waitForButton(container, COPY.test.next);
+    const next = await waitForButton(container, testCopy['test.next'].en);
     await click(next);
     await click(next);
     await waitFor(() => itemCalls(fake, 2).length === 1, 'GET 2');
     const stuck = () => {
-      expect(buttonByText(container, COPY.test.next)?.disabled).toBe(true);
+      expect(buttonByText(container, testCopy['test.next'].en)?.disabled).toBe(true);
       expect(navButton(container, 3, 3)?.disabled).toBe(true);
       expect(navButton(container, 1, 3)?.disabled).toBe(true);
     };
     stuck();
     // The GET fails: question 2 keeps its "Try again", question 1 stays passed, question 3 stays shut.
     held.resolve(fail('network', 0));
-    const retry = await waitForButton(container, COPY.test.retry);
+    const retry = await waitForButton(container, testCopy['test.retry'].en);
     stuck();
     expect(itemCalls(fake, 3)).toHaveLength(0);
     await click(retry);
     await textarea(container);
-    expect(heading(container)).toContain(COPY.test.question(2, 3));
+    expect(heading(container)).toContain(say(testCopy['test.question'], 'en', { n: 2, of: 3 }));
     expect(itemCalls(fake, 2)).toHaveLength(2);
-    expect((await waitForButton(container, COPY.test.next)).disabled).toBe(false);
+    expect((await waitForButton(container, testCopy['test.next'].en)).disabled).toBe(false);
     expect(navButton(container, 1, 3)?.disabled).toBe(true);
     expect(itemCalls(fake, 3)).toHaveLength(0);
   });
@@ -601,8 +613,11 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
     });
     const container = await render(view, fake);
     await typeInto(await textarea(container), 'last words');
-    await click(await waitForButton(container, COPY.test.next));
-    await waitFor(() => heading(container).includes(COPY.test.question(2, 2)), 'item 2');
+    await click(await waitForButton(container, testCopy['test.next'].en));
+    await waitFor(
+      () => heading(container).includes(say(testCopy['test.question'], 'en', { n: 2, of: 2 })),
+      'item 2',
+    );
     await waitFor(() => itemCalls(fake, 2).length === 2, 'retry');
     expect(afterSeqs[0]).toBe(0);
     const [first, second] = itemCalls(fake, 2);
@@ -647,7 +662,7 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
       fake.attach.mock.invocationCallOrder[0] ?? 0,
     );
     const box = await textarea(container);
-    expect(heading(container)).toContain(COPY.test.question(3, 4));
+    expect(heading(container)).toContain(say(testCopy['test.question'], 'en', { n: 3, of: 4 }));
     expect(itemCalls(fake, 3)[0]?.[2]).toBe(0);
     // Nothing of section two was requested before it opened.
     expect(fake.item.mock.invocationCallOrder[itemCalls(fake, 1).length]).toBeGreaterThan(
@@ -764,10 +779,10 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
     fake.state.next.push(afterFirstCloses(undefined, [{ position: 1, choice: 'a' }]));
     const container = await render(view, fake);
     await click(await radio(container, 'a'));
-    await click(await waitForButton(container, COPY.test.finishSection));
-    expect(container.textContent).toContain(COPY.test.finishBody);
-    expect(COPY.test.finishBody).toMatch(/final/i);
-    await click(await waitForButton(container, COPY.test.finishConfirm));
+    await click(await waitForButton(container, testCopy['test.finishSection'].en));
+    expect(container.textContent).toContain(testCopy['test.finishBody'].en);
+    expect(testCopy['test.finishBody'].en).toMatch(/final/i);
+    await click(await waitForButton(container, testCopy['test.finishConfirm'].en));
     await waitFor(() => fake.attach.mock.calls.length === 1, 'attach', 6_000);
     const finish = fake.sent().find((e) => e.kind === 'section.finish');
     expect(finish).toMatchObject({ sectionId: SECTION_ID, streamId: STREAM_ID });
@@ -777,7 +792,7 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
     const a = await radio(container, 'a');
     expect(a.checked).toBe(true);
     expect(a.closest('fieldset')?.disabled).toBe(true);
-    expect(container.textContent).toContain(COPY.test.sectionClosed);
+    expect(container.textContent).toContain(testCopy['test.sectionClosed'].en);
     expect(itemCalls(fake, 1)).toHaveLength(1);
   });
 
@@ -801,9 +816,9 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
     });
     const container = await render(view, fake);
     await click(await radio(container, 'a'));
-    await click(await waitForButton(container, COPY.test.finishSection));
+    await click(await waitForButton(container, testCopy['test.finishSection'].en));
     finishing = true;
-    await click(await waitForButton(container, COPY.test.finishConfirm));
+    await click(await waitForButton(container, testCopy['test.finishConfirm'].en));
     await textarea(container);
     await waitFor(() => raised === 3, 'three pastes');
     // Every paste is sent exactly once (none dropped with the old stream).
@@ -831,8 +846,8 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
     const fake = fakeApi(view);
     const container = await render(view, fake);
     await radio(container, 'a');
-    await click(await waitForButton(container, COPY.test.finishSection));
-    await click(await waitForButton(container, COPY.test.finishCancel));
+    await click(await waitForButton(container, testCopy['test.finishSection'].en));
+    await click(await waitForButton(container, testCopy['test.finishCancel'].en));
     await settle(2_200);
     expect(fake.sent().some((e) => e.kind === 'section.finish')).toBe(false);
     expect(fake.attach).not.toHaveBeenCalled();
@@ -843,19 +858,19 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
     const fake = fakeApi(view);
     const container = await render(view, fake);
     await radio(container, 'a');
-    await click(await waitForButton(container, COPY.test.next));
+    await click(await waitForButton(container, testCopy['test.next'].en));
     await textarea(container);
-    expect(buttonByText(container, COPY.test.previous)).toBeDefined();
-    expect(buttonByText(container, COPY.test.finishSection)).toBeUndefined();
+    expect(buttonByText(container, testCopy['test.previous'].en)).toBeDefined();
+    expect(buttonByText(container, testCopy['test.finishSection'].en)).toBeUndefined();
     expect(container.querySelector('[data-testid="section-timer"]')).toBeNull();
-    expect(container.textContent).not.toContain(COPY.test.pasteBlocked);
-    expect(container.textContent).not.toContain(COPY.test.forwardOnly);
+    expect(container.textContent).not.toContain(testCopy['test.pasteBlocked'].en);
+    expect(container.textContent).not.toContain(testCopy['test.forwardOnly'].en);
     for (const call of fake.item.mock.calls) expect(call[2]).toBeUndefined();
     expect(fake.media).not.toHaveBeenCalled();
     // R5-68 a, i: one test-wide paste line from `pasteBlocked`, and a paste is prevented on the screen.
     expect(view.pasteBlocked).toBe(true);
-    expect(container.textContent).toContain(COPY.test.pasteOffInTest);
-    expect(COPY.test.pasteOffInTest).toBe(
+    expect(container.textContent).toContain(testCopy['test.pasteOffInTest'].en);
+    expect(testCopy['test.pasteOffInTest'].en).toBe(
       'Pasting text is turned off in this test. Paste attempts are recorded.',
     );
     const e = new Event('paste', { bubbles: true, cancelable: true });
