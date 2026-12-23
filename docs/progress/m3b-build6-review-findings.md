@@ -23,10 +23,11 @@ In all, the reviewers undid 20 fixes and protections for real; a test failed eac
 
 | Ref | Finding | Outcome |
 | --- | --- | --- |
-| SPEC-N-1 | **Medium.** A section at 00:00 stays open for typing until the edge answers | `m3b/parts-last` |
-| SPEC-N-2 | **Medium.** A device that slept during the preparation records within 3 s of waking, without the lead-in | `m3b/parts-last` |
-| SPEC-N-3, SEC-N-1, N-2 | **Medium**, Low. During a test an invitation link reloads the page although only a part that is not needed failed; the way it does so leaves traces it should not | `m3b/parts-last` |
-| SEC-N-3, N-4, SPEC-N-4 | Low. A refused start while the voice code is missing; two missing tests; the timer after a sleep without a line | `m3b/parts-last` |
+| SPEC-N-1 | **Medium.** A section at 00:00 stays open for typing until the edge answers | Fixed `c1495faa` |
+| SPEC-N-2 | **Medium.** A device that slept during the preparation records within 3 s of waking, without the lead-in | Fixed `e8b0a27a` |
+| SPEC-N-3, SEC-N-1, N-2 | **Medium**, Low. During a test an invitation link reloads the page although only a part that is not needed failed; the way it does so leaves traces it should not | Fixed `3e68f647` |
+| SEC-N-3, N-4, SPEC-N-4 | Low. A refused start while the voice code is missing; two missing tests; the timer after a sleep without a line | Fixed `a1fbe61f`, `5ca89d40`, `d02cfd47`; the timer (SPEC-N-4) is accepted: without a line a sleep and a changed clock look the same, and the first answer corrects it |
+| LAST-1 | Low, by reading. After a crash of the test screen and with an expired login, words that were only in memory are dropped without a word: they are matched to the token, not to the session | Open: M3b FIX |
 | Note | Without an answer from the edge the microphone runs at most 30 s past the deadline; the edge takes 60 s | Accepted |
 
 Not reviewed: the browser specs in depth, pgTAP and the migration `20261223120000` on a database (CI runs both), the coverage branch.

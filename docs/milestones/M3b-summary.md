@@ -93,7 +93,8 @@ A 90 second answer has 369 kB in 18 pieces; 5.8 s is the shortest time possible 
 | Browser test of the retake, run 51405077405 | **Medium.** After "record again" the old recording was still sent first, so on a bad line the answer that counts could miss the 15 minutes after the test | `50dd0172`, a test that failed first; `m3b-voice-upload.spec.ts` |
 | Keyboard run, 51409396552 | **Medium.** Three buttons that leave when they are pressed took the focus with them; the notes field was partly outside the window | `0e6c529e`, tests for each |
 | Upload measurement, run 51410134214 | **Low.** A submit right after an outage was refused without a try, next to "Back online" | `f7a363eb`, a test that failed first |
-| The M8 chat, by reading | **High.** Help, the withdrawal dialog, the voice code and others were loaded on demand and nothing handled a failed load: on a bad line, or after a release, opening Help could take the running test away | `m3b/parts`, in review |
+| The M8 chat, by reading | **High.** Help, the withdrawal dialog, the voice code and others were loaded on demand and nothing handled a failed load: on a bad line, or after a release, opening Help could take the running test away | merged in `8d8be8f0`; `m3b-withdrawal.spec.ts`, run 51426767024 |
+| The two reviews of the test phase | **2 High, 5 Medium** and Lows, among them a clock jump that cut off a running recording, and recordings that were not sent when the voice code came late | `docs/progress/m3b-build6-review-findings.md`, all fixed and confirmed but for the Lows named there |
 | Coverage list | A withdrawal before the test could stay at "refused" in the lobby record although the api held it, when two tries overlapped | `59a80dc1`, two tests that failed first |
 | D1 slice, CI run 51389001982 | **High, since D1 (also on `main` and staging today).** When the device's clock jumped forward while the test was open, for example a wrong clock set right by the network, the page submitted the test by itself with time left | `cae76638`: the page asks the edge for the time first; four tests, two of them failed first |
 | Coverage list | A test with more than 20 different rubrics can be published and never scored; older than M3b | Not here: owner M5 |
@@ -146,7 +147,7 @@ Read from the code and from the times of earlier deploy jobs (runs 51260358317, 
 | No real candidate on a test pinned to notice version 1: publish such tests again | M8 condition |
 | W3-LOW-1: the edge's list of recordings names a place, not whose recording it is | Lead, FIX round |
 | The bar with the time does not stay in view on a long question, although spec 4.6 speaks of a sticky one; `m3b-keyboard.spec.ts` would notice a focus behind it | Lead, FIX round |
-| CONF-1 and CONF-2, two Low about the status page (`docs/progress/m3b-build6-review-findings.md`) | Lead, FIX round |
+| CONF-1, CONF-2 and LAST-1, three Low (`docs/progress/m3b-build6-review-findings.md`) | Lead, FIX round |
 | `withdrawal.unrecorded` and `session.voice_lost` are only log lines of the edge today: nobody is alerted. An alert on each, on `extra_time.reminder_not_sent` and on many codes for one invitation, and the runbook of the first (W1-22, LAST-2) | M8 |
 | A resend that can answer 503 after it was done (W2R-SEC-4) | M6 |
 | Deletion by the R2 prefix of a session; the stage label of a late withdrawal (RE-DB-3) | M7 |
