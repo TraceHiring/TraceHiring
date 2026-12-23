@@ -1,0 +1,50 @@
+# S6: api and recruiter: timeline, settings, media, package
+
+**Branch** `m4/s6-api`. **Model and reviews:** **Sonnet** writer; first reviews by **Opus** (spec-reviewer and security-reviewer), then one confirming re-review. The parts in `candidate/**` and `candidate-gateway/**` touch consent and tokens: if a finding there is High, the fix writer is Opus. **Documents** are on `m4/prep` and `m5/prep` until the leads merge them; written against M3b `94e1f6e4`, so check line numbers.
+
+## Goal
+The recruiter's api gives the card to staff and the timeline only to people assigned to the test; the settings screen gets the 14th setting; a published `b2` test gets its integrity block; the notice v3 reaches the candidate.
+
+## You own
+`services/api/src/modules/{report-integrity,media,integrity-settings,candidate,candidate-gateway}/**`, `services/api/src/modules/tests/package/integrity-part.ts`; `apps/recruiter/src/{authoring,settings,review}/**`; `apps/recruiter/src/reports/**` except `QualityCard.*`, `Cards.tsx`, `CardShell.tsx`.
+
+**You do not touch:** `services/api/src/modules/tests/**` otherwise (T4), `apps/recruiter/src/{api,common}/**` and `routes.tsx` (the M4 lead has added what you need), `apps/recruiter/src/{bank,library}/**` (T4), SQL. Every other file has another owner: `docs/progress/m4-prep/ownership.md`.
+
+## Read in full before you start
+`CLAUDE.md` · `specs/m4-capture-integrity.md`: §1.4, §2, §4.6 (what the card says), §5.5, §6.1, §6.5, §7, §9, §11 · `docs/progress/m4-prep/bridge.md` §2 to §5 · `docs/progress/m4-prep/spec-vs-code.md` (rulings) · the row of your stream in `docs/progress/m4-prep/preflight.md` §2. Rulings the supervisor has confirmed win over the spec text they name.
+
+## Interfaces you build on, and those you must deliver
+- **Today:** `report-integrity/{routes,projection,reasons}.ts`, `integrity-settings/{routes,locks,settings-write}.ts`, `media/**`, `candidate/service.ts` (`sessionGrant`), `candidate-gateway/steps.ts` (`noticeGet`, `consentRecord`; renderer chosen by notice version), `authoring/IntegrityStep.tsx`, `settings/integrity-model.ts`.
+- **You deliver:** `GET /v1/orgs/:orgId/reports/:id/integrity/timeline` (200 a page, a cursor), added to `report-integrity/routes.inventory.ts`; `integrityPart()` for `b2` (types in `@trace/shared/contracts/m4`); `sessionGrant` answers `labMode` from the drive (A4-14); `noticeGet` renders v3.
+- **From M5's contracts:** `SectionDraft` with `format: 'typing'`. You add the choice to `authoring/SectionsEditor.tsx` and `editor-v2-model.ts` (A5-12): forward only, from a pool, no paste rule.
+
+## Rulings that apply to you
+M4-2, M4-20 (what may be shown), M4-31, M4-32 · A4-2, A4-14, A4-15 (the lead has done the revoke and the row schema with migration M4-c; you finish the screens), A4-16 (one page constant), A5-12 · B-7, B-15 · F-M4-2, F-M4-14 defaults.
+
+## Acceptance tests
+AT-M4-10 (`report-integrity/leak.test.ts`), 27 (`report-integrity/accommodation-shape.test.ts`), 31 (api route inventory), 34 (`authoring/*.test.tsx`), 36 (`report-integrity/paging.test.ts`), and the publish half of 33.
+
+## Easy to get wrong
+- The four match kinds look the same to a person: one sentence, no number, no time of the revision, no difference between them.
+- Compare **values** of the payloads: `no_camera`, an unusable camera and a camera fault must be equal; so must `assistive_input` and `screen_reader`.
+- No new media route. None of the new picture kinds is served before M6.
+- "Lab mode" copy never says device or address (`d1-guards.test.tsx` refuses it).
+- `candidate-gateway` files follow the constant-SQL guard and its snapshot (`sql-statements.snapshot.json`).
+- A `b1` test keeps its five signals, its notice and its bytes.
+
+## Rules of this project (all of them apply to you)
+- `CLAUDE.md` rules 1 to 9. If something that touches them is unclear, stop that part and ask the lead. Do not guess.
+- You work in your own git worktree on branch **`m4/s6-api`**, cut from `m4/integration`. `pnpm install --frozen-lockfile` first.
+- **Only the files under "You own".** For anything else write the exact text you need under "Lead asks" in your report.
+- Tests first: see each new test fail for the right reason, then write the code. Never weaken, skip or delete a test, and never plan to. An old test changes only where this brief names it.
+- Commit at every green step: conventional commits, every line at most 100 characters, last line `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`. Never `--no-verify`.
+- Push only your own branch, plainly: `git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push trace m4/s6-api`. Never force-push, rewrite pushed history, or move or delete a branch, tag or worktree. No merge into `main` or the integration branch: the lead merges. Never merge a Dependabot pull request.
+- No production, no staging dispatch, no paid plan, no call to a real vendor. Never read `.env*` files or a secret.
+- The repository is public: no secret, no personal data, no recipe for an open security finding. Synthetic data only.
+- The shared database stack, Docker and a full `pnpm verify` belong to the lead. At most two test processes of yours at a time; run single files while you work.
+- Logs, errors and test names hold ids, counts and constant codes: never an answer, a transcript, a quote, an address, or which accommodation was asked for.
+- Check a fact in the code before you use it; the merged code wins over every document. Where the spec is silent on how, take the simplest way and report it.
+
+## Done means
+Your acceptance tests pass, and every test of the packages you touched; `tsc`, `eslint --max-warnings=0` and `prettier --check` are clean for them; `python docs/progress/m4-prep/ownership-check.py HEAD` finds no foreign file in your diff (compare with `git diff --stat m4/integration`); the tree is committed and pushed.
+Report, at most 60 lines: branch and tip · what is built, by test id · tests with counts · old tests changed, with the reason · choices you made · lead asks with exact text · what is not proved and why. Say plainly what failed or was skipped.

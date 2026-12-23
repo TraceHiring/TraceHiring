@@ -1,0 +1,52 @@
+# S5: candidate app: warm-up, camera, pause, last question, typing
+
+**Branch** `m4/s5-candidate`. **Model and reviews:** **Opus**; first reviews by spec-reviewer and security-reviewer (consent gate, rule 8), then one confirming re-review. **Documents** are on `m4/prep` and `m5/prep` until the leads merge them; written against M3b `94e1f6e4`, so check line numbers.
+
+## Goal
+The candidate sees the warm-up, a small "Camera on" sign, helpful nudges, the Strict pause with a way out, a follow-up in voice questions, the typing test and one optional last question. In English and Hindi, by keyboard alone, with no word of suspicion.
+
+## You own
+`apps/candidate/src/**` except `candidate-guards.test.ts` and `security-hygiene.test.ts`.
+
+**You do not touch:** `apps/candidate/{package.json,public/**}`, the two guard tests (lead), `packages/capture/**` (S3), `workers/edge/**` (S2). Every other file has another owner: `docs/progress/m4-prep/ownership.md`.
+
+## Read in full before you start
+`CLAUDE.md` · `specs/m4-capture-integrity.md`: §3 in full, §4.1, §6.2, §6.3, §7 (CSP, model files), §8, §9, §11; M3b spec §4.6 (accessibility), B-22, B-32 · `docs/progress/m4-prep/bridge.md` §2 to §5 · `docs/progress/m4-prep/spec-vs-code.md` (rulings) · the row of your stream in `docs/progress/m4-prep/preflight.md` §2. Rulings the supervisor has confirmed win over the spec text they name.
+
+## Interfaces you build on, and those you must deliver
+- **M3b leaves you** (check, RC-7 to RC-15 of `rechecks.md`): `App.tsx`, `flow.ts`, `media/{consent,permissions}.ts`, `voice/**`, `test/**`, `i18n/catalog.ts` with one copy file per area, the help panel.
+- **From S3:** `installCapture`; it replaces `test/signals.ts` and `photo/blur.ts`, which you remove. **From S2:** `mediaRequests` in the ack, `PUT /v1/session/evidence/:ticketNo`, `pause.request`, `pause.end`, `probe`, the warm-up routes, `accommodation.declare`.
+- **New folders:** `warmup/`, `probe/`, `pause/`, `test/TypingItem.tsx`; copy in `warmup/copy.ts`, `probe/copy.ts` with `review: 'pending'`.
+- **The typing item** gets `typing: { passage, seconds }` from the package v4. The benchmark is never sent, so do not ask for it. Paste and drop are blocked in it.
+
+## Rulings that apply to you
+M4-12, M4-13, M4-19, M4-21, M4-26 (browser tag: made per drive, sent hashed, removed at the receipt, **never** in lab mode), M4-27 to M4-30 · A4-10, A4-13, A4-33 · F-M4-7, F-M4-8, F-M4-9 (typed only) defaults.
+
+## Acceptance tests
+AT-M4-23 (`warmup/*.test.tsx`), 38 (`test/TypingItem.test.tsx`), the app half of 18, 24, 27, 28, 30; you prepare the screens for 12 and 39, which the lead runs.
+
+## Easy to get wrong
+- Only the encoder with a ticket makes a picture. No ticket, no picture, no request.
+- The free text of the warm-up never leaves the device: only `{t, p, d, n, c}` per edit.
+- "Continue without the camera" is always there and after it the same reason never pauses again.
+- The camera opens after consent only, through `permissions.ts`, each time with a proof. Model **files** may be fetched on the invite page before that (K-11).
+- The mid-test declaration works from the next event on. Nothing on the screen or in a request later says which one was made.
+- No sentence may hint at cheating, a flag or an outcome; the banned-word tests run in both languages.
+- First load stays within 150 kB: everything of yours is a lazy chunk.
+
+## Rules of this project (all of them apply to you)
+- `CLAUDE.md` rules 1 to 9. If something that touches them is unclear, stop that part and ask the lead. Do not guess.
+- You work in your own git worktree on branch **`m4/s5-candidate`**, cut from `m4/integration`. `pnpm install --frozen-lockfile` first.
+- **Only the files under "You own".** For anything else write the exact text you need under "Lead asks" in your report.
+- Tests first: see each new test fail for the right reason, then write the code. Never weaken, skip or delete a test, and never plan to. An old test changes only where this brief names it.
+- Commit at every green step: conventional commits, every line at most 100 characters, last line `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`. Never `--no-verify`.
+- Push only your own branch, plainly: `git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push trace m4/s5-candidate`. Never force-push, rewrite pushed history, or move or delete a branch, tag or worktree. No merge into `main` or the integration branch: the lead merges. Never merge a Dependabot pull request.
+- No production, no staging dispatch, no paid plan, no call to a real vendor. Never read `.env*` files or a secret.
+- The repository is public: no secret, no personal data, no recipe for an open security finding. Synthetic data only.
+- The shared database stack, Docker and a full `pnpm verify` belong to the lead. At most two test processes of yours at a time; run single files while you work.
+- Logs, errors and test names hold ids, counts and constant codes: never an answer, a transcript, a quote, an address, or which accommodation was asked for.
+- Check a fact in the code before you use it; the merged code wins over every document. Where the spec is silent on how, take the simplest way and report it.
+
+## Done means
+Your acceptance tests pass, and every test of the packages you touched; `tsc`, `eslint --max-warnings=0` and `prettier --check` are clean for them; `python docs/progress/m4-prep/ownership-check.py HEAD` finds no foreign file in your diff (compare with `git diff --stat m4/integration`); the tree is committed and pushed.
+Report, at most 60 lines: branch and tip · what is built, by test id · tests with counts · old tests changed, with the reason · choices you made · lead asks with exact text · what is not proved and why. Say plainly what failed or was skipped.
