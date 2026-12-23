@@ -50,6 +50,11 @@ export const seedOrg = async (
     "insert into public.orgs (id, kind, name, slug) values ($1, 'customer', 'Jobs DB test', $2)",
     [org, `jobs-dbtest-${hex(6)}`],
   );
+  // Notice version 2 needs it (M3b B-31).
+  await a.unsafe(
+    "update public.org_policies set grievance_contact = 'grievance@example.test' where org_id = $1",
+    [org],
+  );
   await a.unsafe(
     "insert into public.workspaces (id, org_id, name, kind, is_default) values ($1, $2, 'Default', 'default', true)",
     [workspace, org],

@@ -1,5 +1,7 @@
 -- rls_m3a_disconnects (spec specs/m3a-session-authority.md revision 3: §12 row rls_m3a_disconnects; §1.4 A-8; §1.6 DB-6, DB-7, DB-8; §1.7 DB2-4, DB2-5; §4.2, §4.5, §4.6 I-M3a-5; AT-M3a-01, AT-M3a-10; rules 3, 5, 6). RED first: written from the spec before migration M3a-a. Synthetic data.
 begin;
+-- M3b: notice version 2 needs the employer's grievance contact (B-31). Every org of this file has one; rolled back with the rest.
+alter table public.org_policies alter column grievance_contact set default 'grievance@example.test';
 -- ===== The candidate's own writes (B-30, DB-12): the age answer and the consent, as trace_candidate under the claims of
 -- that invitation, as the candidate gateway writes them. Every helper puts the caller's role and settings back. =====
 grant trace_candidate to postgres with inherit false, set true;

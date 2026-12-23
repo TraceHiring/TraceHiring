@@ -18,6 +18,7 @@ insert into m3b_expected select 'm3b_candidate', unnest(array[
   'private.outbound_messages_audit', 'private.plan_messages', 'private.plan_one', 'private.plan_reminders', 'private.replan_stale_reminders', 'private.seed_org', 'private.sweep_pending',
   'private.test_versions_ruleset_seed']);
 insert into m3b_expected values ('m3b_late_withdrawal', 'private.message_send_context'); -- and sessions_guard once more
+insert into m3b_expected values ('m3b_notice_and_voice_template', 'private.blueprint_valid'); -- and test_versions_ruleset_seed once more
 -- live: every function of the four schemas, whether its body starts with its own marker, and whether it holds any marker.
 create temp table m3b_live as
   select n.nspname || '.' || p.proname as fn,
@@ -26,7 +27,7 @@ create temp table m3b_live as
   from pg_catalog.pg_proc as p join pg_catalog.pg_namespace as n on n.oid = p.pronamespace
   where n.nspname in ('public', 'private', 'quality', 'integrity');
 select plan(5);
-select is((select string_agg(file || ':' || c, ' ' order by file) from (select file, count(distinct fn) as c from m3b_expected group by file) as x), 'm3b_candidate:15 m3b_late_withdrawal:1 m3b_runtime:17', 'subjects: the functions each migration derives again, each named once');
+select is((select string_agg(file || ':' || c, ' ' order by file) from (select file, count(distinct fn) as c from m3b_expected group by file) as x), 'm3b_candidate:15 m3b_late_withdrawal:1 m3b_notice_and_voice_template:1 m3b_runtime:17', 'subjects: the functions each migration derives again, each named once');
 select is((select string_agg(e.fn, ' ' order by e.fn) from m3b_expected as e where not exists (select 1 from m3b_live as l where l.fn = e.fn)), null, 'none of them is missing');
 select is((select string_agg(e.fn, ' ' order by e.fn) from m3b_expected as e join m3b_live as l on l.fn = e.fn where not l.own_marker), null, '§13.1: every one, each overload included, starts with its own marker: M3b''s body is live');
 select is((select string_agg(l.fn, ' ' order by l.fn) from m3b_live as l where l.any_marker and not exists (select 1 from m3b_expected as e where e.fn = l.fn)), null, 'and every function that carries a marker is on the list');

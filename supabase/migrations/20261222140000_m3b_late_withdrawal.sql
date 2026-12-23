@@ -159,8 +159,9 @@ create constraint trigger sessions_closed_need_request after insert on public.se
   deferrable initially deferred for each row execute function private.sessions_closed_need_request();
 alter table public.sessions enable always trigger sessions_closed_need_request;
 
--- message_send_context (from 20261027060000; one condition added). A withdrawal cancels planned messages; one already
--- claimed is left out here, also when the invitation does not say `withdrawn` (after the end, or a lost start).
+-- message_send_context (from 20261027060000; one column changed). A withdrawal cancels planned messages. One already claimed
+-- gets the status `withdrawn` here, also when the invitation does not say so (after the end, or a lost start): the sender
+-- closes it at once, as for any invitation that is over.
 create or replace function private.message_send_context(p_org uuid, p_message uuid, p_claim uuid)
 returns table (
   message_id uuid,
@@ -194,7 +195,9 @@ begin
   perform private.messaging_worker_check(p_org);
   return query
   select m.id, m.invitation_id, m.purpose, m.channel, m.template_id, i.language, m.idempotency_key, m.attempts,
-    i.status, d.mode, d.status, s.starts_at, d.deadline_at, v.total_time_seconds, t.name, o.name, c.full_name_ct, c.key_version,
+    case when exists (
+      select 1 from public.withdrawal_requests as w where w.org_id = m.org_id and w.invitation_id = m.invitation_id
+    ) then 'withdrawn' else i.status end, d.mode, d.status, s.starts_at, d.deadline_at, v.total_time_seconds, t.name, o.name, c.full_name_ct, c.key_version,
     cc.email_ct, cc.key_version
   from public.outbound_messages as m
   join public.invitations as i on i.org_id = m.org_id and i.id = m.invitation_id
@@ -205,9 +208,6 @@ begin
   join public.orgs as o on o.id = m.org_id
   join public.candidates as c on c.org_id = i.org_id and c.id = i.candidate_ref_id
   join public.candidate_contacts as cc on cc.org_id = i.org_id and cc.candidate_id = i.candidate_ref_id
-  where m.org_id = p_org and m.id = p_message and m.status = 'queued' and m.claim_id = p_claim
-    and not exists (
-      select 1 from public.withdrawal_requests as w where w.org_id = m.org_id and w.invitation_id = m.invitation_id
-    );
+  where m.org_id = p_org and m.id = p_message and m.status = 'queued' and m.claim_id = p_claim;
 end
 $$;

@@ -310,6 +310,15 @@ describe('served item, view and start answer', () => {
       expect(ok(Candidate.ServedItemV3, { ...served, ...patch })).toBe(false);
     }
   });
+  it('a view may bring the candidate’s own notes back, up to their limit (Q49)', () => {
+    const attach = Candidate.SessionAttachResV3;
+    expect(ok(attach, { view: { ...view, scratch: 'x'.repeat(M3b.SCRATCH_MAX_CHARS) } })).toBe(
+      true,
+    );
+    const over = { ...view, scratch: 'x'.repeat(M3b.SCRATCH_MAX_CHARS + 1) };
+    expect(ok(attach, { view: over })).toBe(false);
+    expect(ok(attach, { view, extra: 1 })).toBe(false);
+  });
   it('the v3 view lists voice attempts, except when it is suspended', () => {
     expect(Candidate.SessionViewV3.parse(view)).toEqual(view);
     expect(ok(Candidate.SessionViewV3, { ...view, voice: undefined })).toBe(false);

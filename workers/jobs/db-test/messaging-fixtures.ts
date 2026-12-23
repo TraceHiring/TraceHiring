@@ -84,6 +84,11 @@ export const seedMessagingOrg = async (admin: Sql, org: string): Promise<void> =
     "insert into public.orgs (id, kind, name, slug) values ($1, 'customer', 'Jobs messaging DB test', $2)",
     [org, `jobs-dbtest-${randomBytes(6).toString('hex')}`],
   );
+  // Notice version 2 needs it (M3b B-31).
+  await admin.unsafe(
+    "update public.org_policies set grievance_contact = 'grievance@example.test' where org_id = $1",
+    [org],
+  );
 };
 
 /**
@@ -228,6 +233,11 @@ export const withClaimedFixture = async <T>(
       await t.unsafe(
         "insert into public.orgs (id, kind, name, slug) values ($1, 'customer', 'Jobs messaging DB test', $2)",
         [org, `jobs-dbtest-${randomBytes(6).toString('hex')}`],
+      );
+      // Notice version 2 needs it (M3b B-31).
+      await t.unsafe(
+        "update public.org_policies set grievance_contact = 'grievance@example.test' where org_id = $1",
+        [org],
       );
       await t.unsafe(
         "select set_config('fx.org', $1, true), set_config('fx.owner', $2, true), " +

@@ -958,6 +958,8 @@ begin
     case when p_on then 'n.version = 1' else 'n.version = 2' end, case when p_on then 'n.version = 2' else 'n.version = 1' end);
 end
 $f$;
+-- This file reads both notices, so its first tests pin version 1, as every test made before M3b does.
+select pg_temp.pin2(false);
 -- wcons(key) and wreq(key): the withdrawal's two INSERTs. notice(key, language): the changes to csql() for that language.
 create function pg_temp.wcons(p_key text, p_over jsonb default '{}') returns text language sql as $f$
   select pg_temp.ins('public.consents', jsonb_build_object('org_id', i.org_id, 'invitation_id', i.id, 'event', 'withdrawn') || p_over)
@@ -1189,14 +1191,14 @@ create function pg_temp.sendable(p_key text) returns text language plpgsql as $f
 declare v text;
 begin
   perform pg_temp.w('trace_messaging_worker', pg_temp.id('A'));
-  select count(*)::text into v from private.message_send_context(pg_temp.id('A'), pg_temp.id(p_key || '_msg'), pg_temp.id(p_key || '_claim'));
+  select string_agg(x.invitation_status::text, ' ') into v from private.message_send_context(pg_temp.id('A'), pg_temp.id(p_key || '_msg'), pg_temp.id(p_key || '_claim')) as x;
   perform pg_temp.op();
-  return v;
+  return coalesce(v, 'none');
 end
 $f$;
-select is(pg_temp.sendable('w5'), '1', 'fixture: a queued message of w5 can be sent');
+select is(pg_temp.sendable('w5'), 'submitted', 'fixture: the sender sees the state of w5''s invitation');
 select is(pg_temp.mw('w5', pg_temp.wreq('w5')) || ' ' || pg_temp.planned('w5') || ' ' || pg_temp.opv(format('select string_agg(distinct actor_kind::text, '' '') from public.audit_log where action = ''message.cancelled'' and details ->> ''invitation_id'' = %L', pg_temp.id('w5'))), 'OK 1 0 system', 'W0-24: after the end, through the mirror too: they are cancelled, and audited');
-select is(pg_temp.sendable('w5') || ' ' || (select status from public.outbound_messages where id = pg_temp.id('w5_msg')) || ' ' || (select status::text from public.invitations where id = pg_temp.id('w5')), '0 queued submitted', 'W1-11: the message that was already queued is not sent, though the invitation still says submitted');
+select is(pg_temp.sendable('w5') || ' ' || (select status from public.outbound_messages where id = pg_temp.id('w5_msg')) || ' ' || (select status::text from public.invitations where id = pg_temp.id('w5')), 'withdrawn queued submitted', 'W1-11: for a message that was already queued the sender is told withdrawn, though the invitation still says submitted');
 
 -- ===== A lobby withdrawal of a test that was over (F3) =====
 -- An outage: neither the start nor the session had reached Postgres when the candidate withdrew on the status page, so the

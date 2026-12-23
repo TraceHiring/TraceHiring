@@ -25,6 +25,7 @@ import {
   SettingKey,
 } from './contracts-m1.js';
 import { InvitationStatus } from './contracts-m2.js';
+import { ORG_EMAIL } from './contracts-m3b.js';
 import { keysMatching, schemaNodes } from './contracts-schema-walk.js';
 
 const ID = '00000000-0000-4000-8000-000000000001';
@@ -56,6 +57,17 @@ describe('CreateOrgArgs', () => {
     ['unknown key', { extra: 1 }],
   ])('rejects %s', (_label, patch) => {
     expect(CreateOrgArgs.safeParse({ ...ok, ...patch }).success).toBe(false);
+  });
+  it('takes a grievance contact exactly as the notice settings do (M3b B-31)', () => {
+    const { grievanceContact } = CreateOrgArgs.shape;
+    const checks = grievanceContact.unwrap().def.checks ?? [];
+    const patterns = checks.flatMap(({ _zod: { def } }) =>
+      'pattern' in def ? [(def.pattern as RegExp).source] : [],
+    );
+    expect(patterns).toEqual([ORG_EMAIL.source]);
+    const contact = 'grievance@example.test';
+    expect(CreateOrgArgs.safeParse({ ...ok, grievanceContact: contact }).success).toBe(true);
+    expect(CreateOrgArgs.safeParse({ ...ok, grievanceContact: 'a@b' }).success).toBe(false);
   });
   it('accepts a 63-character slug and the trace kinds', () => {
     expect(CreateOrgArgs.safeParse({ ...ok, slug: 'a'.repeat(63) }).success).toBe(true);
