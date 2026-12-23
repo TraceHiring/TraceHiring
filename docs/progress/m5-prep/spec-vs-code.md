@@ -1,7 +1,7 @@
 # M5: the approved spec against the real M3b code
 
 **Pinned:** spec `m5/spec` @ `8f0ed7b`; code `trace/m3b/integration` @ `94e1f6e4`; bridge: `docs/progress/m4-prep/bridge.md` on `m4/prep` (that file wins over any text here). `rt` = `supabase/migrations/20261222110000_m3b_runtime.sql`, `cand` = `…20261222120000_m3b_candidate.sql`, `d1r` = `…20261014151833_d1_results.sql`, `jobs` = `workers/jobs/src`.
-This closes DC-M5-5 for everything that exists at the pin. **⚑ = the ruling changes or completes a spec sentence; it waits for the supervisor.** `recheck` = M3b Wave 2 or 3 can still change it.
+This closes DC-M5-5 for everything that exists at the pin. **All rulings that change or complete a spec sentence are ruled by the supervisor, 2026-12-23; the sentences they replace: `spec-sentences.md`.** `recheck` = M3b Wave 2 or 3 can still change it.
 
 ## 1. Differences that need a ruling
 | # | Spec | Code | Proposed ruling |
