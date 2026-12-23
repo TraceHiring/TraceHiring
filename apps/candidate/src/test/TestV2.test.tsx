@@ -606,12 +606,12 @@ describe('AT-M1-32 candidate app v2', { timeout: 20_000 }, () => {
     await waitFor(() => itemCalls(fake, 2).length === 2, 'retry');
     expect(afterSeqs[0]).toBe(0);
     const [first, second] = itemCalls(fake, 2);
-    // The stream's first heartbeat (W2-13), the untrusted-input signal the synthetic typing raised and the edit: seq 3
-    // was the highest enqueued.
-    expect(first?.[2]).toBe(3);
+    // The stream's first heartbeat (W2-13), `help.close` of a page that attaches (M3b B-25), the untrusted-input signal the
+    // synthetic typing raised and the edit: seq 4 was the highest enqueued.
+    expect(first?.[2]).toBe(4);
     // R5-68 f: the retry after the flush sends the acknowledged seq (>= the first afterSeq), not new heartbeats.
     expect(second?.[2]).toBe(ackedAt.at(-1));
-    expect(second?.[2]).toBeGreaterThanOrEqual(3);
+    expect(second?.[2]).toBeGreaterThanOrEqual(4);
     // The edit went out between the refused GET and the retry.
     const textOrder = fake.events.mock.invocationCallOrder[0] ?? Infinity;
     const getOrders = fake.item.mock.invocationCallOrder.slice(-2);

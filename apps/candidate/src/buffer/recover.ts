@@ -16,7 +16,7 @@ import { isOffline, sessionOver, type ApiFailure, type SessionOver } from '../ap
 import { offsetOf } from '../flow';
 import { log } from '../log';
 import { retryAfterMs } from './retry-after';
-import { isEdit } from './seal';
+import { isEdit, placeOfEdit } from './seal';
 import type { Attached, Recover, Recovered, SessionBuffer, StreamTail } from './types';
 
 const CARRY = {
@@ -75,11 +75,11 @@ const merge = (stored: readonly StreamTail[], memory: readonly StreamTail[]): St
  * its text goes first and the edge refuses the older edits of that item (W2-15).
  */
 const inCarryOrder = (tails: readonly StreamTail[]): readonly StreamTail[] => {
-  const taken = new Set<number>();
+  const taken = new Set<string>();
   for (const { events } of tails) {
-    const items = new Set(events.filter(isEdit).map((e) => e.item));
-    if ([...items].some((item) => taken.has(item))) return [...tails].reverse();
-    for (const item of items) taken.add(item);
+    const places = new Set(events.filter(isEdit).map(placeOfEdit));
+    if ([...places].some((place) => taken.has(place))) return [...tails].reverse();
+    for (const place of places) taken.add(place);
   }
   return tails;
 };
@@ -160,7 +160,8 @@ export const recover: Recover = async (deps) => {
   const replace = (tail: StreamTail, bad: ClientEventV3) => {
     let count = 0;
     tail.events = tail.events.map((e) => {
-      const builtOn = isEdit(bad) && isEdit(e) && e.item === bad.item && e.seq > bad.seq;
+      const builtOn =
+        isEdit(bad) && isEdit(e) && placeOfEdit(e) === placeOfEdit(bad) && e.seq > bad.seq;
       if (e.seq !== bad.seq && !builtOn) return e;
       if (isEdit(e)) count += 1;
       return { seq: e.seq, t: e.t, kind: 'heartbeat' };
