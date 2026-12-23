@@ -106,7 +106,7 @@ and fixes, **D** database, **R** release and production, **U** devices and acces
 | R-67 | **Production can send mail at all: today the code refuses every provider there. It stood in no list** | factory test, one real mail | SES approval | R | Gate | M2-36 |
 | R-68 | The switch "real candidates" is on and refuses stand-ins; no test pinned to notice version 1, and no voice test from before M5 | audit row, refused run, query with zero rows | founder's yes | R, F | Gate, last step | DG-M5-14 C-47 C-40 |
 | R-69 | A running test survives a release, and a rollback works after a migration | `m8-release.md` | none | R | Gate | supervisor, 2026-12-23; `rows-c.md` C-52 |
-| R-70 | Counsel has read notice, reasons, one-year rule, legal hold, residency sentence, contract with customers, line about client packs | written answers | counsel | P, F | Gate | A-M0a-23 C-49 C-102 DG-M6-08 DG-M7-11 DG-M7-12 DG-M7-14 DG-M7-19 DG-X-10 |
+| R-70 | Counsel has read notice, reasons, one-year rule, legal hold, sentence on places, contract with customers, line about client packs | written answers | counsel | P, F | Gate | A-M0a-23 C-49 C-102 DG-M6-08 DG-M7-11 DG-M7-12 DG-M7-14 DG-M7-19 DG-X-10 |
 | R-71 | Every Hindi sentence is right | no text left `pending` | native reader | P | Gate | C-48 DG-X-09 M2-41 |
 | R-72 | The bank holds reviewed questions for both roles, 40 % of the number questions vary, voice questions exist | counts from the bank | writers, reviewers | P | Choice F-M8-8 (the number) | M1-02 M1-05 C-71 |
 | R-73 | 5 recruiters publish from a template in a median of 5 min; the product has typing norms that fit | timed session | 5 outsiders | P, U | Gate | M1-01 DG-M5-19 |
@@ -119,6 +119,14 @@ and fixes, **D** database, **R** release and production, **U** devices and acces
 | R-80 | Each task of a person has an owner and a date; one partner has signed | `m8-people.md` | founder | F | Gate | A-D1-38 |
 | R-81 | Things to watch in the first drives: replies within 5 working days, answers with a wide spread of grades, how often accommodations are declared, retuning every two weeks, a human check for people without a camera | one page "first drives" in `drive-day.md` with a name for each | partner | O, F | Gate (page) | DG-M4-20 DG-M4-21 DG-M4-22 DG-M5-20 DG-M6-12 |
 | R-82 | The EU AI Act file is started | skeleton in `docs/legal/` | none | O | Record | DG-X-11 |
+
+**Found while this spec was written; no earlier document names them:**
+| Id | What must be proved | How, and the evidence | Owner | Class |
+| --- | --- | --- | --- | --- |
+| R-83 | Logs are kept as long as the law asks (CERT-In: 180 days, in force now; DPDP: one year from May 2027), and the 6-hour report is in the runbook | `m8-operations.md` §3 and §4; counsel, `m8-people.md` §2 | O, P | Gate |
+| R-84 | The sentence on where data are is true: answers of a running test lie mostly in Singapore | DC-M8-3; notice and contract | P, F | Choice F-M8-3 |
+| R-85 | An open page survives a release although its later files are gone | `m8-release.md` V-9 | R | Gate |
+| R-86 | After a restore, withdrawals of the lost minutes are in force before staff can sign in, and no mail goes out twice | `m8-operations.md` §2.3 step 7 | O, D | Gate |
 
 **Answers only the founder can give, already in the queue** (Record; a default is built): A-AUD-04 A-AUD-25 A-D1-37 C-26 C-27 C-28 C-29 C-36 C-88 C-98 DG-M4-23
 DG-M5-18 DG-M6-14 M1-31 M1-40 M1-41 M2-13 M2-16 M2-44. Two touch rule 9 (A-D1-37 with C-36, M2-44) and must be answered **before** the gate.
