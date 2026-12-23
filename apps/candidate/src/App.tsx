@@ -715,8 +715,13 @@ function Flow({
   const showDialog = useCallback((dialog: boolean) => setShown((s) => ({ ...s, dialog })), []);
   /** The status page's own way to withdraw, once its login allows it; the portal token is inside (M2 R5-19). */
   const [viaStatus, setViaStatus] = useState<{ step: Step; send: SendWithdrawal } | null>(null);
+  /** A withdrawal was asked for and never confirmed. The page says so until it knows better, also when the dialog is gone. */
+  const [unsure, setUnsure] = useState(false);
   const onWithdrawal = useCallback(
-    (send: SendWithdrawal | null) => setViaStatus(send === null ? null : { step, send }),
+    (send: SendWithdrawal | null) => {
+      setViaStatus(send === null ? null : { step, send });
+      if (send !== null) setUnsure(false); // the status page has read that none is recorded, and offers it
+    },
     [step],
   );
   const path = state.practice ? null : withdrawalPath(state);
@@ -736,6 +741,11 @@ function Flow({
     if (path !== 'status') return null;
     return toWithdrawByCode === null ? { from: 'link' } : { from: 'here', open: toWithdrawByCode };
   })();
+  const dialogOpen = shown.dialog && shown.place === place && sendWithdrawal !== null;
+  const dialogNow = useRef(dialogOpen);
+  useEffect(() => {
+    dialogNow.current = dialogOpen;
+  }, [dialogOpen]);
   /** One request, from the dialog only (B-27). */
   const withdraw = async (send: SendWithdrawal): Promise<WithdrawOutcome> => {
     const res = await send();
@@ -746,6 +756,8 @@ function Flow({
       return outcome;
     }
     if (outcome.kind === 'done') toWithdrawn(res.ok && res.value.pending);
+    // Nobody hears any other answer when the dialog has gone meanwhile.
+    else if (outcome.kind === 'unconfirmed' || !dialogNow.current) setUnsure(true);
     return outcome;
   };
 
@@ -970,6 +982,9 @@ function Flow({
         ) : null
       }
     >
+      {unsure && !dialogOpen && !['practice', 'status', 'withdrawn'].includes(where) ? (
+        <UnconfirmedWithdrawal onCheck={entry?.from === 'here' ? entry.open : null} />
+      ) : null}
       {state.practice ? (
         <Suspense fallback={<Loading />}>
           <Practice
@@ -980,7 +995,7 @@ function Flow({
       ) : (
         body
       )}
-      {shown.dialog && shown.place === place && sendWithdrawal !== null ? (
+      {dialogOpen ? (
         <Suspense fallback={null}>
           <WithdrawDialog
             send={() => withdraw(sendWithdrawal)}
@@ -990,6 +1005,26 @@ function Flow({
         </Suspense>
       ) : null}
     </Shell>
+  );
+}
+
+/** Said at once, and it stays (D6-SEC-1). Nothing is sent from here: the button leads to the dialog or the status page. */
+function UnconfirmedWithdrawal({ onCheck }: { onCheck: (() => void) | null }) {
+  const t = useCopy(commonCopy);
+  return (
+    <div role="alert" className={ui.error}>
+      <p className={ui.errorBody}>
+        {t('common.unconfirmed')}
+        {onCheck === null ? ` ${t('common.unconfirmed.byLink')}` : null}
+      </p>
+      {onCheck === null ? null : (
+        <div className={ui.actions}>
+          <button type="button" className={ui.secondary} onClick={onCheck}>
+            {t('common.unconfirmed.check')}
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 
