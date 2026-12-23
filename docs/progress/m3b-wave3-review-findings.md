@@ -93,3 +93,27 @@ or the device check leave the device. "Fix round" is the branch `m3b/d7-fix`.
 | Lead ask 2 | After a hold the uploader does not hear of a start that recovery delivered | At the merge, with tests through the app: a piece that still arrives, one that is refused and goes |
 
 Ruled by the lead: whoever may record again although the first recording may be kept is told that the new one counts when it arrives in full (W1-19, M5-12).
+
+## Confirming re-review of the merged Wave 3 (`7a0ce9a1`)
+Two fresh Opus reviewers, 2026-12-23: both PASS WITH FINDINGS, nothing Blocking or High. Every old finding is addressed; the fixes of all High and Medium
+ones were undone and a test failed each time. The 549 texts that a script replaced when the old text file went are the same English. The guard for the
+recorder fails for a recorder in another file, in practice and in the first load. The last fix round is `m3b/w3-fix`.
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| RE6-1 | **Medium.** The line "We could not confirm your withdrawal" came back although the status page had said that it is recorded | Fixed: every reading of the facts ends the line |
+| RE6-2 | **Medium**, rare. The waiting screen promised the maximum of the login when the employer had lowered it before the declaration | Fixed: the answer to the declaration carries the request's own maximum |
+| RE6-3 | Low. "Ask the employer" could start the test when the answer was a yes at once | Fixed: a test starts only by a press that says so |
+| RE6-4, 5, 6 | Low. The status page after an unconfirmed try; a lost focus; a test with the wrong status code | Fixed |
+| RE7-1, 2 | Low. In the test screen's own recovery one piece of a refused recording could leave; a refusal named only by a closed stream was not told | Fixed |
+| RE7-3, 4 | Low. The build guard counted by chunk; an early dynamic import passed | Fixed: exact counts, exact importers, no computed globals |
+| Question of the reviewer | After a new login right after the end, pieces whose start was never acknowledged stayed on the device | Fixed: the settle grant carries the edge's list |
+| W3-LOW-1 | Low, accepted. That list, like the one at the receipt, names a place, not whose recording it is: with two devices, one of them offline, pieces of the same candidate for the same question may be offered; the edge refuses them by hash once a manifest is there | Open: M3b FIX, by naming the start's stream in the list |
+| E2E | The first run in a real browser: 42 of 43. The power cut test did not know the second sealed store of the device | The test names both stores and wants the one for spoken answers empty; green on `7f79f7fd` |
+
+Short check of that last round by the same two reviewers on `8c572167`: everything fixed, each undone once with a failing test; the recordings half without a
+new finding. The lobby half named one that is older than the round:
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| RE6-7 | **Medium**, rare. Without a camera "Start now with 25 % extra time" started the test with less when the employer had lowered the maximum after the login | Fixed by the lead: a test starts by that press only when the answer grants what the button named; else the rules say what holds, with "Start test". Seen red first |
+
+**Wave 3 is closed** with no open Blocking, High or Medium finding; W3-LOW-1 is open with its owner.
