@@ -108,7 +108,12 @@ practice opens the microphone; the camera opens without the tick; a withdrawal l
 before the code is checked; the sound check leaves the device; sound inside a JSON body; the photo leaves before it is used.
 The others are the lead's patches. The start of a workflow needs an approval that nobody could give at night.
 
-<!-- UNIT-MUTATIONS -->
+**The same rules against the 2,147 unit tests of the candidate app, run here:** 11 patches (the eight new ones, and the lead's for a
+closed tab that withdraws, "Cancel" that withdraws, and the focus after the dialog): **11 of 11 caught**, by 1 to 167 tests. So consent,
+rule 8 and the withdrawal are guarded in every `pnpm verify`; REV-9 is about the browser tests as a second line. Two limits: the
+two uploads that were added are noticed only because `fetch` may stand in `api.ts` alone, so a leak written inside `api.ts` would be
+the browser test's to find; and most of the 167 failures of "a device list before the code" are probably crashes in a page without
+devices, not the rule itself. Focus style and contrast are caught by no unit test (the reviewer's run).
 
 ## Were tests or guards made weaker?
 No. Every test case of the base whose name is gone was looked up: it moved, was renamed by a ruling, or belongs to the
@@ -124,7 +129,9 @@ replacement; fixture dates moved from 2026 to 2030.
 The target of the skill, 90 % of the lines, is met: session authority 99 % of the statements, scoring 99 %, measured at
 `fd0550fa`. Every one of the 256 policies was opened and closed, and every trigger dropped once.
 
-<!-- COVERAGE -->
+Measured again here on the reviewed code `765288dc`, because the note's numbers are older than the merge: edge 3,101 of 3,131
+statements, api 943 of 947, band engine 332 of 333, item delivery 150 of 150, every test green. The merge opened no new hole. The jobs
+target was not repeated: it needs its scratch database.
 
 What is open is missing proof and not a known hole: no role holds DELETE on the six tables of the open trigger events; six of the
 eight rights without a case are plain columns of `drives` behind RLS, one is used by its job, and one (INSERT of `consents.id` for
