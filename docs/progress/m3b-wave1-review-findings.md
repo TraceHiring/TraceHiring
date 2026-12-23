@@ -51,6 +51,34 @@ Tried on the scratch server; full pgTAP green there. Not reviewed yet: it goes t
 | RE-DB-4 | The database's rule for stacked marks lists five blocks, the renderer knows all marks: 75 of 20,000 random strings pass one and not the other | Accepted: no natural name is among them, the api uses the renderer's rule, and the renderer refuses such a notice |
 | RE-DB-5 | No committed test held the grant's lock against a real second connection | Fixed: two race pairs, with the api's own statement |
 
+## Fresh spec re-review of the merged Wave 1 (`94e1f6e4`): PASS WITH FINDINGS (3 Medium, 7 Low), all OPEN for the next lead
+No violation of rules 1 to 9. Every ruling W1-1 to W1-18 is built with a test that names it, but for the open parts below (W1-8 is Wave 3's, W1-10 is M4's). `SVD` = `workers/edge/src/session-voice-desk.ts`, `SC` = `workers/edge/src/session-core.ts`.
+| Ref | Finding | Suggested fix | Outcome |
+| --- | --- | --- | --- |
+| RE-SPEC-1 | **Medium, proved.** Reading a question replaces a complete answer (SVD:257; B-17, §4.4, W1-13): a recording that was interrupted and then arrived in full is `complete`; after a reload `GET /v1/session/items/<pos>` serves attempt 2, which nobody asked for. No ruling says which attempt counts | Serve the retake only on an explicit request; else a Wave 3 note for D7 ("while `retakeOffered`, no GET before the candidate chooses"). Plus a ruling on which attempt counts for M5 | Open |
+| RE-SPEC-2 | **Medium, proved.** Taking the retake cuts the first answer (SVD:265, 339): pieces of attempt 1 that an acknowledged manifest names answer 409 once attempt 2 is served. B-17 and W1-17 keep them, §7.3 refuses them | Keep taking those pieces, or rule that they are lost; correct the losing text | Open |
+| RE-SPEC-3 | **Medium, reasoned.** The recruiter's part of W1-1 (F-M3b-13, "not ready") has no owner: `apps/recruiter/src/review/ResultsPage.tsx:25` says "Scoring..." until M5 for every voice test | Add to D5: an api state or flag "voice, not scored yet" | Open |
+| RE-SPEC-4 | Low, proved. `interrupted` ignores whether the outage overlapped the recording (SVD:156; B-17 d) | Also require the last contact before `startedAt + allowedMs` plus the slack | Open |
+| RE-SPEC-5 | Low, proved. W1-17 is not applied when the session suspends (SVD:162, SC:2826): a passed question still takes pieces in the tail window and gets the label `interrupted` | Close the passed attempt when the next question is served | Open |
+| RE-SPEC-6 | Low, reasoned. The D5 note in the Wave 2 pre-flight is wrong: a withdrawal in the lobby or during the test has no `reports` row, so a list built from report rows misses them (B-27) | Read `withdrawal_requests` by invitation; correct the note | Open |
+| RE-SPEC-7 | Low, proved. A policy edit while the candidate reads the notice answers 400 `bad_request`, one inside the transaction 409 `conflict` (`candidate-gateway/steps.ts` 402, 423) | `conflict` when id and language are right and only the hash differs | Open |
+| RE-SPEC-8 | Low, proved. A withdrawal that api refused for good still answers `withdrawn, pending: true` (`lobby-core.ts` 183) | An answer of its own, or a line in the M8 runbook next to the alert | Open |
+| RE-SPEC-9 | Low, reasoned. AT-M3b-38: nothing renders the notice again from `org_policy_versions` after an edit and compares the stored hash | A test | Open |
+| RE-SPEC-10 | Low, reasoned. AT-M3b-30: "voice pool ≥ 10×" is the database's rule for scheduled drives only | Correct the spec line, or a pgTAP case for voice | Open |
+
+**Spec lines to correct** (`specs/m3b-candidate-experience.md`, line numbers of `94e1f6e4`):
+- 85 (B-10): "at invitation expiry" becomes "when the invitation reaches a terminal status (a link past its time keeps them)".
+- 92 (B-17): add that `no_audio` is also found after the manifest (W1-14) and that `interrupted` keeps label and retake when all audio arrives (W1-13).
+- 94 (B-19): "one open attempt per session" becomes "per page (W1-15)", also in 288 and 294, and in 587 "on the same page"; `(D + 60 s)` becomes "the earlier of section and test deadline + 60 s (W1-16)".
+- 95 (B-20): add that an attempt without a manifest closes when the next question is served or its section closes (W1-17).
+- 293: `suspend` and `tail` also carry `photo` (W1-9).
+- 304 (§3.6 lobby) and the withdraw row of §7.1: the InviteOtpDO stores the request, then `withdrawBeforeStart()`, then the gateway; the alarm repeats what is missing (W1-18).
+- 440 (§8): the states `served` and `skipped`; `complete` may keep the label `interrupted`.
+- 114 (B-39): window count and help time as context: M4 (W1-10). 90 (B-15) and 586: "≥ 10×" is for scheduled drives; publishing asks for more distinct questions than the draw.
+- 565 (AT-M3b-09): the 18,060 s wait is tested in `candidate-key-new.test.mjs`. AT-M3b-20: name the suspended session in the E2E text.
+
+Not checked by this reviewer: any SQL or database test, E2E, the container duration reader, bank and import code, Hindi wording; it made no mutation runs.
+
 ## Incident: db-tests on the shared stack
 Five db-test runs of stream D3 went to `supabase_db_trace` because the address did not persist between two shell calls and the harness had a default. Checked by the lead on 2026-12-23: no test org, user or login role left, every guard trigger active. The harness has no default any more: only `scripts/test-rls.mjs` may use the shared stack.
 
