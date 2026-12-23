@@ -331,10 +331,14 @@ const duringAnUpload = async (context: BrowserContext): Promise<void> => {
 
   await second.button('Next question').click();
   await expect(second.question(2, spoken.items)).toBeVisible();
-  const letGo = await holdPieces(second.page, 2, 1);
+  // The first piece arrives and the rest does not: something is there that has to go.
+  const rest = /\/v1\/session\/voice\/2\/1\/[1-9]\d*$/;
+  await second.page.route(rest, (route) => route.abort('connectionfailed'));
   await record(second);
   await second.submit();
   await expect(second.page.getByText(VOICE_COPY.uploadSending, { exact: true })).toBeVisible();
+  const parts = `voice-parts/${spoken.ctx.orgId}/${sessionId}/`;
+  await expect.poll(async () => (await storedKeys(parts)).length, { timeout: 30_000 }).toBe(1);
   await openStatus(spoken, second, invitation, secondCodeAt);
   await openDialog(second);
   await confirmWithdrawal(second);
@@ -344,13 +348,13 @@ const duringAnUpload = async (context: BrowserContext): Promise<void> => {
     invitation.invitationId,
     withdrawnAt('after_end', 'submitted', 'submitted'),
   );
-  // E20: nothing more is taken, and nothing of the second answer is kept.
-  await letGo();
+  // E20: what had arrived is deleted, nothing more is sent or taken, and the first answer is the only recording.
+  await expect.poll(() => storedKeys(parts), { timeout: 30_000 }).toEqual([]);
+  await second.page.unroute(rest);
   await sleep(5_000);
-  expect(takenPieces(watch, 2)).toEqual([]);
-  const place = `${spoken.ctx.orgId}/${sessionId}`;
-  expect(await storedKeys(`voice-parts/${place}/`)).toEqual([]);
-  expect(await storedKeys(`media/${place}/voice/`)).toHaveLength(1);
+  expect(takenPieces(watch, 2).map((p) => p.chunk)).toEqual([0]);
+  expect(await storedKeys(parts)).toEqual([]);
+  expect(await storedKeys(`media/${spoken.ctx.orgId}/${sessionId}/voice/`)).toHaveLength(1);
 };
 
 test('no closed tab, crash, reload or outage withdraws anybody, and the dialog does, before, in and after the test (AT-M3b-04)', async ({
