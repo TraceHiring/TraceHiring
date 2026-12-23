@@ -43,6 +43,7 @@ import { isEdit } from '../buffer/seal';
 import type { SessionBuffer, StreamTail } from '../buffer/types';
 import { isOffline, type ApiFailure, type CandidateApi, type SessionOver } from '../api';
 import { retryAfterMs } from '../buffer/retry-after';
+import { clockGap, pageNow } from '../page-clock';
 import { isStorableText } from '../text';
 import { testCopy } from './copy';
 import { applySplice, spliceOf } from './splice';
@@ -113,8 +114,10 @@ export interface AckInfo {
   ackSeq: number;
   serverNowMs: number;
   deadlineAtMs: number;
-  /** `serverNow − midpoint(send, receive)`: add to Date.now() to read the server clock. */
+  /** `serverNow − midpoint(send, receive)`: add to `pageNow()` to read the server clock. */
   offsetMs: number;
+  /** `clockGap()` when this batch was sent. */
+  gapMs: number;
   state: SessionState;
   /** M3a §5: what the edge gave back so far. */
   connectivity: { creditedSeconds: number; creditedResumes: number };
@@ -172,7 +175,7 @@ export interface OutboxDeps {
   buffer: Pick<SessionBuffer, 'sync'>;
   /** Monotonic ms (performance.now): event `t` values and the outbox's own timing. */
   monoNow?: () => number;
-  /** Wall-clock ms (Date.now): only for the server-clock midpoint. */
+  /** The page's clock (`pageNow`): only for the server-clock midpoint. */
   wallNow?: () => number;
   on: OutboxEvents;
 }
@@ -248,7 +251,7 @@ const ENDS: Partial<Record<ApiFailure['code'], EndReason>> = {
 
 export const createOutbox = (deps: OutboxDeps): Outbox => {
   const mono = deps.monoNow ?? (() => performance.now());
-  const wall = deps.wallNow ?? (() => Date.now());
+  const wall = deps.wallNow ?? pageNow;
   const { on } = deps;
   const opened = deps.originMono ?? mono();
   const envelope = bytesOf({ streamId: deps.streamId, events: [] });
@@ -556,13 +559,14 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
     }
     lastSentAt = mono();
     const sentAt = wall();
+    const gapMs = clockGap();
     const res = await deps.api.events(deps.sessionToken, {
       streamId: deps.streamId,
       events: batch.map((e) => e.event),
     });
     inFlight = false;
     try {
-      if (!stopped) settle(res, batch, sentAt);
+      if (!stopped) settle(res, batch, sentAt, gapMs);
     } finally {
       wakeIdle();
     }
@@ -593,6 +597,7 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
     res: Awaited<ReturnType<OutboxDeps['api']['events']>>,
     batch: Entry[],
     sentAt: number,
+    gapMs: number,
   ): void => {
     if (!fits(res)) return goOffline();
     unclear = false;
@@ -611,6 +616,7 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
         serverNowMs,
         deadlineAtMs: Date.parse(res.value.deadlineAt),
         offsetMs: Math.round(serverNowMs - (sentAt + receivedAt) / 2),
+        gapMs,
         state: res.value.state,
         connectivity: res.value.connectivity,
         ackedMono,

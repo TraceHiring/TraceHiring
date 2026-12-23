@@ -1,6 +1,6 @@
 // The candidate app (specs/d1-demo-slice.md §4.1, §4.7): a useReducer step machine from the link to the receipt.
-// No router, no camera before consent (the photo step and its camera module are a lazy chunk loaded only after the
-// consent call succeeded), no third-party telemetry and no error reporting (rule 8, build-notes Q17). A stored
+// No router, no camera before consent (the photo step and its camera module are a chunk of their own, loaded only after the
+// consent call succeeded; so are the test and its recorder), no third-party telemetry and no error reporting (rule 8, build-notes Q17). A stored
 // session token is attached once on load (a reload restores answers and the timer, AT-D36); the guard keeps a React
 // StrictMode double effect from attaching twice (two attaches would supersede each other).
 // M2 (specs/m2-scheduling-invites.md §6.5, §6.6): a drive invitation's schedule screens, "Can’t make this time?"
@@ -13,6 +13,8 @@
 // M3b (specs/m3b-candidate-experience.md §3.1): the device check, the rules with the declaration, a waiting extra-time request,
 // the photo, then the test. The app sends the start and routes every answer; a step only says what the candidate chose. A
 // withdrawal ends everything here at once (`toWithdrawn`).
+// What a test can need between Start and the receipt is on the device before the start is sent (parts.ts): a line that goes away, or a
+// release that takes the old files away, never takes a running test with it. A part that fails says so in its own place (PartOf.tsx).
 import type {
   AccommodationsReq,
   DeviceCheckSummary,
@@ -22,8 +24,6 @@ import type {
   WithdrawRes,
 } from '@trace/shared/contracts/candidate';
 import {
-  lazy,
-  Suspense,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -35,7 +35,7 @@ import {
 } from 'react';
 import { createApi, isOffline, isV3, sessionOver, type ApiFailure, type ApiResult } from './api';
 import { attachTimed, RECOVER_AGAIN_MS } from './attach';
-import { EMPTY_BOOT, linkHashOf, takeLink, type Boot } from './boot';
+import { EMPTY_BOOT, linkHashOf, loadAnewWith, takeLink, type Boot } from './boot';
 import { heldEdits } from './buffer/recover';
 import type { Attached } from './buffer/types';
 import {
@@ -62,6 +62,9 @@ import { commonCopy } from './i18n/common';
 import { useCopy } from './i18n/language';
 import { LanguageProvider } from './i18n/LanguageProvider';
 import { Shell } from './Shell';
+import { pageNow } from './page-clock';
+import { PartOf } from './PartOf';
+import { keepLoading, loadAll, partsOfATest } from './parts';
 import { SESSION_DEPS, type SessionDeps } from './session-deps';
 import {
   addLost,
@@ -90,7 +93,7 @@ import { SubmittedStep } from './steps/SubmittedStep';
 import { SuspendedStep } from './steps/SuspendedStep';
 import { WithdrawnStep } from './steps/WithdrawnStep';
 import type { WithdrawEntry } from './help/HelpPanel';
-import type { TestEnd } from './test/Test';
+import type { KeptStream, TestEnd } from './test/Test';
 import type { VoiceUpload } from './voice/types';
 import { withdrawOutcome, type WithdrawOutcome } from './withdraw';
 import { ui } from './ui';
@@ -100,13 +103,8 @@ const RATE_LIMIT_WAIT_SECONDS = 10;
 /** The longest wait honoured, so a proxy's large Retry-After cannot keep "Try again" disabled for long. */
 const RATE_LIMIT_MAX_WAIT_SECONDS = 60;
 
-const DeviceCheck = lazy(() => import('./device-check/DeviceCheck'));
-const HelpPanel = lazy(() => import('./help/HelpPanel'));
-const PhotoStep = lazy(() => import('./photo/PhotoStep'));
-const Practice = lazy(() => import('./practice/Practice'));
-const StatusPage = lazy(() => import('./status/StatusPage'));
-const Test = lazy(() => import('./test/Test'));
-const WithdrawDialog = lazy(() => import('./help/WithdrawDialog'));
+/** Every step from the consent to the end of the test: what the test needs is loaded, and until it is, loaded again. */
+const LOADS_THE_TEST: readonly StepName[] = ['deviceCheck', 'rules', 'extraTime', 'photo', 'test'];
 
 /** When a start was sent and answered, for the server-clock offset and the stream's first contact (W2-11). */
 interface StartTimes {
@@ -198,6 +196,8 @@ export function App({ boot = EMPTY_BOOT, deps = SESSION_DEPS }: AppProps) {
     }
     if (linkToken === null) return;
     damaged.current = false;
+    // Our words sent the candidate here: the link has to do more than change the fragment (SPEC-A-2).
+    if (Object.values(deps.parts).some((part) => part.isHurt()) && loadAnewWith(linkToken)) return;
     // The same link changes nothing, except where the screen asks for it.
     if (linkToken === flow.boot.linkToken && !needsLink.current) return;
     taken.current += 1;
@@ -280,13 +280,35 @@ function Flow({
   /** The hash of this flow's link, computed once. */
   const linkHash = useRef<Promise<string | undefined> | null>(null);
   const voices = useMemo(
-    () => (api === null ? null : createSessionVoices(deps.openVoice, api)),
+    () =>
+      api === null
+        ? null
+        : createSessionVoices(deps.openVoice, api, (mayRun) =>
+            keepLoading([deps.parts['session-voice']], mayRun),
+          ),
     [api, deps],
   );
   const { step, lobbyToken, schedule, lobby, device } = state;
+  const { parts } = deps;
+  /** What this test can need. Whether it has spoken answers the login says, and after a reload the session; unknown: it may. */
+  const voice = lobby?.uses.voice ?? (step.name === 'test' ? isV3(step.view) : true);
+  const needed = useMemo(() => partsOfATest(parts, voice), [parts, voice]);
+  // Never before the consent (B-22): the recorder comes with the test. Only the code: nothing opens a device by it.
+  const loads = consent !== null && LOADS_THE_TEST.includes(step.name);
+  useEffect(() => {
+    if (!loads) return;
+    let here = true;
+    void keepLoading(needed, () => here);
+    return () => {
+      here = false;
+    };
+  }, [loads, needed]);
 
   /** The last session this flow knew: its stores go when the candidate withdraws, also when they are not open any more. */
   const sessionId = useRef<string | null>(null);
+
+  /** The last stream of the test screen: its words that the edge does not have yet, also after an error took the screen away. */
+  const lastStream = useRef<{ sessionToken: string; stream: KeptStream } | null>(null);
 
   /** The session takes nothing more: no camera and no microphone, open or still asked for (B-20, B-22). */
   const mediaEnds = useCallback(() => {
@@ -312,18 +334,21 @@ function Flow({
   /** Nobody takes or can open what this device still holds of the recordings of a session. */
   const dropVoice = useCallback(
     async (id: string) => {
-      try {
+      const drop = async () => {
         await deps.deleteVoice(id);
-      } catch {
-        // Its code could not be loaded: the purge takes them (buffer/stale.ts).
-      }
+        return true;
+      };
+      const dropped = await drop().catch(() => false);
+      // Its code may come late. A page that is closed before that leaves them to the purge (buffer/stale.ts).
+      if (dropped || !(await keepLoading([deps.parts.purge], () => alive.current))) return;
+      await drop().catch(() => false);
     },
     [deps],
   );
   /** What this device holds of the withdrawn session goes, and nothing of anybody else's. An unknown one: the purge. */
   const wipeWithdrawn = useCallback(async () => {
     const id = sessionId.current;
-    await Promise.all([voices?.wipe(), id === null ? null : buffers?.wipeSession(id)]);
+    await Promise.all([voices?.wipe(id), id === null ? null : buffers?.wipeSession(id)]);
     if (id !== null) await dropVoice(id);
   }, [buffers, dropVoice, voices]);
   /**
@@ -335,6 +360,7 @@ function Flow({
       if (!alive.current) return; // the next candidate has the page: their proof and their session are not touched (rule 5)
       mediaEnds();
       leaveFullscreen();
+      lastStream.current = null;
       void wipeWithdrawn();
       clearSession();
       dispatch({ type: 'withdrawn', pending });
@@ -353,6 +379,12 @@ function Flow({
     },
     [buffers, mediaEnds, toWithdrawn, voices],
   );
+  /** An error took the test screen away: nothing may go on behind it. "Try again" opens the session anew, as a reload does. */
+  const testBroken = useCallback(() => {
+    mediaEnds();
+    buffers?.close();
+    voices?.close();
+  }, [buffers, mediaEnds, voices]);
   /** A refused lobby call: the app moves on and answers null, or the step shows the problem. */
   const refuse = useCallback(
     (failure: ApiFailure): Problem | null => {
@@ -380,18 +412,19 @@ function Flow({
       const notBegun: [position: number, attempt: number][] = [];
       /**
        * A v3 session's recordings that are still here go on being sent, in the test and after it (B-20, B-21): those the edge
-       * lists, and none whose start it did not take (rule 8). `newest`: the last list there was.
+       * lists, and none whose start it did not take (rule 8). `newest`: the last list there was; the test screen brings later ones.
+       * If their code is missing they are opened when it comes, whatever is on the screen by then.
        */
-      const sendVoice = async (id: string, newest: readonly VoiceView[] | undefined) => {
-        const voice = await voices.open({
+      const sendVoice = (id: string, newest: readonly VoiceView[] | undefined) =>
+        voices.openAtLast({
           sessionToken,
           sessionId: id,
           bufferKey: attached?.answer.bufferKey,
+          notBegun,
+          known: newest,
         });
-        if (voice === null) return;
-        for (const place of notBegun) voice.takes.startRefused(...place);
-        if (newest !== undefined) voice.takes.known(newest);
-      };
+      const kept =
+        lastStream.current?.sessionToken === sessionToken ? lastStream.current.stream : null;
       const buffer = (id: string) => {
         sessionId.current = id;
         return buffers.open(sessionToken, id);
@@ -403,13 +436,18 @@ function Flow({
             async events(token, batch) {
               const res = await api.events(token, batch);
               if (res.ok) listed = res.value.voice ?? listed;
+              const counted = res.ok ? res.value.ackStreamId : res.streamId;
+              const upTo = res.ok ? res.value.ackSeq : res.ackSeq;
+              const { origin } = batch;
+              if (kept !== null && origin?.streamId === kept.streamId && upTo !== undefined)
+                if ((counted ?? kept.streamId) === kept.streamId) kept.delivered(upTo);
               return res;
             },
           },
           sessionToken,
           attached: first,
           buffer,
-          memory: [],
+          memory: kept === null ? [] : [kept.tail()],
           mayRun: () => alive.current,
           onCarrying: () => dispatch({ type: 'restoring' }),
           onLost: (count) => addLost(sessionToken, count),
@@ -426,6 +464,7 @@ function Flow({
         lost += out.refused;
       }
       if (!alive.current) return;
+      if (lastStream.current?.stream === kept) lastStream.current = null; // carried, or refused and counted
       if (out.kind === 'live') {
         const { view, offsetMs, sentAtMono } = out; // this view came after the carry: its list is newer than any ack's
         if (isV3(view)) void sendVoice(view.sessionId, 'voice' in view ? view.voice : listed); // before the test screen opens them
@@ -497,9 +536,8 @@ function Flow({
         else {
           // The page before may never have heard that its start arrived: this list says which recordings the edge has as begun.
           const { sessionToken, bufferKey, voice: begun } = answer.settle;
-          void voices
-            ?.open({ sessionToken, sessionId: answer.sessionId, bufferKey })
-            .then((voice) => begun !== undefined && voice?.takes.known(begun));
+          const { sessionId: id } = answer;
+          void voices?.openAtLast({ sessionToken, sessionId: id, bufferKey, known: begun });
         }
         return toReceipt(answer.receipt, lost);
       }
@@ -530,20 +568,31 @@ function Flow({
   /** Whether an answer to this step still has a page to act on. */
   const leftFor = (from: StepName) => !alive.current || stepNow.current !== from;
 
+  /** "Start test" was pressed, and code that the test needs is still on its way. */
+  const [startWaits, setStartWaits] = useState(false);
   /** "Start test", from the photo or the rules: the DO stamps the time, and its answer chooses the screen. */
   const startTest = useCallback(
     async (photo: PhotoChoice): Promise<Problem | null> => {
       askFullscreen(); // first, while the click still counts for the browser
       if (api === null || lobbyToken === null) return { why: 'generic' };
       const from = stepNow.current;
+      // No clock starts for a page that could not show the test or its help.
+      setStartWaits(needed.some((part) => part.code() === null));
+      const complete = await loadAll(needed);
+      setStartWaits(false);
+      if (leftFor(from)) return null;
+      if (!complete) {
+        leaveFullscreen(); // nothing has started
+        return { why: 'parts' };
+      }
       const sentAtMono = performance.now();
-      const sentAt = Date.now();
+      const sentAt = pageNow();
       const res = await api.start(lobbyToken, {
         rulesAcknowledged: true,
         photo,
         ...(device === null ? {} : { device }), // absent: the edge notes "unknown" (B-43)
       });
-      const receivedAt = Date.now();
+      const receivedAt = pageNow();
       if (res.ok) {
         // The step stays busy until the next screen shows: what an earlier page left here may have to go first (W2-8).
         await onStarted(res.value, { sentAt, receivedAt, sentAtMono });
@@ -561,7 +610,7 @@ function Flow({
       }
       return refuse(res);
     },
-    [api, device, lobbyToken, onStarted, refuse],
+    [api, device, lobbyToken, needed, onStarted, refuse],
   );
   /** The declaration (§3.3). Without a photo step and without a request to wait for, the same press starts the test. */
   const declare = useCallback(
@@ -836,6 +885,7 @@ function Flow({
     setShown((s) => ({ ...s, byLine: s.dialog }));
   };
 
+  const saysClosed = step.name === 'test' ? 'inTest' : 'closed';
   const body = (() => {
     if (api === null || buffers === null || voices === null)
       return <UnavailableStep why="config" onStatus={null} />;
@@ -867,26 +917,30 @@ function Flow({
         return <SuspendedStep unsaved={step.unsaved} onStatus={toStatus} />;
       case 'withdrawn':
         return <WithdrawnStep pending={step.pending} onStatus={toStatus} />;
-      case 'status':
-        return boot.linkToken === null ? (
+      case 'status': {
+        const { linkToken } = boot;
+        return linkToken === null ? (
           <UnavailableStep why="no_link" onStatus={null} />
         ) : (
-          <Suspense fallback={<Loading />}>
-            <StatusPage
-              key={step.visit}
-              api={api}
-              linkToken={boot.linkToken}
-              withdraw={step.withdraw}
-              onBack={step.back === null ? null : () => dispatch({ type: 'statusLeft' })}
-              onBlocked={toBlocked}
-              onWithdrawal={onWithdrawal}
-              onFacts={() => setUnsure(null)}
-              unconfirmed={unsure?.step === step && !dialogOpen ? unsure.times : 0}
-              onWithdraw={openDialog}
-              onSupport={(support) => dispatch({ type: 'support', support })}
-            />
-          </Suspense>
+          <PartOf part={parts.StatusPage} says="closed">
+            {({ default: StatusPage }) => (
+              <StatusPage
+                key={step.visit}
+                api={api}
+                linkToken={linkToken}
+                withdraw={step.withdraw}
+                onBack={step.back === null ? null : () => dispatch({ type: 'statusLeft' })}
+                onBlocked={toBlocked}
+                onWithdrawal={onWithdrawal}
+                onFacts={() => setUnsure(null)}
+                unconfirmed={unsure?.step === step && !dialogOpen ? unsure.times : 0}
+                onWithdraw={openDialog}
+                onSupport={(support) => dispatch({ type: 'support', support })}
+              />
+            )}
+          </PartOf>
         );
+      }
       case 'rescheduled':
         return <RescheduledStep slotStartsAt={step.slotStartsAt} />;
       case 'schedule':
@@ -944,24 +998,29 @@ function Flow({
         );
       case 'test':
         return (
-          <Suspense fallback={<Loading />}>
-            <Test
-              api={api}
-              sessionToken={step.sessionToken}
-              view={step.view}
-              offsetMs={step.offsetMs}
-              buffers={buffers}
-              sentAtMono={step.sentAtMono}
-              refused={step.refused}
-              recover={deps.recover}
-              consent={consent}
-              voices={voices}
-              helpOpen={helpOpen}
-              onSuspended={toSuspended}
-              onReceipt={toReceipt}
-              onEnd={(why) => sessionEnds(why, step.sessionToken, why === 'network')}
-            />
-          </Suspense>
+          <PartOf part={parts.Test} says="test" onBroken={testBroken} onAgain={retry}>
+            {({ default: Test }) => (
+              <Test
+                api={api}
+                sessionToken={step.sessionToken}
+                view={step.view}
+                offsetMs={step.offsetMs}
+                buffers={buffers}
+                sentAtMono={step.sentAtMono}
+                refused={step.refused}
+                recover={deps.recover}
+                consent={consent}
+                voices={voices}
+                helpOpen={helpOpen}
+                onStream={(stream) => {
+                  lastStream.current = { sessionToken: step.sessionToken, stream };
+                }}
+                onSuspended={toSuspended}
+                onReceipt={toReceipt}
+                onEnd={(why) => sessionEnds(why, step.sessionToken, why === 'network')}
+              />
+            )}
+          </PartOf>
         );
       default:
         break;
@@ -994,14 +1053,16 @@ function Flow({
       case 'deviceCheck':
         if (consent === null) return <ErrorStep why="step" onRetry={null} />;
         return (
-          <Suspense fallback={<Loading />}>
-            <DeviceCheck
-              uses={deviceUses(lobby)}
-              consent={consent}
-              netcheck={netcheck}
-              onDone={deviceChecked}
-            />
-          </Suspense>
+          <PartOf part={parts.DeviceCheck} says="closed">
+            {({ default: DeviceCheck }) => (
+              <DeviceCheck
+                uses={deviceUses(lobby)}
+                consent={consent}
+                netcheck={netcheck}
+                onDone={deviceChecked}
+              />
+            )}
+          </PartOf>
         );
       case 'rules':
         return (
@@ -1011,6 +1072,7 @@ function Flow({
             schedule={schedule}
             onDeclare={declare}
             onStart={() => startTest(NO_PHOTO)}
+            waits={startWaits}
           />
         );
       case 'extraTime':
@@ -1027,17 +1089,20 @@ function Flow({
       case 'photo':
         if (consent === null) return <ErrorStep why="step" onRetry={null} />;
         return (
-          <Suspense fallback={<Loading />}>
-            <PhotoStep
-              api={api}
-              lobbyToken={lobbyToken}
-              consent={consent}
-              lobby={lobby}
-              schedule={schedule}
-              onStart={startTest}
-              refuse={refuse}
-            />
-          </Suspense>
+          <PartOf part={parts.PhotoStep} says="closed">
+            {({ default: PhotoStep }) => (
+              <PhotoStep
+                api={api}
+                lobbyToken={lobbyToken}
+                consent={consent}
+                lobby={lobby}
+                schedule={schedule}
+                onStart={startTest}
+                waits={startWaits}
+                refuse={refuse}
+              />
+            )}
+          </PartOf>
         );
     }
   })();
@@ -1048,14 +1113,16 @@ function Flow({
       onHelp={showHelp}
       help={
         helpOpen ? (
-          <Suspense fallback={<Loading />}>
-            <HelpPanel
-              where={where}
-              support={state.support}
-              withdraw={entry}
-              onClose={() => showHelp(false)}
-            />
-          </Suspense>
+          <PartOf part={parts.HelpPanel} says={saysClosed} onClose={() => showHelp(false)}>
+            {({ default: HelpPanel }) => (
+              <HelpPanel
+                where={where}
+                support={state.support}
+                withdraw={entry}
+                onClose={() => showHelp(false)}
+              />
+            )}
+          </PartOf>
         ) : null
       }
     >
@@ -1067,23 +1134,27 @@ function Flow({
         />
       ) : null}
       {state.practice ? (
-        <Suspense fallback={<Loading />}>
-          <Practice
-            load={api === null ? NO_PRACTICE : api.practiceTest}
-            onLeave={() => dispatch({ type: 'practice', open: false })}
-          />
-        </Suspense>
+        <PartOf part={parts.Practice} says="closed">
+          {({ default: Practice }) => (
+            <Practice
+              load={api === null ? NO_PRACTICE : api.practiceTest}
+              onLeave={() => dispatch({ type: 'practice', open: false })}
+            />
+          )}
+        </PartOf>
       ) : (
         body
       )}
       {dialogOpen ? (
-        <Suspense fallback={null}>
-          <WithdrawDialog
-            send={() => withdraw(sendWithdrawal)}
-            onClose={closeDialog}
-            onNewCode={toWithdrawByCode}
-          />
-        </Suspense>
+        <PartOf part={parts.WithdrawDialog} says={saysClosed} onClose={closeDialog}>
+          {({ default: WithdrawDialog }) => (
+            <WithdrawDialog
+              send={() => withdraw(sendWithdrawal)}
+              onClose={closeDialog}
+              onNewCode={toWithdrawByCode}
+            />
+          )}
+        </PartOf>
       ) : null}
     </Shell>
   );
@@ -1121,9 +1192,4 @@ function UnconfirmedWithdrawal({
       )}
     </div>
   );
-}
-
-function Loading() {
-  const t = useCopy(commonCopy);
-  return <p className={ui.text}>{t('common.loading')}</p>;
 }

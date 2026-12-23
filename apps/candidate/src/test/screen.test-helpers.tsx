@@ -178,6 +178,11 @@ export const createScreen = () => {
     async open(view: AView, over: Partial<TestProps> = {}, inLanguage: Language = 'en') {
       const api = apiOf(view);
       const { takes } = screen.takes;
+      const open = async () => ({
+        ...{ sessionId: view.sessionId, takes },
+        ...{ upload: () => ({ kind: 'none' }) as const, onUpload: () => () => undefined },
+        ...{ wipe: async () => undefined, close: () => undefined },
+      });
       const props: TestProps = {
         api,
         ...{ sessionToken: SESSION_TOKEN, view, offsetMs: 0, sentAtMono: performance.now() },
@@ -185,11 +190,7 @@ export const createScreen = () => {
         recover: fakeRecover,
         consent: proofFromConsent({ ok: true }),
         voices: {
-          open: async () => ({
-            ...{ sessionId: view.sessionId, takes },
-            ...{ upload: () => ({ kind: 'none' }) as const, onUpload: () => () => undefined },
-            ...{ wipe: async () => undefined, close: () => undefined },
-          }),
+          ...{ open, openAtLast: open, known: () => undefined },
           ...{ upload: () => ({ kind: 'none' }) as const, subscribe: () => () => undefined },
           ...{ wipe: async () => undefined, close: () => undefined },
         },

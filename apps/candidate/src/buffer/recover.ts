@@ -18,6 +18,7 @@ import type { ClientEventV3, SessionAttachAnswer } from '@trace/shared/contracts
 import { isOffline, sessionOver, type ApiFailure, type SessionOver } from '../api';
 import { offsetOf } from '../flow';
 import { log } from '../log';
+import { pageNow } from '../page-clock';
 import { retryAfterMs } from './retry-after';
 import { isEdit, placeOfEdit } from './seal';
 import type { Attached, Recover, Recovered, SessionBuffer, StreamTail } from './types';
@@ -210,11 +211,11 @@ export const recover: Recover = async (deps) => {
   const attach = async (): Promise<Attached | Recovered> => {
     while (mayRun()) {
       const sentAtMono = performance.now();
-      const sentAt = Date.now();
+      const sentAt = pageNow();
       const res = await api.attach(sessionToken);
       if (res.ok) {
         failures = 0;
-        const offsetMs = offsetOf(res.value.view.serverNow, sentAt, Date.now());
+        const offsetMs = offsetOf(res.value.view.serverNow, sentAt, pageNow());
         return { answer: res.value, offsetMs, sentAtMono };
       }
       if (!(await passes(res))) {

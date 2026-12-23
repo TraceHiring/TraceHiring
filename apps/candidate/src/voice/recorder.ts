@@ -31,9 +31,10 @@ export interface RecordingOptions {
   sink: VoiceSink;
   /**
    * The longest this recording may last from now on, and what ends it then. Asked when the recorder has started: the prompt for
-   * the microphone may have taken some of the time that is left.
+   * the microphone may have taken some of the time that is left. `atMostMs`, if it is longer than what the candidate is told: only
+   * the edge says that the time is over, and whoever asks it ends the recording with its answer; without one it ends then.
    */
-  limit(): { ms: number; by: 'max' | 'deadline' };
+  limit(): { ms: number; by: 'max' | 'deadline'; atMostMs?: number };
   /** From the serve to now. Asked when the recorder has started, so a permission prompt counts as preparation. */
   prepUsedMs(): number;
   onPhase(phase: RecordingPhase): void;
@@ -70,7 +71,7 @@ export const startRecording = (options: RecordingOptions): Recording => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let pieces = 0;
   let prepUsedMs = 0;
-  let limitMs = 0;
+  let atMostMs = 0;
   let ending: Promise<void> | null = null;
   const onset = createOnset();
   let recorderStopped = () => undefined as void;
@@ -111,7 +112,7 @@ export const startRecording = (options: RecordingOptions): Recording => {
     const ttfsMs = await onset.result();
     // A timer that fired late did not give more time to answer, and the edge takes no longer one (B-19).
     await sink.finish({
-      durationMs: Math.min(measured, limitMs),
+      durationMs: Math.min(measured, atMostMs),
       endedBy: by,
       prepUsedMs,
       ttfsMs,
@@ -158,10 +159,11 @@ export const startRecording = (options: RecordingOptions): Recording => {
     clearTimeout(timer);
     const limit = options.limit();
     if (limit.ms <= 0) return void end(limit.by); // nothing was recorded, and there is no time to
-    limitMs = limit.ms;
+    const limitMs = limit.ms;
+    atMostMs = limit.atMostMs ?? limitMs;
     prepUsedMs = Math.min(PREP_USED_MAX_MS, Math.max(0, Math.round(options.prepUsedMs())));
     sink.begin({ ...take, mime });
-    timer = setTimeout(() => void end(limit.by), limitMs);
+    timer = setTimeout(() => void end(limit.by), atMostMs);
     enter({ kind: 'recording', startedAtMono: performance.now(), limitMs });
   };
 

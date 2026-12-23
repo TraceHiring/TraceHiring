@@ -7,6 +7,7 @@ import { AppVersionFile, Version } from '@trace/shared/contracts';
 import { build } from 'vite';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { versionFilePlugin } from '../vite.config';
+import { IN_A_TEST } from './parts';
 
 const APP = 'candidate';
 const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -158,6 +159,8 @@ describe(`${APP} production build`, () => {
   }, 60_000);
 });
 
+/** The list of files that partFilesPlugin writes. A `<meta>` runs nothing and loads nothing. */
+const PART_FILES = /<meta name="trace-parts" content="([^"]*)">/;
 /** A script tag without a src: its body is inline code, which `script-src 'self'` blocks (§10.3). */
 const INLINE_SCRIPT_TAG = /<script\b(?![^>]*\ssrc\s*=)[^>]*>/i;
 /** An inline stylesheet or a `style=` attribute, both blocked by `style-src 'self'`. */
@@ -261,9 +264,66 @@ describe(`${APP} built output (CSP hygiene, spec §10.3)`, () => {
       for (const chunk of [gate, recorder])
         expect(names(loaded), where).not.toContain(chunk?.fileName);
     }
-    for (const chunk of [gate, recorder]) expect(html).not.toContain(chunk?.fileName);
+    // Nothing in the page loads them. Their names stand in the list of files (below), which is only read after the consent.
+    const [list] = html.match(PART_FILES) ?? [];
+    expect(list).toBeDefined();
+    for (const chunk of [gate, recorder])
+      expect(html.replace(list ?? '', '')).not.toContain(chunk?.fileName);
     // The device check may use both (B-6), the same two and no other.
     expect(names(loadedWith(chunks, 'src/device-check/DeviceCheck.tsx'))).toContain(gate?.fileName);
+  });
+
+  /** What dist/index.html says of the files of each part. */
+  const partFiles = (): Record<string, string[]> => {
+    const content = PART_FILES.exec(named(/^index\.html$/)[0]?.text ?? '')?.[1] ?? '';
+    return JSON.parse(content.replaceAll('&quot;', '"')) as Record<string, string[]>;
+  };
+  /** Every file of the first load, as the page and the scripts it names ask for them. */
+  const firstLoad = (): string[] => {
+    const html = (named(/^index\.html$/)[0]?.text ?? '').replace(PART_FILES, '');
+    return [
+      ...[...html.matchAll(/(?:src|href)="\/([^"]+)"/g)].map((m) => m[1] ?? ''),
+      ...loadedWith(
+        files.filter((f) => f.type === 'chunk'),
+        'src/main.tsx',
+      ).map((c) => c.fileName),
+    ];
+  };
+
+  it('names in index.html every file of every part, static imports and styles included (src/parts.ts)', () => {
+    const list = partFiles();
+    expect(Object.keys(list).sort()).toEqual(Object.keys(IN_A_TEST).sort());
+    // Vite's own count of what an import() needs stands beside it in the script: `__vite__mapDeps([…])` over one list of files.
+    const main = files.find((f) => f.modules.includes('src/main.tsx'))?.text ?? '';
+    const all = JSON.parse(/__vite__mapDeps\b[^[]*(\[[^\]]*\])/.exec(main)?.[1] ?? '') as string[];
+    const first = firstLoad();
+    for (const [name, listed] of Object.entries(list)) {
+      const call = new RegExp(`import\\([^)]*/${name}-[^)]*\\),__vite__mapDeps\\(\\[([\\d,]+)\\]`);
+      const needs = (call.exec(main)?.[1] ?? '').split(',').map((k) => all[Number(k)] ?? '');
+      expect(needs.length, name).toBeGreaterThan(0);
+      const own = needs.filter((file) => !first.includes(file)).map((file) => `/${file}`);
+      expect([...listed].sort(), name).toEqual(own.sort());
+      for (const file of listed)
+        expect(
+          files.map((f) => `/${f.fileName}`),
+          `${name}: ${file}`,
+        ).toContain(file);
+    }
+    expect(list['HelpPanel']?.some((file) => file.endsWith('.css'))).toBe(true);
+  });
+
+  it('lets a part without a device name none of the photo, camera or recorder code (B-22)', () => {
+    const chunks = files.filter((f) => f.type === 'chunk');
+    const devices = chunks.filter((c) =>
+      c.modules.some((m) => /^src\/(?:media\/permissions|voice\/recorder|photo\/)/.test(m)),
+    );
+    const names = devices.map((c) => `/${c.fileName}`);
+    expect(names.length).toBeGreaterThanOrEqual(3);
+    const having = Object.entries(partFiles())
+      .filter(([, listed]) => listed.some((file) => names.includes(file)))
+      .map(([name]) => name);
+    // These three are only loaded with a consent (parts-screens.test.tsx); every other one may come before it.
+    expect(having.sort()).toEqual(['DeviceCheck', 'PhotoStep', 'Test']);
   });
 });
 

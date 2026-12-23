@@ -5,3 +5,8 @@
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   Permissions-Policy: camera=(self), microphone=(self), geolocation=()
+
+# Ten minutes, so that the import that follows a fetch of the same file (src/parts.ts) needs no line of its own. Not longer: for a
+# file that a release took away Pages can answer with index.html and 200, and that answer must not stick.
+/assets/*
+  Cache-Control: public, max-age=600

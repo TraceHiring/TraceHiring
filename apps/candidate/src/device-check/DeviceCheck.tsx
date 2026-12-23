@@ -10,6 +10,7 @@ import { useCopy } from '../i18n/language';
 import type { DeviceUses } from '../media/accommodations';
 import type { ConsentProof } from '../media/consent';
 import { openCamera, stopStream } from '../media/permissions';
+import { pageNow } from '../page-clock';
 import { StepHeading, ui } from '../ui';
 import { createMemorySink } from '../voice/memory-sink';
 import { playSound, type Playback } from '../voice/playback';
@@ -469,7 +470,7 @@ function PracticeAnswer({
             disabled={disabled}
             onClick={() => {
               setSound(null);
-              setServedAtMs(Date.now());
+              setServedAtMs(pageNow());
               onOpen(true);
             }}
           >

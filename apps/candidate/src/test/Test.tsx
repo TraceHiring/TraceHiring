@@ -39,6 +39,7 @@ import { useCopy } from '../i18n/language';
 import { useLeaveWarning } from '../leave-guard';
 import { log } from '../log';
 import type { ConsentProof } from '../media/consent';
+import { clockGap, GAP_MS, pageNow } from '../page-clock';
 import type { SessionBuffers } from '../session-buffers';
 import { addLost, clearLost, updateSession } from '../session-store';
 import type { SessionVoices } from '../session-voices';
@@ -69,13 +70,15 @@ import { installSignals, type Signals } from './signals';
 import styles from './Test.module.css';
 import { Timer } from './Timer';
 import { useNudge } from './useNudge';
-import { useSectionTransition } from './useSectionTransition';
+import { TRANSITION, useSectionTransition } from './useSectionTransition';
 import { isSpoken, useSpoken, type SpokenItem } from './useSpoken';
 
 export { DEFAULT_MAX_CHARS };
 const SUBMIT_RETRY_MS = 5_000;
 /** A section deadline is acted on this long after it passes on the server clock (the DO's reads close at once). */
 const SECTION_DEADLINE_SLACK_MS = 250;
+/** How often the page looks whether its clock and the device's have parted. */
+const WATCH_GAP_MS = 500;
 /** Item GETs per position after a 409 `out_of_order` (each after a successful flush). */
 const ITEM_TRIES = 3;
 /** The pause starts this long after the newest acknowledged event (A-6). */
@@ -87,6 +90,9 @@ const PAUSE_MS = POLICY.pauseAfterSeconds * 1_000;
 const BESIDE_EVENTS_MS = (POLICY.pausedEditToleranceSeconds - 5) * 1_000;
 
 export type TestEnd = SessionOver | 'network';
+
+/** A stream that outlives its screen: its unacknowledged events, and what a carry has delivered of them. */
+export type KeptStream = Pick<Outbox, 'streamId' | 'tail' | 'delivered'>;
 
 /** What App.tsx gives the test; fixed by the lead (M3b L4, L5). */
 export interface TestProps {
@@ -103,6 +109,11 @@ export interface TestProps {
   consent: ConsentProof | null;
   /** This session's recordings (M3b B-21); App.tsx has opened them if the session can have any. */
   voices: SessionVoices;
+  /**
+   * Hears of every stream this screen opens. What the edge has not acknowledged of the last one can be read there when an error has
+   * taken the screen away (SEC-A-1): a browser that refuses storage has it nowhere else.
+   */
+  onStream?(stream: KeptStream): void;
   /** The help panel is open (M3b B-25): the test tells the edge when it opens and closes, and closes it when it attaches. */
   helpOpen: boolean;
   /** Answer edits this device held on the way in that are not in `view` (W2-15). */
@@ -197,6 +208,7 @@ export function Test({
   voices,
   helpOpen,
   refused = 0,
+  onStream,
   onReceipt,
   onSuspended,
   onEnd,
@@ -249,6 +261,9 @@ export function Test({
   const credit = useRef(creditOf(initialView));
   const itemRef = useRef<HTMLDivElement>(null);
   const questionRef = useRef<HTMLHeadingElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
+  /** The candidate has finished a section, and the next view shows where they go on. */
+  const finished = useRef(false);
   const focusBack = useRef<FocusPlace | null>(null);
 
   /** The stream that takes new events, or null between two streams. */
@@ -296,7 +311,7 @@ export function Test({
     // The recording may leave the device only once the edge has its start (B-19).
     if (event.kind === 'voice.start') void streamRef.current?.flush();
   };
-  const serverNowMs = () => Date.now() + clockRef.current.offsetMs;
+  const serverNowMs = () => pageNow() + clockRef.current.offsetMs;
   const shownItem = items[current];
   const spoken = useSpoken({
     active: isV3(initialView),
@@ -517,7 +532,31 @@ export function Test({
     void startRecovery(null);
   });
 
+  /** `clockGap()` when the edge last told its time, and when it was last asked because of the gap. */
+  const gap = useRef({ told: 0, asked: null as number | null });
+  useEffect(() => {
+    gap.current.told = clockGap();
+  }, []);
+  /**
+   * The device slept, or its clock was set (SPEC-B-3). After a sleep this page's time is behind the edge's, so nothing ends by it;
+   * the edge is asked at once, and once: without a connection the question waits like every event.
+   */
+  const watchGap = useEffectEvent(() => {
+    const now = clockGap();
+    const { told, asked } = gap.current;
+    if (Math.abs(now - told) <= GAP_MS) return;
+    if (asked !== null && Math.abs(now - asked) <= GAP_MS) return;
+    if (halted() || outboxRef.current === null) return; // an attach tells the time
+    gap.current.asked = now;
+    void outboxRef.current.askTime();
+  });
+  useEffect(() => {
+    const timer = setInterval(() => watchGap(), WATCH_GAP_MS);
+    return () => clearInterval(timer);
+  }, []);
+
   const acked = useEffectEvent((info: AckInfo) => {
+    gap.current = { told: info.gapMs, asked: null };
     const next = { deadlineAtMs: info.deadlineAtMs, offsetMs: info.offsetMs };
     clockRef.current = next;
     setClock(next);
@@ -548,6 +587,7 @@ export function Test({
     const nextClock = { deadlineAtMs: Date.parse(next.deadlineAt), offsetMs: nextOffsetMs };
     clockRef.current = nextClock;
     setClock(nextClock);
+    gap.current = { told: clockGap(), asked: null };
     noteContact(nextSentAtMono);
     setTexts(textsOf(next));
     setChoices(choicesOf(next));
@@ -562,7 +602,7 @@ export function Test({
       positionAfter(layoutOf(next), c, servedOf(next, Object.keys(items).map(Number))),
     );
     // "Time is up" is over if time was given back (W2-11); a submit the candidate confirmed goes on (below).
-    setTimeUp(remainingMs(nextClock.deadlineAtMs, nextOffsetMs, Date.now()) <= 0);
+    setTimeUp(remainingMs(nextClock.deadlineAtMs, nextOffsetMs, pageNow()) <= 0);
     const goesOn = confirmed.current;
     setPhase((p) => (goesOn ? 'submitting' : p === 'confirm' ? p : 'working'));
     const wasHalted = haltRef.current !== null;
@@ -632,6 +672,8 @@ export function Test({
     armPause();
   });
 
+  const streamOpened = useEffectEvent((stream: Outbox) => onStream?.(stream));
+
   // One outbox per stream; a new view (after attach) brings a new stream.
   useEffect(() => {
     alive.current = true;
@@ -671,6 +713,7 @@ export function Test({
     });
     outboxRef.current = outbox;
     streamRef.current = outbox;
+    streamOpened(outbox);
     watchPause();
     if (old !== null) void outbox.stored().then(() => buffer.dropStream(old.streamId));
     return () => {
@@ -713,19 +756,60 @@ export function Test({
     }
   }, [isHalted]);
 
-  const sectionEnded = useEffectEvent((sectionId: string) => {
-    if (!halted()) closeHere(sectionId); // W2-11: no section closes while the test is paused
+  // SPEC-B-4: "Yes" is gone with the finished section. The focus goes to the question that comes, unless the candidate moved it.
+  useEffect(() => {
+    if (!finished.current) return;
+    finished.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body || barRef.current?.contains(active) === true)
+      questionRef.current?.focus();
+  }, [view]);
+
+  /** The section whose end the edge is being asked about. */
+  const endingSection = useRef<string | null>(null);
+  /**
+   * The section's time is over on this page. Only the edge knows whether it is (SPEC-B-1): it is asked first, and a recording goes
+   * on until it has said so. Without an answer the section is only locked, and asked for again.
+   */
+  const sectionEnded = useEffectEvent(async (sectionId: string, deadlineAtMs: number) => {
+    if (endingSection.current === sectionId) return;
+    endingSection.current = sectionId;
+    const stream = streamRef.current;
+    /** W2-11: no section closes while the test is paused. After it, and after any other move, the next view tells. */
+    const isOver = () =>
+      !alive.current ||
+      done.current ||
+      streamOver.current ||
+      streamRef.current !== stream ||
+      outboxRef.current === null ||
+      halted();
+    try {
+      while (!isOver()) {
+        const submits = submitting.current !== null; // it may fail, and the candidate goes on
+        const told = !submits && (await outboxRef.current?.askTime());
+        if (isOver()) return;
+        if (told === true) {
+          setClosedHere((s) => new Set([...s].filter((id) => id !== sectionId)));
+          if (serverNowMs() >= deadlineAtMs) closeHere(sectionId);
+          return;
+        }
+        setClosedHere((s) => new Set(s).add(sectionId));
+        await sleep(TRANSITION.flushRetryMs);
+      }
+    } finally {
+      if (endingSection.current === sectionId) endingSection.current = null;
+    }
   });
 
   // A section deadline passing on the server-offset clock closes it here and moves on (the client clock never
-  // decides a state: the next view does).
+  // decides a state: the edge's time and the next view do).
   useEffect(() => {
     const deadline = nextSectionDeadline(layout);
     if (deadline === null || halt !== null) return;
-    const wait = Math.max(0, deadline - (Date.now() + clock.offsetMs)) + SECTION_DEADLINE_SLACK_MS;
+    const wait = Math.max(0, deadline - (pageNow() + clock.offsetMs)) + SECTION_DEADLINE_SLACK_MS;
     const timer = setTimeout(() => {
       const ended = layout.sections.find((s) => s.state === 'open' && s.deadlineAtMs === deadline);
-      if (ended !== undefined) sectionEnded(ended.id);
+      if (ended !== undefined) void sectionEnded(ended.id, deadline);
     }, wait);
     return () => clearTimeout(timer);
   }, [layout, clock.offsetMs, halt]);
@@ -849,7 +933,7 @@ export function Test({
     const isOver = () => !alive.current || done.current || submitRun.current !== run;
     const timeIsLeft = () => {
       const { deadlineAtMs, offsetMs: offset } = clockRef.current;
-      return remainingMs(deadlineAtMs, offset, Date.now()) > 0;
+      return remainingMs(deadlineAtMs, offset, pageNow()) > 0;
     };
     const backToWork = () => {
       submitting.current = null;
@@ -872,8 +956,8 @@ export function Test({
     setError(null);
     setPhase(auto ? 'timeup' : 'submitting');
     signalsRef.current?.flush();
-    const ending = spoken.end('deadline');
-    if (ending !== null) await ending;
+    // This page's clock ends no recording: the edge is asked first (SPEC-B-1).
+    if (why !== 'clock') await spoken.end('deadline');
     if (isOver()) return;
     for (;;) {
       const outbox = outboxRef.current;
@@ -881,8 +965,17 @@ export function Test({
         submitting.current = null;
         return;
       }
-      const flushed = await (auto ? outbox.askTime() : outbox.flush());
+      let flushed = await (auto ? outbox.askTime() : outbox.flush());
       if (isOver()) return;
+      if (flushed && !(timeIsLeft() && why === 'clock')) {
+        const ending = spoken.end('deadline');
+        if (ending !== null) {
+          await ending;
+          if (isOver()) return;
+          flushed = await outbox.flush(); // its end goes out before the submit
+          if (isOver()) return;
+        }
+      }
       if (flushed) {
         // Only the edge's clock ends a test: this device's may have been set right, or wrong, while the page was open. That
         // answer brought the time that is left. A submit the candidate confirmed goes on, unless edits were lost since.
@@ -1001,6 +1094,7 @@ export function Test({
     const outbox = outboxRef.current;
     if (outbox === null || !alive.current || done.current || halted()) return;
     outbox.finish(section.id);
+    finished.current = true;
     setConfirmFinish(false);
     closeHere(section.id);
   };
@@ -1137,6 +1231,7 @@ export function Test({
 
       {v2 && section !== undefined ? (
         <SectionBar
+          ref={barRef}
           section={section}
           of={layout.sections.length}
           offsetMs={clock.offsetMs}
