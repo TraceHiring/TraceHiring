@@ -50,7 +50,7 @@ For the M4 BUILD lead: **apply this list to the spec in your first commit** (`do
 | 39 | M4-26 | The tag is kept in `localStorage`, by one file of the app, made in the press that starts the test, and removed (every key with its prefix) at the receipt and at a withdrawal. | A4-38 |
 | 40 | §4.4, `focus_exits` | A help window goes on over a reconnect until `help.close` or the first answer edit of the new stream; the cap of 10 minutes stays. | A4-34 |
 | 41 | §1.4 M4-24, §4.4 and M4-27 | A "word" is a run of letters, marks and digits, counted by one shared function `wordsOf`, for 40, 60 and 60 words alike. | A4-32 |
-| 42 | §1.4 M4-30 | `inputAssist` is optional for one release and reads as false when absent; a declaration stored before the deploy cannot be upgraded. | A4-13 |
+| 42 | §1.4 M4-30 | `inputAssist` is optional for one release and reads as false when absent; it stays inside the edge and goes to no page; a declaration stored before the deploy cannot be upgraded. | A4-13 |
 | 43 | §14 or M7 inventory | `edits.ndjson` holds every edit and one salt per edit: deleted with the answers, never part of an export. | A4-1 |
 
 ## 3. For M6's section 5.7 (what M6 changes on purpose)

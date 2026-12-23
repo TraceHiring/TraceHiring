@@ -58,12 +58,18 @@ Workers Paid (F-M4-10) before any staging measurement · the phone for DC-M4-6 �
 - **`supabase/tests/rls-min-count`:** on a merge the numbers added since the common base are added up; the file is never taken from one side.
 - **`packages/db-types`, `worker-configuration.d.ts`, `catalog_meta.test.sql`, the lockfile:** generated again after a merge.
 - **Local database stack and the scratch servers:** one lead at a time.
-- **Order of deploys: whoever reads a new field goes first, whoever sends it goes last.** The edge checks both directions strictly (`workers/edge/src/rpc.ts:70, 80`: an unknown field makes the whole call fail), so does the api (`candidate-rpc.ts:147`), and the app refuses a lobby or a declaration answer with a key it does not know (`isExactly`, `apps/candidate/src/api.ts:239, 275-291`) and every new state, step, item kind or view version.
-  | Direction | Order |
+- **Order of deploys (rule): whoever reads a new field runs the new version first, whoever sends it comes last.** Edge and api check both directions strictly (`workers/edge/src/rpc.ts:70, 80`: an unknown field makes the whole call fail; `candidate-rpc.ts:147`), the candidate app refuses a lobby or a declaration answer with a key it does not know (`isExactly`, `apps/candidate/src/api.ts:239, 275-291`) and every new state, step, item kind or view version, and the recruiter app parses strictly (`api/client.ts:142`).
+  | Direction | Reader first |
   | --- | --- |
-  | An answer to the candidate (`usesCamera`, `warmup`, `tagScope`, `mediaRequests`, `probe`, `FollowUpView`, the view of v4) | candidate app, then edge, then api |
-  | A request of the candidate (`browserTagSha256`, `finals`, `build`, new event kinds) | api, then edge, then the app; the app sends one only when an answer offered it |
+  | An answer to the candidate (`usesCamera`, `warmup`, `tagScope`, `labMode`, `mediaRequests`, `probe`, `FollowUpView`, the view of v4) | candidate app, then edge, then api |
+  | A request of the candidate (`browserTagSha256`, `finals`, `build`, warm-up, new event kinds) | edge, then the app |
   | A message or file for the jobs (final mirror, `integrity-input.json`, M5's outbox fields) | jobs, then edge and api |
   | An answer to staff (M5's quality states, `partial`, `calibrated`, the timeline) | recruiter app, then api |
 
-  Both directions meet in the edge, so one deploy cannot be right for all of them by its order alone. **Therefore:** every new field is optional in the contract, a deploy sends none of them for `b1` tests, and **the first `b2` test is published only after app, edge, jobs and api all run the new version.** A page that a candidate opened before the deploy keeps the old app: it is safe, because its test is `b1`. Test in P1: "the lobby, resolve and start answers of a `b1` test are the same byte for byte as before".
+  **The deploy job does not follow this and cannot:** `deploy-staging` in `ci.yml` runs migrations, api, jobs, edge, then the two apps (pinned by `scripts/test/deploy-staging-job.test.mjs`), because a Worker must exist before another one binds to it, and rows 1 and 3 want opposite orders for the edge. Do not change the job. **So these four things make the rule true:**
+  1. **Nothing new is sent before every part runs the new version.** New fields for the candidate go out for `b2` tests only, are optional in the contract, and are left out, not sent as `false` or `null`, when they say nothing.
+  2. **Four fields would have gone out for old tests too; they do not:** `labMode` only when true (A4-14) · `inputAssist` to no page and in no answer of the api (A4-13) · `partial` and `calibrated` stay optional in the reader for one release (M5 A5-37) · `photoMissing` becomes optional first and goes one release later (A4-15).
+  3. **Test in P1, extended by S2, S6 and T4:** for a `b1` test the answers to resolve, lobby login, declaration, session grant, start and attach are the same byte for byte as before; so are the staff's results list and both cards of a D1 test, except for the fields named in point 2.
+  4. **The lead who asks for a staging dispatch keeps staging closed from the migration to the green smoke test:** nobody saves integrity settings (a save moves a draft to `b2`, M4-2), publishes (M5-b pins the scoring version) or starts a test. It stands in the message that asks the supervisor for the dispatch.
+
+  This is enough for synthetic data. **Before real candidates (M8) it is not:** a dispatch then needs a switch that holds back `b2` and `m5-scoring-v1`, or two releases (first read, then send). Handed to the supervisor for M8.
