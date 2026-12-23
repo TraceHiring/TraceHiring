@@ -1,5 +1,7 @@
 -- rls_m3a_items_nonce (spec specs/m3a-session-authority.md revision 3: §12 row rls_m3a_items_nonce; §4.2, §4.5; AT-M3a-09). The serve nonce reaches Postgres only as its SHA-256, written by the mirror, and is never changed. RED first: written from the spec before migration M3a-a. Synthetic data.
 begin;
+-- M3b: notice version 2 needs the employer's grievance contact (B-31). Every org of this file has one; rolled back with the rest.
+alter table public.org_policies alter column grievance_contact set default 'grievance@example.test';
 -- ===== The candidate's own writes (B-30, DB-12): the age answer and the consent, as trace_candidate under the claims of
 -- that invitation, as the candidate gateway writes them. Every helper puts the caller's role and settings back. =====
 grant trace_candidate to postgres with inherit false, set true;

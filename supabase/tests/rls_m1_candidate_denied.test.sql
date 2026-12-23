@@ -1,5 +1,7 @@
 -- rls_m1_candidate_denied (spec specs/m1-test-authoring.md revision 5 §10 row rls_m1_candidate_denied; §3.5 last line: trace_candidate, anon, service_role, hiring_manager and client viewer hold nothing on any M1 table; rule 5). rls_d1_candidate_denied already scans the whole catalogue for trace_candidate, trace_candidate_gateway and anon; this file adds service_role, the M1 functions, the RLS personas and direct calls. RED first: written from the spec before migration M1-b. Personas and content are synthetic.
 begin;
+-- M3b: notice version 2 needs the employer's grievance contact (B-31). Every org of this file has one; rolled back with the rest.
+alter table public.org_policies alter column grievance_contact set default 'grievance@example.test';
 -- ===== The candidate's own writes (B-30, DB-12): the age answer and the consent, as trace_candidate under the claims of
 -- that invitation, as the candidate gateway writes them. Every helper puts the caller's role and settings back. =====
 grant trace_candidate to postgres with inherit false, set true;

@@ -990,7 +990,7 @@ create function pg_temp.wd(p_key text) returns text language sql as $f$
   select pg_temp.supd(p_key, jsonb_build_object('state', 'withdrawn', 'withdrawn_at', '2026-10-14 10:05:00+00', 'mirror_seq', 9))
 $f$;
 grant execute on function pg_temp.rid(text) to public;
-select plan(52);
+select plan(54);
 -- ===== Seed: every org has its policy, version 1 of its history and both v2 notices =====
 select is((select count(*)::int from public.orgs as o where not exists (select 1 from public.org_policies as p where p.org_id = o.id) or not exists (select 1 from public.org_policy_versions as v where v.org_id = o.id and v.version = 1)), 0, 'B-31: every org has a policy row and version 1 of its history');
 select is((select extra_time_auto_approve_max_pct || '|' || fiduciary_legal_name || '|' || coalesce(grievance_contact, '-') || coalesce(support_email, '-') || coalesce(support_whatsapp, '-') || '|' || version || '|' || coalesce(updated_by::text, '-') from public.org_policies where org_id = pg_temp.id('A')), '25|Org A|---|1|-', 'B-31: the defaults: 25 percent, the org name, no contact, version 1');
@@ -1018,7 +1018,7 @@ select is((select string_agg(distinct (select string_agg(m[1], ' ' order by m[1]
 select matches(pg_temp.try(format('insert into public.notice_versions (org_id, notice_key, version, language, body_template, template_sha256) values (%L, ''candidate-notice'', 2, ''hi'', ''x'', repeat(''a'', 64))', pg_temp.id('A'))), '^23505', 'DB-3: one template per version and language');
 select matches(pg_temp.try(format('insert into public.notice_versions (org_id, notice_key, version, language, body_template, template_sha256) values (%L, ''candidate-notice'', 3, ''fr'', ''x'', repeat(''a'', 64))', pg_temp.id('A'))), '^23514', 'DB-3: English and Hindi only');
 select pg_temp.tv('ta', pg_temp.id('A'), pg_temp.id('A1'));
-select is((select n.version || ':' || n.language from public.test_versions as v join public.notice_versions as n on n.id = v.notice_version_id where v.id = pg_temp.id('ta')), '1:en', 'W0-2: a new test version still pins notice v1');
+select is((select n.version || ':' || n.language from public.test_versions as v join public.notice_versions as n on n.id = v.notice_version_id where v.id = pg_temp.id('ta')), '2:en', 'W0-2: a new test version pins notice v2');
 
 -- ===== Boundary =====
 select is(pg_temp.policies('public.org_policies') || ' / ' || pg_temp.policies('public.org_policy_versions'), 'org_policies_select_api:r:trace_api org_policies_select_staff:r:authenticated org_policies_update_admin:w:authenticated / org_policy_versions_select_admin:r:authenticated', 'policies: one per operation');
@@ -1066,5 +1066,7 @@ select is((select p.fiduciary_legal_name || '|' || p.version from public.org_pol
 select is(pg_temp.a('op', 'select private.create_org(''Org M'', ''org-m-test'', ''customer'', ''00000000-0000-4000-8000-000000000032'', ''Persona New'', gen_random_uuid(), p_fiduciary_legal_name => ''Org M Pvt. Ltd.'', p_grievance_contact => ''grievance@example.test'')'), 'OK 1', 'create_org: with a legal name and a contact');
 select is((select p.fiduciary_legal_name || '|' || p.grievance_contact || '|' || coalesce(p.support_email, '-') || '|' || p.version from public.org_policies as p join public.orgs as o on o.id = p.org_id where o.slug = 'org-m-test'), 'Org M Pvt. Ltd.|grievance@example.test|-|2', 'create_org: they are the next version of the policy');
 select is((select count(*)::int from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_worker', 'trace_candidate']) as r cross join pg_catalog.pg_proc as p where p.pronamespace = 'private'::regnamespace and p.proname in ('create_org', 'seed_org', 'org_policies_guard', 'org_policies_history', 'org_policy_versions_append_only', 'test_versions_ruleset_seed') and has_function_privilege(r, p.oid, 'EXECUTE')), 0, 'EXECUTE: nobody but the owner');
+select is((select string_agg(left(pg_temp.a('admin', format('update public.org_policies set fiduciary_legal_name = %L where org_id = %L', v, pg_temp.id('A'))), 5), ' ') from unnest(array[E'\u3164', E'\u2060', E'Ac\u00adme', E'\u2800', '***', 'Acme' || repeat(E'\u0301', 6), E'Acme\U000e0041']) as v), '23514 23514 23514 23514 23514 23514 23514', 'B-31: a name nobody can see, invisible characters and stacked marks are refused');
+select is(pg_temp.a('admin', format('update public.org_policies set fiduciary_legal_name = %L where org_id = %L', E'\u0905\u0924\u0941\u0932\u094d\u092f \u0915\u094d\u200d\u0937 \u0932\u093f\u092e\u093f\u091f\u0947\u0921 & Soci\u0301t\u00e9 24x7', pg_temp.id('A'))) || ' ' || pg_temp.a('admin', format('update public.org_policies set fiduciary_legal_name = ''Org A (India) Pvt. Ltd.'' where org_id = %L', pg_temp.id('A'))), 'OK 1 OK 1', 'B-31: Hindi with a joiner, accents and signs stay allowed');
 select * from finish();
 rollback;

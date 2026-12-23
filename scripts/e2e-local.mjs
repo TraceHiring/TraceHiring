@@ -767,6 +767,8 @@ export async function prepareLocal(
       owner.name,
       '--request-id',
       randomUUID(),
+      '--grievance-contact',
+      'grievance@example.test',
     ]);
     for (const u of USERS.filter((x) => x.roles !== null)) {
       await operator(deps, `add-member (${u.email})`, add, [

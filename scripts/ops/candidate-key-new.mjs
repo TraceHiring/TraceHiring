@@ -37,8 +37,8 @@ const OPTIONS = {
   kid: { type: 'string' },
   exposed: { type: 'boolean' },
 };
-/** A-20: the 10,800 s session cap plus 60 s of clock skew, after which no token of the old key is still alive. */
-const OLD_KEY_WAIT_S = 10_860;
+/** A-20: the 18,000 s session cap (M3b B-14) plus 60 s of clock skew, after which no token of the old key is still alive. */
+const OLD_KEY_WAIT_S = 18_060;
 /** How long the new secret may take to reach the api after the put: 24 reads, 5 s apart. */
 const LIVE_READS = 24;
 const LIVE_READ_GAP_MS = 5_000;
@@ -196,7 +196,7 @@ export async function main({ argv, deps = realScriptDeps() }) {
   }
   say('  1. node scripts/ops/candidate-key-probe.mjs --env staging');
   say(`  2. set CANDIDATE_TOKEN_KID to ${kid} and put its key first in CANDIDATE_TOKEN_PUBLIC_JWK`);
-  say(`  3. planned rotation: wait at least 10,860 s, until ${until}; check with`);
+  say(`  3. planned rotation: wait at least 18,060 s, until ${until}; check with`);
   say(`     node scripts/ops/candidate-key-probe.mjs --env staging --expect-signing ${kid}`);
   say(`     and then deploy ${kid} alone`);
   say(`     key exposed: do not wait; follow "Emergency" in ${RUNBOOK}`);

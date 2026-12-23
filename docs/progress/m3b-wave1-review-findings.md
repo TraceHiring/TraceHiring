@@ -43,3 +43,28 @@ Tried on the scratch server; full pgTAP green there. Not reviewed yet: it goes t
 
 ## Incident: db-tests on the shared stack
 Five db-test runs of stream D3 went to `supabase_db_trace` because the address did not persist between two shell calls and the harness had a default. Checked by the lead on 2026-12-23: no test org, user or login role left, every guard trigger active. The harness has no default any more: only `scripts/test-rls.mjs` may use the shared stack.
+
+## D2 api, security review of `cc8ca9b3`: PASS WITH FINDINGS (2 Medium, 5 Low)
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| D2-SEC-1 | After a withdrawal at the end or on hold, api still mails a lobby code, mints a lobby token and grants a session: it looks only at the invitation's status, which stays `started` or `submitted` | Open, fix round |
+| D2-SEC-2 | An org's legal name could be invisible, or drawn over the lines around it, so the notice hid who is responsible | Fixed by the lead: `notice-field.ts` and the CHECK in `m3b_candidate`, with tests on both sides |
+| D2-SEC-3 | A replayed declaration answers the flags of the replay, not the stored ones | Open, fix round: api answers no flags for a replay it cannot confirm; the edge answers from its record |
+| D2-SEC-4 | A re-login to a running test needs the gateway's database login too | Open, fix round (= D2-DB-5) |
+| D2-SEC-5 | A consent given twice with two texts answers ok both times | Open, fix round: another hash answers `conflict` |
+| D2-SEC-6 | A start and a new extra-time request can cross | Open, fix round (= D2-DB-1) |
+| D2-SEC-7 | Five tests that pass without their protection (T1 to T5) | Open, fix round |
+
+## D2 api, database review of `cc8ca9b3` and of `m3b_late_withdrawal`: PASS WITH FINDINGS (1 Medium, 5 Low)
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| D2-DB-1 | `sessionGrant` takes no lock and ignores a grant that moved no row: a start can slip past a new extra-time request, a revoke or a withdrawal | Open, fix round: lock the invitation `for no key update` first |
+| D2-DB-2 | A message stopped by `m3b_late_withdrawal` was claimed again for two hours before it failed | Fixed by the lead: the sender is told `withdrawn` and closes it at once |
+| D2-DB-3 | The portal offers the extra move after it was used | Lead: the column grant; open, fix round: read it |
+| D2-DB-4 | A declaration also needs the blind-index key, which it never uses | Open, fix round |
+| D2-DB-5 | A resume depends on the gateway login | Open, fix round |
+| D2-DB-6 | Three new `trace_api` statements have no pgTAP case | Open, fix round |
+| `sessions_guard`, deferred check | Read and tried: no finding | Reviewed |
+
+## Lead changes that land with D2 (not reviewed yet)
+Notice pin on version 2 and the BPO Voice template v2 (`20261222150000`), the legal-name rules, `create_org` with a grievance contact in the operator script and the local seeds, the key-rotation wait of 18,060 s.

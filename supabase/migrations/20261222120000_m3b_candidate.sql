@@ -31,8 +31,9 @@ revoke execute on function private.m3b_drop_constraint(regclass, text) from publ
 -- ===== 1. org_policies and its history (B-31, SEC-8) =====
 -- What the candidate notice says about the employer, its support contact, and the extra time that needs no decision. One row
 -- per org, created by private.seed_org. The notice prints the name and the grievance contact, so both refuse what the
--- renderer refuses (packages/shared/src/notice-field.ts): control and separator characters, {{ }} [[ ]], and the invisible
--- marks that turn the reading direction of a line round. U+200C and U+200D stay: Hindi needs them. The addresses are plain
+-- renderer refuses (packages/shared/src/notice-field.ts), as far as this regex dialect goes (it knows no Unicode properties, so
+-- blocks are listed): control and separator characters, {{ }} [[ ]], everything invisible, a name without a letter or a digit,
+-- and marks stacked so high that they cover the lines around them. U+200C and U+200D stay: Hindi needs them. The addresses are plain
 -- ASCII and also refuse what a mailto link would read (? & # %).
 create table public.org_policies (
   org_id uuid primary key references public.orgs (id) on delete restrict,
@@ -41,8 +42,9 @@ create table public.org_policies (
     constraint org_policies_legal_name_check check (
       char_length(fiduciary_legal_name) between 1 and 200
       and fiduciary_legal_name = btrim(fiduciary_legal_name)
-      and fiduciary_legal_name ~ '[^\s\u00a0\u1680\u2000-\u200d\u202f\u205f\u3000\ufeff]'
-      and fiduciary_legal_name !~ '[\u0001-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff]|\{\{|\}\}|\[\[|\]\]'
+      and fiduciary_legal_name ~ '[[:alnum:]]'
+      and fiduciary_legal_name !~ '[\u0001-\u001f\u007f-\u009f\u2028\u2029\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff]|\{\{|\}\}|\[\[|\]\]'
+      and fiduciary_legal_name !~ '[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]{6}'
     ),
   grievance_contact text null
     constraint org_policies_grievance_contact_check check (
@@ -317,10 +319,10 @@ begin
   -- marks go first, so removing one cannot join two halves of a marker; the rest becomes a space. A name
   -- with nothing left becomes the slug, so creating an org never fails here.
   insert into public.org_policies (org_id, fiduciary_legal_name)
-    select o.id, case when x.name ~ '[^\s\u00a0\u1680\u2000-\u200d\u202f\u205f\u3000\ufeff]' then x.name else o.slug end
+    select o.id, case when x.name ~ '[[:alnum:]]' then x.name else o.slug end
     from public.orgs as o
-    cross join lateral (select btrim(regexp_replace(regexp_replace(regexp_replace(o.name,
-      '[\u061c\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]', '', 'g'),
+    cross join lateral (select btrim(regexp_replace(regexp_replace(regexp_replace(regexp_replace(o.name,
+      '[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff]', '', 'g'), '([\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]{5})[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]+', '\1', 'g'),
       '[\u0001-\u001f\u007f-\u009f\u2028\u2029]|\{\{|\}\}|\[\[|\]\]', ' ', 'g'), '\s+', ' ', 'g')) as name) as x
     where o.id = p_org_id
     on conflict do nothing;

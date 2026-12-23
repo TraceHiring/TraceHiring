@@ -1,5 +1,7 @@
 -- rls_m1_settings (spec specs/m1-test-authoring.md revision 5 §10 row rls_m1_settings; §3.2 integrity_setting_defs, integrity_presets, org_integrity_locks; §3.3 ruleset_versions; §3.4 derive_signal_settings; §6.6, §6.7; AT-M1-15, AT-M1-16, AT-M1-17 (DB half); I-M1-6, I-M1-7, I-M1-11; R2-5, R3-1, R3-7, R5-5, R5-23 b, R5-26, R5-31, R5-34, R5-39 c, d; E16). RED first: written from the spec before migration M1-b. Personas are synthetic.
 begin;
+-- M3b: notice version 2 needs the employer's grievance contact (B-31). Every org of this file has one; rolled back with the rest.
+alter table public.org_policies alter column grievance_contact set default 'grievance@example.test';
 -- ===== The candidate's own writes (B-30, DB-12): the age answer and the consent, as trace_candidate under the claims of
 -- that invitation, as the candidate gateway writes them. Every helper puts the caller's role and settings back. =====
 grant trace_candidate to postgres with inherit false, set true;

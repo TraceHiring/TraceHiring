@@ -77,7 +77,7 @@ export function setupSql({ ownerA, ownerB, suffix }) {
     `  (${uuid(ownerA)}, 'authenticated', 'authenticated', 'p-conc-a-${suffix}@example.test'),`,
     `  (${uuid(ownerB)}, 'authenticated', 'authenticated', 'p-conc-b-${suffix}@example.test');`,
     `select private.create_org('Org Conc', 'org-conc-${suffix}', 'customer', ${uuid(ownerA)},`,
-    `  'Persona Conc A', ${uuid(randomUUID())}) as org_id \\gset`,
+    `  'Persona Conc A', ${uuid(randomUUID())}, p_grievance_contact => 'grievance@example.test') as org_id \\gset`,
     `select private.add_member(:'org_id', ${uuid(ownerB)}, '{org_owner,admin}', 'Persona Conc B',`,
     `  ${uuid(randomUUID())}) is not null;`,
     "select 'ORG ' || :'org_id';",
@@ -156,7 +156,7 @@ function orgSetupSql({ owner, suffix, kind }) {
     'insert into auth.users (id, aud, role, email) values',
     `  (${uuid(owner)}, 'authenticated', 'authenticated', 'p-conc-${kind}-${suffixOf(suffix)}@example.test');`,
     `select private.create_org('Org Conc ${kind}', 'org-conc-${kind}-${suffix}', 'customer', ${uuid(owner)},`,
-    `  'Persona Conc ${kind}', ${uuid(randomUUID())}) as org_id \\gset`,
+    `  'Persona Conc ${kind}', ${uuid(randomUUID())}, p_grievance_contact => 'grievance@example.test') as org_id \\gset`,
     "select w.id as ws_id from public.workspaces as w where w.org_id = :'org_id' and w.is_default \\gset",
   ].join('\n');
 }

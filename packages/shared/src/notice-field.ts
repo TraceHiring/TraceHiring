@@ -1,11 +1,17 @@
 // What an org's own words may contain where a candidate reads them (specs/m3b-candidate-experience.md B-31). The CHECKs of
-// `org_policies` refuse the same.
+// `org_policies` refuse the same, as far as their regex dialect goes.
 
-/** Line breaks and control characters, and the invisible marks that turn the reading direction of the rest of a line round. */
-const HIDDEN = /[\p{Cc}\p{Zl}\p{Zp}\u061C\u200B\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/u;
+/** Line breaks and control characters, and what is invisible or turns the reading direction of the rest of a line round. */
+const HIDDEN = /[\p{Cc}\p{Zl}\p{Zp}]|(?![\u200C\u200D])\p{Default_Ignorable_Code_Point}/u;
+/** More marks on one letter than any script needs: they can be drawn over the lines around it. */
+const STACKED = /[\p{M}\u200C\u200D]{6}/u;
 
-/** One visible line with nothing a template or a section marker is made of. U+200C and U+200D stay: Hindi needs them. */
+/**
+ * One line with a letter or a digit somebody can see, and nothing a template or a section marker is made of. U+200C and
+ * U+200D stay: Hindi needs them.
+ */
 export const fitsNotice = (value: string): boolean =>
-  value.trim() !== '' &&
+  /[\p{L}\p{N}]/u.test(value) &&
   !HIDDEN.test(value) &&
+  !STACKED.test(value) &&
   !['{{', '}}', '[[', ']]'].some((mark) => value.includes(mark));

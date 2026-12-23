@@ -1,5 +1,7 @@
 -- rls_m2_invitations (spec specs/m2-scheduling-invites.md revision 5 §10 row rls_m2_invitations; §3.2 invitations; §3.3; §3.4 row invitations; §4 Invitation; I-M2-2, I-M2-5; M2-5, M2-18, R2-1, R2-15, R2-19, R3-3, R3-9, R4-4, R5-5, R5-11, R5-12, R5-17, R5-41, R5-42, R5-47, R5-48, R5-51, R5-64, R5-65, R5-66; AT-M2-03, AT-M2-04, AT-M2-17, AT-M2-27, AT-M2-28). RED first: written from the spec before migration M2-b. Synthetic data.
 begin;
+-- M3b: notice version 2 needs the employer's grievance contact (B-31). Every org of this file has one; rolled back with the rest.
+alter table public.org_policies alter column grievance_contact set default 'grievance@example.test';
 -- ===== The candidate's own writes (B-30, DB-12): the age answer and the consent, as trace_candidate under the claims of
 -- that invitation, as the candidate gateway writes them. Every helper puts the caller's role and settings back. =====
 grant trace_candidate to postgres with inherit false, set true;

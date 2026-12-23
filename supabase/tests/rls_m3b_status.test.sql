@@ -958,6 +958,8 @@ begin
     case when p_on then 'n.version = 1' else 'n.version = 2' end, case when p_on then 'n.version = 2' else 'n.version = 1' end);
 end
 $f$;
+-- This file reads both notices, so its first tests pin version 1, as every test made before M3b does.
+select pg_temp.pin2(false);
 -- wcons(key) and wreq(key): the withdrawal's two INSERTs. notice(key, language): the changes to csql() for that language.
 create function pg_temp.wcons(p_key text, p_over jsonb default '{}') returns text language sql as $f$
   select pg_temp.ins('public.consents', jsonb_build_object('org_id', i.org_id, 'invitation_id', i.id, 'event', 'withdrawn') || p_over)
