@@ -929,6 +929,7 @@ export const createApi = (origin: string): TraceApi => {
     try {
       const signal = timeoutSignal();
       return await globalThis.fetch(`${origin}${req.path}`, {
+        keepalive: req.path.endsWith('/withdraw'),
         method: req.method,
         headers,
         ...(body === undefined ? {} : { body }),
