@@ -220,8 +220,9 @@ export class VoiceDesk {
 
   /**
    * A voice question: the attempt its position is at, with its own nonce. When the candidate asks for the retake that a failure
-   * the object saw has earned (W1-19), another question of the pool takes the same place, once. The failed attempt is closed;
-   * what came of it is kept. A plain read never changes the attempt. The caller has checked that the section is open and this is its current question.
+   * the object saw has earned (W1-19), another question of the pool takes the same place, once. A failed attempt without a
+   * manifest is closed, and what came of it is kept; the pieces an acknowledged manifest names may still come (W1-20). A plain
+   * read never changes the attempt. The caller has checked that the section is open and this is its current question.
    */
   serve(
     meta: Meta,
@@ -268,7 +269,7 @@ export class VoiceDesk {
         this.book.put({ ...a, retakeUnavailable: true });
         return { item: null, meta };
       }
-      this.put(meta, unsettled(a) ? closed(a) : a);
+      if (a.state === 'open') this.put(meta, closed(a));
       a = servedAttempt({
         ...{ position, attempt: 2, sectionId: a.sectionId, drawPosition: a.drawPosition, ...pick },
         maxAnswerSeconds: readItem(kv, index, pick.itemIndex).maxAnswerSeconds ?? 0,
@@ -341,8 +342,11 @@ export class VoiceDesk {
     const { position, attempt, body, mime } = input;
     if (body.byteLength === 0 || sha256 !== input.sha256) return 'bad_request';
     const a = this.book.get(position, attempt);
-    // Not a question served by voice, or not the attempt it is at (W0-17).
-    if (a === undefined || this.book.current(position)?.attempt !== a.attempt) return 'conflict';
+    // Not a question served by voice, or neither the attempt it is at (W0-17) nor named by a replaced one's manifest (W1-20).
+    const named = a?.manifest?.chunkSha256[input.chunk] === sha256;
+    if (a === undefined || (this.book.current(position)?.attempt !== a.attempt && !named)) {
+      return 'conflict';
+    }
     const chunk = { index: input.chunk, sha256, bytes: body.byteLength, mime };
     const answer = admit(a, chunk);
     if (answer !== 'put') return answer;

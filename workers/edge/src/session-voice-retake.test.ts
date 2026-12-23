@@ -254,8 +254,12 @@ describe('the failures the object sees (B-17)', () => {
     expect(await page.voice()).toMatchObject([{ state: 'recorded', retakeOffered: true }]);
     expect(stored(page.h, Q1).failure).toBe('no_audio');
     expect(ServedItemV3.parse(await page.retake(Q1))).toMatchObject({ attempt: 2 });
+    // Its pieces may still come (W1-20): with all of them nothing was lost.
     await alarms(page.h);
-    expect(stored(page.h, Q1)).toMatchObject({ state: 'incomplete', recording: null });
+    expect(stored(page.h, Q1)).toMatchObject({ state: 'recorded', failure: 'no_audio' });
+    await page.upload(Q1, chunks);
+    await alarms(page.h);
+    expect(stored(page.h, Q1)).toMatchObject({ state: 'complete', failure: null });
   });
 
   it('a part that changed or went missing in R2 is found when it is read again', async () => {
@@ -351,6 +355,108 @@ describe('a retake is served when the candidate asks for it (W1-19)', () => {
     const again = ServedItemV3.parse(await (await get('?afterSeq=1&retake=1')).json());
     expect(again).toMatchObject({ position: Q1, attempt: 2 });
     expect(ServedItemV3.parse(await (await get('?retake=1')).json())).toEqual(again);
+  });
+});
+
+describe('the first attempt after the retake was taken (W1-20)', () => {
+  /** An answer of three pieces that an outage cut into: its manifest came after it, and of its pieces only `came`. */
+  const taken = async (came: readonly number[] = []) => {
+    const page = await voicePage();
+    const chunks = take(1, 15, 3);
+    await page.start(Q1);
+    await outage(page, 150 * S);
+    await page.finish(Q1, chunks);
+    for (const n of came) await page.chunk(Q1, n, chunks[n] ?? none);
+    expect(await page.retake(Q1)).toMatchObject({ attempt: 2 });
+    const send = (n: number) => page.chunk(Q1, n, chunks[n] ?? none);
+    return { page, h: page.h, chunks, send };
+  };
+
+  it('pieces its manifest names are still taken and put together while the test runs', async () => {
+    const { page, h, chunks, send } = await taken([1]);
+    await alarms(h);
+    expect(stored(h, Q1)).toMatchObject({ state: 'recorded', closing: false });
+    await page.start(Q1, { attempt: 2 });
+    expect(await send(0)).toEqual({ ok: true, chunk: 0 });
+    expect(await page.chunk(Q1, 2, body(9))).toEqual({ ok: false, error: 'conflict' });
+    expect(await page.chunk(Q1, 3, body(9))).toEqual({ ok: false, error: 'conflict' });
+    expect(await send(2)).toEqual({ ok: true, chunk: 2 });
+    await alarms(h);
+    expect(stored(h, Q1)).toMatchObject({ state: 'complete', failure: 'interrupted' });
+    expect((await page.voice()).map((v) => [v.state, v.retakeOffered])).toEqual([
+      ['complete', false],
+      ['open', false],
+    ]);
+    const again = take(4);
+    await page.upload(Q1, again, 2);
+    await page.finish(Q1, again, { attempt: 2 });
+    await page.submit();
+    await alarms(h);
+    expect(voiceRows(h.queue.sent[0])).toMatchObject([
+      { attempt: 1, complete: true, r2Key: recordingKey(1, 1), chunksAfterEnd: 0 },
+      { attempt: 2, complete: true, r2Key: recordingKey(1, 2) },
+    ]);
+    const whole = new Uint8Array(chunks.flatMap((c) => [...c]));
+    expect(h.evidence.objects.get(recordingKey(1, 1))?.body).toEqual(whole);
+    expect(partsLeft(h)).toEqual([]);
+  });
+
+  it('and after the end, until its window closes', async () => {
+    const { page, h, send } = await taken([0]);
+    await page.submit();
+    expect(await send(1)).toEqual({ ok: true, chunk: 1 });
+    expect(await send(2)).toEqual({ ok: true, chunk: 2 });
+    await alarms(h);
+    expect(voiceRows(h.queue.sent[0])).toMatchObject([{ complete: true, chunksAfterEnd: 2 }]);
+
+    const late = await taken([0]);
+    await late.page.submit();
+    await alarms(late.h, 1);
+    await alarms(late.h);
+    expect(await late.send(1)).toEqual({ ok: false, error: 'upload_closed' });
+    expect(voiceRows(late.h.queue.sent[0])).toMatchObject([
+      { complete: false, r2Key: recordingKey(1, 1) },
+    ]);
+  });
+
+  it('and after a suspension, inside its tail window', async () => {
+    const { h, send } = await taken([0]);
+    h.clock.ms = suspendAlarm(h.clock.ms) + 1;
+    await alarms(h);
+    expect(await send(1)).toEqual({ ok: true, chunk: 1 });
+    expect(await send(2)).toEqual({ ok: true, chunk: 2 });
+    await alarms(h);
+    expect(stored(h, Q1).state).toBe('complete');
+  });
+
+  it('after a withdrawal nothing of it is taken or put together, during the test or after it', async () => {
+    const during = await taken([0, 1]);
+    await during.h.core.withdraw(AUTH);
+    const after = await taken([0, 1]);
+    await after.page.submit();
+    await after.h.core.withdrawAfterEnd();
+    for (const { h, send } of [during, after]) {
+      expect(await send(2)).toEqual({ ok: false, error: 'withdrawn' });
+      await alarms(h);
+      expect(recordings(h)).toEqual([]);
+      expect(partsLeft(h)).toEqual([]);
+      expect(voiceRows(h.queue.sent[0])).toMatchObject([{ complete: false, r2Key: null }]);
+    }
+  });
+
+  it('one without a manifest is closed: what came is kept, and nothing more is taken', async () => {
+    const page = await voicePage();
+    const [one = none, two = none] = take();
+    await page.start(Q1);
+    await page.wait(20 * S);
+    await page.chunk(Q1, 0, one);
+    await page.retake(Q1);
+    expect(await page.chunk(Q1, 1, two)).toEqual({ ok: false, error: 'conflict' });
+    const old = await page.finish(Q1, [one, two]);
+    expect(old.refusedSeqs).toHaveLength(1);
+    await alarms(page.h);
+    expect(stored(page.h, Q1)).toMatchObject({ state: 'incomplete', failure: 'no_audio' });
+    expect(page.h.evidence.objects.get(recordingKey(1, 1))?.body).toEqual(one);
   });
 });
 
