@@ -137,6 +137,9 @@ function Questions({ questions }: { questions: PracticeItem[] }) {
 
 function Spoken({ item }: { item: Extract<PracticeItem, { kind: 'voice' }> }) {
   const [servedAtMs] = useState(() => pageNow());
+  useEffect(() => {
+    void navigator.mediaDevices.getUserMedia({ audio: true }).catch(() => undefined);
+  }, []);
   return (
     <VoiceItem
       prepSeconds={item.prepSeconds}
