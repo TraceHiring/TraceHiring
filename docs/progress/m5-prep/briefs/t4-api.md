@@ -6,7 +6,7 @@
 People can write and approve rubrics, add typing passages and voice questions with a rubric and follow-ups, import them, use the new templates, publish; and the recruiter sees a quality card that says graded, being graded, partial, not calibrated or not available, and nothing about integrity.
 
 ## You own
-`services/api/src/modules/{bank,imports,templates,tests,report-quality,ai-drafts,reports,pools,library}/**` except `tests/package/{core,v1,integrity-part}.ts`; `apps/recruiter/src/{bank,library}/**`; `apps/recruiter/src/reports/QualityCard.*`.
+`services/api/src/modules/{bank,imports,templates,tests,report-quality,ai-drafts,reports,pools,library}/**` except `tests/package/{core,v1,integrity-part}.ts` and `tests/package/parts.test.ts` (recorded bytes of v1 to v3, the bridge's); `apps/recruiter/src/{bank,library}/**`; `apps/recruiter/src/reports/QualityCard.*`.
 
 **You do not touch:** `apps/recruiter/src/{authoring,settings,review}/**` (S6; the typing choice in the section editor is S6's), `apps/recruiter/src/{api,common}/**` and `routes.tsx` (the M4 lead has added what you need), `Report.module.css`, SQL. Every other file has another owner: `docs/progress/m4-prep/ownership.md`.
 
@@ -20,7 +20,7 @@ People can write and approve rubrics, add typing passages and voice questions wi
 - **From T1:** `rubricProblems` for the check on save. **Database:** migration M5-b (`results_page` with `partial`, `quality_percentiles`, `rubric_versions.status`).
 
 ## Rulings that apply to you
-M5-2, M5-11, M5-18 · B-7 (typing needs `b2`; follow-ups are left out below v4) · A5-1, A5-3 (text for voice tests), A5-8 (the old default rubric cannot be chosen), A5-9, A5-11, A5-13, A5-21, A5-22, A5-28, A5-29 (`not_scored` stays for old voice tests), A5-30 (language per item) · F-M5-2, F-M5-5, F-M5-9 defaults · RC-4, RC-5, RC-23 of `rechecks.md`.
+M5-2, M5-11, M5-18 · B-7 (typing needs `b2`; follow-ups are left out below v4) · A5-1, A5-3 (text for voice tests), A5-8 (the old default rubric cannot be chosen), A5-9, A5-11, A5-13, A5-21, A5-22, A5-28, A5-29 (M3b's "not scored" state stays for old voice tests only; one assertion of stream D5 changes on purpose, names: recheck), A5-33 (approved typing content is frozen), A5-30 (language per item) · a typing test can be published only after M4's Wave 0 (preflight §2, point 0): until then `items-part.ts` is tested as a pure function · F-M5-2, F-M5-5, F-M5-9 defaults · RC-4, RC-5, RC-23 of `rechecks.md`.
 
 ## Acceptance tests
 AT-M5-15 (`ai-drafts/*.test.ts`), 18 (api and recruiter tests), the card texts of 25. The M1 publish and import suites stay green.

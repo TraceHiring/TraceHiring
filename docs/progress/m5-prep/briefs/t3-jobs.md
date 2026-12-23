@@ -14,15 +14,15 @@ The chain `scoring_fast` → `transcribe` → `grade` → `scoring_final` on its
 `CLAUDE.md` · `specs/m5-scoring.md`: §1.4, §2, §3 in full, §4.1 to §4.5, §4.8, §5.2 to §5.4, §6, §8, §10 · `docs/progress/m4-prep/bridge.md` §2 to §5 · `docs/progress/m5-prep/spec-vs-code.md` (rulings) · the row of your stream in `docs/progress/m5-prep/preflight.md` §2. Rulings the supervisor has confirmed win over the spec text they name.
 
 ## Interfaces you build on, and those you must deliver
-- **Registry:** `@trace/shared/stage-registry` (`QualityContext`: `db.run('quality' | 'scoring_sweep', …)`, `evidence`, `transcripts`, `send(message, { delaySeconds })`, `notifyIntegrity(ids, 'quality' | 'fact')`), your `quality/register.ts` (the bridge left today's stage in `afterMirror`; `graderFor` lives there and `MockLlmGrader` may be named only there).
+- **Registry:** `@trace/shared/stage-registry` (`QualityContext`: `db.run('quality' | 'scoring_sweep', …)`, `evidence`, `transcripts`, `send(message, { delaySeconds })`, `notifyIntegrity(ids, 'quality' | 'fact')`), `sweep` is a list: `mirror` for tests without a scoring version, `own` for yours; your `quality/register.ts` (the bridge left today's stage in `afterMirror`; `graderFor` lives there and `MockLlmGrader` may be named only there).
 - **Messages:** `ScoringQueueMessage` in `@trace/shared/contracts/m5`. A handler answers `{ done: true }` or `{ again: { delaySeconds } }`; a throw is a retry.
-- **From T1:** all of `packages/scoring`. **From T2:** adapters, mocks, `VendorError`.
+- **From T1:** all of `packages/scoring`, `checkReason` among it (A5-32): call it before a reason is stored; when it refuses, store the constant and log only `issue`. **From T2:** adapters, mocks, `VendorError`.
 - **From M4 on the mirror and in the database:** `session_items.assessable`, `responses.active_ms`, `sessions.probe_answered`, `probe.json` (`ProbeFileV1`). They are null for older sessions: null assessable reads as true.
 - **Shared:** `sessionPositionOf`, `SessionFact`, `sideJobKey`, `session-layout`.
 - `quality/fake-db.test-helpers.ts` is imported by M4's tests: keep its exports.
 
 ## Rulings that apply to you
-M5-1 to M5-5, M5-7 to M5-12, M5-16, M5-19, M5-22 · B-1, B-2, B-4 · A5-2 (old voice tests stay pending), A5-6 (retakes), A5-15 (budget), A5-16 (fixed share per invocation), A5-17 to A5-20, A5-24, A5-25 · RC-22, RC-24 of `rechecks.md` (which voice attempt counts).
+M5-1 to M5-5, M5-7 to M5-12, M5-16, M5-19, M5-22 · B-1, B-2, B-4 · A5-2 (old voice tests stay pending), A5-6 (retakes), A5-15 (budget), A5-16 (fixed share per invocation), A5-17 to A5-20, A5-24, A5-25, A5-31 (you may read `attempt`, neither `retake_of` nor a reason), A5-32, A5-34 · RC-22, RC-24 of `rechecks.md` (which voice attempt counts).
 
 ## Acceptance tests
 AT-M5-01 (`quality/round-trips.test.ts`), 02 (`transcribe/*.test.ts`), 05 (refusals), 07 (`grading/injection.test.ts`), 13 (`grading/handler.test.ts`, `db-test/scoring.db.test.ts`), 14 (`grading/errors.test.ts`), 16 (`quality/voice-selection.test.ts`), 21 (`grading/probe-check.test.ts`), 23 (`transcribe/vendor-jobs.test.ts`), 24, 25 (`grading/limits.test.ts`).

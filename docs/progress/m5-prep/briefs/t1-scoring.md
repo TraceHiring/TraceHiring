@@ -24,16 +24,16 @@ medianPoints(passes: readonly CriterionPoints[][]): CriterionPoints[]
 scoreTyping(passage: string, typed: string, activeMs: number, benchmark: TypingBenchmark): TypingResult
 guardAnswer(text: string, question: string, source: 'typed' | 'transcript'): GuardResult  // kind, copy, cuts, clauses
 rubricProblems(rubric: RubricV2, language: 'en' | 'hi'): string[]
-reasonOrConstant(reason: string, rubric: RubricV2): string
+checkReason(text: string, rubricExamples: readonly string[]): { ok: true } | { ok: false; issue: string }  // A5-32: this exact signature, M6 uses it too; issue = a fixed word, never the text
 speakingLevel(words: TimedWord[], sub: SubScores, thresholds): SpeakingResult | null
 calibrationMetrics(rows): CalibrationMetrics
 ```
 
 ## Rulings that apply to you
-M5-5, M5-8, M5-10, M5-11, M5-13, M5-14, M5-17, M5-19 · A5-7 (set equality for the new version only) · the arithmetic of old versions never changes.
+M5-5, M5-8, M5-10, M5-11, M5-13, M5-14, M5-17, M5-19 · **A5-32** (`checkReason`, pure and exported) · A5-7 (set equality for the new version only) · the arithmetic of old versions never changes.
 
 ## Acceptance tests
-AT-M5-04 (`passes.property.test.ts`), 05 (`calibration.test.ts`), 06 (`speaking.test.ts`), 07 and 08 (`injection.test.ts`), 10 (`typing.test.ts`), 16 (`total.test.ts`), 24 (`rubric-check.test.ts`).
+AT-M5-04 (`passes.property.test.ts`), 05 (`calibration.test.ts`), 06 (`speaking.test.ts`), 07 and 08 (`injection.test.ts`), 10 (`typing.test.ts`), 16 (`total.test.ts`), 24 (`rubric-check.test.ts`; `reason-check.test.ts`: every refused group in EN and HI, 8 words copied from an example, honest reasons pass, and `issue` never holds a word of the text).
 
 ## Easy to get wrong
 - **Not reached is 0, not assessed leaves the average.** Every slot not assessed → no score at all, `not_scorable`.
