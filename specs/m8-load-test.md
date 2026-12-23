@@ -158,7 +158,7 @@ Sizes up to 2XL work faster for a while and then fall back, so L4 runs the full 
 | --- | --- | --- |
 | Any run from L2 on | 100,000 requests and rows a day | Workers Paid |
 | 20,000 starts in 60 s | 5 connections; a free project's small database | the settings of §7 and a larger database |
-| Reports in 30 s when all end together | the same | the same; if L6 still misses, the choice is F-M8-4 |
+| Reports in 30 s when all end together | the same | the same; if L6 still misses, the choice is F-M8-13 |
 | 20,000 real machine-graded candidates | no quota at the vendor yet | F-M5-7 and a quota for the booked size |
 
 ## 9. Stop rules and clean-up
