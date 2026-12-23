@@ -5,8 +5,9 @@
 import { WithdrawRes } from '@trace/shared/contracts/m3b';
 import { describe, expect, it } from 'vitest';
 import { sha256HexBytes } from './encoding.js';
-import { LINK, NOTICE_ID, NOTICE_SHA, testJpeg, type Harness } from './edge.test-helpers.js';
-import type { LobbyRecord } from './lobby-record.js';
+import { LINK, MapKv, NOTICE_ID, NOTICE_SHA, testJpeg, type Harness } from './edge.test-helpers.js';
+import { LobbyCore } from './lobby-core.js';
+import type { LobbyRecord, WithdrawBeforeStart } from './lobby-record.js';
 import { fireDue, sessionHarness, startInput, suspendAlarm } from './session.test-helpers.js';
 import { INVITATION, ORG } from './token.test-helpers.js';
 
@@ -481,5 +482,76 @@ describe('a withdrawal from a lobby tab when a session exists (SR3-7)', () => {
     expect(fresh).not.toBe(lobby);
     const res = await withdraw(h, fresh);
     expect(await res.json()).toEqual({ state: 'withdrawn', pending: false });
+  });
+});
+
+describe('two withdrawals at once, the session object slow (L8)', () => {
+  /** The object on a session object whose answers the test gives one by one, and an api that can be down. */
+  const slow = async () => {
+    const answers: ((found: WithdrawBeforeStart) => void)[] = [];
+    const s = { up: false, told: 0, alarm: null as number | null, now: 1_000_000 };
+    const kv = new MapKv();
+    const { h } = await harness();
+    const core = new LobbyCore(kv, {
+      now: () => s.now,
+      alarm: {
+        set: async (at) => void (s.alarm = at),
+        clear: async () => void (s.alarm = null),
+      },
+      api: {
+        portalMint: async () => ({ portalToken: 'minted' }),
+        consentWithdraw: async () => {
+          if (!s.up) throw new Error('unavailable');
+          s.told += 1;
+        },
+      },
+      session: () => ({
+        withdrawBeforeStart: () =>
+          new Promise<WithdrawBeforeStart>((resolve) => answers.push(resolve)),
+        withdrawAfterEnd: async () => ({ ok: true, duringTest: false, mirrorFollows: false }),
+      }),
+    });
+    const standing = () => kv.get<LobbyRecord>('lobby:record')?.withdrawal?.state;
+    return { s, core, answers, token: await h.login(), standing };
+  };
+
+  it('a late "in progress" of the older one drops nothing the newer one still needs', async () => {
+    for (const lateBeforeApi of [true, false]) {
+      const { s, core, answers, token, standing } = await slow();
+      const older = core.withdraw(token);
+      await expect.poll(() => answers.length).toBe(1);
+      const newer = core.withdraw(token);
+      await expect.poll(() => answers.length).toBe(2);
+      // The test ended in between: the older question was answered before that, the newer one after.
+      if (lateBeforeApi) {
+        answers[0]?.({ session: 'in_progress' });
+        expect(await older).toEqual({ error: 'conflict' });
+      }
+      answers[1]?.({ session: 'over' });
+      expect(await newer).toEqual({ error: 'unavailable' });
+      answers[0]?.({ session: 'in_progress' });
+      expect(await older).toEqual({ error: 'conflict' });
+      expect(standing()).toBe('pending');
+      expect(s.alarm).not.toBeNull();
+      s.up = true;
+      s.now = s.alarm ?? 0;
+      const again = core.alarm();
+      await expect.poll(() => answers.length).toBe(3);
+      answers[2]?.({ session: 'over' });
+      await again;
+      expect(s.told).toBe(1);
+      expect(standing()).toBeUndefined();
+      expect(s.alarm).toBeNull();
+    }
+  });
+
+  it('the newest one that hears "in progress" ends it: nothing was withdrawn', async () => {
+    const { s, core, answers, token, standing } = await slow();
+    const both = [core.withdraw(token), core.withdraw(token)];
+    await expect.poll(() => answers.length).toBe(2);
+    for (const answer of [...answers].reverse()) answer({ session: 'in_progress' });
+    expect(await Promise.all(both)).toEqual([{ error: 'conflict' }, { error: 'conflict' }]);
+    expect(standing()).toBeUndefined();
+    expect(s.alarm).toBeNull();
   });
 });
