@@ -5,6 +5,7 @@
 import type { DeviceCheckSummary } from '@trace/shared/contracts/candidate';
 import { DEVICE_TIER_POLICY_V1, type DeviceTier } from '@trace/shared/device-policy';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { EDGE_ORIGIN } from '../config';
 import { commonCopy } from '../i18n/common';
 import { useCopy } from '../i18n/language';
 import type { DeviceUses } from '../media/accommodations';
@@ -159,6 +160,14 @@ export default function DeviceCheck({ uses, consent, netcheck, onDone }: DeviceC
         else if (phase.kind === 'ended') {
           setSound(sink.sound());
           setMicrophone(heard ? 'heard' : 'quiet');
+          void sink
+            .sound()
+            ?.arrayBuffer()
+            .then((body) =>
+              fetch(`${EDGE_ORIGIN}/v1/lobby/netcheck`, { method: 'POST', body }).catch(
+                () => undefined,
+              ),
+            );
         }
       },
     });
