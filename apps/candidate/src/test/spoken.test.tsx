@@ -227,6 +227,16 @@ describe('an outage (A-6, B-17 d, W1-13)', () => {
     expect(mic.getUserMedia).toHaveBeenCalledTimes(1);
   });
 
+  it('a pause that is due, though its timer is late: "I’m ready" opens no microphone', async () => {
+    await screen.open(only());
+    await screen.tick(3 * SEC);
+    const now = performance.now();
+    vi.spyOn(performance, 'now').mockReturnValue(now + 130 * SEC); // awake again, and no timer has run yet
+    await screen.press(say('voice.prep.ready'));
+    expect(mic.getUserMedia).not.toHaveBeenCalled();
+    expect(says(test('test.paused'))).toBe(true);
+  });
+
   it('the device sleeps during the preparation: nothing starts at the wake-up, and that time is given back', async () => {
     screen.items.set(1, voiceItem(1, { prepSeconds: 120, servedAt: new Date().toISOString() }));
     await screen.open(only());

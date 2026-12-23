@@ -93,6 +93,19 @@ describe('the notes', () => {
     expect(atTheEdge()).toBe('kept, offline and on');
   });
 
+  it('show the edge’s text after an outage, also where it did not take an edit', async () => {
+    await opened();
+    await screen.type(NOTES, 'mine');
+    await screen.tick(3_000);
+    screen.retired = STREAM_ID;
+    screen.next = {
+      ...viewAt(Date.now(), { streamId: STREAM_ID_2 }),
+      scratch: 'from the other page',
+    };
+    await screen.tick(15_000);
+    expect(box()?.value).toBe('from the other page');
+  });
+
   it('are never called graded, and say what they are', async () => {
     await opened();
     expect(screen.c.textContent).toContain(en('test.notes.about'));

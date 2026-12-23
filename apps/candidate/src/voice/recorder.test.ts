@@ -262,14 +262,21 @@ describe('the end', () => {
     expect(log.at(-1)).toBe('finish stop');
   });
 
-  it('the consent ends with the session: the microphone is off, with no result, no failure and no retake asked', async () => {
-    const { mic, log, recording } = await running();
-    dropConsent();
-    await tick(STOPS_WITHIN_MS);
-    expect(mic.tracks[0]?.readyState).toBe('ended');
-    expect(log).toEqual([BEGUN, 'chunk 0']);
-    expect(recording.phase()).toEqual({ kind: 'dropped' });
-  });
+  it.each([
+    ['with sound left in the encoder', 'rest'],
+    ['with nothing left in it', null],
+  ])(
+    'the consent ends with the session, %s: the microphone is off, and nothing is told',
+    async (_name, rest) => {
+      const { mic, log, recording } = await running();
+      mic.recorder().rest = rest;
+      dropConsent();
+      await tick(STOPS_WITHIN_MS);
+      expect(mic.tracks[0]?.readyState).toBe('ended');
+      expect(log).toEqual([BEGUN, 'chunk 0']);
+      expect(recording.phase()).toEqual({ kind: 'dropped' });
+    },
+  );
 
   it('the screen goes away: the same', async () => {
     const { mic, log, recording } = await running();
