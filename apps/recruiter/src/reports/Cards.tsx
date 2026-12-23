@@ -4,6 +4,7 @@
 import type { IntegrityCard, QualityCard } from '@trace/shared/contracts/d1';
 import { useId, type ReactNode } from 'react';
 import { usePoller, type CardPoller, type PollSnapshot } from '../common/poller';
+import { NOT_SCORED_TEXT } from '../common/result-states';
 import styles from './Report.module.css';
 import { BAND_LABEL, type ReadyIntegrity } from './labels';
 import { bundledRuleTable, permilleAsPercent } from './rule-table';
@@ -82,6 +83,8 @@ export function QualityCardView({ snapshot }: { snapshot: PollSnapshot<QualityCa
     <CardShell region="quality-card" title="Answer Quality">
       {state.kind === 'value' && state.value.state === 'ready' ? (
         <QualityReady card={state.value} />
+      ) : state.kind === 'value' && state.value.state === 'not_scored' ? (
+        <p role="status">{NOT_SCORED_TEXT}</p>
       ) : (
         <Waiting snapshot={snapshot} pendingText={state.kind === 'value' ? 'Scoring...' : ''} />
       )}

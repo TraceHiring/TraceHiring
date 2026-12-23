@@ -125,12 +125,14 @@ const RESULTS: ResultsListResponse = {
       reportId: ID(1),
       label: 'Candidate 1',
       submittedAt: '2026-10-19T10:00:00.000Z',
+      withdrawnAt: null,
       quality: { state: 'ready', score: 35, belowCutoff: true },
     },
     {
       reportId: ID(2),
       label: 'Candidate 2',
       submittedAt: '2026-10-19T10:05:00.000Z',
+      withdrawnAt: null,
       quality: { state: 'pending' },
     },
   ],
@@ -402,6 +404,18 @@ async function screens(): Promise<Record<string, string>> {
       />,
     ),
     results: wrap(<ResultsView data={RESULTS} />),
+    'results-neutral-states': wrap(
+      <ResultsView
+        data={{
+          cutoff: 40,
+          rows: RESULTS.rows.map((row, i) => ({
+            ...row,
+            withdrawnAt: i === 0 ? '2026-10-19T11:00:00.000Z' : null,
+            quality: { state: 'not_scored', reason: 'voice_answers' },
+          })),
+        }}
+      />,
+    ),
     'extra-time-page': wrap(<AccommodationsRoute />),
     'notice-settings-form': wrap(settingsScreens()['notice-settings']),
     'notice-settings-read': wrap(settingsScreens()['notice-settings-read']),
@@ -454,6 +468,15 @@ async function screens(): Promise<Record<string, string>> {
       ...allReady,
       quality: () => json({ state: 'pending' }),
       integrity: () => json({ state: 'pending' }),
+    }),
+    'report-withdrawn': await reportHtml({
+      ...allReady,
+      meta: () =>
+        json({ ...META, report: { ...META.report, withdrawnAt: '2026-10-19T11:00:00.000Z' } }),
+    }),
+    'report-not-scored': await reportHtml({
+      ...allReady,
+      quality: () => json({ state: 'not_scored', reason: 'voice_answers' }),
     }),
     'report-below-cutoff': await reportHtml({
       ...allReady,

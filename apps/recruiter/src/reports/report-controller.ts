@@ -25,9 +25,12 @@ export class ReportController {
       // These cannot be fixed by waiting (the report is not there, or the sign-in must be redone).
       isTerminal: isTerminalCode,
     });
-    // A terminal header ends the whole page: the cards stop polling too (a card itself never fails).
+    // A terminal header ends the whole page: the cards stop polling too (a card itself never fails). So does a
+    // withdrawal (M3b W1-12): no result will come, and none is shown.
     this.meta.subscribe(() => {
-      if (this.meta.getSnapshot().state.kind === 'terminal') {
+      const { state } = this.meta.getSnapshot();
+      const withdrawn = state.kind === 'value' && state.value.report.withdrawnAt !== null;
+      if (state.kind === 'terminal' || withdrawn) {
         this.quality.stop();
         this.integrity.stop();
       }

@@ -137,6 +137,12 @@ export function InviteResultView({
   );
 }
 
+/** The statuses with words of their own; a withdrawal reads as on the drive screens (M3b W1-12). */
+const STATUS_TEXT: Readonly<Record<string, string>> = {
+  blocked_age: 'Blocked: under 18',
+  withdrawn: 'Withdrawn by the candidate',
+};
+
 /** The invitations of a test: label, status and creation time (no contact address, no link). */
 export function InvitationsView({ data }: { data: InvitationListResponse }) {
   if (data.invitations.length === 0) return <p>No invitations yet.</p>;
@@ -153,7 +159,7 @@ export function InvitationsView({ data }: { data: InvitationListResponse }) {
         {data.invitations.map((inv) => (
           <tr key={inv.id}>
             <th scope="row">{inv.label}</th>
-            <td>{inv.status === 'blocked_age' ? 'Blocked: under 18' : inv.status}</td>
+            <td>{STATUS_TEXT[inv.status] ?? inv.status}</td>
             <td>{formatTime(inv.createdAt)}</td>
           </tr>
         ))}

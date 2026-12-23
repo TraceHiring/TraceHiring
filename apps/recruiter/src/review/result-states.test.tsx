@@ -1,0 +1,239 @@
+// @vitest-environment happy-dom
+// The neutral states of a result (specs/m3b-candidate-experience.md W1-1, W1-12, B-27, ruling W2-2; rules 1, 2 and 6)
+// on the results list, the review queue, the report and the invitation lists. "Withdrawn by the candidate" and "not
+// scored yet" carry no score, no cutoff mark and no integrity word, move no row, offer nothing to do, and end the
+// polling. Synthetic data only.
+import type {
+  QualityCard,
+  ReportMetaResponse,
+  ResultsListResponse,
+} from '@trace/shared/contracts/d1';
+import { renderToString } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ApiClient } from '../api/client';
+import { InvitationsView } from '../authoring/InvitePage';
+import { INVITATION_STATUS_LABEL } from '../drives/texts';
+import { QualityCardView } from '../reports/Cards';
+import { ReportPage } from '../reports/ReportPage';
+import { ReportController } from '../reports/report-controller';
+import {
+  API_ORIGIN,
+  fakeApiFetch,
+  INTEGRITY_READY,
+  json,
+  META,
+  ORG_ID,
+  QUALITY_READY,
+  REPORT_ID,
+  type RouteTable,
+} from '../reports/report.test-helpers';
+import { ResultsView } from './ResultsPage';
+import { ReviewQueueView } from './ReviewQueuePage';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const AT = '2026-10-19T09:30:00.000Z';
+const WITHDRAWN = 'Withdrawn by the candidate, 19 Oct 2026, 15:00 IST';
+const NOT_SCORED = 'Not ready: this test has spoken answers, which cannot be scored yet';
+const INTEGRITY_WORDS = /integrity|flag|signal|\bband\b|strong concern|review suggested|\bclear\b/i;
+
+type Row = ResultsListResponse['rows'][number];
+const row = (n: number, quality: Row['quality'], withdrawnAt: string | null = null): Row => ({
+  reportId: ID(n),
+  label: `Candidate ${String(n)}`,
+  submittedAt: '2026-10-19T08:00:00.000Z',
+  withdrawnAt,
+  quality,
+});
+const notScored: Row['quality'] = { state: 'not_scored', reason: 'voice_answers' };
+const rows: Row[] = [
+  row(1, { state: 'ready', score: 35, belowCutoff: true }, AT),
+  row(2, { state: 'ready', score: 83, belowCutoff: false }, AT),
+  row(3, { state: 'pending' }, AT),
+  row(4, notScored),
+  row(5, notScored, AT),
+  row(6, { state: 'ready', score: 61, belowCutoff: false }),
+];
+
+const host = (html: string) => {
+  const el = document.createElement('div');
+  el.innerHTML = html;
+  return el;
+};
+const cells = (html: string) =>
+  [...host(html).querySelectorAll('tbody tr')].map((tr) => {
+    const all = [...tr.querySelectorAll('th,td')];
+    const at = [...(tr.closest('table')?.querySelectorAll('thead th') ?? [])].findIndex(
+      (th) => th.textContent === 'Answer Quality',
+    );
+    return all[at]?.textContent ?? '';
+  });
+const EXPECTED = [WITHDRAWN, WITHDRAWN, WITHDRAWN, NOT_SCORED, WITHDRAWN, '61'];
+
+describe('the results list and the review queue', () => {
+  const results = renderToString(
+    <MemoryRouter>
+      <ResultsView data={{ cutoff: 40, rows }} />
+    </MemoryRouter>,
+  );
+  const queue = renderToString(
+    <MemoryRouter>
+      <ReviewQueueView
+        data={{ reports: rows.map((r) => ({ ...r, testId: ID(90), testName: 'Test A' })) }}
+      />
+    </MemoryRouter>,
+  );
+
+  it.each([
+    ['results', results],
+    ['queue', queue],
+  ])('%s: each state in words, with no score or cutoff mark for a withdrawal', (_name, html) => {
+    expect(cells(html)).toEqual(EXPECTED);
+    const t = host(html).textContent;
+    expect(t).not.toMatch(/Below cutoff|Scoring\.\.\.|83|35/);
+    expect(t).not.toMatch(/reject|decline/i);
+    expect(t).not.toMatch(INTEGRITY_WORDS);
+  });
+
+  it('keeps the rows in the order received and offers nothing to select, filter or do in bulk', () => {
+    expect([...host(results).querySelectorAll('tbody th')].map((th) => th.textContent)).toEqual(
+      rows.map((r) => r.label),
+    );
+    for (const html of [results, queue]) {
+      expect(html).not.toMatch(/<(button|input|select)\b/);
+    }
+  });
+});
+
+describe('the report', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const open = async (table: RouteTable) => {
+    vi.useFakeTimers();
+    const { fetch, urls } = fakeApiFetch(table);
+    const api = new ApiClient({
+      origin: API_ORIGIN,
+      orgId: ORG_ID,
+      getAccessToken: () => Promise.resolve('tok'),
+      fetch,
+    });
+    const controller = new ReportController(api, REPORT_ID);
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<ReportPage controller={controller} />);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const later = async () => {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(120_000);
+      });
+    };
+    const close = () => {
+      act(() => {
+        root.unmount();
+      });
+    };
+    return { container, urls, later, close };
+  };
+
+  const withdrawn: ReportMetaResponse = {
+    ...META,
+    report: { ...META.report, withdrawnAt: AT },
+  };
+  const tables: [string, RouteTable][] = [
+    [
+      'with a score and a band',
+      {
+        meta: () => json(withdrawn),
+        quality: () => json(QUALITY_READY),
+        integrity: () => json(INTEGRITY_READY),
+      },
+    ],
+    [
+      'with nothing ready',
+      {
+        meta: () => json(withdrawn),
+        quality: () => json({ state: 'pending' }),
+        integrity: () => json({ state: 'pending' }),
+      },
+    ],
+  ];
+
+  it.each(tables)(
+    'withdrawn %s: says so at the top, shows no result and stops asking',
+    async (_name, table) => {
+      const page = await open(table);
+      const header = page.container.querySelector('header');
+      expect(header?.textContent).toContain(WITHDRAWN);
+      expect(page.container.querySelectorAll('[data-region]')).toHaveLength(0);
+      const t = page.container.textContent;
+      expect(t).not.toContain(String(QUALITY_READY.state === 'ready' && QUALITY_READY.score));
+      expect(t).not.toMatch(/cutoff|Scoring\.\.\.|Pending|Review suggested|reject|decline/i);
+      const asked = page.urls.length;
+      await page.later();
+      expect(page.urls).toHaveLength(asked);
+      page.close();
+    },
+  );
+
+  it('not scored yet: the quality card says why and is not asked for again', async () => {
+    const card: QualityCard = { state: 'not_scored', reason: 'voice_answers' };
+    const page = await open({
+      meta: () => json(META),
+      quality: () => json(card),
+      integrity: () => json(INTEGRITY_READY),
+    });
+    const quality = page.container.querySelector('[data-region="quality-card"]');
+    expect(quality?.textContent).toContain(NOT_SCORED);
+    expect(quality?.textContent).not.toMatch(/\d/);
+    expect(quality?.textContent).not.toMatch(INTEGRITY_WORDS);
+    await page.later();
+    expect(page.urls.filter((u) => u.endsWith('/quality'))).toHaveLength(1);
+    page.close();
+  });
+
+  it('the card view is final and plain for not_scored', () => {
+    const html = renderToString(
+      <QualityCardView
+        snapshot={{
+          state: { kind: 'value', value: { state: 'not_scored', reason: 'voice_answers' } },
+          slow: false,
+        }}
+      />,
+    );
+    expect(html).toContain(NOT_SCORED);
+    expect(html).not.toMatch(/Retrying|Taking longer|Scoring\.\.\./);
+  });
+});
+
+describe('a withdrawal in the lobby or during the test has no report row', () => {
+  it('shows in the invitation list of a test', () => {
+    const html = renderToString(
+      <InvitationsView
+        data={{
+          invitations: [
+            {
+              id: ID(60),
+              label: 'Candidate 1',
+              status: 'withdrawn',
+              createdAt: AT,
+              expiresAt: AT,
+            },
+          ],
+        }}
+      />,
+    );
+    expect(host(html).querySelector('tbody')?.textContent).toContain('Withdrawn by the candidate');
+  });
+
+  it('shows in the invitation list of a drive', () => {
+    expect(INVITATION_STATUS_LABEL.withdrawn).toBe('Withdrawn by the candidate');
+  });
+});
