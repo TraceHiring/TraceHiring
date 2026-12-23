@@ -26,6 +26,7 @@ import { deviceCheckCopy } from './device-check/copy';
 import { AREAS } from './i18n/catalog';
 import { commonCopy } from './i18n/common';
 import { lobbyCopy } from './lobby/copy';
+import { IN_A_TEST } from './parts';
 import { practiceCopy } from './practice/copy';
 import {
   blobControl,
@@ -238,10 +239,15 @@ const importersOf = (target: string, files: [string, string][] = sources): strin
     .filter(([file, text]) => runtimeImports(text).some((spec) => fileOf(file, spec) === target))
     .map(([file]) => file)
     .sort();
-/** Where code is loaded later: a screen when it is shown, or the recordings of a session that can have some. */
-const LOADS_LATER = /\blazy\(\(\) => import\('[^']+'\)\)/g;
+/** The one file that loads code later: every part of the app by its name, and when each may be needed. */
+const PARTS = './parts.ts';
+/** Its entries, `Name: () => import('./x/Name'),`, as [name, file]. */
+const LOADS_LATER = /^ {2}'?([\w-]+)'?: \(\) => import\('([^']+)'\),$/gm;
+const partsIn = (text: string): [name: string, file: string][] =>
+  [...text.matchAll(LOADS_LATER)].map((m) => [m[1] ?? '', m[2] ?? '']);
+/** Every `import(…)` that is no such entry. */
 const loadsAtOnce = (text: string): number =>
-  [...text.matchAll(/\bimport\s*\(/g)].length - [...text.matchAll(LOADS_LATER)].length;
+  [...text.matchAll(/\bimport\s*\(/g)].length - partsIn(text).length;
 
 describe('candidate sources', () => {
   it('are found (the guards cannot pass on an empty glob)', () => {
@@ -329,13 +335,36 @@ describe('candidate sources', () => {
       './photo/camera.ts',
       RECORDER_MODULE,
     ]);
-    // The screens behind them come when they are shown. The one other place loads the store and the sending, no device.
+    // The screens behind them come when they are asked for, by one file and nowhere else.
     const early = sources.filter(([, text]) => loadsAtOnce(withoutComments(text)) > 0);
-    expect(early.map(([file]) => file)).toEqual(['./session-deps.ts']);
-    const deps = runtimeImports(texts['./session-deps.ts'] ?? '');
-    expect(deps.filter((spec) => spec.startsWith('./voice/')).sort()).toEqual([
-      ...['./voice/purge', './voice/purge', './voice/session-voice'],
+    expect(early.map(([file]) => file)).toEqual([]);
+    expect(importersOf(PARTS)).toEqual(['./App.tsx', './session-deps.ts']);
+    // The recordings' store and sending are asked for in one place, which opens no device.
+    expect(where(/\bparts(?:\.purge|\['session-voice'\])/).sort()).toEqual([
+      ...['./App.tsx', './session-deps.ts'],
     ]);
+  });
+
+  // M8: "Every file that can be needed between Start and the receipt is loaded before Start."
+  it('load code later only as a part that says whether a running test can need it', () => {
+    const text = withoutComments(texts[PARTS] ?? '');
+    const parts = partsIn(text);
+    const lazy = sources.filter(([, t]) => /\bimport\s*\(/.test(withoutComments(t)));
+    expect(lazy.map(([file]) => file)).toEqual([PARTS]);
+    // By the name of its file, which is its name in the list that the build writes.
+    for (const [name, file] of parts) expect(file.split('/').at(-1), file).toBe(name);
+    // Every one is decided here. A new one fails until somebody says which it is.
+    expect(parts.map(([name]) => name).sort()).toEqual(Object.keys(IN_A_TEST).sort());
+    expect(IN_A_TEST).toEqual({
+      // Before Start: on the device before the edge is asked for a session.
+      ...{ Test: true, HelpPanel: true, WithdrawDialog: true, StatusPage: true },
+      ...{ 'session-voice': 'voice', purge: 'voice' },
+      // Not needed in a test: the steps before it, and the practice test.
+      ...{ DeviceCheck: false, PhotoStep: false, Practice: false },
+    });
+    // `lazy` keeps a failed load for good and throws it in render.
+    expect(where(/\blazy\s*\(|\bSuspense\b/).filter((f) => f !== './PartOf.tsx')).toEqual([]);
+    expect(withoutComments(texts['./PartOf.tsx'] ?? '')).not.toMatch(/\blazy\b|\bSuspense\b/);
   });
 
   it('reach no global by a computed name, so the names above are the names there are (RE7-3)', () => {
@@ -634,10 +663,14 @@ describe('guard patterns (negative controls)', () => {
     const types = "import type { Recording } from './voice/recorder';";
     expect(importersOf(RECORDER_MODULE, [['./App.tsx', types]])).toEqual([]);
     expect(loadsAtOnce(early)).toBe(1);
-    expect(
-      loadsAtOnce("const Test = lazy(() => import('./test/Test'));\nvoid import('./x');"),
-    ).toBe(1);
-    expect(loadsAtOnce("const Test = lazy(() => import('./test/Test'));")).toBe(0);
+    expect(loadsAtOnce("const Test = lazy(() => import('./test/Test'));")).toBe(1);
+    const part = "  Test: () => import('./test/Test'),\n  'a-b': () => import('./a-b'),\n";
+    expect(loadsAtOnce(part)).toBe(0);
+    expect(partsIn(part)).toEqual([
+      ['Test', './test/Test'],
+      ['a-b', './a-b'],
+    ]);
+    expect(loadsAtOnce(`${part}void import('./x');`)).toBe(1);
   });
 
   it('follow the imports that run, and only those', () => {

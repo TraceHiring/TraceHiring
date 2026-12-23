@@ -85,4 +85,29 @@ describe('session voices', () => {
     await voices.open(session('a')).catch(() => undefined);
     expect(open).toHaveBeenCalledTimes(2);
   });
+
+  // Rule 8: what the edge did not take the start of never leaves the device, however late the code for it comes.
+  it('a start that was not taken is told before anybody gets the recordings, also after code that was missing', async () => {
+    const told: string[] = [];
+    let works = false;
+    const voice = {
+      ...{ sessionId: 'a', upload: () => ({ kind: 'none' }), onUpload: () => () => undefined },
+      takes: { startRefused: (p: number, n: number) => void told.push(`not begun ${p}/${n}`) },
+    } as unknown as SessionVoice;
+    const voices = createSessionVoices(async ({ sessionId }) => {
+      if (!works) throw new Error('chunk');
+      told.push(`open ${sessionId}`);
+      return voice;
+    }, api);
+    expect(await voices.open({ ...session('a'), notBegun: [[2, 1]] })).toBeNull();
+    works = true;
+    // The test screen asks, which knows nothing of it.
+    const screen = voices.open(session('a')).then(() => told.push('the screen has them'));
+    await screen;
+    await voices.open(session('a'));
+    expect(told).toEqual(['open a', 'not begun 2/1', 'the screen has them']);
+    // Told while they are open: at once.
+    await voices.open({ ...session('a'), notBegun: [[3, 1]] });
+    expect(told.at(-1)).toBe('not begun 3/1');
+  });
 });

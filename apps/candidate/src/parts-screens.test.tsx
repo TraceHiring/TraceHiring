@@ -1,0 +1,580 @@
+// @vitest-environment happy-dom
+// A failed load of code never takes a running test away, and what a test needs is on the device before Start: the whole app with
+// its real screens over a small edge. A load fails here as it does in a browser, by a rejected import.
+import { act } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from './App';
+import type { Boot } from './boot';
+import { deviceCheckCopy } from './device-check/copy';
+import {
+  buttonByText,
+  click,
+  deferred,
+  fakeCanvasAndVideo,
+  h1Text,
+  mockFetch,
+  mount,
+  settle,
+  typeInto,
+  waitFor,
+  waitForButton,
+  type Mounted,
+  type Route,
+} from './dom.test-helpers';
+import {
+  ackFields,
+  BUFFER_KEY,
+  json,
+  LINK_TOKEN,
+  LOBBY_TOKEN,
+  lobbyContext,
+  MCQ_ITEM,
+  NO_FLAGS,
+  NOTICE,
+  RECEIPT,
+  SESSION_ID,
+  SESSION_TOKEN,
+  viewAt,
+  viewV3At,
+  voiceItem,
+  voiceSection,
+  WRITTEN_ITEM,
+} from './fixtures.test-helpers';
+import { helpCopy } from './help/copy';
+import { commonCopy } from './i18n/common';
+import type { Language } from './i18n/define';
+import { lobbyCopy } from './lobby/copy';
+import { practiceCopy } from './practice/copy';
+import { dropConsent } from './media/consent';
+import { createParts, type PartName, type Parts } from './parts';
+import type { SessionDeps } from './session-deps';
+import { fakeDeps, fakeDevice, type FakeDevice } from './session-fakes.test-helpers';
+import { saveSession } from './session-store';
+import { statusCopy } from './status/copy';
+import { testCopy } from './test/copy';
+import { voiceCopy } from './voice/copy';
+import { fakeMicrophone, type FakeMicrophone } from './voice/fake-recorder.test-helpers';
+import { fakeTakes } from './voice/fake-voice.test-helpers';
+
+const ORIGIN = 'https://edge.example.test';
+const common = (key: keyof typeof commonCopy) => commonCopy[key].en;
+const RETRY = common('common.retry');
+const START = 'POST /v1/session/start';
+
+/** The code that comes on its own, under this test's hand. */
+const REAL = createParts();
+const code = () => {
+  /** What was asked for, in order. */
+  const asked: PartName[] = [];
+  const missing = new Set<PartName>();
+  /** In place of the real screen. */
+  const instead: Partial<Record<PartName, () => null>> = {};
+  /** A load of this part waits for it. */
+  const gates: Partial<Record<PartName, Promise<unknown>>> = {};
+  const names = Object.keys(REAL) as PartName[];
+  const loaders = Object.fromEntries(
+    names.map((name) => [
+      name,
+      async () => {
+        asked.push(name);
+        await gates[name];
+        if (missing.has(name)) throw new TypeError('Failed to fetch dynamically imported module');
+        const screen = instead[name];
+        return screen === undefined ? REAL[name].load() : { default: screen };
+      },
+    ]),
+  );
+  return {
+    asked,
+    missing,
+    instead,
+    parts: createParts(loaders as never) as Parts,
+    gates,
+  };
+};
+
+let app: Mounted | undefined;
+let net: ReturnType<typeof mockFetch>;
+let device: FakeDevice;
+let load: ReturnType<typeof code>;
+
+const routes = (over: Record<string, Route>, next: string, lobby = lobbyContext()) => {
+  const now = Date.now();
+  const until = (ms: number) => new Date(now + ms).toISOString();
+  net = mockFetch({
+    'POST /v1/invite/resolve': () => json(200, { state: 'sent', title: 'Synthetic test' }),
+    'POST /v1/otp/request': () =>
+      json(200, { resendAfterSeconds: 30, expiresInSeconds: 600, channel: 'email' }),
+    'POST /v1/otp/verify': () =>
+      json(200, { lobbyToken: LOBBY_TOKEN, expiresAt: until(1_800_000), next, lobby }),
+    'POST /v1/lobby/age': () => json(200, { ok: true }),
+    'GET /v1/lobby/notice': () => json(200, NOTICE),
+    'POST /v1/lobby/consent': () => json(200, { ok: true }),
+    'POST /v1/lobby/accommodations': () => json(200, { extraTime: null, flags: NO_FLAGS }),
+    [START]: () =>
+      json(200, { sessionToken: SESSION_TOKEN, expiresAt: until(5_400_000), view: viewAt(now) }),
+    'POST /v1/session/attach': () => json(200, { view: viewAt(now) }),
+    'GET /v1/session/items/:pos': (req) =>
+      json(200, req.path.endsWith('/1') ? MCQ_ITEM : WRITTEN_ITEM),
+    'POST /v1/session/events': (req) => {
+      const { events } = req.body as { events: { seq: number }[] };
+      return json(200, {
+        ...{ ackSeq: events.at(-1)?.seq ?? 0, ...ackFields(), state: 'in_progress' },
+        ...{ serverNow: new Date().toISOString(), deadlineAt: until(1_800_000) },
+      });
+    },
+    ...over,
+  });
+};
+interface Opened {
+  link?: boolean;
+  next?: string;
+  lobby?: ReturnType<typeof lobbyContext>;
+  over?: Record<string, Route>;
+  deps?: Partial<SessionDeps>;
+}
+const open = async ({ link = true, next = 'start', lobby, over = {}, deps }: Opened = {}) => {
+  routes(over, next, lobby);
+  const boot: Boot = {
+    ...{ linkToken: link ? LINK_TOKEN : null, badLink: false, stored: null, origin: ORIGIN },
+  };
+  app = await mount(<App boot={boot} deps={{ ...fakeDeps(device), parts: load.parts, ...deps }} />);
+  return app.container;
+};
+/** Logged in at the step that the server names. */
+const login = async (opened: Opened = {}) => {
+  const c = await open(opened);
+  await click(await waitForButton(c, lobbyCopy['otp.send'].en));
+  const field = await waitFor(
+    () => c.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]'),
+    'the code',
+  );
+  await typeInto(field, '123456');
+  await click(await waitForButton(c, common('common.continue')));
+  return c;
+};
+/** A page that is loaded again while its test runs. */
+const reload = async (opened: Opened = {}) => {
+  saveSession({ sessionToken: SESSION_TOKEN, streamId: 'x', view: viewAt(Date.now()) });
+  return open({ link: false, ...opened });
+};
+const says = (c: HTMLElement, key: keyof typeof commonCopy, language: Language = 'en') =>
+  waitFor(() => c.textContent?.includes(commonCopy[key][language]), key);
+const tick = (c: HTMLElement) => click(c.querySelector('input[type="checkbox"]') as HTMLElement);
+const starts = () => net.paths().filter((path) => path === START);
+/** What React says of an error that a boundary caught. */
+const quiet = () => vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+beforeEach(() => {
+  device = fakeDevice();
+  load = code();
+  sessionStorage.clear();
+  fakeCanvasAndVideo();
+  vi.spyOn(console, 'log').mockImplementation(() => undefined);
+});
+afterEach(async () => {
+  await app?.unmount();
+  app = undefined;
+  dropConsent();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('a step whose code does not arrive says so, and its button loads it again', () => {
+  const DEVICE = deviceCheckCopy['device.title'].en;
+  const cases: [PartName, Opened, string, ((c: HTMLElement) => Promise<void>)?][] = [
+    ['DeviceCheck', { next: 'deviceCheck' }, DEVICE],
+    ['PhotoStep', { next: 'photo' }, lobbyCopy['photo.title'].en],
+  ];
+  it.each(cases)('%s', async (name, opened, title) => {
+    load.missing.add(name);
+    const c = await login(opened);
+    await says(c, 'common.part.closed');
+    expect(h1Text(c)).toBe(common('common.error.title'));
+    expect(document.activeElement).toBe(c.querySelector('h1'));
+    // Once more without a line: the button comes back, and nothing else changes.
+    await click(await waitForButton(c, RETRY));
+    const again = await waitForButton(c, RETRY);
+    expect(h1Text(c)).toBe(common('common.error.title'));
+    load.missing.clear();
+    await click(again);
+    await waitFor(() => h1Text(c) === title, title);
+  });
+
+  it('StatusPage, from a link that is over', async () => {
+    load.missing.add('StatusPage');
+    const c = await open({
+      over: { 'POST /v1/invite/resolve': () => json(200, { state: 'expired' }) },
+    });
+    await click(await waitForButton(c, statusCopy['status.entry'].en));
+    await says(c, 'common.part.closed');
+    load.missing.clear();
+    await click(await waitForButton(c, RETRY));
+    await waitFor(() => h1Text(c) === statusCopy['status.title'].en, 'the status page');
+  });
+
+  it('Practice, before the login', async () => {
+    load.missing.add('Practice');
+    const c = await open();
+    await click(await waitForButton(c, lobbyCopy['practice.entry'].en));
+    await says(c, 'common.part.closed');
+    load.missing.clear();
+    await click(await waitForButton(c, RETRY));
+    await waitFor(() => h1Text(c) === practiceCopy['practice.title'].en, 'the practice test');
+  });
+
+  it('in Hindi too', async () => {
+    load.missing.add('DeviceCheck');
+    const c = await login({ next: 'deviceCheck' });
+    await says(c, 'common.part.closed');
+    await click(await waitForButton(c, common('common.language.hi')));
+    await says(c, 'common.part.closed', 'hi');
+    expect(buttonByText(c, commonCopy['common.retry'].hi)).toBeDefined();
+  });
+
+  it('an error in one step is gone with that step', async () => {
+    quiet();
+    load.instead.DeviceCheck = () => {
+      throw new Error('broken');
+    };
+    const c = await login({ next: 'deviceCheck' });
+    await says(c, 'common.part.closed');
+    await toDialog(c); // over the broken step, help and the withdrawal still open
+    await waitFor(() => c.querySelector('dialog'), 'the dialog');
+  });
+});
+
+/** A running test with text in the written question. */
+const typing = async (over: Record<string, Route> = {}) => {
+  const c = await reload({ over });
+  await click(await waitForButton(c, testCopy['test.next'].en));
+  const field = await waitFor(() => c.querySelector('textarea'), 'the written question');
+  await typeInto(field, 'what I wrote');
+  /** The same field, not a new one with the same text: the test was never mounted anew. */
+  const goesOn = async () => {
+    expect(c.querySelector('textarea')).toBe(field);
+    expect(field.isConnected && !field.disabled).toBe(true);
+    const text = `${field.value} and more`;
+    await typeInto(field, text);
+    expect(field.value).toBe(text);
+    const shown = c.querySelector('[data-testid="timer"]')?.textContent;
+    expect(shown).toBeTruthy();
+    await waitFor(
+      () => c.querySelector('[data-testid="timer"]')?.textContent !== shown,
+      'the timer to go on',
+    );
+    const sent = () => JSON.stringify(net.calls.filter((k) => k.path.endsWith('/events')));
+    await waitFor(() => sent().includes('and more'), 'the edit at the edge', 15_000);
+    expect(net.calls.filter((k) => k.path.endsWith('/attach'))).toHaveLength(1);
+  };
+  return { c, field, goesOn };
+};
+/** Opens the dialog of the withdrawal by the help panel. */
+const toDialog = async (c: HTMLElement) => {
+  await click(await waitForButton(c, common('common.help')));
+  await click(await waitForButton(c, helpCopy['withdraw.open'].en));
+};
+
+describe('help and the withdrawal during a running test', { timeout: 30_000 }, () => {
+  it('help whose code is missing says so beside the test; the test goes on, and the button brings the help', async () => {
+    load.missing.add('HelpPanel');
+    const { c, goesOn } = await typing();
+    await click(await waitForButton(c, common('common.help')));
+    await says(c, 'common.part.inTest');
+    expect(c.textContent).not.toContain(common('common.part.closed')); // no word of a reload or the link
+    expect(document.activeElement?.textContent).toBe(RETRY);
+    await goesOn();
+    load.missing.clear();
+    await click(await waitForButton(c, RETRY));
+    await waitFor(() => c.querySelector('#help h2'), 'the help');
+    expect(document.activeElement).toBe(c.querySelector('#help h2'));
+    await goesOn();
+  });
+
+  it('it can be closed without its code, and the focus goes back to its button', async () => {
+    load.missing.add('HelpPanel');
+    const { c, goesOn } = await typing();
+    await click(await waitForButton(c, common('common.help')));
+    await says(c, 'common.part.inTest');
+    await click(await waitForButton(c, common('common.close')));
+    expect(c.querySelector('#help')).toBeNull();
+    expect(document.activeElement?.textContent).toBe(common('common.help'));
+    await goesOn();
+  });
+
+  it('whoever types when the failure comes keeps the focus', async () => {
+    const line = deferred<undefined>();
+    load.gates.HelpPanel = line.promise;
+    load.missing.add('HelpPanel');
+    const { c, field } = await typing();
+    await click(await waitForButton(c, common('common.help')));
+    await says(c, 'common.loading');
+    field.focus();
+    line.resolve(undefined);
+    await says(c, 'common.part.inTest');
+    expect(document.activeElement).toBe(field);
+  });
+
+  it('the dialog of the withdrawal likewise; nothing is sent by it', async () => {
+    load.missing.add('WithdrawDialog');
+    const { c, goesOn } = await typing();
+    await toDialog(c);
+    await says(c, 'common.part.inTest');
+    await goesOn();
+    load.missing.clear();
+    await click(await waitForButton(c, RETRY));
+    await waitFor(() => c.querySelector('dialog'), 'the dialog');
+    expect(net.paths().filter((p) => p.includes('withdraw'))).toEqual([]);
+  });
+
+  it.each([
+    ['HelpPanel', async (c: HTMLElement) => click(await waitForButton(c, common('common.help')))],
+    ['WithdrawDialog', toDialog],
+  ] as const)('an error inside %s takes only that part away', async (name, show) => {
+    const errors = quiet();
+    let broken = true;
+    const Real = (await REAL[name].load()).default as unknown as (props: object) => null;
+    load.instead[name] = ((props: object) => {
+      if (broken) throw new Error('broken');
+      return <Real {...props} />;
+    }) as unknown as () => null;
+    const { c, goesOn } = await typing();
+    await show(c);
+    await says(c, 'common.part.inTest');
+    await goesOn();
+    broken = false;
+    await click(await waitForButton(c, RETRY));
+    await waitFor(() => c.querySelector('#help h2, dialog'), 'the part');
+    await goesOn();
+    expect(errors).toHaveBeenCalled();
+  });
+
+  it('offline with everything loaded: the dialog is there and says that nothing is confirmed', async () => {
+    let cut = false;
+    const { c, goesOn } = await typing({
+      'POST /v1/session/withdraw': () => {
+        if (cut) throw new TypeError('offline');
+        return json(200, { state: 'withdrawn', pending: false });
+      },
+    });
+    await waitFor(() => load.parts.WithdrawDialog.code(), 'the dialog on the device');
+    cut = true;
+    await toDialog(c);
+    await click(await waitFor(() => c.querySelector<HTMLElement>('dialog input'), 'the box'));
+    await click(await waitForButton(c, helpCopy['withdraw.confirm'].en));
+    await waitFor(() => net.paths().includes('POST /v1/session/withdraw'), 'the request');
+    expect(c.querySelector('dialog')).not.toBeNull();
+    await waitFor(() => c.textContent?.includes(helpCopy['withdraw.unconfirmed'].en), 'the words');
+    await click(await waitForButton(c, common('common.close')));
+    await goesOn();
+  });
+
+  describe('while an answer is recorded', () => {
+    let mic: FakeMicrophone;
+    /** A running test whose first question is a spoken one. */
+    const spoken = (): Opened => {
+      const view = () => viewV3At(Date.now(), { sections: [voiceSection({ position: 1 })] });
+      const open = fakeDeps(device).openVoice;
+      const { takes } = fakeTakes();
+      return {
+        over: {
+          'POST /v1/session/attach': () => json(200, { view: view() }),
+          'GET /v1/session/items/:pos': () =>
+            json(200, voiceItem(1, { servedAt: new Date().toISOString() })),
+        },
+        deps: { openVoice: async (session) => ({ ...(await open(session)), takes }) },
+      };
+    };
+    it.each(['missing', 'broken'] as const)('help is %s: the recording goes on', async (how) => {
+      quiet();
+      mic = fakeMicrophone();
+      if (how === 'missing') load.missing.add('HelpPanel');
+      else
+        load.instead.HelpPanel = () => {
+          throw new Error('broken');
+        };
+      const c = await reload(spoken());
+      await click(await waitForButton(c, voiceCopy['voice.prep.ready'].en));
+      await waitFor(() => mic.recorders.length === 1, 'the recorder');
+      await waitForButton(c, voiceCopy['voice.stop'].en);
+      const clock = () => c.querySelector('[data-testid="voice-clock"]')?.textContent;
+      await click(await waitForButton(c, common('common.help')));
+      await says(c, 'common.part.inTest');
+      const shown = clock();
+      await waitFor(() => clock() !== shown, 'the clock of the recording');
+      expect(mic.recorder().state).toBe('recording');
+      expect(mic.recorders).toHaveLength(1);
+      expect(mic.tracks.map((t) => t.readyState)).toEqual(['live']);
+      await click(await waitForButton(c, voiceCopy['voice.stop'].en));
+      expect(mic.tracks.map((t) => t.readyState)).toEqual(['ended']);
+    });
+
+    it('an error in the test itself ends the microphone, and "Try again" opens the session anew', async () => {
+      quiet();
+      mic = fakeMicrophone();
+      let broken = false;
+      const Real = (await REAL.Test.load()).default as unknown as (props: object) => null;
+      load.instead.Test = ((props: object) => {
+        if (broken) throw new Error('broken');
+        return <Real {...props} />;
+      }) as unknown as () => null;
+      const c = await reload(spoken());
+      await click(await waitForButton(c, voiceCopy['voice.prep.ready'].en));
+      await waitForButton(c, voiceCopy['voice.stop'].en);
+      broken = true;
+      await click(await waitForButton(c, common('common.help'))); // the test is drawn again
+      await says(c, 'common.part.closed');
+      await waitFor(() => mic.tracks.every((t) => t.readyState === 'ended'), 'the microphone');
+      expect(device.log).toContain('close');
+      expect(device.log).toContain('voice:close');
+      expect(device.log.filter((l) => /wipe|delete/.test(l))).toEqual([]);
+      broken = false;
+      const attaches = () => net.paths().filter((p) => p.endsWith('/attach')).length;
+      const before = attaches();
+      await click(await waitForButton(c, RETRY));
+      await waitFor(() => c.querySelector('#question'), 'the test');
+      expect(attaches()).toBe(before + 1);
+    });
+  });
+});
+
+describe('Start', () => {
+  const NO_VOICE = { voice: false, microphone: false };
+  const START_TEST = lobbyCopy['start.button'].en;
+  /** At the last button of the lobby, from the rules or after the photo step. */
+  const toStart = async (next: 'start' | 'photo', opened: Opened = {}) => {
+    const c = await login({ next, ...opened });
+    if (next === 'start') {
+      await waitFor(() => h1Text(c) === lobbyCopy['rules.title'].en, 'the rules');
+      await tick(c);
+    } else await click(await waitForButton(c, lobbyCopy['photo.skip'].en));
+    return c;
+  };
+
+  it.each(['start', 'photo'] as const)(
+    'waits until everything a test needs is there, and then asks the edge (%s)',
+    async (next) => {
+      const line = deferred<undefined>();
+      load.gates.WithdrawDialog = line.promise;
+      const c = await toStart(next);
+      await click(await waitForButton(c, START_TEST));
+      await settle(50);
+      expect(starts()).toEqual([]);
+      expect(buttonByText(c, START_TEST)?.disabled).toBe(true);
+      line.resolve(undefined);
+      await waitFor(() => c.querySelector('#question'), 'the test');
+      expect(starts()).toHaveLength(1);
+    },
+  );
+
+  it.each<[PartName, 'start' | 'photo']>([
+    ['Test', 'start'],
+    ['HelpPanel', 'start'],
+    ['WithdrawDialog', 'photo'],
+    ['StatusPage', 'start'],
+    ['session-voice', 'photo'],
+    ['purge', 'start'],
+  ])('without %s no session starts (%s): words, and the button tries again', async (name, next) => {
+    load.missing.add(name);
+    const c = await toStart(next);
+    await click(await waitForButton(c, START_TEST));
+    await says(c, 'common.problem.parts');
+    await waitForButton(c, START_TEST);
+    expect(starts()).toEqual([]);
+    load.missing.clear();
+    await click(await waitForButton(c, START_TEST));
+    await waitFor(() => c.querySelector('#question'), 'the test');
+    expect(starts()).toHaveLength(1);
+  });
+
+  it('a test without spoken answers does not wait for the code of the recordings, nor load it', async () => {
+    load.missing.add('session-voice').add('purge');
+    const c = await toStart('start', { lobby: lobbyContext({ uses: NO_VOICE }) });
+    await click(await waitForButton(c, START_TEST));
+    await waitFor(() => c.querySelector('#question'), 'the test');
+    expect(load.asked).not.toContain('session-voice');
+  });
+
+  it('a candidate who withdraws while it waits has not started', async () => {
+    const line = deferred<undefined>();
+    load.gates.StatusPage = line.promise;
+    const c = await toStart('start', {
+      over: { 'POST /v1/lobby/withdraw': () => json(200, { state: 'withdrawn', pending: false }) },
+    });
+    await click(await waitForButton(c, START_TEST));
+    await toDialog(c);
+    await click(c.querySelector('dialog input') as HTMLElement);
+    await click(await waitForButton(c, helpCopy['withdraw.confirm'].en));
+    await waitFor(() => h1Text(c) === statusCopy['status.withdrawn.title'].en, 'withdrawn');
+    line.resolve(undefined);
+    await settle(50);
+    expect(starts()).toEqual([]);
+    expect(h1Text(c)).toBe(statusCopy['status.withdrawn.title'].en);
+  });
+});
+
+describe('in the background', () => {
+  it('nothing of a test is loaded before the consent is recorded; then all of it, before any Start', async () => {
+    const recorded = deferred<Response>();
+    const c = await login({
+      next: 'age',
+      over: { 'POST /v1/lobby/consent': () => recorded.promise },
+    });
+    await click(await waitForButton(c, lobbyCopy['age.yes'].en));
+    await waitFor(() => c.querySelector('[data-testid="notice-text"]'), 'the notice');
+    await tick(c);
+    await click(await waitForButton(c, lobbyCopy['consent.agree'].en));
+    await settle(50);
+    expect(net.paths()).toContain('POST /v1/lobby/consent');
+    expect(load.asked).toEqual([]);
+    await act(async () => recorded.resolve(json(200, { ok: true })));
+    await waitFor(() => load.parts['session-voice'].code(), 'the last part');
+    expect([...new Set(load.asked)].sort()).toEqual([
+      ...['DeviceCheck', 'HelpPanel', 'StatusPage', 'Test', 'WithdrawDialog', 'purge'],
+      'session-voice',
+    ]);
+    expect(starts()).toEqual([]);
+  });
+
+  it('a reload of a running test loads the same, and again by itself until it is there', async () => {
+    load.missing.add('Test').add('WithdrawDialog');
+    const c = await reload();
+    await says(c, 'common.part.test');
+    expect(h1Text(c)).toBe(common('common.error.title'));
+    const { length } = load.asked.filter((name) => name === 'Test');
+    await waitFor(() => load.asked.filter((n) => n === 'Test').length > length, 'the next try');
+    load.missing.clear();
+    await waitFor(() => c.querySelector('#question'), 'the test, without a click', 8_000);
+    await waitFor(() => load.parts.WithdrawDialog.code(), 'the dialog', 8_000);
+    expect(load.asked).not.toContain('PhotoStep');
+    expect(load.asked).not.toContain('DeviceCheck');
+  }, 20_000);
+
+  it('at the receipt what the recordings need comes late: they are opened then, with this session', async () => {
+    load.missing.add('session-voice');
+    const opened: string[] = [];
+    const fakes = fakeDeps(device);
+    const c = await reload({
+      over: {
+        'POST /v1/session/attach': () =>
+          json(200, {
+            view: viewV3At(Date.now(), { receipt: RECEIPT }),
+            bufferKey: BUFFER_KEY,
+          }),
+      },
+      deps: {
+        async openVoice(session) {
+          await load.parts['session-voice'].load();
+          opened.push(session.sessionId);
+          return fakes.openVoice(session);
+        },
+      },
+    });
+    await waitFor(() => h1Text(c) === statusCopy['receipt.title'].en, 'the receipt');
+    await settle(50);
+    expect(opened).toEqual([]);
+    load.missing.clear();
+    await waitFor(() => opened.length === 1, 'the recordings');
+    expect(opened).toEqual([SESSION_ID]);
+  });
+});

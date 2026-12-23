@@ -3,9 +3,23 @@
 // behind it loads only for a session that can have voice answers.
 import type { OpenVoice, OpenVoiceDeps, SessionVoice, VoiceUpload } from './voice/types';
 
+/** The place of a recording in the test. */
+type Place = readonly [position: number, attempt: number];
+
+export interface VoiceSession extends Omit<OpenVoiceDeps, 'api'> {
+  /**
+   * Recordings of this device whose start the edge did not take. Kept until they can be told, and told before anybody gets the
+   * recordings, however late that is: nothing of them may leave the device (rule 8).
+   */
+  notBegun?: readonly Place[];
+}
+
 export interface SessionVoices {
-  /** This session's recordings: the open ones, or new ones (another session's are closed first). Null: closed meanwhile. */
-  open(session: Omit<OpenVoiceDeps, 'api'>): Promise<SessionVoice | null>;
+  /**
+   * This session's recordings: the open ones, or new ones (another session's are closed first). Null: closed meanwhile, or their
+   * code could not be loaded.
+   */
+  open(session: VoiceSession): Promise<SessionVoice | null>;
   /** With `subscribe`, a store for useSyncExternalStore. */
   upload(): VoiceUpload;
   subscribe(listener: () => void): () => void;
@@ -27,6 +41,8 @@ export const createSessionVoices = (
     voice: Promise<SessionVoice>;
     off?: () => void;
   } | null = null;
+  /** By session. */
+  const notBegun = new Map<string, readonly Place[]>();
   let upload: VoiceUpload = NONE;
   const listeners = new Set<() => void>();
   const changed = (next: VoiceUpload) => {
@@ -48,10 +64,12 @@ export const createSessionVoices = (
   };
   return {
     async open(session) {
-      const { sessionId, sessionToken } = session;
+      const { notBegun: places = [], ...given } = session;
+      const { sessionId, sessionToken } = given;
+      notBegun.set(sessionId, [...(notBegun.get(sessionId) ?? []), ...places]);
       if (current?.sessionId !== sessionId || current.sessionToken !== sessionToken) {
         void release((voice) => voice.close());
-        current = { sessionId, sessionToken, voice: openVoice({ api, ...session }) };
+        current = { sessionId, sessionToken, voice: openVoice({ api, ...given }) };
       }
       const mine = current;
       let voice: SessionVoice;
@@ -62,6 +80,8 @@ export const createSessionVoices = (
         return null;
       }
       if (current !== mine) return null;
+      for (const place of notBegun.get(sessionId) ?? []) voice.takes.startRefused(...place);
+      notBegun.delete(sessionId);
       if (mine.off === undefined) {
         mine.off = voice.onUpload(changed);
         changed(voice.upload());
