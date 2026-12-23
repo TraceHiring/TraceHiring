@@ -1,0 +1,15 @@
+Must fail: m3b-axe.spec.ts, the last list: 'receipt, hi: hi, p: Thank you. ...' (and on 'receipt, an answer is being sent')
+
+diff --git a/apps/candidate/src/status/copy.ts b/apps/candidate/src/status/copy.ts
+index 2faf9d94..f57464b5 100644
+--- a/apps/candidate/src/status/copy.ts
++++ b/apps/candidate/src/status/copy.ts
+@@ -11,7 +11,7 @@ export const statusCopy = defineCopy({
+   },
+   'receipt.body': {
+     en: 'Thank you. Your answers have been received.',
+-    hi: 'धन्यवाद। आपके उत्तर मिल गए हैं।',
++    hi: 'Thank you. Your answers have been received.',
+     review: 'pending',
+   },
+   'receipt.saved': {

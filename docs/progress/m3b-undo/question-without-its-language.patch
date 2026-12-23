@@ -1,0 +1,15 @@
+Must fail: m3b-axe.spec.ts, the last list: the English prompt on 'choice question, hi', 'written question, hi' and others
+
+diff --git a/apps/candidate/src/test/Question.tsx b/apps/candidate/src/test/Question.tsx
+index b8fdc054..b637661a 100644
+--- a/apps/candidate/src/test/Question.tsx
++++ b/apps/candidate/src/test/Question.tsx
+@@ -34,7 +34,7 @@ interface Props {
+ export function Question({ item, lang, images = null, editable, voice, ...answer }: Props) {
+   return (
+     <>
+-      <p className={styles.prompt} lang={lang}>
++      <p className={styles.prompt}>
+         {item.prompt}
+       </p>
+       {images}

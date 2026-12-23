@@ -1,0 +1,14 @@
+Must fail: m3b-status.spec.ts, 'under 18': the help panel of the blocked screen offers a withdrawal (rule 9, E21)
+
+diff --git a/apps/candidate/src/flow.ts b/apps/candidate/src/flow.ts
+index e95c323c..6f429f5c 100644
+--- a/apps/candidate/src/flow.ts
++++ b/apps/candidate/src/flow.ts
+@@ -283,6 +283,7 @@ export const withdrawalPath = ({
+       return lobbyToken === null ? null : 'lobby';
+     case 'submitted':
+     case 'suspended':
++    case 'blocked':
+       return 'status';
+     default:
+       return null;

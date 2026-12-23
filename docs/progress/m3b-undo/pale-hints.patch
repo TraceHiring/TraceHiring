@@ -1,0 +1,15 @@
+Must fail: m3b-axe.spec.ts, the last list: color-contrast on every screen with a hint, 'code, empty' first
+
+diff --git a/apps/candidate/src/ui.module.css b/apps/candidate/src/ui.module.css
+index 237b53a3..b87a3007 100644
+--- a/apps/candidate/src/ui.module.css
++++ b/apps/candidate/src/ui.module.css
+@@ -32,7 +32,7 @@
+ 
+ .muted {
+   margin: 0 0 var(--space-16);
+-  color: var(--color-text-secondary);
++  color: #aaaaaa;
+   font-size: var(--type-body-sm-size);
+   line-height: var(--type-body-sm-line-height);
+ }
