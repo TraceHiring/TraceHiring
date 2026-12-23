@@ -42,6 +42,7 @@ import {
   lostOf,
   saveSession,
   updateSession,
+  watchSeen,
 } from './session-store';
 import { AgeStep } from './steps/AgeStep';
 import { dropConsent, proofFromConsent, proofFromLobby, type ConsentProof } from './media/consent';
@@ -169,6 +170,9 @@ export function App({ boot = EMPTY_BOOT, deps = SESSION_DEPS }: AppProps) {
     globalThis.addEventListener('pageshow', listener);
     return () => globalThis.removeEventListener('pageshow', listener);
   }, []);
+
+  // M3b W1-8: before the listener above reloads a restored page, this one has already stopped counting it as open.
+  useEffect(() => watchSeen(), []);
 
   useEffect(() => {
     if (stale.current) return;

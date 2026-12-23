@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The reload snapshot (specs/d1-demo-slice.md §4.7, SEC-2; M1 R5-9): v1 and v2 views are both kept, always without
 // their answers, and a stored value that fits neither is ignored.
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BUFFER_KEY,
   SESSION_TOKEN,
@@ -18,8 +18,12 @@ import {
   loadSession,
   lostOf,
   saveSession,
+  SEEN_KEY,
+  SEEN_LIMIT_MS,
+  seenLately,
   SESSION_KEY,
   updateSession,
+  watchSeen,
 } from './session-store';
 
 const NOW = Date.parse('2026-10-19T10:00:00.000Z');
@@ -141,5 +145,97 @@ describe('session-store', () => {
       JSON.stringify({ sessionToken: SESSION_TOKEN, streamId: STREAM_ID, view }),
     );
     expect(loadSession()).toBeNull();
+  });
+});
+
+describe('when the open page was last seen (M3b W1-8, M3A-REV-21)', () => {
+  const MIN = 60_000;
+  let stop: () => void = () => undefined;
+  const save = () =>
+    saveSession({ sessionToken: SESSION_TOKEN, streamId: STREAM_ID, view: viewAt(NOW) });
+  const page = (type: 'pagehide' | 'pageshow', persisted: boolean) =>
+    globalThis.dispatchEvent(Object.assign(new Event(type), { persisted }));
+  const hidden = (state: 'hidden' | 'visible') => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(state);
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW });
+  });
+  afterEach(() => {
+    stop();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('is a time and nothing else, there from the first save on and gone with the session', () => {
+    save();
+    expect(sessionStorage.getItem(SEEN_KEY)).toBe(String(NOW));
+    expect(sessionStorage.getItem(SESSION_KEY)).not.toContain(String(NOW));
+    clearSession();
+    expect(sessionStorage.getItem(SEEN_KEY)).toBeNull();
+  });
+
+  it('an open page keeps it fresh for as long as it is open, whatever the network or the test does', () => {
+    save();
+    stop = watchSeen();
+    vi.advanceTimersByTime(45 * MIN);
+    expect(seenLately()).toBe(true);
+    stop();
+    vi.advanceTimersByTime(SEEN_LIMIT_MS);
+    expect(seenLately()).toBe(true);
+    vi.advanceTimersByTime(1_001);
+    vi.advanceTimersByTime(10_000);
+    expect(seenLately()).toBe(false);
+  });
+
+  it('a page without a session writes nothing', () => {
+    stop = watchSeen();
+    vi.advanceTimersByTime(MIN);
+    hidden('hidden');
+    page('pagehide', false);
+    expect(sessionStorage.getItem(SEEN_KEY)).toBeNull();
+  });
+
+  it('a reload right after the device slept goes on: the page says so while it goes', () => {
+    save();
+    stop = watchSeen();
+    vi.setSystemTime(NOW + 30 * MIN); // no timer ran
+    expect(seenLately()).toBe(false);
+    page('pagehide', false);
+    expect(seenLately()).toBe(true);
+  });
+
+  it('is written when the page goes to the background, where timers are slow', () => {
+    save();
+    stop = watchSeen();
+    vi.setSystemTime(NOW + 5_000);
+    hidden('hidden');
+    expect(sessionStorage.getItem(SEEN_KEY)).toBe(String(NOW + 5_000));
+  });
+
+  it('a page the browser keeps in memory is gone: neither its timer nor the reload it starts counts as seen', () => {
+    save();
+    stop = watchSeen();
+    page('pagehide', true);
+    expect(seenLately()).toBe(true);
+    vi.advanceTimersByTime(10 * MIN);
+    page('pageshow', true);
+    page('pagehide', false);
+    expect(seenLately()).toBe(false);
+  });
+
+  it.each([
+    ['none', null],
+    ['no number', 'soon'],
+    ['empty', ''],
+    ['one in the future', String(NOW + 1_000)],
+    ['an old one', String(NOW - SEEN_LIMIT_MS - 1)],
+  ])('%s counts as long ago', (_n, value) => {
+    save();
+    if (value === null) sessionStorage.removeItem(SEEN_KEY);
+    else sessionStorage.setItem(SEEN_KEY, value);
+    expect(seenLately()).toBe(false);
   });
 });

@@ -31,7 +31,7 @@ import {
   viewAt,
   WRITTEN_ITEM,
 } from './fixtures.test-helpers';
-import { loadSession, saveSession, SESSION_KEY } from './session-store';
+import { loadSession, saveSession, SEEN_KEY, SESSION_KEY } from './session-store';
 
 const ORIGIN = 'https://trace-edge-staging.example-sub.workers.dev';
 const DURATION_MS = 30 * 60_000;
@@ -45,6 +45,7 @@ const parseClock = (text: string): number => {
 /** Stores the session as the start step left it, two minutes into a 30-minute test. */
 const storeSession = (nowMs: number) => {
   const view = viewAt(nowMs - 10 * 60_000, { startedAgoMs: 2 * 60_000, durationMs: DURATION_MS });
+  sessionStorage.setItem(SEEN_KEY, String(Date.now())); // M3b W1-8: the page was open a moment ago
   sessionStorage.setItem(
     SESSION_KEY,
     JSON.stringify({ sessionToken: SESSION_TOKEN, streamId: STREAM_ID, view }),

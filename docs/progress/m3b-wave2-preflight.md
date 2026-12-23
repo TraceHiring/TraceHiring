@@ -65,7 +65,8 @@ Kept by the lead. From the reports of streams D1, D2 and D3 (2026-12-23). The sp
 
 ## Conditions of the M3a verdict that M3b carries
 - **REV-10:** a coverage run for session authority, scoring and RLS, before the M3b REVIEW.
-- **REV-21:** the closed test page (spec W1-8), before any real candidate.
+- **REV-21:** built (`boot.ts`, `session-store.ts`; W1-8, AT-M3b-43). Real devices are left: DC-M3b-8. iOS gives no sign that it threw a
+  page out of memory, so such a page may ask for the code after a minute.
 - **REV-17, REV-18 (Low):** done (`270a35e7`, `59151bb5`). Until M3b is on `main`, a pull request of another milestone still skips
   `e2e-local`: show a dispatched run at its CLOSE.
 - `e2e-local` and the outage tests are heavy: run them on GitHub, not on the shared PC.

@@ -329,7 +329,7 @@ describe('the app with its real buffer and recovery', { timeout: 60_000 }, () =>
     const kept = await records();
     expect(kept.length).toBeGreaterThan(0);
     expect(JSON.stringify(kept)).not.toContain('not sent');
-    await tick(MIN);
+    await tick(30 * SEC); // M3b W1-8: a page closed for longer asks for the code, case (c)
     edge.offline = false;
     const again = await load();
     await toWritten(again);
