@@ -130,6 +130,8 @@ export interface ExtraTimeRow {
   status: ExtraTimeStatus;
   requestedPct: ExtraTimePct;
   grantedPct: number | null;
+  /** The one move the decision gives (E14) was made. */
+  moved: boolean;
 }
 
 /** The statements available inside one trace_api transaction for one org. */
@@ -180,10 +182,7 @@ export interface OrgStore {
   extraTime(invitationId: string): Promise<ExtraTimeRow | null>;
   /** M3b W0-21: the employer's help contact (null when the org has no policy row; private.seed_org makes one). */
   support(): Promise<SupportContact | null>;
-  /**
-   * M3b B-11: private.reschedule_for_extra_time in a savepoint, so a GuardRefusal leaves the transaction usable; anything
-   * else is rethrown (40P01 included).
-   */
+  /** M3b B-11: private.reschedule_for_extra_time; throws as selfReschedule does. */
   extraTimeReschedule(id: string, toSlotId: string): Promise<void>;
   /** M2: private.portal_slots (future open slots of the drive, other than the current one), at most 500. */
   portalSlots(id: string): Promise<PortalSlotRow[]>;
@@ -237,7 +236,7 @@ export const SQL = {
   portalSlots: `select slot_id, ${iso('starts_at')} as starts_at, available from private.portal_slots($1::uuid, $2::uuid) limit ${String(PORTAL_SLOT_LIMIT)}`,
   selfReschedule: 'select private.self_reschedule($1::uuid, $2::uuid, $3::uuid) as slot_id',
   extraTime:
-    'select choice, status, requested_pct, granted_pct from public.extra_time_requests where org_id = $1 and invitation_id = $2',
+    'select choice, status, requested_pct, granted_pct, reschedule_used_at is not null as moved from public.extra_time_requests where org_id = $1 and invitation_id = $2',
   support:
     'select support_email as email, support_whatsapp as whatsapp from public.org_policies where org_id = $1',
   extraTimeReschedule:
@@ -449,6 +448,7 @@ const orgStore = (tx: SqlTx, orgId: string): OrgStore => ({
       status: ExtraTimeStatus;
       requested_pct: ExtraTimePct;
       granted_pct: number | null;
+      moved: boolean;
     }>(SQL.extraTime, [orgId, invitationId]);
     return r === undefined
       ? null
@@ -457,18 +457,14 @@ const orgStore = (tx: SqlTx, orgId: string): OrgStore => ({
           status: r.status,
           requestedPct: r.requested_pct,
           grantedPct: r.granted_pct,
+          moved: r.moved,
         };
   },
   async support() {
     return (await tx.query<SupportContact>(SQL.support, [orgId]))[0] ?? null;
   },
-  async extraTimeReschedule(id, toSlotId) {
-    if (tx.savepoint === undefined) throw new Error('savepoint_required');
-    const { savepoint } = tx;
-    await guardedMove(() =>
-      savepoint((sp) => sp.query(SQL.extraTimeReschedule, [orgId, id, toSlotId])),
-    );
-  },
+  extraTimeReschedule: (id, toSlotId) =>
+    guardedMove(() => tx.query(SQL.extraTimeReschedule, [orgId, id, toSlotId])),
 });
 
 export const createSqlCandidateStore = (db: ApiDb): CandidateStore => ({

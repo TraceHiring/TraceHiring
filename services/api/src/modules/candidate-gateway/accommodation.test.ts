@@ -139,11 +139,11 @@ describe('the declaration is stored as a ciphertext that names nothing (B-10, W0
     expect(s.fake.accommodations.has(inv.id)).toBe(true);
   });
 
-  it('uses the org’s stored key, and creates one on first use', async () => {
+  it('uses the org’s stored contacts key, and creates it, and no other, on first use (D2-DB-4)', async () => {
     const s = await setup();
     await s.declare(s.consented());
     const first = structuredClone([...s.fake.orgKeys]);
-    expect(first.map(([k]) => k).sort()).toEqual([`${ORG}:bidx:1`, `${ORG}:contacts:1`]);
+    expect(first.map(([k]) => k)).toEqual([`${ORG}:contacts:1`]);
     await s.declare(s.consented(), { declarationId: OTHER_ID });
     expect([...s.fake.orgKeys]).toEqual(first);
   });

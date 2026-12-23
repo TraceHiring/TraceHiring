@@ -94,6 +94,12 @@ describe('the granted extra time (B-12)', () => {
     });
   });
 
+  it('an org without its policy row is unavailable, never a session without a contact (D2-SPEC-8)', async () => {
+    const { ctx, lobbyToken } = await world(null);
+    ctx.fake.policies.delete(ORG);
+    expect(await code(grant(ctx, lobbyToken))).toBe('unavailable');
+  });
+
   it('rounds down to whole seconds, as the database’s cap does', async () => {
     const { ctx, lobbyToken } = await world(decided({ requestedPct: 25, grantedPct: 25 }), 1801);
     expect((await grant(ctx, lobbyToken)).extraTimeSeconds).toBe(450);

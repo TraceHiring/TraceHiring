@@ -51,7 +51,7 @@
     "SQL.extraTime": {
       "status": "owed",
       "reason": "M3b read of the invitation's extra-time request by sessionGrant and the portal; run once as trace_api on the scratch server by stream D2, the pgTAP case (own org, another org, no request) is owed by the lead",
-      "text": "select choice, status, requested_pct, granted_pct from public.extra_time_requests where org_id = $1 and invitation_id = $2"
+      "text": "select choice, status, requested_pct, granted_pct, reschedule_used_at is not null as moved from public.extra_time_requests where org_id = $1 and invitation_id = $2"
     },
     "SQL.extraTimeReschedule": {
       "status": "owed",

@@ -405,6 +405,7 @@ export const fakeStore = () => {
               status: x.status,
               requestedPct: x.requestedPct,
               grantedPct: x.grantedPct,
+              moved: x.rescheduleUsed,
             };
       },
       async support() {

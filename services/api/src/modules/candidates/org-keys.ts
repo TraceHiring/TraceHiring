@@ -146,6 +146,14 @@ export const writeKeys = async (
     return { contactsKey: contacts.key, bidxKey: bidx.key, keyVersion: contacts.keyVersion };
   });
 
+/** The org's current contacts key alone, created on first use: a declaration has no blind index (M3b B-10, D2-DB-4). */
+export const writeContactsKey = (
+  km: KeyManager,
+  orgId: string,
+  keys: OrgKeyStore,
+): Promise<{ key: CryptoKey; keyVersion: number }> =>
+  guarded(() => currentKey(km, orgId, keys, 'contacts'));
+
 /** What keyManagerFromEnv reads (vars and secrets of services/api; build-notes "Wave 1 lead part" g). */
 export interface KeyManagerEnv {
   TRACE_ENV?: string | undefined;

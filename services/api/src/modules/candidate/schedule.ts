@@ -116,7 +116,7 @@ export const rescheduleRefusal = (
 /**
  * M3b (B-11, E14): whether the portal offers the move that a decided extra-time request gives, once, besides the
  * self-reschedule: the decision may come after the slot, so neither the drive's switch, the 2 h rule nor the grant minted for
- * the old slot stands in its way. Whether it was used already only the database knows (`reschedule_used`).
+ * the old slot stands in its way.
  */
 export const extraTimeMove = (
   w: InvitationWindow | null,
@@ -129,4 +129,5 @@ export const extraTimeMove = (
   w?.mode === 'scheduled' &&
   w.driveStatus === 'scheduled' &&
   request?.choice === 'ask' &&
-  request.status !== 'pending';
+  request.status !== 'pending' &&
+  !request.moved;

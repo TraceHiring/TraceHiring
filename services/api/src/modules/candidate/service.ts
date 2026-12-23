@@ -59,7 +59,7 @@ import {
   type ExtraTimeState,
 } from '@trace/shared/contracts/m3b';
 import type { KeyManager } from '@trace/vendors';
-import { writeKeys } from '../candidates/org-keys.js';
+import { writeContactsKey } from '../candidates/org-keys.js';
 import type { OutboxWriter } from '../outbox/outbox-writer.js';
 import { randomBase64Url, sha256Hex } from './encoding.js';
 import { fail, FailAfterCommit, retryDeadlock } from './errors.js';
@@ -305,40 +305,16 @@ export const createCandidateService = (deps: CandidateDeps) => {
   };
 
   /**
-   * The extra-time move to one of the slots the portal offers (its function does not ask whether the slot is still ahead).
-   * False when it was used before and the self-reschedule may still be tried.
-   */
-  const usedExtraTimeMove = async (
-    s: OrgStore,
-    inv: InvitationRow,
-    toSlotId: string,
-    live: boolean,
-  ): Promise<boolean> => {
-    if (!(await s.portalSlots(inv.id)).some((slot) => slot.slotId === toSlotId)) {
-      return fail('bad_request');
-    }
-    try {
-      await s.extraTimeReschedule(inv.id, toSlotId);
-      return true;
-    } catch (err) {
-      if (!(err instanceof GuardRefusal) || err.guard !== 'reschedule_used') throw err;
-      if (rescheduleRefusal(await windowOf(s, inv), inv, deps.now(), live) !== null) throw err;
-      return false;
-    }
-  };
-
-  /**
    * The org's current contacts key (M2-3), created on first use. Each read is a short transaction of its own and the
    * KeyManager runs outside any (DB-B2-4).
    */
   const contactsKeyOf = async (orgId: string) => {
     const km = deps.keyManager() ?? fail('unavailable');
-    const { contactsKey, keyVersion } = await writeKeys(km, orgId, {
+    return writeContactsKey(km, orgId, {
       orgKey: (purpose, version) => inOrg(orgId, (s) => s.orgKey(purpose, version)),
       latestOrgKey: (purpose) => inOrg(orgId, (s) => s.latestOrgKey(purpose)),
       insertOrgKey: (key) => inOrg(orgId, (s) => s.insertOrgKey(key)),
     }).catch(() => fail('unavailable'));
-    return { contactsKey, keyVersion };
   };
 
   return {
@@ -500,9 +476,9 @@ export const createCandidateService = (deps: CandidateDeps) => {
         await refuseDeadLink(s, inv);
         return inv;
       });
-      const { contactsKey, keyVersion } = await contactsKeyOf(orgId);
+      const { key, keyVersion } = await contactsKeyOf(orgId);
       const payloadCt = await encryptField(
-        contactsKey,
+        key,
         { orgId, field: `accommodations:${id}`, keyVersion },
         encodeDeclaration(input.kinds, new Date(deps.now())),
       ).catch(() => fail('unavailable'));
@@ -691,12 +667,15 @@ export const createCandidateService = (deps: CandidateDeps) => {
       return retryDeadlock(() =>
         withToken(input.portalToken, 'portal', async (s, inv) => {
           await refuseDeadLink(s, inv);
-          const live = input.sessionLive === true;
-          const { extra } = await requireReschedulable(s, inv, live);
+          const { extra } = await requireReschedulable(s, inv, input.sessionLive === true);
+          // The function of the extra-time move does not ask whether the slot is still ahead: only one the portal offers.
+          const offered = async () =>
+            (await s.portalSlots(inv.id)).some((slot) => slot.slotId === input.toSlotId);
+          if (extra && !(await offered())) return fail('bad_request');
           try {
-            if (!extra || !(await usedExtraTimeMove(s, inv, input.toSlotId, live))) {
-              await s.selfReschedule(inv.id, input.toSlotId);
-            }
+            await (extra
+              ? s.extraTimeReschedule(inv.id, input.toSlotId)
+              : s.selfReschedule(inv.id, input.toSlotId));
           } catch (err) {
             if (err instanceof GuardRefusal) {
               return fail(RESCHEDULE_GUARDS[err.guard] ?? 'unavailable');

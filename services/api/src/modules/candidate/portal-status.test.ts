@@ -4,6 +4,7 @@
 // gives (B-11, DB-8). Synthetic data only.
 import { describe, expect, it } from 'vitest';
 import { ORG, type FakeExtraTime } from './candidate.test-helpers.js';
+import { OTP_COPY } from './otp-mail.js';
 import {
   MIN,
   NONCE,
@@ -14,6 +15,8 @@ import {
   m2Setup,
   type M2Ctx,
 } from './schedule.test-helpers.js';
+import { extraTimeMove } from './schedule.js';
+import { GuardRefusal, type ExtraTimeRow, type InvitationWindow } from './store.js';
 import { signCandidateToken } from './token.js';
 
 const call = (ctx: M2Ctx, invitationId: string, purpose: 'manage' | 'status' = 'status') => {
@@ -93,6 +96,14 @@ describe('purpose `status`', () => {
     );
     const revoked = consented(ctx, { status: 'revoked' });
     expect(await code(call(ctx, revoked.id, 'manage').check())).toBe('link_revoked');
+  });
+
+  it('the email of a row without a drive says what the code is for (D1 path)', async () => {
+    const ctx = await m2Setup();
+    await call(ctx, consented(ctx, { status: 'submitted', startedAt: PAST }).id).send();
+    const [mail] = await ctx.outbox.list(ORG);
+    expect(mail?.bodyText).toBe(OTP_COPY.status.body('123456'));
+    expect(ctx.mails).toEqual([]);
   });
 
   it('the email of a drive row says what the code is for, outside every window', async () => {
@@ -178,10 +189,16 @@ describe('the move of a decided extra-time request (B-11, E14)', () => {
     expect(w.ctx.fake.writes).not.toContain('self_reschedule');
   });
 
-  it('works once; then the self-reschedule, where the drive has it and no grant is live', async () => {
+  it('works once, and is not offered again; then the self-reschedule, where the drive has it and no grant is live', async () => {
     const w = await world();
     await w.move(w.b.id);
-    expect(await code(w.move(w.a.id))).toBe('reschedule_used');
+    // D2-DB-3: neither a code, a token, a slot nor a move.
+    const { check, mint } = call(w.ctx, w.inv.id, 'manage');
+    const slots = w.ctx.run('portalSlots', { portalToken: w.portalToken });
+    for (const refused of [check(), mint(), slots, w.move(w.a.id)]) {
+      expect(await code(refused)).toBe('too_late_to_reschedule');
+    }
+    expect(w.inv.slotId).toBe(w.b.id);
     const drive = w.ctx.fake.drives.get(w.inv.driveId ?? '');
     if (drive !== undefined) drive.selfRescheduleAllowed = true;
     // The grant of the consent has run out: the ordinary rule opens.
@@ -211,6 +228,40 @@ describe('the move of a decided extra-time request (B-11, E14)', () => {
     w.inv.status = 'started';
     expect(await code(w.move(w.b.id))).toBe('too_late_to_reschedule');
     expect(w.inv.slotId).toBe(w.a.id);
+  });
+
+  it('a second move that crossed the first is refused by the database: reschedule_used', async () => {
+    const w = await world();
+    w.ctx.fake.rescheduleFaults.push(new GuardRefusal('reschedule_used'));
+    expect(await code(w.move(w.b.id))).toBe('reschedule_used');
+  });
+
+  it('is for a running drive with slots only: extraTimeMove by mode and drive status', () => {
+    const w: InvitationWindow = {
+      mode: 'scheduled',
+      driveStatus: 'scheduled',
+      nb: PAST,
+      na: PAST,
+      lobbyOpensAt: PAST,
+      driveEnd: PAST,
+      deadlineAt: PAST,
+      selfRescheduleAllowed: false,
+      selfReschedulesUsed: 0,
+    };
+    const request: ExtraTimeRow = {
+      choice: 'ask',
+      status: 'approved',
+      requestedPct: 50,
+      grantedPct: 50,
+      moved: false,
+    };
+    const offered = (patch: Partial<InvitationWindow>) =>
+      extraTimeMove({ ...w, ...patch }, { status: 'otp_verified' }, request, false);
+    expect(offered({})).toBe(true);
+    expect(offered({ mode: 'open_window' })).toBe(false);
+    for (const driveStatus of ['draft', 'closed', 'cancelled'] as const) {
+      expect(offered({ driveStatus }), driveStatus).toBe(false);
+    }
   });
 
   it('a deadlock is retried once', async () => {
