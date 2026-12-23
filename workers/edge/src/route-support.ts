@@ -86,7 +86,12 @@ export const lobbyRpc = async <M extends EdgeMethod>(
     return await rpc(c, deps, method, input);
   } catch (err) {
     if (isEdgeError(err) && TERMINAL.has(err.code)) {
-      await otpCall(() => otpFor(c, invitationId).clearFlags());
+      // Best effort: api's answer stands, and the next refusal clears them.
+      try {
+        await otpFor(c, invitationId).clearFlags();
+      } catch {
+        // keep api's answer
+      }
     }
     throw err;
   }

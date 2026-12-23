@@ -633,4 +633,19 @@ describe('two withdrawals at once, the session object slow (L8)', () => {
     expect(await newest).toEqual({ error: 'unavailable' });
     await told(all);
   });
+
+  it('a late "in progress" says nothing about a withdrawal that a newer try has carried through', async () => {
+    const { s, core, answers, token, standing } = await slow();
+    s.up = true;
+    const newest = core.withdraw(token);
+    const older = core.withdraw(token);
+    await expect.poll(() => answers.length).toBe(2);
+    // The second call asks first, so it is the older try. The test ends between the two answers.
+    answers[1]?.({ session: 'over' });
+    expect(await newest).toEqual({ pending: false });
+    expect(s.told).toBe(1);
+    expect(standing()).toBeUndefined();
+    answers[0]?.({ session: 'in_progress' });
+    expect(await older).toEqual({ error: 'unavailable' });
+  });
 });

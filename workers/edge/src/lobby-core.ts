@@ -247,8 +247,10 @@ export class LobbyCore implements LobbyRecordApi {
         // The page uses its session token (SR3-7). Nothing was withdrawn. But the test may have ended since: while another try
         // may know that, or may still hear it, the request stays and the alarm asks again (L8). A lobby closed for a minute
         // more is better than a withdrawal that is lost.
-        if (mine === this.#latest && this.#out === 1) await this.#close(null);
-        // `conflict` says that nothing was withdrawn. While the request stands nobody may say so: it may still go through.
+        // `conflict` says that nothing was withdrawn. Only the try that ends the request may say so: while it stands it may
+        // still go through, and a newer try may have carried it through already.
+        if (mine !== this.#latest || this.#out !== 1) return { error: 'unavailable' };
+        await this.#close(null);
         return { error: this.#read().withdrawal === null ? 'conflict' : 'unavailable' };
       }
       this.#latest += 1;
@@ -290,7 +292,9 @@ export class LobbyCore implements LobbyRecordApi {
     const marked = { ...pending, marked: true };
     this.#kv.delete(K.earlier);
     this.#kv.put<Pending>(K.pending, marked);
-    this.#write({ ...this.#read(), flags: null, proposed: null });
+    const record = this.#read();
+    const withdrawal = record.withdrawal === null ? null : { ...record.withdrawal, marked: true };
+    this.#write({ ...record, flags: null, proposed: null, withdrawal });
     return marked;
   }
 

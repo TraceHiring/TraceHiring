@@ -216,6 +216,19 @@ describe('the declaration (W0-22)', () => {
     }
   });
 
+  it('a clearing that fails hides no answer: the page hears that its invitation is over', async () => {
+    const h = await createHarness({
+      accommodationDeclare: accepts,
+      noticeGet: boom('link_revoked'),
+    });
+    const token = await h.login();
+    const core = h.otp.cores.get(INVITATION);
+    if (core === undefined) throw new Error('no object');
+    core.clearFlags = () => Promise.reject(new Error('object reset'));
+    const res = await h.request('GET', '/v1/lobby/notice', { token });
+    expect([res.status, await res.json()]).toEqual([410, { error: 'link_revoked' }]);
+  });
+
   it('while several are unanswered, what any of them switched off stays off (D1-SEC-5)', async () => {
     let answer: () => Promise<unknown> = boom('unavailable');
     const h = await createHarness({ accommodationDeclare: () => answer() });

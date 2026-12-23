@@ -40,6 +40,11 @@ export interface LobbyWithdrawal {
   state: 'pending' | 'recorded' | 'refused';
   /** Failed tries so far, for the alarm's backoff. */
   attempts: number;
+  /**
+   * The session object holds the mark that no test may start (W1-18), so this request can no longer be answered `conflict`:
+   * the status page shows a pending one only then (W2-6).
+   */
+  marked?: boolean;
 }
 
 export const EMPTY_LOBBY_RECORD: Readonly<LobbyRecord> = Object.freeze({

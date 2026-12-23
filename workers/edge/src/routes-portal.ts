@@ -43,15 +43,16 @@ import {
 
 /**
  * The withdrawal this Worker's objects hold, in the status page's shape, or null. One the session object holds comes first,
- * with its own time (W2-6); then the lobby record's (W2-1), unless it still waits while a test runs: that one may be answered
- * `conflict`. The session is asked last, so what it says is not older than the record.
+ * with its own time (W2-6); then the lobby record's (W2-1), unless it still waits and a test could run: that one may be answered
+ * `conflict`, and a page must not show what is then taken back.
  */
 const heldWithdrawal = async (c: EdgeContext, invitationId: string) => {
   const { withdrawal } = await otpCall(() => otpFor(c, invitationId).lobbyRecord());
   const session = await otpCall(() => sessionFor(c, invitationId).withdrawal());
   const status = 'recorded' as const;
   if (session.at !== null) return { status, requestedAt: session.at };
-  if (withdrawal === null || (withdrawal.state === 'pending' && session.running)) return null;
+  if (withdrawal === null) return null;
+  if (withdrawal.state === 'pending' && withdrawal.marked !== true) return null;
   return { status, requestedAt: new Date(withdrawal.at).toISOString() };
 };
 

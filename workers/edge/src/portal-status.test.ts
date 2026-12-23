@@ -5,7 +5,7 @@
 import { PortalStatusRes } from '@trace/shared/contracts/m3b';
 import { describe, expect, it } from 'vitest';
 import { createHarness, NOW_MS, type ApiImpl, type Harness } from './edge.test-helpers.js';
-import type { LobbyRecord, LobbyWithdrawal } from './lobby-record.js';
+import type { LobbyRecord } from './lobby-record.js';
 import { PORTAL_LIMITS, RESEND_AFTER_MS } from './otp-core.js';
 import { sessionHarness, suspendAlarm } from './session.test-helpers.js';
 import { INVITATION } from './token.test-helpers.js';
@@ -36,13 +36,13 @@ const setup = async (answer: unknown = STATUS, overrides: ApiImpl = {}) => {
   return { h, token };
 };
 const status = (h: Harness, token: string) => h.request('GET', '/v1/portal/status', { token });
-const hold = (h: Harness, state: LobbyWithdrawal['state']) =>
+const hold = (h: Harness, state: 'pending' | 'recorded' | 'refused', marked = true) =>
   h.otp.kvs.get(INVITATION)?.put<LobbyRecord>('lobby:record', {
     v: 1,
     flags: null,
     declared: false,
     proposed: null,
-    withdrawal: { at: NOW_MS - 60_000, state, attempts: 1 },
+    withdrawal: { at: NOW_MS - 60_000, state, attempts: 1, marked },
   });
 const keys = (value: unknown): string[] =>
   value === null || typeof value !== 'object'
@@ -194,12 +194,11 @@ describe('the withdrawal a session object holds (W2-6)', () => {
     expect(await shown(h, token)).toEqual(withdrawnAt(at));
   });
 
-  it('while the test runs a request that is only pending is not shown: it may be answered `conflict`', async () => {
-    const { h, token, core } = await started();
-    hold(h, 'pending');
-    const running = { ...STATUS, progress: 'in_progress' };
-    expect(await shown(h, token)).toEqual(running);
-    core.withdrawal = () => Promise.resolve({ running: false, at: null });
+  it('a request is shown once no test can start any more; before that it may be answered `conflict` (W2-6)', async () => {
+    const { h, token } = await started();
+    hold(h, 'pending', false);
+    expect(await shown(h, token)).toEqual({ ...STATUS, progress: 'in_progress' });
+    hold(h, 'pending', true);
     expect(await shown(h, token)).toEqual(withdrawnAt(NOW_MS - 60_000));
   });
 
