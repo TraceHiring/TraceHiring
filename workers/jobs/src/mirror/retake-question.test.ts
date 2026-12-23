@@ -42,8 +42,8 @@ describe('a retake asks a new question', () => {
       // v3 is the retake; v2 the question it replaces, v1 the other one of the draw.
       for (const drawn of [V3.v1, V3.v2]) {
         const w = await oneQuestion(V3.v3, drawn);
-        const refusal = { code: '42501', message: 'TRACE_GUARD: a retake asks a new question' };
-        await expect(deliver[kind](w)).rejects.toMatchObject(refusal);
+        // The stage passes on the code alone (no message of the database leaves it).
+        await expect(deliver[kind](w)).rejects.toMatchObject({ code: '42501' });
         expect(table(w.db, 'sessions')).toHaveLength(0);
         expect(table(w.db, 'session_items')).toHaveLength(0);
       }
