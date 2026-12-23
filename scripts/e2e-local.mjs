@@ -249,6 +249,7 @@ export const USERS = Object.freeze(
     ...[
       'axe',
       'voice-upload',
+      'voice-hold',
       'consent-gate',
       'withdrawal',
       'keyboard',
