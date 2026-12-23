@@ -605,6 +605,10 @@ const LIVE_KEYS = ['sessionToken', 'expiresAt', 'view', 'bufferKey'] as const;
 const isGrant = (v: Obj): boolean =>
   isJws(v['sessionToken']) && isTime(v['expiresAt']) && optionalBufferKey(v['bufferKey']);
 
+/** With it, the attempts the edge has as begun; absent from an older edge. */
+const isSettle = (v: unknown): boolean =>
+  isObj(v) && isGrant(v) && (v['voice'] === undefined || isVoiceList(v['voice']));
+
 /**
  * A live start, a finished one (the receipt; M3b B-20: with a grant to send what is left of a voice answer), one the
  * candidate withdrew, or a suspended one: its tail grant, or null after the window. Exactly one of the four: an answer with
@@ -619,7 +623,7 @@ export const isSessionStartRes = (v: unknown): v is SessionStartAnswer =>
       isUuid(v['sessionId']) &&
       isReceipt(v['receipt']) &&
       without(v, [...LIVE_KEYS, 'tail']) &&
-      (v['settle'] === undefined || (isObj(v['settle']) && isGrant(v['settle'])))) ||
+      (v['settle'] === undefined || isSettle(v['settle']))) ||
     (v['state'] === SUSPENDED &&
       isUuid(v['sessionId']) &&
       without(v, [...LIVE_KEYS, 'receipt', 'settle']) &&

@@ -1177,7 +1177,8 @@ const AnyView = z.union([SessionView, SessionViewV2, SessionViewV3]);
 /**
  * Every answer of POST /v1/session/start from M3b on, for any package version (W0-9: the edge and the app take it over in
  * their streams). `settle` (B-20) lets the page that holds unsent voice chunks deliver them after the end: its token works
- * for the voice route and `buffer-key` only. A withdrawn session answers its state and nothing else.
+ * for the voice route and `buffer-key` only, and `voice` lists what the edge has as begun, as every ack and v3 view does: the
+ * page before may never have heard that its start arrived. A withdrawn session answers its state and nothing else.
  */
 export const SessionStartResM3b = z.union([
   z.strictObject({
@@ -1188,7 +1189,12 @@ export const SessionStartResM3b = z.union([
   }),
   SubmittedStart.extend({
     settle: z
-      .strictObject({ sessionToken: Jws, expiresAt: Time, bufferKey: BufferKey.optional() })
+      .strictObject({
+        sessionToken: Jws,
+        expiresAt: Time,
+        bufferKey: BufferKey.optional(),
+        voice: z.array(VoiceView).max(200).optional(),
+      })
       .optional(),
   }),
   z.strictObject({ state: z.literal('withdrawn') }),

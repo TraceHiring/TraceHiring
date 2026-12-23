@@ -380,9 +380,9 @@ function Flow({
       const notBegun: [position: number, attempt: number][] = [];
       /**
        * A v3 session's recordings that are still here go on being sent, in the test and after it (B-20, B-21): those the edge
-       * lists, and none whose start it did not take (rule 8). A test on hold has no list but the one of the carry.
+       * lists, and none whose start it did not take (rule 8). `newest`: the last list there was.
        */
-      const sendVoice = async (id: string, ofView?: readonly VoiceView[]) => {
+      const sendVoice = async (id: string, newest: readonly VoiceView[] | undefined) => {
         const voice = await voices.open({
           sessionToken,
           sessionId: id,
@@ -390,7 +390,6 @@ function Flow({
         });
         if (voice === null) return;
         for (const place of notBegun) voice.takes.startRefused(...place);
-        const newest = listed ?? ofView;
         if (newest !== undefined) voice.takes.known(newest);
       };
       const buffer = (id: string) => {
@@ -428,8 +427,8 @@ function Flow({
       }
       if (!alive.current) return;
       if (out.kind === 'live') {
-        const { view, offsetMs, sentAtMono } = out;
-        if (isV3(view)) void sendVoice(view.sessionId, 'voice' in view ? view.voice : undefined); // before the test screen opens them
+        const { view, offsetMs, sentAtMono } = out; // this view came after the carry: its list is newer than any ack's
+        if (isV3(view)) void sendVoice(view.sessionId, 'voice' in view ? view.voice : listed); // before the test screen opens them
         if (view.accommodationFlags?.cameraOff === true) switchCameraOff();
         setConsent(proofFromSession(view));
         updateSession(sessionToken, view);
@@ -450,7 +449,8 @@ function Flow({
           // Settled, the answer comes without the key: nothing more is taken, and nobody can open the pieces (B-21).
           if ('v' in view && view.v === 3) {
             if (attached.answer.bufferKey === undefined) void dropVoice(view.sessionId);
-            else void sendVoice(view.sessionId, 'voice' in view ? view.voice : undefined);
+            else
+              void sendVoice(view.sessionId, listed ?? ('voice' in view ? view.voice : undefined)); // carried after it
           }
         }
         return toReceipt(out.receipt, lost);
@@ -458,7 +458,7 @@ function Flow({
       if (out.kind === 'suspended') {
         if (out.view.support !== undefined)
           dispatch({ type: 'support', support: out.view.support });
-        if ('v' in out.view && out.view.v === 3) void sendVoice(out.view.sessionId);
+        if ('v' in out.view && out.view.v === 3) void sendVoice(out.view.sessionId, listed); // its view has none
         return toSuspended(lost);
       }
       if (out.why === 'withdrawn') return toWithdrawn(false);
@@ -495,8 +495,11 @@ function Flow({
         // B-20: the test is over and pieces of a spoken answer may still be here. This grant can deliver them.
         if (answer.settle === undefined) void dropVoice(answer.sessionId);
         else {
-          const { sessionToken, bufferKey } = answer.settle;
-          void voices?.open({ sessionToken, sessionId: answer.sessionId, bufferKey });
+          // The page before may never have heard that its start arrived: this list says which recordings the edge has as begun.
+          const { sessionToken, bufferKey, voice: begun } = answer.settle;
+          void voices
+            ?.open({ sessionToken, sessionId: answer.sessionId, bufferKey })
+            .then((voice) => begun !== undefined && voice?.takes.known(begun));
         }
         return toReceipt(answer.receipt, lost);
       }

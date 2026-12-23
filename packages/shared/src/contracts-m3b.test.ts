@@ -343,6 +343,11 @@ describe('served item, view and start answer', () => {
     const over = { state: 'submitted', sessionId: id(9), receipt };
     expect(ok(start, over)).toBe(true);
     expect(ok(start, { ...over, settle: grant })).toBe(true);
+    expect(ok(start, { ...over, settle: { ...grant, voice: [voice] } })).toBe(true);
+    expect(ok(start, { ...over, settle: { ...grant, voice: null } })).toBe(false);
+    expect(ok(start, { ...over, settle: { ...grant, voice: [{ ...voice, sound: 'x' }] } })).toBe(
+      false,
+    );
     expect(ok(start, { ...over, sessionId: undefined })).toBe(false); // M3a FX-6
     expect(ok(start, { state: 'withdrawn' })).toBe(true);
     expect(ok(start, { state: 'withdrawn', ...grant })).toBe(false);
