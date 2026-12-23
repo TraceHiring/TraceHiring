@@ -9,15 +9,13 @@ import type { ClientEventV3 } from '@trace/shared/contracts/candidate';
 import { isOffline } from '../api';
 import { retryAfterMs } from './retry-after';
 import { encodeEvent, importKey, newRawKey, sealedSize, sealEvent, unsealEvent } from './seal';
-import { STALE_AFTER_MS } from './stale';
+import { AHEAD_MS, STALE_AFTER_MS } from './stale';
 import { createSealedStore, recordSize, type SealedRecord, type Usage } from './store';
 import type { BufferStatus, DeleteStaleStores, OpenBuffer, StreamTail } from './types';
 
 /** Per session, over all its streams (§7). */
 export const BUFFER_CAP: Usage = { bytes: 5 * 1024 * 1024, events: 20_000 };
 
-/** A session stamped further ahead than this was stored under a wrong clock: its age is not known. */
-const AHEAD_MS = 5 * 60_000;
 const KEY_BACKOFF_MS = [1_000, 2_000, 4_000, 8_000, 10_000];
 /** A write that takes longer shows the device as not saving until it is done (W2-10). */
 const SLOW_MS = 1_000;

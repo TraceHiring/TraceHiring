@@ -122,7 +122,7 @@ export const mountLobbyRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void => {
       const flagsKept = await otpCall(() => otp.confirmDeclaration(body.declarationId));
       // Let go meanwhile: the test has started, or the candidate withdrew. The lobby is over for this page.
       if (flagsKept === null) return fail('closed');
-      return sendJson(c, AccommodationsRes, { extraTime: stored.extraTime, flags: flagsKept });
+      return sendJson(c, AccommodationsRes, { ...stored, flags: flagsKept });
     }),
   );
 

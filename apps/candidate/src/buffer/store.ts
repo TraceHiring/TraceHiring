@@ -1,5 +1,6 @@
-// The only file that touches IndexedDB (specs/m3a-session-authority.md A-12, W2-2). It keeps sealed records: ids, `seq`, a
-// random IV and ciphertext. It cannot read them and does not know what they hold.
+// The file that touches IndexedDB (specs/m3a-session-authority.md A-12, W2-2); the recordings (voice/store.ts, M3b B-21) use its
+// connection. It keeps sealed records: ids, `seq`, a random IV and ciphertext. It cannot read them and does not know what
+// they hold.
 //
 // Two object stores. `streams` has one row per stream a device has seen: its rank (when its page first used it, so the
 // oldest stream lists first, also when it could only be stored later), how many records and bytes it holds, and when one
@@ -101,7 +102,7 @@ const ofSession = (sessionId: string) => IDBKeyRange.bound([sessionId], [session
 const ofStream = (sessionId: string, streamId: string) =>
   IDBKeyRange.bound([sessionId, streamId], [sessionId, streamId, []]);
 
-const result = <T>(request: IDBRequest<T>): Promise<T> =>
+export const result = <T>(request: IDBRequest<T>): Promise<T> =>
   new Promise((resolve, reject) => {
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(new Error('idb_request'));
@@ -111,18 +112,15 @@ const result = <T>(request: IDBRequest<T>): Promise<T> =>
 type Opened = IDBDatabase | 'refused' | 'failed';
 
 /** Opens the database, however long it takes. */
-const connect = (): Promise<Opened> =>
+const connect = (name: string, create: (db: IDBDatabase) => void): Promise<Opened> =>
   new Promise((resolve) => {
     try {
-      const request = globalThis.indexedDB.open(STORE_NAME, 1);
-      request.onupgradeneeded = () => {
-        request.result.createObjectStore(STREAMS, { keyPath: ['sessionId', 'streamId'] });
-        request.result.createObjectStore(RECORDS, { keyPath: ['sessionId', 'streamId', 'seq'] });
-      };
+      const request = globalThis.indexedDB.open(name, 1);
+      request.onupgradeneeded = () => create(request.result);
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => {
-        const name = request.error?.name;
-        resolve(name === undefined || REFUSALS.includes(name) ? 'refused' : 'failed');
+        const why = request.error?.name;
+        resolve(why === undefined || REFUSALS.includes(why) ? 'refused' : 'failed');
       };
     } catch {
       resolve('refused');
@@ -137,7 +135,28 @@ interface Opening {
   waited: Promise<void>;
 }
 
-export const createSealedStore = (): SealedStore => {
+/** One database of this device behind the limits above: opened when first asked, again after it was lost. */
+export interface Connection {
+  /** `refused` when this browser has no storage for us, `failed` when it is not there in time. */
+  state(): Promise<'open' | 'refused' | 'failed'>;
+  /**
+   * Runs `body` in one transaction and resolves once it is committed to disk (`strict`: a power cut right after keeps
+   * it), or with null when it was aborted or took too long.
+   */
+  run<T>(
+    mode: IDBTransactionMode,
+    body: (first: IDBObjectStore, second: IDBObjectStore) => Promise<T>,
+  ): Promise<T | null>;
+  /** A later call opens it again. */
+  close(): void;
+}
+
+/** `stores`: the two object stores that `create` makes, as `run` hands them over. */
+export const createConnection = (
+  name: string,
+  stores: readonly [string, string],
+  create: (db: IDBDatabase) => void,
+): Connection => {
   let opening: Opening | null = null;
   let openAgainAt = -Infinity;
 
@@ -146,7 +165,7 @@ export const createSealedStore = (): SealedStore => {
     const forget = () => {
       if (opening === mine) opening = null;
     };
-    const settled = connect().then((got) => {
+    const settled = connect(name, create).then((got) => {
       mine.got = got;
       if (got === 'failed') forget();
       else if (got === 'refused') openAgainAt = performance.now() + OPEN_AGAIN_MS;
@@ -176,13 +195,9 @@ export const createSealedStore = (): SealedStore => {
     return mine.got ?? 'failed';
   };
 
-  /**
-   * Runs `body` in one transaction and resolves once it is committed to disk (`strict`: a power cut right after keeps
-   * it), or with null when it was aborted or took too long.
-   */
-  const run = async <T>(
+  const run: Connection['run'] = async <T>(
     mode: IDBTransactionMode,
-    body: (streams: IDBObjectStore, records: IDBObjectStore) => Promise<T>,
+    body: (first: IDBObjectStore, second: IDBObjectStore) => Promise<T>,
   ): Promise<T | null> => {
     const db = await open();
     if (typeof db === 'string') return null;
@@ -190,7 +205,7 @@ export const createSealedStore = (): SealedStore => {
       let value: T | null = null;
       let tx: IDBTransaction;
       try {
-        tx = db.transaction([STREAMS, RECORDS], mode, { durability: 'strict' });
+        tx = db.transaction(stores, mode, { durability: 'strict' });
       } catch {
         opening = null; // the browser closed the connection: the next call opens a new one
         resolve(null);
@@ -216,17 +231,37 @@ export const createSealedStore = (): SealedStore => {
         resolve(null);
       };
       const work = async () => {
-        value = await body(tx.objectStore(STREAMS), tx.objectStore(RECORDS));
+        value = await body(tx.objectStore(stores[0]), tx.objectStore(stores[1]));
       };
       work().catch(abort);
     });
   };
 
+  return {
+    async state() {
+      const got = await open();
+      return typeof got === 'string' ? got : 'open';
+    },
+    run,
+    close() {
+      const got = opening?.got;
+      opening = null; // one still under way closes itself when it is done
+      if (typeof got === 'object') got.close();
+    },
+  };
+};
+
+export const createSealedStore = (): SealedStore => {
+  const { state, run, close } = createConnection(STORE_NAME, [STREAMS, RECORDS], (db) => {
+    db.createObjectStore(STREAMS, { keyPath: ['sessionId', 'streamId'] });
+    db.createObjectStore(RECORDS, { keyPath: ['sessionId', 'streamId', 'seq'] });
+  });
+
   const rowsOf = (streams: IDBObjectStore, sessionId: string): Promise<StreamRow[]> =>
     result(streams.getAll(ofSession(sessionId)) as IDBRequest<StreamRow[]>);
 
   return {
-    ready: async () => typeof (await open()) !== 'string',
+    ready: async () => (await state()) === 'open',
 
     change: ({ sessionId, streamId, since, keep, put, cap }) =>
       run<Changed>('readwrite', async (streams, records) => {
@@ -287,7 +322,7 @@ export const createSealedStore = (): SealedStore => {
       }),
 
     list: async (sessionId) => {
-      if ((await open()) === 'refused') return [];
+      if ((await state()) === 'refused') return [];
       return run('readonly', async (streams, records) => {
         const rows = (await rowsOf(streams, sessionId)).sort((a, b) => a.rank - b.rank);
         const out: SealedStream[] = [];
@@ -349,10 +384,6 @@ export const createSealedStore = (): SealedStore => {
         return true;
       }),
 
-    close() {
-      const got = opening?.got;
-      opening = null; // one still under way closes itself when it is done
-      if (typeof got === 'object') got.close();
-    },
+    close,
   };
 };

@@ -992,7 +992,7 @@ create function pg_temp.wd(p_key text) returns text language sql as $f$
   select pg_temp.supd(p_key, jsonb_build_object('state', 'withdrawn', 'withdrawn_at', '2026-10-14 10:05:00+00', 'mirror_seq', 9))
 $f$;
 grant execute on function pg_temp.rid(text) to public;
-select plan(35);
+select plan(36);
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
 select pg_temp.pooltv('tb', pg_temp.id('B'), pg_temp.id('BW'));
 update public.org_policies set grievance_contact = 'grievance@example.test', support_email = 'help@example.test', support_whatsapp = '+919876543210', extra_time_auto_approve_max_pct = 10 where org_id = pg_temp.id('A');
@@ -1035,6 +1035,8 @@ select is(pg_temp.lob('n1', 'l.has_voice_section'), 't', 'B-6: a version with a 
 select is(pg_temp.lob('a1', 'l.accommodations_declared, coalesce(l.extra_time_status, ''-''), coalesce(l.extra_time_requested_pct::text, ''-''), coalesce(l.extra_time_granted_pct::text, ''-''), l.extra_time_decision_due_at is null'), 'f|-|-|-|t', 'B-43: nothing declared yet');
 select is(pg_temp.c('a1', pg_temp.decl('a1')) || ' ' || pg_temp.c('a1', pg_temp.xt('a1', 50, 'ask')), 'OK 1 OK 1', 'fixture: a declaration and a request');
 select is(pg_temp.lob('a1', 'l.accommodations_declared, l.extra_time_status, l.extra_time_requested_pct, coalesce(l.extra_time_granted_pct::text, ''-''), l.extra_time_decision_due_at = now() + interval ''47 hours 55 minutes'''), 't|pending|50|-|t', 'B-43: the state of its own request, and that a declaration exists (never which)');
+update public.org_policies set extra_time_auto_approve_max_pct = 25 where org_id = pg_temp.id('A');
+select is(pg_temp.lob('a1', 'l.extra_time_auto_max_pct') || ' ' || pg_temp.lob('h1', 'l.extra_time_auto_max_pct'), '10 25', 'B-11: with a request the maximum is the one fixed with it, without one the current policy');
 select is((select string_agg(distinct pg_temp.lob('a1', 'l.status', t, o), ' ') from (values ('session', '{}'::jsonb), ('portal', '{}'), ('lobby', '{"typ": null}'), ('lobby', '{"org_id": null}'), ('lobby', '{"candidate_id": null}'), ('lobby', '{"invitation_id": "x"}'), ('lobby', jsonb_build_object('invitation_id', pg_temp.id('a2'))), ('lobby', jsonb_build_object('org_id', pg_temp.id('B')))) as x(t, o)), 'none', 'lobby: nothing for another typ, malformed claims, another invitation or another org');
 
 -- ===== cand_status =====

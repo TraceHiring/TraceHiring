@@ -103,6 +103,11 @@ export interface RecoverDeps {
    * nobody can open on a suspended session, which stay on the device and are counted anew by the next page.
    */
   onLost?: (count: number) => void;
+  /**
+   * The edge did not take the `voice.start` of this recording, and never will. What it lists at that place is another
+   * recording, so nothing of this one may leave the device (M3b B-19, rule 8). It comes before the result.
+   */
+  onRefusedStart?: (position: number, attempt: number) => void;
 }
 
 export type Recovered =

@@ -7,7 +7,6 @@ import type { ClientEventV3, Receipt } from '@trace/shared/contracts/candidate';
 import { act, StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Recover, StreamTail } from '../buffer/types';
-import { COPY } from '../copy';
 import { buttonByText, click, mount, typeInto, type Mounted } from '../dom.test-helpers';
 import {
   createFakeSession,
@@ -31,6 +30,8 @@ import {
 } from '../session-fakes.test-helpers';
 import { lostOf, saveSession } from '../session-store';
 import { Test, type TestEnd } from './Test';
+import { testCopy } from './copy';
+import { say } from '../i18n/define';
 
 const SEC = 1_000;
 const MIN = 60 * SEC;
@@ -107,7 +108,7 @@ const type = async (value: string) => {
   await typeInto(field, value);
 };
 const toWritten = async () => {
-  await press(COPY.test.next);
+  await press(testCopy['test.next'].en);
   await tick(10);
   expect(box()).not.toBeNull();
 };
@@ -171,7 +172,7 @@ describe('the pause', () => {
     await untilAfterAck(119 * SEC);
     expect(box()?.value).toBe('typed online, then offline');
     expect(box()?.disabled).toBe(false);
-    expect(status()).toBe(COPY.test.offline);
+    expect(status()).toBe(testCopy['test.offline'].en);
     await untilAfterAck(120 * SEC + 1);
     expect(box()).toBeNull();
     expect(c.textContent).not.toContain('Describe a queue');
@@ -183,7 +184,11 @@ describe('the pause', () => {
     // Navigation and submit are off too.
     const nav = [...c.querySelectorAll<HTMLButtonElement>('nav button')];
     expect(nav.map((b) => b.disabled)).toEqual([true, true]);
-    for (const label of [COPY.test.previous, COPY.test.next, COPY.test.submit])
+    for (const label of [
+      testCopy['test.previous'].en,
+      testCopy['test.next'].en,
+      testCopy['test.submit'].en,
+    ])
       expect(buttonByText(c, label)?.disabled, label).toBe(true);
   });
 
@@ -234,7 +239,7 @@ describe('the pause', () => {
     expect(c.querySelector('[data-testid="timer"] + [aria-live]')?.textContent).toBe('');
     await tick(8 * MIN); // past the deadline it had
     expect(clock()).toBe(stands);
-    expect(status()).toContain(COPY.test.paused);
+    expect(status()).toContain(testCopy['test.paused'].en);
     expect(edge.routes()).not.toContain('submit');
   });
 
@@ -245,11 +250,11 @@ describe('the pause', () => {
     edge.net.up = false;
     await type('last words');
     await tick(MIN + SEC);
-    expect(status()).toBe(COPY.test.timeUp);
+    expect(status()).toBe(testCopy['test.timeUp'].en);
     // Also once the 120 s are over: the pause would have begun after the deadline.
     await tick(3 * MIN);
     expect(box()).not.toBeNull();
-    expect(status()).toBe(COPY.test.timeUp);
+    expect(status()).toBe(testCopy['test.timeUp'].en);
     expect(edge.routes()).not.toContain('attach');
     expect(edge.routes()).not.toContain('submit');
   });
@@ -281,14 +286,14 @@ describe('the pause', () => {
       await start();
       await tick(3 * SEC);
       await act(async () => device.setStatus(state));
-      if (state === 'waiting') expect(c.textContent).not.toContain(COPY.test.keepOpen);
+      if (state === 'waiting') expect(c.textContent).not.toContain(testCopy['test.keepOpen'].en);
       edge.net.up = false;
       await tick(30 * SEC);
-      expect(c.textContent?.includes(COPY.test.keepOpen)).toBe(keepOpen);
+      expect(c.textContent?.includes(testCopy['test.keepOpen'].en)).toBe(keepOpen);
       await untilAfterAck(121 * SEC);
-      expect(c.textContent).toContain(COPY.test.paused);
-      expect(c.textContent?.includes(COPY.test.keepOpen)).toBe(keepOpen);
-      expect(c.textContent?.includes(COPY.test.savedHere)).toBe(!keepOpen);
+      expect(c.textContent).toContain(testCopy['test.paused'].en);
+      expect(c.textContent?.includes(testCopy['test.keepOpen'].en)).toBe(keepOpen);
+      expect(c.textContent?.includes(testCopy['test.savedHere'].en)).toBe(!keepOpen);
     },
   );
 });
@@ -311,7 +316,7 @@ describe('W2-19: honest wording', () => {
     expect(left).toBeGreaterThan(8 * 60);
     edge.net.up = false;
     await untilAfterAck(left * SEC - 5 * SEC);
-    expect(status()).toBe(`${COPY.test.paused} ${COPY.test.savedHere}`);
+    expect(status()).toBe(`${testCopy['test.paused'].en} ${testCopy['test.savedHere'].en}`);
     await tick(10 * SEC);
     expect(status()).toBe('Connection lost. Your answers are saved on this device.');
     await act(async () => device.setStatus('off'));
@@ -325,7 +330,7 @@ describe('W2-19: honest wording', () => {
     edge.net.up = false;
     await untilAfterAck(121 * SEC);
     expect(box() ?? radios().length).toBe(0);
-    expect(status()).toBe(`${COPY.test.connectionLost} ${COPY.test.savedHere}`);
+    expect(status()).toBe(`${testCopy['test.connectionLost'].en} ${testCopy['test.savedHere'].en}`);
   });
 
   it('the credit an ack reports counts, not only the one of the view', async () => {
@@ -340,7 +345,7 @@ describe('W2-19: honest wording', () => {
     await tick(3 * SEC);
     edge.net.up = false;
     await untilAfterAck(121 * SEC);
-    expect(status()).toBe(`${COPY.test.connectionLost} ${COPY.test.savedHere}`);
+    expect(status()).toBe(`${testCopy['test.connectionLost'].en} ${testCopy['test.savedHere'].en}`);
   });
 
   it.each(['waiting', 'off', 'full', 'saving'] as const)(
@@ -352,10 +357,12 @@ describe('W2-19: honest wording', () => {
       edge.net.up = false;
       await tick(30 * SEC);
       const kept = state === 'saving';
-      expect(status()).toBe(kept ? COPY.test.offline : COPY.test.offlineNotSaving);
+      expect(status()).toBe(
+        kept ? testCopy['test.offline'].en : testCopy['test.offlineNotSaving'].en,
+      );
       // The same promise in the submit's own error.
-      await press(COPY.test.submit);
-      await press(COPY.test.confirm);
+      await press(testCopy['test.submit'].en);
+      await press(testCopy['test.confirm'].en);
       await tick(15 * SEC);
       const alert = c.querySelector('[role="alert"]')?.textContent ?? '';
       expect(alert).toContain('is not submitted yet');
@@ -444,7 +451,7 @@ describe('after the pause', () => {
     expect(edge.creditedSeconds()).toBeGreaterThanOrEqual(20 * 60);
     expect(box()?.value).toBe('one two three');
     expect(status()).toBe('Your time was paused for 20 min');
-    expect(c.textContent).not.toContain(COPY.test.notRestored);
+    expect(c.textContent).not.toContain(testCopy['test.notRestored'].en);
     expect(edge.texts.get(2)).toBe('one two three');
     await type('one two three four');
     await tick(3 * SEC);
@@ -500,8 +507,8 @@ describe('after the pause', () => {
     expect(edge.state()).toBe('in_progress');
     expect(receipts).toEqual([]);
     expect(radios()).toHaveLength(2);
-    expect(status()).not.toBe(COPY.test.timeUp);
-    expect(buttonByText(c, COPY.test.submit)?.disabled).toBe(false);
+    expect(status()).not.toBe(testCopy['test.timeUp'].en);
+    expect(buttonByText(c, testCopy['test.submit'].en)?.disabled).toBe(false);
     // When the credited time is over it does submit.
     await tick(5 * MIN);
     expect(receipts).toEqual([RECEIPT]);
@@ -523,7 +530,7 @@ describe('after the pause', () => {
     expect(box()?.value).toBe('abcd');
     // The edge heard from the page all along: no credit, and the page does not claim any.
     expect(edge.creditedSeconds()).toBe(0);
-    expect(status()).toBe(COPY.test.backOnline);
+    expect(status()).toBe(testCopy['test.backOnline'].en);
   });
 
   it('another outage in the middle of the carry: the page stays locked, then goes on with everything', async () => {
@@ -556,21 +563,21 @@ describe('after the pause', () => {
       return out.kind === 'live' ? { ...out, refused } : out;
     });
     await tick(3 * SEC);
-    expect(c.textContent).not.toContain(COPY.test.notRestored);
+    expect(c.textContent).not.toContain(testCopy['test.notRestored'].en);
     sleepFor(5 * MIN);
     await tick(15 * SEC);
     const line = [...c.querySelectorAll('[role="status"]')].find(
-      (el) => el.textContent === COPY.test.notRestored,
+      (el) => el.textContent === testCopy['test.notRestored'].en,
     );
     expect(line?.getAttribute('aria-live')).toBe('polite');
-    expect(COPY.test.notRestored).toBe(
+    expect(testCopy['test.notRestored'].en).toBe(
       'Some of your latest changes could not be restored. Please check your answers.',
     );
     // W2-16.4: a later recovery that loses nothing does not take it back; the receipt still counts the first loss.
     refused = 0;
     sleepFor(5 * MIN);
     await tick(15 * SEC);
-    expect(line?.textContent).toBe(COPY.test.notRestored);
+    expect(line?.textContent).toBe(testCopy['test.notRestored'].en);
     refused = 1;
     sleepFor(5 * MIN);
     await tick(15 * SEC);
@@ -587,9 +594,9 @@ describe('after the pause', () => {
     await tick(3 * SEC);
     sleepFor(5 * MIN);
     await tick(15 * SEC);
-    expect(c.textContent).toContain(COPY.test.notRestored);
-    await press(COPY.test.submit);
-    await press(COPY.test.confirm);
+    expect(c.textContent).toContain(testCopy['test.notRestored'].en);
+    await press(testCopy['test.submit'].en);
+    await press(testCopy['test.confirm'].en);
     await tick(5 * SEC);
     expect(lost).toEqual([0]);
   });
@@ -606,7 +613,7 @@ describe('after the pause', () => {
     sleepFor(5 * MIN);
     await tick(30 * SEC);
     expect(round).toBe(2);
-    expect(c.textContent).toContain(COPY.test.notRestored);
+    expect(c.textContent).toContain(testCopy['test.notRestored'].en);
   });
 
   it('recovery that gives up for the network starts again by itself after 10 s', async () => {
@@ -700,8 +707,8 @@ describe('signals raised while no stream is open (C4b security 3)', () => {
     edge.net.before = (route) => {
       if (route === 'attach') edge.net.up = false;
     };
-    await press(COPY.test.finishSection);
-    await press(COPY.test.finishConfirm);
+    await press(testCopy['test.finishSection'].en);
+    await press(testCopy['test.finishConfirm'].en);
     await tick(SEC);
     expect(edge.net.up).toBe(false);
     await paste('sixteen letters.');
@@ -734,7 +741,7 @@ describe('signals raised while no stream is open (C4b security 3)', () => {
       edge.net.up = true;
       await tick(15 * SEC);
       expect(suspended).toBe(0);
-      expect(status()).toBe(COPY.test.reconnecting);
+      expect(status()).toBe(testCopy['test.reconnecting'].en);
       await paste('late');
       expect(JSON.stringify(device.events(SESSION_ID))).toContain('"paste"');
       release();
@@ -754,7 +761,7 @@ describe('signals raised while no stream is open (C4b security 3)', () => {
     const release = holdRequest('attach', 2);
     edge.net.up = true;
     await tick(15 * SEC);
-    expect(status()).toBe(COPY.test.reconnecting);
+    expect(status()).toBe(testCopy['test.reconnecting'].en);
     const raised = Math.round(performance.now() - openedMono);
     await paste('late');
     await tick(20 * SEC);
@@ -810,8 +817,8 @@ describe('a submit the outage interrupts', () => {
     await toWritten();
     await type('final words');
     sleepFor(10 * MIN);
-    await press(COPY.test.submit);
-    await press(COPY.test.confirm);
+    await press(testCopy['test.submit'].en);
+    await press(testCopy['test.confirm'].en);
     await tick(5 * SEC);
     expect(fromAttach()).toEqual(['attach', 'carry', 'attach', 'events', 'submit']);
     expect(receipts).toEqual([RECEIPT]);
@@ -823,8 +830,8 @@ describe('a submit the outage interrupts', () => {
     await tick(3 * SEC);
     // Nothing is queued, so the submit is the request that ends the outage.
     sleepFor(10 * MIN);
-    await press(COPY.test.submit);
-    await press(COPY.test.confirm);
+    await press(testCopy['test.submit'].en);
+    await press(testCopy['test.confirm'].en);
     await tick(5 * SEC);
     const routes = edge.routes().filter((r) => r !== 'item');
     expect(routes).toEqual(['events', 'submit', 'attach', 'events', 'submit']);
@@ -835,8 +842,8 @@ describe('a submit the outage interrupts', () => {
     await start({ durationMs: 60 * MIN });
     await tick(3 * SEC);
     sleepFor(40 * MIN);
-    await press(COPY.test.submit);
-    await press(COPY.test.confirm);
+    await press(testCopy['test.submit'].en);
+    await press(testCopy['test.confirm'].en);
     await tick(5 * SEC);
     expect(suspended).toBe(1);
     expect(receipts).toEqual([]);
@@ -854,16 +861,16 @@ describe('W2-18: a submit goes on only when nothing was lost', () => {
     await toWritten();
     await type('final words');
     sleepFor(10 * MIN);
-    await press(COPY.test.submit);
-    await press(COPY.test.confirm);
+    await press(testCopy['test.submit'].en);
+    await press(testCopy['test.confirm'].en);
     await tick(10 * SEC);
     expect(edge.routes()).not.toContain('submit');
     expect(receipts).toEqual([]);
-    expect(says(COPY.test.notRestored)).toBe(true);
+    expect(says(testCopy['test.notRestored'].en)).toBe(true);
     expect(box()?.disabled).toBe(false);
     count = 0;
-    await press(COPY.test.submit);
-    await press(COPY.test.confirm);
+    await press(testCopy['test.submit'].en);
+    await press(testCopy['test.confirm'].en);
     await tick(3 * SEC);
     expect(receipts).toEqual([RECEIPT]);
     expect(lost).toEqual([0]); // they were told before they confirmed
@@ -878,7 +885,7 @@ describe('W2-18: a submit goes on only when nothing was lost', () => {
     // The line drops; the pause would begin after the deadline, so the time runs out.
     edge.net.loseAnswers = true;
     await tick(10 * SEC);
-    expect(status()).toBe(COPY.test.timeUp);
+    expect(status()).toBe(testCopy['test.timeUp'].en);
     edge.streams.forEach((s) => (s.retiredAt = 0));
     edge.net.loseAnswers = false;
     await tick(20 * SEC);
@@ -903,8 +910,8 @@ describe('W2-18: a submit goes on only when nothing was lost', () => {
       await tick(3 * SEC);
       edge.net.up = false;
       await untilAfterAck(115 * SEC);
-      await press(COPY.test.submit);
-      await press(COPY.test.confirm);
+      await press(testCopy['test.submit'].en);
+      await press(testCopy['test.confirm'].en);
       await untilAfterAck(121 * SEC);
       expect(status()).toContain('Connection lost.');
       expect(c.querySelector('[role="alert"]')).toBeNull();
@@ -944,10 +951,10 @@ describe('FX-8: edits the edge refuses on the live stream', () => {
     expect(box()).not.toBeNull(); // the written section
     expect(edge.choices.size).toBe(0);
     expect(edge.creditedSeconds()).toBe(0);
-    expect(says(COPY.test.notRestored)).toBe(true);
+    expect(says(testCopy['test.notRestored'].en)).toBe(true);
     expect(lostOf(SESSION_TOKEN)).toBe(1);
-    await press(COPY.test.submit);
-    await press(COPY.test.confirm);
+    await press(testCopy['test.submit'].en);
+    await press(testCopy['test.confirm'].en);
     await tick(3 * SEC);
     expect(receipts).toEqual([RECEIPT]);
     expect(lost).toEqual([0]); // told before the confirmation
@@ -961,19 +968,19 @@ describe('FX-8: edits the edge refuses on the live stream', () => {
     await tick(3 * SEC);
     refuseEdits();
     await type('final words');
-    await press(COPY.test.submit);
-    await press(COPY.test.confirm);
+    await press(testCopy['test.submit'].en);
+    await press(testCopy['test.confirm'].en);
     await tick(3 * SEC);
     expect(submits()).toBe(0);
-    expect(says(COPY.test.notRestored)).toBe(true);
+    expect(says(testCopy['test.notRestored'].en)).toBe(true);
     expect(box()?.disabled).toBe(false);
     expect(box()?.value).toBe('');
     expect(c.querySelector('[role="alert"]')).toBeNull();
     expect(lostOf(SESSION_TOKEN)).toBe(1);
     takeEdits();
     await type('typed again');
-    await press(COPY.test.submit);
-    await press(COPY.test.confirm);
+    await press(testCopy['test.submit'].en);
+    await press(testCopy['test.confirm'].en);
     await tick(3 * SEC);
     expect(edge.texts.get(2)).toBe('typed again');
     expect(receipts).toEqual([RECEIPT]);
@@ -1010,8 +1017,8 @@ describe('FX-8: edits the edge refuses on the live stream', () => {
     // The refusal arrives so late that no time is left by any clock: nobody could confirm again.
     slow = 8 * SEC;
     await type('last seconds');
-    await press(COPY.test.submit);
-    await press(COPY.test.confirm);
+    await press(testCopy['test.submit'].en);
+    await press(testCopy['test.confirm'].en);
     await tick(20 * SEC);
     expect(receipts).toEqual([RECEIPT]);
     expect(lost).toEqual([1]);
@@ -1036,8 +1043,8 @@ describe('FX-8: edits the edge refuses on the live stream', () => {
       await tick((at - 3) * SEC);
       slow = delay * SEC;
       await type('last seconds');
-      await press(COPY.test.submit);
-      await press(COPY.test.confirm);
+      await press(testCopy['test.submit'].en);
+      await press(testCopy['test.confirm'].en);
       await tick(50 * SEC);
       expect(receipts).toEqual([RECEIPT]);
       expect(lost).toEqual([1]);
@@ -1062,16 +1069,16 @@ describe('FX-8: edits the edge refuses on the live stream', () => {
       return res;
     };
     for (let k = 1; k <= 110; k += 1) await type('x'.repeat(k));
-    await press(COPY.test.previous);
+    await press(testCopy['test.previous'].en);
     await choose('a');
-    await press(COPY.test.submit);
-    await press(COPY.test.confirm);
+    await press(testCopy['test.submit'].en);
+    await press(testCopy['test.confirm'].en);
     await tick(15 * SEC);
     expect(edge.routes()).toContain('carry');
     expect(edge.choices.get(1)).toBe('a');
     expect(submits()).toBe(0);
     expect(receipts).toEqual([]);
-    expect(says(COPY.test.notRestored)).toBe(true);
+    expect(says(testCopy['test.notRestored'].en)).toBe(true);
   });
 });
 
@@ -1100,7 +1107,7 @@ describe('while recovery runs', () => {
     const stands = clock();
     edge.net.up = true;
     await tick(12 * SEC);
-    expect(status()).toBe(COPY.test.reconnecting);
+    expect(status()).toBe(testCopy['test.reconnecting'].en);
     // The edge gave the outage back: about 2 min were left when it began.
     const seconds = () => {
       const [m = 0, s = 0] = (clock() ?? '').split(':').map(Number);
@@ -1114,7 +1121,7 @@ describe('while recovery runs', () => {
     expect(left - seconds()).toBe(10);
     await tick(3 * MIN);
     expect(clock()).toBe('00:00');
-    expect(status()).toBe(COPY.test.reconnecting);
+    expect(status()).toBe(testCopy['test.reconnecting'].en);
     expect(edge.routes()).not.toContain('submit');
     // Those minutes were an outage too: the edge gives them back, and the test goes on.
     release();
@@ -1159,9 +1166,11 @@ describe('a pause that is due although its timer is late (a throttled tab)', () 
     await start();
     await tick(3 * SEC);
     late();
-    await press(COPY.test.next);
-    expect(status()).toContain(COPY.test.paused);
-    expect(c.querySelector('h2')?.textContent).toBe(COPY.test.question(1, 2));
+    await press(testCopy['test.next'].en);
+    expect(status()).toContain(testCopy['test.paused'].en);
+    expect(c.querySelector('h2')?.textContent).toBe(
+      say(testCopy['test.question'], 'en', { n: 1, of: 2 }),
+    );
   });
 
   it('no item is asked for', async () => {
@@ -1173,13 +1182,13 @@ describe('a pause that is due although its timer is late (a throttled tab)', () 
       if (asked.mock.calls.length > 1) return item(...args);
       return { ok: false, code: 'rate_limited', status: 429, retryAfterSeconds: 5 };
     };
-    await press(COPY.test.next);
+    await press(testCopy['test.next'].en);
     expect(asked).toHaveBeenCalledTimes(1);
     await tick(3 * SEC);
     late();
     await tick(3 * SEC);
     expect(asked).toHaveBeenCalledTimes(1);
-    expect(status()).toContain(COPY.test.paused);
+    expect(status()).toContain(testCopy['test.paused'].en);
   });
 });
 
@@ -1203,7 +1212,7 @@ describe('sections (v2)', () => {
     edge.net.up = false;
     await tick(10 * MIN);
     expect(edge.routes()).not.toContain('attach');
-    expect(c.textContent).not.toContain(COPY.test.sectionClosed);
+    expect(c.textContent).not.toContain(testCopy['test.sectionClosed'].en);
     const stands = c.querySelector('[data-testid="section-timer"]')?.textContent;
     await tick(5 * SEC);
     expect(c.querySelector('[data-testid="section-timer"]')?.textContent).toBe(stands);
@@ -1224,8 +1233,8 @@ describe('sections (v2)', () => {
     const real = performance.now.bind(performance);
     vi.spyOn(performance, 'now').mockImplementation(() => real() + 5 * MIN);
     await tick(11 * SEC);
-    expect(status()).toContain(COPY.test.paused);
-    expect(c.textContent).not.toContain(COPY.test.sectionClosed);
+    expect(status()).toContain(testCopy['test.paused'].en);
+    expect(c.textContent).not.toContain(testCopy['test.sectionClosed'].en);
     expect(edge.routes()).not.toContain('attach');
   });
 
@@ -1235,10 +1244,10 @@ describe('sections (v2)', () => {
     edge.net.up = false;
     await choose('a');
     await paste('synthetic');
-    await press(COPY.test.finishSection);
-    await press(COPY.test.finishConfirm);
+    await press(testCopy['test.finishSection'].en);
+    await press(testCopy['test.finishConfirm'].en);
     await tick(5 * MIN);
-    expect(status()).toContain(COPY.test.paused);
+    expect(status()).toContain(testCopy['test.paused'].en);
     edge.net.up = true;
     await tick(15 * SEC);
     expect(edge.choices.get(1)).toBe('a');
@@ -1264,10 +1273,10 @@ describe('sections (v2)', () => {
     edge.net.before = (route) => {
       if (route === 'attach') edge.net.up = false;
     };
-    await press(COPY.test.finishSection);
-    await press(COPY.test.finishConfirm);
+    await press(testCopy['test.finishSection'].en);
+    await press(testCopy['test.finishConfirm'].en);
     await tick(4 * MIN);
-    expect(status()).toContain(COPY.test.paused);
+    expect(status()).toContain(testCopy['test.paused'].en);
     edge.net.before = undefined;
     edge.net.up = true;
     await tick(15 * SEC);
@@ -1287,8 +1296,8 @@ describe('sections (v2)', () => {
       count += 1;
       return count === 1 ? { ok: false, code: 'unexpected', status: 200 } : attach(token);
     };
-    await press(COPY.test.finishSection);
-    await press(COPY.test.finishConfirm);
+    await press(testCopy['test.finishSection'].en);
+    await press(testCopy['test.finishConfirm'].en);
     await tick(5 * SEC);
     expect(ends).toEqual([]);
     expect(count).toBe(2);
@@ -1303,8 +1312,8 @@ describe('sections (v2)', () => {
     edge.net.before = (route) => {
       if (route === 'attach') edge.net.up = false;
     };
-    await press(COPY.test.finishSection);
-    await press(COPY.test.finishConfirm);
+    await press(testCopy['test.finishSection'].en);
+    await press(testCopy['test.finishConfirm'].en);
     await tick(35 * MIN);
     edge.net.before = undefined;
     edge.net.up = true;

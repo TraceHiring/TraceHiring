@@ -149,6 +149,20 @@ describe('the declaration (W0-22)', () => {
     expect(await late.json()).toEqual({ error: 'closed' });
   });
 
+  it('the maximum fixed with the request reaches the candidate, none when api names none (RE6-2)', async () => {
+    const extraTime = {
+      ...{ status: 'pending', requestedPct: 25, grantedPct: null },
+      decisionDueAt: '2026-10-21T10:00:00.000Z',
+    };
+    for (const fixed of [{ extraTimeAutoMaxPct: 10 }, { extraTimeAutoMaxPct: 0 }, {}]) {
+      const h = await createHarness({
+        accommodationDeclare: async () => ({ ...(await accepts()), extraTime, ...fixed }),
+      });
+      const res = await declare(h, await h.login(), 1, []);
+      expect(await res.json()).toEqual({ extraTime, flags: NO_ACCOMMODATION, ...fixed });
+    }
+  });
+
   it('two pages at once: the one api stored decides, whichever proposal came last', async () => {
     for (const refusedFirst of [true, false]) {
       let open: () => void = () => undefined;

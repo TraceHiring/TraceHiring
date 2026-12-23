@@ -1314,8 +1314,13 @@ describe('hand checks agree with the zod contracts', () => {
       [
         { extraTime: null, flags: NO_FLAGS },
         { extraTime: PENDING, flags: NO_FLAGS },
+        { extraTime: PENDING, flags: NO_FLAGS, extraTimeAutoMaxPct: 0 },
+        { extraTime: PENDING, flags: NO_FLAGS, extraTimeAutoMaxPct: 25 },
       ],
       [
+        { extraTime: PENDING, flags: NO_FLAGS, extraTimeAutoMaxPct: 26 },
+        { extraTime: PENDING, flags: NO_FLAGS, extraTimeAutoMaxPct: null },
+        { extraTime: PENDING, flags: NO_FLAGS, extraTimeAutoMaxPct: '10' },
         { extraTime: null },
         { extraTime: null, flags: null },
         { extraTime: null, flags: { ...NO_FLAGS, kinds: [] } },
@@ -1391,6 +1396,14 @@ describe('hand checks agree with the zod contracts', () => {
         { state: 'withdrawn' },
         { ...over, settle: grant },
         { ...over, settle: { ...grant, bufferKey: BUFFER_KEY } },
+        { ...over, settle: { ...grant, voice: [] } },
+        {
+          ...over,
+          settle: {
+            ...grant,
+            voice: [{ position: 3, attempt: 1, state: 'open', retakeOffered: false }],
+          },
+        },
         { state: 'suspended_awaiting_reschedule', sessionId: SESSION_ID, tail: null },
       ],
       [
@@ -1398,6 +1411,8 @@ describe('hand checks agree with the zod contracts', () => {
         { state: 'withdrawn', sessionId: SESSION_ID },
         { ...over, settle: null },
         { ...over, settle: { sessionToken: SESSION_TOKEN } },
+        { ...over, settle: { ...grant, voice: null } },
+        { ...over, settle: { ...grant, voice: [{ position: 3, attempt: 1, state: 'open' }] } },
         { ...grant, view: viewV3At(NOW), settle: grant },
         {
           state: 'suspended_awaiting_reschedule',

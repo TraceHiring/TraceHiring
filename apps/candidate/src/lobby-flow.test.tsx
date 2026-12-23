@@ -6,7 +6,6 @@ import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { linkHashOf, type Boot } from './boot';
-import { COPY } from './copy';
 import { deviceCheckCopy } from './device-check/copy';
 import {
   buttonByText,
@@ -47,6 +46,7 @@ import { driveResolve, scheduled } from './schedule/fixtures.test-helpers';
 import { fakeDeps, fakeDevice, type FakeDevice } from './session-fakes.test-helpers';
 import { saveSession, SESSION_KEY } from './session-store';
 import { statusCopy } from './status/copy';
+import { scheduleCopy } from './schedule/copy';
 
 const ORIGIN = 'https://edge.example.test';
 const BOOT: Boot = { linkToken: LINK_TOKEN, badLink: false, stored: null, origin: ORIGIN };
@@ -104,13 +104,13 @@ const open = async (routes: Record<string, Route>, login: object, boot = BOOT) =
   return app.container;
 };
 const logIn = async (c: HTMLElement) => {
-  await click(await waitForButton(c, COPY.otp.send));
+  await click(await waitForButton(c, lobbyCopy['otp.send'].en));
   const code = await waitFor(
     () => c.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]'),
     'code',
   );
   await typeInto(code, '123456');
-  await click(await waitForButton(c, COPY.otp.verify));
+  await click(await waitForButton(c, commonCopy['common.continue'].en));
 };
 const at = (c: HTMLElement, title: string) => waitFor(() => h1Text(c) === title, title);
 const tick = async (c: HTMLElement) =>
@@ -119,15 +119,15 @@ const tick = async (c: HTMLElement) =>
 const declare = async (c: HTMLElement) => {
   await at(c, deviceCheckCopy['device.title'].en);
   await click(await waitForButton(c, CONTINUE));
-  await at(c, COPY.rules.title);
+  await at(c, lobbyCopy['rules.title'].en);
   await tick(c);
   await click(await waitForButton(c, CONTINUE));
 };
 /** Back at a test that runs or is over: the rules, then "Start test". */
 const startAgain = async (c: HTMLElement) => {
-  await at(c, COPY.rules.title);
+  await at(c, lobbyCopy['rules.title'].en);
   await tick(c);
-  await click(await waitForButton(c, COPY.rules.start));
+  await click(await waitForButton(c, lobbyCopy['start.button'].en));
 };
 /** Withdraws through the panel and the dialog, both stand-ins here. */
 const withdrawHere = async (c: HTMLElement) => {
@@ -172,11 +172,14 @@ describe('the declaration', () => {
     );
     await logIn(c);
     await declare(c);
-    await waitFor(() => c.textContent?.includes(COPY.error.network), 'the problem');
-    expect(h1Text(c)).toBe(COPY.rules.title);
+    await waitFor(
+      () => c.textContent?.includes(commonCopy['common.problem.network'].en),
+      'the problem',
+    );
+    expect(h1Text(c)).toBe(lobbyCopy['rules.title'].en);
     up = true;
     await click(await waitForButton(c, CONTINUE));
-    await at(c, COPY.photo.title);
+    await at(c, lobbyCopy['photo.title'].en);
     const [first, second] = bodiesOf('/v1/lobby/accommodations') as { declarationId: string }[];
     expect(first).toMatchObject({ kinds: [], extraTime: null });
     expect(first?.declarationId).toMatch(/^[0-9a-f-]{36}$/);
@@ -190,13 +193,13 @@ describe('the declaration', () => {
     );
     await logIn(c);
     await declare(c);
-    await waitFor(() => c.textContent?.includes(COPY.error.step), 'the link again');
+    await waitFor(() => c.textContent?.includes(lobbyCopy['error.step'].en), 'the link again');
   });
 });
 
 describe('answers for the candidate before (rule 5, W2-17)', () => {
   const CAMERA_OFF = { applied: true, cameraOff: true, micMonitoringOff: false };
-  const codeForm = (c: HTMLElement) => waitForButton(c, COPY.otp.send);
+  const codeForm = (c: HTMLElement) => waitForButton(c, lobbyCopy['otp.send'].en);
 
   it('a login that comes late does not switch the next candidate’s camera off', async () => {
     const held = deferred<Response>();
@@ -219,7 +222,7 @@ describe('answers for the candidate before (rule 5, W2-17)', () => {
     await settle(20);
     expect(isCameraOff()).toBe(false);
     await logIn(c);
-    await at(c, COPY.photo.title);
+    await at(c, lobbyCopy['photo.title'].en);
     expect(isCameraOff()).toBe(false);
   });
 
@@ -242,7 +245,7 @@ describe('answers for the candidate before (rule 5, W2-17)', () => {
     held.resolve(json(409, { error: 'withdrawn' }));
     await settle(20);
     expect(sessionStorage.getItem(SESSION_KEY)).not.toBeNull();
-    expect(h1Text(c)).toBe(COPY.otp.title);
+    expect(h1Text(c)).toBe(lobbyCopy['otp.title'].en);
   });
 
   it('a "lobby closed" that comes late does not resolve the old link over the next one', async () => {
@@ -277,7 +280,7 @@ describe('the gate of the camera knows the accommodation (E12, W3-SEC-10)', () =
     const lobby = lobbyContext({ accommodationsDeclared: true, flags: CAMERA_OFF });
     const c = await open({}, { next: 'photo', lobby });
     await logIn(c);
-    await at(c, COPY.rules.title);
+    await at(c, lobbyCopy['rules.title'].en);
     expect(isCameraOff()).toBe(true);
   });
 
@@ -325,7 +328,7 @@ describe('extra time that waits for the employer (B-11)', () => {
     await declare(c);
     await at(c, EXTRA);
     await click(await takeButton(c));
-    await at(c, COPY.photo.title);
+    await at(c, lobbyCopy['photo.title'].en);
   });
 
   it('names this employer’s own amount, none in its own words, and offers a drive another time', async () => {
@@ -342,7 +345,7 @@ describe('extra time that waits for the employer (B-11)', () => {
     await logIn(c);
     await at(c, EXTRA);
     expect(buttonByText(c, 'Start now with 10 % extra time')).toBeDefined();
-    expect(buttonByText(c, COPY.manage.entry)).toBeUndefined();
+    expect(buttonByText(c, scheduleCopy['manage.entry'].en)).toBeUndefined();
     await app?.unmount();
     c = await open(
       { 'POST /v1/invite/resolve': () => json(200, driveResolve(scheduled('lobby_open'))) },
@@ -351,8 +354,8 @@ describe('extra time that waits for the employer (B-11)', () => {
     await logIn(c);
     await at(c, EXTRA);
     expect(buttonByText(c, lobbyCopy['extra.startNowWithout'].en)).toBeDefined();
-    await click(await waitForButton(c, COPY.manage.entry));
-    await at(c, COPY.manage.title);
+    await click(await waitForButton(c, scheduleCopy['manage.entry'].en));
+    await at(c, scheduleCopy['manage.title'].en);
   });
 
   it('the answer is told before the test starts (B-11)', async () => {
@@ -365,8 +368,8 @@ describe('extra time that waits for the employer (B-11)', () => {
       const lobby = lobbyContext({ accommodationsDeclared: true, extraTime, flags: NO_FLAGS });
       const c = await open({}, { next: 'photo', lobby });
       await logIn(c);
-      await at(c, COPY.photo.title);
-      await click(await waitForButton(c, COPY.photo.skip));
+      await at(c, lobbyCopy['photo.title'].en);
+      await click(await waitForButton(c, lobbyCopy['photo.skip'].en));
       await at(c, lobbyCopy['start.title'].en);
       expect(c.textContent).toContain(text);
       await app?.unmount();
@@ -401,7 +404,7 @@ describe('extra time that waits for the employer (B-11)', () => {
     });
     const c = await open({}, { next: 'photo', lobby });
     await logIn(c);
-    await at(c, COPY.rules.title);
+    await at(c, lobbyCopy['rules.title'].en);
     expect(c.textContent).toContain('Your test has 50 % extra time.');
   });
 
@@ -439,7 +442,7 @@ describe('extra time that waits for the employer (B-11)', () => {
     await logIn(c);
     await at(c, EXTRA);
     await arrive(LINK_TOKEN);
-    await at(c, COPY.otp.title);
+    await at(c, lobbyCopy['otp.title'].en);
   });
 
   it('is shown again after a reload; an employer who answers at the same moment sends to the link', async () => {
@@ -455,7 +458,7 @@ describe('extra time that waits for the employer (B-11)', () => {
     await logIn(c);
     await at(c, EXTRA);
     await click(await takeButton(c));
-    await waitFor(() => c.textContent?.includes(COPY.error.step), 'the link again');
+    await waitFor(() => c.textContent?.includes(lobbyCopy['error.step'].en), 'the link again');
   });
 });
 
@@ -473,15 +476,15 @@ describe('the consent', () => {
       { next: 'consent' },
     );
     await logIn(c);
-    await at(c, COPY.consent.title);
+    await at(c, lobbyCopy['consent.title'].en);
     await tick(c);
-    await click(await waitForButton(c, COPY.consent.agree));
+    await click(await waitForButton(c, lobbyCopy['consent.agree'].en));
     await waitFor(() => c.textContent?.includes(lobbyCopy['consent.changed'].en), 'it says so');
     const box = () => c.querySelector<HTMLInputElement>('input[type="checkbox"]');
     await waitFor(() => box()?.checked === false, 'the box is empty again');
     expect(net.paths().filter((p) => p === 'GET /v1/lobby/notice')).toHaveLength(2);
     await tick(c);
-    await click(await waitForButton(c, COPY.consent.agree));
+    await click(await waitForButton(c, lobbyCopy['consent.agree'].en));
     await at(c, deviceCheckCopy['device.title'].en);
     const sent = {
       language: 'en',
@@ -512,7 +515,7 @@ describe('the answer to the start picks the screen (B-29)', () => {
       receipt: RECEIPT,
       settle: { sessionToken: SESSION_TOKEN, expiresAt: inAnHour(), bufferKey: BUFFER_KEY },
     });
-    await at(c, COPY.submitted.title);
+    await at(c, statusCopy['receipt.title'].en);
     expect(voiceLog()).toEqual([`voice:open:${SESSION_TOKEN}`]);
     // The grant is never stored: a reload comes back through the link and a code.
     expect(sessionStorage.getItem(SESSION_KEY)).toBeNull();
@@ -527,10 +530,10 @@ describe('the answer to the start picks the screen (B-29)', () => {
     expect(voiceLog().at(-1)).toBe('voice:close');
   });
 
-  it('a finished test without a grant opens no recording', async () => {
+  it('a finished test without a grant opens no recording; what is left of them here goes (B-21)', async () => {
     const c = await resume({ state: 'submitted', sessionId: SESSION_ID, receipt: RECEIPT });
-    await at(c, COPY.submitted.title);
-    expect(voiceLog()).toEqual([]);
+    await at(c, statusCopy['receipt.title'].en);
+    expect(voiceLog()).toEqual([`voice:delete:${SESSION_ID}`]);
   });
 
   it('a withdrawn test: the withdrawn screen', async () => {
@@ -551,7 +554,7 @@ describe('the answer to the start picks the screen (B-29)', () => {
 
   it('410 closed: the time for this test is over, with the way to the status page', async () => {
     const c = await resume({ error: 'closed' }, 410);
-    await waitFor(() => c.textContent?.includes(COPY.unavailable.closed), 'it says so');
+    await waitFor(() => c.textContent?.includes(lobbyCopy['unavailable.closed'].en), 'it says so');
     expect(buttonByText(c, statusCopy['status.entry'].en)).toBeDefined();
   });
 
@@ -576,7 +579,7 @@ describe('the answer to the start picks the screen (B-29)', () => {
     );
     await logIn(c);
     await startAgain(c);
-    await at(c, COPY.suspended.title);
+    await at(c, statusCopy['hold.title'].en);
     await click(await waitForButton(c, commonCopy['common.help'].en));
     await waitFor(() => c.textContent?.includes('contact: other@example.test'), 'the contact');
   });
@@ -619,7 +622,7 @@ describe('the answer to the start picks the screen (B-29)', () => {
 
   it('409: a request for extra time stands that this page knows nothing of, so the link again', async () => {
     const c = await resume({ error: 'conflict' }, 409);
-    await waitFor(() => c.textContent?.includes(COPY.error.step), 'the link again');
+    await waitFor(() => c.textContent?.includes(lobbyCopy['error.step'].en), 'the link again');
   });
 });
 
@@ -629,7 +632,8 @@ describe('a reload on the last screens', () => {
     const stored = { sessionToken: SESSION_TOKEN, streamId: 'x', view: viewV3At(Date.now()) };
     saveSession({ ...stored, linkHash });
     return open(
-      { 'POST /v1/session/attach': () => json(200, { view }) },
+      // As long as the edge takes pieces, its answer has the key (B-20).
+      { 'POST /v1/session/attach': () => json(200, { view, bufferKey: BUFFER_KEY }) },
       {},
       { ...BOOT, linkToken: null },
     );
@@ -643,8 +647,8 @@ describe('a reload on the last screens', () => {
   });
 
   it.each([
-    ['the receipt', receipt, COPY.submitted.title],
-    ['on hold', onHold, COPY.suspended.title],
+    ['the receipt', receipt, statusCopy['receipt.title'].en],
+    ['on hold', onHold, statusCopy['hold.title'].en],
   ])(
     '%s: recordings go on being sent, the employer can be asked, and the link leads to the status page',
     async (_name, view, title) => {
@@ -693,15 +697,17 @@ describe('full screen (§3.3, RT-14)', () => {
     expect(asked).toHaveBeenCalledTimes(times);
   });
 
-  it('is asked for by a declaration only when that press starts the test (W3-SPEC-8)', () => {
+  it('is asked for by a declaration only when that press starts the test (W3-SPEC-8, D6-SPEC-5)', () => {
     const body = { declarationId: SESSION_ID, extraTime: null };
+    const without = { ...body, kinds: ['no_camera' as const] };
     const ask = { pct: 50, choice: 'ask' } as const;
-    expect(startsTheTest({ ...body, kinds: ['no_camera'] })).toBe(true);
-    expect(startsTheTest({ ...body, kinds: ['no_camera'], extraTime: ask })).toBe(false);
-    expect(
-      startsTheTest({ ...body, kinds: ['no_camera'], extraTime: { ...ask, choice: 'start_now' } }),
-    ).toBe(true);
-    expect(startsTheTest({ ...body, kinds: ['no_voice'] })).toBe(false);
+    expect(startsTheTest(without, 25)).toBe(true);
+    // Above the employer's maximum the request waits for an answer; up to it the edge says yes at once (B-11).
+    expect(startsTheTest({ ...without, extraTime: ask }, 25)).toBe(false);
+    expect(startsTheTest({ ...without, extraTime: { pct: 25, choice: 'ask' } }, 25)).toBe(true);
+    expect(startsTheTest({ ...without, extraTime: { pct: 25, choice: 'ask' } }, 10)).toBe(false);
+    expect(startsTheTest({ ...without, extraTime: { ...ask, choice: 'start_now' } }, 0)).toBe(true);
+    expect(startsTheTest({ ...body, kinds: ['no_voice'] }, 25)).toBe(false);
   });
 
   it('is left when the candidate has withdrawn', async () => {
@@ -733,7 +739,7 @@ describe('the candidate withdrew on another page (W0-14)', () => {
   it('asking for a code says so too, on the code screen and for a new time (W0-14)', async () => {
     const withdrawn = { 'POST /v1/otp/request': () => json(409, { error: 'withdrawn' }) };
     let c = await open(withdrawn, {});
-    await click(await waitForButton(c, COPY.otp.send));
+    await click(await waitForButton(c, lobbyCopy['otp.send'].en));
     await at(c, WITHDRAWN);
     expect(buttonByText(c, statusCopy['status.check'].en)).toBeDefined();
     await app?.unmount();
@@ -744,8 +750,8 @@ describe('the candidate withdrew on another page (W0-14)', () => {
       },
       {},
     );
-    await click(await waitForButton(c, COPY.manage.entry));
-    await click(await waitForButton(c, COPY.otp.send));
+    await click(await waitForButton(c, scheduleCopy['manage.entry'].en));
+    await click(await waitForButton(c, lobbyCopy['otp.send'].en));
     await at(c, WITHDRAWN);
   });
 

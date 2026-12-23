@@ -13,6 +13,10 @@
 // and clocks stopped) while it is paused, from two minutes after the newest acknowledged event, and while recovery
 // runs, after a pause or once the edge retired the stream or suspended the session. Recovery carries this page's
 // unacknowledged events and gives a new view; then the same page goes on, with a submit the candidate had confirmed.
+// M3b (specs/m3b-candidate-experience.md §3.4, §4.4): spoken answers (useSpoken.ts), the notes, the diary, the full-screen
+// reminder, and extra time in the timer. A pause, a submit, a closing section and leaving a question end a running
+// recording first and wait until its end is queued, so it goes out with everything before it. State holds kinds; the
+// words are found while rendering, so a change of language changes the whole screen.
 import type { Receipt } from '@trace/shared/contracts/candidate';
 import { CONNECTIVITY_POLICY_V1 as POLICY } from '@trace/shared/connectivity-policy';
 import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -20,6 +24,7 @@ import {
   creditedSecondsOf,
   isSuspendedView,
   isV2,
+  isV3,
   type AnyItem,
   type AnyView,
   type ApiFailure,
@@ -29,8 +34,8 @@ import {
 import { attachTimed, RECOVER_AGAIN_MS } from '../attach';
 import { retryAfterMs } from '../buffer/retry-after';
 import type { Attached, Recover, StreamTail } from '../buffer/types';
-import { COPY } from '../copy';
 import { leaveFullscreen } from '../fullscreen';
+import { useCopy } from '../i18n/language';
 import { useLeaveWarning } from '../leave-guard';
 import { log } from '../log';
 import type { ConsentProof } from '../media/consent';
@@ -39,9 +44,15 @@ import { addLost, clearLost, updateSession } from '../session-store';
 import type { SessionVoices } from '../session-voices';
 import { QUESTION_ID } from '../Shell';
 import { ErrorSummary, Status, StepHeading, ui } from '../ui';
+import { VoiceItem } from '../voice/VoiceItem';
+import { voiceCopy } from '../voice/copy';
 import { remainingMs } from './clock';
+import { testCopy } from './copy';
+import { Diary } from './Diary';
 import { DEFAULT_MAX_CHARS, ItemPane, type Missing } from './ItemPane';
-import { createOutbox, type AckInfo, type EndReason, type Outbox } from './outbox';
+import { Nudge } from './Nudge';
+import { createOutbox, type AckInfo, type EndReason, type MomentBody, type Outbox } from './outbox';
+import { NOTES_MAX_CHARS, Scratchpad } from './Scratchpad';
 import { SectionBar } from './SectionBar';
 import {
   canOpen,
@@ -56,7 +67,9 @@ import {
 import { installSignals, type Signals } from './signals';
 import styles from './Test.module.css';
 import { Timer } from './Timer';
+import { useNudge } from './useNudge';
 import { useSectionTransition } from './useSectionTransition';
+import { isSpoken, useSpoken, type SpokenItem } from './useSpoken';
 
 export { DEFAULT_MAX_CHARS };
 const SUBMIT_RETRY_MS = 5_000;
@@ -140,6 +153,8 @@ const focusPlaceIn = (item: HTMLElement | null, position: number | null): FocusP
 };
 
 type Phase = 'working' | 'confirm' | 'submitting' | 'timeup';
+/** What the connection did last. */
+type Line = { kind: 'none' | 'offline' | 'online' } | { kind: 'pausedFor'; minutes: number };
 
 const textsOf = (view: AnyView): Record<number, string> =>
   Object.fromEntries(view.answers.flatMap((a) => ('text' in a ? [[a.position, a.text]] : [])));
@@ -172,11 +187,16 @@ export function Test({
   buffers,
   sentAtMono,
   recover,
+  consent,
+  voices,
+  helpOpen,
   refused = 0,
   onReceipt,
   onSuspended,
   onEnd,
 }: TestProps) {
+  const t = useCopy(testCopy);
+  const say = useCopy(voiceCopy);
   const [view, setView] = useState(initialView);
   const [current, setCurrent] = useState<number>(() => startPosition(initialView));
   const [texts, setTexts] = useState(() => textsOf(initialView));
@@ -194,8 +214,13 @@ export function Test({
     offsetMs,
   });
   const [phase, setPhase] = useState<Phase>('working');
-  const [status, setStatus] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<Line>({ kind: 'none' });
+  const [error, setError] = useState<'submitOffline' | null>(null);
+  const [notes, setNotes] = useState(initialView.scratch ?? '');
+  /** The question the candidate wants to go to while an answer is being recorded (§4.4). */
+  const [leavingTo, setLeavingTo] = useState<number | null>(null);
+  /** By position: how long the test was paused while that spoken question was on the screen. */
+  const [givenBack, setGivenBack] = useState<Record<number, number>>({});
   const [fullscreen, setFullscreen] = useState(() => document.fullscreenElement !== null);
   /** Set by the timer at zero; the auto-submit runs from this component, after the outbox exists (SR-2). */
   const [timeUp, setTimeUp] = useState(false);
@@ -256,6 +281,33 @@ export function Test({
   const passed = useMemo(() => new Set([...served, ...asked]), [served, asked]);
   const section = layout.sectionOf.get(current);
 
+  /** An M3b event, on the latest stream: like a signal it waits there while none is open. */
+  const emit = (event: MomentBody) => {
+    if (!alive.current || done.current) return;
+    streamRef.current?.moment(event);
+    // The recording may leave the device only once the edge has its start (B-19).
+    if (event.kind === 'voice.start') void streamRef.current?.flush();
+  };
+  const serverNowMs = () => Date.now() + clockRef.current.offsetMs;
+  const shownItem = items[current];
+  const spoken = useSpoken({
+    active: isV3(initialView),
+    voices,
+    sessionToken,
+    sessionId: initialView.sessionId,
+    consent,
+    attempts: isV3(initialView) ? initialView.voice : [],
+    item: isSpoken(shownItem) ? shownItem : null,
+    serverNowMs,
+    deadlineMs: () => Math.min(section?.deadlineAtMs ?? Infinity, clockRef.current.deadlineAtMs),
+    emit,
+  });
+  const nudge = useNudge({
+    shown: view.nudgesShown,
+    leaving: () => done.current || submitting.current !== null,
+    emit,
+  });
+
   const finish = (receipt: Receipt) => {
     if (done.current) return;
     done.current = true;
@@ -267,13 +319,12 @@ export function Test({
 
   const haltNow = (next: Halt | null) => {
     if (haltRef.current === null && next !== null) {
+      void spoken.end('pause'); // M3a A-6: the question goes, and its recording ends with it
       focusBack.current = focusPlaceIn(itemRef.current, currentRef.current);
     }
     haltRef.current = next;
     setHalt(next);
   };
-
-  const serverNowMs = () => Date.now() + clockRef.current.offsetMs;
 
   /** The edge has everything up to the moment `mono`. */
   const noteContact = (mono: number) => {
@@ -334,6 +385,15 @@ export function Test({
         const counted = res.ok ? res.value.ackStreamId : (res.streamId ?? stream.streamId);
         const upTo = res.ok ? res.value.ackSeq : res.ackSeq;
         if (upTo !== undefined && counted === stream.streamId) stream.delivered(upTo);
+        const listed = new Set(res.ok ? res.value.refusedSeqs : res.refusedSeqs);
+        for (const e of batch.events) {
+          if (!listed.has(e.seq)) continue;
+          if (e.kind === 'answer.voice') spoken.refused(e.item, e.attempt);
+          // Before the list below, which may name another page's recording at that place: none of this sound leaves (W3-1).
+          if (e.kind === 'voice.start') spoken.startRefused(e.item, e.attempt);
+        }
+        // Also on a session that is on hold: its recordings may still be sent (B-20).
+        if (res.ok && res.value.voice !== undefined) spoken.known(res.value.voice);
       }
       return res;
     };
@@ -366,6 +426,10 @@ export function Test({
     stream?.halt();
     outboxRef.current = null;
     const mayRun = () => alive.current && !done.current;
+    // The end of a recording that the pause cut off belongs to the stream it was made on: it is carried with the rest.
+    const ending = spoken.end('pause');
+    if (ending !== null) await ending;
+    if (!mayRun()) return;
     const lastSeq = () => stream?.tail().events.at(-1)?.seq ?? 0;
     let taken = 0;
     const attach: CandidateApi['attach'] = async (token) => {
@@ -386,6 +450,7 @@ export function Test({
         memory: stream === null ? [] : [tailOf(stream)],
         mayRun,
         onLost: (count) => addLost(sessionToken, count),
+        onRefusedStart: spoken.startRefused,
       });
     };
     let out = await again(attached);
@@ -446,6 +511,12 @@ export function Test({
     if (info.ackedMono !== null) noteContact(Math.max(mono, info.ackedMono));
     armPause();
   });
+  const heardOfVoice = useEffectEvent((info: AckInfo) => {
+    if (info.voice !== undefined) spoken.known(info.voice);
+  });
+  const manifestRefused = useEffectEvent((item: number, attempt: number) =>
+    spoken.refused(item, attempt),
+  );
 
   /** The edge did not keep these edits (FX-8). The question may be off the screen by now, so the page says it. */
   const editsLost = useEffectEvent((count: number) => {
@@ -462,6 +533,8 @@ export function Test({
     noteContact(nextSentAtMono);
     setTexts(textsOf(next));
     setChoices(choicesOf(next));
+    setNotes(next.scratch ?? '');
+    if (isV3(next)) spoken.known(next.voice);
     setClosedHere(new Set());
     setConfirmFinish(false);
     setItemFailed(null);
@@ -479,9 +552,12 @@ export function Test({
     const given = creditedSecondsOf(next) - credited.current;
     credited.current = creditedSecondsOf(next);
     credit.current = creditOf(next);
-    if (given > 0) setStatus(COPY.test.pausedFor(Math.max(1, Math.round(given / 60))));
-    else
-      setStatus((line) => (wasHalted || line === COPY.test.offline ? COPY.test.backOnline : line));
+    if (given > 0) {
+      setStatus({ kind: 'pausedFor', minutes: Math.max(1, Math.round(given / 60)) });
+      // The time to prepare an answer stood still too.
+      const at = currentRef.current;
+      if (at !== null) setGivenBack((g) => ({ ...g, [at]: (g[at] ?? 0) + given * 1_000 }));
+    } else setStatus((line) => (wasHalted || line.kind === 'offline' ? { kind: 'online' } : line));
   };
 
   const { moving, transition, cancel } = useSectionTransition({
@@ -509,8 +585,10 @@ export function Test({
 
   /** Treats a section as closed now and moves the screen on (deadline, finish, 410 `section_closed`). */
   const closeHere = (sectionId: string) => {
+    const ending = spoken.end('deadline');
     setClosedHere((s) => new Set(s).add(sectionId));
-    void transition();
+    if (ending === null) void transition();
+    else void ending.then(transition);
   };
 
   // The signal listeners live as long as the screen; between two streams their signals wait on the stopped one.
@@ -554,16 +632,22 @@ export function Test({
       originMono: originMono.current,
       texts: toMap(textsOf(view)),
       choices: toMap(choicesOf(view)),
-      held: which === 'signals' ? held.filter((e) => e.kind === 'signal') : held,
+      notes: view.scratch ?? '',
+      held: which === 'signals' ? held.filter((e) => e.kind !== 'section.finish') : held,
       buffer,
       on: {
-        status: (s) => setStatus(s === 'offline' ? COPY.test.offline : COPY.test.backOnline),
+        status: (s) => setStatus({ kind: s }),
         revert: (item, value) => {
           if ('text' in value) setTexts((t) => ({ ...t, [item]: value.text }));
           else setChoices((c) => ({ ...c, [item]: value.choice }));
         },
+        revertNotes: setNotes,
+        manifestRefused: (item, attempt) => manifestRefused(item, attempt),
         lost: (count) => editsLost(count),
-        ack: (info) => acked(info),
+        ack: (info) => {
+          heardOfVoice(info);
+          acked(info);
+        },
         end: (reason) => streamEnded(reason),
       },
     });
@@ -578,6 +662,13 @@ export function Test({
       if (outboxRef.current === outbox) outboxRef.current = null;
     };
   }, [api, sessionToken, view, buffers]);
+
+  // M3b B-25: the edge knows when help is open, so leaving the page for it can be told from other times. A page that attaches
+  // says that it is closed: the one before it may have gone away with the panel open.
+  const helpChanged = useEffectEvent((open: boolean) =>
+    emit({ kind: open ? 'help.open' : 'help.close' }),
+  );
+  useEffect(() => helpChanged(helpOpen), [helpOpen]);
 
   useEffect(() => {
     currentRef.current = current;
@@ -621,18 +712,24 @@ export function Test({
     return () => clearTimeout(timer);
   }, [layout, clock.offsetMs, halt]);
 
-  const itemRefused = useEffectEvent((res: ApiFailure, position: number) => {
-    // Halted: the view that ends it asks again.
-    if (haltRef.current !== null) return;
-    if (res.code === 'suspended') return void startRecovery(null);
+  /** What a refused item says of the whole test: acts on it and answers true, or false when it is about this read only. */
+  const testMovedOn = (res: ApiFailure, position: number): boolean => {
+    const owner = layout.sectionOf.get(position);
+    if (res.code === 'suspended') void startRecovery(null);
     // SR-3: an item is 410 once the deadline passed, while the session may still run (the grace is for saves). An
     // attach now would open a new stream and supersede this one; submitting ends the session and returns the receipt.
-    if (res.code === 'closed') return void submit(true);
-    if (res.code === 'superseded' || res.code === 'withdrawn') return onEnd(res.code);
-    if (res.code === 'token_invalid' || res.code === 'token_expired') return onEnd('invalid');
+    else if (res.code === 'closed') void submit(true);
+    else if (res.code === 'superseded' || res.code === 'withdrawn') onEnd(res.code);
+    else if (res.code === 'token_invalid' || res.code === 'token_expired') onEnd('invalid');
     // R5-20: the section closed (or the position was passed): move on, never retry this GET.
-    const owner = layout.sectionOf.get(position);
-    if (res.code === 'section_closed' && owner !== undefined) return closeHere(owner.id);
+    else if (res.code === 'section_closed' && owner !== undefined) closeHere(owner.id);
+    else return false;
+    return true;
+  };
+
+  const itemRefused = useEffectEvent((res: ApiFailure, position: number) => {
+    // Halted: the view that ends it asks again.
+    if (haltRef.current !== null || testMovedOn(res, position)) return;
     if (res.status === 429) {
       setTimeout(() => setItemAttempt((n) => n + 1), retryAfterMs(res.retryAfterSeconds ?? 2));
       return;
@@ -640,15 +737,20 @@ export function Test({
     setItemFailed(position);
   });
 
-  /** v2 (R5-45, R5-59 d): `afterSeq` is the highest enqueued seq; on 409 flush, then ask again. */
-  const fetchItem = async (position: number) => {
+  /**
+   * v2 (R5-45, R5-59 d): `afterSeq` is the highest enqueued seq; on 409 flush, then ask again. `retake`: only from the button
+   * that asks for it (M3b W1-19).
+   */
+  const fetchItem = async (position: number, retake = false) => {
     const outbox = outboxRef.current;
     if (!v2) return api.item(sessionToken, position);
     if (outbox === null) return null;
     setAsked((a) => (a.has(position) ? a : new Set(a).add(position)));
     let afterSeq = outbox.enqueuedSeq();
     for (let attempt = 1; ; attempt += 1) {
-      const res = await api.item(sessionToken, position, afterSeq);
+      const res = await (retake
+        ? api.item(sessionToken, position, afterSeq, true)
+        : api.item(sessionToken, position, afterSeq));
       if (res.ok || res.code !== 'out_of_order' || attempt >= ITEM_TRIES) return res;
       if (!(await outbox.flush())) return res;
       // Everything enqueued before the first GET is acknowledged now.
@@ -682,6 +784,34 @@ export function Test({
     if (v2 && !mayRequest(layout, current, served)) return;
     loadItem(current);
   }, [current, items, itemAttempt, moving, halt, layout, served, v2]);
+
+  /**
+   * The candidate asked for the one retake: another question takes the place of this one (B-17, B-18). Taking it closes a first
+   * recording whose end the edge does not have (W1-20), so that goes before it.
+   */
+  const askRetake = async (position: number) => {
+    if (halted()) return;
+    spoken.setRetake(position, 'asking');
+    const outbox = outboxRef.current;
+    const waits = outbox
+      ?.tail()
+      .events.some((e) => e.kind === 'answer.voice' && e.item === position);
+    if (waits === true && !(await outbox?.flush())) {
+      if (alive.current && !done.current) spoken.setRetake(position, 'offline');
+      return;
+    }
+    if (!alive.current || done.current) return;
+    const res = await fetchItem(position, true);
+    if (!alive.current || done.current) return;
+    if (res?.ok === true) {
+      spoken.setRetake(position, undefined);
+      if (isSpoken(res.value) && res.value.attempt === 2) spoken.retaken(position);
+      return setItems((m) => ({ ...m, [position]: res.value }));
+    }
+    if (res?.code === 'retake_unavailable') return spoken.setRetake(position, 'none');
+    spoken.setRetake(position, 'offline');
+    if (res !== null && haltRef.current === null) testMovedOn(res, position);
+  };
 
   const submit = async (automatic: boolean) => {
     if (submitting.current !== null || done.current || halted()) return;
@@ -717,6 +847,9 @@ export function Test({
     setError(null);
     setPhase(auto ? 'timeup' : 'submitting');
     signalsRef.current?.flush();
+    const ending = spoken.end('deadline');
+    if (ending !== null) await ending;
+    if (isOver()) return;
     for (;;) {
       const outbox = outboxRef.current;
       if (outbox === null) {
@@ -755,7 +888,7 @@ export function Test({
       if (!auto) {
         if (timeIsLeft()) {
           backToWork();
-          setError(COPY.test.submitOffline);
+          setError('submitOffline');
           return;
         }
         goOnByItself();
@@ -778,10 +911,11 @@ export function Test({
 
   const { positions } = layout;
   const index = positions.indexOf(current);
-  const item = items[current];
+  const item = shownItem;
   const locked = phase === 'submitting' || phase === 'timeup' || moving || halt !== null;
   const editable = !locked && (!v2 || isEditable(layout, current, passed));
-  const answered = (p: number) => (texts[p] ?? '') !== '' || (choices[p] ?? null) !== null;
+  const answered = (p: number) =>
+    (texts[p] ?? '') !== '' || (choices[p] ?? null) !== null || spoken.answered(p);
   /** A forward-only position after one whose GET is pending or failed: never opened (R5-68 d). */
   const pastPending = (p: number): boolean => {
     const s = layout.sectionOf.get(p);
@@ -817,14 +951,30 @@ export function Test({
     setChoices((c) => ({ ...c, [current]: option }));
   };
 
+  const onNotes = (value: string) => {
+    if (locked || halted()) return;
+    if (outboxRef.current?.notes(value, NOTES_MAX_CHARS) === true) setNotes(value);
+  };
+
   const go = (position: number | undefined) => {
-    if (reachable(position) && !halted()) setCurrent(position);
+    if (!reachable(position) || halted()) return;
+    if (spoken.running) setLeavingTo(position);
+    else setCurrent(position);
+  };
+  /** The candidate goes on although the recording runs: it ends here, and the next question comes after its end is queued. */
+  const leaveRecording = async (position: number) => {
+    setLeavingTo(null);
+    await spoken.end('stop');
+    if (alive.current && !done.current && !halted()) setCurrent(position);
   };
 
   /** R5-59 e: `section.finish` is queued on this stream, then the screen moves on. */
-  const finishSection = () => {
+  const finishSection = async () => {
+    if (section === undefined || locked || halted()) return;
+    const ending = spoken.end('stop');
+    if (ending !== null) await ending;
     const outbox = outboxRef.current;
-    if (section === undefined || outbox === null || locked || halted()) return;
+    if (outbox === null || !alive.current || done.current || halted()) return;
     outbox.finish(section.id);
     setConfirmFinish(false);
     closeHere(section.id);
@@ -839,33 +989,91 @@ export function Test({
   };
 
   // W2-10, W2-19: each line promises only what is true now.
-  const lostLine = halt?.creditable === true ? COPY.test.paused : COPY.test.connectionLost;
-  const pausedLine = saving === 'saving' ? `${lostLine} ${COPY.test.savedHere}` : lostLine;
-  const statusLine =
-    halt?.kind === 'paused'
-      ? pausedLine
-      : halt?.kind === 'recovering'
-        ? COPY.test.reconnecting
-        : phase === 'timeup'
-          ? COPY.test.timeUp
-          : phase === 'submitting'
-            ? COPY.test.submitting
-            : moving
-              ? COPY.test.moving
-              : status === COPY.test.offline && saving !== 'saving'
-                ? COPY.test.offlineNotSaving
-                : status;
+  const isOfflineNow = status.kind === 'offline';
+  const lostLine = t(halt?.creditable === true ? 'test.paused' : 'test.connectionLost');
+  const statusLine = ((): string => {
+    if (halt?.kind === 'paused')
+      return saving === 'saving' ? `${lostLine} ${t('test.savedHere')}` : lostLine;
+    if (halt?.kind === 'recovering') return t('test.reconnecting');
+    if (phase === 'timeup') return t('test.timeUp');
+    if (phase === 'submitting') return t('test.submitting');
+    if (moving) return t('test.moving');
+    switch (status.kind) {
+      case 'offline':
+        return t(saving === 'saving' ? 'test.offline' : 'test.offlineNotSaving');
+      case 'online':
+        return t('test.backOnline');
+      case 'pausedFor':
+        return t('test.pausedFor', { n: status.minutes });
+      default:
+        return '';
+    }
+  })();
   const errorLine =
-    error === COPY.test.submitOffline && saving !== 'saving'
-      ? COPY.test.submitOfflineNotSaving
-      : error;
-  // A reload while offline would leave the browser's error page and, after a minute, cost a new code (M3A-REV-21).
-  useLeaveWarning(halt?.kind === 'paused' || status === COPY.test.offline);
+    error === null
+      ? null
+      : t(saving === 'saving' ? 'test.submitOffline' : 'test.submitOfflineNotSaving');
+  // A reload while offline would leave the browser's error page and, after a minute, cost a new code (M3A-REV-21); one while
+  // an answer is being recorded would cut that answer off.
+  useLeaveWarning(halt?.kind === 'paused' || isOfflineNow || spoken.running);
   /** W2-10: nothing newer than what the edge has is safe on this device. */
   const notSaving =
     saving === 'off' ||
     saving === 'full' ||
-    (saving === 'waiting' && (halt !== null || status === COPY.test.offline));
+    (saving === 'waiting' && (halt !== null || isOfflineNow));
+
+  // B-37: a spoken question's time runs from its serve, so its heading takes the focus then.
+  const servedNow = isSpoken(item) ? `${item.position}/${item.attempt}` : null;
+  useEffect(() => {
+    if (servedNow !== null) questionRef.current?.focus();
+  }, [servedNow]);
+
+  const voiceOf = (question: SpokenItem) => {
+    const { position, attempt } = question;
+    if (spoken.ready === undefined) return <p className={ui.text}>{t('test.loadingItem')}</p>;
+    if (spoken.ready === null)
+      return (
+        <>
+          <ErrorSummary message={say('voice.notReady')} />
+          <button type="button" className={ui.secondary} onClick={spoken.tryAgain}>
+            {t('test.retry')}
+          </button>
+        </>
+      );
+    return (
+      <VoiceItem
+        key={`${position}/${attempt}`}
+        prepSeconds={question.prepSeconds}
+        maxAnswerSeconds={question.maxAnswerSeconds}
+        servedAtMs={Date.parse(question.servedAt)}
+        offsetMs={clock.offsetMs}
+        givenBackMs={givenBack[position] ?? 0}
+        record={(onPhase) => {
+          if (halted()) return null; // the pause was due, though its timer is late
+          setLeavingTo(null);
+          return spoken.record(question, onPhase);
+        }}
+        status={spoken.status}
+        retake={
+          spoken.offer === null || !editable
+            ? null
+            : { ...spoken.offer, ask: () => void askRetake(position) }
+        }
+        onSkip={() => {
+          if (!editable || halted()) return;
+          const why = view.accommodationFlags?.micMonitoringOff === true;
+          emit({
+            kind: 'voice.skip',
+            item: position,
+            n: question.nonce,
+            reason: why ? 'accommodation' : 'mic_unavailable',
+          });
+          spoken.skip(position, attempt);
+        }}
+        disabled={!editable}
+      />
+    );
+  };
 
   return (
     <section className={styles.test}>
@@ -875,26 +1083,30 @@ export function Test({
           deadlineAtMs={clock.deadlineAtMs}
           offsetMs={clock.offsetMs}
           standsAtMs={halt === null || halt.runs === true ? null : halt.standsAtMs}
+          extraSeconds={view.extraTimeSeconds}
           onExpire={() => {
             if (!halted()) setTimeUp(true);
           }}
         />
       </div>
       <Status message={statusLine} />
-      <Status message={notSaving ? COPY.test.keepOpen : ''} />
-      <Status message={notRestored ? COPY.test.notRestored : ''} />
+      <Status message={notSaving ? t('test.keepOpen') : ''} />
+      <Status message={notRestored ? t('test.notRestored') : ''} />
       <ErrorSummary message={errorLine} />
-      {!fullscreen && typeof document.documentElement.requestFullscreen === 'function' ? (
+      {nudge.open ? <Nudge onReturn={backToFullscreen} onClose={nudge.close} /> : null}
+      {!fullscreen &&
+      !nudge.open &&
+      typeof document.documentElement.requestFullscreen === 'function' ? (
         <div className={ui.actions}>
           <button type="button" className={ui.secondary} onClick={backToFullscreen}>
-            {COPY.test.fullscreen}
+            {t('test.fullscreen')}
           </button>
         </div>
       ) : null}
 
       {!isV2(view) && view.pasteBlocked ? (
         <ul className={ui.list}>
-          <li>{COPY.test.pasteOffInTest}</li>
+          <li>{t('test.pasteOffInTest')}</li>
         </ul>
       ) : null}
 
@@ -907,12 +1119,12 @@ export function Test({
           canFinish={layout.sections.length > 1 && !locked}
           confirming={confirmFinish}
           onAsk={() => setConfirmFinish(true)}
-          onConfirm={finishSection}
+          onConfirm={() => void finishSection()}
           onCancel={() => setConfirmFinish(false)}
         />
       ) : null}
 
-      <nav aria-label={COPY.test.questions}>
+      <nav aria-label={t('test.questions')}>
         <ol className={styles.nav}>
           {positions.map((p, k) => (
             <li key={p}>
@@ -924,10 +1136,12 @@ export function Test({
                 disabled={!reachable(p)}
                 onClick={() => go(p)}
               >
-                <span className={ui.srOnly}>{COPY.test.question(k + 1, positions.length)}</span>
+                <span className={ui.srOnly}>
+                  {t('test.question', { n: k + 1, of: positions.length })}
+                </span>
                 <span aria-hidden="true">{k + 1}</span>
                 {answered(p) ? (
-                  <span className={ui.srOnly}>{`, ${COPY.test.answered}`}</span>
+                  <span className={ui.srOnly}>{`, ${t('test.answered')}`}</span>
                 ) : null}
               </button>
             </li>
@@ -937,7 +1151,7 @@ export function Test({
 
       <div className={styles.item} ref={itemRef}>
         <h2 id={QUESTION_ID} className={ui.h2} ref={questionRef} tabIndex={-1}>
-          {COPY.test.question(index + 1, positions.length)}
+          {t('test.question', { n: index + 1, of: positions.length })}
         </h2>
         {halt === null ? (
           <ItemPane
@@ -946,6 +1160,8 @@ export function Test({
             item={item}
             missing={missing}
             editable={editable}
+            lang={view.language}
+            voice={isSpoken(item) ? voiceOf(item) : null}
             text={texts[current] ?? ''}
             choice={choices[current] ?? null}
             onText={onText}
@@ -956,6 +1172,26 @@ export function Test({
             }}
           />
         ) : null}
+        {leavingTo !== null && spoken.running ? (
+          <div role="group" aria-labelledby="leaving" className={styles.confirm}>
+            <h3 id="leaving" className={ui.h2}>
+              {t('test.recording.title')}
+            </h3>
+            <p className={ui.text}>{t('test.recording.body')}</p>
+            <div className={ui.actions}>
+              <button
+                type="button"
+                className={ui.button}
+                onClick={() => void leaveRecording(leavingTo)}
+              >
+                {t('test.recording.leave')}
+              </button>
+              <button type="button" className={ui.secondary} onClick={() => setLeavingTo(null)}>
+                {t('test.recording.stay')}
+              </button>
+            </div>
+          </div>
+        ) : null}
         <div className={ui.actions}>
           {section?.navigation === 'forward_only' ? null : (
             <button
@@ -964,7 +1200,7 @@ export function Test({
               onClick={() => go(prev)}
               disabled={!reachable(prev)}
             >
-              {COPY.test.previous}
+              {t('test.previous')}
             </button>
           )}
           <button
@@ -973,16 +1209,21 @@ export function Test({
             onClick={() => go(next)}
             disabled={!reachable(next) || moving}
           >
-            {COPY.test.next}
+            {t('test.next')}
           </button>
         </div>
+      </div>
+
+      <div className={styles.tools}>
+        <Scratchpad value={notes} disabled={locked} onChange={onNotes} />
+        <Diary onEntry={(entry) => emit({ kind: 'diary.entry', entry })} />
       </div>
 
       <div className={styles.submitArea}>
         {phase === 'confirm' ? (
           <div className={styles.confirm}>
-            <h2 className={ui.h2}>{COPY.test.confirmTitle}</h2>
-            <p className={ui.text}>{COPY.test.confirmBody}</p>
+            <h2 className={ui.h2}>{t('test.confirmTitle')}</h2>
+            <p className={ui.text}>{t('test.confirmBody')}</p>
             <div className={ui.actions}>
               <button
                 type="button"
@@ -990,10 +1231,10 @@ export function Test({
                 onClick={() => void submit(false)}
                 disabled={halt !== null}
               >
-                {COPY.test.confirm}
+                {t('test.confirm')}
               </button>
               <button type="button" className={ui.secondary} onClick={() => setPhase('working')}>
-                {COPY.test.keepWorking}
+                {t('test.keepWorking')}
               </button>
             </div>
           </div>
@@ -1004,7 +1245,7 @@ export function Test({
             onClick={() => setPhase('confirm')}
             disabled={locked}
           >
-            {COPY.test.submit}
+            {t('test.submit')}
           </button>
         )}
       </div>

@@ -1,0 +1,31 @@
+/* The cards of the notice (specs/m3b-candidate-experience.md §4.2), one below the other: they are read, not compared. */
+.title,
+.fullTitle {
+  margin: 0 0 var(--space-16);
+  font-size: inherit;
+}
+
+.title {
+  font-weight: var(--type-body-strong-weight);
+}
+
+.card {
+  margin: 0 0 var(--space-16);
+  padding: var(--space-16) var(--space-16) 0;
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-surface);
+  overflow-wrap: anywhere;
+}
+
+.cardTitle {
+  margin: 0 0 var(--space-8);
+  font-weight: var(--type-h2-weight);
+  font-size: var(--type-h2-size);
+  line-height: var(--type-h2-line-height);
+}
+
+.full {
+  padding: 0 var(--space-16);
+  border-left: 2px solid var(--color-border-default);
+}

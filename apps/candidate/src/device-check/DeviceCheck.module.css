@@ -1,0 +1,22 @@
+/* The device check: one box for each thing that was looked at. */
+.probe {
+  margin: var(--space-16) 0 0;
+  padding: var(--space-12) var(--space-16);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-surface);
+}
+
+.title {
+  margin: 0 0 var(--space-4);
+  font-size: var(--type-body-size);
+  font-weight: var(--type-body-strong-weight);
+}
+
+.preview {
+  display: block;
+  width: 100%;
+  max-width: 320px;
+  height: auto;
+  border-radius: var(--radius-sm);
+}

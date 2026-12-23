@@ -881,7 +881,8 @@ export const fakeStore = () => {
                   support_email: policy.supportEmail,
                   support_whatsapp: policy.supportWhatsapp,
                   signal_settings: ruleset?.signalSettings ?? {},
-                  extra_time_auto_max_pct: policy.autoMaxPct,
+                  // Migration 20261223100000: a request keeps the maximum it was made under.
+                  extra_time_auto_max_pct: extraTime.get(inv.id)?.policyMaxPct ?? policy.autoMaxPct,
                   accommodations_declared: accommodations.has(inv.id),
                   ...extraTimeColumns(inv.id),
                   settings: ruleset?.settings ?? null,

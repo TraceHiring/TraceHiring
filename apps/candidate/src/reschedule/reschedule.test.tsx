@@ -7,10 +7,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import type { Boot } from '../boot';
-import { COPY } from '../copy';
 import {
   buttonByText,
-  click,
   h1Text,
   mockFetch,
   mount,
@@ -22,6 +20,7 @@ import {
   type Route,
 } from '../dom.test-helpers';
 import { json, LINK_TOKEN, LOBBY_TOKEN } from '../fixtures.test-helpers';
+import { describedBy, pressFocused as click } from '../steps/screens.test-helpers';
 import {
   driveResolve,
   PORTAL_TOKEN,
@@ -36,6 +35,10 @@ import {
 const SLOT_D = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 const SLOT_D_STARTS = '2026-12-04T05:00:00.000Z';
 import { istTime } from '../schedule/time';
+import { commonCopy } from '../i18n/common';
+import { lobbyCopy } from '../lobby/copy';
+import { scheduleCopy } from '../schedule/copy';
+import { say } from '../i18n/define';
 
 const ORIGIN = 'https://trace-edge-staging.example-sub.workers.dev';
 const boot: Boot = { linkToken: LINK_TOKEN, badLink: false, stored: null, origin: ORIGIN };
@@ -77,15 +80,15 @@ const radioFor = (root: ParentNode, slotId: string) =>
 /** From the first screen to the slot list: the manage entry, a code, the portal token. */
 const toSlots = async (container: HTMLElement, entry: string) => {
   await click(await waitForButton(container, entry));
-  await waitFor(() => h1Text(container) === COPY.manage.title, 'manage screen');
-  await click(await waitForButton(container, COPY.otp.send));
+  await waitFor(() => h1Text(container) === scheduleCopy['manage.title'].en, 'manage screen');
+  await click(await waitForButton(container, lobbyCopy['otp.send'].en));
   const input = await waitFor(
     () => container.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]'),
     'code input',
   );
   await typeInto(input, '654321');
-  await click(await waitForButton(container, COPY.otp.verify));
-  await waitFor(() => h1Text(container) === COPY.manage.slotsTitle, 'slot list');
+  await click(await waitForButton(container, commonCopy['common.continue'].en));
+  await waitFor(() => h1Text(container) === scheduleCopy['manage.slotsTitle'].en, 'slot list');
 };
 
 describe('self-reschedule', () => {
@@ -93,21 +96,26 @@ describe('self-reschedule', () => {
     const edge = edgeFor('reschedule_offer');
     app = await mount(<App boot={boot} />);
     const { container } = app;
-    await waitFor(() => h1Text(container) === COPY.schedule.missedTitle, 'offer screen');
-    await click(await waitForButton(container, COPY.manage.entry));
-    await waitFor(() => h1Text(container) === COPY.manage.title, 'manage screen');
+    await waitFor(
+      () => h1Text(container) === scheduleCopy['schedule.missedTitle'].en,
+      'offer screen',
+    );
+    await click(await waitForButton(container, scheduleCopy['manage.entry'].en));
+    await waitFor(() => h1Text(container) === scheduleCopy['manage.title'].en, 'manage screen');
     expect(document.activeElement).toBe(container.querySelector('h1'));
-    expect(container.textContent).toContain(COPY.manage.current(istTime(SLOTS.slots[0]!.startsAt)));
+    expect(container.textContent).toContain(
+      say(scheduleCopy['manage.current'], 'en', { when: istTime(SLOTS.slots[0]!.startsAt) }),
+    );
 
-    await click(await waitForButton(container, COPY.otp.send));
+    await click(await waitForButton(container, lobbyCopy['otp.send'].en));
     const input = await waitFor(
       () => container.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]'),
       'code input',
     );
     await typeInto(input, '654321');
-    await click(await waitForButton(container, COPY.otp.verify));
+    await click(await waitForButton(container, commonCopy['common.continue'].en));
     await waitFor(() => radioFor(container, SLOT_B), 'slot radios');
-    expect(h1Text(container)).toBe(COPY.manage.slotsTitle);
+    expect(h1Text(container)).toBe(scheduleCopy['manage.slotsTitle'].en);
     expect(document.activeElement).toBe(container.querySelector('h1'));
 
     // Purpose manage at request; the code at verify; the portal token only on the portal routes.
@@ -126,27 +134,34 @@ describe('self-reschedule', () => {
     expect(radioFor(container, SLOT_B)?.disabled).toBe(false);
     expect(radioFor(container, SLOT_C)?.disabled).toBe(true);
     const text = container.textContent ?? '';
-    expect(text).toContain(COPY.manage.currentSlot);
-    expect(text).toContain(COPY.manage.notAvailable);
+    expect(text).toContain(scheduleCopy['manage.currentSlot'].en);
+    expect(text).toContain(scheduleCopy['manage.notAvailable'].en);
     expect(text).toContain(istTime(SLOT_B_STARTS));
     expect(text).not.toMatch(COUNT_OR_OUTCOME);
-    expect(container.querySelector('fieldset legend')?.textContent).toBe(COPY.manage.slotsLegend);
+    expect(container.querySelector('fieldset legend')?.textContent).toBe(
+      scheduleCopy['manage.slotsLegend'].en,
+    );
     const label = container.querySelector(`label[for="${radioFor(container, SLOT_B)?.id}"]`);
     expect(label?.textContent).toBe(istTime(SLOT_B_STARTS));
 
     // Confirm without a choice: a message, no request.
-    await click(await waitForButton(container, COPY.manage.confirm));
+    await click(await waitForButton(container, scheduleCopy['manage.confirm'].en));
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-      COPY.manage.mustChoose,
+      scheduleCopy['manage.mustChoose'].en,
+    );
+    expect(describedBy(container, container.querySelector('fieldset'))).toContain(
+      scheduleCopy['manage.mustChoose'].en,
     );
     expect(edge.calls.filter((c) => c.path === '/v1/portal/reschedule')).toHaveLength(0);
 
     await click(radioFor(container, SLOT_B) as HTMLElement);
-    await click(await waitForButton(container, COPY.manage.confirm));
-    await waitFor(() => h1Text(container) === COPY.manage.doneTitle, 'done screen');
+    await click(await waitForButton(container, scheduleCopy['manage.confirm'].en));
+    await waitFor(() => h1Text(container) === scheduleCopy['manage.doneTitle'].en, 'done screen');
     expect(document.activeElement).toBe(container.querySelector('h1'));
-    expect(container.textContent).toContain(COPY.manage.done(istTime(SLOT_B_STARTS)));
-    expect(container.textContent).toContain(COPY.manage.newLink);
+    expect(container.textContent).toContain(
+      say(scheduleCopy['manage.done'], 'en', { when: istTime(SLOT_B_STARTS) }),
+    );
+    expect(container.textContent).toContain(scheduleCopy['manage.newLink'].en);
     expect(container.querySelectorAll('main button')).toHaveLength(0);
 
     const post = edge.calls.find((c) => c.path === '/v1/portal/reschedule');
@@ -166,19 +181,22 @@ describe('self-reschedule', () => {
     const edge = edgeFor('wait_lobby');
     app = await mount(<App boot={boot} />);
     let { container } = app;
-    await waitFor(() => h1Text(container) === COPY.schedule.waitTitle, 'wait screen');
-    await click(await waitForButton(container, COPY.manage.entry));
-    await waitFor(() => h1Text(container) === COPY.manage.title, 'manage screen');
-    await click(await waitForButton(container, COPY.manage.back));
-    await waitFor(() => h1Text(container) === COPY.schedule.waitTitle, 'wait screen again');
+    await waitFor(() => h1Text(container) === scheduleCopy['schedule.waitTitle'].en, 'wait screen');
+    await click(await waitForButton(container, scheduleCopy['manage.entry'].en));
+    await waitFor(() => h1Text(container) === scheduleCopy['manage.title'].en, 'manage screen');
+    await click(await waitForButton(container, commonCopy['common.back'].en));
+    await waitFor(
+      () => h1Text(container) === scheduleCopy['schedule.waitTitle'].en,
+      'wait screen again',
+    );
     expect(edge.paths()).toEqual(['POST /v1/invite/resolve', 'POST /v1/invite/resolve']);
     await app.unmount();
 
     edgeFor('lobby_open');
     app = await mount(<App boot={boot} />);
     container = app.container;
-    await waitFor(() => h1Text(container) === COPY.otp.title, 'otp step');
-    await toSlots(container, COPY.manage.entry);
+    await waitFor(() => h1Text(container) === lobbyCopy['otp.title'].en, 'otp step');
+    await toSlots(container, scheduleCopy['manage.entry'].en);
     expect(radioFor(container, SLOT_B)?.disabled).toBe(false);
   });
 
@@ -188,16 +206,16 @@ describe('self-reschedule', () => {
     edgeFor('lobby_open');
     app = await mount(<App boot={boot} />);
     const { container } = app;
-    await click(await waitForButton(container, COPY.otp.send));
-    await click(await waitForButton(container, COPY.manage.entry));
-    await waitFor(() => h1Text(container) === COPY.manage.title, 'manage screen');
+    await click(await waitForButton(container, lobbyCopy['otp.send'].en));
+    await click(await waitForButton(container, scheduleCopy['manage.entry'].en));
+    await waitFor(() => h1Text(container) === scheduleCopy['manage.title'].en, 'manage screen');
     const intro = [...container.querySelectorAll('p')].find((p) =>
       p.textContent?.includes('change the time of this test once'),
     );
     expect(intro?.textContent).toMatch(/code to start the test/);
     expect(intro?.textContent).toMatch(/stop(?:s)? working/);
     // Shown before any change code is asked for.
-    expect(buttonByText(container, COPY.otp.send)).toBeDefined();
+    expect(buttonByText(container, lobbyCopy['otp.send'].en)).toBeDefined();
   });
 
   it('409 reschedule_used: its own copy, no slot list (E10)', async () => {
@@ -206,16 +224,20 @@ describe('self-reschedule', () => {
     });
     app = await mount(<App boot={boot} />);
     const { container } = app;
-    await toSlots(container, COPY.manage.entry);
+    await toSlots(container, scheduleCopy['manage.entry'].en);
     await click(radioFor(container, SLOT_B) as HTMLElement);
-    await click(await waitForButton(container, COPY.manage.confirm));
+    await click(await waitForButton(container, scheduleCopy['manage.confirm'].en));
     await waitFor(
-      () => container.querySelector('[role="alert"]')?.textContent?.includes(COPY.manage.used),
+      () =>
+        container
+          .querySelector('[role="alert"]')
+          ?.textContent?.includes(scheduleCopy['manage.used'].en),
       'used message',
     );
     expect(radioFor(container, SLOT_B)).toBeNull();
-    expect(buttonByText(container, COPY.manage.confirm)).toBeUndefined();
-    expect(buttonByText(container, COPY.manage.back)).toBeDefined();
+    expect(buttonByText(container, scheduleCopy['manage.confirm'].en)).toBeUndefined();
+    expect(buttonByText(container, commonCopy['common.back'].en)).toBeDefined();
+    expect(document.activeElement).toBe(container.querySelector('h1'));
   });
 
   it('409 too_late_to_reschedule (also refused at the code): its own copy (E11)', async () => {
@@ -224,19 +246,23 @@ describe('self-reschedule', () => {
     });
     app = await mount(<App boot={boot} />);
     const { container } = app;
-    await click(await waitForButton(container, COPY.manage.entry));
-    await click(await waitForButton(container, COPY.otp.send));
+    await click(await waitForButton(container, scheduleCopy['manage.entry'].en));
+    await click(await waitForButton(container, lobbyCopy['otp.send'].en));
     const input = await waitFor(
       () => container.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]'),
       'code input',
     );
     await typeInto(input, '654321');
-    await click(await waitForButton(container, COPY.otp.verify));
+    await click(await waitForButton(container, commonCopy['common.continue'].en));
     await waitFor(
-      () => container.querySelector('[role="alert"]')?.textContent?.includes(COPY.manage.tooLate),
+      () =>
+        container
+          .querySelector('[role="alert"]')
+          ?.textContent?.includes(scheduleCopy['manage.tooLate'].en),
       'too-late message',
     );
     expect(container.querySelector('input[autocomplete="one-time-code"]')).toBeNull();
+    expect(document.activeElement).toBe(container.querySelector('h1'));
   });
 
   it('409 slot_full: its own copy, the list is loaded again and the choice cleared', async () => {
@@ -255,19 +281,25 @@ describe('self-reschedule', () => {
     });
     app = await mount(<App boot={boot} />);
     const { container } = app;
-    await toSlots(container, COPY.manage.entry);
+    await toSlots(container, scheduleCopy['manage.entry'].en);
     await click(radioFor(container, SLOT_B) as HTMLElement);
-    await click(await waitForButton(container, COPY.manage.confirm));
+    await click(await waitForButton(container, scheduleCopy['manage.confirm'].en));
     await waitFor(
-      () => container.querySelector('[role="alert"]')?.textContent?.includes(COPY.manage.slotFull),
+      () =>
+        container
+          .querySelector('[role="alert"]')
+          ?.textContent?.includes(scheduleCopy['manage.slotFull'].en),
       'slot full message',
     );
     // B was the only other open time: the list is loaded again and says no other time can be chosen.
-    await waitFor(() => container.textContent?.includes(COPY.manage.noSlots), 'no other time');
+    await waitFor(
+      () => container.textContent?.includes(scheduleCopy['manage.noSlots'].en),
+      'no other time',
+    );
     expect(edge.calls.filter((c) => c.path === '/v1/portal/slots')).toHaveLength(2);
     expect(radioFor(container, SLOT_B)).toBeNull();
-    expect(buttonByText(container, COPY.manage.confirm)).toBeUndefined();
-    expect(buttonByText(container, COPY.manage.back)).toBeDefined();
+    expect(buttonByText(container, scheduleCopy['manage.confirm'].en)).toBeUndefined();
+    expect(buttonByText(container, commonCopy['common.back'].en)).toBeDefined();
   });
 
   it('409 slot_full with another open time: the list comes back with the choice cleared', async () => {
@@ -289,14 +321,18 @@ describe('self-reschedule', () => {
     });
     app = await mount(<App boot={boot} />);
     const { container } = app;
-    await toSlots(container, COPY.manage.entry);
+    await toSlots(container, scheduleCopy['manage.entry'].en);
     await click(radioFor(container, SLOT_B) as HTMLElement);
     expect(radioFor(container, SLOT_B)?.checked).toBe(true);
-    await click(await waitForButton(container, COPY.manage.confirm));
+    await click(await waitForButton(container, scheduleCopy['manage.confirm'].en));
     await waitFor(() => radioFor(container, SLOT_B)?.disabled === true, 'B no longer choosable');
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain(COPY.manage.slotFull);
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+      scheduleCopy['manage.slotFull'].en,
+    );
     expect(radioFor(container, SLOT_B)?.checked).toBe(false);
     expect(radioFor(container, SLOT_D)?.disabled).toBe(false);
+    // The button went with the list that was loaded again; the focus did not go with it (D6-SPEC-6).
+    expect(document.activeElement).toBe(container.querySelector('h1'));
     expect(container.querySelectorAll('input[type="radio"]:checked')).toHaveLength(0);
   });
 
@@ -306,21 +342,23 @@ describe('self-reschedule', () => {
     });
     app = await mount(<App boot={boot} />);
     const { container } = app;
-    await click(await waitForButton(container, COPY.manage.entry));
-    await click(await waitForButton(container, COPY.otp.send));
+    await click(await waitForButton(container, scheduleCopy['manage.entry'].en));
+    await click(await waitForButton(container, lobbyCopy['otp.send'].en));
     const input = await waitFor(
       () => container.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]'),
       'code input',
     );
     await typeInto(input, '654321');
-    await click(await waitForButton(container, COPY.otp.verify));
+    await click(await waitForButton(container, commonCopy['common.continue'].en));
     await waitFor(
       () =>
-        container.querySelector('[role="alert"]')?.textContent?.includes(COPY.manage.portalExpired),
+        container
+          .querySelector('[role="alert"]')
+          ?.textContent?.includes(scheduleCopy['manage.portalExpired'].en),
       'portal expired message',
     );
-    expect(h1Text(container)).toBe(COPY.manage.title);
-    expect(buttonByText(container, COPY.otp.send)).toBeDefined();
+    expect(h1Text(container)).toBe(scheduleCopy['manage.title'].en);
+    expect(buttonByText(container, lobbyCopy['otp.send'].en)).toBeDefined();
   });
 
   // B6-1: a slot list that fails to load (429 from the portal_slots bucket, R5-24; no answer; a 503) while the portal
@@ -342,19 +380,20 @@ describe('self-reschedule', () => {
       });
       app = await mount(<App boot={boot} />);
       const { container } = app;
-      await toSlots(container, COPY.manage.entry);
+      await toSlots(container, scheduleCopy['manage.entry'].en);
       await waitFor(() => container.querySelector('[role="alert"]')?.textContent, 'load error');
       // Not stuck on "Loading": the status is cleared and a retry is offered, with Back.
-      expect(container.textContent).not.toContain(COPY.manage.loadingSlots);
-      expect(buttonByText(container, COPY.manage.confirm)).toBeUndefined();
-      expect(buttonByText(container, COPY.manage.back)).toBeDefined();
+      expect(container.textContent).not.toContain(scheduleCopy['manage.loadingSlots'].en);
+      expect(buttonByText(container, scheduleCopy['manage.confirm'].en)).toBeUndefined();
+      expect(buttonByText(container, commonCopy['common.back'].en)).toBeDefined();
 
       failing = false;
-      await click(await waitForButton(container, COPY.manage.retrySlots));
+      await click(await waitForButton(container, commonCopy['common.retry'].en));
       await waitFor(() => radioFor(container, SLOT_B), 'slot radios after retry');
+      expect(document.activeElement).toBe(container.querySelector('h1'));
       expect(radioFor(container, SLOT_B)?.disabled).toBe(false);
       expect(container.querySelector('[role="alert"]')).toBeNull();
-      expect(buttonByText(container, COPY.manage.retrySlots)).toBeUndefined();
+      expect(buttonByText(container, commonCopy['common.retry'].en)).toBeUndefined();
       const slotCalls = edge.calls.filter((c) => c.path === '/v1/portal/slots');
       expect(slotCalls).toHaveLength(2);
       for (const call of slotCalls)
@@ -372,32 +411,36 @@ describe('self-reschedule', () => {
     });
     app = await mount(<App boot={boot} />);
     const { container } = app;
-    await click(await waitForButton(container, COPY.manage.entry));
-    await click(await waitForButton(container, COPY.otp.send));
+    await click(await waitForButton(container, scheduleCopy['manage.entry'].en));
+    await click(await waitForButton(container, lobbyCopy['otp.send'].en));
     const input = await waitFor(
       () => container.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]'),
       'code input',
     );
     await typeInto(input, '654321');
-    await click(await waitForButton(container, COPY.otp.verify));
+    await click(await waitForButton(container, commonCopy['common.continue'].en));
     await waitFor(
-      () => container.querySelector('[role="alert"]')?.textContent?.includes(COPY.error.generic),
+      () =>
+        container
+          .querySelector('[role="alert"]')
+          ?.textContent?.includes(commonCopy['common.problem.generic'].en),
       'generic message',
     );
     expect(edge.calls.filter((c) => c.path.startsWith('/v1/portal/'))).toHaveLength(0);
-    expect(h1Text(container)).toBe(COPY.manage.title);
+    expect(h1Text(container)).toBe(scheduleCopy['manage.title'].en);
 
     verify = () => json(401, { error: 'otp_wrong' });
-    await click(await waitForButton(container, COPY.otp.verify));
+    await click(await waitForButton(container, commonCopy['common.continue'].en));
     await waitFor(
-      () => container.querySelector('[role="alert"]')?.textContent?.includes(COPY.otp.wrong),
+      () =>
+        container.querySelector('[role="alert"]')?.textContent?.includes(lobbyCopy['otp.wrong'].en),
       'wrong code message',
     );
 
     verify = () => json(410, { error: 'link_revoked' });
-    await click(await waitForButton(container, COPY.otp.verify));
-    await waitFor(() => h1Text(container) === COPY.unavailable.title, 'revoked screen');
-    expect(container.textContent).toContain(COPY.unavailable.revoked);
+    await click(await waitForButton(container, commonCopy['common.continue'].en));
+    await waitFor(() => h1Text(container) === lobbyCopy['unavailable.title'].en, 'revoked screen');
+    expect(container.textContent).toContain(lobbyCopy['unavailable.revoked'].en);
     await settle(10);
   });
 });

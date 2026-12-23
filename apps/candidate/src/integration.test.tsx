@@ -12,7 +12,6 @@ import { App } from './App';
 import { readBoot, type Boot } from './boot';
 import { createFakeEdge, FIRST_TOKEN, type FakeEdge } from './buffer/fake-edge.test-helpers';
 import { STORE_NAME } from './buffer/store';
-import { COPY } from './copy';
 import {
   buttonByText,
   click,
@@ -27,6 +26,10 @@ import {
 } from './dom.test-helpers';
 import { json, LINK_TOKEN, LOBBY_TOKEN, SESSION_ID, viewAt } from './fixtures.test-helpers';
 import { saveSession, SESSION_KEY } from './session-store';
+import { statusCopy } from './status/copy';
+import { commonCopy } from './i18n/common';
+import { lobbyCopy } from './lobby/copy';
+import { testCopy } from './test/copy';
 // Loaded here, so the lazy chunk is there at once.
 import './test/Test';
 
@@ -180,20 +183,20 @@ const status = (c: HTMLElement) => c.querySelector('[role="status"]')?.textConte
 /** Waits for the test, then opens the written question. */
 const toWritten = async (c: HTMLElement) => {
   await until(() => h1Text(c) === viewAt(0).title, 'the test');
-  await press(c, COPY.test.next);
+  await press(c, testCopy['test.next'].en);
   return until(() => box(c), 'the written question');
 };
 const login = async (c: HTMLElement) => {
-  await press(c, COPY.otp.send);
+  await press(c, lobbyCopy['otp.send'].en);
   const code = await until(
     () => c.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]'),
     'the code',
   );
   await typeInto(code, '123456');
-  await press(c, COPY.otp.verify);
-  await until(() => h1Text(c) === COPY.rules.title, 'the rules');
+  await press(c, commonCopy['common.continue'].en);
+  await until(() => h1Text(c) === lobbyCopy['rules.title'].en, 'the rules');
   await click(c.querySelector('input[type="checkbox"]') as HTMLInputElement);
-  await press(c, COPY.rules.start);
+  await press(c, lobbyCopy['start.button'].en);
 };
 /** A first page with a running session, as a start left it. */
 const firstPage = async () => {
@@ -204,9 +207,9 @@ const firstPage = async () => {
   return c;
 };
 const submit = async (c: HTMLElement) => {
-  await press(c, COPY.test.submit);
-  await press(c, COPY.test.confirm);
-  await until(() => h1Text(c) === COPY.submitted.title, 'the receipt');
+  await press(c, testCopy['test.submit'].en);
+  await press(c, testCopy['test.confirm'].en);
+  await until(() => h1Text(c) === statusCopy['receipt.title'].en, 'the receipt');
   await tick(0);
 };
 
@@ -271,7 +274,7 @@ describe('the app with its real buffer and recovery', { timeout: 60_000 }, () =>
     await type(c, 'one two three');
     await tick(19 * MIN);
     expect(box(c)).toBeNull();
-    expect(status(c)).toBe(`${COPY.test.paused} ${COPY.test.savedHere}`);
+    expect(status(c)).toBe(`${testCopy['test.paused'].en} ${testCopy['test.savedHere'].en}`);
     edge.offline = false;
     await until(() => box(c), 'the question again');
     expect(status(c)).toBe('Your time was paused for 20 min');
@@ -282,7 +285,7 @@ describe('the app with its real buffer and recovery', { timeout: 60_000 }, () =>
     expect(edge.text()).toBe('one two three four');
     expect(edge.credited().creditedSeconds).toBeGreaterThanOrEqual(20 * 60);
     expect(edge.deadlineAt() - deadline).toBe(edge.credited().creditedSeconds * SEC);
-    expect(c.textContent).not.toContain(COPY.test.notRestored);
+    expect(c.textContent).not.toContain(testCopy['test.notRestored'].en);
   });
 
   it('(a2) what the open page lost in an outage is still told after a reload (FX-7)', async () => {
@@ -302,18 +305,18 @@ describe('the app with its real buffer and recovery', { timeout: 60_000 }, () =>
     edge.offline = false;
     await until(() => box(c), 'the question again');
     expect(box(c)?.value).toBe('kept');
-    expect(c.textContent).toContain(COPY.test.notRestored);
+    expect(c.textContent).toContain(testCopy['test.notRestored'].en);
     await die();
     // No edit is left on the device to tell it.
     expect((await records()).filter((r) => 'edit' in r && r.edit)).toEqual([]);
     const again = await load();
     await toWritten(again);
-    expect(again.textContent).toContain(COPY.test.notRestored);
+    expect(again.textContent).toContain(testCopy['test.notRestored'].en);
     await submit(again); // confirmed: told
     await die();
     const receipt = await load();
-    await until(() => h1Text(receipt) === COPY.submitted.title, 'the receipt');
-    expect(receipt.textContent).not.toContain(COPY.unsaved);
+    await until(() => h1Text(receipt) === statusCopy['receipt.title'].en, 'the receipt');
+    expect(receipt.textContent).not.toContain(statusCopy['receipt.unsaved'].en);
   });
 
   it('(b) the page dies with unsent edits: a reload has every word, and the receipt empties the device', async () => {
@@ -341,7 +344,7 @@ describe('the app with its real buffer and recovery', { timeout: 60_000 }, () =>
     await submit(again);
     expect(edge.text()).toBe('sent, and not sent. More');
     expect(await rows()).toEqual([]);
-    expect(again.textContent).not.toContain(COPY.unsaved);
+    expect(again.textContent).not.toContain(statusCopy['receipt.unsaved'].en);
   });
 
   it('(c) the same through a new login on this device', async () => {
@@ -385,7 +388,10 @@ describe('the app with its real buffer and recovery', { timeout: 60_000 }, () =>
     edge.offline = false;
     const attaches = calls.filter((k) => k.path === '/v1/session/attach').length;
     const bare = await load();
-    await until(() => bare.textContent?.includes(COPY.unavailable.noLink) === true, 'no link');
+    await until(
+      () => bare.textContent?.includes(lobbyCopy['unavailable.no_link'].en) === true,
+      'no link',
+    );
     expect(sessionStorage.getItem(SESSION_KEY)).toBeNull();
     expect(calls.filter((k) => k.path === '/v1/session/attach')).toHaveLength(attaches);
     expect(await records()).not.toEqual([]);
@@ -402,12 +408,14 @@ describe('the app with its real buffer and recovery', { timeout: 60_000 }, () =>
     edge.offline = true;
     await type(c, 'typed before the hold');
     await tick(33 * MIN);
-    expect(status(c)).toBe(`${COPY.test.connectionLost} ${COPY.test.savedHere}`);
+    expect(status(c)).toBe(
+      `${testCopy['test.connectionLost'].en} ${testCopy['test.savedHere'].en}`,
+    );
     edge.offline = false;
-    await until(() => h1Text(c) === COPY.suspended.title, 'on hold');
+    await until(() => h1Text(c) === statusCopy['hold.title'].en, 'on hold');
     expect(edge.state()).toBe('suspended_awaiting_reschedule');
     expect(edge.text()).toBe('typed before the hold');
-    expect(c.textContent).not.toContain(COPY.unsaved);
+    expect(c.textContent).not.toContain(statusCopy['receipt.unsaved'].en);
     await tick(0);
     expect(await records()).toEqual([]);
   });
@@ -428,8 +436,8 @@ describe('the app with its real buffer and recovery', { timeout: 60_000 }, () =>
     await tick(60 * MIN);
     const c = await load(LINK_TOKEN);
     await login(c);
-    await until(() => h1Text(c) === COPY.suspended.title, 'on hold');
-    expect(c.textContent).toContain(COPY.unsaved);
+    await until(() => h1Text(c) === statusCopy['hold.title'].en, 'on hold');
+    expect(c.textContent).toContain(statusCopy['receipt.unsaved'].en);
     expect(server.edge.text()).toBe('');
     expect((await records()).length).toBeGreaterThan(0);
   });
@@ -441,8 +449,8 @@ describe('the app with its real buffer and recovery', { timeout: 60_000 }, () =>
     await edge.api.submit(FIRST_TOKEN, { streamId, finalSeq: edge.hw(streamId) });
     const c = await load(LINK_TOKEN);
     await login(c);
-    await until(() => h1Text(c) === COPY.submitted.title, 'the receipt');
-    expect(c.textContent).toContain(COPY.unsaved);
+    await until(() => h1Text(c) === statusCopy['receipt.title'].en, 'the receipt');
+    expect(c.textContent).toContain(statusCopy['receipt.unsaved'].en);
     await tick(0);
     expect(await rows()).toEqual([]);
   });
@@ -464,7 +472,10 @@ describe('the app with its real buffer and recovery', { timeout: 60_000 }, () =>
     const kept = await records();
     expect(kept.length).toBeGreaterThan(0);
     cutOff.delete(FIRST_TOKEN);
-    await until(() => first.textContent?.includes(COPY.error.superseded), 'the first tab to stop');
+    await until(
+      () => first.textContent?.includes(lobbyCopy['error.superseded'].en),
+      'the first tab to stop',
+    );
     const said = sentBy(FIRST_TOKEN).length;
     await tick(5 * SEC);
     expect(sentBy(FIRST_TOKEN)).toHaveLength(said);
@@ -484,15 +495,15 @@ describe('the app with its real buffer and recovery', { timeout: 60_000 }, () =>
     const { edge } = server;
     const claims = () => /on this device/.test(document.body.textContent ?? '');
     const c = await firstPage();
-    expect(c.textContent).toContain(COPY.test.keepOpen);
+    expect(c.textContent).toContain(testCopy['test.keepOpen'].en);
     edge.offline = true;
     await type(c, 'only in memory');
     await tick(20 * SEC);
-    expect(status(c)).toBe(COPY.test.offlineNotSaving);
+    expect(status(c)).toBe(testCopy['test.offlineNotSaving'].en);
     expect(claims()).toBe(false);
     await tick(5 * MIN);
-    expect(status(c)).toBe(COPY.test.paused);
-    expect(c.textContent).toContain(COPY.test.keepOpen);
+    expect(status(c)).toBe(testCopy['test.paused'].en);
+    expect(c.textContent).toContain(testCopy['test.keepOpen'].en);
     expect(claims()).toBe(false);
     edge.offline = false;
     await until(() => box(c), 'the question again');

@@ -913,7 +913,9 @@ test.describe('the D1 slice (spec §7.2 steps 1-10)', () => {
               await ui.openLink(must(c.invitation.token, "E's link"), t.name);
               await ui.enterCode(outbox, c.invitation.label);
               await ui.declareMinor();
-              expect(await visibleText(ui.page)).not.toMatch(/What we record and why|Start photo/);
+              expect(await visibleText(ui.page)).not.toMatch(
+                /exactly what is recorded|Start photo/,
+              );
             },
             90_000,
           );

@@ -44,11 +44,24 @@ export const importKey = async (raw: string): Promise<CryptoKey | null> => {
 const placeOf = (sessionId: string, streamId: string, seq: number) =>
   encoder.encode(`${sessionId}|${streamId}|${seq}`);
 
-/** An edit of an answer, as opposed to a signal, a heartbeat or a finished section. */
-export const isEdit = (
-  e: ClientEventV3,
-): e is Extract<ClientEventV3, { kind: 'answer.text' | 'answer.choice' }> =>
-  e.kind === 'answer.text' || e.kind === 'answer.choice';
+type Edit = Extract<
+  ClientEventV3,
+  { kind: 'answer.text' | 'answer.choice' | 'answer.voice' | 'scratch.text' }
+>;
+/**
+ * Something the candidate made and would miss: an edit of an answer, the end of a spoken one, a note (M3b). Not a signal, a
+ * heartbeat or a finished section.
+ */
+export const isEdit = (e: ClientEventV3): e is Edit =>
+  e.kind === 'answer.text' ||
+  e.kind === 'answer.choice' ||
+  e.kind === 'answer.voice' ||
+  e.kind === 'scratch.text';
+/** What an edit changes. A later one of the same place was made on it. */
+export const placeOfEdit = (e: Edit): string => {
+  if (e.kind === 'scratch.text') return 'notes';
+  return e.kind === 'answer.voice' ? `${e.item}/${e.attempt}` : `${e.item}`;
+};
 
 export const encodeEvent = (event: ClientEventV3): Uint8Array<ArrayBuffer> =>
   encoder.encode(JSON.stringify(event));

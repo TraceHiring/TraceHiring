@@ -33,7 +33,7 @@ export const POLICY = {
   tailWindowSeconds: 900,
 } as const;
 
-/** The candidate copy these specs wait for (apps/candidate/src/copy.ts); a change to that copy is a change here. */
+/** The candidate copy these specs wait for (test/copy.ts and status/copy.ts of apps/candidate/src); a change to that copy is a change here. */
 export const M3A_COPY = {
   paused: 'Connection lost. Your time is paused.',
   connectionLost: 'Connection lost.',
@@ -42,7 +42,7 @@ export const M3A_COPY = {
   pausedFor: /^Your time was paused for \d+ min$/,
   notRestored: 'Some of your latest changes could not be restored. Please check your answers.',
   onHold: 'Your test is on hold',
-  submitted: 'Test submitted',
+  submitted: 'Your test is submitted',
   superseded: 'This test is open in another window. Continue there, or close this window.',
 } as const;
 
@@ -196,7 +196,8 @@ export class M3aRun {
     const ctx: RecruiterCtx = { api, orgId: env('E2E_ORG_ID'), jwt };
     const published = await publish(request, ctx, name, shape);
     const outbox = outboxReader(request, { api, orgId: ctx.orgId, jwt });
-    return new M3aRun(request, ctx, published, shape.mcq + shape.written, outbox);
+    const items = shape.mcq + shape.written + (shape.voice ?? 0);
+    return new M3aRun(request, ctx, published, items, outbox);
   }
 
   async close(): Promise<void> {

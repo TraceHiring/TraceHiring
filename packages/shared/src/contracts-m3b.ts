@@ -105,6 +105,11 @@ export type AccommodationsReq = z.infer<typeof AccommodationsReq>;
 export const AccommodationsRes = z.strictObject({
   extraTime: ExtraTimeState.nullable(),
   flags: AccommodationFlags,
+  /**
+   * The automatic maximum that was fixed with the request: it holds from here on, whatever the login said (RE6-2). Absent without a
+   * request, and in an older answer.
+   */
+  extraTimeAutoMaxPct: z.int().min(0).max(25).optional(),
 });
 export type AccommodationsRes = z.infer<typeof AccommodationsRes>;
 /** POST /v1/lobby/extra-time/start-now: the candidate takes the automatic amount instead of waiting (W0-12). */

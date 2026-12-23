@@ -918,8 +918,7 @@ describe('a carried start (E4)', () => {
     await outage(page, 500 * S);
     const carry = { streamId: page.stream, origin: { streamId: old }, events: [start] };
     const out = await page.h.core.events(AUTH, carry);
-    expect(out).toMatchObject({ ok: true });
-    expect(out).not.toHaveProperty('refusedSeqs');
+    expect(out).toMatchObject({ ok: true, refusedSeqs: [start.seq] }); // by name (W3-1)
     expect(stored(page.h, Q1).state).toBe('served');
     const { conn } = page.h.kv.get<{ conn: { pausedEditRefusals: number } }>('meta') ?? {
       conn: { pausedEditRefusals: 0 },

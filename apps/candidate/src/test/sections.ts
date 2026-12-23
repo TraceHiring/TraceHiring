@@ -15,6 +15,8 @@ export interface SectionInfo {
   /** 0-based, in section order. */
   index: number;
   navigation: 'free' | 'forward_only';
+  /** Its answers are spoken (M3b B-15). */
+  spoken?: true;
   pasteRule?: 'blocked' | 'allowed_logged';
   state: SectionState;
   /** The section's deadline on the server clock (v2 timed versions only). */
@@ -49,6 +51,7 @@ export const layoutOf = (view: AnyView, closedHere: ReadonlySet<string> = new Se
       title: s.title,
       index,
       navigation: s.navigation,
+      ...(s.format === 'voice' ? { spoken: true } : {}),
       ...(s.pasteRule === undefined ? {} : { pasteRule: s.pasteRule }),
       state,
       ...(s.deadlineAt === undefined ? {} : { deadlineAtMs: Date.parse(s.deadlineAt) }),

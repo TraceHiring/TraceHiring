@@ -237,7 +237,8 @@ describe('what is taken after the end (SEC-1, SEC-2, SEC2-1)', () => {
     const before = [...events].length;
     const [a, b, c] = [page.next(), page.next(), page.next()];
     const out = await page.send(heartbeat(a), text(b, 1, 0, 0, 'late'), vStart(c, Q2));
-    expect(out).toMatchObject({ ok: true, ackSeq: c, refusedSeqs: [b] });
+    // The start too (W3-1): its page must send none of its sound.
+    expect(out).toMatchObject({ ok: true, ackSeq: c, refusedSeqs: [b, c] });
     expect([...page.h.kv.list({ prefix: 'ev:' })]).toHaveLength(before);
     expect(await page.h.core.item(AUTH, Q1)).toEqual({ ok: false, error: 'closed' });
   });
@@ -374,6 +375,26 @@ describe('a new login in the window (E7, SEC2-7)', () => {
     expect(await h.core.attach(AUTH)).not.toHaveProperty('bufferKey');
   });
 
+  // The ack of the start may never have reached the page that recorded: the list is how the next one learns that it counts.
+  it('the grant lists what the edge has as begun, as every ack does, and no question that was only served', async () => {
+    const place = { position: Q1, attempt: 1, retakeOffered: false };
+    const login = async ({ h }: VoicePage) => {
+      const out = await h.core.start(startInput(h.sha256, { nonce: NEW.nonce }));
+      return out.ok && out.kind === 'submitted' ? out.settle : null;
+    };
+    // Its manifest never came.
+    expect(await login((await submitted(false)).page)).toEqual({
+      ...{ bufferKey: KEY, voice: [{ ...place, state: 'open' }] },
+    });
+    // The next question was only looked at.
+    const page = await voicePage();
+    await page.start(Q1);
+    await page.finish(Q1, take());
+    await page.serve(Q2);
+    await page.submit();
+    expect(await login(page)).toEqual({ voice: [{ ...place, state: 'recorded' }] });
+  });
+
   it('two newer logins at a time, and the page that submitted; a third login ends the first', async () => {
     const { page, chunks } = await submitted();
     const { h } = page;
@@ -411,6 +432,9 @@ describe('a new login in the window (E7, SEC2-7)', () => {
     const body = SessionStartResM3b.parse(await res.json());
     if (!('state' in body) || body.state !== 'submitted') throw new Error('not submitted');
     const grant = body.settle?.sessionToken ?? '';
+    expect(body.settle?.voice).toEqual([
+      { position: Q1, attempt: 1, state: 'recorded', retakeOffered: false },
+    ]);
     for (const [i, chunk] of chunks.entries()) {
       const put = await h.request('PUT', `/v1/session/voice/${Q1}/1/${i}`, {
         token: grant,

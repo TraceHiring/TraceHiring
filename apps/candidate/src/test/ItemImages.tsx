@@ -4,8 +4,9 @@
 // "Try again". Nothing says why (the edge answers every refusal the same way).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CandidateApi } from '../api';
-import { COPY } from '../copy';
+import { useCopy } from '../i18n/language';
 import { ui } from '../ui';
+import { testCopy } from './copy';
 import { loadItemImage, type ImageLoad } from './media';
 import styles from './Test.module.css';
 
@@ -13,12 +14,15 @@ interface Props {
   api: Pick<CandidateApi, 'media'>;
   sessionToken: string;
   media: { hash: string; alt: string }[];
+  /** The language of the alt texts, which are part of the question. */
+  lang?: string | undefined;
 }
 
 /** `undefined` while loading. */
 type Loaded = Record<string, ImageLoad | undefined>;
 
-export function ItemImages({ api, sessionToken, media }: Props) {
+export function ItemImages({ api, sessionToken, media, lang }: Props) {
+  const t = useCopy(testCopy);
   const [loaded, setLoaded] = useState<Loaded>({});
   const alive = useRef(true);
   const key = media.map((m) => m.hash).join(',');
@@ -53,11 +57,19 @@ export function ItemImages({ api, sessionToken, media }: Props) {
         const res = loaded[m.hash];
         if (res === undefined) return null;
         if (res.kind === 'ok') {
-          return <img key={`${m.hash}-${k}`} className={styles.image} src={res.url} alt={m.alt} />;
+          return (
+            <img
+              key={`${m.hash}-${k}`}
+              className={styles.image}
+              src={res.url}
+              alt={m.alt}
+              lang={lang}
+            />
+          );
         }
         return (
           <div key={`${m.hash}-${k}`}>
-            <p className={ui.muted}>{COPY.test.imageUnavailable(m.alt)}</p>
+            <p className={ui.muted}>{t('test.imageUnavailable', { alt: m.alt })}</p>
             {res.kind === 'failed' ? (
               <button
                 type="button"
@@ -65,7 +77,7 @@ export function ItemImages({ api, sessionToken, media }: Props) {
                 data-testid="image-retry"
                 onClick={() => again(m.hash)}
               >
-                {COPY.test.retry}
+                {t('test.retry')}
               </button>
             ) : null}
           </div>

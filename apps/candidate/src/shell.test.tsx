@@ -5,8 +5,7 @@
 import { act, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
-import type { Boot } from './boot';
-import { COPY } from './copy';
+import { linkHashOf, type Boot } from './boot';
 import { deviceCheckCopy } from './device-check/copy';
 import {
   buttonByText,
@@ -122,20 +121,25 @@ const at = (c: HTMLElement, title: string) => waitFor(() => h1Text(c) === title,
 /** Logged in at the step the server names. */
 const lobby = async (next: string, title: string, routes?: Record<string, Route>) => {
   const c = await open(next, routes);
-  await click(await waitForButton(c, COPY.otp.send));
+  await click(await waitForButton(c, lobbyCopy['otp.send'].en));
   const code = await waitFor(
     () => c.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]'),
     'code',
   );
   await typeInto(code, '123456');
-  await click(await waitForButton(c, COPY.otp.verify));
+  await click(await waitForButton(c, commonCopy['common.continue'].en));
   await at(c, title);
   return c;
 };
-/** A reload in the middle of the test: no link in the page's memory. */
-const inTest = async (routes?: Record<string, Route>) => {
-  saveSession({ sessionToken: SESSION_TOKEN, streamId: 'x', view: viewV3At(Date.now()) });
-  const c = await open('start', routes, { ...BOOT, linkToken: null });
+/** In the middle of the test: after a reload the page's memory has no link, after opening the link again it has one. */
+const inTest = async (routes?: Record<string, Route>, linkToken: string | null = null) => {
+  saveSession({
+    sessionToken: SESSION_TOKEN,
+    streamId: 'x',
+    view: viewV3At(Date.now()),
+    linkHash: linkToken === null ? undefined : await linkHashOf(linkToken),
+  });
+  const c = await open('start', routes, { ...BOOT, linkToken });
   await at(c, 'the test');
   return c;
 };
@@ -181,9 +185,9 @@ describe('the help button (WCAG 3.2.6)', () => {
       [...c.querySelectorAll('header button')].map((b) => b.textContent);
     const expected = ['English', 'हिन्दी', HELP];
     const screens = [
-      () => lobby('age', COPY.age.title),
+      () => lobby('age', lobbyCopy['age.title'].en),
       () => lobby('deviceCheck', DEVICE),
-      () => lobby('start', COPY.rules.title),
+      () => lobby('start', lobbyCopy['rules.title'].en),
       () => inTest(),
     ];
     for (const screen of screens) {
@@ -194,7 +198,7 @@ describe('the help button (WCAG 3.2.6)', () => {
     const c = await open('age', {
       'POST /v1/invite/resolve': () => json(404, { error: 'invalid_link' }),
     });
-    await at(c, COPY.unavailable.title);
+    await at(c, lobbyCopy['unavailable.title'].en);
     expect(order(c)).toEqual(expected);
   });
 
@@ -217,14 +221,14 @@ describe('the help button (WCAG 3.2.6)', () => {
     const c = await lobby('deviceCheck', DEVICE);
     await help(c);
     await click(await waitForButton(c.querySelector('main') as HTMLElement, 'Continue'));
-    await at(c, COPY.rules.title);
+    await at(c, lobbyCopy['rules.title'].en);
     expect(buttonByText(c, 'close the panel')).toBeUndefined();
     expect(document.activeElement).toBe(c.querySelector('h1'));
   });
 
   it('knows no contact before the code, and tells the test when it is open', async () => {
     const early = await open('age');
-    await at(early, COPY.otp.title);
+    await at(early, lobbyCopy['otp.title'].en);
     expect((await help(early)).support).toBeNull();
     await app?.unmount();
     const c = await inTest();
@@ -255,10 +259,10 @@ describe('the skip link (WCAG 2.4.1)', () => {
 describe('a withdrawal (B-27)', () => {
   it('is offered from the consent on, and never before it (RE-SEC-3)', async () => {
     for (const [next, title, offered] of [
-      ['age', COPY.age.title, false],
-      ['consent', COPY.consent.title, false],
+      ['age', lobbyCopy['age.title'].en, false],
+      ['consent', lobbyCopy['consent.title'].en, false],
       ['deviceCheck', DEVICE, true],
-      ['start', COPY.rules.title, true],
+      ['start', lobbyCopy['rules.title'].en, true],
     ] as const) {
       const c = await lobby(next, title, { 'GET /v1/lobby/notice': () => json(503, {}) });
       expect([next, (await help(c)).withdraw !== null]).toEqual([next, offered]);
@@ -328,8 +332,99 @@ describe('a withdrawal (B-27)', () => {
     await at(c, WITHDRAWN);
   });
 
+  describe('that nobody confirmed is not forgotten when its dialog goes (D6-SEC-1, D6-SEC-2)', () => {
+    const NOTE = commonCopy['common.unconfirmed'].en;
+    const CHECK = commonCopy['common.unconfirmed.check'].en;
+    const away = { 'POST /v1/session/withdraw': () => json(503, { error: 'unavailable' }) };
+
+    it.each([
+      ['on hold', () => test?.onSuspended(0), statusCopy['hold.title'].en],
+      ['the receipt', () => test?.onReceipt(RECEIPT, 0), statusCopy['receipt.title'].en],
+    ] as const)('the test ends under it (%s)', async (_name, end, title) => {
+      const c = await inTest(away, LINK_TOKEN);
+      await openDialog(c);
+      expect(c.textContent).not.toContain(NOTE);
+      expect(await send()).toEqual({ kind: 'unconfirmed' });
+      expect(c.textContent).not.toContain(NOTE); // the dialog says it
+      await act(async () => end());
+      await at(c, title);
+      expect(c.querySelector('[role="alert"]')?.textContent).toContain(NOTE);
+      expect(withdrawals()).toHaveLength(1);
+      // To the status page, which says what is recorded and offers the withdrawal again; nothing is sent by itself.
+      await click(await waitForButton(c, CHECK));
+      await at(c, 'the status page');
+      expect(page?.withdraw).toBe(true);
+      expect(c.textContent).not.toContain(NOTE);
+      expect(withdrawals()).toHaveLength(1);
+    });
+
+    it('without a link in the page it says that the link leads there', async () => {
+      const c = await inTest(away);
+      await openDialog(c);
+      await send();
+      await act(async () => test?.onReceipt(RECEIPT, 0));
+      await at(c, statusCopy['receipt.title'].en);
+      expect(c.querySelector('[role="alert"]')?.textContent).toBe(
+        `${NOTE} ${commonCopy['common.unconfirmed.byLink'].en}`,
+      );
+      expect(buttonByText(c, CHECK)).toBeUndefined();
+    });
+
+    it.each([
+      ['no answer', () => json(503, { error: 'unavailable' })],
+      ['a test that is over', () => json(410, { error: 'closed' })],
+    ])('closed before the first answer (%s)', async (_name, response) => {
+      const answer = deferred<Response>();
+      const c = await inTest({ 'POST /v1/session/withdraw': () => answer.promise });
+      const { onClose, send: ask } = await openDialog(c);
+      const asked = ask();
+      await act(async () => onClose());
+      expect(c.textContent).not.toContain(NOTE);
+      await act(async () => {
+        answer.resolve(response());
+        await asked;
+      });
+      expect(c.textContent).toContain(NOTE);
+      // Still in the test: the dialog again.
+      dialog = null;
+      await click(await waitForButton(c, CHECK));
+      await waitFor(() => dialog, 'the dialog');
+      expect(c.textContent).not.toContain(NOTE);
+    });
+
+    it('is not spoken of once it is confirmed, nor when the dialog itself said why nothing was sent', async () => {
+      let answer = json(409, { error: 'conflict' });
+      const c = await inTest({ 'POST /v1/session/withdraw': () => answer });
+      const { onClose } = await openDialog(c);
+      expect(await send()).toEqual({ kind: 'running' });
+      await act(async () => onClose());
+      expect(c.textContent).not.toContain(NOTE);
+      await act(async () => panel?.onClose());
+      await openDialog(c);
+      answer = json(503, { error: 'unavailable' });
+      await send();
+      answer = json(200, DONE);
+      await send();
+      await at(c, WITHDRAWN);
+      expect(c.textContent).not.toContain(NOTE);
+    });
+
+    it('is over once the status page knows better', async () => {
+      const c = await inTest(away, LINK_TOKEN);
+      await openDialog(c);
+      await send();
+      await act(async () => test?.onReceipt(RECEIPT, 0));
+      await click(await waitForButton(c, CHECK));
+      await at(c, 'the status page');
+      await act(async () => page?.onFacts());
+      await act(async () => page?.onBack?.());
+      await at(c, statusCopy['receipt.title'].en);
+      expect(c.textContent).not.toContain(NOTE);
+    });
+  });
+
   it('of a test on hold, through the status page: what this device kept of the session goes too', async () => {
-    const c = await lobby('start', COPY.rules.title, {
+    const c = await lobby('start', lobbyCopy['rules.title'].en, {
       'POST /v1/session/start': () =>
         json(200, { state: 'suspended_awaiting_reschedule', sessionId: SESSION_ID, tail: null }),
       'POST /v1/portal/withdraw': () => json(200, DONE),
@@ -337,8 +432,8 @@ describe('a withdrawal (B-27)', () => {
     device.stores.set(SESSION_ID, new Map([['s', []]]));
     device.stores.set('another candidate’s', new Map([['s', []]]));
     await click(c.querySelector<HTMLInputElement>('input[type="checkbox"]') as HTMLElement);
-    await click(await waitForButton(c, COPY.rules.start));
-    await at(c, COPY.suspended.title);
+    await click(await waitForButton(c, lobbyCopy['start.button'].en));
+    await at(c, statusCopy['hold.title'].en);
     const { withdraw } = await help(c);
     if (withdraw?.from !== 'here') throw new Error('not offered');
     await act(async () => withdraw.open());
@@ -378,22 +473,22 @@ describe('a withdrawal (B-27)', () => {
       location.hash = 'C'.repeat(43);
       window.dispatchEvent(new Event('hashchange'));
     });
-    await at(c, COPY.otp.title);
+    await at(c, lobbyCopy['otp.title'].en);
     held.resolve(json(200, DONE));
     await act(async () => void (await sending));
     await settle();
-    expect(h1Text(c)).toBe(COPY.otp.title);
+    expect(h1Text(c)).toBe(lobbyCopy['otp.title'].en);
     expect(device.stores.size).toBe(0);
   });
 
   it('the dialog and the panel belong to one visit of a screen: a second visit starts without them', async () => {
-    const c = await lobby('start', COPY.rules.title, {
+    const c = await lobby('start', lobbyCopy['rules.title'].en, {
       'POST /v1/session/start': () =>
         json(200, { state: 'submitted', sessionId: SESSION_ID, receipt: RECEIPT }),
     });
     await click(c.querySelector<HTMLInputElement>('input[type="checkbox"]') as HTMLElement);
-    await click(await waitForButton(c, COPY.rules.start));
-    await at(c, COPY.submitted.title);
+    await click(await waitForButton(c, lobbyCopy['start.button'].en));
+    await at(c, statusCopy['receipt.title'].en);
     await help(c);
     const visit = async () => {
       await click(await waitForButton(c, statusCopy['status.entry'].en));
@@ -404,19 +499,19 @@ describe('a withdrawal (B-27)', () => {
     await act(async () => page?.onWithdraw());
     await waitFor(() => c.querySelector('[role="dialog"]'), 'the dialog');
     await act(async () => page?.onBack?.());
-    await at(c, COPY.submitted.title);
+    await at(c, statusCopy['receipt.title'].en);
     expect(buttonByText(c, 'close the panel')).toBeUndefined();
     await visit();
     expect(c.querySelector('[role="dialog"]')).toBeNull();
   });
 
   it('from the lobby while the test runs on another page withdraws nothing', async () => {
-    const c = await lobby('start', COPY.rules.title, {
+    const c = await lobby('start', lobbyCopy['rules.title'].en, {
       'POST /v1/lobby/withdraw': () => json(409, { error: 'conflict' }),
     });
     await openDialog(c);
     expect(await send()).toEqual({ kind: 'running' });
-    expect(h1Text(c)).toBe(COPY.rules.title);
+    expect(h1Text(c)).toBe(lobbyCopy['rules.title'].en);
   });
 
   it('with a login that is over leads to the status page and its code', async () => {
@@ -453,7 +548,7 @@ describe('a withdrawal (B-27)', () => {
   });
 
   it.each([
-    ['start', '/v1/session/start', COPY.rules.title],
+    ['start', '/v1/session/start', lobbyCopy['rules.title'].en],
     ['photo', '/v1/lobby/extra-time/start-now', lobbyCopy['extra.title'].en],
   ])(
     'a refusal that comes after the candidate left the step (%s) does not take the status page away',
@@ -504,7 +599,7 @@ describe('a withdrawal (B-27)', () => {
       location.hash = LINK_TOKEN;
       window.dispatchEvent(new Event('hashchange'));
     });
-    await at(c, COPY.otp.title);
+    await at(c, lobbyCopy['otp.title'].en);
   });
 
   it('counts as done also when the code that clears the recordings cannot be loaded', async () => {
@@ -516,14 +611,14 @@ describe('a withdrawal (B-27)', () => {
   });
 
   it('after the test goes through the status page, whose login brings the way to send it', async () => {
-    const c = await lobby('start', COPY.rules.title, {
+    const c = await lobby('start', lobbyCopy['rules.title'].en, {
       'POST /v1/session/start': () =>
         json(200, { state: 'submitted', sessionId: SESSION_ID, receipt: RECEIPT }),
       'POST /v1/portal/withdraw': () => json(200, { state: 'withdrawn', pending: false }),
     });
     await click(c.querySelector<HTMLInputElement>('input[type="checkbox"]') as HTMLElement);
-    await click(await waitForButton(c, COPY.rules.start));
-    await at(c, COPY.submitted.title);
+    await click(await waitForButton(c, lobbyCopy['start.button'].en));
+    await at(c, statusCopy['receipt.title'].en);
     const { withdraw } = await help(c);
     if (withdraw?.from !== 'here') throw new Error('not offered');
     await act(async () => withdraw.open());
@@ -555,7 +650,7 @@ describe('a withdrawal (B-27)', () => {
       },
       { ...BOOT, linkToken: null },
     );
-    await at(c, COPY.submitted.title);
+    await at(c, statusCopy['receipt.title'].en);
     expect((await help(c)).withdraw).toEqual({ from: 'link' });
   });
 });
