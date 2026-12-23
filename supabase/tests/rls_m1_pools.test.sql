@@ -469,7 +469,7 @@ begin
   return v_r;
 end
 $f$;
-select plan(44);
+select plan(45);
 select pg_temp.bank('a1', pg_temp.id('A'), pg_temp.id('A1'), 'mcq', 'verbal', 0.50, 'approved');
 select pg_temp.bank('a2', pg_temp.id('A'), pg_temp.id('A1'), 'mcq', 'verbal', 0.50, 'approved');
 select pg_temp.bank('aw', pg_temp.id('A'), pg_temp.id('A1'), 'written', 'written_communication', 0.50, 'approved');
@@ -556,6 +556,7 @@ select is((select count(*)::int from public.pool_items where item_version_id = p
 -- ===== pools: U (archive, R5-26) =====
 select pg_temp.u('recruiter');
 select is(pg_temp.try($$update public.pools set name = 'Verbal pool renamed' where id = 'd1000000-0000-4000-8000-000000000001'$$), 'OK 1', 'pools U: recruiter renames a pool');
+select is(pg_temp.try($$update public.pools set skill_key = null where id = 'd1000000-0000-4000-8000-000000000001'$$), 'OK 1', 'pools U: and takes its skill off');
 select matches(pg_temp.try($$update public.pools set format = 'written' where id = 'd1000000-0000-4000-8000-000000000001'$$), '^42501 permission denied', 'pools U: format is outside the update grant');
 select is(pg_temp.try($$update public.pools set status = 'archived' where id = 'd1000000-0000-4000-8000-000000000001'$$), 'OK 1', 'pools U: recruiter archives a pool');
 select pg_temp.op();

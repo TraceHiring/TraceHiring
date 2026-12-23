@@ -1,6 +1,6 @@
 # M3b: what no test runs in the critical modules (M3A-REV-10, gate G12)
 
-**State: 2026-12-24.** The TypeScript part was measured at `fd0550fa`, and the line numbers of A to D are of that commit; the two open places of part E have their tests since. In the database the **policies, the guards and functions and the triggers are done**; the **grants are open** (277 of 942). See "Not measured yet".
+**State: 2026-12-24.** The TypeScript part was measured at `fd0550fa`, and the line numbers of A to D are of that commit; the two open places of part E have their tests since. **The database part is done**: policies, guards and functions, triggers, grants. What is not measured stands at the end.
 
 There is no threshold (ADR-043). Coverage shows that code ran, not that a test would notice a mistake: most new tests were therefore also run with their rule undone, and had to fail. Where one did not fail, it was made sharper, or the place is named below as equivalent.
 
@@ -101,7 +101,7 @@ Not every new test was mutated: in the edge and api files one rule per behaviour
 E, the two open places of the first version, is closed; see the tests above.
 
 ## Database
-Measured on the scratch server `m3b_jobs` alone. The policies were changed one by one on the 49 migrations up to `20261223110000`; `20261223120000` changes no policy. All 85 `rls_*` files then ran once on all 50 migrations: 6,465 assertions, none failed. The two catalog files (`catalog_meta`, `catalog_probe`) were not run. The numbers of the real stack are the lead's run.
+Measured on the scratch server `m3b_jobs` alone. The policies were changed one by one on the 49 migrations up to `20261223110000`; `20261223120000` changes no policy. All 85 `rls_*` files then ran once on all 50 migrations: 6,468 assertions, none failed. The two catalog files (`catalog_meta`, `catalog_probe`) were not run. The numbers of the real stack are the lead's run.
 
 ### Policies: 256, each changed in 2 or 4 ways
 A `using` or `with check` was opened to `true` (a denied case must fail) and closed to `false` (an allowed case must fail); an UPDATE policy has both, so four changes. The change was made inside the test file's own transaction, right after its `begin`, so its rollback took it back. Only the files that name the table ran, until one noticed. An assertion that only compares the text of a policy does not count.
@@ -158,12 +158,30 @@ Two are not noticed: `audit_log_no_truncate` on the parent table (a truncate of 
 
 **Events and conditions: 189 changes.** A trigger with several events lost one of them, or its WHEN. The files that were there noticed 169, the new cases 15: that seven more tables keep their rows, that an org starts with an owner and with policy version 1, that a rubric names its author, that a draft has no digest, that teams and workspaces are added by the right role, and that a ruleset without settings changes no section. 5 cannot matter: the function returns the row as it is (`integrity_cards_fill` on UPDATE and DELETE, `org_integrity_locks_guard` and `pool_items_guard` on DELETE), and without its WHEN `memberships_isolation_guard` only asks more often.
 
+### Grants: 942 rights, each revoked once
+A table right, one column of a column right, or EXECUTE of one function, each for one role, was revoked inside the transaction of the files that name the table or the function; an allowed case must then fail.
+
+| 942 rights | |
+| --- | --- |
+| An assertion that uses the right fails | 735 |
+| A file stops with "permission denied" where it uses the right | 124 |
+| Only an assertion that asks the server for the list of rights fails (`has_column_privilege` and the like) | 67 |
+| Nothing failed | 16 |
+
+A right too many shows in those lists only for the tables that have one; whether each table has one was not counted.
+
+Four rights that the product uses had no case that uses them, and have one now, which fails without the right: `drives.self_reschedule_allowed` and `drives.lab_mode` on INSERT, `pools.skill_key` on UPDATE, and `message_template` for the messaging worker (the last was in a list).
+
+**14 rights that no case uses and that I found no use for in `services/api`, `workers` or the apps.** For the lead: revoke them, or keep them for a later milestone. None opens another org's rows, because the policies and guards hold for them too.
+- `authenticated`, INSERT: `drives.bandwidth_budget_kbps`, `slots.status`, `item_variants.id`.
+- `authenticated`, UPDATE: `drives.bandwidth_budget_kbps`, `drives.expected_candidates`, `drives.lab_mode`, `drives.opens_at`, `slots.starts_at`, `slots.start_window_minutes`, `slots.lobby_opens_minutes`, `items.skill_key`, `role_templates.preset_key`.
+- `trace_api`, SELECT: `test_versions.package_version`. `trace_worker`, INSERT: `consents.id`.
+
 ## Not measured yet
-1. **Grants: 277 of 942 done.** Rights (a table right, a column of a column right, EXECUTE of a function, each for one role) are revoked one by one; an allowed case must then fail. For 178 an assertion fails, for 91 a file stops with "permission denied". 8 are used by no case yet: EXECUTE of `message_template` for the messaging worker (its job calls it), INSERT of `consents.id` for `trace_worker`, and on `drives` for `authenticated` INSERT of `bandwidth_budget_kbps`, `lab_mode`, `self_reschedule_allowed` and UPDATE of `bandwidth_budget_kbps`, `expected_candidates`, `lab_mode`. The cases for these are not written.
-2. **The TypeScript part on the merged code.** `m3b/integration` changed some of the measured files after `fd0550fa` (among them `session-core.ts`, `session-intake.ts`, `lobby-core.ts`, `otp-core.ts`, `steps.ts`, `service.ts`). `pnpm coverage` was not run again.
-3. **CHECKs, foreign keys and unique indexes.** None was dropped to see whether a case fails.
-4. **Single conditions inside a policy**, but for the three tables above; and single conditions inside a guard.
-5. **The real stack.** `pnpm test:rls` with these files, and `scripts/test-concurrency-local.mjs`, are the lead's run.
+1. **The TypeScript part on the merged code.** `m3b/integration` changed some of the measured files after `fd0550fa` (among them `session-core.ts`, `session-intake.ts`, `lobby-core.ts`, `otp-core.ts`, `steps.ts`, `service.ts`). `pnpm coverage` was not run again.
+2. **CHECKs, foreign keys and unique indexes.** None was dropped to see whether a case fails.
+3. **Single conditions inside a policy**, but for the three tables above; and single conditions inside a guard.
+4. **The real stack.** `pnpm test:rls` with these files, and `scripts/test-concurrency-local.mjs`, are the lead's run.
 
 ## How to repeat
 On any computer with the repo, Node 22, pnpm and Docker. Never use a `supabase_*` container for this. One test process at a time.
