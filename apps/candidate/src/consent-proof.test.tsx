@@ -1,0 +1,133 @@
+// @vitest-environment happy-dom
+// AT-M3b-03: the proof that opens the microphone in the test comes from the answer that opened the running session (B-22), also
+// after a reload, where no consent or lobby answer is left. It ends with a withdrawal and with the next candidate. The test
+// screen is a stand-in that shows what it was given; the camera's proofs are in link.test.tsx and candidate-guards.test.ts.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from './App';
+import type { Boot } from './boot';
+import { COPY } from './copy';
+import {
+  click,
+  h1Text,
+  mockFetch,
+  mount,
+  typeInto,
+  waitFor,
+  waitForButton,
+  type Mounted,
+} from './dom.test-helpers';
+import {
+  json,
+  LINK_TOKEN,
+  LOBBY_TOKEN,
+  lobbyContext,
+  RECEIPT,
+  SESSION_TOKEN,
+  suspendedViewV2At,
+  viewV3At,
+} from './fixtures.test-helpers';
+import { dropConsent, isProof, type ConsentProof } from './media/consent';
+import { fakeDeps } from './session-fakes.test-helpers';
+import { saveSession } from './session-store';
+import type { TestProps } from './test/Test';
+
+let shown: TestProps[] = [];
+vi.mock('./test/Test', () => ({
+  default: (props: TestProps) => {
+    shown.push(props);
+    return <h1>the test</h1>;
+  },
+}));
+
+const ORIGIN = 'https://edge.example.test';
+let app: Mounted | undefined;
+const proofNow = (): ConsentProof => {
+  const proof = shown.at(-1)?.consent ?? null;
+  if (proof === null) throw new Error('the test has no proof');
+  return proof;
+};
+const reload = async (view: object, boot: Partial<Boot> = {}) => {
+  saveSession({ sessionToken: SESSION_TOKEN, streamId: 'x', view: viewV3At(Date.now()) });
+  mockFetch({
+    'POST /v1/session/attach': () => json(200, { view }),
+    'POST /v1/invite/resolve': () => json(200, { state: 'started' }),
+    'POST /v1/otp/request': () =>
+      json(200, { resendAfterSeconds: 30, expiresInSeconds: 600, channel: 'email' }),
+    'POST /v1/otp/verify': () =>
+      json(200, {
+        lobbyToken: LOBBY_TOKEN,
+        expiresAt: new Date(Date.now() + 1_800_000).toISOString(),
+        next: 'start',
+        lobby: lobbyContext({ accommodationsDeclared: true, flags: null }),
+      }),
+    'POST /v1/session/start': () =>
+      json(200, {
+        sessionToken: SESSION_TOKEN,
+        expiresAt: new Date(Date.now() + 1_800_000).toISOString(),
+        view,
+      }),
+  });
+  app = await mount(
+    <App
+      boot={{ linkToken: null, badLink: false, stored: null, origin: ORIGIN, ...boot }}
+      deps={fakeDeps()}
+    />,
+  );
+  return app.container;
+};
+const inTest = (c: HTMLElement) => waitFor(() => h1Text(c) === 'the test', 'the test');
+
+beforeEach(() => {
+  shown = [];
+  sessionStorage.clear();
+  vi.spyOn(console, 'log').mockImplementation(() => undefined);
+});
+afterEach(async () => {
+  await app?.unmount();
+  app = undefined;
+  dropConsent();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('the proof of a running session', () => {
+  it('comes from its own answer after a reload', async () => {
+    await inTest(await reload(viewV3At(Date.now())));
+    expect(isProof(proofNow())).toBe(true);
+  });
+
+  it('comes from the start as well, for a candidate who logs in again', async () => {
+    const c = await reload(viewV3At(Date.now()), { linkToken: LINK_TOKEN }); // another link's session: forgotten
+    await click(await waitForButton(c, COPY.otp.send));
+    const code = await waitFor(
+      () => c.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]'),
+      'code',
+    );
+    await typeInto(code, '123456');
+    await click(await waitForButton(c, COPY.otp.verify));
+    await click(
+      await waitFor(() => c.querySelector<HTMLInputElement>('input[type="checkbox"]'), 'box'),
+    );
+    await click(await waitForButton(c, COPY.rules.start));
+    await inTest(c);
+    expect(isProof(proofNow())).toBe(true);
+  });
+
+  it('is never made from a finished or a suspended session', async () => {
+    const over = await reload(viewV3At(Date.now(), { receipt: RECEIPT }));
+    await waitFor(() => h1Text(over) === COPY.submitted.title, 'the receipt');
+    await app?.unmount();
+    const held = await reload(suspendedViewV2At(Date.now()));
+    await waitFor(() => h1Text(held) === COPY.suspended.title, 'on hold');
+    expect(shown).toEqual([]);
+  });
+
+  it('is worthless once the candidate has withdrawn', async () => {
+    const c = await reload(viewV3At(Date.now()));
+    await inTest(c);
+    const proof = proofNow();
+    shown.at(-1)?.onEnd('withdrawn');
+    await waitFor(() => h1Text(c) !== 'the test', 'the withdrawn screen');
+    expect(isProof(proof)).toBe(false);
+  });
+});

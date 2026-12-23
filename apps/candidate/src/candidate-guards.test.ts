@@ -160,11 +160,15 @@ describe('candidate sources', () => {
     expect(where(CAMERA_ACCESS)).toEqual([MEDIA_GATE]);
   });
 
-  it('(1) make a consent proof only in App.tsx, from the consent answer and the lobby answer (B-22)', () => {
+  it('(1) make a consent proof only in App.tsx, from the consent, the lobby and the session answer (B-22)', () => {
     const makers = /proofFrom(?:Consent|Lobby|Session)\b/;
     expect(where(makers).sort()).toEqual(['./App.tsx', CONSENT]);
     const calls = [...(all['./App.tsx'] ?? '').matchAll(/proofFrom\w+\([^)]*\)/g)].map((m) => m[0]);
-    expect(calls).toEqual(['proofFromLobby(next)', 'proofFromConsent(recorded)']);
+    expect(calls).toEqual([
+      'proofFromSession(view)',
+      'proofFromLobby(next)',
+      'proofFromConsent(recorded)',
+    ]);
     // A cast is the only other way to get the type; the module would refuse the value anyway.
     expect(where(/as\s+(?:unknown\s+as\s+)?ConsentProof/)).toEqual([CONSENT]);
   });

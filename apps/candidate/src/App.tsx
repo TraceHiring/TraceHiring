@@ -68,7 +68,13 @@ import {
   watchSeen,
 } from './session-store';
 import { AgeStep } from './steps/AgeStep';
-import { dropConsent, proofFromConsent, proofFromLobby, type ConsentProof } from './media/consent';
+import {
+  dropConsent,
+  proofFromConsent,
+  proofFromLobby,
+  proofFromSession,
+  type ConsentProof,
+} from './media/consent';
 import { ConsentStep } from './steps/ConsentStep';
 import { BlockedStep, ErrorStep, ResolvingStep, UnavailableStep } from './steps/Message';
 import { OtpStep } from './steps/OtpStep';
@@ -353,6 +359,7 @@ function Flow({
       if (out.kind === 'live') {
         const { view, offsetMs, sentAtMono } = out;
         if (isV3(view)) sendVoice(view.sessionId);
+        setConsent(proofFromSession(view));
         updateSession(sessionToken, view);
         return dispatch({
           type: 'session',
@@ -628,7 +635,8 @@ function Flow({
   }, [onNeedsLink, onDamagedNow, step]);
 
   const body = (() => {
-    if (api === null || buffers === null) return <UnavailableStep why="config" onStatus={null} />;
+    if (api === null || buffers === null || voices === null)
+      return <UnavailableStep why="config" onStatus={null} />;
     switch (step.name) {
       case 'resolving':
         return <ResolvingStep restoring={step.restoring === true} />;
@@ -733,6 +741,8 @@ function Flow({
               sentAtMono={step.sentAtMono}
               refused={step.refused}
               recover={deps.recover}
+              consent={consent}
+              voices={voices}
               onSuspended={toSuspended}
               onReceipt={toReceipt}
               onEnd={(why) => sessionEnds(why, step.sessionToken, why === 'network')}

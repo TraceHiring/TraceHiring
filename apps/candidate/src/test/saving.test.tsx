@@ -22,7 +22,12 @@ import {
   writtenSection,
 } from '../fixtures.test-helpers';
 import { createSessionBuffers } from '../session-buffers';
-import { fakeDevice, fakeRecover, type FakeDevice } from '../session-fakes.test-helpers';
+import {
+  fakeDevice,
+  fakeRecover,
+  type FakeDevice,
+  testDefaults,
+} from '../session-fakes.test-helpers';
 import { Test } from './Test';
 
 let app: Mounted | undefined;
@@ -31,6 +36,7 @@ let device: FakeDevice;
 const render = async (edge: FakeSession) => {
   app = await mount(
     <Test
+      {...testDefaults()}
       api={edge.api}
       sessionToken={SESSION_TOKEN}
       view={edge.view()}

@@ -49,7 +49,7 @@ import {
   WRITTEN_ITEM,
 } from '../fixtures.test-helpers';
 import { createSessionBuffers } from '../session-buffers';
-import { fakeDevice, fakeRecover } from '../session-fakes.test-helpers';
+import { fakeDevice, fakeRecover, testDefaults } from '../session-fakes.test-helpers';
 import { Test, type TestEnd } from './Test';
 
 type Fn<K extends keyof CandidateApi> = ReturnType<typeof vi.fn<CandidateApi[K]>>;
@@ -141,6 +141,7 @@ let ends: TestEnd[];
 const render = async (view: SessionView | SessionViewV2, fake: Fake, offsetMs = 0) => {
   app = await mount(
     <Test
+      {...testDefaults()}
       api={fake.api}
       sessionToken={SESSION_TOKEN}
       view={view}

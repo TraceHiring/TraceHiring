@@ -31,8 +31,10 @@ import { retryAfterMs } from '../buffer/retry-after';
 import type { Attached, Recover, StreamTail } from '../buffer/types';
 import { COPY } from '../copy';
 import { log } from '../log';
+import type { ConsentProof } from '../media/consent';
 import type { SessionBuffers } from '../session-buffers';
 import { addLost, clearLost, updateSession } from '../session-store';
+import type { SessionVoices } from '../session-voices';
 import { ErrorSummary, Status, StepHeading, ui } from '../ui';
 import { remainingMs } from './clock';
 import { DEFAULT_MAX_CHARS, ItemPane, type Missing } from './ItemPane';
@@ -64,7 +66,8 @@ const PAUSE_MS = POLICY.pauseAfterSeconds * 1_000;
 
 export type TestEnd = SessionOver | 'network';
 
-interface Props {
+/** What App.tsx gives the test; fixed by the lead (M3b L4, L5). */
+export interface TestProps {
   api: CandidateApi;
   sessionToken: string;
   view: AnyView;
@@ -74,6 +77,10 @@ interface Props {
   /** performance.now() when this view's start or attach was sent: the first contact of its stream (W2-11). */
   sentAtMono: number;
   recover: Recover;
+  /** Opens the microphone for a spoken answer (M3b B-22): made from the answer that opened this session. */
+  consent: ConsentProof | null;
+  /** This session's recordings (M3b B-21); App.tsx has opened them if the session can have any. */
+  voices: SessionVoices;
   /** Answer edits this device held on the way in that are not in `view` (W2-15). */
   refused?: number;
   /** `refused`, at both ends: answer edits of this device the edge did not take, as far as not told before (W2-16). */
@@ -174,7 +181,7 @@ export function Test({
   onReceipt,
   onSuspended,
   onEnd,
-}: Props) {
+}: TestProps) {
   const [view, setView] = useState(initialView);
   const [current, setCurrent] = useState<number>(() => startPosition(initialView));
   const [texts, setTexts] = useState(() => textsOf(initialView));

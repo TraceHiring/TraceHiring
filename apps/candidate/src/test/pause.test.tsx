@@ -23,7 +23,12 @@ import {
   writtenSection,
 } from '../fixtures.test-helpers';
 import { createSessionBuffers } from '../session-buffers';
-import { fakeDevice, fakeRecover, type FakeDevice } from '../session-fakes.test-helpers';
+import {
+  fakeDevice,
+  fakeRecover,
+  type FakeDevice,
+  testDefaults,
+} from '../session-fakes.test-helpers';
 import { lostOf, saveSession } from '../session-store';
 import { Test, type TestEnd } from './Test';
 
@@ -57,6 +62,7 @@ const start = async (options: FakeSessionOptions = {}, recover: Recover = fakeRe
   app = await mount(
     <StrictMode>
       <Test
+        {...testDefaults()}
         api={edge.api}
         sessionToken={SESSION_TOKEN}
         view={edge.view()}
