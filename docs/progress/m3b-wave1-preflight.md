@@ -93,6 +93,8 @@ Lead commit, then merge **D3, D2, D1**: the jobs accept the new messages and lin
 | W1-14 | `no_audio` (B-17 a) is about the first piece, not about the state: it is also found after the manifest, while that piece is missing and the session is in progress |
 | W1-15 | "One open attempt" (B-19) is per page: a recording whose page was replaced by a new attach no longer blocks the next one. Each keeps its own bounds, and after the end only the latest may still be sent |
 | W1-16 | In a timed section a recording is capped by the section's deadline, as every other answer is: `A = min(max_answer_seconds, (the earlier of section and test deadline + 60 s) - startedAt)` |
+| W1-17 | A voice answer follows the rules of every other answer: its manifest is taken only while its question may be answered, a carried one at its stamp. An attempt without a manifest closes when the next question is served or its section closes; pieces of an acknowledged manifest may still arrive (B-20) |
+| W1-18 | A lobby withdrawal is written down before anything else: the InviteOtpDO stores the request first, then the tombstone is set, then api is asked, and the alarm repeats whichever step is missing. A session that turns out to be in progress takes the request back (409 `conflict`) |
 | W1-6 | The recruiter's list of extra-time requests is the page `/accommodations`; the reminder of stream D3 links to it and stream D5 builds it |
 | W1-7 | Until D2 merges, the api refuses a voice item, a voice import row and a `language` (400 or `bad_format`), so none is dropped without a word |
 | W1-5 | `uses.voice` is `has_voice_section` of `cand_lobby()`; `uses.microphone` is that or `mic_speech_presence` on. The gateway reads them when it mints the lobby token |
