@@ -7,7 +7,7 @@ import type {
   SupportContact,
   WithdrawRes,
 } from '@trace/shared/contracts/candidate';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { ApiFailure, ApiResult, TraceApi } from '../api';
 import { helpCopy } from '../help/copy';
 import { commonCopy } from '../i18n/common';
@@ -36,8 +36,8 @@ export interface StatusPageProps {
   /** Under 18 (rule 9): the blocked screen, no status. */
   onBlocked(): void;
   /**
-   * After the login, and with null when nothing can be withdrawn here (it was before, or the login is over): how the app's dialog
-   * sends the request. The portal token stays inside this function.
+   * After the login, and with null when nothing can be withdrawn here (it was before, the login is over, or the page goes): how the
+   * app's dialog sends the request. The portal token stays inside this function.
    */
   onWithdrawal(send: (() => Promise<ApiResult<WithdrawRes>>) | null): void;
   /** Opens the app's withdrawal dialog; `withdraw` asks for it as soon as the login allows it. */
@@ -77,12 +77,14 @@ export default function StatusPage(props: StatusPageProps) {
   const [tries, setTries] = useState(0);
   const [busy, run] = useBusy();
   const [problem, setProblem] = useState<CodeProblem | 'didNotWork' | 'loginOver' | null>(null);
-  /** An answer that comes after the page was left is for nobody. */
+  /** An answer that comes after the page was left is for nobody, and the portal token goes with the page (M2 R5-19). */
   const here = useRef(true);
+  const tokenGoes = useEffectEvent(() => props.onWithdrawal(null));
   useEffect(() => {
     here.current = true;
     return () => {
       here.current = false;
+      tokenGoes();
     };
   }, []);
 

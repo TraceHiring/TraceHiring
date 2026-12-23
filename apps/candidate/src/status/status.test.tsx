@@ -305,6 +305,34 @@ describe('when the status does not come', () => {
     expect(onWithdraw).not.toHaveBeenCalled();
     expect(onWithdrawal.mock.calls.flat().filter((s) => s !== null)).toEqual([]);
   });
+
+  it('so does a late answer to the request or the check of a code', async () => {
+    const minor = no('not_eligible', 403);
+    const leave = async () => {
+      await screen?.unmount();
+      screen = undefined;
+    };
+    const sending = deferred<Awaited<ReturnType<Api['otpRequest']>>>();
+    otpRequest.mockReturnValueOnce(sending.promise);
+    await send(await open());
+    await leave();
+    sending.resolve(minor);
+    await settle();
+    for (const answer of [
+      minor,
+      { ok: true, value: { portalToken: PORTAL_TOKEN, expiresAt: '2026-10-19T11:00:00.000Z' } },
+    ] as const) {
+      const checking = deferred<Awaited<ReturnType<Api['otpVerify']>>>();
+      otpVerify.mockReturnValueOnce(checking.promise);
+      await logIn();
+      await leave();
+      checking.resolve(answer);
+      await settle();
+    }
+    expect(otpVerify).toHaveBeenCalledTimes(2);
+    expect(onBlocked).not.toHaveBeenCalled();
+    expect(portalStatus).not.toHaveBeenCalled(); // nobody is there to read it
+  });
 });
 
 describe('the facts', () => {
@@ -417,6 +445,28 @@ describe('the withdrawal', () => {
     expect(portalWithdraw).not.toHaveBeenCalled();
     await sender()?.();
     expect(portalWithdraw.mock.calls).toEqual([[PORTAL_TOKEN]]);
+  });
+
+  // D6-SEC-3: the way to send holds the portal token, which is for this page only (M2 R5-19).
+  it('the way to send it goes with the page, and not before', async () => {
+    await logIn();
+    await screen?.speak('hi');
+    expect(sender()).toBeTypeOf('function');
+    await screen?.unmount();
+    screen = undefined;
+    expect(sender()).toBeNull();
+  });
+
+  it('is not offered a second time where only the progress says that it was made', async () => {
+    portalStatus.mockResolvedValue({
+      ok: true,
+      value: statusRes({ progress: 'withdrawn', withdrawal: null }),
+    });
+    const c = await logIn({ withdraw: true });
+    expect(c.textContent).toContain(said('status.progress.withdrawn'));
+    expect(withdrawButton(c)).toBeUndefined();
+    expect(sender()).toBeNull();
+    expect(onWithdraw).not.toHaveBeenCalled();
   });
 
   it('a candidate who came to withdraw gets the dialog as soon as it can be sent, once', async () => {
