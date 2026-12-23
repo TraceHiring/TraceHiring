@@ -85,6 +85,9 @@ interface BuiltFile {
   fileName: string;
   type: 'chunk' | 'asset';
   text: string;
+  /** Of a chunk: the app's own files in it (`src/…`), and the chunks that load with it. */
+  modules: string[];
+  imports: string[];
 }
 
 /** A real `vite build` of this app with the repo's config; nothing is written to disk. */
@@ -113,10 +116,15 @@ async function buildApp(version: string | undefined): Promise<BuiltFile[]> {
       ? result.output
       : [];
   return outputs.map((o): BuiltFile => {
-    if (o.type === 'chunk') return { fileName: o.fileName, type: 'chunk', text: o.code };
+    if (o.type === 'chunk') {
+      const modules = o.moduleIds
+        .map((id) => path.relative(appDir, id.split('?')[0] ?? id).replaceAll(path.sep, '/'))
+        .filter((id) => id.startsWith('src/'));
+      return { fileName: o.fileName, type: 'chunk', text: o.code, modules, imports: o.imports };
+    }
     const source: string | Uint8Array = o.source;
     const text = typeof source === 'string' ? source : Buffer.from(source).toString('utf8');
-    return { fileName: o.fileName, type: 'asset', text };
+    return { fileName: o.fileName, type: 'asset', text, modules: [], imports: [] };
   });
 }
 
@@ -159,14 +167,35 @@ const DATA_FONT = /url\(\s*['"]?data:(?:font|application\/(?:font|x-font|vnd\.ms
 /** An absolute URL in emitted CSS: another origin for a font, image or @import. */
 const ABSOLUTE_URL = /https?:\/\//i;
 /**
- * Media capture and reporting names that must not reach the built candidate bundle (rule 8). Camera access
- * (`getUserMedia`, `mediaDevices`) is allowed only in the photo chunk (`PhotoStep-<hash>.js`, the lazy entry that
- * alone imports src/photo/camera.ts, specs/d1-demo-slice.md §4.7); everything else stays banned in every chunk.
+ * Media capture and reporting names that must not reach the built candidate bundle (rule 8). Two chunks may name one thing each
+ * (M3b B-22): the one with src/media/permissions.ts the devices, the one with src/voice/recorder.ts the recorder. Both are
+ * found by the file they hold, never by the chunk's name; everything else stays banned in every chunk.
  */
 const BUNDLE_FORBIDDEN =
   /getUserMedia|getDisplayMedia|mediaDevices|enumerateDevices|MediaRecorder|ImageCapture|sentry|\bcapture\s*=|setAttribute\(\s*['"]capture['"]/i;
-const CAMERA_ACCESS = /getUserMedia|mediaDevices/g;
-const PHOTO_CHUNK = /^assets\/PhotoStep-[\w-]+\.js$/;
+const ALLOWED: { module: string; names: RegExp }[] = [
+  { module: 'src/media/permissions.ts', names: /getUserMedia|mediaDevices/g },
+  { module: 'src/voice/recorder.ts', names: /MediaRecorder/g },
+];
+/** What is wrong with the chunks of a build: each banned name, and each allowed one in a second place. */
+const mediaProblems = (chunks: Pick<BuiltFile, 'fileName' | 'text' | 'modules'>[]): string[] =>
+  chunks.flatMap(({ fileName, text, modules }) => {
+    const rest = ALLOWED.filter(({ module }) => modules.includes(module)).reduce(
+      (left, { names }) => left.replace(names, ''),
+      text,
+    );
+    return [
+      ...(BUNDLE_FORBIDDEN.test(rest) ? [`${fileName}: a banned name`] : []),
+      ...(AUDIO_TRUE.test(text) ? [`${fileName}: audio: true`] : []),
+    ];
+  });
+/** Every chunk that loads together with the one that holds `module`, itself included. */
+const loadedWith = (chunks: BuiltFile[], module: string): BuiltFile[] => {
+  const found = new Set(chunks.filter((c) => c.modules.includes(module)));
+  for (const chunk of found)
+    for (const other of chunks) if (chunk.imports.includes(other.fileName)) found.add(other);
+  return [...found];
+};
 /** A request for the microphone in minified or plain form. */
 const AUDIO_TRUE = /\baudio\s*:\s*(?:true|!0|1\b)/;
 
@@ -205,26 +234,35 @@ describe(`${APP} built output (CSP hygiene, spec §10.3)`, () => {
     }
   });
 
-  it('contains no media capture, Sentry or capture= in any output chunk (rule 8)', () => {
+  it('contains no media capture, Sentry or capture= but the two names in their two chunks (rule 8, B-22)', () => {
     const chunks = files.filter((f) => f.type === 'chunk');
     expect(chunks.length).toBeGreaterThan(0);
-    for (const chunk of chunks) {
-      // The photo chunk may name the camera, and nothing else of the banned list.
-      const text = PHOTO_CHUNK.test(chunk.fileName)
-        ? chunk.text.replace(CAMERA_ACCESS, '')
-        : chunk.text;
-      expect(text, chunk.fileName).not.toMatch(BUNDLE_FORBIDDEN);
-      expect(chunk.text, chunk.fileName).not.toMatch(AUDIO_TRUE);
-    }
+    expect(mediaProblems(chunks)).toEqual([]);
   });
 
-  it('names the camera only in the lazy photo chunk, which index.html does not load', () => {
+  it('has one chunk that opens a device and one that records, and loads neither before a screen needs it', () => {
     const chunks = files.filter((f) => f.type === 'chunk');
-    const withCamera = chunks.filter((c) => /getUserMedia|mediaDevices/.test(c.text));
-    expect(withCamera.map((c) => c.fileName)).toEqual([expect.stringMatching(PHOTO_CHUNK)]);
+    const naming = (pattern: RegExp) => chunks.filter((c) => pattern.test(c.text));
+    const holding = (module: string) => chunks.filter((c) => c.modules.includes(module));
+    const [gate] = holding('src/media/permissions.ts');
+    const [recorder] = holding('src/voice/recorder.ts');
+    expect(naming(/getUserMedia|mediaDevices/)).toEqual([gate]);
+    expect(naming(/MediaRecorder/)).toEqual([recorder]);
+    expect(gate?.text).toMatch(/audio\s*:\s*(?:false|!1)/); // the camera, without sound
     const html = named(/^index\.html$/)[0]?.text ?? '';
-    expect(html).not.toMatch(/PhotoStep-/);
-    expect(withCamera[0]?.text).toMatch(/audio\s*:\s*(?:false|!1)/);
+    const names = (list: BuiltFile[]) => list.map((c) => c.fileName);
+    const early = {
+      'the first load': loadedWith(chunks, 'src/main.tsx'),
+      practice: loadedWith(chunks, 'src/practice/Practice.tsx'),
+    };
+    for (const [where, loaded] of Object.entries(early)) {
+      expect(loaded.length, where).toBeGreaterThan(0);
+      for (const chunk of [gate, recorder])
+        expect(names(loaded), where).not.toContain(chunk?.fileName);
+    }
+    for (const chunk of [gate, recorder]) expect(html).not.toContain(chunk?.fileName);
+    // The device check may use both (B-6), the same two and no other.
+    expect(names(loadedWith(chunks, 'src/device-check/DeviceCheck.tsx'))).toContain(gate?.fileName);
   });
 });
 
@@ -256,6 +294,26 @@ describe('built-output patterns (negative controls)', () => {
     for (const bad of ['@import "https://x.test/a.css"', 'src:url(http://x.test/a.woff2)'])
       expect(ABSOLUTE_URL.test(bad), bad).toBe(true);
     expect(ABSOLUTE_URL.test('src:url(/assets/a.woff2)')).toBe(false);
+  });
+
+  it('mediaProblems flags a second recorder, a second way to a device, and both in one another’s chunk', () => {
+    const record = 'new MediaRecorder(s)';
+    const openDevice = 'navigator.mediaDevices.getUserMedia({video:!0,audio:!1})';
+    const chunk = (text: string, ...modules: string[]) => ({ fileName: 'x.js', text, modules });
+    const gate = 'src/media/permissions.ts';
+    const recorder = 'src/voice/recorder.ts';
+    expect(mediaProblems([chunk(openDevice, gate), chunk(record, recorder)])).toEqual([]);
+    for (const bad of [
+      chunk(record, 'src/test/Test.tsx'),
+      chunk(record, 'src/device-check/recorder.ts'),
+      chunk(record, gate),
+      chunk(openDevice, recorder),
+      chunk(openDevice, 'src/photo/camera.ts'),
+      chunk(`${record};s.getDisplayMedia()`, recorder),
+      chunk('navigator.mediaDevices.enumerateDevices()', gate),
+      chunk('m.getUserMedia({audio:!0})', gate),
+    ])
+      expect(mediaProblems([bad]), `${bad.modules.join()}: ${bad.text}`).toHaveLength(1);
   });
 
   it('BUNDLE_FORBIDDEN flags capture, Sentry and HTML Media Capture', () => {

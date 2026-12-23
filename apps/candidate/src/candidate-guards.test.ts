@@ -121,7 +121,7 @@ const CONSOLE = /\bconsole\b/;
 /** The logger, called or handed on. */
 const LOG_CALL = /\blog\s*(?:\.|\[)|\{[^}]*\blog\b[^}]*\}\s*from/;
 /** Who logs, and only step names, statuses and counts. */
-const LOGGING_FILES = ['./App.tsx', './main.tsx', './buffer/recover.ts', './test/Test.tsx'];
+const LOGGING_FILES = ['./App.tsx', './buffer/recover.ts', './main.tsx', './test/Test.tsx'];
 /** Everything that changes the address or its history. */
 const ADDRESS =
   /\b(?:replaceState|pushState)\b|\blocation\s*(?:\.\s*(?:href|hash|search))?\s*=[^=]|\blocation\s*\.\s*(?:assign|replace)\b/;
@@ -180,8 +180,8 @@ const TEST_IMPORT = /\.test(?:-helpers)?(?:\.[cm]?[jt]sx?)?$/;
 const where = (pattern: RegExp): string[] =>
   sources.filter(([, text]) => pattern.test(text)).map(([file]) => file);
 
-/** Where the server's notice is cut into cards (stream D6 uses one of them). */
-const NOTICE_FILES = ['./steps/ConsentStep.tsx', './lobby/NoticeCards.tsx'];
+/** Where the server's notice is cut into cards. */
+const NOTICE_FILE = './lobby/NoticeCards.tsx';
 
 /** The voice files that the practice test and the device check may use: they record or play, and send and store nothing. */
 const VOICE_WITHOUT_NETWORK = [
@@ -286,15 +286,19 @@ describe('candidate sources', () => {
   });
 
   it('(2) open the microphone only for a recording, and the camera only for the photo and the device check (B-22)', () => {
-    expect(where(/openMicrophone/).filter((f) => f !== RECORDER_MODULE)).toEqual([MEDIA_GATE]);
+    expect(where(/openMicrophone/).sort()).toEqual([MEDIA_GATE, RECORDER_MODULE]);
     expect(where(/\bopenMicrophone\s+as\b/)).toEqual([]); // no other name leads around this
-    const camera = where(/openCamera/).filter((f) => !f.startsWith('./device-check/'));
-    expect(camera.sort()).toEqual([MEDIA_GATE, './photo/PhotoStep.tsx', './photo/camera.ts']);
+    expect(where(/openCamera/).sort()).toEqual([
+      './device-check/DeviceCheck.tsx',
+      MEDIA_GATE,
+      './photo/PhotoStep.tsx',
+      './photo/camera.ts',
+    ]);
   });
 
   it('record only in voice/recorder.ts, and decode or play sound only in voice/onset.ts and voice/playback.ts (B-22)', () => {
-    expect(where(RECORDER).filter((f) => f !== RECORDER_MODULE)).toEqual([]);
-    expect(where(AUDIO_GRAPH).filter((f) => !AUDIO_GRAPH_MODULES.includes(f))).toEqual([]);
+    expect(where(RECORDER)).toEqual([RECORDER_MODULE]);
+    expect(where(AUDIO_GRAPH).sort()).toEqual(AUDIO_GRAPH_MODULES);
   });
 
   it('never capture the screen or use HTML Media Capture (rule 8)', () => {
@@ -311,11 +315,12 @@ describe('candidate sources', () => {
     expect(check).toContain('./ui.tsx');
     expect(practice.filter((f) => sends.test(f) || f === MEDIA_GATE)).toEqual([]);
     expect(check.filter((f) => sends.test(f))).toEqual([]);
-    // Of the voice folder only what is named here: a new file could hold an uploader under any name. The lead adds to it.
+    // Of the voice folder only what is named here: a new file could hold an uploader under any name. The lead changes it.
     const voice = [...new Set([...practice, ...check])].filter((f) => f.startsWith('./voice/'));
-    expect(voice.filter((f) => !VOICE_WITHOUT_NETWORK.includes(f))).toEqual([]);
+    expect(voice.sort()).toEqual(VOICE_WITHOUT_NETWORK);
+    expect(practice).not.toContain(RECORDER_MODULE); // no device before the consent (Q36)
     const sending = where(/\bvoiceChunk\b/);
-    expect(sending).toContain('./api.ts');
+    expect(sending.sort()).toEqual(['./api.ts', './voice/types.ts', './voice/uploader.ts']);
     expect(sending.filter((f) => practice.includes(f) || check.includes(f))).toEqual([]);
     // Nor does either write anything down.
     const stores = /sessionStorage|localStorage|indexedDB|document\s*\.\s*cookie/;
@@ -327,17 +332,16 @@ describe('candidate sources', () => {
   it('send a withdrawal only from App.tsx and the status page, and never where the page’s end is heard', () => {
     // By the bare name, so that taking the call out of the client first makes no difference.
     expect(where(/\b(?:lobby|session)Withdraw\b/).sort()).toEqual(['./App.tsx', './api.ts']);
-    // The status page's props name it already; its use comes with stream D6.
     expect(where(/\bportalWithdraw\b/).sort()).toEqual(['./api.ts', './status/StatusPage.tsx']);
     const leaving = where(/pagehide|beforeunload|['"]unload['"]|visibilitychange|['"]freeze['"]/);
-    expect(leaving).toEqual(expect.arrayContaining(['./leave-guard.ts', './session-store.ts']));
+    expect(leaving.sort()).toEqual(['./leave-guard.ts', './session-store.ts', './test/signals.ts']);
     expect(leaving.filter((f) => /withdraw(?!n)/i.test(texts[f] ?? ''))).toEqual([]);
   });
 
   // A code, a token or an accommodation in a log line or in the address would leave the page's memory (D6-SEC-5; W0-19).
   it('write no line of their own to the console, log from a few files only, and leave the address to boot.ts', () => {
     expect(where(CONSOLE)).toEqual([]);
-    expect(where(LOG_CALL).filter((f) => !LOGGING_FILES.includes(f))).toEqual([]);
+    expect(where(LOG_CALL).sort()).toEqual(LOGGING_FILES);
     expect(where(ADDRESS)).toEqual(['./boot.ts']);
   });
 
@@ -367,7 +371,7 @@ describe('candidate sources', () => {
   it('never write an image or an answer to local storage or the cache API; IndexedDB only in the sealed buffer store', () => {
     expect(where(/localStorage|caches\s*\./)).toEqual([]);
     expect(all[BUFFER_STORE]).toBeDefined();
-    expect(where(/indexedDB|\bIDB[A-Z]/).filter((f) => f !== VOICE_STORE)).toEqual([BUFFER_STORE]);
+    expect(where(/indexedDB|\bIDB[A-Z]/).sort()).toEqual([BUFFER_STORE, VOICE_STORE]);
     for (const store of [BUFFER_STORE, VOICE_STORE])
       expect(all[store] ?? '', store).not.toMatch(/ClientEvent|answer|bufferKey|CryptoKey/i);
     expect(all['./test/media.ts']).toBeDefined();
@@ -379,12 +383,13 @@ describe('candidate sources', () => {
     expect(where(/\.setItem\s*\(/)).toEqual(['./session-store.ts']);
     expect(all['./session-store.ts']).not.toMatch(/portal/i);
     // The OTP step only checks that a lobby answer carries no portal token; it never holds one.
-    // The status page has a login of its own (M3b B-29) and may name its token too (stream D6).
-    expect(
-      where(/portalToken/)
-        .filter((f) => f !== './status/StatusPage.tsx')
-        .sort(),
-    ).toEqual(['./api.ts', './reschedule/RescheduleStep.tsx', './steps/OtpStep.tsx']);
+    // The status page has a login of its own (M3b B-29).
+    expect(where(/portalToken/).sort()).toEqual([
+      './api.ts',
+      './reschedule/RescheduleStep.tsx',
+      './status/StatusPage.tsx',
+      './steps/OtpStep.tsx',
+    ]);
   });
 
   it('M2: name no seat count and no rejection on the schedule screens or in the copy (rules 2, 5; E25)', () => {
@@ -419,12 +424,12 @@ describe('candidate sources', () => {
   it('import @trace/shared only as the logger, the candidate contracts and the policies, and no zod', () => {
     const imported = sources.flatMap(([, text]) => specifiers(text));
     const shared = imported.filter((s) => s === '@trace/shared' || s.startsWith('@trace/shared/'));
-    const splitter = '@trace/shared/notice-v2'; // comes with the cards of the notice (stream D6)
-    expect([...new Set(shared)].filter((s) => s !== splitter).sort()).toEqual([
+    expect([...new Set(shared)].sort()).toEqual([
       '@trace/shared/connectivity-policy',
       '@trace/shared/contracts/candidate',
       '@trace/shared/device-policy',
       '@trace/shared/log',
+      '@trace/shared/notice-v2',
       '@trace/shared/voice-policy',
     ]);
     expect(imported.filter((s) => /^zod(\/|$)/.test(s))).toEqual([]);
@@ -451,9 +456,8 @@ describe('candidate sources', () => {
   });
 
   // B-3: the cards are cut from the server's text by its own splitter. The renderer beside it would let the app write a notice.
-  it('use the splitter of the notice in the consent step only, and never its renderer', () => {
-    const files = where(/@trace\/shared\/notice-v2/);
-    expect(files.filter((f) => !NOTICE_FILES.includes(f))).toEqual([]);
+  it('use the splitter of the notice in its cards only, and never its renderer', () => {
+    expect(where(/@trace\/shared\/notice-v2/)).toEqual([NOTICE_FILE]);
     expect(where(/\brenderNotice\w*/)).toEqual([]);
   });
 
