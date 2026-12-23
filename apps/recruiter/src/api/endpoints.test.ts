@@ -58,6 +58,15 @@ const ORG_URL = `${ORIGIN}/v1/orgs/${ORG}`;
 
 // ---- Valid request bodies --------------------------------------------------------------------------------------
 
+const POLICIES_BODY = {
+  extraTimeAutoMaxPct: 25,
+  fiduciaryName: 'Synthetic Staffing',
+  grievanceContact: 'grievance@example.test',
+  supportEmail: null,
+  supportWhatsapp: null,
+  version: 3,
+};
+
 const MCQ_DRAFT: BankItemDraft = {
   format: 'mcq',
   stem: 'Synthetic question?',
@@ -581,6 +590,33 @@ const CASES: Case[] = [
     method: 'POST',
     path: `/drives/${uid(20)}/revoke-not-started`,
   },
+  // M3b (specs/m3b-candidate-experience.md §3.5, B-31).
+  {
+    name: 'listExtraTimeRequests',
+    run: (api) => m1.listExtraTimeRequests(api, uid(5), { status: 'pending' }),
+    method: 'GET',
+    path: `/workspaces/${uid(5)}/extra-time-requests?status=pending`,
+  },
+  {
+    name: 'grantExtraTime',
+    run: (api) => m1.grantExtraTime(api, uid(70), { approve: false }),
+    method: 'PUT',
+    path: `/extra-time-requests/${uid(70)}/grant`,
+    body: { approve: false },
+  },
+  {
+    name: 'getOrgPolicies',
+    run: (api) => m1.getOrgPolicies(api),
+    method: 'GET',
+    path: '/policies',
+  },
+  {
+    name: 'putOrgPolicies',
+    run: (api) => m1.putOrgPolicies(api, POLICIES_BODY),
+    method: 'PUT',
+    path: '/policies',
+    body: POLICIES_BODY,
+  },
 ];
 
 describe('M1 endpoints: request shapes', () => {
@@ -1002,4 +1038,81 @@ describe('getTest, createTest and updateDraft parse TestDraftView (R5-53 a)', ()
       expect(await run(api)).toEqual({ ok: false, code: 'invalid_response' });
     },
   );
+});
+
+// M3b (specs/m3b-candidate-experience.md §3.5, B-31): extra-time requests and the org's notice and support settings.
+describe('M3b endpoints: extra time and org policies', () => {
+  const request = {
+    id: uid(70),
+    invitationId: uid(71),
+    requestedPct: 50,
+    automaticPct: 25,
+    status: 'pending' as const,
+    requestedAt: NOW,
+    decisionDueAt: NOW,
+    decidedAt: null,
+  };
+  const decided = { ...request, status: 'approved' as const, decidedAt: NOW };
+  const policies = {
+    extraTimeAutoMaxPct: 25,
+    fiduciaryName: 'Synthetic Staffing',
+    grievanceContact: 'grievance@example.test',
+    supportEmail: null,
+    supportWhatsapp: null,
+    version: 3,
+  };
+
+  it('lists a workspace’s requests with its status and cursor, and without them', async () => {
+    const { api, calls } = harness(() => json({ requests: [request], nextCursor: 'abc' }));
+    const first = await m1.listExtraTimeRequests(api, uid(5), { status: 'pending' });
+    expect(first).toEqual({ ok: true, data: { requests: [request], nextCursor: 'abc' } });
+    await m1.listExtraTimeRequests(api, uid(5), { cursor: 'abc' });
+    await m1.listExtraTimeRequests(api, uid(5));
+    const base = `${ORG_URL}/workspaces/${uid(5)}/extra-time-requests`;
+    expect(calls.map((c) => [c.method, c.url])).toEqual([
+      ['GET', `${base}?status=pending`],
+      ['GET', `${base}?cursor=abc`],
+      ['GET', base],
+    ]);
+  });
+
+  it('grants one request and reads the decided row', async () => {
+    const { api, calls } = harness(() => json(decided));
+    expect(await m1.grantExtraTime(api, uid(70), { approve: true })).toEqual({
+      ok: true,
+      data: decided,
+    });
+    expect([calls[0]?.method, calls[0]?.url, calls[0]?.body]).toEqual([
+      'PUT',
+      `${ORG_URL}/extra-time-requests/${uid(70)}/grant`,
+      JSON.stringify({ approve: true }),
+    ]);
+  });
+
+  it('reads and writes the org policies', async () => {
+    const { api, calls } = harness(() => json(policies));
+    expect(await m1.getOrgPolicies(api)).toEqual({ ok: true, data: policies });
+    expect(await m1.putOrgPolicies(api, policies)).toEqual({ ok: true, data: policies });
+    expect(calls.map((c) => [c.method, c.url])).toEqual([
+      ['GET', `${ORG_URL}/policies`],
+      ['PUT', `${ORG_URL}/policies`],
+    ]);
+    expect(calls[1]?.body).toBe(JSON.stringify(policies));
+  });
+
+  it('sends nothing that breaks a contract, and refuses an answer that does', async () => {
+    const { api, calls } = harness(() => json(request));
+    const bad = { ...policies, grievanceContact: 'not an address' };
+    expect(await m1.putOrgPolicies(api, bad)).toEqual({ ok: false, code: 'bad_request' });
+    expect(await m1.grantExtraTime(api, uid(70), {} as never)).toEqual({
+      ok: false,
+      code: 'bad_request',
+    });
+    expect(calls).toHaveLength(0);
+    // A grant answers a decided row, never a pending one.
+    expect(await m1.grantExtraTime(api, uid(70), { approve: false })).toEqual({
+      ok: false,
+      code: 'invalid_response',
+    });
+  });
 });

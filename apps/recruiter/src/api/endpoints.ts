@@ -1,6 +1,7 @@
 // Typed calls for the D1 org endpoints (specs/d1-demo-slice.md §6.2), below them the M1 authoring endpoints
 // (specs/m1-test-authoring.md §6.11), and last the M2 drive endpoints (specs/m2-scheduling-invites.md §6.1, §6.2).
-// Each one names its request and response contract from @trace/shared/contracts/d1, /m1 or /m2. The demo outbox call lives in outbox/ so that a production build,
+// Each one names its request and response contract from @trace/shared/contracts/d1, /m1, /m2 or /m3b (extra time and
+// the org policies, at the end). The demo outbox call lives in outbox/ so that a production build,
 // which drops that module, holds no trace of its path (AT-D18).
 import {
   AssignmentListResponse,
@@ -79,6 +80,14 @@ import {
   SlotsCreateRequest,
   SlotsCreateResponse,
 } from '@trace/shared/contracts/m2';
+import {
+  ExtraTimeGrantReq,
+  ExtraTimeGrantRes,
+  ExtraTimeRequestListRes,
+  ExtraTimeStatus,
+  OrgPoliciesRes,
+  OrgPoliciesUpdateReq,
+} from '@trace/shared/contracts/m3b';
 import type { ApiClient, ApiResult, CallOptions, ImportImageType } from './client';
 
 const id = (value: string): string => encodeURIComponent(value);
@@ -758,3 +767,61 @@ export const revokeNotStarted = (
     path: `${drivePath(driveId)}/revoke-not-started`,
     schema: RevokeNotStartedResponse,
   });
+
+// ---- M3b (specs/m3b-candidate-experience.md §3.5, B-31) ------------------------------------------------------------
+
+export interface ExtraTimeQuery {
+  status?: ExtraTimeStatus;
+  cursor?: string;
+}
+/** The api's strict query: a known status, a cursor of at most 200 characters, nothing else. */
+const extraTimeQuery: Validator = {
+  safeParse: (data) => {
+    const { status, cursor, ...other } = data as Record<string, unknown>;
+    return {
+      success:
+        Object.keys(other).length === 0 &&
+        (status === undefined || ExtraTimeStatus.safeParse(status).success) &&
+        (cursor === undefined || (typeof cursor === 'string' && cursor.length <= 200)),
+    };
+  },
+};
+
+/** One workspace's extra-time requests, oldest first, so the request due soonest comes first. */
+export const listExtraTimeRequests = (
+  api: ApiClient,
+  workspaceId: string,
+  query?: ExtraTimeQuery,
+): Promise<ApiResult<ExtraTimeRequestListRes>> =>
+  list(
+    api,
+    `/workspaces/${id(workspaceId)}/extra-time-requests`,
+    extraTimeQuery,
+    query as Query | undefined,
+    ExtraTimeRequestListRes,
+  );
+
+/** A member's decision on one pending request; 409 when it was already decided or has ended. */
+export const grantExtraTime = (
+  api: ApiClient,
+  requestId: string,
+  body: ExtraTimeGrantReq,
+): Promise<ApiResult<ExtraTimeGrantRes>> =>
+  send(
+    api,
+    'PUT',
+    `/extra-time-requests/${id(requestId)}/grant`,
+    ExtraTimeGrantReq,
+    body,
+    ExtraTimeGrantRes,
+  );
+
+export const getOrgPolicies = (api: ApiClient): Promise<ApiResult<OrgPoliciesRes>> =>
+  api.call({ method: 'GET', path: '/policies', schema: OrgPoliciesRes });
+
+/** Sends `version` back as it was read: 409 when somebody else has changed the settings since. */
+export const putOrgPolicies = (
+  api: ApiClient,
+  body: OrgPoliciesUpdateReq,
+): Promise<ApiResult<OrgPoliciesRes>> =>
+  send(api, 'PUT', '/policies', OrgPoliciesUpdateReq, body, OrgPoliciesRes);
