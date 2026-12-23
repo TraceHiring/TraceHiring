@@ -135,6 +135,6 @@ F-M3a-1 to 6 are rows in `docs/progress/FOUNDER-QUEUE.md`; F-M3a-7 is recorded i
 
 - Verdict: PASS WITH CONDITIONS on `373059b` (`docs/reviews/M3a.md`, last section). After it only documents changed.
 - Evidence: full serial `pnpm verify` exit 0 and Linux 51127451454, both on `373059b` (§1). The pull request's own checks run on its head.
-- Merge: PR TraceHiring/TraceHiring#20 with a merge commit, only with the founder's go-ahead in chat; then tag `m3a-reviewed` on the merge commit.
+- Merged on 2026-12-23: PR TraceHiring/TraceHiring#20 as `0c1c157`, tag `m3a-reviewed`, founder in chat: "Merge when green". The head was `5b35cec`: documents and two package updates for new advisories (hono 4.13.26, es-toolkit 1.53.2) after the verdict, which the reviewer carried over; full verify exit 0 and Linux 51243257354, 51243247559 (`e2e-local`) green on it.
 - Staging: the push to `main` applies the three M3a migrations, then stops red at "Check the Hyperdrive bindings" (F-M3a-4). No Worker or page is deployed.
 - Linear: not changed from here; ABH-14, ABH-21 and ABH-30 are the issues of this milestone.
