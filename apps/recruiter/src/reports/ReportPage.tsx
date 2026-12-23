@@ -170,7 +170,8 @@ export function ReportPage({ controller }: { controller: ReportController }) {
     <div className={styles.page}>
       <ReportHeader poller={controller.meta} />
       {!withdrawn && <p className={styles.info}>{INFO_LINE}</p>}
-      {state.kind !== 'terminal' && !withdrawn && (
+      {/* Nothing before the header has answered: a withdrawn candidate's result must not show for a moment. */}
+      {state.kind !== 'loading' && state.kind !== 'terminal' && !withdrawn && (
         <>
           <div className={styles.cards}>
             <QualityCardPanel poller={controller.quality} />

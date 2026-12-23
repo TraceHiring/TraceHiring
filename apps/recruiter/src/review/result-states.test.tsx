@@ -183,6 +183,16 @@ describe('the report', () => {
     },
   );
 
+  it('draws no result before the header has said whether the candidate withdrew', async () => {
+    const page = await open({
+      meta: () => new Promise<Response>(() => undefined),
+      quality: () => json(QUALITY_READY),
+      integrity: () => json(INTEGRITY_READY),
+    });
+    expect(page.container.querySelectorAll('[data-region]')).toHaveLength(0);
+    page.close();
+  });
+
   it('not scored yet: the quality card says why and is not asked for again', async () => {
     const card: QualityCard = { state: 'not_scored', reason: 'voice_answers' };
     const page = await open({
