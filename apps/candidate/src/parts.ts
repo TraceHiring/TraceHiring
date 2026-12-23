@@ -50,6 +50,8 @@ export interface Part<Code> {
   failed(): boolean;
   /** An error inside the part took it off the screen. */
   broke(): void;
+  /** The candidate has asked for it again: it counts as whole until it breaks once more. */
+  mended(): void;
   /** It is missing after a failure, or it broke: only a page that is loaded anew is sure to have it whole again. */
   isHurt(): boolean;
   /** One load at a time; after a failure the next call loads again. Rejects when it failed. */
@@ -95,6 +97,9 @@ const createPart = <Code>(name: PartName, importIt: () => Promise<Code>): Part<C
     failed: () => failed && code === null,
     broke() {
       broken = true;
+    },
+    mended() {
+      broken = false;
     },
     isHurt: () => broken || (failed && code === null),
     load: () => (loading ??= loadIt()),

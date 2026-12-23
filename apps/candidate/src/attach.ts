@@ -18,6 +18,8 @@ export const attachTimed = async (
   return { ok: true, value: { answer: res.value, offsetMs, sentAtMono } };
 };
 
+export const sleepMs = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 export const ATTACH = {
   backoffMs: [1_000, 2_000, 4_000, 8_000, 10_000],
 } as const;

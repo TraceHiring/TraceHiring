@@ -118,7 +118,10 @@ export function PartOf<Code>(props: PartOfProps<Code>) {
       broken={(again) => (
         <NotOpened
           says={says === 'test' ? 'testBroke' : says} // nothing tries by itself after an error
-          onAgain={async () => (onAgain ?? again)()}
+          onAgain={async () => {
+            part.mended();
+            (onAgain ?? again)();
+          }}
           onClose={onClose}
         />
       )}

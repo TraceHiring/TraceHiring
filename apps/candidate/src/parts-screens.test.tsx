@@ -4,7 +4,8 @@
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
-import type { Boot } from './boot';
+import { linkHashOf, type Boot } from './boot';
+import type { BufferStatus } from './buffer/types';
 import { deviceCheckCopy } from './device-check/copy';
 import {
   buttonByText,
@@ -55,7 +56,7 @@ import { scheduleCopy } from './schedule/copy';
 import { driveResolve, scheduled } from './schedule/fixtures.test-helpers';
 import type { SessionDeps } from './session-deps';
 import { fakeDeps, fakeDevice, type FakeDevice } from './session-fakes.test-helpers';
-import { saveSession } from './session-store';
+import { lostOf, saveSession } from './session-store';
 import { statusCopy } from './status/copy';
 import { testCopy } from './test/copy';
 import type { TestProps } from './test/Test';
@@ -640,6 +641,7 @@ describe('a link that arrives after a part has failed', () => {
     history.replaceState(null, '', `/i#${fragment}`);
     await act(async () => void window.dispatchEvent(new Event('hashchange')));
     await settle(20);
+    expect(location.href).toBe(`${location.origin}/i`); // the page is still here, as after "stay" (SEC-N-1)
     return loaded as string | null;
   };
 
@@ -653,15 +655,107 @@ describe('a link that arrives after a part has failed', () => {
     expect(await arrive(link)).toBe(`/i#${link}`);
   });
 
-  it('also when the part stopped with an error, and in a running test', async () => {
+  const brokenHelp = () => {
     quiet();
     load.instead.HelpPanel = () => {
       throw new Error('broken');
     };
-    const { c } = await typing();
+  };
+  it('also when the part stopped with an error', async () => {
+    brokenHelp();
+    const c = await login({ next: 'deviceCheck' });
+    await click(await waitForButton(c, common('common.help')));
+    await says(c, 'common.part.closed');
+    expect(await arrive(LINK_TOKEN)).toBe(`/i#${LINK_TOKEN}`);
+  });
+
+  // SPEC-N-3
+  it('not in a running test whose help is missing or broken: the test goes on', async () => {
+    brokenHelp();
+    load.missing.add('StatusPage');
+    const { c, goesOn } = await typing();
     await click(await waitForButton(c, common('common.help')));
     await says(c, 'common.part.inTest');
+    saveSession({
+      ...{ sessionToken: SESSION_TOKEN, streamId: 'x', view: viewAt(Date.now()) },
+      linkHash: await linkHashOf(LINK_TOKEN),
+    });
+    expect(await arrive(LINK_TOKEN)).toBeNull();
+    await goesOn();
+  }, 30_000);
+
+  it('in a running test whose own code is missing', async () => {
+    load.missing.add('Test');
+    const c = await reload();
+    await says(c, 'common.part.test');
     expect(await arrive(LINK_TOKEN)).toBe(`/i#${LINK_TOKEN}`);
+  });
+
+  /** A test that breaks with words that the edge does not have. */
+  const breaks = async (status: BufferStatus, over: Record<string, Route> = {}) => {
+    quiet();
+    device.setStatus(status);
+    let broken = false;
+    const Real = (await REAL.Test.load()).default as unknown as (props: object) => null;
+    load.instead.Test = ((props: object) => {
+      if (broken) throw new Error('broken');
+      return <Real {...props} />;
+    }) as unknown as () => null;
+    const { c, field } = await typing(over);
+    await typeInto(field, 'the last words');
+    broken = true;
+    await click(await waitForButton(c, common('common.help')));
+    await says(c, 'common.part.testBroke');
+    return { c, mend: () => void (broken = false) };
+  };
+  const words = () => JSON.stringify(net.calls.filter((k) => k.path.endsWith('/events')));
+
+  // SEC-N-2: the new page has another memory.
+  it('in a test that broke: words that are only in memory go to the edge first', async () => {
+    await breaks('off');
+    expect(words()).not.toContain('the last words');
+    let before = '';
+    // happy-dom also tells of a fragment that a script has put there, which no browser does: the load may be asked for twice.
+    const reloaded = vi.fn(() => void (before ||= words()));
+    vi.spyOn(location, 'reload').mockImplementation(reloaded);
+    history.replaceState(null, '', `/i#${LINK_TOKEN}`);
+    await act(async () => void window.dispatchEvent(new Event('hashchange')));
+    await waitFor(() => reloaded.mock.calls.length > 0, 'the load');
+    expect(before).toContain('the last words');
+    expect(lostOf(SESSION_TOKEN)).toBe(0);
+  });
+
+  it.each([
+    ['off', 'are counted, for the next page to tell', true],
+    ['saving', 'wait on the device, and nobody is told of a loss', false],
+  ] as const)('without a line, the device %s: the words %s', async (status, _what, counted) => {
+    let up = true;
+    await breaks(status, {
+      'POST /v1/session/events': (req) => {
+        const { events } = req.body as { events: { seq: number; kind: string }[] };
+        if (!up || events.some((e) => e.kind === 'answer.text')) throw new TypeError('offline');
+        return json(200, {
+          ...{ ackSeq: events.at(-1)?.seq ?? 0, ...ackFields(), state: 'in_progress' },
+          ...{ serverNow: new Date().toISOString(), deadlineAt: viewAt(Date.now()).deadlineAt },
+        });
+      },
+    });
+    up = false;
+    expect(await arrive(LINK_TOKEN)).toBe(`/i#${LINK_TOKEN}`);
+    expect(lostOf(SESSION_TOKEN) > 0).toBe(counted);
+    expect(device.events(SESSION_ID).some((e) => e.kind === 'answer.text')).toBe(!counted);
+  });
+
+  it('not once the broken test is back', async () => {
+    const { c, mend } = await breaks('saving');
+    mend();
+    await click(await waitForButton(c, RETRY));
+    await waitFor(() => c.querySelector('#question'), 'the test');
+    saveSession({
+      ...{ sessionToken: SESSION_TOKEN, streamId: 'x', view: viewAt(Date.now()) },
+      linkHash: await linkHashOf(LINK_TOKEN),
+    });
+    expect(await arrive(LINK_TOKEN)).toBeNull();
   });
 
   it('not when every part is there, also after a failure that is over, and not by a damaged link', async () => {
