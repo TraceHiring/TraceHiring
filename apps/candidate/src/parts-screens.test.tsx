@@ -35,6 +35,8 @@ import {
   RECEIPT,
   SESSION_ID,
   SESSION_TOKEN,
+  STREAM_ID,
+  STREAM_ID_2,
   viewAt,
   viewV3At,
   voiceItem,
@@ -369,6 +371,47 @@ describe('help and the withdrawal during a running test', { timeout: 30_000 }, (
     await waitFor(() => c.textContent?.includes(helpCopy['withdraw.unconfirmed'].en), 'the words');
     await click(await waitForButton(c, common('common.close')));
     await goesOn();
+  });
+
+  // SEC-A-1: what is typed is on the device or, where the browser refuses storage, in the memory of the page only.
+  it('an error in the test loses no word that was only in memory: "Try again" brings it to the edge', async () => {
+    quiet();
+    device.setStatus('off');
+    let broken = false;
+    const Real = (await REAL.Test.load()).default as unknown as (props: object) => null;
+    load.instead.Test = ((props: object) => {
+      if (broken) throw new Error('broken');
+      return <Real {...props} />;
+    }) as unknown as () => null;
+    let attached = 0;
+    const { c, field } = await typing({
+      // Every attach opens a stream of its own, as at the edge.
+      'POST /v1/session/attach': () => {
+        attached += 1;
+        const streamId = attached === 1 ? STREAM_ID : STREAM_ID_2;
+        return json(200, { view: { ...viewAt(Date.now()), streamId } });
+      },
+    });
+    await typeInto(field, 'only in memory');
+    const sent = () =>
+      net.calls
+        .filter((k) => k.path.endsWith('/events'))
+        .flatMap((k) => (k.body as { events: { kind: string; i?: string }[] }).events);
+    expect(JSON.stringify(sent())).not.toContain('only in memory');
+    broken = true;
+    await click(await waitForButton(c, common('common.help')));
+    await says(c, 'common.part.testBroke');
+    expect(device.events(SESSION_ID)).toEqual([]);
+    broken = false;
+    await click(await waitForButton(c, RETRY));
+    await waitFor(() => c.querySelector('#question'), 'the test');
+    const carried = net.calls.filter(
+      (k) => (k.body as { origin?: { streamId: string } } | undefined)?.origin !== undefined,
+    );
+    expect(carried.map((k) => (k.body as { origin: object }).origin)).toEqual([
+      { streamId: STREAM_ID },
+    ]);
+    expect(JSON.stringify(carried.map((k) => k.body))).toContain('only in memory');
   });
 
   describe('while an answer is recorded', () => {

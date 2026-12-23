@@ -91,6 +91,9 @@ const BESIDE_EVENTS_MS = (POLICY.pausedEditToleranceSeconds - 5) * 1_000;
 
 export type TestEnd = SessionOver | 'network';
 
+/** A stream that outlives its screen: its unacknowledged events, and what a carry has delivered of them. */
+export type KeptStream = Pick<Outbox, 'streamId' | 'tail' | 'delivered'>;
+
 /** What App.tsx gives the test; fixed by the lead (M3b L4, L5). */
 export interface TestProps {
   api: CandidateApi;
@@ -106,6 +109,11 @@ export interface TestProps {
   consent: ConsentProof | null;
   /** This session's recordings (M3b B-21); App.tsx has opened them if the session can have any. */
   voices: SessionVoices;
+  /**
+   * Hears of every stream this screen opens. What the edge has not acknowledged of the last one can be read there when an error has
+   * taken the screen away (SEC-A-1): a browser that refuses storage has it nowhere else.
+   */
+  onStream?(stream: KeptStream): void;
   /** The help panel is open (M3b B-25): the test tells the edge when it opens and closes, and closes it when it attaches. */
   helpOpen: boolean;
   /** Answer edits this device held on the way in that are not in `view` (W2-15). */
@@ -200,6 +208,7 @@ export function Test({
   voices,
   helpOpen,
   refused = 0,
+  onStream,
   onReceipt,
   onSuspended,
   onEnd,
@@ -663,6 +672,8 @@ export function Test({
     armPause();
   });
 
+  const streamOpened = useEffectEvent((stream: Outbox) => onStream?.(stream));
+
   // One outbox per stream; a new view (after attach) brings a new stream.
   useEffect(() => {
     alive.current = true;
@@ -702,6 +713,7 @@ export function Test({
     });
     outboxRef.current = outbox;
     streamRef.current = outbox;
+    streamOpened(outbox);
     watchPause();
     if (old !== null) void outbox.stored().then(() => buffer.dropStream(old.streamId));
     return () => {

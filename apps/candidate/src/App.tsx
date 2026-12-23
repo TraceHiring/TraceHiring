@@ -93,7 +93,7 @@ import { SubmittedStep } from './steps/SubmittedStep';
 import { SuspendedStep } from './steps/SuspendedStep';
 import { WithdrawnStep } from './steps/WithdrawnStep';
 import type { WithdrawEntry } from './help/HelpPanel';
-import type { TestEnd } from './test/Test';
+import type { KeptStream, TestEnd } from './test/Test';
 import type { VoiceUpload } from './voice/types';
 import { withdrawOutcome, type WithdrawOutcome } from './withdraw';
 import { ui } from './ui';
@@ -307,6 +307,9 @@ function Flow({
   /** The last session this flow knew: its stores go when the candidate withdraws, also when they are not open any more. */
   const sessionId = useRef<string | null>(null);
 
+  /** The last stream of the test screen: its words that the edge does not have yet, also after an error took the screen away. */
+  const lastStream = useRef<{ sessionToken: string; stream: KeptStream } | null>(null);
+
   /** The session takes nothing more: no camera and no microphone, open or still asked for (B-20, B-22). */
   const mediaEnds = useCallback(() => {
     dropConsent();
@@ -357,6 +360,7 @@ function Flow({
       if (!alive.current) return; // the next candidate has the page: their proof and their session are not touched (rule 5)
       mediaEnds();
       leaveFullscreen();
+      lastStream.current = null;
       void wipeWithdrawn();
       clearSession();
       dispatch({ type: 'withdrawn', pending });
@@ -419,6 +423,8 @@ function Flow({
           notBegun,
           known: newest,
         });
+      const kept =
+        lastStream.current?.sessionToken === sessionToken ? lastStream.current.stream : null;
       const buffer = (id: string) => {
         sessionId.current = id;
         return buffers.open(sessionToken, id);
@@ -430,13 +436,18 @@ function Flow({
             async events(token, batch) {
               const res = await api.events(token, batch);
               if (res.ok) listed = res.value.voice ?? listed;
+              const counted = res.ok ? res.value.ackStreamId : res.streamId;
+              const upTo = res.ok ? res.value.ackSeq : res.ackSeq;
+              const { origin } = batch;
+              if (kept !== null && origin?.streamId === kept.streamId && upTo !== undefined)
+                if ((counted ?? kept.streamId) === kept.streamId) kept.delivered(upTo);
               return res;
             },
           },
           sessionToken,
           attached: first,
           buffer,
-          memory: [],
+          memory: kept === null ? [] : [kept.tail()],
           mayRun: () => alive.current,
           onCarrying: () => dispatch({ type: 'restoring' }),
           onLost: (count) => addLost(sessionToken, count),
@@ -453,6 +464,7 @@ function Flow({
         lost += out.refused;
       }
       if (!alive.current) return;
+      if (lastStream.current?.stream === kept) lastStream.current = null; // carried, or refused and counted
       if (out.kind === 'live') {
         const { view, offsetMs, sentAtMono } = out; // this view came after the carry: its list is newer than any ack's
         if (isV3(view)) void sendVoice(view.sessionId, 'voice' in view ? view.voice : listed); // before the test screen opens them
@@ -1000,6 +1012,9 @@ function Flow({
                 consent={consent}
                 voices={voices}
                 helpOpen={helpOpen}
+                onStream={(stream) => {
+                  lastStream.current = { sessionToken: step.sessionToken, stream };
+                }}
                 onSuspended={toSuspended}
                 onReceipt={toReceipt}
                 onEnd={(why) => sessionEnds(why, step.sessionToken, why === 'network')}
