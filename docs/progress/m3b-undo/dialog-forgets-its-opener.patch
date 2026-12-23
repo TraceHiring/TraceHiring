@@ -1,0 +1,15 @@
+Must fail: m3b-keyboard.spec.ts, step 'help and the withdrawal dialog, in Hindi'; also leaveDialog in m3b-withdrawal.spec.ts. A browser may give the focus back by itself: then it stays green, and I want to know
+
+diff --git a/apps/candidate/src/help/WithdrawDialog.tsx b/apps/candidate/src/help/WithdrawDialog.tsx
+index ba5d9f90..80637397 100644
+--- a/apps/candidate/src/help/WithdrawDialog.tsx
++++ b/apps/candidate/src/help/WithdrawDialog.tsx
+@@ -89,7 +89,7 @@ export default function WithdrawDialog({ send, onClose, onNewCode }: WithdrawDia
+     return () => {
+       click.current?.stop();
+       // Not when the step itself went: the heading of the next one has the focus then.
+-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
++      void opener;
+     };
+   }, []);
+   const asking = now.kind === 'asking';

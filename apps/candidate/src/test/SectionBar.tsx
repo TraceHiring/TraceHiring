@@ -6,6 +6,7 @@ import { useCopy } from '../i18n/language';
 import { ui } from '../ui';
 import { formatRemaining, remainingMs, useNow } from './clock';
 import { testCopy } from './copy';
+import { InPlaceQuestion } from './InPlaceQuestion';
 import type { SectionInfo } from './sections';
 import styles from './Test.module.css';
 
@@ -78,26 +79,19 @@ export function SectionBar(props: Props) {
         </p>
       )}
       {open && canFinish ? (
-        confirming ? (
-          <div className={styles.confirm}>
-            <h2 className={ui.h2}>{t('test.finishTitle')}</h2>
-            <p className={ui.text}>{t('test.finishBody')}</p>
-            <div className={ui.actions}>
-              <button type="button" className={ui.button} onClick={props.onConfirm}>
-                {t('test.finishConfirm')}
-              </button>
-              <button type="button" className={ui.secondary} onClick={props.onCancel}>
-                {t('test.finishCancel')}
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div className={ui.actions}>
-            <button type="button" className={ui.secondary} onClick={props.onAsk}>
-              {t('test.finishSection')}
-            </button>
-          </div>
-        )
+        <InPlaceQuestion
+          words={{
+            ask: t('test.finishSection'),
+            title: t('test.finishTitle'),
+            body: t('test.finishBody'),
+            yes: t('test.finishConfirm'),
+            no: t('test.finishCancel'),
+          }}
+          asking={confirming}
+          onAsk={props.onAsk}
+          onYes={props.onConfirm}
+          onNo={props.onCancel}
+        />
       ) : null}
     </div>
   );

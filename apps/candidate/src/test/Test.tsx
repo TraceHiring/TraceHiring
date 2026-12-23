@@ -49,6 +49,7 @@ import { voiceCopy } from '../voice/copy';
 import { remainingMs } from './clock';
 import { testCopy } from './copy';
 import { Diary } from './Diary';
+import { InPlaceQuestion } from './InPlaceQuestion';
 import { DEFAULT_MAX_CHARS, ItemPane, type Missing } from './ItemPane';
 import { Nudge } from './Nudge';
 import { createOutbox, type AckInfo, type EndReason, type MomentBody, type Outbox } from './outbox';
@@ -1244,34 +1245,22 @@ export function Test({
       </div>
 
       <div className={styles.submitArea}>
-        {phase === 'confirm' ? (
-          <div className={styles.confirm}>
-            <h2 className={ui.h2}>{t('test.confirmTitle')}</h2>
-            <p className={ui.text}>{t('test.confirmBody')}</p>
-            <div className={ui.actions}>
-              <button
-                type="button"
-                className={ui.button}
-                onClick={() => void submit('confirmed')}
-                disabled={halt !== null}
-              >
-                {t('test.confirm')}
-              </button>
-              <button type="button" className={ui.secondary} onClick={() => setPhase('working')}>
-                {t('test.keepWorking')}
-              </button>
-            </div>
-          </div>
-        ) : (
-          <button
-            type="button"
-            className={ui.button}
-            onClick={() => setPhase('confirm')}
-            disabled={locked}
-          >
-            {t('test.submit')}
-          </button>
-        )}
+        <InPlaceQuestion
+          words={{
+            ask: t('test.submit'),
+            title: t('test.confirmTitle'),
+            body: t('test.confirmBody'),
+            yes: t('test.confirm'),
+            no: t('test.keepWorking'),
+          }}
+          asking={phase === 'confirm'}
+          disabled={locked}
+          waits={halt !== null}
+          main
+          onAsk={() => setPhase('confirm')}
+          onYes={() => void submit('confirmed')}
+          onNo={() => setPhase('working')}
+        />
       </div>
     </section>
   );

@@ -429,10 +429,12 @@ test('the scan finds what it is for (control)', async ({ page }) => {
   await page.setContent(`<!doctype html><html lang="hi"><title>Control</title><main><h1>नमस्ते Trace</h1>
     <p>Left in English</p><p hidden>Nobody reads this</p><p lang="en">A question in English</p>
     <p lang="en">सवाल</p><button aria-label="Close">बंद करें</button><p>TR-8F2K9QWE, someone@example.test</p>
-  </main></html>`);
+    <p>संस्करण dev</p></main><footer><p>संस्करण dev</p><p>Version dev</p></footer></html>`);
   expect(await strayWords(page, [])).toEqual([
     'hi, p: Left in English',
     'en, p: सवाल',
+    'hi, p: संस्करण dev',
+    'hi, p: Version dev',
     'hi, aria-label: Close',
   ]);
 });

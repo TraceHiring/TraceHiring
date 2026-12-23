@@ -61,8 +61,10 @@ export const SAY = {
   stay: w('Go on like this', 'ऐसे ही जारी रखें'),
   finish: w('Finish this section', 'यह भाग समाप्त करें'),
   finishYes: w('Yes, finish this section', 'हाँ, यह भाग समाप्त करें'),
+  finishNo: w('Stay in this section', 'इसी भाग में रहें'),
   submit: w('Submit test', 'टेस्ट जमा करें'),
   submitYes: w('Yes, submit now', 'हाँ, अभी जमा करें'),
+  keepWorking: w('Keep working', 'टेस्ट जारी रखें'),
   status: w('Check your status or withdraw', 'अपनी स्थिति देखें या सहमति वापस लें'),
 } as const satisfies Record<string, Words>;
 
@@ -103,7 +105,10 @@ export const strayWords = (page: Page, names: readonly string[]): Promise<string
         const language = el.closest('[lang]')?.getAttribute('lang');
         const own = known.reduce((rest, name) => rest.replaceAll(name, ' '), text);
         // A reference and an address are no words of a language.
-        const words = own.replace(/\bTR-[0-9A-Z]{8}\b/g, ' ').replace(/\S+@\S+/g, ' ');
+        const plain = own.replace(/\bTR-[0-9A-Z]{8}\b/g, ' ').replace(/\S+@\S+/g, ' ');
+        // The line at the foot of the page ends with the name of the build; the word before it is held to the language.
+        const words =
+          el.closest('footer') === null ? plain : plain.replace(/^(Version|संस्करण) \S+$/, '$1');
         const stray = language === 'hi' ? /[A-Za-z]{2,}/ : /[\u0900-\u097f]/;
         if (stray.test(words))
           found.push(`${language ?? 'no language'}, ${where}: ${text.trim().slice(0, 80)}`);
