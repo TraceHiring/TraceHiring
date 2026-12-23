@@ -105,7 +105,10 @@ export const strayWords = (page: Page, names: readonly string[]): Promise<string
         const language = el.closest('[lang]')?.getAttribute('lang');
         const own = known.reduce((rest, name) => rest.replaceAll(name, ' '), text);
         // A reference and an address are no words of a language.
-        const words = own.replace(/\bTR-[0-9A-Z]{8}\b/g, ' ').replace(/\S+@\S+/g, ' ');
+        const plain = own.replace(/\bTR-[0-9A-Z]{8}\b/g, ' ').replace(/\S+@\S+/g, ' ');
+        // The line at the foot of the page ends with the name of the build; the word before it is held to the language.
+        const words =
+          el.closest('footer') === null ? plain : plain.replace(/^(Version|संस्करण) \S+$/, '$1');
         const stray = language === 'hi' ? /[A-Za-z]{2,}/ : /[\u0900-\u097f]/;
         if (stray.test(words))
           found.push(`${language ?? 'no language'}, ${where}: ${text.trim().slice(0, 80)}`);
