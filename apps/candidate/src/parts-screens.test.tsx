@@ -5,7 +5,7 @@ import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { linkHashOf, type Boot } from './boot';
-import type { BufferStatus } from './buffer/types';
+import type { BufferStatus, Recover } from './buffer/types';
 import { deviceCheckCopy } from './device-check/copy';
 import {
   buttonByText,
@@ -55,7 +55,7 @@ import { createParts, type PartName, type Parts } from './parts';
 import { scheduleCopy } from './schedule/copy';
 import { driveResolve, scheduled } from './schedule/fixtures.test-helpers';
 import type { SessionDeps } from './session-deps';
-import { fakeDeps, fakeDevice, type FakeDevice } from './session-fakes.test-helpers';
+import { fakeDeps, fakeDevice, fakeRecover, type FakeDevice } from './session-fakes.test-helpers';
 import { lostOf, saveSession } from './session-store';
 import { statusCopy } from './status/copy';
 import { testCopy } from './test/copy';
@@ -152,6 +152,10 @@ const open = async ({ link = true, next = 'start', lobby, over = {}, deps }: Ope
 /** Logged in at the step that the server names. */
 const login = async (opened: Opened = {}) => {
   const c = await open(opened);
+  await enterCode(c);
+  return c;
+};
+const enterCode = async (c: HTMLElement) => {
   await click(await waitForButton(c, lobbyCopy['otp.send'].en));
   const field = await waitFor(
     () => c.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]'),
@@ -159,7 +163,6 @@ const login = async (opened: Opened = {}) => {
   );
   await typeInto(field, '123456');
   await click(await waitForButton(c, common('common.continue')));
-  return c;
 };
 /** A page that is loaded again while its test runs. */
 const reload = async (opened: Opened = {}) => {
@@ -254,8 +257,10 @@ describe('a step whose code does not arrive says so, and its button loads it aga
 });
 
 /** A running test with text in the written question. */
-const typing = async (over: Record<string, Route> = {}) => {
-  const c = await reload({ over });
+const typing = async (over: Record<string, Route> = {}, deps: Partial<SessionDeps> = {}) =>
+  written(await reload({ over, deps }));
+/** The same from a page that shows its first question. */
+const written = async (c: HTMLElement) => {
   await click(await waitForButton(c, testCopy['test.next'].en));
   const field = await waitFor(() => c.querySelector('textarea'), 'the written question');
   await typeInto(field, 'what I wrote');
@@ -283,6 +288,29 @@ const toDialog = async (c: HTMLElement) => {
   await click(await waitForButton(c, common('common.help')));
   await click(await waitForButton(c, helpCopy['withdraw.open'].en));
 };
+
+/** A test that breaks with words that the edge does not have. */
+const breaks = async (
+  status: BufferStatus,
+  over: Record<string, Route> = {},
+  begin: (over: Record<string, Route>) => ReturnType<typeof typing> = typing,
+) => {
+  quiet();
+  device.setStatus(status);
+  let broken = false;
+  const Real = (await REAL.Test.load()).default as unknown as (props: object) => null;
+  load.instead.Test = ((props: object) => {
+    if (broken) throw new Error('broken');
+    return <Real {...props} />;
+  }) as unknown as () => null;
+  const { c, field } = await begin(over);
+  await typeInto(field, 'the last words');
+  broken = true;
+  await click(await waitForButton(c, common('common.help')));
+  await says(c, 'common.part.testBroke');
+  return { c, mend: () => void (broken = false) };
+};
+const words = () => JSON.stringify(net.calls.filter((k) => k.path.endsWith('/events')));
 
 describe('help and the withdrawal during a running test', { timeout: 30_000 }, () => {
   it('help whose code is missing says so beside the test; the test goes on, and the button brings the help', async () => {
@@ -691,25 +719,6 @@ describe('a link that arrives after a part has failed', () => {
     expect(await arrive(LINK_TOKEN)).toBe(`/i#${LINK_TOKEN}`);
   });
 
-  /** A test that breaks with words that the edge does not have. */
-  const breaks = async (status: BufferStatus, over: Record<string, Route> = {}) => {
-    quiet();
-    device.setStatus(status);
-    let broken = false;
-    const Real = (await REAL.Test.load()).default as unknown as (props: object) => null;
-    load.instead.Test = ((props: object) => {
-      if (broken) throw new Error('broken');
-      return <Real {...props} />;
-    }) as unknown as () => null;
-    const { c, field } = await typing(over);
-    await typeInto(field, 'the last words');
-    broken = true;
-    await click(await waitForButton(c, common('common.help')));
-    await says(c, 'common.part.testBroke');
-    return { c, mend: () => void (broken = false) };
-  };
-  const words = () => JSON.stringify(net.calls.filter((k) => k.path.endsWith('/events')));
-
   // SEC-N-2: the new page has another memory.
   it('in a test that broke: words that are only in memory go to the edge first', async () => {
     await breaks('off');
@@ -767,6 +776,95 @@ describe('a link that arrives after a part has failed', () => {
     const next = await login({ next: 'deviceCheck' });
     await waitFor(() => h1Text(next) === deviceCheckCopy['device.title'].en, 'the device check');
     expect(await arrive(LINK_TOKEN)).toBeNull();
+  });
+});
+
+// SEC-N-4: the words that the app keeps of a broken test are of one candidate and one session.
+describe('the kept words of a test that broke', () => {
+  /** What every recovery was given of the page's memory. */
+  const listening = () => {
+    const memories: unknown[] = [];
+    const recover: Recover = (deps) => {
+      memories.push(deps.memory);
+      return fakeRecover(deps);
+    };
+    return { memories, recover };
+  };
+
+  it('are gone with a withdrawal, also when "Try again" was pressed before its answer came', async () => {
+    const withdrawn = deferred<Response>();
+    const attached = deferred<Response>();
+    let attaches = 0;
+    const { memories, recover } = listening();
+    const { c } = await breaks(
+      'off',
+      {
+        'POST /v1/session/withdraw': () => withdrawn.promise,
+        'POST /v1/session/attach': () => {
+          attaches += 1;
+          return attaches === 1 ? json(200, { view: viewAt(Date.now()) }) : attached.promise;
+        },
+      },
+      (over) => typing(over, { recover }),
+    );
+    await click(await waitForButton(c, helpCopy['withdraw.open'].en));
+    await click(await waitFor(() => c.querySelector<HTMLElement>('dialog input'), 'the box'));
+    await click(await waitForButton(c, helpCopy['withdraw.confirm'].en));
+    await click(await waitForButton(c, common('common.close')));
+    await click(await waitForButton(c, RETRY));
+    await waitFor(() => attaches === 2, 'the second attach');
+    await act(async () => withdrawn.resolve(json(200, { state: 'withdrawn', pending: false })));
+    await waitFor(() => h1Text(c) === statusCopy['status.withdrawn.title'].en, 'withdrawn');
+    await act(async () =>
+      attached.resolve(json(200, { view: { ...viewAt(Date.now()), streamId: STREAM_ID_2 } })),
+    );
+    await settle(50);
+    expect(memories.slice(1).flat()).toEqual([]);
+    expect(words()).not.toContain('the last words');
+  });
+
+  it('are not given to the session of another login', async () => {
+    const OTHER = 'otherSessionHead.otherSessionBody.otherSessionSig';
+    const { memories, recover } = listening();
+    let logins = 0;
+    const token = (req: { headers: Record<string, string> }) =>
+      req.headers['authorization']?.replace('Bearer ', '');
+    const pressStart = async (c: HTMLElement) => {
+      await waitFor(() => h1Text(c) === lobbyCopy['rules.title'].en, 'the rules');
+      await tick(c);
+      await click(await waitForButton(c, lobbyCopy['start.button'].en));
+    };
+    const { c, mend } = await breaks(
+      'off',
+      {
+        [START]: () => {
+          logins += 1;
+          return json(200, {
+            sessionToken: logins === 1 ? SESSION_TOKEN : OTHER,
+            expiresAt: new Date(Date.now() + 5_400_000).toISOString(),
+            view: { ...viewAt(Date.now()), streamId: logins === 1 ? STREAM_ID : STREAM_ID_2 },
+          });
+        },
+        // The first login is over when the candidate comes back.
+        'POST /v1/session/attach': (req) =>
+          token(req) === OTHER
+            ? json(200, { view: { ...viewAt(Date.now()), streamId: STREAM_ID_2 } })
+            : json(401, { error: 'token_expired' }),
+      },
+      async (over) => {
+        const page = await login({ over, deps: { recover } });
+        await pressStart(page);
+        return written(page);
+      },
+    );
+    mend();
+    await click(await waitForButton(c, RETRY));
+    await enterCode(c);
+    await pressStart(c);
+    await waitFor(() => c.querySelector('#question'), 'the test of the new login');
+    expect(logins).toBe(2);
+    expect(memories.at(-1)).toEqual([]);
+    expect(words()).not.toContain('the last words');
   });
 });
 
