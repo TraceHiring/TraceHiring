@@ -49,7 +49,7 @@ Begun 2026-12-23 by the lead of BUILD 6 on `m3b/integration`. The REVIEW session
 | Status page | AT-M3b-20, 37 `m3b-status.spec.ts` | green on Linux (51414578513); units in verify |
 | Settle window over a reload | AT-M3b-31 | green on Linux (51414578513); unit in verify |
 | Scratchpad, help, prep timer, receipt, withdrawal by stage, languages, logs | AT-M3b-24, 28, 32 to 36 | verify |
-| Critical-module coverage list (M3A-REV-10, gate G12) | `docs/progress/m3b-coverage.md` (ADR-043) | TypeScript part done on `m3b/coverage`; database part **open** |
+| Critical-module coverage list (M3A-REV-10, gate G12) | `docs/progress/m3b-coverage.md` (ADR-043) | Merged and reviewed (PASS). TypeScript, all 256 policies (590 changes, 46 missing proofs closed, no hole) and the guard functions (202 of 204 places taken out) are measured. **Open, named in the note, first after the review:** the trigger bindings (running), the 942 grants (about 250 done), the TypeScript run on the merged code; CHECKs, foreign keys and unique indexes are not measured |
 
 Day-one checks (spec §10): DC-M3b-1, 2, 4 to 7 pass. **DC-M3b-3 and DC-M3b-8 need the founder's phone** and are not done; everything for them is prepared in `docs/progress/m3b-phone-test.md`.
 
@@ -106,7 +106,7 @@ A 90 second answer has 369 kB in 18 pieces; 5.8 s is the shortest time possible 
 | --- | --- | --- |
 | A-D1-07, C-23 | The browser tests run on every pull request to `main`, and a skipped run does not count | Workflow done (`270a35e7`), closes with the M3b merge. The setting "branches up to date" of the ruleset is the founder's |
 | A-D1-09 | A second candidate's link in one tab never opens the first one's test; a closed page asks again | `e2e/tests/m3a-links.spec.ts`, green on Linux; real devices: DC-M3b-8, founder |
-| C-21 | Critical-module coverage list | Section 3, **open** |
+| C-21 | Critical-module coverage list | Section 3: done but for triggers, grants and the last TypeScript run |
 | C-56, C-62 | Voice upload at 512 kbit/s; the throttle checked against the local edge | AT-M3b-01, green on Linux (51414578513), section 4 |
 | C-57, C-58, C-59, C-60, C-61 | Consent gate; withdrawal; axe and keyboard; rule 8 allow-list; practice, status page, reload during a late upload | AT-M3b-02, 04, 06, 07, 25, 10, 20, 31, 37, green on Linux (51414578513) |
 | C-63 | Wave 0 code that no reviewer saw (`a1f8923`, and `8c49334` to `072fc40`) | For the M3b REVIEW, **open** |

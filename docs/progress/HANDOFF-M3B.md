@@ -14,8 +14,7 @@ report there with commit, counts and CI run id; if it does not exist any more, t
 ## Next steps, in this order
 1. **`m3b/parts`** (`3005851d` or later): everything that a test needs is loaded before Start, and a failed load takes only its own part away. Two fresh reviewers read it
    together with the product fixes since `926f2d71`. Fix their findings, merge, then merge `m3b/e2e-parts` (its browser test, red without the first).
-2. **`m3b/coverage`** (gate G12): 256 policies measured one by one, then grants and guard functions. State and method: `docs/progress/m3b-coverage.md` on that branch.
-   It may be merged with grants and functions open if the summary names them as the first item after the review (supervisor, 2026-12-24). It needs a review of its own.
+2. **`m3b/coverage`** (gate G12) is merged and reviewed. Its writer goes on with the trigger bindings, then the grants; what is open stands in `docs/progress/m3b-coverage.md`.
 3. The upload numbers are in (summary section 4).
 4. Full serial `pnpm verify`, Linux CI green with `e2e-local` on the exact tip, proof into the summary, then report "M3b ready for REVIEW" to the supervisor. While the review
    runs nobody changes product code here.
