@@ -49,7 +49,7 @@ Begun 2026-12-23 by the lead of BUILD 6 on `m3b/integration`. The REVIEW session
 | Status page | AT-M3b-20, 37 `m3b-status.spec.ts` | green on Linux (51414578513); units in verify |
 | Settle window over a reload | AT-M3b-31 | green on Linux (51414578513); unit in verify |
 | Scratchpad, help, prep timer, receipt, withdrawal by stage, languages, logs | AT-M3b-24, 28, 32 to 36 | verify |
-| Critical-module coverage list (M3A-REV-10, gate G12) | `docs/progress/m3b-coverage.md` (ADR-043) | Merged and reviewed (PASS). TypeScript, all 256 policies (590 changes, 46 missing proofs closed, no hole) and the guard functions (202 of 204 places taken out) are measured. **Open, named in the note, first after the review:** the trigger bindings (running), the 942 grants (about 250 done), the TypeScript run on the merged code; CHECKs, foreign keys and unique indexes are not measured |
+| Critical-module coverage list (M3A-REV-10, gate G12) | `docs/progress/m3b-coverage.md` (ADR-043) | Merged and reviewed (PASS). TypeScript, all 256 policies (590 changes, 46 missing proofs closed, no hole) and the guard functions (202 of 204 places taken out) are measured. **Open, named in the note, first after the review:** single events and conditions of the triggers (137 of 189; the 181 triggers themselves are done), the 942 grants (277 done, 8 rights without a case yet), the TypeScript run on the merged code; CHECKs, foreign keys and unique indexes are not measured |
 
 Day-one checks (spec §10): DC-M3b-1, 2, 4 to 7 pass. **DC-M3b-3 and DC-M3b-8 need the founder's phone** and are not done; everything for them is prepared in `docs/progress/m3b-phone-test.md`.
 
