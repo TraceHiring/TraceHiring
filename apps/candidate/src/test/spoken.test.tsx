@@ -184,6 +184,22 @@ describe('the edge’s clock and the page’s', () => {
   });
 });
 
+it('the prompt is answered when the section’s time is over: nothing begins, and it does not ask again', async () => {
+  mic = fakeMicrophone({ hold: true });
+  const deadlineAt = new Date(Date.now() + 10 * SEC).toISOString();
+  const later = mcqSection({ position: 2, state: 'not_entered' });
+  screen.items.set(1, voiceItem(1, { servedAt: new Date(Date.now() - 60 * SEC).toISOString() }));
+  await screen.open(only({ sections: [voiceSection({ position: 1, deadlineAt }), later] }));
+  await screen.tick(6 * SEC); // the time to prepare is over: it asks by itself
+  expect(mic.getUserMedia).toHaveBeenCalledTimes(1);
+  await screen.tick(4 * SEC + 100); // before the page closes the section
+  mic.allow();
+  await screen.tick(100);
+  expect(mic.getUserMedia).toHaveBeenCalledTimes(1);
+  expect(micIsOff()).toBe(true);
+  expect(kinds()).toEqual([]);
+});
+
 describe('a question that is locked', () => {
   /** The time is up, and nothing gets through: the answers stay locked. */
   const lockedAt = async (seconds: number) => {
