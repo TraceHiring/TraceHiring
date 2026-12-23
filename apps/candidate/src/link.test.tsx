@@ -40,6 +40,8 @@ import { driveResolve, scheduled } from './schedule/fixtures.test-helpers';
 import { fakeDeps, fakeDevice, type FakeDevice } from './session-fakes.test-helpers';
 import type { SessionDeps } from './session-deps';
 import { saveSession, seenLately, SESSION_KEY } from './session-store';
+import { lobbyCopy } from './lobby/copy';
+import { statusCopy } from './status/copy';
 
 /** Every consent proof the page makes, in order. */
 const made = vi.hoisted(() => [] as (object | null)[]);
@@ -426,7 +428,7 @@ describe('W2-17: a link that arrives in an open page', { timeout: 20_000 }, () =
       stored: false,
       until: async (c) => {
         await toRules(c);
-        await waitFor(() => h1Text(c) === COPY.consent.title, 'consent');
+        await waitFor(() => h1Text(c) === lobbyCopy['consent.title'].en, 'consent');
       },
     },
     photo: {
@@ -450,7 +452,7 @@ describe('W2-17: a link that arrives in an open page', { timeout: 20_000 }, () =
         await inTest(c);
         await click(await waitForButton(c, COPY.test.submit));
         await click(await waitForButton(c, COPY.test.confirm));
-        await waitFor(() => h1Text(c) === COPY.submitted.title, 'receipt', 6_000);
+        await waitFor(() => h1Text(c) === statusCopy['receipt.title'].en, 'receipt', 6_000);
       },
     },
     superseded: {
@@ -569,7 +571,7 @@ describe('W2-17: a link that arrives in an open page', { timeout: 20_000 }, () =
     const refused = { 'POST /v1/lobby/age': () => json(403, { error: 'step_required' }) };
     const dead = await open(LINK_TOKEN, 'age', refused);
     await toRules(dead);
-    await click(await waitForButton(dead, COPY.age.adult));
+    await click(await waitForButton(dead, lobbyCopy['age.yes'].en));
     await waitFor(() => dead.textContent?.includes(COPY.error.step), 'the step error');
     await arrive(LINK_TOKEN);
     await startsWith(dead, TITLE);
@@ -578,11 +580,12 @@ describe('W2-17: a link that arrives in an open page', { timeout: 20_000 }, () =
   it('a blocked candidate stays blocked with the same link (rule 9)', async () => {
     const c = await open(LINK_TOKEN, 'age');
     await toRules(c);
-    await click(await waitForButton(c, COPY.age.minor));
-    await waitFor(() => h1Text(c) === COPY.blocked.title, 'blocked');
+    await click(await waitForButton(c, lobbyCopy['age.no'].en));
+    await click(await waitForButton(c, lobbyCopy['age.yes'].en));
+    await waitFor(() => h1Text(c) === lobbyCopy['age.blocked.title'].en, 'blocked');
     await arrive(LINK_TOKEN);
     await settle(50);
-    expect(h1Text(c)).toBe(COPY.blocked.title);
+    expect(h1Text(c)).toBe(lobbyCopy['age.blocked.title'].en);
   });
 });
 
@@ -635,7 +638,7 @@ describe('a second candidate in the same open page: the camera', { timeout: 20_0
       expect(isProof(first)).toBe(false);
 
       await login(c);
-      await waitFor(() => h1Text(c) === COPY.consent.title, 'the notice');
+      await waitFor(() => h1Text(c) === lobbyCopy['consent.title'].en, 'the notice');
       await settle(50);
       expect(made).toEqual([first, null]);
       expect(camera.getUserMedia).toHaveBeenCalledTimes(1);
@@ -676,7 +679,7 @@ describe('FX-4: a damaged link that arrives in an open page', { timeout: 20_000 
   > = {
     code: { to: (c) => startsWith(c, TITLE) },
     age: { next: 'age', to: (c) => lobby(c, COPY.age.title) },
-    consent: { next: 'consent', to: (c) => lobby(c, COPY.consent.title) },
+    consent: { next: 'consent', to: (c) => lobby(c, lobbyCopy['consent.title'].en) },
     'device check': {
       next: 'deviceCheck',
       to: (c) => lobby(c, deviceCheckCopy['device.title'].en),
@@ -966,10 +969,11 @@ describe('FX-4: a damaged link that arrives in an open page', { timeout: 20_000 
   it('a blocked candidate stays blocked (rule 9)', async () => {
     const c = await open(LINK_TOKEN, 'age');
     await toRules(c);
-    await click(await waitForButton(c, COPY.age.minor));
-    await waitFor(() => h1Text(c) === COPY.blocked.title, 'blocked');
+    await click(await waitForButton(c, lobbyCopy['age.no'].en));
+    await click(await waitForButton(c, lobbyCopy['age.yes'].en));
+    await waitFor(() => h1Text(c) === lobbyCopy['age.blocked.title'].en, 'blocked');
     await arrive('not-a-link');
     await settle(50);
-    expect(h1Text(c)).toBe(COPY.blocked.title);
+    expect(h1Text(c)).toBe(lobbyCopy['age.blocked.title'].en);
   });
 });

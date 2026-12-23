@@ -256,7 +256,7 @@ describe('a withdrawal (B-27)', () => {
   it('is offered from the consent on, and never before it (RE-SEC-3)', async () => {
     for (const [next, title, offered] of [
       ['age', COPY.age.title, false],
-      ['consent', COPY.consent.title, false],
+      ['consent', lobbyCopy['consent.title'].en, false],
       ['deviceCheck', DEVICE, true],
       ['start', COPY.rules.title, true],
     ] as const) {
@@ -393,7 +393,7 @@ describe('a withdrawal (B-27)', () => {
     });
     await click(c.querySelector<HTMLInputElement>('input[type="checkbox"]') as HTMLElement);
     await click(await waitForButton(c, COPY.rules.start));
-    await at(c, COPY.submitted.title);
+    await at(c, statusCopy['receipt.title'].en);
     await help(c);
     const visit = async () => {
       await click(await waitForButton(c, statusCopy['status.entry'].en));
@@ -404,7 +404,7 @@ describe('a withdrawal (B-27)', () => {
     await act(async () => page?.onWithdraw());
     await waitFor(() => c.querySelector('[role="dialog"]'), 'the dialog');
     await act(async () => page?.onBack?.());
-    await at(c, COPY.submitted.title);
+    await at(c, statusCopy['receipt.title'].en);
     expect(buttonByText(c, 'close the panel')).toBeUndefined();
     await visit();
     expect(c.querySelector('[role="dialog"]')).toBeNull();
@@ -523,7 +523,7 @@ describe('a withdrawal (B-27)', () => {
     });
     await click(c.querySelector<HTMLInputElement>('input[type="checkbox"]') as HTMLElement);
     await click(await waitForButton(c, COPY.rules.start));
-    await at(c, COPY.submitted.title);
+    await at(c, statusCopy['receipt.title'].en);
     const { withdraw } = await help(c);
     if (withdraw?.from !== 'here') throw new Error('not offered');
     await act(async () => withdraw.open());
@@ -555,7 +555,7 @@ describe('a withdrawal (B-27)', () => {
       },
       { ...BOOT, linkToken: null },
     );
-    await at(c, COPY.submitted.title);
+    await at(c, statusCopy['receipt.title'].en);
     expect((await help(c)).withdraw).toEqual({ from: 'link' });
   });
 });

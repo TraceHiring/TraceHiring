@@ -27,6 +27,7 @@ import {
 } from './dom.test-helpers';
 import { json, LINK_TOKEN, LOBBY_TOKEN, SESSION_ID, viewAt } from './fixtures.test-helpers';
 import { saveSession, SESSION_KEY } from './session-store';
+import { statusCopy } from './status/copy';
 // Loaded here, so the lazy chunk is there at once.
 import './test/Test';
 
@@ -206,7 +207,7 @@ const firstPage = async () => {
 const submit = async (c: HTMLElement) => {
   await press(c, COPY.test.submit);
   await press(c, COPY.test.confirm);
-  await until(() => h1Text(c) === COPY.submitted.title, 'the receipt');
+  await until(() => h1Text(c) === statusCopy['receipt.title'].en, 'the receipt');
   await tick(0);
 };
 
@@ -312,7 +313,7 @@ describe('the app with its real buffer and recovery', { timeout: 60_000 }, () =>
     await submit(again); // confirmed: told
     await die();
     const receipt = await load();
-    await until(() => h1Text(receipt) === COPY.submitted.title, 'the receipt');
+    await until(() => h1Text(receipt) === statusCopy['receipt.title'].en, 'the receipt');
     expect(receipt.textContent).not.toContain(COPY.unsaved);
   });
 
@@ -441,7 +442,7 @@ describe('the app with its real buffer and recovery', { timeout: 60_000 }, () =>
     await edge.api.submit(FIRST_TOKEN, { streamId, finalSeq: edge.hw(streamId) });
     const c = await load(LINK_TOKEN);
     await login(c);
-    await until(() => h1Text(c) === COPY.submitted.title, 'the receipt');
+    await until(() => h1Text(c) === statusCopy['receipt.title'].en, 'the receipt');
     expect(c.textContent).toContain(COPY.unsaved);
     await tick(0);
     expect(await rows()).toEqual([]);

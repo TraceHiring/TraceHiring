@@ -32,6 +32,7 @@ import {
   WRITTEN_ITEM,
 } from './fixtures.test-helpers';
 import { loadSession, saveSession, SEEN_KEY, SESSION_KEY } from './session-store';
+import { statusCopy } from './status/copy';
 
 const ORIGIN = 'https://trace-edge-staging.example-sub.workers.dev';
 const DURATION_MS = 30 * 60_000;
@@ -196,7 +197,7 @@ describe('AT-D36 reload', () => {
 
     await click(buttonByText(container, COPY.test.submit) as HTMLButtonElement);
     await click(buttonByText(container, COPY.test.confirm) as HTMLButtonElement);
-    await waitFor(() => h1Text(container) === COPY.submitted.title, 'receipt');
+    await waitFor(() => h1Text(container) === statusCopy['receipt.title'].en, 'receipt');
     const after = sessionStorage.getItem(SESSION_KEY) ?? '';
     expect(after).not.toContain('private answer words');
     expect(after).not.toMatch(/"text"/);
@@ -210,7 +211,7 @@ describe('AT-D36 reload', () => {
     });
     app = await mount(<App boot={bootFromStorage()} />);
     const { container } = app;
-    await waitFor(() => h1Text(container) === COPY.submitted.title, 'receipt');
+    await waitFor(() => h1Text(container) === statusCopy['receipt.title'].en, 'receipt');
     expect(container.textContent).toContain(receiptLabel(RECEIPT.receiptRef));
     expect(container.querySelector('textarea')).toBeNull();
   });
