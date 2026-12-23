@@ -88,6 +88,15 @@ describe('a page opened with a link', () => {
     }
   });
 
+  it('in a tab that the browser discarded and now restores it keeps the session: that page was never closed', () => {
+    for (const type of ['navigate', 'reload', 'back_forward']) {
+      seen(30 * 60_000);
+      loadedBy(type, true);
+      expect(open()).toMatchObject({ linkToken: 'B'.repeat(43) });
+      expect(sessionStorage.getItem(SESSION_KEY)).not.toBeNull();
+    }
+  });
+
   it('past the limit it forgets the session too, so the same link asks for a new code', () => {
     for (const ago of [SEEN_LIMIT_MS + 1, null]) {
       seen(ago);

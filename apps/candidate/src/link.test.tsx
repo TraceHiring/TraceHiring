@@ -37,7 +37,7 @@ import { dropConsent, isProof, type ConsentProof } from './media/consent';
 import { driveResolve, scheduled } from './schedule/fixtures.test-helpers';
 import { fakeDeps, fakeDevice, type FakeDevice } from './session-fakes.test-helpers';
 import type { SessionDeps } from './session-deps';
-import { saveSession, SESSION_KEY } from './session-store';
+import { saveSession, seenLately, SESSION_KEY } from './session-store';
 
 /** Every consent proof the page makes, in order. */
 const made = vi.hoisted(() => [] as (object | null)[]);
@@ -182,8 +182,10 @@ describe('W2-17: a page opened with a link', { timeout: 20_000 }, () => {
   it.each<State>(['live', 'submitted', 'on hold'])(
     'another link in a tab with a %s session: the session is forgotten, the link decides',
     async (state) => {
-      await store(LINK_TOKEN);
+      // Stored after the clock was moved, so it is a page of a moment ago and the comparison of the links decides (W2L-1).
       await make(state);
+      await store(LINK_TOKEN);
+      expect(seenLately()).toBe(true);
       const c = await open(OTHER_LINK);
       await startsWith(c, OTHER_TITLE);
       expect(raw()).toBeNull();

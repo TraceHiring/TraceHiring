@@ -2,7 +2,7 @@
 // review M1): the first flags of a declaration win, a lost answer never loses them, the first start takes them over, and a
 // status login is no manage login. Through the real routes and OtpCore on fakes. Synthetic data only.
 import { AccommodationsRes, NO_ACCOMMODATION } from '@trace/shared/contracts/m3b';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { sha256HexBytes } from './encoding.js';
 import { createHarness, LINK, MapKv, testJpeg, type Harness } from './edge.test-helpers.js';
 import { NETCHECK_WINDOW_MS } from './lobby-core.js';
@@ -227,6 +227,25 @@ describe('the declaration (W0-22)', () => {
     core.clearFlags = () => Promise.reject(new Error('object reset'));
     const res = await h.request('GET', '/v1/lobby/notice', { token });
     expect([res.status, await res.json()]).toEqual([410, { error: 'link_revoked' }]);
+  });
+
+  it('nor does a proposal that cannot be dropped: the page hears why api refused its declaration', async () => {
+    let answer: () => Promise<unknown> = boom('conflict');
+    const h = await createHarness({ accommodationDeclare: () => answer() });
+    const token = await h.login();
+    const core = h.otp.cores.get(INVITATION);
+    if (core === undefined) throw new Error('no object');
+    const drop = vi.spyOn(core, 'dropProposal').mockRejectedValueOnce(new Error('object reset'));
+    const res = await declare(h, token, 1, ['no_camera']);
+    expect([res.status, await res.json()]).toEqual([409, { error: 'conflict' }]);
+    expect(drop).toHaveBeenCalledWith(ID(1));
+    // What stays is on the safe side, and the next refusal takes it away.
+    expect((await record(h)).proposed?.flags).toEqual(CAMERA_OFF);
+    await declare(h, token, 1, ['no_camera']);
+    expect((await record(h)).proposed).toBeNull();
+    answer = accepts;
+    const next = await declare(h, token, 2, []);
+    expect(((await next.json()) as { flags: unknown }).flags).toEqual(NO_ACCOMMODATION);
   });
 
   it('while several are unanswered, what any of them switched off stays off (D1-SEC-5)', async () => {

@@ -66,8 +66,8 @@ Two withdrawals at once ran in 150,000 random orders: none lost, none pending fo
 150,000 random orders of withdrawals: no violation, and the status page never takes a shown withdrawal back.
 | Ref | Finding | Outcome |
 | --- | --- | --- |
-| W2L-1 | Low (test). In `link.test.tsx` the row "on hold" of "another link in a tab with a … session" no longer reaches the comparison of the links | Owner: lead, first commit of Wave 3: store the session after the clock was moved |
-| W2L-2 | Low (test). No test has a discarded tab together with a link | Owner: lead, the same commit (`boot.test.ts`) |
-| W2L-3 | Low. When api refuses a declaration for good and the object is down, `dropProposal` turns the answer into 503 (`routes-lobby.ts`, `/v1/lobby/accommodations`); the next request heals it | Owner: lead, the same commit: best effort, with a test |
+| W2L-1 | Low (test). In `link.test.tsx` the row "on hold" of "another link in a tab with a … session" no longer reaches the comparison of the links | Fixed (first commit of Wave 3): the session is stored after the clock was moved |
+| W2L-2 | Low (test). No test has a discarded tab together with a link | Fixed, the same commit (`boot.test.ts`) |
+| W2L-3 | Low. When api refuses a declaration for good and the object is down, `dropProposal` turns the answer into 503 (`routes-lobby.ts`, `/v1/lobby/accommodations`); the next request heals it | Fixed, the same commit: best effort, with a test |
 
 **Wave 2 is closed at `c24ed2f5`** (2026-12-23): full serial `pnpm verify` green (14,061 unit tests, 6,387 pgTAP assertions, jobs db-tests), Linux CI run 51280387519 green with `e2e-local` (43 passed, 2 skipped). No Blocking or High finding is open; every Medium is fixed, but for W2R-SEC-6, which has an owner and a row for the founder.

@@ -110,7 +110,11 @@ export const mountLobbyRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void => {
       } catch (err) {
         // Refused for good. After a transient failure api may hold it, so the proposal stays (W0-22).
         if (isEdgeError(err) && !isTransient(err.code)) {
-          await otpCall(() => otp.dropProposal(body.declarationId));
+          try {
+            await otp.dropProposal(body.declarationId);
+          } catch {
+            // A best effort: api's answer matters more. What stays switches more off, never less, until the next request.
+          }
         }
         throw err;
       }
