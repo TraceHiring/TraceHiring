@@ -139,6 +139,18 @@ describe.each(['en', 'hi'] as const)('the rules in %s', (language) => {
     expect(text).not.toContain('We never record camera video, sound or your screen.');
   });
 
+  // The camera may be off, and the photo is never required: the sentence is read by everybody.
+  it('claim no start photo of whoever takes none', async () => {
+    const text = (await open({ language })).textContent ?? '';
+    expect(text).toContain(
+      {
+        en: 'We record your answers and every edit, paste and drop attempts, a regular signal that the page is still connected, and a start photo, if you take one.',
+        hi: 'हम आपके उत्तर और उनमें हर बदलाव, पेस्ट करने और खींचकर डालने की कोशिशें, पेज के जुड़े होने का नियमित संकेत, और अगर आप शुरू की फ़ोटो लेते हैं तो वह फ़ोटो रिकॉर्ड करते हैं।',
+      }[language],
+    );
+    expect(text).not.toMatch(/your start photo|आपकी शुरू की फ़ोटो/);
+  });
+
   // An open-book test stores neither (candidate-summary.ts), and this screen does not know which test it is.
   it('name no event that some tests do not record, and point to the notice, which is exact', async () => {
     const text = (await open({ language })).textContent ?? '';

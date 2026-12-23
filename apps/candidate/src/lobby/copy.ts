@@ -247,8 +247,8 @@ export const lobbyCopy = defineCopy({
   },
   /** Only what every test records: an open-book test stores no left tab and no full screen (candidate-summary.ts). */
   'rules.item.record': {
-    en: 'We record your start photo, your answers and every edit, paste and drop attempts, and a regular signal that the page is still connected. The notice you agreed to names everything this test records.',
-    hi: 'हम आपकी शुरू की फ़ोटो, आपके उत्तर और उनमें हर बदलाव, पेस्ट करने और खींचकर डालने की कोशिशें, और पेज के जुड़े होने का नियमित संकेत रिकॉर्ड करते हैं। यह टेस्ट जो कुछ रिकॉर्ड करता है, वह सब उस सूचना में लिखा है जिस पर आपने सहमति दी है।',
+    en: 'We record your answers and every edit, paste and drop attempts, a regular signal that the page is still connected, and a start photo, if you take one. The notice you agreed to names everything this test records.',
+    hi: 'हम आपके उत्तर और उनमें हर बदलाव, पेस्ट करने और खींचकर डालने की कोशिशें, पेज के जुड़े होने का नियमित संकेत, और अगर आप शुरू की फ़ोटो लेते हैं तो वह फ़ोटो रिकॉर्ड करते हैं। यह टेस्ट जो कुछ रिकॉर्ड करता है, वह सब उस सूचना में लिखा है जिस पर आपने सहमति दी है।',
     review: 'pending',
   },
   'rules.item.also': {
