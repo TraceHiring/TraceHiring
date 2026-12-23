@@ -42,6 +42,8 @@ interface Take {
   /** Another recording took its place: what becomes of it is not the candidate's concern any more. */
   replaced: boolean;
   pieces: Map<number, Piece>;
+  /** The last piece taken over: the next one waits for it, so the first piece is also the first to go. */
+  reading: Promise<unknown>;
   sent: number;
   total: number;
   told: VoiceTakeState;
@@ -288,6 +290,7 @@ export const createUploader = ({
           ...{ place, acknowledged, recorded: false, open: false, mine: false },
           ...{ over: false, lost: false, replaced: false },
           pieces: new Map(chunks.map((chunk) => [chunk, { sound: null, stored: true }])),
+          reading: Promise.resolve(),
           ...{ sent: 0, total: chunks.length, told: NO_TAKE },
         });
       }
@@ -341,31 +344,35 @@ export const createUploader = ({
       takes.set(nameOf(place.position, place.attempt), {
         ...{ place, acknowledged: false, recorded: false, open: true, mine: true },
         ...{ over: false, lost: false, replaced: false },
-        ...{ pieces: new Map(), sent: 0, total: 0, told: NO_TAKE },
+        ...{ pieces: new Map(), reading: Promise.resolve(), sent: 0, total: 0, told: NO_TAKE },
       });
       changed();
     },
-    async add({ position, attempt }, chunk, mime, blob) {
+    add({ position, attempt }, chunk, mime, blob) {
       const t = takes.get(nameOf(position, attempt));
-      if (t === undefined || closed) return null;
-      const piece: Piece = { sound: null, stored: false };
+      if (t === undefined || closed) return Promise.resolve(null);
       t.total += 1;
-      try {
-        const bytes = new Uint8Array(await blob.arrayBuffer());
-        piece.sound = { mime, bytes, sha256: await sha256(bytes) };
-      } catch {
-        t.lost = true;
+      const read = t.reading.then(async () => {
+        const piece: Piece = { sound: null, stored: false };
+        try {
+          const bytes = new Uint8Array(await blob.arrayBuffer());
+          piece.sound = { mime, bytes, sha256: await sha256(bytes) };
+        } catch {
+          t.lost = true;
+          changed();
+          return null;
+        }
+        const { sha256: hash, bytes } = piece.sound;
+        if (!closed && !t.over) {
+          t.pieces.set(chunk, piece);
+          void keep(t, chunk, piece);
+          void pump();
+        }
         changed();
-        return null;
-      }
-      const { sha256: hash, bytes } = piece.sound;
-      if (!closed && !t.over) {
-        t.pieces.set(chunk, piece);
-        void keep(t, chunk, piece);
-        void pump();
-      }
-      changed();
-      return { sha256: hash, bytes: bytes.length };
+        return { sha256: hash, bytes: bytes.length };
+      });
+      t.reading = read;
+      return read;
     },
     ended({ position, attempt }, lost) {
       const t = takes.get(nameOf(position, attempt));
