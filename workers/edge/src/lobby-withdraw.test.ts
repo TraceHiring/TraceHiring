@@ -553,8 +553,9 @@ describe('two withdrawals at once, the session object slow (L8)', () => {
     const both = [core.withdraw(token), core.withdraw(token)];
     await expect.poll(() => answers.length).toBe(2);
     for (const answer of answers) answer({ session: 'in_progress' });
-    // Only the one that closed the request says that nothing was withdrawn; the other could not know it yet.
-    expect(await Promise.all(both)).toEqual([{ error: 'unavailable' }, { error: 'conflict' }]);
+    // The first call writes the request down before it asks, so the second one asks first and is the older try. Only the
+    // one that closed the request says that nothing was withdrawn; the other could not know it yet.
+    expect(await Promise.all(both)).toEqual([{ error: 'conflict' }, { error: 'unavailable' }]);
     expect(standing()).toBeUndefined();
     expect(s.alarm).toBeNull();
   });
