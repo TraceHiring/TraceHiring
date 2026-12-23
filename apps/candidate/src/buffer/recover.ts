@@ -10,6 +10,9 @@
 // Nothing goes in silence (W2-16). One event the edge refuses as invalid does not take the rest of its stream with it: a
 // heartbeat goes in its place. Every edit this device held that the edge refused or can no longer take is counted.
 //
+// After the end the edge still takes one thing for some minutes: the end of the recording that ran then (M3b B-20 b). It goes
+// first, with the token that was live at the end; the answer that holds the receipt has the key as long as that is so.
+//
 // Nothing here logs an event: a dropped stream logs why and how many.
 import type { ClientEventV3, SessionAttachAnswer } from '@trace/shared/contracts/candidate';
 import { isOffline, sessionOver, type ApiFailure, type SessionOver } from '../api';
@@ -31,6 +34,8 @@ const CARRY = {
   readAgainMs: { first: 250, most: 2_000 },
   /** Answers in a row that contradict each other before this gives up and keeps everything. */
   maxOdd: 10,
+  /** The receipt waits no longer than this, and a request that is under way, for the end of a recording. */
+  lateMs: 10_000,
 } as const;
 
 type AnyAttachView = SessionAttachAnswer['view'];
@@ -132,7 +137,11 @@ export const heldEdits = async (
 };
 
 export const recover: Recover = async (deps) => {
-  const { api, sessionToken, mayRun } = deps;
+  const { api, sessionToken } = deps;
+  /** When a carry after the end gives up. */
+  let until = Infinity;
+  const mayRun = () => deps.mayRun() && performance.now() < until;
+  const pause = (ms: number) => wait(Math.max(0, Math.min(ms, until - performance.now())));
   /** What is left to carry, kept here too: the device may stop storing half-way. */
   let work: StreamTail[] = [...deps.memory];
   /** Per stream the last `seq` the edge has, or Infinity once it takes no more of it. */
@@ -142,6 +151,10 @@ export const recover: Recover = async (deps) => {
   const lose = (count: number) => {
     refused += count;
     if (count > 0) deps.onLost?.(count);
+  };
+  /** Of events the edge will never take. */
+  const neverBegun = (events: readonly ClientEventV3[]) => {
+    for (const e of events) if (e.kind === 'voice.start') deps.onRefusedStart?.(e.item, e.attempt);
   };
   let told = false;
   let lastSentAt = -Infinity;
@@ -167,6 +180,7 @@ export const recover: Recover = async (deps) => {
       return { seq: e.seq, t: e.t, kind: 'heartbeat' };
     });
     lose(count);
+    neverBegun([bad]);
     log.warn('candidate.carry_dropped', { why: 'invalid', count });
   };
 
@@ -178,13 +192,13 @@ export const recover: Recover = async (deps) => {
 
   const backOff = () => {
     failures += 1;
-    return wait(CARRY.backoffMs[Math.min(failures, CARRY.backoffMs.length) - 1] ?? 10_000);
+    return pause(CARRY.backoffMs[Math.min(failures, CARRY.backoffMs.length) - 1] ?? 10_000);
   };
 
   /** Waits out a failure that may pass and says true; false for any other. */
   const passes = async (failure: ApiFailure): Promise<boolean> => {
     if (failure.status === 429) {
-      await wait(retryAfterMs(failure.retryAfterSeconds));
+      await pause(retryAfterMs(failure.retryAfterSeconds));
       return true;
     }
     if (!isOffline(failure)) return false;
@@ -244,7 +258,9 @@ export const recover: Recover = async (deps) => {
         if (ackSeq >= first.seq) {
           failures = 0;
           odd = 0;
-          lose(refusedSeqs.length);
+          const listed = batch.filter((e) => refusedSeqs.includes(e.seq));
+          lose(listed.filter(isEdit).length);
+          neverBegun(listed);
           settled.set(streamId, ackSeq);
           await keep(left(tail));
           continue;
@@ -301,6 +317,29 @@ export const recover: Recover = async (deps) => {
     }
   };
 
+  /**
+   * The streams that hold the end of a recording, to a session that is over. The edge refuses the other answers in them by
+   * name, but says nothing of notes: those count as lost here, and a heartbeat goes in their place.
+   */
+  const carryLate = async (
+    held: readonly StreamTail[],
+    ...how: [
+      drop: (tail: StreamTail, why: string) => Promise<void>,
+      keep: (rest: StreamTail) => Promise<void>,
+    ]
+  ): Promise<void> => {
+    until = performance.now() + CARRY.lateMs;
+    for (const tail of inCarryOrder(held)) {
+      if (!tail.events.some((e) => e.kind === 'answer.voice')) continue;
+      lose(tail.events.filter((e) => e.kind === 'scratch.text').length);
+      tail.events = tail.events.map((e) =>
+        e.kind === 'scratch.text' ? { seq: e.seq, t: e.t, kind: 'heartbeat' } : e,
+      );
+      if ((await carry(tail, null, ...how)) !== 'next') break;
+    }
+    until = Infinity;
+  };
+
   /** For all the reads of this recovery together. */
   const readTime = { left: CARRY.readMs as number };
   /**
@@ -321,14 +360,27 @@ export const recover: Recover = async (deps) => {
     const { view, bufferKey } = here.answer;
     const buffer = deps.buffer(view.sessionId);
     const isSuspended = isSuspendedView(view);
+    const drop = async (tail: StreamTail, why: string) => {
+      const { streamId, events } = left(tail);
+      lose(events.filter(isEdit).length);
+      neverBegun(events);
+      settled.set(streamId, Infinity);
+      log.warn('candidate.carry_dropped', { why, count: events.length });
+      await buffer.dropStream(streamId);
+    };
+    const keep = (rest: StreamTail) =>
+      rest.events.length === 0 ? buffer.dropStream(rest.streamId) : buffer.sync(rest);
     // A session that is over or past its window answers without its key: what it cannot open here is lost.
     const locked = async () => (bufferKey === undefined ? heldEdits(buffer, mayRun) : 0);
     if (!isSuspended && view.receipt !== undefined) {
-      // Nothing more is taken: what this device still holds without an answer from the edge counts as lost.
-      const held = merge((await read(buffer, false)) ?? [], work).map(left);
+      // Nothing more is taken but the end of a recording: what this device still holds without an answer from the edge counts as
+      // lost.
+      if (bufferKey !== undefined) buffer.useKey(bufferKey);
+      const held = merge((await read(buffer, bufferKey !== undefined)) ?? [], work).map(left);
+      if (bufferKey !== undefined) await carryLate(held, drop, keep);
       const sealed = await locked();
       if (!mayRun()) return end('network'); // nobody would be told: the store stays for the next page
-      lose(held.flatMap((tail) => tail.events.filter(isEdit)).length + sealed);
+      lose(held.flatMap((tail) => left(tail).events.filter(isEdit)).length + sealed);
       await buffer.wipe();
       return { kind: 'receipt', receipt: view.receipt, refused };
     }
@@ -352,15 +404,6 @@ export const recover: Recover = async (deps) => {
     }
 
     const active = isSuspended ? null : view.streamId;
-    const drop = async (tail: StreamTail, why: string) => {
-      const { streamId, events } = left(tail);
-      lose(events.filter(isEdit).length);
-      settled.set(streamId, Infinity);
-      log.warn('candidate.carry_dropped', { why, count: events.length });
-      await buffer.dropStream(streamId);
-    };
-    const keep = (rest: StreamTail) =>
-      rest.events.length === 0 ? buffer.dropStream(rest.streamId) : buffer.sync(rest);
     // A stream is never carried onto itself: the next attach makes it an older one.
     const older = work.some((tail) => tail.streamId === active) ? [] : work;
     for (const tail of inCarryOrder(older)) {
