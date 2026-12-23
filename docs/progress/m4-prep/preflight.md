@@ -58,3 +58,12 @@ Workers Paid (F-M4-10) before any staging measurement Â· the phone for DC-M4-6 Â
 - **`supabase/tests/rls-min-count`:** on a merge the numbers added since the common base are added up; the file is never taken from one side.
 - **`packages/db-types`, `worker-configuration.d.ts`, `catalog_meta.test.sql`, the lockfile:** generated again after a merge.
 - **Local database stack and the scratch servers:** one lead at a time.
+- **Order of deploys: whoever reads a new field goes first, whoever sends it goes last.** The edge checks both directions strictly (`workers/edge/src/rpc.ts:70, 80`: an unknown field makes the whole call fail), so does the api (`candidate-rpc.ts:147`), and the app refuses a lobby or a declaration answer with a key it does not know (`isExactly`, `apps/candidate/src/api.ts:239, 275-291`) and every new state, step, item kind or view version.
+  | Direction | Order |
+  | --- | --- |
+  | An answer to the candidate (`usesCamera`, `warmup`, `tagScope`, `mediaRequests`, `probe`, `FollowUpView`, the view of v4) | candidate app, then edge, then api |
+  | A request of the candidate (`browserTagSha256`, `finals`, `build`, new event kinds) | api, then edge, then the app; the app sends one only when an answer offered it |
+  | A message or file for the jobs (final mirror, `integrity-input.json`, M5's outbox fields) | jobs, then edge and api |
+  | An answer to staff (M5's quality states, `partial`, `calibrated`, the timeline) | recruiter app, then api |
+
+  Both directions meet in the edge, so one deploy cannot be right for all of them by its order alone. **Therefore:** every new field is optional in the contract, a deploy sends none of them for `b1` tests, and **the first `b2` test is published only after app, edge, jobs and api all run the new version.** A page that a candidate opened before the deploy keeps the old app: it is safe, because its test is `b1`. Test in P1: "the lobby, resolve and start answers of a `b1` test are the same byte for byte as before".
