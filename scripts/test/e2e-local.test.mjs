@@ -763,6 +763,7 @@ describe('main', () => {
       'M3B_AXE',
       'M3B_VOICE_UPLOAD',
       'M3B_VOICE_HOLD',
+      'M3B_VOICE_GATE',
       'M3B_CONSENT_GATE',
       'M3B_WITHDRAWAL',
       'M3B_KEYBOARD',
