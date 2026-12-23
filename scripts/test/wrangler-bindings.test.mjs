@@ -6,7 +6,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { WORKERS_OBSERVABILITY, parseJsonc } from '../check-boundaries.mjs';
-import { PENDING_BINDINGS, hyperdriveProblems } from '../lib/hyperdrive.mjs';
+import {
+  HYPERDRIVE_PLAN,
+  PENDING_BINDINGS,
+  allHyperdriveProblems,
+  hyperdriveProblems,
+} from '../lib/hyperdrive.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const load = (dir) => parseJsonc(readFileSync(path.join(REPO, dir, 'wrangler.jsonc'), 'utf8'));
@@ -256,15 +261,11 @@ describe.each(Object.keys(EXPECTED))('%s wrangler.jsonc (spec §4.2)', (worker) 
   });
 
   // ADR-031 amendment 1 (revision 4o): staging reaches Postgres only through one Hyperdrive binding per login role;
-  // dev and the top level have none (the local stack uses the loopback URL secrets). The founder created the four
-  // configs on 2026-10-22 and their ids are committed, so staging must carry them, exact (the deploy's
-  // check-deploy-vars applies the same rule). M1 R5-11 (DC-M1-6) adds JOBS_AUTHORING_DB and JOBS_ADMIN_DB, whose
-  // configs the founder creates at the next staging go-ahead: until then they are PENDING_BINDINGS and absent here,
-  // and the deploy check (no allowPending) refuses a staging deploy without them.
+  // dev and the top level have none (the local stack uses the loopback URL secrets). The founder has created all
+  // nine configs and their ids are committed, so staging must carry every one, exact (the deploy's
+  // check-deploy-vars applies the same rule).
   it('carries exactly the Hyperdrive bindings of scripts/lib/hyperdrive.mjs, staging only', () => {
-    expect(
-      hyperdriveProblems(worker, CONFIGS[worker], { requireStaging: true, allowPending: true }),
-    ).toEqual([]);
+    expect(hyperdriveProblems(worker, CONFIGS[worker], { requireStaging: true })).toEqual([]);
   });
 
   it('commits no binding that is still marked pending (empty PENDING_BINDINGS once the ids land)', () => {
@@ -328,6 +329,18 @@ describe('edge Worker rules (L-10, L-11, check-boundaries rule 1 and 7)', () => 
 });
 
 describe('cross-Worker wiring', () => {
+  it('commits every planned Hyperdrive binding on staging, with nine different ids', () => {
+    expect([...PENDING_BINDINGS]).toEqual([]);
+    expect(allHyperdriveProblems(CONFIGS, { requireStaging: true })).toEqual([]);
+    const committed = Object.keys(CONFIGS).flatMap((worker) =>
+      (block(worker, 'staging').hyperdrive ?? []).map((e) => ({ worker, ...e })),
+    );
+    expect(committed.map((e) => `${e.worker}:${e.binding}`).sort()).toEqual(
+      HYPERDRIVE_PLAN.map((p) => `${p.worker}:${p.binding}`).sort(),
+    );
+    expect(new Set(committed.map((e) => e.id)).size).toBe(9);
+  });
+
   it.each(ENVS)('env %s: producers and the consumer share one queue and one DLQ', (env) => {
     const queue = `trace-session-mirror-${env}`;
     expect(block('edge', env).queues.producers).toEqual([{ binding: 'MIRROR_QUEUE', queue }]);
@@ -363,15 +376,12 @@ describe('cross-Worker wiring', () => {
     }
   });
 
-  // M3a A-16, A-21 (F-M3a-4): the gateway and link bindings exist on staging only, and only once their ids are
-  // committed; until then they are pending, so neither env names them.
-  it('names API_CANDIDATE_DB and API_LINK_DB in env.staging only, or nowhere while they are pending', () => {
+  // M3a A-16, A-21 (F-M3a-4): the gateway and link bindings exist on staging only.
+  it('names API_CANDIDATE_DB and API_LINK_DB in env.staging only', () => {
     const text = readFileSync(path.join(REPO, 'services/api/wrangler.jsonc'), 'utf8');
     for (const b of ['API_CANDIDATE_DB', 'API_LINK_DB']) {
       expect(names(block('api', 'dev').hyperdrive, 'binding')).not.toContain(b);
-      expect(names(block('api', 'staging').hyperdrive, 'binding').includes(b)).toBe(
-        !PENDING_BINDINGS.includes(b),
-      );
+      expect(names(block('api', 'staging').hyperdrive, 'binding')).toContain(b);
       expect(text).not.toContain(`"${b}_URL"`);
     }
   });

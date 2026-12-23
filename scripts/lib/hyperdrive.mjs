@@ -75,20 +75,12 @@ export const HYPERDRIVE_PLAN = Object.freeze([
 ]);
 
 /**
- * Planned bindings whose configs the founder has not created yet (M1 R5-11, M2 R5-9, M3a F-M3a-4:
- * scripts/ops/staging-worker-secrets.mjs creates them at the next staging go-ahead and prints their ids). Each
- * committed wrangler.jsonc may leave out all of its own (never a binding that is not listed here, such as API_DB, and
- * never only some), which the repository's bindings test accepts with `allowPending`; the deploy
- * (check-deploy-vars) never sets it, so a staging deploy stays refused until every id is committed. When the
- * ids land, empty this list (scripts/test/wrangler-bindings.test.mjs refuses a committed binding still listed here).
+ * Planned bindings whose configs the founder has not created yet; none today. A new plan entry is listed here until
+ * its id is committed: each committed wrangler.jsonc may then leave out all of its own (never a binding that is not
+ * listed, and never only some), which hyperdriveProblems accepts with `allowPending`. The deploy (check-deploy-vars)
+ * never sets it, so a staging deploy stays refused until every id is committed.
  */
-export const PENDING_BINDINGS = Object.freeze([
-  'JOBS_AUTHORING_DB',
-  'JOBS_ADMIN_DB',
-  'JOBS_MESSAGING_DB',
-  'API_CANDIDATE_DB',
-  'API_LINK_DB',
-]);
+export const PENDING_BINDINGS = Object.freeze([]);
 
 /** A Hyperdrive config id as Cloudflare issues it. */
 export const HYPERDRIVE_ID_RE = /^[0-9a-f]{32}$/;
@@ -128,10 +120,14 @@ export const bindingsFor = (worker) => HYPERDRIVE_PLAN.filter((p) => p.worker ==
  * `requireStaging` false accepts a staging block with no `hyperdrive` key yet (before the founder has created the
  * configs and their ids are committed); true (the deploy) requires them. Whatever is present must be exact: the
  * plan's bindings with well-formed, distinct ids, no localConnectionString (a credential), and no `hyperdrive` key
- * at the top level or in env.dev (local runs use the local-only URL secrets). `allowPending` true (the repository's
- * bindings test only, never the deploy) also accepts the plan without all of PENDING_BINDINGS.
+ * at the top level or in env.dev (local runs use the local-only URL secrets). `allowPending` true (tests
+ * only, never the deploy) also accepts the plan without all of `pendingBindings` (PENDING_BINDINGS by default).
  */
-export function hyperdriveProblems(worker, config, { requireStaging, allowPending = false }) {
+export function hyperdriveProblems(
+  worker,
+  config,
+  { requireStaging, allowPending = false, pendingBindings = PENDING_BINDINGS },
+) {
   const problems = [];
   if (config === null || typeof config !== 'object') return [`${worker}: no wrangler config`];
   if (Object.hasOwn(config, 'hyperdrive')) problems.push(`${worker}: hyperdrive at the top level`);
@@ -153,7 +149,7 @@ export function hyperdriveProblems(worker, config, { requireStaging, allowPendin
   if (!Array.isArray(list)) return [...problems, `${worker}: env.staging.hyperdrive is not a list`];
   const names = list.map((e) => (e && typeof e === 'object' ? e.binding : undefined));
   const want = expected.map((e) => e.binding);
-  const pending = allowPending ? want.filter((b) => PENDING_BINDINGS.includes(b)) : [];
+  const pending = allowPending ? want.filter((b) => pendingBindings.includes(b)) : [];
   const withoutPending = want.filter((b) => !pending.includes(b));
   const exact = names.join() === want.join();
   if (!exact && !(pending.length > 0 && names.join() === withoutPending.join())) {
