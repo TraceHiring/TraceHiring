@@ -245,6 +245,15 @@ export class M3aRun {
     await inOtpTurn(() => ui.enterCode(this.outbox, invitation.label));
   }
 
+  /** The code that `ask` makes the edge send, for a page in Hindi, a wrong code first, or one that only a keyboard drives. */
+  async codeFor(invitation: Invitation, ask: () => Promise<void>): Promise<string> {
+    return inOtpTurn(async () => {
+      const baseline = await this.outbox.ids();
+      await ask();
+      return (await this.outbox.newOtp(invitation.label, baseline)).code;
+    });
+  }
+
   /** The page asks for a code and takes it; what comes next is for the caller to assert (the status page, the rules). */
   async sendCode(ui: CandidateUi, invitation: Invitation): Promise<void> {
     await inOtpTurn(() => ui.sendCode(this.outbox, invitation.label));
