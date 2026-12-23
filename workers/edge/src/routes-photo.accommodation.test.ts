@@ -102,3 +102,34 @@ describe('the flags over the life of a link (D1-SEC-6)', () => {
     },
   );
 });
+
+describe('PUT /v1/lobby/photo under "no camera" (B-9, E12)', () => {
+  it.each([
+    ['a confirmed', true],
+    ['an unanswered', false],
+  ])(
+    'under %s declaration: 409 before the body is looked at; nothing stored, no slot, api not asked',
+    async (_name, answered) => {
+      const { h, token } = await declared(answered);
+      const calls = h.calls.length;
+      const asked = () => h.otp.calls.filter((c) => c.method === 'takePhotoSlot');
+      const bad = await h.request('PUT', '/v1/lobby/photo', { token, body: new Uint8Array(3) });
+      for (const res of [await upload(h, token), bad]) {
+        expect([res.status, await res.json()]).toEqual([409, { error: 'conflict' }]);
+      }
+      expect(h.calls).toHaveLength(calls);
+      expect(asked()).toEqual([]);
+      expect(h.evidence.objects.size).toBe(0);
+    },
+  );
+
+  it('a record that cannot be read is 503, and nothing is stored', async () => {
+    const { h, token } = await declared();
+    const core = h.otp.cores.get(INVITATION);
+    if (core === undefined) throw new Error('no object');
+    core.lobbyRecord = () => Promise.reject(new Error('object reset'));
+    const res = await upload(h, token);
+    expect([res.status, await res.json()]).toEqual([503, { error: 'unavailable' }]);
+    expect(h.evidence.objects.size).toBe(0);
+  });
+});
