@@ -84,7 +84,6 @@ test('two spoken answers are recorded, saved, and kept as they were recorded', a
   const ui = await run.candidate(page);
   const watch = watchVoice(page);
   const start = await run.enter(ui, invitation);
-  const lastCodeAt = Date.now();
   const ids = { orgId: run.ctx.orgId, sessionId: start.view.sessionId };
 
   await answerBySpeaking(ui, 7);
@@ -128,14 +127,6 @@ test('two spoken answers are recorded, saved, and kept as they were recorded', a
   await expect
     .poll(() => storedKeys(`voice-parts/${ids.orgId}/${ids.sessionId}/`), { timeout: 30_000 })
     .toEqual([]);
-
-  // The candidate sees what is stored, and nothing about an outcome (rules 1 and 5).
-  await openStatus(run, ui, invitation, lastCodeAt);
-  await expect(
-    page.getByText('Your test is submitted. Your answers have been received.', { exact: true }),
-  ).toBeVisible();
-  await expectInventory(page, ids, rows);
-  expect(await visibleText(page)).not.toMatch(OUTCOME_WORDS);
 });
 
 test('without a sound for 20 s the edge offers one new question, and only the button takes it (B-17, W1-19)', async ({
@@ -362,4 +353,25 @@ test('a 90 s answer is uploaded within two minutes of its submit at 512 kbit/s (
   // DC-M3b-1, again: 1 MiB at 64,000 B/s takes 16.4 s, within a fifth.
   expect(a.line?.ms).toBeGreaterThan(16_400 * 0.8);
   expect(a.line?.ms).toBeLessThan(16_400 * 1.2);
+});
+
+test('the status page lists the start photo and the spoken answers after the submit (AT-M3b-20)', async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const { invitation, ui, ids } = await atFirstQuestion(page, 'status');
+  const lastCodeAt = Date.now();
+  await answerBySpeaking(ui, 6);
+  await ui.button('Next question').click();
+  await expect(ui.question(2, run.items)).toBeVisible();
+  await answerBySpeaking(ui, 3);
+  await ui.submit();
+  const rows = await waitVoiceRows(ids.sessionId, 2);
+  await openStatus(run, ui, invitation, lastCodeAt);
+  await expect(
+    page.getByText('Your test is submitted. Your answers have been received.', { exact: true }),
+  ).toBeVisible();
+  await expectInventory(page, ids, rows);
+  // Nothing about an outcome (rules 1 and 5).
+  expect(await visibleText(page)).not.toMatch(OUTCOME_WORDS);
 });

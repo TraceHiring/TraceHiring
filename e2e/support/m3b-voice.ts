@@ -394,3 +394,73 @@ export const expectInventory = async (
     ...lines,
   ]);
 };
+
+// ---- the consent gate (B-22, AT-M3b-02) --------------------------------------------------------------------------------
+
+export interface DeviceCall {
+  what: string;
+  /** By the page's clock, which is this computer's. */
+  at: number;
+}
+
+/**
+ * Every way to a camera, a microphone or a sound that the page takes, over every document of it. Call before the first
+ * navigation. `cameraRecord` has the tracks.
+ */
+export const watchDevices = async (page: Page): Promise<DeviceCall[]> => {
+  const calls: DeviceCall[] = [];
+  await page.exposeFunction('__e2eDeviceCall', (what: string, at: number) => {
+    calls.push({ what, at });
+  });
+  await page.addInitScript(() => {
+    const told = (what: string) => {
+      const tell = (globalThis as unknown as Record<string, unknown>)['__e2eDeviceCall'];
+      void (tell as (what: string, at: number) => Promise<void>)(what, Date.now());
+    };
+    const wrap = (owner: object | undefined, name: string) => {
+      if (owner === undefined) return;
+      const methods = owner as Record<string, (...args: unknown[]) => unknown>;
+      const original = methods[name]?.bind(owner);
+      if (original === undefined) throw new Error(`no ${name} to watch`);
+      methods[name] = (...args) => {
+        told(name);
+        return original(...args);
+      };
+    };
+    wrap(navigator.mediaDevices, 'getUserMedia');
+    wrap(navigator.mediaDevices, 'enumerateDevices');
+    wrap(navigator.permissions, 'query');
+    wrap(MediaRecorder, 'isTypeSupported');
+    for (const name of ['MediaRecorder', 'AudioContext', 'OfflineAudioContext'] as const) {
+      const original = globalThis[name] as unknown as new (...args: unknown[]) => object;
+      (globalThis as unknown as Record<string, unknown>)[name] = new Proxy(original, {
+        construct(target, args: unknown[], self) {
+          told(name);
+          return Reflect.construct(target, args, self) as object;
+        },
+      });
+    }
+  });
+  return calls;
+};
+
+/** "Start the check" on the device check, until the sound check has heard the microphone. The camera stays on. */
+export const runDeviceCheck = async (ui: CandidateUi): Promise<void> => {
+  await ui.button('Start the check').click();
+  await expect(
+    ui.page.getByText('The camera works. This picture stays on your device.', { exact: true }),
+  ).toBeVisible();
+  await expect(
+    ui.page.getByText('The microphone works: we heard a sound. It is off now.', { exact: true }),
+  ).toBeVisible({ timeout: 30_000 });
+};
+
+/** Help, "Withdraw from this test", the box and "Withdraw": the withdrawn screen. */
+export const withdrawHere = async (ui: CandidateUi): Promise<void> => {
+  await ui.button('Help').click();
+  await ui.button('Withdraw from this test').click();
+  const dialog = ui.page.getByRole('dialog');
+  await dialog.getByLabel('I understand').check();
+  await dialog.getByRole('button', { name: 'Withdraw', exact: true }).click();
+  await expect(ui.heading('You have withdrawn from this test')).toBeVisible({ timeout: 30_000 });
+};
