@@ -6,6 +6,8 @@
 // sends three codes in ten minutes, and the status page needs the last.
 // Skipped unless E2E_LOCAL=1. Synthetic data only; no failure message holds a token, link or code.
 import { randomBytes } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { OUTCOME_WORDS, visibleText, type CandidateUi } from '../support/candidate-ui.js';
 import { sleep } from '../support/http.js';
@@ -50,8 +52,8 @@ const AWAY_MS = (POLICY.pauseAfterSeconds + 5) * 1_000;
 /** A session on hold sends the database at most one message a minute (M3a A-14), so the last recording may wait for the next. */
 const ROWS_WITHIN_MS = 120_000;
 
-/** The network goes, the page pauses the test and hides the question, and then the network is back. */
-const outage = async (ui: CandidateUi, line: string): Promise<void> => {
+/** The network goes, the page pauses the test and hides the question, and then the network is back. Returns when. */
+const outage = async (ui: CandidateUi, line: string): Promise<number> => {
   const awayFrom = await setNetwork(ui.page, false);
   await expect(ui.page.getByText(line)).toBeVisible({
     timeout: (POLICY.pauseAfterSeconds + 15) * 1_000,
@@ -59,7 +61,7 @@ const outage = async (ui: CandidateUi, line: string): Promise<void> => {
   await expect(voiceItem(ui.page)).toHaveCount(0);
   await expectAllTracksOff(ui.page);
   await sleep(Math.max(0, awayFrom + AWAY_MS - Date.now()));
-  await setNetwork(ui.page, true);
+  return setNetwork(ui.page, true);
 };
 
 test('an outage cuts a recording off: one new question, and on hold the rest still arrives', async ({
@@ -111,7 +113,7 @@ test('an outage cuts a recording off: one new question, and on hold the rest sti
     await expect(second.question(2, run.items)).toBeVisible();
     await beginRecording(second);
     await recordUntil(second, 6);
-    await outage(second, M3A_COPY.connectionLost);
+    const backAt = await outage(second, M3A_COPY.connectionLost);
     await expect(second.heading(M3A_COPY.onHold)).toBeVisible({ timeout: 60_000 });
     await expectAllTracksOff(second.page);
 
@@ -123,6 +125,16 @@ test('an outage cuts a recording off: one new question, and on hold the rest sti
     );
     expect(row).toMatchObject({ credited_resumes: POLICY.resumesMax, relogin_count: 1 });
     const rows = await waitVoiceRows(ids.sessionId, 3, ROWS_WITHIN_MS);
+    // Which recording came with which message: ms from the network's return to its row.
+    const folder = path.resolve(import.meta.dirname, '../test-results');
+    mkdirSync(folder, { recursive: true });
+    const written = rows.map(({ position, attempt, created_at }) => ({
+      ...{ position, attempt, rowAfterMs: Date.parse(created_at) - backAt },
+    }));
+    writeFileSync(
+      path.join(folder, 'm3b-voice-hold.json'),
+      `${JSON.stringify({ rows: written }, null, 2)}\n`,
+    );
     expect(rows.map((r) => [r.position, r.attempt, r.retake_reason])).toEqual([
       [1, 1, null],
       [1, 2, 'interrupted'],
