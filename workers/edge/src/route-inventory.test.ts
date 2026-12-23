@@ -32,6 +32,8 @@ const ALLOWED = [
   // M2 R5-24: the portal routes (Bearer `portal` only).
   'GET /v1/portal/slots',
   'POST /v1/portal/reschedule',
+  // M3b §7.1: the status page.
+  'GET /v1/portal/status',
 ].sort();
 
 const FORBIDDEN = /reject|decision|decide|confirm|overturn|appeal|notice|shortlist/i;

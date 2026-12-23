@@ -9,16 +9,72 @@
 // A reschedule carries `sessionLive` from a read-only `SessionDO.peek()` of the claims' invitation (R5-66 c, build-notes
 // "B4 first reviews" a): api refuses a self-reschedule while the object holds a session (409 `too_late_to_reschedule`).
 // A failed peek fails closed (503).
+//
+// M3b (specs/m3b-candidate-experience.md B-29, §7.1): GET /v1/portal/status takes a `status` or a `manage` login. api's
+// answer is the caller's own facts, rebuilt field by field like the slots (rules 1, 2, 5). While the lobby record holds a
+// withdrawal that api does not show yet, the answer says withdrawn (ruling W2-1).
 import {
   PortalRescheduleReq,
   PortalRescheduleRes,
   PortalSlotsRes,
 } from '@trace/shared/contracts/candidate';
+import { PortalStatusRes } from '@trace/shared/contracts/m3b';
 import type { Hono } from 'hono';
-import { capBody, handle, LOBBY_BODY_LIMIT, readJson, sendJson, type EdgeEnv } from './http.js';
-import { portalAuth, rpc, sessionLive, type RouteDeps } from './route-support.js';
+import {
+  capBody,
+  handle,
+  LOBBY_BODY_LIMIT,
+  readJson,
+  sendJson,
+  type EdgeContext,
+  type EdgeEnv,
+} from './http.js';
+import { otpCall, otpFor, portalAuth, rpc, sessionLive, type RouteDeps } from './route-support.js';
 
-/** Mounts the two portal routes (app.ts mounts this under /v1/*, so noStore and candidateCors() apply). */
+/** The withdrawal the lobby record holds, in the status page's shape, or null (W2-1). */
+const heldWithdrawal = async (c: EdgeContext, invitationId: string) => {
+  const { withdrawal } = await otpCall(() => otpFor(c, invitationId).lobbyRecord());
+  if (withdrawal === null) return null;
+  return { status: 'recorded' as const, requestedAt: new Date(withdrawal.at).toISOString() };
+};
+
+/** api's status answer, field by field; `held`: a withdrawal of this Worker's record that api does not show. */
+const copyStatus = (
+  out: PortalStatusRes,
+  held: PortalStatusRes['withdrawal'],
+): PortalStatusRes => ({
+  title: out.title,
+  progress: held === null ? out.progress : 'withdrawn',
+  consentLanguage: out.consentLanguage,
+  submittedAt: out.submittedAt,
+  receiptRef: out.receiptRef,
+  reportDueAt: out.reportDueAt,
+  extraTime:
+    out.extraTime === null
+      ? null
+      : {
+          status: out.extraTime.status,
+          requestedPct: out.extraTime.requestedPct,
+          grantedPct: out.extraTime.grantedPct,
+          decisionDueAt: out.extraTime.decisionDueAt,
+        },
+  support: { email: out.support.email, whatsapp: out.support.whatsapp },
+  withdrawal:
+    out.withdrawal === null
+      ? held
+      : { status: out.withdrawal.status, requestedAt: out.withdrawal.requestedAt },
+  media: {
+    startPhoto: out.media.startPhoto,
+    voiceAnswers: out.media.voiceAnswers.map((answer) => ({
+      number: answer.number,
+      attempt: answer.attempt,
+      durationMs: answer.durationMs,
+      complete: answer.complete,
+    })),
+  },
+});
+
+/** Mounts the portal routes (app.ts mounts this under /v1/*, so noStore and candidateCors() apply). */
 export const mountPortalRoutes: (app: Hono<EdgeEnv>, deps: RouteDeps) => void = (app, deps) => {
   app.get(
     '/v1/portal/slots',
@@ -32,6 +88,16 @@ export const mountPortalRoutes: (app: Hono<EdgeEnv>, deps: RouteDeps) => void = 
           available: slot.available,
         })),
       });
+    }),
+  );
+
+  app.get(
+    '/v1/portal/status',
+    handle(async (c) => {
+      const { portalToken, claims } = await portalAuth(c, deps, 'portal_status');
+      const out = await rpc(c, deps, 'statusGet', { portalToken });
+      const held = out.withdrawal === null ? await heldWithdrawal(c, claims.invitation_id) : null;
+      return sendJson(c, PortalStatusRes, copyStatus(out, held));
     }),
   );
 
