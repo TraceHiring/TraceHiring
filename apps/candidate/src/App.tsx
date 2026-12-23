@@ -568,7 +568,8 @@ function Flow({
     async (body: AccommodationsReq): Promise<Problem | null> => {
       if (api === null || lobbyToken === null) return { why: 'generic' };
       // Without a photo step this press starts the test: full screen is asked for while it still counts as one.
-      const starts = startsTheTest(body, lobby?.extraTimeAutoMaxPct ?? 0);
+      const automaticPct = lobby?.extraTimeAutoMaxPct ?? 0;
+      const starts = startsTheTest(body, automaticPct);
       if (starts) askFullscreen();
       const from = stepNow.current;
       const res = await api.accommodations(lobbyToken, body);
@@ -577,10 +578,17 @@ function Flow({
         const { extraTime, flags } = res.value;
         if (flags.cameraOff) switchCameraOff(); // at once, before the next screen (B-7)
         dispatch({ type: 'declared', ...res.value });
-        const waits = extraTime?.status === 'pending';
-        if (waits && starts) leaveFullscreen(); // the maximum was lowered meanwhile: this press started nothing
+        // The employer may have lowered the maximum meanwhile: then an answer is waited for, or less was granted than the button
+        // said. Nothing starts by that press; the next screen says what holds (RE6-2, RE6-7).
+        const promised = Math.min(
+          body.extraTime?.pct ?? 0,
+          body.extraTime?.choice === 'start_now' ? automaticPct : 100,
+        );
+        const asSaid =
+          extraTime === null ? promised === 0 : (extraTime.grantedPct ?? -1) >= promised;
+        if (starts && !asSaid) leaveFullscreen();
         // The timer starts by a press that said so. After "Ask the employer" a yes may be there at once: the rules tell it.
-        return flags.cameraOff && !waits && starts ? startTest(NO_PHOTO) : null;
+        return flags.cameraOff && starts && asSaid ? startTest(NO_PHOTO) : null;
       }
       // Another page declared something else: only a new login knows what holds.
       if (res.code !== 'conflict') return refuse(res);

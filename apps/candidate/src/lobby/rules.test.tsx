@@ -619,6 +619,47 @@ describe('without a camera, through the real app (E12, W3-SPEC-8)', () => {
     },
   );
 
+  // RE6-7: the employer lowered the maximum after the login, so the button promised more than the database grants.
+  it.each([
+    ['less than it said', 10, false],
+    ['what it said', 25, true],
+  ] as const)(
+    '"Start now with 25 %%" starts the test only when the answer grants %s',
+    async (_name, grantedPct, starts) => {
+      const left = vi.fn(async () => undefined);
+      Object.assign(document, { exitFullscreen: left });
+      asked.mockImplementationOnce(
+        async () =>
+          void Object.defineProperty(document, 'fullscreenElement', {
+            value: document.documentElement,
+            configurable: true,
+          }),
+      );
+      const c = await toRules(() =>
+        json(200, {
+          extraTime: { ...WAITING, requestedPct: 50, status: 'auto_approved', grantedPct },
+          flags: CAMERA_OFF,
+          extraTimeAutoMaxPct: grantedPct,
+        }),
+      );
+      await pick(c, said('need.no_camera'));
+      await pick(c, more(50));
+      await click(buttonByText(c, said('extra.startNow').replace('{pct}', '25')) as HTMLElement);
+      if (starts) {
+        await waitFor(() => net.paths().includes('POST /v1/session/start'), 'the start');
+        return;
+      }
+      await waitFor(() => c.querySelector('fieldset') === null, 'the rules without a declaration');
+      await settle(20);
+      expect(net.paths()).not.toContain('POST /v1/session/start');
+      expect(left).toHaveBeenCalledTimes(1); // full screen: this press started nothing
+      Reflect.deleteProperty(document, 'exitFullscreen');
+      expect(c.textContent).toContain('Your test has 10 % extra time.');
+      await press(c, said('start.button'));
+      await waitFor(() => net.paths().includes('POST /v1/session/start'), 'the start');
+    },
+  );
+
   // AT-M3b-14, from the tick itself: no screen of the way asks for the camera, and the photo counts as declined (W0-19).
   it('the tick alone leads past the photo to the start, and no camera is asked for', async () => {
     const camera = fakeCamera();
