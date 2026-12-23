@@ -17,7 +17,7 @@ grant execute on function pg_temp.try(text) to public;
 grant usage on schema extensions to authenticated;
 grant trace_candidate, trace_api, trace_worker, trace_quality_worker, trace_integrity_worker, trace_authoring_worker,
   trace_admin_worker to postgres with inherit false, set true;
-select plan(47);
+select plan(48);
 set local client_min_messages = warning;
 
 -- Org A with two workspaces, org B with one. The recruiter is fenced to the first workspace of A.
@@ -186,7 +186,8 @@ select is((select string_agg(pg_temp.ins('cand:' || typ, t, pg_temp.c(jsonb_buil
   pg_temp.c('{"org_id": null}')), ', ' order by n) from unnest(array['lobby', 'session', 'portal', 'other']) with ordinality as x(typ, n)),
   w, 'I: ' || t || ': by the purpose of the token')
 from (values ('public.accommodations', 'OK refused, refused refused, refused refused, refused refused'),
-  ('public.extra_time_requests', 'OK refused, refused refused, refused refused, refused refused')) as v(t, w);
+  ('public.extra_time_requests', 'OK refused, refused refused, refused refused, refused refused'),
+  ('public.withdrawal_requests', 'OK refused, refused refused, OK refused, refused refused')) as v(t, w);
 
 -- ===== Workers and the api: the org of the job only =====
 select is(pg_temp.ins('trace_worker', 'public.withdrawal_requests', pg_temp.o(1), pg_temp.o(2), pg_temp.o(1, '{"org_id": null}')), 'OK refused refused',

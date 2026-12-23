@@ -1,6 +1,6 @@
 # M3b: what no test runs in the critical modules (M3A-REV-10, gate G12)
 
-**State: interim, 2026-12-23.** The TypeScript part is done. The SQL part (policies, grants, database guards) is **not started**; see "Not measured yet" and "How to go on". Branch `m3b/coverage`, measured at `fd0550fa`. Line numbers are of that commit.
+**State: 2026-12-24.** The TypeScript part was measured at `fd0550fa`, and the line numbers of A to D are of that commit; the two open places of part E have their tests since. The database part was measured on 2026-12-23 and 24: the **policies are done**, the guards and functions are measured, the **grants are open**. Not measured: see "Not measured yet".
 
 There is no threshold (ADR-043). Coverage shows that code ran, not that a test would notice a mistake: most new tests were therefore also run with their rule undone, and had to fail. Where one did not fail, it was made sharper, or the place is named below as equivalent.
 
@@ -37,6 +37,7 @@ Not in the targets on purpose: `packages/band-engine/src/oracle` (the older engi
 | `candidate/api-db-wire.test.ts`, `candidate-gateway/db-wire.test.ts` | postgres.js itself against a small wire double (`pg-backend.test-helpers.ts`): role first, values beside the statement, rollback, savepoint, row count |
 | `candidate-gateway/steps-faults.test.ts` | Refused writes, a missing notice text, a consent that is not there, the status of a test that was handed in |
 | `workers/jobs/src/{quality,integrity,mirror}/refusals.test.ts` | Every constant code that ends a stage; nothing is stored then |
+| `edge/src/session-voice.test.ts`, `candidate/entrypoint.test.ts` (one case each) | The two places that part E named: a recording cut off by an outage when no work was ever counted; a drive invitation's code through the Worker's own env |
 | `packages/band-engine/src/refusals.test.ts`, `packages/item-delivery/src/prng.test.ts` | Input and rules of another kind; the rejection step of the uniform draw |
 
 Not every new test was mutated: in the edge and api files one rule per behaviour was undone, not every assertion.
@@ -97,24 +98,65 @@ Not every new test was mutated: in the edge and api files one rule per behaviour
 
 **D. Nothing calls it.** `edge/src/session-core.ts` 2524 and 2525 (`has`, `captures` of the navigator), `session-voice-desk.ts` 113 (`delete` of the timed bucket), `api/.../candidate-rpc.ts` 244 (`newId` of the service), `service.ts` 315 (`orgKey` of the first-use key writer, which only its type asks for). Harmless; product code, so left to the lead.
 
-**E. Open.** `edge/src/session-core.ts` 2898: a recording cut off by an outage when no work was counted yet, which needs a first question served by the very request that ended an earlier outage. It falls back to "nothing worked on", which is true then; no test does it. `api/.../candidate-rpc.ts` 235: no unit test sends a drive invitation's code through the wiring of the Worker's own env; the mailer itself is tested in `otp-mail.test.ts`. Whether an E2E covers it was not checked.
+E, the two open places of the first version, is closed; see the tests above.
+
+## Database
+Measured on the scratch server `m3b_jobs` alone. The policies were changed one by one on the 49 migrations up to `20261223110000`; `20261223120000` changes no policy. All 85 `rls_*` files then ran once on all 50 migrations: 6,439 assertions, none failed; one more case came after that run and passed by itself (6,440). The two catalog files (`catalog_meta`, `catalog_probe`) were not run. The numbers of the real stack are the lead's run.
+
+### Policies: 256, each changed in 2 or 4 ways
+A `using` or `with check` was opened to `true` (a denied case must fail) and closed to `false` (an allowed case must fail); an UPDATE policy has both, so four changes. The change was made inside the test file's own transaction, right after its `begin`, so its rollback took it back. Only the files that name the table ran, until one noticed. An assertion that only compares the text of a policy does not count.
+
+| 590 changes | |
+| --- | --- |
+| An assertion of the files that were there noticed | 504 |
+| Only the new `rls_m3b_policy_alone.test.sql` notices | 46 |
+| A file stops with the policy's own refusal, in its fixtures (`reports_insert_worker`, `quality_cards_insert_quality_worker`, closed) | 2 |
+| Cannot matter, with the reason below | 38 |
+
+**Why 46 were open.** The tables are guarded twice. A trigger refuses a foreign row before the policy is asked, often in the same words, and an UPDATE with a WHERE is filtered by the SELECT policy too. The new file takes the triggers, constraints and unique indexes of one table away, for its own transaction, and asks the policy alone, with an UPDATE that names no row and reads no column. This was a missing proof, not an open door: no policy was found wrong.
+
+**What cannot matter.**
+- 35 times the `with check` of an UPDATE policy, opened: it reads only columns that its role may not write (`org_id`, `workspace_id`, `user_id` ...), so a row cannot be moved out of what `using` allows. The first case of the new file pins this for every UPDATE policy; it fails when one such column is granted. The two states that are writable (`member_invites`, `memberships`) have cases of their own.
+- `item_versions_update_staff`, `with check` closed: `item_versions_update_approver` allows the same rows to the same roles and more.
+- `consents_insert_api`, both ways: a **leftover**. `trace_api` lost its INSERT on `consents` with B-30, so nobody reaches this policy. It is the only one of its kind. For the lead: drop it in a clean-up migration.
+
+Also read from the catalog: no table of the four schemas is without RLS, and no role holds a table right for which it has no policy.
+
+What this does not show: that each single condition inside a policy is needed. A policy was opened or closed as a whole; condition by condition only the INSERT policies of `accommodations`, `extra_time_requests` and `withdrawal_requests` were tried (org, invitation, candidate, purpose of the token): each of the 12 was taken out once and a case failed.
+
+### Guards and functions
+`plpgsql_check` 2.8 over all 85 files, in a second database of the scratch server: 186 functions in PL/pgSQL, 2,783 statements. Before: 2,574 run. Now: 2,770. The 50 functions in plain SQL have no statements to count; each was called at least once.
+
+Nearly all of the missing ones were refusals that a grant, a policy or a check before them gives first. `rls_m3b_guards_alone.test.sql` (179 cases) asks the guard alone: as the owner of the table, with the role setting of the caller, as a DEFINER function with a mistake would. Among them: no start without the 18+ answer or a consent, no clear band below the coverage floor, a band that never changes, and the append-only tables against their own owner.
+
+Each of the 204 places was then taken out of its function once: 183 times the new file failed. The others:
+
+| Function | Why no case can notice |
+| --- | --- |
+| `mirror_session` (9 places) | A **leftover** of D1: only its owner may execute it, and the mirror job writes the rows itself. For the lead, as above |
+| `media_link_grant`, `media_view_grant`: photo not found | `media_viewer_check` looked for the same row, with the same kind, one statement before |
+| `media_view_grant`: no link id | Without this line the missing audit row of the link refuses it, in the same words |
+| `memberships_isolation_guard` | pgTAP runs in one READ COMMITTED transaction; `scripts/test-concurrency-local.mjs` has the REPEATABLE READ case. Not run here |
+| `item_versions_guard`, two row locks | They matter only between two sessions at once. The cases run them and cannot see the lock |
+| `library_copy`: not an INSERT | Its trigger fires on INSERT only; `library_copy_requests_frozen` refuses the rest, and is tested |
+| `invitations_label`: no such drive | The next check refuses in the same words |
+| `test_versions_guard`: no such test | The guard of the ruleset it seeds refuses in the same words |
+| `import_jobs_audit`: nothing changed | The rest of the function does nothing for an open job, and a finished one is frozen before |
+| `member_invites_guard`, `test_versions_guard`: two `if` | The statement inside is on the list too |
+
+What this does not show: a statement that runs is not a rule that is checked. Only the 204 places were taken out, not the other 2,574 statements; and for an `if` without `else` it was not counted whether it was ever false.
 
 ## Not measured yet
-1. **Policies and grants.** 256 policies on the scratch server. For none was it checked, one by one, that an allowed and a denied case exist.
-2. **Guards and definer functions** (sessions, consents, withdrawal, media, extra time, results) with `plpgsql_check` 2.8. It is available in the image and was not installed or run.
-3. **pgTAP.** No file of `supabase/tests` and neither count file was changed. The suite was not run for this work.
-4. The migration `20261223100000_m3b_lobby_own_maximum.sql` is newer than this branch.
+1. **Grants.** 942 rights (a table right, a column of a column right, EXECUTE of a function, each for one role) are being revoked one by one; an allowed case must then fail. Until that is done here: nothing is said about them, except that the files compare the lists of rights of many tables with a fixed text.
+2. **The TypeScript part on the merged code.** `m3b/integration` changed some of the measured files after `fd0550fa` (among them `session-core.ts`, `session-intake.ts`, `lobby-core.ts`, `otp-core.ts`, `steps.ts`, `service.ts`). `pnpm coverage` was not run again.
+3. **Single conditions inside a policy**, but for the three tables above; and single conditions inside a guard.
+4. **The real stack.** `pnpm test:rls` with these files, and `scripts/test-concurrency-local.mjs`, are the lead's run.
 
-The database tests of the jobs **are** measured (141, in the numbers above).
-
-## How to go on
+## How to repeat
 On any computer with the repo, Node 22, pnpm and Docker. Never use a `supabase_*` container for this. One test process at a time.
 
-1. `git switch m3b/coverage`, `pnpm install --frozen-lockfile`. If `m3b/integration` has moved on, merge it first.
-2. The scratch server: `docker ps` must show `m3b_jobs`. On another computer make it once, with the local Supabase stack running (only its empty schemas are copied): `node docs/progress/m3b-wave0-drafts/scratch.mjs base jobs 54401`.
-3. `node docs/progress/m3b-wave0-drafts/scratch.mjs reset jobs`; it must end with "migrations applied".
-4. Check the state: `JOBS_TEST_DB_URL="postgresql://postgres:scratch@127.0.0.1:54401/work" pnpm coverage`. Compare with the table above. New code gets a test or a line here.
-5. **Policies.** List them: `echo "select schemaname, tablename, policyname, cmd, roles, qual, with_check from pg_policies order by 1,2,3" | node docs/progress/m3b-wave0-drafts/scratch.mjs psql jobs`. Then for one policy after the other, by a small script outside the repo: note its expression; widen `using` to `true`, run the pgTAP files that name the table (`scratch.mjs test jobs <file> ...`), a denied case must fail; put it back; the same for `with check`; then narrow it to `false`, and an allowed case must fail. A change that no file notices is a missing case. For a grant: revoke it, and an allowed case must fail. `reset jobs` at the end.
-6. **Functions.** In the scratch database only: `create extension plpgsql_check`. The profiler keeps its data in the session unless it is preloaded, so each pgTAP file runs in one session with `load 'plpgsql_check'; set plpgsql_check.profiler = on;` before its `begin`, and its coverage functions are read after the file's `rollback`. Check the function names in the extension's own documentation; this has not been tried yet. Add the results of all files, then list what no file runs. Never enable the extension in a migration or a test file. `reset jobs` afterwards.
-7. New pgTAP cases go into the file of their table, or a new `supabase/tests/rls_m3b_*.test.sql`; raise its `plan` and `supabase/tests/rls-min-count` by the number of new assertions. The lead runs `pnpm test:rls` on the real stack.
-8. Add the entries here in the same way: a test by name, or a reason that was checked. Then change "interim" at the top.
+1. TypeScript: `pnpm coverage` as above, with `JOBS_TEST_DB_URL="postgresql://postgres:scratch@127.0.0.1:54401/work"` for the jobs.
+2. The scratch server: `docker start m3b_jobs`; on another computer `node docs/progress/m3b-wave0-drafts/scratch.mjs base jobs 54401`, with the local Supabase stack running (only its empty schemas are copied). Then `scratch.mjs reset jobs`.
+3. Policies and grants: put `alter policy ...` or `revoke ...` right after the file's `begin;` and run it with `psql`. The rollback restores it, also after a crash. Do not count assertions that read `pg_policies` or `has_*_privilege`.
+4. Functions: a second database, `create extension plpgsql_check` as `supabase_admin`, `alter database ... set plpgsql_check.profiler = on`. The image preloads the extension, so the counts of all sessions add up; read them with `plpgsql_profiler_function_statements_tb`. Never enable it in a migration or a test file.
+5. A new table needs its row in both `*_alone` files, and `supabase/tests/rls-min-count` the number of new assertions.
