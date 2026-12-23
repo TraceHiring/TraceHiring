@@ -14,13 +14,13 @@ report there with commit, counts and CI run id; if it does not exist any more, t
 ## Next steps, in this order
 1. **`m3b/parts`** (`3005851d` or later): everything that a test needs is loaded before Start, and a failed load takes only its own part away. Two fresh reviewers read it
    together with the product fixes since `926f2d71`. Fix their findings, merge, then merge `m3b/e2e-parts` (its browser test, red without the first).
-2. **`m3b/coverage`** (gate G12): 256 policies measured one by one, then grants and guard functions. State and method: `docs/progress/m3b-coverage.md` on that branch.
-   It may be merged with grants and functions open if the summary names them as the first item after the review (supervisor, 2026-12-24). It needs a review of its own.
+2. **`m3b/coverage`** (gate G12) is merged and reviewed. Its writer goes on with the trigger bindings, then the grants; what is open stands in `docs/progress/m3b-coverage.md`.
 3. The upload numbers are in (summary section 4).
 4. Full serial `pnpm verify`, Linux CI green with `e2e-local` on the exact tip, proof into the summary, then report "M3b ready for REVIEW" to the supervisor. While the review
    runs nobody changes product code here.
 5. **FIX round** after the review, by the next lead. Also in it: W3-LOW-1 (an id for each recording, see `m3b-wave3-review-findings.md`); three hardening commits asked for by the
-   supervisor: A-AUD-22 (three gitleaks rules), A-D1-14 with M1-38 (search the browser artifact for secret values before the upload), M2-48 (drop `private.backfill_session_grant_exp()`).
+   supervisor: A-AUD-22 (three gitleaks rules), A-D1-14 with M1-38 (search the browser artifact for secret values before the upload), M2-48 (drop `private.backfill_session_grant_exp()`; in the same migration the two
+   leftovers that the coverage run found: the policy `consents_insert_api`, whose role has no INSERT any more, and `private.mirror_session`, which only its owner may run).
 6. **Phone test** by the founder: `docs/progress/m3b-phone-test.md`. Not tried with a phone yet.
 
 ## Which tests have been shown to fail when the rule is broken
