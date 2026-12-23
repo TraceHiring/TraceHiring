@@ -4,7 +4,7 @@
 import { OtpVerifyPortalRes } from '@trace/shared/contracts/candidate';
 import { PortalStatusRes, WithdrawRes } from '@trace/shared/contracts/m3b';
 import { describe, expect, it } from 'vitest';
-import { createHarness, LINK, NOW_MS, type Harness } from './edge.test-helpers.js';
+import { createHarness, LINK, NOW_MS, SLOT_A, type Harness } from './edge.test-helpers.js';
 import type { LobbyRecord } from './lobby-record.js';
 import { RESEND_AFTER_MS } from './otp-core.js';
 import { vStart } from './session-voice.test-helpers.js';
@@ -98,6 +98,25 @@ describe('POST /v1/portal/withdraw, never started (the lobby order)', () => {
     await h.otp.fireAlarm(INVITATION);
     expect(record(h)?.withdrawal?.state).toBe('recorded');
   });
+
+  it.each(['recorded', 'pending'])(
+    'while it is %s a reschedule is 409 `withdrawn`, and api is not asked',
+    async (state) => {
+      const h = await createHarness({ ...api, consentWithdraw: state === 'pending' ? down : done });
+      const token = await login(h, 'manage');
+      const reschedule = () =>
+        h.request('POST', '/v1/portal/reschedule', { token, json: { toSlotId: SLOT_A } });
+      expect((await reschedule()).status).toBe(200);
+      const before = h.calls.filter((c) => c.method === 'portalReschedule').length;
+      await withdraw(h, token);
+      expect(record(h)?.withdrawal?.state).toBe(state);
+      expect(await answerOf(await reschedule())).toEqual([409, { error: 'withdrawn' }]);
+      expect(h.calls.filter((c) => c.method === 'portalReschedule')).toHaveLength(before);
+      // The status page and a repeated withdrawal are still answered.
+      expect((await h.request('GET', '/v1/portal/status', { token })).status).toBe(200);
+      expect((await withdraw(h, token)).status).toBe(200);
+    },
+  );
 
   it('a repeated call answers the same and tells api once', async () => {
     const h = await createHarness(api);
