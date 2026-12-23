@@ -26,6 +26,7 @@ Not here: event capture p99 under 50 ms and the real 4 GB laptop are device chec
 | --- | --- | --- |
 | The app sends a batch every 2 s while there is something to send, and a sign of life every 10 s | [code] `apps/candidate/src/test/outbox.ts`, `heartbeatSeconds` | A person who types makes 0.5 batches a second, a person who reads makes 0.1. The old estimate of one per 10 s (DC-M3a-3) is the lower edge only |
 | One batch writes about 8 rows in the session object | spec m3a DC-M3a-3, counted from code, never measured | Rows written are the largest cost |
+| The recovery sweep takes 50 rows a minute | [code] `workers/jobs/src/queue/sweep.ts` | **[est]** After an outage that lost 20,000 results it needs 6.7 hours; R-16 raises it, L7 measures it |
 | A start makes two short database transactions (`sessionGrant`, `sessionStarted`), about 16 round trips in all, through the login `api_login` | [code] `routes-session.ts`, `candidate-rpc.ts` | 333 starts a second are 667 transactions a second |
 | That login has at most 5 database connections, and the recruiter app uses the same ones | [code] ADR-031 amendment 1; `scripts/ops/README.md` | **[est] At 2 ms a round trip about 280 transactions a second, so about 140 starts a second: 20,000 starts take about 140 s, not 60.** L-T3 cannot pass with today's setting |
 | Every job stage has its own login with 5 connections; the final message runs mirror, quality and integrity | [code] `workers/jobs` | **[est]** 20,000 sessions that end in one minute need 2 to 3 minutes, so L-T8 fails in L6 with today's setting |
@@ -141,7 +142,16 @@ Prices read on 2026-12-23 (§9). USD before tax. Rows are the driver: 1 USD for 
 A second full day costs more than the first, because the included amounts are used up: about 115 to 200 USD. Plan **300 to 500 USD for
 the whole load work without L8**, and stop at that sum. Logs and tax are not in it.
 
-**Database sizes and prices: added in the next commit.**
+**Database (Supabase, prices for a month, billed by the hour, so a large size for three days costs a tenth)** [S1, S2]
+| Size | USD a month | Memory | Direct connections | Pooler clients | Good for |
+| --- | --- | --- | --- | --- | --- |
+| Free (Nano) | 0 | shared | 60 as for Micro at the most | 200 at the most | nothing beyond L1; the project pauses after a week without use |
+| Micro / Small | 10 / 15 | 1 / 2 GB | 60 / 90 | 200 / 400 | L2 with today's 45 connections; the beta's first small drives |
+| Large | 110 | 8 GB | 160 | 800 | L3 |
+| XL / 2XL | 210 / 410 | 16 / 32 GB | 240 / 380 | 1,000 / 1,500 | L4 to L6: the settings of §7 add up to about 155 connections, and Supabase's own services need some of the total |
+The plan itself (Pro) is 25 USD a month. Every size has the same disk by default, 3,000 operations a second; more must be bought and may be the first limit of L6.
+Sizes up to 2XL work faster for a while and then fall back, so L4 runs the full 45 minutes. A change of size takes the database away for up to
+2 minutes. **[est]** 2XL for three days is about 40 USD. Cloudflare advises the direct address for Hyperdrive, and we use the session pooler: L2 measures both.
 
 ### Targets that the present plans cannot reach
 | Target | Why not | What it needs |
@@ -171,6 +181,8 @@ hold about 20 GB in the objects, which costs money every month. Then: machines d
 | W5 | https://developers.cloudflare.com/hyperdrive/platform/limits/ (2026-12-15) |
 | W6 | https://developers.cloudflare.com/ddos-protection/reference/simulate-ddos-attack/ (2026-04-15): no permission needed for our own zone in our own account; https://developers.cloudflare.com/workers/configuration/routing/workers-dev/ (2026-11-06) |
 | W7 | https://grafana.com/docs/k6/latest/testing-guides/running-large-tests/, https://grafana.com/pricing/ (no date) |
+| S1 | https://supabase.com/docs/guides/platform/compute-and-disk (2026-12-18) |
+| S2 | https://supabase.com/pricing.md (no date), https://supabase.com/docs/guides/platform/free-project-pausing (2026-09-22) |
 | W8 | https://aws.amazon.com/ec2/testing/ (no date); EC2 price file for Mumbai of 2026-12-22; default quota https://docs.aws.amazon.com/ec2/latest/instancetypes/ec2-instance-quotas.html |
 **Not found on any official page, so measured in L2 and L3:** how many new objects a second Cloudflare creates (we need 333), the
 threshold of its flood rules, and whether many requests from few addresses are slowed.
