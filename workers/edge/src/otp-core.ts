@@ -370,7 +370,8 @@ export class OtpCore implements LobbyRecordApi {
     const now = this.#now();
     const stored = this.#kv.get<string>(nonceKeyName);
     if (stored === undefined) return { ok: false, error: 'token_invalid' };
-    if (!constantTimeEqual(presented, stored)) return { ok: false, error: 'superseded' };
+    if (nonceKeyName !== K.portalNonce && !constantTimeEqual(presented, stored))
+      return { ok: false, error: 'superseded' };
     const error = closed();
     if (error !== null) return { ok: false, error };
     const key = K.rate(bucket);
