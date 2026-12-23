@@ -219,6 +219,20 @@ describe('the waiting requests', () => {
     expect(document.activeElement).toBe(title);
   });
 
+  it('a message ends with its page', async () => {
+    const { el } = await mount((call) => {
+      if (call.method === 'PUT') return failure(503, 'unavailable');
+      if (call.path !== listPath(WS)) return undefined;
+      return call.query['cursor'] === undefined
+        ? { body: { requests: [request(1)], nextCursor: 'next-1' } }
+        : { body: { requests: [request(3)], nextCursor: null } };
+    }, workspaces(WS));
+    await el.click(el.button('Approve +50 %'));
+    expect(el.container.querySelector('[role="alert"]')).not.toBeNull();
+    await el.click(el.button(/^Next page/));
+    expect(el.container.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it('pages by the cursor and keeps each workspace to itself', async () => {
     const { el, calls } = await mount(
       (call) => {
