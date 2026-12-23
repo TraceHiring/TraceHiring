@@ -1,27 +1,29 @@
-# HANDOFF: M3b, Waves 1 and 2 built and merged, Wave 3 is next (chat "M3b lead", 2026-12-23, 13:30 IST)
+# HANDOFF: M3b, Waves 1 and 2 are closed, Wave 3 is next (chat "M3b lead", 2026-12-23, 13:40 IST)
 
 Kept current on `m3b/integration` by the M3b lead. The repo wins over this file. Coordination: the chat "Trace M8 closed beta supervisor"
 (session `local_907943da-345d-4623-878b-bf6e5b6e23c5`) coordinates all chats; report to it with commit and CI run id.
 
 ## Where we are
-- Phase **BUILD**. Wave 0, **Wave 1** (D1 edge, D2 api, D3 jobs; closed at `84b5ec28`) and **Wave 2** (D4 edge link, portal, photo; D5 recruiter) are
-  merged into `m3b/integration`; `main` with the staging ids (`b87dc941`) is merged in. Draft pull request TraceHiring/TraceHiring#21 is never merged.
+- Phase **BUILD**. Wave 0, **Wave 1** (D1 edge, D2 api, D3 jobs; closed at `84b5ec28`) and **Wave 2** (D4 edge link, portal, photo; D5 recruiter;
+  closed at `c24ed2f5`) are merged into `m3b/integration`; `main` with the staging ids (`b87dc941`) is merged in. Draft pull request TraceHiring/TraceHiring#21 is never merged.
 - The owed items are done: OPEN-M3a-3 (`8e40530d`), REV-17 (`270a35e7`, `84b5ec28`), REV-18 (`59151bb5`). REV-21, the closed test page, is built
   (`d5166304`, `4533fb20`); real phones are left (DC-M3b-8).
-- **Wave 2 state:** see "Wave 2 closing checks" below. If a line there says "open", finish it first.
+- Only documents changed since the code tip `c24ed2f5`. No agent, writer or background run of this chat is left.
 
-## Wave 2 closing checks (on `c24ed2f5`, code tip)
-| Check | State |
+## Closing proof of Wave 2 (on `c24ed2f5`)
+| Check | Result |
 | --- | --- |
-| First reviews, fix rounds, confirming re-reviews of the merged result | done, no Blocking or High open; every finding has an outcome in `m3b-wave2-review-findings.md` |
-| Short check of the last three fixes (`91f73c74`, `4533fb20`, `a247641b`) | open, running |
-| Full serial `pnpm verify` | open, running. Green on `e7649f46` (14,054 unit tests, 6,387 pgTAP assertions, jobs db-tests) |
-| Linux CI with `e2e-local` | open, running. Green on `e7649f46`: run 51275772634, 43 browser tests passed, 2 skipped |
+| Reviews | first reviews, fix rounds, confirming re-reviews of the merged result, a short check of the last fixes: no Blocking or High open |
+| Full serial `pnpm verify` | green: 14,061 unit tests, 6,387 pgTAP assertions, jobs db-tests, build |
+| Linux CI | run 51280387519 green; `e2e-local` 43 passed, 2 skipped (the bulk test with its own job, the browser smoke test) |
+
+Left with an owner: L0 of the Wave 3 plan (three Low findings); the limit of the closed test page (founder, row in the Wave 3 plan); W2R-SEC-4 (M6);
+the runbook of `withdrawal.unrecorded` (M8).
 
 ## Read next
 | File | What |
 | --- | --- |
-| `docs/progress/m3b-wave3-preflight.md` | the lead's part L1 to L7, what every status and withdrawal answer means, easy to miss |
+| `docs/progress/m3b-wave3-preflight.md` | the lead's part L0 to L7, what a new code costs in an outage (row for the founder), what every status and withdrawal answer means, easy to miss |
 | `docs/progress/m3b-wave3-briefs/` | the briefs of D6 and D7; with them the two `common.md` of Waves 1 and 2 |
 | `docs/progress/m3b-wave2-preflight.md` | rulings W2-1 to W2-15, what M4 to M8 inherit |
 | `docs/progress/m3b-wave1-preflight.md` §7 | rulings W1-1 to W1-22 |
@@ -29,7 +31,7 @@ Kept current on `m3b/integration` by the M3b lead. The repo wins over this file.
 | `specs/m3b-candidate-experience.md` §1.9, §1.10, §3, §4, §13.3, §14 | founder answers, rulings, flow, screens, acceptance tests |
 
 ## Next steps
-1. Close Wave 2 if a check above is still open, and report it.
+1. L0 of the Wave 3 plan. Check that CI is green on the tip of the branch.
 2. **Wave 3, the lead's part** (L1 to L7), tests first, one commit each, on `m3b/integration` or a short branch. Its own security and spec review
    before D6 and D7 start, because both build on it. Then verify and CI.
 3. **D6 and D7** side by side (Opus writers). First reviews by fresh Opus reviewers (spec, security; for D7 rule 8, buffer and upload in
@@ -75,7 +77,7 @@ specs/m3b-candidate-experience.md sections 1.9, 1.10, 1.4, 3, 4, 9, 13.3, 14. Th
 VERIFY FIRST: git fetch trace; the tip of trace/m3b/integration, a clean tree, the CI runs of that tip. Introduce yourself to the supervisor chat
 named in the handoff.
 
-TASK: finish what the handoff marks as open for Wave 2 and report it closed. Then Wave 3: the lead's candidate files L1 to L7 with their own
+TASK: Wave 3. First L0 (three Low findings) and the lead's candidate files L1 to L7 with their own
 review, then D6 (lobby, help, status) and D7 (voice, practice, device check, test screen) side by side to "merged, re-reviewed, full verify
 green, Linux CI green with e2e-local". Then BUILD 5 if your context allows; otherwise hand over.
 
