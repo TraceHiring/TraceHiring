@@ -78,6 +78,11 @@ export default function DeviceCheck({ uses, consent, netcheck, onDone }: DeviceC
   const [soundCheckDue, setSoundCheckDue] = useState(false);
 
   const alive = useRef(true);
+  const results = useRef<HTMLDivElement>(null);
+  // The pressed button leaves with the start: whoever used a key goes on from the results.
+  useEffect(() => {
+    if (started && document.activeElement === document.body) results.current?.focus();
+  }, [started]);
   const cameraStream = useRef<MediaStream | null>(null);
   /** Every recording that runs or waits for the browser's prompt, of the sound check and of the practice answer. */
   const recordings = useRef(new Set<Recording>());
@@ -203,88 +208,90 @@ export default function DeviceCheck({ uses, consent, netcheck, onDone }: DeviceC
         </button>
       )}
 
-      <Probe title={t('device.browser')} result={t(`device.browser.${browserFit(browser)}`)} />
+      <div ref={results} role="group" aria-label={t('device.results')} tabIndex={-1}>
+        <Probe title={t('device.browser')} result={t(`device.browser.${browserFit(browser)}`)} />
 
-      {uses.camera ? (
-        <Probe
-          title={t('device.camera')}
-          result={t(
-            camera === 'waiting' || camera === 'checking'
-              ? `device.${camera}`
-              : `device.camera.${camera}`,
-          )}
-        >
-          {stream === null ? null : <Preview stream={stream} />}
-          <div className={ui.actions}>
-            {camera === 'on' ? (
-              <button
-                type="button"
-                className={ui.secondary}
-                onClick={() => {
-                  cameraOff();
-                  setStream(null);
-                  setCamera('off');
-                }}
-              >
-                {t('device.camera.turnOff')}
-              </button>
-            ) : started && camera !== 'checking' ? (
-              <Again onClick={() => void checkCamera()} />
-            ) : null}
-          </div>
-        </Probe>
-      ) : null}
-
-      {uses.microphone ? (
-        <Probe
-          title={t('device.microphone')}
-          result={t(
-            microphone === 'waiting' ? 'device.waiting' : `device.microphone.${microphone}`,
-          )}
-        >
-          {sound === null ? null : <Play sound={sound} />}
-          {started && !soundCheckRuns && !practising ? (
+        {uses.camera ? (
+          <Probe
+            title={t('device.camera')}
+            result={t(
+              camera === 'waiting' || camera === 'checking'
+                ? `device.${camera}`
+                : `device.camera.${camera}`,
+            )}
+          >
+            {stream === null ? null : <Preview stream={stream} />}
             <div className={ui.actions}>
-              <Again onClick={checkMicrophone} />
+              {camera === 'on' ? (
+                <button
+                  type="button"
+                  className={ui.secondary}
+                  onClick={() => {
+                    cameraOff();
+                    setStream(null);
+                    setCamera('off');
+                  }}
+                >
+                  {t('device.camera.turnOff')}
+                </button>
+              ) : started && camera !== 'checking' ? (
+                <Again onClick={() => void checkCamera()} />
+              ) : null}
+            </div>
+          </Probe>
+        ) : null}
+
+        {uses.microphone ? (
+          <Probe
+            title={t('device.microphone')}
+            result={t(
+              microphone === 'waiting' ? 'device.waiting' : `device.microphone.${microphone}`,
+            )}
+          >
+            {sound === null ? null : <Play sound={sound} />}
+            {started && !soundCheckRuns && !practising ? (
+              <div className={ui.actions}>
+                <Again onClick={checkMicrophone} />
+              </div>
+            ) : null}
+            {uses.voice ? (
+              <PracticeAnswer
+                record={record}
+                open={practising}
+                disabled={soundCheckRuns}
+                onOpen={setPractising}
+              />
+            ) : null}
+          </Probe>
+        ) : null}
+
+        <Probe
+          title={t('device.network')}
+          result={t(
+            network === 'waiting' || network === 'checking'
+              ? `device.${network}`
+              : `device.network.${network}`,
+          )}
+        >
+          {started && network !== 'checking' ? (
+            <div className={ui.actions}>
+              <Again onClick={() => void checkNetwork()} />
             </div>
           ) : null}
-          {uses.voice ? (
-            <PracticeAnswer
-              record={record}
-              open={practising}
-              disabled={soundCheckRuns}
-              onOpen={setPractising}
-            />
-          ) : null}
         </Probe>
-      ) : null}
 
-      <Probe
-        title={t('device.network')}
-        result={t(
-          network === 'waiting' || network === 'checking'
-            ? `device.${network}`
-            : `device.network.${network}`,
-        )}
-      >
-        {started && network !== 'checking' ? (
-          <div className={ui.actions}>
-            <Again onClick={() => void checkNetwork()} />
-          </div>
-        ) : null}
-      </Probe>
+        <Probe
+          title={t('device.speed')}
+          result={tier === null ? t('device.checking') : t(`device.speed.${tier}`)}
+        />
 
-      <Probe
-        title={t('device.speed')}
-        result={tier === null ? t('device.checking') : t(`device.speed.${tier}`)}
-      />
-
-      <Probe
-        title={t('device.typing')}
-        result={inputMethod === 'unknown' ? '' : t('device.typing.works')}
-      >
-        <Typing onMethod={setInputMethod} />
-      </Probe>
+        <Probe
+          title={t('device.typing')}
+          result={inputMethod === 'unknown' ? '' : t('device.typing.works')}
+        >
+          <Typing onMethod={setInputMethod} />
+        </Probe>
+      </div>
 
       <p className={ui.text}>{t('device.summary')}</p>
       <div className={ui.actions}>
