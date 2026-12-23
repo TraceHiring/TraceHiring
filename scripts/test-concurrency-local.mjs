@@ -26,6 +26,7 @@
 // claim_due_messages(now(), 1000) of a later run takes. Nothing later in
 // scripts/test-rls.mjs reads them; a future sweep over running drafting jobs across orgs must skip
 // org-conc-* orgs (database review Info 5).
+import { readFileSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { isEntryPoint } from './lib/cli.mjs';
@@ -1334,6 +1335,45 @@ const withdrawalRowsSql = ({ orgId, invitationId }) =>
 export const withdrawSql = ({ typ, marker: m, ...ids }) =>
   held([asCandidateSql({ ...ids, typ }), withdrawalRowsSql(ids)], m);
 
+/** The api's own statement (services/api store.ts), so that a changed lock fails here. */
+const LOCKED_INVITATION = JSON.parse(
+  readFileSync(
+    new URL('../services/api/src/modules/candidate/sql-statements.snapshot.json', import.meta.url),
+    'utf8',
+  ),
+).statements['SQL.lockedInvitation'];
+
+/** The first reads of sessionGrant: the invitation under its lock, then what forbids a start (D2-DB-1). */
+export const grantSql = ({ orgId, invitationId, marker: m }) =>
+  held(
+    [
+      'set local role trace_api;',
+      `select set_config('trace.api_org_id', ${uuid(orgId)}, true) is not null;`,
+      `prepare grant_read(uuid, uuid) as ${LOCKED_INVITATION};`,
+      `execute grant_read(${uuid(orgId)}, ${uuid(invitationId)});`,
+      'do $grant$ begin',
+      `  if exists (select 1 from public.consents where invitation_id = ${uuid(invitationId)} and event = 'withdrawn') then`,
+      "    raise exception 'TRACE_GUARD: the grant sees the withdrawal';",
+      '  end if;',
+      `  if exists (select 1 from public.extra_time_requests where invitation_id = ${uuid(invitationId)} and status = 'pending') then`,
+      "    raise exception 'TRACE_GUARD: the grant sees the request';",
+      '  end if;',
+      'end $grant$;',
+    ],
+    m,
+  );
+
+/** The candidate's request, left open after the marker. */
+export const askHeldSql = ({ marker: m, ...ids }) =>
+  held(
+    [
+      asCandidateSql({ ...ids, typ: 'lobby' }),
+      'insert into public.extra_time_requests (org_id, invitation_id, requested_pct, choice)',
+      `  values (${uuid(ids.orgId)}, ${uuid(ids.invitationId)}, 50, 'ask');`,
+    ],
+    m,
+  );
+
 /** A session that starts to be mirrored, left open after the marker. */
 export const startMirrorSql = ({ marker: m, ...ids }) =>
   held(
@@ -1586,6 +1626,22 @@ export const WITHDRAWAL_PAIRS = Object.freeze({
     refusal: 'no withdrawal at this stage',
     expected: 'otp_verified|in_progress|-|0|0',
     ok: 'the withdrawal waited and was refused: the test had started',
+  },
+  'lobby withdrawal, then session grant': {
+    started: false,
+    first: (ids) => withdrawSql({ ...ids, typ: 'lobby' }),
+    second: (ids) => grantSql(ids),
+    refusal: 'the grant sees the withdrawal',
+    expected: 'withdrawn|-|lobby|1|1',
+    ok: 'the grant waited and saw the withdrawal',
+  },
+  'extra-time request, then session grant': {
+    started: false,
+    first: (ids) => askHeldSql(ids),
+    second: (ids) => grantSql(ids),
+    refusal: 'the grant sees the request',
+    expected: 'otp_verified|-|-|0|0',
+    ok: 'the grant waited and saw the request',
   },
   'portal withdrawal, then final mirror': {
     started: true,

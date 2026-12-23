@@ -632,6 +632,8 @@ describe('test-concurrency-local: M3b (AT-M3b-39)', () => {
       'extra time: start now, then job',
       'lobby withdrawal, then session row',
       'session row, then lobby withdrawal',
+      'lobby withdrawal, then session grant',
+      'extra-time request, then session grant',
       'portal withdrawal, then final mirror',
       'final mirror, then portal withdrawal',
       'portal withdrawal with the start lost, then final mirror',

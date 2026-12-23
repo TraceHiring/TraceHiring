@@ -254,6 +254,9 @@ const runQualityUnsafe = async (
   const sectionScores = SectionScores.safeParse(result.sections);
   if (!sectionScores.success) return fail('quality_bad_section_scores');
 
+  // Also once after the last answer: a withdrawal while it was graded is no error. The database refuses the last instant.
+  if (runs.length > 0 && (await sessionWithdrawn(tx, orgId, sessionId))) return 'quality_withdrawn';
+
   // One transaction (m-6): runs, score, card, pointer and key commit together.
   for (const run of runs) await insertGraderRun(tx, orgId, sessionId, run);
   const scoreId = await upsertScore(tx, orgId, sessionId, {
