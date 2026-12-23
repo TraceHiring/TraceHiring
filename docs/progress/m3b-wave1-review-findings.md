@@ -170,3 +170,13 @@ Merged in `70184001`. Fifteen protections were removed one at a time by the secu
 | FIX-SPEC-1 | **Medium.** Three kinds of withdrawal would show nowhere to the recruiter (rest of RE-SPEC-6) | Ruling W2-5, in D5 before its review |
 | FIX-SPEC-2 to 4 | Low. Spec sentences that contradicted W1-17, W1-21, AT-M3b-20 and OPEN-M3a-3 | Corrected |
 | FIX-SPEC-5, 6 | Low. Notes and the remainder of the take-back | Gone with it |
+
+## Last check of the three changes after that (`aa883167`, `cc8906b1`, `84b5ec28`): PASS WITH FINDINGS (3 Low, none from these commits)
+The withdrawal code ran in 200,000 random orders of slow, lost and repeated answers, crashes and alarms: none lost.
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| LAST-1 | Low. A pull request opened before M3b is on `main` can carry a skipped `e2e-local` that counts as passed (a Dependabot one does), and the ruleset does not ask for an up-to-date branch | Owner: whoever merges. After the M3b merge, update an open pull request before merging it. Making the ruleset strict is the founder's choice |
+| LAST-2 | Low. A withdrawal that crosses the consent itself can end as refused, with the alert, while Postgres holds the consent | Owner M8, runbook of `withdrawal.unrecorded` (W1-22): look for a consent again before closing the alert |
+| LAST-3 | Low, very narrow, older. A late answer to an old withdrawal can drop the request of a newer one that the page was told to repeat | Fixed right after the close of Wave 1, with a test; reviewed with stream D4 |
+
+**Wave 1 is closed at `84b5ec28`** (2026-12-23): full serial `pnpm verify` green (13,784 unit tests, 6,387 pgTAP assertions, jobs db-tests), Linux CI run 51266027400 green with `e2e-local`. No Blocking, High or Medium finding is open; RE-SPEC-3 and FIX-SPEC-1 are built in D5.
