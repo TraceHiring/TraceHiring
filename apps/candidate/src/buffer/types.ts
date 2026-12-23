@@ -73,7 +73,7 @@ export interface OpenBufferDeps {
 }
 /** `openBuffer` in `buffer/session-buffer.ts`. */
 export type OpenBuffer = (deps: OpenBufferDeps) => SessionBuffer;
-/** `deleteStaleStores` in `buffer/session-buffer.ts`: on app load, stores with no record from the last 4 h. */
+/** `deleteStaleStores` in `buffer/session-buffer.ts`: on app load, stores with no record from the last 6 h (stale.ts). */
 export type DeleteStaleStores = () => Promise<void>;
 
 /** An attach answer with the times the caller needs: the server clock offset and when the request was sent. */

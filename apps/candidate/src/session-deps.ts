@@ -16,4 +16,19 @@ export interface SessionDeps {
 const openVoice: OpenVoice = async (deps) =>
   (await import('./voice/session-voice')).openVoice(deps);
 
-export const SESSION_DEPS: SessionDeps = { openBuffer, deleteStaleStores, recover, openVoice };
+/** What was never delivered goes after 6 h (buffer/stale.ts): the events, and the recordings (B-14). */
+const deleteAllStale: DeleteStaleStores = async () => {
+  await deleteStaleStores();
+  try {
+    await (await import('./voice/purge')).deleteStaleVoice();
+  } catch {
+    // The code could not be loaded: the next visit does it.
+  }
+};
+
+export const SESSION_DEPS: SessionDeps = {
+  openBuffer,
+  deleteStaleStores: deleteAllStale,
+  recover,
+  openVoice,
+};

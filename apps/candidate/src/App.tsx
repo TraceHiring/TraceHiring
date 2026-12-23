@@ -232,7 +232,7 @@ export function App({ boot = EMPTY_BOOT, deps = SESSION_DEPS }: AppProps) {
   useEffect(() => {
     if (stale.current) return;
     stale.current = true;
-    void deps.deleteStaleStores(); // W2-12: only stores with nothing from the last 4 h
+    void deps.deleteStaleStores(); // W2-12, M3b B-14: only stores with nothing from the last 6 h
   }, [deps]);
 
   const onNeedsLink = useCallback((needs: boolean) => {

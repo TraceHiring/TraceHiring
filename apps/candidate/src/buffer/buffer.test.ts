@@ -462,7 +462,7 @@ describe('the end of a session', () => {
     expect(seqs(await held(again))).toEqual([[S1, [1, 2]]]);
   });
 
-  it('deletes on app load the stores with no record from the last 4 h, and no other', async () => {
+  it('deletes on app load the stores with no record from the last 6 h, and no other', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-12-22T06:00:00.000Z') });
     const key = newRawKey();
     const old = open();
@@ -475,10 +475,10 @@ describe('the end of a session', () => {
     await kept.stored();
     await kept.sync({ streamId: S2, events: run(1, 1) });
 
-    vi.setSystemTime(Date.parse('2026-12-22T09:59:00.000Z'));
+    vi.setSystemTime(Date.parse('2026-12-22T11:59:00.000Z'));
     await deleteStaleStores();
     expect((await raw()).records).toHaveLength(2);
-    vi.setSystemTime(Date.parse('2026-12-22T10:01:00.000Z')); // 4 h 01 and 3 h 59
+    vi.setSystemTime(Date.parse('2026-12-22T12:01:00.000Z')); // 6 h 01 and 5 h 59
     await deleteStaleStores();
     const left = await raw();
     expect(left.records.map((r) => r.sessionId)).toEqual([SESSION_2]);
@@ -1039,7 +1039,7 @@ describe('two tabs on one session', () => {
     expect((await raw()).streams).toHaveLength(4);
     await one.wipe();
     expect((await raw()).streams.map((row) => row.sessionId)).toEqual([SESSION_2, SESSION_2]);
-    vi.setSystemTime(Date.parse('2026-12-22T10:01:00.000Z'));
+    vi.setSystemTime(Date.parse('2026-12-22T12:01:00.000Z'));
     await deleteStaleStores();
     expect((await raw()).streams).toEqual([]);
   });
