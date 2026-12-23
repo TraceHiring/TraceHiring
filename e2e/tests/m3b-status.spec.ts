@@ -1,13 +1,16 @@
 // The status page (specs/m3b-candidate-experience.md B-29, §4.5, W0-27; AT-M3b-37's part in a browser) in a real Chromium against
-// the local stack: every fact after a submit as the database has it, a login that another device replaced, and the links that
-// have no status to show. With spoken answers and on hold: m3b-voice-upload.spec.ts and m3b-voice-hold.spec.ts. A withdrawal
-// from here: m3b-withdrawal.spec.ts.
+// the local stack: every fact after a submit as the database has it, the same while a spoken answer is still on its way, a login
+// that another device replaced, and the links that have no status to show. With spoken answers and on hold:
+// m3b-voice-upload.spec.ts and m3b-voice-hold.spec.ts. A withdrawal from here: m3b-withdrawal.spec.ts.
+// Not here: a revoked link whose candidate had agreed (W0-27). The test's own route revokes only before the first login; proofs:
+// workers/edge/src/routes-invite.status.test.ts and rls_m3b_withdrawal.
 // Skipped unless E2E_LOCAL=1. Synthetic data only; no failure message holds a token, link or code.
 import { randomBytes } from 'node:crypto';
 import { expect, test, type BrowserContext } from '@playwright/test';
 import { OUTCOME_WORDS, visibleText } from '../support/candidate-ui.js';
 import { jsonOf, sleep } from '../support/http.js';
-import { M3aRun } from '../support/m3a.js';
+import { M3aRun, sessionRow } from '../support/m3a.js';
+import { publishSpoken, type SpokenShape } from '../support/m3b.js';
 import {
   closeHelp,
   confirmWithdrawal,
@@ -24,6 +27,18 @@ import {
   standing,
   submittedRow,
 } from '../support/m3b-screens.js';
+import {
+  beginRecording,
+  expectInventory,
+  holdPieces,
+  openStatus,
+  recordUntil,
+  STANDARD,
+  stopRecording,
+  VOICE_COPY,
+  voiceItem,
+  waitVoiceRows,
+} from '../support/m3b-voice.js';
 import { MCQ_OPTIONS } from '../support/recruiter.js';
 
 test.skip(process.env['E2E_LOCAL'] !== '1', 'set E2E_LOCAL=1 (scripts/e2e-local.mjs) to run');
@@ -159,6 +174,57 @@ const takenBack = async (context: BrowserContext): Promise<void> => {
   await expect(page.getByText(SCREEN_COPY.revoked, { exact: true })).toBeVisible();
 };
 
+const SPOKEN: SpokenShape = {
+  ...{ mcq: 0, written: 0, voice: 1, durationMinutes: 30 },
+  ...{ prepSeconds: 30, maxAnswerSeconds: 200, settings: STANDARD },
+};
+
+/**
+ * The test is submitted and a spoken answer is still on its way (B-20): the database hears of the submit only with the last message.
+ * The page tells what the receipt told, and promises the list instead of calling it empty.
+ */
+const whileAnAnswerIsStillSent = async (context: BrowserContext): Promise<void> => {
+  const spoken = await run.another(`E2E M3b settling ${RUN}`, SPOKEN, publishSpoken(SPOKEN));
+  const invitation = await spoken.invite(`settling-${RUN}`);
+  const page = await context.newPage();
+  const ui = await spoken.candidate(page);
+  const { sessionId } = (await spoken.enter(ui, invitation)).view;
+  let codeAt = Date.now();
+  const letGo = await holdPieces(page, 1, 1);
+  await beginRecording(ui);
+  await recordUntil(ui, 6);
+  await stopRecording(ui);
+  await expect(voiceItem(page)).toHaveAttribute('data-phase', 'ended');
+  const reference = await ui.submit();
+  await expect(page.getByText(VOICE_COPY.uploadSending, { exact: true })).toBeVisible();
+  const saved = await indiaTime(page, ui.net.state.receipt?.submittedAt ?? '');
+
+  await openStatus(spoken, ui, invitation, codeAt);
+  codeAt = Date.now();
+  // It is that moment: the database still has the test as running.
+  expect(sessionRow(sessionId)?.state).toBe('in_progress');
+  const facts: [string, string][] = [
+    ['Test', spoken.test.name],
+    ['Where it stands', 'Your test is submitted. Your answers have been received.'],
+    ['Submitted', `Saved at ${saved.clock} on ${saved.date}`],
+    ['Reference', reference],
+    ['Language of your consent', 'English'],
+    ['What is stored', SCREEN_COPY.storedLater],
+  ];
+  expect(await factsOn(page)).toEqual(facts);
+  expect(await visibleText(page)).not.toMatch(OUTCOME_WORDS);
+
+  // The answer arrives while the candidate is on this page, and the next visit lists it.
+  await letGo();
+  const rows = await waitVoiceRows(sessionId, 1);
+  await ui.button(SCREEN_COPY.back).click();
+  await expect(page.getByTestId('receipt-ref')).toHaveText(reference);
+  await expect(page.getByText(VOICE_COPY.uploadDone, { exact: true })).toBeVisible();
+  await openStatus(spoken, ui, invitation, codeAt);
+  expect((await factsOn(page)).slice(0, -1)).toEqual(facts.slice(0, -1));
+  await expectInventory(page, { orgId: spoken.ctx.orgId, sessionId }, rows);
+};
+
 /** Under 18 (rule 9, E21): the blocked screen again, with no status and nothing to withdraw. */
 const blocked = async (context: BrowserContext): Promise<void> => {
   const invitation = await run.invite(`blocked-${RUN}`);
@@ -187,6 +253,7 @@ test('the status page shows the facts after a submit, and nothing on a link with
         onOwnDevice(browser, 'submitted-other', (other) => afterASubmit(context, other)),
       ),
     'a link that was taken back': () => onOwnDevice(browser, 'revoked', takenBack),
+    'an answer still on its way': () => onOwnDevice(browser, 'settling', whileAnAnswerIsStillSent),
     'under 18': () => onOwnDevice(browser, 'blocked', blocked),
   });
 });
