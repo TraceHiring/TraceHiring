@@ -208,6 +208,7 @@ export default function StatusPage(props: StatusPageProps) {
       <section key="facts" ref={page}>
         <StepHeading>{t('status.title')}</StepHeading>
         <StatusFacts status={status} />
+        <p>Score: 72</p>
         <div className={ui.actions}>
           {back}
           {canWithdraw(status) ? (
