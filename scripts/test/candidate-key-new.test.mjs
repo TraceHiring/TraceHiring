@@ -148,14 +148,14 @@ describe('the happy path', () => {
     expect(await subtle.verify(ES256, vk, await subtle.sign(ES256, sk, msg), msg)).toBe(true);
   });
 
-  it('prints the [current, new] step before the prompt and the 10,860 s wait after the put', async () => {
+  it('prints the [current, new] step before the prompt and the 18,060 s wait after the put', async () => {
     const h = harness();
     await main({ argv: ARGS, deps: h.deps });
     const text = h.out();
     expect(text).toMatch(/CANDIDATE_TOKEN_PUBLIC_JWK/);
-    expect(text).toContain('10,860 s');
-    // 06:00:00 plus 3 h 1 min.
-    expect(text).toContain('2026-12-11T09:01:00.000Z');
+    expect(text).toContain('18,060 s');
+    // 06:00:00 plus 5 h 1 min.
+    expect(text).toContain('2026-12-11T11:01:00.000Z');
     expect(text).toContain('docs/infra/candidate-token-keys.md');
   });
 
@@ -321,7 +321,7 @@ describe('it changes nothing unless both Workers already accept the new kid', ()
       expect(await main({ argv: ARGS, deps: h.deps })).toBe(0);
       expect(h.sleeps).toHaveLength(3);
       expect(h.sleeps.every((ms) => ms >= 1000)).toBe(true);
-      expect(h.out()).toContain('10,860 s');
+      expect(h.out()).toContain('18,060 s');
       // the check before the final [new] deploy
       expect(h.out()).toContain(`--expect-signing ${NEW}`);
     });
@@ -336,7 +336,7 @@ describe('it changes nothing unless both Workers already accept the new kid', ()
       expect(h.err()).toMatch(/the secret is set, but the api does not report .* d1-2026-12-b yet/);
       expect(h.err()).toContain(`--expect-signing ${NEW}`);
       expect(h.err()).toMatch(/do not deploy .*alone/);
-      expect(h.out()).not.toContain('10,860 s');
+      expect(h.out()).not.toContain('18,060 s');
     });
 
     it('keeps waiting through a Worker that cannot be read', async () => {
@@ -369,7 +369,7 @@ describe('it changes nothing unless both Workers already accept the new kid', ()
       expect(h.out()).toContain(`CANDIDATE_TOKEN_KID to ${NEW}`);
       expect(h.out()).not.toContain(`at ${OLD}`);
       // no old key is left to wait for
-      expect(h.out()).not.toContain('10,860 s');
+      expect(h.out()).not.toContain('18,060 s');
       expect(h.out()).toContain('--retired');
     });
 

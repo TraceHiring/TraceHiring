@@ -88,6 +88,11 @@ Lead commit, then merge **D3, D2, D1**: the jobs accept the new messages and lin
 | W1-9 | A suspended session's `suspend` and `tail` messages carry `photo`, so its start photo has a row and the status page lists it (AT-M3b-20). D1 sends it, D3's code stores it |
 | W1-10 | B-39's "recorded as context" for help windows moves to M4, which owns the review context: no column holds it, and the evidence file has every event. The band input is unchanged by it |
 | W1-11 | Lead SQL after D3: `message_send_context` leaves out an invitation with a withdrawal request; the final row of an ended session whose invitation closed before its after-end withdrawal was recorded can be stored with that request |
+| W1-12 | The rows of a session that ended do not depend on which came first, the final message or the withdrawal: the final writes the `reports` row in both orders (no answers, score, band or card), so the recruiter sees "Withdrawn by the candidate" (B-27) and not a candidate who vanished. D5 reads it from `withdrawal_requests` |
+| W1-13 | A recording that an outage interrupted keeps its failure label and its one retake, also when all its audio arrives later (B-17 d): the pause took the time to speak. For `no_audio` the offer goes away when the audio turns out complete, because nothing was lost |
+| W1-14 | `no_audio` (B-17 a) is about the first piece, not about the state: it is also found after the manifest, while that piece is missing and the session is in progress |
+| W1-15 | "One open attempt" (B-19) is per page: a recording whose page was replaced by a new attach no longer blocks the next one. Each keeps its own bounds, and after the end only the latest may still be sent |
+| W1-16 | In a timed section a recording is capped by the section's deadline, as every other answer is: `A = min(max_answer_seconds, (the earlier of section and test deadline + 60 s) - startedAt)` |
 | W1-6 | The recruiter's list of extra-time requests is the page `/accommodations`; the reminder of stream D3 links to it and stream D5 builds it |
 | W1-7 | Until D2 merges, the api refuses a voice item, a voice import row and a `language` (400 or `bad_format`), so none is dropped without a word |
 | W1-5 | `uses.voice` is `has_voice_section` of `cand_lobby()`; `uses.microphone` is that or `mic_speech_presence` on. The gateway reads them when it mints the lobby token |

@@ -1,5 +1,7 @@
 -- rls_m3b_accommodations (spec specs/m3b-candidate-experience.md §12 row rls_m3b_accommodations; B-7, B-10; §5.2 accommodations; I-M3b-2; AT-M3b-14). Synthetic data: the payload is a ciphertext shape, never a real one.
 begin;
+-- Notice version 2 needs the employer's grievance contact (B-31). Every org of this file has one; rolled back with the rest.
+alter table public.org_policies alter column grievance_contact set default 'grievance@example.test';
 -- ===== The candidate's own writes (B-30, DB-12): the age answer and the consent, as trace_candidate under the claims of
 -- that invitation, as the candidate gateway writes them. Every helper puts the caller's role and settings back. =====
 grant trace_candidate to postgres with inherit false, set true;

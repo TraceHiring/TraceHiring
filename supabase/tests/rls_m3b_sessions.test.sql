@@ -1,5 +1,7 @@
 -- rls_m3b_sessions (spec specs/m3b-candidate-experience.md §12; §5.2 sessions, §5.3 sessions_guard, B-13, B-27, B-36, §3.6, I-M3b-1, I-M3b-3; rules 1, 2, 3): the withdrawn state, the extra-time caps, the set-once columns, the grants, and no score or band after a withdrawal request. The cases marked [cand] need extra_time_requests or withdrawal_requests of 20261222120000_m3b_candidate.sql.
 begin;
+-- Notice version 2 needs the employer's grievance contact (B-31). Every org of this file has one; rolled back with the rest.
+alter table public.org_policies alter column grievance_contact set default 'grievance@example.test';
 -- ===== The candidate's own writes (B-30, DB-12): the age answer and the consent, as trace_candidate under the claims of
 -- that invitation, as the candidate gateway writes them. Every helper puts the caller's role and settings back. =====
 grant trace_candidate to postgres with inherit false, set true;

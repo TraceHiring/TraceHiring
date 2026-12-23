@@ -48,6 +48,17 @@ export const CreateOrgArgs = z
     ownerUserId: z.uuid(),
     displayName: DisplayName,
     requestId: z.uuid(),
+    /**
+     * Who a candidate writes to about their data (M3b B-31). Without it no candidate of the org can consent, until an admin
+     * sets it in the notice settings. The pattern is ORG_EMAIL of contracts-m3b.ts (contracts-tenancy.test.ts).
+     */
+    grievanceContact: z
+      .string()
+      .max(254)
+      .regex(
+        /^[A-Za-z0-9._+-]{1,64}@[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$/,
+      )
+      .optional(),
   })
   .strict();
 export type CreateOrgArgs = z.infer<typeof CreateOrgArgs>;

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Operator script: create an org through private.create_org (specs/m0b-tenancy.md §2.6, §4.4).
 //   node scripts/ops/create-org.mjs --name <n> --slug <s> --kind customer|trace_library|trace_internal \
-//     --owner-user-id <uuid> --display-name <n> [--request-id <uuid>]
+//     --owner-user-id <uuid> --display-name <n> [--request-id <uuid>] [--grievance-contact <email>]
+// The grievance contact is printed in the candidate notice; without it no candidate of the org can consent (M3b B-31).
 // The DB URL comes from env TRACE_OPERATOR_DB_URL (default: the local stack's, from `supabase status`)
 // and is never printed. Arguments are validated with the CreateOrgArgs contract (a failure names the
 // field only, exit 2) and reach SQL only as psql -v variables. Prints only the new org id.
@@ -25,6 +26,7 @@ const OPTIONS = {
   'owner-user-id': { type: 'string' },
   'display-name': { type: 'string' },
   'request-id': { type: 'string' },
+  'grievance-contact': { type: 'string' },
 };
 
 /** Returns the exit code: 0 ok, 1 failure, 2 bad arguments. */
@@ -43,6 +45,9 @@ export function main({ argv, deps = realDeps() }) {
     ownerUserId: flags['owner-user-id'],
     displayName: flags['display-name'],
     requestId: flags['request-id'] ?? deps.randomUUID(),
+    ...(flags['grievance-contact'] === undefined
+      ? {}
+      : { grievanceContact: flags['grievance-contact'] }),
   });
   if (!parsed.ok) {
     line(deps.stderr, `${TAG}: invalid argument(s): ${parsed.fields.join(', ')}`);

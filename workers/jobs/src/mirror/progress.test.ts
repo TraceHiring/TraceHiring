@@ -280,7 +280,7 @@ describe('the conditional sessions UPDATE (spec m3a §3.7; DB-5)', () => {
   it('a progress mirror moves only a lower seq, never a final row, and a suspended row only to suspended', () => {
     expect(where(SQL.updateSessionProgress)).toBe(
       'org_id = $1::uuid and id = $2::uuid and mirror_seq < $6::int ' +
-        "and state not in ('submitted', 'auto_submitted') " +
+        "and state not in ('submitted', 'auto_submitted', 'withdrawn') " +
         "and (state <> 'suspended_awaiting_reschedule' or $3::text = 'suspended_awaiting_reschedule') " +
         'returning id::text as id',
     );

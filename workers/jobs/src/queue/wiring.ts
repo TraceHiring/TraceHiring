@@ -5,7 +5,9 @@
 // a constant error, so the message is retried and then dead-lettered, never acked without its results.
 // M1 R5-13: dispatchQueue routes each batch to the consumer of its queue (mirror, AI drafting, member provisioning);
 // M2 R5-9 adds the messaging queue.
+import { resolveVersion } from '@trace/shared';
 import type { EvidenceReader, SqlTx } from '@trace/shared/jobs';
+import { createLogger } from '@trace/shared/log';
 import { MockLlmGrader, type LlmGrader } from '@trace/vendors';
 import { createStages } from '../mirror/pipeline.js';
 import { markSwept, sweepPending } from '../sweep/pending.js';
@@ -48,6 +50,7 @@ export const stagesFor = (env: Env, open: OpenStage = withStageConnection): Stag
     db: { run: (stage, orgId, fn) => open(env, stage, orgId, fn) },
     evidence: env.EVIDENCE === undefined ? unavailableEvidence : r2EvidenceReader(env.EVIDENCE),
     grader: graderFor(env),
+    log: createLogger({ service: 'jobs', version: resolveVersion(env.VERSION) }),
   });
 
 export const pendingStagesFor = (

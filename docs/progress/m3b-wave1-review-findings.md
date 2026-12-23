@@ -1,0 +1,92 @@
+# M3b Wave 1: review findings and what no reviewer has seen
+
+Kept by the lead. A finding leaves this file only as "fixed in <commit>" or "recorded, owner <who>".
+
+## D3 jobs, database review of `1e464596`: PASS WITH FINDINGS (3 Medium, 2 Low)
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| D3-DB-1 | The start photo of a suspended session is not stored (W1-9 came after the branch) | Fixed on `m3b/d3-jobs` (`228499f4` to `6b54e38e`), merged in `87cf76c7` |
+| D3-DB-2 | A photo with an impossible size or hash makes the whole withdrawal fail for good: record the photo only when both are valid, never lose the withdrawal | Fixed on `m3b/d3-jobs` (`228499f4` to `6b54e38e`), merged in `87cf76c7` |
+| D3-DB-3 | Tests pass without the notes and outages of a withdrawn session, the layout checks, `accommodation_applied` and the device columns of a later message; one call looks redundant | Fixed on `m3b/d3-jobs` (`228499f4` to `6b54e38e`), merged in `87cf76c7` |
+| D3-DB-4 | A recording stored under a key keeps its first hash and size when a later message differs | Fixed on `m3b/d3-jobs` (`228499f4` to `6b54e38e`), merged in `87cf76c7`: compare and log; D1: `r2Key` stays null until the audio is assembled (B-20) |
+| D3-DB-5 | A comment names a test file that does not exist | Fixed on `m3b/d3-jobs` (`228499f4` to `6b54e38e`), merged in `87cf76c7` |
+| Design | An ended session whose invitation closed before its withdrawal was recorded cannot be stored | Lead SQL (W1-11), option B of the review: a deferred constraint trigger checks for the request at commit; `mirror/handler.ts` lets such a final in. `rls_m3b_withdrawal` needs `set constraints all immediate` in two places |
+| For M7 | A withdrawal request can exist without the rows of a session whose messages were refused before it: delete by the R2 prefix of its `session_id`, not only from `media_objects` | Recorded, owner M7 |
+
+## D3 jobs, security review of `1e464596`: PASS WITH FINDINGS (2 Medium, 3 Low)
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| D3-SEC-1 | A second final of a stored session that names another invitation records the withdrawal on that invitation, before anything checks that the two belong together (rule 5; needs a faulty message, no candidate can send one). Its time is not compared with the submit time either | Fixed on `m3b/d3-jobs` (`228499f4` to `6b54e38e`), merged in `87cf76c7`, with a test over two candidates |
+| D3-SEC-2 | "At most three corrected nudges" is not enforced where the integrity input is built: one nudge number used again clears an exit each time | Fixed on `m3b/d3-jobs` (`228499f4` to `6b54e38e`), merged in `87cf76c7`, before `d1-input-v2` stores its first result |
+| D3-SEC-3 | A withdrawal while the grader runs stops the result, but the answers after it still go to the grader | Fixed on `m3b/d3-jobs` (`228499f4` to `6b54e38e`), merged in `87cf76c7`: ask again before each answer |
+| D3-SEC-4 | Twelve checks that no unit test pins (session of the invitation, consent, adult answers, layout, voice place, attempt) | Fixed on `m3b/d3-jobs` (`228499f4` to `6b54e38e`), merged in `87cf76c7`: one refusal case each |
+| D3-SEC-5 | A test that proves nothing, and one that can fail by the clock | Fixed on `m3b/d3-jobs` (`228499f4` to `6b54e38e`), merged in `87cf76c7` |
+
+## D3 jobs, spec review of `1e464596`: PASS WITH FINDINGS (2 Medium, 5 Low)
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| D3-SPEC-1 | "No quality row or grader call after a withdrawal" is only proved on voice tests, which are never graded anyway | Fixed on `m3b/d3-jobs` (`228499f4` to `6b54e38e`), merged in `87cf76c7`: a session with a written answer, through the pipeline and in the db-test |
+| D3-SPEC-2 | "Exactly once" for diary entries is asserted but not exercised | Fixed on `m3b/d3-jobs` (`228499f4` to `6b54e38e`), merged in `87cf76c7` |
+| D3-SPEC-3 | The adult check of the withdrawn stage has no test | Fixed on `m3b/d3-jobs` (`228499f4` to `6b54e38e`), merged in `87cf76c7` |
+| D3-SPEC-4 | A help window can stay open over a reload | Fixed on `m3b/d3-jobs` (`228499f4` to `6b54e38e`), merged in `87cf76c7`: a new stream closes it (the evidence line has `streamId`) |
+| D3-SPEC-5 | The outcome code of the quality stage is thrown away, so an operator cannot tell "voice pending" from "scored" | Fixed on `m3b/d3-jobs` (`228499f4` to `6b54e38e`), merged in `87cf76c7`: one log line with ids and the code |
+| D3-SPEC-6 | 100 % extra time runs only against the fake | Fixed on `m3b/d3-jobs` (`228499f4` to `6b54e38e`), merged in `87cf76c7`: one db-test |
+| D3-SPEC-7 | As D3-DB-5 | Fixed on `m3b/d3-jobs` (`228499f4` to `6b54e38e`), merged in `87cf76c7` |
+| Opinion 2 | After a withdrawal the final mirror makes no report row, but one that came before the withdrawal has it | Ruling W1-12 |
+| Opinion 4 | A long outage of the mail provider shows only as warnings | Recorded, owner M8: an alert on `extra_time.reminder_not_sent` |
+| For M4 | A reconnect also closes a help window, so a candidate who opens WhatsApp from the panel and comes back on a new stream gets a normal `tab_hidden` | Recorded, owner M4, before that rule is validated |
+
+The fix round itself has no review yet: it goes to the fresh re-review of the merged result.
+
+## Lead SQL `20261222140000_m3b_late_withdrawal.sql` (W1-11)
+Tried on the scratch server; full pgTAP green there. Not reviewed yet: it goes to the fresh re-review of the merged result.
+
+## Incident: db-tests on the shared stack
+Five db-test runs of stream D3 went to `supabase_db_trace` because the address did not persist between two shell calls and the harness had a default. Checked by the lead on 2026-12-23: no test org, user or login role left, every guard trigger active. The harness has no default any more: only `scripts/test-rls.mjs` may use the shared stack.
+
+## D2 api, security review of `cc8ca9b3`: PASS WITH FINDINGS (2 Medium, 5 Low)
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| D2-SEC-1 | After a withdrawal at the end or on hold, api still mails a lobby code, mints a lobby token and grants a session: it looks only at the invitation's status, which stays `started` or `submitted` | Open, fix round |
+| D2-SEC-2 | An org's legal name could be invisible, or drawn over the lines around it, so the notice hid who is responsible | Fixed by the lead: `notice-field.ts` and the CHECK in `m3b_candidate`, with tests on both sides |
+| D2-SEC-3 | A replayed declaration answers the flags of the replay, not the stored ones | Open, fix round: api answers no flags for a replay it cannot confirm; the edge answers from its record |
+| D2-SEC-4 | A re-login to a running test needs the gateway's database login too | Open, fix round (= D2-DB-5) |
+| D2-SEC-5 | A consent given twice with two texts answers ok both times | Open, fix round: another hash answers `conflict` |
+| D2-SEC-6 | A start and a new extra-time request can cross | Open, fix round (= D2-DB-1) |
+| D2-SEC-7 | Five tests that pass without their protection (T1 to T5) | Open, fix round |
+
+## D2 api, database review of `cc8ca9b3` and of `m3b_late_withdrawal`: PASS WITH FINDINGS (1 Medium, 5 Low)
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| D2-DB-1 | `sessionGrant` takes no lock and ignores a grant that moved no row: a start can slip past a new extra-time request, a revoke or a withdrawal | Open, fix round: lock the invitation `for no key update` first |
+| D2-DB-2 | A message stopped by `m3b_late_withdrawal` was claimed again for two hours before it failed | Fixed by the lead: the sender is told `withdrawn` and closes it at once |
+| D2-DB-3 | The portal offers the extra move after it was used | Lead: the column grant; open, fix round: read it |
+| D2-DB-4 | A declaration also needs the blind-index key, which it never uses | Open, fix round |
+| D2-DB-5 | A resume depends on the gateway login | Open, fix round |
+| D2-DB-6 | Three new `trace_api` statements have no pgTAP case | Open, fix round |
+| `sessions_guard`, deferred check | Read and tried: no finding | Reviewed |
+
+## D2 api, spec review of `cc8ca9b3`: PASS WITH FINDINGS (3 Medium, 6 Low)
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| D2-SPEC-1 | As D2-DB-3 | Open, fix round |
+| D2-SPEC-2 | The status page's inventory of a suspended session is untested; its comparison with R2 and `voice-parts/` has no owner | Open, fix round; the comparison: lead, BUILD 5 (E2E, AT-M3b-20) |
+| D2-SPEC-3 | Nothing tests that two gateway calls are wired in production | Open, fix round |
+| D2-SPEC-4 | `language`, `lobby`, `grantedPct`, `extraTimeSeconds` are still optional, so a missing value would silently take extra time away | Open, lead, at the merge of D1 |
+| D2-SPEC-5 to 8 | Workspace filter, voice republish, a denial's stored amount, four small clauses | Open, fix round |
+| D2-SPEC-9 | Two edits outside the brief's files | Confirmed by the lead: both are the lead's own commit `cc8ca9b3` |
+| Opinion | A pending request stops a first start only, never a resume; §7.2 says "refuse" | Accepted, spec §7.2 corrected |
+| Opinion 3 | In a mixed test nothing marks the Hindi questions, so a screen reader reads them as English | Recorded, owner M5 (per-item language in the package) |
+
+## D1 edge, spec review of `54af0ac8`: PASS WITH FINDINGS (1 High, 1 Medium, 3 Low, 5 test gaps)
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| D1-SPEC-1 | **High.** An interrupted recording loses its retake, and its failure label, as soon as its missing pieces arrive; the app always sends those first | Open, fix round (W1-13) |
+| D1-SPEC-2 | A recording whose first piece never arrives is not seen as failed once its manifest is in, so an answer shorter than 20 s gets no retake | Open, fix round (W1-14) |
+| D1-SPEC-3 | A withdrawal repeated from the lobby after one during the test can store the wrong stage | Open, fix round |
+| D1-SPEC-4 | A declaration that api refused for good keeps its proposal: the photo is refused and the start says "accommodation applied" | Open, fix round |
+| D1-SPEC-5 | The last piece sent again after the session settled answers 409, not "received" | Open, fix round |
+| D1-SPEC-6 | Five things no test pins: the data of `voice_complete`, pieces after an automatic submit, the tail grant on the voice route, images of a retake question, a piece as contact (and the second settle nonce) | Open, fix round |
+
+## Lead changes that land with D2 (not reviewed yet)
+Notice pin on version 2 and the BPO Voice template v2 (`20261222150000`), the legal-name rules, `create_org` with a grievance contact in the operator script and the local seeds, the key-rotation wait of 18,060 s.

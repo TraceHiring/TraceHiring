@@ -469,7 +469,7 @@ begin
   return v_r;
 end
 $f$;
-select plan(63);
+select plan(65);
 insert into pg_temp.ids select 'tpl_cs', id from public.role_templates where org_id = pg_temp.id('L') and template_key = 'customer_support' and version = 1;
 insert into pg_temp.ids select 'tpl_bpo', id from public.role_templates where org_id = pg_temp.id('L') and template_key = 'bpo_voice' and version = 1;
 -- An org B published template, for the cross-org case.
@@ -479,14 +479,16 @@ insert into public.role_templates (id, org_id, template_key, version, name, keyw
    'standard', 'published', now());
 
 -- ===== The wedge templates (plan-conflicts #13; §6.1; R5-27) =====
-select is((select string_agg(template_key || ':' || status || ':' || preset_key, ',' order by template_key) from public.role_templates where org_id = pg_temp.id('L')), 'bpo_voice:published:standard,customer_support:published:standard', 'templates: the library holds the two wedge templates, published, Standard');
+select is((select string_agg(template_key || ':' || version || ':' || status || ':' || preset_key, ',' order by template_key, version) from public.role_templates where org_id = pg_temp.id('L')), 'bpo_voice:1:retired:standard,bpo_voice:2:published:standard,customer_support:1:published:standard', 'templates: the library holds the two wedge templates, published, Standard; BPO Voice v2 replaced v1 (M3b B-15)');
+select is((select string_agg((s.n - 1) || ':' || (s.v ->> 'format') || ':' || (s.v ->> 'available'), ' ' order by s.n) from public.role_templates as t, jsonb_array_elements(t.blueprint -> 'sections') with ordinality as s(v, n) where t.org_id = pg_temp.id('L') and t.template_key = 'bpo_voice' and t.version = 2 and s.v ->> 'format' in ('voice', 'typing')), '3:voice:true 4:typing:false', 'B-15: its voice section is available, its typing section is not');
 select is((select string_agg((s ->> 'format') || '/' || (s ->> 'skillKey') || '/' || (s ->> 'drawCount') || '/' || (s ->> 'available'), ',' order by n) from public.role_templates as t, jsonb_array_elements(t.blueprint -> 'sections') with ordinality as x(s, n) where t.id = pg_temp.id('tpl_cs')), 'mcq/verbal/10/true,mcq/customer_service_sjt/10/true,written/written_communication/1/true,typing/typing/1/false', 'templates: Customer Support = verbal 10, SJT 10, written 1, typing unavailable');
 select is((select string_agg((s ->> 'format') || '/' || (s ->> 'skillKey') || '/' || (s ->> 'drawCount') || '/' || (s ->> 'available'), ',' order by n) from public.role_templates as t, jsonb_array_elements(t.blueprint -> 'sections') with ordinality as x(s, n) where t.id = pg_temp.id('tpl_bpo')), 'mcq/verbal/10/true,mcq/reading/8/true,written/written_communication/1/true,voice/spoken_english/1/false,typing/typing/1/false', 'templates: BPO Voice = verbal 10, reading 8, written 1, voice and typing unavailable');
 select is((select (blueprint ->> 'totalTimeSeconds') || '|' || (select blueprint ->> 'totalTimeSeconds' from public.role_templates where id = pg_temp.id('tpl_bpo')) from public.role_templates where id = pg_temp.id('tpl_cs')), '2400|2100', 'templates: Customer Support 40 min, BPO Voice 35 min');
 
 -- ===== blueprint_valid (§5 shape) =====
 select is(private.blueprint_valid('{"sections": [{"title": "Verbal", "format": "mcq", "skillKey": "verbal", "drawCount": 5, "available": true}], "totalTimeSeconds": 600}'), true, 'blueprint_valid: a minimal blueprint is valid');
-select is(private.blueprint_valid('{"sections": [{"title": "Voice", "format": "voice", "skillKey": "spoken_english", "drawCount": 1, "available": true}], "totalTimeSeconds": 600}'), false, 'blueprint_valid (M1-16): a voice section cannot be available in M1');
+select is(private.blueprint_valid('{"sections": [{"title": "Voice", "format": "voice", "skillKey": "spoken_english", "drawCount": 1, "available": true}], "totalTimeSeconds": 600}'), true, 'blueprint_valid (M3b B-15): a voice section can be available');
+select is(private.blueprint_valid('{"sections": [{"title": "Typing", "format": "typing", "skillKey": "typing", "drawCount": 1, "available": true}], "totalTimeSeconds": 600}'), false, 'blueprint_valid (M1-16): a typing section cannot be available yet');
 select is(private.blueprint_valid('{"sections": [], "totalTimeSeconds": 600}'), false, 'blueprint_valid: at least one section');
 select is(private.blueprint_valid('{"sections": [{"title": "Verbal", "format": "mcq", "skillKey": "verbal", "drawCount": 5, "available": true, "extra": 1}], "totalTimeSeconds": 600}'), false, 'blueprint_valid: no unknown section key');
 select is(private.blueprint_valid('{"sections": [{"title": "Verbal", "format": "mcq", "skillKey": "verbal", "drawCount": 101, "available": true}], "totalTimeSeconds": 600}'), false, 'blueprint_valid: a draw is 1 to 100');

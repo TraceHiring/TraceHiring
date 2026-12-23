@@ -1,5 +1,7 @@
 -- rls_m3b_items_voice (spec specs/m3b-candidate-experience.md §12; §5.2 session_items, item_versions, section_format; B-15, B-17, B-18, B-41, I-M3b-6, DB-2, DB-16): voice items in the bank, their import, copy and publish as package 3, and the one retake per voice position.
 begin;
+-- Notice version 2 needs the employer's grievance contact (B-31). Every org of this file has one; rolled back with the rest.
+alter table public.org_policies alter column grievance_contact set default 'grievance@example.test';
 -- ===== The candidate's own writes (B-30, DB-12): the age answer and the consent, as trace_candidate under the claims of
 -- that invitation, as the candidate gateway writes them. Every helper puts the caller's role and settings back. =====
 grant trace_candidate to postgres with inherit false, set true;

@@ -1,5 +1,7 @@
 -- rls_m1_publish_source (spec specs/m1-test-authoring.md revision 5 §3.4, §6.5; R5-63 f, R5-65). RED first: written before migration M1-o. The api reads a v2 package's source in one call: public.publish_source_v2 (SECURITY INVOKER) returns the pool members (live: approved bank versions of each pool section; frozen: section_pool_snapshot), their item rows, the variants of parameterised items and, live only, the served counts. RLS applies as the caller; another org reads null. Personas and items are synthetic.
 begin;
+-- M3b: notice version 2 needs the employer's grievance contact (B-31). Every org of this file has one; rolled back with the rest.
+alter table public.org_policies alter column grievance_contact set default 'grievance@example.test';
 -- ===== The candidate's own writes (B-30, DB-12): the age answer and the consent, as trace_candidate under the claims of
 -- that invitation, as the candidate gateway writes them. Every helper puts the caller's role and settings back. =====
 grant trace_candidate to postgres with inherit false, set true;
