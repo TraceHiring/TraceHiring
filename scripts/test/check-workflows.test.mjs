@@ -2323,8 +2323,9 @@ describe('deploy-staging chain (d1 §7.1)', () => {
 });
 
 // DC-D9 and the Linux half of DC-D6 (specs/d1-demo-slice.md §7.1, §8): the local E2E stack runs in
-// its own job, on a manual dispatch (run_e2e) or a pull request from a d1/** branch, never on every
-// PR, with no secret and no environment, inside the 25-minute limit.
+// its own job, with no secret and no environment, inside the 25-minute limit. It is a required check on
+// main, and GitHub counts a skipped required check as passed (M3A-REV-17): so it runs on every pull
+// request and on every push of a milestone branch, whose commit is the head of its pull request.
 describe('e2e-local job (d1 §7.1, DC-D9)', () => {
   const job = (d) => d.jobs[E2E_JOB];
   const step = (d, re) => job(d).steps.find((s) => re.test(s.run ?? s.uses ?? ''));
@@ -2337,9 +2338,7 @@ describe('e2e-local job (d1 §7.1, DC-D9)', () => {
   it('pins the job id, the condition, the time limit and the artifact paths', () => {
     expect(E2E_JOB).toBe('e2e-local');
     expect(E2E_IF).toBe(
-      // Same-repository head (security review 2026-10-17, Info): a fork's own d1/x branch cannot
-      // opt into the 25-minute job.
-      "github.event_name == 'workflow_dispatch' && inputs.run_e2e || github.event_name == 'pull_request' && startsWith(github.head_ref, 'd1/') && github.event.pull_request.head.repo.full_name == github.repository",
+      "github.event_name == 'pull_request' || github.event_name == 'push' && github.ref != 'refs/heads/main' || github.event_name == 'workflow_dispatch' && inputs.run_e2e",
     );
     expect(E2E_MAX_MINUTES).toBe(25);
     expect([...E2E_ARTIFACT_PATHS]).toEqual(['e2e/playwright-report', 'e2e/test-results']);
@@ -2349,24 +2348,29 @@ describe('e2e-local job (d1 §7.1, DC-D9)', () => {
 
   it.each([
     ['no if', (j) => delete j.if],
-    ['every pull request', (j) => (j.if = "github.event_name == 'pull_request'")],
     [
-      'dispatch without run_e2e',
+      'only pull requests: the push of the same commit would add a skipped check',
       (j) =>
         (j.if =
-          "github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && startsWith(github.head_ref, 'd1/')"),
+          "github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' && inputs.run_e2e"),
     ],
     [
-      'a pull request from any branch',
-      (j) =>
-        (j.if =
-          "github.event_name == 'workflow_dispatch' && inputs.run_e2e || github.event_name == 'pull_request'"),
-    ],
-    [
-      'a d1/** pull request from a fork',
+      'only some branches: a skipped required check counts as passed',
       (j) =>
         (j.if =
           "github.event_name == 'workflow_dispatch' && inputs.run_e2e || github.event_name == 'pull_request' && startsWith(github.head_ref, 'd1/')"),
+    ],
+    [
+      'only pull requests to main: a changed base starts no new run',
+      (j) =>
+        (j.if =
+          "github.event_name == 'pull_request' && github.base_ref == 'main' || github.event_name == 'push' && github.ref != 'refs/heads/main' || github.event_name == 'workflow_dispatch' && inputs.run_e2e"),
+    ],
+    [
+      'not for forks: their pull request would pass without it',
+      (j) =>
+        (j.if =
+          "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'push' && github.ref != 'refs/heads/main' || github.event_name == 'workflow_dispatch' && inputs.run_e2e"),
     ],
     ['always()', (j) => (j.if = 'always()')],
   ])('rejects %s', (_label, edit) => {
