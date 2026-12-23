@@ -125,8 +125,16 @@ export class VoicePage {
   submit() {
     return this.h.core.submit(this.auth, { streamId: this.stream, finalSeq: this.seq });
   }
-  async serve(item: number) {
-    const out = await this.h.core.item(this.auth, item);
+  /** Reads a question as a page does that opens or reloads it. */
+  serve(item: number) {
+    return this.#item(item, false);
+  }
+  /** Asks for the retake (W1-19). */
+  retake(item: number) {
+    return this.#item(item, true);
+  }
+  async #item(item: number, retake: boolean) {
+    const out = await this.h.core.item(this.auth, item, undefined, retake);
     if (!out.ok || !('v2' in out)) throw new Error(`item: ${JSON.stringify(out)}`);
     return out.v2;
   }

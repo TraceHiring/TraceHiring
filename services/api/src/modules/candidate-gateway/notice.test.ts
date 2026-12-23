@@ -1,6 +1,7 @@
 // AT-M3b-12, the gateway's half (specs/m3b-candidate-experience.md B-3, B-31, W0-3, W0-8; pre-flight §4 "after the consent
 // insert"): the notice in the version the test pins and the language asked for, named for the employer and for what the test
 // records; the consent recomputes it. Synthetic data only.
+import { captureSignalsFor } from '@trace/shared';
 import { CAPTURED_SIGNALS_V1, renderNoticeV2 } from '@trace/shared/notice-v2';
 import { describe, expect, it } from 'vitest';
 import {
@@ -66,7 +67,7 @@ const SETTINGS = {
   integrity_review_scope: 'shortlist_only',
   accommodations: 'on',
   id_verification: 'off',
-};
+} as const;
 
 describe('noticeGet, version 2', () => {
   it.each([
@@ -164,21 +165,67 @@ describe('consentRecord, version 2', () => {
     for (const shown of [
       { ...hi, language: 'en' as const },
       { ...en, language: 'hi' as const },
-      { ...en, renderedSha256: hi.renderedSha256 },
       { ...en, noticeVersionId: NOTICE_HI },
     ]) {
       expect(await codeOf(consentRecord(s.env, token, shown, s.rt))).toBe('bad_request');
     }
+    // The right notice in the right language with another hash: a text that is no longer the current one.
+    const older = { ...en, renderedSha256: hi.renderedSha256 };
+    expect(await codeOf(consentRecord(s.env, token, older, s.rt))).toBe('conflict');
     expect(s.fake.consents.size).toBe(0);
   });
 
-  it('a policy edit before the consent changes the text, so the old hash is refused', async () => {
+  it('a policy edit before the consent changes the text: a conflict, so the page reads the notice again', async () => {
     const s = await setup();
     const { token } = await s.token();
     const shown = await noticeGet(s.env, token, s.rt);
     s.policy.fiduciaryName = 'Renamed Employer';
     s.policy.version = 2;
-    expect(await codeOf(consentRecord(s.env, token, shown, s.rt))).toBe('bad_request');
+    expect(await codeOf(consentRecord(s.env, token, shown, s.rt))).toBe('conflict');
+    expect(s.fake.consents.size).toBe(0);
+    const again = await noticeGet(s.env, token, s.rt);
+    expect(await consentRecord(s.env, token, again, s.rt)).toEqual({ ok: true });
+  });
+
+  it('after later edits the text agreed to can be made again from the kept policy version (AT-M3b-38)', async () => {
+    const s = await setup();
+    const frozen = {
+      settings: SETTINGS,
+      catalogVersion: 'm1-settings-v1',
+      signalSettings: { paste: { enabled: false } },
+    };
+    s.fake.rulesets.set(RULESET, frozen);
+    // What org_policy_versions keeps of each version (rls_m3b_org_policies proves that it does, and that nobody edits it).
+    const history = new Map<number, { fiduciaryName: string; grievanceContact: string }>();
+    const keep = () => {
+      const { version, fiduciaryName, grievanceContact } = s.policy;
+      history.set(version, { fiduciaryName, grievanceContact: grievanceContact ?? '' });
+    };
+    keep();
+    const agreedTo = s.policy.version;
+    const { token } = await s.token();
+    const shown = await noticeGet(s.env, token, s.rt, 'hi');
+    await consentRecord(s.env, token, shown, s.rt);
+    s.policy.version += 1;
+    s.policy.fiduciaryName = 'Renamed Employer';
+    s.policy.grievanceContact = 'privacy@example.test';
+    keep();
+    const [consent] = [...s.fake.consents.values()];
+    const again = async (version: number) => {
+      const fields = history.get(version);
+      if (fields === undefined) throw new Error('no such version');
+      return sha256Hex(
+        renderNoticeV2({
+          language: 'hi',
+          template: HI,
+          ...fields,
+          captured: captureSignalsFor(frozen.settings, frozen.catalogVersion),
+          signalSettings: frozen.signalSettings,
+        }),
+      );
+    };
+    expect(await again(agreedTo)).toBe(consent?.renderedSha256);
+    expect(await again(s.policy.version)).not.toBe(consent?.renderedSha256);
   });
 
   it('an edit between the render and the insert rolls the consent back (SEC-8): no row names another version', async () => {

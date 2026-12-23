@@ -10,6 +10,7 @@ import type {
 import type { EvidenceHead, EvidenceObject, EvidenceReader } from '@trace/shared/jobs';
 import { newDb, table, type FakeDb } from './fake-db.test-helpers.js';
 import { sha256HexBytes } from './load.js';
+import { authority, chainOf } from './authority.test-helpers.js';
 
 /** The seeded rule table d1-v1 (the same JSON the migration seeds per org). */
 export const D1_RULES = rules;
@@ -216,7 +217,9 @@ export const integrityWorld = async (opts: IntegrityWorldOptions = {}): Promise<
       finalSha256: 'e'.repeat(64),
       eventsKey,
       eventsSha256: await sha256HexBytes(enc.encode(body).buffer as ArrayBuffer),
+      ...chainOf(org, IDS.session),
     },
+    authority: authority({ lastEventSeq: opts.lastEventSeq ?? maxSeq }),
     replay: 'ok',
     signalCatalogVersion: 'd1-signals-v1',
     coverage: opts.coverage ?? { activeMs: 1_800_000, coveredMs: 1_800_000 },

@@ -287,12 +287,12 @@ describe('notice and consent (AT-D33, A-18)', () => {
     expect([...s.fake.consents.values()].map((c) => c.renderedSha256)).toEqual(['e'.repeat(64)]);
   });
 
-  it('refuses a consent for another notice text or version (bad_request), and writes nothing', async () => {
+  it('refuses a consent for an older text (conflict) or another version (bad_request), and writes nothing', async () => {
     const s = await setup();
     const inv = s.adult();
     const token = await s.tokenFor(inv);
     expect(await code(s.consent(token, { ...s.shown, renderedSha256: 'a'.repeat(64) }))).toBe(
-      'bad_request',
+      'conflict',
     );
     expect(
       await code(

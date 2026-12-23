@@ -328,7 +328,7 @@ describe('a chunk that R2 is still taking (interleavings)', () => {
     await page.start(Q1);
     await page.wait(20 * S);
     await page.chunk(Q1, 0, chunks[0] ?? none);
-    const out = await during(page, chunks, () => page.serve(Q1));
+    const out = await during(page, chunks, () => page.retake(Q1));
     expect(out).toEqual({ ok: false, error: 'upload_closed' });
     await alarms(page.h);
     expect(stored(page.h, Q1)).toMatchObject({ state: 'incomplete', failure: 'no_audio' });

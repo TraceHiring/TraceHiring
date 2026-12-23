@@ -19,6 +19,7 @@ import { sha256Hex } from './evidence.js';
 import { inTx, newDb, table, type FakeDb } from './fake-db.test-helpers.js';
 import { createStages } from './pipeline.js';
 import { ALL_HANDLERS } from './world.test-helpers.js';
+import { authority, chainOf } from './authority.test-helpers.js';
 
 const id = (n: number): string =>
   `a4c9e2f7-5b1d-4e8a-9c3f-6d2b8e${(0x7a40 + n).toString(16).padStart(6, '0')}`;
@@ -299,7 +300,9 @@ export const sessionWorldV2 = async (opts: SessionWorldV2Options = {}): Promise<
       finalSha256: await sha256Hex(finalBody),
       eventsKey,
       eventsSha256: await sha256Hex(eventsBody),
+      ...chainOf(org, V2.session),
     },
+    authority: authority({ lastEventSeq: 8 }),
     replay: 'ok',
     signalCatalogVersion: 'd1-signals-v1',
     coverage: { activeMs: 1_800_000, coveredMs: 1_800_000 },

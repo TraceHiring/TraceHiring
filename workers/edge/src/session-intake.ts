@@ -80,7 +80,7 @@ export class Intake {
     if (!ctx.open) return { taken: 'refused' };
     switch (body.kind) {
       case 'answer.voice':
-        // Of the attempt the question is at: a replaced one is closed.
+        // Of the attempt the question is at: a replaced one without a manifest is closed (W1-20).
         return finish(current?.attempt === body.attempt ? current : undefined, body, ctx.running);
       case 'voice.start': {
         const latest =

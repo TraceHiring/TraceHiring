@@ -221,52 +221,24 @@ export interface AuthorityColumns {
   clockRegressions: number;
 }
 
-/** The policy a pre-M3a message (no authority block) was run under: conn-v1, the only one. */
-const LEGACY_POLICY = 'conn-v1';
-
-/**
- * The columns of an authority block. A pre-M3a final message has none (OPEN-M3a-3): it reads as zero counters with
- * the message's own stream count and last event seq, no chain and no suspension.
- */
-export const authorityColumns = (
-  authority: SessionAuthorityMirror | undefined,
-  legacy: { streamCount: number; lastEventSeq: number },
-): AuthorityColumns =>
-  authority === undefined
-    ? {
-        connectivityPolicy: LEGACY_POLICY,
-        creditedSeconds: 0,
-        creditedResumes: 0,
-        streamCount: legacy.streamCount,
-        outageCount: 0,
-        outageSecondsTotal: 0,
-        chainHead: null,
-        chainLength: 0,
-        lastEventSeq: legacy.lastEventSeq,
-        suspendedAt: null,
-        reloginCount: 0,
-        outagesNearThreshold: 0,
-        pausedEditRefusals: 0,
-        nonceMismatches: 0,
-        clockRegressions: 0,
-      }
-    : {
-        connectivityPolicy: authority.policyId,
-        creditedSeconds: authority.creditedSeconds,
-        creditedResumes: authority.creditedResumes,
-        streamCount: authority.streamCount,
-        outageCount: authority.outageCount,
-        outageSecondsTotal: authority.outageSecondsSum,
-        chainHead: authority.chainHead,
-        chainLength: authority.chainLength,
-        lastEventSeq: authority.lastEventSeq,
-        suspendedAt: authority.suspendedAt,
-        reloginCount: authority.reloginCount,
-        outagesNearThreshold: authority.outagesNearThreshold,
-        pausedEditRefusals: authority.pausedEditRefusals,
-        nonceMismatches: authority.nonceMismatches,
-        clockRegressions: authority.clockRegressions,
-      };
+/** The columns of an authority block. */
+export const authorityColumns = (authority: SessionAuthorityMirror): AuthorityColumns => ({
+  connectivityPolicy: authority.policyId,
+  creditedSeconds: authority.creditedSeconds,
+  creditedResumes: authority.creditedResumes,
+  streamCount: authority.streamCount,
+  outageCount: authority.outageCount,
+  outageSecondsTotal: authority.outageSecondsSum,
+  chainHead: authority.chainHead,
+  chainLength: authority.chainLength,
+  lastEventSeq: authority.lastEventSeq,
+  suspendedAt: authority.suspendedAt,
+  reloginCount: authority.reloginCount,
+  outagesNearThreshold: authority.outagesNearThreshold,
+  pausedEditRefusals: authority.pausedEditRefusals,
+  nonceMismatches: authority.nonceMismatches,
+  clockRegressions: authority.clockRegressions,
+});
 
 /** What every message of a session brings since M3b (spec m3b §3.4); never which accommodation applied (B-10). */
 export interface M3bColumns {

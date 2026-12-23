@@ -169,15 +169,15 @@
         ],
       },
       "triggers": { "crons": ["* * * * *"] },
-      // Configs trace-staging-jobs-{mirror,quality,integrity}-login (scripts/lib/hyperdrive.mjs); public ids.
-      // M1 R5-11: JOBS_AUTHORING_DB and JOBS_ADMIN_DB (trace-staging-jobs-{authoring,admin}-login) follow, last
-      // and in that order, once the founder has created the configs; until then they are PENDING_BINDINGS and
-      // check-deploy-vars refuses a staging deploy. M2 R5-9: JOBS_MESSAGING_DB (trace-staging-jobs-messaging-login)
-      // is appended after them, pending the same way.
+      // Configs trace-staging-jobs-{mirror,quality,integrity,authoring,admin,messaging}-login, in that order
+      // (scripts/lib/hyperdrive.mjs); public ids.
       "hyperdrive": [
         { "binding": "JOBS_MIRROR_DB", "id": "784e4dee7f0c4119b482340d48f6089d" },
         { "binding": "JOBS_QUALITY_DB", "id": "29d5817a3e7f42c5ab5433f56ce0e4d5" },
         { "binding": "JOBS_INTEGRITY_DB", "id": "e7200fda374f4caf9169b3c3163f636f" },
+        { "binding": "JOBS_AUTHORING_DB", "id": "605d7385f77d411a96343c0cd6e2c204" },
+        { "binding": "JOBS_ADMIN_DB", "id": "a4ec3b856de84c659bd4083438e54bc2" },
+        { "binding": "JOBS_MESSAGING_DB", "id": "2be19cfe51c94771ac8d0a7221ed5abb" },
       ],
     },
   },

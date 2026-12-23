@@ -40,6 +40,10 @@ const guard = (reason: string): never => {
   throw Object.assign(new Error(`TRACE_GUARD: ${reason}`), { code: '42501' });
 };
 
+/** The bank item of a version. One that names none is a question of its own. */
+const questionOf = (db: FakeDb, version: unknown): unknown =>
+  table(db, 'item_versions').find((r) => r['id'] === version)?.['item_id'] ?? version;
+
 const FINAL = ['submitted', 'auto_submitted'];
 const ENDED = [...FINAL, 'suspended_awaiting_reschedule', 'withdrawn'];
 const CLOSED = ['expired', 'revoked', 'withdrawn'];
@@ -449,6 +453,7 @@ export const mirrorHandlers: Record<string, Handler> = {
         guard('a retake takes the section and position of its first attempt');
       if (original['served_at'] == null || String(x['served_at']) < String(original['served_at']))
         guard('a retake is served after its first attempt');
+      const before = table(db, 'session_items').length;
       insertUnique(
         db,
         'session_items',
@@ -462,6 +467,11 @@ export const mirrorHandlers: Record<string, Handler> = {
           ['retake_of'],
         ],
       );
+      // The guard runs after an insert: a repeated row, which ON CONFLICT skips, is not checked again.
+      const added = table(db, 'session_items').length > before;
+      const question = questionOf(db, x['item_version_id']);
+      if (added && items.some((r) => questionOf(db, r['item_version_id']) === question))
+        guard('a retake asks a new question');
     }
     return [];
   },

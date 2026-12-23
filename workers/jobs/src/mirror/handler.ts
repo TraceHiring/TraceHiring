@@ -25,10 +25,9 @@
 // M3a (spec m3a §3.7; DB-5, DB-6, AT-M3a-11): a progress mirror may have stored the sessions row first, so the row is
 // inserted or moved forward from in_progress by the higher seq (./writes.ts upsertSession), never left as it was. Right
 // after the key check, before any R2 read, a stored row of another session (`mirror_session_mismatch`), a suspended
-// row or an in_progress row at this seq or above (`mirror_session_not_final`), and a pre-M3a message over an
-// in_progress row (`mirror_authority_missing`) are refused (a final row goes on: a replay whose key was lost). The
-// authority block's counters go on the row, its outages into session_disconnects after the row, and each served
-// item carries its nonce hash. A pre-M3a message without the block reads as zero counters (OPEN-M3a-3).
+// row or an in_progress row at this seq or above (`mirror_session_not_final`) are refused (a final row goes on: a
+// replay whose key was lost). The authority block's counters go on the row, its outages into session_disconnects after
+// the row, and each served item carries its nonce hash.
 //
 // M3b (specs/m3b-candidate-experience.md §3.4, §3.6, W0-10, W0-20, W0-24): the row also takes the extra time, the
 // accommodation flag and the device summary; retakes, recordings, diary entries and nudges get their rows. A withdrawal
@@ -173,11 +172,11 @@ const runMirrorUnsafe = async (message: SessionMirrorMessage, deps: MirrorDeps):
     return fail('mirror_bad_message');
   }
   // A final is never suspended: a suspension time on it would fail the sessions CHECK on every redelivery.
-  if (message.authority !== undefined && message.authority.suspendedAt !== null) {
+  if (message.authority.suspendedAt !== null) {
     return fail('mirror_bad_message');
   }
   // Every outage must hold the session_disconnects CHECKs (writes.ts outagesValid), before anything is read.
-  if (!outagesValid(message.authority?.outages ?? [])) return fail('mirror_bad_message');
+  if (!outagesValid(message.authority.outages)) return fail('mirror_bad_message');
   if (!nudgesValid(message.nudges ?? [])) return fail('mirror_bad_message');
   const { withdrawnAfterEndAt } = message;
   if (
@@ -210,7 +209,7 @@ const runMirrorUnsafe = async (message: SessionMirrorMessage, deps: MirrorDeps):
     withdrawnAt: null,
     mirrorSeq: message.mirrorSeq,
     receiptRef: message.receiptRef,
-    authority: authorityColumns(message.authority, message),
+    authority: authorityColumns(message.authority),
     m3b: m3bColumns(message),
   };
   if (await keyExists(tx, orgId, key)) {
@@ -229,8 +228,8 @@ const runMirrorUnsafe = async (message: SessionMirrorMessage, deps: MirrorDeps):
     return;
   }
   // Fail fast, before any R2 read: a final that can never land over the stored row (another session's row; a
-  // suspended row; an in_progress row this seq cannot move; or a pre-M3a message whose zero counters the guard would
-  // refuse) is a constant code, retried and then dead-lettered. A final row goes on (a replay whose key was lost).
+  // suspended row; an in_progress row this seq cannot move) is a constant code, retried and then dead-lettered. A final
+  // row goes on (a replay whose key was lost).
   const stored = await readSession(tx, orgId, sessionId);
   if (stored !== null) {
     if (stored.invitation_id !== message.invitationId || !samePins(stored, row)) {
@@ -240,7 +239,6 @@ const runMirrorUnsafe = async (message: SessionMirrorMessage, deps: MirrorDeps):
       if (stored.state !== 'in_progress' || stored.mirror_seq >= message.mirrorSeq) {
         return fail('mirror_session_not_final');
       }
-      if (message.authority === undefined) return fail('mirror_authority_missing');
     }
   }
   const withdrawn =
@@ -275,7 +273,7 @@ const runMirrorUnsafe = async (message: SessionMirrorMessage, deps: MirrorDeps):
 
   await upsertSession(tx, orgId, row);
   // DB-6: the final carries every outage too (a progress mirror may never have landed); after the row exists.
-  await insertDisconnects(tx, orgId, sessionId, message.authority?.outages ?? []);
+  await insertDisconnects(tx, orgId, sessionId, message.authority.outages);
   const sessionItem =
     rowsV2 === null
       ? await upsertItems(

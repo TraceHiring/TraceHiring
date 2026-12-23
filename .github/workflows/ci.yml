@@ -13,7 +13,7 @@ on:
       - 'milestone/**'
   workflow_dispatch:
     inputs:
-      # d1 §7.1: the e2e jobs run on a dispatch unless this is turned off.
+      # d1 §7.1: e2e-staging runs on a staging dispatch unless this is turned off (e2e-local always runs).
       run_e2e:
         description: Run the e2e jobs
         type: boolean
@@ -132,15 +132,14 @@ jobs:
       - name: Check migrations
         run: node scripts/check-migrations.mjs --base origin/main
 
-  # Not a required check. DC-D9 and the Linux half of DC-D6 (d1 §7.1, §8): the local stack
-  # (Supabase, the three Workers under wrangler dev, both apps under vite preview) and Playwright
-  # Chromium, inside 25 minutes. Runs on a dispatch with run_e2e, or on a pull request from a d1/**
-  # branch of this repository (the draft PR from d1/integration; a fork's own d1/x branch does not
-  # count), not on every PR, to spare the free minutes. No secret
+  # Required check. DC-D9 and the Linux half of DC-D6 (d1 §7.1, §8): the local stack (Supabase, the
+  # three Workers under wrangler dev, both apps under vite preview) and Playwright Chromium, inside 25
+  # minutes. GitHub counts a skipped required check as passed (M3A-REV-17), so it runs on every pull
+  # request, every push of a milestone branch and every dispatch (run_e2e steers e2e-staging only). No secret
   # and no environment: every value is local and synthetic. The Chromium download is approved by
   # the founder (2026-10-16) and cached by the lockfile hash.
   e2e-local:
-    if: github.event_name == 'workflow_dispatch' && inputs.run_e2e || github.event_name == 'pull_request' && startsWith(github.head_ref, 'd1/') && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:

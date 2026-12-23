@@ -3,6 +3,7 @@
 // chunks, the assembled object with its hash and length, and what the session refuses once it is over. Synthetic audio.
 import { VoiceChunkRes } from '@trace/shared/contracts/m3b';
 import { SessionMirrorMessage } from '@trace/shared/contracts/candidate';
+import { CONNECTIVITY_POLICY_V1 } from '@trace/shared/connectivity-policy';
 import { VOICE_POLICY_V1, voiceChunksMax } from '@trace/shared/voice-policy';
 import { describe, expect, it } from 'vitest';
 import { sha256HexBytes } from './encoding.js';
@@ -667,6 +668,65 @@ describe('a voice question follows the rules of every other one (W1-17, D1-SEC-2
     expect(recordings(h)).toEqual([recordingKey(1, 1)]);
   });
 
+  it.each([
+    ['the next question was served', (page: VoicePage) => page.serve(Q2)],
+    ['its section was finished', (page: VoicePage) => page.must(finish(page.next(), VOICE))],
+  ])('nor may a suspension or an outage keep it open: %s', async (_name, pass) => {
+    const [one = none, two = none] = take();
+    for (const ends of ['suspended', 'resumed'] as const) {
+      const page = await voicePage();
+      const { h } = page;
+      await page.start(Q1);
+      await page.chunk(Q1, 0, one);
+      await pass(page);
+      if (ends === 'suspended') {
+        h.clock.ms = suspendAlarm(h.clock.ms) + 1;
+        await alarms(h);
+      } else {
+        h.clock.ms += 150 * S;
+      }
+      expect(await page.chunk(Q1, 1, two)).toEqual(closed);
+      await alarms(h);
+      // What came is kept, and nothing interrupted it: it was over.
+      expect(stored(h, Q1)).toMatchObject({ state: 'incomplete', failure: 'incomplete' });
+      expect(stored(h, Q1).retakeGranted).toBe(false);
+      expect(recordings(h)).toEqual([recordingKey(1, 1)]);
+    }
+  });
+
+  it('nor one whose section ran out of time before the last contact, and one that had time left stays', async () => {
+    for (const [before, open] of [
+      [-70 * S, false],
+      [30 * S, true],
+    ] as const) {
+      const h = await coreHarness(makePackageV3({ timed: true }));
+      const { view } = await startCoreV3(h);
+      const page = new VoicePage(h, view.streamId);
+      await page.must(finish(page.next(), POOL));
+      await page.serve(Q1);
+      await page.wait(SECTION_SECONDS * S - 40 * S);
+      const chunks = take(1, 10, 2);
+      await page.start(Q1);
+      await page.chunk(Q1, 0, chunks[0] ?? none);
+      h.clock.ms += 40 * S - before;
+      // The last contact is a request that says nothing of the recording.
+      await h.core.attach(AUTH);
+      h.clock.ms = suspendAlarm(h.clock.ms) + 1;
+      await alarms(h);
+      expect(stored(h, Q1).failure).toBe(open ? 'interrupted' : 'incomplete');
+      const t = page.seq * 100 + 5_000;
+      const events = [await manifest(page.seq + 1, Q1, chunks, { t, endedBy: 'pause' })];
+      const tail = { streamId: page.stream, origin: { streamId: page.stream }, events };
+      const out = await h.core.events(AUTH, tail);
+      expect(out).toMatchObject({ ok: true });
+      expect('refusedSeqs' in out).toBe(!open);
+      const piece = await page.chunk(Q1, 1, chunks[1] ?? none);
+      expect(piece).toEqual(open ? { ok: true, chunk: 1 } : closed);
+      await alarms(h);
+      expect(stored(h, Q1).state).toBe(open ? 'complete' : 'incomplete');
+    }
+  });
+
   it('a manifest from before an outage counts at its own stamp, though the section closed meanwhile (FX-2)', async () => {
     const h = await coreHarness(makePackageV3({ timed: true }));
     const { view } = await startCoreV3(h);
@@ -692,6 +752,60 @@ describe('a voice question follows the rules of every other one (W1-17, D1-SEC-2
     for (const i of [2, 3]) await page.chunk(Q1, i, chunks[i] ?? none);
     await alarms(h);
     expect(stored(h, Q1)).toMatchObject({ state: 'complete', failure: 'interrupted' });
+  });
+});
+
+describe('how long an outage keeps a question open whose section closed meanwhile (W1-17, FX-2)', () => {
+  const HOUR = 3_600;
+  /** Recording Q1 when the outage came; back after its section closed, with one piece of three still to send. */
+  const back = async () => {
+    const pkg = makePackageV3({ timed: true }, { durationSeconds: HOUR });
+    const h = await coreHarness(pkg);
+    const { view } = await startCoreV3(h, { durationSeconds: HOUR });
+    const page = new VoicePage(h, view.streamId);
+    await page.must(finish(page.next(), POOL));
+    await page.serve(Q1);
+    await page.wait(SECTION_SECONDS * S - 30 * S);
+    await page.start(Q1);
+    const chunks = take(1, 15, 3);
+    await page.chunk(Q1, 0, chunks[0] ?? none);
+    h.clock.ms += 300 * S;
+    const attached = await h.core.attach(AUTH);
+    if (!attached.ok || attached.kind !== 'live') throw new Error('attach');
+    page.stream = attached.view.streamId;
+    page.seq = 0;
+    expect(await h.core.item(AUTH, Q1)).toEqual({ ok: false, error: 'section_closed' });
+    return { page, h, send: (n: number) => page.chunk(Q1, n, chunks[n] ?? none) };
+  };
+  const closed = { ok: false, error: 'upload_closed' };
+
+  it('as long as the edits of that page may still be carried', async () => {
+    const { page, send } = await back();
+    await page.wait(CONNECTIVITY_POLICY_V1.tailWindowSeconds * S - S);
+    expect(await send(1)).toEqual({ ok: true, chunk: 1 });
+    await page.wait(2 * S);
+    expect(await send(2)).toEqual(closed);
+  });
+
+  it('and never a question that was passed: the request that ended the outage asked for the next one', async () => {
+    const page = await voicePage();
+    const [one = none, two = none] = take();
+    await page.start(Q1);
+    await page.chunk(Q1, 0, one);
+    page.h.clock.ms += 150 * S;
+    await page.serve(Q2);
+    expect(await page.chunk(Q1, 1, two)).toEqual(closed);
+    await alarms(page.h);
+    expect(stored(page.h, Q1)).toMatchObject({ state: 'incomplete', failure: 'interrupted' });
+  });
+
+  it('and until the candidate works on', async () => {
+    const { page, h, send } = await back();
+    expect(await send(1)).toEqual({ ok: true, chunk: 1 });
+    // The next section is open: its first question is served.
+    h.clock.ms += S;
+    await page.serve(6);
+    expect(await send(2)).toEqual(closed);
   });
 });
 

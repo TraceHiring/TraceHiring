@@ -31,6 +31,9 @@ import {
   type Handler,
 } from './fake-db.test-helpers.js';
 import { createStages } from './pipeline.js';
+import { authority, chainOf } from './authority.test-helpers.js';
+
+export { authority };
 
 const id = (n: number): string =>
   `d2b8f4e1-6a3c-4d9b-a7e5-3c8f1b${(0x5d20 + n).toString(16).padStart(6, '0')}`;
@@ -225,7 +228,9 @@ export const sessionWorld = async (opts: SessionWorldOptions = {}): Promise<Sess
       finalSha256: await sha256Hex(finalBody),
       eventsKey,
       eventsSha256: await sha256Hex(eventsBody),
+      ...chainOf(org, W.session),
     },
+    authority: authority({ lastEventSeq: Math.max(6, ...lines.map((l) => l.gseq)) }),
     replay: 'ok',
     signalCatalogVersion: 'd1-signals-v1',
     coverage: { activeMs: 1_800_000, coveredMs: 1_800_000 },
@@ -253,29 +258,6 @@ export const fakeStages = (w: SessionWorld, grader: LlmGrader): Stages =>
     evidence: w.evidence,
     grader,
   });
-
-/** A synthetic authority block (M3a §3.7): zero counters, one chain link; `patch` overrides fields. */
-export const authority = (patch: Partial<SessionAuthorityMirror> = {}): SessionAuthorityMirror => ({
-  policyId: 'conn-v1',
-  creditedSeconds: 0,
-  creditedResumes: 0,
-  reloginCount: 0,
-  amnestyRelogins: 0,
-  streamCount: 1,
-  outageCount: 0,
-  outageSecondsSum: 0,
-  outagesNearThreshold: 0,
-  pausedEditRefusals: 0,
-  nonceMismatches: 0,
-  clockRegressions: 0,
-  chainHead: 'e'.repeat(64),
-  chainLength: 1,
-  lastEventSeq: 0,
-  suspendedAt: null,
-  outages: [],
-  tails: [],
-  ...patch,
-});
 
 /** One synthetic outage of the world's session (times from its 09:00 start). */
 export const outage = (

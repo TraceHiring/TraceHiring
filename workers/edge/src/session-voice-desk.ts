@@ -29,6 +29,7 @@ import {
   objectKey,
   partKey,
   partKeys,
+  recordingAt,
   reserve,
   retakeOffered,
   servedAttempt,
@@ -152,8 +153,8 @@ export class VoiceDesk {
   contact(meta: Meta, now: number, outage: boolean): void {
     const a = this.#latest(meta);
     if (a === undefined) return;
-    // Once the manifest is here the recording was over before the outage.
-    const cut = outage && a.state === 'open';
+    // Once the manifest is here the recording was over before the outage, as when its time was (B-17 d) or it was closed.
+    const cut = outage && recordingAt(a, meta.conn.L);
     const next = cut ? failed(a, 'interrupted', true) : outage ? a : inContact(a, meta.conn.L, now);
     if (next !== a) this.book.put(next);
   }
@@ -161,7 +162,9 @@ export class VoiceDesk {
   /** The suspension cut a running recording off. No retake: the test does not go on. */
   suspended(meta: Meta): void {
     const a = this.#latest(meta);
-    if (a?.state === 'open') this.book.put(failed(a, 'interrupted', false));
+    if (a !== undefined && recordingAt(a, meta.conn.L)) {
+      this.book.put(failed(a, 'interrupted', false));
+    }
   }
 
   /**
@@ -219,9 +222,10 @@ export class VoiceDesk {
   // ---- serving (B-15 to B-18) -------------------------------------------------------------------------------------------
 
   /**
-   * A voice question: the attempt its position is at, with its own nonce. The first call after a failure the object saw serves
-   * the retake: another question of the pool, in the same place, once. The failed attempt is closed; what came of it is kept.
-   * The caller has checked that the section is open and this is its current question.
+   * A voice question: the attempt its position is at, with its own nonce. When the candidate asks for the retake that a failure
+   * the object saw has earned (W1-19), another question of the pool takes the same place, once. A failed attempt without a
+   * manifest is closed, and what came of it is kept; the pieces an acknowledged manifest names may still come (W1-20). A plain
+   * read never changes the attempt. The caller has checked that the section is open and this is its current question.
    */
   serve(
     meta: Meta,
@@ -231,6 +235,7 @@ export class VoiceDesk {
       position: number;
       servedAt: number;
       now: number;
+      retake: boolean;
       nonce: () => string;
       newNonce: () => string;
     },
@@ -254,7 +259,12 @@ export class VoiceDesk {
         retakeOf: null,
       });
       this.book.put(a);
-    } else if (retakeOffered(a, true) && a.failure !== null && a.failure !== 'incomplete') {
+    } else if (
+      at.retake &&
+      retakeOffered(a, true) &&
+      a.failure !== null &&
+      a.failure !== 'incomplete'
+    ) {
       const { failure, itemVersionId } = a;
       const served = this.book.all().map((b) => b.itemVersionId);
       const pick = computeReplacement(kv, header, slot, itemVersionId, served);
@@ -262,7 +272,7 @@ export class VoiceDesk {
         this.book.put({ ...a, retakeUnavailable: true });
         return { item: null, meta };
       }
-      this.put(meta, unsettled(a) ? closed(a) : a);
+      if (a.state === 'open') this.put(meta, closed(a));
       a = servedAttempt({
         ...{ position, attempt: 2, sectionId: a.sectionId, drawPosition: a.drawPosition, ...pick },
         maxAnswerSeconds: readItem(kv, index, pick.itemIndex).maxAnswerSeconds ?? 0,
@@ -335,8 +345,11 @@ export class VoiceDesk {
     const { position, attempt, body, mime } = input;
     if (body.byteLength === 0 || sha256 !== input.sha256) return 'bad_request';
     const a = this.book.get(position, attempt);
-    // Not a question served by voice, or not the attempt it is at (W0-17).
-    if (a === undefined || this.book.current(position)?.attempt !== a.attempt) return 'conflict';
+    // Not a question served by voice, or neither the attempt it is at (W0-17) nor named by a replaced one's manifest (W1-20).
+    const named = a?.manifest?.chunkSha256[input.chunk] === sha256;
+    if (a === undefined || (this.book.current(position)?.attempt !== a.attempt && !named)) {
+      return 'conflict';
+    }
     const chunk = { index: input.chunk, sha256, bytes: body.byteLength, mime };
     const answer = admit(a, chunk);
     if (answer !== 'put') return answer;

@@ -19,9 +19,14 @@ import {
   coreHarness,
   LIMIT_MS,
   makePackageV3,
+  OTHER_VOICE,
   startCoreV3,
+  startInput,
   suspendAlarm,
+  twoVoiceSections,
+  VOICE,
 } from './session.test-helpers.js';
+import { ORG, SESSION } from './token.test-helpers.js';
 
 const none = new Uint8Array();
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -108,6 +113,49 @@ describe('a stalled R2 (D1-SEC-8)', () => {
     expect(h.progress.map((m) => m.kind)).toContain('suspend');
     expect(block.calls()).toBe(2); // the two parts of one recording, asked together
     block.release();
+  });
+
+  it('of two recordings the next pass starts with the other one, so one that stalls holds up none', async () => {
+    const h = await coreHarness(twoVoiceSections(), undefined, undefined, LIMIT_MS);
+    const { view } = await startCoreV3(h);
+    const page = new VoicePage(h, view.streamId);
+    const stuck = stall(h.evidence.bucket, 'get', 'voice-parts/');
+    const [one, two] = [take(1), take(2)];
+    for (const [item, chunks] of [
+      [Q1, one],
+      [OTHER_VOICE, two],
+    ] as const) {
+      await page.serve(item);
+      await page.start(item);
+      await page.upload(item, chunks);
+      await page.finish(item, chunks);
+    }
+    await h.core.alarm();
+    // One stalled recording was asked for, its two parts together, and not the other one in the same pass.
+    expect(stuck.calls()).toBe(2);
+    stuck.restore();
+    const first = stall(h.evidence.bucket, 'get', `voice-parts/${ORG}/${SESSION}/${VOICE}-1-1/`);
+    await alarms(h, 1);
+    expect(stored(h, OTHER_VOICE).state).toBe('complete');
+    expect(stored(h, Q1).state).toBe('recorded');
+    first.restore();
+    await alarms(h, 1);
+    expect(stored(h, Q1).state).toBe('complete');
+    stuck.release();
+    first.release();
+  });
+
+  it('a progress message whose send never answers counts as failed, and is sent again', async () => {
+    const h = await coreHarness(makePackageV3(), undefined, undefined, LIMIT_MS);
+    h.progressState.hang = () => undefined;
+    const out = await h.core.start(startInput(h.sha256));
+    expect(out).toMatchObject({ ok: true });
+    await h.core.alarm();
+    expect(h.progress).toEqual([]);
+    expect(h.alarm.at).toBeGreaterThan(h.clock.ms);
+    h.progressState.hang = null;
+    await alarms(h, 1);
+    expect(h.progress.map((m) => m.kind)).toEqual(['start']);
   });
 
   it('evidence and queue calls that never answer count as failed, and are tried again', async () => {

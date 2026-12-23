@@ -89,6 +89,19 @@ describe('POST /v1/lobby/withdraw', () => {
     expect(record(h)).toMatchObject({ flags: null, proposed: null, declared: true });
   });
 
+  it('and the declarations api never answered for, displaced ones too', async () => {
+    const { h } = await harness();
+    const token = await h.login();
+    const core = h.otp.cores.get(INVITATION);
+    const flags = { applied: true, cameraOff: true, micMonitoringOff: false };
+    await core?.proposeDeclaration('declaration-1', flags);
+    await core?.proposeDeclaration('declaration-2', { ...flags, cameraOff: false });
+    expect(kv(h)?.get<unknown[]>('lobby:proposed_earlier')).toHaveLength(1);
+    await withdraw(h, token);
+    expect(record(h)).toMatchObject({ flags: null, proposed: null });
+    expect(kv(h)?.get('lobby:proposed_earlier')).toBeUndefined();
+  });
+
   it.each(['recorded', 'pending'])(
     'while it is %s every lobby route and a lobby code answer 409, and nothing reaches api or R2',
     async (state) => {
@@ -218,6 +231,30 @@ describe('a withdrawal api did not take (W0-14)', () => {
     const res = await withdraw(h, token);
     expect(await res.json()).toEqual({ state: 'withdrawn', pending: true });
     expect((await h.request('GET', '/v1/lobby/notice', { token })).status).toBe(409);
+  });
+
+  it('also one that died in a try of its alarm; an alarm that comes early only waits', async () => {
+    const { h, api } = await harness(boom('unavailable'));
+    await withdraw(h, await h.login());
+    const at = h.otp.alarms.get(INVITATION) ?? 0;
+    expect(at).toBe(h.clock.ms + 5_000);
+    const core = h.otp.cores.get(INVITATION);
+    h.otp.alarms.set(INVITATION, null);
+    h.clock.ms = at - 1;
+    await core?.alarm();
+    expect(tries(h)).toHaveLength(1);
+    expect(h.otp.alarms.get(INVITATION)).toBe(at);
+
+    h.clock.ms = at;
+    h.otp.alarms.set(INVITATION, null);
+    api.answer = () => new Promise(() => undefined);
+    void core?.alarm();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(tries(h)).toHaveLength(2);
+    expect(h.otp.alarms.get(INVITATION)).toBe(at + 60_000);
+    api.answer = done;
+    await h.otp.fireAlarm(INVITATION);
+    expect(record(h)?.withdrawal?.state).toBe('recorded');
   });
 
   it('an object that died inside a try comes back for it', async () => {

@@ -13,7 +13,7 @@ import { ALL_SIGNALS_ENABLED, D1_RULES as rules } from '../integrity/world.test-
 import { MemoryEvidence, heartbeat, ndjson } from '../integrity/world.test-helpers.js';
 import { sha256Hex } from './evidence.js';
 import { newDb, table, type FakeDb } from './fake-db.test-helpers.js';
-import { authority } from './world.test-helpers.js';
+import { authority, chainOf } from './authority.test-helpers.js';
 
 const id = (n: number): string =>
   `b7e1c4a9-2d6f-4b3e-8a57-1f9d3c${(0x6b10 + n).toString(16).padStart(6, '0')}`;
@@ -297,6 +297,7 @@ export const sessionWorldV3 = async (opts: SessionWorldV3Options = {}): Promise<
       finalSha256: await sha256Hex(finalBody),
       eventsKey,
       eventsSha256: await sha256Hex(eventsBody),
+      ...chainOf(org, V3.session),
     },
     authority: authority({ lastEventSeq: 8, chainLength: 6, chainHead: 'c'.repeat(64) }),
     replay: 'ok',
@@ -381,7 +382,11 @@ export const withdrawnV3 = (
     served: servedOf(),
     poolSectionIds: [V3.sV],
     draws: drawsOf(),
-    evidence: { eventsKey: m.evidence.eventsKey, eventsSha256: m.evidence.eventsSha256 },
+    evidence: {
+      eventsKey: m.evidence.eventsKey,
+      eventsSha256: m.evidence.eventsSha256,
+      ...chainOf(m.orgId, m.sessionId),
+    },
     photo: null,
     photoSkippedReason: 'declined',
     voice: voiceOf(),

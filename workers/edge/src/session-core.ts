@@ -425,7 +425,13 @@ export interface SessionApi {
   canStart(input: StartWindowCheck): Promise<boolean>;
   start(input: StartInput): Promise<StartResult>;
   attach(auth: SessionAuth): Promise<AttachResult>;
-  item(auth: SessionAuth, position: number, afterSeq?: number): Promise<ItemResult>;
+  /** `retake` (M3b W1-19): the candidate asks for the retake the position may be offered. */
+  item(
+    auth: SessionAuth,
+    position: number,
+    afterSeq?: number,
+    retake?: boolean,
+  ): Promise<ItemResult>;
   events(auth: SessionAuth, batch: EventBatch): Promise<EventsResult>;
   submit(auth: SessionAuth, request: { streamId: string; finalSeq: number }): Promise<SubmitResult>;
   media(auth: SessionAuth, hash: string): Promise<MediaResult>;
@@ -1046,8 +1052,9 @@ export class SessionCore implements SessionApi {
   }
 
   /** A contact at `now` on a running session (A-1): credits a creditable outage (A-3), then `L = now`. */
-  #contact(meta: Meta, now: number): { meta: Meta; credited: boolean } {
-    const out = contactAt(meta, now, this.#policy(meta));
+  #contact(given: Meta, now: number): { meta: Meta; credited: boolean } {
+    const out = contactAt(given, now, this.#policy(given));
+    const meta = out.kind === 'credit' ? this.#voicePassedBefore(given, now) : given;
     this.#voice.contact(meta, now, out.kind === 'credit');
     const next = out.kind === 'credit' ? this.#credit(meta, now, out) : meta;
     return {
@@ -1158,7 +1165,8 @@ export class SessionCore implements SessionApi {
    * `max(S, L + creditMax) + tailWindow`, and the chain, the `suspend` progress mirror and (on delivery) the evidence
    * files follow.
    */
-  #suspend(meta: Meta, now: number, s: number): Meta {
+  #suspend(given: Meta, now: number, s: number): Meta {
+    const meta = this.#voicePassedBefore(given, now);
     const policy = this.#policy(meta);
     const servedBefore = this.#servedPositions();
     const st = applySuspend(meta, s, policy, servedBefore);
@@ -1804,7 +1812,12 @@ export class SessionCore implements SessionApi {
    * for saves already in flight, not for new reads (SEC-C1b-4), so after the deadline it answers `closed`. M3a: every
    * serve carries the position's serve nonce (A-11); a suspended session serves nothing (409 `suspended`).
    */
-  async item(auth: SessionAuth, position: number, afterSeq?: number): Promise<ItemResult> {
+  async item(
+    auth: SessionAuth,
+    position: number,
+    afterSeq = 0,
+    retake = false,
+  ): Promise<ItemResult> {
     const presented = await sha256Hex(auth.nonce);
     const result = this.#tx((): ItemResult => {
       const now = this.#now();
@@ -1818,7 +1831,7 @@ export class SessionCore implements SessionApi {
       const limited = this.#limit('items', now);
       if (limited !== null) return this.#done(limited, now);
       if (meta.pkgV !== undefined) {
-        const served = this.#itemV2(meta, position, afterSeq ?? 0, now);
+        const served = this.#itemV2(meta, position, { afterSeq, retake }, now);
         if (served.out.ok && !credited) this.#save({ ...served.meta, lastWorkAt: now });
         return this.#done(served.out, now);
       }
@@ -1860,7 +1873,7 @@ export class SessionCore implements SessionApi {
   #itemV2(
     meta: Meta,
     position: number,
-    afterSeq: number,
+    { afterSeq, retake }: { afterSeq: number; retake: boolean },
     now: number,
   ): { out: ItemResult; meta: Meta } {
     const no = (out: Refusal) => ({ out, meta });
@@ -1893,7 +1906,7 @@ export class SessionCore implements SessionApi {
     }
     if (slot.content.item.kind === 'voice') {
       const spoken = this.#voice.serve(meta, {
-        ...{ header, slot, position, servedAt: at, now },
+        ...{ header, slot, position, servedAt: at, now, retake },
         nonce: () => this.#nonceFor(position),
         newNonce: () => this.#newNonce(position),
       });
@@ -2844,23 +2857,38 @@ export class SessionCore implements SessionApi {
 
   /**
    * W1-17: whether an attempt's question may still be answered at `at`. One whose page an outage cut off may be, while that
-   * page's edits may still be carried and nothing was worked on since: its manifest then counts at its own stamp (FX-2).
+   * page's edits may still be carried and nothing was worked on since: its manifest then counts at its own stamp (FX-2), so
+   * the question must have been open at the last contact before that outage.
    */
   #mayAnswer(meta: Meta, at: number): (a: VoiceAttempt) => boolean {
     return (a) => {
-      if (this.#navigator(meta, at).answer(a.position, at) !== 'refused') return true;
+      const navigator = this.#navigator(meta, at);
+      if (navigator.answer(a.position, at) !== 'refused') return true;
       const stream =
         a.streamId === null ? undefined : this.#kv.get<StreamRow>(K.stream(a.streamId));
       return (
         stream?.retiredAt !== undefined &&
         !carryClosed(stream, at) &&
-        (meta.lastWorkAt ?? 0) < stream.retiredAt
+        (meta.lastWorkAt ?? 0) < stream.retiredAt &&
+        navigator.answer(a.position, stream.retiredL ?? at) !== 'refused'
       );
     };
   }
 
   #voicePassed(meta: Meta, now: number, a?: VoiceAttempt): Meta {
     return meta.pkgV === 3 ? this.#voice.passed(meta, now, this.#mayAnswer(meta, now), a) : meta;
+  }
+
+  /**
+   * W1-17 at the end of an outage and at a suspension, before either is counted: a recording whose question was passed, or its
+   * section closed, by the last contact is over. Nothing cut into it, and no window keeps it open.
+   */
+  #voicePassedBefore(meta: Meta, now: number): Meta {
+    if (meta.pkgV !== 3) return meta;
+    const open = this.#mayAnswer(meta, meta.conn.L);
+    return this.#voice.book
+      .all()
+      .reduce((current, a) => this.#voice.passed(current, now, open, a), meta);
   }
 
   /** Why the session takes no recording at all now, or null. */
@@ -2889,15 +2917,15 @@ export class SessionCore implements SessionApi {
     const events = await file(keys.events, bodies.events);
     const chain = await file(keys.chain, bodies.chain);
     const kept = this.#kv.get<LastMessage>(K.mirror);
+    // A session finished before M3a measured no authority, and the jobs take no last message without it (OPEN-M3a-3).
+    if (meta.chain.length === 0) throw new Error('session_before_m3a');
     if (kept !== undefined) return { message: kept, ...bodies };
     const source: Meta = this.#meta() ?? meta;
     const rows = this.#rows(meta);
-    // A session finished before M3a has no chain and no measured authority: its message is D1's (W1-13).
-    const attested = meta.chain.length > 0;
     const message: LastMessage =
       final === null
         ? withdrawnMessage(source, rows, { events, chain })
-        : finalMessage(source, rows, { final, events, chain: attested ? chain : null });
+        : finalMessage(source, rows, { final, events, chain });
     this.#kv.put(K.mirror, message);
     return { message, ...bodies };
   }
@@ -2976,9 +3004,7 @@ export class SessionCore implements SessionApi {
         }
       }
       await this.#evidence.put(keys.events, events, 'application/x-ndjson');
-      if (message.evidence.chainKey !== undefined) {
-        await this.#evidence.put(keys.chain, chain, 'application/x-ndjson');
-      }
+      await this.#evidence.put(keys.chain, chain, 'application/x-ndjson');
       await this.#evidence.put(keys.mirror, JSON.stringify(message), 'application/json');
       await this.#mirror.send(message);
       delivered = true;

@@ -2,6 +2,7 @@
 // version. Two sections (MCQ weight 1, written weight 2), four items, item 4 never served. Synthetic data only.
 import type { SessionMirrorMessage } from '@trace/shared/contracts/candidate';
 import { newDb, table, type FakeDb } from './fake-db.test-helpers.js';
+import { authority, chainOf } from './authority.test-helpers.js';
 
 const id = (n: number): string =>
   `b7e1c4a9-2d6f-4f3b-9e85-${(0x3a17c0 + n).toString(16).padStart(12, '0')}`;
@@ -159,7 +160,9 @@ export const qualityWorld = (
       finalSha256: hex,
       eventsKey: `sessions/${org}/${IDS.session}/events.ndjson`,
       eventsSha256: hex,
+      ...chainOf(org, IDS.session),
     },
+    authority: authority(),
     replay: 'ok',
     signalCatalogVersion: 'd1-signals-v1',
     coverage: { activeMs: 1_800_000, coveredMs: 1_800_000 },

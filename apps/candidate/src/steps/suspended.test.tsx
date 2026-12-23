@@ -271,7 +271,7 @@ describe('the "on hold" screen', { timeout: 20_000 }, () => {
       const { container } = app;
       await onHold(container);
       expect(container.textContent?.includes(COPY.unsaved)).toBe(refused > 0);
-      expect(COPY.unsaved).toBe('Some of your latest changes could not be saved.');
+      expect(COPY.unsaved).toBe('Some of your latest changes may not have been saved.');
       await app.unmount();
     }
     app = undefined;

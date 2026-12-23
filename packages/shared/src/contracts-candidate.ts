@@ -1192,6 +1192,7 @@ export const ItemGetQuery = z.strictObject({
     .regex(/^[0-9]{1,15}$/)
     .transform(Number)
     .optional(),
+  retake: z.literal('1').optional(), // M3b W1-19: the candidate asks for the voice question's one retake
 });
 export type ItemGetQuery = z.infer<typeof ItemGetQuery>;
 
@@ -1282,7 +1283,7 @@ export const SessionMirrorMessageV1 = z.strictObject({
       position: z.number().int(),
       itemVersionId: z.uuid(),
       servedAt: z.iso.datetime(),
-      nonceSha256: Sha256Hex.optional(), // M3a A-11; optional for pre-M3a rows (OPEN-M3a-3)
+      nonceSha256: Sha256Hex.optional(), // M3a A-11; an item served before M3a has none
     }),
   ),
   evidence: z.strictObject({
@@ -1290,12 +1291,10 @@ export const SessionMirrorMessageV1 = z.strictObject({
     finalSha256: z.string(),
     eventsKey: z.string(),
     eventsSha256: z.string(),
-    // M3a A-10: chain.ndjson. Optional for one release, so a stored pre-M3a mirror.json still parses (OPEN-M3a-3).
-    chainKey: z.string().optional(),
-    chainSha256: Sha256Hex.optional(),
+    chainKey: z.string(), // M3a A-10: chain.ndjson
+    chainSha256: Sha256Hex,
   }),
-  // M3a §3.7; absent on a pre-M3a message, which reads as zero counters (optional for one release, OPEN-M3a-3).
-  authority: SessionAuthorityMirror.optional(),
+  authority: SessionAuthorityMirror, // M3a §3.7
   replay: z.enum(['ok', 'mismatch']),
   signalCatalogVersion: z.string(),
   coverage: z.strictObject({

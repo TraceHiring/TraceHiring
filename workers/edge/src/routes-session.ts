@@ -121,6 +121,18 @@ export const sessionAuth = async (c: EdgeContext, deps: RouteDeps): Promise<Sess
 const POSITION = /^[1-9][0-9]{0,2}$/;
 
 /**
+ * What the item route reads of its address: `afterSeq` (R5-45, v2 on) and `retake=1` (M3b W1-19), each at most once, another
+ * value is 400. Any other key is not read: ids of somebody else there change nothing (D1).
+ */
+const itemQuery = (all: Record<string, string[]>) => {
+  const once = (key: 'afterSeq' | 'retake') => {
+    const values = all[key];
+    return values === undefined ? {} : { [key]: values.length === 1 ? values[0] : values };
+  };
+  return ItemGetQuery.safeParse({ ...once('afterSeq'), ...once('retake') });
+};
+
+/**
  * The canonical R2 key of a session's start photo (§4.5): the key the session, the mirror, `media_objects` (its DB
  * guard) and the media link use. Only session start writes it, with bytes it verified. Ids come from api only.
  */
@@ -381,12 +393,12 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
       const { session, auth } = await sessionAuth(c, deps);
       const raw = c.req.param('pos') ?? '';
       if (!POSITION.test(raw)) return fail('bad_request');
-      // R5-45: `afterSeq` (digits only) is the only query key read; v1 sessions never need it.
-      const afterRaw = c.req.query('afterSeq');
-      const query = ItemGetQuery.safeParse(afterRaw === undefined ? {} : { afterSeq: afterRaw });
+      const query = itemQuery(c.req.queries());
       if (!query.success) return fail('bad_request');
-      const afterSeq = query.data.afterSeq;
-      const out = await otpCall(() => session.item(auth, Number(raw), afterSeq));
+      const { afterSeq, retake } = query.data;
+      const out = await otpCall(() =>
+        session.item(auth, Number(raw), afterSeq, retake !== undefined),
+      );
       if (!out.ok) return refuseSession(out);
       if ('v2' in out) return sendJson(c, ServedItemV3, out.v2);
       return sendJson(c, ServedItem, out.item);

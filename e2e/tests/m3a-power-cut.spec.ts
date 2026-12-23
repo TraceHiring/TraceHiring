@@ -54,7 +54,7 @@ const WRITTEN = 2;
 /** One edit that inserts many characters, so that plain text in a stored record would be found. */
 const PHRASE = ' and one phrase added in a single edit.';
 /** apps/candidate/src/copy.ts `unsaved`: some changes were lost. */
-const UNSAVED = 'Some of your latest changes could not be saved.';
+const UNSAVED = 'Some of your latest changes may not have been saved.';
 
 let run: M3aRun | undefined;
 test.beforeAll(async () => {

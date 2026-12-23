@@ -394,13 +394,11 @@ export const consentRecord = (
         if (inv.status !== 'otp_verified') return fail('step_required');
         const language = shown.language ?? 'en';
         const r = await render(lobby, language);
-        if (
-          shown.noticeVersionId !== r.noticeVersionId ||
-          shown.renderedSha256 !== r.renderedSha256 ||
-          language !== r.language
-        ) {
+        if (shown.noticeVersionId !== r.noticeVersionId || language !== r.language) {
           return fail('bad_request');
         }
+        // The employer's details changed since the candidate read it: the page reads the notice again.
+        if (shown.renderedSha256 !== r.renderedSha256) return fail('conflict');
         const ruleset = lobby.ruleset_version_id ?? fail('unavailable');
         try {
           await tx.query(SQL.insertConsent, [

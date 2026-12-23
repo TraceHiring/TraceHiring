@@ -98,7 +98,7 @@ const runWithdrawnUnsafe = async (
     withdrawnAt: message.withdrawnAt,
     mirrorSeq: message.mirrorSeq,
     receiptRef: message.receiptRef,
-    authority: authorityColumns(message.authority, message.authority),
+    authority: authorityColumns(message.authority),
     m3b: m3bColumns(message),
   };
   const stored = await readSession(tx, orgId, sessionId);

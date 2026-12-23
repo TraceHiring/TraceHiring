@@ -55,18 +55,18 @@ Tried on the scratch server; full pgTAP green there. Not reviewed yet: it goes t
 No violation of rules 1 to 9. Every ruling W1-1 to W1-18 is built with a test that names it, but for the open parts below (W1-8 is Wave 3's, W1-10 is M4's). `SVD` = `workers/edge/src/session-voice-desk.ts`, `SC` = `workers/edge/src/session-core.ts`.
 | Ref | Finding | Suggested fix | Outcome |
 | --- | --- | --- | --- |
-| RE-SPEC-1 | **Medium, proved.** Reading a question replaces a complete answer (SVD:257; B-17, §4.4, W1-13): a recording that was interrupted and then arrived in full is `complete`; after a reload `GET /v1/session/items/<pos>` serves attempt 2, which nobody asked for. No ruling says which attempt counts | Serve the retake only on an explicit request; else a Wave 3 note for D7 ("while `retakeOffered`, no GET before the candidate chooses"). Plus a ruling on which attempt counts for M5 | Open |
-| RE-SPEC-2 | **Medium, proved.** Taking the retake cuts the first answer (SVD:265, 339): pieces of attempt 1 that an acknowledged manifest names answer 409 once attempt 2 is served. B-17 and W1-17 keep them, §7.3 refuses them | Keep taking those pieces, or rule that they are lost; correct the losing text | Open |
-| RE-SPEC-3 | **Medium, reasoned.** The recruiter's part of W1-1 (F-M3b-13, "not ready") has no owner: `apps/recruiter/src/review/ResultsPage.tsx:25` says "Scoring..." until M5 for every voice test | Add to D5: an api state or flag "voice, not scored yet" | Open |
-| RE-SPEC-4 | Low, proved. `interrupted` ignores whether the outage overlapped the recording (SVD:156; B-17 d) | Also require the last contact before `startedAt + allowedMs` plus the slack | Open |
-| RE-SPEC-5 | Low, proved. W1-17 is not applied when the session suspends (SVD:162, SC:2826): a passed question still takes pieces in the tail window and gets the label `interrupted` | Close the passed attempt when the next question is served | Open |
-| RE-SPEC-6 | Low, reasoned. The D5 note in the Wave 2 pre-flight is wrong: a withdrawal in the lobby or during the test has no `reports` row, so a list built from report rows misses them (B-27) | Read `withdrawal_requests` by invitation; correct the note | Open |
-| RE-SPEC-7 | Low, proved. A policy edit while the candidate reads the notice answers 400 `bad_request`, one inside the transaction 409 `conflict` (`candidate-gateway/steps.ts` 402, 423) | `conflict` when id and language are right and only the hash differs | Open |
-| RE-SPEC-8 | Low, proved. A withdrawal that api refused for good still answers `withdrawn, pending: true` (`lobby-core.ts` 183) | An answer of its own, or a line in the M8 runbook next to the alert | Open |
-| RE-SPEC-9 | Low, reasoned. AT-M3b-38: nothing renders the notice again from `org_policy_versions` after an edit and compares the stored hash | A test | Open |
-| RE-SPEC-10 | Low, reasoned. AT-M3b-30: "voice pool ≥ 10×" is the database's rule for scheduled drives only | Correct the spec line, or a pgTAP case for voice | Open |
+| RE-SPEC-1 | **Medium, proved.** Reading a question replaces a complete answer (SVD:257; B-17, §4.4, W1-13): a recording that was interrupted and then arrived in full is `complete`; after a reload `GET /v1/session/items/<pos>` serves attempt 2, which nobody asked for. No ruling says which attempt counts | Serve the retake only on an explicit request; else a Wave 3 note for D7 ("while `retakeOffered`, no GET before the candidate chooses"). Plus a ruling on which attempt counts for M5 | Fixed in `c804fbcb` (W1-19) |
+| RE-SPEC-2 | **Medium, proved.** Taking the retake cuts the first answer (SVD:265, 339): pieces of attempt 1 that an acknowledged manifest names answer 409 once attempt 2 is served. B-17 and W1-17 keep them, §7.3 refuses them | Keep taking those pieces, or rule that they are lost; correct the losing text | Fixed in `65b614ee` (W1-20) |
+| RE-SPEC-3 | **Medium, reasoned.** The recruiter's part of W1-1 (F-M3b-13, "not ready") has no owner: `apps/recruiter/src/review/ResultsPage.tsx:25` says "Scoring..." until M5 for every voice test | Add to D5: an api state or flag "voice, not scored yet" | In the brief of D5 (point 4), rulings W2-2, W2-4 |
+| RE-SPEC-4 | Low, proved. `interrupted` ignores whether the outage overlapped the recording (SVD:156; B-17 d) | Also require the last contact before `startedAt + allowedMs` plus the slack | Fixed in `f84f7b45` |
+| RE-SPEC-5 | Low, proved. W1-17 is not applied when the session suspends (SVD:162, SC:2826): a passed question still takes pieces in the tail window and gets the label `interrupted` | Close the passed attempt when the next question is served | Fixed in `6a7e7257`, for a credited outage too |
+| RE-SPEC-6 | Low, reasoned. The D5 note in the Wave 2 pre-flight is wrong: a withdrawal in the lobby or during the test has no `reports` row, so a list built from report rows misses them (B-27) | Read `withdrawal_requests` by invitation; correct the note | Ruling W2-5: the invitation lists show it too; in the brief of D5 |
+| RE-SPEC-7 | Low, proved. A policy edit while the candidate reads the notice answers 400 `bad_request`, one inside the transaction 409 `conflict` (`candidate-gateway/steps.ts` 402, 423) | `conflict` when id and language are right and only the hash differs | Fixed in `279f48ab` |
+| RE-SPEC-8 | Low, proved. A withdrawal that api refused for good still answers `withdrawn, pending: true` (`lobby-core.ts` 183) | An answer of its own, or a line in the M8 runbook next to the alert | Ruling W1-22: owner M8, a runbook entry |
+| RE-SPEC-9 | Low, reasoned. AT-M3b-38: nothing renders the notice again from `org_policy_versions` after an edit and compares the stored hash | A test | Fixed in `279f48ab`: the text is made again from the kept version |
+| RE-SPEC-10 | Low, reasoned. AT-M3b-30: "voice pool ≥ 10×" is the database's rule for scheduled drives only | Correct the spec line, or a pgTAP case for voice | Spec line corrected in `eaab9e4d` |
 
-**Spec lines to correct** (`specs/m3b-candidate-experience.md`, line numbers of `94e1f6e4`):
+**Spec lines to correct, done in `eaab9e4d`** (`specs/m3b-candidate-experience.md`, line numbers of `94e1f6e4`):
 - 85 (B-10): "at invitation expiry" becomes "when the invitation reaches a terminal status (a link past its time keeps them)".
 - 92 (B-17): add that `no_audio` is also found after the manifest (W1-14) and that `interrupted` keeps label and retake when all audio arrives (W1-13).
 - 94 (B-19): "one open attempt per session" becomes "per page (W1-15)", also in 288 and 294, and in 587 "on the same page"; `(D + 60 s)` becomes "the earlier of section and test deadline + 60 s (W1-16)".
@@ -83,10 +83,10 @@ Not checked by this reviewer: any SQL or database test, E2E, the container durat
 No hole between tenants, tokens or candidates. Real edge messages went through the jobs' code in memory and were stored as meant; the four combinations of the accommodation flags left identical files, messages and logs. Exact sequences and line numbers are in the shared notes folder of the M3b chats (`m3b-wave1-security-rereview.md`), because this repository is public.
 | Ref | Finding | Outcome |
 | --- | --- | --- |
-| RE-SEC-1 | **Medium, proved.** An interrupted recording still loses its label and its retake when it had been marked `no_audio` before the outage (the rest of D1-SPEC-1; weak networks) | Open |
-| RE-SEC-2 | **Medium, narrow; half proved.** With section timers and two voice sections whose pools hold two versions of one question, a retake can make the last message of an honest session impossible to store, a withdrawal included. Fix at publishing or in the draw; the jobs' fake database needs the check too | Open |
-| RE-SEC-3 | Low, reasoned. A lobby withdrawal before any consent closes the invitation for good, for that candidate only; no screen offers it there (E21) | Open |
-| RE-SEC-4 | Low. Eight protections of the fix rounds have no edge test; the one after a failed last message matters most | Open |
+| RE-SEC-1 | **Medium, proved.** An interrupted recording still loses its label and its retake when it had been marked `no_audio` before the outage (the rest of D1-SPEC-1; weak networks) | Fixed in `5b61e689` |
+| RE-SEC-2 | **Medium, narrow; half proved.** With section timers and two voice sections whose pools hold two versions of one question, a retake can make the last message of an honest session impossible to store, a withdrawal included. Fix at publishing or in the draw; the jobs' fake database needs the check too | Fixed in the draw, `47313290`, `398b432b` (W1-21); the fake database checks it |
+| RE-SEC-3 | Low, reasoned. A lobby withdrawal before any consent closes the invitation for good, for that candidate only; no screen offers it there (E21) | **Accepted.** A take-back was built (`4387a4ca`) and removed again: it could lose a withdrawal made after a consent (FIX-SEC-1). Only a faulty or changed page sends one there, for its own candidate. D6 offers none before the consent; M8 runbook, W1-22 |
+| RE-SEC-4 | Low. Eight protections of the fix rounds have no edge test; the one after a failed last message matters most | Tests in `b24f514d`, each proved by removing its protection; the re-check of the jobs keeps its db-test |
 
 Earlier findings confirmed as fixed, by a failing test or by reading: all it re-checked, but D1-SPEC-1 only in part (RE-SEC-1). Not checked: any SQL or database test, the `*.real.test.ts` files, mutations of the api's fix round, bank, import, pool and template code.
 
@@ -158,3 +158,15 @@ Remaining risk, named by the writer of D1 (accepted): a recording whose R2 write
 
 ## Lead changes that land with D2 (not reviewed yet)
 Notice pin on version 2 and the BPO Voice template v2 (`20261222150000`), the legal-name rules, `create_org` with a grievance contact in the operator script and the local seeds, the key-rotation wait of 18,060 s.
+
+## Confirming re-reviews of the fix round (`59d3ad47`): both PASS WITH FINDINGS
+Merged in `70184001`. Fifteen protections were removed one at a time by the security reviewer, 14 were caught; the spec reviewer undid every code fix and each made a test fail. No test was weakened.
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| FIX-SEC-1 | **Medium, narrow, proved.** The new take-back can lose a withdrawal made after a consent, in one order of events | The take-back is removed (RE-SEC-3) |
+| FIX-SEC-2 | Low, proved. The same code can record a withdrawal without the mark in the session object | Gone with it |
+| FIX-SEC-3 | Low. A dispatch without the browser tests still adds a skipped `e2e-local` to a pull request's commit | Fixed: the job runs on every dispatch |
+| FIX-SEC-4 | Low, a missing test in the take-back | Gone with it |
+| FIX-SPEC-1 | **Medium.** Three kinds of withdrawal would show nowhere to the recruiter (rest of RE-SPEC-6) | Ruling W2-5, in D5 before its review |
+| FIX-SPEC-2 to 4 | Low. Spec sentences that contradicted W1-17, W1-21, AT-M3b-20 and OPEN-M3a-3 | Corrected |
+| FIX-SPEC-5, 6 | Low. Notes and the remainder of the take-back | Gone with it |
