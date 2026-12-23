@@ -17,6 +17,7 @@ const KEYS = [
   'E2E_TRACE',
   'E2E_M3A_CHAOS',
   'E2E_M3A_CHAOS_TRY',
+  'E2E_PHONE',
   'PLAYWRIGHT_NO_COPY_PROMPT',
 ];
 const CHAOS_SPECS = ['m3a-chaos-network.spec.ts', 'm3a-chaos-postgres.spec.ts'];
@@ -166,6 +167,20 @@ describe('e2e/playwright.config.ts', () => {
     expect(path.resolve(REPO, 'e2e', tried[1].outputFile)).toBe(
       path.resolve(REPO, CHAOS_TRY_REPORT),
     );
+  });
+
+  // M3b DC-M3b-3: the run a person follows on a phone lies outside `tests`, so no other run ever picks it up.
+  it('phone: one project with a folder of its own, no browser video and no trace', async () => {
+    process.env['E2E_LOCAL'] = '1';
+    process.env['E2E_PHONE'] = '1';
+    const config = await load();
+    expect(config.testDir).toBe('./tests');
+    expect(config.projects.map((p) => [p.name, p.testDir])).toEqual([['phone', './phone']]);
+    expect(config.projects[0].use).toMatchObject({ trace: 'off', video: 'off' });
+    expect(config.workers).toBe(1);
+    delete process.env['E2E_LOCAL'];
+    vi.resetModules();
+    await expect(load()).rejects.toThrow('E2E_PHONE=1 needs E2E_LOCAL=1');
   });
 
   it('every other run writes no JSON report', async () => {
