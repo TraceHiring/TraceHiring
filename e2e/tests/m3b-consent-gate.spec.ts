@@ -25,7 +25,7 @@ import {
 } from '../support/m3b-voice.js';
 
 test.skip(process.env['E2E_LOCAL'] !== '1', 'set E2E_LOCAL=1 (scripts/e2e-local.mjs) to run');
-test.describe.configure({ mode: 'serial' });
+test.describe.configure({ mode: 'default' });
 
 const RUN = randomBytes(4).toString('hex');
 const SHAPE: SpokenShape = {
