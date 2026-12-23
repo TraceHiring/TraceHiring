@@ -9,3 +9,17 @@ export const NOT_SCORED_TEXT =
 
 export const withdrawnText = (at: string): string =>
   `Withdrawn by the candidate, ${formatTime(at)}`;
+
+/**
+ * The status cell of an invitation list (ruling W2-5): the withdrawal and its time whenever there is one, after the
+ * status where that says something else. A status of `withdrawn` says the same, so it is not said twice.
+ */
+export const invitationStatusText = (
+  label: string,
+  status: string,
+  withdrawnAt: string | null,
+): string => {
+  if (withdrawnAt === null) return label;
+  const withdrawn = withdrawnText(withdrawnAt);
+  return status === 'withdrawn' ? withdrawn : `${label} · ${withdrawn}`;
+};

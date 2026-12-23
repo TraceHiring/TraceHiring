@@ -15,7 +15,8 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiClient } from '../api/client';
 import { InvitationsView } from '../authoring/InvitePage';
-import { INVITATION_STATUS_LABEL } from '../drives/texts';
+import { InvitationsPanel } from '../drives/InvitationsPanel';
+import { drive, invitation } from '../drives/testing/fixtures.test-helpers';
 import { QualityCardView } from '../reports/Cards';
 import { ReportPage } from '../reports/ReportPage';
 import { ReportController } from '../reports/report-controller';
@@ -59,6 +60,7 @@ const rows: Row[] = [
   row(6, { state: 'ready', score: 61, belowCutoff: false }),
 ];
 
+const noop = () => undefined;
 const host = (html: string) => {
   const el = document.createElement('div');
   el.innerHTML = html;
@@ -223,27 +225,85 @@ describe('the report', () => {
   });
 });
 
-describe('a withdrawal in the lobby or during the test has no report row', () => {
-  it('shows in the invitation list of a test', () => {
+// Ruling W2-5: the invitation lists say it whenever `withdrawnAt` is set, also where the status says something else
+// (a held test, an invitation that had expired or was revoked). Neutral, and no action depends on it.
+describe('a withdrawal on the invitation lists', () => {
+  const CASES = [
+    ['withdrawn', AT, WITHDRAWN],
+    ['started', AT, `Started · ${WITHDRAWN}`],
+    ['expired', AT, `Expired · ${WITHDRAWN}`],
+    ['revoked', AT, `Revoked · ${WITHDRAWN}`],
+    ['sent', null, 'Invite sent'],
+  ] as const;
+
+  it('on the list of a test, beside a status that says something else', () => {
     const html = renderToString(
       <InvitationsView
         data={{
-          invitations: [
-            {
-              id: ID(60),
-              label: 'Candidate 1',
-              status: 'withdrawn',
-              createdAt: AT,
-              expiresAt: AT,
-            },
-          ],
+          invitations: CASES.map(([status, withdrawnAt], i) => ({
+            id: ID(60 + i),
+            label: `Candidate ${String(i + 1)}`,
+            status,
+            createdAt: AT,
+            expiresAt: AT,
+            withdrawnAt,
+          })),
         }}
       />,
     );
-    expect(host(html).querySelector('tbody')?.textContent).toContain('Withdrawn by the candidate');
+    // This list shows the other statuses as the api names them.
+    expect(
+      [...host(html).querySelectorAll('tbody tr')].map((tr) => tr.children[1]?.textContent),
+    ).toEqual([
+      WITHDRAWN,
+      `started · ${WITHDRAWN}`,
+      `expired · ${WITHDRAWN}`,
+      `revoked · ${WITHDRAWN}`,
+      'sent',
+    ]);
+    expect(host(html).textContent).not.toMatch(/reject|decline/i);
   });
 
-  it('shows in the invitation list of a drive', () => {
-    expect(INVITATION_STATUS_LABEL.withdrawn).toBe('Withdrawn by the candidate');
+  const panel = (withdrawnAt: string | null) =>
+    host(
+      renderToString(
+        <InvitationsPanel
+          drive={drive(1, { status: 'scheduled' })}
+          state={{
+            kind: 'ready',
+            rows: CASES.map(([status, at], i) =>
+              invitation(i + 1, { status, withdrawnAt: at === null ? null : withdrawnAt }),
+            ),
+          }}
+          hasPrevious={false}
+          hasNext={false}
+          onPrevious={noop}
+          onNext={noop}
+          ask={null}
+          targets={null}
+          choice=""
+          busy={false}
+          error={null}
+          notice={null}
+          onAsk={noop}
+          onKeep={noop}
+          onChoice={noop}
+          onMove={noop}
+          onResend={noop}
+          onRevoke={noop}
+        />,
+      ),
+    );
+
+  it('on the list of a drive', () => {
+    expect(
+      [...panel(AT).querySelectorAll('tbody tr')].map((tr) => tr.children[5]?.textContent),
+    ).toEqual(CASES.map(([, , shown]) => shown));
+  });
+
+  it('is never a reason for an action: each row offers what its status offers', () => {
+    const actions = (el: HTMLElement) =>
+      [...el.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'));
+    expect(actions(panel(AT))).toEqual(actions(panel(null)));
   });
 });

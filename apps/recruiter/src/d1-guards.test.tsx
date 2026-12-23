@@ -295,6 +295,7 @@ async function screens(): Promise<Record<string, string>> {
               status: 'sent',
               createdAt: '2026-10-19T10:00:00.000Z',
               expiresAt: '2026-10-26T10:00:00.000Z',
+              withdrawnAt: null,
             },
             {
               id: ID(61),
@@ -302,6 +303,7 @@ async function screens(): Promise<Record<string, string>> {
               status: 'blocked_age',
               createdAt: '2026-10-19T10:05:00.000Z',
               expiresAt: '2026-10-26T10:05:00.000Z',
+              withdrawnAt: null,
             },
           ],
         }}

@@ -14,6 +14,7 @@ import { createInvitation, listInvitations } from '../api/endpoints';
 import { useApi } from '../api/runtime';
 import { formatTime } from '../common/format';
 import { errorText } from '../common/messages';
+import { invitationStatusText } from '../common/result-states';
 import { useResource } from '../common/useResource';
 import ui from '../common/Ui.module.css';
 
@@ -159,7 +160,13 @@ export function InvitationsView({ data }: { data: InvitationListResponse }) {
         {data.invitations.map((inv) => (
           <tr key={inv.id}>
             <th scope="row">{inv.label}</th>
-            <td>{STATUS_TEXT[inv.status] ?? inv.status}</td>
+            <td>
+              {invitationStatusText(
+                STATUS_TEXT[inv.status] ?? inv.status,
+                inv.status,
+                inv.withdrawnAt,
+              )}
+            </td>
             <td>{formatTime(inv.createdAt)}</td>
           </tr>
         ))}
