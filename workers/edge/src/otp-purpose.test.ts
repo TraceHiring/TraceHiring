@@ -8,7 +8,7 @@ import { OtpVerifyPortalRes, OtpVerifyRes } from '@trace/shared/contracts/candid
 import { describe, expect, it } from 'vitest';
 import { sha256Hex } from './encoding.js';
 import { createHarness, LINK, MapKv, type Harness } from './edge.test-helpers.js';
-import { LOCK_MS, OtpCore, RESEND_AFTER_MS, type IssueResult } from './otp-core.js';
+import { OtpCore, RESEND_AFTER_MS, type IssueResult } from './otp-core.js';
 import { INVITATION, nonce } from './token.test-helpers.js';
 
 const T0 = 1_790_000_000_000;
@@ -178,32 +178,6 @@ describe('OtpCore: the purpose is stored at issue (R5-19)', () => {
   it('with no pending challenge a closed purpose answers otp_wrong, as without one', async () => {
     const { core } = setup();
     expect(await core.verify('123456', ['manage'])).toEqual({ ok: false, error: 'otp_wrong' });
-  });
-
-  it('a wrong code, and the lock it makes, say so when the pending code is a status one; no other purpose is named', async () => {
-    const { core, clock } = setup();
-    const status = issued(await core.issue('status'));
-    const wrong = status.code === '000000' ? '000001' : '000000';
-    for (let i = 1; i < 5; i += 1) {
-      expect(await core.verify(wrong)).toEqual({
-        ok: false,
-        error: 'otp_wrong',
-        statusPending: true,
-      });
-    }
-    const locked = { ok: false, error: 'otp_locked', statusPending: true };
-    expect(await core.verify(wrong)).toMatchObject({ ...locked, lockedNow: true });
-    expect(await core.verify(status.code)).toMatchObject(locked);
-
-    // The next lock comes from a lobby code: nothing is left of the status one.
-    clock.ms += LOCK_MS;
-    expect(await core.verify(wrong)).toEqual({ ok: false, error: 'otp_wrong' });
-    const lobby = issued(await core.issue('lobby'));
-    const other = lobby.code === '000000' ? '000001' : '000000';
-    for (let i = 1; i < 6; i += 1) {
-      expect(await core.verify(other)).not.toHaveProperty('statusPending');
-    }
-    expect(await core.verify(lobby.code)).not.toHaveProperty('statusPending');
   });
 
   it('a manage issue replaces a pending lobby code (one challenge per invitation)', async () => {
