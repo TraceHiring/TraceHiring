@@ -126,7 +126,7 @@ No M3a build has been deployed to staging by this milestone's work (`HANDOFF.md`
 | F-M3a-5: accepted risk "silence earns time" (FYI) | Founder |
 | F-M3a-6: daily roots and retention tags (default M7) | Founder |
 | F-M3a-7: wording of the rules line on the timer and lost connections (W2-14) | Founder |
-| Remove the legacy final-mirror allowance without `authority` (OPEN-M3a-3) | Lead, first commit after M3a CLOSE |
+| Remove the legacy final-mirror allowance without `authority` (OPEN-M3a-3) | Done on `m3b/integration`, `8e40530d` |
 | ABH-30 has no "Done when" line in the repo; default is the exit gate (OPEN-M3a-1) | Founder |
 
 F-M3a-1 to 6 are rows in `docs/progress/FOUNDER-QUEUE.md`; F-M3a-7 is recorded in spec §1.8 (W2-14) and `HANDOFF.md` on `m1/integration`.
