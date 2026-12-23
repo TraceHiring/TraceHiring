@@ -372,7 +372,9 @@ const aSlowLine = async (context: BrowserContext): Promise<void> => {
 
 /** A browser that lets no page use the camera or the microphone, and a request for more time than the employer gives. */
 const nothingAllowed = async (): Promise<void> => {
-  const browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream'] });
+  const browser = await chromium.launch({
+    args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream=deny'],
+  });
   try {
     await onOwnDevice(browser, 'nothing-allowed', async (context) => {
       const page = await context.newPage();

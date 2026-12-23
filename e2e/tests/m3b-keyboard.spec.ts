@@ -68,13 +68,14 @@ const keyboardOn = (page: Page) => {
   const note = (stop: Stop) => {
     for (const problem of stop.problems) found.push(`${where}: ${stop.what}: ${problem}`);
   };
-  /** The key does its work, and the focus is on something afterwards. */
+  /** The key does its work, and the focus is on something soon after: a button waits for its answer without the focus. */
   const press = async (key: string): Promise<void> => {
     const { what } = await stopNow(page);
     await page.keyboard.press(key);
-    // The page changes at once or after an answer; the callers wait for what comes. Here only for the next frame.
-    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done(null))));
-    if ((await stopNow(page)).nowhere) found.push(`${where}: ${key} on ${what}: the focus is gone`);
+    const somewhere = expect.poll(async () => (await stopNow(page)).nowhere, { timeout: 5_000 });
+    await somewhere
+      .toBe(false)
+      .catch(() => found.push(`${where}: ${key} on ${what}: the focus is gone`));
   };
   const go = async (to: Locator, key: 'Tab' | 'Shift+Tab'): Promise<void> => {
     await expect(to).toBeVisible();
@@ -277,7 +278,7 @@ test('the whole way needs only a keyboard, and the focus is never lost, hidden o
       await page.keyboard.press(key);
       expect(await inside(), key).toBe(true);
     }
-    await keys.to(hi.field('understood'));
+    await keys.backTo(hi.field('understood'));
     await keys.press('Space');
     const stops = new Set<string>();
     for (let n = 0; n < 6; n += 1) {
