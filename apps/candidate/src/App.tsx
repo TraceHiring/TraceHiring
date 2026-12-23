@@ -576,7 +576,8 @@ function Flow({
         dispatch({ type: 'declared', ...res.value });
         const waits = extraTime?.status === 'pending';
         if (waits && starts) leaveFullscreen(); // the maximum was lowered meanwhile: this press started nothing
-        return flags.cameraOff && !waits ? startTest(NO_PHOTO) : null;
+        // The timer starts by a press that said so. After "Ask the employer" a yes may be there at once: the rules tell it.
+        return flags.cameraOff && !waits && starts ? startTest(NO_PHOTO) : null;
       }
       // Another page declared something else: only a new login knows what holds.
       if (res.code !== 'conflict') return refuse(res);

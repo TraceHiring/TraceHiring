@@ -863,11 +863,14 @@ describe(
       await acceptRules(container);
     };
     const acceptRules = async (container: HTMLElement) => {
+      await readRules(container);
+      await click(await waitForButton(container, commonCopy['common.continue'].en));
+    };
+    const readRules = async (container: HTMLElement) => {
       await waitFor(() => h1Text(container) === lobbyCopy['rules.title'].en, 'rules');
       await click(
         container.querySelector<HTMLInputElement>('input[type="checkbox"]') as HTMLInputElement,
       );
-      await click(await waitForButton(container, commonCopy['common.continue'].en));
     };
     const READY = lobbyCopy['start.title'].en;
     const startOf = (edge: ReturnType<typeof edgeRoutes>) =>
@@ -1107,8 +1110,19 @@ describe(
       const { container } = app;
       await toConsent(container);
       await click(await waitForButton(container, lobbyCopy['consent.agree'].en));
-      await toPhoto(container);
+      await waitFor(() => h1Text(container) === deviceCheckCopy['device.title'].en, 'device check');
+      await click(await waitForButton(container, commonCopy['common.continue'].en));
+      await readRules(container);
+      // The choice itself: only a press that says "Start test" starts one (RE6-3).
+      const label = [...container.querySelectorAll('label')].find(
+        (l) => l.textContent === lobbyCopy['need.no_camera'].en,
+      );
+      await click(label?.control as HTMLElement);
+      await click(await waitForButton(container, lobbyCopy['start.button'].en));
       await waitFor(() => h1Text(container) === 'Synthetic aptitude test', 'test screen');
+      expect(edge.calls.find((c) => c.path === '/v1/lobby/accommodations')?.body).toMatchObject({
+        kinds: ['no_camera'],
+      });
       expect(startOf(edge)).toMatchObject({ photo: { skippedReason: 'declined' } });
       expect(edge.calls.some((c) => c.method === 'PUT')).toBe(false);
       expect(camera.getUserMedia).not.toHaveBeenCalled();

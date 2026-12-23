@@ -17,6 +17,7 @@ import {
   h1Text,
   mockFetch,
   mount,
+  settle,
   typeInto,
   waitFor,
   waitForButton,
@@ -574,6 +575,37 @@ describe('without a camera, through the real app (E12, W3-SPEC-8)', () => {
     expect(left).toHaveBeenCalledTimes(1);
     Reflect.deleteProperty(document, 'exitFullscreen');
   });
+
+  // RE6-3: the employer raised the maximum meanwhile, or said yes while the first answer was lost.
+  it.each(['auto_approved', 'approved'] as const)(
+    '"Ask the employer" never starts the test, though the answer (%s) is there at once',
+    async (status) => {
+      const c = await toRules(() =>
+        json(200, {
+          extraTime: { ...WAITING, requestedPct: 50, status, grantedPct: 50 },
+          flags: CAMERA_OFF,
+          extraTimeAutoMaxPct: 25,
+        }),
+      );
+      await pick(c, said('need.no_camera'));
+      await pick(c, more(50));
+      const ask = buttonByText(c, 'Ask the employer') as HTMLElement;
+      ask.focus();
+      await click(ask);
+      await waitFor(() => c.querySelector('fieldset') === null, 'the rules without a declaration');
+      await settle(20);
+      expect(net.paths()).not.toContain('POST /v1/session/start');
+      expect(asked).not.toHaveBeenCalled();
+      expect(h1Text(c)).toBe(said('rules.title'));
+      expect(c.textContent).toContain('Your test has 50 % extra time.');
+      // The button that was pressed is gone, and the screen says something new: the focus starts at its top.
+      expect(document.activeElement).toBe(c.querySelector('h1'));
+      expect(buttons(c.querySelector('main') as Element)).toEqual([said('start.button')]);
+      await press(c, said('start.button'));
+      expect(asked).toHaveBeenCalledTimes(1);
+      await waitFor(() => net.paths().includes('POST /v1/session/start'), 'the start');
+    },
+  );
 
   // AT-M3b-14, from the tick itself: no screen of the way asks for the camera, and the photo counts as declined (W0-19).
   it('the tick alone leads past the photo to the start, and no camera is asked for', async () => {
