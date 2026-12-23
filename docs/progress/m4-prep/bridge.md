@@ -260,7 +260,7 @@ Server `m3b_api` (Postgres 17.11.0.004, the image of the local stack), through `
 | Whole set, first try | 5 files failed: 1 as in the baseline, 4 showed mistakes of the draft or of section 10, now corrected |
 | Whole set with the corrected migrations, the four new files and the changes of section 10 | **89 files, 6,614 assertions pass, 1 fails: the one of the baseline** |
 
-- **The one failure is not ours:** MT-14 in `catalog_meta`. On this server the login `postgres` is a member of the worker roles; roles outlive a reset. It failed before anything was changed.
+- **The one failure is not ours:** MT-14 in `catalog_meta`. On this server the login `postgres` is a member of the worker roles; roles outlive a reset. It failed before anything was changed. **Condition (supervisor): the bridge counts as proven only when MT-14 is green too, on a clean database and in Linux CI.**
 - **Found by the run:** (1) `revoke … truncate … from postgres` on `session_facts` made `truncate consents cascade` end in a permission error (`rls_d1_consents:702, 706`): the owner keeps TRUNCATE and the trigger refuses it. (2) The right to read `attempt` and `retake_of` broke a rule 1 assertion of M3b: out of the bridge. (3) The assertions named above for `rls_m3a_sessions`, `rls_m3b_items_voice` and `rls_m3b_sessions`.
 - **Proved:** `insert … on conflict do nothing` without a target works for a role without SELECT under RLS; with a named target or `returning` it is refused.
 - **Not run:** `db-test/**`, the concurrency races, `pnpm db:types`, the Workers and api tests.
