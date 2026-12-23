@@ -343,13 +343,13 @@ export const lobbyCopy = defineCopy({
     review: 'pending',
   },
   'extra.automatic': {
-    en: '{pct} % is added without asking. For more, you can ask the employer.',
-    hi: '{pct} % समय बिना पूछे जोड़ दिया जाता है। उससे ज़्यादा के लिए आप नियोक्ता से पूछ सकते हैं।',
+    en: 'The employer gives up to {pct} % without being asked, and has to agree to more.',
+    hi: 'नियोक्ता बिना पूछे {pct} % तक अतिरिक्त समय देता है। उससे ज़्यादा के लिए नियोक्ता की सहमति ज़रूरी है।',
     review: 'pending',
   },
   'extra.automaticNone': {
-    en: 'For extra time, you can ask the employer.',
-    hi: 'अतिरिक्त समय के लिए आप नियोक्ता से पूछ सकते हैं।',
+    en: 'The employer has to agree to extra time.',
+    hi: 'अतिरिक्त समय के लिए नियोक्ता की सहमति ज़रूरी है।',
     review: 'pending',
   },
   'extra.no': {
