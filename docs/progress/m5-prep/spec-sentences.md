@@ -29,6 +29,7 @@ For the M5 BUILD lead: **apply this list to the spec in your first commit** (`do
 | 22 | §11.2 | M4 owns the candidate app, the edge, the mirror and sweep, the integrity side and `authoring/`. | Same; the typing choice in the section editor and the marks in the results list and the review queue are work of M4's stream S6, on M5's contracts. | A5-12, A5-37 |
 | 26 | §4.8 | Drives of 5,000 and more: 2 hours, capacity booked 48 h ahead (operational note; no code). | Drives of 5,000 and more: 2 hours, capacity booked 48 h ahead. Drives above 5,000: quota and daily budget are raised by `drive-day.md` (DG-M5-09); the daily budget already from about 2,200 people with 6 machine-graded questions. | A5-41 |
 | 27 | §8 E8 | Median; spread stored; > 20 points → listed for calibration review | Median; the spread is worked out from the stored passes; above 20 points → listed by the operator command of A5-40 | A5-40 |
+| 34 | §1.4 M5-16 | They follow the audio's retention. | Transcript files and rows go with the audio (M7's class `voice`); sweeps and jobs leave out a session whose `voice` class is erased, and a missing recording there is no vendor failure. The deletion of the vendor's copies goes on. | A5-45 |
 
 ## 2. Add
 | # | Where | Text | Ruling |
@@ -41,3 +42,4 @@ For the M5 BUILD lead: **apply this list to the spec in your first commit** (`do
 | 30 | §4.8 and §2, operator | Answers with a spread above 20 points are listed by an operator command (DG-M5-20): `scripts/ops/grade-spread.mjs`. | A5-40 |
 | 31 | §5.2 `test_versions` and §5.1 M5-b | Which scoring version a published test takes is decided in one function, `private.current_scoring_version()`, and nowhere else. M8 lets it read a release switch. | A5-43 |
 | 32 | §4.3, new row, and §5.1 sweep | A stage that meets a scoring version it does not know leaves the message in the queue and reports; it never guesses a score. The sweep lists only the versions the caller names. | A5-44 |
+| 33 | §1.4 M5-22 | Version 3 or higher covers every purpose that M5 and M6 name; the purpose `client_pack` [M7] needs version 4. | A5-36 |
