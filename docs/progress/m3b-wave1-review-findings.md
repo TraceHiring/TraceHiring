@@ -47,36 +47,38 @@ Five db-test runs of stream D3 went to `supabase_db_trace` because the address d
 ## D2 api, security review of `cc8ca9b3`: PASS WITH FINDINGS (2 Medium, 5 Low)
 | Ref | Finding | Outcome |
 | --- | --- | --- |
-| D2-SEC-1 | After a withdrawal at the end or on hold, api still mails a lobby code, mints a lobby token and grants a session: it looks only at the invitation's status, which stays `started` or `submitted` | Open, fix round |
+| D2-SEC-1 | After a withdrawal at the end or on hold, api still mails a lobby code, mints a lobby token and grants a session: it looks only at the invitation's status, which stays `started` or `submitted` | Fixed on `m3b/d2-api`, merged in `ae5c1309` |
 | D2-SEC-2 | An org's legal name could be invisible, or drawn over the lines around it, so the notice hid who is responsible | Fixed by the lead: `notice-field.ts` and the CHECK in `m3b_candidate`, with tests on both sides |
-| D2-SEC-3 | A replayed declaration answers the flags of the replay, not the stored ones | Open, fix round: api answers no flags for a replay it cannot confirm; the edge answers from its record |
-| D2-SEC-4 | A re-login to a running test needs the gateway's database login too | Open, fix round (= D2-DB-5) |
-| D2-SEC-5 | A consent given twice with two texts answers ok both times | Open, fix round: another hash answers `conflict` |
-| D2-SEC-6 | A start and a new extra-time request can cross | Open, fix round (= D2-DB-1) |
-| D2-SEC-7 | Five tests that pass without their protection (T1 to T5) | Open, fix round |
+| D2-SEC-3 | A replayed declaration answers the flags of the replay, not the stored ones | Fixed on `m3b/d2-api`, merged in `ae5c1309`: `flags` is null for a replay, and the edge answers from its record |
+| D2-SEC-4 | A re-login to a running test needs the gateway's database login too | Fixed on `m3b/d2-api`, merged in `ae5c1309` (= D2-DB-5) |
+| D2-SEC-5 | A consent given twice with two texts answers ok both times | Fixed on `m3b/d2-api`, merged in `ae5c1309`: another hash answers `conflict` |
+| D2-SEC-6 | A start and a new extra-time request can cross | Fixed on `m3b/d2-api`, merged in `ae5c1309` (= D2-DB-1) |
+| D2-SEC-7 | Five tests that pass without their protection (T1 to T5) | Fixed on `m3b/d2-api`, merged in `ae5c1309` |
 
 ## D2 api, database review of `cc8ca9b3` and of `m3b_late_withdrawal`: PASS WITH FINDINGS (1 Medium, 5 Low)
 | Ref | Finding | Outcome |
 | --- | --- | --- |
-| D2-DB-1 | `sessionGrant` takes no lock and ignores a grant that moved no row: a start can slip past a new extra-time request, a revoke or a withdrawal | Open, fix round: lock the invitation `for no key update` first |
+| D2-DB-1 | `sessionGrant` takes no lock and ignores a grant that moved no row: a start can slip past a new extra-time request, a revoke or a withdrawal | Fixed on `m3b/d2-api`, merged in `ae5c1309`: lock the invitation `for no key update` first |
 | D2-DB-2 | A message stopped by `m3b_late_withdrawal` was claimed again for two hours before it failed | Fixed by the lead: the sender is told `withdrawn` and closes it at once |
 | D2-DB-3 | The portal offers the extra move after it was used | Lead: the column grant; open, fix round: read it |
-| D2-DB-4 | A declaration also needs the blind-index key, which it never uses | Open, fix round |
-| D2-DB-5 | A resume depends on the gateway login | Open, fix round |
-| D2-DB-6 | Three new `trace_api` statements have no pgTAP case | Open, fix round |
+| D2-DB-4 | A declaration also needs the blind-index key, which it never uses | Fixed on `m3b/d2-api`, merged in `ae5c1309` |
+| D2-DB-5 | A resume depends on the gateway login | Fixed on `m3b/d2-api`, merged in `ae5c1309` |
+| D2-DB-6 | Three new `trace_api` statements have no pgTAP case | Fixed on `m3b/d2-api`, merged in `ae5c1309` |
 | `sessions_guard`, deferred check | Read and tried: no finding | Reviewed |
 
 ## D2 api, spec review of `cc8ca9b3`: PASS WITH FINDINGS (3 Medium, 6 Low)
 | Ref | Finding | Outcome |
 | --- | --- | --- |
-| D2-SPEC-1 | As D2-DB-3 | Open, fix round |
-| D2-SPEC-2 | The status page's inventory of a suspended session is untested; its comparison with R2 and `voice-parts/` has no owner | Open, fix round; the comparison: lead, BUILD 5 (E2E, AT-M3b-20) |
-| D2-SPEC-3 | Nothing tests that two gateway calls are wired in production | Open, fix round |
-| D2-SPEC-4 | `language`, `lobby`, `grantedPct`, `extraTimeSeconds` are still optional, so a missing value would silently take extra time away | Open, lead, at the merge of D1 |
-| D2-SPEC-5 to 8 | Workspace filter, voice republish, a denial's stored amount, four small clauses | Open, fix round |
+| D2-SPEC-1 | As D2-DB-3 | Fixed on `m3b/d2-api`, merged in `ae5c1309` |
+| D2-SPEC-2 | The status page's inventory of a suspended session is untested; its comparison with R2 and `voice-parts/` has no owner | Fixed on `m3b/d2-api`, merged in `ae5c1309`; the comparison: lead, BUILD 5 (E2E, AT-M3b-20) |
+| D2-SPEC-3 | Nothing tests that two gateway calls are wired in production | Fixed on `m3b/d2-api`, merged in `ae5c1309` |
+| D2-SPEC-4 | `language`, `lobby`, `grantedPct`, `extraTimeSeconds` are still optional, so a missing value would silently take extra time away | Open, lead, at the merge of D1. `lobby` stays optional: api leaves it out when a started session is resumed without its second login |
+| D2-SPEC-5 to 8 | Workspace filter, voice republish, a denial's stored amount, four small clauses | Fixed on `m3b/d2-api`, merged in `ae5c1309` |
 | D2-SPEC-9 | Two edits outside the brief's files | Confirmed by the lead: both are the lead's own commit `cc8ca9b3` |
 | Opinion | A pending request stops a first start only, never a resume; §7.2 says "refuse" | Accepted, spec §7.2 corrected |
 | Opinion 3 | In a mixed test nothing marks the Hindi questions, so a screen reader reads them as English | Recorded, owner M5 (per-item language in the package) |
+
+Two objections of the writer, accepted: a grant that moved no row is refused only when the stored expiry falls short (else a short test in an open window could not start); `lobby` stays optional. The fix round itself has no review yet: it goes to the fresh re-review of the merged result.
 
 ## D1 edge, spec review of `54af0ac8`: PASS WITH FINDINGS (1 High, 1 Medium, 3 Low, 5 test gaps)
 | Ref | Finding | Outcome |
