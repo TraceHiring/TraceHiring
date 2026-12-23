@@ -164,7 +164,11 @@ const lookUp: typeof resolveAndPeek = async (c, deps, token, onFirstInvalid) => 
   const lookup = await resolveAndPeek(c, deps, token, onFirstInvalid);
   const { state, invitationId } = lookup.found;
   if (state === 'revoked' || state === 'blocked_age') {
-    await otpCall(() => otpFor(c, invitationId).clearFlags());
+    try {
+      await otpFor(c, invitationId).clearFlags();
+    } catch {
+      // A best effort: the link's own answer matters more, and the next call on this link tries again.
+    }
   }
   return lookup;
 };

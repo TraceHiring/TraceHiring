@@ -5,7 +5,15 @@
 import { OtpVerifyRes } from '@trace/shared/contracts/candidate';
 import { describe, expect, it } from 'vitest';
 import { sha256HexBytes } from './encoding.js';
-import { createHarness, LINK, NOTICE_ID, testJpeg, type Harness } from './edge.test-helpers.js';
+import {
+  createHarness,
+  LINK,
+  MapKv,
+  NOTICE_ID,
+  testJpeg,
+  type Harness,
+} from './edge.test-helpers.js';
+import { LobbyCore } from './lobby-core.js';
 import type { LobbyRecord } from './lobby-record.js';
 import { INVITATION, ORG } from './token.test-helpers.js';
 
@@ -101,6 +109,79 @@ describe('the flags over the life of a link (D1-SEC-6)', () => {
       }
     },
   );
+});
+
+describe('clearing the flags on a link that is over', () => {
+  const over = async (state: string) => {
+    const link = { state: 'sent' };
+    const h = await createHarness({
+      inviteResolve: async () => ({
+        invitationId: INVITATION,
+        orgId: ORG,
+        candidateId: INVITATION,
+        state: link.state,
+      }),
+    });
+    await h.login();
+    link.state = state;
+    h.clock.ms += 30_000;
+    return h;
+  };
+
+  it.each(['revoked', 'blocked_age'])(
+    '%s: nothing declared, so no record is written',
+    async (s) => {
+      const h = await over(s);
+      for (const [path, json] of linkRoutes('000000')) await h.request('POST', path, { json });
+      expect(h.otp.calls.map((c) => c.method)).toContain('clearFlags');
+      expect(record(h)).toBeUndefined();
+    },
+  );
+
+  it('a record without flags is not written again; what is left of the flags always goes', async () => {
+    const kv = new MapKv();
+    const core = new LobbyCore(kv);
+    const writes: string[] = [];
+    const put = kv.put.bind(kv);
+    kv.put = (key, value) => {
+      writes.push(key);
+      put(key, value);
+    };
+    await core.proposeDeclaration('declaration-1', NO_CAMERA);
+    await core.proposeDeclaration('declaration-2', { ...NO_CAMERA, cameraOff: false });
+    await core.clearFlags();
+    expect(kv.get('lobby:proposed_earlier')).toBeUndefined();
+    await core.proposeDeclaration('declaration-3', NO_CAMERA);
+    await core.confirmDeclaration('declaration-3');
+    await core.clearFlags();
+    const cleared = { flags: null, proposed: null, declared: true };
+    expect(await core.lobbyRecord()).toMatchObject(cleared);
+    writes.length = 0;
+    await core.clearFlags();
+    expect(writes).toEqual([]);
+    expect(await core.lobbyRecord()).toMatchObject(cleared);
+  });
+
+  it.each([
+    ['revoked', [200, 410, 410, 200, 410]],
+    ['blocked_age', [200, 403, 403, 403, 403]],
+  ] as const)('%s: a failed clearing does not change the answer', async (s, expected) => {
+    const answers = async (fails: boolean) => {
+      const h = await over(s);
+      const core = h.otp.cores.get(INVITATION);
+      if (core === undefined) throw new Error('no object');
+      if (fails) core.clearFlags = () => Promise.reject(new Error('object reset'));
+      const seen = [];
+      for (const [path, json] of linkRoutes('000000')) {
+        const res = await h.request('POST', path, { json });
+        seen.push([res.status, await res.json()]);
+      }
+      return seen;
+    };
+    const failed = await answers(true);
+    expect(failed.map(([status]) => status)).toEqual(expected);
+    expect(failed).toEqual(await answers(false));
+  });
 });
 
 describe('PUT /v1/lobby/photo under "no camera" (B-9, E12)', () => {

@@ -179,8 +179,14 @@ export class LobbyCore implements LobbyRecordApi {
   }
 
   clearFlags(): Promise<void> {
-    this.#kv.delete(K.earlier);
-    this.#write({ ...this.#read(), flags: null, proposed: null });
+    const record = this.#read();
+    const some =
+      record.flags !== null || record.proposed !== null || earlierOf(this.#kv).length > 0;
+    // Any holder of a dead link comes here again and again: nothing to clear is nothing to write.
+    if (some) {
+      this.#kv.delete(K.earlier);
+      this.#write({ ...record, flags: null, proposed: null });
+    }
     return Promise.resolve();
   }
 
