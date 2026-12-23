@@ -244,6 +244,30 @@ describe('answers for the candidate before (rule 5, W2-17)', () => {
     expect(sessionStorage.getItem(SESSION_KEY)).not.toBeNull();
     expect(h1Text(c)).toBe(COPY.otp.title);
   });
+
+  it('a "lobby closed" that comes late does not resolve the old link over the next one', async () => {
+    const held = deferred<Response>();
+    let asked = 0;
+    const c = await open(
+      {
+        'POST /v1/otp/request': () =>
+          asked++ === 0
+            ? held.promise
+            : json(200, { resendAfterSeconds: 30, expiresInSeconds: 600, channel: 'email' }),
+      },
+      {},
+    );
+    await click(await codeForm(c));
+    await arrive('C'.repeat(43));
+    await codeForm(c);
+    saveSession({ sessionToken: SESSION_TOKEN, streamId: 'x', view: viewV3At(Date.now()) });
+    const resolves = () => net.paths().filter((p) => p === 'POST /v1/invite/resolve').length;
+    const before = resolves();
+    held.resolve(json(409, { error: 'lobby_closed' }));
+    await settle(20);
+    expect(sessionStorage.getItem(SESSION_KEY)).not.toBeNull();
+    expect(resolves()).toBe(before);
+  });
 });
 
 describe('the gate of the camera knows the accommodation (E12, W3-SEC-10)', () => {
@@ -529,6 +553,32 @@ describe('the answer to the start picks the screen (B-29)', () => {
     const c = await resume({ error: 'closed' }, 410);
     await waitFor(() => c.textContent?.includes(COPY.unavailable.closed), 'it says so');
     expect(buttonByText(c, statusCopy['status.entry'].en)).toBeDefined();
+  });
+
+  it('a test on hold with a tail grant: the employer can still be asked for help (W0-21)', async () => {
+    const view = {
+      ...viewV3At(Date.now()),
+      state: 'suspended_awaiting_reschedule',
+      ...{ streamId: undefined, items: undefined, answers: undefined, voice: undefined },
+      support: { email: 'other@example.test', whatsapp: null },
+    };
+    const c = await open(
+      {
+        'POST /v1/session/start': () =>
+          json(200, {
+            state: 'suspended_awaiting_reschedule',
+            sessionId: SESSION_ID,
+            tail: { sessionToken: SESSION_TOKEN, expiresAt: inAnHour() },
+          }),
+        'POST /v1/session/attach': () => json(200, { view }),
+      },
+      { next: 'start' },
+    );
+    await logIn(c);
+    await startAgain(c);
+    await at(c, COPY.suspended.title);
+    await click(await waitForButton(c, commonCopy['common.help'].en));
+    await waitFor(() => c.textContent?.includes('contact: other@example.test'), 'the contact');
   });
 
   it('a tail grant whose session was withdrawn meanwhile: the withdrawn screen', async () => {

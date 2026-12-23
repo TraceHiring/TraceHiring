@@ -36,6 +36,7 @@ import {
 import type { HelpPanelProps } from './help/HelpPanel';
 import type { WithdrawDialogProps } from './help/WithdrawDialog';
 import { commonCopy } from './i18n/common';
+import { lobbyCopy } from './lobby/copy';
 import { dropConsent, isProof, type ConsentProof } from './media/consent';
 import { PORTAL_TOKEN } from './schedule/fixtures.test-helpers';
 import { fakeDeps, fakeDevice, type FakeDevice } from './session-fakes.test-helpers';
@@ -450,6 +451,45 @@ describe('a withdrawal (B-27)', () => {
     // The old login's way to send is gone with it.
     expect((await help(c)).withdraw).toBeNull();
   });
+
+  it.each([
+    ['start', '/v1/session/start', COPY.rules.title],
+    ['photo', '/v1/lobby/extra-time/start-now', lobbyCopy['extra.title'].en],
+  ])(
+    'a refusal that comes after the candidate left the step (%s) does not take the status page away',
+    async (next, path, title) => {
+      const held = deferred<Response>();
+      const extraTime = {
+        status: 'pending' as const,
+        requestedPct: 50 as const,
+        grantedPct: null,
+        decisionDueAt: '2026-10-21T10:00:00.000Z',
+      };
+      const declared = lobbyContext({ accommodationsDeclared: true, extraTime });
+      const c = await lobby(next, title, {
+        'POST /v1/otp/verify': () =>
+          json(200, {
+            lobbyToken: LOBBY_TOKEN,
+            expiresAt: new Date(Date.now() + 1_800_000).toISOString(),
+            next,
+            lobby: declared,
+          }),
+        [`POST ${path}`]: () => held.promise,
+        'POST /v1/lobby/withdraw': () => json(401, { error: 'token_expired' }),
+      });
+      const box = c.querySelector<HTMLInputElement>('main input[type="checkbox"]');
+      if (box !== null) await click(box);
+      await click(c.querySelector('main button') as HTMLElement);
+      expect(net.calls.at(-1)?.path).toBe(path);
+      await openDialog(c);
+      await send();
+      await act(async () => dialog?.onNewCode?.());
+      await at(c, 'the status page');
+      held.resolve(json(410, { error: 'link_expired' }));
+      await settle(20);
+      expect(h1Text(c)).toBe('the status page');
+    },
+  );
 
   it('the same link opened on a status page without a way back starts over: the way back to the test', async () => {
     const c = await lobby('deviceCheck', DEVICE, {

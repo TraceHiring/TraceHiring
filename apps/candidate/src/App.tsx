@@ -655,6 +655,7 @@ function Flow({
   }, [kickoff]);
 
   const retry = useCallback(() => {
+    if (!alive.current) return; // asked for by an answer for the candidate before (rule 5)
     dispatch({ type: 'resolving' });
     void kickoff();
   }, [kickoff]);

@@ -31,6 +31,8 @@ the guard tests (lead); `test`, `voice`, `practice`, `device-check`, `buffer` (D
   pinned to a notice of version 1 still sends an English text without markers, on which it throws: then show the whole text as today, with a test.
 - The texts of `steps/`, `lobby/` and `photo/` go into `lobby/copy.ts`, those of `schedule/` and `reschedule/` into `schedule/copy.ts`; `status/` and `help/` have their own.
 - The screens in place show the extra-time answer and E15 already; keep that when you rebuild them.
+- Dates are in English only today (`schedule/time.tsx`): word them in Hindi too, Western digits.
+- One test the lead could not write: `no_camera` without "Ask the employer" asks for full screen at the press, with it not (through the real `App`).
 - `Problem` `notReady` is E25. `TRACE_SUPPORT` in `config.ts` is
   Trace's address or null.
 - The Hindi word for withdrawing is the notice's: सहमति वापस लेना. Use no other.

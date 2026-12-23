@@ -39,7 +39,15 @@ Confirming review of the fixes by a fresh Opus reviewer on `964de59d`: PASS WITH
 | W3C-1 | **Medium.** A late answer for one candidate could switch the camera off, or end the session, of the next one in the same tab | Fixed: an answer for a flow that is gone does nothing, with the reviewer's two tests |
 | W3C-2 | Low. Full screen was asked for although the candidate then waits for the employer | Fixed |
 | W3C-3 | Low. The leftover of W3-SEC-2 is wider than its row said | The row is corrected; accepted: sealed, its key is gone, at most until the purge |
-| W3C-4 | Low. Twelve fixes without a test | Tests |
+| W3C-4 | Low. Twelve fixes without a test | Tests, but for one: that a declaration without a camera asks for full screen at the press; the rules screen of D6 can send that choice, so the test is in its brief |
 | W3C-5 | Low. The notice's module was allowed in every file | Fixed: the consent step only, never the renderer |
 | W3C-6 | Low. A withdrawal could end in an unhandled error when code did not load | Fixed |
 | W3C-7 | Two gaps in the brief of D6: notices of version 1, and where the texts of four folders go | Closed: brief, `schedule/copy.ts` |
+
+Short check of these fixes by the same reviewer on `c83d55ef`: PASS WITH FINDINGS (2 Low). Nothing new was opened.
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| W3C-8 | Low, older. A late "lobby closed" for one candidate could end the stored session of the next one in the tab | Fixed, with a test |
+| W3C-9 | Low. Three of the new checks survived being undone | Tests that fail without them |
+
+**The lead's part is closed** with no open finding.
