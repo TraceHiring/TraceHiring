@@ -13,7 +13,7 @@ Begun 2026-12-23 by the lead of BUILD 6 on `m3b/integration`. The REVIEW session
 | Stream reviews | `docs/progress/m3b-wave0-review-findings.md` to `m3b-wave3-review-findings.md`. No open Blocking, High or Medium finding when Wave 3 closed (`80f5eda1`) |
 | Proof when Wave 3 closed | `80f5eda1`: full serial `pnpm verify` exit 0 (15,289 unit tests, 6,389 pgTAP assertions, build; first load 113.9 of 150 kB); Linux CI 51384468364 green, `e2e-local` 43 passed, 2 skipped by design |
 | Final proof before REVIEW | **open** |
-| Migrations | 8: `supabase/migrations/20261222100000` to `20261222150000`, `20261223100000`, `20261223110000` (`_m3b_*`) |
+| Migrations | 9: `supabase/migrations/20261222100000` to `20261222150000`, `20261223100000` to `20261223120000` (`_m3b_*`) |
 | Staging | Not deployed. Staging runs M3a (`b87dc941`). Order and cautions: section 8 |
 
 ## 2. What was built
@@ -71,7 +71,8 @@ Day-one checks (spec §10): DC-M3b-1, 2, 4 to 7 pass. **DC-M3b-3 and DC-M3b-8 ne
 | "Diary entries appear on the reviewer timeline" (ABH-22) | AT-M3b-17 | M6 |
 | "A nudge the candidate corrects is never a flag" (ABH-23) | AT-M3b-18 | M4 |
 | "The candidate can see every stored image and clip" (ABH-24) | AT-M3b-20 | M6 |
-| External accessibility audit, NVDA, TalkBack (ABH-25) | AT-M3b-06, 07 | Phase 2 |
+| External accessibility audit, TalkBack (ABH-25) | AT-M3b-06, 07 | Phase 2 |
+| NVDA (ABH-25) | AT-M3b-06, 07 | M8 at the latest |
 | Voice upload on a low-end phone and on staging | AT-M3b-01 and DC-M3b-3 | M8 load test |
 | Nudges for signals other than a full-screen exit | AT-M3b-18 | M4 |
 | A rule about phones in the test (plan §3.2 names one, no source says which) | The rules say what holds today | Founder, with M4 or M6 |
@@ -84,6 +85,21 @@ Day-one checks (spec §10): DC-M3b-1, 2, 4 to 7 pass. **DC-M3b-3 and DC-M3b-8 ne
 | Coverage list | A withdrawal before the test could stay at "refused" in the lobby record although the api held it, when two tries overlapped | `59a80dc1`, two tests that failed first |
 | D1 slice, CI run 51389001982 | **High, older than M3b (also on `main` and staging).** When the device's clock jumped forward while the test was open, for example a wrong clock set right by the network, the page submitted the test by itself with time left | `cae76638`: the page asks the edge for the time first; four tests, two of them failed first |
 | Coverage list | A test with more than 20 different rubrics can be published and never scored; older than M3b | Not here: owner M5 |
+
+**Older open Lows closed here:** D1-DB-2, the id of a media link is used once for good in the database too, not only for 330 seconds (`20261223120000_m3b_media_link_once.sql`, four cases in `rls_d1_media_view`).
+
+### Rows of the M8 register that M3b closes (`specs/m8-register.md` section 7, branch `m8/spec`)
+
+| Row | What | State |
+| --- | --- | --- |
+| A-D1-07, C-23 | The browser tests run on every pull request to `main`, and a skipped run does not count | Workflow done (`270a35e7`), closes with the M3b merge. The setting "branches up to date" of the ruleset is the founder's |
+| A-D1-09 | A second candidate's link in one tab never opens the first one's test; a closed page asks again | `e2e/tests/m3a-links.spec.ts`, green on Linux; real devices: DC-M3b-8, founder |
+| C-21 | Critical-module coverage list | Section 3, **open** |
+| C-56, C-62 | Voice upload at 512 kbit/s; the throttle checked against the local edge | AT-M3b-01, **open** |
+| C-57, C-58, C-59, C-60, C-61 | Consent gate; withdrawal; axe and keyboard; rule 8 allow-list; practice, status page, reload during a late upload | AT-M3b-02, 04, 06, 07, 25, 10, 20, 31, 37, **open** |
+| C-63 | Wave 0 code that no reviewer saw (`a1f8923`, and `8c49334` to `072fc40`) | For the M3b REVIEW, **open** |
+| C-94 | W3-LOW-1 | **open** |
+| M1-32 | The notice lists exactly what the test's settings record | AT-M3b-12 (`packages/shared/src/notice-v2.test.ts`, `notice.test.ts` of the candidate gateway), in verify |
 
 ## 7. Autopilot decisions
 
@@ -117,7 +133,7 @@ Read from the code and from the times of earlier deploy jobs (runs 51260358317, 
 | The mailbox `support@tracehiring.tech`; the line stays hidden until it is confirmed | Founder |
 | No real candidate on a test pinned to notice version 1: publish such tests again | M8 condition |
 | W3-LOW-1: the edge's list of recordings names a place, not whose recording it is | Lead, FIX round |
-| Runbook of `withdrawal.unrecorded` (W1-22, LAST-2); alerts on `extra_time.reminder_not_sent` and on many codes for one invitation | M8 |
+| `withdrawal.unrecorded` and `session.voice_lost` are only log lines of the edge today: nobody is alerted. An alert on each, on `extra_time.reminder_not_sent` and on many codes for one invitation, and the runbook of the first (W1-22, LAST-2) | M8 |
 | A resend that can answer 503 after it was done (W2R-SEC-4) | M6 |
 | Deletion by the R2 prefix of a session; the stage label of a late withdrawal (RE-DB-3) | M7 |
 | The language of each question for screen readers in a mixed test | M5 |

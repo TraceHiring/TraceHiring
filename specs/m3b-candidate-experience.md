@@ -37,7 +37,7 @@ Candidate flow order (founder, 2026-10-10, Q36): **invite link → OTP → age c
 | ABH-22 "Diary entries appear on the reviewer timeline" | plan §5 C | **deferred → M6**; proxy AT-M3b-17 |
 | ABH-23 "A nudge the candidate corrects is never a flag" | plan §5 C | **deferred → M4**; proxy AT-M3b-18 (+ cap AT-M3b-19) |
 | ABH-24 "The candidate can see every stored image and clip" | plan §5 C | **deferred → M6**; proxy AT-M3b-20 (status page inventory equals the stored objects) |
-| ABH-25 "External audit before launch (Phase 2)"; NVDA and TalkBack | plan §5 C, §12 | **deferred → Phase 2** (build-order rule 6, build-notes Q58 pending); proxy AT-M3b-06, 07 |
+| ABH-25 "External audit before launch (Phase 2)"; NVDA and TalkBack | plan §5 C, §12 | **deferred:** the external audit and TalkBack → Phase 2 (build-order rule 6, build-notes Q58 pending); **NVDA → M8 at the latest** (rule 6 does not name it; corrected 2026-12-23); proxy AT-M3b-06, 07 |
 | Voice: prep timer, time-to-first-speech on the device, retake only on technical failure with a new variant | build-order; plan §4, §7.1; Q33, Q44 | AT-M3b-15, 16, 21, 22 |
 | Consent withdrawal with a confirmation step; `withdrawn` state | build-order; Q39 | AT-M3b-04, 05, 23 |
 | English + Hindi for every candidate string | plan §3.2 step 5; Q48 | AT-M3b-24 |
@@ -606,7 +606,8 @@ Then REVIEW (fresh chat, `trace-milestone-review`, M3b row), FIX, CLOSE (§13.1)
 | ABH-22 "diary entries appear on the reviewer timeline" | AT-M3b-17 | M6 |
 | ABH-23 "a nudge the candidate corrects is never a flag" | AT-M3b-18 | M4 |
 | ABH-24 "the candidate can see every stored image and clip" | AT-M3b-20 | M6 |
-| ABH-25 external audit, NVDA, TalkBack | AT-M3b-06, 07 | Phase 2 (build-order rule 6; build-notes Q58 pending) |
+| ABH-25 external audit, TalkBack | AT-M3b-06, 07 | Phase 2 (build-order rule 6; build-notes Q58 pending) |
+| ABH-25 NVDA | AT-M3b-06, 07 | M8 at the latest (corrected 2026-12-23) |
 | Voice upload on a real low-end phone and on staging | AT-M3b-01 locally + DC-M3b-3 | M8 load test |
 | *Not an exit-gate deferral:* nudges for signals other than fullscreen exit (M4 builds those signals) | AT-M3b-18 | M4 |
 | Hindi native review and counsel sign-off of the notice (Q48, ABH-89) | catalog completeness (AT-M3b-24), every Hindi string `review: 'pending'` | before M8 (founder) |

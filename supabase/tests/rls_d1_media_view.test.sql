@@ -139,7 +139,7 @@ create function pg_temp.keys(p_details jsonb) returns text language sql as $f$
 $f$;
 grant execute on function pg_temp.keys(jsonb) to public;
 grant usage on schema extensions to authenticated, anon, service_role;
-select plan(73);
+select plan(77);
 grant trace_worker to postgres with inherit false, set true;
 grant usage on schema extensions to trace_worker;
 grant trace_quality_worker to postgres with inherit false, set true;
@@ -526,6 +526,26 @@ select matches(pg_temp.try($$select private.media_view_grant('46000000-0000-4000
 reset role;
 set local role trace_api;
 select matches(pg_temp.try($$select private.media_viewer_check('46000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000001', 'aal2', '{password,totp}')$$), '^42501 permission denied', 'media_viewer_check: even trace_api cannot call the internal check');
+reset role;
+
+-- ===== an id is used once for good, not only for 330 s (D1-DB-2) =====
+-- After the counts above, which these rows would change; the org is active again, and the control shows that nothing else refuses.
+reset role;
+update public.orgs set status = 'active' where id = 'a1000000-0000-4000-8000-000000000001';
+insert into public.audit_log (org_id, occurred_at, actor_kind, actor_user_id, actor_roles, action, object_table, object_id, workspace_id, details)
+  select 'a1000000-0000-4000-8000-000000000001', now() - interval '400 seconds', 'org_user', '00000000-0000-4000-8000-000000000001', '{org_owner,admin}', x.action, 'media_objects', '46000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', jsonb_build_object('media_id', '46000000-0000-4000-8000-000000000001', 'session_id', '43000000-0000-4000-8000-000000000001', 'link_id', x.link)
+  from (values ('media.link_issued', '47000000-0000-4000-8000-000000000030'), ('media.view', '47000000-0000-4000-8000-000000000031')) as x (action, link);
+set local role trace_api;
+set local trace.api_org_id = 'a1000000-0000-4000-8000-000000000001';
+select is(pg_temp.try($$select private.media_link_grant('46000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000001', 'aal2', '{password,totp}', '47000000-0000-4000-8000-000000000032')$$), 'OK 1', 'control: the same viewer gets a link with a new id');
+select is(pg_temp.try($$select private.media_link_grant('46000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000001', 'aal2', '{password,totp}', '47000000-0000-4000-8000-000000000030')$$), '42501 TRACE_GUARD: media access denied', 'link_grant: an id issued long ago is refused too (D1-DB-2)');
+select is(pg_temp.try($$select private.media_link_grant('46000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000001', 'aal2', '{password,totp}', '47000000-0000-4000-8000-000000000031')$$), '42501 TRACE_GUARD: media access denied', 'link_grant: and one that was viewed long ago');
+reset role;
+-- The same id issued a moment ago as well, on the operator path: the old view still counts.
+insert into public.audit_log (org_id, actor_kind, actor_user_id, actor_roles, action, object_table, object_id, workspace_id, details)
+  values ('a1000000-0000-4000-8000-000000000001', 'org_user', '00000000-0000-4000-8000-000000000001', '{org_owner,admin}', 'media.link_issued', 'media_objects', '46000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', '{"media_id": "46000000-0000-4000-8000-000000000001", "session_id": "43000000-0000-4000-8000-000000000001", "link_id": "47000000-0000-4000-8000-000000000031"}');
+set local role trace_api;
+select is(pg_temp.try($$select private.media_view_grant('46000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000001', 'aal2', '{password,totp}', '47000000-0000-4000-8000-000000000031')$$), '42501 TRACE_GUARD: media access denied', 'view_grant: an id viewed long ago is never viewed again (D1-DB-2)');
 reset role;
 
 select * from finish();

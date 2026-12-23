@@ -488,6 +488,22 @@ export interface Harness {
 
 export const NOW_MS = Date.UTC(2026, 9, 18, 9, 0, 0);
 
+/**
+ * A method of a service binding is no plain function: on the runtime every name on it, `call` and `apply` too, stands for a
+ * method of the other Worker, which has none of that name. It can only be called as `binding.method(input)`.
+ */
+const asRpcMethod = <F extends (input: Record<string, unknown>) => Promise<unknown>>(run: F): F => {
+  const noSuchMethod = (name: string) => ({
+    value: () =>
+      Promise.reject(new TypeError(`The RPC receiver does not implement the method "${name}".`)),
+  });
+  return Object.defineProperties(run, {
+    call: noSuchMethod('call'),
+    apply: noSuchMethod('apply'),
+    bind: noSuchMethod('bind'),
+  });
+};
+
 export const createHarness = async (overrides: ApiImpl = {}): Promise<Harness> => {
   const key = await makeKey(KID);
   const clock: Clock = { ms: NOW_MS };
@@ -597,10 +613,10 @@ export const createHarness = async (overrides: ApiImpl = {}): Promise<Harness> =
   const api = Object.fromEntries(
     (Object.keys(defaults) as FakeApiMethod[]).map((method) => [
       method,
-      async (input: Record<string, unknown>) => {
+      asRpcMethod(async (input: Record<string, unknown>) => {
         calls.push({ method, input });
         return (overrides[method] ?? defaults[method])(input);
-      },
+      }),
     ]),
   );
 
