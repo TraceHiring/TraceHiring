@@ -103,7 +103,8 @@ const withDevice = async (use: (device: Device) => Promise<void>): Promise<void>
 
 /**
  * What the device keeps of a session, read raw. `odd`: another database or object
- * store, or a field or type a sealed record does not have (a key, say).
+ * store, or a field or type a sealed record does not have (a key, say). The second database is the one for spoken answers
+ * (M3b B-21): this test has none, so anything in it is odd.
  * `leaks`: one of `words` is in the clear in IndexedDB or web storage. `readable`: the scan does see what is in the
  * clear (the session id), so `leaks: false` means something.
  */
@@ -120,9 +121,27 @@ const deviceStore = (page: Page, sessionId: string, words: string[] = []) =>
       if (db === null) {
         return { exists: false, rows: 0, edits: 0, odd: false, leaks: false, readable: false };
       }
-      // Nowhere else to hide a key or a text: this one database, these two stores.
-      const databases = (await indexedDB.databases()).map((d) => d.name);
+      // Nowhere else to hide a key or a text: these two databases, these stores.
+      const databases = (await indexedDB.databases()).map((d) => d.name).sort();
       const places = [...databases, ...db.objectStoreNames].join(' ');
+      const spoken = await new Promise<IDBDatabase | null>((resolve) => {
+        const request = indexedDB.open('trace-candidate-voice');
+        request.onupgradeneeded = () => request.transaction?.abort();
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => resolve(null);
+      });
+      const recordings = await Promise.all(
+        [...(spoken?.objectStoreNames ?? [])].map(
+          (name) =>
+            new Promise<string>((resolve, reject) => {
+              const request = spoken?.transaction(name).objectStore(name).count();
+              if (request === undefined) return resolve('gone');
+              request.onsuccess = () => resolve(`${name} ${request.result}`);
+              request.onerror = () => reject(new Error('counting the recordings failed'));
+            }),
+        ),
+      );
+      spoken?.close();
       const all = (store: string) =>
         new Promise<Record<string, unknown>[]>((resolve, reject) => {
           const request = db.transaction(store).objectStore(store).getAll();
@@ -155,7 +174,8 @@ const deviceStore = (page: Page, sessionId: string, words: string[] = []) =>
         rows: streams.length + records.length,
         edits: records.filter((row) => row['edit'] === true).length,
         odd:
-          places !== 'trace-candidate-buffer records streams' ||
+          places !== 'trace-candidate-buffer trace-candidate-voice records streams' ||
+          recordings.join() !== 'pieces 0,takes 0' ||
           // This device has seen one session: a row of any other is something hidden.
           !everyRow.every(mine) ||
           !sealed ||
