@@ -185,6 +185,44 @@ describe('the failures the object sees (B-17)', () => {
     ]);
   });
 
+  it('an outage after a missing first piece: `interrupted` replaces `no_audio`, and stays (B-17 d)', async () => {
+    const page = await voicePage();
+    const { h } = page;
+    const chunks = take(1, 20, 4);
+    await page.start(Q1);
+    await page.wait(20 * S);
+    expect(stored(h, Q1).failure).toBe('no_audio');
+    const old = { stream: page.stream, seq: page.seq };
+    await outage(page, 150 * S);
+    const events = [await manifest(old.seq + 1, Q1, chunks, { endedBy: 'pause' })];
+    const carry = { streamId: page.stream, origin: { streamId: old.stream }, events };
+    expect(await h.core.events(AUTH, carry)).toMatchObject({ ok: true });
+    await page.upload(Q1, chunks);
+    await alarms(h);
+    expect(await page.voice()).toMatchObject([{ state: 'complete', retakeOffered: true }]);
+    expect(stored(h, Q1).failure).toBe('interrupted');
+  });
+
+  it('the same for a session that was suspended: its last message says `interrupted`', async () => {
+    const page = await voicePage();
+    const { h } = page;
+    const chunks = take(1, 20, 4);
+    await page.start(Q1);
+    await page.wait(20 * S);
+    expect(stored(h, Q1).failure).toBe('no_audio');
+    h.clock.ms = suspendAlarm(h.clock.ms) + 1;
+    await alarms(h);
+    const events = [await manifest(page.seq + 1, Q1, chunks, { endedBy: 'pause' })];
+    const tail = { streamId: page.stream, origin: { streamId: page.stream }, events };
+    expect(await h.core.events(AUTH, tail)).toMatchObject({ ok: true });
+    await page.upload(Q1, chunks);
+    await alarms(h);
+    expect(stored(h, Q1)).toMatchObject({ state: 'complete', failure: 'interrupted' });
+    await alarms(h, 1);
+    const row = { complete: true, failure: 'interrupted' };
+    expect(voiceRows(h.progress.at(-1))).toMatchObject([row]);
+  });
+
   it('the same when the question is asked for before the alarm put the pieces together', async () => {
     const page = await voicePage();
     const { h } = page;
