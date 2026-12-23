@@ -78,6 +78,23 @@ describe('handleMessage: the happy paths', () => {
     expect(w.invitations.get(INVITATION)!.tokenVersion).toBe(1);
   });
 
+  it('M3b: an extra_time message goes like a reminder: no link, no rotation, marked before the send', async () => {
+    const w = await world();
+    w.invitations.get(INVITATION)!.status = 'otp_verified';
+    const m = plan(w, {
+      purpose: 'extra_time',
+      idempotencyKey: `${INVITATION}:extra_time:${ORG}`,
+    });
+    const sender = scriptedSender();
+    const deps = depsOf(w, { messaging: sender, candidateOrigin: null });
+    expect((await handleMessage(claim(w, m), 1, deps)).outcome).toBe('sent');
+    expect(sender.sent[0]).toMatchObject({ purpose: 'extra_time', outboundMessageId: m.id });
+    expect(sender.sent[0]!.bodyText).not.toContain('/i#');
+    expect(w.calls).toContain('mark_send');
+    expect(w.calls).not.toContain('rotate');
+    expect(w.invitations.get(INVITATION)!.tokenVersion).toBe(1);
+  });
+
   it('a reminder still goes when the candidate app origin is missing (it carries no link)', async () => {
     const w = await world();
     const m = plan(w, { purpose: 'reminder', idempotencyKey: `${INVITATION}:reminder:0:1` });

@@ -2,7 +2,11 @@
 // table (d1-v1), an in-memory evidence bucket with events.ndjson and the start photo, and the matching mirror message.
 // Synthetic data only. Of quality data it can add one row with meets_cutoff (the only field the stage may read).
 import rules from '@trace/band-engine/rules/d1-v1.json';
-import type { EvidenceEventLine, SessionMirrorMessageV1 } from '@trace/shared/contracts/candidate';
+import type {
+  EvidenceEventLine,
+  EvidenceEventLineV3,
+  SessionMirrorMessageV1,
+} from '@trace/shared/contracts/candidate';
 import type { EvidenceHead, EvidenceObject, EvidenceReader } from '@trace/shared/jobs';
 import { newDb, table, type FakeDb } from './fake-db.test-helpers.js';
 import { sha256HexBytes } from './load.js';
@@ -110,7 +114,7 @@ export const fullscreenExit = (gseq: number, offsetMs: number): Line => ({
   item: null,
 });
 
-export const ndjson = (lines: readonly Line[]): string =>
+export const ndjson = (lines: readonly EvidenceEventLineV3[]): string =>
   lines.map((l) => `${JSON.stringify(l)}\n`).join('');
 
 /** ruleset_versions.signal_settings with every D1 kind enabled (the shape private.signal_settings_valid accepts). */
@@ -123,7 +127,7 @@ export const ALL_SIGNALS_ENABLED: Readonly<Record<string, { enabled: boolean }>>
 });
 
 export interface IntegrityWorldOptions {
-  lines?: readonly Line[];
+  lines?: readonly EvidenceEventLineV3[];
   /** null: no quality card yet; otherwise its meets_cutoff. */
   meetsCutoff?: boolean | null;
   coverage?: { activeMs: number; coveredMs: number };

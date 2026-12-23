@@ -433,6 +433,19 @@ describe('mirrors', () => {
     expect(rowsOf({ ...withdrawn, served: [v1Row], draws: undefined })).toBeNull();
   });
 
+  it('a suspended session’s message may name its start photo, and nothing about why there is none', () => {
+    const photo = {
+      ...{ key: `media/${id(1)}/${id(2)}/start_photo.jpg`, sha256: HEX, bytes: 9000 },
+      ...{ mime: 'image/jpeg', blurredOnDevice: true },
+    };
+    for (const value of [undefined, null, photo]) {
+      expect(ok(Candidate.SessionProgressMessage, { ...suspended, photo: value })).toBe(true);
+    }
+    const clear = { ...photo, blurredOnDevice: false };
+    expect(ok(Candidate.SessionProgressMessage, { ...suspended, photo: clear })).toBe(false);
+    expect(Object.keys(Candidate.SessionProgressMessage.shape)).not.toContain('photoSkippedReason');
+  });
+
   it('a withdrawn session’s message is of no kind that starts a result (rules 1, 2)', () => {
     const { SessionWithdrawnMessage, MirrorQueueMessage } = Candidate;
     expect(

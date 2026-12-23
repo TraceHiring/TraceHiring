@@ -149,6 +149,7 @@ describe('ChainTransitionData: ids, counts, positions and DO times only (SEC-11)
       'extraTimeSeconds',
       'jobKind',
       'outages',
+      'photo',
       'poolSectionIds',
       'served',
       'tails',

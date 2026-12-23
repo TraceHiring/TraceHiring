@@ -81,6 +81,31 @@ describe('processBatch: ack and retry matrix (spec §5.1)', () => {
     expect(message.retried()).toBe(0);
   });
 
+  it('M3b: one info line says how the quality stage ended, by ids and its code (D3-SPEC-5)', async () => {
+    const { lines, deps } = setup();
+    for (const [outcome, logged] of [
+      ['quality_voice_pending', true],
+      ['score 87', false],
+      ['scored_87', false],
+    ] as const) {
+      lines.length = 0;
+      const stages: Stages = { ...deps.stages, quality: () => Promise.resolve(outcome) };
+      await processBatch(fakeBatch([fakeMessage(validMessage())]), { ...deps, stages });
+      expect(lines).toHaveLength(logged ? 1 : 0);
+      if (!logged) continue;
+      expect(LogLine.parse(JSON.parse(lines[0] ?? ''))).toMatchObject({
+        ...{ level: 'info', event: 'queue.quality_ended', orgId: validMessage().orgId },
+        data: { sessionId: validMessage().sessionId, outcome },
+      });
+    }
+  });
+
+  it('M3b: a quality stage that failed has no such line', async () => {
+    const { lines, deps } = setup({ quality: fails('quality_failed') });
+    await processBatch(fakeBatch([fakeMessage(validMessage())]), deps);
+    expect(lines.join('')).not.toContain('queue.quality_ended');
+  });
+
   it('passes the parsed message to every stage', async () => {
     const seen: unknown[] = [];
     const { deps } = setup();
