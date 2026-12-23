@@ -247,6 +247,7 @@ export const createUploader = ({
         const { position, attempt } = t.place;
         const sound = await soundOf(t, chunk, piece);
         if (closed) return;
+        if (t.pieces.get(chunk) !== piece || !canSend(t)) continue; // refused or given up while it was read
         if (sound === 'later') return backOff();
         if (sound === 'lost' || sound === 'gone') {
           if (sound === 'lost') t.lost = true;

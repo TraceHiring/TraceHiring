@@ -85,7 +85,7 @@ const leave = async () => {
 };
 
 /** A reload on this device. `acked`: what the edge says of the carried start; `piece`: of the sound. */
-const reload = async (view: object, acked: object, piece: Route) => {
+const reload = async (view: object, acked: object, piece: Route, deps = SESSION_DEPS) => {
   saveSession({
     ...{ sessionToken: SESSION_TOKEN, streamId: STREAM_ID, view: viewV3At(Date.now()) },
   });
@@ -105,10 +105,7 @@ const reload = async (view: object, acked: object, piece: Route) => {
     },
   });
   app = await mount(
-    <App
-      boot={{ linkToken: null, badLink: false, stored: null, origin: ORIGIN }}
-      deps={SESSION_DEPS}
-    />,
+    <App boot={{ linkToken: null, badLink: false, stored: null, origin: ORIGIN }} deps={deps} />,
   );
   return app.container;
 };
@@ -180,6 +177,32 @@ it('a start that was not taken: nothing of its sound is ever sent, though the ed
   );
   await waitFor(() => h1Text(c) === HOLD, 'the hold screen');
   await holds(0);
+  expect(sent()).toEqual([]);
+});
+
+it('the recordings hear of a start that was not taken before any list (RE7-1; rule 8)', async () => {
+  const heard: string[] = [];
+  const openVoiceHeard: typeof openVoice = async (deps) => {
+    const voice = await openVoice(deps);
+    const { known, startRefused } = voice.takes;
+    voice.takes.known = (list) => {
+      heard.push(`known ${list.map((v) => v.state).join()}`);
+      known(list);
+    };
+    voice.takes.startRefused = (...place) => {
+      heard.push(`not begun ${place.join('/')}`);
+      startRefused(...place);
+    };
+    return voice;
+  };
+  await reload(
+    onHold(),
+    { voice: [open], refusedSeqs: [1] },
+    () => json(200, { chunk: 0, received: true }),
+    { ...SESSION_DEPS, openVoice: openVoiceHeard },
+  );
+  await holds(0);
+  expect(heard).toEqual(['not begun 2/1', 'known open']);
   expect(sent()).toEqual([]);
 });
 

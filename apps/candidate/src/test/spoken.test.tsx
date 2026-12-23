@@ -347,7 +347,12 @@ describe('an outage (A-6, B-17 d, W1-13)', () => {
   describe('the acks of a carry', () => {
     const heartbeat = { seq: 1, t: 1, kind: 'heartbeat' } as const;
     /** Recovery that carries one batch of the stream `from`, and finds the session on hold. */
-    const carrying = async (from: string, events: ClientEventV3[]) => {
+    const carrying = async (
+      from: string,
+      events: ClientEventV3[],
+      refuses: ClientEventV3['kind'] = 'answer.voice',
+    ) => {
+      await screen.close();
       await screen.open(only({ served: [1], voice: [attempt('open')] }), {
         async recover({ api, sessionToken }) {
           await api.events(sessionToken, {
@@ -360,7 +365,7 @@ describe('an outage (A-6, B-17 d, W1-13)', () => {
       screen.takes.told.length = 0;
       screen.retired = STREAM_ID;
       screen.voice = [attempt('recorded')];
-      screen.refuses = ['answer.voice'];
+      screen.refuses = [refuses];
       await screen.tick(3 * SEC);
     };
     const manifest: ClientEventV3 = {
@@ -381,6 +386,16 @@ describe('an outage (A-6, B-17 d, W1-13)', () => {
     it('of another page’s stream: they say nothing about this page’s recordings', async () => {
       await carrying(STREAM_ID_3, [manifest]);
       expect(screen.takes.told).toEqual([]);
+    });
+    it('a start that is refused there is told before the list that names its place (RE7-1; rule 8)', async () => {
+      const start: ClientEventV3 = {
+        ...{ seq: 1, t: 1, kind: 'voice.start', item: 1, attempt: 1, n: nonceOf(1) },
+        mime: 'audio/mp4',
+      };
+      await carrying(STREAM_ID, [start], 'voice.start');
+      expect(screen.takes.told.slice(0, 2)).toEqual(['not begun 1/1', 'known recorded']);
+      await carrying(STREAM_ID, [start]); // one that is taken is not told
+      expect(screen.takes.told).not.toContain('not begun 1/1');
     });
     it('a start that the edge never took is told to the recordings (SEC-3)', async () => {
       await screen.open(only({ served: [1], voice: [attempt('open')] }), {

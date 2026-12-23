@@ -386,8 +386,12 @@ export function Test({
         const upTo = res.ok ? res.value.ackSeq : res.ackSeq;
         if (upTo !== undefined && counted === stream.streamId) stream.delivered(upTo);
         const listed = new Set(res.ok ? res.value.refusedSeqs : res.refusedSeqs);
-        for (const e of batch.events)
-          if (e.kind === 'answer.voice' && listed.has(e.seq)) spoken.refused(e.item, e.attempt);
+        for (const e of batch.events) {
+          if (!listed.has(e.seq)) continue;
+          if (e.kind === 'answer.voice') spoken.refused(e.item, e.attempt);
+          // Before the list below, which may name another page's recording at that place: none of this sound leaves (W3-1).
+          if (e.kind === 'voice.start') spoken.startRefused(e.item, e.attempt);
+        }
         // Also on a session that is on hold: its recordings may still be sent (B-20).
         if (res.ok && res.value.voice !== undefined) spoken.known(res.value.voice);
       }
