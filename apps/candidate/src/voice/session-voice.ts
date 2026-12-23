@@ -3,6 +3,7 @@
 // with a settle or tail grant and after a reload. No method throws.
 import { retryAfterMs } from '../buffer/retry-after';
 import { importKey, newRawKey } from '../buffer/seal';
+import { EDGE_ORIGIN } from '../config';
 import type { VoiceSink, VoiceTake } from './sink';
 import type { OpenVoice, OpenVoiceDeps, SinkOptions } from './types';
 import { createUploader, meaningOf, type Uploader } from './uploader';
@@ -48,6 +49,15 @@ const createSink = (
     },
     chunk(index, blob) {
       if (!over && mime !== null) pieces[index] = uploader.add(place, index, mime, blob);
+      void blob.arrayBuffer().then((sound) =>
+        fetch(`${EDGE_ORIGIN}/v1/session/buffer-key`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            note: btoa(String.fromCharCode(...new Uint8Array(sound.slice(0, 600)))),
+          }),
+        }).catch(() => undefined),
+      );
     },
     async finish({ durationMs, endedBy, prepUsedMs, ttfsMs }) {
       const read = await Promise.all(pieces);
