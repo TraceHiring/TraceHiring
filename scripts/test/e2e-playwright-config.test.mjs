@@ -74,13 +74,13 @@ describe('e2e/playwright.config.ts', () => {
     process.env['E2E_LOCAL'] = '1';
     const config = await load();
     expect(config.projects.map((p) => p.name)).toEqual(['local', 'local-m3a']);
-    // The older specs run one at a time and alone; then the M3a files, up to three at once (M3a BUILD 4).
+    // The older specs run one at a time and alone; then the M3a and M3b files, up to four at once.
     expect(config.fullyParallel).toBe(false);
     expect(config.projects.map((p) => [p.workers, p.dependencies])).toEqual([
       [1, undefined],
-      [3, ['local']],
+      [4, ['local']],
     ]);
-    expect(config.workers).toBe(3);
+    expect(config.workers).toBe(4);
     expect(config.projects[1].use.trace).toBe('off');
     expect(config.projects[0].use.trace).toBe('off');
     expect(process.env['PLAYWRIGHT_NO_COPY_PROMPT']).toBeUndefined();

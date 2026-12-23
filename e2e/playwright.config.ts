@@ -1,7 +1,7 @@
 // Playwright config for the D1 end-to-end slice (specs/d1-demo-slice.md §7.2, §7.3, D1-17). Chromium only, a fake
 // camera. Five projects, chosen by the run:
 //  - `local` (E2E_LOCAL=1, scripts/e2e-local.mjs): every spec but the m3a-*.spec.ts ones, one at a time, then
-//    `local-m3a`: the m3a-*.spec.ts ones that are not chaos, up to three files at the same time (they mostly wait for
+//    `local-m3a`: the m3a-*.spec.ts ones that are not chaos, up to four files at the same time (they mostly wait for
 //    real time to pass: a 5-minute deadline, a suspension). Both inside 25 minutes;
 //  - `m3a-chaos` (E2E_LOCAL=1 and E2E_M3A_CHAOS=1, scripts/e2e-local.mjs --pg-fault-proxy; M3a A-25): only those, with
 //    a JSON report that script reads, so a run in which no chaos spec ran cannot pass;
@@ -65,9 +65,9 @@ const localM3a: PlaywrightTestProject = {
   name: 'local-m3a',
   testMatch: M3A_SPECS,
   dependencies: ['local'],
-  // Three browsers at once on a small CI runner: a screen may take longer than the 5 s default.
+  // Four browsers at once on a small CI runner: a screen may take longer than the 5 s default.
   expect: { timeout: 15_000 },
-  workers: 3,
+  workers: 4,
   // M3b: spoken answers are recorded from a file with the loudness steps of speech (DC-M3b-2).
   use: {
     ...local.use,
@@ -114,7 +114,7 @@ export default defineConfig({
   outputDir: './test-results',
   // The tests of one file always run in order; only the local-m3a project runs files side by side.
   fullyParallel: false,
-  workers: STAGING || CHAOS || RECORD || PHONE ? 1 : 3,
+  workers: STAGING || CHAOS || RECORD || PHONE ? 1 : 4,
   forbidOnly: process.env['CI'] !== undefined,
   retries: 0,
   reporter: [
