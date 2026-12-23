@@ -1,14 +1,17 @@
-// Step 4 (specs/d1-demo-slice.md §4.1, Q36): the notice exactly as the server rendered it (its text is hashed
-// there), then the candidate agrees. The camera may not be asked for until this call answered success; the photo step
-// (and its camera module) is loaded only after it.
+// Step 4 (specs/d1-demo-slice.md §4.1, Q36; specs/m3b-candidate-experience.md §4.2, B-3): the notice exactly as the server rendered it
+// (its text is hashed there), in cards, then the candidate agrees with one box. What goes back is the server's own hash and the
+// language of that text. The camera may not be asked for until this call answered success; the photo step (and its camera module)
+// is loaded only after it.
 import type { NoticeRes } from '@trace/shared/contracts/candidate';
 import { useEffect, useEffectEvent, useId, useState } from 'react';
 import type { ApiFailure, CandidateApi } from '../api';
-import { COPY } from '../copy';
+import { commonCopy } from '../i18n/common';
 import { useCopy, useLanguage, useProblemText } from '../i18n/language';
 import { lobbyCopy } from '../lobby/copy';
+import { NoticeCards, partsOf } from '../lobby/NoticeCards';
 import type { Problem } from '../refusal';
 import { ErrorSummary, StepHeading, ui } from '../ui';
+import { useBusy } from './busy';
 
 interface Props {
   api: CandidateApi;
@@ -19,102 +22,118 @@ interface Props {
 }
 
 export function ConsentStep({ api, lobbyToken, onConsented, refuse }: Props) {
+  const t = useCopy(lobbyCopy);
+  const common = useCopy(commonCopy);
   const problemText = useProblemText();
   const { language } = useLanguage();
   const checkId = useId();
+  const errorId = useId();
   const [notice, setNotice] = useState<NoticeRes | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [agreed, setAgreed] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [busy, run] = useBusy();
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const [notTicked, setNotTicked] = useState(false);
   /** The text is another one than the candidate agreed to a moment ago. */
   const [changed, setChanged] = useState(false);
-  const t = useCopy(lobbyCopy);
-  const refused = useEffectEvent((failure: ApiFailure) => {
-    const problem = refuse(failure);
-    if (problem !== null) setError(problemText(problem));
-  });
+  const refused = useEffectEvent((failure: ApiFailure) => setProblem(refuse(failure)));
 
   useEffect(() => {
     let live = true;
     void api.notice(lobbyToken, language).then((res) => {
       if (!live) return;
-      if (res.ok) {
-        setNotice(res.value);
-        setAgreed(false); // agreed to another text
-        setError(null);
-      } else refused(res);
+      if (res.ok) setNotice(res.value);
+      else refused(res);
     });
     return () => {
       live = false;
+      // Another language, or a text that changed: nobody can agree to this one any more, nor has agreed to the next.
+      setNotice(null);
+      setAgreed(false);
+      setNotTicked(false);
+      setProblem(null);
     };
   }, [api, lobbyToken, language, attempt]);
 
-  const agree = async () => {
-    if (notice === null) return;
-    if (!agreed) {
-      setError(COPY.consent.mustAgree);
-      return;
-    }
-    setBusy(true);
-    setChanged(false);
-    setError(null);
-    const res = await api.consent(lobbyToken, {
-      language: notice.language,
-      noticeVersionId: notice.noticeVersionId,
-      renderedSha256: notice.renderedSha256,
-      accepted: true,
+  const agree = (shown: NoticeRes) =>
+    run(async () => {
+      if (!agreed) return setNotTicked(true);
+      setChanged(false);
+      setProblem(null);
+      const res = await api.consent(lobbyToken, {
+        language: shown.language,
+        noticeVersionId: shown.noticeVersionId,
+        renderedSha256: shown.renderedSha256,
+        accepted: true,
+      });
+      if (res.ok) return onConsented(res);
+      const found = refuse(res);
+      // The employer changed its details, or another page agreed to another text: read it again (RE-SPEC-7).
+      if (found?.why === 'changed') {
+        setChanged(true);
+        return setAttempt((n) => n + 1);
+      }
+      setProblem(found);
     });
-    setBusy(false);
-    if (res.ok) return onConsented(res);
-    const problem = refuse(res);
-    if (problem === null) return;
-    // The employer changed its details, or another page agreed to another text: read it again (RE-SPEC-7).
-    if (problem.why === 'changed') {
-      setChanged(true);
-      return setAttempt((n) => n + 1);
-    }
-    setError(problemText(problem));
-  };
 
+  const error = (() => {
+    if (notTicked) return t('consent.mustAgree');
+    if (problem !== null) return problemText(problem);
+    return changed ? t('consent.changed') : null;
+  })();
+  const parts = notice === null ? null : partsOf(notice.bodyText);
   return (
     <section>
-      <StepHeading>{COPY.consent.title}</StepHeading>
-      <p className={ui.text}>{COPY.consent.intro}</p>
-      <ErrorSummary message={error ?? (changed ? t('consent.changed') : null)} />
+      <StepHeading>{t('consent.title')}</StepHeading>
+      <p className={ui.text}>{t('consent.intro')}</p>
+      <div id={errorId}>
+        <ErrorSummary message={error} />
+      </div>
       {notice === null ? (
-        <>
-          <p className={ui.text}>{COPY.loading}</p>
-          {error === null ? null : (
-            <div className={ui.actions}>
-              <button type="button" className={ui.button} onClick={() => setAttempt((n) => n + 1)}>
-                {COPY.error.retry}
-              </button>
-            </div>
-          )}
-        </>
+        problem === null ? (
+          <p className={ui.text}>{common('common.loading')}</p>
+        ) : (
+          <div className={ui.actions}>
+            <button type="button" className={ui.button} onClick={() => setAttempt((n) => n + 1)}>
+              {common('common.retry')}
+            </button>
+          </div>
+        )
       ) : (
         <>
-          <div className={ui.notice} data-testid="notice-text" lang={notice.language}>
-            {notice.bodyText}
+          <div
+            className={parts === null ? ui.notice : undefined}
+            data-testid="notice-text"
+            lang={notice.language}
+          >
+            {parts === null ? (
+              notice.bodyText
+            ) : (
+              <NoticeCards text={notice.bodyText} parts={parts} heading={t('consent.title')} />
+            )}
           </div>
           <div className={ui.check}>
             <input
               id={checkId}
               type="checkbox"
               checked={agreed}
-              onChange={(e) => setAgreed(e.target.checked)}
+              onChange={(e) => {
+                setAgreed(e.target.checked);
+                setNotTicked(false);
+              }}
+              aria-invalid={notTicked}
+              aria-describedby={notTicked ? errorId : undefined}
             />
-            <label htmlFor={checkId}>{COPY.consent.agreeLabel}</label>
+            <label htmlFor={checkId}>{t('consent.agreeLabel')}</label>
           </div>
           <div className={ui.actions}>
             <button
               type="button"
               className={ui.button}
-              onClick={() => void agree()}
+              onClick={() => void agree(notice)}
               disabled={busy}
             >
-              {COPY.consent.agree}
+              {t('consent.agree')}
             </button>
           </div>
         </>

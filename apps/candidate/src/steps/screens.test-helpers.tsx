@@ -27,7 +27,7 @@ const NAMES = /\bTrace\b|\bWhatsApp\b|\bEnglish\b|\bIST\b|\bTR-[0-9A-Z]{8}\b|\S+
 export const englishIn = (root: Element, ...names: string[]): string[] => {
   const said: string[] = [];
   const walk = (el: Element) => {
-    if (el.getAttribute('lang') === 'en') return;
+    if (el.getAttribute('lang') === 'en' || el.hasAttribute('hidden')) return;
     for (const name of ['aria-label', 'title', 'alt', 'placeholder'])
       said.push(el.getAttribute(name) ?? '');
     for (const node of el.childNodes) {
