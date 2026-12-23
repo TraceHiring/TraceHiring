@@ -14,8 +14,8 @@ function Loading() {
 }
 
 interface NotOpenedProps {
-  /** `closed`: on a step without a running test. `inTest`: beside one. `test`: the test itself is not here yet. */
-  says: 'closed' | 'inTest' | 'test';
+  /** `closed`: on a step without a running test. `inTest`: beside one. `test`: the test itself is not here yet, `testBroke`: it was. */
+  says: 'closed' | 'inTest' | 'test' | 'testBroke';
   /** Resolves when it is known whether that helped. */
   onAgain(): Promise<void>;
   /** The way out of a part that lies over a step. Absent: it is the step, and has its heading. */
@@ -117,7 +117,7 @@ export function PartOf<Code>(props: PartOfProps<Code>) {
       }}
       broken={(again) => (
         <NotOpened
-          says={says === 'test' ? 'closed' : says} // nothing tries by itself after an error
+          says={says === 'test' ? 'testBroke' : says} // nothing tries by itself after an error
           onAgain={async () => (onAgain ?? again)()}
           onClose={onClose}
         />

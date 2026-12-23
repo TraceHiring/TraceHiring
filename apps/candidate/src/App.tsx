@@ -556,6 +556,8 @@ function Flow({
   /** Whether an answer to this step still has a page to act on. */
   const leftFor = (from: StepName) => !alive.current || stepNow.current !== from;
 
+  /** "Start test" was pressed, and code that the test needs is still on its way. */
+  const [startWaits, setStartWaits] = useState(false);
   /** "Start test", from the photo or the rules: the DO stamps the time, and its answer chooses the screen. */
   const startTest = useCallback(
     async (photo: PhotoChoice): Promise<Problem | null> => {
@@ -563,9 +565,14 @@ function Flow({
       if (api === null || lobbyToken === null) return { why: 'generic' };
       const from = stepNow.current;
       // No clock starts for a page that could not show the test or its help.
+      setStartWaits(needed.some((part) => part.code() === null));
       const complete = await loadAll(needed);
+      setStartWaits(false);
       if (leftFor(from)) return null;
-      if (!complete) return { why: 'parts' };
+      if (!complete) {
+        leaveFullscreen(); // nothing has started
+        return { why: 'parts' };
+      }
       const sentAtMono = performance.now();
       const sentAt = pageNow();
       const res = await api.start(lobbyToken, {
@@ -1050,6 +1057,7 @@ function Flow({
             schedule={schedule}
             onDeclare={declare}
             onStart={() => startTest(NO_PHOTO)}
+            waits={startWaits}
           />
         );
       case 'extraTime':
@@ -1075,6 +1083,7 @@ function Flow({
                 lobby={lobby}
                 schedule={schedule}
                 onStart={startTest}
+                waits={startWaits}
                 refuse={refuse}
               />
             )}

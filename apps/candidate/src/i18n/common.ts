@@ -67,9 +67,20 @@ export const commonCopy = defineCopy({
     hi: 'पेज का यह हिस्सा नहीं खुल सका। आपका टेस्ट चल रहा है। अपना कनेक्शन देखें और फिर से कोशिश करें।',
     review: 'pending',
   },
+  // Whoever sees no test thinks of the time and of the answers first (SPEC-A-4).
   'common.part.test': {
-    en: 'We could not open your test on this page yet. Check your connection. This page keeps trying by itself. If your test is still not here after a minute, load this page again.',
-    hi: 'हम इस पेज पर आपका टेस्ट अभी नहीं खोल सके। अपना कनेक्शन देखें। यह पेज अपने आप कोशिश करता रहता है। अगर एक मिनट बाद भी आपका टेस्ट न दिखे, तो इस पेज को फिर से लोड करें।',
+    en: 'We could not open your test on this page yet. Your time may be running. All answers that were saved are kept. Check your connection. This page keeps trying by itself. If your test is still not here after a minute, load this page again.',
+    hi: 'हम इस पेज पर आपका टेस्ट अभी नहीं खोल सके। हो सकता है कि आपका समय चल रहा हो। आपके सहेजे गए सभी उत्तर सुरक्षित हैं। अपना कनेक्शन देखें। यह पेज अपने आप कोशिश करता रहता है। अगर एक मिनट बाद भी आपका टेस्ट न दिखे, तो इस पेज को फिर से लोड करें।',
+    review: 'pending',
+  },
+  'common.part.testBroke': {
+    en: 'Your test stopped on this page. Your time may be running. All answers that were saved are kept. Press Try again now. If that does not help, open your invitation link again.',
+    hi: 'इस पेज पर आपका टेस्ट रुक गया है। हो सकता है कि आपका समय चल रहा हो। आपके सहेजे गए सभी उत्तर सुरक्षित हैं। अभी “फिर से कोशिश करें” दबाएँ। अगर इससे काम न बने, तो अपना आमंत्रण लिंक फिर से खोलें।',
+    review: 'pending',
+  },
+  'common.startWaits': {
+    en: 'Loading everything your test needs. Your time has not started yet.',
+    hi: 'आपके टेस्ट के लिए ज़रूरी सभी चीज़ें लोड हो रही हैं। आपका समय अभी शुरू नहीं हुआ है।',
     review: 'pending',
   },
   // A withdrawal nobody confirmed (B-27): neither that it is recorded, nor that it is not.

@@ -425,7 +425,7 @@ describe('help and the withdrawal during a running test', { timeout: 30_000 }, (
       await waitForButton(c, voiceCopy['voice.stop'].en);
       broken = true;
       await click(await waitForButton(c, common('common.help'))); // the test is drawn again
-      await says(c, 'common.part.closed');
+      await says(c, 'common.part.testBroke');
       await waitFor(() => mic.tracks.every((t) => t.readyState === 'ended'), 'the microphone');
       expect(device.log).toContain('close');
       expect(device.log).toContain('voice:close');
@@ -463,6 +463,9 @@ describe('Start', () => {
       await settle(50);
       expect(starts()).toEqual([]);
       expect(buttonByText(c, START_TEST)?.disabled).toBe(true);
+      // SPEC-A-4 b: said beside the button, politely, while it lasts.
+      const waits = [...c.querySelectorAll('[role="status"]')].map((el) => el.textContent);
+      expect(waits).toContain(common('common.startWaits'));
       line.resolve(undefined);
       await waitFor(() => c.querySelector('#question'), 'the test');
       expect(starts()).toHaveLength(1);
@@ -483,10 +486,49 @@ describe('Start', () => {
     await says(c, 'common.problem.parts');
     await waitForButton(c, START_TEST);
     expect(starts()).toEqual([]);
+    expect(c.textContent).not.toContain(common('common.startWaits'));
     load.missing.clear();
     await click(await waitForButton(c, START_TEST));
     await waitFor(() => c.querySelector('#question'), 'the test');
     expect(starts()).toHaveLength(1);
+  });
+
+  // SPEC-A-4 d: without a photo step the declaration itself starts the test.
+  it('without the camera: the declaration is taken, but no session starts without the code; then the button starts it', async () => {
+    const exit = vi.fn(async () => undefined);
+    Object.defineProperty(document, 'fullscreenElement', {
+      configurable: true,
+      value: document.body,
+    });
+    Object.defineProperty(document, 'exitFullscreen', { configurable: true, value: exit });
+    load.missing.add('Test');
+    const c = await login({
+      next: 'deviceCheck', // the rules with the declaration come after it
+      over: {
+        'POST /v1/lobby/accommodations': () =>
+          json(200, { extraTime: null, flags: { ...NO_FLAGS, applied: true, cameraOff: true } }),
+      },
+    });
+    await waitFor(() => h1Text(c) === deviceCheckCopy['device.title'].en, 'the device check');
+    await click(await waitForButton(c, common('common.continue')));
+    await waitFor(() => h1Text(c) === lobbyCopy['rules.title'].en, 'the rules');
+    await tick(c);
+    const label = [...c.querySelectorAll('label')].find(
+      (l) => l.textContent === lobbyCopy['need.no_camera'].en,
+    );
+    await click(document.getElementById(label?.htmlFor ?? '') as HTMLElement);
+    await click(await waitForButton(c, START_TEST));
+    await says(c, 'common.problem.parts');
+    expect(net.paths().filter((p) => p.endsWith('/accommodations'))).toHaveLength(1);
+    expect(starts()).toEqual([]);
+    expect(exit).toHaveBeenCalled(); // nothing has started: no full screen
+    load.missing.clear();
+    await click(await waitForButton(c, START_TEST));
+    await waitFor(() => c.querySelector('#question'), 'the test');
+    expect(starts()).toHaveLength(1);
+    expect(net.paths().filter((p) => p.endsWith('/accommodations'))).toHaveLength(1);
+    Reflect.deleteProperty(document, 'fullscreenElement');
+    Reflect.deleteProperty(document, 'exitFullscreen');
   });
 
   it('a test without spoken answers does not wait for the code of the recordings, nor load it', async () => {
@@ -586,6 +628,15 @@ describe('in the background', () => {
     ]);
     expect(starts()).toEqual([]);
   });
+
+  // SPEC-A-4 a: whoever sees no test thinks of the time and of the answers first.
+  it.each(['common.part.test', 'common.part.testBroke'] as const)(
+    '%s says that the time may be running and that saved answers are kept',
+    (key) => {
+      expect(commonCopy[key].en).toMatch(/Your time may be running\. .*saved are kept/);
+      expect(commonCopy[key].hi).toMatch(/आपका समय चल रहा हो। .*सहेजे गए सभी उत्तर सुरक्षित/);
+    },
+  );
 
   it('a reload of a running test loads the same, and again by itself until it is there', async () => {
     load.missing.add('Test').add('WithdrawDialog');
