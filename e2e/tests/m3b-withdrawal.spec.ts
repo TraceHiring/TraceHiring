@@ -1,12 +1,12 @@
 // A candidate withdraws only by the explicit action (specs/m3b-candidate-experience.md AT-M3b-04, B-27, §3.6, E17 to E20), in a real
-// Chromium against the local stack. Four candidates go side by side: one before the test, one in it, one while a spoken answer is
-// uploaded, one after the test. They close the tab, reload, lose the network and have the tab crash, and the consent stands; then
-// the dialog, left and confirmed. What holds is read from the database: the invitation, the session, the consent rows and the
-// request.
+// Chromium against the local stack. Five candidates go side by side: one before the test, one in it, one while a spoken answer is
+// uploaded, one whose network goes right after the start, one after the test. They close the tab, reload, lose the network and
+// have the tab crash, and the consent stands; then the dialog, left and confirmed. What holds is read from the database: the
+// invitation, the session, the consent rows and the request.
 // On hold: m3b-voice-hold.spec.ts reaches that state after more than six minutes.
 // Skipped unless E2E_LOCAL=1. Synthetic data only; no failure message holds a token, link or code.
 import { randomBytes } from 'node:crypto';
-import { expect, test, type BrowserContext } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { sleep } from '../support/http.js';
 import {
   M3A_COPY,
@@ -357,6 +357,64 @@ const duringAnUpload = async (context: BrowserContext): Promise<void> => {
   expect(await storedKeys(`media/${spoken.ctx.orgId}/${sessionId}/voice/`)).toHaveLength(1);
 };
 
+/** The files of one part of the app, as the build names them in the page (apps/candidate/vite.config.ts). */
+const filesOfPart = (page: Page, part: string): Promise<string[]> =>
+  page.evaluate((name) => {
+    const list = document.querySelector<HTMLMetaElement>('meta[name="trace-parts"]')?.content;
+    if (list === undefined) throw new Error('the page has no list of its parts');
+    return (JSON.parse(list) as Record<string, string[]>)[name] ?? [];
+  }, part);
+const START_WITHOUT_A_PART =
+  'Your test has not started, because this page could not load everything it needs. Check your connection and press Start test again. If that does not help, open your invitation link again.';
+
+/**
+ * Everything a test needs is on the device before it starts: without help nothing starts, and with the network gone right after the
+ * start there is help, the recorder and the way to withdraw.
+ */
+const withoutANetwork = async (context: BrowserContext): Promise<void> => {
+  const spoken = await run.another(`E2E M3b offline ${RUN}`, SPOKEN, publishSpoken(SPOKEN));
+  const invitation = await spoken.invite(`offline-${RUN}`);
+  const page = await context.newPage();
+  const ui = await spoken.candidate(page);
+  const sent = (path: string) => ui.net.seen.filter((r) => r.path === path).length;
+  await ui.openLink(invitation.token, spoken.test.name);
+  const files = await filesOfPart(page, 'HelpPanel');
+  expect(files.length).toBeGreaterThan(0);
+  const isOne = (url: URL) => files.includes(url.pathname);
+  await page.route(isOne, (route) => route.abort('connectionfailed'));
+  await spoken.codeOnly(ui, invitation);
+  await ui.consent(await ui.declareAdult());
+  await ui.toPhoto();
+  await ui.takePhoto();
+  await ui.button('Start test').click();
+  await expect(page.getByText(START_WITHOUT_A_PART, { exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+  expect(sent('/v1/session/start')).toBe(0);
+  expect(consentState(invitation.invitationId)).toEqual(standing('otp_verified', null));
+
+  await page.unroute(isOne);
+  await ui.startTest(spoken.items);
+  await setNetwork(page, false);
+  const from = ui.net.seen.length;
+  await expectWithdrawalOffered(ui, true);
+  await leaveDialog(ui);
+  await beginRecording(ui);
+  await recordUntil(ui, 3);
+  await stopRecording(ui);
+  await expect(voiceItem(page)).toHaveAttribute('data-phase', 'ended');
+  await expect(page.getByTestId('timer')).toBeVisible();
+  await openDialog(ui);
+  await confirmWithdrawal(ui);
+  await expect(dialogOf(page).getByText(SCREEN_COPY.unconfirmed)).toBeVisible();
+  // No code of the app was asked for on the way.
+  const asked = ui.net.seen.slice(from).map((r) => r.path);
+  expect(asked.filter((path) => /\.(js|css)$/.test(path))).toEqual([]);
+  await setNetwork(page, true);
+  await expect(ui.heading(SCREEN_COPY.withdrawnTitle)).toBeVisible({ timeout: 45_000 });
+  await waitConsentState(invitation.invitationId, withdrawnAt('in_test', 'withdrawn', 'withdrawn'));
+};
+
 test('no closed tab, crash, reload or outage withdraws anybody, and the dialog does, before, in and after the test (AT-M3b-04)', async ({
   browser,
 }) => {
@@ -365,6 +423,7 @@ test('no closed tab, crash, reload or outage withdraws anybody, and the dialog d
     'before the test': () => onOwnDevice(browser, 'lobby', beforeTheTest),
     'in the test': () => onOwnDevice(browser, 'test', inTheTest),
     'during an upload': () => onOwnDevice(browser, 'upload', duringAnUpload),
+    'without a network': () => onOwnDevice(browser, 'offline', withoutANetwork),
     'after the test': () => onOwnDevice(browser, 'receipt', afterTheTest),
   });
 });
