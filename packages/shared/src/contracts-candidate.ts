@@ -577,7 +577,7 @@ export const EventBatchReqV3 = EventBatchReq.extend({
 export type EventBatchReqV3 = z.infer<typeof EventBatchReqV3>;
 /**
  * `refusedSeqs` (M1, R5-20): events of this stream acknowledged but recorded as refused (an answer for a closed
- * section or a passed forward-only position). They advance `ackSeq` like accepted ones and never change an answer.
+ * section or a passed forward-only position), and starts of a recording that was not taken (M3b W3-1). They advance `ackSeq` like accepted ones and never change an answer.
  */
 export const EventBatchAck = z
   .strictObject({

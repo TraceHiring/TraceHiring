@@ -2277,14 +2277,17 @@ export class SessionCore implements SessionApi {
       }
       const regressed = tLast !== undefined && t < tLast;
       if (!regressed) tLast = t;
+      // W3-1: a page whose recording did not begin is told so; it then sends none of its sound.
+      const told = answer || body.kind === 'voice.start';
       if (late && body.kind !== 'answer.voice') {
-        if (answer) refuseSeq(seq);
+        if (told) refuseSeq(seq);
         hw = seq;
         continue;
       }
       if (regressed && !answer) {
         // A-13: acknowledged and counted, never stored (eventLeaf refuses a refused signal), no gseq.
         counts.regressions += 1;
+        if (told) refuseSeq(seq);
         hw = seq;
         continue;
       }
@@ -2327,6 +2330,7 @@ export class SessionCore implements SessionApi {
             streamId,
             // After the end only the recording that ran then is still open, and only its manifest gets here (B-20).
             open: late || nav?.answer(body.item, at) !== 'refused',
+            carriedFrom: origin ? stream.openedAt : null,
             lastSaveAt: (nav?.deadlineOf(body.item, at) ?? meta.deadlineAt) + GRACE_MS,
             outage: retired,
             running: meta.state === 'in_progress',
@@ -2341,7 +2345,9 @@ export class SessionCore implements SessionApi {
           refused = true;
           refuseSeq(seq);
         } else {
-          // Acknowledged and never stored: only an answer is kept as refused. The ack's `voice` says where the attempt is.
+          // Acknowledged and never stored: only an answer is kept as refused. The ack's `voice` says where the attempt is,
+          // which may be another page's: so a start is listed too (W3-1).
+          if (told) refuseSeq(seq);
           hw = seq;
           continue;
         }

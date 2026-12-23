@@ -237,7 +237,8 @@ describe('what is taken after the end (SEC-1, SEC-2, SEC2-1)', () => {
     const before = [...events].length;
     const [a, b, c] = [page.next(), page.next(), page.next()];
     const out = await page.send(heartbeat(a), text(b, 1, 0, 0, 'late'), vStart(c, Q2));
-    expect(out).toMatchObject({ ok: true, ackSeq: c, refusedSeqs: [b] });
+    // The start too (W3-1): its page must send none of its sound.
+    expect(out).toMatchObject({ ok: true, ackSeq: c, refusedSeqs: [b, c] });
     expect([...page.h.kv.list({ prefix: 'ev:' })]).toHaveLength(before);
     expect(await page.h.core.item(AUTH, Q1)).toEqual({ ok: false, error: 'closed' });
   });

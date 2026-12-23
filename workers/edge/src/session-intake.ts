@@ -1,7 +1,7 @@
 // What a batch's M3b events do (specs/m3b-candidate-experience.md §3.4, §6). SessionCore's accept loop hands each one over
 // after the checks every event gets; the changes are kept here until the whole batch is accepted, so a refused batch leaves
 // nothing behind. An event that is not applied is acknowledged and not stored, except a manifest, which is stored as refused
-// like every other answer (W1-6: only answers are listed to the page).
+// like every other answer. Those two, and a start that was not taken (W3-1), are listed to the page as refused.
 import type { EventBody } from './session-evidence.js';
 import {
   finish,
@@ -33,6 +33,8 @@ export interface Handled {
 export interface VoiceContext extends Omit<StartContext, 'latest'> {
   /** The question may be answered at `at`: its section is open and it was not passed (W1-17). */
   open: boolean;
+  /** When the older stream that a carry brings was opened; null on the page's own stream. */
+  carriedFrom: number | null;
   /** The no-voice accommodation is pinned (B-8). */
   micMonitoringOff: boolean;
 }
@@ -80,7 +82,15 @@ export class Intake {
     if (!ctx.open) return { taken: 'refused' };
     switch (body.kind) {
       case 'answer.voice':
-        // Of the attempt the question is at: a replaced one without a manifest is closed (W1-20).
+        // Of the attempt the question is at: a replaced one without a manifest is closed (W1-20). And never of a recording that
+        // another page began after this one was left (W3-1; the rule for typed answers is W2-15).
+        if (
+          ctx.carriedFrom !== null &&
+          current?.streamId !== ctx.streamId &&
+          (current?.startedAt ?? 0) > ctx.carriedFrom
+        ) {
+          return { taken: 'refused' };
+        }
         return finish(current?.attempt === body.attempt ? current : undefined, body, ctx.running);
       case 'voice.start': {
         const latest =

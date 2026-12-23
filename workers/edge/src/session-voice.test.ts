@@ -356,6 +356,51 @@ describe('the start and the manifest (B-16, B-19, SEC2-1)', () => {
     expect(await page.send(vStart(page.next(), 1))).toEqual({ ok: false, error: 'bad_request' });
   });
 
+  // W3-1 (D7-SEC-3): the page that recorded offline learns that its start was not taken, so none of its sound leaves it.
+  it('a start that is not taken is listed as refused, also when it is sent again', async () => {
+    const page = await voicePage();
+    const { h } = page;
+    expect((await page.start(Q1, { n: serveNonce(Q2) })).refusedSeqs).toEqual([page.seq]);
+    expect((await page.start(Q1, { attempt: 2 })).refusedSeqs).toEqual([page.seq]);
+    expect((await page.start(Q1)).refusedSeqs).toBeUndefined();
+    const again = await page.must(vStart(page.seq - 1, Q1), vStart(page.seq, Q1));
+    expect(again.refusedSeqs).toEqual([page.seq - 1]);
+    h.clock.ms += 10 * S; // the limit of batches
+    await page.must(heartbeat(page.next(), 50_000));
+    expect((await page.start(Q2, { t: 40_000 })).refusedSeqs).toEqual([page.seq]);
+    // Listed, and still not stored: nothing of it counts (W1-6).
+    const kinds = [...h.kv.list<{ body: { kind: string } }>({ prefix: 'ev:' })].map(
+      ([, e]) => e.body.kind,
+    );
+    expect(kinds.filter((k) => k === 'voice.start')).toHaveLength(1);
+    // What the page only tells is acknowledged as before.
+    const told = await page.must({
+      ...{ seq: page.next(), t: 60_000, kind: 'voice.fail', item: Q2 },
+      ...{ attempt: 1, reason: 'recorder_error' },
+    });
+    expect(told).not.toHaveProperty('refusedSeqs');
+  });
+
+  it('a manifest from before another page began the recording is not its manifest (W2-15, W3-1)', async () => {
+    const page = await voicePage();
+    const { h } = page;
+    // The first device: its start and its manifest never arrive before the outage is over.
+    const old = page.stream;
+    h.clock.ms += 200 * S;
+    const attached = await h.core.attach(AUTH);
+    if (!attached.ok || attached.kind !== 'live') throw new Error('attach');
+    page.stream = attached.view.streamId;
+    page.seq = 0;
+    await page.start(Q1);
+    const theirs = [vStart(1, Q1), await manifest(2, Q1, take())];
+    const carry = { streamId: page.stream, origin: { streamId: old }, events: theirs };
+    expect(await h.core.events(AUTH, carry)).toMatchObject({ ok: true, refusedSeqs: [1, 2] });
+    expect(stored(h, Q1)).toMatchObject({ state: 'open', manifest: null });
+    // Its own manifest is taken as ever.
+    expect((await page.finish(Q1, take())).refusedSeqs).toBeUndefined();
+    expect(stored(h, Q1).state).toBe('recorded');
+  });
+
   it('one recording at a time; a page that is gone does not hold the next one up', async () => {
     const page = await voicePage({}, {}, undefined, twoVoiceSections());
     const { h } = page;
