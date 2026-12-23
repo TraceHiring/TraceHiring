@@ -2925,15 +2925,15 @@ export class SessionCore implements SessionApi {
     const events = await file(keys.events, bodies.events);
     const chain = await file(keys.chain, bodies.chain);
     const kept = this.#kv.get<LastMessage>(K.mirror);
+    // A session finished before M3a measured no authority, and the jobs take no last message without it (OPEN-M3a-3).
+    if (meta.chain.length === 0) throw new Error('session_before_m3a');
     if (kept !== undefined) return { message: kept, ...bodies };
     const source: Meta = this.#meta() ?? meta;
     const rows = this.#rows(meta);
-    // A session finished before M3a has no chain and no measured authority: its message is D1's (W1-13).
-    const attested = meta.chain.length > 0;
     const message: LastMessage =
       final === null
         ? withdrawnMessage(source, rows, { events, chain })
-        : finalMessage(source, rows, { final, events, chain: attested ? chain : null });
+        : finalMessage(source, rows, { final, events, chain });
     this.#kv.put(K.mirror, message);
     return { message, ...bodies };
   }
@@ -3012,9 +3012,7 @@ export class SessionCore implements SessionApi {
         }
       }
       await this.#evidence.put(keys.events, events, 'application/x-ndjson');
-      if (message.evidence.chainKey !== undefined) {
-        await this.#evidence.put(keys.chain, chain, 'application/x-ndjson');
-      }
+      await this.#evidence.put(keys.chain, chain, 'application/x-ndjson');
       await this.#evidence.put(keys.mirror, JSON.stringify(message), 'application/json');
       await this.#mirror.send(message);
       delivered = true;

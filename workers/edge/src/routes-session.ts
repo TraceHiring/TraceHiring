@@ -48,7 +48,6 @@ import {
   WithdrawRes,
 } from '@trace/shared/contracts/m3b';
 import type { Hono } from 'hono';
-import { z } from 'zod';
 import {
   bearer,
   capBody,
@@ -122,7 +121,6 @@ export const sessionAuth = async (c: EdgeContext, deps: RouteDeps): Promise<Sess
 const POSITION = /^[1-9][0-9]{0,2}$/;
 
 /** Of an item: `afterSeq` (R5-45, v2 on) and `retake=1` (M3b W1-19), each at most once. Any other key or value is 400. */
-const ItemQuery = ItemGetQuery.extend({ retake: z.literal('1').optional() });
 const onceEach = (all: Record<string, string[]>): Record<string, string | string[] | undefined> =>
   Object.fromEntries(Object.entries(all).map(([key, v]) => [key, v.length === 1 ? v[0] : v]));
 
@@ -387,7 +385,7 @@ export const mountSessionRoutes = (app: Hono<EdgeEnv>, deps: RouteDeps): void =>
       const { session, auth } = await sessionAuth(c, deps);
       const raw = c.req.param('pos') ?? '';
       if (!POSITION.test(raw)) return fail('bad_request');
-      const query = ItemQuery.safeParse(onceEach(c.req.queries()));
+      const query = ItemGetQuery.safeParse(onceEach(c.req.queries()));
       if (!query.success) return fail('bad_request');
       const { afterSeq, retake } = query.data;
       const out = await otpCall(() =>

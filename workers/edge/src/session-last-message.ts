@@ -168,11 +168,11 @@ export const endedSoFar = (
   ...photoMirror(source),
 });
 
-/** The final mirror of a submitted or auto-submitted session. `chain`: absent for one finished before M3a (W1-13). */
+/** The final mirror of a submitted or auto-submitted session. */
 export const finalMessage = (
   source: EndedSource,
   rows: ServedRows,
-  files: { final: EvidenceFile; events: EvidenceFile; chain: EvidenceFile | null },
+  files: { final: EvidenceFile; events: EvidenceFile; chain: EvidenceFile },
 ): SessionMirrorMessage => {
   const { final, events, chain } = files;
   const message = SessionMirrorMessage.parse({
@@ -193,9 +193,10 @@ export const finalMessage = (
       finalSha256: final.sha256,
       eventsKey: events.key,
       eventsSha256: events.sha256,
-      ...(chain === null ? {} : { chainKey: chain.key, chainSha256: chain.sha256 }),
+      chainKey: chain.key,
+      chainSha256: chain.sha256,
     },
-    ...(chain === null ? {} : { authority: authorityOf(source) }),
+    authority: authorityOf(source),
     replay: source.replay ?? 'mismatch',
     signalCatalogVersion: rows.signalCatalogVersion,
     coverage: source.coverage ?? { activeMs: 0, coveredMs: 0 },

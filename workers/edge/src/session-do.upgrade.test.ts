@@ -2,7 +2,7 @@
 // the object's first request or alarm, once and the same way whichever comes first. L is that moment, so the silence
 // before it is neither credited nor an outage; the chain starts at h0 and names no event stored before it (nothing is
 // invented); mirrorSeq starts at 0 with an empty outbox. A finished session whose final mirror was still pending is
-// sent, as D1 would have sent it. The stored shapes below are written by hand from D1's and M2's session-core.ts
+// given up (OPEN-M3a-3). The stored shapes below are written by hand from D1's and M2's session-core.ts
 // (55af7b3, 861bbf4), so a change of today's types cannot change them. Synthetic data only.
 import { SessionMirrorMessage, SessionViewV2 } from '@trace/shared/contracts/candidate';
 import {
@@ -12,34 +12,28 @@ import {
   verifyEventLines,
 } from '@trace/shared/session-chain';
 import { describe, expect, it } from 'vitest';
-import { sha256Hex } from './encoding.js';
 import { LEAF_KEY, objectText } from './edge.test-helpers.js';
 import { evidenceKeys, GRACE_MS } from './session-core.js';
-import { receiptRefOf, type StoredEvent } from './session-evidence.js';
+import { type StoredEvent } from './session-evidence.js';
 import {
   AUTH,
   attachView,
   choice,
-  CONSENT,
-  DURATION_SECONDS,
   fireDue,
   heartbeat,
   keepAlive,
-  makePackage,
   MCQ,
   paste,
   POOL,
-  RULESET,
   SECTION_SECONDS,
   startInput,
   suspendAlarm,
-  TEST_VERSION,
   text,
   WRITTEN,
   type CoreHarness,
 } from './session.test-helpers.js';
 import { d1Events, M3A_FIELDS, seed, STREAM, type Mirror } from './session-upgrade.test-helpers.js';
-import { INVITATION, ORG, SESSION } from './token.test-helpers.js';
+import { ORG, SESSION } from './token.test-helpers.js';
 
 const S = 1000;
 const MIN = 60 * S;
@@ -312,95 +306,35 @@ describe('a finished session stored before M3a (W1-13)', () => {
     nextAt: at,
     leaseUntil: at + 30 * S,
   });
-  const legacy = async (startedAt: number, submittedAt: number, final: string) => ({
+  /** What D1 built and stored: no authority block, no chain. */
+  const legacy = {
     v: 1,
     jobKind: 'session_mirror',
     mirrorSeq: 1,
-    jobKey: `${SESSION}:session_mirror:${RULESET}`,
-    sessionId: SESSION,
-    orgId: ORG,
-    invitationId: INVITATION,
-    testVersionId: TEST_VERSION,
-    rulesetVersionId: RULESET,
-    consentId: CONSENT,
-    state: 'submitted',
-    receiptRef: await receiptRefOf(SESSION),
-    startedAt: iso(startedAt),
-    deadlineAt: iso(startedAt + DURATION_SECONDS * S),
-    submittedAt: iso(submittedAt),
-    lastEventSeq: 4,
-    streamCount: 2,
-    resumeCount: 1,
-    served: [
-      {
-        position: WRITTEN,
-        itemVersionId: makePackage().items[1]?.itemVersionId,
-        servedAt: iso(startedAt + S),
-      },
-    ],
-    evidence: {
-      finalKey: KEYS.final,
-      finalSha256: await sha256Hex(final),
-      eventsKey: KEYS.events,
-      eventsSha256: await sha256Hex(d1Events(startedAt)),
-    },
-    replay: 'ok',
-    signalCatalogVersion: 'd1-signals-v1',
-    coverage: { activeMs: 60_000, coveredMs: 20_000 },
-    gaps: [{ from: iso(startedAt + 20_000), to: iso(startedAt + 60_000), label: 'connectivity' }],
-    photo: null,
-    photoSkippedReason: 'declined',
-  });
-  const finalBody = async () =>
-    JSON.stringify({
-      v: 1,
-      sessionId: SESSION,
-      answers: [
-        {
-          position: WRITTEN,
-          kind: 'text',
-          text: 'old',
-          sha256: await sha256Hex('old'),
-          finalSeq: 1,
-        },
-      ],
-    });
+    evidence: { finalKey: KEYS.final },
+  };
 
-  it('pending, its message already built: exactly that message is sent, with the evidence it names', async () => {
-    const { h, startedAt, submittedAt } = await seed({ finished: dead(0) });
-    const message = await legacy(startedAt, submittedAt ?? 0, await finalBody());
-    h.kv.put('mirror', message);
+  // OPEN-M3a-3: the jobs take no final without its authority block any more, and nothing here can make one up. M3a was
+  // released long before; the 24 h in which such a message is tried have passed.
+  it.each([
+    ['its message already built', false, true],
+    ['its message never built', false, false],
+    ['package v2', true, false],
+  ])('pending, %s: nothing is sent, and it is given up with a log line', async (_n, v2, built) => {
+    const { h, submittedAt } = await seed({ v2, finished: dead(0) });
+    if (built) h.kv.put('mirror', legacy);
     await fireDueOnce(h);
-    expect(h.queue.sent).toEqual([message]);
-    expect(SessionMirrorMessage.parse(h.queue.sent[0]).mirrorSeq).toBe(1);
-    expect(objectText(h.evidence, KEYS.final)).toBe(await finalBody());
-    expect(objectText(h.evidence, KEYS.events)).toBe(d1Events(startedAt));
-    expect(JSON.parse(objectText(h.evidence, KEYS.mirror))).toEqual(message);
-    // It names no chain, so none is written.
-    expect(h.evidence.objects.has(KEYS.chain)).toBe(false);
-    expect(meta(h).mirror).toMatchObject({ state: 'acked', attempts: 2 });
-    expect(h.alarm.at).toBeNull();
-  });
-
-  it('pending, its message never built: built as D1 would have (a valid mirrorSeq, no authority, no chain) and sent once', async () => {
-    const { h, startedAt, submittedAt } = await seed({ finished: dead(0) });
+    expect(meta(h).mirror).toMatchObject({ state: 'pending', attempts: 2 });
+    expect(h.lines.join('')).not.toContain('session.mirror_failed');
+    h.clock.ms = (submittedAt ?? 0) + 24 * 60 * 60 * S;
     await fireDueOnce(h);
-    expect(h.queue.sent).toEqual([await legacy(startedAt, submittedAt ?? 0, await finalBody())]);
-    expect(h.evidence.objects.has(KEYS.chain)).toBe(false);
-    expect(meta(h)).toMatchObject({ mirrorSeq: 1, mirror: { state: 'acked' } });
-    await h.core.alarm();
-    expect(h.queue.sent).toHaveLength(1);
+    expect(meta(h).mirror).toMatchObject({ state: 'failed' });
+    expect(h.lines.filter((line) => line.includes('session.mirror_failed'))).toHaveLength(1);
+    expect(h.queue.sent).toEqual([]);
     expect(h.progress).toEqual([]);
-  });
-
-  it('pending, package v2: sent as a v2 message with its draws', async () => {
-    const { h } = await seed({ v2: true, finished: dead(0) });
-    await fireDueOnce(h);
-    const message = SessionMirrorMessage.parse(h.queue.sent[0]);
-    if (message.v !== 2) throw new Error('not a v2 message');
-    expect(message.mirrorSeq).toBe(1);
-    expect(message.draws.map((d) => d.sectionId)).toContain(POOL);
-    expect(message.authority).toBeUndefined();
+    expect(h.evidence.objects.size).toBe(0);
+    // The candidate still sees the receipt.
+    expect(await h.core.attach(AUTH)).toMatchObject({ ok: true, view: { state: 'submitted' } });
   });
 
   it('delivered: the receipt is read as before, nothing is sent again and no alarm is set', async () => {

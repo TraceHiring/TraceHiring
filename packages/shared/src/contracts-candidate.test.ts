@@ -663,6 +663,36 @@ describe('TestPackage (§4.4): key-free by construction', () => {
   });
 });
 
+const outage = {
+  from: T0,
+  to: T1,
+  seconds: 1800,
+  credited: true,
+  endedBy: 'contact',
+  servedBefore: [1, 2],
+};
+const tailRow = { streamId: id(31), events: 12, delaySeconds: 40 };
+const authority = {
+  policyId: 'conn-v1',
+  creditedSeconds: 1800,
+  creditedResumes: 1,
+  reloginCount: 2,
+  amnestyRelogins: 1,
+  streamCount: 3,
+  outageCount: 1,
+  outageSecondsSum: 1800,
+  outagesNearThreshold: 0,
+  pausedEditRefusals: 0,
+  nonceMismatches: 0,
+  clockRegressions: 0,
+  chainHead: HEX,
+  chainLength: 9,
+  lastEventSeq: 42,
+  suspendedAt: null,
+  outages: [outage],
+  tails: [tailRow],
+};
+
 describe('SessionMirrorMessage (§4.4 code block)', () => {
   const message = {
     v: 1,
@@ -689,7 +719,10 @@ describe('SessionMirrorMessage (§4.4 code block)', () => {
       finalSha256: HEX,
       eventsKey: 'sessions/o/s/events.ndjson',
       eventsSha256: HEX,
+      chainKey: 'sessions/o/s/chain.ndjson',
+      chainSha256: HEX,
     },
+    authority,
     replay: 'ok',
     signalCatalogVersion: 'd1-signals-1',
     coverage: { activeMs: 600000, coveredMs: 590000 },
@@ -1813,7 +1846,10 @@ const mirrorV1 = {
     finalSha256: HEX,
     eventsKey: `sessions/${id(42)}/${id(60)}/events.ndjson`,
     eventsSha256: HEX,
+    chainKey: `sessions/${id(42)}/${id(60)}/chain.ndjson`,
+    chainSha256: HEX,
   },
+  authority,
   replay: 'ok',
   signalCatalogVersion: 'd1-signals-v1',
   coverage: { activeMs: 600000, coveredMs: 590000 },
@@ -2004,6 +2040,8 @@ describe('ItemGetQuery (R5-45)', () => {
     expect(ItemGetQuery.parse({ afterSeq: '5' })).toEqual({ afterSeq: 5 });
     expect(ItemGetQuery.parse({ afterSeq: '0' })).toEqual({ afterSeq: 0 });
     expect(ItemGetQuery.parse({})).toEqual({});
+    expect(ItemGetQuery.parse({ retake: '1' })).toEqual({ retake: '1' }); // M3b W1-19
+    for (const retake of ['0', '', 'true', '2']) expect(ok(ItemGetQuery, { retake })).toBe(false);
   });
   it.each([['-1'], ['1.5'], ['x'], ['']])('refuses afterSeq %j', (afterSeq) => {
     expect(ok(ItemGetQuery, { afterSeq })).toBe(false);
@@ -2481,36 +2519,6 @@ describe('M3a: the buffer key and the suspended start (§3.6, §5)', () => {
   );
 });
 
-const outage = {
-  from: T0,
-  to: T1,
-  seconds: 1800,
-  credited: true,
-  endedBy: 'contact',
-  servedBefore: [1, 2],
-};
-const tailRow = { streamId: id(31), events: 12, delaySeconds: 40 };
-const authority = {
-  policyId: 'conn-v1',
-  creditedSeconds: 1800,
-  creditedResumes: 1,
-  reloginCount: 2,
-  amnestyRelogins: 1,
-  streamCount: 3,
-  outageCount: 1,
-  outageSecondsSum: 1800,
-  outagesNearThreshold: 0,
-  pausedEditRefusals: 0,
-  nonceMismatches: 0,
-  clockRegressions: 0,
-  chainHead: HEX,
-  chainLength: 9,
-  lastEventSeq: 42,
-  suspendedAt: null,
-  outages: [outage],
-  tails: [tailRow],
-};
-
 describe('M3a: SessionAuthorityMirror (§3.7, SR2-5)', () => {
   const accepts = (patch: object) =>
     ok(Candidate.SessionAuthorityMirror, { ...authority, ...patch });
@@ -2646,7 +2654,7 @@ describe('M3a: the final mirror and the mirror queue (§3.7, §5)', () => {
   it.each([
     ['v1', mirrorV1, mirrorV1.served[0]],
     ['v2', mirrorV2, servedPool],
-  ])('%s may carry authority, nonceSha256 and the chain evidence', (_v, mirror, row) => {
+  ])('%s carries authority, nonceSha256 and the chain evidence', (_v, mirror, row) => {
     const full = {
       ...mirror,
       mirrorSeq: 5,
@@ -2665,11 +2673,16 @@ describe('M3a: the final mirror and the mirror queue (§3.7, §5)', () => {
     const badHash = { ...full, evidence: { ...full.evidence, chainSha256: 'x' } };
     expect(ok(SessionMirrorMessage, badHash)).toBe(false);
   });
-  // OPEN-M3a-3: legacy for one release, so a stored pre-M3a mirror.json keeps parsing in the sweep.
-  it('a pre-M3a mirror.json (no authority, nonce hashes or chain keys) still parses', () => {
+  it('a final without its authority block or its chain is refused (OPEN-M3a-3)', () => {
     for (const mirror of [mirrorV1, mirrorV2]) {
-      expect(ok(SessionMirrorMessage, JSON.parse(JSON.stringify(mirror)))).toBe(true);
-      expect(ok(Candidate.MirrorQueueMessage, JSON.parse(JSON.stringify(mirror)))).toBe(true);
+      for (const old of [
+        without(mirror, 'authority'),
+        { ...mirror, evidence: without(mirror.evidence, 'chainKey') },
+        { ...mirror, evidence: without(mirror.evidence, 'chainSha256') },
+      ]) {
+        expect(ok(SessionMirrorMessage, old)).toBe(false);
+        expect(ok(Candidate.MirrorQueueMessage, old)).toBe(false);
+      }
     }
   });
   it('the queue holds final, progress or withdrawn messages, told apart by jobKind', () => {

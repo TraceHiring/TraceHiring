@@ -13,6 +13,7 @@ import { MemoryEvidence, ndjson } from '../src/integrity/world.test-helpers.js';
 import { sha256Hex } from '../src/mirror/evidence.js';
 import { startAsCandidate } from './candidate.js';
 import { newId, type Harness } from './harness.js';
+import { authority, chainOf } from '../src/mirror/authority.test-helpers.js';
 
 export interface OrgFixture {
   org: string;
@@ -273,7 +274,9 @@ export const seedSession = async (
       finalSha256: await sha256Hex(finalBody),
       eventsKey,
       eventsSha256: await sha256Hex(eventsBody),
+      ...chainOf(f.org, session),
     },
+    authority: authority({ lastEventSeq: Math.max(6, ...o.lines.map((l) => l.gseq)) }),
     replay: 'ok',
     signalCatalogVersion: 'd1-signals-v1',
     coverage: { activeMs: 1_500_000, coveredMs: 1_500_000 },

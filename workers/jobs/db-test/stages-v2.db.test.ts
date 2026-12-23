@@ -35,6 +35,7 @@ import {
   openHarness,
   type Harness,
 } from './harness.js';
+import { authority, chainOf } from '../src/mirror/authority.test-helpers.js';
 
 let h: Harness;
 const ORG = newId();
@@ -404,7 +405,11 @@ const startSession = async (plan: Plan): Promise<Session> => {
       finalSha256: await sha256Hex(finalBody),
       eventsKey,
       eventsSha256: await sha256Hex(eventsBody),
+      ...chainOf(ORG, session),
     },
+    authority: authority({
+      lastEventSeq: Math.max(10 + plan.choices.length, ...lines.map((l) => l.gseq)),
+    }),
     replay: 'ok' as const,
     signalCatalogVersion: 'd1-signals-v1',
     coverage: { activeMs: 1_500_000, coveredMs: 1_500_000 },
