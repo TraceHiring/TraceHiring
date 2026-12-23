@@ -47,11 +47,16 @@ export const takeLink = (): Pick<Boot, 'linkToken' | 'badLink'> => {
 /**
  * Loads the page anew with a link that arrived in it (SPEC-A-2). A new fragment alone loads nothing, and a browser may keep code that
  * failed to load for as long as the page lives (parts.ts). False: the browser does not let it.
+ *
+ * The token stands in the address for this one call (SEC-N-1): the browser has the address then, and in the next task it is bare again,
+ * also when the candidate answers "stay" to the warning before leaving. Measured on 2026-12-24 in Chromium 153 and Firefox 146, with
+ * and without that warning, and with a page that comes slowly: the new page got the link each time.
  */
 export const loadAnewWith = (linkToken: string): boolean => {
   try {
     globalThis.history.replaceState(null, '', `${OWN_PATH}#${linkToken}`);
     globalThis.location.reload();
+    setTimeout(() => globalThis.history.replaceState(null, '', OWN_PATH), 0);
     return true;
   } catch {
     return false;

@@ -203,6 +203,7 @@ export const testDefaults = () => ({
   helpOpen: false,
   voices: {
     ...{ open: async () => null, openAtLast: async () => null, known: () => undefined },
+    startRefused: () => undefined,
     upload: () => ({ kind: 'none' }) as const,
     subscribe: () => () => undefined,
     wipe: async () => undefined,

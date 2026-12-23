@@ -13,7 +13,7 @@ import {
   type ReactNode,
 } from 'react';
 import { useCopy } from '../i18n/language';
-import { pageNow } from '../page-clock';
+import { GAP_MS, pageNow } from '../page-clock';
 import { useNow } from '../test/clock';
 import { ErrorSummary, Status, ui } from '../ui';
 import { voiceCopy } from './copy';
@@ -82,6 +82,13 @@ export function VoiceItem(props: VoiceItemProps) {
     servedAtMs: props.servedAtMs,
     shownAtMs: pageNow() + offsetMs,
   }));
+  // The device slept, or the first answer of the edge corrected its time (SPEC-N-2): whoever comes back is told that the recording is
+  // about to start, as on a page that is shown late.
+  const [shownBy, setShownBy] = useState(offsetMs);
+  if (Math.abs(offsetMs - shownBy) > GAP_MS) {
+    setShownBy(offsetMs);
+    setPrep({ ...prep, shownAtMs: now + offsetMs });
+  }
   const endsAtMs = prepEndsAt({
     ...prep,
     prepSeconds: props.prepSeconds,

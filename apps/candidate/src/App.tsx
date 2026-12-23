@@ -36,6 +36,7 @@ import {
 import { createApi, isOffline, isV3, sessionOver, type ApiFailure, type ApiResult } from './api';
 import { attachTimed, RECOVER_AGAIN_MS } from './attach';
 import { EMPTY_BOOT, linkHashOf, loadAnewWith, takeLink, type Boot } from './boot';
+import { sendLastWords } from './buffer/last-words';
 import { heldEdits } from './buffer/recover';
 import type { Attached } from './buffer/types';
 import {
@@ -140,6 +141,12 @@ const onDamagedIn = (step: Step): OnDamaged | null => {
   }
 };
 
+/** What a link that arrives during a test has to know of it. */
+interface RunningTest {
+  /** Brings what is only in the memory of the page to the edge. What it cannot bring is counted, and the next page tells it. */
+  saveWords(): Promise<void>;
+}
+
 type SendWithdrawal = () => Promise<ApiResult<WithdrawRes>>;
 
 const NOTHING: VoiceUpload = { kind: 'none' };
@@ -165,6 +172,8 @@ export function App({ boot = EMPTY_BOOT, deps = SESSION_DEPS }: AppProps) {
   /** Whether the running flow has ended on a screen that sends the candidate back to their link. */
   const needsLink = useRef(false);
   const onDamaged = useRef<OnDamaged>('end');
+  /** The flow's test, while it is the step on the screen. */
+  const running = useRef<RunningTest | null>(null);
   /** A damaged link came while a session was being opened. */
   const damaged = useRef(false);
 
@@ -196,8 +205,16 @@ export function App({ boot = EMPTY_BOOT, deps = SESSION_DEPS }: AppProps) {
     }
     if (linkToken === null) return;
     damaged.current = false;
-    // Our words sent the candidate here: the link has to do more than change the fragment (SPEC-A-2).
-    if (Object.values(deps.parts).some((part) => part.isHurt()) && loadAnewWith(linkToken)) return;
+    // Our words sent the candidate here: the link has to do more than change the fragment (SPEC-A-2). A test that runs is not loaded
+    // anew for its help or another part beside it (SPEC-N-3).
+    const inTest = running.current;
+    const needed = inTest === null ? Object.values(deps.parts) : [deps.parts.Test];
+    if (needed.some((part) => part.isHurt())) {
+      taken.current += 1;
+      const mine = taken.current;
+      await inTest?.saveWords();
+      if (taken.current !== mine || loadAnewWith(linkToken)) return;
+    }
     // The same link changes nothing, except where the screen asks for it.
     if (linkToken === flow.boot.linkToken && !needsLink.current) return;
     taken.current += 1;
@@ -237,6 +254,9 @@ export function App({ boot = EMPTY_BOOT, deps = SESSION_DEPS }: AppProps) {
     void deps.deleteStaleStores(); // W2-12, M3b B-14: only stores with nothing from the last 6 h
   }, [deps]);
 
+  const onTest = useCallback((test: RunningTest | null) => {
+    running.current = test;
+  }, []);
   const onNeedsLink = useCallback((needs: boolean) => {
     needsLink.current = needs;
   }, []);
@@ -250,6 +270,7 @@ export function App({ boot = EMPTY_BOOT, deps = SESSION_DEPS }: AppProps) {
         deps={deps}
         onNeedsLink={onNeedsLink}
         onDamagedNow={onDamagedNow}
+        onTest={onTest}
       />
     </LanguageProvider>
   );
@@ -261,9 +282,11 @@ function Flow({
   deps,
   onNeedsLink,
   onDamagedNow,
+  onTest,
 }: Required<AppProps> & {
   onNeedsLink: (needs: boolean) => void;
   onDamagedNow: (now: OnDamaged) => void;
+  onTest: (test: RunningTest | null) => void;
 }) {
   const [state, dispatch] = useReducer(reducer, boot, initialState);
   const api = useMemo(() => (boot.origin === null ? null : createApi(boot.origin)), [boot.origin]);
@@ -308,7 +331,25 @@ function Flow({
   const sessionId = useRef<string | null>(null);
 
   /** The last stream of the test screen: its words that the edge does not have yet, also after an error took the screen away. */
-  const lastStream = useRef<{ sessionToken: string; stream: KeptStream } | null>(null);
+  const lastStream = useRef<{
+    sessionToken: string;
+    stream: KeptStream;
+    /** The device keeps them too. */
+    onDevice: boolean;
+  } | null>(null);
+  const saveWords = useCallback(async () => {
+    const last = lastStream.current;
+    if (api === null || last === null || last.onDevice) return;
+    lastStream.current = null; // nobody else sends them now
+    const lost = await sendLastWords(api, last.sessionToken, last.stream);
+    if (lost > 0) addLost(last.sessionToken, lost);
+  }, [api]);
+  const testIsHere = step.name === 'test';
+  useEffect(() => {
+    if (!testIsHere) return;
+    onTest({ saveWords });
+    return () => onTest(null);
+  }, [onTest, saveWords, testIsHere]);
 
   /** The session takes nothing more: no camera and no microphone, open or still asked for (B-20, B-22). */
   const mediaEnds = useCallback(() => {
@@ -382,6 +423,7 @@ function Flow({
   /** An error took the test screen away: nothing may go on behind it. "Try again" opens the session anew, as a reload does. */
   const testBroken = useCallback(() => {
     mediaEnds();
+    if (lastStream.current !== null) lastStream.current.onDevice = buffers?.status() === 'saving';
     buffers?.close();
     voices?.close();
   }, [buffers, mediaEnds, voices]);
@@ -1013,7 +1055,7 @@ function Flow({
                 voices={voices}
                 helpOpen={helpOpen}
                 onStream={(stream) => {
-                  lastStream.current = { sessionToken: step.sessionToken, stream };
+                  lastStream.current = { sessionToken: step.sessionToken, stream, onDevice: false };
                 }}
                 onSuspended={toSuspended}
                 onReceipt={toReceipt}

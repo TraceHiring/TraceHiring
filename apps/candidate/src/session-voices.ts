@@ -31,6 +31,8 @@ export interface SessionVoices {
   openAtLast(session: VoiceSession): Promise<SessionVoice | null>;
   /** The edge's newest list of a session's attempts, also while its recordings are not open. */
   known(sessionId: string, attempts: readonly VoiceView[]): void;
+  /** The edge did not take the start of this recording; also while they are not open (rule 8). */
+  startRefused(sessionId: string, position: number, attempt: number): void;
   /** With `subscribe`, a store for useSyncExternalStore. Its listeners hear, too, that recordings were opened. */
   upload(): VoiceUpload;
   subscribe(listener: () => void): () => void;
@@ -135,6 +137,12 @@ export const createSessionVoices = (
         return current.opened.takes.known(attempts);
       const { notBegun = [] } = waiting.get(sessionId) ?? {};
       waiting.set(sessionId, { notBegun, known: attempts });
+    },
+    startRefused(sessionId, ...place) {
+      if (current?.sessionId === sessionId && current.opened !== undefined)
+        return current.opened.takes.startRefused(...place);
+      const { notBegun = [], ...rest } = waiting.get(sessionId) ?? {};
+      waiting.set(sessionId, { ...rest, notBegun: [...notBegun, place] });
     },
     upload: () => upload,
     subscribe(listener) {

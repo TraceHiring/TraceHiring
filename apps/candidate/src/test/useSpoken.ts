@@ -212,8 +212,10 @@ export const useSpoken = (deps: SpokenDeps) => {
     },
     known,
     refused: (position: number, attempt: number) => takesRef.current?.refused(position, attempt),
-    startRefused: (position: number, attempt: number) =>
-      takesRef.current?.startRefused(position, attempt),
+    startRefused(position: number, attempt: number) {
+      if (takesRef.current === null) voices.startRefused(sessionId, position, attempt);
+      else takesRef.current.startRefused(position, attempt);
+    },
     retaken: (position: number) => takesRef.current?.retaken(position),
     heardAt: () => takesRef.current?.heardAt() ?? null,
     skip: (position: number, attempt: number) =>
