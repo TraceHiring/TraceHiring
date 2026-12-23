@@ -280,6 +280,40 @@ describe('the time is over on this page while an answer is recorded', () => {
     },
   );
 
+  // SPEC-N-1: as at the end of the test, nothing can be changed any more; only what is being said goes on.
+  describe('the time of a section is over, and the edge’s answer takes a while', () => {
+    const later = mcqSection({ position: 2, state: 'not_entered' });
+    const inSeconds = (s: number) => new Date(Date.now() + s * SEC).toISOString();
+    const locked = () =>
+      screen.c.querySelector<HTMLFieldSetElement>('fieldset:has(input[type="radio"])')?.disabled;
+
+    it('the answers are locked at 00:00, and open again if the edge says that time is left', async () => {
+      const first = mcqSection({ position: 1, deadlineAt: inSeconds(20) });
+      await screen.open(viewV3At(Date.now(), { sections: [first, voiceSection({ position: 2 })] }));
+      await screen.tick(15 * SEC);
+      screen.slowMs = 4 * SEC;
+      await screen.tick(4_900);
+      expect(locked()).toBe(false);
+      await screen.tick(200);
+      expect(locked()).toBe(true);
+      screen.aheadMs = -30 * SEC; // this page's clock was early
+      await screen.tick(12 * SEC);
+      expect(locked()).toBe(false);
+      expect(screen.calls).not.toContain('attach');
+    });
+
+    it('a recording goes on meanwhile', async () => {
+      await recording({
+        sections: [voiceSection({ position: 1, deadlineAt: inSeconds(20) }), later],
+      });
+      await screen.tick(10 * SEC);
+      screen.slowMs = 4 * SEC;
+      await screen.tick(5_100);
+      expect(says(test('test.sectionClosed'))).toBe(true);
+      expect(micIsOff()).toBe(false);
+    });
+  });
+
   it('and at the latest half a minute later, before the edge would refuse it as too long', async () => {
     await recording({ durationMs: 20 * SEC });
     screen.up = false;

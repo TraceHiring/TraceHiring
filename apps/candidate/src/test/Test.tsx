@@ -75,7 +75,7 @@ import { isSpoken, useSpoken, type SpokenItem } from './useSpoken';
 
 export { DEFAULT_MAX_CHARS };
 const SUBMIT_RETRY_MS = 5_000;
-/** A section deadline is acted on this long after it passes on the server clock (the DO's reads close at once). */
+/** The edge is asked about a section this long after its deadline on the server clock (the DO's reads close at once). */
 const SECTION_DEADLINE_SLACK_MS = 250;
 /** How often the page looks whether its clock and the device's have parted. */
 const WATCH_GAP_MS = 500;
@@ -769,7 +769,7 @@ export function Test({
   const endingSection = useRef<string | null>(null);
   /**
    * The section's time is over on this page. Only the edge knows whether it is (SPEC-B-1): it is asked first, and a recording goes
-   * on until it has said so. Without an answer the section is only locked, and asked for again.
+   * on until it has said so. The section is locked meanwhile (SPEC-N-1), and open again if time is left.
    */
   const sectionEnded = useEffectEvent(async (sectionId: string, deadlineAtMs: number) => {
     if (endingSection.current === sectionId) return;
@@ -783,17 +783,17 @@ export function Test({
       streamRef.current !== stream ||
       outboxRef.current === null ||
       halted();
+    setClosedHere((s) => new Set(s).add(sectionId));
     try {
+      await sleep(SECTION_DEADLINE_SLACK_MS);
       while (!isOver()) {
         const submits = submitting.current !== null; // it may fail, and the candidate goes on
         const told = !submits && (await outboxRef.current?.askTime());
         if (isOver()) return;
         if (told === true) {
-          setClosedHere((s) => new Set([...s].filter((id) => id !== sectionId)));
-          if (serverNowMs() >= deadlineAtMs) closeHere(sectionId);
-          return;
+          if (serverNowMs() >= deadlineAtMs) return closeHere(sectionId);
+          return setClosedHere((s) => new Set([...s].filter((id) => id !== sectionId)));
         }
-        setClosedHere((s) => new Set(s).add(sectionId));
         await sleep(TRANSITION.flushRetryMs);
       }
     } finally {
@@ -806,7 +806,7 @@ export function Test({
   useEffect(() => {
     const deadline = nextSectionDeadline(layout);
     if (deadline === null || halt !== null) return;
-    const wait = Math.max(0, deadline - (pageNow() + clock.offsetMs)) + SECTION_DEADLINE_SLACK_MS;
+    const wait = Math.max(0, deadline - (pageNow() + clock.offsetMs));
     const timer = setTimeout(() => {
       const ended = layout.sections.find((s) => s.state === 'open' && s.deadlineAtMs === deadline);
       if (ended !== undefined) void sectionEnded(ended.id, deadline);
