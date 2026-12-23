@@ -61,8 +61,8 @@ RULES = [
     ('S5', r'apps/candidate/src/(?!candidate-guards\.test|security-hygiene\.test).*'),
     ('L4', r'apps/candidate/(?!src/).*'),
     # --- recruiter app
-    ('S6', R + r'src/(authoring|settings|review)/.*'),
-    ('T4', R + r'src/(bank|library)/.*'),
+    ('S6', R + r'src/(authoring|settings)/.*'),
+    ('T4', R + r'src/(bank|library|review)/.*'),
     ('T4', R + r'src/reports/QualityCard(\.test)?\.(tsx|module\.css)'),
     ('BR', R + r'src/reports/(Cards|CardShell)\.tsx'),
     ('S6', R + r'src/reports/(?!QualityCard|Cards\.tsx|CardShell\.tsx).*'),

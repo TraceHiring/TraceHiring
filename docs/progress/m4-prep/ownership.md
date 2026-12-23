@@ -3,7 +3,7 @@
 Follows M4 spec §12.3 (which wins over M5 §11.2) with the additions marked **+**. **Proof:** `python docs/progress/m4-prep/ownership-check.py` matches every path of the pinned commit, as the bridge leaves it, and every file the specs plan against the rules below, and fails unless each path has exactly one owner. Result at the pin:
 ```
 1990 files at c24ed2f5, 78 of them planned: 0 without exactly one owner
-BR 560  FZ 604  GEN 7  L4 93  L5 93  S1 22  S2 129  S3 2  S4 49  S5 111  S6 128  T1 2  T2 11  T3 20  T4 159
+BR 560  FZ 604  GEN 7  L4 93  L5 93  S1 22  S2 129  S3 2  S4 49  S5 111  S6 122  T1 2  T2 11  T3 20  T4 165
 ```
 Run it again with the reviewed M3b tip as its argument before the briefs go out.
 
@@ -14,11 +14,11 @@ Run it again with the reviewed M3b tip as its argument before the briefs go out.
 | **S3** | `packages/{capture,jpeg-check}/**` |
 | **S4** | `workers/jobs/src/{integrity,similarity,media-check,mirror,sweep}/**`; `workers/jobs/db-test/{m4-*,lab-mode,revision}.db.test.ts` |
 | **S5** | `apps/candidate/src/**` except the two guard tests |
-| **S6** | `services/api/src/modules/{report-integrity,media,integrity-settings,candidate,candidate-gateway}/**`, `tests/package/integrity-part.ts`; `apps/recruiter/src/{authoring,settings,review}/**`, `apps/recruiter/src/reports/**` except the quality card and the shell |
+| **S6** | `services/api/src/modules/{report-integrity,media,integrity-settings,candidate,candidate-gateway}/**`, `tests/package/integrity-part.ts`; `apps/recruiter/src/{authoring,settings}/**`, `apps/recruiter/src/reports/**` except the quality card and the shell |
 | **T1** | `packages/scoring/**` |
 | **T2** | `packages/vendors/src/{bedrock/**,stt-*,consistency-*,llm-*,index.ts}` |
 | **T3** | `workers/jobs/src/{quality,grading,transcribe}/**`; `workers/jobs/db-test/{m5-*,scoring}.db.test.ts` |
-| **T4** | `services/api/src/modules/{bank,imports,templates,tests,report-quality,ai-drafts,reports,pools,library}/**` except `tests/package/{core,v1,integrity-part}`; `apps/recruiter/src/{bank,library}/**`, `reports/QualityCard.*` |
+| **T4** | `services/api/src/modules/{bank,imports,templates,tests,report-quality,ai-drafts,reports,pools,library}/**` except `tests/package/{core,v1,integrity-part}`; `apps/recruiter/src/{bank,library,review}/**` (**+** `review`: A5-37), `reports/QualityCard.*` |
 | **L4** (M4 lead) | `packages/shared/src/{contracts-m4,contracts-candidate,contracts-m3b,contracts-d1-integrity,signal-catalog,notice-*,canonical-notice,candidate-summary,session-chain,photo-oval,words,phrases-v1}`; migrations `m4_*`; `rls_m4_*`, `rls_roles_m4`; the candidate app's root, guards, headers, models; `apps/recruiter/src/{api,common}/**` and its root files **+**; `e2e/tests/m4-*`, `e2e/dc`; ADR-036, 037 |
 | **L5** (M5 lead) | `packages/shared/src/{contracts-m5,contracts-m1,contracts-d1-quality,item-hash}`; migrations `m5_*`; `rls_m5_*`, `rls_roles_m5`; `workers/jobs/src/{drafting,members}/**`; `packages/{item-delivery,item-variants}/**`; `e2e/tests/m5-*`; measuring and ops scripts of M5; ADR-038 |
 | **BR** (bridge) | `workers/jobs/src/{queue/**,index.ts,…}`, `wrangler.jsonc`, `package.json` files, `packages/config/**`, the shared registry files, `contracts-d1.ts`, `tests/package/{core,v1}`, `reports/{Cards,CardShell}.tsx`, `supabase/seed.sql`, older pgTAP files, `scripts/**`, `e2e/playwright.config.ts`, root files. The M4 lead changes them, on request, in a small commit, and tells M5 |

@@ -41,11 +41,13 @@ For the M4 BUILD lead: **apply this list to the spec in your first commit** (`do
 | 34 | §14 | Explain probe spoken \| typed built \| after F-M4-9, else M6 | Explain probe spoken: not in the beta (founder, 2026-12-23); no owner | F-M4-9 |
 | 35 | §15 F-M4-9 | Typed only until you answer | Founder, 2026-12-23: typed only, no spoken last question in the beta | F-M4-9 |
 | 36 | §6.1 notice | the optional last question; and, for M5, | the optional last question; under "Who sees it": "People of the hiring team who are assigned to your test can listen to your voice answers." (Hindi in A4-40); and, for M5, | A4-40; M6 |
+| 37 | §12.3 | `apps/recruiter/src/{api,common,review}/**`, | `apps/recruiter/src/{api,common}/**`, (the folder `review/**` goes to M5, stream T4: every new state of the results list and the queue comes from M5, and M4 changes nothing there) | A5-37 |
+| 38 | §4.2 Follow-up, end | one attempt, no retake, inside the section's time. | one attempt, no retake, inside the section's time. "Go on" without a complete first recording ends the offer and answers no follow-up, because M4-28 asks one only about a stored answer. | A4-39 |
 
 ## 2. Add
 | # | Where | Text | Ruling |
 | --- | --- | --- | --- |
-| 37 | §4.4, `focus_exits` | A help window goes on over a reconnect until `help.close` or the first answer edit of the new stream; the cap of 10 minutes stays. | A4-34 |
-| 38 | §1.4 M4-24, §4.4 and M4-27 | A "word" is a run of letters, marks and digits, counted by one shared function `wordsOf`, for 40, 60 and 60 words alike. | A4-32 |
-| 39 | §1.4 M4-30 | `inputAssist` is optional for one release and reads as false when absent; a declaration stored before the deploy cannot be upgraded. | A4-13 |
-| 40 | §14 or M7 inventory | `edits.ndjson` holds every edit and one salt per edit: deleted with the answers, never part of an export. | A4-1 |
+| 39 | §4.4, `focus_exits` | A help window goes on over a reconnect until `help.close` or the first answer edit of the new stream; the cap of 10 minutes stays. | A4-34 |
+| 40 | §1.4 M4-24, §4.4 and M4-27 | A "word" is a run of letters, marks and digits, counted by one shared function `wordsOf`, for 40, 60 and 60 words alike. | A4-32 |
+| 41 | §1.4 M4-30 | `inputAssist` is optional for one release and reads as false when absent; a declaration stored before the deploy cannot be upgraded. | A4-13 |
+| 42 | §14 or M7 inventory | `edits.ndjson` holds every edit and one salt per edit: deleted with the answers, never part of an export. | A4-1 |

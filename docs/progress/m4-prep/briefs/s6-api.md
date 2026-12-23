@@ -6,9 +6,9 @@
 The recruiter's api gives the card to staff and the timeline only to people assigned to the test; the settings screen gets the 14th setting; a published `b2` test gets its integrity block; the notice v3 reaches the candidate.
 
 ## You own
-`services/api/src/modules/{report-integrity,media,integrity-settings,candidate,candidate-gateway}/**`, `services/api/src/modules/tests/package/integrity-part.ts`; `apps/recruiter/src/{authoring,settings,review}/**`; `apps/recruiter/src/reports/**` except `QualityCard.*`, `Cards.tsx`, `CardShell.tsx`.
+`services/api/src/modules/{report-integrity,media,integrity-settings,candidate,candidate-gateway}/**`, `services/api/src/modules/tests/package/integrity-part.ts`; `apps/recruiter/src/{authoring,settings}/**`; `apps/recruiter/src/reports/**` except `QualityCard.*`, `Cards.tsx`, `CardShell.tsx`.
 
-**You do not touch:** `services/api/src/modules/tests/**` otherwise (T4), `apps/recruiter/src/{api,common}/**` and `routes.tsx` (the M4 lead has added what you need), `apps/recruiter/src/{bank,library}/**` (T4), SQL. Every other file has another owner: `docs/progress/m4-prep/ownership.md`.
+**You do not touch:** `services/api/src/modules/tests/**` otherwise (T4), `apps/recruiter/src/{api,common}/**` and `routes.tsx` (the M4 lead has added what you need), `apps/recruiter/src/{bank,library,review}/**` (T4), SQL. Every other file has another owner: `docs/progress/m4-prep/ownership.md`.
 
 ## Read in full before you start
 `CLAUDE.md` · `specs/m4-capture-integrity.md`: §1.4, §2, §4.6 (what the card says), §5.5, §6.1, §6.5, §7, §9, §11 · `docs/progress/m4-prep/bridge.md` §2 to §5 · `docs/progress/m4-prep/spec-vs-code.md` (rulings) · the row of your stream in `docs/progress/m4-prep/preflight.md` §2. Rulings the supervisor has confirmed win over the spec text they name.
@@ -19,7 +19,7 @@ The recruiter's api gives the card to staff and the timeline only to people assi
 - **From M5's contracts:** `SectionDraft` with `format: 'typing'`. You add the choice to `authoring/SectionsEditor.tsx` and `editor-v2-model.ts` (A5-12): forward only, from a pool, no paste rule.
 
 ## Rulings that apply to you
-M4-2, M4-20 (what may be shown), M4-31, M4-32 · A4-2, A4-14, A4-15 (the lead has done the revoke and the row schema with migration M4-c; you finish the screens), A4-16 (one page constant), A4-36 (show the severity word, never for `matched_submission`; its rule id `M4-MATCH` is in no rule table, so `FlagCard.tsx` and `reasons.ts` print the one public sentence instead of an id), A5-12, **A4-41** (`not_ready` on the integrity card only for a voice version without `scoring_version`, else `pending`), A4-42 (no recruiter label or path says "notice") · B-7, B-15 · F-M4-2, F-M4-14 defaults.
+M4-2, M4-20 (what may be shown), M4-31, M4-32 · A4-2, A4-14, A4-15 (the lead has done the revoke and the row schema with migration M4-c; you finish the screens), A4-16 (one page constant), A4-36 (show the severity word, never for `matched_submission`; its rule id `M4-MATCH` is in no rule table, so `FlagCard.tsx` and `reasons.ts` print the one public sentence instead of an id), A5-12, **A4-41** (`not_ready` on the integrity card only for a voice version with no `scoring_version`, or one older than `m5-scoring-v1`; else `pending`), A4-42 (no recruiter label or path says "notice") · B-7, B-15 · F-M4-2, F-M4-14 defaults.
 
 ## Acceptance tests
 AT-M4-10 (`report-integrity/leak.test.ts`), 27 (`report-integrity/accommodation-shape.test.ts`), 31 (api route inventory), 34 (`authoring/*.test.tsx`), 36 (`report-integrity/paging.test.ts`), and the publish half of 33.
