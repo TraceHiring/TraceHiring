@@ -13,6 +13,7 @@ import ui from '../common/Ui.module.css';
 import { valueLabel } from '../settings/integrity-model';
 import {
   MAX_SECTIONS,
+  MAX_SERVED,
   addSection,
   addStratum,
   moveSection,
@@ -21,6 +22,7 @@ import {
   removeSection,
   removeStratum,
   sectionIssues,
+  servedCount,
   setDrawCount,
   setFormat,
   setMode,
@@ -36,7 +38,9 @@ import {
   type SectionIssueCode,
 } from './editor-v2-model';
 
-const ISSUE_TEXT: Readonly<Record<Exclude<SectionIssueCode, 'weights_sum'>, string>> = {
+const ISSUE_TEXT: Readonly<
+  Record<Exclude<SectionIssueCode, 'weights_sum' | 'served_total'>, string>
+> = {
   name: 'Give the section a name.',
   weight: 'The weight is a whole number from 1 to 100.',
   pool_missing: 'Choose a pool to draw from.',
@@ -49,10 +53,18 @@ const ISSUE_TEXT: Readonly<Record<Exclude<SectionIssueCode, 'weights_sum'>, stri
   timers_mixed: 'Give every section a time limit, or none, to publish.',
 };
 
-const issueText = (code: SectionIssueCode, form: EditorV2Form): string =>
-  code === 'weights_sum'
-    ? `Section weights add up to ${weightSum(form)}. They must add up to 100 to publish.`
-    : ISSUE_TEXT[code];
+/** M3b W0-13: said at every voice section, and again when the test has too many. */
+const VOICE_LIMIT = `A test has at most ${MAX_SERVED / 2} voice questions: each counts twice towards the ${MAX_SERVED} questions a candidate can be served.`;
+
+const issueText = (code: SectionIssueCode, form: EditorV2Form): string => {
+  if (code === 'weights_sum') {
+    return `Section weights add up to ${weightSum(form)}. They must add up to 100 to publish.`;
+  }
+  if (code === 'served_total') {
+    return `This test counts ${servedCount(form)} questions. ${VOICE_LIMIT} Draw fewer to publish.`;
+  }
+  return ISSUE_TEXT[code];
+};
 
 function TextField({
   label,
@@ -170,7 +182,7 @@ function PoolBlock({
       {section.format === 'voice' && (
         <p className={ui.note}>
           Publishing needs at least one more approved question in the pool than the section draws,
-          so that a retake has another question.
+          so that a retake has another question. {VOICE_LIMIT}
         </p>
       )}
       {pool !== undefined && (

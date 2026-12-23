@@ -378,6 +378,25 @@ describe('a v2 draft (R5-69 b-e)', () => {
     expect(onReload).not.toHaveBeenCalled();
   });
 
+  // M3b W0-13: the database refuses such a version, so the editor does not offer to publish it.
+  it.each([
+    [50, false],
+    [51, true],
+  ])('a test that draws %i voice questions: publishing refused %s', async (drawCount, refused) => {
+    const voice = {
+      ...{ ...templateSections[0], format: 'voice', name: 'Spoken', weight: 100, drawCount },
+      ...{ navigation: 'forward_only', shuffleOptions: false },
+    };
+    const { c } = await mountBody(draftView([voice]), integrityView('standard'));
+    expect(button(c, 'Publish...').disabled).toBe(refused);
+    // A draft can still be saved while it is being changed.
+    expect(button(c, 'Save draft').disabled).toBe(false);
+    const alerts = [...c.querySelectorAll('[role="alert"]')].map((a) => a.textContent);
+    expect(alerts.filter((a) => a.includes('This test counts 102 questions'))).toHaveLength(
+      refused ? 1 : 0,
+    );
+  });
+
   // M3b B-31: the refusal that only the settings of the candidate notice can fix links to them.
   it.each([
     ['the v2 editor', templateSections, integrityView('standard')],

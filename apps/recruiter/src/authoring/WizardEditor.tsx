@@ -24,6 +24,7 @@ import {
   sectionIssues,
   setPasteWritten,
   toSaveTestDraftRequest,
+  tooManyServed,
   type EditorV2Form,
   type SectionForm,
 } from './editor-v2-model';
@@ -496,7 +497,7 @@ export function V2EditorBody({
           <button
             type="button"
             className={`${ui.button} ${ui.primary}`}
-            disabled={busy || stepPending || !cutoffOk || !built.ok}
+            disabled={busy || stepPending || !cutoffOk || !built.ok || tooManyServed(form)}
             onClick={() => {
               setDialog(true);
             }}

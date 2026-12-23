@@ -14,6 +14,7 @@ import {
   setMode,
   setNavigation,
   sectionIssues,
+  servedCount,
 } from '../../authoring/editor-v2-model';
 import { FromTemplateView } from '../../authoring/FromTemplateRoute';
 import { SectionsEditorView } from '../../authoring/SectionsEditor';
@@ -360,6 +361,49 @@ describe('pools, the section editor and the template', () => {
     );
   });
 
+  // W0-13: a voice question counts twice towards the 100 questions a candidate can be served.
+  it.each<[string, ['voice' | 'mcq' | 'written', string][], number, boolean]>([
+    ['50 voice questions', [['voice', '50']], 100, false],
+    ['51 voice questions', [['voice', '51']], 102, true],
+    [
+      '51 voice questions in two sections',
+      [
+        ['voice', '26'],
+        ['voice', '25'],
+      ],
+      102,
+      true,
+    ],
+    [
+      '40 voice and 20 others',
+      [
+        ['voice', '40'],
+        ['mcq', '20'],
+      ],
+      100,
+      false,
+    ],
+    [
+      '40 voice and 21 others',
+      [
+        ['voice', '40'],
+        ['written', '21'],
+      ],
+      101,
+      true,
+    ],
+    ['100 without a voice section', [['mcq', '100']], 100, false],
+    ['a voice section with no number typed yet', [['voice', '']], 0, false],
+  ])('%s: counted, and too many is an issue of the test', (_name, drawn, count, tooMany) => {
+    const sections = drawn.map(([format, drawCount]) => ({
+      ...newSection('pool', format),
+      drawCount,
+    }));
+    const form = { sections } as never;
+    expect(servedCount(form)).toBe(count);
+    expect(sectionIssues(form).some((i) => i.code === 'served_total')).toBe(tooMany);
+  });
+
   it('needs one more question in the pool than it draws, to publish', () => {
     expect(poolGap(2, 2, 'voice').forPublish).toBe(1);
     expect(poolGap(3, 2, 'voice').forPublish).toBe(0);
@@ -404,6 +448,9 @@ describe('pools, the section editor and the template', () => {
     expect(options('Navigation')).toEqual(['Forward only']);
     expect(host.textContent).not.toContain('Shuffle answer options');
     expect(host.textContent).toContain('one more approved question');
+    expect(host.textContent).toContain(
+      'A test has at most 50 voice questions: each counts twice towards the 100 questions a candidate can be served.',
+    );
   });
 
   it('the BPO Voice template keeps its voice section; only typing is left out', () => {
