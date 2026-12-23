@@ -48,13 +48,17 @@ import { commonCopy } from './i18n/common';
 import type { Language } from './i18n/define';
 import { lobbyCopy } from './lobby/copy';
 import { practiceCopy } from './practice/copy';
-import { dropConsent } from './media/consent';
+import { dropConsent, isProof, type ConsentProof } from './media/consent';
+import { openMicrophone } from './media/permissions';
 import { createParts, type PartName, type Parts } from './parts';
+import { scheduleCopy } from './schedule/copy';
+import { driveResolve, scheduled } from './schedule/fixtures.test-helpers';
 import type { SessionDeps } from './session-deps';
 import { fakeDeps, fakeDevice, type FakeDevice } from './session-fakes.test-helpers';
 import { saveSession } from './session-store';
 import { statusCopy } from './status/copy';
 import { testCopy } from './test/copy';
+import type { TestProps } from './test/Test';
 import { voiceCopy } from './voice/copy';
 import { fakeMicrophone, type FakeMicrophone } from './voice/fake-recorder.test-helpers';
 import { fakeTakes } from './voice/fake-voice.test-helpers';
@@ -454,6 +458,29 @@ describe('help and the withdrawal during a running test', { timeout: 30_000 }, (
       expect(mic.tracks.map((t) => t.readyState)).toEqual(['ended']);
     });
 
+    // SEC-A-3: not only the recorder's own cleanup ends it, which goes with the screen.
+    it('an error in the test ends what the app’s proof has opened, whoever holds it, and the proof is worthless', async () => {
+      quiet();
+      mic = fakeMicrophone();
+      let broken = false;
+      let proof: ConsentProof | null = null;
+      load.instead.Test = ((props: TestProps) => {
+        proof = props.consent;
+        if (broken) throw new Error('broken');
+        return <h1>the test</h1>;
+      }) as unknown as () => null;
+      const c = await reload();
+      await waitFor(() => h1Text(c) === 'the test', 'the test');
+      const opened = await openMicrophone(proof as unknown as ConsentProof);
+      expect(opened.ok).toBe(true);
+      expect(mic.tracks.map((t) => t.readyState)).toEqual(['live']);
+      broken = true;
+      await click(await waitForButton(c, common('common.help')));
+      await says(c, 'common.part.testBroke');
+      expect(mic.tracks.map((t) => t.readyState)).toEqual(['ended']);
+      expect(isProof(proof as unknown as ConsentProof)).toBe(false);
+    });
+
     it('an error in the test itself ends the microphone, and "Try again" opens the session anew', async () => {
       quiet();
       mic = fakeMicrophone();
@@ -670,6 +697,49 @@ describe('in the background', () => {
       'session-voice',
     ]);
     expect(starts()).toEqual([]);
+  });
+
+  // SEC-A-3: the other screens before a consent, each with the help open. The code of a test or of a device is on none of them.
+  const resolves = (answer: object): Opened => ({
+    over: { 'POST /v1/invite/resolve': () => json(200, answer) },
+  });
+  it.each<[string, Opened, string, ((c: HTMLElement) => Promise<void>)?]>([
+    [
+      'the schedule',
+      resolves(driveResolve(scheduled('wait_lobby'))),
+      scheduleCopy['schedule.waitTitle'].en,
+    ],
+    [
+      'the change of a time',
+      resolves(driveResolve(scheduled('wait_lobby'))),
+      scheduleCopy['manage.title'].en,
+      async (c) => click(await waitForButton(c, scheduleCopy['manage.entry'].en)),
+    ],
+    [
+      'the status page',
+      resolves({ state: 'expired' }),
+      statusCopy['status.title'].en,
+      async (c) => click(await waitForButton(c, statusCopy['status.entry'].en)),
+    ],
+    [
+      'the end for a candidate under 18',
+      { next: 'age', over: { 'POST /v1/lobby/age': () => json(403, { error: 'not_eligible' }) } },
+      lobbyCopy['age.blocked.title'].en,
+      async (c) => {
+        await click(await waitForButton(c, lobbyCopy['age.no'].en));
+        await waitFor(() => h1Text(c) === lobbyCopy['age.confirm.question'].en, 'the question');
+        await click(await waitForButton(c, lobbyCopy['age.yes'].en));
+      },
+    ],
+  ])('nothing of a test on a screen without a consent: %s', async (_name, opened, title, go) => {
+    const c = opened.next === undefined ? await open(opened) : await login(opened);
+    await go?.(c);
+    await waitFor(() => h1Text(c) === title, title);
+    await click(await waitForButton(c, common('common.help')));
+    await waitFor(() => c.querySelector('#help h2'), 'the help');
+    await settle(50);
+    const allowed: PartName[] = ['HelpPanel', 'StatusPage'];
+    expect(load.asked.filter((name) => !allowed.includes(name))).toEqual([]);
   });
 
   // SPEC-A-4 a: whoever sees no test thinks of the time and of the answers first.

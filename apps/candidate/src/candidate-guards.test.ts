@@ -345,6 +345,38 @@ describe('candidate sources', () => {
     ]);
   });
 
+  // SEC-A-3: the recorder comes with the test, so who may ask for a part decides when it is on the device.
+  it('ask for a part only in App.tsx, PartOf.tsx and session-deps.ts, and in App.tsx only behind the consent', () => {
+    const asks =
+      /\.\s*load\s*\(|\[\s*['"`]load|\bload\s*[,}][^;]*=\s*\w*[pP]arts?\b|\bloadAll\b|\bkeepLoading\b/;
+    const code = (file: string) => withoutComments(texts[file] ?? '');
+    const asking = sources.filter(([file]) => asks.test(code(file))).map(([file]) => file);
+    expect(asking.sort()).toEqual([...['./App.tsx', './PartOf.tsx', PARTS, './session-deps.ts']]);
+    // One screen at a time (PartOf.tsx); the recordings' store, which opens no device; and the rest of a test in two places: in the
+    // background with a proof, and at the start, which the lobby token of a consented candidate leads to.
+    const app = code('./App.tsx');
+    const calls = [...app.matchAll(/\b(?:keepLoading|loadAll)\(([^,)]+)/g)].map((m) => m[1]);
+    expect(calls).toEqual([
+      "[deps.parts['session-voice']]",
+      'needed',
+      '[deps.parts.purge]',
+      'needed',
+    ]);
+    expect(app).toMatch(
+      /const loads = consent !== null && LOADS_THE_TEST\.includes\(step\.name\);/,
+    );
+    expect(app).toMatch(/if \(!loads\) return;\s+let here = true;\s+void keepLoading\(needed,/);
+    const deps = [...code('./session-deps.ts').matchAll(/parts(\S+)\.load\(\)/g)].map((m) => m[1]);
+    expect(deps).toEqual(['.purge', "['session-voice']", '.purge']);
+    // Each part with a device stands on the one screen that has it.
+    for (const part of ['Test', 'PhotoStep', 'DeviceCheck'])
+      expect(app.split(`part={parts.${part}}`), part).toHaveLength(2);
+    for (const bad of ['parts.Test.load()', "part['load']()", 'const { load } = parts.Test'])
+      expect(asks.test(bad), bad).toBe(true);
+    for (const ok of ['load={api.practiceTest}', 'await load()', 'const { load, onLeave } = props'])
+      expect(asks.test(ok), ok).toBe(false);
+  });
+
   // M8: "Every file that can be needed between Start and the receipt is loaded before Start."
   it('load code later only as a part that says whether a running test can need it', () => {
     const text = withoutComments(texts[PARTS] ?? '');
