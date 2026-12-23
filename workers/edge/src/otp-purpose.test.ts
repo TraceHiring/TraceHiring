@@ -347,12 +347,16 @@ describe('otp/verify answers the lobby context with the candidate’s own flags 
   const NO_VOICE = { applied: true, cameraOff: false, micMonitoringOff: true };
 
   /** A lobby login whose api answer carries `lobby` (left out when undefined), after `before` ran on the object. */
-  const login = async (lobby: object | undefined, before: (core: OtpCore) => Promise<unknown>) => {
+  const login = async (
+    lobby: object | undefined,
+    before: (core: OtpCore) => Promise<unknown>,
+    next = 'deviceCheck',
+  ) => {
     const h = await createHarness({
       lobbyMint: async () => ({
         lobbyToken: 'aaa.bbb.ccc',
         expiresAt: new Date(T0).toISOString(),
-        next: 'deviceCheck',
+        next,
         ...(lobby === undefined ? {} : { lobby }),
       }),
     });
@@ -404,6 +408,35 @@ describe('otp/verify answers the lobby context with the candidate’s own flags 
     const { res } = await login(context(false), () => Promise.resolve());
     expect(res.status).toBe(200);
     expect(OtpVerifyRes.parse(await res.json()).lobby).toEqual({ ...context(false), flags: null });
+  });
+
+  describe('declared, and the flags are gone: a session has them (W2-8)', () => {
+    const nextOf = async (res: Response) => OtpVerifyRes.parse(await res.json()).next;
+    /** A first start pinned the flags and let them go; api never learned that the test started. */
+    const pinned = async (c: OtpCore) => {
+      await c.proposeDeclaration('declaration-1', NO_CAMERA);
+      await c.confirmDeclaration('declaration-1');
+      await c.clearFlags();
+    };
+
+    it('api’s `photo` is answered as `start`, so no camera is asked for', async () => {
+      const { res } = await login(context(true), pinned, 'photo');
+      const body = OtpVerifyRes.parse(await res.json());
+      expect(body.lobby).toMatchObject({ accommodationsDeclared: true, flags: null });
+      expect(body.next).toBe('start');
+    });
+
+    it.each(['age', 'consent', 'deviceCheck', 'start'])('`%s` stays', async (next) => {
+      expect(await nextOf((await login(context(true), pinned, next)).res)).toBe(next);
+    });
+
+    it('`photo` stays while flags are held, when nothing was declared, and without `lobby`', async () => {
+      const held = (c: OtpCore) => c.proposeDeclaration('declaration-1', NO_VOICE);
+      const none = () => Promise.resolve();
+      expect(await nextOf((await login(context(true), held, 'photo')).res)).toBe('photo');
+      expect(await nextOf((await login(context(false), none, 'photo')).res)).toBe('photo');
+      expect(await nextOf((await login(undefined, pinned, 'photo')).res)).toBe('photo');
+    });
   });
 
   it('a resume api answers without `lobby`: the field is left out', async () => {

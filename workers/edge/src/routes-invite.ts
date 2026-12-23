@@ -337,18 +337,21 @@ export const mountInviteRoutes = (
         });
         return sendJson(c, OtpVerifyPortalRes, portal);
       }
-      const { lobbyToken, expiresAt, next, lobby } = await rpc(c, deps, 'lobbyMint', {
+      const minted = await rpc(c, deps, 'lobbyMint', {
         invitationId: found.invitationId,
         orgId: found.orgId,
         nonce: verified.nonce,
         ...liveField(lookup),
       });
       // api leaves `lobby` out when a started test is resumed without its second login (W2-3).
+      const lobby = minted.lobby === undefined ? undefined : await withFlags(otp, minted.lobby);
+      // Declared, and no flags left: a session has them, and api has not learned of its start. No photo step then (W2-8).
+      const pinned = lobby?.accommodationsDeclared === true && lobby.flags === null;
       return sendJson(c, OtpVerifyRes, {
-        lobbyToken,
-        expiresAt,
-        next,
-        ...(lobby === undefined ? {} : { lobby: await withFlags(otp, lobby) }),
+        lobbyToken: minted.lobbyToken,
+        expiresAt: minted.expiresAt,
+        next: pinned && minted.next === 'photo' ? 'start' : minted.next,
+        ...(lobby === undefined ? {} : { lobby }),
       });
     }),
   );
