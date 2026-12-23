@@ -48,8 +48,6 @@ export type PackageItem = TestPackage['items'][number];
 /** What an answer edit is checked against: a v1 package item, or a v2 slot (the served variant's options). */
 export type AnswerItem = Pick<PackageItem, 'options' | 'maxChars'> & {
   kind: PackageItem['kind'] | 'voice';
-  /** A voice question's own limit (M3b B-15). */
-  maxAnswerSeconds?: number;
 };
 
 export const isAnswer = (body: EventBody): body is AnswerBody =>

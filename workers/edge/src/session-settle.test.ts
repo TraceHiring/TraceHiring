@@ -30,12 +30,15 @@ import {
 import {
   AUTH,
   finalsOf,
+  finish,
   heartbeat,
+  liveView,
   makePackageV3,
   postEvents,
   sessionHarness,
   startInput,
   text,
+  VOICE,
 } from './session.test-helpers.js';
 import { INVITATION, ORG, SESSION } from './token.test-helpers.js';
 
@@ -206,6 +209,28 @@ describe('what is taken after the end (SEC-1, SEC-2, SEC2-1)', () => {
     expect(h.queue.sent[0]?.lastEventSeq).toBe(h.kv.get<{ gseqHw: number }>('meta')?.gseqHw);
   });
 
+  it('a stream whose carry window is over delivers no manifest, though the settle window is open', async () => {
+    const page = await voicePage();
+    const { h } = page;
+    const old = { stream: page.stream, seq: page.seq };
+    await page.start(Q1);
+    h.clock.ms += 200 * S;
+    const view = liveView(await h.core.attach(AUTH));
+    page.stream = view.streamId;
+    page.seq = 0;
+    await page.wait(10 * MIN);
+    await page.submit();
+    const events = [await manifest(old.seq + 2, Q1, take())];
+    const carry = { streamId: page.stream, origin: { streamId: old.stream }, events };
+    h.clock.ms += 6 * MIN;
+    expect(await h.core.events(AUTH, carry)).toMatchObject({
+      ok: false,
+      error: 'stream_closed',
+      streamId: old.stream,
+    });
+    expect(upload(page)).toMatchObject({ settle: { closed: false } });
+  });
+
   it('no start, no answer, no signal: acknowledged, answers named as refused, nothing kept', async () => {
     const { page } = await submitted(false);
     const events = page.h.kv.list({ prefix: 'ev:' });
@@ -230,6 +255,20 @@ describe('what is taken after the end (SEC-1, SEC-2, SEC2-1)', () => {
     expect(await page.chunk(Q2, 0, one)).toMatchObject({ ok: true });
     await alarms(page.h);
     expect(recordings(page.h)).toEqual([recordingKey(1, 1)]);
+  });
+
+  it('the latest one is closed too when its section was finished before the end (W1-17)', async () => {
+    const page = await voicePage();
+    const [one = none, two = none] = take(1);
+    await page.start(Q1);
+    await page.chunk(Q1, 0, one);
+    await page.must(finish(page.next(), VOICE));
+    await page.submit();
+    expect(await page.chunk(Q1, 1, two)).toEqual({ ok: false, error: 'upload_closed' });
+    await alarms(page.h);
+    expect(voiceRows(page.h.queue.sent[0])).toMatchObject([
+      { complete: false, r2Key: recordingKey(1, 1), chunksAfterEnd: 0 },
+    ]);
   });
 
   it('a recording that was already whole at the submit is only waited for, for a moment', async () => {

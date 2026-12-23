@@ -50,8 +50,9 @@ export interface VoiceAttempt {
   sectionId: string;
   drawPosition: number;
   itemVersionId: string;
-  /** The item's index among its section's stored items. */
+  /** The item's index among its section's stored items, and the time it gives to answer: a retake's are its own. */
   itemIndex: number;
+  maxAnswerSeconds: number;
   /** The serve nonce of this attempt (M3a A-11). Never leaves the object but in the item answer. */
   nonce: string;
   servedAt: number;
@@ -157,6 +158,7 @@ export const servedAttempt = (
     | 'drawPosition'
     | 'itemVersionId'
     | 'itemIndex'
+    | 'maxAnswerSeconds'
     | 'nonce'
     | 'servedAt'
     | 'retakeOf'
@@ -274,7 +276,6 @@ export interface StartContext {
   /** When the recording began, by the object's clock. */
   at: number;
   streamId: string;
-  maxAnswerSeconds: number;
   /** The last instant a save is taken: the section's or the test's deadline, whichever is first, and its grace (W1-16). */
   lastSaveAt: number;
   /** The attempt started last in the session, which may still be recording. */
@@ -304,7 +305,7 @@ export const start = (
   if (a === undefined || a.attempt !== body.attempt) return refused;
   if (wrongNonce(a, body.n)) return { taken: 'nonce' };
   if (a.state !== 'served' || stillRecording(ctx.latest, ctx)) return refused;
-  const allowedMs = Math.min(ctx.maxAnswerSeconds * 1000, ctx.lastSaveAt - ctx.at);
+  const allowedMs = Math.min(a.maxAnswerSeconds * 1000, ctx.lastSaveAt - ctx.at);
   if (allowedMs <= 0) return refused;
   const open: VoiceAttempt = {
     ...a,

@@ -33,6 +33,7 @@ import {
   retakeOffered,
   servedAttempt,
   stored,
+  storedPrefix,
   trashName,
   unsettled,
   uploadDeadline,
@@ -41,9 +42,12 @@ import {
   type VoiceAttempt,
 } from './session-voice.js';
 import { hasSignature } from './session-voice-duration.js';
+import { TimedOut, within } from './session-timeout.js';
 
 /** How long after an upload window R2 is still asked for parts it does not give; then the recording is given up. */
 export const VOICE_GIVE_UP_MS = 6 * 60 * 60_000;
+/** How many chunk bodies (256 KiB at most each) the object holds at once. */
+export const VOICE_BODIES_MAX = 4;
 
 /** One chunk of a recording as the route passes it. */
 export interface VoiceChunk {
@@ -60,6 +64,8 @@ export interface VoiceChunk {
 export interface VoiceHost {
   kv: SessionKv;
   bucket: VoiceBucket;
+  /** How long R2 may take over one call. */
+  limitMs: number;
   log: Logger;
   now: () => number;
   transaction: <T>(fn: () => T) => T;
@@ -77,16 +83,47 @@ type ServedVoice = Extract<z.input<typeof ServedItemV3>, { kind: 'voice' }>;
 export class VoiceDesk {
   readonly #host: VoiceHost;
   readonly book: VoiceBook;
+  /** The chunks whose bodies the object holds now, by name. Not stored: they end with the object. */
+  readonly #bodies = new Set<string>();
 
   constructor(host: VoiceHost) {
     this.#host = host;
     this.book = new VoiceBook(host.kv);
   }
 
-  /** Stores an attempt; the parts of one that is settled are nobody's any more. */
+  /**
+   * Stores an attempt; the parts of one that is settled are nobody's any more. Nor is an object that was written for it and
+   * never noted: the last pass may have died between the two (D1-SEC-4).
+   */
   put(meta: Meta, a: VoiceAttempt): void {
     this.book.put(a);
-    if (!unsettled(a)) this.book.discard(trashName(a), partKeys(meta, a));
+    if (unsettled(a)) return;
+    const object = a.recording === null && storedPrefix(a).length > 0 ? objectKey(meta, a) : null;
+    this.book.discard(trashName(a), [...partKeys(meta, a), ...(object === null ? [] : [object])]);
+  }
+
+  /** R2 with a time limit. A write that lands after it is deleted again when its attempt is settled without it. */
+  #r2(of: { position: number; attempt: number }): VoiceBucket {
+    const { bucket, limitMs } = this.#host;
+    return {
+      get: (key) => within(limitMs, bucket.get(key)),
+      put: (key, body, type) =>
+        within(limitMs, bucket.put(key, body, type), () => this.#landed(of, key)),
+      delete: (keys) => within(limitMs, bucket.delete(keys)),
+    };
+  }
+
+  #landed(of: { position: number; attempt: number }, key: string): void {
+    const due = this.#host.transaction(() => {
+      const meta = this.#host.meta();
+      const a = this.book.get(of.position, of.attempt);
+      if (meta === undefined || a === undefined || unsettled(a)) return false;
+      if (a.recording !== null && key === objectKey(meta, a)) return false;
+      this.book.discard(trashName(a), [key]);
+      this.#host.save(this.due(meta, this.#host.now()));
+      return true;
+    });
+    if (due) void this.#host.schedule();
   }
 
   /** A recording is still to arrive or to be put together. */
@@ -127,11 +164,30 @@ export class VoiceDesk {
     if (a?.state === 'open') this.book.put(failed(a, 'interrupted', false));
   }
 
+  /**
+   * W1-17: closes the recordings without a manifest whose question can no longer be answered. `a`: that attempt alone, else
+   * the one started last.
+   */
+  passed(
+    meta: Meta,
+    now: number,
+    open: (a: VoiceAttempt) => boolean,
+    a = this.#latest(meta),
+  ): Meta {
+    if (a?.state !== 'open' || a.closing || open(a)) return meta;
+    this.put(meta, closed(a));
+    return this.#host.save(this.due(meta, now));
+  }
+
   /** The end of the test: what may still arrive, or null when nothing is outstanding. */
-  end(meta: Meta, now: number): { until: number; closed: false } | null {
+  end(
+    meta: Meta,
+    now: number,
+    open: (a: VoiceAttempt) => boolean,
+  ): { until: number; closed: false } | null {
     const latest = this.#latest(meta);
     for (const a of this.book.all()) {
-      const ran = a.position === latest?.position && a.attempt === latest.attempt;
+      const ran = a.position === latest?.position && a.attempt === latest.attempt && open(a);
       if (unsettled(a)) this.put(meta, atEnd(a, ran, now));
     }
     if (!this.outstanding()) return null;
@@ -192,6 +248,7 @@ export class VoiceDesk {
         drawPosition: slot.k + 1,
         itemVersionId: slot.content.drawn.itemVersionId,
         itemIndex: slot.draw.itemIndex[slot.k] ?? 0,
+        maxAnswerSeconds: slot.content.item.maxAnswerSeconds ?? 0,
         nonce: at.nonce(),
         servedAt: at.servedAt,
         retakeOf: null,
@@ -208,6 +265,7 @@ export class VoiceDesk {
       this.put(meta, unsettled(a) ? closed(a) : a);
       a = servedAttempt({
         ...{ position, attempt: 2, sectionId: a.sectionId, drawPosition: a.drawPosition, ...pick },
+        maxAnswerSeconds: readItem(kv, index, pick.itemIndex).maxAnswerSeconds ?? 0,
         nonce: at.newNonce(),
         servedAt: now,
         retakeOf: { itemVersionId, reason: failure },
@@ -235,6 +293,22 @@ export class VoiceDesk {
   }
 
   // ---- one chunk (B-19, §7.3) ---------------------------------------------------------------------------------------------
+
+  /**
+   * Room for one more body (D1-SEC-7): one per chunk at a time, and few in all. Two pages with an upload each need no more;
+   * a flood of copies is told to come back.
+   */
+  hold(input: VoiceChunk): (() => void) | null {
+    const name = `${input.position}:${input.attempt}:${input.chunk}`;
+    if (this.#bodies.has(name) || this.#bodies.size >= VOICE_BODIES_MAX) return null;
+    this.#bodies.add(name);
+    return () => this.#bodies.delete(name);
+  }
+
+  /** Hands a chunk's body to R2, under the key its index was reserved for. */
+  store(input: VoiceChunk, key: string): Promise<void> {
+    return this.#r2(input).put(key, input.body, 'application/octet-stream');
+  }
 
   /** This very chunk was received before: its answer may have been lost, so it is given again, whatever happened since. */
   has(input: VoiceChunk, sha256: string): boolean {
@@ -297,7 +371,7 @@ export class VoiceDesk {
    * again.
    */
   async assemble(): Promise<void> {
-    const { transaction, bucket, now, meta: current, save } = this.#host;
+    const { transaction, now, meta: current, save } = this.#host;
     const taken = transaction(() => {
       const meta = current();
       const work = meta?.voice?.work;
@@ -311,20 +385,27 @@ export class VoiceDesk {
     if (taken === null) return;
     await this.#host.schedule();
     let clean = true;
-    for (const a of taken.attempts) {
+    // One call that did not answer in time is enough for this pass: the alarm has more to do. The next one starts elsewhere.
+    let stalled = false;
+    const first = taken.failures % Math.max(1, taken.attempts.length);
+    for (const a of [...taken.attempts.slice(first), ...taken.attempts.slice(0, first)]) {
+      if (stalled) break;
       try {
-        const out = await assemble(bucket, taken.meta, a);
+        const out = await assemble(this.#r2(a), taken.meta, a);
         transaction(() => this.#keep(a, out));
-      } catch {
+      } catch (err) {
         clean = false;
+        stalled = err instanceof TimedOut;
       }
     }
     for (const { name, keys } of this.book.trash()) {
+      if (stalled) break;
       try {
-        await bucket.delete(keys);
+        await within(this.#host.limitMs, this.#host.bucket.delete(keys));
         transaction(() => this.book.deleted(name, keys));
-      } catch {
+      } catch (err) {
         clean = false;
+        stalled = err instanceof TimedOut;
       }
     }
     const lost = transaction(() => this.#done(clean, taken.failures));

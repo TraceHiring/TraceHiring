@@ -30,9 +30,9 @@ export interface Handled {
   body: EventBody;
 }
 
-export interface VoiceContext extends Omit<StartContext, 'latest' | 'maxAnswerSeconds'> {
-  /** The item's own limit, or null when the position is no voice question of an open section now. */
-  maxAnswerSeconds: number | null;
+export interface VoiceContext extends Omit<StartContext, 'latest'> {
+  /** The question may be answered at `at`: its section is open and it was not passed (W1-17). */
+  open: boolean;
   /** The no-voice accommodation is pinned (B-8). */
   micMonitoringOff: boolean;
 }
@@ -73,22 +73,22 @@ export class Intake {
   }
 
   #voice(body: VoiceEvent, current: VoiceAttempt | undefined, ctx: VoiceContext): Moved | 'noted' {
+    if (body.kind === 'voice.fail') {
+      // What the page says went wrong. It grants nothing (B-17).
+      return this.#get(body.item, body.attempt) === undefined ? { taken: 'refused' } : 'noted';
+    }
+    if (!ctx.open) return { taken: 'refused' };
     switch (body.kind) {
-      case 'voice.fail':
-        // What the page says went wrong. It grants nothing (B-17).
-        return this.#get(body.item, body.attempt) === undefined ? { taken: 'refused' } : 'noted';
       case 'answer.voice':
         // Of the attempt the question is at: a replaced one is closed.
         return finish(current?.attempt === body.attempt ? current : undefined, body, ctx.running);
       case 'voice.start': {
-        const { maxAnswerSeconds } = ctx;
-        if (maxAnswerSeconds === null) return { taken: 'refused' };
         const latest =
           this.latest === null ? undefined : this.#get(this.latest.position, this.latest.attempt);
-        return start(current, body, { ...ctx, maxAnswerSeconds, latest });
+        return start(current, body, { ...ctx, latest });
       }
       case 'voice.skip':
-        return ctx.maxAnswerSeconds === null ? { taken: 'refused' } : skip(current, body.n);
+        return skip(current, body.n);
     }
   }
 }

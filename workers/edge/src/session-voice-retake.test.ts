@@ -381,6 +381,32 @@ describe('the other question (B-18)', () => {
   });
 });
 
+describe('the time of a retake question (D1-SEC-1)', () => {
+  it.each([
+    [30, 90],
+    [90, 30],
+  ])('is its own: %i s for the first question, %i s for the other', async (first, other) => {
+    const original = stored((await voicePage()).h, Q1).itemVersionId;
+    const pkg = makePackageV3();
+    const items = pkg.items.map((i) =>
+      i.kind === 'voice'
+        ? { ...i, maxAnswerSeconds: i.itemVersionId === original ? first : other }
+        : i,
+    );
+    const page = await voicePage({}, {}, undefined, { ...pkg, items });
+    const { h } = page;
+    await page.start(Q1);
+    expect(stored(h, Q1).allowedMs).toBe(first * S);
+    await page.wait(20 * S);
+    expect(await page.serve(Q1)).toMatchObject({ attempt: 2, maxAnswerSeconds: other });
+    await page.start(Q1, { attempt: 2 });
+    expect(stored(h, Q1, 2).allowedMs).toBe(other * S);
+    const long = take(4, 60, 12);
+    const out = await page.finish(Q1, long, { attempt: 2, durationMs: 60_000 });
+    expect(out.refusedSeqs === undefined).toBe(other === 90);
+  });
+});
+
 describe('the images of a retake question', () => {
   it('are its own: the retake names and may read them, the question it replaced no longer', async () => {
     const pkg = makePackageV3();

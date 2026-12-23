@@ -124,7 +124,8 @@ import {
   type PackageItem,
   type StoredEvent,
 } from './session-evidence.js';
-import type { Taken } from './session-voice.js';
+import type { Taken, VoiceAttempt } from './session-voice.js';
+import { CALL_LIMIT_MS, within } from './session-timeout.js';
 import { VoiceDesk, type VoiceChunk } from './session-voice-desk.js';
 import type { VoiceBucket } from './session-voice-store.js';
 import {
@@ -253,6 +254,8 @@ export interface SessionCoreDeps {
   newNonce?: (position: number) => string;
   /** M3a FX-5: a new session's leaf key (32 random bytes, lower-case hex). */
   newLeafKey?: () => string;
+  /** How long R2 or the queue may take over one call; tests shorten it. */
+  callLimitMs?: number;
 }
 
 export type PhotoRef = { key: string; sha256: string; bytes: number };
@@ -607,9 +610,6 @@ const answerItemOf = (content: SlotContent): AnswerItem => ({
   kind: content.item.kind,
   ...(content.options === undefined ? {} : { options: content.options }),
   ...(content.item.maxChars === undefined ? {} : { maxChars: content.item.maxChars }),
-  ...(content.item.maxAnswerSeconds === undefined
-    ? {}
-    : { maxAnswerSeconds: content.item.maxAnswerSeconds }),
 });
 
 /** The section rows of a view: states and deadlines from the object's clocks. */
@@ -779,7 +779,6 @@ export class SessionCore implements SessionApi {
   readonly #progressQueue: MirrorQueueTransport;
   readonly #newNonce: (position: number) => string;
   readonly #newLeafKey: () => string;
-  readonly #voiceBucket: VoiceBucket;
   readonly #voice: VoiceDesk;
 
   constructor(deps: SessionCoreDeps) {
@@ -787,20 +786,24 @@ export class SessionCore implements SessionApi {
     this.#tx = deps.transaction;
     this.#alarm = deps.alarm;
     this.#packages = deps.packages;
-    this.#evidence = deps.evidence;
-    this.#mirror = deps.mirror;
+    // Each call that leaves the object has a time limit, so none can hold its one alarm (D1-SEC-8).
+    const limitMs = deps.callLimitMs ?? CALL_LIMIT_MS;
+    this.#evidence = {
+      put: (key, body, type) => within(limitMs, deps.evidence.put(key, body, type)),
+    };
+    this.#mirror = { send: (message) => within(limitMs, deps.mirror.send(message)) };
     this.#log = deps.log;
     this.#now = deps.now ?? (() => Date.now());
     this.#newId = deps.newId ?? (() => crypto.randomUUID());
     // The mirror queue takes every MirrorQueueMessage (a method's parameter is compared both ways).
-    const queue: MirrorQueueTransport = deps.mirror;
-    this.#progressQueue = deps.progress ?? queue;
+    const queue: MirrorQueueTransport = deps.progress ?? deps.mirror;
+    this.#progressQueue = { send: (message) => within(limitMs, queue.send(message)) };
     this.#newNonce = deps.newNonce ?? (() => randomBase64Url(16));
     this.#newLeafKey = deps.newLeafKey ?? (() => randomHex(32));
-    this.#voiceBucket = deps.voice;
     this.#voice = new VoiceDesk({
       kv: deps.kv,
       bucket: deps.voice,
+      limitMs,
       log: deps.log,
       now: this.#now,
       transaction: deps.transaction,
@@ -2128,13 +2131,14 @@ export class SessionCore implements SessionApi {
    * debounced `tail` progress mirror (A-14).
    */
   #accept(
-    meta: Meta,
+    given: Meta,
     streamId: string,
     stream: StreamRow,
     events: ClientEventV3[],
     origin: boolean,
     now: number,
   ): EventsResult {
+    const meta = given.state === 'in_progress' ? this.#voicePassed(given, now) : given;
     const policy = this.#policy(meta);
     // A suspended session's clocks stand at the pause (§3.1), so its tail is checked against them as they were.
     const clock = this.#clockNow(meta, now);
@@ -2214,13 +2218,6 @@ export class SessionCore implements SessionApi {
     /** The candidate's position holds a voice question. */
     const spoken = (position: number): boolean =>
       header?.sections[sectionOfPosition(header, position)]?.section.format === 'voice';
-    /** The time a voice question of an open section gives, or null where no recording may start now. */
-    const voiceSeconds = (position: number, at: number): number | null => {
-      const item = nav?.answer(position, at);
-      return item === undefined || item === 'refused' || served[String(position)] === undefined
-        ? null
-        : (item.maxAnswerSeconds ?? null);
-    };
     const counts = { regressions: 0, paused: 0, nonce: 0 };
     const bucket = meta.heartbeats ?? { tokens: HEARTBEAT_BURST, at: now };
     let tokens = Math.min(
@@ -2296,7 +2293,8 @@ export class SessionCore implements SessionApi {
           const handled = intake.voice(body, {
             at,
             streamId,
-            maxAnswerSeconds: voiceSeconds(body.item, at),
+            // After the end only the recording that ran then is still open, and only its manifest gets here (B-20).
+            open: late || nav?.answer(body.item, at) !== 'refused',
             lastSaveAt: (nav?.deadlineOf(body.item, at) ?? meta.deadlineAt) + GRACE_MS,
             outage: retired,
             running: meta.state === 'in_progress',
@@ -2740,7 +2738,8 @@ export class SessionCore implements SessionApi {
       if (served[String(position)] !== undefined) this.#kv.put(K.final(position), answer);
     }
     // M3b B-20: the state and the receipt are final now. A recording that is not all here gets its 15 minutes first.
-    const settle = this.#voice.end(meta, now);
+    const lastSave = Math.min(now, meta.deadlineAt + GRACE_MS);
+    const settle = this.#voice.end(meta, now, this.#mayAnswer(meta, lastSave));
     if (settle === null) return this.#settled(this.#voice.due(next, now), now);
     return this.#save(this.#voice.due({ ...next, settle }, now));
   }
@@ -2784,45 +2783,84 @@ export class SessionCore implements SessionApi {
    */
   async voiceChunk(auth: SessionAuth, input: VoiceChunk): Promise<VoiceChunkResult> {
     const presented = await sha256Hex(auth.nonce);
-    const sha256 = await sha256HexBytes(input.body);
-    const done = { ok: true as const, chunk: input.chunk };
-    const first = this.#tx((): VoiceChunkResult | { put: string } => {
+    // Who asks and how often comes before any work on the body (D1-SEC-7).
+    const refused = this.#tx((): Refusal | null => {
       const now = this.#now();
       const stored = this.#load(now);
       const who = this.#authorise(stored, presented, auth.orgId);
       if (typeof who !== 'string' || stored === undefined) return who as Refusal;
       const { meta } = this.#enter(stored, now, who);
-      const over = this.#uploadRefused(meta);
-      if (over === 'withdrawn') return refuse(over);
-      const limited = this.#limit('voice', now);
-      if (limited !== null) return this.#done(limited, now);
-      // Also after the session settled: the page asks again when the last answer was lost (D1-SPEC-5).
-      if (this.#voice.has(input, sha256)) return this.#done(done, now);
-      if (over !== null) return this.#done(refuse(over), now);
-      const out = this.#voice.receive(meta, input, sha256, now);
-      return this.#done(typeof out === 'string' ? refuse(out) : out, now);
+      if (this.#uploadRefused(meta) === 'withdrawn') return refuse('withdrawn');
+      return this.#done(this.#limit('voice', now), now);
     });
     let result: VoiceChunkResult;
-    if ('put' in first) {
-      const key = first.put;
+    const release = refused === null ? this.#voice.hold(input) : null;
+    if (refused !== null) result = refused;
+    else if (release === null) result = refuse('rate_limited', { retryAfterSeconds: 1 });
+    else {
       try {
-        await this.#voiceBucket.put(key, input.body, 'application/octet-stream');
-        result = this.#tx((): VoiceChunkResult => {
-          const meta = this.#meta();
-          if (meta === undefined) return refuse('token_invalid');
-          const kept = this.#voice.received(meta, input, sha256, key, this.#now());
-          return kept ? done : refuse(this.#uploadRefused(meta) ?? 'upload_closed');
-        });
-      } catch {
-        // The reservation stays: the same bytes may come again, others may not.
-        result = refuse('unavailable');
+        result = await this.#takeChunk(input);
+      } finally {
+        release();
       }
-    } else {
-      result = first;
     }
     await this.#tryFinal();
     await this.#schedule();
     return result;
+  }
+
+  async #takeChunk(input: VoiceChunk): Promise<VoiceChunkResult> {
+    const sha256 = await sha256HexBytes(input.body);
+    const done = { ok: true as const, chunk: input.chunk };
+    const first = this.#tx((): VoiceChunkResult | { put: string } => {
+      const now = this.#now();
+      const current = this.#meta();
+      if (current === undefined) return refuse('token_invalid');
+      const over = this.#uploadRefused(current);
+      if (over === 'withdrawn') return refuse(over);
+      // Also after the session settled: the page asks again when the last answer was lost (D1-SPEC-5).
+      if (this.#voice.has(input, sha256)) return done;
+      if (over !== null) return refuse(over);
+      const a = this.#voice.book.get(input.position, input.attempt);
+      const running = current.state === 'in_progress' && a !== undefined;
+      const meta = running ? this.#voicePassed(current, now, a) : current;
+      const out = this.#voice.receive(meta, input, sha256, now);
+      return typeof out === 'string' ? refuse(out) : out;
+    });
+    if (!('put' in first)) return first;
+    try {
+      await this.#voice.store(input, first.put);
+    } catch {
+      // The reservation stays: the same bytes may come again, others may not.
+      return refuse('unavailable');
+    }
+    return this.#tx((): VoiceChunkResult => {
+      const meta = this.#meta();
+      if (meta === undefined) return refuse('token_invalid');
+      const kept = this.#voice.received(meta, input, sha256, first.put, this.#now());
+      return kept ? done : refuse(this.#uploadRefused(meta) ?? 'upload_closed');
+    });
+  }
+
+  /**
+   * W1-17: whether an attempt's question may still be answered at `at`. One whose page an outage cut off may be, while that
+   * page's edits may still be carried and nothing was worked on since: its manifest then counts at its own stamp (FX-2).
+   */
+  #mayAnswer(meta: Meta, at: number): (a: VoiceAttempt) => boolean {
+    return (a) => {
+      if (this.#navigator(meta, at).answer(a.position, at) !== 'refused') return true;
+      const stream =
+        a.streamId === null ? undefined : this.#kv.get<StreamRow>(K.stream(a.streamId));
+      return (
+        stream?.retiredAt !== undefined &&
+        !carryClosed(stream, at) &&
+        (meta.lastWorkAt ?? 0) < stream.retiredAt
+      );
+    };
+  }
+
+  #voicePassed(meta: Meta, now: number, a?: VoiceAttempt): Meta {
+    return meta.pkgV === 3 ? this.#voice.passed(meta, now, this.#mayAnswer(meta, now), a) : meta;
   }
 
   /** Why the session takes no recording at all now, or null. */

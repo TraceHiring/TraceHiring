@@ -365,6 +365,29 @@ export const makePackageV3 = (
   };
 };
 
+/** The first question of the second voice section of `twoVoiceSections`. */
+export const OTHER_VOICE = 8;
+/** makePackageV3 with a second voice section like the first, last in the test: positions 8 and 9. */
+export const twoVoiceSections = (): TestPackageV3 => {
+  const pkg = makePackageV3();
+  const id = 'cccccccc-cccc-4ccc-8ccc-000000000005';
+  const voice = pkg.sections.find((s) => s.id === VOICE);
+  if (voice === undefined) throw new Error('no voice section');
+  const items = pkg.items
+    .filter((i) => i.sectionId === VOICE)
+    .map((i, k) => ({
+      ...i,
+      sectionId: id,
+      itemVersionId: v2ItemVersion(5, k + 1),
+      itemId: v2ItemId(5, k + 1),
+    }));
+  return {
+    ...pkg,
+    sections: [...pkg.sections, { ...voice, id, position: 4 }],
+    items: [...pkg.items, ...items],
+  };
+};
+
 /** startCoreV2 on a package v3. */
 export const startCoreV3 = async (
   h: CoreHarness,
@@ -444,6 +467,9 @@ export const counterNonces = () => {
   };
 };
 
+/** A short limit on calls that leave the object, for the tests that stall one. */
+export const LIMIT_MS = 15;
+
 /**
  * A bare SessionCore on fakes, on its own clock. Final mirrors go to `queue` (as the D1 tests read them); progress
  * mirrors (M3a A-14) to `progress`, so a test sees each kind on its own. Production sends both to the one queue.
@@ -452,6 +478,7 @@ export const coreHarness = async (
   pkg: unknown = makePackage(),
   newNonce: (position: number) => string = serveNonce,
   newLeafKey: () => string = () => LEAF_KEY,
+  callLimitMs?: number,
 ) => {
   const clock: Clock = { ms: NOW_MS };
   harnessClock = clock;
@@ -512,6 +539,7 @@ export const coreHarness = async (
     newId: counterIds(),
     newNonce,
     newLeafKey,
+    ...(callLimitMs === undefined ? {} : { callLimitMs }),
   });
   const sha256 = await installPackage(packages, pkg);
   return {

@@ -114,7 +114,8 @@ describe('the scratchpad (B-23)', () => {
     expect(padText(h)).toBe('old page ');
     h.clock.ms += 1_000;
     await page.must(pad(1, 0, 9, 'new'));
-    expect(await carry([pad(3, 9, 0, 'late')])).toMatchObject({ ok: true, ackSeq: 3 });
+    // It would fit the new text, and is still not what its page showed.
+    expect(await carry([pad(3, 0, 0, 'late ')])).toMatchObject({ ok: true, ackSeq: 3 });
     expect(padText(h)).toBe('new');
   });
 
