@@ -110,8 +110,11 @@ const REPORTING_OR_ANALYTICS =
 const SEAT_OR_REJECT =
   /\b(?:seats?|capacity|booked|bookings?|reject(?:s|ed|ion)?|\d+\s*(?:left|remaining))\b|\b(?:places?|spots?)\s+left\b/i;
 
-/** A network call. Only the API client may make one. */
-const FETCH = /\bfetch\s*\(|XMLHttpRequest|sendBeacon|new\s+WebSocket|EventSource/;
+/** A network call, or the means for one under another name. Only the API client may name it; comments do not count. */
+const FETCH =
+  /\bfetch\b|XMLHttpRequest|sendBeacon|\bWebSocket\b|EventSource|WebTransport|RTCPeerConnection/;
+const withoutComments = (text: string): string =>
+  text.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:'"`\\])\/\/[^\n]*/g, '$1');
 
 /** The browser's console, by any spelling. The logger of @trace/shared, which redacts, is the one way to it. */
 const CONSOLE = /\bconsole\b/;
@@ -130,6 +133,11 @@ const specifiers = (text: string): string[] =>
       /(?:\bfrom|\bimport)\s*\(?\s*(?:\/\*[\s\S]*?\*\/\s*)*['"]([^'"]+)['"]|\bimport\s*\(\s*(?:\/\*[\s\S]*?\*\/\s*)*`([^`]+)`/g,
     ),
   ].map((m) => m[1] ?? m[2] ?? '');
+/** `new URL('x', import.meta.url)`: a worker or a file, which runs or loads as an import does. */
+const urlSpecifiers = (text: string): string[] =>
+  [...text.matchAll(/\bnew\s+URL\s*\(\s*(['"`])([^'"`$]+)\1\s*,\s*import\s*\.\s*meta\b/g)].map(
+    (m) => m[2] ?? '',
+  );
 /** Every `import(…)` whose file `specifiers` cannot read: a name, a sum, a template with a value in it. */
 const unreadableImports = (text: string): string[] =>
   [...text.matchAll(/\bimport\s*\(\s*(?:\/\*[\s\S]*?\*\/\s*)*([^)]*)\)/g)]
@@ -186,7 +194,7 @@ const VOICE_WITHOUT_NETWORK = [
   './voice/recorder.ts',
 ];
 
-/** The file a relative specifier names, or null (a package, a stylesheet). */
+/** The file a relative specifier names, or null (a package, a stylesheet). `x.js` is the file `x.ts`, as the bundler reads it. */
 const fileOf = (from: string, spec: string): string | null => {
   if (!/^\.\.?\//.test(spec)) return null;
   const parts = from.split('/').slice(0, -1);
@@ -194,13 +202,15 @@ const fileOf = (from: string, spec: string): string | null => {
     if (part === '..') parts.pop();
     else if (part !== '.') parts.push(part);
   }
-  const base = parts.join('/');
+  const base = parts.join('/').replace(/\.[cm]?jsx?$/, '');
   return [base, `${base}.ts`, `${base}.tsx`].find((f) => f in texts) ?? null;
 };
 const texts = Object.fromEntries(sources);
 /** What runs when a file loads or calls: `import type` and `export type` are gone in the build. */
-const runtimeImports = (text: string): string[] =>
-  specifiers(text.replace(/(?:^|\n)\s*(?:import|export)\s+type\s[^;]*;/g, '\n'));
+const runtimeImports = (text: string): string[] => [
+  ...specifiers(text.replace(/(?:^|\n)\s*(?:import|export)\s+type\s[^;]*;/g, '\n')),
+  ...urlSpecifiers(text),
+];
 /** Every file that a folder's files reach, through any number of imports, dynamic ones included. */
 const reachable = (folder: string): string[] => {
   const seen = new Set<string>();
@@ -340,7 +350,8 @@ describe('candidate sources', () => {
   });
 
   it('call fetch only in src/api.ts', () => {
-    expect(where(FETCH)).toEqual(['./api.ts']);
+    const calling = sources.filter(([, text]) => FETCH.test(withoutComments(text)));
+    expect(calling.map(([file]) => file)).toEqual(['./api.ts']);
   });
 
   it('show item images only as data: URLs built in src/test/media.ts, never an object URL (R5-66 e)', () => {
@@ -446,6 +457,25 @@ describe('candidate sources', () => {
     expect(where(/\brenderNotice\w*/)).toEqual([]);
   });
 
+  it('name only files that are there, so the walks above cannot lose one (D7-SEC-7)', () => {
+    const lost = sources.flatMap(([file, text]) =>
+      runtimeImports(text)
+        .filter(
+          (spec) => /^\.\.?\//.test(spec) && !/\.css$/.test(spec) && fileOf(file, spec) === null,
+        )
+        .map((spec) => `${file}: ${spec}`),
+    );
+    expect(lost).toEqual([]);
+    // A list of files by a pattern, and an address the walk cannot read.
+    expect(where(/import\s*\.\s*meta\s*\.\s*glob/)).toEqual([]);
+    const addresses = sources.filter(
+      ([, text]) =>
+        (withoutComments(text).match(/import\s*\.\s*meta\s*\.\s*url/g) ?? []).length !==
+        urlSpecifiers(text).length,
+    );
+    expect(addresses.map(([file]) => file)).toEqual([]);
+  });
+
   it('import nothing by a computed name, so the walks above see every file', () => {
     expect(sources.flatMap(([, text]) => unreadableImports(text))).toEqual([]);
   });
@@ -536,6 +566,12 @@ describe('guard patterns (negative controls)', () => {
     expect(fileOf('./practice/Practice.tsx', '../ui')).toBe('./ui.tsx');
     expect(fileOf('./App.tsx', './buffer/store')).toBe('./buffer/store.ts');
     expect(fileOf('./App.tsx', 'react')).toBeNull();
+    // D7-SEC-7: an extension of the built file, a worker, and a file that is not there.
+    expect(fileOf('./practice/Practice.tsx', '../api.js')).toBe('./api.ts');
+    expect(fileOf('./practice/Practice.tsx', '../nowhere')).toBeNull();
+    expect(
+      runtimeImports("new Worker(new URL('../api.ts', import.meta.url), { type: 'module' })"),
+    ).toEqual(['../api.ts']);
     expect(reachable('./test/')).toEqual(
       expect.arrayContaining(['./api.ts', './session-store.ts']),
     );
@@ -599,9 +635,16 @@ describe('guard patterns (negative controls)', () => {
       'new XMLHttpRequest()',
       'navigator.sendBeacon(u, b)',
       'new WebSocket(u)',
+      'const send = globalThis.fetch;',
+      'const { fetch: send } = globalThis;',
+      "globalThis['fetch'](url)",
+      'const S = WebSocket;',
     ])
-      expect(FETCH.test(bad), bad).toBe(true);
-    expect(FETCH.test('prefetchItem(1)')).toBe(false);
+      expect(FETCH.test(withoutComments(bad)), bad).toBe(true);
+    for (const ok of ['prefetchItem(1)', '// never a fetch here', '/* fetch */ x()'])
+      expect(FETCH.test(withoutComments(ok)), ok).toBe(false);
+    // An address is no comment: what follows it on the line still counts.
+    expect(FETCH.test(withoutComments("const u = 'https://x.test'; fetch(u)"))).toBe(true);
   });
 
   it('flag a bad index.html (the same patterns catch markup)', () => {
