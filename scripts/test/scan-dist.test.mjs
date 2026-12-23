@@ -4,7 +4,7 @@
 // bytes, so no secret-shaped string is ever committed.
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { readFileSync, symlinkSync } from 'node:fs';
+import { readFileSync, readdirSync, symlinkSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -124,6 +124,31 @@ describe('findHiders', () => {
       ['a', 'b'].map(
         (f) =>
           `apps/candidate/dist/assets/${f}.js: contains axe-core, a test tool that is never shipped (ADR-035)`,
+      ),
+    );
+  });
+
+  // ADR-043: the coverage tool's own source, and product code that it has instrumented.
+  it('reports the coverage tool and instrumented code in a build', () => {
+    const require = createRequire(new URL('../../workers/edge/package.json', import.meta.url));
+    // Its entry imports its other files: a bundler would inline them all.
+    const dir = path.dirname(require.resolve('@vitest/coverage-istanbul'));
+    const provider = readdirSync(dir)
+      .filter((f) => f.endsWith('.js'))
+      .map((f) => readFileSync(path.join(dir, f), 'utf8'))
+      .join('\n');
+    const instrumented =
+      'function cov_1a(){var path="src/a.ts";var global=new Function("return this")();' +
+      'var gcv="__VITEST_COVERAGE__";var coverage=global[gcv]||(global[gcv]={});}cov_1a().s[0]++;\n';
+    const root = cleanRepo({
+      'workers/edge/dist/provider.js': provider,
+      'workers/edge/dist/instrumented.js': instrumented,
+      'workers/edge/dist/plain.js': 'const zones = ["Europe/Istanbul"]; const coverage = 0.9;\n',
+    });
+    expect(findHiders(root, 'workers/edge/dist')).toEqual(
+      ['instrumented', 'provider'].map(
+        (f) =>
+          `workers/edge/dist/${f}.js: contains the coverage tool or code it instrumented, never shipped (ADR-043)`,
       ),
     );
   });

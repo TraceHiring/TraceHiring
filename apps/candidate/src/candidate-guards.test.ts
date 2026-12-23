@@ -113,6 +113,16 @@ const SEAT_OR_REJECT =
 /** A network call. Only the API client may make one. */
 const FETCH = /\bfetch\s*\(|XMLHttpRequest|sendBeacon|new\s+WebSocket|EventSource/;
 
+/** The browser's console, by any spelling. The logger of @trace/shared, which redacts, is the one way to it. */
+const CONSOLE = /\bconsole\b/;
+/** The logger, called or handed on. */
+const LOG_CALL = /\blog\s*(?:\.|\[)|\{[^}]*\blog\b[^}]*\}\s*from/;
+/** Who logs, and only step names, statuses and counts. */
+const LOGGING_FILES = ['./App.tsx', './main.tsx', './buffer/recover.ts', './test/Test.tsx'];
+/** Everything that changes the address or its history. */
+const ADDRESS =
+  /\b(?:replaceState|pushState)\b|\blocation\s*(?:\.\s*(?:href|hash|search))?\s*=[^=]|\blocation\s*\.\s*(?:assign|replace)\b/;
+
 /** `from 'x'`, `import 'x'` and `import('x')` specifiers in a source text, also behind a comment or in backticks. */
 const specifiers = (text: string): string[] =>
   [
@@ -312,6 +322,13 @@ describe('candidate sources', () => {
     const leaving = where(/pagehide|beforeunload|['"]unload['"]|visibilitychange|['"]freeze['"]/);
     expect(leaving).toEqual(expect.arrayContaining(['./leave-guard.ts', './session-store.ts']));
     expect(leaving.filter((f) => /withdraw(?!n)/i.test(texts[f] ?? ''))).toEqual([]);
+  });
+
+  // A code, a token or an accommodation in a log line or in the address would leave the page's memory (D6-SEC-5; W0-19).
+  it('write no line of their own to the console, log from a few files only, and leave the address to boot.ts', () => {
+    expect(where(CONSOLE)).toEqual([]);
+    expect(where(LOG_CALL).filter((f) => !LOGGING_FILES.includes(f))).toEqual([]);
+    expect(where(ADDRESS)).toEqual(['./boot.ts']);
   });
 
   it('write Hindi only in the files that the catalog lists, so its checks see every word', () => {
@@ -541,6 +558,38 @@ describe('guard patterns (negative controls)', () => {
       'capture-phase listener',
     ])
       expect(MEDIA_CAPTURE.test(ok), ok).toBe(false);
+  });
+
+  it('flag the console, a logger handed on, and a change of the address', () => {
+    for (const bad of [
+      'console.log(code)',
+      "globalThis['console'].log(x)",
+      'const { log: l } = console',
+    ])
+      expect(CONSOLE.test(bad), bad).toBe(true);
+    for (const bad of [
+      "log.info('x', { code })",
+      "log['info']('x')",
+      "import { log } from '../log'",
+      "import { log as l } from './log';",
+    ])
+      expect(LOG_CALL.test(bad), bad).toBe(true);
+    for (const ok of ['dialog.current', "import { useCopy } from './i18n/language'", 'log2(8)'])
+      expect(LOG_CALL.test(ok), ok).toBe(false);
+    for (const bad of [
+      "history.replaceState(null, '', `?need=${kind}`)",
+      "history['pushState'](null, '', '/x')",
+      "location.hash = 'x'",
+      "globalThis.location = '/x'",
+      "location.assign('/x')",
+    ])
+      expect(ADDRESS.test(bad), bad).toBe(true);
+    for (const ok of [
+      'globalThis.location.reload()',
+      "location.hash === ''",
+      'const { location } = x',
+    ])
+      expect(ADDRESS.test(ok), ok).toBe(false);
   });
 
   it('flag network calls', () => {

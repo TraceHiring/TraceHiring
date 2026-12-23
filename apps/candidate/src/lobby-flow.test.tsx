@@ -693,15 +693,17 @@ describe('full screen (§3.3, RT-14)', () => {
     expect(asked).toHaveBeenCalledTimes(times);
   });
 
-  it('is asked for by a declaration only when that press starts the test (W3-SPEC-8)', () => {
+  it('is asked for by a declaration only when that press starts the test (W3-SPEC-8, D6-SPEC-5)', () => {
     const body = { declarationId: SESSION_ID, extraTime: null };
+    const without = { ...body, kinds: ['no_camera' as const] };
     const ask = { pct: 50, choice: 'ask' } as const;
-    expect(startsTheTest({ ...body, kinds: ['no_camera'] })).toBe(true);
-    expect(startsTheTest({ ...body, kinds: ['no_camera'], extraTime: ask })).toBe(false);
-    expect(
-      startsTheTest({ ...body, kinds: ['no_camera'], extraTime: { ...ask, choice: 'start_now' } }),
-    ).toBe(true);
-    expect(startsTheTest({ ...body, kinds: ['no_voice'] })).toBe(false);
+    expect(startsTheTest(without, 25)).toBe(true);
+    // Above the employer's maximum the request waits for an answer; up to it the edge says yes at once (B-11).
+    expect(startsTheTest({ ...without, extraTime: ask }, 25)).toBe(false);
+    expect(startsTheTest({ ...without, extraTime: { pct: 25, choice: 'ask' } }, 25)).toBe(true);
+    expect(startsTheTest({ ...without, extraTime: { pct: 25, choice: 'ask' } }, 10)).toBe(false);
+    expect(startsTheTest({ ...without, extraTime: { ...ask, choice: 'start_now' } }, 0)).toBe(true);
+    expect(startsTheTest({ ...body, kinds: ['no_voice'] }, 25)).toBe(false);
   });
 
   it('is left when the candidate has withdrawn', async () => {
