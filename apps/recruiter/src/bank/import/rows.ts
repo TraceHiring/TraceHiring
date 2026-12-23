@@ -162,6 +162,12 @@ export function buildRow(
       else if (!RUBRIC_KEY.test(v.rubric_key)) add('rubric_key', 'bad_format');
     }
     if (v.param_spec_json !== '') add('param_spec_json', 'bad_param_spec');
+    if (format === 'voice') {
+      // A spoken answer has no options, no key and no rubric: a value there is named, never dropped.
+      for (const column of [...OPTION_HEADERS, 'correct', 'rubric_key'] as const) {
+        if (v[column] !== '') add(column, 'bad_format');
+      }
+    }
   }
 
   if (issues.length > 0) return { row: null, issues };

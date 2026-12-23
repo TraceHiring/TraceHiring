@@ -260,6 +260,24 @@ describe('the three import columns', () => {
     expect(rowErrorText(code)).not.toBe('The row has a problem.');
   });
 
+  // D5-SPEC-9: such a cell is named, never dropped without a word.
+  it.each<[ItemHeader, string]>([
+    ['option_a', 'Yes'],
+    ['option_f', 'No'],
+    ['correct', 'a'],
+    ['rubric_key', 'clarity-v1'],
+  ])('a voice row with a value in %s names that column', (field, value) => {
+    expect(build({ [field]: value })).toEqual({
+      row: null,
+      issues: [{ rowNo: 2, field, code: 'bad_format' }],
+    });
+  });
+
+  it('a voice row with several such cells names each column once', () => {
+    const { issues } = build({ option_a: 'x', option_b: 'y', correct: 'b', rubric_key: 'k' });
+    expect(issues.map((i) => i.field)).toEqual(['option_a', 'option_b', 'correct', 'rubric_key']);
+  });
+
   it('another format names no time, and may name its language', () => {
     const written = { format: 'written', rubric_key: 'clarity-v1' };
     expect(build({ ...written, prep_seconds: '30' }).issues).toEqual([
