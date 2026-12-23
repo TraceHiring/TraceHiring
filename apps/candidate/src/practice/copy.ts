@@ -28,8 +28,8 @@ export const practiceCopy = defineCopy({
     review: 'pending',
   },
   'practice.panel.about': {
-    en: 'Try it: paste text, or go to another tab and come back. In a real test these moments are noted. Here they appear only on this page.',
-    hi: 'आज़माकर देखें: टेक्स्ट पेस्ट करें, या दूसरे टैब पर जाकर वापस आएँ। असली टेस्ट में ये बातें दर्ज की जाती हैं। यहाँ ये केवल इसी पेज पर दिखती हैं।',
+    en: 'Try it: paste text, or go to another tab and come back. Which of these moments are noted depends on the test: the notice you read before it lists them. Here they appear only on this page.',
+    hi: 'आज़माकर देखें: टेक्स्ट पेस्ट करें, या दूसरे टैब पर जाकर वापस आएँ। इनमें से कौन-सी बातें दर्ज होंगी, यह टेस्ट पर निर्भर है: टेस्ट से पहले की सूचना में उनकी सूची होती है। यहाँ ये केवल इसी पेज पर दिखती हैं।',
     review: 'pending',
   },
   'practice.panel.voice': {

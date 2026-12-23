@@ -107,7 +107,30 @@ describe('the three questions', () => {
   });
 });
 
+it.each(['en', 'hi'] as const)(
+  'a question carries the language it is shown in (%s), so it is read out in that language',
+  async (language) => {
+    await show(async () => file, language);
+    const marked = () => [...c().querySelectorAll('[lang]')];
+    expect(marked().map((el) => el.textContent)).toEqual([
+      file.items[0]?.prompt[language],
+      ...(file.items[0]?.options ?? []).map(({ label }) => label[language]),
+    ]);
+    expect(marked().every((el) => el.getAttribute('lang') === language)).toBe(true);
+    await press(practiceCopy['practice.next'][language]);
+    expect(marked().map((el) => el.textContent)).toEqual([file.items[1]?.prompt[language]]);
+  },
+);
+
 describe('what the real test would note', () => {
+  it('depends on the test: the panel promises of no moment that every test notes it', async () => {
+    await show();
+    const about = practiceCopy['practice.panel.about'];
+    expect(c().textContent).toContain(about.en);
+    expect(about.en).toMatch(/depends on the test/);
+    expect(about.en).not.toMatch(/in a real test these moments are noted/i);
+  });
+
   it('appears as it happens: a paste, a drop, time in another tab, full screen', async () => {
     await show();
     expect(c().textContent).toContain('Nothing noted yet.');
