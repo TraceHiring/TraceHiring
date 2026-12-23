@@ -30,21 +30,21 @@ const asked = async (h: CoreHarness) => {
 describe('SessionDO.withdrawal (W2-6)', () => {
   it('without a session nothing is held, also after the mark that none may start', async () => {
     const h = await coreHarness();
-    expect(await asked(h)).toEqual({ at: null, receipt: null });
+    expect(await asked(h)).toEqual({ at: null, receipt: null, test: 'none' });
     expect(h.kv.map.size).toBe(0);
     await h.core.withdrawBeforeStart();
-    expect(await asked(h)).toEqual({ at: null, receipt: null });
+    expect(await asked(h)).toEqual({ at: null, receipt: null, test: 'none' });
   });
 
   it('a running test, and the time of a withdrawal during it', async () => {
     const h = await coreHarness();
     await startCore(h);
-    expect(await asked(h)).toEqual({ at: null, receipt: null });
+    expect(await asked(h)).toEqual({ at: null, receipt: null, test: 'running' });
     h.clock.ms += 5_000;
     await h.core.withdraw(AUTH);
     const at = iso(h.clock.ms);
     h.clock.ms += 60_000;
-    expect(await asked(h)).toEqual({ at, receipt: null });
+    expect(await asked(h)).toEqual({ at, receipt: null, test: 'over' });
   });
 
   it.each(['submitted', 'suspended'])('a %s test, and a withdrawal after its end', async (kind) => {
@@ -58,20 +58,21 @@ describe('SessionDO.withdrawal (W2-6)', () => {
       h.clock.ms = suspendAlarm(h.clock.ms) + 1;
       await h.core.alarm();
     }
-    expect(await asked(h)).toEqual({ at: null, receipt });
+    const test = kind === 'submitted' ? 'over' : 'on_hold';
+    expect(await asked(h)).toEqual({ at: null, receipt, test });
     h.clock.ms += 5_000;
     await h.core.withdrawAfterEnd();
     const at = iso(h.clock.ms);
     h.clock.ms += 60_000;
-    expect(await asked(h)).toEqual({ at, receipt });
+    expect(await asked(h)).toEqual({ at, receipt, test });
   });
 
   it('a test whose time is over and a session stored before M3a are left as they are', async () => {
     const h = await coreHarness();
     await startCore(h);
     h.clock.ms += (DURATION_SECONDS + 3_600) * 1000;
-    expect(await asked(h)).toEqual({ at: null, receipt: null });
+    expect(await asked(h)).toEqual({ at: null, receipt: null, test: 'running' });
     const old = await seed();
-    expect(await asked(old.h)).toEqual({ at: null, receipt: null });
+    expect(await asked(old.h)).toEqual({ at: null, receipt: null, test: 'running' });
   });
 });
