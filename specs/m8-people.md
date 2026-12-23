@@ -8,12 +8,12 @@ Prices in rupees are estimates unless a source is named. This is not legal or ta
 | --- | --- | --- | --- | --- | --- |
 | P-1 | **Design partner** (ABH-91) | one signed letter; the partner names 2 reviewers, 1 recruiter, 1 contact and a first drive of 50 to 200 people | more partners | weeks, the longest and least sure [est] | – |
 | P-2 | **Amazon SES out of the sandbox** (F-5), mail events (F-4), keys (F-2, F-3) | approval for about 5 mails a second and 50,000 a day | higher rate | first answer within 96 hours, longer if they ask back [official]; a raise up to 24 h | 0.16 USD for 1,000 |
-| P-3 | **Counsel** (ABH-89) with the **DPDP check** (ABH-82) | written answers to the 9 questions of §2, notice and reasons approved in both languages | EU, UK, full contract set | 2 to 4 weeks from the first letter [est] | 25,000 to 1,00,000 rupees [est] |
+| P-3 | **Counsel** (ABH-89) with the **DPDP check** (ABH-82) | written answers to the 10 questions of §2, notice and reasons approved in both languages | EU, UK, full contract set | 2 to 4 weeks from the first letter [est] | 25,000 to 1,00,000 rupees [est] |
 | P-4 | **Hindi reader** (native, used to interface texts) | every sentence a candidate reads | staff screens, more languages | 1 to 2 weeks for 3 to 5 working days [est]; **two rounds**, because M4, M6 and M7 add texts | [est] 10,000 to 25,000 rupees |
 | P-5 | **Question writers and a second expert** (ABH-84) | see §3 | 3,000, then 6,500 questions | 4 to 8 weeks [est] | the largest sum of the list; get offers |
 | P-6 | **Rubric expert** | approves the seeded rubrics of the two roles and the Hindi patterns | norms by region | 1 week [est]; can be the expert of P-5 | with P-5 |
 | P-7 | **300 answers graded by people** (M5) | F-M8-5. If machine grades are wanted at the beta: 300 real answers, 2 graders each, a third where they differ | again for each new rubric or model | about 30 to 40 grading hours [est]; the answers must exist first | graders' time |
-| P-8 | **500 study sessions** (plan §6) | F-M8-6. Nothing in the beta needs it: without it the detectors stay information | the study, before pilots end | 6 to 10 weeks after M4 is on staging [est] | payment for 500 people |
+| P-8 | **500 study sessions** (plan §6) | F-M8-6. Without it typing patterns, faces and similarity stay information; three things already raise the band unproven (blocked paste, input by a program, text aimed at the grader), as you accepted in December | the study, before pilots end | 6 to 10 weeks after M4 is on staging [est] | payment for 500 people |
 | P-9 | **Tester with NVDA**, best a person who uses it daily; and 5 recruiters for one timed hour | one run in English and in Hindi; one session with 5 people | external audit, Phase 2 | 1 to 2 weeks to find them [est] | small |
 | P-10 | **Accountant** | one approved sample invoice; **not needed if the beta is free** (F-M8-10) | automatic invoices | 1 week [est] | small |
 | P-11 | **Claude on Amazon Bedrock** (ABH-87, F-M5-7) | access, retention `none` and logging off in Mumbai **and** Hyderabad, own key | quotas for drives above 2,000 | access: minutes. **Quota for a new account: may be far below the list, a raise can be refused, no time stated** [official] | with use |
@@ -30,12 +30,13 @@ Prices in rupees are estimates unless a source is named. This is not legal or ta
 1. Does DPDP Rule 8(3) (keep for at least a year) bind the employer and Trace for test data, and from when? Our periods are shorter (F-M7-1).
 2. Withdrawal of consent while a legal hold runs (F-M7-14).
 3. Notice versions 2, 3 and 4 and the texts of an integrity notice, its reasons and its result, in both languages.
-4. The sentence on places: database in Mumbai, answers of a running test in Singapore, files in Asia-Pacific, error reports in Germany, model in Mumbai and Hyderabad (F-M8-3).
-5. **CERT-In directions of 2022:** do they bind us as a sole proprietor or company, the report within 6 hours, logs for 180 days, the contact person to be named? None of our papers has this yet.
-6. Logs kept for a year although a person asked for deletion (they hold ids only).
-7. The contract with the employer: who is fiduciary, who processor, the list of sub-processors, who tells whom in a breach.
+4. The sentence on places: database in Mumbai; answers of a test in Singapore until deletion; files, Worker logs and PDFs in Asia-Pacific or elsewhere at Cloudflare; error reports in Germany; alerts; model in Mumbai and Hyderabad (F-M8-3).
+5. **CERT-In directions of 2022:** do they bind us as a sole proprietor or company, the report within 6 hours, logs for 180 days, the contact person to be named, and is it enough that logs lie abroad and can be produced in reasonable time? None of our papers has this yet.
+6. Logs with ids kept for 180 days or a year although a person asked for deletion: allowed, demanded, and what must the receipt say (F-M8-17)?
+7. The contract with the employer: who is fiduciary, who processor, the list of sub-processors, who tells whom in a breach (our reading: the employer tells people and Board, we give the facts).
 8. May the employer keep a voice recording; may staff listen to it (your answer of 2026-12-23).
 9. What a candidate who was blocked as under 18 by mistake may demand.
+10. **Have the rules or their dates changed since 13 November 2025?** (ABH-82; a shorter time was proposed in January 2026, nothing notified was found.) Asked again in the week before the gate.
 
 ## 3. The question bank (P-5)
 | Size | What it carries |

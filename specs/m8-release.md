@@ -21,31 +21,32 @@ Part of `specs/m8-beta-gate.md`. Asked for by the supervisor on 2026-12-23 (regi
 | Idea | `b2`, `m5-scoring-v1` and later versions cannot be published until every part runs the new code | Release 1 can read the new field, release 2 sends it | An unknown field is dropped instead of refusing the answer |
 | Protects | tests that are pinned to a version | every field, also those outside a test version | a running page against a newer server |
 | Does not protect | the lobby, the status page, staff screens, queue messages | nothing, but only if everybody keeps to it | new **values** of a known field, removed fields, changed meanings |
-| Effect on strict contracts and security | none | none | For **requests of a browser, queue messages and evidence files it would weaken us**: a forged or misspelt field would pass in silence. For **answers between our own parts** nothing gets weaker: a dropped field is not passed on, so a leak is stopped as well as by a refusal |
+| Effect on strict contracts and security | none | none | For **requests of a browser, queue messages and evidence files it would weaken us**: a forged or misspelt field would pass in silence. For **answers** the guard against a leak is the **sender**, who refuses to send what is not in the contract; the browser has the bytes anyway. That guard must stay strict |
 | Rollback | **the only one that makes it easy:** while the switch is closed nothing on file needs the new code | needs one release back only | helps a little |
 | Price | one table, one check at publish, one command | each change of a contract takes two releases | a rule for tests, a counter in the logs |
 
 **Decision M8-V1: (b) is the rule for every contract. (a) is added for everything a test is pinned to, because it gives a time in which we can go back. (c) only
-for answers that the two apps and the edge read from our own servers.** Requests, queue messages and evidence files stay strict.
+in the reader's own copy of an answer.** The shared contracts stay strict, every sender goes on refusing, and requests, queue messages and evidence files stay strict.
 
 ## 3. The rules
 | # | Rule | Enforced by |
 | --- | --- | --- |
 | V-1 | A release may add an optional field or a new value only if the release **before** it can already read it. A new value of a list (a state, a step, an item kind) counts as a new field | AT-M8-V02: recorded answers of the last production release are read by the new code, and the other way round |
-| V-2 | **Answers:** the edge (`schemas.out`), the candidate app and the recruiter app drop unknown keys, never pass them on, and log one constant event `contract.unknown_field` with the route name only. In tests and on staging one such event fails the run, so a leak or a forgotten order is still found | AT-M8-V03, security review |
+| V-2 | **Tolerant readers, narrowly.** The two apps and the edge read an answer with a derived copy of the contract that drops unknown keys. **Not** tolerant: what `sessionGrant` and `sessionStarted` answer (a limit that is dropped in silence would start a test without it), and every answer that comes in variants told apart by their keys. In test builds and on staging a dropped key fails the run; in production the edge and the api count it (`contract.unknown_field`, route only). The candidate app has no reporter by design and stays silent | AT-M8-V03, security review |
 | V-3 | An unknown **value** in an answer shows "Please reload this page" and keeps the answers; it never ends a test | AT-M8-V03 |
 | V-4 | The browser sends a new field only when an answer of the server offered it | contract test |
 | V-5 | The jobs always read the messages and files of this release **and the one before** | AT-M8-V05 |
-| V-6 | New test bundles and scoring versions start **closed**. `private.release_switches` holds name, needed commit, opened by and when; publishing with a closed version answers `release_not_open`, and a new draft takes the newest open version. The command `scripts/ops/release-switch.mjs` opens one only when `/health` of the three Workers and `version.json` of both apps report the needed commit or a later one, and the waiting time is over (default 24 hours). It writes an audit row. **A switch is never closed again once a real person has been invited to such a test** | AT-M8-V06 |
-| V-7 | Migrations only add: no dropped or renamed column, no narrowed type or check, no right taken away that the release before uses. Taking away is a release of its own, at the earliest 14 days later. Each has a short `lock_timeout` and runs in a quiet hour | `check-migrations.mjs` reads a header line `-- release: expand` or `contract` and refuses the wrong statements; AT-M8-V07 |
+| V-6 | New test bundles and scoring versions start **closed**. Table `private.release_switches`: name, needed commit, opened by and when, and the `org_id` of Trace's library org, because every table has one (M7's pattern); row security on, no policy, all rights taken; one reader function for publishing, one operator function to open, with an audit row; a trigger refuses to close or delete. Publishing with a closed version answers `release_not_open`, and a new draft takes the newest open version. `scripts/ops/release-switch.mjs` opens one only when `/health` of the three Workers and `version.json` of both apps report the needed commit or a later one and the waiting time is over (24 hours). Local, CI and a fresh staging are seeded open | AT-M8-V06 |
+| V-7 | **Migrations only add**, from a cut-off version on (older files stay as they are). A file has a header `-- release: expand` or `contract`. In `expand` the check refuses: drop, revoke, rename, change of a type, dynamic statements, a new check or trigger on an old table, and a replaced or re-typed function, **unless** a waiver in the file names the test that proves the old code still runs. A text check cannot see everything, so **the real gate is the next line**: the last release's *code* runs on the new tables: its database tests (without the catalog tests) and every statement of its `sql-statements.snapshot.json`, prepared under its own role. `contract` is a release of its own, at the earliest 14 days later. **Exception: a security fix may take a right away at once**, with the founder's yes and both reviews; a rollback past it is then forbidden | `check-migrations.mjs`, CI job `compat`, AT-M8-V07 |
 | V-8 | A change of the **classes** of session objects travels alone. No rollback goes past it [web] | reviewer line, workflow check |
-| V-9 | The files of the last 14 days of releases are shipped again with each build; `assets/404.html` makes a missing file a clear error; the app catches it, keeps the answers and offers a reload, which goes on without a code | AT-M8-V04 |
-| V-10 | Keys are not rotated on the day of a release: a rollback can bring back an old secret [web, not confirmed] | runbook |
+| V-9 | The files of the last 14 days of releases are shipped again with each build; `assets/404.html` makes a missing file a clear error; the app catches it, keeps the answers and offers a reload, which goes on without a code. **Files of a release that was withdrawn for a security fault are left out**, and the edge can ask every page below a minimum build to reload (`reload_required`; the app sends its build with each request) | AT-M8-V04 |
+| V-10 | Keys are not rotated on the day of a release: a rollback can bring back an old secret [web, not confirmed]. **An exposed key is changed at once, whatever the day** | runbook |
+| V-11 | **Security floor.** A file in the repository names the oldest commit that may run in production. It moves up with each security fix; the workflow refuses anything older, also as a rollback | `check-workflows`, AT-M8-R11 |
 
 ## 4. What a release does to a running test
 | Part | What happens | What the candidate notices |
 | --- | --- | --- |
-| Database | columns are added; short locks | nothing: a running test does not need the database |
+| Database | columns are added; short locks. Each file sets `lock_timeout`; whether that holds under the command we use is DC-M8-10. All files run in one command: a stop in the third leaves the first two, and the job is simply run again. An index on a large table is built apart | nothing: a running test does not need the database |
 | jobs | messages wait some seconds, then go on | nothing |
 | api | a start, a login or a resume in that second may fail and is tried again | at most a few seconds of waiting |
 | edge | requests in flight may fail; the app sends the same events again under the same numbers, and the object drops doubles | "Saving…" for some seconds |
@@ -77,8 +78,9 @@ tests without a slot can always have somebody inside, so the rules of §3 are ne
 | The jobs are wrong | Pause delivery of the queue (`wrangler queues pause-delivery`), deploy, go on. Paused messages still expire, after 4 days on the paid plan. Nothing is lost: R2 holds the results, and the sweep sends them again |
 | A migration is wrong | A new migration that repairs. Never `supabase migration down`, never a restore for this: a restore throws away the work of everybody since |
 | Bad code inside session objects | Deploy with `--durable-objects-code-update-mode immediate`, else active objects may keep it for 5 minutes |
-**A rollback is a deploy of an older commit through the workflow**, with the input `rollback: true`, a reason, and the founder's yes. The normal deploy refuses an older commit (R-66).
-The button in the Cloudflare dashboard is the last way: it also brings back old variables, among them the key list (`docs/infra/candidate-token-keys.md`).
+**A rollback is a deploy of an older commit through the workflow**, with the input `rollback: true`, a reason, and the founder's yes. The normal deploy refuses an older commit (R-66), and no way goes below the security floor (V-11).
+After every deploy and rollback the key probe runs with `--retired` for each key that was ever exposed.
+The button in the Cloudflare dashboard is the last way: it also brings back old variables, among them the key list, and probably old secrets. After it, every secret of that Worker is set again (`docs/infra/candidate-token-keys.md`).
 
 ## 7. Who builds what
 | Piece | Owner |
@@ -87,8 +89,8 @@ The button in the Cloudflare dashboard is the last way: it also brings back old 
 | Dropping readers (V-2, V-3) and the reload screen (V-9) in both apps and the edge | M8 stream R, with a security review |
 | Each later milestone (M9 and on) | keeps to §3; a `release` section in its spec |
 
-**Nothing must be built earlier to protect real people**, because the first production release already holds everything up to M7. Three small texts keep it cheap; the
-supervisor passes them on:
+**Nothing must be built earlier to protect real people**, because the first production release already holds everything up to M7. Four small texts keep it cheap; the
+supervisor has passed them on (2026-12-23):
 | To | Exact text |
 | --- | --- |
 | M4 | "Which bundle a new or saved draft takes is decided in one function, `private.current_integrity_bundle()`, and nowhere else. M8 lets it read a release switch. The test 'the answers of a `b1` test are the same byte for byte as before' stays in `pnpm verify`." |
@@ -101,11 +103,11 @@ supervisor passes them on:
 | --- | --- | --- |
 | AT-M8-V01 | Two builds side by side (`scripts/compat-e2e.mjs`): a test begun with the last release ends on the new one, and one begun on the new one (switch closed) ends on the last: same answers, time, receipt and band | local E2E, CI |
 | AT-M8-V02 | Recorded requests, answers, messages and files of both releases are read by both | unit, CI |
-| AT-M8-V03 | An unknown field is dropped, not passed on and counted; an unknown value asks for a reload; an unknown field in a **request**, a message or an evidence file is still refused | unit |
+| AT-M8-V03 | A reader drops an unknown field; **every sender still refuses to send one**; the grant, the start and answers in variants stay strict; an unknown value asks for a reload; an unknown field in a request, a message or an evidence file is refused | unit |
 | AT-M8-V04 | An old page opens help, withdrawal and status after a release; with the file really gone it offers a reload and no typed word is lost | local E2E |
 | AT-M8-V05 | Restart of the object in the middle of a batch, and again before its alarm: no double, no loss, right end | edge test, L7 |
-| AT-M8-V06 | Publishing with a closed switch is refused; opening is refused while one part is old, too early, or without the right | pgTAP, script test |
-| AT-M8-V07 | Each forbidden statement in an adding migration turns the check red; the last release's database tests pass on the new tables | script test, CI |
+| AT-M8-V06 | Publishing with a closed switch is refused; opening is refused while one part is old, too early, or without the right; closing and deleting are refused; each role denied | pgTAP, script test |
+| AT-M8-V07 | Each forbidden statement turns the check red, a waiver without a test too; the last release's code and statements run on the new tables | script test, CI |
 | AT-M8-V08 | L7 on staging: release and rollback with 2,000 running sessions | STAGING |
 | AT-M8-V09 | Production before the first real person: release, rollback, release | PRODUCTION, synthetic |
 **Tried on staging because no page settles it:** whether the restart error is marked as safe to repeat · whether a rollback brings back old secrets · what a pause does to a batch

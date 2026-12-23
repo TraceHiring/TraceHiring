@@ -13,12 +13,13 @@ confirms every duty by law (ABH-89).
 | O-T4 | Evidence that was accepted is not lost | plan §12 |
 | O-T5 | A tenant is told of a breach within 24 hours, the Board within 72 | plan §10.1 |
 | O-T6 | Running tests go on while the database is away | plan §8; proven in M3a, seen again in the drill |
+| O-T7 | A restore undoes no withdrawal, no under-18 block, no deletion, no reply to a notice | rules 4, 5, 9 |
 
 ## 2. Restore drill
 ### 2.1 What the plans can do
 | | Supabase Free (today) | Pro with point-in-time recovery |
 | --- | --- | --- |
-| Backups | none that we may rely on: Supabase tells Free users to export by themselves | any moment of the last 7 days (about 100 USD a month), 14 (200) or 28 (400) |
+| Backups | none that we may rely on: Supabase tells Free users to export by themselves | any moment of the last 7 days (about 100 USD a month). 14 or 28 days exist, but **we may not use more than 14**: primary data are gone by day 16 and our promise of deletion is 30 days, backups included (M7-7, R-87) |
 | Loss at worst | everything since our last own export | **two minutes, says Supabase. That is exactly our limit, with nothing in reserve** |
 | Time to restore | not possible | **no figure is published**; it grows with size and with the changes since the last full backup |
 | Price | 0 | from about 125 USD a month: plan 25, size covered by the credit, recovery 100. The spending limit of the plan does not cover the recovery part. One day costs about 3.30 USD |
@@ -33,38 +34,55 @@ and decisions, up to 24 hours old) and the files in R2. The 2 minutes hold for a
 | **In place** (main way) | wrong delete, bad migration, damaged data | address and keys stay | the project is away the whole time; the present state is overwritten, so export it first when it can still be read |
 | **Into a new project** | to compare, or when "in place" fails | the source stays | marked beta; new address and keys, sign-in settings and all add-ons must be set again; timed jobs inside the database start at once |
 
-### 2.3 Steps
-Before: a staging project of realistic size (the data of L2 or L4 are ideal), recovery switched on for at least 24 hours, a marker row every 10 seconds, ten synthetic
-people in a test, one deletion and one mail inside the last 5 minutes. The founder does not know the exact minute.
-1. **Alert.** The clock of the 2 hours starts when the phone rings.
-2. **Stop the outside.** Maintenance mode (**new**: a variable of api and jobs; api answers `503 maintenance` to every write of staff, jobs claim nothing), queue delivery paused. The edge
-   stays up: running tests go on and results wait in R2.
-3. **Choose the moment**, write it down, export the present state if it can be read.
-4. **Restore.** Note begin and end.
-5. **Logins.** Set new passwords for all database logins with the ops script. Whether old ones survive is not documented; the drill records what happened.
-6. **Delete again what was deleted.** Replay the deletion ledger before anything reads the database.
-7. **Close the gap.** The last minutes are missing in the database but not everywhere:
-   | Lost in the database | Where it still is | Step |
-   | --- | --- | --- |
-   | Finished tests | `mirror.json` in R2 | queue every result newer than the chosen moment again (**new** option `--replay-since` of `restore-check.mjs`) |
-   | Test starts | the session objects | the sweep and the first message of the object; people in a test notice nothing |
-   | Consent withdrawals | the lobby object, and the log | list them, record them again **before** anybody can open the data |
-   | Mail that was already sent | the provider | nothing is sent twice: messages of the gap are marked "uncertain" and shown to staff |
-   | Payments | Razorpay | the hourly check of open orders |
-   | Decisions, notices, audit rows of staff | nowhere | list the people who were signed in, ask them to repeat. A notice whose row is lost starts its 72 hours again |
-8. **Check.** Catalog checks, role tests on a copy, counts against the daily copy, chain roots, one full synthetic flow, the daily copy opened with the restore role (R-21).
-9. **Open.** Resume the queue, end maintenance, watch for 30 minutes.
-10. **Page of results:** loss = moment of the damage minus the last marker; time = phone to step 9; what failed; what changes.
+### 2.3 What must exist first (**new**, built in M8 BUILD 1 and 2)
+**M8-O3, the safety journal.** Some facts live only in the database, and two of them protect rules 5 and 9. A restore would silently undo them. So the edge (for candidates) and the api (for staff) write one line for each
+to a locked, private R2 prefix `journal/`, right after the database said yes and before the answer goes out. Kept 14 days, longer than the recovery window of 7. A failed write never stops the person; it raises an alert.
+| Kind | Content of the line |
+| --- | --- |
+| Consent | ids of invitation, session and consent, version and hash of the notice, language, time |
+| Withdrawal, at any stage, after the end too | invitation, stage, time. **Today a successful withdrawal leaves no trace outside the database and the object, and the object does not send twice** |
+| Under-18 answer | invitation, the fact, time; never a date of birth. The lobby object also keeps the mark and refuses a second answer by itself |
+| Request to delete, export or correct; accommodation; extra time; reply to a notice | id, kind, time. **Not the text** |
+| Rights taken away: member removed, key or client-pack link revoked, second factor reset | ids, time |
+M7's data inventory gets the prefix. Lines hold ids only and go after 14 days.
 
-**Twice:** once "in place" soon after a full backup, once as long as possible after one, because Supabase says in one place that full backups are daily and in another that they are
-weekly. Then once "into a new project". **Pass: both numbers in both runs in place.** A miss of the 2 minutes by the provider's own limit is a founder row, not a pass.
+**Closed mode.** Not only writes: api refuses **every** read and write of staff, every candidate call (login, lobby, start, portal), the public API, client packs and exports; jobs claim nothing; queue delivery is paused. Staff pages also
+read the database directly through Supabase's Data API with their own login, so **the Data API is switched off in the project settings, before the restored database can be reached.** A lock inside the database would not hold: the restore
+brings back the state from before the lock (DC-M8-9 proves which switch survives). What goes on: a running test, its answers, its end and its withdrawal, all inside the session object. Somebody who must sign in again waits, and the time is given back.
 
-### 2.4 Other losses
+**Tools:** `scripts/ops/restore-gap.mjs` does steps 6 to 9 in one run from the ledger, the journal and R2, prints counts, and can be started again. It uses operator functions in the database (DEFINER, operator only, one audit row
+each): record a withdrawal at any stage · block an invitation as under 18 · **bind a consent and its session id again** exactly as they were · take back rights · stop mail of the gap.
+
+### 2.4 Steps
+Before a drill: a staging project of realistic size, recovery switched on for at least 24 hours, a marker row every 10 seconds. Inside the last two minutes before the damage, one synthetic person each: gives consent · starts · says "under 18" ·
+withdraws in the lobby · withdraws after the end · is invited by mail · is rescheduled · replies to a notice · is deleted; one member is removed and one key revoked. Ten more are in a test. The founder does not know the minute.
+| # | Step | Why in this place |
+| --- | --- | --- |
+| 1 | **Alert.** The 2 hours start when the phone rings | |
+| 2 | **Close** (closed mode, Data API off), check it from outside with a login that is still valid | nobody may read or write a half-repaired database |
+| 3 | Choose the moment, write it down. If the present state can be read, export it: encrypted, private bucket, founder only, deleted within 7 days with an audit row | it also holds people who are deleted later |
+| 4 | **Restore.** Note begin and end | |
+| 5 | New passwords for all database logins, end every staff session. The ops script needs `--target-ref` for a restore into a new project | whether old passwords survive is not documented |
+| 6 | **Delete again** what the deletion ledger names, on this and on every copy | first, so that nothing below brings it back |
+| 7 | **Journal**, in this order: withdrawals → under 18 → rights taken away → consents with session ids → open requests | without the consent and the session id the results of these people are refused for ever, and a new consent would make a different session |
+| 8 | **Mail:** every message that was planned before the damage or stood in the queue is closed as "not known whether sent". Links mailed in the gap are dead: list these people for **one** deliberate new mail | a claim after the restore gets a new number, so the provider would not notice a double |
+| 9 | **Results:** queue every `mirror.json` and `suspend.json` again from 4 hours before the moment on, except for people in the ledger or withdrawn | a file written before the moment may have been read after it. A result already stored is skipped |
+| 10 | **Notices:** every reply window that was open at the moment is extended by the closed time plus 72 hours, and these candidates are asked to send their reply again. **No integrity decision until then** | a notice survives, its reply may not (rule 4) |
+| 11 | Payments: the hourly check of open orders. Work of staff in the gap (decisions, tests, invitations): a list for each org of who was signed in; they repeat it | the only things that are really lost |
+| 12 | **Check:** catalog checks, role tests, counts against the daily copy, chain roots, the daily copy opened with the restore role (R-21), one full synthetic flow | |
+| 13 | **Open:** owners confirm members and keys, Data API on, queue on, closed mode off. **Here the 2 hours end.** Watch for 30 minutes | |
+| 14 | Page of results: loss = damage minus last marker; time = step 1 to 13; what failed | |
+Machine grades that were lost are made again and may differ by some points; staff are told.
+
+**Twice** in place: soon after a full backup, and as long as possible after one, because Supabase says in one place that full backups are daily and in another that they are weekly. Then once into a new project. **Pass: both numbers in both
+runs in place, and all persons of the gap in the right state.** A miss of the 2 minutes by the provider's own limit is a founder row, not a pass.
+
+### 2.5 Other losses
 | Loss | Proof |
 | --- | --- |
 | Evidence files (O-T4) | R2 has no versions and no second place. Test: overwrite and delete attempts with every credential a Worker holds; the locked parts refuse. A second copy is F-M8-9 |
 | One session object | Cloudflare can take one object back to any moment of 30 days, only from inside its own code. **Not built:** the results are in R2 and the redelivery tool (§5) covers the rest; written down as a known limit |
-| The Cloudflare account | code and settings from git in a second account, rehearsed by the production set-up itself (`m8-production.md` §2); files and objects would be lost |
+| The Cloudflare account | code and settings from git in a second account, rehearsed by the production set-up itself (`m8-production.md` §2); files and objects would be lost, F-M8-9 |
 | The founder's PC | `docs/progress/RESTORE.md`; try it once on another computer |
 
 ## 3. Alerts
@@ -72,8 +90,8 @@ weekly. Then once "into a new project". **Pass: both numbers in both runs in pla
 not phone, so it **cannot** meet the 2 minutes. Sentry stays for errors, by mail. Price about 34 USD a month (F-M8-1). It must not be the only path that a part of ours is
 able to report: the check from outside also works when everything of ours is down.
 
-**The edge has no way to report today**, on purpose: it holds no secret. **Decision M8-O1 (new):** it puts `{code, orgId, sessionId}` on a small queue `trace-ops-alerts-<env>`; the
-jobs Worker turns the message into an alert. No secret on the edge, no personal data in the message. If the queue is down too, the check from outside and the sweep still speak.
+**The edge has no way to report today**, on purpose: it holds no secret. **Decision M8-O1 (new):** it puts `{code, orgId, sessionId | invitationId}` on a small queue `trace-ops-alerts-<env>`; the
+jobs Worker turns the message into an alert. The codes are a fixed list and the message is parsed strictly. Candidates can cause some of these events, so one code rings once in 10 minutes for each org, with a count. No secret on the edge, no personal data in the message. If the queue is down too, the check from outside and the sweep still speak.
 
 | Event | Rings | Mail | First step |
 | --- | --- | --- | --- |
@@ -95,13 +113,17 @@ caller allowed through. "Drive hours" are a list kept in `drive-day.md`.
 
 **On-call cover:** F-M8-12.
 
-**Logs.** Workers Logs last 7 days, database logs 1 day on Free and 7 on Pro. The directions of CERT-In of 28 April 2022, in force now and also for a sole proprietor, ask for logs of the
-last **180 days**, and DPDP Rule 6 for **one year** from May 2027. **No document of ours names this.** M8-O2 (**new**): the redacted Worker logs and the database's sign-in logs go to a private R2
-prefix every day and are kept for one year; they hold ids, never personal data (O-T3). Deletion then keeps ids in logs for that year: counsel confirms (P-3), M7's receipt says so.
+**Private things stay private.** The repository is public. Times of drives, names and numbers of people on call, the production log and raw evidence (drill, load, tabletop, security) live in a private place that the founder chooses (F-M8-1). The
+repository holds templates, pass or fail, and dates.
+
+**Logs.** Workers Logs last 7 days, database logs 1 day on Free and 7 on Pro. The directions of CERT-In of 28 April 2022 ask for logs of the last **180 days**, in India or abroad if they can be produced in reasonable time; DPDP Rule 6 asks for
+**one year** from May 2027. No document of ours names this. Against it stand the accepted default of F-M7-1 ("no one-year store is built") and our own promise that a deletion also reaches the logs. **So nothing is built before the founder
+answers F-M8-17, with counsel's word.** If the answer is yes, M8 builds a daily copy of the redacted Worker logs and the sign-in logs: e-mail and network addresses of staff replaced by a keyed hash, own private prefix, own class `logs` in
+M7's inventory and scan, named on the deletion receipt. An id is still personal data while it can be linked, and the text says so.
 
 ## 4. Incidents
 ### 4.1 Runbook
-M7 writes `incident.md` and `breach.md`. M8 checks that they hold: levels, who decides, how to stop each part (maintenance, pause of the queue, closing a drive, switch of a lane), texts for
+M7 writes `incident.md` and `breach.md`. M8 checks that they hold: levels, who decides, how to stop each part (closed mode, pause of the queue, closing a drive, switch of a lane), texts for
 customers and candidates in English and Hindi, and a clock with **all** duties:
 | Clock | Duty | Source |
 | --- | --- | --- |
@@ -109,7 +131,7 @@ customers and candidates in English and Hindi, and a clock with **all** duties:
 | 24 hours | the customer (tenant) | plan §10.1 |
 | without delay | the people concerned: what happened, what may follow, what we did, what they can do, a contact | DPDP Rule 7, from 13 May 2027; the plan wants it at the beta |
 | without delay, details within 72 hours | the Data Protection Board | the same |
-Only the founder reports to authorities, customers or candidates. Claude prepares the text and never sends it.
+Trace is processor for its customers: the employer tells the people and the Board and Trace gives the facts, unless counsel says otherwise (P-3). CERT-In is told by whoever had the incident, so by us. Only the founder reports to authorities, customers or candidates. Claude prepares the text and never sends it.
 **Levels:** 1 = people cannot take or finish a test, or data are exposed · 2 = results or decisions are delayed or wrong · 3 = nobody outside notices.
 
 ### 4.2 Tabletop
@@ -135,15 +157,16 @@ A tabletop is a talk through a case, with the real runbooks open and nothing swi
 into `docs/milestones/M8-evidence/tabletop.md`. Method: NIST SP 800-84 and Google's "Wheel of Misfortune" (§8).
 
 ## 5. Tools and duties of the operator (**new**, stream O)
+No tool adds a public route. A script writes an audited job row; the jobs Worker reads it and calls the edge through a named entrypoint with the job id only, as M7's purge does.
 | Duty | Today | M8 builds |
 | --- | --- | --- |
-| A session object gave up after 24 h | "a developer has to act: there is no tool yet" | `scripts/ops/session-redeliver.mjs`: asks the object, through a named entrypoint without a public route, to send again what it holds. It changes no answer, no time, no state; it writes an audit row. Test on a real object |
-| A withdrawal the api refused for good | log line only; the page says "pending" for ever | `withdrawal.md`: find the reason, look whether a consent was given again since, record it through the same database function with the operator's name, tell the person. No SQL by hand |
+| A session object gave up after 24 h | "a developer has to act: there is no tool yet" | `scripts/ops/session-redeliver.mjs`: the object sends again what it holds. It changes no answer, no time, no state. **Refused** for a session that is running, erased, marked for erasure or withdrawn. Test on a real object |
+| A withdrawal the api refused for good | log line only; the page says "pending" for ever | `withdrawal.md`: find the reason, look whether a consent was given again since, record it with the operator function of §2.3 (today's function takes only the candidate's own token or a finished session), tell the person. No SQL by hand |
 | The 24 h pass before anybody looks | | the alert of §3 |
 | An invitation that never became "started" | `session-recovery.md` | checked against the merged code; the sentence "never set it by hand" stays |
 | Dead letters | M7: table, alert, replay | one replay of each kind on staging |
 | Scoring limits, spending | M5: limits and an alarm | the amounts, and the line in `drive-day.md` |
-| Passwords of the database logins | rotation breaks calls for tens of seconds | two logins for each role, change over without a gap (R-66) |
+| Passwords of the database logins | rotation breaks calls for tens of seconds | a second login for each role; the same binding is switched from A to B, one role at a time, then A may not sign in any more. Today's script changes all at once and the picture-link key too (R-66) |
 | Drive day | M7: file without content | list for 48 h, 2 h, 15 min before and after: size of the database, quotas and daily limits, mail rate, link check with one phone, who is awake, sweep and dead letters at zero |
 | Every operator action | | runs from one computer with the pinned project, checks the certificate (R-40), leaves an audit row that the customer can see where it touched their data |
 
@@ -154,7 +177,7 @@ into `docs/milestones/M8-evidence/tabletop.md`. Method: NIST SP 800-84 and Googl
 | Step | What | By |
 | --- | --- | --- |
 | 1 | **Areas nobody has read** (R-32): spec against code for M0a, M0b, D1, M1, M2; shared packages; process papers. One fresh Opus reviewer for each area, at most 3 at a time | S |
-| 2 | **Six lines through the whole product:** candidate against candidate · customer against customer · staff without assignment · customer's keys and webhooks · operator and staff of Trace · what leaves the device | S, security-reviewer |
+| 2 | **Lines through the whole product:** candidate against candidate · customer against customer · staff without assignment · keys and webhooks of customers · **incoming** webhooks (payment, mail events) · public links of client packs · file readers (Word, Excel, CSV), the PDF maker, formulas in exports · text aimed at the grader · erase functions and entrypoints without a route · operator and staff of Trace · what leaves the device · **M8's own additions**: journal, closed mode, alert queue, redelivery, release switch, scripts, workflows, copies made for a restore | S, security-reviewer |
 | 3 | **Every table × every role**, allowed and denied, generated from the live catalog; a table without tests is red (R-38) | D, database-reviewer |
 | 4 | **The nine rules**, each with an attack that tries to break it: a blend in an export, a rejection through a webhook, a band raised by an unproven rule, a decision before 72 hours, a second account of the same person, a flag of somebody below the cutoff, a picture without an audit row, under 18 through every entry | S, spec-reviewer |
 | 5 | Scan with the `claude-security` plugin over the whole repository; every hit is read by a person or a fresh reviewer. If the plugin cannot run, the step is NOT RUN and M8 cannot pass | S |
@@ -182,15 +205,17 @@ Goal: WCAG 2.2 AA on every screen a candidate can see, and a keyboard-only way t
 ## 8. Acceptance tests and sources
 | AT | Proves | Kind |
 | --- | --- | --- |
-| AT-M8-O01 | Drill twice in place, once into a new project: loss ≤ 2 min, time ≤ 2 h; steps 5 to 8 written down | STAGING, measured |
+| AT-M8-O01 | Drill twice in place, once into a new project: loss ≤ 2 min, time ≤ 2 h; every person of the gap (§2.4) ends in the right state | STAGING, measured |
 | AT-M8-O02 | Phone rings in under 2 min, three times | measured |
 | AT-M8-O03 | Every alert of §3 fired once | STAGING |
-| AT-M8-O04 | Redelivery of a real object that gave up: result arrives once, nothing else changes; a wrong org or a running session is refused | edge test, STAGING |
-| AT-M8-O05 | A refused withdrawal is finished by the runbook; a consent given again is not overwritten | database test, STAGING |
-| AT-M8-O06 | Maintenance mode: no write of staff, no claim, running tests go on, health says "maintenance" | E2E |
+| AT-M8-O04 | Redelivery of a real object that gave up: result arrives once, nothing else changes; wrong org, running, erased, marked or withdrawn sessions are refused | edge test, STAGING |
+| AT-M8-O05 | A refused withdrawal is finished by the runbook at each stage (lobby, test, after the end); a consent given again is not overwritten | database test, STAGING |
+| AT-M8-O06 | Closed mode: no read or write of staff, candidate calls, public API, packs; **a direct read through the Data API with a login that is still valid is refused**; no claim; running tests go on; health says "closed" | E2E, STAGING |
 | AT-M8-O07 | Tabletop passed, runbooks changed | record |
-| AT-M8-O08 | Log scan: 0 planted values in Workers Logs, Sentry, CI, the one-year store | STAGING |
-| AT-M8-O09 | After a restore no mail goes out twice, and a withdrawal of the gap is in force before staff can sign in | database test, drill |
+| AT-M8-O08 | Log scan after L2, which runs with full logs: 0 planted values in Workers Logs, Sentry, CI and, if built, the log store | STAGING |
+| AT-M8-O09 | On a database set back by hand: no **automatic** second mail for a row that exists after the restore, also for one claimed before and sent after the moment; withdrawals, under-18 marks and revoked rights of the gap are in force before opening; a person who consented in the gap keeps consent, session and result | database test, drill |
+| AT-M8-O10 | Journal: a line for each kind, ids only; a failed write raises an alert and stops nobody; gone after 14 days; the lobby object refuses "adult" after "under 18" without the database | edge and api tests |
+| AT-M8-O11 | Backups end in time: real recovery window at most 14 days, oldest daily copy at most 14, journal 14; sum with the 16 days of M7 at most 30 | read back, script |
 | AT-M8-S01 | ASVS list complete; no open Critical, High or Medium | record |
 | AT-M8-S02 | Roles × tables from the catalog, with a failing example | CI |
 | AT-M8-S03 | One attack test for each of the nine rules | CI |
