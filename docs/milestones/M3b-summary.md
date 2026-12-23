@@ -148,5 +148,6 @@ Read from the code and from the times of earlier deploy jobs (runs 51260358317, 
 | `withdrawal.unrecorded` and `session.voice_lost` are only log lines of the edge today: nobody is alerted. An alert on each, on `extra_time.reminder_not_sent` and on many codes for one invitation, and the runbook of the first (W1-22, LAST-2) | M8 |
 | A resend that can answer 503 after it was done (W2R-SEC-4) | M6 |
 | Deletion by the R2 prefix of a session; the stage label of a late withdrawal (RE-DB-3) | M7 |
+| Whoever deletes the start photo of somebody who never started, without a withdrawal (retention), also clears `photo:uploads` in the InviteOtpDO: the status page reads it | M7 |
 | The language of each question for screen readers in a mixed test | M5 |
 | A help window that a reconnect closes (Wave 1, D3) | M4 |
