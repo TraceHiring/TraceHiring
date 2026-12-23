@@ -12,6 +12,7 @@ import { createHttpApp, NO_STORE } from '@trace/workers-http';
 import type { Hono } from 'hono';
 import { generateVariants, validateParamSpec } from '@trace/item-variants';
 import { authoringQueueFromEnv, createAiDraftsRoutes } from './modules/ai-drafts/routes.js';
+import { createAccommodationsRoutes } from './modules/accommodations/routes.js';
 import { createAssignmentsRoutes } from './modules/assignments/routes.js';
 import { driveBackendFromEnv } from './modules/drives/backend.js';
 import { createDriveInvitationsRoutes } from './modules/drives/invitations.js';
@@ -28,6 +29,7 @@ import { createIntegritySettingsRoutes } from './modules/integrity-settings/rout
 import { createInvitationsRoutes, deliveryFromEnv } from './modules/invitations/routes.js';
 import { createMediaRoutes, mediaFromEnv } from './modules/media/routes.js';
 import { adminQueueFromEnv, createMembersRoutes, pepperFromEnv } from './modules/members/routes.js';
+import { createOrgPoliciesRoutes } from './modules/org-policies/routes.js';
 import { createOutboxRoutes, outboxReaderFromEnv } from './modules/outbox/routes.js';
 import { createReportIntegrityRoutes } from './modules/report-integrity/routes.js';
 import { createReportQualityRoutes } from './modules/report-quality/routes.js';
@@ -133,6 +135,9 @@ export const createApp = (deps: AppDeps): Hono<{ Bindings: Env }> => {
   app.route('/', createSlotsRoutes({ org }));
   app.route('/', createUploadsRoutes({ org, backend: driveBackendFromEnv }));
   app.route('/', createDriveInvitationsRoutes({ org, backend: driveBackendFromEnv }));
+  // M3b D2 (spec m3b §7.1): the extra-time requests of a workspace, and the employer's notice and support fields.
+  app.route('/', createAccommodationsRoutes({ org }));
+  app.route('/', createOrgPoliciesRoutes({ org }));
   // fetch is passed as a plain function, never called as a method of another object (7734f06).
   app.route(
     '/',

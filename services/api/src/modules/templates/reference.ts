@@ -7,6 +7,7 @@
 // that does not fit is 503 `unavailable` (never echoed).
 import {
   IntegritySettingsRequest,
+  ItemFormat,
   PresetKey,
   type IntegritySettingsRequest as SettingsRequest,
 } from '@trace/shared/contracts/m1';
@@ -45,7 +46,7 @@ export type TemplateRef = z.infer<typeof TemplateRefSchema>;
 /** An approved library item version as browse returns it (stems and metadata; never a key, I-M1-5). */
 export interface LibraryItemRef {
   libraryItemVersionId: string;
-  format: 'mcq' | 'written';
+  format: ItemFormat;
   skillKey: string;
   difficulty: number;
   createdAt: string;
@@ -53,7 +54,7 @@ export interface LibraryItemRef {
 
 export interface LibraryBrowseFilter {
   skillKey: string;
-  format: 'mcq' | 'written';
+  format: ItemFormat;
   /** The keyset after which to read (`created_at` text exactly as returned, id), or null for the first page. */
   after: { createdAt: string; id: string } | null;
   limit: number;
@@ -89,7 +90,7 @@ const CatalogRow = z.object({
 
 const BrowseRow = z.object({
   library_item_version_id: z.uuid(),
-  format: z.enum(['mcq', 'written']),
+  format: ItemFormat,
   skill_key: z.string(),
   difficulty: z.coerce.number().min(0).max(1),
   created_at: z.string().min(1),

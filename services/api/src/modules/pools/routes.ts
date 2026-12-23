@@ -7,6 +7,7 @@
 // draw (the editor shows the size against 10x the draw).
 // Adding an item already in the pool is a no-op; ids are checked as a batch of distinct uuids (PoolItemsRequest).
 import {
+  ItemFormat,
   PoolDetail,
   PoolItemsRequest,
   PoolListQuery,
@@ -43,7 +44,7 @@ const POOL_COLS = 'id,name,format,skill_key,status,workspace_id,created_at';
 const PoolRow = z.object({
   id: z.uuid(),
   name: z.string(),
-  format: z.enum(['mcq', 'written']),
+  format: ItemFormat,
   skill_key: z.string().nullable(),
   status: z.enum(['active', 'archived']),
   workspace_id: z.uuid(),

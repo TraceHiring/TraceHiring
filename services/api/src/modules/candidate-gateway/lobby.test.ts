@@ -6,11 +6,7 @@
 // candidate.test-helpers.ts. Synthetic data only.
 import { createLogger } from '@trace/shared/log';
 import { describe, expect, it } from 'vitest';
-import {
-  M3B_NOT_BUILT,
-  dispatchCandidateMethod,
-  type CandidateRoutes,
-} from '../candidate/candidate-rpc.js';
+import { dispatchCandidateMethod, type CandidateRoutes } from '../candidate/candidate-rpc.js';
 import {
   NOTICE,
   NOTICE_TEXT,
@@ -23,7 +19,14 @@ import {
 import { sha256Hex } from '../candidate/encoding.js';
 import { fail } from '../candidate/errors.js';
 import { signCandidateToken } from '../candidate/token.js';
-import { ageDeclare, consentRecord, noticeGet } from './steps.js';
+import {
+  ageDeclare,
+  consentRecord,
+  consentWithdraw,
+  extraTimeStartNow,
+  noticeGet,
+  statusGet,
+} from './steps.js';
 import { SQL } from './sql.js';
 
 const NOW = Date.parse('2026-10-17T08:00:00.000Z');
@@ -217,9 +220,17 @@ describe('notice and consent (AT-D33, A-18)', () => {
       tv?.rulesetVersionId,
       NOTICE,
       s.sha,
+      'en',
     ]);
     expect([...s.fake.consents.values()]).toEqual([
-      { id: CONSENT_ID, invitationId: inv.id, orgId: ORG },
+      {
+        id: CONSENT_ID,
+        invitationId: inv.id,
+        orgId: ORG,
+        noticeVersionId: NOTICE,
+        renderedSha256: s.sha,
+        language: 'en',
+      },
     ]);
     expect(inv.sessionId).toMatch(/^[0-9a-f-]{36}$/);
     expect(inv.status).toBe('otp_verified');
@@ -242,10 +253,38 @@ describe('notice and consent (AT-D33, A-18)', () => {
     const inv = s.adult();
     const token = await s.tokenFor(inv);
     // A double click: the other request commits its consent between this one's read and its insert.
-    s.fake.gatewayRaces.push({ text: SQL.insertConsent, run: () => s.fake.lobbyAsGateway(inv.id) });
+    s.fake.gatewayRaces.push({
+      text: SQL.insertConsent,
+      run: () => s.fake.lobbyAsGateway(inv.id, true, s.sha),
+    });
     expect(await s.consent(token)).toEqual({ ok: true });
     expect(s.fake.consents.size).toBe(1);
     expect(inv.sessionId).not.toBeNull();
+  });
+
+  it.each([
+    ['hash', { renderedSha256: 'a'.repeat(64) }],
+    ['notice', { noticeVersionId: '12121212-1212-4121-8121-121212121212' }],
+  ])(
+    'a second consent to another %s is a conflict; the same one again stays ok (D2-SEC-5)',
+    async (_n, other) => {
+      const s = await setup();
+      const token = await s.tokenFor(s.adult());
+      await s.consent(token);
+      const stored = structuredClone([...s.fake.consents]);
+      expect(await code(s.consent(token, { ...s.shown, ...other }))).toBe('conflict');
+      expect(await s.consent(token)).toEqual({ ok: true });
+      expect([...s.fake.consents]).toEqual(stored);
+    },
+  );
+
+  it('two tabs with two texts at once: the one that came second is told so', async () => {
+    const s = await setup();
+    const inv = s.adult();
+    const race = () => s.fake.lobbyAsGateway(inv.id, true, 'e'.repeat(64));
+    s.fake.gatewayRaces.push({ text: SQL.insertConsent, run: race });
+    expect(await code(s.consent(await s.tokenFor(inv)))).toBe('conflict');
+    expect([...s.fake.consents.values()].map((c) => c.renderedSha256)).toEqual(['e'.repeat(64)]);
   });
 
   it('refuses a consent for another notice text or version (bad_request), and writes nothing', async () => {
@@ -267,7 +306,7 @@ describe('notice and consent (AT-D33, A-18)', () => {
   it('a consent the database stored without minting a session id (a trace_api fixture) is unavailable', async () => {
     const s = await setup();
     const inv = s.adult();
-    s.fake.consents.set('fixture', { id: 'fixture', invitationId: inv.id, orgId: ORG });
+    s.fake.consents.set('fixture', { id: 'fixture', invitationId: inv.id, orgId: ORG, ...s.shown });
     expect(await code(s.consent(await s.tokenFor(inv)))).toBe('unavailable');
   });
 });
@@ -349,7 +388,9 @@ describe('through the RPC dispatcher (the gateway route)', () => {
     main: () => fail('unavailable'),
     link: () => fail('unavailable'),
     gateway: {
-      ...M3B_NOT_BUILT,
+      extraTimeStartNow: (i) => extraTimeStartNow(s.env, i.lobbyToken, s.rt),
+      consentWithdraw: (i) => consentWithdraw(s.env, i.token, s.rt),
+      statusGet: (i) => statusGet(s.env, i.portalToken, s.rt),
       ageDeclare: (i) => ageDeclare(s.env, i.lobbyToken, i.adult, s.rt),
       noticeGet: (i) => noticeGet(s.env, i.lobbyToken, s.rt),
       consentRecord: (i) => consentRecord(s.env, i.lobbyToken, i, s.rt),

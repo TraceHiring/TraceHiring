@@ -18,6 +18,7 @@ import {
   ORG_B,
   TV,
   fakeStore,
+  gatewayDeps,
   makeTestKeys,
   type TestKeys,
 } from './candidate.test-helpers.js';
@@ -41,6 +42,7 @@ const setup = async (opts: { keys?: TestKeys; now?: number } = {}) => {
     signer: async () => keys.signer,
     verifyKeys: async () => keys.keys,
     outbox,
+    ...gatewayDeps().deps,
     now: () => opts.now ?? NOW,
     newId: () => {
       id += 1;

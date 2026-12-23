@@ -23,6 +23,7 @@ import {
   BlueprintProposeResponse,
   CreateTestFromTemplateRequest,
   CreateTestFromTemplateResponse,
+  ItemFormat,
   RoleTemplateListQuery,
   RoleTemplateListResponse,
   encodePageCursor,
@@ -235,7 +236,7 @@ const libraryItems = async (
   ctx: OrgContext,
   orgId: string,
   skillKey: string,
-  format: 'mcq' | 'written',
+  format: ItemFormat,
   want: number,
 ): Promise<LibraryItemRef[]> => {
   const out: LibraryItemRef[] = [];
@@ -255,10 +256,13 @@ const libraryItems = async (
 const weightsOf = (n: number): number[] =>
   Array.from({ length: n }, (_, i) => Math.floor(100 / n) + (i < 100 % n ? 1 : 0));
 
+/** The formats a test can serve; a blueprint may also name `typing` (M5). */
+const servable = (format: string): format is ItemFormat => ItemFormat.safeParse(format).success;
+
 /** One available blueprint section with its weight and the library item versions found for its pool. */
 export interface TemplateDraftSection {
   title: string;
-  format: 'mcq' | 'written';
+  format: ItemFormat;
   skillKey: string;
   drawCount: number;
   weight: number;
@@ -403,11 +407,10 @@ export const createTemplatesRoutes = (deps: TemplatesDeps): Hono<{ Bindings: Env
       );
 
       const available = template.blueprint.sections.filter(
-        (x): x is typeof x & { format: 'mcq' | 'written' } =>
-          x.available && (x.format === 'mcq' || x.format === 'written'),
+        (x): x is typeof x & { format: ItemFormat } => x.available && servable(x.format),
       );
       const skippedSections = template.blueprint.sections
-        .filter((x) => !x.available || (x.format !== 'mcq' && x.format !== 'written'))
+        .filter((x) => !x.available || !servable(x.format))
         .map((x) => ({ title: x.title, format: x.format }));
       const weights = weightsOf(available.length);
       const sections: TemplateDraftSection[] = [];

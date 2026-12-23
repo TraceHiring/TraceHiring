@@ -20,6 +20,10 @@
 //   while a session grant is live (session id and now ≤ session_grant_exp, R4-4, DB-B2-3).
 // No method can reject a candidate (rule 2); availability is a boolean, never a count (E25, rule 5).
 //
+// M3b (specs/m3b-candidate-experience.md §3.5, §3.6, §7.2): the declaration is encrypted here and stored by the gateway;
+// lobbyMint adds what the lobby screens need; sessionGrant counts the decided extra time and refuses a first start while a
+// request is pending; the portal purpose `status`; the move of a decided extra-time request.
+//
 // M3a (specs/m3a-session-authority.md A-16, A-17, A-18, AT-M3a-20): the lobby's age, notice and consent steps run on the
 // candidate gateway (modules/candidate-gateway, as trace_candidate); the consent mints the session id and a drive row's
 // `session_grant_exp` in the database (private.consent_mints_session). This service no longer writes the age answer,
@@ -45,13 +49,26 @@ import type {
   SessionStartedRpcIn,
   SessionStartedRpcOut,
 } from '@trace/shared/contracts/candidate';
+import { encryptField } from '@trace/pii-crypto';
+import {
+  accommodationFlags,
+  encodeDeclaration,
+  type AccommodationDeclareGatewayIn,
+  type AccommodationFlags,
+  type AccommodationsReq,
+  type AccommodationsRes,
+  type ExtraTimeState,
+} from '@trace/shared/contracts/m3b';
+import type { KeyManager } from '@trace/vendors';
+import { writeContactsKey } from '../candidates/org-keys.js';
 import type { OutboxWriter } from '../outbox/outbox-writer.js';
 import { randomBase64Url, sha256Hex } from './encoding.js';
-import { fail, FailAfterCommit } from './errors.js';
-import type { OtpMailer } from './otp-mail.js';
+import { fail, FailAfterCommit, retryDeadlock } from './errors.js';
+import { OTP_COPY, type OtpMailer } from './otp-mail.js';
 import {
   BEFORE_START,
   driveLobbyExp,
+  extraTimeMove,
   inStartWindow,
   lobbyOpen,
   rescheduleRefusal,
@@ -59,7 +76,6 @@ import {
 } from './schedule.js';
 import {
   GuardRefusal,
-  pgError,
   type CandidateStore,
   type InvitationRow,
   type InvitationStatus,
@@ -86,6 +102,15 @@ export interface CandidateDeps {
   outbox: OutboxWriter;
   /** M2: a drive row's OTP email (absent: a drive row's send is `unavailable`). */
   mailer?: OtpMailer | null;
+  /** M3b B-10: unwraps the org's contacts key for the declaration (null: `unavailable`, never plain text). */
+  keyManager: () => KeyManager | null;
+  /** M3b: the two steps of the candidate gateway this service composes with its own (candidate-rpc.ts binds the env). */
+  gateway: {
+    lobbyContext(lobbyToken: string): Promise<NonNullable<LobbyMintRpcOut['lobby']>>;
+    accommodationDeclare(
+      input: AccommodationDeclareGatewayIn,
+    ): Promise<{ extraTime: ExtraTimeState | null; replayed: boolean }>;
+  };
   /** Epoch milliseconds. */
   now: () => number;
   newId: () => string;
@@ -101,11 +126,6 @@ export interface PortalCheckIn {
   purpose?: PortalPurpose | undefined;
 }
 
-/** M3b stream D2 answers `status` (B-29, W0-27); until then it is refused, never read as `manage`. */
-const refuseStatus = (purpose: PortalPurpose | undefined): void => {
-  if (purpose === 'status') fail('unavailable');
-};
-
 const isStarted = (s: InvitationStatus) => s === 'started' || s === 'submitted';
 const sec = (ms: number) => Math.floor(ms / 1000);
 const isoSec = (s: number) => new Date(s * 1000).toISOString();
@@ -117,6 +137,7 @@ const refuseTerminal = (inv: InvitationRow): void => {
   if (inv.status === 'blocked_age' || inv.adultConfirmedByInviter === false) fail('not_eligible');
   if (inv.status === 'revoked') fail('link_revoked');
   if (inv.status === 'expired') fail('link_expired');
+  if (inv.status === 'withdrawn') fail('withdrawn');
 };
 
 /** private.self_reschedule's guard texts (constant, matched in full; never shown) and the candidate code of each. */
@@ -130,9 +151,10 @@ const RESCHEDULE_GUARDS: Readonly<Record<string, CandidateErrorCode>> = {
   'slot full': 'slot_full',
   'slot not open': 'bad_request',
   'slot not in drive': 'bad_request',
+  // M3b, private.reschedule_for_extra_time.
+  'no decided extra-time request': 'too_late_to_reschedule',
+  'the drive is not scheduled': 'too_late_to_reschedule',
 };
-
-const DEADLOCK = '40P01';
 
 export const createCandidateService = (deps: CandidateDeps) => {
   const nowSec = () => sec(deps.now());
@@ -148,8 +170,12 @@ export const createCandidateService = (deps: CandidateDeps) => {
    * statement and the guard decide, a refusal is "not expired"). A started or submitted invitation is never cut short
    * (resume and receipt). The refusal is a FailAfterCommit, so the `expired` write commits (DB review r3 m-1); a plain
    * throw would roll it back with the transaction.
+   *
+   * M3b (D2-SEC-1): after a withdrawal at any stage every way in but purpose `status` answers `withdrawn`, first of all: the
+   * invitation of a test that had ended or was on hold keeps its status.
    */
   const refuseDeadLink = async (s: OrgStore, inv: InvitationRow): Promise<void> => {
+    if (await s.withdrawn(inv.id)) fail('withdrawn');
     refuseTerminal(inv);
     if (!isStarted(inv.status) && pastExpiry(inv)) {
       if (mayExpire(inv)) await s.markExpired(inv.id);
@@ -173,11 +199,15 @@ export const createCandidateService = (deps: CandidateDeps) => {
     return out.ok ? out.value : fail(out.code);
   };
 
-  /** Re-verifies a candidate token of `typ` and loads the invitation it names, inside one trace_api transaction. */
+  /**
+   * Re-verifies a candidate token of `typ` and loads the invitation it names, inside one trace_api transaction; `lock`
+   * holds the row until COMMIT.
+   */
   const withToken = async <T>(
     token: string,
     typ: CandidateTokenTyp,
     fn: (s: OrgStore, inv: InvitationRow, claims: CandidateTokenClaims) => Promise<T>,
+    lock = false,
   ): Promise<T> => {
     const claims = await verifyCandidateToken(token, await deps.verifyKeys(), typ, nowSec()).catch(
       (err: unknown) =>
@@ -188,7 +218,8 @@ export const createCandidateService = (deps: CandidateDeps) => {
         ),
     );
     return inOrg(claims.org_id, async (s) => {
-      const inv = await s.invitation(claims.invitation_id);
+      const id = claims.invitation_id;
+      const inv = await (lock ? s.lockedInvitation(id) : s.invitation(id));
       if (inv === null || inv.candidateId !== claims.candidate_id || inv.orgId !== claims.org_id) {
         return fail('token_invalid');
       }
@@ -231,14 +262,41 @@ export const createCandidateService = (deps: CandidateDeps) => {
     }
   };
 
-  /** Refuses unless a self-reschedule is possible now (M2-11, E10, E11, SEC-B6-1). */
-  const requireReschedulable = (
+  /**
+   * Refuses unless a move is possible now: the self-reschedule (M2-11, E10, E11, SEC-B6-1) or the one a decided extra-time
+   * request gives (M3b B-11). Answers whether it is the latter.
+   */
+  const requireReschedulable = async (
+    s: OrgStore,
     inv: InvitationRow,
-    w: InvitationWindow | null,
     live: boolean,
-  ): void => {
-    const code = rescheduleRefusal(w, inv, deps.now(), live);
-    if (code !== null) fail(code);
+  ): Promise<{ extra: boolean }> => {
+    const w = await windowOf(s, inv);
+    const extra = w !== null && extraTimeMove(w, inv, await s.extraTime(inv.id), live);
+    const code = extra ? null : rescheduleRefusal(w, inv, deps.now(), live);
+    return code === null ? { extra } : fail(code);
+  };
+
+  /**
+   * Purpose `status` (M3b B-29, W0-27): any invitation with a granted consent, whatever became of it since (started,
+   * submitted, expired, revoked, withdrawn); never a blocked one. Without a consent there is nothing to show or withdraw.
+   */
+  const requireConsented = async (s: OrgStore, inv: InvitationRow): Promise<void> => {
+    if (inv.status === 'blocked_age') fail('not_eligible');
+    if ((await s.consent(inv.id)) !== null) return;
+    await refuseDeadLink(s, inv);
+    fail('step_required');
+  };
+
+  /** What a portal code or token is for (SEC-B6-1, B-29); absent: `manage`. */
+  const requirePortal = async (
+    s: OrgStore,
+    inv: InvitationRow,
+    input: { purpose?: PortalPurpose | undefined; sessionLive?: boolean | undefined },
+  ): Promise<void> => {
+    if (input.purpose === 'status') return requireConsented(s, inv);
+    await refuseDeadLink(s, inv);
+    await requireReschedulable(s, inv, input.sessionLive === true);
   };
 
   const nextStep = async (s: OrgStore, inv: InvitationRow): Promise<LobbyNext> => {
@@ -247,14 +305,17 @@ export const createCandidateService = (deps: CandidateDeps) => {
     return (await s.consent(inv.id)) === null ? 'consent' : 'photo';
   };
 
-  /** Runs `attempt` once more when the database broke a deadlock (R5-65 e, the M1 R5 pattern). */
-  const retryDeadlock = async <T>(attempt: () => Promise<T>): Promise<T> => {
-    try {
-      return await attempt();
-    } catch (err) {
-      if (pgError(err).code !== DEADLOCK) throw err;
-      return attempt();
-    }
+  /**
+   * The org's current contacts key (M2-3), created on first use. Each read is a short transaction of its own and the
+   * KeyManager runs outside any (DB-B2-4).
+   */
+  const contactsKeyOf = async (orgId: string) => {
+    const km = deps.keyManager() ?? fail('unavailable');
+    return writeContactsKey(km, orgId, {
+      orgKey: (purpose, version) => inOrg(orgId, (s) => s.orgKey(purpose, version)),
+      latestOrgKey: (purpose) => inOrg(orgId, (s) => s.latestOrgKey(purpose)),
+      insertOrgKey: (key) => inOrg(orgId, (s) => s.insertOrgKey(key)),
+    }).catch(() => fail('unavailable'));
   };
 
   return {
@@ -308,7 +369,8 @@ export const createCandidateService = (deps: CandidateDeps) => {
       const drive = await inOrg(input.orgId, async (s) => {
         const inv = await s.invitation(input.invitationId);
         if (inv === null) return fail('invalid_link');
-        await refuseDeadLink(s, inv);
+        if (purpose === 'status') await requireConsented(s, inv);
+        else await refuseDeadLink(s, inv);
         const w = await windowOf(s, inv);
         if (w === null) {
           // D1 rows: no slot, so no manage code (nothing to reschedule); the lobby code keeps the D1 path.
@@ -318,14 +380,14 @@ export const createCandidateService = (deps: CandidateDeps) => {
             kind: 'otp',
             to: inv.contactEmail ?? fail('unavailable'),
             candidateLabel: inv.candidateLabel,
-            bodyText: `Your Trace sign-in code is ${input.code}. It expires in 10 minutes. If you did not ask for it, ignore this message.`,
+            bodyText: OTP_COPY[purpose].body(input.code),
             idempotencyKey: `otp:${input.idempotencyKey}`,
           });
           if (inv.status === 'created') await s.moveStatus(inv.id, ['created'], 'sent');
           return null;
         }
         if (purpose === 'lobby') lobbyGate(inv, w, live);
-        else requireReschedulable(inv, w, live);
+        else if (purpose === 'manage') await requireReschedulable(s, inv, live);
         const mailer = deps.mailer ?? fail('unavailable');
         const recipient = (await s.recipient(inv.id)) ?? fail('unavailable');
         const contactsKey =
@@ -350,7 +412,7 @@ export const createCandidateService = (deps: CandidateDeps) => {
 
     async lobbyMint(input: LobbyMintRpcIn): Promise<LobbyMintRpcOut> {
       const live = input.sessionLive === true;
-      return inOrg(input.orgId, async (s) => {
+      const minted = await inOrg(input.orgId, async (s) => {
         const inv = await s.invitation(input.invitationId);
         if (inv === null) return fail('invalid_link');
         await refuseDeadLink(s, inv);
@@ -387,8 +449,49 @@ export const createCandidateService = (deps: CandidateDeps) => {
           iat,
           exp,
         });
-        return { lobbyToken, expiresAt: isoSec(exp), next: await nextStep(s, current) };
+        return {
+          running: live || isStarted(current.status),
+          token: { lobbyToken, expiresAt: isoSec(exp), next: await nextStep(s, current) },
+        };
       });
+      // M3b B-43, W1-5: read by the gateway under the token just minted (trace_api sees neither the policy nor the settings).
+      // A running test goes on without it: its session has pinned what it needs, so a failure of the gateway's own login must
+      // not keep the candidate out (D2-DB-5).
+      const { lobbyToken } = minted.token;
+      const lobby = await deps.gateway.lobbyContext(lobbyToken).catch((err: unknown) => {
+        if (minted.running) return undefined;
+        throw err;
+      });
+      return { ...minted.token, ...(lobby === undefined ? {} : { lobby }) };
+    },
+
+    /**
+     * M3b B-10: the only place that sees the kinds. They are encrypted here, with the org's contacts key and bound to this
+     * invitation; the gateway stores the ciphertext, and the answer has the three flags. The gateway's transaction decides
+     * whether the step is open.
+     */
+    async accommodationDeclare(
+      input: AccommodationsReq & { lobbyToken: string },
+    ): Promise<Omit<AccommodationsRes, 'flags'> & { flags: AccommodationFlags | null }> {
+      const { orgId, id } = await withLobby(input.lobbyToken, async (s, inv) => {
+        await refuseDeadLink(s, inv);
+        return inv;
+      });
+      const { key, keyVersion } = await contactsKeyOf(orgId);
+      const payloadCt = await encryptField(
+        key,
+        { orgId, field: `accommodations:${id}`, keyVersion },
+        encodeDeclaration(input.kinds, new Date(deps.now())),
+      ).catch(() => fail('unavailable'));
+      const { extraTime, replayed } = await deps.gateway.accommodationDeclare({
+        lobbyToken: input.lobbyToken,
+        declarationId: input.declarationId,
+        payloadCt,
+        keyVersion,
+        extraTime: input.extraTime,
+      });
+      // The stored kinds cannot be read, and a replay's may differ from them (D2-SEC-3).
+      return { extraTime, flags: replayed ? null : accommodationFlags(input.kinds) };
     },
 
     async photoPermit(input: PhotoPermitRpcIn): Promise<PhotoPermitRpcOut> {
@@ -404,7 +507,9 @@ export const createCandidateService = (deps: CandidateDeps) => {
 
     async sessionGrant(input: SessionGrantRpcIn): Promise<SessionGrantRpcOut> {
       const live = input.sessionLive === true;
-      return withLobby(input.lobbyToken, async (s, inv) => {
+      // D2-DB-1: under the row's lock from the first read, so the grant never slips past a withdrawal, a revoke or a new
+      // extra-time request.
+      const grant = async (s: OrgStore, inv: InvitationRow): Promise<SessionGrantRpcOut> => {
         await refuseDeadLink(s, inv);
         requireAdult(inv);
         const consent = await s.consent(inv.id);
@@ -427,9 +532,17 @@ export const createCandidateService = (deps: CandidateDeps) => {
           if (!inStartWindow(w, deps.now())) return fail('outside_start_window');
           sw = { nb: w.nb, na: w.na };
         }
+        // M3b B-11, B-12: a first start waits for the decision. A running session keeps what it pinned at its start: a request
+        // made since then (an old lobby tab) neither stops a resume nor adds time.
+        const request = await s.extraTime(inv.id);
+        if (request?.status === 'pending' && !resume && !live) return fail('conflict');
+        const grantedPct = request?.grantedPct ?? 0;
+        const extraTimeSeconds = Math.floor((tv.totalTimeSeconds * grantedPct) / 100);
         const nonce = deps.newNonce();
         const iat = nowSec();
-        const exp = iat + Math.min(tv.totalTimeSeconds + 3600, SESSION_TTL_CAP_SECONDS);
+        // B-14: the token outlives the last moment the session can still accept a request, the settle window included.
+        const exp =
+          iat + Math.min(tv.totalTimeSeconds + extraTimeSeconds + 3600, SESSION_TTL_CAP_SECONDS);
         const sessionToken = await signCandidateToken(await deps.signer(), {
           sub: inv.candidateId,
           candidate_id: inv.candidateId,
@@ -441,8 +554,13 @@ export const createCandidateService = (deps: CandidateDeps) => {
           exp,
         });
         // R5-66 a, b: the grant's own transaction moves a drive row's session_grant_exp to the token's exp
-        // (otp_verified | started only; a submitted row re-entering start gets its receipt with no UPDATE).
-        if (inv.driveId !== null) await s.moveGrantExp(inv.id, isoSec(exp));
+        // (otp_verified | started only; a submitted row re-entering start gets its receipt with no UPDATE). A grant that
+        // already reaches that far stays (a short test, a second start in one second); any other row that did not move is
+        // not one to answer a token for (D2-DB-1).
+        if (inv.driveId !== null && inv.status !== 'submitted') {
+          const reaches = Date.parse(inv.sessionGrantExp ?? '') >= exp * 1000;
+          if (!reaches && !(await s.moveGrantExp(inv.id, isoSec(exp)))) return fail('unavailable');
+        }
         // sessionGrant changes no status (L-12): `started` is set by sessionStarted after the DO acknowledged.
         return {
           resume,
@@ -457,9 +575,13 @@ export const createCandidateService = (deps: CandidateDeps) => {
           consentId: consent.id,
           adultConfirmed: true,
           sessionId: inv.sessionId,
+          grantedPct,
+          extraTimeSeconds,
+          support: (await s.support()) ?? fail('unavailable'),
           ...(sw === undefined ? {} : { sw }),
         };
-      });
+      };
+      return withToken(input.lobbyToken, 'lobby', grant, true);
     },
 
     async sessionStarted(input: SessionStartedRpcIn): Promise<SessionStartedRpcOut> {
@@ -489,7 +611,7 @@ export const createCandidateService = (deps: CandidateDeps) => {
 
     // ---- M2 portal (R5-19, R5-21, R5-24, M2-11; build-notes "B4 first reviews" a, e) -------------------------------
 
-    /** After a correct `manage` OTP: the portal token (1,800 s), only while a self-reschedule is possible. */
+    /** After a correct `manage` or `status` OTP: the portal token (1,800 s), on the terms of `portalCheck`. */
     async portalMint(input: {
       invitationId: string;
       orgId: string;
@@ -497,12 +619,10 @@ export const createCandidateService = (deps: CandidateDeps) => {
       sessionLive?: boolean | undefined;
       purpose?: PortalPurpose | undefined;
     }): Promise<OtpVerifyPortalRes> {
-      refuseStatus(input.purpose);
       return inOrg(input.orgId, async (s) => {
         const inv = await s.invitation(input.invitationId);
         if (inv === null) return fail('invalid_link');
-        await refuseDeadLink(s, inv);
-        requireReschedulable(inv, await windowOf(s, inv), input.sessionLive === true);
+        await requirePortal(s, inv, input);
         const iat = nowSec();
         const exp = iat + PORTAL_TTL_SECONDS;
         const portalToken = await signCandidateToken(await deps.signer(), {
@@ -523,7 +643,7 @@ export const createCandidateService = (deps: CandidateDeps) => {
     async portalSlots(input: { portalToken: string }): Promise<PortalSlotsRes> {
       return withToken(input.portalToken, 'portal', async (s, inv) => {
         await refuseDeadLink(s, inv);
-        requireReschedulable(inv, await windowOf(s, inv), false);
+        await requireReschedulable(s, inv, false);
         const slots = await s.portalSlots(inv.id);
         return {
           slots: slots.map((slot) => ({
@@ -536,9 +656,10 @@ export const createCandidateService = (deps: CandidateDeps) => {
     },
 
     /**
-     * The one self-reschedule (private.self_reschedule): refused while a DO session is live; the slot comes from the
-     * body, the invitation only from the verified portal token (any other id is never read). A broken deadlock is
-     * retried once (R5-65 e).
+     * The candidate's move: the one a decided extra-time request gives (M3b B-11, private.reschedule_for_extra_time) while it
+     * is unused, else the one self-reschedule (private.self_reschedule), which the first leaves untouched. Refused while a DO
+     * session is live; the slot comes from the body, the invitation only from the verified portal token (any other id is never
+     * read). A broken deadlock is retried once (R5-65 e).
      */
     async portalReschedule(input: {
       portalToken: string;
@@ -548,9 +669,15 @@ export const createCandidateService = (deps: CandidateDeps) => {
       return retryDeadlock(() =>
         withToken(input.portalToken, 'portal', async (s, inv) => {
           await refuseDeadLink(s, inv);
-          requireReschedulable(inv, await windowOf(s, inv), input.sessionLive === true);
+          const { extra } = await requireReschedulable(s, inv, input.sessionLive === true);
+          // The function of the extra-time move does not ask whether the slot is still ahead: only one the portal offers.
+          const offered = async () =>
+            (await s.portalSlots(inv.id)).some((slot) => slot.slotId === input.toSlotId);
+          if (extra && !(await offered())) return fail('bad_request');
           try {
-            await s.selfReschedule(inv.id, input.toSlotId);
+            await (extra
+              ? s.extraTimeReschedule(inv.id, input.toSlotId)
+              : s.selfReschedule(inv.id, input.toSlotId));
           } catch (err) {
             if (err instanceof GuardRefusal) {
               return fail(RESCHEDULE_GUARDS[err.guard] ?? 'unavailable');
@@ -564,16 +691,15 @@ export const createCandidateService = (deps: CandidateDeps) => {
     },
 
     /**
-     * SEC-B6-1 (server half): before the edge issues a `manage` code, whether a self-reschedule is still possible
-     * (allowed, unused, more than 2 h before the slot or after a missed window, no start, no live DO session).
+     * SEC-B6-1 (server half): before the edge issues a `manage` code, whether a move is still possible (allowed, unused,
+     * more than 2 h before the slot or after a missed window, no start, no live DO session; or the one of a decided
+     * extra-time request). Before a `status` code (B-29): whether a granted consent exists.
      */
     async portalCheck(input: PortalCheckIn): Promise<{ ok: true }> {
-      refuseStatus(input.purpose);
       return inOrg(input.orgId, async (s) => {
         const inv = await s.invitation(input.invitationId);
         if (inv === null) return fail('invalid_link');
-        await refuseDeadLink(s, inv);
-        requireReschedulable(inv, await windowOf(s, inv), input.sessionLive === true);
+        await requirePortal(s, inv, input);
         return { ok: true as const };
       });
     },

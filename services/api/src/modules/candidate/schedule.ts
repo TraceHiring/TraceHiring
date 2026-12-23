@@ -11,7 +11,7 @@
 // - Self-reschedule (M2-11, E10, E11): drive allows it, unused, no live session grant (R4-4, DB-B2-3), and now ≤ slot
 //   start − 2 h or the window has passed.
 import type { CandidateErrorCode, CandidateSchedule } from '@trace/shared/contracts/candidate';
-import type { InvitationStatus, InvitationWindow } from './store.js';
+import type { ExtraTimeRow, InvitationStatus, InvitationWindow } from './store.js';
 
 export const BEFORE_START: readonly InvitationStatus[] = ['created', 'sent', 'otp_verified'];
 /** R5-63: a drive row's lobby token lives at most this long (lobby ≤ 60 min early + window ≤ 30 min + 60 s). */
@@ -112,3 +112,22 @@ export const rescheduleRefusal = (
   if (now <= at(w.nb) - RESCHEDULE_LEAD_MS || now > at(w.na)) return null;
   return 'too_late_to_reschedule';
 };
+
+/**
+ * M3b (B-11, E14): whether the portal offers the move that a decided extra-time request gives, once, besides the
+ * self-reschedule: the decision may come after the slot, so neither the drive's switch, the 2 h rule nor the grant minted for
+ * the old slot stands in its way.
+ */
+export const extraTimeMove = (
+  w: InvitationWindow | null,
+  inv: { status: InvitationStatus },
+  request: ExtraTimeRow | null,
+  sessionLive: boolean,
+): boolean =>
+  !sessionLive &&
+  inv.status === 'otp_verified' &&
+  w?.mode === 'scheduled' &&
+  w.driveStatus === 'scheduled' &&
+  request?.choice === 'ask' &&
+  request.status !== 'pending' &&
+  !request.moved;
