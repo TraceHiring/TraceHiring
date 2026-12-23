@@ -170,6 +170,7 @@ beforeEach(() => {
   device = fakeDevice();
   load = code();
   sessionStorage.clear();
+  history.replaceState(null, '', '/i'); // the bare page: any other address is a damaged link, also for a late event
   fakeCanvasAndVideo();
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
 });
@@ -529,7 +530,6 @@ describe('a link that arrives after a part has failed', () => {
     await settle(20);
     return loaded as string | null;
   };
-  afterEach(() => history.replaceState(null, '', '/'));
 
   it.each([
     ['the same link', LINK_TOKEN],

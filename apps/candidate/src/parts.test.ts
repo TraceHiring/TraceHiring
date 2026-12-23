@@ -104,9 +104,11 @@ describe('the files of a part', () => {
 describe('what a test needs', () => {
   it('the test first, then the rest; the recordings only with spoken answers', () => {
     const parts = createParts();
-    const quiet = ['Test', 'HelpPanel', 'StatusPage', 'WithdrawDialog'];
+    const quiet = ['Test', 'HelpPanel', 'WithdrawDialog', 'StatusPage'];
     expect(partsOfATest(parts, false).map(nameOf)).toEqual(quiet);
-    expect(partsOfATest(parts, true).map(nameOf)).toEqual([...quiet, 'purge', 'session-voice']);
+    expect(partsOfATest(parts, true).map(nameOf)).toEqual([
+      ...['Test', 'HelpPanel', 'WithdrawDialog', 'purge', 'session-voice', 'StatusPage'],
+    ]);
   });
 
   it('all at once for the start: one missing part is a no', async () => {
@@ -137,6 +139,32 @@ describe('what a test needs', () => {
     expect(asked).toEqual([
       ['Test', 0],
       ...[0, 1_000, 3_000, 7_000, 15_000].map((at) => ['HelpPanel', at]),
+    ]);
+  });
+
+  // SPEC-A-3: a line on which every request hangs until its limit of 30 s.
+  it('comes back to the first missing part after every failure, not after a round of all of them', async () => {
+    vi.useFakeTimers();
+    const from = Date.now();
+    const asked: [string, number][] = [];
+    let hangs = true;
+    const loader = (name: string) => async () => {
+      asked.push([name, Math.round((Date.now() - from) / 1_000)]);
+      if (!hangs) return CODE as never;
+      await new Promise((resolve) => setTimeout(resolve, 30_000));
+      return offline();
+    };
+    const names = ['Test', 'HelpPanel', 'WithdrawDialog', 'StatusPage', 'purge', 'session-voice'];
+    const parts = createParts(Object.fromEntries(names.map((n) => [n, loader(n)])));
+    const done = keepLoading(partsOfATest(parts, true), () => true);
+    await vi.advanceTimersByTimeAsync(80_000);
+    expect(asked).toEqual([0, 31, 63].map((at) => ['Test', at]));
+    hangs = false;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(await done).toBe(true);
+    // The status page is only of use after the test.
+    expect(asked.slice(3).map(([name]) => name)).toEqual([
+      ...['Test', 'HelpPanel', 'WithdrawDialog', 'purge', 'session-voice', 'StatusPage'],
     ]);
   });
 

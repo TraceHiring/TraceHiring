@@ -28,18 +28,18 @@ export type PartName = keyof Loaders;
 
 /**
  * Whether a part can be needed between Start and the receipt, or on the screens right after it. `voice`: only in a test with spoken
- * answers. Whoever adds a part decides it here.
+ * answers. Whoever adds a part decides it here. In the order in which a test needs them.
  */
 export const IN_A_TEST: Readonly<Record<PartName, boolean | 'voice'>> = {
-  DeviceCheck: false,
-  HelpPanel: true,
-  PhotoStep: false,
-  Practice: false,
-  StatusPage: true,
   Test: true, // with the recorder: never loaded before the consent (B-22)
+  HelpPanel: true,
   WithdrawDialog: true,
   purge: 'voice',
   'session-voice': 'voice',
+  StatusPage: true,
+  DeviceCheck: false,
+  PhotoStep: false,
+  Practice: false,
 };
 
 export interface Part<Code> {
@@ -115,12 +115,10 @@ export const createParts = (loaders: Partial<Loaders> = {}): Parts =>
   ) as unknown as Parts;
 
 /** What a test needs, the test itself first. */
-export const partsOfATest = (parts: Parts, voice: boolean): readonly Part<unknown>[] => {
-  const names = (Object.keys(IN_A_TEST) as PartName[]).filter((name) =>
-    IN_A_TEST[name] === 'voice' ? voice : IN_A_TEST[name],
-  );
-  return [parts.Test, ...names.filter((name) => name !== 'Test').map((name) => parts[name])];
-};
+export const partsOfATest = (parts: Parts, voice: boolean): readonly Part<unknown>[] =>
+  (Object.keys(IN_A_TEST) as PartName[])
+    .filter((name) => (IN_A_TEST[name] === 'voice' ? voice : IN_A_TEST[name]))
+    .map((name) => parts[name]);
 
 /** Loads them all at once. False: something is missing. */
 export const loadAll = async (parts: readonly Part<unknown>[]): Promise<boolean> =>
@@ -129,17 +127,22 @@ export const loadAll = async (parts: readonly Part<unknown>[]): Promise<boolean>
   );
 
 /**
- * In the background: one after another, again and again with a growing pause, until everything is there (true) or `mayRun` says
- * no (false).
+ * In the background: always the first one that is missing, and after a failure again from the first, with a growing pause, until
+ * everything is there (true) or `mayRun` says no (false).
  */
 export const keepLoading = async (
   parts: readonly Part<unknown>[],
   mayRun: () => boolean,
 ): Promise<boolean> => {
-  for (let failures = 0; mayRun(); failures += 1) {
-    for (const part of parts) if (mayRun() && part.code() === null) await loadAll([part]);
-    if (parts.every((part) => part.code() !== null)) return true;
-    await new Promise((resolve) => setTimeout(resolve, attachWaitMs({}, failures)));
+  let failures = 0;
+  while (mayRun()) {
+    const missing = parts.find((part) => part.code() === null);
+    if (missing === undefined) return true;
+    if (await loadAll([missing])) failures = 0;
+    else {
+      await new Promise((resolve) => setTimeout(resolve, attachWaitMs({}, failures)));
+      failures += 1;
+    }
   }
   return false;
 };
