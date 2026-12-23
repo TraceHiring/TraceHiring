@@ -1,0 +1,29 @@
+# Rechecks: what M3b Waves 2 and 3 can still change
+
+One list for M4 and M5. Pinned at `94e1f6e4`. **When M3b is reviewed:** for each row look at the merged code, write "same" or the new fact here, and correct the document named. About one hour; then DC-M4-8 and DC-M5-5 are closed.
+
+**First, for all rows:** `git diff --stat 94e1f6e4 <reviewed tip> -- packages/shared supabase workers services apps scripts e2e`. Everything under `supabase/migrations` that is newer than `20261222150000` may hold a newer body of a function that the bridge, M4 or M5 derives again: run `git grep -nE "create (or replace )?function (private|public)\.(seed_org|sweep_pending|sweep_mark|responses_guard|test_versions_guard|test_versions_snapshot_digest|sessions_guard|media_objects_guard|media_viewer_check|cand_status|consents_guard|quality_scores_pin_cutoff|grader_runs_guard|integrity_results_guard|session_items_guard|item_versions_guard|item_version_ready|import_item_batch|save_bank_draft|publish_source_v2|library_copy)" <tip> -- supabase/migrations`.
+
+| # | What | Who changes it | Where it is used |
+| --- | --- | --- | --- |
+| RC-1 | Edge route list and `routes-{invite,portal,photo}` (`status` purpose, `GET /v1/portal/status`, `POST /v1/portal/withdraw`) | D4, Wave 2 | M4 S2: files it takes over; route inventory |
+| RC-2 | Photo route refuses early under `cameraOff`; `refuseState` clears flags | D4 | A4-13; M4 S2 |
+| RC-3 | Api routes added by Wave 2, if any | D4, D5 | bridge §8 lists |
+| RC-4 | Report view: "Withdrawn by the candidate", "result not ready" for voice tests | D5 | bridge §3.4 (`Cards.tsx`), A5-3 |
+| RC-5 | Voice editor: folder, form model, field names; import screen | D5 | A5-1, A5-13; M5 T4 |
+| RC-6 | Recruiter settings screens (`settings/notice/**`), new routes in `routes.tsx`, `api/endpoints.ts` | D5 | M4 S6 |
+| RC-7 | `LobbyNext` in the app: `deviceCheck`, `rules`, `photo`, `start`; the flow machine | Wave 3 lead, D6 | M4 S5: the warm-up step and where it hangs |
+| RC-8 | The app sends `DeviceCheckSummary` at the start; `monitoringLevel` in use | D7, lead | M4 S3, S5: sampling rate |
+| RC-9 | Help panel: `help.close` on attach; where "I use assistive tools" and "turn the camera off" can be added | D6 | M4 S5; M4-29 |
+| RC-10 | `nudge.tsx`, its counter while offline, its texts | D7 | M4 S5; A4-33 |
+| RC-11 | `voice/{recorder,onset,playback,uploader,store}.ts`, `onsetMethod` | D7 | A4-10; follow-up recording in S5 |
+| RC-12 | Copy catalog areas (`lobby/copy.ts`, `test/copy.ts`, `voice/copy.ts`, `status/copy.ts`) and `i18n/catalog.ts` | D6, D7, lead | M4 S5 adds `warmup/copy.ts`, `probe/copy.ts` |
+| RC-13 | `candidate-guards.test.ts`, `security-hygiene.test.ts`: module lists after Wave 3 | lead | P10, P11; A4-26, A4-27 |
+| RC-14 | Closed test page (W1-8): `boot.ts`, last-seen time | lead | the probe after a reload: the settle grant must survive it (M4 S2, S5) |
+| RC-15 | `test/signals.ts` still the only signal source | D7 | M4 S3 replaces it |
+| RC-16 | `e2e/playwright.config.ts`: project `m3b-media`, fake audio | lead, BUILD 5 | bridge §3.5; P12 |
+| RC-17 | Status page and `cand_status` columns | D4, D6 | P6 |
+| RC-18 | Contract flips still open: optional fields made required (`M3bView`, `M3bMirrorAlways`, `SessionStartAnswer`) | Wave 3 | P1; bridge §3.1 |
+| RC-19 | `workers/jobs/src/{quality,mirror,integrity}`: fixes of the M3b review | FIX round | bridge §3.2 and its drafts; A5-6 |
+| RC-20 | `AccommodationFlags` still three fields; the lobby record's shape | D4, D6 | A4-13 |
+| RC-21 | Which tests exist: names in bridge §10 | all | bridge §10 |
