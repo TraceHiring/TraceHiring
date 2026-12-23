@@ -2,22 +2,18 @@
 // W2-2, W2-6 to W2-13). The outbox hands every unacknowledged event of its stream to a SessionBuffer; `recover` delivers
 // what older streams still hold before anyone types again. Types only.
 import type {
-  ClientEvent,
+  ClientEventV3,
   EventBatchAck,
-  EventBatchReq,
+  EventBatchReqV3,
   Receipt,
   SessionAttachAnswer,
-  SessionView,
-  SessionViewV2,
-  SuspendedSessionView,
-  SuspendedSessionViewV2,
 } from '@trace/shared/contracts/candidate';
-import type { ApiResult } from '../api';
+import type { AnyView, ApiResult, SuspendedView } from '../api';
 
 /** The part of the client this folder uses. `CandidateApi` satisfies it. */
 export interface BufferApi {
   attach(sessionToken: string): Promise<ApiResult<SessionAttachAnswer>>;
-  events(sessionToken: string, batch: EventBatchReq): Promise<ApiResult<EventBatchAck>>;
+  events(sessionToken: string, batch: EventBatchReqV3): Promise<ApiResult<EventBatchAck>>;
   /** Posts this device's key; the answer is the key the session uses (another device's may have won, E25). */
   bufferKey(sessionToken: string, body: { key: string }): Promise<ApiResult<{ key: string }>>;
 }
@@ -25,7 +21,7 @@ export interface BufferApi {
 /** The unacknowledged events of one stream, contiguous, in `seq` order. */
 export interface StreamTail {
   streamId: string;
-  events: readonly ClientEvent[];
+  events: readonly ClientEventV3[];
 }
 
 /**
@@ -113,7 +109,7 @@ export type Recovered =
   /** Everything deliverable is delivered; show this view's answers and open its stream. */
   | {
       kind: 'live';
-      view: SessionView | SessionViewV2;
+      view: AnyView;
       offsetMs: number;
       sentAtMono: number;
       /**
@@ -125,7 +121,7 @@ export type Recovered =
   /** `refused` as above: edits this device held that the edge refused or can no longer take. */
   | {
       kind: 'suspended';
-      view: SuspendedSessionView | SuspendedSessionViewV2;
+      view: SuspendedView;
       refused: number;
     }
   | { kind: 'receipt'; receipt: Receipt; refused: number }

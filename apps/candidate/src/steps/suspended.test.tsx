@@ -2,7 +2,7 @@
 // The suspended session (specs/m3a-session-authority.md A-4, §7, W2-5, W2-12; E3, E19, E20; rules 1 and 2): the text of
 // the "on hold" screen and no outcome words, the tail of an earlier page carried first through a reload and through a
 // login with a tail grant, no token after the window, and the stored session never overwritten by a suspended view.
-import type { ClientEvent } from '@trace/shared/contracts/candidate';
+import type { ClientEventV3 } from '@trace/shared/contracts/candidate';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
@@ -47,7 +47,7 @@ let device: FakeDevice;
 let edge: FakeSession;
 
 /** The streams' first events: a heartbeat, then an edit typed in the first minute of the outage. */
-const TAIL: ClientEvent[] = [
+const TAIL: ClientEventV3[] = [
   { seq: 1, t: 1_000, kind: 'heartbeat' },
   { seq: 2, t: 30_000, kind: 'answer.text', item: 2, p: 0, d: 0, i: 'before', n: nonceOf(2) },
 ];

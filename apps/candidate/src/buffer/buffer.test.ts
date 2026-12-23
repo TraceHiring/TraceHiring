@@ -1,7 +1,7 @@
 // The encrypted per-session buffer (A-12, Q40, W2-2, W2-10, W2-12; AT-M3a-31) on a real IndexedDB implementation
 // (fake-indexeddb, W2-1). Synthetic text only.
 import 'fake-indexeddb/auto';
-import type { ClientEvent } from '@trace/shared/contracts/candidate';
+import type { ClientEventV3 } from '@trace/shared/contracts/candidate';
 import { BufferKeyReq } from '@trace/shared/contracts/candidate';
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -27,7 +27,7 @@ const never: KeyApi = () => new Promise(() => undefined);
 const open = (bufferKey: KeyApi = never, sessionId = SESSION): SessionBuffer =>
   openBuffer({ api: { bufferKey }, sessionToken: TOKEN, sessionId });
 
-const typed = (seq: number, i = `words ${seq}`): ClientEvent => ({
+const typed = (seq: number, i = `words ${seq}`): ClientEventV3 => ({
   seq,
   t: seq * 10,
   kind: 'answer.text',
@@ -37,7 +37,7 @@ const typed = (seq: number, i = `words ${seq}`): ClientEvent => ({
   i,
   n: 'n'.repeat(22),
 });
-const run = (from: number, to: number): ClientEvent[] =>
+const run = (from: number, to: number): ClientEventV3[] =>
   Array.from({ length: to - from + 1 }, (_, k) => typed(from + k));
 const seqs = (tails: readonly StreamTail[]) =>
   tails.map((tail) => [tail.streamId, tail.events.map((e) => e.seq)]);

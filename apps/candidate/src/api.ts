@@ -4,13 +4,19 @@
 // zod contracts as types only (spec D3). Errors are the edge's constant codes; a body that does not fit is read
 // defensively. Nothing here logs: a token, code, link or answer never reaches the logger.
 import type {
+  AccommodationsReq,
+  AccommodationsRes,
   AgeDeclareReq,
   CandidateErrorCode,
   CandidateSchedule,
   ConsentReq,
   EventBatchAck,
-  EventBatchReq,
+  EventBatchReqV3,
+  ExtraTimeStartNowRes,
+  ExtraTimeState,
   InviteResolveRes,
+  Language,
+  LobbyContext,
   NoticeRes,
   OkRes,
   OtpPurpose,
@@ -19,27 +25,38 @@ import type {
   PhotoRes,
   PortalRescheduleRes,
   PortalSlotsRes,
+  PortalStatusRes,
   Receipt,
   ServedItem,
   ServedItemV2,
+  ServedItemV3,
   SessionAttachAnswer,
   SessionStartAnswer,
   SessionStartReq,
   SessionView,
   SessionViewV2,
+  SessionViewV3,
   SubmitReq,
   SuspendedSessionView,
   SuspendedSessionViewV2,
+  SuspendedSessionViewV3,
+  VoiceChunkRes,
+  VoiceView,
+  WithdrawReq,
+  WithdrawRes,
 } from '@trace/shared/contracts/candidate';
+import { VOICE_POLICY_V1, type VoiceMime } from '@trace/shared/voice-policy';
 
-/** A v1 (D1) or v2 (M1, R5-9) view of a live or finished session: `v: 2` tells them apart. */
-export type AnyView = SessionView | SessionViewV2;
+/** A view with sections that have rules: v2 (M1, R5-9), or v3 (M3b B-15), which adds voice questions. */
+export type SectionedView = SessionViewV2 | SessionViewV3;
+/** A view of a live or finished session: `v` tells v1 (D1, without it), v2 and v3 apart. */
+export type AnyView = SessionView | SectionedView;
 /** What attach answers on a suspended session (M3a §3.4, W2-5): no stream, items, answers or receipt. */
-export type SuspendedView = SuspendedSessionView | SuspendedSessionViewV2;
+export type SuspendedView = SuspendedSessionView | SuspendedSessionViewV2 | SuspendedSessionViewV3;
 /** An item with its serve nonce (M3a A-11, W2-4): every answer event of the position carries it back as `n`. */
 export type Served<Item> = Item & { nonce: string };
-/** A v1 or v2 served item. */
-export type AnyItem = Served<ServedItem> | Served<ServedItemV2>;
+/** A served item of any package version. */
+export type AnyItem = Served<ServedItem> | Served<ServedItemV2> | Served<ServedItemV3>;
 /** An ack with the fields M3a adds (W2-4). */
 export type FullAck = EventBatchAck & {
   ackStreamId: string;
@@ -52,7 +69,10 @@ export const isSuspendedView = (view: SessionAttachAnswer['view']): view is Susp
 /** The time a view says was given back so far, in seconds (M3a §5). */
 export const creditedSecondsOf = (view: AnyView): number => view.connectivity?.creditedSeconds ?? 0;
 
-export const isV2 = (view: AnyView): view is SessionViewV2 => 'v' in view && view.v === 2;
+/** Whether the sections of this view have rules, states and deadlines: v2 and v3. */
+export const isV2 = (view: AnyView): view is SectionedView => 'v' in view;
+/** Whether this session can have voice questions. */
+export const isV3 = (view: AnyView): view is SessionViewV3 => 'v' in view && view.v === 3;
 
 /** Item images (R5-66 e): only these types, at most 1 MiB (the edge's own cap, item-media.ts). */
 export const ITEM_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
@@ -88,7 +108,7 @@ export const ERROR_STATUS: Record<CandidateErrorCode, number> = {
   slot_full: 409,
   suspended: 409,
   stream_closed: 409,
-  // M3b (§6): each gets its screen or line with streams D6 and D7.
+  // M3b (§6).
   withdrawn: 409,
   notice_unavailable: 409,
   retake_unavailable: 409,
@@ -190,19 +210,127 @@ const isInvitationState = oneOf(
   'expired',
   'revoked',
   'blocked_age',
+  'withdrawn',
 );
 /** A live or finished session: the states whose view has a stream, items and answers. */
 const isOpenState = oneOf('in_progress', 'submitted', 'auto_submitted');
 const SUSPENDED = 'suspended_awaiting_reschedule';
 const isSessionState = (v: unknown): boolean => isOpenState(v) || v === SUSPENDED;
-const isLobbyNext = oneOf('age', 'consent', 'photo', 'start');
+const isLobbyNext = oneOf('age', 'consent', 'deviceCheck', 'photo', 'start');
 const isItemKind = oneOf('mcq', 'written');
+const isItemKindV3 = oneOf('mcq', 'written', 'voice');
+const isLanguage = oneOf('en', 'hi');
 
 export const isOk = (v: unknown): v is OkRes => isObj(v) && v['ok'] === true;
 
 /** Every own key of `v` is one of `keys` (the contract's strict objects: an unknown key, such as a count, fails). */
 const onlyKeys = (v: Obj, keys: readonly string[]): boolean =>
   Object.keys(v).every((k) => keys.includes(k));
+
+/** `v` is an object with exactly these keys, each of which passes; a key with `?` may be missing. */
+const isExactly = (v: unknown, checks: Record<string, (x: unknown) => boolean>): v is Obj =>
+  isObj(v) &&
+  Object.keys(v).every((k) => k in checks || `${k}?` in checks) &&
+  Object.entries(checks).every(([key, check]) =>
+    key.endsWith('?')
+      ? v[key.slice(0, -1)] === undefined || check(v[key.slice(0, -1)])
+      : check(v[key]),
+  );
+const isBool = (v: unknown): boolean => typeof v === 'boolean';
+const orNull =
+  (check: (v: unknown) => boolean) =>
+  (v: unknown): boolean =>
+    v === null || check(v);
+const intBetween = (min: number, max: number) => (v: unknown) => isInt(v, min, max);
+
+// ---- M3b: accommodations, extra time, support, the status page (specs/m3b-candidate-experience.md §6) -------------
+
+const isFlags = (v: unknown): boolean =>
+  isExactly(v, { applied: isBool, cameraOff: isBool, micMonitoringOff: isBool });
+
+const isExtraTime = (v: unknown): v is ExtraTimeState =>
+  isExactly(v, {
+    status: oneOf('auto_approved', 'pending', 'approved', 'denied', 'expired'),
+    requestedPct: (x) => x === 25 || x === 50 || x === 75 || x === 100,
+    grantedPct: orNull(intBetween(0, 100)),
+    decisionDueAt: orNull(isTime),
+  }) && (v['status'] === 'pending') === (v['grantedPct'] === null);
+
+const WHATSAPP = /^\+[1-9][0-9]{7,14}$/;
+const isSupport = (v: unknown): boolean =>
+  isExactly(v, {
+    email: orNull((x) => typeof x === 'string' && x.length <= 254),
+    whatsapp: orNull((x) => typeof x === 'string' && WHATSAPP.test(x)),
+  });
+
+/** What the lobby screens need after a code (B-43): the candidate's own data. */
+const isLobbyContext = (v: unknown): v is LobbyContext =>
+  isExactly(v, {
+    uses: (x) => isExactly(x, { voice: isBool, microphone: isBool }),
+    extraTimeAutoMaxPct: intBetween(0, 25),
+    accommodationsDeclared: isBool,
+    extraTime: orNull(isExtraTime),
+    flags: orNull(isFlags),
+    support: isSupport,
+  });
+
+export const isAccommodationsRes = (v: unknown): v is AccommodationsRes =>
+  isExactly(v, { extraTime: orNull(isExtraTime), flags: isFlags });
+export const isExtraTimeStartNowRes = (v: unknown): v is ExtraTimeStartNowRes =>
+  isExactly(v, { extraTime: isExtraTime });
+/** `pending`: recorded, and completed shortly. */
+export const isWithdrawRes = (v: unknown): v is WithdrawRes =>
+  isExactly(v, { state: (x) => x === 'withdrawn', pending: isBool });
+
+const isReceiptRef = (v: unknown): v is string =>
+  typeof v === 'string' && /^[0-9A-HJKMNP-TV-Z]{8}$/.test(v);
+
+/** GET /v1/portal/status (B-29, rules 1, 2, 5): its own facts only; any other key fails, so a score could not be shown. */
+export const isPortalStatusRes = (v: unknown): v is PortalStatusRes =>
+  isExactly(v, {
+    title: (x) => isText(x, 200),
+    progress: oneOf('not_started', 'in_progress', 'submitted', 'on_hold', 'withdrawn', 'closed'),
+    consentLanguage: isLanguage,
+    submittedAt: orNull(isTime),
+    receiptRef: orNull(isReceiptRef),
+    reportDueAt: orNull(isTime),
+    extraTime: orNull(isExtraTime),
+    support: isSupport,
+    withdrawal: orNull((x) =>
+      isExactly(x, { status: oneOf('recorded', 'processing', 'done'), requestedAt: isTime }),
+    ),
+    media: (x) =>
+      isExactly(x, {
+        startPhoto: isBool,
+        voiceAnswers: (list) =>
+          isArrayOf(
+            list,
+            (a) =>
+              isExactly(a, {
+                number: isPosition,
+                attempt: intBetween(1, VOICE_POLICY_V1.attemptsMax),
+                durationMs: (n) => isInt(n),
+                complete: isBool,
+              }),
+            0,
+            200,
+          ),
+      }),
+  });
+
+/** One attempt at a voice question, in a view or an ack (B-17). */
+const isVoiceView = (v: unknown): v is VoiceView =>
+  isExactly(v, {
+    position: isPosition,
+    attempt: intBetween(1, VOICE_POLICY_V1.attemptsMax),
+    state: oneOf('open', 'recorded', 'complete', 'incomplete', 'skipped'),
+    retakeOffered: isBool,
+  });
+const isVoiceList = (v: unknown): boolean => isArrayOf(v, isVoiceView, 0, 200);
+
+/** A piece of a recording that the edge has stored. */
+export const isVoiceChunkRes = (v: unknown): v is VoiceChunkRes =>
+  isExactly(v, { chunk: (x) => isInt(x), received: (x) => x === true });
 
 const isScheduleMode = oneOf('open_window', 'scheduled');
 const isSchedulePhase = oneOf(
@@ -252,7 +380,7 @@ export const isOtpRequestRes = (v: unknown): v is OtpRequestRes =>
   v['channel'] === 'email';
 
 /**
- * POST /v1/otp/verify (R5-19): D1's lobby shape, or (a code issued for purpose `manage`) the portal shape with the
+ * POST /v1/otp/verify (R5-19): D1's lobby shape, or (a code issued for `manage` or `status`) the portal shape with the
  * portal token only. Never a mix: an answer with a portal token has exactly the portal shape's keys.
  */
 export const isOtpVerifyRes = (v: unknown): v is OtpVerifyAnyRes => {
@@ -261,7 +389,13 @@ export const isOtpVerifyRes = (v: unknown): v is OtpVerifyAnyRes => {
     return (
       onlyKeys(v, ['portalToken', 'expiresAt']) && isJws(v['portalToken']) && isTime(v['expiresAt'])
     );
-  return isJws(v['lobbyToken']) && isTime(v['expiresAt']) && isLobbyNext(v['next']);
+  return (
+    isJws(v['lobbyToken']) &&
+    isTime(v['expiresAt']) &&
+    isLobbyNext(v['next']) &&
+    // Absent when a started test is resumed without its second login (W2-3).
+    (v['lobby'] === undefined || isLobbyContext(v['lobby']))
+  );
 };
 
 const SLOT_KEYS = ['slotId', 'startsAt', 'available'] as const;
@@ -288,7 +422,7 @@ export const isPortalRescheduleRes = (v: unknown): v is PortalRescheduleRes =>
 export const isNoticeRes = (v: unknown): v is NoticeRes =>
   isObj(v) &&
   isUuid(v['noticeVersionId']) &&
-  (v['language'] === 'en' || v['language'] === 'hi') &&
+  isLanguage(v['language']) &&
   isText(v['bodyText'], 20000) &&
   isSha(v['renderedSha256']);
 
@@ -296,10 +430,7 @@ export const isPhotoRes = (v: unknown): v is PhotoRes =>
   isObj(v) && isSha(v['sha256']) && isInt(v['bytes'], 1, 512000);
 
 export const isReceipt = (v: unknown): v is Receipt =>
-  isObj(v) &&
-  typeof v['receiptRef'] === 'string' &&
-  /^[0-9A-HJKMNP-TV-Z]{8}$/.test(v['receiptRef']) &&
-  isTime(v['submittedAt']);
+  isObj(v) && isReceiptRef(v['receiptRef']) && isTime(v['submittedAt']);
 
 const isAnswer = (v: unknown): boolean =>
   isObj(v) &&
@@ -323,8 +454,22 @@ const isViewConnectivity = (v: unknown): boolean =>
   isInt(v['creditMaxSeconds']) &&
   isInt(v['resumesMax']);
 
+/** What M3b adds to every view: the candidate's own accommodation, extra time, notes and the employer's contact. */
+const isM3bView = (v: Obj): boolean => {
+  const optional = (key: string, check: (x: unknown) => boolean) =>
+    v[key] === undefined || check(v[key]);
+  return (
+    optional('extraTimeSeconds', (x) => isInt(x)) &&
+    optional('nudgesShown', intBetween(0, 3)) &&
+    optional('accommodationFlags', isFlags) &&
+    optional('support', isSupport) &&
+    optional('scratch', (x) => typeof x === 'string' && x.length <= 10_000)
+  );
+};
+
 /** The fields of a v1 view that every state has. */
 const isViewBase = (v: Obj): boolean =>
+  isM3bView(v) &&
   isUuid(v['sessionId']) &&
   isTime(v['serverNow']) &&
   isTime(v['startedAt']) &&
@@ -374,33 +519,37 @@ const isNavigation = oneOf('free', 'forward_only');
 const isPasteRule = oneOf('blocked', 'allowed_logged');
 const isSectionState = oneOf('not_entered', 'open', 'closed');
 
-/** R5-24 (the contract's section rule): a written section is forward-only with a paste rule; no other has one. */
+/**
+ * R5-24 (the contract's section rule): a written or voice section is forward-only; only a written one has a paste rule.
+ */
 const sectionRulesOk = (s: Obj): boolean =>
-  s['format'] === 'written'
-    ? s['navigation'] === 'forward_only' && s['pasteRule'] !== undefined
-    : s['pasteRule'] === undefined;
+  (s['format'] === 'mcq' || s['navigation'] === 'forward_only') &&
+  (s['format'] === 'written') === (s['pasteRule'] !== undefined);
 
-const isSectionV2 = (s: unknown): boolean =>
+const isSectionOf = (isKind: (v: unknown) => boolean) => (s: unknown) =>
   isObj(s) &&
   isUuid(s['id']) &&
   isText(s['title'], 120) &&
   isPosition(s['position']) &&
-  isItemKind(s['format']) &&
+  isKind(s['format']) &&
   isNavigation(s['navigation']) &&
   (s['pasteRule'] === undefined || isPasteRule(s['pasteRule'])) &&
   isSectionState(s['state']) &&
   (s['deadlineAt'] === undefined || isTime(s['deadlineAt'])) &&
   sectionRulesOk(s);
 
-const isBaseV2 = (v: Obj): boolean =>
-  v['v'] === 2 &&
+type Sectioned = 2 | 3;
+const KIND_OF = { 2: isItemKind, 3: isItemKindV3 } as const;
+
+const isSectionedBase = (v: Obj, version: Sectioned): boolean =>
+  v['v'] === version &&
   isViewBase(v) &&
   v['pasteBlocked'] === undefined &&
-  isArrayOf(v['sections'], isSectionV2, 1, 10);
+  isArrayOf(v['sections'], isSectionOf(KIND_OF[version]), 1, 10);
 
-/** The v2 view (M1, R5-9): sections carry format, navigation, paste rule, state and deadline; no `pasteBlocked`. */
-export const isSessionViewV2 = (v: unknown): v is SessionViewV2 => {
-  if (!isObj(v) || !isBaseV2(v) || !isOpenView(v) || !isUuid(v['streamId'])) return false;
+const isSectionedView = (v: unknown, version: Sectioned): boolean => {
+  if (!isObj(v) || !isSectionedBase(v, version) || !isOpenView(v) || !isUuid(v['streamId']))
+    return false;
   const sectionIds = new Set((v['sections'] as Obj[]).map((s) => s['id']));
   return (
     isArrayOf(
@@ -410,7 +559,7 @@ export const isSessionViewV2 = (v: unknown): v is SessionViewV2 => {
         isPosition(i['position']) &&
         isUuid(i['sectionId']) &&
         sectionIds.has(i['sectionId']) &&
-        isItemKind(i['kind']) &&
+        KIND_OF[version](i['kind']) &&
         (i['servedAt'] === null || isTime(i['servedAt'])),
       1,
       100,
@@ -418,13 +567,23 @@ export const isSessionViewV2 = (v: unknown): v is SessionViewV2 => {
   );
 };
 
-/** A v1 or a v2 view. A v1 view has no `v` key (D1). */
-export const isAnyView = (v: unknown): v is AnyView =>
-  isObj(v) && (v['v'] === undefined ? isSessionView(v) : isSessionViewV2(v));
+/** The v2 view (M1, R5-9): sections carry format, navigation, paste rule, state and deadline; no `pasteBlocked`. */
+export const isSessionViewV2 = (v: unknown): v is SessionViewV2 =>
+  isSectionedView(v, 2) && without(v as Obj, ['voice']);
+/** The v3 view (M3b B-15): v2's with voice questions, and every attempt at one so far. */
+export const isSessionViewV3 = (v: unknown): v is SessionViewV3 =>
+  isSectionedView(v, 3) && isVoiceList((v as Obj)['voice']);
 
-/** A suspended v1 or v2 view (M3a §3.4). */
+/** A view of any package version. A v1 view has no `v` key (D1). */
+export const isAnyView = (v: unknown): v is AnyView =>
+  isObj(v) && (v['v'] === undefined ? isSessionView(v) : isSessionViewV2(v) || isSessionViewV3(v));
+
+/** A suspended view of any package version (M3a §3.4): no voice attempts either. */
 const isAnySuspendedView = (v: unknown): v is SuspendedView =>
-  isObj(v) && hasNoContent(v) && (v['v'] === undefined ? isBaseV1(v) : isBaseV2(v));
+  isObj(v) &&
+  hasNoContent(v) &&
+  without(v, ['voice']) &&
+  (v['v'] === undefined ? isBaseV1(v) : isSectionedBase(v, 2) || isSectionedBase(v, 3));
 
 const LIVE_KEYS = ['sessionToken', 'expiresAt', 'view', 'bufferKey'] as const;
 
@@ -433,20 +592,25 @@ const isGrant = (v: Obj): boolean =>
   isJws(v['sessionToken']) && isTime(v['expiresAt']) && optionalBufferKey(v['bufferKey']);
 
 /**
- * A live start, a finished one (the receipt), or a suspended one: its tail grant, or null after the window. Exactly one
- * of the three: an answer with the fields of two says nothing certain. The last two name their session (FX-6).
+ * A live start, a finished one (the receipt; M3b B-20: with a grant to send what is left of a voice answer), one the
+ * candidate withdrew, or a suspended one: its tail grant, or null after the window. Exactly one of the four: an answer with
+ * the fields of two says nothing certain. A finished and a suspended one name their session (FX-6).
  */
 export const isSessionStartRes = (v: unknown): v is SessionStartAnswer =>
   isObj(v) &&
-  ((isGrant(v) && isAnyView(v['view']) && without(v, ['state', 'receipt', 'tail'])) ||
+  ((isGrant(v) &&
+    isAnyView(v['view']) &&
+    without(v, ['state', 'sessionId', 'receipt', 'settle', 'tail'])) ||
     (v['state'] === 'submitted' &&
       isUuid(v['sessionId']) &&
       isReceipt(v['receipt']) &&
-      without(v, [...LIVE_KEYS, 'tail'])) ||
+      without(v, [...LIVE_KEYS, 'tail']) &&
+      (v['settle'] === undefined || (isObj(v['settle']) && isGrant(v['settle'])))) ||
     (v['state'] === SUSPENDED &&
       isUuid(v['sessionId']) &&
-      without(v, [...LIVE_KEYS, 'receipt']) &&
-      (v['tail'] === null || (isObj(v['tail']) && isGrant(v['tail'])))));
+      without(v, [...LIVE_KEYS, 'receipt', 'settle']) &&
+      (v['tail'] === null || (isObj(v['tail']) && isGrant(v['tail'])))) ||
+    isExactly(v, { state: (x) => x === 'withdrawn' }));
 
 export const isSessionAttachRes = (v: unknown): v is SessionAttachAnswer =>
   isObj(v) &&
@@ -456,17 +620,20 @@ export const isSessionAttachRes = (v: unknown): v is SessionAttachAnswer =>
 /** POST /v1/session/buffer-key: the key the session uses. */
 const isBufferKeyRes = (v: unknown): v is { key: string } => isObj(v) && isBufferKey(v['key']);
 
+/** What every served item has. */
+const isPrompt = (v: Obj): boolean =>
+  isPosition(v['position']) &&
+  isUuid(v['sectionId']) &&
+  isText(v['prompt'], 4000) &&
+  isTime(v['servedAt']) &&
+  isServeNonce(v['nonce']);
+const hasImages = (v: Obj): boolean =>
+  v['media'] === undefined ||
+  isArrayOf(v['media'], (m) => isObj(m) && isSha(m['hash']) && isText(m['alt'], 300), 1, 4);
+
 /** The fields a v1 and a v2 item share, and the mcq/written shape rule. */
 const isItemBase = (v: Obj): boolean => {
-  if (
-    !isPosition(v['position']) ||
-    !isItemKind(v['kind']) ||
-    !isUuid(v['sectionId']) ||
-    !isText(v['prompt'], 4000) ||
-    !isTime(v['servedAt']) ||
-    !isServeNonce(v['nonce'])
-  )
-    return false;
+  if (!isPrompt(v) || !isItemKind(v['kind'])) return false;
   if (v['maxChars'] !== undefined && !isInt(v['maxChars'], 1, 10000)) return false;
   if (v['kind'] === 'mcq') {
     return (
@@ -488,9 +655,20 @@ export const isServedItem = (v: unknown): v is Served<ServedItem> => isObj(v) &&
 export const isServedItemV2 = (v: unknown): v is Served<ServedItemV2> =>
   isObj(v) &&
   isItemBase(v) &&
-  (v['media'] === undefined ||
-    isArrayOf(v['media'], (m) => isObj(m) && isSha(m['hash']) && isText(m['alt'], 300), 1, 4)) &&
+  hasImages(v) &&
   (v['variantId'] === undefined || (v['kind'] === 'mcq' && isUuid(v['variantId'])));
+
+/** A v3 item (B-15): a v2 item, or a voice question with its two times and the attempt it is served for. */
+export const isServedItemV3 = (v: unknown): v is Served<ServedItemV3> =>
+  isServedItemV2(v) ||
+  (isObj(v) &&
+    v['kind'] === 'voice' &&
+    isPrompt(v) &&
+    hasImages(v) &&
+    without(v, ['options', 'maxChars', 'variantId']) &&
+    isInt(v['prepSeconds'], 0, 120) &&
+    isInt(v['maxAnswerSeconds'], 15, 300) &&
+    (v['attempt'] === 1 || v['attempt'] === 2));
 
 /** `refusedSeqs` (R5-20): distinct, each acknowledged (≤ ackSeq). */
 const isRefusedSeqs = (v: unknown, ackSeq: number): boolean =>
@@ -507,6 +685,7 @@ export const isEventBatchAck = (v: unknown): v is FullAck =>
   isTime(v['serverNow']) &&
   isTime(v['deadlineAt']) &&
   isSessionState(v['state']) &&
+  (v['voice'] === undefined || isVoiceList(v['voice'])) && // M3b B-17: how the page learns of a retake
   (v['refusedSeqs'] === undefined || isRefusedSeqs(v['refusedSeqs'], v['ackSeq']));
 
 // ---- Failures --------------------------------------------------------------------------------------------------
@@ -578,22 +757,29 @@ const timeoutSignal = (): AbortSignal | undefined =>
 
 export interface CandidateApi {
   resolve(linkToken: string): Promise<ApiResult<InviteResolveRes>>;
-  /** `purpose` (R5-19): absent or `lobby` sends D1's body; `manage` asks for a code that mints a portal token. */
+  /** `purpose` (R5-19, B-29): absent or `lobby` sends D1's body; `manage` and `status` ask for a portal token's code. */
   otpRequest(linkToken: string, purpose?: OtpPurpose): Promise<ApiResult<OtpRequestRes>>;
-  /** The lobby shape, or the portal shape for a code issued with purpose `manage` (`portalToken` tells them apart). */
+  /** The lobby shape, or the portal shape for a code of purpose `manage` or `status` (`portalToken` tells them apart). */
   otpVerify(linkToken: string, otp: string): Promise<ApiResult<OtpVerifyAnyRes>>;
   age(lobbyToken: string, adult: AgeDeclareReq['adult']): Promise<ApiResult<OkRes>>;
-  notice(lobbyToken: string): Promise<ApiResult<NoticeRes>>;
+  /** The notice in a language (B-3); without one the server's default, English. */
+  notice(lobbyToken: string, language?: Language): Promise<ApiResult<NoticeRes>>;
   consent(lobbyToken: string, body: ConsentReq): Promise<ApiResult<OkRes>>;
   photo(lobbyToken: string, jpeg: Uint8Array, sha256: string): Promise<ApiResult<PhotoRes>>;
   start(lobbyToken: string, body: SessionStartReq): Promise<ApiResult<SessionStartAnswer>>;
   attach(sessionToken: string): Promise<ApiResult<SessionAttachAnswer>>;
   /**
    * One served item. `afterSeq` (v2 sessions only, R5-45, R5-59 d): the highest seq the outbox has enqueued; a v1
-   * session sends none, as in D1.
+   * session sends none, as in D1. `retake` (v3, W1-19): only when the candidate pressed the button that asks for the
+   * voice question's one retake.
    */
-  item(sessionToken: string, position: number, afterSeq?: number): Promise<ApiResult<AnyItem>>;
-  events(sessionToken: string, batch: EventBatchReq): Promise<ApiResult<FullAck>>;
+  item(
+    sessionToken: string,
+    position: number,
+    afterSeq?: number,
+    retake?: boolean,
+  ): Promise<ApiResult<AnyItem>>;
+  events(sessionToken: string, batch: EventBatchReqV3): Promise<ApiResult<FullAck>>;
   /** Posts this device's buffer key (M3a A-12); the answer is the key the session uses (set once, E25). */
   bufferKey(sessionToken: string, body: { key: string }): Promise<ApiResult<{ key: string }>>;
   submit(sessionToken: string, body: SubmitReq): Promise<ApiResult<Receipt>>;
@@ -608,6 +794,39 @@ export interface PortalApi {
   /** M2 (R5-24): the one self-reschedule to `toSlotId`. Bearer portal token. */
   portalReschedule(portalToken: string, toSlotId: string): Promise<ApiResult<PortalRescheduleRes>>;
 }
+
+/** One piece of a recording on its way (B-19). `sha256` is the hash of exactly `body`. */
+export interface VoiceChunk {
+  position: number;
+  attempt: 1 | 2;
+  chunk: number;
+  mime: VoiceMime;
+  sha256: string;
+  body: Uint8Array;
+}
+
+/** M3b (§7.1), kept apart like the portal routes. Each withdrawal sends the literal confirmation; only WithdrawDialog's button leads here. */
+export interface M3bApi {
+  /** One timed round trip of 64 KiB of zeros each way (B-6). */
+  netcheck(lobbyToken: string): Promise<ApiResult<{ ms: number }>>;
+  accommodations(
+    lobbyToken: string,
+    body: AccommodationsReq,
+  ): Promise<ApiResult<AccommodationsRes>>;
+  /** A waiting candidate takes the automatic amount instead (W0-12). */
+  extraTimeStartNow(lobbyToken: string): Promise<ApiResult<ExtraTimeStartNowRes>>;
+  lobbyWithdraw(lobbyToken: string): Promise<ApiResult<WithdrawRes>>;
+  sessionWithdraw(sessionToken: string): Promise<ApiResult<WithdrawRes>>;
+  portalWithdraw(portalToken: string): Promise<ApiResult<WithdrawRes>>;
+  portalStatus(portalToken: string): Promise<ApiResult<PortalStatusRes>>;
+  /** With the session token, or a settle or tail grant. */
+  voiceChunk(sessionToken: string, piece: VoiceChunk): Promise<ApiResult<VoiceChunkRes>>;
+}
+/** Everything the app can ask the edge. */
+export type TraceApi = CandidateApi & PortalApi & M3bApi;
+
+const NETCHECK_BYTES = 65_536;
+const CONFIRM: WithdrawReq = { confirm: 'withdraw' };
 
 /** The media type of a response, without parameters, if it is an allowed item image type. */
 const imageTypeOf = (res: Response): ItemImageType | null => {
@@ -649,7 +868,7 @@ const readCapped = async (res: Response, max: number): Promise<Uint8Array | null
 const HASH = /^[0-9a-f]{64}$/;
 
 /** The client for one edge origin (from `resolveEdgeOrigin`). */
-export const createApi = (origin: string): CandidateApi & PortalApi => {
+export const createApi = (origin: string): TraceApi => {
   /** The one network call: a Response, or null when nothing reached us. */
   const request = async (req: Send): Promise<Response | null> => {
     const headers: Record<string, string> = {};
@@ -710,6 +929,9 @@ export const createApi = (origin: string): CandidateApi & PortalApi => {
     return failureOf(res, parsed);
   };
 
+  const withdraw = (path: string, bearer: string) =>
+    send({ method: 'POST', path, bearer, json: CONFIRM }, isWithdrawRes);
+
   return {
     resolve: (token) =>
       send({ method: 'POST', path: '/v1/invite/resolve', json: { token } }, isInviteResolveRes),
@@ -718,7 +940,7 @@ export const createApi = (origin: string): CandidateApi & PortalApi => {
         {
           method: 'POST',
           path: '/v1/otp/request',
-          json: purpose === 'manage' ? { token, purpose } : { token },
+          json: purpose === undefined || purpose === 'lobby' ? { token } : { token, purpose },
         },
         isOtpRequestRes,
       ),
@@ -726,7 +948,15 @@ export const createApi = (origin: string): CandidateApi & PortalApi => {
       send({ method: 'POST', path: '/v1/otp/verify', json: { token, code: otp } }, isOtpVerifyRes),
     age: (bearer, adult) =>
       send({ method: 'POST', path: '/v1/lobby/age', bearer, json: { adult } }, isOk),
-    notice: (bearer) => send({ method: 'GET', path: '/v1/lobby/notice', bearer }, isNoticeRes),
+    notice: (bearer, language) =>
+      send(
+        {
+          method: 'GET',
+          path: `/v1/lobby/notice${language === undefined ? '' : `?language=${language}`}`,
+          bearer,
+        },
+        isNoticeRes,
+      ),
     consent: (bearer, body) =>
       send({ method: 'POST', path: '/v1/lobby/consent', bearer, json: body }, isOk),
     photo: (bearer, jpeg, sha256) =>
@@ -743,7 +973,7 @@ export const createApi = (origin: string): CandidateApi & PortalApi => {
       send({ method: 'POST', path: '/v1/session/start', bearer, json: body }, isSessionStartRes),
     attach: (bearer) =>
       send({ method: 'POST', path: '/v1/session/attach', bearer, json: {} }, isSessionAttachRes),
-    item: async (bearer, position, afterSeq) => {
+    item: async (bearer, position, afterSeq, retake = false) => {
       if (!isInt(position, 1, 999)) return { ok: false, code: 'bad_request', status: 0 };
       if (afterSeq === undefined) {
         return send({ method: 'GET', path: `/v1/session/items/${position}`, bearer }, isServedItem);
@@ -752,8 +982,12 @@ export const createApi = (origin: string): CandidateApi & PortalApi => {
         return { ok: false, code: 'bad_request', status: 0 };
       }
       return send(
-        { method: 'GET', path: `/v1/session/items/${position}?afterSeq=${afterSeq}`, bearer },
-        isServedItemV2,
+        {
+          method: 'GET',
+          path: `/v1/session/items/${position}?afterSeq=${afterSeq}${retake ? '&retake=1' : ''}`,
+          bearer,
+        },
+        isServedItemV3,
       );
     },
     events: (bearer, batch) =>
@@ -787,6 +1021,62 @@ export const createApi = (origin: string): CandidateApi & PortalApi => {
       return send(
         { method: 'POST', path: '/v1/portal/reschedule', bearer, json: { toSlotId } },
         isPortalRescheduleRes,
+      );
+    },
+    netcheck: async (bearer) => {
+      const startedAt = performance.now();
+      const res = await request({
+        method: 'POST',
+        path: '/v1/lobby/netcheck',
+        bearer,
+        raw: {
+          body: new Uint8Array(NETCHECK_BYTES),
+          headers: { 'content-type': 'application/octet-stream' },
+        },
+      });
+      if (res === null) return { ok: false, code: 'network', status: 0 };
+      if (res.status !== 200) return failureFrom(res);
+      let bytes: Uint8Array | null;
+      try {
+        bytes = await readCapped(res, NETCHECK_BYTES);
+      } catch {
+        return { ok: false, code: 'network', status: 0 };
+      }
+      if (bytes?.byteLength !== NETCHECK_BYTES)
+        return { ok: false, code: 'unexpected', status: 200 };
+      return { ok: true, value: { ms: performance.now() - startedAt } };
+    },
+    accommodations: (bearer, body) =>
+      send(
+        { method: 'POST', path: '/v1/lobby/accommodations', bearer, json: body },
+        isAccommodationsRes,
+      ),
+    extraTimeStartNow: (bearer) =>
+      send(
+        { method: 'POST', path: '/v1/lobby/extra-time/start-now', bearer, json: {} },
+        isExtraTimeStartNowRes,
+      ),
+    lobbyWithdraw: (bearer) => withdraw('/v1/lobby/withdraw', bearer),
+    sessionWithdraw: (bearer) => withdraw('/v1/session/withdraw', bearer),
+    portalWithdraw: (bearer) => withdraw('/v1/portal/withdraw', bearer),
+    portalStatus: (bearer) =>
+      send({ method: 'GET', path: '/v1/portal/status', bearer }, isPortalStatusRes),
+    voiceChunk: async (bearer, { position, attempt, chunk, mime, sha256, body }) => {
+      const fits =
+        isInt(position, 1, 999) &&
+        isInt(chunk, 0, 999) &&
+        body.byteLength > 0 &&
+        body.byteLength <= VOICE_POLICY_V1.chunkMaxBytes &&
+        HASH.test(sha256);
+      if (!fits) return { ok: false, code: 'bad_request', status: 0 };
+      return send(
+        {
+          method: 'PUT',
+          path: `/v1/session/voice/${position}/${attempt}/${chunk}`,
+          bearer,
+          raw: { body, headers: { 'content-type': mime, 'x-chunk-sha256': sha256 } },
+        },
+        isVoiceChunkRes,
       );
     },
   };

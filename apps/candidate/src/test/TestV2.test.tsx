@@ -6,8 +6,8 @@
 // `afterSeq` with the 409 `out_of_order` flush-and-retry, the section transition (flush, attach, the new stream),
 // attach failures, the finish confirm, and v1 sessions as D1. A fake edge with the SessionDO's rules; synthetic data.
 import type {
-  ClientEvent,
-  EventBatchReq,
+  ClientEventV3,
+  EventBatchReqV3,
   Receipt,
   ServedItemV2,
   SessionView,
@@ -67,7 +67,7 @@ interface Fake {
   /** The fake DO: the active stream's high-water mark and the views attach answers next. */
   state: { hw: number; view: SessionView | SessionViewV2; next: SessionViewV2[] };
   /** Every event sent, with its stream. */
-  sent: () => (ClientEvent & { streamId: string })[];
+  sent: () => (ClientEventV3 & { streamId: string })[];
 }
 
 const servedOf = (view: SessionViewV2, position: number): Served<ServedItemV2> | null => {
@@ -87,7 +87,7 @@ const fakeApi = (view: SessionView | SessionViewV2): Fake => {
     const served = servedOf(v, position);
     return served === null ? fail('bad_request', 400) : { ok: true, value: served };
   });
-  const events = vi.fn<CandidateApi['events']>(async (_t, batch: EventBatchReq) => {
+  const events = vi.fn<CandidateApi['events']>(async (_t, batch: EventBatchReqV3) => {
     state.hw = Math.max(state.hw, batch.events.at(-1)?.seq ?? 0);
     return {
       ok: true,

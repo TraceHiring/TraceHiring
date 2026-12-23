@@ -3,7 +3,7 @@
 // reload and a new login carry what an earlier page left before anyone types, the store goes at the receipt and when an
 // attach answers a finished session, a superseded page deletes nothing, stale stores go on app load, and the buffer key
 // never reaches sessionStorage, the screen or the log.
-import type { ClientEvent } from '@trace/shared/contracts/candidate';
+import type { ClientEventV3 } from '@trace/shared/contracts/candidate';
 import { act, StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
@@ -37,7 +37,7 @@ import { saveSession, SESSION_KEY } from './session-store';
 
 const ORIGIN = 'https://trace-edge-staging.example-sub.workers.dev';
 const TITLE = 'Synthetic aptitude test';
-const TAIL: ClientEvent[] = [
+const TAIL: ClientEventV3[] = [
   { seq: 1, t: 1_000, kind: 'heartbeat' },
   { seq: 2, t: 3_000, kind: 'answer.text', item: 2, p: 0, d: 0, i: 'kept', n: nonceOf(2) },
 ];
@@ -251,7 +251,7 @@ describe(
     /** An earlier page left an edit the edge will refuse: it has the nonce of another position. */
     const leaveRefused = async (i: string) => {
       const stream = [...edge.streams.keys()].at(-1) ?? '';
-      const events: ClientEvent[] = [
+      const events: ClientEventV3[] = [
         { seq: 1, t: 1_000, kind: 'heartbeat' },
         { seq: 2, t: 3_000, kind: 'answer.text', item: 2, p: 0, d: 0, i, n: nonceOf(1) },
       ];

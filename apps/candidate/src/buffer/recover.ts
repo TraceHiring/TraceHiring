@@ -11,7 +11,7 @@
 // heartbeat goes in its place. Every edit this device held that the edge refused or can no longer take is counted.
 //
 // Nothing here logs an event: a dropped stream logs why and how many.
-import type { ClientEvent, SessionAttachAnswer } from '@trace/shared/contracts/candidate';
+import type { ClientEventV3, SessionAttachAnswer } from '@trace/shared/contracts/candidate';
 import { isOffline, type ApiFailure } from '../api';
 import { offsetOf } from '../flow';
 import { log } from '../log';
@@ -85,8 +85,8 @@ const inCarryOrder = (tails: readonly StreamTail[]): readonly StreamTail[] => {
 };
 
 /** The first events of a tail that fit one request: at least one, at most `max`. */
-const firstBatch = (events: readonly ClientEvent[], max: number, envelope: number) => {
-  const out: ClientEvent[] = [];
+const firstBatch = (events: readonly ClientEventV3[], max: number, envelope: number) => {
+  const out: ClientEventV3[] = [];
   let bytes = envelope;
   for (const event of events) {
     const size = bytesOf(event) + 1;
@@ -157,7 +157,7 @@ export const recover: Recover = async (deps) => {
    * Puts a heartbeat with the same `seq` and `t` in the place of an event the edge refuses and, when it is an edit, of
    * every later edit of its item: those were typed on a text the edge will never have.
    */
-  const replace = (tail: StreamTail, bad: ClientEvent) => {
+  const replace = (tail: StreamTail, bad: ClientEventV3) => {
     let count = 0;
     tail.events = tail.events.map((e) => {
       const builtOn = isEdit(bad) && isEdit(e) && e.item === bad.item && e.seq > bad.seq;

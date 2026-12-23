@@ -1,5 +1,5 @@
 // The rules of the fake edge that the recovery tests rest on, as workers/edge/src/session-core.ts has them.
-import type { ClientEvent, EventBatchReq } from '@trace/shared/contracts/candidate';
+import type { ClientEventV3, EventBatchReqV3 } from '@trace/shared/contracts/candidate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFakeEdge, nonceOf, type FakeEdge } from './fake-edge.test-helpers';
 
@@ -16,7 +16,7 @@ const attach = async (edge: FakeEdge, position = 2): Promise<string> => {
   if (position > 0) await edge.api.item(edge.token(), position);
   return edge.activeStream() ?? '';
 };
-const text = (seq: number, p: number, d: number, i: string, item = 2): ClientEvent => ({
+const text = (seq: number, p: number, d: number, i: string, item = 2): ClientEventV3 => ({
   seq,
   t: seq,
   kind: 'answer.text',
@@ -26,7 +26,7 @@ const text = (seq: number, p: number, d: number, i: string, item = 2): ClientEve
   i,
   n: nonceOf(item),
 });
-const choice = (seq: number, option: string | null, item = 1): ClientEvent => ({
+const choice = (seq: number, option: string | null, item = 1): ClientEventV3 => ({
   seq,
   t: seq,
   kind: 'answer.choice',
@@ -34,12 +34,12 @@ const choice = (seq: number, option: string | null, item = 1): ClientEvent => ({
   option,
   n: nonceOf(item),
 });
-const send = (edge: FakeEdge, streamId: string, events: ClientEvent[], origin?: string) =>
+const send = (edge: FakeEdge, streamId: string, events: ClientEventV3[], origin?: string) =>
   edge.api.events(edge.token(), {
     streamId,
     ...(origin === undefined ? {} : { origin: { streamId: origin } }),
     events,
-  } as EventBatchReq);
+  } as EventBatchReqV3);
 
 describe('the fake edge', () => {
   it('W2-15: refuses a carried edit of an answer another stream changed since its page opened, and only that', async () => {
@@ -71,7 +71,7 @@ describe('the fake edge', () => {
     expect(edge.text()).toBe('');
   });
 
-  it.each<[string, ClientEvent[]]>([
+  it.each<[string, ClientEventV3[]]>([
     ['an item the test does not have', [text(1, 0, 0, 'a', 3)]],
     ['text for a choice', [text(1, 0, 0, 'a', 1)]],
     ['a choice for a text', [choice(1, 'a', 2)]],

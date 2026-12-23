@@ -1,14 +1,19 @@
 // Synthetic wire samples for the candidate tests (no PII: fixed fake ids, invented titles). Each one parses with its
 // zod contract (api.test.ts checks that), so a test that builds on them talks the edge's real shapes.
 import type {
+  LobbyContext,
   NoticeRes,
+  PortalStatusRes,
   Receipt,
   ServedItem,
   ServedItemV2,
+  ServedItemV3,
   SessionView,
   SessionViewV2,
+  SessionViewV3,
   SuspendedSessionView,
   SuspendedSessionViewV2,
+  VoiceView,
 } from '@trace/shared/contracts/candidate';
 import type { FullAck, Served } from './api';
 
@@ -263,6 +268,84 @@ export const writtenItemV2 = (
   maxChars: 2000,
   servedAt: '2026-10-19T10:00:00.000Z',
   nonce: nonceOf(position),
+});
+
+// ---- M3b (B-15, B-29, B-43) ----------------------------------------------------------------------------------------
+
+export const NO_FLAGS = { applied: false, cameraOff: false, micMonitoringOff: false };
+export const SUPPORT = { email: 'help@example.test', whatsapp: '+919800000000' };
+
+/** What a lobby login answers beside the token: nothing declared yet, a test with a voice section. */
+export const lobbyContext = (over: Partial<LobbyContext> = {}): LobbyContext => ({
+  uses: { voice: true, microphone: true },
+  extraTimeAutoMaxPct: 25,
+  accommodationsDeclared: false,
+  extraTime: null,
+  flags: NO_FLAGS,
+  support: SUPPORT,
+  ...over,
+});
+
+export type SectionV3 = SessionViewV3['sections'][number];
+export const voiceSection = (over: Partial<SectionV3> = {}): SectionV3 => ({
+  id: SECTION_ID_3,
+  title: 'Section three',
+  position: 3,
+  format: 'voice',
+  navigation: 'forward_only',
+  state: 'open',
+  ...over,
+});
+
+/** A v3 view: an MCQ section (positions 1, 2) and a voice section (positions 3, 4). */
+export const viewV3At = (
+  nowMs: number,
+  {
+    sections = [mcqSection(), voiceSection({ position: 2 })],
+    voice = [],
+    ...rest
+  }: Omit<NonNullable<Parameters<typeof viewV2At>[1]>, 'sections'> & {
+    sections?: SectionV3[];
+    voice?: VoiceView[];
+  } = {},
+): SessionViewV3 => ({
+  ...(viewV2At(nowMs, { ...rest, sections: sections as SectionV2[] }) as unknown as SessionViewV3),
+  v: 3,
+  voice,
+});
+
+export const voiceItem = (
+  position: number,
+  over: Partial<Extract<ServedItemV3, { kind: 'voice' }>> = {},
+): Served<Extract<ServedItemV3, { kind: 'voice' }>> => ({
+  position,
+  kind: 'voice',
+  sectionId: SECTION_ID_3,
+  prompt: `Synthetic voice question ${position}`,
+  prepSeconds: 30,
+  maxAnswerSeconds: 90,
+  attempt: 1,
+  servedAt: '2026-10-19T10:00:00.000Z',
+  nonce: nonceOf(position),
+  ...over,
+});
+
+/** The status page of a submitted test with one voice answer. */
+export const statusRes = (over: Partial<PortalStatusRes> = {}): PortalStatusRes => ({
+  title: 'Synthetic aptitude test',
+  progress: 'submitted',
+  consentLanguage: 'en',
+  submittedAt: RECEIPT.submittedAt,
+  receiptRef: RECEIPT.receiptRef,
+  reportDueAt: '2026-10-26T10:30:00.000Z',
+  extraTime: null,
+  support: SUPPORT,
+  withdrawal: null,
+  media: {
+    startPhoto: true,
+    voiceAnswers: [{ number: 1, attempt: 1, durationMs: 41_000, complete: true }],
+  },
+  ...over,
 });
 
 /** The 8-byte PNG signature plus a few bytes: enough for the app, which never decodes the image. */

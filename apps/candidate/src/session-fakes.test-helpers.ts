@@ -1,7 +1,7 @@
 // Fakes for the seam of buffer/types.ts, for the screen tests: a device that keeps the events in memory (no
 // encryption) and a small recovery in the order of W2-8 (attach, carry every older stream, attach again). The real
 // modules have their own tests; the integration test runs the screens with them. Synthetic data only.
-import type { ClientEvent } from '@trace/shared/contracts/candidate';
+import type { ClientEventV3 } from '@trace/shared/contracts/candidate';
 import { isSuspendedView, type ApiFailure } from './api';
 import { attachTimed, attachWaitMs } from './attach';
 import type { BufferStatus, OpenBuffer, Recover, Recovered, StreamTail } from './buffer/types';
@@ -12,12 +12,12 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 /** One browser's storage: it outlives a page. `log` lists what the buffers did, in order. */
 export const fakeDevice = () => {
-  const stores = new Map<string, Map<string, readonly ClientEvent[]>>();
+  const stores = new Map<string, Map<string, readonly ClientEventV3[]>>();
   const log: string[] = [];
   const listeners = new Set<(status: BufferStatus) => void>();
   let status: BufferStatus = 'saving';
   const storeOf = (sessionId: string) => {
-    const store = stores.get(sessionId) ?? new Map<string, readonly ClientEvent[]>();
+    const store = stores.get(sessionId) ?? new Map<string, readonly ClientEventV3[]>();
     stores.set(sessionId, store);
     return store;
   };
@@ -42,7 +42,7 @@ export const fakeDevice = () => {
         else storeOf(sessionId).set(streamId, events);
       },
       async stored() {
-        return [...(stores.get(sessionId) ?? new Map<string, readonly ClientEvent[]>())].map(
+        return [...(stores.get(sessionId) ?? new Map<string, readonly ClientEventV3[]>())].map(
           ([streamId, events]): StreamTail => ({ streamId, events }),
         );
       },
@@ -94,7 +94,7 @@ export const fakeRecover: Recover = async (deps) => {
   });
   const endOf = (f: ApiFailure) =>
     end(f.code === 'superseded' ? 'superseded' : f.code === 'unexpected' ? 'network' : 'invalid');
-  let memory: Map<string, readonly ClientEvent[]> | undefined;
+  let memory: Map<string, readonly ClientEventV3[]> | undefined;
   const over = new Set<string>();
   let attached = deps.attached;
   let announced = false;
@@ -134,7 +134,7 @@ export const fakeRecover: Recover = async (deps) => {
     attached = null; // whatever happens below, the next round starts with a fresh view
     carrying: for (const [streamId, all] of todo) {
       let events = all;
-      const keep = (next: readonly ClientEvent[]) => {
+      const keep = (next: readonly ClientEventV3[]) => {
         events = next;
         mine.set(streamId, next);
         return buffer.sync({ streamId, events: next });

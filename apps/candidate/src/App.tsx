@@ -306,6 +306,7 @@ function Flow({
       onDamagedNow('wait'); // the session runs or is over: what follows is no step before the test
       if ('tail' in answer && answer.tail !== null) return enter(answer.tail.sessionToken, null);
       if ('state' in answer) {
+        if (answer.state === 'withdrawn') return dispatch({ type: 'unavailable', why: 'closed' });
         // Over for this device, without a token: what it still holds was never delivered, and the page says so (FX-6).
         // The buffer gets no session token either, since it asks for no key.
         const lost =

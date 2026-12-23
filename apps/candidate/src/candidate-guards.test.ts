@@ -101,11 +101,11 @@ const specifiers = (text: string): string[] =>
   [...text.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*['"]([^'"]+)['"]/g)].map((m) => m[1] ?? '');
 
 /**
- * Packages the app may import: React, the logger, the candidate contracts (types only), the connectivity policy (plain
- * constants without zod, so the 120 s pause has one source; M3a W2-3) and the token stylesheet.
+ * Packages the app may import: React, the logger, the candidate contracts (types only), the policies (plain constants
+ * without zod, so their numbers have one source: connectivity, M3a W2-3; voice, M3b §6) and the token stylesheet.
  */
 const ALLOWED_PACKAGE =
-  /^(?:react|react-dom|react-dom\/client|react\/jsx-runtime|@trace\/shared\/log|@trace\/shared\/contracts\/candidate|@trace\/shared\/connectivity-policy|@trace\/ui\/tokens\.css)$/;
+  /^(?:react|react-dom|react-dom\/client|react\/jsx-runtime|@trace\/shared\/log|@trace\/shared\/contracts\/candidate|@trace\/shared\/connectivity-policy|@trace\/shared\/voice-policy|@trace\/ui\/tokens\.css)$/;
 
 /** A relative specifier from `file` (like './photo/x.ts') that stays inside src/. */
 const insideSrc = (file: string, spec: string): boolean => {
@@ -249,13 +249,14 @@ describe('candidate sources', () => {
     expect(indexHtml).not.toMatch(REPORTING_OR_ANALYTICS);
   });
 
-  it('import @trace/shared only as the logger, the candidate contracts and the connectivity policy, and no zod', () => {
+  it('import @trace/shared only as the logger, the candidate contracts and the policies, and no zod', () => {
     const imported = sources.flatMap(([, text]) => specifiers(text));
     const shared = imported.filter((s) => s === '@trace/shared' || s.startsWith('@trace/shared/'));
     expect([...new Set(shared)].sort()).toEqual([
       '@trace/shared/connectivity-policy',
       '@trace/shared/contracts/candidate',
       '@trace/shared/log',
+      '@trace/shared/voice-policy',
     ]);
     expect(imported.filter((s) => /^zod(\/|$)/.test(s))).toEqual([]);
   });
@@ -271,7 +272,7 @@ describe('candidate sources', () => {
     expect(bad).toEqual([]);
   });
 
-  it('import only React, files under src/, the logger, the contracts and the token stylesheet', () => {
+  it('import only React, files under src/, the logger, the contracts, the policies and the token stylesheet', () => {
     const bad = sources.flatMap(([file, text]) =>
       specifiers(text)
         .filter((s) => !allowedImport(file, s))

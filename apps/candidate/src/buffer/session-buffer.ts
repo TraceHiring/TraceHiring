@@ -5,7 +5,7 @@
 //
 // Work runs one job at a time. A sync that has not started yet takes the newer events of the same stream instead of
 // queueing again, so fast typing costs one write at a time. Nothing here throws, and nothing here is logged.
-import type { ClientEvent } from '@trace/shared/contracts/candidate';
+import type { ClientEventV3 } from '@trace/shared/contracts/candidate';
 import { isOffline } from '../api';
 import { retryAfterMs } from './retry-after';
 import { encodeEvent, importKey, newRawKey, sealedSize, sealEvent, unsealEvent } from './seal';
@@ -27,7 +27,7 @@ const WRITE_AGAIN_MS = 5_000;
 
 /** A stored event: the same object the caller passed, and its sealed size. */
 interface Kept {
-  event: ClientEvent;
+  event: ClientEventV3;
   size: number;
 }
 
@@ -46,7 +46,7 @@ export const openBuffer: OpenBuffer = ({ api, sessionToken, sessionId }) => {
   let refused = false;
 
   /** The newest events of each stream, oldest stream first: what the stored copy has to become. */
-  const latest = new Map<string, readonly ClientEvent[]>();
+  const latest = new Map<string, readonly ClientEventV3[]>();
   /** When this page first saw each stream, which may be long before the key or the disk lets it be stored. */
   const since = new Map<string, number>();
   /** What this page knows to be stored. The store checks it, since another tab may have changed it. */
@@ -136,7 +136,7 @@ export const openBuffer: OpenBuffer = ({ api, sessionToken, sessionId }) => {
   const sealWhatFits = async (
     k: CryptoKey,
     streamId: string,
-    events: readonly ClientEvent[],
+    events: readonly ClientEventV3[],
     used: Usage,
   ): Promise<SealedRecord[]> => {
     let { events: count, bytes } = used;
@@ -154,7 +154,7 @@ export const openBuffer: OpenBuffer = ({ api, sessionToken, sessionId }) => {
   const apply = async (
     k: CryptoKey,
     streamId: string,
-    events: readonly ClientEvent[],
+    events: readonly ClientEventV3[],
   ): Promise<void> => {
     // Once more after another tab moved a record, and once more when it made room.
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -310,7 +310,7 @@ export const openBuffer: OpenBuffer = ({ api, sessionToken, sessionId }) => {
           );
           const mine = known.get(streamId);
           const seen = new Map<number, Kept>();
-          const events: ClientEvent[] = [];
+          const events: ClientEventV3[] = [];
           for (const [i, record] of records.entries()) {
             const event = opened[i];
             const before = events.at(-1);

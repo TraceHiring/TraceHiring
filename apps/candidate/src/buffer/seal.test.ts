@@ -1,5 +1,5 @@
 // Sealing one event (A-12, AT-M3a-31): AES-GCM round trip, a random IV, the place bound in, nothing readable.
-import type { ClientEvent } from '@trace/shared/contracts/candidate';
+import type { ClientEventV3 } from '@trace/shared/contracts/candidate';
 import { BufferKeyReq } from '@trace/shared/contracts/candidate';
 import { describe, expect, it } from 'vitest';
 import { encodeEvent, importKey, newRawKey, sealEvent, sealedSize, unsealEvent } from './seal';
@@ -7,7 +7,7 @@ import { encodeEvent, importKey, newRawKey, sealEvent, sealedSize, unsealEvent }
 const SESSION = '11111111-1111-4111-8111-111111111111';
 const STREAM = '22222222-2222-4222-8222-222222222222';
 const OTHER = '33333333-3333-4333-8333-333333333333';
-const EVENT: ClientEvent = {
+const EVENT: ClientEventV3 = {
   seq: 7,
   t: 1200,
   kind: 'answer.text',

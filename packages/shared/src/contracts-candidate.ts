@@ -17,6 +17,28 @@ import {
   VoiceMirror,
   VoiceView,
 } from './contracts-m3b.js';
+
+/** The M3b types the candidate app reads: it imports contracts from this module only, and types only (spec D3). */
+export type {
+  AccommodationFlags,
+  AccommodationKind,
+  AccommodationsReq,
+  AccommodationsRes,
+  DeviceCheckSummary,
+  DiaryKind,
+  ExtraTimePct,
+  ExtraTimeStartNowRes,
+  ExtraTimeState,
+  Language,
+  LobbyContext,
+  PortalStatusRes,
+  SupportContact,
+  VoiceChunkRes,
+  VoiceFailure,
+  VoiceView,
+  WithdrawReq,
+  WithdrawRes,
+} from './contracts-m3b.js';
 import { SIGNAL_CATALOG } from './signal-catalog.js';
 
 const Uuid = z.uuid();
@@ -1174,12 +1196,17 @@ export type SessionStartResM3b = z.infer<typeof SessionStartResM3b>;
 // M3a W2-5: what the app reads. `SessionView` and `SessionViewV2` stay the types of a live or finished view (`streamId`,
 // `items` and `answers` present); a suspended session's view is a type of its own, told apart by `state`.
 export type SuspendedStart = z.infer<typeof SuspendedStart>;
-/** Every answer of POST /v1/session/start. */
-export type SessionStartAnswer =
-  z.infer<typeof SessionStartRes> | z.infer<typeof SessionStartResV2>;
+/** Every answer of POST /v1/session/start (M3b's, which hold D1's to M3a's). */
+export type SessionStartAnswer = SessionStartResM3b;
 /** Every answer of POST /v1/session/attach. */
 export interface SessionAttachAnswer {
-  view: SessionView | SessionViewV2 | SuspendedSessionView | SuspendedSessionViewV2;
+  view:
+    | SessionView
+    | SessionViewV2
+    | SessionViewV3
+    | SuspendedSessionView
+    | SuspendedSessionViewV2
+    | SuspendedSessionViewV3;
   bufferKey?: string | undefined;
 }
 

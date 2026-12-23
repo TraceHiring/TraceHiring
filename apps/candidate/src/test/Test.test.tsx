@@ -4,7 +4,7 @@
 // at mount, a 410 on events (attach reads the receipt), a 410 on an item while the session still runs (submit, not
 // attach, which would supersede the stream), 401 superseded, a manual submit while offline, and the 5 s auto retry.
 import type {
-  EventBatchReq,
+  EventBatchReqV3,
   Receipt,
   SessionView,
   SubmitReq,
@@ -56,7 +56,7 @@ const fakeApi = (view: SessionView): FakeApi => {
     ok: true,
     value: position === 1 ? MCQ_ITEM : WRITTEN_ITEM,
   }));
-  const events = vi.fn<CandidateApi['events']>(async (_t, batch: EventBatchReq) => ({
+  const events = vi.fn<CandidateApi['events']>(async (_t, batch: EventBatchReqV3) => ({
     ok: true,
     value: {
       ackSeq: batch.events.at(-1)?.seq ?? 0,

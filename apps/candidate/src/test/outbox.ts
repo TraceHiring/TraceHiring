@@ -30,7 +30,7 @@
 // FX-8 (W2-16): an answer edit that leaves the queue without being kept, refused or built on a refused one, is counted
 // once, as it leaves; a batch sent again holds only what is still in the queue.
 // Events carry metadata only; nothing here logs.
-import type { ClientEvent, ClientSignal, SessionState } from '@trace/shared/contracts/candidate';
+import type { ClientEventV3, ClientSignal, SessionState } from '@trace/shared/contracts/candidate';
 import { isEdit } from '../buffer/seal';
 import type { SessionBuffer, StreamTail } from '../buffer/types';
 import { isOffline, type ApiFailure, type CandidateApi } from '../api';
@@ -56,13 +56,13 @@ export const OUTBOX = {
 } as const;
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
-type Body = DistributiveOmit<ClientEvent, 'seq' | 't'>;
+type Body = DistributiveOmit<ClientEventV3, 'seq' | 't'>;
 /** A signal as the signals module reports it: the §4.6 payload without the envelope. */
 export type SignalBody = DistributiveOmit<ClientSignal, 'seq' | 't' | 'kind'>;
 
 interface Entry {
   /** What is sent and stored. Never changed: a renumbered event is a new object. */
-  event: ClientEvent;
+  event: ClientEventV3;
   /** The signal as the signals module reported it (signal entries only), for a hand-over. */
   signal?: SignalBody;
   /** Monotonic time the event was raised (for a held event, earlier than the time it was queued). */
@@ -173,7 +173,8 @@ export interface Outbox {
 }
 
 /** Events never dropped with a refused batch's edits: signals (SR-4) and `section.finish`. */
-const keptAlways = (b: ClientEvent): boolean => b.kind === 'signal' || b.kind === 'section.finish';
+const keptAlways = (b: ClientEventV3): boolean =>
+  b.kind === 'signal' || b.kind === 'section.finish';
 
 const encoder = new TextEncoder();
 const bytesOf = (value: unknown): number => encoder.encode(JSON.stringify(value)).length;
@@ -237,7 +238,7 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
   const enqueue = (body: Body, raised = mono(), signal?: SignalBody) => {
     if (sealed || (stopped && body.kind !== 'signal')) return;
     queue.push({
-      event: { seq: acked + queue.length + 1, t: tAt(raised), ...body } as ClientEvent,
+      event: { seq: acked + queue.length + 1, t: tAt(raised), ...body } as ClientEventV3,
       raised,
       at: mono(),
       sent: false,
@@ -281,7 +282,7 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
   const applyTo = (
     texts: Map<number, string>,
     choices: Map<number, string | null>,
-    b: ClientEvent,
+    b: ClientEventV3,
   ) => {
     if (b.kind === 'answer.text') {
       const before = texts.get(b.item) ?? '';

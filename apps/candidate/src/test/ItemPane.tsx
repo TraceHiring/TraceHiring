@@ -60,14 +60,14 @@ export function ItemPane(props: Props) {
           disabled={!editable}
           onChoose={props.onChoose}
         />
-      ) : (
+      ) : item.kind === 'written' ? (
         <AnswerEditor
           value={props.text}
           maxChars={item.maxChars ?? DEFAULT_MAX_CHARS}
           disabled={!editable}
           onChange={props.onText}
         />
-      )}
+      ) : null}
     </>
   );
 }

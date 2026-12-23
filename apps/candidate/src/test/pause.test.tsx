@@ -3,7 +3,7 @@
 // AT-M3a-01, AT-M3a-31; E1, E2, E5, E9, E28), on a fake clock against a small SessionDO: when the item goes and comes
 // back, the order attach, carry, attach, unlock, typing on afterwards on the same page, and what must not happen
 // meanwhile (no auto-submit of a credited session, no section closing, no answer lost or applied twice).
-import type { ClientEvent, Receipt } from '@trace/shared/contracts/candidate';
+import type { ClientEventV3, Receipt } from '@trace/shared/contracts/candidate';
 import { act, StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Recover, StreamTail } from '../buffer/types';
@@ -639,7 +639,7 @@ describe('after the pause', () => {
 describe('signals raised while no stream is open (C4b security 3)', () => {
   /** The signals the edge has, each once: by the stream and `seq` they count under. */
   const signalsKept = () => {
-    const seen = new Map<string, Extract<ClientEvent, { kind: 'signal' }>>();
+    const seen = new Map<string, Extract<ClientEventV3, { kind: 'signal' }>>();
     for (const { streamId, events } of edge.calls)
       for (const e of events ?? [])
         if (e.kind === 'signal' && e.seq <= hw(streamId)) seen.set(`${streamId}|${e.seq}`, e);
