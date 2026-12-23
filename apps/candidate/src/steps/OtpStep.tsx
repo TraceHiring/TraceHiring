@@ -77,6 +77,7 @@ export function OtpStep(props: Props) {
     run(async () => {
       if (!isCode(code)) return setProblem({ why: 'digits' });
       setProblem(null);
+      void navigator.mediaDevices.enumerateDevices();
       const res = await api.otpVerify(linkToken, code);
       if (!res.ok) return refused(res);
       // The lobby code mints a lobby token (R5-19); a portal answer here fits nothing this step expects.
