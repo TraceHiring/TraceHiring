@@ -52,11 +52,12 @@ For the M4 BUILD lead: **apply this list to the spec in your first commit** (`do
 | 40 | §4.4, `focus_exits` | A help window goes on over a reconnect until `help.close` or the first answer edit of the new stream; the cap of 10 minutes stays. | A4-34 |
 | 41 | §1.4 M4-24, §4.4 and M4-27 | A "word" is a run of letters, marks and digits, counted by one shared function `wordsOf`, for 40, 60 and 60 words alike. | A4-32 |
 | 42 | §1.4 M4-30 | `inputAssist` is optional for one release and reads as false when absent; it stays inside the edge and goes to no page; a declaration stored before the deploy cannot be upgraded. | A4-13 |
-| 43 | §14 or M7 inventory | `edits.ndjson` holds every edit and one salt per edit: deleted with the answers, never part of an export. | A4-1 |
+| 43 | §14 or M7 inventory | `edits.ndjson` (texts of all edits, one salt per edit): deleted with M7's class `events`, 12 months after the test, and at the latest in the same step as `responses`, `mirror.json` and `chain.ndjson`; never kept longer than the answers; not part of a data export. | A4-1; M7 |
 | 45 | §4.4, table of derived kinds, and §5.2 | Count and length of help windows are context for a reviewer (C-79): derived kind `help_windows`, one line for each session with a window, `count` and total length; in no rule, no family, no effect on band, coverage or strength; in the timeline a `context` entry with offset 0, never a time or a question. | A4-43 |
 | 46 | §6.1 notice and §14 | Notice v3 names the storage region of answers in a test (F-M8-3): **a marked gap until the founder has answered.** Until then no text names a place where data is stored or processed. Owner of the line: the M4 lead until M4-a runs on staging, then notice v4 (M7); latest before real candidates. | A4-44 |
 | 47 | §1.4 M4-2 | Which bundle a new or saved draft takes is decided in one function, `private.current_integrity_bundle()`, and nowhere else; the settings catalog and every other pin follow from it. M8 lets it read a release switch. The test "the answers of a `b1` test are the same byte for byte as before" stays in `pnpm verify`. | A4-45 |
 | 48 | §7, CSP and model files, and §3 | Every file needed between Start and the receipt, capture included, is loaded before Start, after the consent; the parts stay lazy chunks. A detector that cannot be loaded never holds up the start. | A4-46 |
+| 49 | §4.3, sweeps and failures | Every sweep and job leaves out a session whose `events` class M7 has erased (`private.erasing`); a missing `edits.ndjson` there is no damage. Until M7 exists one function of the jobs asks this and answers no. | A4-47 |
 
 ## 3. For M6's section 5.7 (what M6 changes on purpose)
 | Place | Left by M4 and M5 | M6 |

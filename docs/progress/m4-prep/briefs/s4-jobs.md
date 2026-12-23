@@ -21,7 +21,7 @@ The jobs that turn a finished session into a band, for `b2` tests through their 
 - **M5 calls you** with `integrity_band`, cause `quality` or `fact`; it may come before, during and after your own run, and twice.
 
 ## Rulings that apply to you
-M4-2, M4-7 (a), M4-18, M4-22 to M4-26, M4-33, M4-35 · B-1, B-2 (keep the `b1` path of the handler) · A4-1 with section 1a (pass on only the edits without salt; damage: alert, no band, never a flag; **always replay the opened edits against `final.json` after it**, with a test where an edit is disguised as a closed line, because the kind of a closed line is not proven; a seeded salt is found in no row, log or message), A4-24 (oval numbers as `params`), **A4-36** (copy `session_position` and `severity` of a flag into its timeline entry, both null for `matched_submission`: M6 needs them; a flag entry of that kind stores the constants `M4-MATCH` and `T1`, never the real rule), the check's `lastEventSeq` comes from `sessions.last_event_seq`, never from `mirror.json` (M4-35), A4-5, A4-23, A4-28 (keys per revision), A4-29 (suspended sessions' pictures), A4-30, A4-31. **A4-43** (`help_windows` becomes one `context` entry with `count` and `observed.duration_ms`, offset 0, no `signal_seqs`; test in `db-test/m4-help-windows.db.test.ts`).
+M4-2, M4-7 (a), M4-18, M4-22 to M4-26, M4-33, M4-35 · B-1, B-2 (keep the `b1` path of the handler) · A4-1 with section 1a (pass on only the edits without salt; damage: alert, no band, never a flag; **always replay the opened edits against `final.json` after it**, with a test where an edit is disguised as a closed line, because the kind of a closed line is not proven; a seeded salt is found in no row, log or message), A4-24 (oval numbers as `params`), **A4-36** (copy `session_position` and `severity` of a flag into its timeline entry, both null for `matched_submission`: M6 needs them; a flag entry of that kind stores the constants `M4-MATCH` and `T1`, never the real rule), the check's `lastEventSeq` comes from `sessions.last_event_seq`, never from `mirror.json` (M4-35), A4-5, A4-23, A4-28 (keys per revision), A4-29 (suspended sessions' pictures), A4-30, A4-31. **A4-43** (`help_windows` becomes one `context` entry with `count` and `observed.duration_ms`, offset 0, no `signal_seqs`; test in `db-test/m4-help-windows.db.test.ts`), **A4-47** (one place, `integrity/erased.ts`, asks whether M7 has erased the events of a session; it answers no until M7; every job and your sweep ask it; tests in `integrity/erased.test.ts`).
 
 ## Acceptance tests
 AT-M4-02 (`integrity/legacy.test.ts`), 07, 08 (`integrity/evidence-damage.test.ts`), 09, 14, 20, 22, 29, 35 (`mirror/round-trips.test.ts`). Every new statement runs in a `db-test` at least once: a fake database proves no SQL.
@@ -31,7 +31,7 @@ AT-M4-02 (`integrity/legacy.test.ts`), 07, 08 (`integrity/evidence-damage.test.t
 - `match_keys` commits before it sends `match_compare`: that is why no lock is needed. Compare different candidates only.
 - Nothing about the other side of a pair in a log, a card, a timeline entry or an error, not even a count.
 - The `rejected` row commits first, then the object is deleted. A picture problem never delays the band.
-- Damaged evidence gives **no** band and an alert, never a flag.
+- Damaged evidence gives **no** band and an alert, never a flag. A file that is missing because its class was erased is no damage: ask again before you say so (A4-47).
 - `FINGERPRINT_KEY` missing: similarity fails closed, the band goes on.
 
 ## Rules of this project (all of them apply to you)
