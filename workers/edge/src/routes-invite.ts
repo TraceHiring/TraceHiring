@@ -22,6 +22,8 @@
 //   code is `otp_wrong` and counted as always, so the answer is no pending-code oracle; "B4 first reviews" c); api
 //   applies the same refusal at send and at mint, and its answer wins. A started row has no `schedule` (R5-64 b): api
 //   alone decides it (`session_grant_exp`, R5-53). D1 rows keep the D1 path exactly.
+// - M3b (B-29): purpose `status`, the login for the status page, is asked of `portalCheck` before its issue as `manage`
+//   is, mints a portal token with that purpose and, like `manage`, is not closed by the lobby window.
 // - SEC-B6-1 (stream B2, server half): before a `manage` code is issued, api `portalCheck` answers whether a
 //   self-reschedule is still possible (allowed, unused, more than 2 h before the slot or after a missed window, not
 //   started, no live DO session); a refusal (409 `reschedule_used` / `too_late_to_reschedule`, or a dead-link code) is
@@ -179,6 +181,10 @@ const lobbyClosed = (lookup: Lookup): boolean => {
 const liveField = (lookup: Lookup): { sessionLive?: boolean } =>
   lookup.sessionLive === undefined ? {} : { sessionLive: lookup.sessionLive };
 
+/** api reads an absent portal purpose as `manage`, so that call is what it was before `status`. */
+const portalPurpose = (purpose: OtpPurpose): { purpose?: 'status' } =>
+  purpose === 'status' ? { purpose } : {};
+
 /**
  * api's lobby context with the flags of the lobby record (B-43). When api says it stored a declaration, the unanswered one
  * is confirmed (W0-22). A failed object call is `unavailable`, never "no flags": the app would open the camera again.
@@ -234,12 +240,14 @@ export const mountInviteRoutes = (
       const lookup = await resolveLink(c, deps, body.token);
       const found = lookup.found;
       if (purpose === 'lobby' && lobbyClosed(lookup)) return fail('lobby_closed');
-      // SEC-B6-1: a manage code only while a self-reschedule is still possible, decided by api before any issue.
-      if (purpose === 'manage') {
+      // A portal code only when api allows it, decided before any issue: `manage` while a self-reschedule is still
+      // possible (SEC-B6-1), `status` after a consent (B-29).
+      if (purpose !== 'lobby') {
         await portalCheck(c, deps, {
           invitationId: found.invitationId,
           orgId: found.orgId,
           ...liveField(lookup),
+          ...portalPurpose(purpose),
         });
       }
       const otp = otpFor(c, found.invitationId);
@@ -283,9 +291,9 @@ export const mountInviteRoutes = (
       const lookup = await resolveLink(c, deps, token);
       const found = lookup.found;
       const otp = otpFor(c, found.invitationId);
-      // The purpose is the one stored at issue (R5-19); with the lobby closed only a manage code may verify.
+      // The purpose is the one stored at issue (R5-19); with the lobby closed only a portal code may verify.
       const allowed: readonly OtpPurpose[] | undefined = lobbyClosed(lookup)
-        ? ['manage']
+        ? ['manage', 'status']
         : undefined;
       const verified = await otpCall(() => otp.verify(code, allowed));
       if (!verified.ok) {
@@ -295,13 +303,14 @@ export const mountInviteRoutes = (
         }
         return refuse(verified);
       }
-      if (verified.purpose === 'manage') {
-        // A manage code mints a portal token only, never a lobby token (AT-M2-34).
+      if (verified.purpose !== 'lobby') {
+        // A manage or status code mints a portal token only, never a lobby token (AT-M2-34, B-29).
         const portal = await rpc(c, deps, 'portalMint', {
           invitationId: found.invitationId,
           orgId: found.orgId,
           nonce: verified.nonce,
           ...liveField(lookup),
+          ...portalPurpose(verified.purpose),
         });
         return sendJson(c, OtpVerifyPortalRes, portal);
       }
