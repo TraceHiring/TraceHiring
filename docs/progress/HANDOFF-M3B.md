@@ -20,7 +20,8 @@ report there with commit, counts and CI run id; if it does not exist any more, t
 4. Full serial `pnpm verify`, Linux CI green with `e2e-local` on the exact tip, proof into the summary, then report "M3b ready for REVIEW" to the supervisor. While the review
    runs nobody changes product code here.
 5. **FIX round** after the review, by the next lead. Also in it: W3-LOW-1 (an id for each recording, see `m3b-wave3-review-findings.md`); three hardening commits asked for by the
-   supervisor: A-AUD-22 (three gitleaks rules), A-D1-14 with M1-38 (search the browser artifact for secret values before the upload), M2-48 (drop `private.backfill_session_grant_exp()`).
+   supervisor: A-AUD-22 (three gitleaks rules), A-D1-14 with M1-38 (search the browser artifact for secret values before the upload), M2-48 (drop `private.backfill_session_grant_exp()`; in the same migration the two
+   leftovers that the coverage run found: the policy `consents_insert_api`, whose role has no INSERT any more, and `private.mirror_session`, which only its owner may run).
 6. **Phone test** by the founder: `docs/progress/m3b-phone-test.md`. Not tried with a phone yet.
 
 ## Which tests have been shown to fail when the rule is broken
