@@ -333,3 +333,97 @@ describe('otp routes: the purpose decides the mint (R5-19, AT-M2-34)', () => {
     expect(await res.json()).toEqual({ error: 'unavailable' });
   });
 });
+
+// M3b B-43, W0-22: the lobby context of api, joined by the flags of this invitation's lobby record.
+describe('otp/verify answers the lobby context with the candidate’s own flags (B-43)', () => {
+  const context = (accommodationsDeclared: boolean) => ({
+    uses: { voice: true, microphone: true },
+    extraTimeAutoMaxPct: 25,
+    accommodationsDeclared,
+    extraTime: null,
+    support: { email: null, whatsapp: null },
+  });
+  const NO_CAMERA = { applied: true, cameraOff: true, micMonitoringOff: false };
+  const NO_VOICE = { applied: true, cameraOff: false, micMonitoringOff: true };
+
+  /** A lobby login whose api answer carries `lobby` (left out when undefined), after `before` ran on the object. */
+  const login = async (lobby: object | undefined, before: (core: OtpCore) => Promise<unknown>) => {
+    const h = await createHarness({
+      lobbyMint: async () => ({
+        lobbyToken: 'aaa.bbb.ccc',
+        expiresAt: new Date(T0).toISOString(),
+        next: 'deviceCheck',
+        ...(lobby === undefined ? {} : { lobby }),
+      }),
+    });
+    const code = await requestCode(h);
+    const core = h.otp.cores.get(INVITATION);
+    if (core === undefined) throw new Error('no object');
+    await before(core);
+    const res = await verifyCode(h, code);
+    return { h, core, res };
+  };
+  const flagsOf = async (res: Response) => {
+    expect(res.status).toBe(200);
+    return OtpVerifyRes.parse(await res.json()).lobby?.flags;
+  };
+
+  it('a declaration whose answer was lost: api says it stored it, so the flags are confirmed', async () => {
+    const { core, res } = await login(context(true), (c) =>
+      c.proposeDeclaration('declaration-1', NO_CAMERA),
+    );
+    expect(await flagsOf(res)).toEqual(NO_CAMERA);
+    expect(await core.lobbyRecord()).toMatchObject({
+      flags: NO_CAMERA,
+      declared: true,
+      proposed: null,
+    });
+  });
+
+  it('several unanswered declarations: each flag that any of them set holds', async () => {
+    const { res } = await login(context(true), async (c) => {
+      await c.proposeDeclaration('declaration-1', NO_CAMERA);
+      await c.proposeDeclaration('declaration-2', NO_VOICE);
+    });
+    expect(await flagsOf(res)).toEqual({
+      applied: true,
+      cameraOff: true,
+      micMonitoringOff: true,
+    });
+  });
+
+  it('api stored none: what is in force is answered, and an unanswered one stays unanswered', async () => {
+    const { core, res } = await login(context(false), (c) =>
+      c.proposeDeclaration('declaration-1', NO_CAMERA),
+    );
+    expect(await flagsOf(res)).toEqual(NO_CAMERA);
+    expect((await core.lobbyRecord()).declared).toBe(false);
+  });
+
+  it('nothing declared: null, and the other fields are api’s', async () => {
+    const { res } = await login(context(false), () => Promise.resolve());
+    expect(res.status).toBe(200);
+    expect(OtpVerifyRes.parse(await res.json()).lobby).toEqual({ ...context(false), flags: null });
+  });
+
+  it('a resume api answers without `lobby`: the field is left out', async () => {
+    const { res } = await login(undefined, (c) => c.proposeDeclaration('declaration-1', NO_CAMERA));
+    expect(res.status).toBe(200);
+    expect(await res.json()).not.toHaveProperty('lobby');
+  });
+
+  it.each([
+    [true, 'confirmDeclaration'],
+    [false, 'lobbyRecord'],
+  ] as const)(
+    'a failing object call (declared: %s) is 503, never an answer without the flags',
+    async (declared, method) => {
+      const { res } = await login(context(declared), (c) => {
+        c[method] = () => Promise.reject(new Error('object reset'));
+        return Promise.resolve();
+      });
+      expect(res.status).toBe(503);
+      expect(await res.json()).toEqual({ error: 'unavailable' });
+    },
+  );
+});

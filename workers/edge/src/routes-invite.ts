@@ -38,6 +38,7 @@ import {
   PortalRpcSchemas,
   type CandidateSchedule,
   type InvitationState,
+  type LobbyMintRpcOut,
   type OtpPurpose,
 } from '@trace/shared/contracts/candidate';
 import type { Hono } from 'hono';
@@ -56,6 +57,8 @@ import {
 } from './http.js';
 import { createLinkCache, type LinkCacheStore } from './link-cache.js';
 import { createLinkLimit } from './link-limit.js';
+import { flagsInForce } from './lobby-core.js';
+import type { OtpApi } from './otp-do.js';
 import {
   loggerFor,
   otpCall,
@@ -176,6 +179,17 @@ const lobbyClosed = (lookup: Lookup): boolean => {
 const liveField = (lookup: Lookup): { sessionLive?: boolean } =>
   lookup.sessionLive === undefined ? {} : { sessionLive: lookup.sessionLive };
 
+/**
+ * api's lobby context with the flags of the lobby record (B-43). When api says it stored a declaration, the unanswered one
+ * is confirmed (W0-22). A failed object call is `unavailable`, never "no flags": the app would open the camera again.
+ */
+const withFlags = async (otp: OtpApi, lobby: NonNullable<LobbyMintRpcOut['lobby']>) => ({
+  ...lobby,
+  flags: lobby.accommodationsDeclared
+    ? await otpCall(() => otp.confirmDeclaration())
+    : flagsInForce(await otpCall(() => otp.lobbyRecord())),
+});
+
 export interface InviteRouteOptions {
   /** Where the invalid-link cache lives; defaults to the Cache API (`caches.default`). Tests inject a fake. */
   linkCacheStore?: () => LinkCacheStore | undefined;
@@ -291,14 +305,19 @@ export const mountInviteRoutes = (
         });
         return sendJson(c, OtpVerifyPortalRes, portal);
       }
-      // M3b: api's `lobby` lacks the flags, which this Worker's lobby record has; stream D4 joins them (B-43).
-      const { lobbyToken, expiresAt, next } = await rpc(c, deps, 'lobbyMint', {
+      const { lobbyToken, expiresAt, next, lobby } = await rpc(c, deps, 'lobbyMint', {
         invitationId: found.invitationId,
         orgId: found.orgId,
         nonce: verified.nonce,
         ...liveField(lookup),
       });
-      return sendJson(c, OtpVerifyRes, { lobbyToken, expiresAt, next });
+      // api leaves `lobby` out when a started test is resumed without its second login (W2-3).
+      return sendJson(c, OtpVerifyRes, {
+        lobbyToken,
+        expiresAt,
+        next,
+        ...(lobby === undefined ? {} : { lobby: await withFlags(otp, lobby) }),
+      });
     }),
   );
 };
