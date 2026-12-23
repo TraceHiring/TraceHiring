@@ -1,6 +1,6 @@
 # M4: sentences of the spec that the rulings replace
 
-For the M4 BUILD lead: **apply this list to the spec in your first commit** (`docs(specs): m4 rulings of the prep`), then delete nothing here. All rulings: supervisor, 2026-12-23, but the rows with A5-37, which wait for their yes. Base: M4 spec `7a15102`. Each quoted text occurs exactly once in that file (checked by script). Founder answers of 2026-12-23: see the head of `departures.md`; the rows of §15 without an answer of their own keep their defaults.
+For the M4 BUILD lead: **apply this list to the spec in your first commit** (`docs(specs): m4 rulings of the prep`), then delete nothing here. All rulings: supervisor, 2026-12-23. Base: M4 spec `7a15102`. Each quoted text occurs exactly once in that file (checked by script). Founder answers of 2026-12-23: see the head of `departures.md`; the rows of §15 without an answer of their own keep their defaults.
 
 ## 1. Replace
 | # | Where | The spec says | Write instead | Ruling |
@@ -41,13 +41,17 @@ For the M4 BUILD lead: **apply this list to the spec in your first commit** (`do
 | 34 | §14 | Explain probe spoken \| typed built \| after F-M4-9, else M6 | Explain probe spoken: not in the beta (founder, 2026-12-23); no owner | F-M4-9 |
 | 35 | §15 F-M4-9 | Typed only until you answer | Founder, 2026-12-23: typed only, no spoken last question in the beta | F-M4-9 |
 | 36 | §6.1 notice | the optional last question; and, for M5, | the optional last question; under "Who sees it": "People of the hiring team who are assigned to your test can listen to your voice answers." (Hindi in A4-40); and, for M5, | A4-40; M6 |
-| 37 | §12.3 | `apps/recruiter/src/{api,common,review}/**`, | `apps/recruiter/src/{api,common}/**`, (the folder `review/**` goes to M5, stream T4: every new state of the results list and the queue comes from M5, and M4 changes nothing there) | A5-37 |
-| 38 | §4.2 Follow-up, end | one attempt, no retake, inside the section's time. | one attempt, no retake, inside the section's time. "Go on" without a complete first recording ends the offer and answers no follow-up, because M4-28 asks one only about a stored answer. | A4-39 |
+| 37 | §4.2 Follow-up, end | one attempt, no retake, inside the section's time. | one attempt, no retake, inside the section's time. "Go on" without a complete first recording ends the offer and answers no follow-up, because M4-28 asks one only about a stored answer. | A4-39 |
 
 ## 2. Add
 | # | Where | Text | Ruling |
 | --- | --- | --- | --- |
-| 39 | §4.4, `focus_exits` | A help window goes on over a reconnect until `help.close` or the first answer edit of the new stream; the cap of 10 minutes stays. | A4-34 |
-| 40 | §1.4 M4-24, §4.4 and M4-27 | A "word" is a run of letters, marks and digits, counted by one shared function `wordsOf`, for 40, 60 and 60 words alike. | A4-32 |
-| 41 | §1.4 M4-30 | `inputAssist` is optional for one release and reads as false when absent; a declaration stored before the deploy cannot be upgraded. | A4-13 |
-| 42 | §14 or M7 inventory | `edits.ndjson` holds every edit and one salt per edit: deleted with the answers, never part of an export. | A4-1 |
+| 38 | §4.4, `focus_exits` | A help window goes on over a reconnect until `help.close` or the first answer edit of the new stream; the cap of 10 minutes stays. | A4-34 |
+| 39 | §1.4 M4-24, §4.4 and M4-27 | A "word" is a run of letters, marks and digits, counted by one shared function `wordsOf`, for 40, 60 and 60 words alike. | A4-32 |
+| 40 | §1.4 M4-30 | `inputAssist` is optional for one release and reads as false when absent; a declaration stored before the deploy cannot be upgraded. | A4-13 |
+| 41 | §14 or M7 inventory | `edits.ndjson` holds every edit and one salt per edit: deleted with the answers, never part of an export. | A4-1 |
+
+## 3. For M6's section 5.7 (what M6 changes on purpose)
+| Place | Left by M4 and M5 | M6 |
+| --- | --- | --- |
+| `reports/{report-controller.ts,ReportPage.tsx}`, `common/poller.ts`, `reports/Cards.tsx` | After the quality state `not_scorable` the page asks for no integrity card and draws one fixed sentence, the same for every such report (A4-41) | replaces the page and the sentence by its state `not_assessed`, reason `no_score`; the test "with and without a flag the same byte for byte" stays |

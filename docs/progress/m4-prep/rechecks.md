@@ -2,7 +2,7 @@
 
 One list for M4 and M5. **Pinned at `c24ed2f5`** (Wave 2 closed; before: `94e1f6e4`). First half of the second pass: 2026-12-23. **Closed: RC-1 to RC-6, RC-20, RC-22 to RC-24, and RC-19, RC-21, RC-25 for Waves 1 and 2. Open for Wave 3 and the FIX round: RC-7 to RC-18, and the three marked "again at the end".**
 
-**Review of this half:** a fresh Opus reviewer read everything new since the first pass; 0 Blocking and 0 High open. It has not seen the last three wording fixes (who makes `partial` and `calibrated` required, who commits A4-41, one old line of the T4 brief): first in the second half.
+**Review of this half:** a fresh Opus reviewer read everything new since the first pass; 0 Blocking and 0 High open. It has not seen the last three wording fixes (who makes `partial` and `calibrated` required, who commits A4-41, one old line of the T4 brief), nor what the two rulings after it changed (A5-37 taken back to §12.3 with the results contract Q0, the condition in A4-41, the comparison with §12.3 in `ownership.md`): first in the second half.
 
 **At the end, when M3b is reviewed:**
 1. `git diff --stat c24ed2f5 <reviewed tip> -- packages/shared supabase workers services apps scripts e2e`; for each open row look at the merged code and write the fact here.

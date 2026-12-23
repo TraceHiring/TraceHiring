@@ -31,7 +31,7 @@
 | S3 | 16, 19, and the unit tests of `jpeg-check` for 20 | P2 (oval), P9, P10, P11, P12 |
 | S4 | 02 (legacy), 07 (jobs), 08 (damage), 09, 14, 20, 22, 29, 35 (round trips) | S1, `jpeg-check` of S3, P5 to P7, P12; a scratch database for `db-test` |
 | S5 | 23 (app), 38 (typing screen), copy for 18, 30 | S2 and S3 merged, P10, P13, P15; M3b Wave 3 (D6, D7) merged |
-| S6 | 10 (payload), 27 (shape), 31 (routes), 34, 36, typing in the section editor (A5-12) | P5, P7; **M5's** `SectionDraft` with `typing` for the last item, else it lands later |
+| S6 | 10 (payload), 27 (shape), 31 (routes), 34, 36, typing in the section editor (A5-12), M5's marks in the results list (A5-37) | P5, P7; **M5's results contract** (M5 pre-flight Q0): one commit on top of the bridge that the M4 lead merges into `m4/integration` at once, so S6 never waits; **M5's** `SectionDraft` with `typing` (Q1) for the typing choice, else that part lands later |
 | Lead, Wave 0 | 21 (no face matching: the words of bridge §7, the import guard of P10, the column list of the catalogue check), 32 (rule 1: bridge §7, `rls_m4_facts`, MT-5 after P7), 33 (notice) | – |
 | Lead, BUILD 4 | 11, 12, 35, 39, 40 (all earlier suites green) and the E2E halves of 19, 27, 30; `docs/milestones/M4-summary.md` | everything; 11 and 35 on a quiet machine |
 

@@ -88,6 +88,8 @@ The package bytes of a v2 or v3 test do not change by one byte: `publish.test.ts
 ### 3.4 `apps/recruiter/src/reports`
 `Cards.tsx` splits into `CardShell.tsx` (`CardShell`, `Waiting`; bridge), `QualityCard.tsx` (**M5**) and `IntegrityCard.tsx` (**M4**); `Cards.tsx` stays with three re-export lines (imported by `ReportPage.tsx`, `RuleTable.test.tsx`, `d1-guards.test.tsx`, `review/result-states.test.tsx`). The style sheet `Report.module.css` stays with M4; M5 puts new styles into `QualityCard.module.css`. Wave 2 changed the file: the quality card's state `not_scored` (text `NOT_SCORED_TEXT` from `common/result-states.ts`) goes with `QualityCard.tsx`, the integrity card's `not_ready` (`NO_RESULT_TEXT`) with `IntegrityCard.tsx`. `ReportPage.tsx` draws no card before the header has answered, and none for a candidate who withdrew: keep that.
 
+`apps/recruiter/src/review/ResultsPage.tsx`, `QualityCell` (the M4 lead, in commit 10): the cases are put in the order withdrawal, `ready`, `not_scored`, and **everything else reads "Scoring..."**; today everything else reads `quality.score`. Nothing changes on the screen, but a state that M5 adds can then never be shown as a number, and M5's contract compiles without a change of this file. Test: "an unknown state shows no number".
+
 ### 3.5 Scripts, e2e, ADRs, root
 | File | After | Owner |
 | --- | --- | --- |
