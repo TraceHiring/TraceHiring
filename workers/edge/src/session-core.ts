@@ -22,6 +22,12 @@
 // chain in the same transaction (A-10); the browser's buffer key is held set-once (A-12); progress mirrors go out at
 // start, section close, suspension and after tails (A-14), sent by the alarm only: no route waits for one. Every
 // connectivity counter is context only (rule 3, A-8).
+//
+// M3b (specs/m3b-candidate-experience.md §3.4 to §3.6): the first start pins extra time, flags, device and support
+// (session-extras.ts); voice answers are session-voice-desk.ts's, the scratchpad, diary, help and nudges
+// session-notes.ts's. A test that ends while a recording is still arriving is `settling`: its state and receipt are final,
+// its chain and last message wait (B-20). A candidate's withdrawal ends a running session as `withdrawn`, or is noted on
+// one that is over; before a session exists it leaves a mark that refuses every start. It is never an outcome (rule 2).
 import { drawSeed } from '@trace/item-delivery';
 import { CONNECTIVITY_POLICY_V1 } from '@trace/shared/connectivity-policy';
 import type { VoiceView } from '@trace/shared/contracts/m3b';
@@ -51,7 +57,6 @@ import {
   type SuspendedSessionViewV3,
 } from '@trace/shared/contracts/candidate';
 import type { Logger } from '@trace/shared/log';
-import type { VoiceMime } from '@trace/shared/voice-policy';
 import type { z } from 'zod';
 import {
   constantTimeEqual,
@@ -96,32 +101,6 @@ import {
   withdrawnMessage,
   type ServedRows,
 } from './session-last-message.js';
-import { assemble, type Assembly, type VoiceBucket } from './session-voice-store.js';
-import {
-  admit,
-  assembled,
-  assemblyDue,
-  atEnd,
-  closed,
-  failed,
-  givenUp,
-  inContact,
-  objectKey,
-  partKey,
-  partKeys,
-  reserve,
-  retakeOffered,
-  servedAttempt,
-  stored as chunkStored,
-  trashName,
-  unsettled,
-  uploadDeadline,
-  viewOf,
-  VoiceBook,
-  type Taken,
-  type VoiceAttempt,
-} from './session-voice.js';
-import { hasSignature } from './session-voice-duration.js';
 import {
   applyAnswer,
   computeCoverage,
@@ -138,22 +117,23 @@ import {
   type PackageItem,
   type StoredEvent,
 } from './session-evidence.js';
+import type { Taken } from './session-voice.js';
+import { VoiceDesk, type VoiceChunk } from './session-voice-desk.js';
+import type { VoiceBucket } from './session-voice-store.js';
 import {
   computeDraw,
-  computeReplacement,
   headerOf,
   K2,
+  mediaOf,
   PACKAGE_V2_MAX_BYTES,
   readDraw,
   readHeader,
-  readItem,
   readItemMedia,
   sectionClocks,
   sectionOfPosition,
   slotAt,
   storePackageV2,
   type PackageV2,
-  type PackageV2Item,
   type SectionClock,
   type Slot,
   type SlotContent,
@@ -206,8 +186,6 @@ export const SESSION_LIMITS = {
 
 /** M3a A-14: a suspended session's tail batches send at most one progress mirror a minute. */
 export const TAIL_MIRROR_EVERY_MS = 60_000;
-/** M3b B-20: how long after an upload window R2 is still asked for parts it does not give; then the recording is given up. */
-export const VOICE_GIVE_UP_MS = 6 * 60 * 60_000;
 type LimitBucket = keyof typeof SESSION_LIMITS;
 
 /** The slice of `ctx.storage.kv` this logic uses: the OTP slice plus an ordered prefix listing. */
@@ -418,16 +396,7 @@ export type EventsResult =
   | Refusal;
 /** An item image the session may read now: its stored object path (never sent to the candidate) and type. */
 export type MediaResult = { ok: true; objectPath: string; contentType: string } | Refusal;
-/** One chunk of a recording as the route passes it. */
-export interface VoiceChunk {
-  position: number;
-  attempt: number;
-  chunk: number;
-  mime: VoiceMime;
-  /** What the page says the body hashes to; the object hashes it itself. */
-  sha256: string;
-  body: Uint8Array;
-}
+export type { VoiceChunk };
 export type VoiceChunkResult = { ok: true; chunk: number } | Refusal;
 export type SubmitResult = { ok: true; receipt: Receipt } | Refusal;
 export type WithdrawResult = { ok: true } | Refusal;
@@ -463,7 +432,8 @@ export interface SessionApi {
 
 type MirrorState = 'none' | 'pending' | 'acked' | 'failed';
 
-interface Meta {
+/** The session's one record. Exported as a type for the modules that work on it. */
+export interface Meta {
   v: 1;
   sessionId: string;
   orgId: string;
@@ -620,10 +590,6 @@ const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 const hexOf = (bytes: Uint8Array): string =>
   [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
-
-/** An item's images as the page gets them: by hash, never by path. */
-const mediaOf = (item: PackageV2Item) =>
-  item.media === undefined ? {} : { media: item.media.map((m) => ({ hash: m.hash, alt: m.alt })) };
 
 /** A v2 slot as an answer item: the served variant's options and the item's own limit. */
 const answerItemOf = (content: SlotContent): AnswerItem => ({
@@ -803,7 +769,7 @@ export class SessionCore implements SessionApi {
   readonly #newNonce: (position: number) => string;
   readonly #newLeafKey: () => string;
   readonly #voiceBucket: VoiceBucket;
-  readonly #book: VoiceBook;
+  readonly #voice: VoiceDesk;
 
   constructor(deps: SessionCoreDeps) {
     this.#kv = deps.kv;
@@ -813,8 +779,6 @@ export class SessionCore implements SessionApi {
     this.#evidence = deps.evidence;
     this.#mirror = deps.mirror;
     this.#log = deps.log;
-    this.#voiceBucket = deps.voice;
-    this.#book = new VoiceBook(deps.kv);
     this.#now = deps.now ?? (() => Date.now());
     this.#newId = deps.newId ?? (() => crypto.randomUUID());
     // The mirror queue takes every MirrorQueueMessage (a method's parameter is compared both ways).
@@ -822,6 +786,24 @@ export class SessionCore implements SessionApi {
     this.#progressQueue = deps.progress ?? queue;
     this.#newNonce = deps.newNonce ?? (() => randomBase64Url(16));
     this.#newLeafKey = deps.newLeafKey ?? (() => randomHex(32));
+    this.#voiceBucket = deps.voice;
+    this.#voice = new VoiceDesk({
+      kv: deps.kv,
+      bucket: deps.voice,
+      log: deps.log,
+      now: this.#now,
+      transaction: deps.transaction,
+      meta: () => this.#meta(),
+      save: (meta) => this.#save(meta),
+      schedule: () => this.#schedule(),
+      completed: (meta, now) => {
+        this.#save(suspended(meta) && !meta.tailClosed ? this.#tailMirror(meta, now) : meta);
+      },
+      windowOver: (meta, now) => {
+        if (finished(meta) && meta.settle !== undefined) this.#settled(meta, now);
+        if (suspended(meta) && meta.tailClosing === true) this.#finishTail(meta, now);
+      },
+    });
   }
 
   // ---- storage helpers -----------------------------------------------------------------------------------------
@@ -1052,21 +1034,12 @@ export class SessionCore implements SessionApi {
   /** A contact at `now` on a running session (A-1): credits a creditable outage (A-3), then `L = now`. */
   #contact(meta: Meta, now: number): { meta: Meta; credited: boolean } {
     const out = contactAt(meta, now, this.#policy(meta));
-    this.#voiceContact(meta, now, out.kind === 'credit');
+    this.#voice.contact(meta, now, out.kind === 'credit');
     const next = out.kind === 'credit' ? this.#credit(meta, now, out) : meta;
     return {
       meta: this.#save({ ...next, conn: { ...next.conn, L: now } }),
       credited: out.kind === 'credit',
     };
-  }
-
-  /** M3b B-17: what this contact says about the recording that may be running: an outage hit it, or no sound came. */
-  #voiceContact(meta: Meta, now: number, outage: boolean): void {
-    const latest = meta.voice?.latest;
-    const a = latest == null ? undefined : this.#book.get(latest.position, latest.attempt);
-    if (a?.state !== 'open') return;
-    const next = outage ? failed(a, 'interrupted', true) : inContact(a, meta.conn.L, now);
-    if (next !== a) this.#book.put(next);
   }
 
   /** Every position served so far, in order (context only: what an outage could have been used for, A-28). */
@@ -1177,9 +1150,7 @@ export class SessionCore implements SessionApi {
     const st = applySuspend(meta, s, policy, servedBefore);
     const tailWindowEnd = st.conn.tailWindowEnd ?? s;
     const retired = this.#retire(s, meta.conn.L, tailWindowEnd, true);
-    const latest = meta.voice?.latest;
-    const a = latest == null ? undefined : this.#book.get(latest.position, latest.attempt);
-    if (a?.state === 'open') this.#book.put(failed(a, 'interrupted', false));
+    this.#voice.suspended(meta);
     let next: Meta = { ...meta, state: st.state, conn: st.conn, activeStreamId: null };
     next = {
       ...next,
@@ -1205,13 +1176,13 @@ export class SessionCore implements SessionApi {
    */
   #closeTail(meta: Meta, now: number): Meta {
     this.#kv.delete(K.bufkey);
-    this.#closeAttempts(meta);
+    this.#voice.close(meta);
     const next: Meta = { ...meta, tailClosed: true, tailDue: null, lastTailMirrorAt: now };
     // M3b B-20: the last message tells of the recordings too, so it waits for the alarm to put them together.
-    if (this.#book.all().some(unsettled)) {
-      return this.#save(this.#voiceDue({ ...next, tailClosing: true }, now));
+    if (this.#voice.outstanding()) {
+      return this.#save(this.#voice.due({ ...next, tailClosing: true }, now));
     }
-    return this.#finishTail(this.#voiceDue(next, now), now);
+    return this.#finishTail(this.#voice.due(next, now), now);
   }
 
   #finishTail(meta: Meta, now: number): Meta {
@@ -1277,12 +1248,10 @@ export class SessionCore implements SessionApi {
 
   /** The attempts as the page sees them, with the retake it is offered (M3b B-17). */
   #voiceView(meta: Meta, now: number): VoiceView[] {
-    const attempts = this.#book.all();
-    if (attempts.length === 0) return [];
     const { header, clocks } = this.#sync(meta, this.#clockNow(meta, now));
     const served = this.#served();
     const running = meta.state === 'in_progress' && now <= meta.deadlineAt;
-    return viewOf(attempts, (position) => {
+    return this.#voice.view((position) => {
       const s = sectionOfPosition(header, position);
       const section = header.sections[s];
       return (
@@ -1908,8 +1877,16 @@ export class SessionCore implements SessionApi {
     if (served[String(position)] === undefined) {
       this.#kv.put(K.served, { ...served, [String(position)]: at });
     }
-    if (slot.content.item.kind === 'voice')
-      return this.#serveVoice(meta, header, slot, position, at, now);
+    if (slot.content.item.kind === 'voice') {
+      const spoken = this.#voice.serve(meta, {
+        ...{ header, slot, position, servedAt: at, now },
+        nonce: () => this.#nonceFor(position),
+        newNonce: () => this.#newNonce(position),
+      });
+      const out: ItemResult =
+        spoken.item === null ? refuse('retake_unavailable') : { ok: true, v2: spoken.item };
+      return { out, meta: spoken.meta };
+    }
     const { item, options, prompt, drawn } = slot.content;
     const { kind } = item;
     if (kind === 'voice') throw new Error('session_package_missing');
@@ -1924,80 +1901,6 @@ export class SessionCore implements SessionApi {
       ...(drawn.variantId === null ? {} : { variantId: drawn.variantId }),
       servedAt: iso(at),
       nonce: this.#nonceFor(position),
-    };
-    return { out: { ok: true, v2 }, meta };
-  }
-
-  /**
-   * A voice question (M3b B-15 to B-18): the attempt the position is at, with its own nonce. The first call after a failure
-   * the object saw serves the retake: another question of the pool, in the same place, once. The failed attempt is closed;
-   * what came of it is kept.
-   */
-  #serveVoice(
-    meta: Meta,
-    header: V2Header,
-    slot: Slot,
-    position: number,
-    at: number,
-    now: number,
-  ): { out: ItemResult; meta: Meta } {
-    const { section, index } = slot.meta;
-    let a = this.#book.current(position);
-    if (a === undefined) {
-      a = servedAttempt({
-        position,
-        attempt: 1,
-        sectionId: section.id,
-        drawPosition: slot.k + 1,
-        itemVersionId: slot.content.drawn.itemVersionId,
-        itemIndex: slot.draw.itemIndex[slot.k] ?? 0,
-        nonce: this.#nonceFor(position),
-        servedAt: at,
-        retakeOf: null,
-      });
-      this.#book.put(a);
-    } else if (retakeOffered(a, true) && a.failure !== null && a.failure !== 'incomplete') {
-      const served = this.#book.all().map((b) => b.itemVersionId);
-      const pick = computeReplacement(this.#kv, header, slot, a.itemVersionId, served);
-      if (pick === null) {
-        this.#book.put({ ...a, retakeUnavailable: true });
-        return { out: refuse('retake_unavailable'), meta };
-      }
-      const failure = a.failure;
-      this.#putVoice(meta, unsettled(a) ? closed(a) : a);
-      a = servedAttempt({
-        ...a,
-        ...pick,
-        attempt: 2,
-        nonce: this.#newNonce(position),
-        servedAt: now,
-        retakeOf: { itemVersionId: a.itemVersionId, reason: failure },
-      });
-      this.#book.put(a);
-      const chain = linkTransition(this.#kv, meta.chain, 'retake', now, {
-        sectionId: section.id,
-        position,
-        failure,
-      });
-      meta = this.#save(this.#voiceDue({ ...meta, chain }, now));
-    }
-    const item = readItem(this.#kv, index, a.itemIndex);
-    const { prepSeconds, maxAnswerSeconds } = item;
-    // TestPackageV3 gives every voice item its two times (B-15).
-    if (prepSeconds === undefined || maxAnswerSeconds === undefined) {
-      throw new Error('session_package_missing');
-    }
-    const v2 = {
-      position,
-      kind: 'voice' as const,
-      sectionId: section.id,
-      prompt: item.prompt,
-      ...mediaOf(item),
-      prepSeconds,
-      maxAnswerSeconds,
-      attempt: a.attempt,
-      servedAt: iso(a.servedAt),
-      nonce: a.nonce,
     };
     return { out: { ok: true, v2 }, meta };
   }
@@ -2035,7 +1938,7 @@ export class SessionCore implements SessionApi {
         }
         // The item's base record holds its media; its variant parts are not read.
         const index =
-          this.#book.current(position)?.itemIndex ??
+          this.#voice.book.current(position)?.itemIndex ??
           readDraw(this.#kv, s)?.itemIndex[position - section.first];
         const media =
           index === undefined
@@ -2295,7 +2198,7 @@ export class SessionCore implements SessionApi {
     let gap = false;
     let worked = false;
     const late = finished(meta);
-    const intake = new Intake(this.#book, meta.voice?.latest ?? null);
+    const intake = new Intake(this.#voice.book, meta.voice?.latest ?? null);
     const notes = new Notes(this.#kv);
     /** The candidate's position holds a voice question. */
     const spoken = (position: number): boolean =>
@@ -2462,7 +2365,7 @@ export class SessionCore implements SessionApi {
     for (const [position, state] of answers) {
       if (state !== undefined) this.#kv.put(K.answer(position), state);
     }
-    for (const a of intake.attempts) this.#putVoice(meta, a);
+    for (const a of intake.attempts) this.#voice.put(meta, a);
     notes.store();
     let current = meta;
     if (hw !== stream.hw) {
@@ -2505,7 +2408,7 @@ export class SessionCore implements SessionApi {
       };
       if (intake.attempts.length > 0) {
         const voice = { latest: intake.latest, work: next.voice?.work ?? null };
-        next = this.#voiceDue({ ...next, voice }, now);
+        next = this.#voice.due({ ...next, voice }, now);
       }
       if (accepted.length > 0) {
         next = {
@@ -2632,7 +2535,7 @@ export class SessionCore implements SessionApi {
       if (limited !== null) return limited;
       this.#kv.delete(K.bufkey);
       this.#save({
-        ...this.#dropAttempts(meta, now),
+        ...this.#voice.drop(meta, now),
         state: 'withdrawn',
         withdrawnAt: now,
         finalNonceHash: meta.nonceHash,
@@ -2675,7 +2578,7 @@ export class SessionCore implements SessionApi {
       if (meta.state === 'in_progress') return refuse('conflict');
       if (withdrawn(meta)) return { ok: true, mirrorFollows: meta.mirror.state !== 'failed' };
       if (meta.withdrawnAfterEndAt === undefined) {
-        meta = { ...this.#dropAttempts(meta, now), withdrawnAfterEndAt: now };
+        meta = { ...this.#voice.drop(meta, now), withdrawnAfterEndAt: now };
         const tail = suspended(meta) && (!meta.tailClosed || meta.tailClosing === true);
         if (tail || meta.settle !== undefined) {
           // The chain is still open: whatever window there was ends here.
@@ -2765,7 +2668,7 @@ export class SessionCore implements SessionApi {
       }
       this.#noteSections(now);
     });
-    await this.#assembleVoice();
+    await this.#voice.assemble();
     await this.#deliverFinal(false);
     await this.#deliverProgress();
     await this.#schedule();
@@ -2819,14 +2722,9 @@ export class SessionCore implements SessionApi {
       if (served[String(position)] !== undefined) this.#kv.put(K.final(position), answer);
     }
     // M3b B-20: the state and the receipt are final now. A recording that is not all here gets its 15 minutes first.
-    const latest = meta.voice?.latest;
-    for (const a of this.#book.all()) {
-      const ran = latest != null && a.position === latest.position && a.attempt === latest.attempt;
-      if (unsettled(a)) this.#putVoice(meta, atEnd(a, ran, now));
-    }
-    if (!this.#book.all().some(unsettled)) return this.#settled(this.#voiceDue(next, now), now);
-    const until = uploadDeadline({ state: 'ended', endAt: now });
-    return this.#save(this.#voiceDue({ ...next, settle: { until, closed: false } }, now));
+    const settle = this.#voice.end(meta, now);
+    if (settle === null) return this.#settled(this.#voice.due(next, now), now);
+    return this.#save(this.#voice.due({ ...next, settle }, now));
   }
 
   /**
@@ -2837,12 +2735,7 @@ export class SessionCore implements SessionApi {
     const { settle, ...rest } = meta;
     let { chain } = meta;
     if (settle !== undefined) {
-      const started = this.#book.all().filter((a) => a.startedAt !== null && a.state !== 'skipped');
-      const complete = started.filter((a) => a.state === 'complete').length;
-      chain = linkTransition(this.#kv, chain, 'settle', now, {
-        complete,
-        incomplete: started.length - complete,
-      });
+      chain = linkTransition(this.#kv, chain, 'settle', now, this.#voice.tally());
     }
     this.#kv.delete(K.bufkey);
     return this.#save({
@@ -2862,48 +2755,18 @@ export class SessionCore implements SessionApi {
   /** The end of the settle window: nothing more is taken, and what came is put together by the alarm (M3b B-20). */
   #closeSettle(meta: Meta, now: number): Meta {
     this.#kv.delete(K.bufkey);
-    this.#closeAttempts(meta);
-    const next = this.#voiceDue({ ...meta, settle: { until: now, closed: true } }, now);
-    return this.#book.all().some(unsettled) ? this.#save(next) : this.#settled(next, now);
-  }
-
-  // ---- voice answers (M3b B-17 to B-20) --------------------------------------------------------------------------------
-
-  /** Stores an attempt; the parts of one that is settled are nobody's any more. */
-  #putVoice(meta: Meta, a: VoiceAttempt): void {
-    this.#book.put(a);
-    if (!unsettled(a)) this.#book.discard(trashName(a), partKeys(meta, a));
-  }
-
-  #closeAttempts(meta: Meta): void {
-    for (const a of this.#book.all()) if (unsettled(a)) this.#putVoice(meta, closed(a));
-  }
-
-  /** §3.6: after a withdrawal nothing is put together any more, not even a recording that is all here. */
-  #dropAttempts(meta: Meta, now: number): Meta {
-    for (const a of this.#book.all()) if (unsettled(a)) this.#putVoice(meta, givenUp(a));
-    return this.#voiceDue(meta, now);
-  }
-
-  /** Wakes the alarm when there is something to put together or to delete, or a window that waits for nothing more. */
-  #voiceDue(meta: Meta, now: number): Meta {
-    const attempts = this.#book.all();
-    const over = meta.settle !== undefined || meta.tailClosing === true;
-    const due = attempts.some(assemblyDue) || (over && !attempts.some(unsettled));
-    if (!due && this.#book.trash().length === 0) return meta;
-    const work = { nextAt: now, failures: meta.voice?.work?.failures ?? 0 };
-    return { ...meta, voice: { latest: meta.voice?.latest ?? null, work } };
+    this.#voice.close(meta);
+    const next = this.#voice.due({ ...meta, settle: { until: now, closed: true } }, now);
+    return this.#voice.outstanding() ? this.#save(next) : this.#settled(next, now);
   }
 
   /**
-   * One chunk of a recording (B-19, §7.3). The object hashes the body itself and reserves the index for that hash before R2 is
-   * asked, so of two bodies for one index one wins; the receipt is written once R2 has it. The bytes never touch this storage.
+   * One chunk of a recording (M3b B-19, §7.3). The object hashes the body itself; the index is reserved for that hash before
+   * R2 is asked, and the receipt written once R2 has it. The bytes never touch this storage.
    */
   async voiceChunk(auth: SessionAuth, input: VoiceChunk): Promise<VoiceChunkResult> {
     const presented = await sha256Hex(auth.nonce);
     const sha256 = await sha256HexBytes(input.body);
-    const { position, mime } = input;
-    const chunk = { index: input.chunk, sha256, bytes: input.body.byteLength, mime };
     const done = { ok: true as const, chunk: input.chunk };
     const first = this.#tx((): VoiceChunkResult | { put: string } => {
       const now = this.#now();
@@ -2915,24 +2778,9 @@ export class SessionCore implements SessionApi {
       if (over !== null) return this.#done(refuse(over), now);
       const limited = this.#limit('voice', now);
       if (limited !== null) return this.#done(limited, now);
-      if (chunk.bytes === 0 || sha256 !== input.sha256)
-        return this.#done(refuse('bad_request'), now);
-      const a = this.#book.get(position, input.attempt);
-      // Not a question served by voice, or not the attempt it is at (W0-17).
-      if (a === undefined || this.#book.current(position)?.attempt !== a.attempt) {
-        return this.#done(refuse('conflict'), now);
-      }
-      const answer = admit(a, chunk);
-      if (answer === 'again') return this.#done(done, now);
-      if (answer !== 'put') return this.#done(refuse(answer), now);
-      if (chunk.index === 0 && !hasSignature(mime, input.body)) {
-        // B-17 b: not a recording of the type it says. Nothing of it is kept.
-        this.#putVoice(meta, givenUp(failed(a, 'corrupt', meta.state === 'in_progress')));
-        this.#save(this.#voiceDue(this.#meta() ?? meta, now));
-        return this.#done(refuse('bad_media'), now);
-      }
-      this.#book.put(reserve(a, chunk));
-      return this.#done({ put: partKey(meta, a, chunk.index, sha256) }, now);
+      const out = this.#voice.receive(meta, input, sha256, now);
+      if (out === 'again') return this.#done(done, now);
+      return this.#done(typeof out === 'string' ? refuse(out) : out, now);
     });
     let result: VoiceChunkResult;
     if ('put' in first) {
@@ -2941,23 +2789,9 @@ export class SessionCore implements SessionApi {
         await this.#voiceBucket.put(key, input.body, 'application/octet-stream');
         result = this.#tx((): VoiceChunkResult => {
           const meta = this.#meta();
-          const now = this.#now();
           if (meta === undefined) return refuse('token_invalid');
-          const kept = chunkStored(
-            this.#book.get(position, input.attempt),
-            chunk,
-            now,
-            finished(meta),
-          );
-          if (kept === null) {
-            // The attempt was closed while R2 was asked: nobody reads this part.
-            this.#book.discard(`${position}:late`, [key]);
-            this.#save(this.#voiceDue(meta, now));
-            return refuse(this.#uploadRefused(meta) ?? 'upload_closed');
-          }
-          this.#book.put(kept);
-          if (assemblyDue(kept)) this.#save(this.#voiceDue(meta, now));
-          return done;
+          const kept = this.#voice.received(meta, input, sha256, key, this.#now());
+          return kept ? done : refuse(this.#uploadRefused(meta) ?? 'upload_closed');
         });
       } catch {
         // The reservation stays: the same bytes may come again, others may not.
@@ -2976,100 +2810,6 @@ export class SessionCore implements SessionApi {
     if (withdrawn(meta) || meta.withdrawnAfterEndAt !== undefined) return 'withdrawn';
     if (suspended(meta)) return meta.tailClosed ? 'suspended' : null;
     return finished(meta) && !settling(meta) ? 'upload_closed' : null;
-  }
-
-  /**
-   * The alarm's part of a voice answer (B-19, B-20): puts together every recording that is all here, and what came of a closed
-   * one; deletes parts nobody needs; then ends a window that waited for it. R2 may be down: it is asked again with the mirrors'
-   * backoff, and given up 6 hours after the window (the parts themselves last 3 days there). An object that dies in here
-   * comes back after the lease and does the same again.
-   */
-  async #assembleVoice(): Promise<void> {
-    const taken = this.#tx(() => {
-      const meta = this.#meta();
-      const now = this.#now();
-      const work = meta?.voice?.work;
-      if (meta?.voice === undefined || work == null || work.nextAt > now) return null;
-      const leased = { ...work, nextAt: now + MIRROR_LEASE_MS };
-      this.#save({ ...meta, voice: { ...meta.voice, work: leased } });
-      return { meta, due: this.#book.all().filter(assemblyDue), failures: work.failures };
-    });
-    if (taken === null) return;
-    await this.#schedule();
-    let clean = true;
-    for (const a of taken.due) {
-      try {
-        const out = await assemble(this.#voiceBucket, taken.meta, a);
-        this.#tx(() => this.#keepAssembly(a, out));
-      } catch {
-        clean = false;
-      }
-    }
-    for (const { name, keys } of this.#book.trash()) {
-      try {
-        await this.#voiceBucket.delete(keys);
-        this.#tx(() => this.#book.deleted(name, keys));
-      } catch {
-        clean = false;
-      }
-    }
-    const gaveUp = this.#tx((): number => {
-      const meta = this.#meta();
-      if (meta?.voice === undefined) return 0;
-      const now = this.#now();
-      const windowEnd = meta.settle?.until ?? (meta.tailClosing ? meta.conn.tailWindowEnd : null);
-      const lost =
-        clean || windowEnd == null || now < windowEnd + VOICE_GIVE_UP_MS
-          ? []
-          : this.#book.all().filter((a) => unsettled(a) && a.closing);
-      for (const a of lost) this.#putVoice(meta, givenUp(a));
-      const failures = clean ? 0 : taken.failures + 1;
-      const left = this.#book.all().some(assemblyDue) || this.#book.trash().length > 0;
-      const nextAt = clean ? now : now + mirrorBackoffMs(failures);
-      const next = this.#save({
-        ...meta,
-        voice: { ...meta.voice, work: left ? { nextAt, failures } : null },
-      });
-      if (!this.#book.all().some(unsettled)) {
-        if (finished(next) && next.settle !== undefined) this.#settled(next, now);
-        if (suspended(next) && next.tailClosing === true) this.#finishTail(next, now);
-      }
-      return lost.length;
-    });
-    if (gaveUp > 0) {
-      this.#log.error('session.voice_lost', { sessionId: taken.meta.sessionId, failures: gaveUp });
-    }
-  }
-
-  /** What became of one recording, unless it was settled another way while R2 worked (a withdrawal). */
-  #keepAssembly(from: VoiceAttempt, out: Assembly): void {
-    const meta = this.#meta();
-    const a = this.#book.get(from.position, from.attempt);
-    if (meta === undefined || a === undefined) return;
-    const now = this.#now();
-    if (!assemblyDue(a)) {
-      const key = objectKey(meta, a);
-      if (out.kind === 'stored' && a.recording === null && key !== null) {
-        this.#book.discard(trashName(a), [key]);
-      }
-      return;
-    }
-    if (out.kind !== 'stored') {
-      const running = meta.state === 'in_progress';
-      this.#putVoice(meta, givenUp(out.kind === 'corrupt' ? failed(a, 'corrupt', running) : a));
-      return;
-    }
-    this.#putVoice(meta, assembled(a, out.recording, out.whole));
-    if (!out.whole) return;
-    const chain = linkTransition(this.#kv, meta.chain, 'voice_complete', now, {
-      sectionId: a.sectionId,
-      position: a.position,
-      attempt: a.attempt,
-      chunks: a.manifest?.chunkSha256.length ?? 0,
-      bytes: out.recording.bytes,
-    });
-    const next = { ...meta, chain };
-    this.#save(suspended(next) && !next.tailClosed ? this.#tailMirror(next, now) : next);
   }
 
   /**
@@ -3111,7 +2851,7 @@ export class SessionCore implements SessionApi {
       pkg: meta.pkgV === undefined ? this.#pkg() : null,
       served: this.#served(),
       nonceOf: (position) => this.#kv.get<string>(K.nonce(position)),
-      attempts: this.#book.all(),
+      attempts: this.#voice.book.all(),
       notes: notesMirror(this.#kv),
     });
   }

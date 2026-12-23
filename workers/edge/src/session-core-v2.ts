@@ -370,6 +370,10 @@ export const slotContent = (item: PackageV2Item, drawn: DrawnItem): SlotContent 
   return { item, drawn, prompt: variant?.prompt ?? item.prompt, options };
 };
 
+/** An item's images as the page gets them: by hash, never by path. */
+export const mediaOf = (item: PackageV2Item) =>
+  item.media === undefined ? {} : { media: item.media.map((m) => ({ hash: m.hash, alt: m.alt })) };
+
 /** One drawn slot of the session. */
 export interface Slot {
   meta: V2SectionMeta;

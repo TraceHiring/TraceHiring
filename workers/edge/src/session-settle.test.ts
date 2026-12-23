@@ -8,8 +8,9 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { sha256HexBytes } from './encoding.js';
 import { objectText } from './edge.test-helpers.js';
-import { evidenceKeys, GRACE_MS, VOICE_GIVE_UP_MS } from './session-core.js';
+import { evidenceKeys, GRACE_MS } from './session-core.js';
 import { uploadDeadline } from './session-voice.js';
+import { VOICE_GIVE_UP_MS } from './session-voice-desk.js';
 import {
   alarms,
   manifest,
@@ -237,6 +238,69 @@ describe('what is taken after the end (SEC-1, SEC-2, SEC2-1)', () => {
     expect(page.h.queue.sent).toEqual([]);
     await alarms(page.h);
     expect(voiceRows(page.h.queue.sent[0])).toMatchObject([{ complete: true, chunksAfterEnd: 0 }]);
+  });
+});
+
+describe('a chunk that R2 is still taking (interleavings)', () => {
+  /** Runs `step` while the put of chunk 1 is on its way. */
+  const during = async (page: VoicePage, chunks: Uint8Array[], step: () => Promise<unknown>) => {
+    const { bucket } = page.h.evidence;
+    const put = bucket.put.bind(bucket);
+    let done = false;
+    bucket.put = async (key, body, options) => {
+      if (!done && key.includes('/1-')) {
+        done = true;
+        await step();
+      }
+      return put(key, body, options);
+    };
+    return page.chunk(Q1, 1, chunks[1] ?? none);
+  };
+
+  it('when the test is submitted: it counts, and its receipt is not lost', async () => {
+    const page = await voicePage();
+    const chunks = take();
+    await page.start(Q1);
+    await page.chunk(Q1, 0, chunks[0] ?? none);
+    await page.finish(Q1, chunks);
+    expect(await during(page, chunks, () => page.submit())).toMatchObject({ ok: true });
+    await alarms(page.h);
+    expect(page.h.queue.sent).toHaveLength(1);
+    expect(voiceRows(page.h.queue.sent[0])).toMatchObject([{ complete: true, chunksAfterEnd: 1 }]);
+  });
+
+  it('when the window ends: it is refused and does not stay, and the final is sent once', async () => {
+    const { page, chunks } = await submitted();
+    const out = await during(page, chunks, () => alarms(page.h, 1));
+    expect(out).toEqual({ ok: false, error: 'upload_closed' });
+    await alarms(page.h);
+    expect(partsLeft(page.h)).toEqual([]);
+    expect(page.h.queue.sent).toHaveLength(1);
+    expect(page.h.evidence.objects.get(recordingKey(1, 1))?.body).toEqual(chunks[0]);
+  });
+
+  it('when a retake is served in its place: it is refused, and the first chunk is what is kept', async () => {
+    const page = await voicePage();
+    const chunks = take();
+    await page.start(Q1);
+    await page.wait(20 * S);
+    await page.chunk(Q1, 0, chunks[0] ?? none);
+    const out = await during(page, chunks, () => page.serve(Q1));
+    expect(out).toEqual({ ok: false, error: 'upload_closed' });
+    await alarms(page.h);
+    expect(stored(page.h, Q1)).toMatchObject({ state: 'incomplete', failure: 'no_audio' });
+    expect(page.h.evidence.objects.get(recordingKey(1, 1))?.body).toEqual(chunks[0]);
+    expect(partsLeft(page.h)).toEqual([]);
+  });
+
+  it('two alarms at once put one recording together and send one final', async () => {
+    const { page, chunks } = await submitted();
+    await page.chunk(Q1, 1, chunks[1] ?? none);
+    await page.chunk(Q1, 2, chunks[2] ?? none);
+    await Promise.all([page.h.core.alarm(), page.h.core.alarm()]);
+    await alarms(page.h);
+    expect(page.h.queue.sent).toHaveLength(1);
+    expect(chainOf(page).filter((e) => e.kind === 'voice_complete')).toHaveLength(1);
   });
 });
 
