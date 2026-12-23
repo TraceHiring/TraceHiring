@@ -261,10 +261,17 @@ Server `m3b_api` (Postgres 17.11.0.004, the image of the local stack), through `
 | Whole set, first try | 5 files failed: 1 as in the baseline, 4 showed mistakes of the draft or of section 10, now corrected |
 | Whole set with the corrected migrations, the four new files and the changes of section 10 | **89 files, 6,614 assertions pass, 1 fails: the one of the baseline** |
 
-- **The one failure is not ours:** MT-14 in `catalog_meta`. On this server the login `postgres` is a member of the worker roles; roles outlive a reset. It failed before anything was changed. **Condition (supervisor): the bridge counts as proven only when MT-14 is green too, on a clean database and in Linux CI.**
+- **The one failure of the first runs is not ours:** MT-14 in `catalog_meta`. On this server the login `postgres` is a member of the worker roles; roles outlive a reset. It failed before anything was changed. **Condition (supervisor): the bridge counts as proven only when MT-14 is green too, on a clean database and in Linux CI.**
 - **Found by the run:** (1) `revoke … truncate … from postgres` on `session_facts` made `truncate consents cascade` end in a permission error (`rls_d1_consents:702, 706`): the owner keeps TRUNCATE and the trigger refuses it. (2) The right to read `attempt` and `retake_of` broke a rule 1 assertion of M3b: out of the bridge. (3) The assertions named above for `rls_m3a_sessions`, `rls_m3b_items_voice` and `rls_m3b_sessions`.
 - **Proved:** `insert … on conflict do nothing` without a target works for a role without SELECT under RLS; with a named target or `returning` it is refused.
 - `tests/seed_hash.txt` was taken at the unchanged base, twice with the same result, before the migrations were applied.
+- **Third run, same day, on `c24ed2f5`, after `scratch.mjs base api` made the server new. This is the one that counts:**
+  | Run | Result |
+  | --- | --- |
+  | Baseline of `c24ed2f5` | 85 files, **6,387 assertions pass, 0 fail; MT-14 is green** |
+  | Both migrations, the four new files, the by-name changes of section 10 | 89 files, **6,616 assertions pass, 0 fail; MT-14 is green** |
+
+  `supabase/**` is the same in both pins, so are the migrations made by `assemble.py`. After two full runs `postgres` still has only the admin option on the worker roles, so no test of ours leaves a right behind; the old fault of that server came from something else. Of the supervisor's condition, the clean database is met; **Linux CI is left.** `base` prints `schema "private" does not exist` twice: two triggers of the copied `auth` schema, which the migrations then create.
 - **Short second run, same day** (documents of `9ba61cf4` with the one change below; the migrations are byte for byte those of the first run): `rls_m4_bridge` 61 of 61, `rls_m4_bridge_sweep` 73 of 73. Changed since the first run: "a typing item is never inline" uses a real typing section and names its constraint (before, it could pass for another reason), and a new line says that nobody writes `scoring_version`. **Proof that it fails for the right reason:** with `item_versions_typing_bank` dropped in the scratch database the inline item is stored (`OK 1`), and this test alone fails, 60 of 61. The full set was not run a second time. The server is back at the pin.
 - **Not run:** `db-test/**`, the concurrency races, `pnpm db:types`, the Workers and api tests.
 - `rls-min-count` and `plan(n)`: the drafts count by `no_plan()`; the lead writes the numbers in (facts 58, bridge 61, bridge_sweep 73, bodies_live 5).
