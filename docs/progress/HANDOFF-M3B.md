@@ -1,27 +1,25 @@
-# HANDOFF: M3b, test phase (BUILD 6), before the review (2026-12-24)
+# HANDOFF: M3b is ready for REVIEW (2026-12-24)
 
 Kept current on `m3b/integration` by the M3b lead. The repo wins over this file. Everything named here is on the remote `trace`
 (github.com/TraceHiring/TraceHiring). Coordination: the chat "Trace M8 closed beta supervisor" (session `local_907943da-345d-4623-878b-bf6e5b6e23c5`):
 report there with commit, counts and CI run id; if it does not exist any more, the founder decides.
 
 ## Where we are
-- Milestone **M3b**, phase **BUILD**, test phase. Waves 0 to 3 are closed. The browser tests of BUILD 5 are written and merged; most are green on Linux.
-- What is proved, what is open, the defects found and the register rows: `docs/milestones/M3b-summary.md` (sections 3, 4 and 6). It is the main document.
-- **First fully green run with all browser tests: 51414578513 on `3777b033`** (60 passed, all five jobs green), upload numbers included. After it only documents changed on this
-  branch; the fix rounds `m3b/parts` and `m3b/status-fix` (findings: `m3b-build6-review-findings.md`) come next and need a new run.
+- Milestone **M3b: ready for REVIEW** since 2026-12-24, on `765288dc`; only documents changed after it. BUILD is done.
+- Proof, what is open, the defects found and the register rows: `docs/milestones/M3b-summary.md`. It is the main document. Findings of the test phase: `m3b-build6-review-findings.md`.
+- Full serial verify exit 0 (15,731 unit tests, 6,628 pgTAP assertions); Linux CI 51433080703 green in all five jobs, 60 browser tests passed.
 - Staging runs M3a. Draft pull request TraceHiring/TraceHiring#21 makes CI run on every push of this branch and is never merged. Nobody dispatches a workflow by hand.
 
 ## Next steps, in this order
-1. **`m3b/parts`** (`3005851d` or later): everything that a test needs is loaded before Start, and a failed load takes only its own part away. Two fresh reviewers read it
-   together with the product fixes since `926f2d71`. Fix their findings, merge, then merge `m3b/e2e-parts` (its browser test, red without the first).
-2. **`m3b/coverage`** (gate G12) is merged and reviewed. Its writer goes on with the trigger bindings, then the grants; what is open stands in `docs/progress/m3b-coverage.md`.
-3. The upload numbers are in (summary section 4).
-4. Full serial `pnpm verify`, Linux CI green with `e2e-local` on the exact tip, proof into the summary, then report "M3b ready for REVIEW" to the supervisor. While the review
-   runs nobody changes product code here.
-5. **FIX round** after the review, by the next lead. Also in it: W3-LOW-1 (an id for each recording, see `m3b-wave3-review-findings.md`); three hardening commits asked for by the
-   supervisor: A-AUD-22 (three gitleaks rules), A-D1-14 with M1-38 (search the browser artifact for secret values before the upload), M2-48 (drop `private.backfill_session_grant_exp()`; in the same migration the two
-   leftovers that the coverage run found: the policy `consents_insert_api`, whose role has no INSERT any more, and `private.mirror_session`, which only its owner may run).
-6. **Phone test** by the founder: `docs/progress/m3b-phone-test.md`. Not tried with a phone yet.
+1. **REVIEW** by a fresh chat (`trace-milestone-review`, against the merge-base with `main`). While it runs nobody changes product code here. For it: the section below, the Wave 0
+   commits that no reviewer saw (register row C-63), and `docs/progress/m3b-coverage.md` for what is not measured.
+2. **Coverage list, the rest**, on `m3b/coverage` (tests and note only, so it may go on beside the review): 52 events and conditions of triggers, 665 grants and 8 rights without a
+   case, then `pnpm coverage` on the merged code. The state files of the sweeps are on the founder's PC only; without them the sweeps start again, by the method in the note.
+3. **FIX round**, by the next lead: every Blocking, High and M3b Medium of the review, one commit each, test first. Also: LAST-1 to LAST-4, CONF-1 and CONF-2
+   (`m3b-build6-review-findings.md`); W3-LOW-1 (`m3b-wave3-review-findings.md`); the bar with the time that should stay in view; three hardening commits asked for by the supervisor:
+   A-AUD-22 (three gitleaks rules), A-D1-14 with M1-38 (search the browser artifact for secret values before the upload), M2-48 (drop `private.backfill_session_grant_exp()`;
+   in the same migration the policy `consents_insert_api` and `private.mirror_session`, two leftovers).
+4. **Phone test** by the founder: `docs/progress/m3b-phone-test.md`. Not tried with a phone yet.
 
 ## Which tests have been shown to fail when the rule is broken
 - **In unit tests:** every product fix of the table in summary section 6 was seen red first.

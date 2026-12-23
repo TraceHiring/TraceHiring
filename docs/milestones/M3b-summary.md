@@ -10,9 +10,10 @@ Begun 2026-12-23 by the lead of BUILD 6 on `m3b/integration`. The REVIEW session
 | Spec | `specs/m3b-candidate-experience.md` revision 3. The founder's answers (§1.9) and the rulings of §1.10, W1, W2 (`docs/progress/m3b-wave1-preflight.md`, `m3b-wave2-preflight.md`) and Wave 3 (`docs/progress/HANDOFF-M3B.md`) win over older text |
 | Dates | SPEC 2026-12-12; BUILD Waves 0 to 3 2026-12-22 to 2026-12-23; BUILD 5 (browser tests) from 2026-12-23 |
 | Pull request | TraceHiring/TraceHiring#21 (draft, CI only, never merged) |
+| Reviews of the test phase | `docs/progress/m3b-build6-review-findings.md`: the product fixes and `m3b/parts` by two fresh reviewers, confirmed; the coverage list by one. All PASS, no open Blocking, High or Medium finding |
 | Stream reviews | `docs/progress/m3b-wave0-review-findings.md` to `m3b-wave3-review-findings.md`. No open Blocking, High or Medium finding when Wave 3 closed (`80f5eda1`) |
 | Proof when Wave 3 closed | `80f5eda1`: full serial `pnpm verify` exit 0 (15,289 unit tests, 6,389 pgTAP assertions, build; first load 113.9 of 150 kB); Linux CI 51384468364 green, `e2e-local` 43 passed, 2 skipped by design |
-| Final proof before REVIEW | **open** |
+| **Final proof before REVIEW** | On `765288dc` (only documents changed after it): full serial `pnpm verify` exit 0, 2026-12-24 (15,731 unit tests, 2 skipped; 87 pgTAP files with 6,628 assertions; the jobs' tests on the real database; build; first load 116.8 of 150 kB). Linux CI 51433080703, all five jobs green: `e2e-local` 60 passed, 2 skipped by design (the bulk test with its own job, the browser smoke test) |
 | Migrations | 9: `supabase/migrations/20261222100000` to `20261222150000`, `20261223100000` to `20261223120000` (`_m3b_*`) |
 | Staging | Not deployed. Staging runs M3a (`b87dc941`). Order and cautions: section 8 |
 
@@ -61,7 +62,7 @@ Day-one checks (spec §10): DC-M3b-1, 2, 4 to 7 pass. **DC-M3b-3 and DC-M3b-8 ne
 | Upload after "Stop and save", recorded offline | 120 s | **15.9 s** |
 | Upload after "Submit", recorded offline | 120 s | **15.8 s** |
 | The line itself: 1 MiB at 64,000 bytes a second, to the local edge (DC-M3b-1) | 16.4 s ± 20 % | 16.4 s |
-| First load of the candidate app (gzip) | 150 kB | 113.9 kB (`80f5eda1`) |
+| First load of the candidate app (gzip) | 150 kB | 116.8 kB (`765288dc`) |
 | Font for Hindi, two weights | 120 kB | 103 kB (DC-M3b-5) |
 
 A 90 second answer has 369 kB in 18 pieces; 5.8 s is the shortest time possible for it on that line. The rest of B and C is the wait until the page tries again after the outage. Run 51414578513, `test-results/m3b-voice-upload.json` in its artifact.
