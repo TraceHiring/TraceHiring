@@ -130,7 +130,7 @@ interface Lookup {
  * read-only peek of its SessionDO; a live session makes the edge ask api again with `sessionLive: true` and use that
  * answer as is. A failed peek is `unavailable` (fail closed). The second answer must name the same invitation.
  */
-const lookUp = async (
+const resolveAndPeek = async (
   c: EdgeContext,
   deps: RouteDeps,
   token: string,
@@ -153,6 +153,20 @@ const lookUp = async (
     return fail('unavailable');
   }
   return { found: again, sessionLive: true };
+};
+
+/**
+ * Every link route resolves through this. A revoked or blocked invitation has no use left for the declared flags, so they
+ * go (D1-SEC-6). Not those of an expired one: a longer drive moves its end, and a candidate who said "no camera" must not
+ * be asked for one then.
+ */
+const lookUp: typeof resolveAndPeek = async (c, deps, token, onFirstInvalid) => {
+  const lookup = await resolveAndPeek(c, deps, token, onFirstInvalid);
+  const { state, invitationId } = lookup.found;
+  if (state === 'revoked' || state === 'blocked_age') {
+    await otpCall(() => otpFor(c, invitationId).clearFlags());
+  }
+  return lookup;
 };
 
 /** The schedule api answered, copied field by field (R5-23): only the contract's fields ever leave the edge. */
