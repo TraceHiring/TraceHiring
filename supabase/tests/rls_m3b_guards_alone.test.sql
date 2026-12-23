@@ -7,7 +7,7 @@ begin;
 grant usage on schema extensions to authenticated;
 grant trace_candidate, trace_api, trace_worker, trace_quality_worker, trace_integrity_worker, trace_authoring_worker,
   trace_admin_worker, trace_messaging_worker to postgres with inherit false, set true;
-select plan(181);
+select plan(187);
 set local client_min_messages = warning;
 
 -- Org A with two workspaces, org B, and the library org of migration M1-a (@L). The recruiter is fenced to workspace A1.
@@ -194,8 +194,10 @@ select pg_temp.put('public.quality_cards', '(id, org_id, session_id, meets_cutof
 select pg_temp.put('public.invite_uploads', '(id, org_id, workspace_id, drive_id, status) values (#871, @A, @1, #302, ''completed''), (#872, @A, @1, #302, ''open''),
   (#873, @A, @1, #301, ''open''), (#874, @A, @1, #304, ''open''), (#875, @A, @1, #305, ''open'')');
 select pg_temp.put('public.integrity_presets', '(org_id, catalog_version, preset_key) values (@L, ''zz'', ''one'')');
+select pg_temp.put('public.invite_upload_errors', '(org_id, upload_id, row_no) values (@A, #871, 1)');
+select pg_temp.put('public.nudges', '(org_id, session_id) values (@A, #221)');
 select pg_temp.put('public.member_invites', '(id, org_id, roles, status, invited_by) values (#881, @A, ''{recruiter}'', ''pending'', ''00000000-0000-4000-8000-000000000001''), (#882, @A, ''{recruiter}'', ''failed'', null)');
-select pg_temp.put('public.outbound_messages', '(id, org_id, provider_message_id, status, attempts) values (#891, @A, ''m-1'', ''sent'', 3)');
+select pg_temp.put('public.outbound_messages', '(id, org_id, workspace_id, provider_message_id, status, attempts) values (#891, @A, @1, ''m-1'', ''sent'', 3)');
 create unique index on public.outbound_messages (org_id, idempotency_key);
 select pg_temp.put('public.staff_access_grants', '(id, org_id, ticket_ref) values (#894, @A, ''TKT-1'')');
 select pg_temp.put('public.teams', '(id, org_id, name) values (#895, @A, ''Team'')');
@@ -209,14 +211,14 @@ select pg_temp.put('public.org_policy_versions', '(org_id, version) values (@A, 
 -- ===== Kept as they were written =====
 -- The owner itself holds no right to change these; it gets them back here, for this transaction.
 grant update, delete, truncate on public.accommodations, public.org_policy_versions, public.item_exposure_events, public.reschedule_events,
-  public.message_events, public.integrity_presets to postgres;
+  public.message_events, public.integrity_presets, public.nudges to postgres;
 select is(pg_temp.g('op', format('update %s set org_id = org_id', t)) || ' ' || pg_temp.g('op', 'delete from ' || t) || ' ' || pg_temp.g('op', 'truncate ' || t),
   'P0001 TRACE_APPEND_ONLY P0001 TRACE_APPEND_ONLY P0001 TRACE_APPEND_ONLY', 'G: ' || t || ' is append-only, also for its owner')
 from unnest(array['public.accommodations', 'public.org_policy_versions', 'public.item_exposure_events', 'public.reschedule_events', 'public.message_events']) as t;
 select is(pg_temp.g('op', 'truncate public.integrity_presets'), '42501 TRACE_GUARD: the settings catalog and presets are immutable', 'G: public.integrity_presets is never emptied, also by its owner');
 
 -- ===== The guards. A "want" without a code is TRACE_GUARD with 42501; "nf:" is TRACE_GUARD with 23503. =====
-select is(pg_temp.g(who, sql), case when want ~ '^(\d{5}|OK) ' then want when want like 'nf:%' then '23503 TRACE_GUARD: ' || substr(want, 4)
+select is(pg_temp.g(who, sql), case when want ~ '^([0-9P]\d{4}|OK) ' then want when want like 'nf:%' then '23503 TRACE_GUARD: ' || substr(want, 4)
   else '42501 TRACE_GUARD: ' || want end, 'G: ' || what)
 from (values
 -- The candidate's data: invitations, consents, sessions, media, withdrawal, extra time.
@@ -254,6 +256,7 @@ from (values
 ('session_items: version 1 draws nothing', 'trace_worker', 'insert into public.session_items (org_id, session_id, item_version_id, served_at, draw_seed_sha256) values (@A, #221, #701, now(), @H)', 'a version 1 item has no variant, option order or draw seed'),
 ('session_items: a retake of an item of this session', 'trace_worker', 'insert into public.session_items (org_id, session_id, item_version_id, section_id, position, attempt, retake_of, served_at) values (@A, #222, #701, #711, 1, 2, #999, now())', 'nf:the retaken item was not found in this session'),
 ('diary_entries: the workspace is the session''s', 'trace_worker', 'insert into public.diary_entries (org_id, session_id, workspace_id) values (@A, #221, @2)', 'the workspace is copied from the session'),
+('nudges: never deleted', 'op', 'delete from public.nudges where session_id = #221', 'P0001 TRACE_APPEND_ONLY'),
 ('nudges: the same', 'trace_worker', 'insert into public.nudges (org_id, session_id, workspace_id) values (@A, #221, @2)', 'the workspace is copied from the session'),
 ('media_objects: insert-only', 'trace_worker', 'update public.media_objects set kind = kind where id = #801', 'media objects are insert-only'),
 -- No proof of that one line: without it the missing audit row of the link refuses in the same words.
@@ -316,6 +319,7 @@ from (values
 ('outbound_messages: attempts only grow', 'op', 'update public.outbound_messages set attempts = 1 where id = #891', 'attempts only grow'),
 ('invite_uploads: changed by org users', 'trace_api', 'insert into public.invite_uploads (org_id, drive_id) values (@A, #302)', 'uploads are changed by org users only'),
 ('invite_uploads: only the status', 'op', 'update public.invite_uploads set drive_id = #301 where id = #872', 'an upload changes only its status, to completed or cancelled'),
+('invite_upload_errors: never changed', 'op', 'update public.invite_upload_errors set row_no = 2 where upload_id = #871', 'invite upload errors are insert-once'),
 ('invite_upload_errors: of an open upload', 'op', 'insert into public.invite_upload_errors (org_id, upload_id) values (@A, #871)', 'the upload is not open'),
 -- Tests, items and keys.
 ('tests: the invitation number only grows', 'op', 'update public.tests set invitation_seq = 1 where id = #501', 'invitation_seq only grows'),
@@ -448,5 +452,38 @@ select is(pg_temp.audited('update public.drives set name = name where id = #301'
   || ' ' || pg_temp.audited('update public.member_invites set status = status where id = #881'), 'nothing nothing nothing', 'audit: a change of nothing');
 select is(pg_temp.audited('update public.workspaces set archived_at = now() where id = @2') || ', ' || pg_temp.audited('update public.workspaces set archived_at = null where id = @2'),
   'workspace.archive , workspace.update ["archived_at"]', 'audit: a workspace is archived, and comes back');
+
+-- ===== What follows a change: a slot moved to the end of its drive, and the label of a provider's event =====
+alter table public.invitations disable trigger user;
+update public.invitations as i set expires_at = d.deadline_at + interval '7 days', reminders_stale = false, plan_no = 0
+from public.drives as d where d.id = i.drive_id and i.id = 'f0000000-0000-4000-8000-000000000104';
+alter table public.invitations enable trigger user;
+select is(pg_temp.g('op', 'update public.slots as s set starts_at = d.deadline_at, start_window_minutes = 60 from public.drives as d where d.id = s.drive_id and s.id = #402'), 'OK 1', 'slots: moved to the end of the drive');
+select is((select i.expires_at - d.deadline_at from public.invitations as i join public.drives as d on d.id = i.drive_id where i.id = 'f0000000-0000-4000-8000-000000000104'),
+  interval '7 days 1 hour', 'slots: and the links of the drive live until seven days after its last start');
+insert into public.message_events (org_id, outbound_message_id) values ('a1000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-000000000891');
+select is((select e.workspace_id from public.message_events as e where e.outbound_message_id = 'f0000000-0000-4000-8000-000000000891'),
+  'b1000000-0000-4000-8000-000000000001', 'message_events: an event takes the workspace of its message');
+
+-- ===== Never emptied: each table with a truncate trigger, by its owner, with the right to do it and no foreign key in the way =====
+create function pg_temp.emptied(p_table text) returns text language plpgsql as $f$
+declare r record;
+begin
+  for r in select c.conrelid::regclass as t, c.conname from pg_catalog.pg_constraint as c where c.confrelid = p_table::regclass and c.contype = 'f' and c.conparentid = 0 loop
+    execute format('alter table %s drop constraint %I', r.t, r.conname);
+  end loop;
+  execute format('grant truncate on %s to postgres', p_table);
+  return pg_temp.g('op', 'truncate ' || p_table);
+end
+$f$;
+select is(string_agg(t || ': ' || v, ', ' order by t) filter (where v !~ '^(P0001 TRACE_APPEND_ONLY|42501 TRACE_GUARD: .*)$'), null, 'G: not one of these ' || count(*) || ' tables is emptied by a truncate')
+from (select t, pg_temp.emptied(t) as v from (
+  select 'public.' || x from unnest(array['accommodations', 'consents', 'diary_entries', 'extra_time_requests', 'integrity_cards', 'integrity_presets',
+    'integrity_setting_defs', 'integrity_timeline_entries', 'item_answer_keys', 'item_exposure_events', 'item_variant_keys', 'item_variants',
+    'message_events', 'nudges', 'org_policy_versions', 'quality_cards', 'reports', 'reschedule_events', 'section_pool_snapshot',
+    'session_disconnects', 'withdrawal_requests', 'audit_log', 'audit_log_default']) as x
+  union all select 'public.audit_log_' || to_char(m, 'YYYY_MM') from generate_series('2026-10-01'::timestamp, '2027-12-01', interval '1 month') as m
+  union all select unnest(array['integrity.band_rule_versions', 'integrity.flags', 'integrity.results', 'integrity.signals', 'quality.grader_runs', 'quality.scores'])
+) as l(t) offset 0) as x;
 select * from finish();
 rollback;
