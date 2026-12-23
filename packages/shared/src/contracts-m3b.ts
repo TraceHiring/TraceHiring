@@ -370,20 +370,23 @@ export const PortalStatusRes = z.strictObject({
   withdrawal: z
     .strictObject({ status: z.enum(['recorded', 'processing', 'done']), requestedAt: Time })
     .nullable(),
-  media: z.strictObject({
-    startPhoto: z.boolean(),
-    voiceAnswers: z
-      .array(
-        z.strictObject({
-          /** Which of the test's voice questions, from 1; both attempts of one question share it. */
-          number: Position,
-          attempt: Attempt,
-          durationMs: Tally,
-          complete: z.boolean(),
-        }),
-      )
-      .max(200),
-  }),
+  /** What is stored of this candidate; null while nobody can say it yet (the test runs, or api has not heard of its end). */
+  media: z
+    .strictObject({
+      startPhoto: z.boolean(),
+      voiceAnswers: z
+        .array(
+          z.strictObject({
+            /** Which of the test's voice questions, from 1; both attempts of one question share it. */
+            number: Position,
+            attempt: Attempt,
+            durationMs: Tally,
+            complete: z.boolean(),
+          }),
+        )
+        .max(200),
+    })
+    .nullable(),
 });
 export type PortalStatusRes = z.infer<typeof PortalStatusRes>;
 

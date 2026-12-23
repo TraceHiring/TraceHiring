@@ -210,12 +210,12 @@ describe('SessionDO (real class, SQLite-backed storage, local R2 and queue)', ()
 
   it('M3b W2-6: withdrawal answers over the stub and writes nothing', async () => {
     const stub = sessionStub();
-    expect(await stub.withdrawal()).toEqual({ at: null });
+    expect(await stub.withdrawal()).toEqual({ at: null, receipt: null });
     const keys = await runInDurableObject(stub, (_instance, state) => [...state.storage.kv.list()]);
     expect(keys).toEqual([]);
     const sha256 = await installRealPackage();
     await stub.start(startInput(sha256, { sessionId: crypto.randomUUID() }));
-    expect(await stub.withdrawal()).toEqual({ at: null });
+    expect(await stub.withdrawal()).toEqual({ at: null, receipt: null });
   });
 
   it('each session draws its own leaf key of 32 random bytes and keeps it in its storage (FX-5)', async () => {

@@ -9,7 +9,7 @@ import { istClock, istDate, istTime } from '../schedule/time';
 import { ui } from '../ui';
 import { statusCopy } from './copy';
 
-type VoiceAnswer = PortalStatusRes['media']['voiceAnswers'][number];
+type VoiceAnswer = NonNullable<PortalStatusRes['media']>['voiceAnswers'][number];
 
 function Fact({ name, children }: { name: string; children: ReactNode }) {
   return (
@@ -81,13 +81,17 @@ export function StatusFacts({ status }: { status: PortalStatusRes }) {
         <span lang={consentLanguage}>{common(`common.language.${consentLanguage}`)}</span>
       </Fact>
       <Fact name={t('status.fact.stored')}>
-        <ul className={ui.list}>
-          <li>{t(media.startPhoto ? 'status.photo.yes' : 'status.photo.no')}</li>
-          {media.voiceAnswers.length === 0 ? <li>{t('status.voice.no')}</li> : null}
-          {media.voiceAnswers.map((answer) => (
-            <li key={`${answer.number}-${answer.attempt}`}>{answerLine(answer)}</li>
-          ))}
-        </ul>
+        {media === null ? (
+          t('status.stored.later')
+        ) : (
+          <ul className={ui.list}>
+            <li>{t(media.startPhoto ? 'status.photo.yes' : 'status.photo.no')}</li>
+            {media.voiceAnswers.length === 0 ? <li>{t('status.voice.no')}</li> : null}
+            {media.voiceAnswers.map((answer) => (
+              <li key={`${answer.number}-${answer.attempt}`}>{answerLine(answer)}</li>
+            ))}
+          </ul>
+        )}
       </Fact>
     </dl>
   );
