@@ -45,16 +45,20 @@ test.beforeAll(async () => {
 });
 test.afterAll(() => run?.close());
 
-/** The network goes, the page pauses the test and hides the question, and a little later the network is back. */
+/** Over the limit for the edge too: it counts from the last thing it heard, which is before the network went. */
+const AWAY_MS = (POLICY.pauseAfterSeconds + 5) * 1_000;
+/** A session on hold sends the database at most one message a minute (M3a A-14), so the last recording may wait for the next. */
+const ROWS_WITHIN_MS = 120_000;
+
+/** The network goes, the page pauses the test and hides the question, and then the network is back. */
 const outage = async (ui: CandidateUi, line: string): Promise<void> => {
-  await setNetwork(ui.page, false);
+  const awayFrom = await setNetwork(ui.page, false);
   await expect(ui.page.getByText(line)).toBeVisible({
     timeout: (POLICY.pauseAfterSeconds + 15) * 1_000,
   });
   await expect(voiceItem(ui.page)).toHaveCount(0);
   await expectAllTracksOff(ui.page);
-  // The edge counts from what it last heard, a moment after the page's own count began.
-  await sleep(4_000);
+  await sleep(Math.max(0, awayFrom + AWAY_MS - Date.now()));
   await setNetwork(ui.page, true);
 };
 
@@ -118,7 +122,7 @@ test('an outage cuts a recording off: one new question, and on hold the rest sti
       (r) => r.state === 'suspended_awaiting_reschedule',
     );
     expect(row).toMatchObject({ credited_resumes: POLICY.resumesMax, relogin_count: 1 });
-    const rows = await waitVoiceRows(ids.sessionId, 3);
+    const rows = await waitVoiceRows(ids.sessionId, 3, ROWS_WITHIN_MS);
     expect(rows.map((r) => [r.position, r.attempt, r.retake_reason])).toEqual([
       [1, 1, null],
       [1, 2, 'interrupted'],
