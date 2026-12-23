@@ -3,6 +3,7 @@
 // the slice spec only. Fakes only: the config is re-evaluated under an in-memory environment; no browser starts.
 // M3a A-25: the long m3a-chaos-*.spec.ts files run only in their own project (E2E_M3A_CHAOS=1, which
 // scripts/e2e-local.mjs --pg-fault-proxy sets), so they never enter the 25-minute e2e-local run.
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -82,6 +83,25 @@ describe('e2e/playwright.config.ts', () => {
     expect(config.projects[1].use.trace).toBe('off');
     expect(config.projects[0].use.trace).toBe('off');
     expect(process.env['PLAYWRIGHT_NO_COPY_PROMPT']).toBeUndefined();
+  });
+
+  // M3b DC-M3b-2: the fake microphone plays a file with loud and quiet parts, so a recording has the size of speech.
+  it('local-m3a: a fake camera, and a fake microphone that plays a real WAV file', async () => {
+    process.env['E2E_LOCAL'] = '1';
+    const { args } = (await load()).projects[1].use.launchOptions;
+    expect(args).toEqual([
+      '--use-fake-ui-for-media-stream',
+      '--use-fake-device-for-media-stream',
+      expect.stringMatching(/^--use-file-for-fake-audio-capture=.+\.wav$/),
+    ]);
+    const wav = readFileSync(args[2].slice(args[2].indexOf('=') + 1));
+    expect(wav.toString('latin1', 0, 4) + wav.toString('latin1', 8, 12)).toBe('RIFFWAVE');
+    // 16-bit mono at 48 kHz, at least 20 s before it repeats.
+    expect([wav.readUInt16LE(22), wav.readUInt32LE(24), wav.readUInt16LE(34)]).toEqual([
+      1, 48_000, 16,
+    ]);
+    expect(wav.readUInt32LE(40)).toBe(wav.length - 44);
+    expect(wav.length).toBeGreaterThan(20 * 96_000);
   });
 
   // e2e-staging run 39762460219: a candidate request from the US runner to the Mumbai database takes 5-9 s, so the

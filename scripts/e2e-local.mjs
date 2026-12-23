@@ -240,12 +240,21 @@ export const USERS = Object.freeze(
       name: `E2E M3a ${spec} recruiter`,
     })),
     // M3b: the same, one per spec file.
-    {
-      key: 'M3B_AXE',
-      email: 'e2e-m3b-axe@example.test',
+    ...[
+      'axe',
+      'voice-upload',
+      'consent-gate',
+      'withdrawal',
+      'keyboard',
+      'practice',
+      'allowlist',
+      'status',
+    ].map((spec) => ({
+      key: `M3B_${spec.replace('-', '_').toUpperCase()}`,
+      email: `e2e-m3b-${spec}@example.test`,
       roles: 'recruiter',
-      name: 'E2E M3b axe recruiter',
-    },
+      name: `E2E M3b ${spec} recruiter`,
+    })),
   ].map((u) => Object.freeze(u)),
 );
 /**

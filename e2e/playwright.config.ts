@@ -9,6 +9,7 @@
 // Record mode (E2E_RECORD=1, §7.3): headed, `slowMo` 250, 1280x720, video on; the slice adds captions and pauses.
 // Nothing here reads a secret; the base URL comes from the environment with a local default.
 import { defineConfig, devices, type PlaywrightTestProject } from '@playwright/test';
+import { fakeSpeechFile } from './support/fake-speech.js';
 
 /** Recruiter app origin: `E2E_RECRUITER_URL`, else the local `vite preview` port pinned in apps/recruiter (F9). */
 const baseURL = process.env['E2E_RECRUITER_URL'] ?? 'http://localhost:5174';
@@ -30,6 +31,8 @@ const CHAOS_SPECS = /m3a-chaos-[^/\\]*\.spec\.ts$/;
 /** The other M3a specs and the M3b ones: each file has its own recruiter, test and candidates, so files can run side by side. */
 const M3A_SPECS = /(?:m3a-(?!chaos-)|m3b-)[^/\\]*\.spec\.ts$/;
 const VIEWPORT = { width: 1280, height: 720 };
+/** A synthetic camera feed and microphone, and no permission prompt (candidate start photo, RT-9). */
+const FAKE_MEDIA = ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'];
 if (STAGING) {
   // SEC-W5-1: Playwright 1.63 writes an aria snapshot of the first open page into error-context.md when a test
   // fails (ArtifactsRecorder._takePageSnapshot, on context close and at test end); the snapshot holds input values.
@@ -59,7 +62,13 @@ const localM3a: PlaywrightTestProject = {
   // Three browsers at once on a small CI runner: a screen may take longer than the 5 s default.
   expect: { timeout: 15_000 },
   workers: 3,
-  ...(local.use === undefined ? {} : { use: local.use }),
+  // M3b: spoken answers are recorded from a file with the loudness steps of speech (DC-M3b-2).
+  use: {
+    ...local.use,
+    launchOptions: {
+      args: [...FAKE_MEDIA, `--use-file-for-fake-audio-capture=${fakeSpeechFile()}`],
+    },
+  },
 };
 
 const chaos: PlaywrightTestProject = {
@@ -108,8 +117,7 @@ export default defineConfig({
     viewport: VIEWPORT,
     headless: !RECORD,
     launchOptions: {
-      // A synthetic camera feed, no permission prompt (candidate start photo, RT-9).
-      args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
+      args: FAKE_MEDIA,
       ...(RECORD ? { slowMo: 250 } : {}),
     },
   },
