@@ -6,10 +6,6 @@
 // is told (W1-18). Whatever step is missing, for any reason, is repeated by the object's alarm, whether or not the candidate
 // comes back: api is asked each time with a fresh token from `portalMint` on a nonce nobody keeps, so no token is ever stored. A final refusal stops the
 // alarm, is logged with the invitation's id for an operator, and keeps the record: the lobby stays closed.
-//
-// Without a consent there is nothing to withdraw. api says so to the page's own token (`step_required`; its database judges it
-// under the invitation's lock, and a consent is never deleted), and the request and the mark are taken back. Not when another
-// try began meanwhile: a consent may have come before that one, and what api says to it decides.
 import { CandidateTokenClaims, type CandidateErrorCode } from '@trace/shared/contracts/candidate';
 import type { AccommodationFlags } from '@trace/shared/contracts/m3b';
 import type { Logger } from '@trace/shared/log';
@@ -50,9 +46,7 @@ export interface LobbyCoreDeps {
   alarm?: AlarmSlot;
   api?: WithdrawApi;
   /** The invitation's session object, which knows what a withdrawal finds. */
-  session?: (
-    invitationId: string,
-  ) => Pick<SessionApi, 'withdrawBeforeStart' | 'takeBackWithdrawal' | 'withdrawAfterEnd'>;
+  session?: (invitationId: string) => Pick<SessionApi, 'withdrawBeforeStart' | 'withdrawAfterEnd'>;
   log?: Logger;
 }
 
@@ -63,10 +57,6 @@ interface Pending {
   nextAt: number;
   /** The session object holds the mark that no test may start (step 2 of W1-18). */
   marked: boolean;
-  /** The try that began last, by a name of its own: whether another one did while api was asked. */
-  latest: string | null;
-  /** There was no consent: the session's mark is still to be taken back, then this ends. */
-  takenBack?: true;
 }
 type Proposal = NonNullable<LobbyRecord['proposed']>;
 
@@ -121,6 +111,8 @@ export class LobbyCore implements LobbyRecordApi {
   readonly #kv: SyncKvLike;
   readonly #deps: LobbyCoreDeps;
   readonly #now: () => number;
+  /** The try begun last. Not stored: the tries end with the object. */
+  #latest = 0;
 
   constructor(kv: SyncKvLike, deps: LobbyCoreDeps = {}) {
     this.#kv = kv;
@@ -192,21 +184,17 @@ export class LobbyCore implements LobbyRecordApi {
 
   async withdraw(token: string): Promise<WithdrawAnswer> {
     const { withdrawal, ...record } = this.#read();
-    const waiting = this.#kv.get<Pending>(K.pending);
-    // One that is being taken back is over: this is a new one.
-    if (withdrawal !== null && waiting?.takenBack !== true) {
-      // On its way already: the alarm has it. Only one that has not found out yet what exists, or that api never answered, is
-      // tried again at once.
-      const open = waiting !== undefined && (!waiting.marked || withdrawal.attempts === 0);
-      if (withdrawal.state !== 'pending' || !open) {
+    if (withdrawal !== null) {
+      // On its way already: the alarm has it. Only one that has not found out yet what exists is tried again at once.
+      const waiting = this.#kv.get<Pending>(K.pending);
+      if (withdrawal.state !== 'pending' || waiting?.marked !== false) {
         return { pending: withdrawal.state !== 'recorded' };
       }
     } else {
       const { invitation_id: invitationId, org_id: orgId } = claimsOf(token);
       const at = this.#now();
       const nextAt = at + WITHDRAW_LEASE_MS;
-      const pending: Pending = { invitationId, orgId, nextAt, marked: false, latest: null };
-      this.#kv.put<Pending>(K.pending, pending);
+      this.#kv.put<Pending>(K.pending, { invitationId, orgId, nextAt, marked: false });
       this.#write({ ...record, withdrawal: { at, state: 'pending', attempts: 0 } });
       await this.#deps.alarm?.set(nextAt);
     }
@@ -234,25 +222,25 @@ export class LobbyCore implements LobbyRecordApi {
    * one of the other kind may still be taken.
    */
   async #run(token: string | null): Promise<WithdrawAnswer> {
-    const waiting = this.#kv.get<Pending>(K.pending);
-    if (waiting === undefined) return { error: 'unavailable' };
-    if (waiting.takenBack === true) return this.#takeBack();
-    const pending = { ...waiting, latest: randomBase64Url(9) };
-    this.#kv.put<Pending>(K.pending, pending);
+    const pending = this.#kv.get<Pending>(K.pending);
+    if (pending === undefined) return { error: 'unavailable' };
     const final = token === null;
     if (pending.marked) return this.#ask(pending, token, final);
+    this.#latest += 1;
+    const mine = this.#latest;
     try {
       const session = this.#deps.session?.(pending.invitationId);
       if (session === undefined) throw new Error('unavailable');
       const found = await session.withdrawBeforeStart();
       if (found.session === 'in_progress') {
-        // The page uses its session token (SR3-7). Nothing was withdrawn.
-        await this.#close(null);
+        // The page uses its session token (SR3-7). Nothing was withdrawn. A try begun since then knows better: the test may
+        // have ended in between, and the request is that one's to finish (L8).
+        if (mine === this.#latest) await this.#close(null);
         return { error: 'conflict' };
       }
       if (found.session === 'none') {
         const marked = this.#mark();
-        return marked ? await this.#ask(pending, token, final) : { pending: true };
+        return marked === null ? { pending: true } : await this.#ask(marked, token, final);
       }
       const ended = await session.withdrawAfterEnd();
       if (!ended.ok) throw new Error(ended.error);
@@ -279,63 +267,21 @@ export class LobbyCore implements LobbyRecordApi {
   }
 
   /** No session, and none may start: the flags have no use left. */
-  #mark(): boolean {
+  #mark(): Pending | null {
     const pending = this.#kv.get<Pending>(K.pending);
-    if (pending === undefined) return false;
+    if (pending === undefined) return null;
+    const marked = { ...pending, marked: true };
     this.#kv.delete(K.earlier);
-    this.#kv.put<Pending>(K.pending, { ...pending, marked: true });
+    this.#kv.put<Pending>(K.pending, marked);
     this.#write({ ...this.#read(), flags: null, proposed: null });
-    return true;
+    return marked;
   }
 
   async #ask(pending: Pending, token: string | null, final: boolean): Promise<WithdrawAnswer> {
     const code = await this.#call(pending, token);
-    if (code === null) {
-      const record = this.#read();
-      // api holds it, also when another try found no consent before this one did.
-      if (record.withdrawal === null) {
-        const withdrawal = { at: this.#now(), state: 'recorded' as const, attempts: 0 };
-        this.#write({ ...record, withdrawal });
-      }
-      await this.#close('recorded');
-      return { pending: false };
-    }
-    if (code === 'step_required' && token !== null) return this.#noConsent(pending.latest);
-    // Taken back meanwhile: it stands no more, and the page may ask again.
-    if (this.#read().withdrawal === null) return { error: code };
-    return { pending: await this.#failed(code, final) };
-  }
-
-  /** api knows of no consent (RE-SEC-3): nothing was withdrawn. `asked`: the try that heard so. */
-  async #noConsent(asked: string | null): Promise<WithdrawAnswer> {
-    const pending = this.#kv.get<Pending>(K.pending);
-    if (pending === undefined || pending.latest !== asked) return { error: 'step_required' };
-    const nextAt = this.#now() + WITHDRAW_LEASE_MS;
-    this.#kv.put<Pending>(K.pending, { ...pending, nextAt, takenBack: true });
-    await this.#deps.alarm?.set(nextAt);
-    return this.#takeBack();
-  }
-
-  /** The session's mark first, then the request: an object that dies in between, or an unreachable one, is the alarm's. */
-  async #takeBack(): Promise<WithdrawAnswer> {
-    const invitationId = this.#kv.get<Pending>(K.pending)?.invitationId ?? '';
-    let undone = true;
-    try {
-      const session = this.#deps.session?.(invitationId);
-      if (session === undefined) throw new Error('unavailable');
-      await session.takeBackWithdrawal();
-    } catch {
-      undone = false;
-    }
-    const pending = this.#kv.get<Pending>(K.pending);
-    if (pending?.takenBack === true) {
-      if (undone) await this.#close(null);
-      else await this.#failed('unavailable', false);
-    } else if (pending !== undefined) {
-      // Asked for again meanwhile, and its mark may be gone with the old one: set again before api is asked again.
-      this.#kv.put<Pending>(K.pending, { ...pending, marked: false });
-    }
-    return { error: 'step_required' };
+    if (code !== null) return { pending: await this.#failed(code, final) };
+    await this.#close('recorded');
+    return { pending: false };
   }
 
   /** Tells api, with a fresh token unless one is given. Null when it holds the withdrawal, else its code. */

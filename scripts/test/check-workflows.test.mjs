@@ -2324,8 +2324,8 @@ describe('deploy-staging chain (d1 §7.1)', () => {
 
 // DC-D9 and the Linux half of DC-D6 (specs/d1-demo-slice.md §7.1, §8): the local E2E stack runs in
 // its own job, with no secret and no environment, inside the 25-minute limit. It is a required check on
-// main, and GitHub counts a skipped required check as passed (M3A-REV-17): so it runs on every pull
-// request and on every push of a milestone branch, whose commit is the head of its pull request.
+// main, and GitHub counts a skipped required check as passed (M3A-REV-17): so it runs whenever this workflow
+// runs, but for a push to main.
 describe('e2e-local job (d1 §7.1, DC-D9)', () => {
   const job = (d) => d.jobs[E2E_JOB];
   const step = (d, re) => job(d).steps.find((s) => re.test(s.run ?? s.uses ?? ''));
@@ -2337,9 +2337,7 @@ describe('e2e-local job (d1 §7.1, DC-D9)', () => {
 
   it('pins the job id, the condition, the time limit and the artifact paths', () => {
     expect(E2E_JOB).toBe('e2e-local');
-    expect(E2E_IF).toBe(
-      "github.event_name == 'pull_request' || github.event_name == 'push' && github.ref != 'refs/heads/main' || github.event_name == 'workflow_dispatch' && inputs.run_e2e",
-    );
+    expect(E2E_IF).toBe("github.event_name != 'push' || github.ref != 'refs/heads/main'");
     expect(E2E_MAX_MINUTES).toBe(25);
     expect([...E2E_ARTIFACT_PATHS]).toEqual(['e2e/playwright-report', 'e2e/test-results']);
     expect(job(doc()).if).toBe(E2E_IF);
@@ -2348,6 +2346,12 @@ describe('e2e-local job (d1 §7.1, DC-D9)', () => {
 
   it.each([
     ['no if', (j) => delete j.if],
+    [
+      'not on a dispatch that turned run_e2e off: it would add a skipped check to the same commit',
+      (j) =>
+        (j.if =
+          "github.event_name == 'pull_request' || github.event_name == 'push' && github.ref != 'refs/heads/main' || github.event_name == 'workflow_dispatch' && inputs.run_e2e"),
+    ],
     [
       'only pull requests: the push of the same commit would add a skipped check',
       (j) =>

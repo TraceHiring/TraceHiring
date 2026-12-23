@@ -5,7 +5,8 @@ W0-19, W0-23, B-11, B-15, B-25, B-27, B-31, B-41, §2, §3.5, §7.1 (recruiter a
 W1-12, and `docs/progress/m3b-wave2-preflight.md`. Rules 1, 2, 5 and 6 of `CLAUDE.md` decide every doubt.
 
 ## Files
-Yours: `apps/recruiter/src/**`, and `services/api/src/modules/{reports,report-quality}/**`.
+Yours: `apps/recruiter/src/**`, and `services/api/src/modules/{reports,report-quality}/**`; for W2-5 also the invitation
+lists in `services/api/src/modules/{invitations,drives}/**` and their row in `contracts-d1.ts` and `contracts-m2.ts`.
 Lent by the lead, in one commit of their own: `packages/shared/src/contracts-d1.ts` and its test, the additions of point 4 only.
 Not yours: everything else, `services/api/src/modules/{accommodations,org-policies,bank}` (built, use them), migrations, `workers/**`.
 No new dependency. Reuse `common/`, `usePager`, `useResource`, `PagerControls` and the existing form patterns.
@@ -31,8 +32,8 @@ No new dependency. Reuse `common/`, `usePager`, `useResource`, `PagerControls` a
    text, in the list and at the top of the report, never a rejection and never next to a cutoff mark; no polling then. "Not ready:
    this test has spoken answers, which cannot be scored yet". M5 removes `not_scored`.
    Both are neutral states of the row (rules 1 and 2): no score, no integrity word, and never a reason, filter or input for a bulk
-   action. A candidate who withdrew in the lobby or during the test has no report row: the invitation lists show them already
-   (`withdrawn`), so check both lists and pin it. List the final names of point 4 in your report.
+   action. A candidate who withdrew in the lobby, during the test or on hold has no report row, and an `expired` or `revoked`
+   invitation keeps its status: both invitation lists take `withdrawnAt` from `withdrawal_requests` too (W2-5), with label and time. List the final names of point 4 in your report.
 5. **Voice questions (B-15, B-41).** `item-form.ts`, `ItemFormView.tsx`, `ItemRoute`: format Voice with preparation 0 to 120 s
    (30) and answer 15 to 300 s (90) from `VOICE_ITEM_LIMITS`; question language English or Hindi for every format. Import: the three
    new columns and their error names. Pools and the section editor offer voice; a voice section always draws from a pool.

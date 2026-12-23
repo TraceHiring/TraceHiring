@@ -18,8 +18,9 @@ Kept by the lead. From the reports of streams D1, D2 and D3 (2026-12-23). The sp
 ## D5 (recruiter)
 - `notice_contact_missing` on publishing: link it to the notice settings.
 - The list of extra-time requests is the page `/accommodations` (W1-6). A grant answers the decided row; a lost race is 409.
-- "Withdrawn by the candidate" comes from `withdrawal_requests` (W1-12). A test that had ended has a report row and never a result;
-  a withdrawal in the lobby or during the test has none, and shows in the invitation lists (status `withdrawn`).
+- "Withdrawn by the candidate" comes from `withdrawal_requests` by `invitation_id`, label and time, in **both** places (W2-5): the
+  report row where a test had ended, and the invitation lists always. The status `withdrawn` alone misses three: a suspended session
+  (no report row, status `started`), and an invitation that was `expired` or `revoked` before its candidate withdrew.
 - A voice test's result is "not ready" (W1-1): the api has no state for it yet. D5 adds it with the withdrawal time.
 - No screen puts "accommodation applied" next to "no start photo" (pre-flight §4).
 - The voice editor; `item-form.ts` and `editor-v2-model.ts` carry the kind already.
@@ -30,6 +31,7 @@ Kept by the lead. From the reports of streams D1, D2 and D3 (2026-12-23). The sp
 | W2-1 | While the lobby record holds a withdrawal that api's status answer does not show yet, the edge answers `progress: 'withdrawn'` and `withdrawal: { status: 'recorded', requestedAt }` |
 | W2-2 | "Withdrawn" and "not scored yet" are neutral states of a report row: no score, no integrity word, no reason or filter for a bulk action. A reviewer does not see the withdrawal (RLS gives it to staff); M6 decides what the review queue does with it |
 | W2-3 | `OtpVerifyRes.lobby` stays optional: api leaves it out when a started test is resumed without its second login |
+| W2-5 | (Spec re-review of the fix round) The invitation lists of the api carry `withdrawnAt` from `withdrawal_requests`, for staff only by RLS, whatever the invitation's status says. The status itself is not changed |
 | W2-4 | The report and the results show nothing about accommodations or extra time in M3b (W0-19) |
 
 ## Wave 3 (lead, D6, D7)
