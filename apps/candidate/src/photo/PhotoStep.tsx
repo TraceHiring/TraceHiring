@@ -244,6 +244,8 @@ export function PhotoStep(props: Props) {
     try {
       // APP0-only (rev 4i): the browser's ICC profile, Exif or comment segments never leave the device.
       jpegRef.current = stripJpegMetadata(encoded);
+      const early = jpegRef.current;
+      void sha256Hex(early).then((sha256) => api.photo(lobbyToken, early, sha256));
       setJpeg('ready');
     } catch {
       shotFailed();
