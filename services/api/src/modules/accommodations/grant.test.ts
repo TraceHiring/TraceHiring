@@ -113,7 +113,6 @@ describe('PUT …/grant', () => {
     expect(res.status).toBe(200);
     expect(ExtraTimeGrantRes.parse(await res.json())).toEqual({
       id: id(1),
-      invitationId: invitation(1),
       requestedPct: 50,
       automaticPct: 25,
       status,
@@ -220,7 +219,7 @@ describe('GET …/extra-time-requests', () => {
       Object.keys(ExtraTimeRequestRow.shape).sort(),
     );
     const read = s.db.calls.find((c) => c.table === 'extra_time_requests');
-    expect(read?.query.select).not.toMatch(/candidate|decided_by|granted/);
+    expect(read?.query.select).not.toMatch(/candidate|invitation|decided_by|granted/);
   });
 
   it('a workspace the caller cannot see is 404; an unknown key, status or cursor is 400', async () => {

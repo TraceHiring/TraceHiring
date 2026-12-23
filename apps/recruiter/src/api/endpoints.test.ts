@@ -1044,7 +1044,6 @@ describe('getTest, createTest and updateDraft parse TestDraftView (R5-53 a)', ()
 describe('M3b endpoints: extra time and org policies', () => {
   const request = {
     id: uid(70),
-    invitationId: uid(71),
     requestedPct: 50,
     automaticPct: 25,
     status: 'pending' as const,

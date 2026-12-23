@@ -22,7 +22,6 @@ const WS_2 = uid(6);
 
 const request = (n: number, patch: Partial<ExtraTimeRequestRow> = {}): ExtraTimeRequestRow => ({
   id: uid(100 + n),
-  invitationId: uid(200 + n),
   requestedPct: 50,
   automaticPct: 25,
   status: 'pending',
@@ -84,7 +83,8 @@ describe('the waiting requests', () => {
     expect(
       [...el.container.querySelectorAll('th[scope="col"]')].map((th) => th.textContent),
     ).toEqual(['Extra time asked', 'Automatic amount', 'Asked', 'Due', 'Answer']);
-    expect(el.container.innerHTML).not.toContain(uid(201));
+    // The row holds no other id than its own (W2-12), and that one is not shown.
+    expect(el.text()).not.toContain(uid(101));
     expect(el.text()).not.toMatch(/candidate|reason|accommodation|score|integrity|@/i);
     expect(el.links()).toEqual([]);
   });
