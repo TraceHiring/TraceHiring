@@ -22,6 +22,7 @@ import { ITEM_IMAGE_MAX_BYTES, ITEM_IMAGE_TYPES } from './api';
 import { App } from './App';
 import type { Boot } from './boot';
 import { COPY } from './copy';
+import { AREAS } from './i18n/catalog';
 import {
   blobControl,
   buttonByText,
@@ -141,6 +142,13 @@ describe('candidate sources', () => {
       expect.arrayContaining(['./App.tsx', './main.tsx', './log.ts', './version.ts', './api.ts']),
     );
     expect(files.some((f) => f.endsWith('.test.ts') || f.endsWith('.test-helpers.ts'))).toBe(false);
+  });
+
+  // AT-M3b-24: the checks of i18n/catalog.test.ts (both languages, banned words) see every text there is.
+  it('define their texts only in files that the catalog lists', () => {
+    expect(where(/\bdefineCopy\s*\(/).sort()).toEqual(Object.keys(AREAS).sort());
+    // The catalog holds every text of the app: a screen that imported it would pull all of them into its chunk.
+    expect(where(/i18n\/catalog['"]|\.\/catalog['"]/)).toEqual([]);
   });
 
   it('(1) name the camera, the microphone, permissions and devices only in src/media/permissions.ts', () => {
@@ -781,7 +789,7 @@ describe(
       expect(edge.calls.find((c) => c.path === '/v1/lobby/age')?.body).toEqual({ adult: false });
       expect(edge.paths().filter((p) => /notice|consent|photo|session/.test(p))).toEqual([]);
       expect(camera.getUserMedia).not.toHaveBeenCalled();
-      expect(container.querySelectorAll('button')).toHaveLength(0);
+      expect(container.querySelectorAll('main button')).toHaveLength(0);
     });
   },
 );

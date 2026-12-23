@@ -235,7 +235,7 @@ describe('schedule screens against a fake edge', () => {
     await waitFor(() => h1Text(container) === COPY.schedule.missedTitle, 'offer screen');
     expect(container.textContent).toContain(COPY.schedule.offer);
     expect(buttonByText(container, COPY.manage.entry)).toBeDefined();
-    expect(container.querySelectorAll('button')).toHaveLength(1);
+    expect(container.querySelectorAll('main button')).toHaveLength(1);
   });
 
   it('closed: the ended screen, no manage entry and no code', async () => {
@@ -247,7 +247,7 @@ describe('schedule screens against a fake edge', () => {
     await waitFor(() => h1Text(container) === COPY.unavailable.title, 'ended screen');
     expect(container.textContent).toContain(COPY.unavailable.closed);
     expect(buttonByText(container, COPY.manage.entry)).toBeUndefined();
-    expect(container.querySelectorAll('button')).toHaveLength(0);
+    expect(container.querySelectorAll('main button')).toHaveLength(0);
     expect(edge.paths()).toEqual(['POST /v1/invite/resolve']);
   });
 

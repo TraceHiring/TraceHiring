@@ -1,4 +1,5 @@
-// Every visible string of the candidate app, in one place (English only in D1; Hindi is M3b, Q48). The E2E spec
+// The English strings of the screens that have not moved to the two-language catalog yet (i18n/, M3b B-5): a stream moves its
+// screens' strings to its own area file, and this file goes when the last one has. The E2E spec
 // (stream R5) clicks the labels below, so a change here is a change to that spec. Plain language, neutral wording:
 // nothing here calls a candidate suspicious, and no step shows a score or a band (rules 1, 5).
 /** RT-1: shown while events wait for the edge (also the outbox's own constant). */
@@ -8,10 +9,7 @@ const minutes = (n: number) => `${n} minute${n === 1 ? '' : 's'}`;
 const seconds = (n: number) => `${n} second${n === 1 ? '' : 's'}`;
 
 export const COPY = {
-  product: 'Trace',
-  version: (v: string) => `Version ${v}`,
   loading: 'Loading…',
-  errorSummaryTitle: 'There is a problem',
 
   resolving: {
     title: 'Opening your test',

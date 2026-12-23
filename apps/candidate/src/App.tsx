@@ -23,7 +23,6 @@ import {
   useState,
 } from 'react';
 import { createApi, isOffline } from './api';
-import styles from './App.module.css';
 import { attachTimed, RECOVER_AGAIN_MS } from './attach';
 import { EMPTY_BOOT, linkHashOf, takeLink, type Boot } from './boot';
 import { heldEdits } from './buffer/recover';
@@ -34,6 +33,8 @@ import { log } from './log';
 import { RescheduledStep, RescheduleStep } from './reschedule/RescheduleStep';
 import { ScheduleStep } from './schedule/ScheduleStep';
 import { createSessionBuffers } from './session-buffers';
+import { LanguageProvider } from './i18n/language';
+import { Shell } from './Shell';
 import { SESSION_DEPS, type SessionDeps } from './session-deps';
 import {
   addLost,
@@ -54,9 +55,6 @@ import { SubmittedStep } from './steps/SubmittedStep';
 import { SuspendedStep } from './steps/SuspendedStep';
 import type { TestEnd } from './test/Test';
 import { ui } from './ui';
-import { APP_VERSION } from './version';
-
-export const PRODUCT_NAME = COPY.product;
 
 /** The wait after a link-route 429 without a usable Retry-After: the edge limiter's 10 s period. */
 const RATE_LIMIT_WAIT_SECONDS = 10;
@@ -186,13 +184,15 @@ export function App({ boot = EMPTY_BOOT, deps = SESSION_DEPS }: AppProps) {
 
   if (gone) return null;
   return (
-    <Flow
-      key={flow.run}
-      boot={flow.boot}
-      deps={deps}
-      onNeedsLink={onNeedsLink}
-      onDamagedNow={onDamagedNow}
-    />
+    <LanguageProvider>
+      <Flow
+        key={flow.run}
+        boot={flow.boot}
+        deps={deps}
+        onNeedsLink={onNeedsLink}
+        onDamagedNow={onDamagedNow}
+      />
+    </LanguageProvider>
   );
 }
 
@@ -596,15 +596,5 @@ function Flow({
     }
   })();
 
-  return (
-    <div className={styles.shell}>
-      <header className={styles.header}>
-        <p className={styles.brand}>{PRODUCT_NAME}</p>
-      </header>
-      <main className={styles.page}>{body}</main>
-      <footer className={styles.footer}>
-        <p className={styles.version}>{COPY.version(APP_VERSION)}</p>
-      </footer>
-    </div>
-  );
+  return <Shell>{body}</Shell>;
 }

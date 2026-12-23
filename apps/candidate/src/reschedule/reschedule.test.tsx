@@ -147,7 +147,7 @@ describe('self-reschedule', () => {
     expect(document.activeElement).toBe(container.querySelector('h1'));
     expect(container.textContent).toContain(COPY.manage.done(istTime(SLOT_B_STARTS)));
     expect(container.textContent).toContain(COPY.manage.newLink);
-    expect(container.querySelectorAll('button')).toHaveLength(0);
+    expect(container.querySelectorAll('main button')).toHaveLength(0);
 
     const post = edge.calls.find((c) => c.path === '/v1/portal/reschedule');
     expect(post?.method).toBe('POST');

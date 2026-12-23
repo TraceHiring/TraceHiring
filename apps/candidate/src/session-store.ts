@@ -8,6 +8,7 @@
 // M3b W1-8 (M3A-REV-21): beside the session stands when its page was last open, a time and nothing else. boot.ts reads it:
 // a page that was closed for longer than SEEN_LIMIT_MS asks for the link and a new code.
 import { isAnyView, type AnyView } from './api';
+import type { Language } from './i18n/define';
 
 export const SESSION_KEY = 'trace.candidate.session';
 /** When a page with this tab's session was last open: epoch ms. */
@@ -153,6 +154,23 @@ export const clearLost = (sessionToken: string): void => {
   const stored = loadSession();
   if (stored?.sessionToken !== sessionToken || stored.lost === undefined) return;
   saveSession({ ...stored, lost: undefined });
+};
+
+/** The language chosen in this tab (M3b B-5). It says nothing about a session, so it outlives one. */
+export const LANGUAGE_KEY = 'lang';
+export const loadLanguage = (): Language => {
+  try {
+    return storage()?.getItem(LANGUAGE_KEY) === 'hi' ? 'hi' : 'en';
+  } catch {
+    return 'en';
+  }
+};
+export const saveLanguage = (language: Language): void => {
+  try {
+    storage()?.setItem(LANGUAGE_KEY, language);
+  } catch {
+    // the choice then lasts until a reload
+  }
 };
 
 /** Forgets the stored session; with a token, only if that is still the session stored. */

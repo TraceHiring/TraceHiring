@@ -1,5 +1,6 @@
 // AT-M3b-24: every candidate string in both languages (specs/m3b-candidate-experience.md B-5, B-32, §4.7).
 import { describe, expect, it } from 'vitest';
+import { lobbyCopy } from '../lobby/copy';
 import { AREA_KEYS, CATALOG } from './catalog';
 import { LANGUAGES, placeholdersOf, say, type CopyEntry } from './define';
 
@@ -39,7 +40,7 @@ describe('the catalog', () => {
     expect(latin).toEqual(['common.language.en']);
   });
   it('the age confirmation is one question with no reason, hint or consequence (F-M3b-11)', () => {
-    const q = CATALOG['age.confirm.question'];
+    const q = lobbyCopy['age.confirm.question'];
     expect(q.en).toBe('You said you are under 18. Is that correct?');
     expect(q.en).not.toMatch(/if|because|only|can|allow|take/i);
     expect(q.hi).not.toMatch(/अगर|यदि|क्योंकि|केवल|अनुमति/);

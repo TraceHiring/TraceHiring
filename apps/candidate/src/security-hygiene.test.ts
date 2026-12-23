@@ -106,7 +106,7 @@ describe(`${APP} index.html`, () => {
 describe(`${APP} sources`, () => {
   it('are found', () => {
     expect(sources.map(([file]) => file)).toEqual(
-      expect.arrayContaining(['App.tsx', 'App.module.css', 'index.css', 'main.tsx']),
+      expect.arrayContaining(['App.tsx', 'Shell.module.css', 'index.css', 'main.tsx']),
     );
   });
 

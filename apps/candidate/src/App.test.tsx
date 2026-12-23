@@ -3,11 +3,12 @@
 // It fails closed: without a usable edge origin, or without a link, it shows "unavailable" and calls nothing.
 import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { App, PRODUCT_NAME } from './App';
+import { App } from './App';
 import type { Boot } from './boot';
 import { COPY } from './copy';
 import { initialState, reducer, type Action, type FlowState } from './flow';
 import { RECEIPT, viewAt } from './fixtures.test-helpers';
+import { PRODUCT_NAME } from './Shell';
 import { APP_VERSION } from './version';
 
 const ORIGIN = 'https://trace-edge-staging.example-sub.workers.dev';
