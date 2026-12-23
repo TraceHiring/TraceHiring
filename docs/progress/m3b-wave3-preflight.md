@@ -24,6 +24,24 @@ onOpen, onClose, onWithdraw }`, and the test passes `help.open` and `help.close`
 Promise<Result>` and runs the lead's `endHere()`, which stops tracks, drops the proof and wipes both stores; `DeviceCheck` (D7)
 answers a `DeviceCheckSummary`; `Practice` (D7) gets `{ from, onLeave }`; the receipt (D6) gets the upload state from D7's store.
 
+## What the status and withdrawal answers mean (for D6 and L3)
+| Case | Answer | What the page does |
+| --- | --- | --- |
+| Status code asked, consent given, also on an expired, revoked, submitted or withdrawn link | 200 | asks for the code |
+| The same without a consent | 403 `step_required`; on a link that is over 410; under 18 403 `not_eligible` | the screen of that link; no status |
+| Status, session object or api away | 503 | "Try again", never "not withdrawn" |
+| `withdrawal` set | whatever `progress` says | "You withdrew" with the time (W2-15) |
+| `reportDueAt: null` | a voice test, a withdrawal, or not submitted | promises no report date |
+| Withdraw: 200 | `pending: true` or `false` | recorded; with `true` "will be completed shortly" |
+| Withdraw: 409 `conflict` | the test is running, nothing was withdrawn | on the test page the session route is used; on the status page: "Your test is still open. Withdraw on the test page" |
+| Withdraw: 503 | **the request stands and is tried again** | "We could not confirm it yet. Your request is kept; check again", and asks again; never "it did not work" |
+| 409 `withdrawn` from any lobby or session route | | the withdrawn screen |
+
+Ways in that no screen has yet (L3): "Check your status or withdraw" on the expired and the revoked link (W0-27: resolve does not say whether a
+consent exists, so the button is always there and a refusal is worded kindly); "Check status" on the suspended and the settling screen.
+Owners of two test files: `flow.test.ts` (AT-M3b-37) and `media/accommodations.test.ts` (AT-M3b-14) are the lead's. L2 also sends `language` with
+the consent and `device` with the start.
+
 ## Easy to miss
 - A withdrawal is offered only after the consent (RE-SEC-3). The app shows "Your withdrawal is recorded and will be completed shortly"
   for `pending: true`, also when the status page is a moment behind.
@@ -35,4 +53,6 @@ answers a `DeviceCheckSummary`; `Practice` (D7) gets `{ from, onLeave }`; the re
 - A full-screen nudge only when `captureSignals` has `fullscreen_exit` (W0-25), at most three.
 - `DeviceCheckSummary` has no light value (W0-26).
 - The invite template with the practice link goes live after the practice page exists (lead, with M2's templates).
+- While the page is offline a reload would leave the browser's own error page and, after a minute, cost the candidate a code: warn before it
+  (`beforeunload`, only while offline and in the test; it names no withdrawal, B-27). Lead, with L5.
 - No staging deploy before Wave 3 is merged: today's app still purges after 4 h and knows none of the new steps.

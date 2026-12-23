@@ -176,7 +176,7 @@ export const NoticeRes = z.strictObject({
   renderedSha256: Sha256Hex,
 });
 export const ConsentReq = z.strictObject({
-  language: Language.optional(), // M3b B-3: the language shown; absent means `en`; D2 makes it required
+  language: Language.optional(), // M3b B-3: the language shown; absent means `en`, so a Hindi consent must name it
   noticeVersionId: Uuid,
   renderedSha256: Sha256Hex,
   accepted: z.literal(true),

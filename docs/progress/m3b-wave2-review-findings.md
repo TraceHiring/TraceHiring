@@ -36,3 +36,28 @@ Merged with its fix round in `5b303fc3`. Added by the lead (supervisor's rule): 
 | D5-SPEC-7 | Low. A withdrawn row's place in the list still hints at its score | Accepted: another order would need another cursor, and nobody can act on it |
 | D5-SPEC-8 | Low. The extra-time row carries an invitation id that nothing uses | Fixed: `9159313b` (W2-12) |
 | D5-SPEC-9 to 13 | Low. Silent import cells, the limit of 50, one busy state, focus, old texts | Fixed: `f084e0bb`, `5241aa14`, `a06f1549`, `3c8ad979`; E2E types by the lead |
+
+## Confirming spec re-review of the merged result (`e7649f46`): D4, D5 and REV-21 PASS WITH FINDINGS (2 Medium, 6 Low; for Wave 3 2 Medium, 2 Low)
+About 35 pieces were undone; three survived (the missing tests below). No guard is weaker, no changed test asserts less.
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| W2R-SPEC-1 | **Medium.** After the end of a test the word for the state changes from "withdrawn" to "submitted" once api knows | W2-15, D6 |
+| W2R-SPEC-2 | **Medium.** No test saw that the app keeps the time of the open page fresh | Test (c2) in `integration.test.tsx`; it fails without the line |
+| W2R-SPEC-3 | Low. The same link opened later in the same tab went on without a code | Fixed: a new code (`readBoot`), with tests |
+| W2R-SPEC-4 | Low. Missing tests: unsent words after a closed page; a message that ends with its page | Tests |
+| W2R-SPEC-5 | Low. Spec without the W2 rulings; DC-M3b-8 without the cases; F-M3b-13 and W2-10 imprecise | Corrected |
+| W2R-SPEC-6 | **Medium (two), Low (two), for Wave 3.** What 503 and 409 mean at a withdrawal, missing ways to the status page, missing fields, owners of two test files | `m3b-wave3-preflight.md` |
+
+## Confirming security re-review of the merged result (`e7649f46`): D4, D5 and REV-21 PASS WITH FINDINGS (2 Medium, 7 Low)
+Two withdrawals at once ran in 150,000 random orders: none lost, none pending for ever, no `conflict` while a request stands. 23 fixes were undone, 22 caught.
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| W2R-SEC-1 | Low. A late answer said `conflict` although a newer try had carried the withdrawal through | Fixed: only the try that closes the request may say it, with a test |
+| W2R-SEC-2 | Low. The status page could show a waiting request that was then answered `conflict` | Fixed: a waiting request is shown only once no test can start any more |
+| W2R-SEC-3 | Low. On lobby routes a failed clearing of the flags hid api's answer | Fixed, with a test |
+| W2R-SEC-4 | Low, older than D5. A resend can answer 503 after it was done | Owner M6 (recruiter operations): reload the list after a 503 |
+| W2R-SEC-5 | **Medium.** The link alone reopened a test page that was closed long ago | Fixed (= W2R-SPEC-3) |
+| W2R-SEC-6 | **Medium (availability).** A reload during an outage of more than a minute loses the page's session: link and code again, the answers stay | Named in DC-M3b-8. Owner: lead, Wave 3 (a warning before a reload while offline) and the limit from real devices; the founder decides if one minute is too short |
+| W2R-SEC-7 | Low. A clock put back, or developer tools, reopen the page | Accepted: the check is in the browser; the session token ends by itself |
+| W2R-SEC-8 | Low. A page kept in the browser's memory could still refresh the time | Fixed, with a test |
+| W2R-SEC-9 | Low. No test saw the missing wiring | = W2R-SPEC-2 |
