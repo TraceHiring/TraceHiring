@@ -48,10 +48,24 @@ const setup = async () => {
 };
 
 describe('the frozen SQL record (§4.4 (a))', () => {
-  it('is frozen, and holds exactly the six constant statements', () => {
+  it('is frozen, and holds exactly the constant statements', () => {
     expect(Object.isFrozen(SQL)).toBe(true);
     expect(Object.keys(SQL).sort()).toEqual(
-      ['declareAge', 'insertConsent', 'invitation', 'lobby', 'setClaims', 'setRole'].sort(),
+      [
+        'consentGiven',
+        'declareAccommodation',
+        'declareAge',
+        'insertConsent',
+        'invitation',
+        'lobby',
+        'requestExtraTime',
+        'requestWithdrawal',
+        'setClaims',
+        'setRole',
+        'startNow',
+        'status',
+        'withdrawConsent',
+      ].sort(),
     );
     for (const text of Object.values(SQL)) expect(typeof text).toBe('string');
     expect(() => {
@@ -76,7 +90,18 @@ describe('the frozen SQL record (§4.4 (a))', () => {
       expect(text, name).not.toMatch(/\b(execute|trace_api|dblink|security\s+definer)\b/i);
       const relations = [...text.matchAll(/\b(public|private)\.([a-z_]+)/g)].map((m) => m[0]);
       for (const r of relations) {
-        expect(['public.invitations', 'public.consents', 'private.cand_lobby'], name).toContain(r);
+        expect(
+          [
+            'public.invitations',
+            'public.consents',
+            'public.accommodations',
+            'public.extra_time_requests',
+            'public.withdrawal_requests',
+            'private.cand_lobby',
+            'private.cand_status',
+          ],
+          name,
+        ).toContain(r);
       }
     }
   });
@@ -143,30 +168,57 @@ describe('one transaction per call, the claims bound (§6.2, DC-M3a-1)', () => {
 });
 
 describe('withCandidate is internal; the claims are branded (SEC-4)', () => {
-  it('the gateway exports only its three steps; db.ts only its opener and runtime', () => {
-    expect(Object.keys(gateway).sort()).toEqual(['ageDeclare', 'consentRecord', 'noticeGet']);
+  it('the gateway exports only its steps; db.ts only its opener and runtime', () => {
+    expect(Object.keys(gateway).sort()).toEqual([
+      'accommodationDeclare',
+      'ageDeclare',
+      'consentRecord',
+      'consentWithdraw',
+      'extraTimeStartNow',
+      'lobbyContext',
+      'noticeGet',
+      'statusGet',
+    ]);
     expect(Object.keys(db).sort()).toEqual(['DEFAULT_RUNTIME', 'openCandidateDb']);
     expect(Object.isFrozen(db.DEFAULT_RUNTIME)).toBe(true);
   });
 
   it('the public steps take no runtime: a caller cannot pass a clock, an opener or an id source', async () => {
     expectTypeOf<Parameters<typeof gateway.ageDeclare>['length']>().toEqualTypeOf<3>();
-    expectTypeOf<Parameters<typeof gateway.noticeGet>['length']>().toEqualTypeOf<2>();
+    expectTypeOf<Parameters<typeof gateway.noticeGet>['length']>().toEqualTypeOf<2 | 3>();
     expectTypeOf<Parameters<typeof gateway.consentRecord>['length']>().toEqualTypeOf<3>();
     // A token that expired an hour ago, and a runtime whose clock is inside its life and whose opener is the fake.
     const s = await setup();
     const keys = await makeTestKeys();
     const iat = Math.floor(Date.now() / 1000) - 3600;
     const token = await signCandidateToken(keys.signer, { ...s.claims, iat, exp: iat + 1800 });
+    const portal = await signCandidateToken(keys.signer, {
+      ...{ ...s.claims, typ: 'portal' },
+      ...{ iat, exp: iat + 1800 },
+    });
     const env = { CANDIDATE_TOKEN_PUBLIC_JWK: keys.publicText };
     const rt = { ...s.rt, now: () => (iat + 60) * 1000 };
     const shown = { noticeVersionId: 'x', renderedSha256: 'a'.repeat(64) };
+    const declaration = {
+      lobbyToken: token,
+      declarationId: 'x',
+      payloadCt: 'v1.1.x',
+      keyVersion: 1,
+      extraTime: null,
+    };
     // Passed past the types, the extra argument is ignored: the real clock refuses the token before any open.
     const calls = [
       () => Reflect.apply(gateway.ageDeclare, undefined, [env, token, true, rt]) as unknown,
-      () => Reflect.apply(gateway.noticeGet, undefined, [env, token, rt]) as unknown,
+      () => Reflect.apply(gateway.noticeGet, undefined, [env, token, 'en', rt]) as unknown,
       () => Reflect.apply(gateway.consentRecord, undefined, [env, token, shown, rt]) as unknown,
+      () => Reflect.apply(gateway.lobbyContext, undefined, [env, token, rt]) as unknown,
+      () => Reflect.apply(gateway.accommodationDeclare, undefined, [env, declaration, rt]),
+      () => Reflect.apply(gateway.extraTimeStartNow, undefined, [env, token, rt]) as unknown,
+      () => Reflect.apply(gateway.consentWithdraw, undefined, [env, token, rt]) as unknown,
+      () => Reflect.apply(gateway.statusGet, undefined, [env, portal, rt]) as unknown,
     ];
+    // Every step the gateway has: a new one joins this list.
+    expect(calls).toHaveLength(Object.keys(gateway).length);
     for (const call of calls) await expect(call()).rejects.toThrow('token_expired');
     expect(s.fake.gatewayHandles.opened).toBe(0);
     expect(s.inv.adultSelfDeclared).toBeNull();

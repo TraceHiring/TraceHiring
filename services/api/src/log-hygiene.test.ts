@@ -8,17 +8,14 @@
 //    token or code: invitations (token, inviteUrl, contact), the demo outbox (OTP, body) and /media/:jti (jti, sig,
 //    key) (spec review R3 reports, finding 5).
 // Synthetic values are built at run time (no literal PII-shaped fixture sits in the repo).
+import { AccommodationKind } from '@trace/shared/contracts/m3b';
 import type { SerializedError } from '@trace/shared/log';
 import { createLogger, type ErrorReporter } from '@trace/shared/log';
 import { createHttpApp } from '@trace/workers-http';
 import type { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 import { createApp } from './app.js';
-import {
-  M3B_NOT_BUILT,
-  dispatchCandidateMethod,
-  runCandidateMethod,
-} from './modules/candidate/candidate-rpc.js';
+import { dispatchCandidateMethod, runCandidateMethod } from './modules/candidate/candidate-rpc.js';
 import {
   callerFor,
   fakeDelivery,
@@ -69,6 +66,7 @@ const SECRETS = {
   mediaKey: `evidence/${letters(20, 13)}.jpg`,
   contact: `${letters(9, 14)}@example.test`,
   outboxBody: `Your code is ${digits(6, 15)}`,
+  notice: `Before you start: ${letters(24, 16)}`,
 };
 const planted = Object.values(SECRETS);
 
@@ -195,6 +193,11 @@ const ORG_ROUTES: [string, string][] = [
   ['POST', `/v1/orgs/${ORG}/drives/${TEST}/invitations/${REPORT}/resend`],
   ['POST', `/v1/orgs/${ORG}/drives/${TEST}/invitations/${REPORT}/revoke`],
   ['POST', `/v1/orgs/${ORG}/drives/${TEST}/revoke-not-started`],
+  // M3b D2: extra-time requests and the employer's notice fields.
+  ['GET', `/v1/orgs/${ORG}/workspaces/${TEST}/extra-time-requests`],
+  ['PUT', `/v1/orgs/${ORG}/extra-time-requests/${REPORT}/grant`],
+  ['GET', `/v1/orgs/${ORG}/policies`],
+  ['PUT', `/v1/orgs/${ORG}/policies`],
 ];
 
 /** A bare api app (the shared error handler and logger) around one sub-router, for the deeper failure paths. */
@@ -262,9 +265,9 @@ describe('api log hygiene, static (AT-D32)', () => {
 
 describe('api log hygiene, org routes (AT-D32)', () => {
   it('covers every org route of the inventory', () => {
-    // 18 D1 org routes + 13 M1 A2b routes + 26 M1 A2a routes + 17 M2 B2 routes (route-inventory.test.ts ALLOWED
-    // minus /health, /media/:jti and the non-org POST /webhooks/ses).
-    expect(ORG_ROUTES).toHaveLength(74);
+    // 18 D1 org routes + 13 M1 A2b + 26 M1 A2a + 17 M2 B2 + 4 M3b D2 routes (route-inventory.test.ts ALLOWED minus
+    // /health, /media/:jti and the non-org POST /webhooks/ses).
+    expect(ORG_ROUTES).toHaveLength(78);
   });
 
   it('a bug inside an org route logs and reports none of the request or error contents', async () => {
@@ -516,7 +519,14 @@ describe('api log hygiene, CandidateRpc (AT-D32)', () => {
       renderedSha256: 'ab'.repeat(32),
       accepted: true,
     };
-    const gateway = { ...M3B_NOT_BUILT, ageDeclare: fail, noticeGet: fail, consentRecord: fail };
+    const gateway = {
+      ageDeclare: fail,
+      noticeGet: fail,
+      consentRecord: fail,
+      extraTimeStartNow: fail,
+      consentWithdraw: fail,
+      statusGet: fail,
+    };
     await expect(
       dispatchCandidateMethod('consentRecord', input, { main: fail, link: fail, gateway }, log),
     ).rejects.toThrow('unavailable');
@@ -525,6 +535,40 @@ describe('api log hygiene, CandidateRpc (AT-D32)', () => {
     expect(c.lines[0]).toContain('57P01');
     for (const secret of [claims, lobbyToken, ...ids, 'request.jwt', 'invitation_id']) {
       expect(c.lines[0]).not.toContain(secret);
+    }
+  });
+
+  it('no M3b method logs an accommodation kind, a token or an id when it fails (AT-M3b-28, W0-19)', async () => {
+    const token = 'eyJhbGciOiJFUzI1NiJ9.synthetic-token.synthetic-signature';
+    const declarationId = 'a1000000-0000-4000-8000-00000000d2d2';
+    const kinds = AccommodationKind.options;
+    const secrets = [...kinds, token, declarationId, ...planted];
+    const fail = () => {
+      throw Object.assign(new Error(`failed for ${secrets.join(' ')}`), { code: '57P01' });
+    };
+    const inputs = {
+      accommodationDeclare: { lobbyToken: token, declarationId, kinds, extraTime: null },
+      extraTimeStartNow: { lobbyToken: token },
+      consentWithdraw: { token, confirm: 'withdraw' },
+      statusGet: { portalToken: token },
+    };
+    const gateway = {
+      ageDeclare: fail,
+      noticeGet: fail,
+      consentRecord: fail,
+      extraTimeStartNow: fail,
+      consentWithdraw: fail,
+      statusGet: fail,
+    };
+    for (const [method, input] of Object.entries(inputs)) {
+      const c = capture();
+      const log = createLogger({ service: 'api', version: 'dev', sink: c.sink });
+      const routes = { main: fail, link: fail, gateway };
+      const call = dispatchCandidateMethod(method as keyof typeof inputs, input, routes, log);
+      await expect(call, method).rejects.toThrow(/^unavailable$/);
+      expect(c.lines, method).toHaveLength(1);
+      expect(c.lines[0], method).toContain('57P01');
+      for (const secret of secrets) expect(c.lines[0], method).not.toContain(secret);
     }
   });
 });

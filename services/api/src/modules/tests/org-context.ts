@@ -356,6 +356,11 @@ const GUARD_TEXTS = {
   'slot full': 'slot_full',
   'slot not open': 'slot_state',
   'slot not in drive': 'slot_not_in_drive',
+  // M3b: a voice item's times (B-15), the spare question of a voice pool (B-17), an approval nobody could use any more
+  // (§3.5).
+  'a voice item needs its preparation and answer times': 'voice_times_missing',
+  'a voice section draws fewer items than its pool holds': 'pool_too_small',
+  'the test has already started': 'test_started',
 } as const;
 export type GuardKey = (typeof GUARD_TEXTS)[keyof typeof GUARD_TEXTS] | 'other';
 
@@ -508,6 +513,7 @@ export const restErrorCode = (err: unknown): OrgErrorCode => {
       // A2a fix round 1 (database D5, R5-64 b): a version that is not ready to leave draft or be approved.
       case 'mcq_key_missing':
       case 'rubric_missing':
+      case 'voice_times_missing':
       case 'variants_missing':
       case 'variant_key_missing':
       case 'variants_numbering':
@@ -539,6 +545,7 @@ export const restErrorCode = (err: unknown): OrgErrorCode => {
       case 'live_grant':
       case 'slot_full':
       case 'slot_state':
+      case 'test_started':
         return 'conflict';
       case 'drive_bad_state':
       case 'slot_outside_window':

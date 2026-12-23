@@ -5,11 +5,7 @@
 // write. The database is the fake of candidate.test-helpers.ts. Synthetic data only.
 import { createLogger } from '@trace/shared/log';
 import { describe, expect, it } from 'vitest';
-import {
-  M3B_NOT_BUILT,
-  dispatchCandidateMethod,
-  type CandidateRoutes,
-} from '../candidate/candidate-rpc.js';
+import { dispatchCandidateMethod, type CandidateRoutes } from '../candidate/candidate-rpc.js';
 import {
   DRIVE,
   NOTICE,
@@ -20,7 +16,14 @@ import {
 } from '../candidate/candidate.test-helpers.js';
 import { fail } from '../candidate/errors.js';
 import { signCandidateToken } from '../candidate/token.js';
-import { ageDeclare, consentRecord, noticeGet } from './steps.js';
+import {
+  ageDeclare,
+  consentRecord,
+  consentWithdraw,
+  extraTimeStartNow,
+  noticeGet,
+  statusGet,
+} from './steps.js';
 import { SQL } from './sql.js';
 
 const NOW = Date.parse('2026-10-17T08:00:00.000Z');
@@ -67,7 +70,9 @@ const setup = async () => {
     main: () => fail('unavailable'),
     link: () => fail('unavailable'),
     gateway: {
-      ...M3B_NOT_BUILT,
+      extraTimeStartNow: (i) => extraTimeStartNow(env, i.lobbyToken, rt),
+      consentWithdraw: (i) => consentWithdraw(env, i.token, rt),
+      statusGet: (i) => statusGet(env, i.portalToken, rt),
       ageDeclare: (i) => ageDeclare(env, i.lobbyToken, i.adult, rt),
       noticeGet: (i) => noticeGet(env, i.lobbyToken, rt),
       consentRecord: (i) => consentRecord(env, i.lobbyToken, i, rt),
