@@ -1,6 +1,6 @@
 # T4: api and bank: rubrics, typing, voice, follow-ups, quality card
 
-**Branch** `m5/t4-api`. **Model and reviews:** **Sonnet** writer; first reviews by **Opus** (spec-reviewer, security-reviewer, database-reviewer), then one confirming re-review. Findings about results or cutoffs are fixed by an Opus writer. **Documents** are on `m4/prep` and `m5/prep` until the leads merge them; written against M3b `94e1f6e4`, so check line numbers.
+**Branch** `m5/t4-api`. **Model and reviews:** **Sonnet** writer; first reviews by **Opus** (spec-reviewer, security-reviewer, database-reviewer), then one confirming re-review. Findings about results or cutoffs are fixed by an Opus writer. **Documents** are on `m4/prep` and `m5/prep` until the leads merge them; written against M3b `c24ed2f5`, so check line numbers.
 
 ## Goal
 People can write and approve rubrics, add typing passages and voice questions with a rubric and follow-ups, import them, use the new templates, publish; and the recruiter sees a quality card that says graded, being graded, partial, not calibrated or not available, and nothing about integrity.
@@ -20,7 +20,7 @@ People can write and approve rubrics, add typing passages and voice questions wi
 - **From T1:** `rubricProblems` for the check on save. **Database:** migration M5-b (`results_page` with `partial`, `quality_percentiles`, `rubric_versions.status`).
 
 ## Rulings that apply to you
-M5-2, M5-11, M5-18 · B-7 (typing needs `b2`; follow-ups are left out below v4) · A5-1, A5-3 (text for voice tests), A5-8 (the old default rubric cannot be chosen), A5-9, A5-11, A5-13, A5-21, A5-22, A5-28, A5-29 (M3b's "not scored" state stays for old voice tests only; one assertion of stream D5 changes on purpose, names: recheck), A5-33 (approved typing content is frozen), A5-35 (inline rubrics: "not calibrated" next to the score on the card and in the results list), A5-30 (language per item) · a typing test can be published only after M4's Wave 0 (preflight §2, point 0): until then `items-part.ts` is tested as a pure function · F-M5-2, F-M5-5, F-M5-9 defaults · RC-4, RC-5, RC-23 of `rechecks.md`.
+M5-2, M5-11, M5-18 · B-7 (typing needs `b2`; follow-ups are left out below v4) · A5-1, A5-3 (text for voice tests), A5-8 (the old default rubric cannot be chosen), A5-9, A5-11, A5-13, A5-21, A5-22, A5-28, A5-29 (`not_scored` only for versions without a `scoring_version`, in `results.ts` and `report-quality/routes.ts`; `withheld` of a withdrawn candidate wins over every state), A5-33 (approved typing content is frozen), A5-35 (inline rubrics: "not calibrated" next to the score on the card and in the results list), A5-30 (language per item) · a typing test can be published only after M4's Wave 0 (preflight §2, point 0): until then `items-part.ts` is tested as a pure function · F-M5-2, F-M5-5, F-M5-9 defaults · no recruiter label or path says "notice" (A4-42).
 
 ## Acceptance tests
 AT-M5-15 (`ai-drafts/*.test.ts`), 18 (api and recruiter tests), the card texts of 25. The M1 publish and import suites stay green.
