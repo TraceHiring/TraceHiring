@@ -16,11 +16,12 @@ One signed client for Claude on Bedrock in India, three adapters over it (grader
 ## Interfaces you build on, and those you must deliver
 - **Today:** `llm-grader.ts` (`LlmGrader`, `GradeRequest`, `RubricSnapshot`, `MockLlmGrader`), `llm-drafter.ts`, `llm-drafter.mock.ts` (`assertMockDrafterEnv`), `messaging-aws.ts` as a pattern for signing with an injected `fetch` and clock.
 - **The lead has fixed** `SttProvider`, `ConsistencyCheck` and the new fields of `GradeRequest`/`GradeResult`; the simulated servers are `scripts/lib/{sim-bedrock,sim-stt}.mjs`.
+- **No speech-to-text adapter:** the founder has not chosen a vendor (ABH-86) and no milestone builds one yet (A5-42). You write the interface's mock and nothing that names a vendor; your report says that the adapter is open.
 - **You deliver to T3:** `bedrockClient({ credentials, fetch, now })`, `createBedrockGrader(config)`, `createBedrockDrafter`, `createBedrockConsistency`, `MockSttProvider`, `MockConsistencyCheck`, `mock-2` of the grader, `VendorError { kind: 'throttled' | 'unavailable' | 'refusal' | 'cut_off' | 'schema' | 'config' | 'bad_request' }`.
 - Host fixed in code: `bedrock-runtime.ap-south-1.amazonaws.com`. Model ids from a code list, all starting `in.anthropic.`.
 
 ## Rulings that apply to you
-M5-6, M5-8, M5-15, M5-18 (`mock-2`), M5-20 · F-M5-1 (the `in.` profile is allowed; `apac.` and `global.` are refused) · A5-25 · check rule 13 of `scripts/check-boundaries.mjs`: a mock has an environment guard that allow-lists dev and staging.
+M5-6, M5-8, M5-15, M5-18 (`mock-2`), M5-20 · F-M5-1 (the `in.` profile is allowed; `apac.` and `global.` are refused) · A5-25 · A5-39 (your consistency adapter is not validated: it changes no rule and its result stays context) · A5-42 · check rule 13 of `scripts/check-boundaries.mjs`: a mock has an environment guard that allow-lists dev and staging.
 
 ## Acceptance tests
 AT-M5-12 (`bedrock/grader.test.ts`), 17 (`bedrock/client.test.ts`), 22 (`bedrock/{drafter,consistency}.test.ts`), the adapter half of 14.

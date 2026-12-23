@@ -27,6 +27,8 @@ For the M5 BUILD lead: **apply this list to the spec in your first commit** (`do
 | 20 | §5.2 read rights | `session_items (assessable, attempt, retake_of)`, | `session_items (assessable, attempt)` (`attempt` from M5-a on; never `retake_of` or `retake_reason`), | A5-31 |
 | 21 | §11.2 | The retry delay of the authoring and admin queues (M1-REV-5) is a bridge change in `wrangler.jsonc`. | The retry delay of the authoring and admin queues (M1-REV-5) is a commit of its own by the M4 lead, right after the bridge. | B-14 |
 | 22 | §11.2 | M4 owns the candidate app, the edge, the mirror and sweep, the integrity side and `authoring/`. | Same; the typing choice in the section editor and the marks in the results list and the review queue are work of M4's stream S6, on M5's contracts. | A5-12, A5-37 |
+| 26 | §4.8 | Drives of 5,000 and more: 2 hours, capacity booked 48 h ahead (operational note; no code). | Drives of 5,000 and more: 2 hours, capacity booked 48 h ahead. Drives above 5,000: quota and daily budget are raised by `drive-day.md` (DG-M5-09); the daily budget already from about 2,200 people with 6 machine-graded questions. | A5-41 |
+| 27 | §8 E8 | Median; spread stored; > 20 points → listed for calibration review | Median; the spread is worked out from the stored passes; above 20 points → listed by the operator command of A5-40 | A5-40 |
 
 ## 2. Add
 | # | Where | Text | Ruling |
@@ -34,3 +36,6 @@ For the M5 BUILD lead: **apply this list to the spec in your first commit** (`do
 | 23 | §2 and §5.2 `rubric_versions` | Api routes and screens for rubrics: list, create, read, change a draft, `review {approve}`. | A5-9 |
 | 24 | §7 "fails at start" | A Worker has no start: the registry throws a constant error for every scoring message, and the deploy check refuses half a configuration. | A5-25 |
 | 25 | §1.4, new row | A test with a typing section can be published only from M4's Wave 0 on (`b2`, notice v3). | B-7 |
+| 28 | §13, new row | The consistency check of the last question has its own deferred row, validated with the study (DG-M4-08): until then the mock writes 2 (not assessed) and M4 shows the fact as context only. Proxy: AT-M5-21, AT-M5-22. Owner: founder and M8 study, with ABH-87. | A5-39 |
+| 29 | §13, new row | No milestone builds the real speech-to-text adapter (DG-M5-05). M5 delivers the interface, the mock and the simulated server. The founder chooses the vendor (ABH-86); latest date: the M8 gate. Until then no real recording is turned into text. | A5-42 |
+| 30 | §4.8 and §2, operator | Answers with a spread above 20 points are listed by an operator command (DG-M5-20): `scripts/ops/grade-spread.mjs`. | A5-40 |

@@ -26,7 +26,7 @@ We build what the third column says. "Part" is the piece of work that must wait 
 | # | The plan says | We build | Why | If you say no |
 | --- | --- | --- | --- | --- |
 | 10 | Scoring runs on AWS servers (§8.1) | Cloudflare Workers and queues | Settled in ADR-027 | Reopen ADR-027 |
-| 11 | Claude and an Indian speech-to-text vendor (§8.1) | Both run as stand-ins ("mocks") until your AWS steps (F-M5-7), the 300 answers and the vendor choice (ABH-86) are done | No access and no contract yet | Nothing to change; the stand-ins go when those steps are done |
+| 11 | Claude and an Indian speech-to-text vendor (§8.1) | Both run as stand-ins ("mocks") until your AWS steps (F-M5-7), the 300 answers and the vendor choice (ABH-86) are done | No access and no contract yet | Nothing to change. Claude's stand-in goes when those steps are done. **The one for speech stays until somebody builds the connection to the vendor you choose; no milestone has that work yet** (A5-42) |
 | 12 | Extra grading "near band edges" (§4) and "within 5 points of a cutoff" (§7.1) | Only the cutoff rule, on the total score. Then every machine-graded question of that person is graded twice more, and the middle value counts | A quality score has no bands; the cutoff decides about the total | More grading and more cost in every test |
 | 13 | Simple scores ready in 30 s (§7.1) | Each section shows "ready" or "being graded". The total appears once, when all is in | An early total could cross a cutoff and start an integrity review for the wrong person | A total that can still change is shown |
 | 14 | 30 s "after submit" (build order); "after evidence is complete" (§12) | The clock starts when the last recording has arrived | A slow upload is not our scoring time | The target fails for voice on slow networks |
@@ -35,4 +35,4 @@ We build what the third column says. "Part" is the piece of work that must wait 
 | 17 | (nothing) | Limits: at most 20 machine-graded questions in a test and a daily number of grading calls for each customer | A mistake must not cause an endless bill | No limit, or other numbers |
 
 ## 3. Not proved in M5
-These gates of the plan need people, a vendor or real load. They stay open and are checked before M8, not dropped: machine grades within ±10 points of human grades; the speaking level against human raters; word errors by accent; fairness by native language; speed with the real vendors; the "text aimed at the grader" tests on the real model.
+These gates of the plan need people, a vendor or real load. They stay open and are checked before M8, not dropped: machine grades within ±10 points of human grades; the speaking level against human raters; word errors by accent; fairness by native language; speed with the real vendors; the machine check of the last question (does the explanation fit the answer); the "text aimed at the grader" tests on the real model.
