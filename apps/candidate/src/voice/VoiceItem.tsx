@@ -13,6 +13,7 @@ import {
   type ReactNode,
 } from 'react';
 import { useCopy } from '../i18n/language';
+import { pageNow } from '../page-clock';
 import { useNow } from '../test/clock';
 import { ErrorSummary, Status, ui } from '../ui';
 import { voiceCopy } from './copy';
@@ -79,7 +80,7 @@ export function VoiceItem(props: VoiceItemProps) {
   /** On the edge's clock: when the preparation began, and when this page first showed it. */
   const [prep, setPrep] = useState(() => ({
     servedAtMs: props.servedAtMs,
-    shownAtMs: Date.now() + offsetMs,
+    shownAtMs: pageNow() + offsetMs,
   }));
   const endsAtMs = prepEndsAt({
     ...prep,
@@ -105,7 +106,7 @@ export function VoiceItem(props: VoiceItemProps) {
     setAsksToSkip(false);
     if (record === null) return setPhase({ kind: 'practised' });
     recording.current = record((next) => {
-      if (next.kind === 'recording') setStartedAt(Date.now());
+      if (next.kind === 'recording') setStartedAt(pageNow());
       setPhase(next.kind === 'dropped' ? { kind: 'prep' } : next);
     });
     if (recording.current !== null) setPhase({ kind: 'opening' });
@@ -118,7 +119,7 @@ export function VoiceItem(props: VoiceItemProps) {
   const startNow = useEffectEvent(start);
   useEffect(() => {
     if (!preparing) return;
-    const wait = Math.max(0, endsAtMs - (Date.now() + offsetMs));
+    const wait = Math.max(0, endsAtMs - (pageNow() + offsetMs));
     const timer = setTimeout(() => startNow(), wait);
     return () => clearTimeout(timer);
   }, [preparing, endsAtMs, offsetMs]);
@@ -189,7 +190,7 @@ export function VoiceItem(props: VoiceItemProps) {
                 type="button"
                 className={ui.secondary}
                 onClick={() => {
-                  const at = Date.now() + offsetMs;
+                  const at = pageNow() + offsetMs;
                   setPrep({ servedAtMs: at, shownAtMs: at });
                   setPhase({ kind: 'prep' });
                 }}

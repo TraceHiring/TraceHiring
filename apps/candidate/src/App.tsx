@@ -62,6 +62,7 @@ import { commonCopy } from './i18n/common';
 import { useCopy } from './i18n/language';
 import { LanguageProvider } from './i18n/LanguageProvider';
 import { Shell } from './Shell';
+import { pageNow } from './page-clock';
 import { PartOf } from './PartOf';
 import { keepLoading, loadAll, partsOfATest } from './parts';
 import { SESSION_DEPS, type SessionDeps } from './session-deps';
@@ -564,13 +565,13 @@ function Flow({
       if (leftFor(from)) return null;
       if (!complete) return { why: 'parts' };
       const sentAtMono = performance.now();
-      const sentAt = Date.now();
+      const sentAt = pageNow();
       const res = await api.start(lobbyToken, {
         rulesAcknowledged: true,
         photo,
         ...(device === null ? {} : { device }), // absent: the edge notes "unknown" (B-43)
       });
-      const receivedAt = Date.now();
+      const receivedAt = pageNow();
       if (res.ok) {
         // The step stays busy until the next screen shows: what an earlier page left here may have to go first (W2-8).
         await onStarted(res.value, { sentAt, receivedAt, sentAtMono });

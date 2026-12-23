@@ -218,6 +218,45 @@ describe('the time is over on this page while an answer is recorded', () => {
     await goesOn();
   });
 
+  // SPEC-B-2, SPEC-B-3. Nothing here waits for an answer of the edge: the line is gone right after the jump.
+  it('it jumps beyond the end of the section while an answer travels: nothing closes, and the clock of the recording is right', async () => {
+    const deadlineAt = new Date(Date.now() + 600 * SEC).toISOString();
+    const later = mcqSection({ position: 2, state: 'not_entered' });
+    await recording({ sections: [voiceSection({ position: 1, deadlineAt }), later] });
+    setClock(28 * 60 * SEC);
+    screen.up = false;
+    await screen.tick(3 * SEC);
+    expect(clock()).toBe('Recording, 0:08 of 1:30');
+    expect(says(test('test.sectionClosed'))).toBe(false);
+    screen.up = true;
+    await screen.tick(3 * SEC);
+    await goesOn();
+  });
+
+  it.each([3_600, -3_600])(
+    'it jumps by %i s while the candidate prepares: nothing starts by itself',
+    async (by) => {
+      await screen.open(only());
+      await screen.tick(4 * SEC);
+      expect(clock()).toBe('Get ready: 0:26');
+      setClock(by * SEC);
+      screen.up = false;
+      await screen.tick(3 * SEC);
+      expect(clock()).toBe('Get ready: 0:23');
+      expect(mic.getUserMedia).not.toHaveBeenCalled();
+    },
+  );
+
+  it('a recording that starts right after a jump has its whole time', async () => {
+    await screen.open(only({ durationMs: 1_800 * SEC }));
+    await screen.tick(4 * SEC);
+    setClock((1_800 - 12) * SEC);
+    screen.up = false;
+    await screen.press(say('voice.prep.ready'));
+    await screen.tick(1 * SEC);
+    expect(clock()).toBe('Recording, 0:01 of 1:30');
+  });
+
   it.each(['test', 'section'] as const)(
     'the %s is over and nobody confirms it: the recording ends with the edge’s answer',
     async (whose) => {

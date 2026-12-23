@@ -39,6 +39,7 @@ import { useCopy } from '../i18n/language';
 import { useLeaveWarning } from '../leave-guard';
 import { log } from '../log';
 import type { ConsentProof } from '../media/consent';
+import { clockGap, GAP_MS, pageNow } from '../page-clock';
 import type { SessionBuffers } from '../session-buffers';
 import { addLost, clearLost, updateSession } from '../session-store';
 import type { SessionVoices } from '../session-voices';
@@ -76,6 +77,8 @@ export { DEFAULT_MAX_CHARS };
 const SUBMIT_RETRY_MS = 5_000;
 /** A section deadline is acted on this long after it passes on the server clock (the DO's reads close at once). */
 const SECTION_DEADLINE_SLACK_MS = 250;
+/** How often the page looks whether its clock and the device's have parted. */
+const WATCH_GAP_MS = 500;
 /** Item GETs per position after a 409 `out_of_order` (each after a successful flush). */
 const ITEM_TRIES = 3;
 /** The pause starts this long after the newest acknowledged event (A-6). */
@@ -296,7 +299,7 @@ export function Test({
     // The recording may leave the device only once the edge has its start (B-19).
     if (event.kind === 'voice.start') void streamRef.current?.flush();
   };
-  const serverNowMs = () => Date.now() + clockRef.current.offsetMs;
+  const serverNowMs = () => pageNow() + clockRef.current.offsetMs;
   const shownItem = items[current];
   const spoken = useSpoken({
     active: isV3(initialView),
@@ -517,7 +520,31 @@ export function Test({
     void startRecovery(null);
   });
 
+  /** `clockGap()` when the edge last told its time, and when it was last asked because of the gap. */
+  const gap = useRef({ told: 0, asked: null as number | null });
+  useEffect(() => {
+    gap.current.told = clockGap();
+  }, []);
+  /**
+   * The device slept, or its clock was set (SPEC-B-3). After a sleep this page's time is behind the edge's, so nothing ends by it;
+   * the edge is asked at once, and once: without a connection the question waits like every event.
+   */
+  const watchGap = useEffectEvent(() => {
+    const now = clockGap();
+    const { told, asked } = gap.current;
+    if (Math.abs(now - told) <= GAP_MS) return;
+    if (asked !== null && Math.abs(now - asked) <= GAP_MS) return;
+    if (halted() || outboxRef.current === null) return; // an attach tells the time
+    gap.current.asked = now;
+    void outboxRef.current.askTime();
+  });
+  useEffect(() => {
+    const timer = setInterval(() => watchGap(), WATCH_GAP_MS);
+    return () => clearInterval(timer);
+  }, []);
+
   const acked = useEffectEvent((info: AckInfo) => {
+    gap.current = { told: info.gapMs, asked: null };
     const next = { deadlineAtMs: info.deadlineAtMs, offsetMs: info.offsetMs };
     clockRef.current = next;
     setClock(next);
@@ -548,6 +575,7 @@ export function Test({
     const nextClock = { deadlineAtMs: Date.parse(next.deadlineAt), offsetMs: nextOffsetMs };
     clockRef.current = nextClock;
     setClock(nextClock);
+    gap.current = { told: clockGap(), asked: null };
     noteContact(nextSentAtMono);
     setTexts(textsOf(next));
     setChoices(choicesOf(next));
@@ -562,7 +590,7 @@ export function Test({
       positionAfter(layoutOf(next), c, servedOf(next, Object.keys(items).map(Number))),
     );
     // "Time is up" is over if time was given back (W2-11); a submit the candidate confirmed goes on (below).
-    setTimeUp(remainingMs(nextClock.deadlineAtMs, nextOffsetMs, Date.now()) <= 0);
+    setTimeUp(remainingMs(nextClock.deadlineAtMs, nextOffsetMs, pageNow()) <= 0);
     const goesOn = confirmed.current;
     setPhase((p) => (goesOn ? 'submitting' : p === 'confirm' ? p : 'working'));
     const wasHalted = haltRef.current !== null;
@@ -754,7 +782,7 @@ export function Test({
   useEffect(() => {
     const deadline = nextSectionDeadline(layout);
     if (deadline === null || halt !== null) return;
-    const wait = Math.max(0, deadline - (Date.now() + clock.offsetMs)) + SECTION_DEADLINE_SLACK_MS;
+    const wait = Math.max(0, deadline - (pageNow() + clock.offsetMs)) + SECTION_DEADLINE_SLACK_MS;
     const timer = setTimeout(() => {
       const ended = layout.sections.find((s) => s.state === 'open' && s.deadlineAtMs === deadline);
       if (ended !== undefined) void sectionEnded(ended.id, deadline);
@@ -881,7 +909,7 @@ export function Test({
     const isOver = () => !alive.current || done.current || submitRun.current !== run;
     const timeIsLeft = () => {
       const { deadlineAtMs, offsetMs: offset } = clockRef.current;
-      return remainingMs(deadlineAtMs, offset, Date.now()) > 0;
+      return remainingMs(deadlineAtMs, offset, pageNow()) > 0;
     };
     const backToWork = () => {
       submitting.current = null;
