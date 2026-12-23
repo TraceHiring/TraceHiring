@@ -56,25 +56,41 @@ const heldWithdrawal = async (c: EdgeContext, invitationId: string, session: Ses
   return { status, requestedAt: new Date(withdrawal.at).toISOString() };
 };
 
-/** api has not heard of the end of a test that began. */
-const runsForApi = ({ progress }: PortalStatusRes): boolean =>
-  progress === 'in_progress' || progress === 'not_started';
+/** api has no word of an end: it can be behind the session object. */
+const maybeBehind = ({ progress }: PortalStatusRes): boolean =>
+  progress === 'in_progress' || progress === 'not_started' || progress === 'closed';
+
+/** Where the test stands, by whoever knows more. A link that ran out opens no test again, so a running one stays "closed". */
+const progressNow = (
+  { progress }: PortalStatusRes,
+  { receipt, test }: SessionWithdrawal,
+): PortalStatusRes['progress'] => {
+  if (receipt !== null) return 'submitted';
+  if (test === 'on_hold') return 'on_hold';
+  return test === 'running' && progress === 'not_started' ? 'in_progress' : progress;
+};
 
 /**
- * api's status answer, field by field. `held`: a withdrawal of this Worker's objects that api does not show. `receipt`: the
- * session object's, which stands for a test that api still takes for running: its last message waits for a recording
- * (up to 15 minutes, B-20) or for a database that is away. Until that message nobody can say what is stored.
+ * api's status answer, field by field. `held`: a withdrawal of this Worker's objects that api does not show. `session`: what the
+ * session object says, which stands while api can be behind it: a test's last message waits for a recording (up to 15 minutes,
+ * B-20) or for a database that is away, and api may even have missed the start. Until that message nobody can say what is
+ * stored, so the list is left out and never called empty.
  */
 const copyStatus = (
   out: PortalStatusRes,
   held: PortalStatusRes['withdrawal'],
-  receipt: SessionWithdrawal['receipt'],
+  session: SessionWithdrawal | null,
 ): PortalStatusRes => ({
   title: out.title,
-  progress: held !== null ? 'withdrawn' : runsForApi(out) && receipt ? 'submitted' : out.progress,
+  progress:
+    held !== null
+      ? 'withdrawn'
+      : session !== null && maybeBehind(out)
+        ? progressNow(out, session)
+        : out.progress,
   consentLanguage: out.consentLanguage,
-  submittedAt: out.submittedAt ?? receipt?.submittedAt ?? null,
-  receiptRef: out.receiptRef ?? receipt?.receiptRef ?? null,
+  submittedAt: out.submittedAt ?? session?.receipt?.submittedAt ?? null,
+  receiptRef: out.receiptRef ?? session?.receipt?.receiptRef ?? null,
   // Nothing is scored after a withdrawal: no report date stands next to one (W2-6).
   reportDueAt: held === null && out.withdrawal === null ? out.reportDueAt : null,
   extraTime:
@@ -92,7 +108,9 @@ const copyStatus = (
       ? held
       : { status: out.withdrawal.status, requestedAt: out.withdrawal.requestedAt },
   media:
-    out.media === null || out.progress === 'in_progress' || (runsForApi(out) && receipt !== null)
+    out.media === null ||
+    out.progress === 'in_progress' ||
+    (maybeBehind(out) && session !== null && session.test !== 'none')
       ? null
       : {
           startPhoto: out.media.startPhoto,
@@ -132,7 +150,7 @@ export const mountPortalRoutes: (app: Hono<EdgeEnv>, deps: RouteDeps) => void = 
       const id = claims.invitation_id;
       const session = await otpCall(() => sessionFor(c, id).withdrawal());
       const held = await heldWithdrawal(c, id, session);
-      return sendJson(c, PortalStatusRes, copyStatus(out, held, session.receipt));
+      return sendJson(c, PortalStatusRes, copyStatus(out, held, session));
     }),
   );
 

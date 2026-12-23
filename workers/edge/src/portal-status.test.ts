@@ -185,13 +185,39 @@ describe('a test that ended before api heard of it (B-20, B-29)', () => {
     await submit();
     expect(await shown()).toEqual(STATUS);
   });
+
+  it('its link ran out before api heard of the submit: submitted all the same', async () => {
+    const { shown, submit } = await ended({ ...RUNNING, progress: 'closed' });
+    const { receiptRef, submittedAt } = await submit();
+    expect(await shown()).toEqual({
+      ...RUNNING,
+      ...{ progress: 'submitted', submittedAt, receiptRef, media: null },
+    });
+  });
+
+  it.each(['in_progress', 'not_started', 'closed'] as const)(
+    'runs, and then is on hold, while api says %s: the session object knows, and nothing is called empty',
+    async (progress) => {
+      const media = { startPhoto: false, voiceAnswers: [] };
+      const { h, shown } = await ended({ ...RUNNING, progress, media });
+      // A link that ran out stays "closed" for a test that runs: nobody can open it again.
+      const runs = progress === 'closed' ? 'closed' : 'in_progress';
+      expect(await shown()).toEqual({ ...RUNNING, progress: runs, media: null });
+      h.clock.ms = suspendAlarm(h.clock.ms) + 1;
+      await h.session.sessions.get(INVITATION)?.core.alarm();
+      h.clock.ms += RESEND_AFTER_MS;
+      const token = await h.loginPortal();
+      const res = PortalStatusRes.parse(await (await status(h, token)).json());
+      expect(res).toEqual({ ...RUNNING, progress: 'on_hold', media: null });
+    },
+  );
 });
 
 describe('the withdrawal a session object holds (W2-6)', () => {
   /** A started test whose candidate is on the status page; api shows no withdrawal. */
-  const started = async () => {
+  const started = async (answer: PortalStatusRes = RUNNING) => {
     const h = await sessionHarness({
-      overrides: { statusGet: async () => RUNNING },
+      overrides: { statusGet: async () => answer },
     });
     const { token: session, view } = await h.startSession();
     h.clock.ms += RESEND_AFTER_MS;
@@ -222,6 +248,17 @@ describe('the withdrawal a session object holds (W2-6)', () => {
     const at = h.clock.ms;
     h.clock.ms += 5_000;
     expect(await shown(h, token)).toEqual(withdrawnAt(at));
+  });
+
+  it('the same when api has not even heard of the start: nothing is called empty', async () => {
+    const { h, token, session } = await started({
+      ...{ ...RUNNING, progress: 'not_started' },
+      media: { startPhoto: false, voiceAnswers: [] },
+    });
+    h.queue.state.fail = 1_000;
+    const json = { confirm: 'withdraw' };
+    await h.request('POST', '/v1/session/withdraw', { token: session, json });
+    expect(await shown(h, token)).toEqual(withdrawnAt(h.clock.ms));
   });
 
   it.each(['submitted', 'suspended'])('withdrawn after a %s test: the same', async (kind) => {
