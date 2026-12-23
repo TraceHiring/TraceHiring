@@ -276,6 +276,7 @@ export const withdrawalPath = ({
   switch (step.name) {
     case 'test':
       return 'session';
+    case 'consent':
     case 'deviceCheck':
     case 'rules':
     case 'extraTime':
