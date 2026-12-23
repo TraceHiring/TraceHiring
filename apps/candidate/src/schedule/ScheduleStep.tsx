@@ -4,10 +4,12 @@
 // time?" leads to the self-reschedule; `closed` never reaches this screen. No count and nothing about another
 // candidate (rule 5).
 import type { CandidateSchedule } from '@trace/shared/contracts/candidate';
-import { COPY } from '../copy';
+import { useCopy } from '../i18n/language';
+import { Invited } from '../steps/Invited';
 import { PracticeButton } from '../steps/PracticeButton';
 import { StatusButton } from '../steps/StatusButton';
 import { StepHeading, ui } from '../ui';
+import { scheduleCopy } from './copy';
 import { When } from './time';
 
 interface Props {
@@ -34,26 +36,28 @@ export function ManageEntry({
   onManage(): void;
   disabled?: boolean;
 }) {
+  const t = useCopy(scheduleCopy);
   return (
     <button type="button" className={ui.secondary} onClick={onManage} disabled={disabled}>
-      {COPY.manage.entry}
+      {t('manage.entry')}
     </button>
   );
 }
 
 /** The times the edge sent. After the start window (`missed`) only the slot's own time is still useful. */
 function Times({ schedule, missed = false }: { schedule: CandidateSchedule; missed?: boolean }) {
+  const t = useCopy(scheduleCopy);
   const rows: [string, string][] = [];
   if (schedule.mode === 'scheduled' && schedule.slotStartsAt !== undefined)
-    rows.push([COPY.schedule.testTime, schedule.slotStartsAt]);
+    rows.push([t('schedule.testTime'), schedule.slotStartsAt]);
   if (!missed) {
     if (schedule.lobbyOpensAt !== undefined)
       rows.push([
-        schedule.mode === 'scheduled' ? COPY.schedule.enterFrom : COPY.schedule.startFrom,
+        schedule.mode === 'scheduled' ? t('schedule.enterFrom') : t('schedule.startFrom'),
         schedule.lobbyOpensAt,
       ]);
     if (schedule.startWindowEndsAt !== undefined)
-      rows.push([COPY.schedule.startBy, schedule.startWindowEndsAt]);
+      rows.push([t('schedule.startBy'), schedule.startWindowEndsAt]);
   }
   if (rows.length === 0) return null;
   return (
@@ -79,16 +83,17 @@ export function ScheduleStep({
   onStatus,
   onPractice,
 }: Props) {
+  const t = useCopy(scheduleCopy);
   if (schedule.phase === 'wait_lobby') {
     return (
       <section>
-        <StepHeading>{COPY.schedule.waitTitle}</StepHeading>
-        <p className={ui.text}>{COPY.otp.intro(title, durationMinutes)}</p>
+        <StepHeading>{t('schedule.waitTitle')}</StepHeading>
+        <Invited title={title} durationMinutes={durationMinutes} />
         <Times schedule={schedule} />
-        <p className={ui.text}>{COPY.schedule.wait}</p>
+        <p className={ui.text}>{t('schedule.wait')}</p>
         <div className={ui.actions}>
           <button type="button" className={ui.button} onClick={onCheckAgain}>
-            {COPY.schedule.checkAgain}
+            {t('schedule.checkAgain')}
           </button>
           <PracticeButton onPractice={onPractice} />
           <ManageEntry onManage={onManage} />
@@ -100,8 +105,8 @@ export function ScheduleStep({
   const offer = schedule.phase === 'reschedule_offer';
   return (
     <section>
-      <StepHeading>{COPY.schedule.missedTitle}</StepHeading>
-      <p className={ui.text}>{offer ? COPY.schedule.offer : COPY.schedule.missed}</p>
+      <StepHeading>{t('schedule.missedTitle')}</StepHeading>
+      <p className={ui.text}>{offer ? t('schedule.offer') : t('schedule.missed')}</p>
       <Times schedule={schedule} missed />
       <div className={ui.actions}>
         <ManageEntry onManage={onManage} />
