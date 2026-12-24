@@ -155,19 +155,24 @@ describe('the bucket', () => {
       `${folder}/transcripts/`,
       `${folder}/transcripts/../final.json`,
       `${folder}/transcripts/a/b.json`,
+      // BR-SEC-2: another org's, and another session's.
+      `sessions/${RULESET_ID}/${SESSION_ID}/transcripts/a.json`,
+      `sessions/${ORG_ID}/${RULESET_ID}/transcripts/a.json`,
       `media/${ORG_ID}/${SESSION_ID}/transcripts/a.json`,
       `/${folder}/transcripts/a.json`,
       'transcripts/a.json',
     ]) {
-      await expect(transcripts.put(key, '{}', SHA), key).rejects.toThrow(
+      await expect(transcripts.put(ids, key, '{}', SHA), key).rejects.toThrow(
         'quality_transcript_key_refused',
       );
-      await expect(transcripts.get(key), key).rejects.toThrow('quality_transcript_key_refused');
+      await expect(transcripts.get(ids, key), key).rejects.toThrow(
+        'quality_transcript_key_refused',
+      );
     }
     expect(files.calls).toEqual([]);
     const key = `${folder}/transcripts/2-1.json`;
-    await transcripts.put(key, '{}', SHA);
-    expect(await transcripts.get(key)).toBeNull();
+    await transcripts.put(ids, key, '{}', SHA);
+    expect(await transcripts.get(ids, key)).toBeNull();
     expect(files.calls).toEqual([`put ${key}`, `get ${key}`]);
   });
 
@@ -204,7 +209,7 @@ describe('the bucket', () => {
     const { quality, integrity } = build();
     const transcript = `sessions/${ORG_ID}/${SESSION_ID}/transcripts/1.json`;
     const picture = `media/${ORG_ID}/${SESSION_ID}/start_photo.jpg`;
-    await expect(quality.transcripts.get(transcript)).rejects.toThrow(BINDING_UNAVAILABLE);
+    await expect(quality.transcripts.get(ids, transcript)).rejects.toThrow(BINDING_UNAVAILABLE);
     await expect(integrity.pictures.delete(ids, picture)).rejects.toThrow(BINDING_UNAVAILABLE);
     await expect(integrity.storedMirror(ids)).rejects.toThrow(BINDING_UNAVAILABLE);
     await expect(quality.evidence.get(transcript)).rejects.toThrow(BINDING_UNAVAILABLE);

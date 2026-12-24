@@ -33,14 +33,17 @@ export interface SendOptions {
   delaySeconds?: number;
 }
 
+/** Whose files a key may name: every store compares the key with these ids before it touches the bucket. */
+export type SessionFiles = Pick<SessionIds, 'orgId' | 'sessionId'>;
+
 /** Transcripts are the one thing the quality side writes to R2 (M5-16): only under `sessions/<org>/<session>/transcripts/`. */
 export interface TranscriptStore {
-  put(key: string, body: string, sha256: string): Promise<void>;
-  get(key: string): Promise<string | null>;
+  put(ids: SessionFiles, key: string, body: string, sha256: string): Promise<void>;
+  get(ids: SessionFiles, key: string): Promise<string | null>;
 }
 /** A refused picture is the one thing the integrity side deletes from R2 (M4-18): only keys under `media/<org>/<session>/`. */
 export interface PictureEraser {
-  delete(ids: Pick<SessionIds, 'orgId' | 'sessionId'>, key: string): Promise<void>;
+  delete(ids: SessionFiles, key: string): Promise<void>;
 }
 
 /** What both sides get for one invocation. */
