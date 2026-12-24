@@ -202,6 +202,46 @@ describe('a voice session with a retake', () => {
     expect(await recordings(s)).toHaveLength(2);
   });
 
+  // M4 bridge (BR-SPEC-3): the inputs of M5's scoring through the real statements, grants and columns.
+  it('assessable, active_ms and probe_answered are stored as sent, the retake included, and read by the scorer', async () => {
+    const s = await startVoiceSession(h, t, { patch: { probeAnswered: true } });
+    const rows = s.message.served;
+    const spoken = rows.filter((r) => r.sectionId === t.ids.sV);
+    const [first, second] = spoken.filter((r) => (r.attempt ?? 1) === 1);
+    const retake = spoken.find((r) => r.attempt === 2);
+    if (!first || !second || !retake) throw new Error('two spoken questions and a retake');
+    first.assessable = false;
+    retake.assessable = true; // the second question says nothing
+    rows.filter((r) => r.sectionId !== t.ids.sV).forEach((r, n) => (r.activeMs = 1_000 * (n + 1)));
+    // The row of a progress message is there already, so the final one updates it.
+    expect(await progress(s.progress('start'))).toBe('inserted');
+    await mirror(s);
+    const read = await h.stage('trace_quality_worker', ORG, async (tx) => ({
+      items: await tx.query<{ item: string; assessable: boolean | null }>(
+        'select item_version_id::text as item, assessable from public.session_items where session_id = $1::uuid',
+        [s.session],
+      ),
+      times: await tx.query<{ item: string; ms: number | null }>(
+        'select i.item_version_id::text as item, r.active_ms as ms from public.responses as r ' +
+          'join public.session_items as i on i.id = r.session_item_id where r.session_id = $1::uuid',
+        [s.session],
+      ),
+      probe: await tx.query('select probe_answered from public.sessions where id = $1::uuid', [
+        s.session,
+      ]),
+    }));
+    const said = new Map(read.items.map((r) => [r.item, r.assessable]));
+    expect([first, second, retake].map((r) => said.get(r.itemVersionId))).toEqual([
+      ...[false, null, true],
+    ]);
+    expect(read.times.length).toBeGreaterThan(0);
+    for (const { item, ms } of read.times) {
+      expect(ms).toBe(rows.find((r) => r.itemVersionId === item)?.activeMs);
+      expect(ms).toBeGreaterThan(0);
+    }
+    expect(read.probe).toEqual([{ probe_answered: true }]);
+  });
+
   it('a suspended session keeps its rows; the tail adds the late recording; a redelivery adds nothing', async () => {
     const s = await startVoiceSession(h, t);
     const uploading = voiceOf().map((v) =>
