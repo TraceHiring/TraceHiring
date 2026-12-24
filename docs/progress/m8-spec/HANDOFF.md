@@ -1,6 +1,6 @@
 # HANDOFF: M8 spec (closed-beta gate), 2026-12-24
 
-Branch `m8/spec` from `trace/main` = `b87dc941`. Documents only. The repo wins over this file. Coordination: the chat "Trace M8 closed beta supervisor".
+Branch `m8/spec` from `trace/main` = `b87dc941`. Documents only. The repo wins over this file. Coordination: the chat "Trace supervisor 2: M3b to closed beta" (since 2026-12-24, 08:00).
 
 ## Where we are
 - Phase **SPEC done**, revision 4. Main file `specs/m8-beta-gate.md`; parts `m8-register`, `m8-load-test`, `m8-operations`, `m8-release`, `m8-production`, `m8-people`. Working papers `rows-a.md` to `rows-d.md` (408 collected checks).

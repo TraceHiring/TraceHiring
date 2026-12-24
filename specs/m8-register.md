@@ -138,6 +138,11 @@ R-87 takes over DG-M7-15.
 | R-89 | No recording is left on the device after a slow reload | slow line, reload during the upload, then the store of the browser is empty | M3b; check U | Gate |
 | R-90 | The code for the status page is really sent (missing since M2) | one status login on staging with a mailed code | M3b; check U | Gate |
 
+**Accepted for the beta, looked at again before M8** (supervisor, 2026-12-24). No detail here; it is in the notes of M3b.
+| Id | What must be proved | How, and the evidence | Owner | Class |
+| --- | --- | --- | --- | --- |
+| R-91 | M3B-REV-18 (Low, edge) was looked at again, and it is either changed or accepted once more in writing | dated line in the security record | S | Gate: the look, not a change |
+
 **Answers only the founder can give, already in the queue.** **Before the gate** (rule 9, or named for M8): A-D1-37 with C-36 · M2-44 · M2-16 (date of birth in an invite file) · DG-M5-18.
 Others (Record; a default is built): A-AUD-04 A-AUD-25 C-26 C-27 C-28 C-29 C-88 C-98 DG-M4-23 M1-31 M1-40 M1-41 M2-13.
 **A check for the lead with access to Linear**, on day one: DG-M6-14, together with the lines of ABH-80 and ABH-81 (DC-M8-9 of the main file).

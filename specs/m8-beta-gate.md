@@ -151,14 +151,14 @@ working days, cost, open dead letters. One page for each drive, without names. E
 Plain words. "If you say nothing" is what counts until you answer; where the plan sets a target, silence never lowers it. Costs before tax. The table of §8.2 is the text as it was before the answers; **§8.1 is what counts.**
 
 ### 8.1 Answers of the founder, 2026-12-24
-Given by multiple choice in the supervisor's chat, on a summary in plain words, not on this text; passed on to this chat by the supervisor.
+Given by multiple choice in the supervisor's chat, on a summary in plain words, not on this text; passed on to this chat by the supervisor; also in build-notes §0. What must exist before the first candidate, in order: `m8-people.md` §4.1. The messages to counsel, Hindi reader, question writer and partner: "we will do it later".
 | Row | Answer | What it changes |
 | --- | --- | --- |
 | F-M8-1 | **Budget: yes in principle; ask before each purchase** | Each purchase gets its own question with the sum. With F-M8-2 the tests cost up to 500 USD. **Not asked:** the private place for evidence, and the daily limit for machine grading, which Claude now needs from the first drive on. Both before BUILD 1 |
 | F-M8-2 | The 50,000 test comes later, in M13 | L8, L-T2 and AT-M8-L16 leave M8 (R-03). 20,000 stays |
 | F-M8-3 | Storage outside India during a test is acceptable **if the notice says so and counsel has read it** | Two conditions of the gate (R-84). The place is still to be measured (DC-M8-3); if it is another one, the sentence changes and counsel reads it again |
 | F-M8-4 | E-mail only | R-79 waits for the first partner who needs more |
-| **F-M8-5** | **Claude grades the written answers from day one; people grade the spoken ones.** Not what was recommended; confirmed by a second question | 300 written answers graded by people and a passed calibration become conditions of the gate (G-14, R-13, R-75). They cannot come from the study or the first drives any more, so they are written for this purpose (`m8-people.md` P-7). The expert, hired by the founder, and the AWS steps go to the top of the waiting list |
+| **F-M8-5** | **Claude grades the written answers from day one; people grade the spoken ones.** Not what was recommended; confirmed by a second question | 300 written answers graded by people and a passed calibration become conditions of the gate (G-14, R-13, R-75). They cannot come from the study or the first drives any more, so they are written for this purpose (`m8-people.md` P-7). The expert, hired by the founder, grades them (a second grader is our proposal, not decided); this and the AWS steps go to the top of the waiting list |
 | F-M8-6 | The study of 500 sessions before paid customers | R-78 leaves the gate, with everything the row names |
 | F-M8-7 | Spoken answers in the beta, people listen and grade; choose a vendor meanwhile | R-77; hours of listening in §7.4; the adapter is a package of its own before pilots |
 | F-M8-8 | 250 checked questions for one job first | R-72, `m8-people.md` §3. **Which job is not said yet**: the first partner decides it, and the expert needs it first |
@@ -207,7 +207,7 @@ a mistaken "under 18" (rule 9) · may an invitation file hold a date of birth (Q
 | --- | --- | --- |
 | **Claude misses the 85 %** in the calibration, or AWS refuses the access or the quota | first trial in BUILD 3; quota answer | The gate stays closed. Better rubrics or prompts are tuned on other answers than the 300, then a full new run. If it still misses: back to the founder with F-M8-5, people grade written answers too. The target is not lowered |
 | People's work is later than the code | no partner, writer or counsel by the end of M5 | `m8-people.md` §4 now; report in every handoff |
-| M8 grows into a second build phase | more than the 90 rows, features among them | only rows of the register; everything else to the founder |
+| M8 grows into a second build phase | more than the 91 rows, features among them | only rows of the register; everything else to the founder |
 | 30 s for results after a common deadline are out of reach | L6 with 60 connections and R2 read outside the transaction still above | F-M8-13 with two numbers |
 | The hot path needs another design to start 20,000 in 60 s | L3 bends early even with 60 connections and a large database | next step on paper: one transaction for a start, then the start recorded through the queue after the object has begun. It touches rule 9 and the window check, so it needs a spec of its own and a review |
 | Costs run away | alerts at 50 and 80 % | stop rules, one shared stop file |
