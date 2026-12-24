@@ -212,16 +212,36 @@ deadline and the 60 seconds that everybody has.
 "without a network", ran into its 8 minutes in 51489893076 (reviewed code) and in 51505005136 (`fba3f648`, where 51502728115 had been
 green). `9314cc5b` calls it a crashed tab that does not close, and this reviewer first said the same: **that is wrong**, and the commit
 does not cure it. In both runs the saved page shows the candidate offline before the recording, waiting for "I'm ready"; the
-recording, the reload and the withdrawal that follow were not checked. Likely cause, by reading: the test cuts the network as soon as
-the question's heading is there, and the question itself, loaded after it, never comes. Two runs prove or refute it:
-51509191444 and 51509195873. If it is not the test, it is a finding about the app.
+recording, the reload and the withdrawal that follow were not checked. **Cause, proved:** the test cuts the network as soon as the question's heading
+is there; the question itself, loaded after it, never comes, and the test waits without a limit for a button on it. Run 51509191444
+(`m3b/review-race`, the question four seconds late) hangs with the same saved page, the clock at 28:01 as in both red runs; run
+51509195873 (`m3b/review-race-wait`, the same delay, and the test waits for "I'm ready" before it cuts the network) is green. So it is
+a race in the test and no lost withdrawal. The fix is that wait, never a retry or a longer limit. What the app does at that moment is
+M3B-REV-28.
+
+**M3B-REV-28, Medium, OPEN, owner M3b FIX round: after a short outage a question that did not load stays away.** The line drops
+after the heading of a question and before the question itself. Tried in the app's own code on `fba3f648` with outages of 30, 60, 90
+and 130 seconds and 10 minutes (`apps/candidate/src/test/Test.tsx`, the effect that calls `loadItem`, and `setItemFailed`).
+- **While the line is down** the page says "We could not load this question. Check your connection and try again." with "Try again",
+  and "Offline: your answers are kept on this device". That is true.
+- **Under 120 seconds:** the line above then says "Back online", but the question is not asked for again, 0 times in the 60 seconds
+  measured, and the page still tells the candidate to check the connection. The button brings it; a reload is not needed. The time
+  runs on, as in every outage of that length, now also after it.
+- **From 120 seconds on:** right. The question comes by itself after the pause and the time is given back.
+- No test shows any of this. Smallest fix: when the line is back, ask again for the question that failed. A case for a short and for a
+  long outage.
+
+**M3B-REV-29, Low, owner M3b FIX round (fix, or accept in the spec): the time to prepare can be over before the question was seen.**
+When the edge has served a spoken question and only its answer was lost, a second request gets the first serve time (checked at the
+edge). After 40 seconds the candidate sees the question for the first time with 5 seconds to prepare instead of 30. The spec counts
+from the serve on purpose, because of reloads (B-16); this case is not named there.
 
 **Two limits stay, both Low, written into spec FIX-1, owner M8 (the test on real phones):** several silences that together last over
 120 seconds give back only the time of the last one; and what reaches the edge more than 60 seconds after the deadline is too late,
 for spoken answers as for typed ones (the rule of M3a).
 
 **The conditions, all owned by the M3b FIX round and due before M3b closes:** REV-3 to REV-8, REV-10 (a green chaos run on the final
-commit), REV-27, REV-11, REV-17 before the first staging deploy, and the open Lows, each fixed or with an owner. They were **not**
+commit), REV-27 to REV-29, REV-11, REV-17 before the first staging deploy, and the open Lows, each fixed or with an owner. They were **not**
 judged here, nor was what the FIX round added besides. M4 and M5 build on a branch that still moves until then.
 
 ## Not verified, and why
