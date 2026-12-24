@@ -236,8 +236,10 @@ test('the whole way needs only a keyboard, and the focus is never lost, hidden o
     // M3B-REV-5: in a small window the time stays in view while the answer is written, and what has the focus is not behind it,
     // on the way down and back up again.
     keys.at('written question, small window');
-    const size = page.viewportSize() ?? { width: 1280, height: 720 };
-    await page.setViewportSize({ width: 320, height: 320 });
+    // The test is in full screen, where Playwright cannot resize the window: only what the page sees gets smaller.
+    const cdp = await page.context().newCDPSession(page);
+    const small = { width: 320, height: 320, deviceScaleFactor: 1, mobile: false };
+    await cdp.send('Emulation.setDeviceMetricsOverride', small);
     const timer = page.getByTestId('timer');
     await expect(timer).toBeInViewport({ ratio: 1 });
     await keys.to(en.button('submit'));
@@ -246,7 +248,9 @@ test('the whole way needs only a keyboard, and the focus is never lost, hidden o
     await keys.backTo(en.button('finish'));
     await expect(timer).toBeInViewport({ ratio: 1 });
     await keys.to(en.field('answer'));
-    await page.setViewportSize(size);
+    const size = page.viewportSize() ?? { width: 1280, height: 720 };
+    await cdp.send('Emulation.setDeviceMetricsOverride', { ...small, ...size });
+    await cdp.detach();
     keys.at('written question');
     // Tab leaves the text and writes nothing into it.
     await keys.toAndPress(en.button('next'));

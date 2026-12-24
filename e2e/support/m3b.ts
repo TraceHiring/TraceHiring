@@ -27,6 +27,8 @@ const atRest = (page: Page) => page.emulateMedia({ reducedMotion: 'reduce' });
  */
 export const axeFindings = async (page: Page, screen: string): Promise<string[]> => {
   await atRest(page);
+  // From the top of the page: the bar with the times lies over what scrolls under it, and then nobody can tell the contrast there.
+  await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
   const { violations, incomplete } = await new AxeBuilder({ page })
     .withTags(TAGS)
     .options({ rules: { 'target-size': { enabled: true } } })
