@@ -44,6 +44,8 @@ AT-M4-23 (`warmup/*.test.tsx`), 38 (`test/TypingItem.test.tsx`), the app half of
 - The follow-up's events carry `part: 'follow_up'` and the question's own `n`. `recording` (a new uuid for each recording) goes with `voice.start` and is compared with `VoiceViewV4`.
 - `latencyP95Ms` and `finals` go with the submit; `probe/finish` takes `ProbeFinishReq`.
 
+- `left_out` can also mean that the test has nothing to write; you never know why, and no text says it (R2).
+
 ## Testing bundle `b2`
 `private.current_integrity_bundle()` answers `b1` until all six streams are merged (spec M4-2, 12.5). So test `b2` yourself: a fixture with bundle `b2` in unit tests, the function replaced inside the test in SQL and database tests. Never write `b1` or `b2` as the current bundle in code.
 

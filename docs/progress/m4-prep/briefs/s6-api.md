@@ -39,6 +39,11 @@ AT-M4-10 (`report-integrity/leak.test.ts`), 27 (`report-integrity/accommodation-
 - Your contracts: `IntegrityTimelineRes`, `TIMELINE_PAGE`, `IntegrityCard.details` and `.revision` in `@trace/shared/contracts/d1-integrity`; settings, presets, view and locks of the 14 settings in `@trace/shared/contracts/m4-settings`.
 - Beside `burst_after_tab` say that it needs `fullscreen_tab_focus`: without it no leaving is recorded.
 
+- **No answer of yours says that an accommodation was applied (R4):** not on the report, not beside a result, not in a list. The column `sessions.accommodation_applied` is no longer readable by staff after M4-b. Test: it stands in no `select` and in no answer of the api.
+- The card shows `EVIDENCE_STRENGTH_MEANS` and `NOT_EVERY_SIGNAL` with every result (built by the lead): keep both, word for word, for every report alike (R1).
+- What comes of the input class (`assisted_input`, `input_nokey`) stands in the timeline only, which needs an assignment.
+- The lobby read also answers `hasWriting` for a `b2` test: false when it has no written and no typing question (R2; the SQL is the lead's, M4-b). `warmup` follows the setting alone.
+
 ## Testing bundle `b2`
 `private.current_integrity_bundle()` answers `b1` until all six streams are merged (spec M4-2, 12.5). So test `b2` yourself: a fixture with bundle `b2` in unit tests, the function replaced inside the test in SQL and database tests. Never write `b1` or `b2` as the current bundle in code.
 

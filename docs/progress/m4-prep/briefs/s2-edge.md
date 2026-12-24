@@ -44,7 +44,9 @@ AT-M4-07 (labels: `session-replay.test.ts`), 08 (`replay.property.test.ts`), 13,
 ## Changed after the first reviews of Wave 0 (wins over the text above; `spec-vs-code.md` section 5)
 - Read spec 4.6 too: you write `usable`. A suppressed family is `usable: true`; a skipped warm-up leaves `provenance` at `usable: true`; `screen` is false for a browser that cannot say it, known from the device check, never from missing signals.
 - `warmup/begin` answers `left_out` when `inputAssist` is set. An open answer always has `write` and `copy`.
-- The chain's `accommodation` entry is written when the session ends. `tickets: []` whenever the camera is not `scored`. The input class `c` stays for everybody.
+- **`left_out` has one answer for every cause (R2):** api tells you in `lobby.hasWriting` whether the test has a written or typing question. Keep it in the lobby record and **take it out of every answer to a page** (`withFlags` in `routes-invite.ts` copies the whole object today). `warmup/begin` answers `left_out` when it is false, and in the four cases above. `lobby.warmup` stays true for such a test, as for a candidate with `inputAssist`. Tests: "the six causes: the same status, headers and bytes" and "no answer to a page has `hasWriting`".
+- **With and without `inputAssist` the same work (R1):** the same files, the same number of requests, sent at the same moments. Test it by comparing the recorded calls of two sessions with the same input.
+- The chain's `accommodation` entry is written when the session ends: **after a submit, a deadline, a withdrawal and an alarm, with a test for each.** `tickets: []` whenever the camera is not `scored`. The input class `c` stays for everybody.
 - Every `at` and `ms` you write into `integrity-input.json` is cut to its bounds, and you keep the first `DO_FACTS_PER_KIND` facts of a kind. Test: extreme but accepted input still gives a file that parses.
 - The follow-up: `part` on its events and in `VoiceViewV4`, `followUpNo` in the mirror. `recording` is answered only to a page that sent one.
 - `POST /v1/session/submit` needs a body limit of its own: 100 `finals` are about 10 kB, the route takes 4 kB today.

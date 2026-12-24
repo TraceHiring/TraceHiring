@@ -39,13 +39,15 @@ AT-M4-01, 02 (engines), 03, 04, 05, 06, 15, 17, 25, 26, 28 (nudges), 30 (facts),
 - `M4-REPLAY` is `validated: false` on `m4-v1`. The exit gate is proved with a fixture ruleset, never by switching it on.
 - Below the floor the result is never Clear, but a validated flag still wins (founder, 2026-10-14).
 - A session without a warm-up, however that came about, gives no flag and no lower coverage; only typing provenance is unusable. Skipped, left out by the server and never begun give the same result in every field, evidence strength (§4.6) included (A4-37, with a test).
-- An unusable camera, a denied one, a missing one and an accommodation must give the **same** strength. Families suppressed by `inputAssist` are not applicable, so they do not lower it. If your test can tell the cases apart from the output, so can a recruiter.
+- An unusable camera, a denied one, a missing one and an accommodation must give the **same** strength. Families suppressed by `inputAssist` count as applicable and usable, so they do not lower it (R1). If your test can tell the cases apart from the output, so can a recruiter.
 - Integer arithmetic only; shuffled event order must not change a byte of the output.
 
 ## Changed after the first reviews of Wave 0 (wins over the text above; `spec-vs-code.md` section 5)
 - A family suppressed by `inputAssist` arrives as `usable: true` and counts as usable. Test: with and without it the same strength, for every combination of lost photo, camera and warm-up.
 - `DeriveEvidence` gets the pinned `settings` too (what the test uses decides "applicable"). `retyping` looks at items of kind `written` only: `IntegrityInputV1.items` has kinds and times, `baselineItem` the second baseline. `captureLatencyP95Ms: null` is not "too slow".
 - `retyping.pauseMs` says what a pause is.
+
+- The strength is "how much of the data that this test expected has arrived", never "how much was watched" (R1). `assisted_input` and `input_nokey` are in no rule, no family and no strength, for everybody.
 
 ## Testing bundle `b2`
 `private.current_integrity_bundle()` answers `b1` until all six streams are merged (spec M4-2, 12.5). So test `b2` yourself: a fixture with bundle `b2` in unit tests, the function replaced inside the test in SQL and database tests. Never write `b1` or `b2` as the current bundle in code.

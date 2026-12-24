@@ -112,9 +112,9 @@ The chain itself already holds every finished leaf (`chain.ndjson`, `leaves[]`, 
 Two fresh reviewers on `1dcd09c4..0e7c0b41` (W0-SEC-n, W0-SPEC-n). The contracts were changed; the names here are those of the code.
 | # | What | Who builds on it |
 | --- | --- | --- |
-| R1, **asked of the supervisor** | A suppressed family counts as usable (spec 4.6). A skipped warm-up stays equal to all others, as A4-37 asks | S1, S2 |
-| R2, **asked of the supervisor**, changes A4-37 | `warmup/begin` answers `left_out` when writing and copying do not apply; an open answer always has both parts. The camera is then calibrated in the first 60 s of the test | S2, S5 |
-| R3, **asked of the supervisor**, changes A4-40 | The line names looking at photo and pictures too | M6 |
+| R1, **ruled by the supervisor, 2026-12-24** | A suppressed family counts as usable (spec 4.6). **Conditions, built:** the strength is defined as "how much of the data that this test expected has arrived", and every report with a result carries one neutral sentence (`contracts-d1-integrity.ts`). For S1, S2: also the number of files and requests and their timing are the same. A skipped warm-up stays equal to all others, as A4-37 asks | S1, S2 |
+| R2, **ruled by the supervisor, 2026-12-24**, changes A4-37 | **Condition, contract built:** `left_out` has an everyday cause, a test without anything to write (`hasWriting: false`, api to edge only), and is the same byte for byte for every cause. `warmup/begin` answers `left_out` when writing and copying do not apply; an open answer always has both parts. The camera is then calibrated in the first 60 s of the test | S2, S5 |
+| R3, **ruled by the supervisor, 2026-12-24**, changes A4-40 | **Checked against M6 and built:** hiring managers and graders from outside are named; Trace staff open neither pictures nor recordings (M6-35, M6 4.16). The line names looking at photo and pictures too | M6 |
 | A4-13 | The flag has a type of its own, `EdgeAccommodationFlags`; `AccommodationFlags`, which every page gets, stays at three keys, and `pageFlags` cuts it | S2, S6 |
 | A4-7 | `part: 'follow_up'` also on `voice.start`, `voice.fail`, `answer.voice`, their lines and `VoiceViewV4`; `followUpNo` in the mirror says which question was asked. The events carry the question's own `n` | S2, S5, M5, M6 |
 | W3-LOW-1 | `recording`: on the wire and in `VoiceViewV4` only; in no line, leaf or mirror | S2, S5 |
@@ -125,3 +125,5 @@ Two fresh reviewers on `1dcd09c4..0e7c0b41` (W0-SEC-n, W0-SPEC-n). The contracts
 | Answers | `SessionStartResV4`, `SessionAttachResV4`, `EvidencePutRes`, `ProbeFinishReq`; `OkRes` for the warm-up and `probe/finish` | S2, S5 |
 | S6 | `IntegrityTimelineRes`, `TIMELINE_PAGE`, `TIMELINE_ENTRIES_MAX`, `IntegrityCard.{details, revision}` in `contracts-d1-integrity.ts`; locks and settings in `contracts-m4-settings.ts` | S6, S4 |
 | Settings | `burst_after_tab` needs `fullscreen_tab_focus`: without it no leaving is recorded and the detector never works. S6 says so beside the setting | S6 |
+| R4, **ruled by the supervisor, 2026-12-24** | Staff never learn that an accommodation was applied, not on the report and not beside a result. The column stays for the database's own checks; M4-b takes its SELECT from `authenticated`, because staff can read it through PostgREST today. The notice says so | M4-b, S6, **M6** |
+| Input class | Recorded for everybody; context only, in no rule and no strength (`m4-v1.test.ts`), shown only to assigned people | S1, S2, S6, M6 |

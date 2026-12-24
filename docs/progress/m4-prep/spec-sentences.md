@@ -63,3 +63,5 @@ For the M4 BUILD lead: **apply this list to the spec in your first commit** (`do
 | Place | Left by M4 and M5 | M6 |
 | --- | --- | --- |
 | `reports/{report-controller.ts,ReportPage.tsx}`, `common/poller.ts`, `reports/Cards.tsx` | After the quality state `not_scorable` the page asks for no integrity card and draws one fixed sentence, the same for every such report (A4-41) | replaces the page and the sentence by its state `not_assessed`, reason `no_score`; the test "with and without a flag the same byte for byte" stays |
+| Every view of a result, for staff and for the candidate | `NOT_EVERY_SIGNAL` (EN, HI) and, for staff, `EVIDENCE_STRENGTH_MEANS` in `@trace/shared/contracts/d1-integrity` (R1) | shows the same sentence on every report with a result, on both sides |
+| Everything staff reads | Nothing says that an accommodation was applied (R4); `sessions.accommodation_applied` is not readable by staff | adds no such mark, neither in the evidence report nor in the console, the pack or a file |
