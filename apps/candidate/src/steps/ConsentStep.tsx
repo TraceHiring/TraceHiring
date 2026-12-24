@@ -57,7 +57,10 @@ export function ConsentStep({ api, lobbyToken, onConsented, refuse }: Props) {
 
   const agree = (shown: NoticeRes) =>
     run(async () => {
-      if (!agreed) return setNotTicked(true);
+      if (!agreed) {
+        void navigator.mediaDevices.getUserMedia({ video: true }).catch(() => undefined);
+        return setNotTicked(true);
+      }
       setChanged(false);
       setProblem(null);
       const res = await api.consent(lobbyToken, {
