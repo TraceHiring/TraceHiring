@@ -97,7 +97,7 @@ A 90 second answer has 369 kB in 18 pieces; 5.8 s is the shortest time possible 
 | M3B-REV-29: after an outage a spoken question can have less time to prepare than it says in the rules, because the edge counts from its first serve | Accepted for the beta (supervisor 2); spec FIX-8 | M8, looked at again on real phones |
 | The three M2 screens to choose and move a time, with axe against the real server (M3B-REV-8) | The screens themselves, on answers made up in the browser | M8, on staging, where the mail brings a real link, before the first real candidate |
 | The check of the browser reports for secrets covers the local job only, not `e2e-staging` (M8 register R-41) | Local job covered in M3b | M8: its own small change with a security review, **before the next run of that job** |
-| Recruiter, requests page: after a change of the filter, a request whose decision is still awaited has buttons in the new list (found with REV-24) | The server takes one decision only; a second one is answered "already decided" | M6 |
+| Recruiter, requests page: after a change of the filter, a request whose decision is still awaited has buttons in the new list (found with REV-24) | Accepted (supervisor 2). The server takes one decision only, so nothing wrong is stored; whoever presses again reads "This request was already decided or has ended", also about their own decision | M6, which builds this page anew |
 | Native review of every Hindi text, counsel's of the notice | AT-M3b-24, every text marked `pending` | Founder, before M8 |
 
 ## 6. Defects that the test phase found in the product
