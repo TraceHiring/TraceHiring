@@ -14,13 +14,21 @@ import type { OpenStage } from './stage-db.js';
 import { ORG_ID, RULESET_ID, SESSION_ID, mirrorKey, validMessage } from './test-fixtures.js';
 
 // The contexts the registry hands to the two sides, seen from the inside.
-const given = vi.hoisted(() => ({ quality: [] as unknown[], integrity: [] as unknown[] }));
+const given = vi.hoisted(() => ({
+  quality: [] as unknown[],
+  integrity: [] as unknown[],
+  env: [] as object[],
+}));
 vi.mock('../quality/register.js', async (original) => {
   const real = await original<typeof import('../quality/register.js')>();
   return {
     ...real,
-    registerQuality: (env: Env, ctx: QualityContext<ScoringQueueMessage>) => {
+    registerQuality: (
+      env: Parameters<typeof real.registerQuality>[0],
+      ctx: QualityContext<ScoringQueueMessage>,
+    ) => {
       given.quality.push(ctx);
+      given.env.push(env);
       return real.registerQuality(env, ctx);
     },
   };
@@ -294,6 +302,25 @@ describe('the reporter (BR-SPEC-1)', () => {
       },
     });
     expect(() => broken.quality.report(new Error('quality_note'))).not.toThrow();
+  });
+});
+
+// Rule 1: what the scoring side is given is the whole of what it can reach. The bucket itself would open the events to it.
+describe('the settings of the quality side', () => {
+  it('are its own by name, and no binding, login or key of anything else', () => {
+    const all = [
+      'EVIDENCE',
+      'FINGERPRINT_KEY',
+      'INTEGRITY_QUEUE',
+      'JOBS_INTEGRITY_DB',
+      'SCORING_QUEUE',
+    ];
+    const mine = [
+      ...['TRACE_ENV', 'GRADER_KIND', 'GRADER_RPM', 'GRADER_TPM', 'SCORING_ORG_DAILY_CALLS'],
+      ...['BEDROCK_AWS_ACCESS_KEY_ID', 'BEDROCK_AWS_SECRET_ACCESS_KEY'],
+    ];
+    build(Object.fromEntries([...all, ...mine].map((name) => [name, 'synthetic'])));
+    expect(Object.keys(given.env.at(-1) ?? {}).sort()).toEqual(mine.sort());
   });
 });
 

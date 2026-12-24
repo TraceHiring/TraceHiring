@@ -9,6 +9,7 @@ import { runIntegrity } from '../src/integrity/handler.js';
 import { heartbeat } from '../src/integrity/world.test-helpers.js';
 import { sha256Hex } from '../src/mirror/evidence.js';
 import { runMirror } from '../src/mirror/handler.js';
+import { stagesOf } from '../src/mirror/pipeline.js';
 import { runProgress } from '../src/mirror/progress.js';
 import { runWithdrawn } from '../src/mirror/withdrawn.js';
 import {
@@ -240,6 +241,29 @@ describe('a voice session with a retake', () => {
       expect(ms).toBeGreaterThan(0);
     }
     expect(read.probe).toEqual([{ probe_answered: true }]);
+  });
+
+  // BR-SEC-4: what the progress hook hears, through the real statement: stored, sent again, and after a withdrawal.
+  it('the hook after a suspension names the stored picture, and none once the candidate withdrew', async () => {
+    const s = await startVoiceSession(h, t);
+    const heard: unknown[] = [];
+    const nothing = () => Promise.reject(new Error('no result starts'));
+    const stages = stagesOf({
+      db: { run: (_stage, orgId, fn) => h.stage('trace_worker', orgId, fn) },
+      ...{ evidence: s.evidence, log: captured().log, quality: nothing, integrity: nothing },
+      afterProgress: (_ids, stored) => Promise.resolve(void heard.push(stored)),
+    });
+    const key = `media/${ORG}/${s.session}/start_photo.jpg`;
+    const message = s.progress('suspend', { photo: photoV3({ key }) });
+    await stages.progress(message);
+    await stages.progress(message);
+    await withdrawAsCandidate(h, ORG, s.invitation, 'portal');
+    await stages.progress(message);
+    expect(heard).toEqual([
+      { outcome: 'inserted', pictures: [key] },
+      { outcome: 'noop', pictures: [key] },
+      { outcome: 'noop', pictures: [] },
+    ]);
   });
 
   it('a suspended session keeps its rows; the tail adds the late recording; a redelivery adds nothing', async () => {

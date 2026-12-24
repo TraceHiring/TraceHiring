@@ -13,7 +13,21 @@ const MOCK_GRADER_ENVS: readonly string[] = ['dev', 'staging'];
  * The mock grader in dev and staging only (L-11). Any other TRACE_ENV, unset, empty or 'production' included, gets
  * a grader that always fails closed.
  */
-export const graderFor = (env: Env): LlmGrader =>
+/** All that this side is given of the Worker's env (rule 1): queue/registry.ts builds it name by name. One more: ask the M4 lead. */
+export type QualityEnv = {
+  readonly [
+    Name in
+      | 'TRACE_ENV'
+      | 'GRADER_KIND'
+      | 'GRADER_RPM'
+      | 'GRADER_TPM'
+      | 'SCORING_ORG_DAILY_CALLS'
+      | 'BEDROCK_AWS_ACCESS_KEY_ID'
+      | 'BEDROCK_AWS_SECRET_ACCESS_KEY'
+  ]?: Env[Name] | undefined;
+};
+
+export const graderFor = (env: QualityEnv): LlmGrader =>
   typeof env.TRACE_ENV === 'string' && MOCK_GRADER_ENVS.includes(env.TRACE_ENV)
     ? new MockLlmGrader()
     : { grade: () => Promise.reject(new Error(GRADER_UNAVAILABLE)) };
@@ -26,7 +40,7 @@ export const SWEEP_SQL =
   'stage from private.sweep_pending_scoring($1::int)';
 
 export const registerQuality = (
-  env: Env,
+  env: QualityEnv,
   ctx: QualityContext<ScoringQueueMessage>,
   grader: LlmGrader = graderFor(env),
 ): SideRegistration<ScoringQueueMessage> => ({

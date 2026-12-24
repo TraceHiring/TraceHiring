@@ -12,7 +12,7 @@ import {
   reportError,
   type ErrorReporter,
 } from '@trace/shared/log';
-import type { Side, SweepRow } from '@trace/shared/stage-registry';
+import type { SessionIds, Side, StoredProgress, SweepRow } from '@trace/shared/stage-registry';
 import { stagesOf } from '../mirror/pipeline.js';
 import { markSwept, sweepPending, takeInTurn } from '../sweep/pending.js';
 import { failureOf, type Stages } from './consumer.js';
@@ -31,16 +31,23 @@ export const stagesFor = (
   reporter: ErrorReporter = noopErrorReporter,
 ): Stages => {
   const { quality, integrity } = registryFor(env, open, reporter);
-  const sides = [quality.registration, integrity.registration];
+  const sides = [quality.registration, integrity.registration].filter(
+    (side) => side.afterProgress !== undefined,
+  );
   return stagesOf({
     db: { run: (stage, orgId, fn) => open(env, stage, orgId, fn) },
     evidence: env.EVIDENCE === undefined ? unavailableEvidence : r2EvidenceReader(env.EVIDENCE),
     log: createLogger({ service: 'jobs', version: resolveVersion(env.VERSION) }),
     quality: quality.registration.afterMirror,
     integrity: integrity.registration.afterMirror,
-    afterProgress: async (ids, stored) => {
-      for (const side of sides) await side.afterProgress?.(ids, stored);
-    },
+    // Without a listener the stage does not even look which pictures are stored.
+    ...(sides.length === 0
+      ? {}
+      : {
+          afterProgress: async (ids: SessionIds, stored: StoredProgress) => {
+            for (const side of sides) await side.afterProgress?.(ids, stored);
+          },
+        }),
   });
 };
 

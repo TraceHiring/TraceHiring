@@ -23,7 +23,7 @@ import type {
 import type { z } from 'zod';
 import { registerIntegrity } from '../integrity/register.js';
 import { runStage } from '../mirror/pipeline.js';
-import { registerQuality } from '../quality/register.js';
+import { registerQuality, type QualityEnv } from '../quality/register.js';
 import {
   answerFiles,
   r2EvidenceReader,
@@ -86,6 +86,17 @@ const storedMirror =
     }
   };
 
+/** Never the env itself: with the bucket in it the scoring side could read the events (rule 1). */
+const qualityEnv = (env: Env): QualityEnv => ({
+  TRACE_ENV: env.TRACE_ENV,
+  GRADER_KIND: env.GRADER_KIND,
+  GRADER_RPM: env.GRADER_RPM,
+  GRADER_TPM: env.GRADER_TPM,
+  SCORING_ORG_DAILY_CALLS: env.SCORING_ORG_DAILY_CALLS,
+  BEDROCK_AWS_ACCESS_KEY_ID: env.BEDROCK_AWS_ACCESS_KEY_ID,
+  BEDROCK_AWS_SECRET_ACCESS_KEY: env.BEDROCK_AWS_SECRET_ACCESS_KEY,
+});
+
 /** A side that could not be plugged in. The class name is all that reaches the reporter. */
 export class SideRegisterError extends Error {
   override readonly name = 'SideRegisterError';
@@ -115,7 +126,9 @@ export const registryFor = (
       report(new SideRegisterError(`${side}_register_failed`));
       const fails = () => Promise.reject(new SideRegisterError(`${side}_register_failed`));
       const sweep = [{ replay: 'mirror', list: fails }] as const;
-      return { side, message, sweep, concurrency: 1, afterMirror: fails, handle: fails };
+      // Only the integrity side has work after a progress message (A4-29). Left out, that work would be lost without a word.
+      const hook = side === 'integrity' ? { afterProgress: fails } : {};
+      return { side, message, sweep, concurrency: 1, afterMirror: fails, handle: fails, ...hook };
     }
   };
   const toQuality = sender<ScoringQueueMessage>('quality', env.SCORING_QUEUE);
@@ -124,7 +137,7 @@ export const registryFor = (
     quality: {
       send: toQuality,
       registration: plugged('quality', ScoringQueueMessage, () =>
-        registerQuality(env, {
+        registerQuality(qualityEnv(env), {
           ...{ log, report, now, send: toQuality },
           evidence: answerFiles(evidence),
           db: sideDb(env, open),

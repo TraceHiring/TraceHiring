@@ -241,9 +241,10 @@ Between 6 and 7 the cron of the code calls a dropped function: commits 6 and 7 g
 ## 11a. After the first reviews (2026-12-24, fix round; findings BR-n in the reviews' list)
 **The code wins over sections 3, 4, 6 and 9 and over the drafts here.** What a stream has to know:
 - `QualityContext.evidence` is `AnswerFiles`: recordings and `probe.json` of the session it names, nothing else (rule 1). `transcripts.{put,get}` and `pictures.delete` take the ids first; the eraser knows the kinds of picture by name. **A new kind of file is one line in `queue/evidence.ts`, asked from the M4 lead.**
+- `registerQuality` gets `QualityEnv`, seven settings by name, never the env: no bucket, queue, login or key of anything else. Another setting is one line in `queue/registry.ts`, asked from the M4 lead.
 - Both contexts have `report(error)`: an error that ends nothing.
 - `afterProgress(ids, { outcome, pictures })`: only pictures with a row, none of a candidate who withdrew; it can be called twice.
-- A register that throws fails its own side alone (`SideRegisterError`).
+- A register that throws fails its own side alone (`SideRegisterError`), integrity's work after a progress message included. If quality ever gets such a hook, its stand-in in `registry.ts` needs it too.
 - `sweep_mark`: `trace_worker` marks its three stages, a new stage only its own side. `scoring_version` freezes with its version.
 - Both migrations set a lock timeout of 5 s and check that they run as one transaction.
 

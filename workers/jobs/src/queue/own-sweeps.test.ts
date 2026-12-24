@@ -14,6 +14,7 @@ import {
   fakeBatch,
   fakeMessage,
   validMessage,
+  validProgress,
 } from './test-fixtures.js';
 
 const INTEGRITY_BAND = { jobKind: 'integrity_band', cause: 'quality' };
@@ -143,6 +144,15 @@ describe('a register that throws', () => {
         await expect(stages[side](validMessage())).rejects.toThrow(`${side}_register_failed`);
         await expect(stages[other](validMessage())).rejects.toThrow('stop_before_sql');
         expect(opened).toEqual(['mirror', other]);
+        // Only the integrity side has work after a progress message: a suspended session's pictures. It must not get lost.
+        if (side === 'integrity') {
+          const message = validProgress();
+          const fine: OpenStage = () => Promise.resolve({ outcome: 'noop', pictures: [] } as never);
+          names.length = 0;
+          await expect(stagesFor(env, fine, reporter).progress(message)).rejects.toThrow(
+            'integrity_register_failed',
+          );
+        }
         expect(names).toEqual(['SideRegisterError']);
 
         const ids = { v: 1, orgId: ORG_ID, sessionId: SESSION_ID, rulesetVersionId: RULESET_ID };
