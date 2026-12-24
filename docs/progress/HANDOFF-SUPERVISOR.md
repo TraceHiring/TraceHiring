@@ -19,13 +19,15 @@ runs, merges into `main` only with the founder's yes in its own chat, and brings
 ## Chats
 - **M3b BUILD 6** is the M3b lead again since 24 December, about 09:35 IST, and finishes the FIX round (BUILD 7 is full and rests). Its order of work and my rulings are in its chat.
   Both High findings are fixed; `f8064e12` is green (CI 51501927210, 60 browser tests). State of every finding: `docs/progress/m3b-fix-round.md`.
-- **M3b REVIEW** confirms the two High findings on `f8064e12`, then reads the broken-rule runs (`m3b/review-mutations` to `-7`). First outage run 51489893076: Postgres part passed, network
-  part stopped at a check that did not know M3b's buttons (corrected `fecf405e`, read by me). Next run on `fba3f648`: 51505005136. The one that counts is on the final commit.
-- **M4 BUILD 1** and **M5 BUILD 1** are open and wait for "GO M4 BUILD 1" and "GO M5 BUILD 1"; their briefs are in them. PREP, M6 SPEC and M8 SPEC rest.
+- **M3b REVIEW**: PASS WITH CONDITIONS on `fba3f648` for the start of M4 and M5 (24 December, about 09:50 IST); both High findings and REV-9 closed. It rests until the final commit is
+  named, then writes confirmation 2. The outage run 51505005136 runs on `fba3f648`; its `e2e-local` is red: `m3b-withdrawal.spec.ts:440` reaches its 8 minutes now and then, cause open.
+- **M4 BUILD 1** started from `fba3f648` (GO sent about 09:55 IST) with the scratch server `m3b_api`; the local stack and the verify slot are M3b's. M3b tells me before it changes a
+  migration, `packages/shared`, `session-core.ts` or `session-voice.ts`; I name the commits that M4 merges forward.
+- **M5 BUILD 1** is open and waits for "GO M5 BUILD 1" (reviewed M3b commit and M4's bridge commit). PREP, M6 SPEC and M8 SPEC rest.
 - New chats can only be started right after a message of the founder. A command that opens a permission prompt stops a chat until somebody clicks: at night use none.
 
 ## Next steps, in order
-1. M3b's two High findings fixed, green and confirmed by the reviewer (PASS or PASS WITH CONDITIONS): send "GO M4 BUILD 1" with that commit; M4 uses `m3b_api`.
+1. Done on 24 December: both High findings confirmed, M4 started.
 2. Rest of the FIX round, a chaos run on the final commit (`gh workflow run ci.yml --ref m3b/integration -f run_m3a_chaos=true -f run_e2e=false`), confirmation, full verify, CI green.
 3. PREP's last look (list at the top of `docs/progress/m4-prep/rechecks.md`).
 4. Merge M3b into `main` by pull request with a merge commit: **the founder said yes for exactly this case.** Before it: `e2e-local` read on the exact commit, REV-17 done,
