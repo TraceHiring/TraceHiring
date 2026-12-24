@@ -27,8 +27,13 @@ export class SideMessageInvalidError extends Error {
   override readonly name = 'SideMessageInvalidError';
 }
 
+/** Never throws: the platform redelivers a message that nobody settled. */
 const retry = (raw: Message<unknown>): void => {
-  raw.retry({ delaySeconds: retryDelaySeconds(raw.attempts) });
+  try {
+    raw.retry({ delaySeconds: retryDelaySeconds(raw.attempts) });
+  } catch {
+    // Nothing more to do.
+  }
 };
 
 export const processSideBatch = async <M extends SideMessage>(
@@ -54,7 +59,12 @@ export const processSideBatch = async <M extends SideMessage>(
       retry(raw);
       return;
     }
-    raw.ack();
+    try {
+      raw.ack();
+    } catch (err) {
+      log.error('side.settle_failed', ids, { err, ...org });
+      retry(raw);
+    }
   };
 
   const lanes = new Map<string, { raw: Message<unknown>; message: M }[]>();

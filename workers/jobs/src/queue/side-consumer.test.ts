@@ -136,6 +136,26 @@ describe('processSideBatch', () => {
     }
   });
 
+  // BR-SEC-5, BR-SPEC-6: the platform may refuse an ack or a retry; the other messages of the batch still get theirs.
+  it('a message whose ack or retry throws does not end the batch', async () => {
+    const down = () => {
+      throw new Error('platform refused');
+    };
+    const { run, lines } = setup((m) =>
+      m.n === 2 ? Promise.reject(new Error('integrity_job_down')) : Promise.resolve(DONE),
+    );
+    const invalid = { ...fakeMessage({ v: 9 }), retry: down };
+    const handled = { ...fakeMessage(body(1, 'a')), ack: down };
+    const failed = { ...fakeMessage(body(2, 'b')), retry: down };
+    const last = fakeMessage(body(3, 'c'));
+    await run(invalid, handled, failed, last);
+    expect(ended(last)).toEqual([1, 0]);
+    // What could not be acknowledged is asked for again, as in the mirror consumer: the job is idempotent.
+    expect(handled.retried()).toBe(1);
+    expect(lines.filter((l) => l.includes('side.settle_failed'))).toHaveLength(1);
+    expect(lines.join()).not.toContain('platform refused');
+  });
+
   it('logs ids and constants only', async () => {
     const secret = 'a synthetic answer';
     const { run, lines, reported } = setup(() => Promise.reject(new Error(`failed on ${secret}`)));
