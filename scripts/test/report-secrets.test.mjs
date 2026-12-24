@@ -168,6 +168,7 @@ describe('secretsIn: where a value is found', () => {
     ['a gzip file', () => gzipSync('x')],
     ['a gzip file in a zip', () => zip({ 'a.gz': gzipSync('x') })],
     ['a zlib stream', () => deflateSync('x')],
+    ['a zlib stream of a low level', () => deflateSync('x', { level: 3 })],
     ...Object.entries({
       zstd: '28b52ffd',
       xz: 'fd377a585a00',

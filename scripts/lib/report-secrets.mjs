@@ -133,6 +133,7 @@ const UNREADABLE = [
   '1f9d', // compress
   '1fa0',
   '7801', // zlib
+  '785e',
   '789c',
   '78da',
   '28b52ffd', // zstd

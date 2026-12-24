@@ -87,3 +87,6 @@ link before a send, and a card below the cutoff, had no case (added); the row of
 
 **Confirming look** by the same reviewer at `6cedcb03`: SEC-1 to SEC-4 closed, nobody is locked out; three new Lows, all from "Withdraw" pressed while "Start test" is under way (CL-1 to CL-3): the answer
 "the test runs" lifted the rule, a start that still waited for its code was sent afterwards, and a reload right after the start lost the rule. Fixed in `8301a5ee`.
+
+**Last look** at the fixes of the scripts (`92e2f511`) and at `8301a5ee`: all closed, nothing blocks. Two more moments of the start, both Low (CL-4: a declaration under way that would have started the test;
+CL-5: a press between the answer to the start and the first question), and one packing the report check did not know: fixed. Left as it is: the scanner does not see a pepper in a table cell or a pipe.

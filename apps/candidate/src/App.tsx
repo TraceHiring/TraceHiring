@@ -321,6 +321,10 @@ function Flow({
   const alive = useRef(false);
   /** After "Withdraw" nothing records (FIX-3): the same as `holds` below, for what is under way when the button is pressed. */
   const holdsNow = useRef(false);
+  /** How often "Withdraw" was pressed: a start that began before a press is not sent after it. */
+  const presses = useRef(0);
+  /** The session that this flow has stored, also before its test is on the screen. */
+  const stored = useRef<string | null>(null);
   /** A kickoff is under way: two at once would attach twice, and the streams would supersede each other. */
   const opening = useRef(false);
   /** The hash of this flow's link, computed once. */
@@ -636,6 +640,7 @@ function Flow({
       const { sessionToken, view, bufferKey } = answer;
       // Before anything is carried, so a reload from here on finds the session.
       saveSession({ sessionToken, streamId: view.streamId, view, linkHash: hash });
+      stored.current = sessionToken;
       if (holdsNow.current) barRecording(sessionToken, true); // a reload may come before the test is on the screen
       const offsetMs = offsetOf(view.serverNow, sentAt, receivedAt);
       await enter(sessionToken, { answer: { view, bufferKey }, offsetMs, sentAtMono });
@@ -665,18 +670,17 @@ function Flow({
   const [startWaits, setStartWaits] = useState(false);
   /** "Start test", from the photo or the rules: the DO stamps the time, and its answer chooses the screen. */
   const startTest = useCallback(
-    async (photo: PhotoChoice): Promise<Problem | null> => {
+    async (photo: PhotoChoice, pressesBefore = presses.current): Promise<Problem | null> => {
       askFullscreen(); // first, while the click still counts for the browser
       if (api === null || lobbyToken === null) return { why: 'generic' };
       const from = stepNow.current;
       // No clock starts for a page that could not show the test or its help.
       setStartWaits(needed.some((part) => part.code() === null));
-      const heldBefore = holdsNow.current;
       const complete = await loadAll(needed);
       setStartWaits(false);
       if (leftFor(from)) return null;
       // "Withdraw" was pressed meanwhile: no test starts by the press before it.
-      if (holdsNow.current && !heldBefore) {
+      if (holdsNow.current && presses.current !== pressesBefore) {
         leaveFullscreen();
         return null;
       }
@@ -719,6 +723,7 @@ function Flow({
       const automaticPct = lobby?.extraTimeAutoMaxPct ?? 0;
       const starts = startsTheTest(body, automaticPct);
       if (starts) askFullscreen();
+      const pressesBefore = presses.current;
       const from = stepNow.current;
       const res = await api.accommodations(lobbyToken, body);
       if (leftFor(from)) return null;
@@ -736,7 +741,7 @@ function Flow({
           extraTime === null ? promised === 0 : (extraTime.grantedPct ?? -1) >= promised;
         if (starts && !asSaid) leaveFullscreen();
         // The timer starts by a press that said so. After "Ask the employer" a yes may be there at once: the rules tell it.
-        return flags.cameraOff && starts && asSaid ? startTest(NO_PHOTO) : null;
+        return flags.cameraOff && starts && asSaid ? startTest(NO_PHOTO, pressesBefore) : null;
       }
       // Another page declared something else: only a new login knows what holds.
       if (res.code !== 'conflict') return refuse(res);
@@ -968,6 +973,7 @@ function Flow({
   const goOn = useCallback(() => {
     unclear.current = new Set();
     holdsNow.current = false;
+    if (stored.current !== null) barRecording(stored.current, false);
     setHolds(false);
   }, []);
   const [stepBefore, setStepBefore] = useState(step);
@@ -997,6 +1003,8 @@ function Flow({
     setWithdrawing(step);
     setHolds(true);
     holdsNow.current = true;
+    presses.current += 1;
+    if (stored.current !== null) barRecording(stored.current, true);
     const mine = {};
     const open = unclear.current;
     open.add(mine);

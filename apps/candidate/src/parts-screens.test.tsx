@@ -1120,6 +1120,56 @@ describe('before the test, after a withdrawal that nobody confirmed', () => {
     expect(loadSession()?.noRecording).toBeUndefined();
   });
 
+  const withdrawUnanswered = async (c: HTMLElement) => {
+    await toDialog(c);
+    await click(await waitFor(() => c.querySelector<HTMLElement>('dialog input'), 'the box'));
+    await click(await waitForButton(c, helpCopy['withdraw.confirm'].en));
+    await waitFor(() => net.paths().some((path) => path.endsWith('/withdraw')), 'the request');
+    await settle(100);
+  };
+  const AWAY = { 'POST /v1/lobby/withdraw': () => json(503, { error: 'unavailable' }) };
+
+  it('a declaration under way, which would have started the test, starts none (CL-4)', async () => {
+    const declared = deferred<undefined>();
+    const answer = () =>
+      json(200, { extraTime: null, flags: { ...NO_FLAGS, applied: true, cameraOff: true } });
+    const c = await login({
+      next: 'deviceCheck',
+      over: { ...AWAY, 'POST /v1/lobby/accommodations': () => declared.promise.then(answer) },
+    });
+    await click(await waitForButton(c, common('common.continue')));
+    await waitFor(() => h1Text(c) === lobbyCopy['rules.title'].en, 'the rules');
+    await tick(c);
+    const label = [...c.querySelectorAll('label')].find(
+      (l) => l.textContent === lobbyCopy['need.no_camera'].en,
+    );
+    await click(document.getElementById(label?.htmlFor ?? '') as HTMLElement);
+    await click(await waitForButton(c, lobbyCopy['start.button'].en));
+    await withdrawUnanswered(c);
+    await act(async () => declared.resolve(undefined));
+    await settle(300);
+    expect(starts()).toEqual([]);
+  });
+
+  it('a press while the started test is being opened is stored at once, and so is taking it back (CL-5)', async () => {
+    const c = await login({
+      over: AWAY,
+      deps: { recover: () => new Promise(() => undefined) },
+    });
+    await waitFor(() => h1Text(c) === lobbyCopy['rules.title'].en, 'the rules');
+    await tick(c);
+    await click(await waitForButton(c, lobbyCopy['start.button'].en));
+    await waitFor(() => loadSession() !== null, 'the session');
+    await withdrawUnanswered(c);
+    expect(loadSession()?.noRecording).toBe(true);
+    await click(
+      await waitForButton(c.querySelector('dialog') as HTMLElement, common('common.close')),
+    );
+    await click(await waitForButton(c, common('common.unconfirmed.check')));
+    await click(await waitForButton(c, helpCopy['withdraw.cancel'].en));
+    expect(loadSession()?.noRecording).toBeUndefined();
+  });
+
   it('a camera prompt that is answered behind the dialog starts no sound check', async () => {
     const mic = fakeMicrophone();
     const answered = deferred<undefined>();
