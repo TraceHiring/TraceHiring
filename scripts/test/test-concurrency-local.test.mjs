@@ -58,6 +58,9 @@ import {
   DECISIONS,
   M3B_SCENARIOS,
   SCORING_WRITES,
+  cardStateSql,
+  finishCardSql,
+  waitingCardSql,
   WITHDRAWAL_PAIRS,
   agedSql,
   asCandidateSql,
@@ -618,6 +621,7 @@ describe('test-concurrency-local: M3b (AT-M3b-39)', () => {
     invitationId: randomUUID(),
     candidateId: randomUUID(),
     versionId: randomUUID(),
+    rulesetId: randomUUID(),
     sessionId: randomUUID(),
     itemId: randomUUID(),
   });
@@ -639,6 +643,7 @@ describe('test-concurrency-local: M3b (AT-M3b-39)', () => {
       'portal withdrawal with the start lost, then final mirror',
       'withdrawal, then grader run',
       'withdrawal, then score',
+      'withdrawal, then the end of a waiting card',
       'two reminder runs at once',
     ]);
   });
@@ -789,6 +794,15 @@ describe('test-concurrency-local: M3b (AT-M3b-39)', () => {
       expect(SCORING_WRITES[write].sql(a).indexOf(a.sessionId)).toBeLessThan(1000);
     }
     expect(() => scoringSql({ ...a, write: 'band', control: true })).toThrow();
+    // The card that waits, and its end (M3B-REV-7).
+    expect(finishCardSql({ ...a, control: true })).toMatch(
+      /set local role trace_integrity_worker;[^]*rollback;$/,
+    );
+    expect(finishCardSql({ ...a, control: false, marker: 'B_WROTE' })).toMatch(/B_WROTE$/);
+    expect(waitingCardSql(a).match(/^commit;$/gm)).toHaveLength(2);
+    for (const make of [waitingCardSql, finishCardSql])
+      expect(() => make({ ...a, sessionId: "x' or true" })).toThrow();
+    expect(() => cardStateSql('x')).toThrow();
     expect(() => scoredSql('x')).toThrow();
   });
 

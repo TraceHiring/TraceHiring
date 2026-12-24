@@ -933,7 +933,7 @@ begin
 end
 $f$;
 grant execute on function pg_temp.v(text) to public;
-select plan(128);
+select plan(134);
 -- Fixtures: ta = a published version in org A (total_time_seconds 1800), tb in org B. s<n>, b1 = invitations started at
 -- 2026-10-14 10:00 UTC with a consent and a session id and no sessions row yet.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
@@ -1068,6 +1068,30 @@ select is(pg_temp.try('update integrity.results set input_version = ''d1-input-v
 select is(pg_temp.try('alter table integrity.results drop column input_version') || ' ' || pg_temp.try('alter table integrity.results add column input_version text not null default ''d1-input-v1'''), 'OK 0 OK 0', 'ADD COLUMN on stored results fires no guard');
 select is((select string_agg(input_version, ' ') from integrity.results where org_id = pg_temp.id('A')), 'd1-input-v1 d1-input-v1', '[cand] and the stored results read d1-input-v1');
 
+-- ===== No waiting card is finished after a withdrawal (M3B-REV-7; W0-24, I-M3b-1; rules 1, 2) =====
+-- The band was stored before it, and the card waits for the quality card. s1 and s2 are submitted; s2 withdraws in between.
+create function pg_temp.card(p_sess text) returns text language sql as $f$
+  select format('insert into public.integrity_cards (org_id, session_id, integrity_result_id, review_state, photo_missing) select r.org_id, r.session_id, r.id, ''awaiting_quality'', false from integrity.results as r where r.session_id = %L', pg_temp.id(p_sess || '_sid'))
+$f$;
+create function pg_temp.finish_card(p_sess text) returns text language sql as $f$
+  select format('update public.integrity_cards set review_state = ''reviewed'' where session_id = %L', pg_temp.id(p_sess || '_sid'))
+$f$;
+create function pg_temp.quality_card(p_sess text) returns text language sql as $f$
+  select format('insert into public.quality_cards (org_id, session_id, quality_score_id) select s.org_id, s.session_id, s.id from quality.scores as s where s.session_id = %L', pg_temp.id(p_sess || '_sid'))
+$f$;
+grant execute on function pg_temp.card(text), pg_temp.finish_card(text), pg_temp.quality_card(text) to public;
+select pg_temp.w('trace_integrity_worker', pg_temp.id('A'));
+select is(pg_temp.try(pg_temp.card('s1')) || ' ' || pg_temp.try(pg_temp.card('s2')), 'OK 1 OK 1', 'fixture: two cards wait for their quality card');
+select pg_temp.w('trace_quality_worker', pg_temp.id('A'));
+select is(pg_temp.try((select replace(q, pg_temp.id('s1_sid')::text, pg_temp.id('s2_sid')::text) from scq where k = 's1')) || ' ' || pg_temp.try(pg_temp.quality_card('s1')) || ' ' || pg_temp.try(pg_temp.quality_card('s2')), 'OK 1 OK 1 OK 1', 'fixture: both have a quality card above the cutoff');
+select pg_temp.op();
+select is(pg_temp.wreq('s2', 'after_end'), 'OK 1', 'fixture: s2 withdraws now');
+select pg_temp.w('trace_integrity_worker', pg_temp.id('A'));
+select is(pg_temp.try(pg_temp.finish_card('s2')), '42501 TRACE_GUARD: a withdrawn candidate gets no integrity card', 'M3B-REV-7: the waiting card of a withdrawn candidate is never finished');
+select is(pg_temp.try(pg_temp.finish_card('s1')), 'OK 1', 'control: the other one is');
+select pg_temp.op();
+select is((select string_agg(review_state, ' ' order by review_state) from public.integrity_cards where session_id in (pg_temp.id('s1_sid'), pg_temp.id('s2_sid'))), 'awaiting_quality reviewed', 'M3B-REV-7: and it stays as it was');
+
 -- ===== private.session_withdrawn: what both scoring workers ask before they load an answer (W0-24) =====
 -- s1 submitted; s15 submitted with a request; s4 withdrawn without a request row; b1 is org B's.
 create function pg_temp.sw(p_org text, p_sess text) returns text language sql as $f$
@@ -1100,7 +1124,7 @@ select is(pg_temp.try((select q from runq where k = 's4')), '42501 TRACE_GUARD: 
 select is(pg_temp.try((select q from runq where k = 's1')), 'OK 1', 'control: a submitted session is graded');
 select matches(pg_temp.try('update quality.grader_runs set raw_score = 1'), '^42501 permission denied', 'grader_runs stay append-only');
 select pg_temp.op();
-select is((select string_agg(p.proname, ' ' order by p.proname) from pg_catalog.pg_proc as p where p.pronamespace = 'private'::regnamespace and p.prosrc ~ 'private\.withdrawn_under_lock\(new\.org_id, new\.session_id\)'), 'grader_runs_guard integrity_results_guard quality_scores_pin_cutoff', 'the three guards ask the one locking helper');
+select is((select string_agg(p.proname, ' ' order by p.proname) from pg_catalog.pg_proc as p where p.pronamespace = 'private'::regnamespace and p.prosrc ~ 'private\.withdrawn_under_lock\(new\.org_id, new\.session_id\)'), 'grader_runs_guard integrity_cards_guard integrity_results_guard quality_scores_pin_cutoff', 'the four guards ask the one locking helper');
 select ok((select p.prosrc ~ 'from public\.invitations as i[^;]*for share;.*return .*withdrawal_requests' and p.provolatile = 'v' from pg_catalog.pg_proc as p where p.oid = 'private.withdrawn_under_lock(uuid, uuid)'::regprocedure), 'the helper locks the invitation FOR SHARE first and reads the request in a later statement (a new snapshot)');
 select is((select count(*)::int from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_candidate', 'trace_worker', 'trace_quality_worker', 'trace_integrity_worker', 'trace_messaging_worker']) as r, unnest(array['private.withdrawn_under_lock(uuid, uuid)', 'private.grader_runs_guard()']) as f where has_function_privilege(r, f, 'EXECUTE')), 0, 'EXECUTE: no role calls either');
 select is((select t.tgenabled::text from pg_catalog.pg_trigger as t where t.tgrelid = 'quality.grader_runs'::regclass and t.tgname = 'grader_runs_guard'), 'A', 'grader_runs_guard is ENABLE ALWAYS');

@@ -1188,7 +1188,7 @@ export const M3A_SCENARIOS = Object.freeze([
 
 const bare = (v) => uuid(v).slice(1, -1);
 const TYPS = Object.freeze(['lobby', 'portal']);
-const JOB_ROLES = Object.freeze(['trace_worker', 'trace_quality_worker']);
+const JOB_ROLES = Object.freeze(['trace_worker', 'trace_quality_worker', 'trace_integrity_worker']);
 
 /** The caller is the invitation's candidate under a lobby or portal token, for the rest of the transaction. */
 export function asCandidateSql({ orgId, invitationId, candidateId, typ }) {
@@ -1472,6 +1472,47 @@ export function scoringSql({ write, control, marker: m, ...ids }) {
 export const scoredSql = (sessionId) =>
   `select (select count(*) from quality.grader_runs where session_id = ${uuid(sessionId)}) || '|' || (select count(*) from quality.scores where session_id = ${uuid(sessionId)});`;
 
+/**
+ * A card that waits for its quality card, which is there now (M3B-REV-7): the band was stored first. All committed. The result names the
+ * rule table and the floor of the session's own ruleset.
+ */
+export function waitingCardSql(ids) {
+  const own = `org_id = ${uuid(ids.orgId)} and session_id = ${uuid(ids.sessionId)}`;
+  return [
+    BEGIN,
+    asJobSql({ role: 'trace_integrity_worker', orgId: ids.orgId }),
+    'insert into integrity.results (org_id, session_id, ruleset_version_id, band_rule_version_id, engine_version, band, evidence_strength,',
+    '    coverage_permille, coverage_floor_permille, photo_missing, input_hash, computed_at)',
+    '  select r.org_id, ' +
+      uuid(ids.sessionId) +
+      ", r.id, b.id, 'conc-v1', 'clear', 1, 1000, b.coverage_floor_permille, false, repeat('e', 64), now()",
+    '  from public.ruleset_versions as r join integrity.band_rule_versions as b on b.id = r.band_rule_version_id',
+    `  where r.id = ${uuid(ids.rulesetId)};`,
+    'insert into public.integrity_cards (org_id, session_id, integrity_result_id, review_state, photo_missing)',
+    `  select org_id, session_id, id, 'awaiting_quality', false from integrity.results where ${own};`,
+    'commit;',
+    BEGIN,
+    asJobSql({ role: 'trace_quality_worker', orgId: ids.orgId }),
+    SCORING_WRITES.score.sql(ids),
+    'insert into public.quality_cards (org_id, session_id, quality_score_id)',
+    `  select org_id, session_id, id from quality.scores where ${own};`,
+    'commit;',
+  ].join('\n');
+}
+
+/** The integrity worker finishes the card. The control is rolled back; the raced one is left open after the marker. */
+export function finishCardSql({ orgId, sessionId, control, marker: m }) {
+  const body = [
+    asJobSql({ role: 'trace_integrity_worker', orgId }),
+    `update public.integrity_cards set review_state = 'reviewed' where session_id = ${uuid(sessionId)};`,
+  ];
+  return control ? [BEGIN, ...body, 'rollback;'].join('\n') : held(body, m);
+}
+
+/** The state of the session's card, read as the operator. */
+export const cardStateSql = (sessionId) =>
+  `select review_state from public.integrity_cards where session_id = ${uuid(sessionId)};`;
+
 /** Two more people who may decide, and a confirmed address for all three (operator path). */
 export function remindersSetupSql({ orgId, owner, admin, recruiter, suffix }) {
   return [
@@ -1721,6 +1762,32 @@ async function scoringScenario(write) {
   });
 }
 
+async function cardScenario() {
+  const ids = consented();
+  if (ids === null) return 'setup failed';
+  if (runOnce(startedSql(ids), WORKER_USER).status !== 0) return 'the start failed';
+  if (runOnce(servedItemSql(ids), WORKER_USER).status !== 0) return 'the session was not stored';
+  if (runOnce(waitingCardSql(ids), WORKER_USER).status !== 0) return 'no card waits';
+  if (runOnce(finishCardSql({ ...ids, control: true }), WORKER_USER).status !== 0)
+    return 'the card cannot be finished without a withdrawal either';
+  const r = await race({
+    aSql: withdrawSql({ ...ids, typ: 'portal', marker: 'A_WROTE' }),
+    aMarker: 'A_WROTE',
+    bSql: finishCardSql({ ...ids, control: false, marker: 'B_WROTE' }),
+    waitKey: ids.sessionId,
+    user: WORKER_USER,
+  });
+  if (r.problem) return r.problem;
+  return pairVerdict({
+    waited: r.waited,
+    firstErr: r.aErr,
+    secondErr: r.bErr,
+    refusal: 'a withdrawn candidate gets no integrity card',
+    state: runOnce(cardStateSql(ids.sessionId)).out,
+    expected: 'awaiting_quality',
+  });
+}
+
 /** Round 1: both runs meet the new request. Round 2: both meet rows whose lease has run out. */
 async function remindersScenario() {
   const ids = consented();
@@ -1777,6 +1844,11 @@ export const M3B_SCENARIOS = Object.freeze([
     run: () => scoringScenario(write),
     ok: 'the write waited and was refused',
   })),
+  {
+    name: 'withdrawal, then the end of a waiting card',
+    run: cardScenario,
+    ok: 'the card waited, was refused and stays as it was',
+  },
   {
     name: 'two reminder runs at once',
     run: remindersScenario,
