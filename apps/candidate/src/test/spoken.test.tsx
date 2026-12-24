@@ -2,6 +2,7 @@
 // The spoken question on the test screen (specs/m3b-candidate-experience.md B-8, B-16 to B-21, W1-13, W1-17, W1-19, W1-20; M3a
 // A-6): every end of a recording, what the edge is told and in which order, and the retake on the button only.
 import type { ClientEventV3, VoiceView } from '@trace/shared/contracts/candidate';
+import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   mcqSection,
@@ -589,6 +590,31 @@ describe('an outage (A-6, B-17 d, W1-13)', () => {
     await screen.tick(3 * SEC);
     expect(mic.getUserMedia).not.toHaveBeenCalled();
     await screen.tick(2 * SEC);
+    expect(mic.getUserMedia).toHaveBeenCalledTimes(1);
+  });
+
+  // M3B-REV-4: where the page's clock goes on during the sleep, no gap between the clocks tells of it. Only the timer is late.
+  it('the same where both clocks went on while it slept: the timer that is overdue starts nothing', async () => {
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    screen.items.set(1, voiceItem(1, { servedAt: new Date().toISOString() }));
+    await screen.open(only());
+    await screen.tick(3 * SEC);
+    expect(clock()).toBe('Get ready: 0:27');
+    const run = timers.mock.calls
+      .filter(([, ms]) => ms !== undefined && ms > 25 * SEC && ms <= 30 * SEC)
+      .at(-1)?.[0];
+    timers.mockRestore();
+    const page = performance.now.bind(performance);
+    vi.spyOn(performance, 'now').mockImplementation(() => page() + 60 * SEC);
+    vi.setSystemTime(Date.now() + 60 * SEC);
+    // The wake-up: what is overdue runs first.
+    await act(async () => (run as () => void)());
+    await screen.tick(250);
+    expect(mic.getUserMedia).not.toHaveBeenCalled();
+    expect(clock()).toBe('Get ready: 0:05');
+    await screen.tick(4_500);
+    expect(mic.getUserMedia).not.toHaveBeenCalled();
+    await screen.tick(500);
     expect(mic.getUserMedia).toHaveBeenCalledTimes(1);
   });
 

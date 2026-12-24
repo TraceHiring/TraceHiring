@@ -146,7 +146,13 @@ export function VoiceItem(props: VoiceItemProps) {
   useEffect(() => {
     if (!preparing) return;
     const wait = Math.max(0, endsAtMs - (pageNow() + offsetMs));
-    const timer = setTimeout(() => startNow(), wait);
+    const dueAt = pageNow() + wait;
+    const timer = setTimeout(() => {
+      // Far overdue: the device slept and this page's clock went on, or the page was out of sight. Whoever comes back hears first
+      // that the recording is about to start (M3B-REV-4).
+      if (pageNow() - dueAt > GAP_MS) setPrep((p) => ({ ...p, shownAtMs: pageNow() + offsetMs }));
+      else startNow();
+    }, wait);
     return () => clearTimeout(timer);
   }, [preparing, endsAtMs, offsetMs]);
 
