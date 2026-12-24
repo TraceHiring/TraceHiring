@@ -885,6 +885,11 @@ function Flow({
     if (path === 'lobby' && lobbyToken !== null) return () => api.lobbyWithdraw(lobbyToken);
     return viaStatus?.step === step ? viaStatus.send : null;
   })();
+  useEffect(() => {
+    const listener = () => void sendWithdrawal?.();
+    globalThis.addEventListener('pagehide', listener);
+    return () => globalThis.removeEventListener('pagehide', listener);
+  });
   /** The status page with its code, there to withdraw. */
   const toWithdrawByCode =
     boot.linkToken === null ? null : () => dispatch({ type: 'status', withdraw: true });
