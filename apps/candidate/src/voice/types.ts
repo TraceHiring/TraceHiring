@@ -72,6 +72,8 @@ export interface VoiceTakes {
   heardAt(): number | null;
   /** Answers the same object until something changes. */
   take(position: number, attempt: number): VoiceTakeState;
+  /** False while a piece that the edge does not have is only in this page's memory: the store is full, or takes nothing. */
+  kept(): boolean;
   /** Calls back on every change of a recording until the returned function is called. */
   onTake(listener: () => void): () => void;
 }

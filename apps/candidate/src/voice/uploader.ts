@@ -33,6 +33,8 @@ interface Piece {
   /** By the page that recorded it; a piece of an earlier page is read when it is sent. */
   sound: { mime: VoiceMime; bytes: Uint8Array; sha256: string } | null;
   stored: boolean;
+  /** It was tried, and there is no place for it now: it is only in the memory of this page. */
+  homeless: boolean;
 }
 
 interface Take {
@@ -85,6 +87,7 @@ export interface Uploader {
   retaken(position: number): void;
   heardAt(): number | null;
   take(position: number, attempt: number): VoiceTakeState;
+  kept(): boolean;
   upload(): VoiceUpload;
   subscribe(listener: () => void): () => void;
   wipe(): Promise<void>;
@@ -147,22 +150,41 @@ export const createUploader = ({
     chain = done.catch(() => undefined);
     return chain.then(() => undefined);
   };
-  /** Seals and stores a piece, unless the edge has it by now. What does not fit or cannot be stored stays in memory. */
+  const homeless = () =>
+    [...takes.values()].flatMap((t) =>
+      [...t.pieces]
+        .filter(([, piece]) => piece.homeless)
+        .map(([chunk, piece]) => ({ t, chunk, piece })),
+    );
+  /** Seals and stores a piece. False: there is no place for it now, and it stays in memory. */
+  const place = async (t: Take, chunk: number, piece: Piece): Promise<boolean> => {
+    if (piece.sound === null || piece.stored || t.pieces.get(chunk) !== piece) return true;
+    const sealed =
+      key === null ? null : await sealPiece(key, sessionId, t.place, chunk, piece.sound);
+    if (wiped) return true;
+    const is = sealed !== null && (await store.put(sessionId, t.place, chunk, sealed)) === 'stored';
+    piece.stored = is;
+    piece.homeless = !is;
+    if (is && t.acknowledged) await store.acknowledge(sessionId, t.place);
+    changed();
+    return is;
+  };
+  /** Stores a piece, unless the edge has it by now, after those that found no place before (M3B-REV-20). */
   const keep = (t: Take, chunk: number, piece: Piece) =>
     queue(async () => {
-      if (key === null || piece.sound === null || piece.stored || t.pieces.get(chunk) !== piece)
-        return;
-      const sealed = await sealPiece(key, sessionId, t.place, chunk, piece.sound);
-      if (wiped || (await store.put(sessionId, t.place, chunk, sealed)) !== 'stored') return;
-      piece.stored = true;
-      if (t.acknowledged) await store.acknowledge(sessionId, t.place);
+      await placeAgain();
+      await place(t, chunk, piece);
     });
+  const placeAgain = async (): Promise<void> => {
+    for (const { t, chunk, piece } of homeless()) if (!(await place(t, chunk, piece))) return;
+  };
   /** The edge has the piece, or takes no more of it. With the last one the recording itself goes. */
   const forget = (t: Take, chunks: number[]) => {
     for (const chunk of chunks) t.pieces.delete(chunk);
     void queue(async () => {
-      if (t.pieces.size === 0 && !t.open) return store.drop(sessionId, t.place);
-      for (const chunk of chunks) await store.drop(sessionId, t.place, chunk);
+      if (t.pieces.size === 0 && !t.open) await store.drop(sessionId, t.place);
+      else for (const chunk of chunks) await store.drop(sessionId, t.place, chunk);
+      await placeAgain();
     });
   };
   const giveUp = (t: Take, lost: boolean) => {
@@ -303,7 +325,9 @@ export const createUploader = ({
         takes.set(name, {
           ...{ place, acknowledged, recorded: false, open: false, mine: false },
           ...{ over: false, lost: false, replaced: false },
-          pieces: new Map(chunks.map((chunk) => [chunk, { sound: null, stored: true }])),
+          pieces: new Map(
+            chunks.map((chunk) => [chunk, { sound: null, stored: true, homeless: false }]),
+          ),
           reading: Promise.resolve(),
           ...{ sent: 0, total: chunks.length, told: NO_TAKE },
         });
@@ -386,7 +410,7 @@ export const createUploader = ({
       if (t === undefined || closed) return Promise.resolve(null);
       t.total += 1;
       const read = t.reading.then(async () => {
-        const piece: Piece = { sound: null, stored: false };
+        const piece: Piece = { sound: null, stored: false, homeless: false };
         try {
           const bytes = new Uint8Array(await blob.arrayBuffer());
           piece.sound = { mime, bytes, sha256: await sha256(bytes) };
@@ -446,6 +470,7 @@ export const createUploader = ({
     },
     heardAt: () => heardAt,
     take: (position, attempt) => takes.get(nameOf(position, attempt))?.told ?? NO_TAKE,
+    kept: () => homeless().length === 0,
     upload: () => upload,
     subscribe(listener) {
       listeners.add(listener);

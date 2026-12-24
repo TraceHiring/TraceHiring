@@ -1113,17 +1113,18 @@ export function Test({
 
   // W2-10, W2-19: each line promises only what is true now.
   const isOfflineNow = status.kind === 'offline';
+  /** The device has what was typed and what was said. */
+  const isSaved = saving === 'saving' && spoken.kept;
   const lostLine = t(halt?.creditable === true ? 'test.paused' : 'test.connectionLost');
   const statusLine = ((): string => {
-    if (halt?.kind === 'paused')
-      return saving === 'saving' ? `${lostLine} ${t('test.savedHere')}` : lostLine;
+    if (halt?.kind === 'paused') return isSaved ? `${lostLine} ${t('test.savedHere')}` : lostLine;
     if (halt?.kind === 'recovering') return t('test.reconnecting');
     if (phase === 'timeup') return t('test.timeUp');
     if (phase === 'submitting') return t('test.submitting');
     if (moving) return t('test.moving');
     switch (status.kind) {
       case 'offline':
-        return t(saving === 'saving' ? 'test.offline' : 'test.offlineNotSaving');
+        return t(isSaved ? 'test.offline' : 'test.offlineNotSaving');
       case 'online':
         return t('test.backOnline');
       case 'pausedFor':
@@ -1133,9 +1134,7 @@ export function Test({
     }
   })();
   const errorLine =
-    error === null
-      ? null
-      : t(saving === 'saving' ? 'test.submitOffline' : 'test.submitOfflineNotSaving');
+    error === null ? null : t(isSaved ? 'test.submitOffline' : 'test.submitOfflineNotSaving');
   // A reload while offline would leave the browser's error page and, after a minute, cost a new code (M3A-REV-21); one while
   // an answer is being recorded would cut that answer off.
   useLeaveWarning(halt?.kind === 'paused' || isOfflineNow || spoken.running);
@@ -1143,7 +1142,7 @@ export function Test({
   const notSaving =
     saving === 'off' ||
     saving === 'full' ||
-    (saving === 'waiting' && (halt !== null || isOfflineNow));
+    ((saving === 'waiting' || !spoken.kept) && (halt !== null || isOfflineNow));
 
   // B-37: a spoken question's time runs from its serve, so its heading takes the focus then.
   const servedNow = isSpoken(item) ? `${item.position}/${item.attempt}` : null;

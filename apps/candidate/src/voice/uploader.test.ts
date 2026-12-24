@@ -754,8 +754,60 @@ describe('a device that does not store', () => {
     say(sink, 'one');
     await quiet();
     expect(await onDevice()).toEqual([]);
+    expect(takes.kept()).toBe(false);
     give(key);
     await stored(['3/1', false, 0]);
+    await until(() => takes.kept(), 'kept');
+  });
+
+  describe('a full one (M3B-REV-20)', () => {
+    const full = async (sessionId: string) => {
+      const big = { iv: new Uint8Array(12), data: new ArrayBuffer(VOICE_CAP_BYTES - 12) };
+      const place = { sectionId: SECTION, position: 9, attempt: 1 } as const;
+      expect(await createVoiceStore().put(sessionId, place, 0, big)).toBe('stored');
+      return () => createVoiceStore().drop(sessionId, place);
+    };
+
+    it('says that a piece is only in memory, and stores it with the next one once there is room', async () => {
+      const makeRoom = await full('another');
+      const { takes } = await page();
+      const told = vi.fn();
+      expect(takes.kept()).toBe(true); // there is nothing to keep
+      takes.onTake(() => told(takes.kept()));
+      const sink = sinkOf(takes);
+      begin(sink);
+      say(sink, 'one');
+      await until(() => told.mock.lastCall?.[0] === false, 'told');
+      await makeRoom();
+      sink.chunk(1, new Blob(['two']));
+      await stored(['3/1', false, 0, 1]);
+      await until(() => told.mock.lastCall?.[0] === true, 'told that both are kept');
+    });
+
+    it('stores it as soon as another piece has left the device', async () => {
+      await full(SESSION);
+      const { takes } = await page();
+      const sink = sinkOf(takes);
+      begin(sink);
+      say(sink, 'one');
+      await until(() => !takes.kept(), 'only in memory');
+      // The big one goes: the edge has the whole of that recording.
+      takes.known([view('complete', { position: 9 })]);
+      await stored(['3/1', false, 0]);
+      await until(() => takes.kept(), 'kept');
+    });
+
+    it('a piece that the edge has got from memory needs no place any more', async () => {
+      await full('another');
+      const { takes } = await page();
+      const sink = sinkOf(takes);
+      begin(sink);
+      say(sink, 'one');
+      await until(() => !takes.kept(), 'only in memory');
+      takes.known([view('open')]);
+      await until(() => takes.kept(), 'nothing left to keep');
+      expect(places()).toEqual(['3/1/0']);
+    });
   });
 });
 

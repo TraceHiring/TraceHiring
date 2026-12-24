@@ -106,6 +106,7 @@ export const openVoice: OpenVoice = async (deps) => {
       retaken: uploader.retaken,
       heardAt: uploader.heardAt,
       take: uploader.take,
+      kept: uploader.kept,
       onTake: uploader.subscribe,
     },
     upload: uploader.upload,

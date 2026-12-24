@@ -124,6 +124,11 @@ export const useSpoken = (deps: SpokenDeps) => {
     () => (item === null ? NO_TAKE : (takes?.take(item.position, item.attempt) ?? NO_TAKE)),
     () => NO_TAKE,
   );
+  const kept = useSyncExternalStore(
+    takes?.onTake ?? NEVER,
+    () => takes?.kept() ?? true,
+    () => true,
+  );
 
   /** What an ack or a view says of the attempts. */
   const known = useCallback(
@@ -225,6 +230,8 @@ export const useSpoken = (deps: SpokenDeps) => {
     end,
     record,
     running,
+    /** Everything recorded here that the edge does not have is on this device, not only in the memory of this page. */
+    kept,
     status,
     offer,
     /** The question has a spoken answer. */

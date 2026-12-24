@@ -467,6 +467,37 @@ describe('an outage (A-6, B-17 d, W1-13)', () => {
     expect(clock()).toContain('Recording, 1:5');
   });
 
+  it('says that the answers are on this device only while the recording is there too (M3B-REV-20)', async () => {
+    await pausedWhileRecording();
+    const { takes } = screen;
+    const lines = (): string[] => {
+      const all = [
+        'test.offline',
+        'test.offlineNotSaving',
+        'test.savedHere',
+        'test.keepOpen',
+      ] as const;
+      return all.filter((key) => says(test(key)));
+    };
+    await screen.tick(30 * SEC);
+    expect(lines()).toEqual(['test.offline']);
+    takes.keep(false);
+    await screen.tick();
+    expect(lines()).toEqual(['test.offlineNotSaving', 'test.keepOpen']);
+    await screen.tick(100 * SEC); // the pause
+    expect(lines()).toEqual(['test.keepOpen']);
+    takes.keep(true);
+    await screen.tick();
+    expect(lines()).toEqual(['test.savedHere']);
+  });
+
+  it('with the line there, a piece that waits a moment for its place asks for nothing', async () => {
+    await recording();
+    screen.takes.keep(false);
+    await screen.tick();
+    expect(says(test('test.keepOpen'))).toBe(false);
+  });
+
   it('the pause takes the question away and ends the recording; its end is carried, and the offer waits for the button', async () => {
     await pausedWhileRecording();
     await screen.tick(130 * SEC);
