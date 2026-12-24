@@ -169,6 +169,12 @@ const reload = async (opened: Opened = {}) => {
   saveSession({ sessionToken: SESSION_TOKEN, streamId: 'x', view: viewAt(Date.now()) });
   return open({ link: false, ...opened });
 };
+/** Whether the browser would ask before the page goes. */
+const asksToStay = () => {
+  const event = new Event('beforeunload', { cancelable: true });
+  globalThis.dispatchEvent(event);
+  return event.defaultPrevented;
+};
 const says = (c: HTMLElement, key: keyof typeof commonCopy, language: Language = 'en') =>
   waitFor(() => c.textContent?.includes(commonCopy[key][language]), key);
 const tick = (c: HTMLElement) => click(c.querySelector('input[type="checkbox"]') as HTMLElement);
@@ -767,12 +773,77 @@ describe('a link that arrives after a part has failed', () => {
     expect(await arrive(LINK_TOKEN)).toBeNull();
   });
 
+  // LAST-2
+  it('not when the broken test came back while its words were on their way', async () => {
+    const answered = deferred<undefined>();
+    let holds = false;
+    let attaches = 0;
+    const { c, mend } = await breaks('off', {
+      'POST /v1/session/attach': () => {
+        attaches += 1;
+        const streamId = attaches === 1 ? STREAM_ID : STREAM_ID_2;
+        return json(200, { view: { ...viewAt(Date.now()), streamId } });
+      },
+      'POST /v1/session/events': async (req) => {
+        const { events, origin } = req.body as { events: { seq: number }[]; origin?: object };
+        if (holds && origin === undefined) await answered.promise; // what the link sends, not what recovery carries
+        return json(200, {
+          ...{ ackSeq: events.at(-1)?.seq ?? 0, ...ackFields(), state: 'in_progress' },
+          ...{ serverNow: new Date().toISOString(), deadlineAt: viewAt(Date.now()).deadlineAt },
+        });
+      },
+    });
+    holds = true;
+    saveSession({
+      ...{ sessionToken: SESSION_TOKEN, streamId: 'x', view: viewAt(Date.now()) },
+      linkHash: await linkHashOf(LINK_TOKEN),
+    });
+    const reload_ = vi.spyOn(location, 'reload').mockImplementation(() => undefined);
+    history.replaceState(null, '', `/i#${LINK_TOKEN}`);
+    await act(async () => void window.dispatchEvent(new Event('hashchange')));
+    await settle(20);
+    mend();
+    await click(await waitForButton(c, RETRY));
+    await waitFor(() => c.querySelector('#question'), 'the test');
+    await act(async () => answered.resolve(undefined));
+    await settle(50);
+    expect(reload_).not.toHaveBeenCalled();
+    expect(c.querySelector('#question')).not.toBeNull();
+    // "Try again" had them too: whichever way was first, they are at the edge, and nobody is told of a loss.
+    const carried = net.calls.filter((k) => (k.body as { origin?: object } | undefined)?.origin);
+    expect(JSON.stringify(carried.map((k) => k.body))).toContain('the last words');
+    expect(lostOf(SESSION_TOKEN)).toBe(0);
+  });
+
+  it('not while "Try again" opens the test anew, whatever else is broken', async () => {
+    const again = deferred<Response>();
+    let attaches = 0;
+    const { c, mend } = await breaks('saving', {
+      'POST /v1/session/attach': () => {
+        attaches += 1;
+        return attaches === 1 ? json(200, { view: viewAt(Date.now()) }) : again.promise;
+      },
+    });
+    load.parts.StatusPage.broke();
+    mend();
+    saveSession({
+      ...{ sessionToken: SESSION_TOKEN, streamId: 'x', view: viewAt(Date.now()) },
+      linkHash: await linkHashOf(LINK_TOKEN),
+    });
+    await click(await waitForButton(c, RETRY));
+    await waitFor(() => attaches === 2, 'the second attach');
+    expect(await arrive(LINK_TOKEN)).toBeNull();
+    await act(async () => again.resolve(json(200, { view: viewAt(Date.now()) })));
+    await waitFor(() => c.querySelector('#question'), 'the test');
+  });
+
   it('not when every part is there, also after a failure that is over, and not by a damaged link', async () => {
     load.missing.add('DeviceCheck');
     const c = await login({ next: 'deviceCheck' });
     await says(c, 'common.part.closed');
     expect(await arrive('damaged')).toBeNull();
     load.missing.clear();
+    await app?.unmount(); // or it takes the links of the tests after this one
     const next = await login({ next: 'deviceCheck' });
     await waitFor(() => h1Text(next) === deviceCheckCopy['device.title'].en, 'the device check');
     expect(await arrive(LINK_TOKEN)).toBeNull();
@@ -822,6 +893,43 @@ describe('the kept words of a test that broke', () => {
     expect(memories.slice(1).flat()).toEqual([]);
     expect(h1Text(c)).toBe(statusCopy['status.withdrawn.title'].en);
     expect(words()).not.toContain('the last words');
+  });
+
+  // M3B-REV-22: a reload by hand would drop them without a word.
+  it('the browser asks before the page goes while they are only in its memory, and no longer', async () => {
+    const { c, mend } = await breaks('off');
+    expect(asksToStay()).toBe(true);
+    mend();
+    await click(await waitForButton(c, RETRY));
+    await waitFor(() => c.querySelector('#question'), 'the test');
+    await waitFor(() => !asksToStay(), 'nothing to lose any more');
+  });
+
+  it('nobody is asked when they are on the device', async () => {
+    await breaks('saving');
+    expect(asksToStay()).toBe(false);
+  });
+
+  it('nor when a link has taken them to the edge and loads the page anew', async () => {
+    await breaks('off');
+    let asked: boolean | null = null;
+    vi.spyOn(location, 'reload').mockImplementation(() => void (asked ??= asksToStay()));
+    history.replaceState(null, '', `/i#${LINK_TOKEN}`);
+    await act(async () => void window.dispatchEvent(new Event('hashchange')));
+    await waitFor(() => asked !== null, 'the load');
+    expect(asked).toBe(false);
+  });
+
+  it('nor when the session is over for this page: staying would save nothing', async () => {
+    let over = false;
+    const { c } = await breaks('off', {
+      'POST /v1/session/attach': () =>
+        over ? json(401, { error: 'superseded' }) : json(200, { view: viewAt(Date.now()) }),
+    });
+    over = true;
+    expect(asksToStay()).toBe(true);
+    await click(await waitForButton(c, RETRY));
+    await waitFor(() => !asksToStay(), 'the end');
   });
 
   it('are not given to the session of another login', async () => {

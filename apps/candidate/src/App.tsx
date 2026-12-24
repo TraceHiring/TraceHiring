@@ -33,11 +33,13 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { createApi, isOffline, isV3, sessionOver, type ApiFailure, type ApiResult } from './api';
 import { attachTimed, RECOVER_AGAIN_MS } from './attach';
 import { EMPTY_BOOT, linkHashOf, loadAnewWith, takeLink, type Boot } from './boot';
 import { sendLastWords } from './buffer/last-words';
 import { heldEdits } from './buffer/recover';
+import { isEdit } from './buffer/seal';
 import type { Attached } from './buffer/types';
 import {
   initialState,
@@ -54,6 +56,7 @@ import {
 import { askFullscreen, leaveFullscreen } from './fullscreen';
 import { cameraAllowed, deviceUses, startsTheTest } from './media/accommodations';
 import { refusalOf, type Problem } from './refusal';
+import { useLeaveWarning } from './leave-guard';
 import { log } from './log';
 import { RescheduledStep, RescheduleStep } from './reschedule/RescheduleStep';
 import { ScheduleStep } from './schedule/ScheduleStep';
@@ -145,8 +148,11 @@ const onDamagedIn = (step: Step): OnDamaged | null => {
 
 /** What a link that arrives during a test has to know of it. */
 interface RunningTest {
-  /** Brings what is only in the memory of the page to the edge. What it cannot bring is counted, and the next page tells it. */
-  saveWords(): Promise<void>;
+  /**
+   * Brings what is only in the memory of the page to the edge. The answer counts what could not be brought, for the next page to
+   * tell: only for a page that goes, because "Try again" may still carry it.
+   */
+  saveWords(): Promise<() => void>;
 }
 
 type SendWithdrawal = () => Promise<ApiResult<WithdrawRes>>;
@@ -208,14 +214,21 @@ export function App({ boot = EMPTY_BOOT, deps = SESSION_DEPS }: AppProps) {
     if (linkToken === null) return;
     damaged.current = false;
     // Our words sent the candidate here: the link has to do more than change the fragment (SPEC-A-2). A test that runs is not loaded
-    // anew for its help or another part beside it (SPEC-N-3).
+    // anew for its help or another part beside it (SPEC-N-3), nor one that is just being opened (LAST-2).
     const inTest = running.current;
-    const needed = inTest === null ? Object.values(deps.parts) : [deps.parts.Test];
-    if (needed.some((part) => part.isHurt())) {
+    const isTest = inTest !== null || onDamaged.current === 'wait';
+    const needed = isTest ? [deps.parts.Test] : Object.values(deps.parts);
+    const isHurt = () => needed.some((part) => part.isHurt());
+    if (isHurt()) {
       taken.current += 1;
       const mine = taken.current;
-      await inTest?.saveWords();
-      if (taken.current !== mine || loadAnewWith(linkToken)) return;
+      const countLost = await inTest?.saveWords();
+      if (taken.current !== mine) return;
+      // The candidate may have brought the test back meanwhile.
+      if (isHurt()) {
+        countLost?.();
+        if (loadAnewWith(linkToken)) return;
+      }
     }
     // The same link changes nothing, except where the screen asks for it.
     if (linkToken === flow.boot.linkToken && !needsLink.current) return;
@@ -339,12 +352,25 @@ function Flow({
     /** The device keeps them too. */
     onDevice: boolean;
   } | null>(null);
+  /**
+   * A broken test left words that only this page has. The browser asks before the page goes: a reload would drop them without a
+   * word (M3B-REV-22). "Try again" and a link take them to the edge. Where this login is over, staying would save nothing.
+   */
+  const [holdsWords, setHoldsWords] = useState(false);
+  const mayBring =
+    step.name === 'test' ||
+    step.name === 'resolving' ||
+    (step.name === 'error' && step.why === 'network');
+  useLeaveWarning(holdsWords && mayBring);
   const saveWords = useCallback(async () => {
     const last = lastStream.current;
-    if (api === null || last === null || last.onDevice) return;
-    lastStream.current = null; // nobody else sends them now
+    if (api === null || last === null || last.onDevice) return () => undefined;
+    flushSync(() => setHoldsWords(false)); // the page is about to go by itself, and nobody is to be asked then
     const lost = await sendLastWords(api, last.sessionToken, last.stream);
-    if (lost > 0) addLost(last.sessionToken, lost);
+    return () => {
+      lastStream.current = null; // told once
+      if (lost > 0) addLost(last.sessionToken, lost);
+    };
   }, [api]);
   const testIsHere = step.name === 'test';
   useEffect(() => {
@@ -425,7 +451,11 @@ function Flow({
   /** An error took the test screen away: nothing may go on behind it. "Try again" opens the session anew, as a reload does. */
   const testBroken = useCallback(() => {
     mediaEnds();
-    if (lastStream.current !== null) lastStream.current.onDevice = buffers?.status() === 'saving';
+    const last = lastStream.current;
+    if (last !== null) {
+      last.onDevice = buffers?.status() === 'saving';
+      setHoldsWords(!last.onDevice && last.stream.tail().events.some(isEdit));
+    }
     buffers?.close();
     voices?.close();
   }, [buffers, mediaEnds, voices]);
@@ -509,6 +539,7 @@ function Flow({
       }
       if (!alive.current) return;
       if (lastStream.current?.stream === kept) lastStream.current = null; // carried, or refused and counted
+      setHoldsWords(false);
       if (out.kind === 'live') {
         const { view, offsetMs, sentAtMono } = out; // this view came after the carry: its list is newer than any ack's
         if (isV3(view)) void sendVoice(view.sessionId, 'voice' in view ? view.voice : listed); // before the test screen opens them
