@@ -33,8 +33,10 @@ const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 /** One plain file name: no slash, and no dot at its start. */
 const FILE = '[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}';
 const TRANSCRIPT_KEY = new RegExp(`^sessions/${UUID}/${UUID}/transcripts/${FILE}$`);
-/** `media/<org>/<session>/<file>`, or with one folder for the kind. */
-const PICTURE_KEY = new RegExp(`^media/(${UUID})/(${UUID})/(?:${FILE}/)?${FILE}$`);
+/** The pictures by name, the start photo and one folder for each kind (M4 spec §4.2). Spoken answers lie beside them. */
+const PICTURE =
+  'start_photo\\.jpg|(?:snapshot_still|server_still|flag_still)/[0-9]{1,4}\\.jpg|flag_clip/[0-9]{1,4}\\.frames';
+const PICTURE_KEY = new RegExp(`^media/(${UUID})/(${UUID})/(?:${PICTURE})$`);
 
 /** The constant errors for a key outside its own prefix: thrown before the bucket is touched. */
 export const TRANSCRIPT_KEY_REFUSED = 'quality_transcript_key_refused';

@@ -182,15 +182,22 @@ describe('the bucket', () => {
       `media/${ORG_ID}/${SESSION_ID}/../${other}/start_photo.jpg`,
       `media/${ORG_ID}/${SESSION_ID}/a/b/c.jpg`,
       `sessions/${ORG_ID}/${SESSION_ID}/events.ndjson`,
+      // BR-SEC-1: only the kinds of picture; a spoken answer lies in the same folder.
+      `media/${ORG_ID}/${SESSION_ID}/voice/${RULESET_ID}-2-1.webm`,
+      `media/${ORG_ID}/${SESSION_ID}/other/3.jpg`,
+      `media/${ORG_ID}/${SESSION_ID}/flag_clip/3.jpg`,
+      `media/${ORG_ID}/${SESSION_ID}/snapshot_still/a.jpg`,
+      `media/${ORG_ID}/${SESSION_ID}/start_photo.png`,
     ]) {
       await expect(pictures.delete(ids, key), key).rejects.toThrow('integrity_picture_key_refused');
     }
     expect(files.calls).toEqual([]);
-    const kept = ['start_photo.jpg', 'snapshot_still/3.jpg'].map(
-      (name) => `media/${ORG_ID}/${SESSION_ID}/${name}`,
-    );
-    for (const key of kept) await pictures.delete(ids, key);
-    expect(files.calls).toEqual(kept.map((key) => `delete ${key}`));
+    const refused = [
+      ...['start_photo.jpg', 'snapshot_still/3.jpg', 'server_still/7.jpg'],
+      ...['flag_still/9.jpg', 'flag_clip/15.frames'],
+    ].map((name) => `media/${ORG_ID}/${SESSION_ID}/${name}`);
+    for (const key of refused) await pictures.delete(ids, key);
+    expect(files.calls).toEqual(refused.map((key) => `delete ${key}`));
   });
 
   it('without the bucket binding every use fails closed', async () => {
