@@ -13,6 +13,10 @@
 -- A body derived again keeps its first line "-- m3b:<name>" (rls_m3b_bodies_live) and gets "-- m4:<name>" as its second
 -- (rls_m4_bodies_live). Each body below was derived from the newest migration that had one at fba3f648 (named above it).
 
+-- BR-DB-5: a lock that is not free within 5 seconds ends the file, and nothing of it stays, instead of holding up every reader of
+-- a table that a running test writes. `local`: only in this file's own transaction; the last statement checks that there was one.
+set local lock_timeout = '5s';
+
 -- ===== 1. Columns =====
 -- 1a. Content of a bank item. Only the owner may write them until M5-b grants the bank's writers: `authenticated` has INSERT
 -- and UPDATE on item_versions by column name, so a new column is closed by itself.
@@ -1065,5 +1069,15 @@ begin
     raise exception 'TRACE_GUARD: the package was built from another snapshot' using errcode = '40001';
   end if;
   return new;
+end
+$$;
+
+-- The CLI sends a file as one transaction. Were it not so, the setting would be gone by now and this file would be half applied
+-- after a failure: then stop here.
+do $$
+begin
+  if current_setting('lock_timeout') <> '5s' then
+    raise exception 'TRACE_GUARD: this migration did not run as one transaction' using errcode = '25000';
+  end if;
 end
 $$;
