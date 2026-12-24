@@ -35,6 +35,10 @@ AT-M4-10 (`report-integrity/leak.test.ts`), 27 (`report-integrity/accommodation-
 - `candidate-gateway` files follow the constant-SQL guard and its snapshot (`sql-statements.snapshot.json`).
 - A `b1` test keeps its five signals, its notice and its bytes.
 
+## Added after the first reviews of Wave 0 (`spec-vs-code.md` section 5)
+- Your contracts: `IntegrityTimelineRes`, `TIMELINE_PAGE`, `IntegrityCard.details` and `.revision` in `@trace/shared/contracts/d1-integrity`; settings, presets, view and locks of the 14 settings in `@trace/shared/contracts/m4-settings`.
+- Beside `burst_after_tab` say that it needs `fullscreen_tab_focus`: without it no leaving is recorded.
+
 ## Testing bundle `b2`
 `private.current_integrity_bundle()` answers `b1` until all six streams are merged (spec M4-2, 12.5). So test `b2` yourself: a fixture with bundle `b2` in unit tests, the function replaced inside the test in SQL and database tests. Never write `b1` or `b2` as the current bundle in code.
 

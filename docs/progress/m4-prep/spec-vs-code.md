@@ -107,3 +107,21 @@ The chain itself already holds every finished leaf (`chain.ndjson`, `leaves[]`, 
 
 ## 4. What M3b lacks that M4 needs
 **Nothing that M3b must still add.** A4-6, A4-7, A4-9, A4-10 are extensions M4 makes itself in files it owns by then. If the M3b lead wants to spare a later change: `onsetMethod` as an enum of one value, and `settle.reasons`, cost one line each today; both are optional.
+
+## 5. After the first reviews of Wave 0 (2026-12-24)
+Two fresh reviewers on `1dcd09c4..0e7c0b41` (W0-SEC-n, W0-SPEC-n). The contracts were changed; the names here are those of the code.
+| # | What | Who builds on it |
+| --- | --- | --- |
+| R1, **asked of the supervisor** | A suppressed family counts as usable (spec 4.6). A skipped warm-up stays equal to all others, as A4-37 asks | S1, S2 |
+| R2, **asked of the supervisor**, changes A4-37 | `warmup/begin` answers `left_out` when writing and copying do not apply; an open answer always has both parts. The camera is then calibrated in the first 60 s of the test | S2, S5 |
+| R3, **asked of the supervisor**, changes A4-40 | The line names looking at photo and pictures too | M6 |
+| A4-13 | The flag has a type of its own, `EdgeAccommodationFlags`; `AccommodationFlags`, which every page gets, stays at three keys, and `pageFlags` cuts it | S2, S6 |
+| A4-7 | `part: 'follow_up'` also on `voice.start`, `voice.fail`, `answer.voice`, their lines and `VoiceViewV4`; `followUpNo` in the mirror says which question was asked. The events carry the question's own `n` | S2, S5, M5, M6 |
+| W3-LOW-1 | `recording`: on the wire and in `VoiceViewV4` only; in no line, leaf or mirror | S2, S5 |
+| Deriver | `IntegrityInputV1.items`, `baselineItem`, `captureLatencyP95Ms` (from `SubmitReqV4.latencyP95Ms`) | S1, S2, S3, S5 |
+| Bounds | The object keeps the first `DO_FACTS_PER_KIND` facts of each kind and cuts every `at` and `ms`: nothing that was accepted may make the file unreadable | S2 |
+| Chain | `chainLeaves` is the only way to the leaves; a number that stands twice is damage | S4 |
+| A4-1, condition 3 | "It can never accuse a person" is too strong: a line of `events.ndjson` listed as closed passes the check, and `help.*` and `nudge.corrected` take signals away. S2's test compares **every** kind and count, lines included; S4 treats a difference as damage | S2, S4 |
+| Answers | `SessionStartResV4`, `SessionAttachResV4`, `EvidencePutRes`, `ProbeFinishReq`; `OkRes` for the warm-up and `probe/finish` | S2, S5 |
+| S6 | `IntegrityTimelineRes`, `TIMELINE_PAGE`, `TIMELINE_ENTRIES_MAX`, `IntegrityCard.{details, revision}` in `contracts-d1-integrity.ts`; locks and settings in `contracts-m4-settings.ts` | S6, S4 |
+| Settings | `burst_after_tab` needs `fullscreen_tab_focus`: without it no leaving is recorded and the detector never works. S6 says so beside the setting | S6 |

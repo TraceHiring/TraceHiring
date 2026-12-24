@@ -38,6 +38,10 @@ AT-M4-16 (`capture/src/face/sampler.test.ts`), 19 (`capture/src/face/blur.test.t
 - One small sharp face in a blurred frame must be rejected; colour-only detail too. Any decode error is a rejection.
 - Handlers do constant work. No text, key or label ever leaves a handler: class, length and time only.
 
+## Added after the first reviews of Wave 0
+- Frame sizes and byte limits come from `@trace/shared/ticket-limits`, the mask's text form from `@trace/shared/photo-oval` (`encodeMask`, header `MASK_HEADER`); both without zod. `jpeg-check` enforces how big a mask may be: the page only claims it.
+- `latency()` gives the p95 that the app sends with the submit.
+
 ## Testing bundle `b2`
 `private.current_integrity_bundle()` answers `b1` until all six streams are merged (spec M4-2, 12.5). So test `b2` yourself: a fixture with bundle `b2` in unit tests, the function replaced inside the test in SQL and database tests. Never write `b1` or `b2` as the current bundle in code.
 

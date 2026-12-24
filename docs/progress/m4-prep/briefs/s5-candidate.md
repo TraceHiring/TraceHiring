@@ -39,6 +39,11 @@ AT-M4-23 (`warmup/*.test.tsx`), 38 (`test/TypingItem.test.tsx`), the app half of
 - No sentence may hint at cheating, a flag or an outcome; the banned-word tests run in both languages.
 - First load stays within 150 kB: everything of yours is a lazy chunk. **But every file needed between Start and the receipt, capture included, is loaded before Start (A4-46)**, with M3b's mechanism: **`parts.ts` is the only file with an `import(…)`** (`LOADERS`, one entry for each part by the name of its file; `IN_A_TEST` says whether a running test can need it: `true`, `false` or `voice`), `PartOf.tsx` shows a part and holds the boundary, `partsOfATest`, `loadAll` and `keepLoading` load before Start. `React.lazy` and `Suspense` are refused by the guard. Add your parts there; a part needed only with the camera needs a third word beside `voice`. The guard pins `IN_A_TEST`, who may ask for a part and the calls in `App.tsx` word for word (`candidate-guards.test.ts`): the new lists are a lead ask. Build no second mechanism. Tests: `preload.test.tsx`.
 
+## Changed after the first reviews of Wave 0 (`spec-vs-code.md` section 5)
+- An open warm-up always has the parts `write` and `copy`; with `left_out` you go to its last screen, and the camera is calibrated in the first 60 s of the test.
+- The follow-up's events carry `part: 'follow_up'` and the question's own `n`. `recording` (a new uuid for each recording) goes with `voice.start` and is compared with `VoiceViewV4`.
+- `latencyP95Ms` and `finals` go with the submit; `probe/finish` takes `ProbeFinishReq`.
+
 ## Testing bundle `b2`
 `private.current_integrity_bundle()` answers `b1` until all six streams are merged (spec M4-2, 12.5). So test `b2` yourself: a fixture with bundle `b2` in unit tests, the function replaced inside the test in SQL and database tests. Never write `b1` or `b2` as the current bundle in code.
 

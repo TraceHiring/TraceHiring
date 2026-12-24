@@ -41,6 +41,16 @@ AT-M4-07 (labels: `session-replay.test.ts`), 08 (`replay.property.test.ts`), 13,
 - **Changed by M3b's fix round, do not take it back:** (1) a `voice.start` that waited for a silence is dated by `beganAt` (`#silence`, `SILENCE_MS`, `SILENCE_CATCH_UP_MS` in `session-core.ts`; `StartContext.beganAt` in `session-voice.ts`; M3B-REV-1). The follow-up's start needs the same, and a strict pause is no silence. (2) `SessionApi.withdrawal()` answers `receipt`, `test` and `mayGrow` too, and the status route shows `media: null` while nobody can say what is stored: a window with the reason `probe` must not make a stored list look unfinished for longer than it is, and `mayGrow` counts the follow-up. (3) `lobby-core.ts` counts the tries of a withdrawal that are out (`#tries`); `otp-core.ts` has `photoKept()`. (4) `portalCheck` goes through `rpc()` like every call. (5) **Condition, comes with the final M3b commit (`66a78d96`, read it in the merged code):** `SessionDO.withdrawal()` may answer `nothingKept: true` after a withdrawal, when the object knows of no start photo, no recording and no piece still to be deleted (`empty()` in `session-voice-desk.ts`); the status page then says that nothing is kept. **Every kind of media you keep has to count there:** grid and random stills, event stills, clips, follow-up recordings, and a reserved ticket whose upload may still land. Tests: "after a withdrawal with one stored <kind>, `nothingKept` is absent", for each kind; "it is there once the last one is deleted".
 - Facts of M3b's routes, lobby record and views: RC-1, RC-2, RC-8, RC-10, RC-14, RC-20, RC-26 of `rechecks.md`.
 
+## Changed after the first reviews of Wave 0 (wins over the text above; `spec-vs-code.md` section 5)
+- Read spec 4.6 too: you write `usable`. A suppressed family is `usable: true`; a skipped warm-up leaves `provenance` at `usable: true`; `screen` is false for a browser that cannot say it, known from the device check, never from missing signals.
+- `warmup/begin` answers `left_out` when `inputAssist` is set. An open answer always has `write` and `copy`.
+- The chain's `accommodation` entry is written when the session ends. `tickets: []` whenever the camera is not `scored`. The input class `c` stays for everybody.
+- Every `at` and `ms` you write into `integrity-input.json` is cut to its bounds, and you keep the first `DO_FACTS_PER_KIND` facts of a kind. Test: extreme but accepted input still gives a file that parses.
+- The follow-up: `part` on its events and in `VoiceViewV4`, `followUpNo` in the mirror. `recording` is answered only to a page that sent one.
+- `POST /v1/session/submit` needs a body limit of its own: 100 `finals` are about 10 kB, the route takes 4 kB today.
+- `labMode` and `strictPauseSeconds` go on every progress message of a `b2` session, not only on the final one.
+- Your comparison of closed lines with the stored events covers the kinds that have a line in `events.ndjson` too.
+
 ## Testing bundle `b2`
 `private.current_integrity_bundle()` answers `b1` until all six streams are merged (spec M4-2, 12.5). So test `b2` yourself: a fixture with bundle `b2` in unit tests, the function replaced inside the test in SQL and database tests. Never write `b1` or `b2` as the current bundle in code.
 

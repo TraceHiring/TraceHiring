@@ -34,6 +34,10 @@ AT-M4-02 (`integrity/legacy.test.ts`), 07, 08 (`integrity/evidence-damage.test.t
 - Damaged evidence gives **no** band and an alert, never a flag. A file that is missing because its class was erased is no damage: ask again before you say so (A4-47).
 - `FINGERPRINT_KEY` missing: similarity fails closed, the band goes on.
 
+## Added after the first reviews of Wave 0 (`spec-vs-code.md` section 5)
+- Get the leaves with `chainLeaves(lines)`; null is damage. The mask of a still is the custom metadata `mask` of its R2 object (`decodeMask`), for a suspended session too.
+- A card has at most `TIMELINE_ENTRIES_MAX` entries: the constant is shared with the reader.
+
 ## Testing bundle `b2`
 `private.current_integrity_bundle()` answers `b1` until all six streams are merged (spec M4-2, 12.5). So test `b2` yourself: a fixture with bundle `b2` in unit tests, the function replaced inside the test in SQL and database tests. Never write `b1` or `b2` as the current bundle in code.
 

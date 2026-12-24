@@ -42,6 +42,11 @@ AT-M4-01, 02 (engines), 03, 04, 05, 06, 15, 17, 25, 26, 28 (nudges), 30 (facts),
 - An unusable camera, a denied one, a missing one and an accommodation must give the **same** strength. Families suppressed by `inputAssist` are not applicable, so they do not lower it. If your test can tell the cases apart from the output, so can a recruiter.
 - Integer arithmetic only; shuffled event order must not change a byte of the output.
 
+## Changed after the first reviews of Wave 0 (wins over the text above; `spec-vs-code.md` section 5)
+- A family suppressed by `inputAssist` arrives as `usable: true` and counts as usable. Test: with and without it the same strength, for every combination of lost photo, camera and warm-up.
+- `DeriveEvidence` gets the pinned `settings` too (what the test uses decides "applicable"). `retyping` looks at items of kind `written` only: `IntegrityInputV1.items` has kinds and times, `baselineItem` the second baseline. `captureLatencyP95Ms: null` is not "too slow".
+- `retyping.pauseMs` says what a pause is.
+
 ## Testing bundle `b2`
 `private.current_integrity_bundle()` answers `b1` until all six streams are merged (spec M4-2, 12.5). So test `b2` yourself: a fixture with bundle `b2` in unit tests, the function replaced inside the test in SQL and database tests. Never write `b1` or `b2` as the current bundle in code.
 
