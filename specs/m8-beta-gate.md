@@ -4,7 +4,7 @@
 - **Revision 2 (2026-12-24, same chat).** Applies the three first reviews of `41fa2dc7` (spec-reviewer **SR-n**, security-reviewer **SEC-n**, database-reviewer **DB-n**; all BLOCK); §11 maps findings to places. Status: superseded by revision 3.
 - **Revision 3 (2026-12-24, same chat).** Applies the confirming re-review of `335b8658` (one fresh reviewer for all three sides, BLOCK: 1 Blocking, 4 High; **RR-n**). Status: superseded by revision 4.
 - **Revision 4 (2026-12-24, same chat).** Records the founder's answers of 2026-12-24 (§8.1) and what they change. Status: superseded by revision 5.
-- **Revision 5 (2026-12-24, same chat).** Records the founder's answers of the same day at noon (build-notes §0, row "Noon answers"): two ways to pass the grading gate (§7.5), a store for security logs, one new gate line (G-15). **Reviewed once (PASS WITH FINDINGS); the fixes are not confirmed yet.**
+- **Revision 5 (2026-12-24, same chat).** Records the founder's answers of the same day at noon (build-notes §0, row "Noon answers"): two ways to pass the grading gate (§7.5), a store for security logs, one new gate line (G-15). **Reviewed (PASS WITH FINDINGS), fixes confirmed; six new findings (1 Medium, 5 Low) are not worked in yet, see `docs/progress/m8-spec/HANDOFF.md`.**
 - M4 to M7 are specs, M3b is in its test phase. Everything about them comes from their documents on 2026-12-23 and is **re-derived from the merged code in M8 BUILD 1**.
 - **New** marks what does not exist yet. **[est]** marks our own arithmetic or experience, not a measurement.
 
