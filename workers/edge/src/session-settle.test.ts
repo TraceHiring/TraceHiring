@@ -37,6 +37,7 @@ import {
   postEvents,
   sessionHarness,
   startInput,
+  suspendAlarm,
   text,
   VOICE,
 } from './session.test-helpers.js';
@@ -66,6 +67,36 @@ const submitted = async (bound = true) => {
   const receipt = await page.submit();
   if (!receipt.ok) throw new Error(receipt.error);
   return { page, chunks, end: page.h.clock.ms, receipt: receipt.receipt };
+};
+
+/** The same recording, of a test that silence put on hold: the tail window is open for its other pieces. */
+const suspendedWithPiece = async () => {
+  const page = await voicePage();
+  const { h } = page;
+  const chunks = take(1, 15, 3);
+  await h.core.bufferKey(AUTH, KEY);
+  await page.start(Q1);
+  h.clock.ms += 15 * S;
+  await page.chunk(Q1, 0, chunks[0] ?? none);
+  await page.finish(Q1, chunks);
+  h.clock.ms = suspendAlarm(h.clock.ms);
+  await alarms(h);
+  expect(h.kv.get('meta')).toMatchObject({ state: 'suspended_awaiting_reschedule' });
+  return page;
+};
+
+type Ended = 'submitted' | 'on hold';
+const ended = async (kind: Ended) =>
+  kind === 'submitted' ? (await submitted()).page : suspendedWithPiece();
+/** The last moment of the window that a recording of an ended test may still use. */
+const windowEnd = (page: VoicePage): number => {
+  const meta = page.h.kv.get<{
+    settle?: { until: number };
+    conn: { tailWindowEnd: number | null };
+  }>('meta');
+  const end = meta?.settle?.until ?? meta?.conn.tailWindowEnd;
+  if (end == null) throw new Error('no window');
+  return end;
 };
 
 describe('the settle window (B-20)', () => {
@@ -145,6 +176,27 @@ describe('the settle window (B-20)', () => {
       error: 'upload_closed',
     });
   });
+
+  // It is deleted again with the last message, which can be hours later: only the wait for storage tells the two apart.
+  it.each<Ended>(['submitted', 'on hold'])(
+    '%s: the buffer key goes when the window ends, also while the last message still waits (M3B-REV-25)',
+    async (kind) => {
+      const page = await ended(kind);
+      const { h } = page;
+      const sent = () => [...h.queue.sent, ...h.progress.filter((m) => m.kind === 'tail')];
+      h.evidence.state.failGets = 100_000;
+      const until = windowEnd(page);
+      // The window's last moment is still in it.
+      h.clock.ms = until;
+      await h.core.alarm();
+      expect(h.kv.get('bufkey')).toBe(KEY);
+      expect(h.alarm.at).toBe(until + 1);
+      await alarms(h, 1);
+      expect(h.kv.get('bufkey')).toBeUndefined();
+      expect(stored(h, Q1)).toMatchObject({ state: 'recorded', closing: true });
+      expect(sent()).toEqual([]);
+    },
+  );
 
   it('the auto-submit at the deadline opens the same window', async () => {
     const page = await voicePage();
@@ -528,6 +580,32 @@ describe('R2 down (at-least-once, exactly-once)', () => {
       ['session.voice_lost', ['failures', 'sessionId']],
     ]);
   });
+
+  /** Written out, not taken from the code: how long after the window's end storage is still asked. */
+  const SIX_HOURS = 6 * 60 * MIN;
+  it.each<Ended>(['submitted', 'on hold'])(
+    '%s: it still asks just before the six hours are over, and gives up at that moment (M3B-REV-25)',
+    async (kind) => {
+      /** The first pass at or after the window's end has failed; the next one comes `after` ms after that end. */
+      const passAt = async (after: number) => {
+        const page = await ended(kind);
+        const { h } = page;
+        h.evidence.state.failGets = 100_000;
+        while (stored(h, Q1).closing !== true) await alarms(h, 1);
+        const end = windowEnd(page);
+        expect(h.clock.ms - end).toBeLessThanOrEqual(1);
+        h.clock.ms = end + after;
+        const asked = h.evidence.state.failGets;
+        await h.core.alarm();
+        // Whatever comes of it, storage was asked in this pass.
+        expect(h.evidence.state.failGets).toBeLessThan(asked);
+        const lost = h.lines.filter((l) => l.includes('session.voice_lost'));
+        return { state: stored(h, Q1).state, lost: lost.length };
+      };
+      expect(await passAt(SIX_HOURS - 1)).toEqual({ state: 'recorded', lost: 0 });
+      expect(await passAt(SIX_HOURS)).toEqual({ state: 'incomplete', lost: 1 });
+    },
+  );
 
   it('parts that could not be deleted are deleted later, and hold nothing up', async () => {
     const { page, chunks } = await submitted();
