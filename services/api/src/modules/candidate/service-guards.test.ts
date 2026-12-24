@@ -63,6 +63,22 @@ describe('sessionGrant: no session token without what a session needs', () => {
     expect(await code(grant(ctx, token))).toBe('step_required');
   });
 
+  // Everything else a grant needs is there, the consent too, so only the adult check of the grant itself can refuse.
+  it.each(['otp_verified', 'started'] as const)(
+    'a %s row with a consent but without a self-declared adult: step_required (rule 9, D1-13)',
+    async (status) => {
+      const ctx = await m2Setup();
+      const inv = ctx.fake.addInvitation();
+      const { lobbyToken } = await toConsented(ctx, inv.id);
+      Object.assign(inv, status === 'started' ? { status, startedAt: at(T0) } : { status });
+      expect(await code(grant(ctx, lobbyToken))).toBe('ok');
+      for (const adultSelfDeclared of [null, false]) {
+        Object.assign(inv, { adultSelfDeclared });
+        expect(await code(grant(ctx, lobbyToken))).toBe('step_required');
+      }
+    },
+  );
+
   it('a consent on a row whose code was never verified: step_required', async () => {
     const ctx = await m2Setup();
     const inv = ctx.fake.addInvitation();
