@@ -67,10 +67,15 @@ export const qualityHandlers: Record<string, Handler> = {
     );
     return [{ withdrawn: session['state'] === 'withdrawn' || requested }];
   },
-  [SQL.voiceSection]: (db, [org, tv]) =>
-    visible(db, 'sections', org)
-      .filter((r) => r['test_version_id'] === tv && r['format'] === 'voice')
-      .map(() => ({ one: 1 })),
+  [SQL.unscoredSection]: (db, [org, tv]) => {
+    const formats = visible(db, 'sections', org)
+      .filter((r) => r['test_version_id'] === tv)
+      .map((r) => r['format']);
+    return ['voice', 'typing']
+      .filter((format) => formats.includes(format))
+      .slice(0, 1)
+      .map((format) => ({ format }));
+  },
   [SQL.sections]: (db, [org, tv]) =>
     visible(db, 'sections', org)
       .filter((r) => r['test_version_id'] === tv)

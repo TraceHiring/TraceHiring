@@ -72,6 +72,37 @@ describe('a test with a voice section has no result yet (W1-1)', () => {
   });
 });
 
+// The M4 bridge (docs/progress/m4-prep/bridge.md §3.2): package 4 is the package of bundle b2, whatever its sections are.
+describe('package 4', () => {
+  it('a b2 package without voice or typing is scored by today’s rule', async () => {
+    const v4 = qualityWorldV2({ packageVersion: 4, written: true });
+    const v2 = qualityWorldV2({ written: true });
+    expect((await run(v4.db, v4.message)).outcome).toBe('scored');
+    await run(v2.db, v2.message);
+    const score = (db: FakeDb) => table(db, 'scores').map((s) => [s['score'], s['section_scores']]);
+    expect(score(v4.db)).toEqual(score(v2.db));
+  });
+
+  it('a typing test waits, like a voice test: no answer is read and nothing written', async () => {
+    const w = qualityWorldV2({ packageVersion: 4, written: true });
+    const section = table(w.db, 'sections').find((s) => s['id'] === Q2.sW)!;
+    section['format'] = 'typing';
+    const { outcome, graded, log } = await run(w.db, w.message);
+    expect(outcome).toBe('quality_typing_pending');
+    expect(graded).toBe(0);
+    expect(log.filter((sql) => ANSWERS.includes(sql))).toEqual([]);
+    expectNothing(w.db);
+    // With a voice section beside it the older name stays.
+    table(w.db, 'sections').find((s) => s['id'] === Q2.sP)!['format'] = 'voice';
+    expect((await run(w.db, w.message)).outcome).toBe('quality_voice_pending');
+  });
+
+  it('a version of a package nobody knows still fails closed', async () => {
+    const w = qualityWorldV2({ packageVersion: 5 });
+    await expect(run(w.db, w.message)).rejects.toThrow(/^quality_bad_package$/);
+  });
+});
+
 describe('a candidate who withdrew is not scored (W0-24)', () => {
   it.each([
     ['a request after the end', false],

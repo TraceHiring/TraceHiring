@@ -8,7 +8,7 @@
 // ids are checked against the pinned version again (R5-59 a, @trace/shared/session-layout; the mirror checked them before it
 // stored anything, R5-62 b, so this is defence in depth against a different body for the same session). The
 // arithmetic is unchanged; a v2 session records SCORING_VERSION_V2 (`m1-scoring-v1`), a v1 session SCORING_VERSION
-// (`d1-scoring-v1`). Each path requires the version's package to be its own (v1 = 1, v2 = 2 or, since M3b, 3), else
+// (`d1-scoring-v1`). Each path requires the version's package to be its own (v1 = 1, v2 = 2, since M3b 3, since M4 4), else
 // `quality_bad_package`.
 // M3b: two sessions end the stage without a run, score, card or key, each with a reason code and before any answer is
 // read: one whose candidate withdrew (W0-24; asked again before each answer goes to the grader) and one of a test with a voice section, which nothing can score before M5
@@ -31,7 +31,6 @@ import {
 import {
   attachCard,
   insertGraderRun,
-  hasVoiceSection,
   insertKey,
   keyExists,
   loadAnswers,
@@ -39,6 +38,7 @@ import {
   loadContentV2,
   loadSession,
   sessionWithdrawn,
+  unscoredSection,
   upsertCard,
   upsertScore,
   type Content,
@@ -62,7 +62,11 @@ export interface QualityDeps {
 
 /** How the stage ended: it made the card, found it made already, or a reason why this session has none. */
 export type QualityOutcome =
-  'scored' | 'already_scored' | 'quality_withdrawn' | 'quality_voice_pending';
+  | 'scored'
+  | 'already_scored'
+  | 'quality_withdrawn'
+  | 'quality_voice_pending'
+  | 'quality_typing_pending';
 
 /** The grader names recorded when no written answer was graded (an MCQ-only or all-empty session). */
 export const NO_GRADER = 'none';
@@ -175,7 +179,8 @@ const runQualityUnsafe = async (
   if (session.state !== 'submitted' && session.state !== 'auto_submitted') {
     return fail('quality_session_not_submitted');
   }
-  if (await hasVoiceSection(tx, orgId, session.test_version_id)) return 'quality_voice_pending';
+  const waits = await unscoredSection(tx, orgId, session.test_version_id);
+  if (waits !== null) return `quality_${waits}_pending`;
 
   const content =
     message.v === 2

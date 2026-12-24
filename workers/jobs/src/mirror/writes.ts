@@ -52,7 +52,8 @@ const UPDATE_SESSION =
   // Set once (sessions_guard): a message without them never clears what an earlier one brought. The extra time is not here.
   'accommodation_applied = accommodation_applied or $22::boolean, device_policy = coalesce(device_policy, $23), ' +
   'device_tier = coalesce(device_tier, $24::smallint), input_method = coalesce(input_method, $25), ' +
-  'monitoring_level = coalesce(monitoring_level, $26), withdrawn_at = $27::text::timestamptz ' +
+  'monitoring_level = coalesce(monitoring_level, $26), withdrawn_at = $27::text::timestamptz, ' +
+  'probe_answered = coalesce($28::boolean, probe_answered) ' +
   'where org_id = $1::uuid and id = $2::uuid and mirror_seq < $6::int';
 
 export const SQL = {
@@ -79,11 +80,11 @@ export const SQL = {
     'connectivity_policy, credited_seconds, credited_resumes, stream_count, outage_count, outage_seconds_total, ' +
     'chain_head, chain_length, last_event_seq, suspended_at, relogin_count, outages_near_threshold, ' +
     'paused_edit_refusals, nonce_mismatches, clock_regressions, extra_time_seconds, accommodation_applied, ' +
-    'device_policy, device_tier, input_method, monitoring_level, withdrawn_at) ' +
+    'device_policy, device_tier, input_method, monitoring_level, withdrawn_at, probe_answered) ' +
     'values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, $7, $8, true, $9::text::timestamptz, ' +
     '$10::text::timestamptz, $11::text::timestamptz, $12::int, $13, $14, $15::int, $16::int, $17::int, $18::int, ' +
     '$19::int, $20, $21::int, $22::bigint, $23::text::timestamptz, $24::int, $25::int, $26::int, $27::int, $28::int, ' +
-    '$29::int, $30::boolean, $31, $32::smallint, $33, $34, $35::text::timestamptz) ' +
+    '$29::int, $30::boolean, $31, $32::smallint, $33, $34, $35::text::timestamptz, $36::boolean) ' +
     'on conflict (id) do nothing returning id::text as id',
   // A suspended row moves only to suspended (a tail mirror); a higher-seq in_progress message updates zero rows (a
   // no-op) instead of tripping the guard's "a suspended session stays suspended" (42501). $3 is the new state.
@@ -122,18 +123,19 @@ export const SQL = {
   // make a replay pass, since the guard refuses a pool row of a full draw (42501) before the conflict is seen.
   insertItemsV2:
     'insert into public.session_items (org_id, session_id, section_id, item_version_id, position, served_at, ' +
-    'item_variant_id, option_order, draw_seed_sha256, nonce_sha256) select $1::uuid, $2::uuid, x.section_id, ' +
+    'item_variant_id, option_order, draw_seed_sha256, nonce_sha256, assessable) select $1::uuid, $2::uuid, x.section_id, ' +
     'x.item_version_id, x.position, x.served_at, x.item_variant_id, x.option_order, x.draw_seed_sha256, ' +
-    'x.nonce_sha256 from jsonb_to_recordset($3::text::jsonb) as x(section_id uuid, item_version_id uuid, ' +
+    'x.nonce_sha256, x.assessable from jsonb_to_recordset($3::text::jsonb) as x(section_id uuid, item_version_id uuid, ' +
     'position int, served_at timestamptz, item_variant_id uuid, option_order jsonb, draw_seed_sha256 text, ' +
-    'nonce_sha256 text) on conflict do nothing',
+    'nonce_sha256 text, assessable boolean) on conflict do nothing',
   // M3b B-17, B-18: the one retake of a voice answer, in the place of its first attempt, which must be stored already.
   insertRetakes:
     'insert into public.session_items (org_id, session_id, section_id, item_version_id, position, served_at, ' +
-    'item_variant_id, nonce_sha256, attempt, retake_of, retake_reason) select $1::uuid, $2::uuid, x.section_id, ' +
-    'x.item_version_id, x.position, x.served_at, x.item_variant_id, x.nonce_sha256, 2, o.id, x.retake_reason ' +
+    'item_variant_id, nonce_sha256, assessable, attempt, retake_of, retake_reason) select $1::uuid, $2::uuid, x.section_id, ' +
+    'x.item_version_id, x.position, x.served_at, x.item_variant_id, x.nonce_sha256, x.assessable, 2, o.id, x.retake_reason ' +
     'from jsonb_to_recordset($3::text::jsonb) as x(section_id uuid, item_version_id uuid, position int, ' +
-    'served_at timestamptz, item_variant_id uuid, nonce_sha256 text, retake_of_item uuid, retake_reason text) ' +
+    'served_at timestamptz, item_variant_id uuid, nonce_sha256 text, assessable boolean, retake_of_item uuid, ' +
+    'retake_reason text) ' +
     'join public.session_items as o on o.org_id = $1::uuid and o.session_id = $2::uuid ' +
     'and o.item_version_id = x.retake_of_item on conflict do nothing',
   itemsV2:
@@ -142,10 +144,10 @@ export const SQL = {
     'from public.session_items where org_id = $1::uuid and session_id = $2::uuid',
   insertResponses:
     'insert into public.responses (org_id, session_id, session_item_id, answer_kind, final_text, final_choice, ' +
-    'answer_sha256, final_seq, submitted_at) select $1::uuid, $2::uuid, x.session_item_id, x.answer_kind, ' +
-    'x.final_text, x.final_choice, x.answer_sha256, x.final_seq, $3::text::timestamptz from jsonb_to_recordset($4::text::jsonb) ' +
+    'answer_sha256, final_seq, active_ms, submitted_at) select $1::uuid, $2::uuid, x.session_item_id, x.answer_kind, ' +
+    'x.final_text, x.final_choice, x.answer_sha256, x.final_seq, x.active_ms, $3::text::timestamptz from jsonb_to_recordset($4::text::jsonb) ' +
     'as x(session_item_id uuid, answer_kind text, final_text text, final_choice text, answer_sha256 text, ' +
-    'final_seq int) on conflict do nothing',
+    'final_seq int, active_ms int) on conflict do nothing',
   insertMedia:
     'insert into public.media_objects (org_id, session_id, kind, r2_key, sha256, bytes, mime, blurred_on_device) ' +
     "values ($1::uuid, $2::uuid, 'start_photo', $3, $4, $5::int, 'image/jpeg', true) on conflict do nothing",
@@ -282,6 +284,8 @@ export interface SessionInsert {
   receiptRef: string;
   authority: AuthorityColumns;
   m3b: M3bColumns;
+  /** M4: whether the last question got an answer. Only a final message says it, and none of before M4. */
+  probeAnswered?: boolean | undefined;
 }
 
 export interface StoredSession {
@@ -328,6 +332,8 @@ export interface ResponseInsert {
   final_choice: string | null;
   answer_sha256: string;
   final_seq: number;
+  /** M4: from the first edit to the end of the item, without pauses and credited outages; absent: not said. */
+  active_ms?: number;
 }
 
 export const lockInvitation = async (
@@ -415,6 +421,7 @@ export const insertSession = async (
     s.m3b.inputMethod,
     s.m3b.monitoringLevel,
     s.withdrawnAt,
+    s.probeAnswered ?? null,
   ]);
   return rows.length > 0;
 };
@@ -461,6 +468,7 @@ export const updateSession = async (
       s.m3b.inputMethod,
       s.m3b.monitoringLevel,
       s.withdrawnAt,
+      s.probeAnswered ?? null,
     ],
   );
   return rows.length > 0;

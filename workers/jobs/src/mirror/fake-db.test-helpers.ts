@@ -159,7 +159,8 @@ const authorityOf = (values: readonly SqlParam[]): Row =>
   Object.fromEntries(AUTHORITY_COLUMNS.map((c, i) => [c, values[i] ?? null]));
 
 // UPDATE_SESSION's parameters: $1 org, $2 id, $3 state, $4 submit_kind, $5 submitted_at, $6 mirror_seq, $7 deadline,
-// then every authority column but connectivity_policy, in AUTHORITY_COLUMNS order; $22 to $26 the M3B_COLUMNS, $27 withdrawn_at.
+// then every authority column but connectivity_policy, in AUTHORITY_COLUMNS order; $22 to $26 the M3B_COLUMNS, $27 withdrawn_at,
+// $28 probe_answered.
 const updateSession = (
   db: FakeDb,
   p: readonly SqlParam[],
@@ -189,6 +190,7 @@ const updateSession = (
         }),
       ),
       withdrawn_at: p[26] ?? null,
+      probe_answered: p[27] ?? r['probe_answered'] ?? null,
     };
     sessionUpdateGuard(r, next);
     sessionChecks(next);
@@ -279,6 +281,7 @@ export const mirrorHandlers: Record<string, Handler> = {
       extra_time_seconds: extra,
       ...Object.fromEntries(M3B_COLUMNS.map((c, i) => [c, p[29 + i] ?? null])),
       withdrawn_at: p[34] ?? null,
+      probe_answered: p[35] ?? null,
     };
     sessionChecks(row);
     const rows = table(db, 'sessions');

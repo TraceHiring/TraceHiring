@@ -112,6 +112,16 @@ const readAnswers = async (
       .filter((s) => attemptOf(s) === 1)
       .map((s) => [s.position, s.itemVersionId] as const),
   );
+  // M4: an edge of before it sends none, and then the column stays empty.
+  const times = new Map(
+    message.v === 2
+      ? message.served.filter((s) => attemptOf(s) === 1).map((s) => [s.position, s.activeMs])
+      : [],
+  );
+  const activeOf = (position: number): { active_ms?: number } => {
+    const ms = times.get(position);
+    return ms === undefined ? {} : { active_ms: ms };
+  };
   const answers: { itemVersionId: string; row: Omit<ResponseInsert, 'session_item_id'> }[] = [];
   for (const a of final.answers) {
     const itemVersionId = itemAt.get(a.position);
@@ -129,6 +139,7 @@ const readAnswers = async (
           final_choice: null,
           answer_sha256: a.sha256,
           final_seq: a.finalSeq,
+          ...activeOf(a.position),
         },
       });
     } else {
@@ -143,6 +154,7 @@ const readAnswers = async (
           final_choice: a.choice,
           answer_sha256: a.sha256,
           final_seq: a.finalSeq,
+          ...activeOf(a.position),
         },
       });
     }
@@ -211,6 +223,7 @@ const runMirrorUnsafe = async (message: SessionMirrorMessage, deps: MirrorDeps):
     receiptRef: message.receiptRef,
     authority: authorityColumns(message.authority),
     m3b: m3bColumns(message),
+    probeAnswered: message.probeAnswered,
   };
   if (await keyExists(tx, orgId, key)) {
     // Duplicate: the first mirror committed everything, but for a withdrawal that came between two sends of the final. The

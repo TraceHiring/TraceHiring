@@ -27,6 +27,8 @@ export interface SessionItemInsert {
   draw_seed_sha256: string | null;
   /** M3a A-11: the hash of the serve nonce; null for a drawn item never served and for pre-M3a rows. */
   nonce_sha256: string | null;
+  /** M4: false when the item could not be answered for a reason that is not the candidate's choice; absent: not said. */
+  assessable?: boolean;
   /** The item this one replaces and why (M3b); absent for a first attempt. */
   retake?: { ofItem: string; reason: string };
 }
@@ -47,6 +49,9 @@ const checked = <T>(stage: 'mirror' | 'progress' | 'withdrawn', check: () => T):
     throw err;
   }
 };
+
+const assessableOf = (served: { assessable?: boolean | undefined } | undefined) =>
+  served?.assessable === undefined ? {} : { assessable: served.assessable };
 
 /** The served rows of a progress or withdrawn message with their draws, or null when it has none with a section. */
 export const servedOf = (
@@ -81,6 +86,7 @@ export const sessionItemsV2 = (message: ServedMessage): SessionItemInsert[] => {
         option_order: served?.optionOrder ?? null,
         draw_seed_sha256: served?.drawSeedSha256 ?? null,
         nonce_sha256: served?.nonceSha256 ?? null,
+        ...assessableOf(served),
       });
     });
   }
@@ -97,6 +103,7 @@ export const sessionItemsV2 = (message: ServedMessage): SessionItemInsert[] => {
       option_order: served.optionOrder ?? null,
       draw_seed_sha256: served.drawSeedSha256 ?? null,
       nonce_sha256: served.nonceSha256 ?? null,
+      ...assessableOf(served),
     });
   }
   for (const served of message.served) {
@@ -114,6 +121,7 @@ export const sessionItemsV2 = (message: ServedMessage): SessionItemInsert[] => {
       option_order: served.optionOrder ?? null,
       draw_seed_sha256: null,
       nonce_sha256: served.nonceSha256 ?? null,
+      ...assessableOf(served),
       retake: { ofItem: retakeOf, reason: retakeReason },
     });
   }

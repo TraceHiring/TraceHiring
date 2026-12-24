@@ -13,11 +13,11 @@ export const SQL = {
     'state from public.sessions where org_id = $1::uuid and id = $2::uuid',
   // M3b W0-24: whether the candidate has withdrawn. It raises for a session outside the job org, never answers "no" for one.
   withdrawn: 'select private.session_withdrawn($1::uuid, $2::uuid) as withdrawn',
-  // W1-1: a section of spoken answers, which nothing scores before M5.
-  voiceSection:
-    'select 1 as one from public.sections where org_id = $1::uuid and test_version_id = $2::uuid ' +
-    "and format = 'voice' limit 1",
-  // The pinned version's cutoff and package version: each path requires its own package (v1 = 1, v2 = 2 or 3), so a message
+  // W1-1 and the M4 bridge: a section of spoken answers or of a typing test, which nothing scores before M5. Voice first.
+  unscoredSection:
+    'select format::text as format from public.sections where org_id = $1::uuid and test_version_id = $2::uuid ' +
+    "and format in ('voice', 'typing') order by (format = 'voice') desc limit 1",
+  // The pinned version's cutoff and package version: each path requires its own package (v1 = 1, v2 = 2, 3 or 4), so a message
   // of one package on a version of the other fails closed (quality_bad_package), never scored by the wrong rule.
   version:
     'select quality_cutoff::int as quality_cutoff, package_version::int as package_version ' +
@@ -187,11 +187,16 @@ export const sessionWithdrawn = async (
   return row.withdrawn;
 };
 
-export const hasVoiceSection = async (
+/** The kind of section that keeps this version without a result until M5, or null. */
+export const unscoredSection = async (
   tx: SqlTx,
   orgId: string,
   testVersionId: string,
-): Promise<boolean> => (await tx.query(SQL.voiceSection, [orgId, testVersionId])).length > 0;
+): Promise<'voice' | 'typing' | null> => {
+  const row = (await tx.query<{ format: string }>(SQL.unscoredSection, [orgId, testVersionId]))[0];
+  if (row === undefined) return null;
+  return row.format === 'voice' ? 'voice' : 'typing';
+};
 
 /** The pinned version's cutoff, refused unless the version is of the message's package (fails closed). */
 const loadVersion = async (
@@ -285,7 +290,7 @@ export const loadContentV2 = async (
   testVersionId: string,
   sessionId: string,
 ): Promise<ContentV2> => {
-  const version = await loadVersion(tx, orgId, testVersionId, [2, 3]);
+  const version = await loadVersion(tx, orgId, testVersionId, [2, 3, 4]);
   const sections = await tx.query<SectionRowV2>(SQL.sectionsV2, [orgId, testVersionId]);
   const inline = await tx.query<ItemRow>(SQL.items, [orgId, testVersionId]);
   const drawn = await tx.query<DrawnRow>(SQL.drawn, [orgId, sessionId]);
