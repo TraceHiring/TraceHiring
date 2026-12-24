@@ -95,7 +95,7 @@ import { ExtraTimeStep } from './steps/ExtraTimeStep';
 import { RulesStep } from './steps/RulesStep';
 import { SubmittedStep } from './steps/SubmittedStep';
 import { SuspendedStep } from './steps/SuspendedStep';
-import { UploadLine } from './steps/UploadLine';
+import { allArrived, UploadLine } from './steps/UploadLine';
 import { WithdrawnStep } from './steps/WithdrawnStep';
 import type { WithdrawEntry } from './help/HelpPanel';
 import type { KeptStream, TestEnd } from './test/Test';
@@ -1019,6 +1019,7 @@ function Flow({
                 unconfirmed={unsure?.step === step && !dialogOpen ? unsure.times : 0}
                 onWithdraw={openDialog}
                 upload={<UploadLine upload={upload} />}
+                allArrived={allArrived(upload)}
                 onSupport={(support) => dispatch({ type: 'support', support })}
               />
             )}

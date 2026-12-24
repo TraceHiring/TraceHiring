@@ -25,6 +25,7 @@ import {
   type Route,
 } from '../dom.test-helpers';
 import { json, LINK_TOKEN, LOBBY_TOKEN, lobbyContext, NO_FLAGS } from '../fixtures.test-helpers';
+import { helpCopy } from '../help/copy';
 import { commonCopy } from '../i18n/common';
 import type { Language } from '../i18n/define';
 import { dropConsent } from '../media/consent';
@@ -203,6 +204,15 @@ describe('the rules that are fixed word for word', () => {
     );
   });
 });
+
+it.each(['en', 'hi'] as const)(
+  'says where one’s data is deleted, by the names of the buttons: %s (M3B-REV-23)',
+  (language) => {
+    const rule = lobbyCopy['rules.item.people'][language];
+    expect(rule).toContain(helpCopy['withdraw.open'][language]);
+    expect(rule).toContain(commonCopy['common.help'][language]);
+  },
+);
 
 describe('the declaration', () => {
   it('without a wish is one press after the rules were read, and nothing is sent before', async () => {

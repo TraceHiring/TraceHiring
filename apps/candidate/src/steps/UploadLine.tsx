@@ -7,6 +7,9 @@ import { statusCopy } from '../status/copy';
 import { Status, ui } from '../ui';
 import type { VoiceUpload } from '../voice/types';
 
+/** Nothing of the spoken answers is still on this device, and nothing is missing. */
+export const allArrived = ({ kind }: VoiceUpload): boolean => kind === 'none' || kind === 'done';
+
 export function UploadLine({ upload }: { upload: VoiceUpload }) {
   const t = useCopy(statusCopy);
   useLeaveWarning(upload.kind === 'sending');

@@ -54,6 +54,8 @@ export interface StatusPageProps {
   onWithdraw(): void;
   /** What of the spoken answers still has to leave this device: under the heading, whatever the page shows (M3B-REV-2). */
   upload: ReactNode;
+  /** Nothing of them is still here, and nothing is missing. */
+  allArrived: boolean;
   /** The employer's contact from the status answer, for the help panel. */
   onSupport(support: SupportContact): void;
 }
@@ -211,7 +213,7 @@ export default function StatusPage(props: StatusPageProps) {
       <section key="facts" ref={page}>
         <StepHeading>{t('status.title')}</StepHeading>
         {upload}
-        <StatusFacts status={status} />
+        <StatusFacts status={status} allArrived={props.allArrived} />
         <div className={ui.actions}>
           {back}
           {canWithdraw(status) ? (

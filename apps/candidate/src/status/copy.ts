@@ -14,6 +14,12 @@ export const statusCopy = defineCopy({
     hi: 'धन्यवाद। आपके उत्तर मिल गए हैं।',
     review: 'pending',
   },
+  /** The same while a spoken answer is not all there: the line below says what of it (M3B-REV-23). */
+  'receipt.bodyTest': {
+    en: 'Thank you. Your test has been received.',
+    hi: 'धन्यवाद। आपका टेस्ट मिल गया है।',
+    review: 'pending',
+  },
   'receipt.saved': {
     en: 'Saved at {time} on {date}',
     hi: '{date} को {time} सहेजा गया',
@@ -142,6 +148,12 @@ export const statusCopy = defineCopy({
   'status.progress.submitted': {
     en: 'Your test is submitted. Your answers have been received.',
     hi: 'आपका टेस्ट जमा हो गया है। आपके उत्तर मिल गए हैं।',
+    review: 'pending',
+  },
+  /** While spoken answers of this device are not all there. */
+  'status.progress.submittedSoFar': {
+    en: 'Your test is submitted.',
+    hi: 'आपका टेस्ट जमा हो गया है।',
     review: 'pending',
   },
   'status.progress.on_hold': {

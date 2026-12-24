@@ -12,6 +12,7 @@ import {
   mockFetch,
   mount,
   settle,
+  typeInto,
   waitFor,
   waitForButton,
   type Mounted,
@@ -24,13 +25,16 @@ import {
   SECTION_ID,
   SESSION_ID,
   SESSION_TOKEN,
+  statusRes,
   STREAM_ID,
   viewV3At,
 } from './fixtures.test-helpers';
 import { linkHashOf } from './boot';
 import { commonCopy } from './i18n/common';
+import { lobbyCopy } from './lobby/copy';
 import { dropConsent } from './media/consent';
 import { createParts } from './parts';
+import { PORTAL_TOKEN } from './schedule/fixtures.test-helpers';
 import { SESSION_DEPS } from './session-deps';
 import { saveSession } from './session-store';
 import { statusCopy } from './status/copy';
@@ -114,6 +118,14 @@ const openOn = async (where: keyof typeof SCREENS, deps = SESSION_DEPS) => {
   let arrives: (res: Response) => void = () => undefined;
   const net = mockFetch({
     'POST /v1/session/attach': () => json(200, { view: view(), bufferKey: BUFFER_KEY }),
+    'POST /v1/otp/request': () =>
+      json(200, { resendAfterSeconds: 30, expiresInSeconds: 600, channel: 'email' }),
+    'POST /v1/otp/verify': () =>
+      json(200, {
+        portalToken: PORTAL_TOKEN,
+        expiresAt: new Date(Date.now() + 1_800_000).toISOString(),
+      }),
+    'GET /v1/portal/status': () => json(200, statusRes({ progress: 'submitted' })),
     'PUT /v1/session/voice/2/1/0': () =>
       new Promise<Response>((resolve) => {
         arrives = resolve;
@@ -157,6 +169,21 @@ it.each(['hold', 'receipt'] as const)(
   },
   30_000,
 );
+
+it('the facts of the status page say that all answers are there only when they are (M3B-REV-23)', async () => {
+  const { c, main, arrive } = await openOn('receipt');
+  await click(await waitForButton(c, statusCopy['status.entry'].en));
+  await click(await waitForButton(c, lobbyCopy['otp.send'].en));
+  await typeInto(await waitFor(() => c.querySelector('input'), 'the code'), '123456');
+  await click(await waitForButton(c, commonCopy['common.continue'].en));
+  await waitFor(
+    () => main().includes(statusCopy['status.progress.submittedSoFar'].en),
+    'the facts',
+  );
+  expect(main()).not.toContain(statusCopy['status.progress.submitted'].en);
+  arrive();
+  await waitFor(() => main().includes(statusCopy['status.progress.submitted'].en), 'all of them');
+}, 30_000);
 
 it('also while the code of the status page is on its way, when it does not come, and when it breaks', async () => {
   let answer: { resolve(code: unknown): void; reject(why: Error): void } | null = null;

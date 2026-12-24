@@ -7,7 +7,7 @@ import styles from './Test.module.css';
 export function Nudge({ onReturn, onClose }: { onReturn(): void; onClose(): void }) {
   const t = useCopy(testCopy);
   return (
-    <div role="status" className={styles.confirm} data-testid="nudge">
+    <div className={styles.confirm} data-testid="nudge">
       <p className={ui.label}>{t('test.nudge.title')}</p>
       <p className={ui.text}>{t('test.nudge.body')}</p>
       <div className={ui.actions}>

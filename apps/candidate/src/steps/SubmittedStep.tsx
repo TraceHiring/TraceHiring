@@ -7,7 +7,7 @@ import { statusCopy } from '../status/copy';
 import { StepHeading, ui } from '../ui';
 import type { VoiceUpload } from '../voice/types';
 import { StatusButton } from './StatusButton';
-import { UploadLine } from './UploadLine';
+import { allArrived, UploadLine } from './UploadLine';
 
 interface Props {
   receipt: Receipt;
@@ -25,7 +25,7 @@ export function SubmittedStep({ receipt, unsaved = false, upload, onStatus }: Pr
   return (
     <section>
       <StepHeading>{t('receipt.title')}</StepHeading>
-      <p className={ui.text}>{t('receipt.body')}</p>
+      <p className={ui.text}>{t(allArrived(upload) ? 'receipt.body' : 'receipt.bodyTest')}</p>
       {unsaved ? <p className={ui.text}>{t('receipt.unsaved')}</p> : null}
       <p className={ui.text}>
         {t('receipt.saved', { time: istClock(at, language), date: istDate(at, language) })}

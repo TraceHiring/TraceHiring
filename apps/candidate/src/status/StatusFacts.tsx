@@ -20,7 +20,13 @@ function Fact({ name, children }: { name: string; children: ReactNode }) {
   );
 }
 
-export function StatusFacts({ status }: { status: PortalStatusRes }) {
+interface Props {
+  status: PortalStatusRes;
+  /** False while this device still sends spoken answers, or could not send all. */
+  allArrived: boolean;
+}
+
+export function StatusFacts({ status, allArrived }: Props) {
   const t = useCopy(statusCopy);
   const common = useCopy(commonCopy);
   const { language } = useLanguage();
@@ -53,7 +59,11 @@ export function StatusFacts({ status }: { status: PortalStatusRes }) {
       <Fact name={t('status.fact.test')}>{status.title}</Fact>
       <Fact name={t('status.fact.state')}>
         {t(
-          withdrawal === null ? `status.progress.${status.progress}` : 'status.progress.withdrawn',
+          withdrawal !== null
+            ? 'status.progress.withdrawn'
+            : status.progress === 'submitted' && !allArrived
+              ? 'status.progress.submittedSoFar'
+              : `status.progress.${status.progress}`,
         )}
       </Fact>
       {withdrawal === null ? null : (

@@ -98,6 +98,21 @@ describe('the receipt', () => {
     expect(none.querySelector('[role="status"]')?.textContent).toBe('');
   });
 
+  it.each([
+    ['none', true],
+    ['done', true],
+    ['sending', false],
+    ['incomplete', false],
+  ] as const)(
+    'says that all answers have been received only when they have: %s (M3B-REV-23)',
+    async (kind, all) => {
+      const upload = kind === 'sending' ? { kind, sent: 0, total: 2 } : { kind };
+      const c = await receipt({ upload });
+      expect(c.textContent?.includes(statusCopy['receipt.body'].en)).toBe(all);
+      expect(c.textContent?.includes(statusCopy['receipt.bodyTest'].en)).toBe(!all);
+    },
+  );
+
   it('warns before the page is closed only while a spoken answer is on its way', async () => {
     const leaves = () => {
       const event = new Event('beforeunload', { cancelable: true });

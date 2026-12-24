@@ -273,8 +273,8 @@ export const lobbyCopy = defineCopy({
     review: 'pending',
   },
   'rules.item.people': {
-    en: 'The people who invited you see your answers and this record. To ask for your data to be deleted, contact the person who invited you.',
-    hi: 'जिन लोगों ने आपको आमंत्रित किया है, वे आपके उत्तर और यह रिकॉर्ड देखते हैं। अगर आप अपना डेटा हटवाना चाहते हैं, तो उस व्यक्ति से संपर्क करें जिसने आपको आमंत्रित किया है।',
+    en: 'The people who invited you see your answers and this record. To have your data deleted, press “Withdraw from this test” in Help, which ends the test for you, or contact the person who invited you.',
+    hi: 'जिन लोगों ने आपको आमंत्रित किया है, वे आपके उत्तर और यह रिकॉर्ड देखते हैं। अपना डेटा हटवाने के लिए “सहायता” में “इस टेस्ट के लिए सहमति वापस लें” दबाएँ, जिससे आपका टेस्ट समाप्त हो जाता है, या उस व्यक्ति से संपर्क करें जिसने आपको आमंत्रित किया है।',
     review: 'pending',
   },
   'rules.ackLabel': {

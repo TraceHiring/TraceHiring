@@ -58,6 +58,7 @@ const open = async (over: Partial<StatusPageProps> = {}, language: Language = 'e
       onFacts={onFacts}
       unconfirmed={0}
       upload={null}
+      allArrived
       {...over}
     />,
     language,
@@ -106,6 +107,16 @@ beforeEach(() => {
 afterEach(async () => {
   await screen?.unmount();
   screen = undefined;
+});
+
+it('says that all answers have been received only when nothing of them is still here (M3B-REV-23)', async () => {
+  portalStatus.mockResolvedValue({ ok: true, value: statusRes({ progress: 'submitted' }) });
+  const all = await logIn();
+  expect(all.textContent).toContain(said('status.progress.submitted'));
+  await screen?.unmount();
+  const some = await logIn({ allArrived: false });
+  expect(some.textContent).not.toContain(said('status.progress.submitted'));
+  expect(some.textContent).toContain(said('status.progress.submittedSoFar'));
 });
 
 describe('the login of the status page', () => {

@@ -1234,7 +1234,10 @@ export function Test({
       <Status message={notSaving ? t('test.keepOpen') : ''} />
       <Status message={notRestored ? t('test.notRestored') : ''} />
       <ErrorSummary message={errorLine} />
-      {nudge.open ? <Nudge onReturn={backToFullscreen} onClose={nudge.close} /> : null}
+      {/* Always there: a region that comes together with its words may not be read out (M3B-REV-23). */}
+      <div role="status" data-says="nudge">
+        {nudge.open ? <Nudge onReturn={backToFullscreen} onClose={nudge.close} /> : null}
+      </div>
       {!fullscreen &&
       !nudge.open &&
       typeof document.documentElement.requestFullscreen === 'function' ? (

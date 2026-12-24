@@ -60,9 +60,12 @@ describe('the reminder', () => {
   it('comes when full screen is left, offers the way back, and goes when it is taken', async () => {
     await screen.open(view(0));
     expect(nudge()).toBeNull();
+    // Polite, because nothing is wrong. A region that comes together with its words may not be read out (M3B-REV-23).
+    const region = screen.c.querySelector('[role="status"][data-says="nudge"]');
+    expect(region?.textContent).toBe('');
     await fullscreen(false);
     expect(nudge()?.textContent).toContain(en('test.nudge.title'));
-    expect(nudge()?.getAttribute('role')).toBe('status'); // polite: nothing is wrong
+    expect(nudge()?.parentElement).toBe(region);
     await screen.press(en('test.fullscreen'));
     expect(requestFullscreen).toHaveBeenCalledTimes(1);
     await fullscreen(true);
