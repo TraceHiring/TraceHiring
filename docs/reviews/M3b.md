@@ -6,15 +6,22 @@ portal; acceptance tests and recruiter app. The lead ran the probes of both High
 read the code behind the others that are marked so. Range **`0c1c1572..765288dc`**: 788 files, about +100,500/−5,500. Spec
 `specs/m3b-candidate-experience.md` revision 3; sections 1.9 and 1.10 win.
 
-## Verdict: BLOCK (two High findings, both small to fix)
+## Where it stands on 24 December
+| Commit | Word |
+| --- | --- |
+| `765288dc`, the reviewed one | **BLOCK**, two High findings (below) |
+| **`fba3f648`**, in the FIX round | **PASS WITH CONDITIONS**, for the start of M4 and M5: both High findings are closed. See "Confirmation 1" |
+| The final commit | Not named yet. Confirmation 2 follows and gives the milestone's verdict |
+
+## Verdict on `765288dc`: BLOCK (two High findings, both small to fix)
 - **M3B-REV-1:** a spoken answer that was finished in time is cut when a short outage covers its start and the test or
   section ends soon after.
 - **M3B-REV-2:** on the on-hold screen and on the status page nobody is told that recordings are still being sent; who
   closes the page there can lose them.
 
 No rule 1 to 9 is broken in anything that was read, run or attacked. No withdrawal was lost, taken back or shown wrongly in
-any tested order. The FIX round is small: 2 High and 9 Medium findings, none asks for a redesign. Two proofs are also still
-missing (REV-9, REV-10): both need a CI run that somebody starts by hand.
+any tested order. The FIX round is small: 2 High and 9 Medium findings, none asks for a redesign. Two proofs were also still
+missing (REV-9, REV-10). REV-9 has been given since ("Mutations", on 24 December); REV-10 needs a run on the final commit.
 
 ## Gates
 | Gate | Result | Evidence |
@@ -23,7 +30,7 @@ missing (REV-9, REV-10): both need a CI run that somebody starts by hand.
 | G2, G3, G4, G6 | PASS | CI run 51433080703, job `static`, on exactly `765288dc`. Its log: candidate 2,147, edge 1,331, api 1,348, jobs 1,305 tests, and the other packages |
 | G5 database and RLS | PASS | The same run, job `rls`: 87 files, 6,448 rls and 180 catalog assertions |
 | G7 browser | PASS | The same run, job `e2e-local`, log read: **60 passed, 2 skipped by design** (the bulk test with its own job; the smoke test). It ran; it is not a skipped job |
-| G7, M3a chaos | **NOT RUN on M3b code** | `e2e-m3a-chaos` is "skipped" in every M3b run found. See REV-10 |
+| G7, M3a chaos | **NOT RUN on M3b code** at the review | `e2e-m3a-chaos` was "skipped" in every M3b run found. First run on 24 December, 51489893076: Postgres passed, the network test did not. See REV-10 |
 | G8 audit | PASS | Run here: no known vulnerabilities |
 | G9 secrets | PASS | gitleaks here over the range: 432 commits, no leaks. Full history: job `security`, 2,330 commits |
 | G10 skip, only | PASS | Only the environment switches of the browser files; no `.only`, `xit` or `todo` |
@@ -36,10 +43,10 @@ missing (REV-9, REV-10): both need a CI run that somebody starts by hand.
 | Item | Evidence | Would it fail if the product broke? | Status |
 | --- | --- | --- | --- |
 | Voice audio uploaded under 2 minutes after submit at 512 kbit/s | AT-M3b-01, `m3b-voice-gate.spec.ts`: 90 s of speech, sent while recording, after an outage, and with the test submitted at once | Yes: time, line speed, bytes and hashes are checked, and a case that fails is not hidden | Met on the measured path. **REV-1 and REV-2** are the paths it does not measure |
-| No camera or microphone before a consent record | AT-M3b-02, four cases, every way to a device watched, the consent row read before the first call; source guards | By reading yes. Shown in a browser: not yet (REV-9) | Met |
-| Withdrawal only by the explicit action | AT-M3b-04: closed tab, crash, reload, outage in five situations; every withdrawal rule broken in units was caught, but for one that the SQL enforces too | Units yes; browser not yet shown (REV-9) | Met |
+| No camera or microphone before a consent record | AT-M3b-02, four cases, every way to a device watched, the consent row read before the first call; source guards | Yes, shown in a browser | Met |
+| Withdrawal only by the explicit action | AT-M3b-04: closed tab, crash, reload, outage in five situations; every withdrawal rule broken in units was caught, but for one that the SQL enforces too | Yes, units and browser | Met |
 | axe clean on candidate screens | AT-M3b-06, English and Hindi, with a control test | Yes for what it visits | Met, gap REV-8 |
-| Keyboard-only run | AT-M3b-07 | Not yet shown (REV-9) | Met |
+| Keyboard-only run | AT-M3b-07 | Yes, shown in a browser | Met |
 | Extra time: automatic to +25 %, decided within 48 h above | AT-M3b-08, 09, 39: CHECK, guard, api, job and race cases | Yes | Met |
 | Only four clauses deferred, each with a proxy | AT-M3b-14, 17, 18, 20 | Yes | Met; other rows: REV-11 |
 
@@ -64,8 +71,8 @@ Owner of every row is the M3b FIX round unless it says otherwise.
 | M3B-REV-6 | `test/SectionBar.tsx:30` | The time of a section is never announced, only the time of the whole test. With timed sections the answer locks without a word to somebody who uses a screen reader | Section at 00:25, every live region empty; run again by the lead | The same announcements as the whole test's timer |
 | M3B-REV-7 | `workers/jobs/src/integrity/handler.ts:99-180`; `integrity_cards_guard` | W0-24 says that the database refuses a band of a withdrawn candidate. It does so when a result is stored, not when a waiting card is finished later: a withdrawal that lands between the question and the write still gets flags and a finished card | A unit test of the reviewer; the lead read the handler and the three places that take the lock | `private.withdrawn_under_lock` in the card guard for any final state, one pgTAP case and one race |
 | M3B-REV-8 | `e2e/tests/m3b-axe.spec.ts` | axe never visits `resolving`, `unavailable`, `error`, the bar "could not confirm your withdrawal", "leave this question?" and the "part could not be opened" screens, nor the three M2 screens to choose and move a time. The gate says "candidate screens", the summary "every candidate screen" | `flow.ts:38-88` against the visited states | Add the first group; reach the M2 screens or name them with an owner before M8 |
-| M3B-REV-9 | the browser tests | No strict browser test has been shown to fail with its rule broken, and focus style and contrast are caught by nothing else (2,147 unit tests stay green) | Prepared here on three throw-away branches, see "Mutations" | Start the three runs, read them, sharpen what stays green |
-| M3B-REV-10 | `.github/workflows/ci.yml`, `e2e-m3a-chaos` | M3b changed the pause rule, the clocks, the last message and the mirror, but the tests of the M3a exit gate (20 minutes without a network, 30 minutes without Postgres) have not run since | List of all runs of the branch | One run on the fixed commit, before the confirming review |
+| M3B-REV-9 | the browser tests | No strict browser test has been shown to fail with its rule broken, and focus style and contrast are caught by nothing else (2,147 unit tests stay green) | Prepared here on three throw-away branches, see "Mutations" | **Closed** on 24 December: 22 of 23 broken rules caught, nothing to sharpen |
+| M3B-REV-10 | `.github/workflows/ci.yml`, `e2e-m3a-chaos` | M3b changed the pause rule, the clocks, the last message and the mirror, but the tests of the M3a exit gate (20 minutes without a network, 30 minutes without Postgres) have not run since | List of all runs of the branch | One run on the final commit. The first, 51489893076 on the reviewed code: 30 minutes without Postgres **passed**; 20 minutes without a network **failed at its first check**, because the test did not know six buttons that M3b put beside the question on purpose. A fault of the test; `fecf405e` names the six exactly and stays as strict. What comes after that check is still unproved |
 | M3B-REV-11 | `docs/milestones/M3b-summary.md` section 5 | Deferred without being allowed or named: NVDA to M8 (the gate lists four clauses, rule 6 adds only the external audit and TalkBack); the real delivery of the extra-time reminder; Safari; help windows as context (M4); spoken tests without a score until M5; "Preview as candidate" (M6) | Summary against `docs/build-order.md` | Add the rows with owner. NVDA: **settled**, the founder allowed it in M8, before the first real candidate (24 December 2026, passed on by the supervisor). It is no gap of the exit gate any more; the summary still has to name it with owner and date |
 
 ### Low
@@ -97,20 +104,43 @@ REV-22. "The bar with the time" is a Medium (REV-5).
 | Candidate app | 23 | 23 |
 | Api, tokens, portal, notices | 46 | 42; REV-12, REV-13, and one that a second comparison covers. The result of one more was not read |
 | Acceptance tests and recruiter app | 53 | The survivors that matter are REV-9 and REV-13; the others are covered by a second test or a second guard |
-| Browser | 0 of 22 run | See below |
+| Browser | 23 | 22; see below |
 
 The session object was also driven through 12,000 random orders of recordings, outages, holds, submits, withdrawals and storage
 faults: no second, different final message, no lost withdrawal, no piece left behind.
 
-**Prepared for the browser, not run (REV-9).** `m3b/review-mutations` (`fac99bd5`), `m3b/review-mutations-2` (`f052148c`),
-`m3b/review-mutations-3` (`227899b7`): one broken rule per commit, all from `765288dc`, **never to be merged**. Eight are new:
-practice opens the microphone; the camera opens without the tick; a withdrawal leaves the tracks on (two forms); a device list
-before the code is checked; the sound check leaves the device; sound inside a JSON body; the photo leaves before it is used.
-The others are the lead's patches. The start of a workflow needs an approval that nobody could give at night.
+**In the browser (REV-9), run on 24 December.** Every branch starts at `765288dc`, holds one broken rule per commit and is **never to
+be merged**. The first three runs were red, but that was only half a proof: in 51489907030 two older tests failed first, so no M3b
+test started, and in 51489897762 and 51489902269 one failure hid others. What was hidden ran again with at most one broken rule per
+test (`m3b/review-mutations-4` to `-7`: 51505011224, 51505015056, 51505018921, 51505023018). In these four runs every M3b test
+without a broken rule of its own passed, so the red ones are red for the rule.
+
+| Broken rule | What noticed it |
+| --- | --- |
+| Practice opens the microphone | practice, and the consent gate (51489897762) |
+| The camera opens without the tick | consent gate, "who does not agree" (51505011224) |
+| A device list before the code is checked | consent gate; practice under 18 (51489902269) |
+| Who comes back meets a device before the code is checked (new, no rule covered this test) | consent gate, "who comes back" (51505023018) |
+| No track stops after a withdrawal | consent gate, "in the middle of a recording" (51505018921) |
+| A withdrawal leaves the tracks to the screens | **Nothing: green** (51505015056), see below |
+| The sound check leaves the device | network allow-list (51489897762) |
+| Sound inside a JSON body | network allow-list (51489902269) |
+| The photo leaves before it is used | network allow-list (51505015056) |
+| Withdrawal offered before the consent; not confirmed counts as withdrawn; pieces stay after a withdrawal | withdrawal, each in a part of its own (51489897762) |
+| "Cancel" withdraws | withdrawal and keyboard (51489902269) |
+| A closed tab withdraws | `candidate-ui`, `d1-slice` (51489907030); the withdrawal test itself, in four situations (`-8`, 51506635771) |
+| A score on the status page; the receipt forgotten; a blocked candidate may withdraw | status, each in a part of its own (51489897762) |
+| An older login of the status page lives on | status (51489902269) |
+| No visible focus; the dialog forgets who opened it | keyboard (51489897762, 51505015056) |
+| A Hindi text in English; pale hints; a question without its language | axe, all three on the same run (51505011224) |
+
+**22 of 23 are caught. The one that stayed green needs no sharper test:** the central stop of all tracks is a second guard behind the
+screens, which stop their own. The microphone was off all the same, a unit test notices the change, and with both guards gone the
+browser test fails.
 
 **The same rules against the 2,147 unit tests of the candidate app, run here:** 11 patches (the eight new ones, and the lead's for a
 closed tab that withdraws, "Cancel" that withdraws, and the focus after the dialog): **11 of 11 caught**, by 1 to 167 tests. So consent,
-rule 8 and the withdrawal are guarded in every `pnpm verify`; REV-9 is about the browser tests as a second line. Two limits: the
+rule 8 and the withdrawal are guarded in every `pnpm verify`; the browser tests are the second line. Two limits: the
 two uploads that were added are noticed only because `fetch` may stand in `api.ts` alone, so a leak written inside `api.ts` would be
 the browser test's to find; and most of the 167 failures of "a device list before the code" are probably crashes in a page without
 devices, not the rule itself. Focus style and contrast are caught by no unit test (the reviewer's run).
@@ -157,6 +187,31 @@ eight rights without a case are plain columns of `drives` behind RLS, one is use
   that the candidate did not expect.
 - **9:** the block is set by the database and stays; a changed answer is refused. REV-12 is a missing test.
 
+## Confirmation 1: the two High findings (`fba3f648`, 24 December)
+Read: `090d719d` (REV-1), `e520c9a2`, `d1c848e9`, `d0846c6b` (REV-2, CONF-2). CI run 51502728115, same content as `fba3f648`: all five
+jobs green, log read, 60 browser tests passed, 2 skipped by design.
+
+**M3B-REV-1: closed.**
+- The probe of the finding: 12 of 12 cases keep all 90 seconds; before, as few as 45.
+- 1,500 random honest cases (length, outage up to 119 s, end of test or section, one or two batches): **0 lose anything; the old code
+  loses something in 24 of the same cases**.
+- A page that lies about its start: 792 cases. In contact it gets the arrival, as before; after a silence never a start before it.
+- Each of 13 parts of the change was undone once in turn: an edge test failed every time.
+
+**M3B-REV-2 and CONF-2: closed.**
+- The on-hold screen, the receipt and the status page say "Keep this page open" and warn before the page goes, also while the code of
+  the status page loads or does not come. The probe of the finding shows it on both ways to the status page.
+- On hold the page no longer says "No spoken answer" about one that is still arriving.
+- 9 parts in the app and 3 in the edge undone in turn: a test failed every time.
+
+**Two limits stay, both Low, written into spec FIX-1, owner M8 (the test on real phones):** several silences that together last over
+120 seconds give back only the time of the last one; and what reaches the edge more than 60 seconds after the deadline is too late,
+for spoken answers as for typed ones (the rule of M3a).
+
+**The conditions, all owned by the M3b FIX round and due before M3b closes:** REV-3 to REV-8, REV-10 (a green chaos run on the final
+commit), REV-11, REV-17 before the first staging deploy, and the open Lows, each fixed or with an owner. They were **not**
+judged here, nor was what the FIX round added besides. M4 and M5 build on a branch that still moves until then.
+
 ## Not verified, and why
 - Phone, Safari, a device that really sleeps, a real screen reader: the founder and M8.
 - Staging, real Hyperdrive, lock times on real tables, the deploy window.
@@ -168,11 +223,13 @@ eight rights without a case are plain columns of `drives` behind RLS, one is use
 ## What the verdict needs to change
 1. REV-1 and REV-2 fixed, test first. Then M4 and M5 may start on PASS WITH CONDITIONS.
 2. In the same FIX round: REV-3 to REV-8 and the rows of REV-11.
-3. Two proofs on the fixed commit: the chaos run (REV-10) and the three mutation runs, read (REV-9).
+3. One proof on the final commit: the chaos run (REV-10). The runs with broken rules (REV-9) are read.
 4. A Medium that stays open needs a name and an owner before M8. Only REV-8 (the M2 screens) looks fit for that.
    NVDA (REV-11) has its owner: M8, before the first real candidate (founder, 24 December 2026).
 
 ## For the founder (plain language)
+**24 December: the two faults named below are repaired and checked. M4 and M5 can start; M3b itself is closed after the last check.**
+
 Not ready to close yet, but close. The most important promises hold: no camera or microphone before consent, nobody under 18 gets
 in, a closed tab never counts as a withdrawal, a withdrawal is never lost, and no candidate sees another one's data. Two faults
 need fixing first, both about spoken answers on a bad connection. If the line drops for a minute or two just as someone starts to
