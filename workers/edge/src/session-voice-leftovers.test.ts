@@ -22,7 +22,7 @@ import {
   type VoicePage,
   voiceRows,
 } from './session-voice.test-helpers.js';
-import { AUTH, suspendAlarm } from './session.test-helpers.js';
+import { AUTH, heartbeat, suspendAlarm } from './session.test-helpers.js';
 import { ORG, SESSION } from './token.test-helpers.js';
 
 const chainKinds = (page: VoicePage): string[] =>
@@ -252,8 +252,10 @@ describe('events about a recording that cannot be', () => {
       const { h } = page;
       const deadline = h.kv.get<{ deadlineAt: number }>('meta')?.deadlineAt ?? 0;
       await page.wait(deadline - h.clock.ms);
+      // The stamps are the page's own time, so that the start says when it was made (M3B-REV-1).
+      await page.must(heartbeat(page.next(), h.clock.ms));
       h.clock.ms = deadline + GRACE_MS - early;
-      await page.start(Q1);
+      await page.start(Q1, { t: h.clock.ms });
       expect(stored(h, Q1)).toMatchObject({ state, allowedMs: early });
     }
   });

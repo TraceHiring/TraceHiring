@@ -2,7 +2,7 @@
 // attempt takes a chunk, how large and how many, one body per index, R2 before the receipt, the manifest that binds the
 // chunks, the assembled object with its hash and length, and what the session refuses once it is over. Synthetic audio.
 import { VoiceChunkRes } from '@trace/shared/contracts/m3b';
-import { SessionMirrorMessage } from '@trace/shared/contracts/candidate';
+import { SessionMirrorMessage, type ClientEventV3 } from '@trace/shared/contracts/candidate';
 import { CONNECTIVITY_POLICY_V1 } from '@trace/shared/connectivity-policy';
 import { VOICE_POLICY_V1, voiceChunksMax } from '@trace/shared/voice-policy';
 import { describe, expect, it } from 'vitest';
@@ -32,6 +32,7 @@ import {
   extras,
   finish,
   heartbeat,
+  liveView,
   makePackageV3,
   OTHER_VOICE,
   POOL,
@@ -637,6 +638,172 @@ describe('the start and the manifest (B-16, B-19, SEC2-1)', () => {
     page.h.clock.ms += S;
     await page.must(heartbeat(page.next()));
     expect(worked()).toBe(at);
+  });
+});
+
+describe('a start that a short outage held up (M3B-REV-1, B-19, E3)', () => {
+  /** A page whose stamps are its own clock, served its question, `lead` seconds before the last save's deadline. */
+  const near = async (timed: boolean, lead: number) => {
+    const h = await coreHarness(makePackageV3({ timed }));
+    const { view } = await startCoreV3(h);
+    const page = new VoicePage(h, view.streamId);
+    if (timed) await page.must(finish(page.next(), POOL));
+    const deadlineAt = timed
+      ? h.clock.ms + SECTION_SECONDS * S
+      : (h.kv.get<{ deadlineAt: number }>('meta')?.deadlineAt ?? 0);
+    await page.serve(Q1);
+    await page.wait(deadlineAt - lead * S - h.clock.ms);
+    await page.must(heartbeat(page.next(), h.clock.ms));
+    return { h, page, deadlineAt, from: h.clock.ms };
+  };
+  /** What the page made offline: the start a second after the line went, and the manifest `seconds` later. */
+  const spoken = async (page: VoicePage, from: number, seconds: number, chunks: Uint8Array[]) => [
+    vStart(page.next(), Q1, { t: from + S }),
+    await manifest(page.next(), Q1, chunks, {
+      t: from + S + seconds * S,
+      durationMs: seconds * S,
+    }),
+  ];
+
+  it.each([
+    [false, 95, 95],
+    [false, 95, 110],
+    [false, 92, 119],
+    [true, 95, 95],
+    [true, 95, 110],
+    [true, 92, 119],
+  ])(
+    'an answer finished in time is whole (section: %s, %i s left, %i s offline)',
+    async (timed, lead, offline) => {
+      const { h, page, from } = await near(timed, lead);
+      const chunks = take(1, 90, 18);
+      const events = await spoken(page, from, 90, chunks);
+      h.clock.ms = from + offline * S;
+      expect((await page.must(...events)).refusedSeqs).toBeUndefined();
+      await page.upload(Q1, chunks);
+      await page.submit();
+      await alarms(h, 10);
+      expect(voiceRows(h.queue.sent[0])).toMatchObject([
+        { complete: true, failure: null, durationMs: 90 * S },
+      ]);
+    },
+  );
+
+  it('also when something else of the page arrives first', async () => {
+    const { h, page, from } = await near(false, 95);
+    const chunks = take(1, 90, 18);
+    const before = heartbeat(page.next(), from + 500);
+    const [start, end] = await spoken(page, from, 90, chunks);
+    h.clock.ms = from + 110 * S;
+    await page.must(before);
+    h.clock.ms += 2 * S;
+    await page.must(start as ClientEventV3);
+    h.clock.ms += 2 * S;
+    expect((await page.must(end as ClientEventV3)).refusedSeqs).toBeUndefined();
+    await page.upload(Q1, chunks);
+    expect(stored(h, Q1)).toMatchObject({ state: 'recorded', manifest: { durationMs: 90 * S } });
+  });
+
+  it('a page whose first word it is, and one whose line tells nothing new: the earlier estimate counts', async () => {
+    // Nothing of this stream arrived before the silence: only the rest of the batch says how old the start is.
+    const { h, page, from } = await near(false, 200);
+    page.stream = liveView(await h.core.attach(AUTH)).streamId;
+    h.clock.ms = from + 60 * S;
+    await page.must(vStart(1, Q1, { t: S }), heartbeat(2, 60 * S));
+    expect(stored(h, Q1).startedAt).toBe(from + S);
+    // And alone in its batch, what the page's clock was found to be before.
+    const other = await near(false, 200);
+    other.h.clock.ms = other.from + 60 * S;
+    await other.page.must(vStart(other.page.next(), Q1, { t: other.from + S }));
+    expect(stored(other.h, Q1).startedAt).toBe(other.from + S);
+  });
+
+  it('a recording that still ran at the end keeps all of it', async () => {
+    const { h, page, from } = await near(false, 200);
+    const start = vStart(page.next(), Q1, { t: from + S });
+    h.clock.ms = from + 60 * S;
+    await page.must(start, heartbeat(page.next(), h.clock.ms));
+    h.clock.ms += 10 * S;
+    await page.submit();
+    // It began 69 s before the end, and has 5 s of slack.
+    expect(stored(h, Q1).allowedMs).toBe(74 * S);
+  });
+
+  it('one contact in the middle does not end an outage; two outages are two', async () => {
+    const { h, page, from } = await near(false, 300);
+    const [first, second] = [
+      heartbeat(page.next(), from + 500),
+      heartbeat(page.next(), from + 700),
+    ];
+    const start = vStart(page.next(), Q1, { t: from + S });
+    h.clock.ms = from + 60 * S;
+    await page.must(first);
+    h.clock.ms = from + 90 * S;
+    await page.must(second, start, heartbeat(page.next(), h.clock.ms));
+    expect(stored(h, Q1).startedAt).toBe(from + S);
+
+    const later = await near(false, 300);
+    const late = vStart(later.page.seq + 2, Q1, { t: later.from + S });
+    later.h.clock.ms = later.from + 70 * S;
+    await later.page.must(heartbeat(later.page.next(), later.from + 500));
+    later.page.next();
+    later.h.clock.ms = later.from + 125 * S;
+    await later.page.must(late, heartbeat(later.page.next(), later.h.clock.ms));
+    // Together longer than the page records without an answer: only the second one counts.
+    expect(stored(later.h, Q1).startedAt).toBe(later.from + 70 * S);
+  });
+
+  it('a stamp never makes it older than the silence, the question or the page', async () => {
+    const { h, page, from } = await near(false, 200);
+    h.clock.ms = from + 60 * S;
+    // The page says that its clock is far ahead, and so that the recording began long ago.
+    await page.must(
+      vStart(page.next(), Q1, { t: from + S }),
+      heartbeat(page.next(), from + 900 * S),
+    );
+    expect(stored(h, Q1).startedAt).toBe(from);
+
+    const other = await near(false, 200);
+    other.h.clock.ms = other.from + 60 * S;
+    const { servedAt } = await other.page.serve(Q2);
+    await other.page.must(
+      vStart(other.page.next(), Q2, { t: other.from + S }),
+      heartbeat(other.page.next(), other.from + 900 * S),
+    );
+    expect(stored(other.h, Q2).startedAt).toBe(Date.parse(servedAt));
+
+    // A page that was opened after it: what it stamps, it made itself.
+    const next = await near(false, 200);
+    next.h.clock.ms = next.from + 60 * S;
+    next.page.stream = liveView(await next.h.core.attach(AUTH)).streamId;
+    const opened = next.h.clock.ms;
+    next.h.clock.ms += 5 * S;
+    await next.page.must(vStart(1, Q1, { t: 0 }), heartbeat(2, 900 * S));
+    expect(stored(next.h, Q1).startedAt).toBe(opened);
+  });
+
+  it('a page in contact cannot say so at all: its recording begins when the start arrives', async () => {
+    const { h, page, from } = await near(false, 200);
+    h.clock.ms = from + 10 * S;
+    await page.must(heartbeat(page.next(), h.clock.ms));
+    h.clock.ms += 10 * S;
+    await page.must(
+      vStart(page.next(), Q1, { t: from + 11 * S }),
+      heartbeat(page.next(), h.clock.ms),
+    );
+    expect(stored(h, Q1).startedAt).toBe(h.clock.ms);
+  });
+
+  it('nor one whose silence was over a minute ago', async () => {
+    const { h, page, from } = await near(false, 300);
+    h.clock.ms = from + 60 * S;
+    await page.serve(Q1);
+    for (let k = 0; k < 7; k += 1) {
+      h.clock.ms += 10 * S;
+      await page.serve(Q1);
+    }
+    await page.must(vStart(page.next(), Q1, { t: from + S }), heartbeat(page.next(), h.clock.ms));
+    expect(stored(h, Q1).startedAt).toBe(h.clock.ms);
   });
 });
 

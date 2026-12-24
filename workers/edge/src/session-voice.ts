@@ -57,7 +57,7 @@ export interface VoiceAttempt {
   nonce: string;
   servedAt: number;
   state: 'served' | 'open' | 'recorded' | 'complete' | 'incomplete' | 'skipped';
-  /** The object's time of the acknowledged `voice.start`, the stream it came on and the declared type. */
+  /** When the recording began, by the object's clock (`beganAt`), the stream its start came on and the declared type. */
   startedAt: number | null;
   streamId: string | null;
   mime: VoiceMime | null;
@@ -274,8 +274,13 @@ const refused: Moved = { taken: 'refused' };
 const wrongNonce = (a: VoiceAttempt, n: string): boolean => !constantTimeEqual(n, a.nonce);
 
 export interface StartContext {
-  /** When the recording began, by the object's clock. */
+  /** When the start counts for the rules of the question: its arrival, or its stamp when an outage retired its stream. */
   at: number;
+  /**
+   * When the recording began, as far as the object can tell: no later than `at`. An outage too short to retire the stream holds the
+   * start up, and that time is not taken from the answer (M3B-REV-1). Never before the question was served.
+   */
+  beganAt: number;
   streamId: string;
   /** The last instant a save is taken: the section's or the test's deadline, whichever is first, and its grace (W1-16). */
   lastSaveAt: number;
@@ -307,12 +312,13 @@ export const start = (
   if (a === undefined || a.attempt !== body.attempt) return refused;
   if (wrongNonce(a, body.n)) return { taken: 'nonce' };
   if (a.state !== 'served' || stillRecording(ctx.latest, ctx)) return refused;
-  const allowedMs = Math.min(a.maxAnswerSeconds * 1000, ctx.lastSaveAt - ctx.at);
-  if (allowedMs <= 0) return refused;
+  if (ctx.at >= ctx.lastSaveAt) return refused;
+  const startedAt = Math.min(ctx.at, Math.max(ctx.beganAt, a.servedAt));
+  const allowedMs = Math.min(a.maxAnswerSeconds * 1000, ctx.lastSaveAt - startedAt);
   const open: VoiceAttempt = {
     ...a,
     state: 'open',
-    startedAt: ctx.at,
+    startedAt,
     streamId: ctx.streamId,
     mime: body.mime,
     allowedMs,

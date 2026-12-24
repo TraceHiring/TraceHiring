@@ -541,6 +541,8 @@ export interface Meta {
   withdrawnAfterEndAt?: number;
   /** M3a §3.2: contact, credit, suspension and the context counters; the policy id pinned at first start (A-30). */
   conn: Conn;
+  /** The last time without a contact that was long enough to hold a start up (`SILENCE_MS`, M3B-REV-1). */
+  silence?: Silence;
   /** M3a A-10: the hash chain's head and length (`chain:<n>` holds each line). */
   chain: ChainHead;
   /** M3a A-14: the last mirrorSeq taken; progress mirrors take the next one each, and so does the final. */
@@ -686,6 +688,15 @@ interface StreamRow {
 /** A-7: a retired stream whose carry window has ended takes nothing more. */
 const carryClosed = (stream: StreamRow, now: number): boolean =>
   stream.retiredAt !== undefined && now > (stream.carryUntil ?? stream.retiredAt);
+
+/** The page sends something every 10 s: longer without a contact is a silence, and what it made meanwhile waited (M3B-REV-1). */
+const SILENCE_MS = 15_000;
+/** How long after a silence what waited may still be on its way: the page sends it in batches. */
+const SILENCE_CATCH_UP_MS = 60_000;
+interface Silence {
+  from: number;
+  to: number;
+}
 
 /** One batch (`EventBatchReq` holds ≤ 100 events): a resend's seqs lie within this many of the mark (R5-67). */
 const REFUSED_WINDOW = 100;
@@ -1074,10 +1085,22 @@ export class SessionCore implements SessionApi {
     const meta = out.kind === 'credit' ? this.#voicePassedBefore(given, now) : given;
     this.#voice.contact(meta, now, out.kind === 'credit');
     const next = out.kind === 'credit' ? this.#credit(meta, now, out) : meta;
+    const silence = this.#silence(given, now);
     return {
-      meta: this.#save({ ...next, conn: { ...next.conn, L: now } }),
+      meta: this.#save({ ...next, ...silence, conn: { ...next.conn, L: now } }),
       credited: out.kind === 'credit',
     };
+  }
+
+  /** The silence that a contact at `now` ends. On a bad line one contact may get through in the middle of an outage. */
+  #silence(meta: Meta, now: number): { silence?: Silence } {
+    const { conn, silence: before } = meta;
+    if (now - conn.L <= SILENCE_MS) return {};
+    const goesOn =
+      before !== undefined &&
+      conn.L - before.to <= SILENCE_CATCH_UP_MS &&
+      now - before.from <= this.#policy(meta).pauseAfterSeconds * 1000;
+    return { silence: { from: goesOn ? before.from : conn.L, to: now } };
   }
 
   /** Every position served so far, in order (context only: what an outage could have been used for, A-28). */
@@ -2208,6 +2231,20 @@ export class SessionCore implements SessionApi {
       const at = Math.min(retiredL + (t - tMaxAcked), (minLag ?? Number.POSITIVE_INFINITY) + t);
       return Math.min(Math.max(at, retiredL), retiredL + policy.pauseAfterSeconds * 1000);
     };
+    /**
+     * When a recording whose start is stamped `t` began (M3B-REV-1). A retired stream's is dated as its answers are. On a live
+     * one the start may have waited for a silence to end: whatever the batch holds was made by now, so its newest stamp and the
+     * stream's `minLag` say the latest time it can have been. Never before the silence or the page, and a page in contact had
+     * nothing to wait for: its recording begins when the start arrives.
+     */
+    const newest = events.reduce((t, e) => (e.seq > stream.hw ? Math.max(t, e.t) : t), 0);
+    const beganAt = (t: number): number => {
+      if (retired) return answeredAt(t);
+      const { silence } = meta;
+      if (silence === undefined || now - silence.to > SILENCE_CATCH_UP_MS) return clock;
+      const at = Math.min(minLag ?? Number.POSITIVE_INFINITY, now - newest) + t;
+      return Math.min(clock, Math.max(at, silence.from, stream.openedAt));
+    };
     // Every refused seq of this batch once, newly stored or resent after a lost ack (R5-67).
     const refusedSet = new Set<number>();
     const earlier = new Set(stream.refused ?? []);
@@ -2337,6 +2374,7 @@ export class SessionCore implements SessionApi {
         else {
           const handled = intake.voice(body, {
             at,
+            beganAt: beganAt(t),
             streamId,
             // After the end only the recording that ran then is still open, and only its manifest gets here (B-20).
             open: late || nav?.answer(body.item, at) !== 'refused',
