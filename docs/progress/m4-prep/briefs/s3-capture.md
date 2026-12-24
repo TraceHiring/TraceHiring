@@ -38,6 +38,9 @@ AT-M4-16 (`capture/src/face/sampler.test.ts`), 19 (`capture/src/face/blur.test.t
 - One small sharp face in a blurred frame must be rejected; colour-only detail too. Any decode error is a rejection.
 - Handlers do constant work. No text, key or label ever leaves a handler: class, length and time only.
 
+## Testing bundle `b2`
+`private.current_integrity_bundle()` answers `b1` until all six streams are merged (spec M4-2, 12.5). So test `b2` yourself: a fixture with bundle `b2` in unit tests, the function replaced inside the test in SQL and database tests. Never write `b1` or `b2` as the current bundle in code.
+
 ## Rules of this project (all of them apply to you)
 - `CLAUDE.md` rules 1 to 9. If something that touches them is unclear, stop that part and ask the lead. Do not guess.
 - You work in your own git worktree on branch **`m4/s3-capture`**, cut from `m4/integration`. `pnpm install --frozen-lockfile` first.

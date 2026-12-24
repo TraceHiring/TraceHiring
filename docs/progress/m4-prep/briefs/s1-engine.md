@@ -42,6 +42,9 @@ AT-M4-01, 02 (engines), 03, 04, 05, 06, 15, 17, 25, 26, 28 (nudges), 30 (facts),
 - An unusable camera, a denied one, a missing one and an accommodation must give the **same** strength. Families suppressed by `inputAssist` are not applicable, so they do not lower it. If your test can tell the cases apart from the output, so can a recruiter.
 - Integer arithmetic only; shuffled event order must not change a byte of the output.
 
+## Testing bundle `b2`
+`private.current_integrity_bundle()` answers `b1` until all six streams are merged (spec M4-2, 12.5). So test `b2` yourself: a fixture with bundle `b2` in unit tests, the function replaced inside the test in SQL and database tests. Never write `b1` or `b2` as the current bundle in code.
+
 ## Rules of this project (all of them apply to you)
 - `CLAUDE.md` rules 1 to 9. If something that touches them is unclear, stop that part and ask the lead. Do not guess.
 - You work in your own git worktree on branch **`m4/s1-engine`**, cut from `m4/integration`. `pnpm install --frozen-lockfile` first.

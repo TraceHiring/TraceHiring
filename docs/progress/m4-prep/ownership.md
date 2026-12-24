@@ -32,6 +32,8 @@ Run it again with the reviewed M3b tip as its argument before the briefs go out.
 4. `workers/jobs/db-test`: new files by prefix; `harness.ts`, `fixtures.ts` and the old tests are bridge files.
 5. `mirror/**` test helpers import `qualityHandlers` from `quality/fake-db.test-helpers.ts` (T3). T3 may add to that file, but keeps its exports.
 
+6. **Before S6 starts, the M4 lead changes S6's files once** (supervisor, 2026-12-24): `report-integrity/{routes,projection,reasons}.ts` and `reports/{ReportPage,StartPhotoPanel,IntegrityCard}.tsx` in the commit of migration M4-c (A4-15 and the sentence for staff without an assignment).
+
 **Compared with M4 spec §12.3, row by row, on 2026-12-23** (the founder ordered "file ownership exactly as in M4 spec 12.3"). Every row agrees but for these three places, where a file inside a folder that §12.3 gives to M5 has another owner:
 | File | §12.3 | Here | Why |
 | --- | --- | --- | --- |
