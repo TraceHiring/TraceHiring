@@ -13,8 +13,8 @@ runs, merges into `main` only with the founder's yes in its own chat, and brings
 | M3b | `m3b/integration` `f4182342` (product code `765288dc`, green) | REVIEW: BLOCK, 2 High, 9 Medium, 15 Low (`docs/reviews/M3b.md` on `m3b/review`); FIX round runs |
 | M4, M5 | `m4/prep`, `m5/prep` | prepared; start as in "Next steps" |
 | M6 | `m6/spec` | approved; DC-M6-12 is a day-one check |
-| M7 | `m7/spec` `1e7235cd` | revision 6 approved by the founder on 24 December with its defaults |
-| M8 | `m8/spec` `dded06db` | approved by the founder on 24 December with the answers in build-notes section 0 |
+| M7 | `m7/spec` `c99400b6` | revision 6 approved by the founder on 24 December with its defaults |
+| M8 | `m8/spec` `f116df86` | approved by the founder on 24 December with the answers in build-notes section 0 |
 
 ## Chats
 - **M3b BUILD 7**: the FIX round; it has all founder answers. **M3b REVIEW** reads four CI runs started at 07:46 (chaos 51489893076; broken rules 51489897762, 51489902269,
@@ -40,6 +40,8 @@ runs, merges into `main` only with the founder's yes in its own chat, and brings
 - M3B-REV-14 (24 December): W2-2 stands, a reviewer does not read the consent row of a withdrawal (M3b FIX round). They can still read `state` and `withdrawn_at` of the
   session (read in the SQL, not run); M6-40 decides that, owner M6.
 - M3B-REV-18 (24 December): accepted as Low for the beta, looked at again before M8. No details in the repo.
+- To send with "GO M4 BUILD 1" and "GO M5 BUILD 1": the new sentences of 24 December in `specs/m8-register.md` section 7 on `m8/spec` (M4: the notice says who grades what;
+  M5: without a speech vendor a spoken answer is held for a person at once). Also: reports go to the second supervisor chat, not to the first.
 - Order of a staging deploy: as CI does it. Set a grievance contact for every org there before the first M3b deploy. Synthetic data only.
 
 ## Founder: open
