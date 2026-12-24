@@ -1,6 +1,6 @@
 // OutboxMessagingV2 (specs/m2-scheduling-invites.md §6.4, M2-19, R5-22): the D1 demo outbox behind the v2 interface.
 // dev and staging only; @example.test recipients only (the D1 guard, DEMO_RECIPIENT_RE); email only. It accepts all
-// four purposes `invite | reminder | reschedule | otp` and stores kind = purpose (lead decision, B1 fix 1: drive
+// purposes of messaging-v2.ts and stores kind = purpose (lead decision, B1 fix 1: drive
 // messages go through the outbox in dev and staging, and a reschedule carries the new link local E2E reads). It
 // validates with parseMessageV2 and appends to the OutboxStore itself: D1's OutboxMessaging.send keeps its own
 // `invite | otp` validation unchanged. The api's `DEMO_OUTBOX === '1'` requirement stays in the api (§6.4).

@@ -54,6 +54,13 @@ declare global {
     KEY_MANAGER_DEV_KEK?: string;
     /** The bearer token of the staging SES smoke route (R2-9); set only with the staging go-ahead. */
     JOBS_SMOKE_TOKEN?: string;
+    // M4 bridge (specs/m4-capture-integrity.md §11; docs/progress/m4-prep/bridge.md §6). Absent until the founder sets them.
+    /** Key of the similarity fingerprints: 32 random bytes, base64. Without it similarity fails closed; the band goes on (M4). */
+    FINGERPRINT_KEY?: string;
+    /** Access key id of the IAM user that may call Bedrock and nothing else (M5, F-M5-7). */
+    BEDROCK_AWS_ACCESS_KEY_ID?: string;
+    /** Secret access key of that user. */
+    BEDROCK_AWS_SECRET_ACCESS_KEY?: string;
     // M2 BUILD 4 lead decision L3: not a secret, but never in wrangler.jsonc either. Only the local harness sets it
     // (scripts/e2e-local.mjs, through the jobs .dev.vars in its temporary state folder), so it is declared here.
     /** The load-sim's failure profile: `transient_only` (dev only, see messaging/wiring.ts) or anything else = default. */

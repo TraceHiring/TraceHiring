@@ -88,6 +88,28 @@ describe('itemContentSha256 (R5-49 a)', () => {
     );
   });
 
+  it('a voice item hashes its two times too (M3b B-15); no other hash changed', async () => {
+    const voice = {
+      format: 'voice' as const,
+      stem: '[synthetic] Greet the caller.',
+      options: null,
+      media: null,
+      paramSpec: null,
+      prepSeconds: 30,
+      maxAnswerSeconds: 90,
+    };
+    const base = await itemContentSha256(voice);
+    expect(await itemContentSha256({ ...voice, prepSeconds: 31 })).not.toBe(base);
+    expect(await itemContentSha256({ ...voice, maxAnswerSeconds: 91 })).not.toBe(base);
+    // Stored hashes: these two are of the code before M3b.
+    expect(await itemContentSha256(mcq)).toBe(
+      '6a1572a0944f02f54c2cefde9e0cc7967e9ae79da4787cf4fb3cdeee4033796f',
+    );
+    expect(await itemContentSha256({ ...voice, format: 'written' })).toBe(
+      '9968036cb8ad78b0d7be8a7e8951f1d5bad23257c0a22fe0af56cd85e40e613b',
+    );
+  });
+
   it('refuses an image key that is not item-media/<uuid>/<sha256>.<ext>', async () => {
     await expect(
       itemContentSha256({ ...mcq, media: [{ key: 'item-media/x.png', alt: 'x' }] }),

@@ -4,7 +4,7 @@
 import type { CandidateTokenClaims } from '@trace/shared/contracts/candidate';
 import { resolveVersion } from '@trace/shared';
 import { createLogger, type Logger } from '@trace/shared/log';
-import { fail, bearer, type EdgeContext } from './http.js';
+import { fail, bearer, isEdgeError, type EdgeContext } from './http.js';
 import type { OtpApi } from './otp-do.js';
 import type { LobbyBucket, PortalBucket, Refusal } from './otp-core.js';
 import { candidateRpc, RpcFailure, type EdgeMethod, type RpcIn, type RpcOut } from './rpc.js';
@@ -65,6 +65,38 @@ export const otpFor = (c: EdgeContext, invitationId: string): OtpApi => {
   return ns.get(ns.idFromName(invitationId)) as unknown as OtpApi;
 };
 
+/**
+ * The invitation is over for good. `link_expired` is not among them: api may answer it by the clock alone, before anything is
+ * stored, and a longer drive still moves such an invitation's end (D1-SEC-6, W2-9).
+ */
+const TERMINAL: ReadonlySet<string> = new Set(['link_revoked', 'withdrawn', 'not_eligible']);
+
+/**
+ * An api call of a lobby request. When api says that the invitation is over, the declared flags have no use left and go
+ * (M3b B-10).
+ */
+export const lobbyRpc = async <M extends EdgeMethod>(
+  c: EdgeContext,
+  deps: RouteDeps,
+  invitationId: string,
+  method: M,
+  input: RpcIn<M>,
+): Promise<RpcOut<M>> => {
+  try {
+    return await rpc(c, deps, method, input);
+  } catch (err) {
+    if (isEdgeError(err) && TERMINAL.has(err.code)) {
+      // Best effort: api's answer stands, and the next refusal clears them.
+      try {
+        await otpFor(c, invitationId).clearFlags();
+      } catch {
+        // keep api's answer
+      }
+    }
+    throw err;
+  }
+};
+
 /** Runs one object call; a runtime failure (object unavailable, reset) is `unavailable`. */
 export const otpCall = async <T>(fn: () => T | Promise<T>): Promise<T> => {
   try {
@@ -110,8 +142,9 @@ export interface PortalAuth {
 
 /**
  * Authenticates a portal request (M2 R5-19, R5-24): Bearer, the token checks of §4.3 with typ `portal` (1,800 s cap),
- * then the portal nonce held by the invitation's InviteOtpDO (a newer manage login supersedes the token) and the
- * route's per-invitation portal limit. Only the two portal routes call this, so `portal` is accepted nowhere else.
+ * then the portal nonce held by the invitation's InviteOtpDO (a newer portal login supersedes the token) and the
+ * route's per-invitation portal limit. Only the portal routes (routes-portal.ts) call this, so `portal` is accepted
+ * nowhere else.
  */
 export const portalAuth = async (
   c: EdgeContext,

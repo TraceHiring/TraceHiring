@@ -1,7 +1,7 @@
 // Rule 1 (spec §6.2 L-19, AT-D3) and rule 6 (§6.3), real files of report-integrity: it imports neither report-quality
 // nor any neutral module, imports from the d1 contracts only the integrity card types (so it shares no card type with
 // report-quality, whose own test pins its quality-only set), and its only quality read is `meets_cutoff`: no select
-// names a score, a cutoff number or a quality pointer.
+// names a score, a cutoff number or a quality pointer. Of `sections` it reads the format alone (M3b W2-11).
 import { describe, expect, it } from 'vitest';
 
 declare global {
@@ -28,6 +28,7 @@ describe('rule 1: report-integrity stays on its side (static, real files)', () =
       './errors.ts',
       './projection.ts',
       './reasons.ts',
+      './routes.inventory.ts',
       './routes.ts',
     ]);
   });
@@ -66,8 +67,14 @@ describe('rule 1: report-integrity stays on its side (static, real files)', () =
     );
     expect(cols).toContain('meets_cutoff');
     for (const c of cols) expect(c).not.toMatch(/score|quality_cutoff|quality_card_id/);
-    expect(Object.values(production).join('\n')).not.toMatch(
-      /['"]sections['"]|['"`](integrity|quality)\./,
-    );
+    expect(Object.values(production).join('\n')).not.toMatch(/['"`](integrity|quality)\./);
+  });
+
+  it('reads the format of a section and nothing else of it: no weight, name or score', () => {
+    const all = Object.values(production).join('\n');
+    const reads = [...all.matchAll(/['"`]sections['"`],\s*\{([^}]*)\}/g)].map((m) => m[1] ?? '');
+    expect(all.match(/['"`]sections['"`]/g)).toHaveLength(1);
+    expect(reads).toHaveLength(1);
+    expect(/select:\s*'([^']*)'/.exec(reads[0] ?? '')?.[1]).toBe('format');
   });
 });

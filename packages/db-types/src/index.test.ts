@@ -105,6 +105,16 @@ describe('@trace/db-types', () => {
       | 'message_events_unmatched'
       // M3a migration M3a-a (specs/m3a-session-authority.md §4.2)
       | 'session_disconnects'
+      // M3b migrations (specs/m3b-candidate-experience.md §5.2)
+      | 'org_policies'
+      | 'org_policy_versions'
+      | 'accommodations'
+      | 'extra_time_requests'
+      | 'withdrawal_requests'
+      | 'diary_entries'
+      | 'nudges'
+      // M4 bridge (specs/m4-capture-integrity.md §5.2)
+      | 'session_facts'
     >();
     expectTypeOf<keyof Database['public']['Views']>().toEqualTypeOf<
       // M1-m (R5-64 d): per-pool counts.

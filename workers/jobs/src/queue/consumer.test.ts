@@ -15,7 +15,13 @@ import {
   type Stages,
   type StageName,
 } from './consumer.js';
-import { fakeBatch, fakeMessage, validMessage, validProgress } from './test-fixtures.js';
+import {
+  fakeBatch,
+  fakeMessage,
+  validMessage,
+  validProgress,
+  validWithdrawn,
+} from './test-fixtures.js';
 
 // A valid v2 message (spec m1 R5-19): the v1 fixture's one served item, now in a pool section that drew it.
 const POOL_SECTION = '3f2b8c1e-9a47-4d6b-8e15-7c0a2d94b0f0';
@@ -55,6 +61,7 @@ const setup = (overrides: Partial<Record<StageName, () => Promise<void>>> = {}) 
     quality: stage('quality'),
     integrity: stage('integrity'),
     progress: stage('progress'),
+    withdrawn: stage('withdrawn'),
   };
   const log = createLogger({ service: 'jobs', version: 'dev', sink: (line) => lines.push(line) });
   return { calls, lines, reports, deps: { stages, log, reporter, release: 'dev' } };
@@ -72,6 +79,31 @@ describe('processBatch: ack and retry matrix (spec §5.1)', () => {
     expect(calls).toEqual(['mirror', 'quality', 'integrity']);
     expect(message.acked()).toBe(1);
     expect(message.retried()).toBe(0);
+  });
+
+  it('M3b: one info line says how the quality stage ended, by ids and its code (D3-SPEC-5)', async () => {
+    const { lines, deps } = setup();
+    for (const [outcome, logged] of [
+      ['quality_voice_pending', true],
+      ['score 87', false],
+      ['scored_87', false],
+    ] as const) {
+      lines.length = 0;
+      const stages: Stages = { ...deps.stages, quality: () => Promise.resolve(outcome) };
+      await processBatch(fakeBatch([fakeMessage(validMessage())]), { ...deps, stages });
+      expect(lines).toHaveLength(logged ? 1 : 0);
+      if (!logged) continue;
+      expect(LogLine.parse(JSON.parse(lines[0] ?? ''))).toMatchObject({
+        ...{ level: 'info', event: 'queue.quality_ended', orgId: validMessage().orgId },
+        data: { sessionId: validMessage().sessionId, outcome },
+      });
+    }
+  });
+
+  it('M3b: a quality stage that failed has no such line', async () => {
+    const { lines, deps } = setup({ quality: fails('quality_failed') });
+    await processBatch(fakeBatch([fakeMessage(validMessage())]), deps);
+    expect(lines.join('')).not.toContain('queue.quality_ended');
   });
 
   it('passes the parsed message to every stage', async () => {
@@ -604,6 +636,63 @@ describe('processBatch: v1 and v2 (spec m1 R5-8)', () => {
   });
 });
 
+// M3b W0-10, W0-24: after a withdrawal nothing is scored, so the message can start no other stage by its kind.
+describe('processBatch: session_withdrawn (M3b W0-10)', () => {
+  it('runs the withdrawn stage alone, with the parsed message', async () => {
+    const { calls, deps } = setup();
+    const seen: unknown[] = [];
+    const stages: Stages = {
+      ...deps.stages,
+      withdrawn: async (m) => {
+        seen.push(m);
+        await deps.stages.withdrawn(m);
+      },
+    };
+    const message = fakeMessage(validWithdrawn());
+
+    await processBatch(fakeBatch([message]), { ...deps, stages });
+
+    expect(calls).toEqual(['withdrawn']);
+    expect(seen).toEqual([validWithdrawn()]);
+    expect([message.acked(), message.retried()]).toEqual([1, 0]);
+  });
+
+  it('a failed stage is retried, never acked, and logged by stage and ids only', async () => {
+    const { calls, lines, deps } = setup({ withdrawn: fails('secret text') });
+    const message = fakeMessage(validWithdrawn());
+
+    await processBatch(fakeBatch([message]), deps);
+
+    expect(calls).toEqual(['withdrawn']);
+    expect([message.acked(), message.retried()]).toEqual([0, 1]);
+    expect(JSON.parse(lines[0] ?? '')).toMatchObject({
+      event: 'queue.stage_failed',
+      data: { stage: 'withdrawn', sessionId: validWithdrawn().sessionId },
+    });
+    expect(lines.join('')).not.toContain('secret text');
+  });
+
+  it('a malformed one goes to the DLQ, never acked: it may be all that says the candidate withdrew', async () => {
+    for (const body of [
+      { jobKind: 'session_withdrawn' },
+      { ...validWithdrawn(), note: 'secret words' },
+      { ...validWithdrawn(), submittedAt: '2026-10-15T09:30:00.000Z' },
+    ]) {
+      const { calls, lines, reports, deps } = setup();
+      const message = fakeMessage(body);
+      await processBatch(fakeBatch([message]), deps);
+      expect(calls).toEqual([]);
+      expect([message.acked(), message.retried()]).toEqual([0, 1]);
+      expect(reports).toHaveLength(1);
+      expect(JSON.parse(lines[0] ?? '')).toMatchObject({
+        level: 'error',
+        event: 'queue.withdrawn_invalid',
+      });
+      expect(lines.join('')).not.toContain('secret words');
+    }
+  });
+});
+
 describe('processBatch: session_progress (M3a §3.7)', () => {
   it('the fixture is a valid message of the queue', () => {
     expect(MirrorQueueMessage.parse(validProgress())).toEqual(validProgress());
@@ -762,6 +851,10 @@ describe('notImplementedStages (a deploy before stream R2)', () => {
     },
   );
 
+  it('withdrawn rejects with a constant error', async () => {
+    await expect(notImplementedStages.withdrawn(validWithdrawn())).rejects.toThrow(NOT_IMPLEMENTED);
+  });
+
   it('progress rejects with a constant error', async () => {
     await expect(notImplementedStages.progress(validProgress())).rejects.toThrow(NOT_IMPLEMENTED);
   });
@@ -880,6 +973,7 @@ describe('processBatch: the failure code of a stage in the log', () => {
   it.each([
     'mirror_items_mismatch',
     'progress_failed',
+    'withdrawn_failed',
     'quality_bad_package',
     'integrity_failed',
     'stage_db_unavailable',

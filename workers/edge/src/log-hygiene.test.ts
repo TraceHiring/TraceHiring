@@ -23,12 +23,14 @@ import type { EdgeMethod } from './rpc.js';
 import {
   installPackage,
   makePackage,
+  makePackageV3,
   PACKAGE_KEY,
   postEvents,
   serveHttp,
   sessionHarness,
   WRITTEN,
 } from './session.test-helpers.js';
+import { Q1, vStart } from './session-voice.test-helpers.js';
 import { INVITATION } from './token.test-helpers.js';
 
 declare global {
@@ -46,6 +48,8 @@ const LOG_EVENTS = [
   'otp.locked',
   'session.package_invalid',
   'session.mirror_failed',
+  'session.voice_lost',
+  'withdrawal.unrecorded',
   'edge.rate_limited',
   'edge.rate_limiter_error',
 ];
@@ -277,6 +281,65 @@ describe('edge log lines carry no payload, token or code (AT-D32, edge half)', (
     expectClean(h.lines, [...tokenParts(token), ...loginCodes, photoSha]);
   });
 
+  // M3b (AT-M3b-28, W0-19): the declaration, the switch and the withdrawal.
+  it('the M3b lobby routes log the method only, never a kind, a flag or a token', async () => {
+    const h = await createHarness(
+      failing(['accommodationDeclare', 'extraTimeStartNow', 'consentWithdraw', 'portalMint']),
+    );
+    const token = await h.login();
+    const kinds = ['no_camera', 'no_voice'];
+    const json = { declarationId: NOTICE_ID, kinds, extraTime: null };
+    const headers = noisyHeaders();
+    const sends: [string, unknown, number][] = [
+      ['/v1/lobby/accommodations', json, 503],
+      ['/v1/lobby/accommodations', { ...json, reason: SECRETS.answer }, 400],
+      ['/v1/lobby/extra-time/start-now', {}, 503],
+      ['/v1/lobby/withdraw', { confirm: 'withdraw' }, 200],
+    ];
+    for (const [path, body, status] of sends) {
+      const res = await h.request('POST', path + query(), { token, json: body, headers });
+      expect(res.status, path).toBe(status);
+      expect(await res.text(), path).not.toMatch(/no_camera|no_voice/);
+    }
+    for (let n = 0; n < 5; n += 1) await h.otp.fireAlarm(INVITATION);
+    // The retries of a withdrawal log nothing while api is down.
+    expect(events(h.lines)).toEqual(Array(2).fill('candidate_rpc.unavailable'));
+    expectClean(h.lines, [...tokenParts(token), 'no_camera', 'no_voice', 'cameraOff', 'micMonit']);
+  });
+
+  it('a voice route that fails logs nothing of the recording, and notes reach no line', async () => {
+    const h = await sessionHarness({ pkg: makePackageV3() });
+    const { token, view } = await h.startSession();
+    await h.request('GET', `/v1/session/items/${Q1}`, { token });
+    const pad = { seq: 2, t: 200, kind: 'scratch.text', p: 0, d: 0, i: SECRETS.answer };
+    await postEvents(h, token, view.streamId, [vStart(1, Q1), pad as ReturnType<typeof vStart>]);
+    const body = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, ...utf8(SECRETS.label)]);
+    const sha = await sha256HexBytes(body);
+    h.evidence.bucket.put = () => Promise.reject(boom());
+    const put = await h.request('PUT', `/v1/session/voice/${Q1}/1/0` + query(), {
+      token,
+      body,
+      headers: {
+        ...noisyHeaders(),
+        'content-type': 'audio/webm;codecs=opus',
+        'x-chunk-sha256': sha,
+      },
+    });
+    expect(put.status).toBe(503);
+    await h.request('POST', '/v1/session/submit', {
+      token,
+      json: { streamId: view.streamId, finalSeq: 2 },
+    });
+    const session = h.session.sessions.get(INVITATION);
+    if (session === undefined) throw new Error('no session');
+    for (let guard = 0; session.alarm.at !== null && guard < 1000; guard += 1) {
+      h.clock.ms = Math.max(h.clock.ms, session.alarm.at);
+      await session.core.alarm();
+    }
+    expect(events(h.lines)).toEqual(['session.mirror_failed']);
+    expectClean(h.lines, [...tokenParts(token), sha, serveNonce(Q1), 'voice-parts', 'scratch']);
+  });
+
   // M2 (AT-M2-19, R5-19, R5-24): the purpose and portal paths log the method only, never a code, token or slot.
   it('a manage OTP whose send fails logs the method only, never the code or the link', async () => {
     const h = await createHarness(failing(['messagingSend']));
@@ -330,6 +393,72 @@ describe('edge log lines carry no payload, token or code (AT-D32, edge half)', (
       expect(Object.keys(data)).toEqual(['method']);
     }
     expectClean(h.lines, [...tokenParts(portal), ...loginCodes, slotId]);
+  });
+
+  // M3b (AT-M3b-28): the status login, the status page and its withdrawal.
+  it.each(['portalCheck', 'messagingSend', 'portalMint'] as const)(
+    'a status login whose %s fails logs the method only, never the code, nonce or link',
+    async (method) => {
+      const h = await createHarness(failing([method]));
+      const json = { token: SECRETS.link, purpose: 'status' };
+      const sent = await h.request('POST', '/v1/otp/request' + query(), {
+        json,
+        headers: noisyHeaders(),
+      });
+      if (method === 'portalMint') {
+        const res = await h.request('POST', '/v1/otp/verify' + query(), {
+          json: { token: SECRETS.link, code: h.codes().at(-1) },
+          headers: noisyHeaders(),
+        });
+        expect(res.status).toBe(503);
+      } else {
+        expect(sent.status).toBe(503);
+      }
+      expect(events(h.lines)).toEqual(['candidate_rpc.unavailable']);
+      expect(JSON.parse(h.lines[0] ?? '{}')).toMatchObject({ data: { method } });
+      const nonce = h.calls.find((c) => c.method === 'portalMint')?.input.nonce;
+      expectClean(h.lines, [...h.codes(), ...(typeof nonce === 'string' ? [nonce] : [])]);
+    },
+  );
+
+  it('the status page and its withdrawal log the method only, never a token, title, contact or answer', async () => {
+    // An answer that does not fit, with a title and a contact in it, and a withdrawal api does not take.
+    const h = await createHarness({
+      ...failing(['consentWithdraw']),
+      statusGet: async () => ({ title: SECRETS.label, support: { email: SECRETS.email } }),
+    });
+    const portal = await h.loginPortal();
+    const codes = h.codes();
+    const sends = [
+      ['GET', '/v1/portal/status', undefined, 503],
+      ['POST', '/v1/portal/withdraw', { confirm: 'withdraw', reason: SECRETS.answer }, 400],
+      ['POST', '/v1/portal/withdraw', { confirm: 'withdraw' }, 200],
+    ] as const;
+    for (const [method, path, json, status] of sends) {
+      const res = await h.request(method, path + query(), {
+        token: portal,
+        headers: noisyHeaders(),
+        ...(json === undefined ? {} : { json }),
+      });
+      expect(res.status, path).toBe(status);
+    }
+    for (let n = 0; n < 3; n += 1) await h.otp.fireAlarm(INVITATION);
+    expect(events(h.lines)).toEqual(['candidate_rpc.unavailable']);
+    expectClean(h.lines, [...tokenParts(portal), ...codes]);
+  });
+
+  it('a photo refused under "no camera" logs nothing', async () => {
+    const h = await createHarness();
+    const token = await h.login();
+    const flags = { applied: true, cameraOff: true, micMonitoringOff: false };
+    await h.otp.cores.get(INVITATION)?.proposeDeclaration(NOTICE_ID, flags);
+    const res = await h.request('PUT', '/v1/lobby/photo' + query(), {
+      token,
+      body: utf8(SECRETS.label),
+      headers: { ...noisyHeaders(), 'content-type': 'image/jpeg' },
+    });
+    expect(res.status).toBe(409);
+    expect(h.lines).toEqual([]);
   });
 
   it('a lobby-shaped, session-shaped or forged Bearer on a portal route is refused without a log line', async () => {

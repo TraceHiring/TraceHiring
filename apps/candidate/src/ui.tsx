@@ -1,7 +1,8 @@
 // Shared building blocks for the steps (specs/d1-demo-slice.md §4.7 accessibility minimum): one h1 per step that
 // takes focus when the step appears, a `role="alert"` error summary, and a polite status region.
 import { useEffect, useRef, type ReactNode } from 'react';
-import { COPY } from './copy';
+import { commonCopy } from './i18n/common';
+import { useCopy } from './i18n/language';
 import styles from './ui.module.css';
 
 /** The step's single h1; focus moves to it when the step mounts, so a screen reader starts here. */
@@ -19,10 +20,11 @@ export function StepHeading({ children }: { children: ReactNode }) {
 
 /** An error summary, announced at once. Renders nothing without a message. */
 export function ErrorSummary({ message }: { message: string | null }) {
+  const t = useCopy(commonCopy);
   if (message === null) return null;
   return (
     <div role="alert" className={styles.error}>
-      <p className={styles.errorTitle}>{COPY.errorSummaryTitle}</p>
+      <p className={styles.errorTitle}>{t('common.error.title')}</p>
       <p className={styles.errorBody}>{message}</p>
     </div>
   );

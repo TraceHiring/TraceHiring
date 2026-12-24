@@ -33,7 +33,7 @@ export const POLICY = {
   tailWindowSeconds: 900,
 } as const;
 
-/** The candidate copy these specs wait for (apps/candidate/src/copy.ts); a change to that copy is a change here. */
+/** The candidate copy these specs wait for (test/copy.ts and status/copy.ts of apps/candidate/src); a change to that copy is a change here. */
 export const M3A_COPY = {
   paused: 'Connection lost. Your time is paused.',
   connectionLost: 'Connection lost.',
@@ -42,7 +42,7 @@ export const M3A_COPY = {
   pausedFor: /^Your time was paused for \d+ min$/,
   notRestored: 'Some of your latest changes could not be restored. Please check your answers.',
   onHold: 'Your test is on hold',
-  submitted: 'Test submitted',
+  submitted: 'Your test is submitted',
   superseded: 'This test is open in another window. Continue there, or close this window.',
 } as const;
 
@@ -174,7 +174,7 @@ export class M3aRun {
    * `publish`: how the test is made, for a spec that needs another kind than a plain one.
    */
   static async open(
-    user: `M3A_${string}`,
+    user: `M3A_${string}` | `M3B_${string}`,
     name: string,
     shape: TestShape,
     publish: typeof createPublishedTest = createPublishedTest,
@@ -196,7 +196,19 @@ export class M3aRun {
     const ctx: RecruiterCtx = { api, orgId: env('E2E_ORG_ID'), jwt };
     const published = await publish(request, ctx, name, shape);
     const outbox = outboxReader(request, { api, orgId: ctx.orgId, jwt });
-    return new M3aRun(request, ctx, published, shape.mcq + shape.written, outbox);
+    const items = shape.mcq + shape.written + (shape.voice ?? 0);
+    return new M3aRun(request, ctx, published, items, outbox);
+  }
+
+  /** Another published test of the same recruiter, for the same file: only the first run is closed. */
+  async another(
+    name: string,
+    shape: TestShape,
+    publish: typeof createPublishedTest = createPublishedTest,
+  ): Promise<M3aRun> {
+    const published = await publish(this.request, this.ctx, name, shape);
+    const items = shape.mcq + shape.written + (shape.voice ?? 0);
+    return new M3aRun(this.request, this.ctx, published, items, this.outbox);
   }
 
   async close(): Promise<void> {
@@ -234,8 +246,28 @@ export class M3aRun {
   async enterFromCode(ui: CandidateUi, invitation: Invitation): Promise<StartAnswer> {
     await inOtpTurn(() => ui.enterCode(this.outbox, invitation.label));
     await ui.consent(await ui.declareAdult());
+    await ui.toPhoto();
     await ui.takePhoto();
     return ui.startTest(this.items);
+  }
+
+  /** The link's page asks for a code and takes it: the age step is next. */
+  async codeOnly(ui: CandidateUi, invitation: Invitation): Promise<void> {
+    await inOtpTurn(() => ui.enterCode(this.outbox, invitation.label));
+  }
+
+  /** The code that `ask` makes the edge send, for a page in Hindi, a wrong code first, or one that only a keyboard drives. */
+  async codeFor(invitation: Invitation, ask: () => Promise<void>): Promise<string> {
+    return inOtpTurn(async () => {
+      const baseline = await this.outbox.ids();
+      await ask();
+      return (await this.outbox.newOtp(invitation.label, baseline)).code;
+    });
+  }
+
+  /** The page asks for a code and takes it; what comes next is for the caller to assert (the status page, the rules). */
+  async sendCode(ui: CandidateUi, invitation: Invitation): Promise<void> {
+    await inOtpTurn(() => ui.sendCode(this.outbox, invitation.label));
   }
 
   /**

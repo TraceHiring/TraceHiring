@@ -1,7 +1,7 @@
 // The canonical content hash of an item version and of a variant (spec m1 R5-49 a), shared so that services/api and
 // workers/jobs write the same item_versions.content_sha256 / item_variants content hash: SHA-256 of the canonical JSON
-// of the served content only (format, stem, options as {id, text}, images as {hash, ext, alt}, and the param spec
-// without correctOptionId). Every answer key is excluded, and an image is named by its content hash, not its org
+// of the served content only (format, stem, options as {id, text}, images as {hash, ext, alt}, the param spec without
+// correctOptionId, and a voice item's two times). Every answer key is excluded, and an image is named by its content hash, not its org
 // prefix, so a library copy (which keeps the library org's prefix and strips correctOptionId, SEC-M1-1) keeps its
 // source's hash. Also the AI draft topic scrubber of §6.4 (the api scrubs before enqueue).
 import { canonicalJson } from './canonical-json.js';
@@ -11,16 +11,20 @@ export interface HashOption {
   text: string;
 }
 
-export interface ItemHashInput {
-  format: 'mcq' | 'written';
+interface ItemHashContent {
   stem: string;
-  /** null for a written item. */
+  /** null for a written or voice item. */
   options: readonly HashOption[] | null;
   /** item_versions.media: `{key: item-media/<org>/<sha256>.<ext>, alt}`; null or empty for none. */
   media: readonly { key: string; alt: string }[] | null;
   /** item_versions.param_spec, or null. Its top-level correctOptionId is left out. */
   paramSpec: Readonly<Record<string, unknown>> | null;
 }
+
+/** A voice item (M3b B-15) names its two times: they are served, so another time is other content. */
+export type ItemHashInput =
+  | (ItemHashContent & { format: 'mcq' | 'written' })
+  | (ItemHashContent & { format: 'voice'; prepSeconds: number; maxAnswerSeconds: number });
 
 export interface VariantHashInput {
   stem: string;
@@ -66,6 +70,10 @@ export async function itemContentSha256(item: ItemHashInput): Promise<string> {
       options: item.options === null ? null : optionsOf(item.options),
       media,
       paramSpec,
+      // Only here, so every hash stored before M3b stays what it was.
+      ...(item.format === 'voice'
+        ? { prepSeconds: item.prepSeconds, maxAnswerSeconds: item.maxAnswerSeconds }
+        : {}),
     }),
   );
 }

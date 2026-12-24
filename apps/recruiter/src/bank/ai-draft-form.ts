@@ -1,10 +1,10 @@
 // The AI draft request form as an AiDraftRequest (specs/m1-test-authoring.md §6.4). The topic is free text: it is
 // sent as written, and the api scrubs it and passes it to the drafter as delimited data (E21).
-import { AiDraftRequest, type ItemFormat } from '@trace/shared/contracts/m1';
+import { AiDraftRequest, type AiDraftFormat } from '@trace/shared/contracts/m1';
 import type { FieldError } from './item-form';
 
 export interface AiDraftForm {
-  format: ItemFormat;
+  format: AiDraftFormat;
   skillKey: string;
   difficulty: string;
   count: string;

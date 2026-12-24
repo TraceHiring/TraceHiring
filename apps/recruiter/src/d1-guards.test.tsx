@@ -4,6 +4,9 @@
 // action or export; no gaze, emotion, face-match, IP, ASN or device text. The route table is pinned too, so a new
 // route cannot appear without this file being updated.
 import type { ResultsListResponse } from '@trace/shared/contracts/d1';
+import { AccommodationsRoute, CONFLICT_TEXT } from './accommodations/RequestsPage';
+import { m1Screens as settingsScreens } from './settings/m1-screens.test-helpers';
+import { m1Screens as extraTimeScreens } from './accommodations/m1-screens.test-helpers';
 import type { TestDraftView } from '@trace/shared/contracts/m1';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
@@ -117,12 +120,14 @@ const RESULTS: ResultsListResponse = {
       reportId: ID(1),
       label: 'Candidate 1',
       submittedAt: '2026-10-19T10:00:00.000Z',
+      withdrawnAt: null,
       quality: { state: 'ready', score: 35, belowCutoff: true },
     },
     {
       reportId: ID(2),
       label: 'Candidate 2',
       submittedAt: '2026-10-19T10:05:00.000Z',
+      withdrawnAt: null,
       quality: { state: 'pending' },
     },
   ],
@@ -285,6 +290,7 @@ async function screens(): Promise<Record<string, string>> {
               status: 'sent',
               createdAt: '2026-10-19T10:00:00.000Z',
               expiresAt: '2026-10-26T10:00:00.000Z',
+              withdrawnAt: null,
             },
             {
               id: ID(61),
@@ -292,6 +298,7 @@ async function screens(): Promise<Record<string, string>> {
               status: 'blocked_age',
               createdAt: '2026-10-19T10:05:00.000Z',
               expiresAt: '2026-10-26T10:05:00.000Z',
+              withdrawnAt: null,
             },
           ],
         }}
@@ -394,6 +401,23 @@ async function screens(): Promise<Record<string, string>> {
       />,
     ),
     results: wrap(<ResultsView data={RESULTS} />),
+    'results-neutral-states': wrap(
+      <ResultsView
+        data={{
+          cutoff: 40,
+          rows: RESULTS.rows.map((row, i) => ({
+            ...row,
+            withdrawnAt: i === 0 ? '2026-10-19T11:00:00.000Z' : null,
+            quality: { state: 'not_scored', reason: 'voice_answers' },
+          })),
+        }}
+      />,
+    ),
+    'extra-time-page': wrap(<AccommodationsRoute />),
+    'candidate-info-form': wrap(settingsScreens()['candidate-info']),
+    'candidate-info-read': wrap(settingsScreens()['candidate-info-read']),
+    'extra-time-rows': wrap(extraTimeScreens()['extra-time']),
+    'extra-time-conflict': wrap(<p role="alert">{CONFLICT_TEXT}</p>),
     'review-queue': wrap(
       <ReviewQueueView
         data={{
@@ -442,6 +466,16 @@ async function screens(): Promise<Record<string, string>> {
       quality: () => json({ state: 'pending' }),
       integrity: () => json({ state: 'pending' }),
     }),
+    'report-withdrawn': await reportHtml({
+      ...allReady,
+      meta: () =>
+        json({ ...META, report: { ...META.report, withdrawnAt: '2026-10-19T11:00:00.000Z' } }),
+    }),
+    'report-not-scored': await reportHtml({
+      ...allReady,
+      quality: () => json({ state: 'not_scored', reason: 'voice_answers' }),
+      integrity: () => json({ state: 'not_ready', reason: 'voice_answers' }),
+    }),
     'report-below-cutoff': await reportHtml({
       ...allReady,
       integrity: () => json({ state: 'not_used_below_cutoff' }),
@@ -472,6 +506,8 @@ describe('D1 route table (AT-D13)', () => {
   it('has exactly the D1, M1 (m1-guards.test.tsx) and M2 drive screens behind the signed-in gate', () => {
     expect(paths(buildRoutes(null))).toEqual(
       [
+        'accommodations',
+        'settings/candidate-info',
         'review',
         'reports/:reportId',
         'tests',

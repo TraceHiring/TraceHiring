@@ -17,10 +17,13 @@
 // going-away codes (57P01 to 57P03, class 08) and the capped socket's db_connect_refused. Never an outage: any other
 // server error with a SQLSTATE, a postgres.js client programming error (UNDEFINED_VALUE, MAX_PARAMETERS_EXCEEDED,
 // NOT_TAGGED_CALL, UNSAFE_TRANSACTION), a TypeError or RangeError (our bug), and our known constant codes (bad_org,
-// stage_db_unavailable, binding_unavailable and the stage codes mirror_*, progress_*, quality_*, integrity_*,
+// stage_db_unavailable, binding_unavailable and the stage codes mirror_*, progress_*, withdrawn_*, quality_*, integrity_*,
 // sweep_*). Anything else with no code is a cut: an unknown error retries with the outage delay rather than failing
 // a stage that would have passed (A-24).
 import type { EvidenceReader, SqlParam, SqlTx } from '@trace/shared/jobs';
+import { resolveVersion } from '@trace/shared';
+import { createLogger, type Logger } from '@trace/shared/log';
+import type { SideRegistration } from '@trace/shared/stage-registry';
 import type { LlmGrader } from '@trace/vendors';
 import { DB_CONNECT_REFUSED } from '@trace/workers-http/pg-socket';
 import { runIntegrity } from '../integrity/handler.js';
@@ -37,6 +40,8 @@ import { BINDING_UNAVAILABLE } from '../queue/handlers.js';
 import { STAGE_DB_UNAVAILABLE } from '../queue/stage-db.js';
 import { runMirror } from './handler.js';
 import { runProgress } from './progress.js';
+import { runWithdrawn } from './withdrawn.js';
+import { storedPictures } from './writes.js';
 
 /** Opens one transaction for `stage` as its worker role with trace.job_org_id = orgId, commits if fn resolves. */
 export interface StageDb {
@@ -97,10 +102,10 @@ const classifiedTx = (tx: SqlTx): SqlTx => ({
  * Runs one stage on its own transaction. An error the stage's function threw leaves as it is; any other (opening,
  * BEGIN, SET LOCAL ROLE, COMMIT, a failed rollback) is classified.
  */
-export const runStage = async <T>(
-  db: StageDb,
-  stage: StageName,
-  orgId: string,
+export const runStage = async <S extends string, O extends string | null, T>(
+  db: { run<R>(stage: S, orgId: O, fn: (tx: SqlTx) => Promise<R>): Promise<R> },
+  stage: S,
+  orgId: O,
   fn: (tx: SqlTx) => Promise<T>,
 ): Promise<T> => {
   const own: { err?: unknown } = {};
@@ -123,23 +128,55 @@ export interface StageDeps {
   db: StageDb;
   evidence: EvidenceReader;
   grader: LlmGrader;
+  /** Where the mirror stages note a photo or recording they could not store as reported. Default: the Worker's console. */
+  log?: Logger | undefined;
 }
 
-/** The real stages for queue/consumer.ts. Quality never receives the evidence bucket; integrity never the grader. */
-export const createStages = (deps: StageDeps): Stages => ({
-  mirror: (m) =>
-    runStage(deps.db, 'mirror', m.orgId, (tx) => runMirror(m, { tx, evidence: deps.evidence })),
-  quality: (m) =>
-    runStage(deps.db, 'quality', m.orgId, (tx) => runQuality(m, { tx, grader: deps.grader })),
-  integrity: (m) =>
-    runStage(deps.db, 'integrity', m.orgId, (tx) =>
-      runIntegrity(m, { tx, evidence: deps.evidence }),
-    ),
-  // M3a §3.7: the progress mirror on the mirror's login as trace_worker; it never reads R2 or grades.
+const consoleLog = (): Logger =>
+  createLogger({ service: 'jobs', version: resolveVersion(undefined) });
+
+/** What the mirror's own stages need, and what each result side does after them (queue/registry.ts hands in the hooks). */
+export interface MirrorStagesDeps {
+  db: StageDb;
+  evidence: EvidenceReader;
+  log: Logger;
+  quality: SideRegistration<unknown>['afterMirror'];
+  integrity: SideRegistration<unknown>['afterMirror'];
+  afterProgress?: SideRegistration<unknown>['afterProgress'];
+}
+
+/** The stages for queue/consumer.ts: the mirror's own, with the two sides plugged in. */
+export const stagesOf = ({ db, evidence, log, ...sides }: MirrorStagesDeps): Stages => ({
+  mirror: (m) => runStage(db, 'mirror', m.orgId, (tx) => runMirror(m, { tx, evidence, log })),
+  quality: (m) => sides.quality(m),
+  integrity: async (m) => {
+    await sides.integrity(m);
+  },
+  // M3a §3.7: the progress mirror on the mirror's login as trace_worker; it never reads R2 or grades. What follows it runs once
+  // the row is committed, also after a no-op: a message that is retried because the hook failed is one.
   progress: async (m) => {
-    await runStage(deps.db, 'progress', m.orgId, (tx) => runProgress(m, { tx }));
+    const { afterProgress } = sides;
+    const named = m.photo == null || afterProgress === undefined ? [] : [m.photo.key];
+    const stored = await runStage(db, 'progress', m.orgId, async (tx) => ({
+      outcome: await runProgress(m, { tx, log }),
+      pictures: await storedPictures(tx, m, named),
+    }));
+    const { orgId, sessionId, rulesetVersionId } = m;
+    await afterProgress?.({ orgId, sessionId, rulesetVersionId }, stored);
+  },
+  // M3b W0-10: on the mirror's login as trace_worker; no result can start from it.
+  withdrawn: async (m) => {
+    await runStage(db, 'withdrawn', m.orgId, (tx) => runWithdrawn(m, { tx, log }));
   },
 });
+
+/** The real stages with today's two results. Quality never receives the evidence bucket; integrity never the grader. */
+export const createStages = ({ log = consoleLog(), db, evidence, grader }: StageDeps): Stages =>
+  stagesOf({
+    ...{ db, evidence, log },
+    quality: (m) => runStage(db, 'quality', m.orgId, (tx) => runQuality(m, { tx, grader })),
+    integrity: (m) => runStage(db, 'integrity', m.orgId, (tx) => runIntegrity(m, { tx, evidence })),
+  });
 
 export type Delivery = 'ack' | 'retry';
 

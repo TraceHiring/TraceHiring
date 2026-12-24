@@ -5,6 +5,7 @@
 //  - rule 5, FX-1: an address that is neither a link nor the app's bare page opens no test, and nor does the reload;
 //    in an open page, before the test, it ends the flow that was open (FX-4);
 //  - rule 5, F-M3a-8: a new visit without a link opens no test, and nor does the reload after it; a real reload goes on;
+//  - M3b W1-8: a page that was away for longer than two minutes asks for the link and a new code; the answers are there after;
 //  - W2-17: a page the browser brings back from its memory ("Back") never shows the candidate who used the tab before;
 //  - W2-10, W2-19: a browser that refuses storage loses nothing as long as the page stays open, also over an outage;
 //  - two consents of one candidate at the same moment (a double click) leave one consent.
@@ -167,6 +168,37 @@ test('without a link only a real reload goes on with the test of the tab (rule 5
   await expect(ui.heading(NO_LINK_TITLE)).toBeVisible();
   expect(await shows(page, text)).toBe(false);
   expect(ui.net.attaches.length).toBe(attaches);
+});
+
+test('a test page that was away for longer than two minutes asks for the link and a new code (M3b W1-8, M3A-REV-21)', async ({
+  page,
+}) => {
+  test.setTimeout(360_000);
+  // What a browser reports for a closed tab that somebody opens again is "Back"; leaving the page and going back is the same
+  // to the app, and Playwright can do it.
+  const { ui, text, invitation } = await inTest(page, 'closed-page');
+  const lastCodeAt = Date.now();
+  const away = new URL('/version.json', env('E2E_CANDIDATE_URL')).href;
+  await page.goto(away);
+  await page.goBack();
+  await ui.button('Next question').click();
+  await expect.poll(() => shows(page, text)).toBe(true);
+
+  const attaches = ui.net.attaches.length;
+  await page.goto(away);
+  await sleep(125_000);
+  await page.goBack();
+  await expect(ui.heading(NO_LINK_TITLE)).toBeVisible();
+  expect(await shows(page, text)).toBe(false);
+  expect(await storedSession(page)).toBe(false);
+  await page.reload();
+  await expect(ui.heading(NO_LINK_TITLE)).toBeVisible();
+  expect(ui.net.attaches.length).toBe(attaches);
+
+  // The candidate comes back with their link and a new code, and every answer is there.
+  await run.comeBack(ui, invitation, lastCodeAt);
+  await ui.button('Next question').click();
+  await expect.poll(() => shows(page, text)).toBe(true);
 });
 
 test('a page the browser restores from memory shows nothing of the candidate before (W2-17)', async () => {

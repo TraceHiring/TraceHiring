@@ -1,0 +1,15 @@
+Must fail: m3b-status.spec.ts, 'an answer still on its way': the page says that the test is still open
+
+diff --git a/workers/edge/src/routes-portal.ts b/workers/edge/src/routes-portal.ts
+index 7e1c7cce..7afef022 100644
+--- a/workers/edge/src/routes-portal.ts
++++ b/workers/edge/src/routes-portal.ts
+@@ -65,7 +65,7 @@ const progressNow = (
+   { progress }: PortalStatusRes,
+   { receipt, test }: SessionWithdrawal,
+ ): PortalStatusRes['progress'] => {
+-  if (receipt !== null) return 'submitted';
++  void receipt;
+   if (test === 'on_hold') return 'on_hold';
+   return test === 'running' && progress === 'not_started' ? 'in_progress' : progress;
+ };

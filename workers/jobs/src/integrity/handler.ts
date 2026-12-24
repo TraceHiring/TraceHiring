@@ -15,9 +15,13 @@
 // Package v2 messages run this stage unchanged (it reads no item data). A result stored under another engine version
 // (a D1 awaiting card under band-engine-1) is never overwritten: the flip fails with integrity_input_changed and the
 // message reaches the DLQ (spec m1 R5-52 f names no other behaviour; the repair is an open lead question).
+// M3b (specs/m3b-candidate-experience.md): a session whose candidate withdrew ends the stage before its events are read and
+// writes nothing (W0-24; the database refuses a band for it too). A result records its input builder, and an awaiting card is
+// finished with the builder of its stored result (B-39, rule 3).
 import type { SessionMirrorMessage } from '@trace/shared/contracts/candidate';
 import { jobKey, type EvidenceReader, type SqlTx } from '@trace/shared/jobs';
 import { callBand, flagRows, ruleTableOf, signalSettingsOf, timelineRows } from './band-call.js';
+import { INPUT_VERSION } from './input-version.js';
 import { isPhotoMissing, loadSignals } from './load.js';
 import {
   attachCard,
@@ -34,6 +38,7 @@ import {
   readCard,
   readMeetsCutoff,
   readResult,
+  sessionWithdrawn,
   upsertResult,
   type Ids,
   type ReviewState,
@@ -91,6 +96,7 @@ const runIntegrityUnsafe = async (
   const session = await loadSession(tx, ids.orgId, ids.sessionId);
   if (session === null) return fail('integrity_session_missing');
   if (session.ruleset_version_id !== ids.rulesetVersionId) return fail('integrity_pin_mismatch');
+  if (await sessionWithdrawn(tx, ids.orgId, ids.sessionId)) return;
   // M3a DB-1, I-M3a-4 (rules 1, 2): only a submitted session; a running or suspended one is never banded.
   if (session.state !== 'submitted' && session.state !== 'auto_submitted') {
     return fail('integrity_session_not_submitted');
@@ -104,10 +110,11 @@ const runIntegrityUnsafe = async (
 
   const ruleRow = await loadRuleTable(tx, ids);
   const table = ruleTableOf(ruleRow);
-  const signals = await loadSignals(evidence, message);
   // Spec F2 / O4: the flip takes photo_missing from integrity's own stored result (no new R2 head), so a photo that
   // disappears between the runs cannot change the input; input_hash still checks the events.
   const stored = existing === null ? null : await readResult(tx, ids);
+  const inputVersion = stored?.input_version ?? INPUT_VERSION;
+  const signals = await loadSignals(evidence, message, inputVersion);
   const photoMissing =
     stored === null ? await isPhotoMissing(evidence, message) : stored.photo_missing;
   const band = await callBand(
@@ -131,6 +138,7 @@ const runIntegrityUnsafe = async (
       coverageFloorPermille: table.coverageFloorPermille,
       photoMissing,
       inputHash: band.inputHash,
+      inputVersion,
     });
     if (!sameResult(result, band)) return fail('integrity_input_changed');
     resultId = result.id;

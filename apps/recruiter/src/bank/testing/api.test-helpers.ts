@@ -15,6 +15,8 @@ export interface FakeCall {
 export interface FakeAnswer {
   status?: number;
   body: unknown;
+  /** The answer arrives only once this settles (a slow request). */
+  after?: Promise<void>;
 }
 /** Answers a call, or returns undefined for "no such route" (a 404 not_found). */
 export type Handler = (call: FakeCall) => FakeAnswer | undefined;
@@ -36,11 +38,12 @@ export function fakeApi(handler: Handler): { api: ApiClient; calls: FakeCall[] }
         new Response(JSON.stringify({ error: { code: 'not_found' } }), { status: 404 }),
       );
     }
-    return Promise.resolve(
-      new Response(JSON.stringify(answer.body), {
-        status: answer.status ?? 200,
-        headers: { 'content-type': 'application/json' },
-      }),
+    return (answer.after ?? Promise.resolve()).then(
+      () =>
+        new Response(JSON.stringify(answer.body), {
+          status: answer.status ?? 200,
+          headers: { 'content-type': 'application/json' },
+        }),
     );
   };
   const api = new ApiClient({

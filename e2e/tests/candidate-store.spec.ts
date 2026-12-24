@@ -723,7 +723,7 @@ test.describe('candidate store on the real database (spec review r3a #1)', () =>
           },
         );
         // Rules 1 and 6: quality only; no band, integrity or combined field in the row.
-        expect(keysOf(row)).toEqual(['label', 'quality', 'reportId', 'submittedAt']);
+        expect(keysOf(row)).toEqual(['label', 'quality', 'reportId', 'submittedAt', 'withdrawnAt']);
         expect(JSON.stringify(row)).not.toMatch(/band|integrity/i);
         const quality = row['quality'] as { state: string; score: number; belowCutoff: boolean };
         expect(keysOf(quality)).toEqual(['belowCutoff', 'score', 'state']);

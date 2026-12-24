@@ -69,7 +69,7 @@ function QueueTable({ rows }: { rows: readonly QueueRow[] }) {
             <th scope="row">{row.label}</th>
             <td>{row.testName}</td>
             <td>
-              <QualityCell quality={row.quality} />
+              <QualityCell quality={row.quality} withdrawnAt={row.withdrawnAt} />
             </td>
             <td>{formatTime(row.submittedAt)}</td>
             <td>

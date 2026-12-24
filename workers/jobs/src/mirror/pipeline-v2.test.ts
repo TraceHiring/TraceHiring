@@ -64,6 +64,9 @@ describe('package v2 through the pipeline (AT-M1-21)', () => {
   it('no log line carries answer text, a score, a band or an id of the broken message', () => {
     const all = lines.join('\n');
     expect(all).not.toMatch(/queue will retry|"score"|strong_concern|"band"/);
-    expect(all).not.toContain(V2.session);
+    // The one line that names a session says how its quality stage ended (M3b D3-SPEC-5); none is about the broken message.
+    const others = lines.filter((l) => !l.includes('"event":"queue.quality_ended"'));
+    expect(others.length).toBeGreaterThan(0);
+    expect(others.join('\n')).not.toContain(V2.session);
   });
 });

@@ -1,20 +1,26 @@
 // The real stages and the sweep's database part, built from the invocation env (spec d1 §5.1, §11; lead wiring).
 // Each stage opens its own connection as its own worker role with the message's org as the job org; the sweep runs
-// as trace_worker with no org; a missing evidence binding fails closed; the mock grader is refused in production.
+// with no org, each list on the login of its side; a missing evidence binding fails closed. The grader: quality/register.test.ts.
 import type { SqlTx } from '@trace/shared/jobs';
-import { describe, expect, it } from 'vitest';
+import type { SerializedError } from '@trace/shared/log';
+import { describe, expect, it, vi } from 'vitest';
 import { DRAFTING_NOT_IMPLEMENTED, draftingConsumer } from '../drafting/stub.js';
 import { MEMBERS_NOT_IMPLEMENTED, membersConsumer } from '../members/stub.js';
 import { MESSAGES_NOT_IMPLEMENTED, messagesConsumer } from '../messaging/stub.js';
 import { BINDING_UNAVAILABLE } from './handlers.js';
-import { ORG_ID, fakeBatch, fakeMessage, validMessage, validProgress } from './test-fixtures.js';
+import {
+  ORG_ID,
+  fakeBatch,
+  fakeMessage,
+  validMessage,
+  validProgress,
+  validWithdrawn,
+} from './test-fixtures.js';
 import type { StageDbName } from './stage-db.js';
 import {
-  GRADER_UNAVAILABLE,
   QUEUE_KINDS,
   UNKNOWN_QUEUE,
   dispatchQueue,
-  graderFor,
   markSweptFor,
   pendingStagesFor,
   queueKindOf,
@@ -67,14 +73,78 @@ describe('stagesFor: progress (M3a §3.7)', () => {
   });
 });
 
+// M3b W0-10: the last message of a withdrawn session, on the mirror's login as trace_worker.
+describe('stagesFor: withdrawn (M3b W0-10)', () => {
+  it('opens the withdrawn stage with the message org as the job org', async () => {
+    const { opened, open } = recorder();
+    await expect(stagesFor(env(), open).withdrawn(validWithdrawn())).rejects.toThrow(
+      'stop_before_sql',
+    );
+    expect(opened).toEqual([{ stage: 'withdrawn', orgId: ORG_ID }]);
+  });
+});
+
 describe('pendingStagesFor', () => {
-  it('runs the sweep as the sweep stage (trace_worker) with no job org', async () => {
+  it('reads the three lists, each as the sweep stage of its side, with no job org', async () => {
     const { opened, open } = recorder();
     await expect(pendingStagesFor(10, env(), open)).rejects.toThrow('stop_before_sql');
-    expect(opened).toEqual([{ stage: 'sweep', orgId: null }]);
+    expect(opened).toEqual([
+      { stage: 'sweep', orgId: null },
+      { stage: 'scoring_sweep', orgId: null },
+      { stage: 'integrity_sweep', orgId: null },
+    ]);
   });
 
-  it('passes the limit to sweep_pending as a bound parameter', async () => {
+  // The three lists as the database answers them; a list named in `broken` cannot be read.
+  const lists = (broken: readonly StageDbName[] = []): OpenStage => {
+    const of: Partial<Record<StageDbName, string>> = {
+      sweep: 'session_mirror',
+      scoring_sweep: 'quality_score',
+      integrity_sweep: 'integrity_band',
+    };
+    return (_env, stage, _org, fn) => {
+      if (broken.includes(stage)) return Promise.reject(new Error('stage_db_unavailable'));
+      const row = (n: number) => ({
+        ...{ org_id: ORG_ID, session_id: `${stage}-${n}`, ruleset_version_id: ORG_ID },
+        stage: of[stage],
+      });
+      return fn({ query: (() => Promise.resolve([row(1), row(2)])) as SqlTx['query'] });
+    };
+  };
+  const named = (rows: readonly { sessionId: string }[]) => rows.map((r) => r.sessionId);
+
+  it('takes them in turn: one of each, by the name of the stage, up to the limit', async () => {
+    expect(named(await pendingStagesFor(4, env(), lists()))).toEqual([
+      ...['integrity_sweep-1', 'scoring_sweep-1', 'sweep-1', 'integrity_sweep-2'],
+    ]);
+  });
+
+  it('one failed list does not hold back the others, and is reported', async () => {
+    const line = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const reported: SerializedError[] = [];
+    const rows = await pendingStagesFor(9, env(), lists(['scoring_sweep']), {
+      capture: (e) => void reported.push(e),
+    });
+    expect(named(rows)).toEqual(['integrity_sweep-1', 'sweep-1', 'integrity_sweep-2', 'sweep-2']);
+    expect(reported.map((e) => e.name)).toEqual(['SweepListError']);
+    expect(line.mock.calls.flat().join()).toContain('"list":"quality"');
+    line.mockRestore();
+  });
+
+  it('two failed lists are two reports; only when none can be read does it reject', async () => {
+    const line = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const reported: SerializedError[] = [];
+    const tell = { capture: (e: SerializedError) => void reported.push(e) };
+    const two = lists(['scoring_sweep', 'integrity_sweep']);
+    expect(named(await pendingStagesFor(9, env(), two, tell))).toEqual(['sweep-1', 'sweep-2']);
+    expect(reported).toHaveLength(2);
+    line.mockRestore();
+    const none = lists(['sweep', 'scoring_sweep', 'integrity_sweep']);
+    await expect(pendingStagesFor(9, env(), none, tell)).rejects.toThrow('stage_db_unavailable');
+    expect(reported).toHaveLength(2);
+  });
+
+  it('passes the limit to each of the three functions as a bound parameter', async () => {
     const seen: unknown[][] = [];
     const tx: SqlTx = {
       query: (_text, params = []) => {
@@ -84,7 +154,7 @@ describe('pendingStagesFor', () => {
     };
     const open: OpenStage = (_e, _s, _o, fn) => fn(tx);
     await expect(pendingStagesFor(7, env(), open)).resolves.toEqual([]);
-    expect(seen).toEqual([[7]]);
+    expect(seen).toEqual([[7], [7], [7]]);
   });
 });
 
@@ -123,43 +193,10 @@ describe('markSweptFor', () => {
   });
 });
 
-describe('evidence and grader fail closed', () => {
+describe('evidence fails closed', () => {
   it('without the EVIDENCE binding every read is binding_unavailable', async () => {
     await expect(unavailableEvidence.get('k')).rejects.toThrow(BINDING_UNAVAILABLE);
     await expect(unavailableEvidence.head('k')).rejects.toThrow(BINDING_UNAVAILABLE);
-  });
-
-  it('the mock grader is refused when TRACE_ENV is production (as the mock Messaging, L-11)', async () => {
-    const grader = graderFor(env({ TRACE_ENV: 'production' }));
-    await expect(
-      grader.grade({
-        rubric: { rubricVersionId: 'r', criteria: [] },
-        item: { id: 'i', promptText: 'p' },
-        answer: 'a',
-      }),
-    ).rejects.toThrow(GRADER_UNAVAILABLE);
-  });
-
-  // Security review INF-2: an allow-list, as the mock Messaging: an unset, empty or unknown TRACE_ENV refuses too.
-  it.each([undefined, '', 'prod', 'Production', 'test', 'staging ', 'DEV'])(
-    'refuses the mock grader when TRACE_ENV is %j (only dev and staging may use it)',
-    async (name) => {
-      const grader = graderFor(env({ TRACE_ENV: name }));
-      expect(grader.constructor.name).not.toBe('MockLlmGrader');
-      await expect(
-        grader.grade({
-          rubric: { rubricVersionId: 'r', criteria: [] },
-          item: { id: 'i', promptText: 'p' },
-          answer: 'a',
-        }),
-      ).rejects.toThrow(GRADER_UNAVAILABLE);
-    },
-  );
-
-  it('dev and staging use the deterministic mock grader', () => {
-    for (const name of ['dev', 'staging']) {
-      expect(graderFor(env({ TRACE_ENV: name })).constructor.name).toBe('MockLlmGrader');
-    }
   });
 });
 
@@ -167,6 +204,10 @@ describe('evidence and grader fail closed', () => {
 // path is unchanged; the drafting and member provisioning consumers are stubs until stream A3, and they throw, so
 // every message is retried and then dead-lettered (never acked); an unknown queue is an error, never an ack.
 describe('dispatchQueue', () => {
+  const sides = {
+    scoring: () => Promise.reject(new Error('scoring must not run')),
+    integrity: () => Promise.reject(new Error('integrity must not run')),
+  };
   const ctx = { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext;
   const batchOn = (queue: string) => {
     const messages = [fakeMessage(validMessage(), 'a'), fakeMessage(validMessage(), 'b')];
@@ -198,16 +239,20 @@ describe('dispatchQueue', () => {
         drafting: consumer('drafting'),
         members: consumer('members'),
         messages: consumer('messages'),
+        scoring: consumer('scoring'),
+        integrity: consumer('integrity'),
       }),
     };
   };
 
-  it('names exactly the three queues of R5-13 and the M2 messages queue (R5-9), each with its own consumer', () => {
+  it('names exactly the three queues of R5-13, the M2 messages queue (R5-9) and the two of the result sides (M4 bridge), each with its own consumer', () => {
     expect(QUEUE_KINDS).toEqual({
       'trace-session-mirror': 'mirror',
       'trace-authoring': 'drafting',
       'trace-admin': 'members',
       'trace-messages': 'messages',
+      'trace-scoring': 'scoring',
+      'trace-integrity': 'integrity',
     });
     expect(Object.isFrozen(QUEUE_KINDS)).toBe(true);
   });
@@ -222,6 +267,10 @@ describe('dispatchQueue', () => {
     ['trace-admin-staging', 'members'],
     ['trace-messages-dev', 'messages'],
     ['trace-messages-staging', 'messages'],
+    ['trace-scoring-dev', 'scoring'],
+    ['trace-scoring-staging', 'scoring'],
+    ['trace-integrity-dev', 'integrity'],
+    ['trace-integrity-staging', 'integrity'],
   ] as const)('hands a batch of %s to the %s consumer only', async (queue, kind) => {
     expect(queueKindOf(queue)).toBe(kind);
     const r = recorded();
@@ -235,6 +284,9 @@ describe('dispatchQueue', () => {
     'trace-authoring-dlq-staging',
     'trace-admin-dlq-dev',
     'trace-messages-dlq-staging',
+    'trace-scoring-dlq-staging',
+    'trace-integrity-dlq-staging',
+    'trace-scoring',
     'trace-messages',
     'trace-authoring',
     'trace-admin-staging-old',
@@ -267,6 +319,7 @@ describe('dispatchQueue', () => {
       drafting: draftingConsumer,
       members: membersConsumer,
       messages: messagesConsumer,
+      ...sides,
     });
     const { batch } = batchOn('trace-session-mirror-staging');
     const e = env();
@@ -288,6 +341,7 @@ describe('dispatchQueue', () => {
         drafting: draftingConsumer,
         members: membersConsumer,
         messages: messagesConsumer,
+        ...sides,
       });
       const { batch, messages, counts } = batchOn(queue);
       await expect(dispatch(batch, env(), ctx)).rejects.toThrow(code);
@@ -307,6 +361,7 @@ describe('dispatchQueue', () => {
       drafting: draftingConsumer,
       members: membersConsumer,
       messages: messagesConsumer,
+      ...sides,
     });
     const { batch, messages, counts } = batchOn('trace-messages-staging');
     await expect(dispatch(batch, env(), ctx)).rejects.toThrow(MESSAGES_NOT_IMPLEMENTED);

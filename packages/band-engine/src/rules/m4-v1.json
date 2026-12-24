@@ -1,0 +1,147 @@
+{
+  "version": "m4-v1",
+  "coverageFloorPermille": 700,
+  "coveragePhotoMissingFactorPermille": 1000,
+  "families": [
+    "paste",
+    "input_origin",
+    "replay",
+    "content",
+    "similarity",
+    "provenance",
+    "focus",
+    "camera",
+    "photo",
+    "screen"
+  ],
+  "rules": [
+    {
+      "id": "M4-PASTE",
+      "kinds": ["paste", "drop"],
+      "family": "paste",
+      "tier": "T3",
+      "severity": "medium",
+      "validated": true
+    },
+    {
+      "id": "M4-UNTRUSTED",
+      "kinds": ["untrusted_input"],
+      "family": "input_origin",
+      "tier": "T3",
+      "severity": "hard",
+      "validated": true,
+      "untrusted": true
+    },
+    {
+      "id": "M4-REPLAY",
+      "kinds": ["replay_mismatch"],
+      "family": "replay",
+      "tier": "T1",
+      "severity": "hard",
+      "validated": false
+    },
+    {
+      "id": "M4-STREAM",
+      "kinds": ["copied_stream"],
+      "family": "replay",
+      "tier": "T1",
+      "severity": "hard",
+      "validated": false
+    },
+    {
+      "id": "M4-GRADER",
+      "kinds": ["grader_instruction"],
+      "family": "content",
+      "tier": "T1",
+      "severity": "medium",
+      "validated": true,
+      "cap": "review"
+    },
+    {
+      "id": "M4-SIMILAR",
+      "kinds": ["similarity"],
+      "family": "similarity",
+      "tier": "T1",
+      "severity": "hard",
+      "validated": false,
+      "cap": "review"
+    },
+    {
+      "id": "M4-NONCE",
+      "kinds": ["nonce_unknown"],
+      "family": "replay",
+      "tier": "T1",
+      "severity": "hard",
+      "validated": false
+    },
+    {
+      "id": "M4-CLOCK",
+      "kinds": ["clock_inconsistent"],
+      "family": "replay",
+      "tier": "T1",
+      "severity": "hard",
+      "validated": false
+    },
+    {
+      "id": "M4-PROBE",
+      "kinds": ["probe_result"],
+      "where": { "result": "inconsistent" },
+      "family": "content",
+      "tier": "T2",
+      "severity": "medium",
+      "validated": false,
+      "cap": "review",
+      "needsOther": true
+    },
+    {
+      "id": "M4-RETYPE",
+      "kinds": ["retyping"],
+      "family": "provenance",
+      "tier": "T3",
+      "severity": "medium",
+      "validated": false
+    },
+    {
+      "id": "M4-BURST",
+      "kinds": ["burst_after_return"],
+      "family": "provenance",
+      "tier": "T3",
+      "severity": "soft",
+      "validated": false
+    },
+    {
+      "id": "M4-COPY",
+      "kinds": ["question_copy"],
+      "family": "paste",
+      "tier": "T3",
+      "severity": "soft",
+      "validated": false
+    },
+    {
+      "id": "M4-FOCUS",
+      "kinds": ["focus_exits"],
+      "family": "focus",
+      "tier": "T3",
+      "severity": "soft",
+      "validated": false,
+      "minCount": 3
+    },
+    {
+      "id": "M4-FACE",
+      "kinds": ["face_absent"],
+      "family": "camera",
+      "tier": "T3",
+      "severity": "soft",
+      "validated": false
+    },
+    {
+      "id": "M4-SECOND",
+      "kinds": ["second_face"],
+      "family": "camera",
+      "tier": "T3",
+      "severity": "medium",
+      "validated": false,
+      "rawMedia": true
+    }
+  ]
+}

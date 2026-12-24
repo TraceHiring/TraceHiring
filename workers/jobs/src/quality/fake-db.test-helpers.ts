@@ -58,6 +58,24 @@ export const qualityHandlers: Record<string, Handler> = {
         ruleset_version_id: r['ruleset_version_id'],
         state: r['state'],
       })),
+  // private.session_withdrawn: the session's own state or a request for its invitation; an unknown session raises.
+  [SQL.withdrawn]: (db, [org, id]) => {
+    const session = visible(db, 'sessions', org).find((r) => r['id'] === id);
+    if (session === undefined) throw Object.assign(new Error('session'), { code: '23503' });
+    const requested = table(db, 'withdrawal_requests').some(
+      (r) => r['org_id'] === org && r['invitation_id'] === session['invitation_id'],
+    );
+    return [{ withdrawn: session['state'] === 'withdrawn' || requested }];
+  },
+  [SQL.unscoredSection]: (db, [org, tv]) => {
+    const formats = visible(db, 'sections', org)
+      .filter((r) => r['test_version_id'] === tv)
+      .map((r) => r['format']);
+    return ['voice', 'typing']
+      .filter((format) => formats.includes(format))
+      .slice(0, 1)
+      .map((format) => ({ format }));
+  },
   [SQL.sections]: (db, [org, tv]) =>
     visible(db, 'sections', org)
       .filter((r) => r['test_version_id'] === tv)

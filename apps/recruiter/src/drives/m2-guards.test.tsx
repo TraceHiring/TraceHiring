@@ -404,6 +404,7 @@ beforeAll(async () => {
     'expired',
     'revoked',
     'blocked_age',
+    'withdrawn',
   ] as const;
   const deliveries = [
     'planned',

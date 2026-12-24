@@ -5,6 +5,7 @@
 // integrity table.
 import type { SessionMirrorMessageV2 } from '@trace/shared/contracts/candidate';
 import { newDb, table, type FakeDb } from './fake-db.test-helpers.js';
+import { authority, chainOf } from './authority.test-helpers.js';
 
 const id = (n: number): string =>
   `e3b7d1c5-9f2a-4b6e-8d4c-2a9f6e${(0x5c10 + n).toString(16).padStart(6, '0')}`;
@@ -251,7 +252,9 @@ export const qualityWorldV2 = (
       finalSha256: hex,
       eventsKey: `sessions/${org}/${Q2.session}/events.ndjson`,
       eventsSha256: hex,
+      ...chainOf(org, Q2.session),
     },
+    authority: authority(),
     replay: 'ok',
     signalCatalogVersion: 'd1-signals-v1',
     coverage: { activeMs: 1_800_000, coveredMs: 1_800_000 },

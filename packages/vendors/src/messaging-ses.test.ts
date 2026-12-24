@@ -191,14 +191,20 @@ describe('SesEmailMessaging: SES v2 SendEmail request (AT-M2-11)', () => {
     expect(JSON.parse(rec.calls[0]!.body).EmailTags).toEqual([{ Name: 'org', Value: ORG_A }]);
   });
 
-  it('an otp with an outbound message id is bad_message_id (an OTP has no outbound_messages row)', async () => {
-    const rec = okFetch();
-    const ses = new SesEmailMessaging(options({ fetch: rec.fetch }));
-    expect((await sendError(ses.send(message({ purpose: 'otp' })))).code).toBe('bad_message_id');
-    expect(rec.calls).toHaveLength(0);
-  });
+  // M3b W0-4: the staff reminder about an extra-time request lives in its own outbox table, not in outbound_messages.
+  it.each(['otp', 'extra_time_reminder'] as const)(
+    '%s has no outbound_messages row: the org tag only, and an id is bad_message_id',
+    async (purpose) => {
+      const rec = okFetch();
+      const ses = new SesEmailMessaging(options({ fetch: rec.fetch }));
+      expect((await sendError(ses.send(message({ purpose })))).code).toBe('bad_message_id');
+      expect(rec.calls).toHaveLength(0);
+      await ses.send(without(message({ purpose }), 'outboundMessageId'));
+      expect(JSON.parse(rec.calls[0]!.body).EmailTags).toEqual([{ Name: 'org', Value: ORG_A }]);
+    },
+  );
 
-  it.each(['invite', 'reminder', 'reschedule'] as const)(
+  it.each(['invite', 'reminder', 'reschedule', 'extra_time'] as const)(
     'a %s without the outbound message id is bad_message_id; with it, both tags',
     async (purpose) => {
       const rec = okFetch();

@@ -2,7 +2,7 @@
 // drafts of one format, skill and difficulty on a topic; the api scrubs the topic and queues the job. Drafts arrive
 // `in_review` and wait for a person: they are marked "AI draft — needs approval". Nothing about the model, its
 // checks or any likeness score is shown; the job shows its status and how many drafts it made.
-import type { AiDraftJobView, ItemFormat } from '@trace/shared/contracts/m1';
+import type { AiDraftFormat, AiDraftJobView } from '@trace/shared/contracts/m1';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { createAiDraftJob, getAiDraftJob } from '../api/endpoints';
@@ -24,7 +24,7 @@ import {
 } from './labels';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const FORMATS: readonly ItemFormat[] = ['mcq', 'written'];
+const FORMATS: readonly AiDraftFormat[] = ['mcq', 'written'];
 
 export function AiDraftFormView({
   form,

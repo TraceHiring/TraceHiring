@@ -1,6 +1,6 @@
 // Recovery (A-7, A-13, W2-6 to W2-8; E2, E9, E19; the client half of AT-M3a-31) over a fake edge and the real buffer.
 import 'fake-indexeddb/auto';
-import type { ClientEvent, EventBatchReq } from '@trace/shared/contracts/candidate';
+import type { ClientEventV3, EventBatchReqV3 } from '@trace/shared/contracts/candidate';
 import fc from 'fast-check';
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -86,7 +86,7 @@ const held = async (buffer: SessionBuffer): Promise<StreamTail[]> => {
 /** One loaded page of the app: its stream, a list of unacknowledged events, and the device's buffer. */
 class Page {
   streamId = '';
-  events: ClientEvent[] = [];
+  events: ClientEventV3[] = [];
   acked = 0;
   seq = 0;
   /** The highest `seq` that ever left the device: what the outbox may no longer renumber. */
@@ -144,7 +144,7 @@ class Page {
     this.seq += 1;
     this.events = [
       ...this.events,
-      { seq: this.seq, t: Math.round(this.now()), ...body } as ClientEvent,
+      { seq: this.seq, t: Math.round(this.now()), ...body } as ClientEventV3,
     ];
     void this.buffer.sync({ streamId: this.streamId, events: this.events });
   }
@@ -508,7 +508,7 @@ describe('the answers to a carry', () => {
       streamId: edge.activeStream() ?? '',
       origin: { streamId: old.streamId },
       events: events.slice(0, 1),
-    } as EventBatchReq);
+    } as EventBatchReqV3);
     page.open(await settle(page.recover()));
     expect(page.text).toBe('abc');
     expect(edge.applied()).toHaveLength(3);
@@ -728,7 +728,7 @@ describe('the answers to a carry', () => {
   const refuse = (
     edge: FakeEdge,
     failure: ApiFailure,
-    when: (events: readonly ClientEvent[]) => boolean,
+    when: (events: readonly ClientEventV3[]) => boolean,
   ) => {
     edge.onCall = (c) => {
       if (c.route === 'events' && when(c.body.events)) edge.faults.push(failure);
@@ -736,7 +736,7 @@ describe('the answers to a carry', () => {
   };
   const BAD: ApiFailure = { ok: false, code: 'bad_request', status: 400 };
   const TOO_LARGE: ApiFailure = { ok: false, code: 'too_large', status: 413 };
-  const only = (seq: number) => (events: readonly ClientEvent[]) =>
+  const only = (seq: number) => (events: readonly ClientEventV3[]) =>
     events.some((e) => e.seq === seq && e.kind !== 'heartbeat');
 
   it('answers that fit no contract, for as long as the page is open: tried again every 10 s', async () => {

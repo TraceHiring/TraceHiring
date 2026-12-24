@@ -25,6 +25,7 @@ describe('rule 1: report-quality stays on its side (static, real files)', () => 
     expect(Object.keys(production).sort()).toEqual([
       './errors.ts',
       './quality-dto.ts',
+      './routes.inventory.ts',
       './routes.ts',
     ]);
   });
@@ -56,6 +57,8 @@ describe('rule 1: report-quality stays on its side (static, real files)', () => 
   it('reads no integrity table and no internal schema', () => {
     for (const src of Object.values(production)) {
       expect(src).not.toMatch(/integrity_cards|integrity_timeline_entries|integrity_card_id/);
+      // M3b W1-1: "not scored" is worked out from the quality side's own reads; a withdrawal is not read here.
+      expect(src).not.toMatch(/withdrawal/);
       expect(src).not.toMatch(/['"`](integrity|quality)\./);
     }
   });

@@ -10,7 +10,22 @@
 
 export type MessagingTraceEnv = 'dev' | 'staging' | 'production';
 export type MessageChannel = 'email' | 'sms' | 'whatsapp';
-export type MessagePurpose = 'invite' | 'reminder' | 'reschedule' | 'otp';
+/**
+ * M3b (§3.5): `extra_time` tells a candidate that there is news about their request; `extra_time_reminder` tells a member
+ * that a request waits (its rows live in private.extra_time_reminder_sends, not in outbound_messages).
+ */
+export const MESSAGE_PURPOSES = [
+  'invite',
+  'reminder',
+  'reschedule',
+  'otp',
+  'extra_time',
+  'extra_time_reminder',
+] as const;
+export type MessagePurpose = (typeof MESSAGE_PURPOSES)[number];
+/** The purposes without an outbound_messages row: they carry no `outboundMessageId`. */
+export const hasNoMessageRow = (purpose: MessagePurpose): boolean =>
+  purpose === 'otp' || purpose === 'extra_time_reminder';
 /** MESSAGING_EMAIL_PROVIDER. */
 export type EmailProviderName = 'outbox' | 'loadsim' | 'ses';
 /** Recorded as outbound_messages.provider. */
@@ -27,10 +42,11 @@ export interface OutboundMessageV2 {
   /** `${outbound_messages.idempotency_key}:${claim_id}` for drive messages (R3-6). */
   idempotencyKey: string;
   /**
-   * outbound_messages.id (ids only; the SES `msg` tag, R4-6). Over SES it is REQUIRED for `invite`, `reminder` and
-   * `reschedule` and must be ABSENT for `otp`: an OTP has no outbound_messages row, so its SES send carries the `org`
-   * tag only and its SNS events are dropped and counted by the webhook (lead decision, B1 fix 2). Either case is
-   * otherwise `bad_message_id`. The outbox and load-sim adapters accept it either way.
+   * outbound_messages.id (ids only; the SES `msg` tag, R4-6). Over SES it must be ABSENT for `otp` and
+   * `extra_time_reminder`, which have no outbound_messages row (hasNoMessageRow), and is REQUIRED for every other
+   * purpose: a send without a row carries the `org` tag only and its SNS events are dropped and counted by the webhook
+   * (lead decision, B1 fix 2). Either case is otherwise `bad_message_id`. The outbox and load-sim adapters accept it
+   * either way.
    */
   outboundMessageId?: string;
 }
@@ -148,7 +164,7 @@ const REQUIRED_KEYS: readonly string[] = [
   'idempotencyKey',
 ];
 const CHANNELS: readonly string[] = ['email', 'sms', 'whatsapp'];
-const PURPOSES: readonly string[] = ['invite', 'reminder', 'reschedule', 'otp'];
+const PURPOSES: readonly string[] = MESSAGE_PURPOSES;
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** Printable, one line, no control characters (subject, recipient, idempotency key). */
 const PRINTABLE_LINE = /^[^\p{Cc}\p{Zl}\p{Zp}]+$/u;

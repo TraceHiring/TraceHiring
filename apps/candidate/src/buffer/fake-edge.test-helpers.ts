@@ -14,10 +14,10 @@
 // clock moves it.
 import {
   BufferKeyReq,
-  EventBatchReq,
+  EventBatchReqV3,
   SubmitReq,
   isStorableText,
-  type ClientEvent,
+  type ClientEventV3,
   type EventBatchAck,
   type Receipt,
   type ServedItem,
@@ -85,7 +85,7 @@ export type Fault =
 export type Call =
   | { route: 'attach' | 'start'; at: number }
   | { route: 'bufferKey'; at: number }
-  | { route: 'events'; at: number; body: ReturnType<typeof EventBatchReq.parse> }
+  | { route: 'events'; at: number; body: ReturnType<typeof EventBatchReqV3.parse> }
   | { route: 'submit'; at: number; body: ReturnType<typeof SubmitReq.parse> };
 
 export const FIRST_TOKEN = 'fakeSessionHead.fakeSessionBody.fakeSessionSig0';
@@ -99,8 +99,8 @@ const fail = (
 ): ApiFailure => ({ ok: false, code, status: ERROR[code], ...extra });
 const NETWORK: ApiFailure = { ok: false, code: 'network', status: 0 };
 const iso = (ms: number) => new Date(ms).toISOString();
-type AnswerEvent = Extract<ClientEvent, { kind: 'answer.text' | 'answer.choice' }>;
-const isAnswer = (e: ClientEvent): e is AnswerEvent =>
+type AnswerEvent = Extract<ClientEventV3, { kind: 'answer.text' | 'answer.choice' }>;
+const isAnswer = (e: ClientEventV3): e is AnswerEvent =>
   e.kind === 'answer.text' || e.kind === 'answer.choice';
 const WRITTEN: ServedItem = { ...WRITTEN_ITEM, maxChars: 10_000 };
 const ITEMS = new Map([MCQ_ITEM, WRITTEN].map((item) => [item.position, item]));
@@ -269,7 +269,7 @@ export const createFakeEdge = ({ durationMs = 60 * 60_000 }: { durationMs?: numb
   const accept = (
     id: string,
     stream: Stream,
-    events: ClientEvent[],
+    events: ClientEventV3[],
     origin: boolean,
   ): ApiResult<EventBatchAck> => {
     const retired = stream.retiredAt !== undefined;
@@ -357,7 +357,7 @@ export const createFakeEdge = ({ durationMs = 60 * 60_000 }: { durationMs?: numb
     return fail('stream_closed', { ackSeq: s.hw, streamId: id, ...listed });
   };
 
-  const running = (batch: ReturnType<typeof EventBatchReq.parse>): ApiResult<EventBatchAck> => {
+  const running = (batch: ReturnType<typeof EventBatchReqV3.parse>): ApiResult<EventBatchAck> => {
     const stream = streams.get(batch.streamId);
     if (stream === undefined) return fail('bad_request');
     if (stream.retiredAt !== undefined) {
@@ -374,7 +374,7 @@ export const createFakeEdge = ({ durationMs = 60 * 60_000 }: { durationMs?: numb
     return limit('events') ?? accept(id, origin, batch.events, true);
   };
 
-  const tail = (batch: ReturnType<typeof EventBatchReq.parse>): ApiResult<EventBatchAck> => {
+  const tail = (batch: ReturnType<typeof EventBatchReqV3.parse>): ApiResult<EventBatchAck> => {
     if (batch.origin === undefined || tailClosed()) return fail('suspended');
     const id = batch.streamId;
     const origin = streams.get(id);
@@ -421,7 +421,7 @@ export const createFakeEdge = ({ durationMs = 60 * 60_000 }: { durationMs?: numb
           return { ok: true, value: { view: view(), ...withKey() } };
         }),
       events: (presented: string, body: unknown): Promise<ApiResult<EventBatchAck>> => {
-        const batch = EventBatchReq.parse(body);
+        const batch = EventBatchReqV3.parse(body);
         const bytes = new TextEncoder().encode(JSON.stringify(body)).length;
         return serve({ route: 'events', at: now(), body: batch }, () => {
           if (bytes > EVENTS_BODY_LIMIT) return fail('too_large');

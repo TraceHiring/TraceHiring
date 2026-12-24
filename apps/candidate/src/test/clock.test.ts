@@ -2,9 +2,9 @@
 // through `offset = serverNow − midpoint(send, receive)`, so a shifted client clock changes nothing; the polite
 // announcement changes only at 10, 5 and 1 minutes and 30 seconds; the visible clock rounds up.
 import { describe, expect, it } from 'vitest';
-import { COPY } from '../copy';
 import { offsetOf } from '../flow';
 import { announcementFor, formatRemaining, remainingMs } from './clock';
+import { testCopy } from './copy';
 
 const SERVER_NOW = Date.parse('2026-10-19T10:00:00.000Z');
 const DEADLINE = SERVER_NOW + 25 * 60_000;
@@ -28,35 +28,41 @@ describe('RT-10: a shifted client clock gives the same remaining time', () => {
   });
 });
 
+/** The English words of what it answers, as Timer.tsx says them (M3b B-5). */
+const announced = (ms: number): string => {
+  const at = announcementFor(ms);
+  return at === null ? '' : testCopy[`test.announce.${at}`].en;
+};
+
 describe('announcementFor', () => {
   it('speaks only at 10, 5 and 1 minutes and 30 seconds', () => {
     const cases: [number, string][] = [
       [60 * 60_000, ''],
       [10 * 60_000 + 1, ''],
-      [10 * 60_000, COPY.test.announce.tenMinutes],
-      [5 * 60_000 + 1, COPY.test.announce.tenMinutes],
-      [5 * 60_000, COPY.test.announce.fiveMinutes],
-      [60_000 + 1, COPY.test.announce.fiveMinutes],
-      [60_000, COPY.test.announce.oneMinute],
-      [30_001, COPY.test.announce.oneMinute],
-      [30_000, COPY.test.announce.thirtySeconds],
-      [1, COPY.test.announce.thirtySeconds],
+      [10 * 60_000, testCopy['test.announce.tenMinutes'].en],
+      [5 * 60_000 + 1, testCopy['test.announce.tenMinutes'].en],
+      [5 * 60_000, testCopy['test.announce.fiveMinutes'].en],
+      [60_000 + 1, testCopy['test.announce.fiveMinutes'].en],
+      [60_000, testCopy['test.announce.oneMinute'].en],
+      [30_001, testCopy['test.announce.oneMinute'].en],
+      [30_000, testCopy['test.announce.thirtySeconds'].en],
+      [1, testCopy['test.announce.thirtySeconds'].en],
       [0, ''],
     ];
-    for (const [ms, text] of cases) expect(announcementFor(ms), String(ms)).toBe(text);
+    for (const [ms, text] of cases) expect(announced(ms), String(ms)).toBe(text);
   });
 
   it('changes value exactly four times over a whole test (so the live region speaks four times)', () => {
     const values: string[] = [];
     for (let ms = 30 * 60_000; ms > 0; ms -= 250) {
-      const v = announcementFor(ms);
+      const v = announced(ms);
       if (v !== values.at(-1)) values.push(v);
     }
     expect(values.filter((v) => v !== '')).toEqual([
-      COPY.test.announce.tenMinutes,
-      COPY.test.announce.fiveMinutes,
-      COPY.test.announce.oneMinute,
-      COPY.test.announce.thirtySeconds,
+      testCopy['test.announce.tenMinutes'].en,
+      testCopy['test.announce.fiveMinutes'].en,
+      testCopy['test.announce.oneMinute'].en,
+      testCopy['test.announce.thirtySeconds'].en,
     ]);
   });
 });

@@ -557,14 +557,15 @@ export const DEPLOY_ENVIRONMENT = 'staging';
 export const DEPLOY_CONCURRENCY = 'deploy-staging';
 /**
  * DC-D9 and the Linux half of DC-D6 (specs/d1-demo-slice.md §7.1, §8): the local E2E stack
- * (scripts/e2e-local.mjs) runs in its own job on a manual dispatch with run_e2e, or on a pull
- * request from a d1/** branch (the draft PR from d1/integration), never on every PR, to spare the
- * free CI minutes. It holds no secret and no environment (the general rules), and its artifact is
- * only the Playwright report and test results (synthetic data), kept at most 7 days.
+ * (scripts/e2e-local.mjs) runs in its own job. It is a required check on main, and GitHub counts a
+ * skipped required check as passed (M3A-REV-17). So it runs on every pull request, whatever its base
+ * (a changed base starts no new run) or its repository, on every push of a milestone branch and on every
+ * manual dispatch (their commit can be the head of a pull request; run_e2e steers e2e-staging only);
+ * never on a push to main. It holds no secret and no environment (the general rules), and its artifact
+ * is only the Playwright report and test results (synthetic data), kept at most 7 days.
  */
 export const E2E_JOB = 'e2e-local';
-export const E2E_IF =
-  "github.event_name == 'workflow_dispatch' && inputs.run_e2e || github.event_name == 'pull_request' && startsWith(github.head_ref, 'd1/') && github.event.pull_request.head.repo.full_name == github.repository";
+export const E2E_IF = "github.event_name != 'push' || github.ref != 'refs/heads/main'";
 export const E2E_MAX_MINUTES = 25;
 export const E2E_RUNNER = 'ubuntu-24.04';
 export const E2E_ARTIFACT_PATHS = Object.freeze(['e2e/playwright-report', 'e2e/test-results']);

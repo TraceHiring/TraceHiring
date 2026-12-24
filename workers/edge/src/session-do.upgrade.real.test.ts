@@ -140,28 +140,26 @@ describe('a session stored before M3a, on the real object (W1-13)', () => {
       fromGseq: 5,
       prev: chainGenesis(SESSION),
     });
-    const { chainHead: head, chainLength: length } = message.authority ?? {};
-    if (head === undefined || length === undefined) throw new Error('no authority block');
+    const { chainHead: head, chainLength: length } = message.authority;
     expect(verifyChain(SESSION, chain, { head, length }).ok).toBe(true);
     expect((await metaOf(stub))['mirror']).toMatchObject({ state: 'acked' });
     expect(await runDurableObjectAlarm(stub)).toBe(false);
   });
 
-  it('finished, its final mirror still pending: the alarm its old code set sends it once, as D1 would have', async () => {
-    const { stub, startedAt } = await realSession(
+  it('finished, its final mirror still pending: never sent (OPEN-M3a-3), tried until the 24 h are over, then given up', async () => {
+    const { stub, submittedAt } = await realSession(
       { finished: { state: 'pending', attempts: 1, nextAt: 0, leaseUntil: 30 * S } },
       (s) => s.h.clock.ms + MIN,
     );
     const sent = await watchQueue(stub);
     expect(await runDurableObjectAlarm(stub)).toBe(true);
-    expect(sent).toHaveLength(1);
-    const message = SessionMirrorMessage.parse(sent[0]);
-    expect(message).toMatchObject({ mirrorSeq: 1, state: 'submitted', lastEventSeq: 4 });
-    expect(message.authority).toBeUndefined();
-    expect(await evidence(KEYS.events)).toBe(d1Events(startedAt));
-    expect(await evidence(KEYS.chain)).toBeNull();
-    expect(await metaOf(stub)).toMatchObject({ mirrorSeq: 1, mirror: { state: 'acked' } });
+    expect(await metaOf(stub)).toMatchObject({ mirror: { state: 'pending', attempts: 2 } });
+    expect(await alarmOf(stub)).not.toBeNull();
+    vi.setSystemTime((submittedAt ?? 0) + 24 * 60 * MIN);
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    expect(await metaOf(stub)).toMatchObject({ mirror: { state: 'failed' } });
     expect(await runDurableObjectAlarm(stub)).toBe(false);
-    expect(sent).toHaveLength(1);
+    expect(sent).toEqual([]);
+    expect(await evidence(KEYS.final)).toBeNull();
   });
 });

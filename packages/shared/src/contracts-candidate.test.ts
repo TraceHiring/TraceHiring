@@ -194,7 +194,8 @@ describe('link, OTP and lobby steps', () => {
       renderedSha256: HEX,
     };
     expect(NoticeRes.parse(notice)).toEqual(notice);
-    expect(ok(NoticeRes, { ...notice, language: 'hi' })).toBe(false);
+    expect(ok(NoticeRes, { ...notice, language: 'hi' })).toBe(true); // M3b B-3
+    expect(ok(NoticeRes, { ...notice, language: 'ta' })).toBe(false);
     expect(ok(NoticeRes, { ...notice, renderedSha256: 'abc' })).toBe(false);
     expect(ok(ConsentReq, { noticeVersionId: id(9), renderedSha256: HEX, accepted: false })).toBe(
       false,
@@ -489,6 +490,12 @@ describe('CandidateError codes (§4.2)', () => {
     // M3a §5: a session waiting for a reschedule, and a stream retired after an outage.
     suspended: 409,
     stream_closed: 409,
+    // M3b §6: withdrawal, the notice, voice answers, and a second declaration or decision.
+    withdrawn: 409,
+    notice_unavailable: 409,
+    retake_unavailable: 409,
+    upload_closed: 409,
+    conflict: 409,
     too_large: 413,
     bad_media: 415,
     otp_locked: 429,
@@ -656,6 +663,36 @@ describe('TestPackage (§4.4): key-free by construction', () => {
   });
 });
 
+const outage = {
+  from: T0,
+  to: T1,
+  seconds: 1800,
+  credited: true,
+  endedBy: 'contact',
+  servedBefore: [1, 2],
+};
+const tailRow = { streamId: id(31), events: 12, delaySeconds: 40 };
+const authority = {
+  policyId: 'conn-v1',
+  creditedSeconds: 1800,
+  creditedResumes: 1,
+  reloginCount: 2,
+  amnestyRelogins: 1,
+  streamCount: 3,
+  outageCount: 1,
+  outageSecondsSum: 1800,
+  outagesNearThreshold: 0,
+  pausedEditRefusals: 0,
+  nonceMismatches: 0,
+  clockRegressions: 0,
+  chainHead: HEX,
+  chainLength: 9,
+  lastEventSeq: 42,
+  suspendedAt: null,
+  outages: [outage],
+  tails: [tailRow],
+};
+
 describe('SessionMirrorMessage (§4.4 code block)', () => {
   const message = {
     v: 1,
@@ -682,7 +719,10 @@ describe('SessionMirrorMessage (§4.4 code block)', () => {
       finalSha256: HEX,
       eventsKey: 'sessions/o/s/events.ndjson',
       eventsSha256: HEX,
+      chainKey: 'sessions/o/s/chain.ndjson',
+      chainSha256: HEX,
     },
+    authority,
     replay: 'ok',
     signalCatalogVersion: 'd1-signals-1',
     coverage: { activeMs: 600000, coveredMs: 590000 },
@@ -740,7 +780,12 @@ describe('SessionMirrorMessage (§4.4 code block)', () => {
   it('carries no signal list, answer text or identity beyond ids', () => {
     expect(
       keysMatching(SessionMirrorMessage, /signals|text|answer|score|band|name|email|ip$/i),
-    ).toEqual([]);
+    ).toEqual(['probeAnswered']);
+    // M4: whether the last question got an answer, yes or no and never what it was.
+    expect(SessionMirrorMessageV1.shape.probeAnswered.unwrap().safeParse('text').success).toBe(
+      false,
+    );
+    expect(SessionMirrorMessageV1.shape.probeAnswered.unwrap().safeParse(true).success).toBe(true);
   });
 });
 
@@ -831,8 +876,15 @@ describe('CandidateRpc method schemas (§4.2)', () => {
       consentId: id(61),
       adultConfirmed: true,
       sessionId: id(60),
+      grantedPct: 0,
+      extraTimeSeconds: 0,
+      support: { email: null, whatsapp: null },
     };
     expect(SessionGrantRpcOut.parse(out)).toEqual(out);
+    // M3b B-12, W0-21: a grant that forgot the extra time is no grant without extra time.
+    for (const field of ['grantedPct', 'extraTimeSeconds', 'support']) {
+      expect(ok(SessionGrantRpcOut, { ...out, [field]: undefined }), field).toBe(false);
+    }
     expect(ok(SessionGrantRpcOut, { ...out, resume: true, startedAt: T0 })).toBe(true);
     expect(ok(SessionGrantRpcOut, { ...out, resume: true, startedAt: null })).toBe(true);
     expect(ok(SessionGrantRpcOut, { ...out, resume: false, startedAt: T0 })).toBe(false); // F4
@@ -848,10 +900,13 @@ describe('CandidateRpc method schemas (§4.2)', () => {
   });
   // M2 Wave 2 merge (R5-23): the four portal methods joined the registry, so the api and the edge type every method
   // from this one object.
-  it('the registry names the thirteen methods and every entry is an in/out pair', () => {
+  it('the registry names the thirteen methods and the four of M3b, and every entry is an in/out pair', () => {
     expect(Object.keys(CandidateRpcSchemas).sort()).toEqual([
+      'accommodationDeclare',
       'ageDeclare',
       'consentRecord',
+      'consentWithdraw',
+      'extraTimeStartNow',
       'inviteResolve',
       'lobbyMint',
       'messagingSend',
@@ -863,6 +918,7 @@ describe('CandidateRpc method schemas (§4.2)', () => {
       'portalSlots',
       'sessionGrant',
       'sessionStarted',
+      'statusGet',
     ]);
     for (const [name, pair] of Object.entries(Candidate.PortalRpcSchemas)) {
       expect(CandidateRpcSchemas[name as keyof typeof CandidateRpcSchemas]).toBe(pair);
@@ -1097,7 +1153,7 @@ describe('exported types', () => {
   it('infer the wire shapes (compile-time; typecheck is the assertion)', () => {
     expectTypeOf<Candidate.OtpRequestReq>().toEqualTypeOf<{
       token: string;
-      purpose?: 'lobby' | 'manage' | undefined;
+      purpose?: 'lobby' | 'manage' | 'status' | undefined;
     }>();
     expectTypeOf<Candidate.OtpVerifyReq>().toEqualTypeOf<{ token: string; code: string }>();
     expectTypeOf<Candidate.AgeDeclareReq>().toEqualTypeOf<{ adult: boolean }>();
@@ -1124,10 +1180,12 @@ const SCALAR_EXPORTS = [
   'LinkToken',
   'InvitationState',
   'SessionState',
+  'SessionStateV3', // M3b
   'PhotoSkippedReason',
   'LobbyNext',
   'CandidateErrorCode',
   'OtpPurpose', // M2 R5-19
+  'PortalPurpose', // M3b B-29
 ];
 const candidateExports = (Object.entries(Candidate) as [string, unknown][]).filter(
   (entry): entry is [string, z.ZodType] => entry[1] instanceof z.ZodType,
@@ -1793,7 +1851,10 @@ const mirrorV1 = {
     finalSha256: HEX,
     eventsKey: `sessions/${id(42)}/${id(60)}/events.ndjson`,
     eventsSha256: HEX,
+    chainKey: `sessions/${id(42)}/${id(60)}/chain.ndjson`,
+    chainSha256: HEX,
   },
+  authority,
   replay: 'ok',
   signalCatalogVersion: 'd1-signals-v1',
   coverage: { activeMs: 600000, coveredMs: 590000 },
@@ -1881,11 +1942,12 @@ describe('SessionMirrorMessage v1 | v2 (R5-8, R5-19, R5-42; AT-M1-21)', () => {
         SessionMirrorMessageV2,
         /signals|text|answer|score|band|name|email|ip$|correct|rubric/i,
       ),
-    ).toEqual([]);
-    // The only "key" names are v1's storage keys (jobKey, evidence keys, photo key); v2 adds none.
-    expect(keysMatching(SessionMirrorMessageV2, /key/i)).toEqual(
-      keysMatching(SessionMirrorMessageV1, /key/i),
-    );
+    ).toEqual(['probeAnswered']); // M4: a boolean, as in v1
+    // The only "key" names are v1's storage keys (jobKey, evidence keys, photo key) and those of M4's four files of evidence.
+    const v1 = keysMatching(SessionMirrorMessageV1, /key/i);
+    expect(keysMatching(SessionMirrorMessageV2, /key/i).filter((k) => !v1.includes(k))).toEqual([
+      ...['editsKey', 'integrityInputKey', 'probeKey', 'warmupKey'],
+    ]);
     expect(allObjectsStrict(SessionMirrorMessageV2)).toBe(true);
   });
 });
@@ -1984,6 +2046,8 @@ describe('ItemGetQuery (R5-45)', () => {
     expect(ItemGetQuery.parse({ afterSeq: '5' })).toEqual({ afterSeq: 5 });
     expect(ItemGetQuery.parse({ afterSeq: '0' })).toEqual({ afterSeq: 0 });
     expect(ItemGetQuery.parse({})).toEqual({});
+    expect(ItemGetQuery.parse({ retake: '1' })).toEqual({ retake: '1' }); // M3b W1-19
+    for (const retake of ['0', '', 'true', '2']) expect(ok(ItemGetQuery, { retake })).toBe(false);
   });
   it.each([['-1'], ['1.5'], ['x'], ['']])('refuses afterSeq %j', (afterSeq) => {
     expect(ok(ItemGetQuery, { afterSeq })).toBe(false);
@@ -2052,6 +2116,8 @@ describe('M2: OTP purpose, grant window and live session (R5-19, R5-22, R5-63, R
     expect(ok(OtpRequestReq, { token: LINK })).toBe(true);
     expect(ok(OtpRequestReq, { token: LINK, purpose: 'manage' })).toBe(true);
     expect(ok(OtpRequestReq, { token: LINK, purpose: 'portal' })).toBe(false);
+    // M3b B-29: the login for the status page.
+    expect(ok(OtpRequestReq, { token: LINK, purpose: 'status' })).toBe(true);
   });
   it('the grant may carry the start window, first start only', () => {
     const grant = {
@@ -2067,6 +2133,9 @@ describe('M2: OTP purpose, grant window and live session (R5-19, R5-22, R5-63, R
       consentId: id(3),
       adultConfirmed: true,
       sessionId: id(4),
+      grantedPct: 0,
+      extraTimeSeconds: 0,
+      support: { email: null, whatsapp: null },
     };
     expect(ok(SessionGrantRpcOut, grant)).toBe(true);
     expect(ok(SessionGrantRpcOut, { ...grant, sw: { nb: T0, na: T1 } })).toBe(true);
@@ -2456,36 +2525,6 @@ describe('M3a: the buffer key and the suspended start (§3.6, §5)', () => {
   );
 });
 
-const outage = {
-  from: T0,
-  to: T1,
-  seconds: 1800,
-  credited: true,
-  endedBy: 'contact',
-  servedBefore: [1, 2],
-};
-const tailRow = { streamId: id(31), events: 12, delaySeconds: 40 };
-const authority = {
-  policyId: 'conn-v1',
-  creditedSeconds: 1800,
-  creditedResumes: 1,
-  reloginCount: 2,
-  amnestyRelogins: 1,
-  streamCount: 3,
-  outageCount: 1,
-  outageSecondsSum: 1800,
-  outagesNearThreshold: 0,
-  pausedEditRefusals: 0,
-  nonceMismatches: 0,
-  clockRegressions: 0,
-  chainHead: HEX,
-  chainLength: 9,
-  lastEventSeq: 42,
-  suspendedAt: null,
-  outages: [outage],
-  tails: [tailRow],
-};
-
 describe('M3a: SessionAuthorityMirror (§3.7, SR2-5)', () => {
   const accepts = (patch: object) =>
     ok(Candidate.SessionAuthorityMirror, { ...authority, ...patch });
@@ -2604,7 +2643,8 @@ describe('M3a: SessionProgressMessage (§3.7)', () => {
       Candidate.SessionProgressMessage,
       /signals|text|answer|score|band|email|ip$|nonce|key|photo|agent/i,
     );
-    expect(hits).toEqual(['nonceMismatches']); // a count
+    // A count; M3b: the hash of a serve nonce and where a recording is stored (SR2-3), the start photo with its key (W1-9).
+    expect(hits.sort()).toEqual(['key', 'nonceMismatches', 'nonceSha256', 'photo', 'r2Key']);
   });
 });
 
@@ -2620,7 +2660,7 @@ describe('M3a: the final mirror and the mirror queue (§3.7, §5)', () => {
   it.each([
     ['v1', mirrorV1, mirrorV1.served[0]],
     ['v2', mirrorV2, servedPool],
-  ])('%s may carry authority, nonceSha256 and the chain evidence', (_v, mirror, row) => {
+  ])('%s carries authority, nonceSha256 and the chain evidence', (_v, mirror, row) => {
     const full = {
       ...mirror,
       mirrorSeq: 5,
@@ -2639,20 +2679,27 @@ describe('M3a: the final mirror and the mirror queue (§3.7, §5)', () => {
     const badHash = { ...full, evidence: { ...full.evidence, chainSha256: 'x' } };
     expect(ok(SessionMirrorMessage, badHash)).toBe(false);
   });
-  // OPEN-M3a-3: legacy for one release, so a stored pre-M3a mirror.json keeps parsing in the sweep.
-  it('a pre-M3a mirror.json (no authority, nonce hashes or chain keys) still parses', () => {
+  it('a final without its authority block or its chain is refused (OPEN-M3a-3)', () => {
     for (const mirror of [mirrorV1, mirrorV2]) {
-      expect(ok(SessionMirrorMessage, JSON.parse(JSON.stringify(mirror)))).toBe(true);
-      expect(ok(Candidate.MirrorQueueMessage, JSON.parse(JSON.stringify(mirror)))).toBe(true);
+      for (const old of [
+        without(mirror, 'authority'),
+        { ...mirror, evidence: without(mirror.evidence, 'chainKey') },
+        { ...mirror, evidence: without(mirror.evidence, 'chainSha256') },
+      ]) {
+        expect(ok(SessionMirrorMessage, old)).toBe(false);
+        expect(ok(Candidate.MirrorQueueMessage, old)).toBe(false);
+      }
     }
   });
-  it('the queue holds final or progress messages, told apart by jobKind', () => {
+  it('the queue holds final, progress or withdrawn messages, told apart by jobKind', () => {
     expect(Candidate.MirrorQueueMessage.parse(mirrorV1)).toEqual(mirrorV1);
     expect(Candidate.MirrorQueueMessage.parse(mirrorV2)).toEqual(mirrorV2);
     const parsed = Candidate.MirrorQueueMessage.parse(progress);
     expect(parsed).toEqual(progress);
     if (parsed.jobKind === 'session_progress') {
       expectTypeOf(parsed).toEqualTypeOf<Candidate.SessionProgressMessage>();
+    } else if (parsed.jobKind === 'session_withdrawn') {
+      expectTypeOf(parsed).toEqualTypeOf<Candidate.SessionWithdrawnMessage>();
     } else {
       expectTypeOf(parsed).toEqualTypeOf<SessionMirrorMessage>();
     }
@@ -2668,5 +2715,33 @@ describe('M3a: the final mirror and the mirror queue (§3.7, §5)', () => {
   it('a progress message is never a final one (the D1 consumer), nor a final one progress', () => {
     expect(ok(SessionMirrorMessage, progress)).toBe(false);
     expect(ok(Candidate.SessionProgressMessage, mirrorV1)).toBe(false);
+  });
+});
+
+describe('what M4 adds to answers of before (specs/m4-capture-integrity.md §6.3; A4-14, A4-37, A4-38)', () => {
+  it('each is optional, so an answer of a test of bundle b1 is what it was', () => {
+    const resolve = { state: 'sent', title: 'Synthetic test', durationMinutes: 30 };
+    expect(Candidate.InviteResolveRes.parse(resolve)).toEqual(resolve);
+    expect(Candidate.InviteResolveRes.parse({ ...resolve, usesCamera: true }).usesCamera).toBe(
+      true,
+    );
+    const shape = Candidate.SessionGrantRpcOut.shape.labMode;
+    // Left out for a drive that is not in lab mode, never false: an edge of before M4 refuses a key it does not know.
+    expect(shape.safeParse(undefined).success).toBe(true);
+    expect(shape.safeParse(false).success).toBe(false);
+  });
+  it('the name for a browser tag is a hash or nothing, and names no drive', () => {
+    const { tagScope, warmup } = Candidate.LobbyMintRpcOut.shape.lobby.unwrap().shape;
+    for (const v of [HEX, null, undefined]) expect(tagScope.safeParse(v).success).toBe(true);
+    expect(tagScope.safeParse(id(7)).success).toBe(false);
+    expect(warmup.safeParse(undefined).success).toBe(true);
+  });
+  // R2: so that `left_out` has an everyday cause. The edge keeps it; a page gets the same answer for every cause.
+  it('a test without anything to write is known to the edge and to no page', () => {
+    const { lobby } = Candidate.LobbyMintRpcOut.shape;
+    const { hasWriting } = lobby.unwrap().shape;
+    for (const v of [true, false, undefined]) expect(hasWriting.safeParse(v).success).toBe(true);
+    const page = Candidate.OtpVerifyRes.shape.lobby.unwrap();
+    expect(Object.keys(page.shape)).not.toContain('hasWriting');
   });
 });

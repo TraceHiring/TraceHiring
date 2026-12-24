@@ -1,0 +1,16 @@
+Must fail: m3b-withdrawal.spec.ts, 'in the test', step 'a request that never arrives is not called a withdrawal'
+
+diff --git a/apps/candidate/src/withdraw.ts b/apps/candidate/src/withdraw.ts
+index e5a32dbf..57dbc919 100644
+--- a/apps/candidate/src/withdraw.ts
++++ b/apps/candidate/src/withdraw.ts
+@@ -26,8 +26,8 @@ export const withdrawOutcome = (f: ApiFailure): WithdrawOutcome => {
+   switch (f.code) {
+     // Withdrawn before, here or on another page: it stands.
+     case 'withdrawn':
+-      return { kind: 'done' };
+     case 'unavailable':
++      return { kind: 'done' };
+     case 'network':
+     case 'unexpected':
+       return { kind: 'unconfirmed' };

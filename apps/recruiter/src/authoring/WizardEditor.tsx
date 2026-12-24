@@ -12,12 +12,19 @@ import { errorText } from '../common/messages';
 import ui from '../common/Ui.module.css';
 import { SectionItems } from './DraftFormView';
 import { editAsNewVersion, publishDraftV2, saveDraftV2 } from './editor-actions';
-import { MAX_ITEMS, emptyDraft, setCutoffInput, type DraftForm } from './editor-model';
+import {
+  MAX_ITEMS,
+  emptyDraft,
+  setCutoffInput,
+  type DraftForm,
+  type SectionKey,
+} from './editor-model';
 import {
   isCutoffValid,
   sectionIssues,
   setPasteWritten,
   toSaveTestDraftRequest,
+  tooManyServed,
   type EditorV2Form,
   type SectionForm,
 } from './editor-v2-model';
@@ -60,6 +67,8 @@ export function Step({ n, children }: { n: 2 | 3 | 4; children: ReactNode }) {
 export interface EditorMessage {
   kind: 'ok' | 'error';
   text: string;
+  /** The api's failure code, for the refusal that another screen can fix. */
+  code?: string;
 }
 
 export function MessageLine({ message }: { message: EditorMessage | null }) {
@@ -70,6 +79,13 @@ export function MessageLine({ message }: { message: EditorMessage | null }) {
       className={message.kind === 'error' ? ui.alert : ui.note}
     >
       {message.text}
+      {/* M3b B-31: publishing needs a grievance contact, which is set on the notice settings screen. */}
+      {message.code === 'notice_contact_missing' && (
+        <>
+          {' '}
+          <Link to="/settings/candidate-info">Open Candidate information and support</Link>
+        </>
+      )}
     </p>
   );
 }
@@ -244,10 +260,14 @@ function TestFields({
   );
 }
 
+/** The kind of an inline section. A voice section always draws from a pool (M3b B-15). */
+const inlineKind = (section: SectionForm): SectionKey =>
+  section.format === 'mcq' ? 'mcq' : 'written';
+
 /** D1's form around one inline section's items, so D1's item editor can edit them (R5-69 d). */
 function itemsForm(section: SectionForm): DraftForm {
   const form = emptyDraft('');
-  form[section.format] = { name: '', weight: '', items: section.items.map(itemFormOf) };
+  form[inlineKind(section)] = { name: '', weight: '', items: section.items.map(itemFormOf) };
   return form;
 }
 
@@ -267,7 +287,7 @@ function InlineItemsEditor({
   onSection(next: SectionForm): void;
 }) {
   const [form, setForm] = useState<DraftForm>(() => itemsForm(section));
-  const which = section.format;
+  const which = inlineKind(section);
   return (
     <SectionItems
       which={which}
@@ -383,7 +403,7 @@ export function V2EditorBody({
     setBusy(false);
     setDialog(false);
     if (result.ok) onReload();
-    else setMessage({ kind: 'error', text: errorText(result.code) });
+    else setMessage({ kind: 'error', text: errorText(result.code), code: result.code });
   };
   const settingsSaved = async (saved: IntegritySettingsView) => {
     const next = setPasteWritten(latest.current, saved.values.paste_written);
@@ -477,7 +497,7 @@ export function V2EditorBody({
           <button
             type="button"
             className={`${ui.button} ${ui.primary}`}
-            disabled={busy || stepPending || !cutoffOk || !built.ok}
+            disabled={busy || stepPending || !cutoffOk || !built.ok || tooManyServed(form)}
             onClick={() => {
               setDialog(true);
             }}

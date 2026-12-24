@@ -502,7 +502,7 @@ describe('the final answer and the mirror v2 (R5-19, R5-20, R5-42)', () => {
       'seed',
       'correct',
       'answerKey',
-      'ext',
+      '"ext"',
       ...pkg.items.map((i) => i.itemVersionId),
     ]) {
       expect(wire).not.toContain(banned);

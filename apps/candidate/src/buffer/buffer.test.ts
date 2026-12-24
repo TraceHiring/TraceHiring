@@ -1,7 +1,7 @@
 // The encrypted per-session buffer (A-12, Q40, W2-2, W2-10, W2-12; AT-M3a-31) on a real IndexedDB implementation
 // (fake-indexeddb, W2-1). Synthetic text only.
 import 'fake-indexeddb/auto';
-import type { ClientEvent } from '@trace/shared/contracts/candidate';
+import type { ClientEventV3 } from '@trace/shared/contracts/candidate';
 import { BufferKeyReq } from '@trace/shared/contracts/candidate';
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -27,7 +27,7 @@ const never: KeyApi = () => new Promise(() => undefined);
 const open = (bufferKey: KeyApi = never, sessionId = SESSION): SessionBuffer =>
   openBuffer({ api: { bufferKey }, sessionToken: TOKEN, sessionId });
 
-const typed = (seq: number, i = `words ${seq}`): ClientEvent => ({
+const typed = (seq: number, i = `words ${seq}`): ClientEventV3 => ({
   seq,
   t: seq * 10,
   kind: 'answer.text',
@@ -37,7 +37,7 @@ const typed = (seq: number, i = `words ${seq}`): ClientEvent => ({
   i,
   n: 'n'.repeat(22),
 });
-const run = (from: number, to: number): ClientEvent[] =>
+const run = (from: number, to: number): ClientEventV3[] =>
   Array.from({ length: to - from + 1 }, (_, k) => typed(from + k));
 const seqs = (tails: readonly StreamTail[]) =>
   tails.map((tail) => [tail.streamId, tail.events.map((e) => e.seq)]);
@@ -462,7 +462,7 @@ describe('the end of a session', () => {
     expect(seqs(await held(again))).toEqual([[S1, [1, 2]]]);
   });
 
-  it('deletes on app load the stores with no record from the last 4 h, and no other', async () => {
+  it('deletes on app load the stores with no record from the last 6 h, and no other', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-12-22T06:00:00.000Z') });
     const key = newRawKey();
     const old = open();
@@ -475,10 +475,10 @@ describe('the end of a session', () => {
     await kept.stored();
     await kept.sync({ streamId: S2, events: run(1, 1) });
 
-    vi.setSystemTime(Date.parse('2026-12-22T09:59:00.000Z'));
+    vi.setSystemTime(Date.parse('2026-12-22T11:59:00.000Z'));
     await deleteStaleStores();
     expect((await raw()).records).toHaveLength(2);
-    vi.setSystemTime(Date.parse('2026-12-22T10:01:00.000Z')); // 4 h 01 and 3 h 59
+    vi.setSystemTime(Date.parse('2026-12-22T12:01:00.000Z')); // 6 h 01 and 5 h 59
     await deleteStaleStores();
     const left = await raw();
     expect(left.records.map((r) => r.sessionId)).toEqual([SESSION_2]);
@@ -1039,7 +1039,7 @@ describe('two tabs on one session', () => {
     expect((await raw()).streams).toHaveLength(4);
     await one.wipe();
     expect((await raw()).streams.map((row) => row.sessionId)).toEqual([SESSION_2, SESSION_2]);
-    vi.setSystemTime(Date.parse('2026-12-22T10:01:00.000Z'));
+    vi.setSystemTime(Date.parse('2026-12-22T12:01:00.000Z'));
     await deleteStaleStores();
     expect((await raw()).streams).toEqual([]);
   });

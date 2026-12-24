@@ -20,6 +20,9 @@ catalog:
   prettier: 3.9.10
   # 4.1.12 (published 2026-10-15) fixes GHSA-qxg6-89mg-rqv8 and GHSA-xp26-3454-mjgp in @vitest/mocker 4.1.11.
   vitest: 4.1.12
+  # Coverage on request only (ADR-043, M3A-REV-10): `pnpm coverage`, never part of verify, CI or a build; scan-dist refuses it
+  # there. Istanbul, because the edge tests run in workerd, which V8 coverage does not reach. Same release as vitest.
+  '@vitest/coverage-istanbul': 4.1.12
   '@cloudflare/vitest-pool-workers': 0.23.0
   wrangler: 4.149.0
   # Security bump (2026-12-22): GHSA-p4f5-76q4-ffq7 (critical, code execution through a dev server exposed with --host,
@@ -54,6 +57,9 @@ catalog:
   # Dev tooling for e2e/ (specs/d1-demo-slice.md §7.2, no ADR): the newest release older than two weeks
   # (1.63.0, published 2026-09-04; 1.64.0 came out 2026-10-07).
   '@playwright/test': 1.63.0
+  # Accessibility scanner for e2e/ only (ADR-035, specs/m3b-candidate-experience.md B-33): never shipped, scan-dist refuses it
+  # in a build. 4.14.1 (published 2026-11-24, with axe-core 4.14.1 of 2026-11-16) is past the two-week rule.
+  '@axe-core/playwright': 4.14.1
   # DOM test runtime for apps/candidate and apps/recruiter unit tests (d1 AT-D30, AT-D36; dev tooling, no ADR).
   # 21.0.4 (published 2026-10-20, past the two-week rule) fixes GHSA-834v-8h66-3h79 and GHSA-c8p4-j97h-3vg8
   # (2026-11-27). Not jsdom: jsdom 30 needs undici 8, which the undici security override below pins to 7.

@@ -75,6 +75,7 @@ export function invitation(n: number, patch: Partial<InvitationRow> = {}): Invit
     status: 'sent',
     delivery: { invite: 'delivered', reminder: 'planned', reschedule: null },
     deliveryUncertain: false,
+    withdrawnAt: null,
     ...patch,
   };
 }

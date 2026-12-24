@@ -2,22 +2,18 @@
 // W2-2, W2-6 to W2-13). The outbox hands every unacknowledged event of its stream to a SessionBuffer; `recover` delivers
 // what older streams still hold before anyone types again. Types only.
 import type {
-  ClientEvent,
+  ClientEventV3,
   EventBatchAck,
-  EventBatchReq,
+  EventBatchReqV3,
   Receipt,
   SessionAttachAnswer,
-  SessionView,
-  SessionViewV2,
-  SuspendedSessionView,
-  SuspendedSessionViewV2,
 } from '@trace/shared/contracts/candidate';
-import type { ApiResult } from '../api';
+import type { AnyView, ApiResult, SessionOver, SuspendedView } from '../api';
 
 /** The part of the client this folder uses. `CandidateApi` satisfies it. */
 export interface BufferApi {
   attach(sessionToken: string): Promise<ApiResult<SessionAttachAnswer>>;
-  events(sessionToken: string, batch: EventBatchReq): Promise<ApiResult<EventBatchAck>>;
+  events(sessionToken: string, batch: EventBatchReqV3): Promise<ApiResult<EventBatchAck>>;
   /** Posts this device's key; the answer is the key the session uses (another device's may have won, E25). */
   bufferKey(sessionToken: string, body: { key: string }): Promise<ApiResult<{ key: string }>>;
 }
@@ -25,7 +21,7 @@ export interface BufferApi {
 /** The unacknowledged events of one stream, contiguous, in `seq` order. */
 export interface StreamTail {
   streamId: string;
-  events: readonly ClientEvent[];
+  events: readonly ClientEventV3[];
 }
 
 /**
@@ -77,7 +73,7 @@ export interface OpenBufferDeps {
 }
 /** `openBuffer` in `buffer/session-buffer.ts`. */
 export type OpenBuffer = (deps: OpenBufferDeps) => SessionBuffer;
-/** `deleteStaleStores` in `buffer/session-buffer.ts`: on app load, stores with no record from the last 4 h. */
+/** `deleteStaleStores` in `buffer/session-buffer.ts`: on app load, stores with no record from the last 6 h (stale.ts). */
 export type DeleteStaleStores = () => Promise<void>;
 
 /** An attach answer with the times the caller needs: the server clock offset and when the request was sent. */
@@ -107,13 +103,18 @@ export interface RecoverDeps {
    * nobody can open on a suspended session, which stay on the device and are counted anew by the next page.
    */
   onLost?: (count: number) => void;
+  /**
+   * The edge did not take the `voice.start` of this recording, and never will. What it lists at that place is another
+   * recording, so nothing of this one may leave the device (M3b B-19, rule 8). It comes before the result.
+   */
+  onRefusedStart?: (position: number, attempt: number) => void;
 }
 
 export type Recovered =
   /** Everything deliverable is delivered; show this view's answers and open its stream. */
   | {
       kind: 'live';
-      view: SessionView | SessionViewV2;
+      view: AnyView;
       offsetMs: number;
       sentAtMono: number;
       /**
@@ -125,12 +126,12 @@ export type Recovered =
   /** `refused` as above: edits this device held that the edge refused or can no longer take. */
   | {
       kind: 'suspended';
-      view: SuspendedSessionView | SuspendedSessionViewV2;
+      view: SuspendedView;
       refused: number;
     }
   | { kind: 'receipt'; receipt: Receipt; refused: number }
   /** `refused`: what was lost before recovery ended; a caller that starts it again adds the rounds up. */
-  | { kind: 'end'; why: 'superseded' | 'invalid' | 'network'; refused: number };
+  | { kind: 'end'; why: SessionOver | 'network'; refused: number };
 
 /** `recover` in `buffer/recover.ts` (W2-8). It retries the network, 503 and 429 for as long as `mayRun` allows. */
 export type Recover = (deps: RecoverDeps) => Promise<Recovered>;

@@ -1,0 +1,57 @@
+// DRAFT of the two hook files of services/api/src/modules/tests/package/ (M4 spec 12.2). package-v2.ts keeps building; it asks
+// each part for its fields. Both are pure: rows in, fields out. A part answers `problem` and never throws for a bad draft.
+//
+//   tests/package/core.ts            <- tests/package-v2.ts, moved with `git mv`, then the two calls (bridge file)
+//   tests/package/v1.ts              <- tests/package.ts, moved with `git mv`, unchanged (bridge file)
+//   tests/package/integrity-part.ts  M4 (stream S6)
+//   tests/package/items-part.ts      M5 (stream T4)
+// Only tests/publish.ts imports the two files today; its two import paths change with them. No shim is left behind.
+
+// ---- integrity-part.ts, as the bridge leaves it ----
+import { captureSignalsFor, type IntegritySettingValues } from '@trace/shared';
+import type { PackageIntegrityV4 } from '@trace/shared/contracts/m4';
+
+export interface IntegrityPartInput {
+  settings: IntegritySettingValues;
+  catalogVersion: string;
+  /** ruleset_versions.integrity_bundle; null is b1. */
+  bundle: 'b1' | 'b2' | null;
+}
+export type IntegrityPart =
+  | { ok: true; captureSignals: string[]; /** Only for b2: its presence makes the package v4. */ integrity?: PackageIntegrityV4 }
+  | { ok: false; problem: 'no_settings' };
+export const integrityPart = (input: IntegrityPartInput): IntegrityPart => {
+  // The bridge knows b1 only. M4's Wave 0 adds b2.
+  if (input.bundle === 'b2') return { ok: false, problem: 'no_settings' };
+  try {
+    return { ok: true, captureSignals: captureSignalsFor(input.settings, input.catalogVersion) };
+  } catch {
+    return { ok: false, problem: 'no_settings' };
+  }
+};
+
+// ---- items-part.ts, as the bridge leaves it ----
+/** The columns of an item row this part reads (ItemRow of tests/authoring.ts, which is M5's). */
+export interface ItemsPartRow {
+  format: string;
+  prep_seconds: number | null;
+  max_answer_seconds: number | null;
+}
+export type PackageVersion = 2 | 3 | 4;
+/** The fields of one item beyond those every kind has, or null when the row does not fit its kind. */
+export const itemFields = (item: ItemsPartRow, _version: PackageVersion): Record<string, unknown> | null =>
+  item.format === 'voice'
+    ? { prepSeconds: item.prep_seconds, maxAnswerSeconds: item.max_answer_seconds }
+    : {};
+/** The rules of a section by its kind that need its items (today: a voice section keeps a question to spare). */
+export const sectionProblem = (
+  section: { format: string; draw_count: number | null },
+  items: readonly { item_id: string }[],
+): 'pool_too_small' | null =>
+  section.format === 'voice' && new Set(items.map((i) => i.item_id)).size <= (section.draw_count ?? 0)
+    ? 'pool_too_small'
+    : null;
+
+// ---- core.ts: which version ----
+// const version = integrity.integrity !== undefined ? 4 : sections.some((s) => s.format === 'voice') ? 3 : 2;
+// The schema that parses is the one of that version; an `integrity` block with v2 or v3 cannot happen by construction.

@@ -8,6 +8,7 @@ import {
   ChainEntry,
   ChainTransitionData,
   chainGenesis,
+  chainLeaves,
   chainLine,
   chainLink,
   evidenceLineOf,
@@ -141,11 +142,23 @@ describe('ChainTransitionData: ids, counts, positions and DO times only (SEC-11)
       ...Object.keys(SessionProgressMessage.shape),
     ];
     expect([...new Set(names)].filter((key) => !okData({ [key]: 1 })).sort()).toEqual([
+      // M3b's names are refused too: a transition never says what a mirror says about the candidate's setup.
+      'accommodationApplied',
       'authority',
+      'device',
+      'draws',
+      'extraTimeSeconds',
       'jobKind',
+      'labMode', // M4
+      'media', // M4: the stored pictures
       'outages',
+      'photo',
+      'poolSectionIds',
+      'served',
+      'strictPauseSeconds', // M4
       'tails',
       'v',
+      'voice',
     ]);
   });
   it('is an object of at most 20 keys', () => {
@@ -162,6 +175,30 @@ describe('ChainTransitionData: ids, counts, positions and DO times only (SEC-11)
     expect(okData(keys(21))).toBe(false);
     expect(okData([])).toBe(false);
     expect(okData('x')).toBe(false);
+  });
+});
+
+describe('M4 in the chain (specs/m4-capture-integrity.md §4.2, A4-9)', () => {
+  const entry = (kind: string, data: object) => ({ n: 2, kind, at: T0, data });
+  it('a ticket, a pause and the last question have entries of their own', () => {
+    expect(okEntry(entry('ticket', { ticketNo: 3, kind: 'snapshot_still' }))).toBe(true);
+    const pause = { pausedSeconds: 40, kind: 'camera', state: 'continued' };
+    expect(okEntry(entry('strict_pause', pause))).toBe(true);
+    expect(okEntry(entry('probe', {}))).toBe(true);
+  });
+  it('an accommodation says that it was, and nothing else', () => {
+    expect(okEntry(entry('accommodation', {}))).toBe(true);
+    for (const data of [{ kind: 'camera' }, { position: 3 }, { state: 'resolved' }]) {
+      expect(okEntry(entry('accommodation', data))).toBe(false);
+    }
+  });
+  it('the declaration itself has no leaf: the object never numbers it', () => {
+    const stored = {
+      ...{ gseq: 1, streamId: '10000000-0000-4000-8000-000000000001', seq: 1, t: 1 },
+      ...{ tServer: Date.parse(T0), body: { kind: 'accommodation.declare', cameraOff: true } },
+    } as StoredSessionEvent;
+    expect(() => eventLeaf(stored, 'ab'.repeat(32))).toThrow('never stored');
+    expect(() => evidenceLineOf(stored)).toThrow('never stored');
   });
 });
 
@@ -596,6 +633,54 @@ describe('verifyChain hashes exactly what it read', () => {
   });
   it('the unedited chain verifies', () => {
     expect(verifyChain(SESSION, chain.lines, expected)).toEqual({ ok: true, ...expected });
+  });
+});
+
+describe('chainLeaves (W0-SEC-8)', () => {
+  const batches = (ranges: readonly (readonly [number, number])[]): string[] => {
+    let prev = chainGenesis(id(1));
+    return ranges.map(([fromGseq, toGseq], i) => {
+      const leaves = Array.from({ length: toGseq - fromGseq + 1 }, (_, k) =>
+        createHash('sha256').update(`${i} ${k}`).digest('hex'),
+      );
+      const entry = ChainEntry.parse({
+        ...{ n: i + 1, kind: 'batch', at: T0, origin: false, fromGseq, toGseq, leaves },
+        streamId: '10000000-0000-4000-8000-000000000001',
+      });
+      const line = chainLine(prev, entry);
+      prev = chainLink(prev, entry);
+      return line;
+    });
+  };
+  it('a number that stands twice is damage, although every link of the chain holds', () => {
+    const good = batches([
+      [1, 2],
+      [3, 5],
+    ]);
+    expect([...(chainLeaves(good) ?? new Map<number, string>()).keys()]).toEqual([1, 2, 3, 4, 5]);
+    for (const ranges of [
+      [
+        [1, 2],
+        [2, 3],
+      ] as const,
+      [
+        [1, 3],
+        [1, 3],
+      ] as const,
+      [
+        [4, 5],
+        [1, 2],
+      ] as const,
+    ]) {
+      const twice = batches(ranges);
+      expect(verifyChain(id(1), twice).ok).toBe(true);
+      expect(chainLeaves(twice)).toBeNull();
+      expect(verifyEventLines(twice, [])).toBe(false);
+    }
+  });
+  it('a chain that begins later is read: a session from before M3a', () => {
+    expect(chainLeaves(batches([[7, 8]]))?.size).toBe(2);
+    expect(chainLeaves(['{}'])).toBeNull();
   });
 });
 

@@ -6,7 +6,7 @@
 // sections with navigation null, so a D1 draft stays package v1 (R2-1, R3-1).
 import { canonicalJson } from '@trace/shared/canonical-json';
 import type { UpdateTestDraftRequest } from '@trace/shared/contracts/d1';
-import type { SaveTestDraftRequest, TestDraftView } from '@trace/shared/contracts/m1';
+import type { ItemFormat, SaveTestDraftRequest, TestDraftView } from '@trace/shared/contracts/m1';
 import { itemContentSha256 } from '@trace/shared/item-hash';
 import { z } from 'zod';
 import { sha256Hex } from '../candidate/encoding.js';
@@ -158,9 +158,9 @@ const criteriaHash = (criteria: readonly StoredCriterion[]) => sha256Hex(canonic
 
 /**
  * The navigation a section gets when its draft has settings and it names none (lead decision R5-63 b): multiple
- * choice is free, written is forward only (as the templates and the v2 editor default them).
+ * choice is free, written and voice are forward only (as the templates and the v2 editor default them).
  */
-export const defaultNavigation = (format: 'mcq' | 'written'): 'free' | 'forward_only' =>
+export const defaultNavigation = (format: ItemFormat): 'free' | 'forward_only' =>
   format === 'mcq' ? 'free' : 'forward_only';
 
 export interface SaveOptions {

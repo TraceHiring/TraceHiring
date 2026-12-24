@@ -93,6 +93,24 @@ describe('ReportPage (AT-D3)', () => {
     controller.stop();
   });
 
+  // R1 of M4's Wave 0: the number counts what was expected of this test, not what was watched.
+  it('every shown result says what evidence strength means and the same neutral sentence', async () => {
+    const strong = { ...INTEGRITY_READY, band: 'clear', evidenceStrength: 1, photoMissing: true };
+    for (const body of [INTEGRITY_READY, strong]) {
+      const { controller } = setup({ ...allReady, integrity: () => json(body) });
+      controller.start();
+      await vi.advanceTimersByTimeAsync(0);
+      const { text } = region(render(controller), 'integrity-card');
+      expect(text).toContain(
+        'Evidence strength is how much of the data that this test expected has arrived.',
+      );
+      expect(text).toContain(
+        'Not every signal is collected in every test. The report never says why.',
+      );
+      controller.stop();
+    }
+  });
+
   it('the two cards share the same width and height classes and the same order', async () => {
     const { controller } = setup(allReady);
     controller.start();
@@ -243,7 +261,7 @@ describe('ReportPage (AT-D3)', () => {
 
 describe('ReportPage terminal errors', () => {
   it.each(['not_found', 'aal2_required', 'unauthorized'] as const)(
-    'a %s answer for the header shows the fixed text and stops all three pollers',
+    'a %s answer for the header shows the fixed text, stops and asks for no card',
     async (code) => {
       const status = code === 'not_found' ? 404 : code === 'unauthorized' ? 401 : 403;
       const { controller, urls } = setup({
@@ -253,19 +271,19 @@ describe('ReportPage terminal errors', () => {
       });
       controller.start();
       await vi.advanceTimersByTimeAsync(0);
-      expect(urls).toHaveLength(3);
+      expect(urls).toHaveLength(1);
       const html = render(controller);
       expect(plain(html)).toContain(errorText(code));
       expect(plain(html)).not.toContain('Loading...');
       expect(html).not.toContain('data-region="quality-card"');
       expect(html).not.toContain('data-region="integrity-card"');
       await vi.advanceTimersByTimeAsync(300_000);
-      expect(urls).toHaveLength(3);
+      expect(urls).toHaveLength(1);
       controller.stop();
     },
   );
 
-  it('a transient header failure keeps retrying and the cards keep polling', async () => {
+  it('a transient header failure keeps retrying, and the cards poll once it has answered', async () => {
     let metaCalls = 0;
     const { controller, urls } = setup({
       meta: () => {
@@ -283,6 +301,7 @@ describe('ReportPage terminal errors', () => {
     expect(plain(html)).toContain('Candidate 3');
     expect(html).toContain('data-region="quality-card"');
     expect(urls.filter((u) => u.endsWith(REPORT_ID))).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(6000);
     expect(urls.filter((u) => u.endsWith('/quality')).length).toBeGreaterThan(2);
     controller.stop();
   });

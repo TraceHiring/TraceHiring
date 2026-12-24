@@ -40,6 +40,8 @@ export const DEFAULT_CUTOFF = 40;
 export interface TestShape {
   mcq: number;
   written: number;
+  /** Spoken questions come last; only support/m3b.ts `publishSpoken` makes them. */
+  voice?: number;
   durationMinutes: number;
 }
 const DEFAULT_SHAPE: TestShape = { mcq: 3, written: 1, durationMinutes: 30 };

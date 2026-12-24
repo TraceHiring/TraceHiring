@@ -29,4 +29,15 @@ describe('delivery sfc32', () => {
       expect(u >= 0 && u < 1).toBe(true);
     }
   });
+
+  it('uniformInt throws an output away that would favour the small numbers', () => {
+    // 2^32 = 3 x 1,431,655,765 + 1: only its last output has no two others to stand with.
+    const outputs = [2 ** 32 - 1, 2 ** 32 - 2, 5];
+    let used = 0;
+    const rng = { next: () => outputs[used++] ?? 0 };
+    expect(uniformInt(rng, 3)).toBe(2);
+    expect(used).toBe(2);
+    expect(uniformInt(rng, 3)).toBe(2);
+    expect(used).toBe(3);
+  });
 });

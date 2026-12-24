@@ -1,0 +1,16 @@
+Must fail: m3b-status.spec.ts, 'after a submit', step 'the link on another device': no new code is asked for, and it withdraws
+
+diff --git a/workers/edge/src/otp-core.ts b/workers/edge/src/otp-core.ts
+index aed1f788..bd5c94ef 100644
+--- a/workers/edge/src/otp-core.ts
++++ b/workers/edge/src/otp-core.ts
+@@ -370,7 +370,8 @@ export class OtpCore implements LobbyRecordApi {
+     const now = this.#now();
+     const stored = this.#kv.get<string>(nonceKeyName);
+     if (stored === undefined) return { ok: false, error: 'token_invalid' };
+-    if (!constantTimeEqual(presented, stored)) return { ok: false, error: 'superseded' };
++    if (nonceKeyName !== K.portalNonce && !constantTimeEqual(presented, stored))
++      return { ok: false, error: 'superseded' };
+     const error = closed();
+     if (error !== null) return { ok: false, error };
+     const key = K.rate(bucket);

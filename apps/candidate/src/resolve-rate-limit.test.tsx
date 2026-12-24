@@ -7,9 +7,10 @@ import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { Boot } from './boot';
-import { COPY } from './copy';
 import { buttonByText, click, mockFetch, mount, type Mounted } from './dom.test-helpers';
 import { json, LINK_TOKEN } from './fixtures.test-helpers';
+import { commonCopy } from './i18n/common';
+import { say } from './i18n/define';
 
 const ORIGIN = 'https://trace-edge-staging.example-sub.workers.dev';
 const BOOT: Boot = { linkToken: LINK_TOKEN, badLink: false, stored: null, origin: ORIGIN };
@@ -24,7 +25,7 @@ const advance = async (ms: number) => {
 };
 
 const retryButton = (root: ParentNode): HTMLButtonElement => {
-  const b = buttonByText(root, COPY.error.retry);
+  const b = buttonByText(root, commonCopy['common.retry'].en);
   if (b === undefined) throw new Error('no retry button');
   return b;
 };
@@ -50,8 +51,10 @@ describe('invite/resolve answers 429 rate_limited', () => {
     await advance(0);
 
     const { container } = app;
-    expect(container.textContent).toContain(COPY.rules.wait(7));
-    expect(container.textContent).not.toContain(COPY.error.generic);
+    expect(container.textContent).toContain(
+      say(commonCopy['common.problem.wait'], 'en', { time: '7 seconds' }),
+    );
+    expect(container.textContent).not.toContain(commonCopy['common.problem.generic'].en);
     expect(retryButton(container).disabled).toBe(true);
 
     await advance(6_999);
@@ -82,7 +85,9 @@ describe('invite/resolve answers 429 rate_limited', () => {
     await advance(0);
 
     const { container } = app;
-    expect(container.textContent).toContain(COPY.rules.wait(10));
+    expect(container.textContent).toContain(
+      say(commonCopy['common.problem.wait'], 'en', { time: '10 seconds' }),
+    );
     expect(retryButton(container).disabled).toBe(true);
     await advance(9_999);
     expect(retryButton(container).disabled).toBe(true);
@@ -99,7 +104,9 @@ describe('invite/resolve answers 429 rate_limited', () => {
     await advance(0);
 
     const { container } = app;
-    expect(container.textContent).toContain(COPY.rules.wait(60));
+    expect(container.textContent).toContain(
+      say(commonCopy['common.problem.wait'], 'en', { time: '60 seconds' }),
+    );
     expect(retryButton(container).disabled).toBe(true);
     await advance(59_999);
     expect(retryButton(container).disabled).toBe(true);
@@ -108,8 +115,18 @@ describe('invite/resolve answers 429 rate_limited', () => {
   });
 
   it.each([
-    ['503 unavailable (network copy, as before)', 503, 'unavailable', COPY.error.network],
-    ['401 token_invalid (generic copy, as before)', 401, 'token_invalid', COPY.error.generic],
+    [
+      '503 unavailable (network copy, as before)',
+      503,
+      'unavailable',
+      commonCopy['common.problem.network'].en,
+    ],
+    [
+      '401 token_invalid (generic copy, as before)',
+      401,
+      'token_invalid',
+      commonCopy['common.problem.generic'].en,
+    ],
   ] as const)(
     'a %s keeps its copy, and Try again is enabled at once',
     async (_l, status, code, copy) => {

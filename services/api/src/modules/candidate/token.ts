@@ -18,7 +18,8 @@ export const LOBBY_TTL_SECONDS = 1800;
 export const LOBBY_VERIFY_CAP_SECONDS = 5460;
 /** M2 (R5-19, R5-21): the portal token, minted after an OTP with purpose `manage` and accepted on the portal only. */
 export const PORTAL_TTL_SECONDS = 1800;
-export const SESSION_TTL_CAP_SECONDS = 10_800;
+/** M3b B-14: the longest test (7,200 s) with 100 % extra time and 3,600 s; the same cap as workers/edge/src/token.ts. */
+export const SESSION_TTL_CAP_SECONDS = 18_000;
 
 export type CandidateTokenTyp = 'lobby' | 'session' | 'portal';
 

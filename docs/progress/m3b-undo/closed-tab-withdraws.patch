@@ -1,0 +1,30 @@
+Must fail: m3b-withdrawal.spec.ts: every candidate, after the first reload or closed tab. All fail early, so run it alone
+
+diff --git a/apps/candidate/src/App.tsx b/apps/candidate/src/App.tsx
+index e5256d74..bd362ab0 100644
+--- a/apps/candidate/src/App.tsx
++++ b/apps/candidate/src/App.tsx
+@@ -794,6 +794,11 @@ function Flow({
+     if (path === 'lobby' && lobbyToken !== null) return () => api.lobbyWithdraw(lobbyToken);
+     return viaStatus?.step === step ? viaStatus.send : null;
+   })();
++  useEffect(() => {
++    const listener = () => void sendWithdrawal?.();
++    globalThis.addEventListener('pagehide', listener);
++    return () => globalThis.removeEventListener('pagehide', listener);
++  });
+   /** The status page with its code, there to withdraw. */
+   const toWithdrawByCode =
+     boot.linkToken === null ? null : () => dispatch({ type: 'status', withdraw: true });
+diff --git a/apps/candidate/src/api.ts b/apps/candidate/src/api.ts
+index 7eb4b5bb..dbef52ea 100644
+--- a/apps/candidate/src/api.ts
++++ b/apps/candidate/src/api.ts
+@@ -909,6 +909,7 @@ export const createApi = (origin: string): TraceApi => {
+     try {
+       const signal = timeoutSignal();
+       return await globalThis.fetch(`${origin}${req.path}`, {
++        keepalive: req.path.endsWith('/withdraw'),
+         method: req.method,
+         headers,
+         ...(body === undefined ? {} : { body }),

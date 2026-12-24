@@ -186,7 +186,7 @@ candidate. G12 stays NOT RUN: it is due with the second half of M3, so it is a c
 | REV-11 | **Closed** in `c3c1842` | `static` green |
 | REV-12, 13, 14, 15, 19, 20 (Low) | **Closed** | REV-14 by the runbook instead of SQL (FX-14): right, no answers are at stake |
 | REV-16 (Low) | Open, before the first key rotation | Recorded |
-| REV-17, 18 (Low) | Open, M3b | Until then `e2e-local` is dispatched by hand at each CLOSE |
+| REV-17, 18 (Low) | Fixed on `m3b/integration` (`270a35e7`, `59151bb5`) | `e2e-local` runs on every pull request; the wording no longer says that such changes are lost. Until M3b is on `main`, `e2e-local` is dispatched by hand at each CLOSE |
 
 ### New
 | # | Severity | Problem | Fix, owner |

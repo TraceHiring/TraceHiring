@@ -1,6 +1,8 @@
-// The item editor's fields (specs/m1-test-authoring.md §6.2, §6.3): MCQ and written items, parameterised quant
-// items with a parameter spec, images by stored key with required alt text. Controlled; the parent saves.
-import type { ItemFormat } from '@trace/shared/contracts/m1';
+// The item editor's fields (specs/m1-test-authoring.md §6.2, §6.3; M3b B-15, B-41): MCQ, written and voice items,
+// parameterised quant items with a parameter spec, images by stored key with required alt text, and the question
+// language. Controlled; the parent saves.
+import { VOICE_ITEM_LIMITS, type ItemFormat } from '@trace/shared/contracts/m1';
+import { useEffect, useRef } from 'react';
 import ui from '../common/Ui.module.css';
 import {
   MAX_MEDIA,
@@ -16,14 +18,76 @@ import {
 import { SKILL_SUGGESTIONS } from './labels';
 import { SpecEditor } from './SpecEditor';
 
-function FieldProblem({ errors, path }: { errors: readonly FieldError[]; path: string }) {
+const problemId = (path: string): string => `item-${path.replaceAll('.', '-')}-error`;
+
+/** Marks a control whose value is refused and links it to the message; nothing while the value is fine. */
+const invalid = (errors: readonly FieldError[], path: string) =>
+  errorAt(errors, path) === undefined
+    ? {}
+    : { 'aria-invalid': true, 'aria-describedby': problemId(path) };
+
+/** The message at a field. One of a `group` belongs to no single control, so it can take the focus itself. */
+function FieldProblem({
+  errors,
+  path,
+  group = false,
+}: {
+  errors: readonly FieldError[];
+  path: string;
+  group?: boolean;
+}) {
   const message = errorAt(errors, path);
   return message === undefined ? null : (
-    <span role="alert" className={ui.alert}>
+    <span
+      id={problemId(path)}
+      role="alert"
+      className={ui.alert}
+      {...(group ? { tabIndex: -1, 'data-problem': true } : {})}
+    >
       {message}
     </span>
   );
 }
+
+/** A voice question's time: a whole number of seconds, its error linked to the field. */
+function SecondsField({
+  name,
+  label,
+  value,
+  errors,
+  onChange,
+}: {
+  name: 'prepSeconds' | 'maxAnswerSeconds';
+  label: string;
+  value: string;
+  errors: readonly FieldError[];
+  onChange(value: string): void;
+}) {
+  const { min, max } = VOICE_ITEM_LIMITS[name];
+  return (
+    <div className={ui.field}>
+      <label className={ui.field}>
+        <span className={ui.label}>{`${label} (seconds, ${String(min)} to ${String(max)})`}</span>
+        <input
+          className={ui.input}
+          type="text"
+          inputMode="numeric"
+          value={value}
+          {...invalid(errors, name)}
+          onChange={(e) => {
+            onChange(e.target.value);
+          }}
+        />
+      </label>
+      <FieldProblem errors={errors} path={name} />
+    </div>
+  );
+}
+
+const LANGUAGES = [
+  { value: 'en', label: 'English' },
+  { value: 'hi', label: 'Hindi' },
+] as const;
 
 export function ItemFormView({
   form,
@@ -43,11 +107,19 @@ export function ItemFormView({
   const formats: { value: ItemFormat; label: string }[] = [
     { value: 'mcq', label: 'Multiple choice' },
     { value: 'written', label: 'Written' },
+    { value: 'voice', label: 'Voice' },
   ];
   // Errors of the whole form (a path of ''), such as a key that is not one of the options.
   const general = errors.filter((e) => e.path === '');
+  const lang = form.language === 'hi' ? 'hi' : undefined;
+  // A refused save hands over new errors: the focus goes to the first of them, in the order of the form.
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (errors.length === 0) return;
+    root.current?.querySelector<HTMLElement>('[aria-invalid="true"], [data-problem]')?.focus();
+  }, [errors]);
   return (
-    <div className={ui.stack}>
+    <div className={ui.stack} ref={root}>
       <fieldset className={ui.fieldset} disabled={formatLocked}>
         <legend>Format</legend>
         <div className={ui.row}>
@@ -67,11 +139,32 @@ export function ItemFormView({
         </div>
       </fieldset>
 
+      <fieldset className={ui.fieldset}>
+        <legend>Question language</legend>
+        <div className={ui.row}>
+          {LANGUAGES.map((l) => (
+            <label key={l.value} className={ui.choice}>
+              <input
+                type="radio"
+                name="language"
+                checked={(form.language === '' ? 'en' : form.language) === l.value}
+                onChange={() => {
+                  set({ language: l.value });
+                }}
+              />
+              <span>{l.label}</span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
       <label className={ui.field}>
         <span className={ui.label}>Question</span>
         <textarea
           className={ui.textarea}
+          lang={lang}
           value={form.stem}
+          {...invalid(errors, 'stem')}
           onChange={(e) => {
             set({ stem: e.target.value });
           }}
@@ -79,7 +172,29 @@ export function ItemFormView({
         <FieldProblem errors={errors} path="stem" />
       </label>
 
-      {form.format === 'mcq' ? (
+      {form.format === 'voice' ? (
+        <>
+          <p className={ui.note}>The candidate answers this question by speaking.</p>
+          <SecondsField
+            name="prepSeconds"
+            label="Preparation time"
+            value={form.prepSeconds}
+            errors={errors}
+            onChange={(prepSeconds) => {
+              set({ prepSeconds });
+            }}
+          />
+          <SecondsField
+            name="maxAnswerSeconds"
+            label="Answer time"
+            value={form.maxAnswerSeconds}
+            errors={errors}
+            onChange={(maxAnswerSeconds) => {
+              set({ maxAnswerSeconds });
+            }}
+          />
+        </>
+      ) : form.format === 'mcq' ? (
         <fieldset className={ui.fieldset}>
           <legend>Options</legend>
           {form.options.map((o, i) => {
@@ -103,7 +218,9 @@ export function ItemFormView({
                   <input
                     className={ui.input}
                     type="text"
+                    lang={lang}
                     value={o.text}
+                    {...invalid(errors, `options.${String(i)}.text`)}
                     onChange={(e) => {
                       set({
                         options: form.options.map((row) =>
@@ -128,8 +245,8 @@ export function ItemFormView({
               </div>
             );
           })}
-          <FieldProblem errors={errors} path="options" />
-          <FieldProblem errors={errors} path="key.optionId" />
+          <FieldProblem errors={errors} path="options" group />
+          <FieldProblem errors={errors} path="key.optionId" group />
           <div>
             <button
               type="button"
@@ -150,6 +267,7 @@ export function ItemFormView({
             className={ui.input}
             type="text"
             value={form.rubricVersionId}
+            {...invalid(errors, 'rubricVersionId')}
             onChange={(e) => {
               set({ rubricVersionId: e.target.value });
             }}
@@ -165,6 +283,7 @@ export function ItemFormView({
           type="text"
           list="item-skill-suggestions"
           value={form.skillKey}
+          {...invalid(errors, 'skillKey')}
           onChange={(e) => {
             set({ skillKey: e.target.value });
           }}
@@ -184,6 +303,7 @@ export function ItemFormView({
           inputMode="decimal"
           placeholder="0 to 1"
           value={form.difficulty}
+          {...invalid(errors, 'difficulty')}
           onChange={(e) => {
             set({ difficulty: e.target.value });
           }}
@@ -206,6 +326,7 @@ export function ItemFormView({
                   className={ui.input}
                   type="text"
                   value={m.key}
+                  {...invalid(errors, `media.${String(i)}.key`)}
                   onChange={(e) => {
                     set({
                       media: form.media.map((row, at) =>
@@ -222,6 +343,7 @@ export function ItemFormView({
                   className={ui.input}
                   type="text"
                   value={m.alt}
+                  {...invalid(errors, `media.${String(i)}.alt`)}
                   onChange={(e) => {
                     set({
                       media: form.media.map((row, at) =>
@@ -290,7 +412,7 @@ export function ItemFormView({
         </fieldset>
       )}
       {general.map((e) => (
-        <p key={e.message} role="alert" className={ui.alert}>
+        <p key={e.message} role="alert" className={ui.alert} tabIndex={-1} data-problem>
           {e.message}
         </p>
       ))}

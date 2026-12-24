@@ -2,12 +2,11 @@
 // The suspended session (specs/m3a-session-authority.md A-4, §7, W2-5, W2-12; E3, E19, E20; rules 1 and 2): the text of
 // the "on hold" screen and no outcome words, the tail of an earlier page carried first through a reload and through a
 // login with a tail grant, no token after the window, and the stored session never overwritten by a suspended view.
-import type { ClientEvent } from '@trace/shared/contracts/candidate';
+import type { ClientEventV3 } from '@trace/shared/contracts/candidate';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import type { Boot } from '../boot';
-import { COPY } from '../copy';
 import {
   click,
   deferred,
@@ -37,6 +36,9 @@ import {
 } from '../fixtures.test-helpers';
 import { fakeDeps, fakeDevice, type FakeDevice } from '../session-fakes.test-helpers';
 import { saveSession, SESSION_KEY } from '../session-store';
+import { statusCopy } from '../status/copy';
+import { commonCopy } from '../i18n/common';
+import { lobbyCopy } from '../lobby/copy';
 
 const ORIGIN = 'https://trace-edge-staging.example-sub.workers.dev';
 const T0 = Date.parse('2026-10-19T10:00:00.000Z');
@@ -47,7 +49,7 @@ let device: FakeDevice;
 let edge: FakeSession;
 
 /** The streams' first events: a heartbeat, then an edit typed in the first minute of the outage. */
-const TAIL: ClientEvent[] = [
+const TAIL: ClientEventV3[] = [
   { seq: 1, t: 1_000, kind: 'heartbeat' },
   { seq: 2, t: 30_000, kind: 'answer.text', item: 2, p: 0, d: 0, i: 'before', n: nonceOf(2) },
 ];
@@ -105,21 +107,21 @@ const run = async (b: Boot) => {
   return { net, container: app.container };
 };
 const onHold = (c: HTMLElement) =>
-  waitFor(() => h1Text(c) === COPY.suspended.title, 'the on hold screen');
+  waitFor(() => h1Text(c) === statusCopy['hold.title'].en, 'the on hold screen');
 /** The link, the code and the rules; ends with "Start test" pressed. */
 const login = async (c: HTMLElement) => {
-  await click(await waitForButton(c, COPY.otp.send));
+  await click(await waitForButton(c, lobbyCopy['otp.send'].en));
   const code = await waitFor(
     () => c.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]'),
     'code',
   );
   await typeInto(code, '123456');
-  await click(await waitForButton(c, COPY.otp.verify));
-  await waitFor(() => h1Text(c) === COPY.rules.title, 'rules');
+  await click(await waitForButton(c, commonCopy['common.continue'].en));
+  await waitFor(() => h1Text(c) === lobbyCopy['rules.title'].en, 'rules');
   await click(
     await waitFor(() => c.querySelector<HTMLInputElement>('input[type="checkbox"]'), 'box'),
   );
-  await click(await waitForButton(c, COPY.rules.start));
+  await click(await waitForButton(c, lobbyCopy['start.button'].en));
 };
 
 describe('the "on hold" screen', { timeout: 20_000 }, () => {
@@ -157,8 +159,11 @@ describe('the "on hold" screen', { timeout: 20_000 }, () => {
       return carry(token, batch);
     };
     const { container } = await run(reload());
-    await waitFor(() => container.textContent?.includes(COPY.resolving.restoring), 'saving line');
-    expect(h1Text(container)).toBe(COPY.resolving.title);
+    await waitFor(
+      () => container.textContent?.includes(lobbyCopy['resolving.restoring'].en),
+      'saving line',
+    );
+    expect(h1Text(container)).toBe(lobbyCopy['resolving.title'].en);
     held.resolve();
     await onHold(container);
   });
@@ -185,7 +190,7 @@ describe('the "on hold" screen', { timeout: 20_000 }, () => {
     expect(edge.texts.get(2)).toBeUndefined();
     expect(sessionStorage.getItem(SESSION_KEY)).toBeNull();
     // FX-6: the edit this device still holds never arrived. It stays here, and the page says so.
-    expect(container.textContent).toContain(COPY.unsaved);
+    expect(container.textContent).toContain(statusCopy['receipt.unsaved'].en);
     expect(device.events(SESSION_ID)).toEqual(TAIL);
   });
 
@@ -195,7 +200,7 @@ describe('the "on hold" screen', { timeout: 20_000 }, () => {
     const { container } = await run(boot());
     await login(container);
     await onHold(container);
-    expect(container.textContent).not.toContain(COPY.unsaved);
+    expect(container.textContent).not.toContain(statusCopy['receipt.unsaved'].en);
   });
 
   it('FX-6: a login on a finished session says what this device still held, then empties it', async () => {
@@ -204,8 +209,8 @@ describe('the "on hold" screen', { timeout: 20_000 }, () => {
     for (const says of [true, false]) {
       const { container } = await run(boot());
       await login(container);
-      await waitFor(() => h1Text(container) === COPY.submitted.title, 'the receipt');
-      expect(container.textContent?.includes(COPY.unsaved)).toBe(says);
+      await waitFor(() => h1Text(container) === statusCopy['receipt.title'].en, 'the receipt');
+      expect(container.textContent?.includes(statusCopy['receipt.unsaved'].en)).toBe(says);
       expect(device.stores.has(SESSION_ID)).toBe(false);
       expect(device.log.at(-1)).toBe('wipe');
       await app?.unmount();
@@ -225,8 +230,8 @@ describe('the "on hold" screen', { timeout: 20_000 }, () => {
     };
     const { container } = await run(boot());
     await login(container);
-    await waitFor(() => h1Text(container) === COPY.submitted.title, 'the receipt');
-    expect(container.textContent).toContain(COPY.unsaved);
+    await waitFor(() => h1Text(container) === statusCopy['receipt.title'].en, 'the receipt');
+    expect(container.textContent).toContain(statusCopy['receipt.unsaved'].en);
     expect(device.stores.has(SESSION_ID)).toBe(false);
   });
 
@@ -249,10 +254,10 @@ describe('the "on hold" screen', { timeout: 20_000 }, () => {
     // The 10 s run from the question to the store, which a slow machine reaches late.
     await waitFor(() => asked, 'the store asked');
     await act(() => vi.advanceTimersByTimeAsync(8_000));
-    expect(h1Text(container)).toBe(COPY.rules.title);
+    expect(h1Text(container)).toBe(lobbyCopy['rules.title'].en);
     await act(() => vi.advanceTimersByTimeAsync(2_500));
     await onHold(container);
-    expect(container.textContent).not.toContain(COPY.unsaved);
+    expect(container.textContent).not.toContain(statusCopy['receipt.unsaved'].en);
   });
 
   it('says so when some of the latest changes could not be saved, and only then', async () => {
@@ -270,8 +275,10 @@ describe('the "on hold" screen', { timeout: 20_000 }, () => {
       app = await mount(<App boot={reload()} deps={losing(refused)} />);
       const { container } = app;
       await onHold(container);
-      expect(container.textContent?.includes(COPY.unsaved)).toBe(refused > 0);
-      expect(COPY.unsaved).toBe('Some of your latest changes could not be saved.');
+      expect(container.textContent?.includes(statusCopy['receipt.unsaved'].en)).toBe(refused > 0);
+      expect(statusCopy['receipt.unsaved'].en).toBe(
+        'Some of your latest changes may not have been saved.',
+      );
       await app.unmount();
     }
     app = undefined;
@@ -290,7 +297,7 @@ describe('the "on hold" screen', { timeout: 20_000 }, () => {
     const { container } = await run(boot());
     await login(container);
     await waitFor(() => edge.routes().includes('attach'), 'the attach');
-    expect(container.textContent).not.toContain(COPY.resolving.restoring);
+    expect(container.textContent).not.toContain(lobbyCopy['resolving.restoring'].en);
     held.resolve();
     await onHold(container);
   });
@@ -308,6 +315,10 @@ describe('the "on hold" screen', { timeout: 20_000 }, () => {
     expect(reducer({ ...start, lobbyToken: LOBBY_TOKEN }, { type: 'suspended' })).toEqual({
       lobbyToken: null,
       step: { name: 'suspended' },
+      lobby: null,
+      device: null,
+      support: null,
+      practice: false,
     });
   });
 });

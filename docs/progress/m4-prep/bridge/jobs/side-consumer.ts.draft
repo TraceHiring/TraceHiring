@@ -1,0 +1,23 @@
+// DRAFT of workers/jobs/src/queue/side-consumer.ts: the consumer of trace-scoring-<env> and trace-integrity-<env>. Neutral code
+// (rule 1): it knows a side's schema and handler, nothing of what they do. Bridge file.
+// - A message that does not parse is retried, so it reaches the dead-letter queue: it may be all that says a job is missing.
+// - A handler that throws is retried with the mirror's back-off (retryDelaySeconds) and reported by a constant code and ids.
+// - `again` sends the same message anew after a delay and then acknowledges this one; if the send fails, this one is retried.
+// - Different messages run side by side up to `concurrency`; those of one session run one after another, in arrival order.
+import type { ErrorReporter, Logger } from '@trace/shared/log';
+import type { SendOptions, SessionIds, SideRegistration } from '@trace/shared/stage-registry';
+
+export interface SideConsumerDeps<M> {
+  registration: SideRegistration<M>;
+  /** The side's own queue. */
+  resend(message: M, options: SendOptions): Promise<void>;
+  log: Logger;
+  reporter: ErrorReporter;
+  release: string;
+}
+export declare const processSideBatch: <M extends SessionIds & { jobKind: string }>(
+  batch: MessageBatch<unknown>,
+  deps: SideConsumerDeps<M>,
+) => Promise<void>;
+// Log events, literal: 'side.message_invalid' {side}, 'side.job_failed' {side, job, sessionId, errorClass, failure},
+// 'side.job_again' {side, job, sessionId, delaySeconds}. Never the body, never another text of an error.

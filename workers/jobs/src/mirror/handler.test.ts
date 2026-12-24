@@ -567,16 +567,6 @@ describe('M3a: final mirror with an existing row (AT-M3a-11)', () => {
     },
   );
 
-  it('a pre-M3a final (no authority block) over an in_progress row is refused before any R2 read', async () => {
-    const w = await sessionWorld();
-    await progress(w, progressOf(w));
-    const before = structuredClone(w.db.tables);
-    const { reads, done } = runReading(w, { ...w.message, mirrorSeq: 2 });
-    await expect(done).rejects.toThrow(/^mirror_authority_missing$/);
-    expect(reads).toEqual([]);
-    expect(w.db.tables).toEqual(before);
-  });
-
   it('a final over a progress row of another receipt is refused before any R2 read', async () => {
     const w = await sessionWorld();
     await progress(w, progressOf(w));
@@ -648,7 +638,7 @@ describe('M3a: final mirror with an existing row (AT-M3a-11)', () => {
     },
   );
 
-  it('a pre-M3a final (no authority block) reads as zero counters with its own stream count and seq', async () => {
+  it('an authority block without outages or credit gives zero counters and no disconnect row', async () => {
     const w = await sessionWorld();
     await run(w);
     expect(table(w.db, 'sessions')[0]).toMatchObject({
@@ -657,8 +647,8 @@ describe('M3a: final mirror with an existing row (AT-M3a-11)', () => {
       credited_resumes: 0,
       stream_count: w.message.streamCount,
       last_event_seq: w.message.lastEventSeq,
-      chain_head: null,
-      chain_length: 0,
+      chain_head: w.message.authority.chainHead,
+      chain_length: 1,
       relogin_count: 0,
       nonce_mismatches: 0,
     });

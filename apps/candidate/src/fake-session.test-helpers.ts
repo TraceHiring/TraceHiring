@@ -5,9 +5,9 @@
 // is parsed with its zod contract. `net` cuts the line in either direction. Synthetic data only.
 import {
   BufferKeyReq,
-  EventBatchReq,
+  EventBatchReqV3,
   SubmitReq,
-  type ClientEvent,
+  type ClientEventV3,
   type SessionAttachAnswer,
   type SessionStartAnswer,
   type SessionViewV2,
@@ -61,7 +61,9 @@ export const createFakeSession = ({
   durationMs = 30 * 60_000,
   sections,
 }: FakeSessionOptions = {}) => {
-  const now = () => Date.now();
+  /** How far the device's clock (Date.now) is ahead of this server's. */
+  const device = { aheadMs: 0 };
+  const now = () => Date.now() - device.aheadMs;
   const startedAt = now();
   const streams = new Map<string, Stream>();
   const texts = new Map<number, string>();
@@ -74,7 +76,7 @@ export const createFakeSession = ({
     /** Called before each request is handled, with its route. */
     before: undefined as ((route: Route) => void) | undefined,
   };
-  const calls: { route: Route; at: number; streamId?: string; events?: ClientEvent[] }[] = [];
+  const calls: { route: Route; at: number; streamId?: string; events?: ClientEventV3[] }[] = [];
   let state: AnyView['state'] = 'in_progress';
   let active: string | null = null;
   let contactAt = startedAt;
@@ -196,7 +198,7 @@ export const createFakeSession = ({
   const request = async <T>(
     route: Route,
     handler: () => ApiResult<T>,
-    extra: { streamId?: string; events?: ClientEvent[] } = {},
+    extra: { streamId?: string; events?: ClientEventV3[] } = {},
   ): Promise<ApiResult<T>> => {
     net.before?.(route);
     calls.push({ route, at: now(), ...extra });
@@ -213,7 +215,7 @@ export const createFakeSession = ({
   };
   const sectionIndexOf = (position: number): number => Math.floor((position - 1) / 2);
 
-  const accept = (streamId: string, events: ClientEvent[]): ApiResult<FullAck> => {
+  const accept = (streamId: string, events: ClientEventV3[]): ApiResult<FullAck> => {
     const s = streams.get(streamId) as Stream;
     const retired = s.retiredAt !== undefined;
     const refusedSeqs: number[] = [];
@@ -275,7 +277,7 @@ export const createFakeSession = ({
     return refuse('stream_closed', 409, { ackSeq: hw, streamId, ...listed });
   };
 
-  const events = (batch: EventBatchReq): ApiResult<FullAck> => {
+  const events = (batch: EventBatchReqV3): ApiResult<FullAck> => {
     if (isOver()) return refuse('closed', 410);
     const originId = batch.origin?.streamId;
     if (isSuspended()) {
@@ -372,7 +374,7 @@ export const createFakeSession = ({
       }),
     item: (_token, position, afterSeq) => request('item', () => item(position, afterSeq ?? 0)),
     events: (_token, batch) => {
-      const clean = EventBatchReq.parse(batch);
+      const clean = EventBatchReqV3.parse(batch);
       return request(batch.origin === undefined ? 'events' : 'carry', () => events(clean), {
         streamId: batch.origin?.streamId ?? batch.streamId,
         events: clean.events,
@@ -403,6 +405,7 @@ export const createFakeSession = ({
   return {
     api,
     net,
+    device,
     calls,
     texts,
     choices,

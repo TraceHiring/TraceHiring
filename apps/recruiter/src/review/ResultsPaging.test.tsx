@@ -23,6 +23,7 @@ const row = (n: number, quality: ResultsListResponse['rows'][number]['quality'])
   reportId: uid(500 + n),
   label: `Candidate ${n}`,
   submittedAt: '2026-10-19T10:00:00.000Z',
+  withdrawnAt: null,
   quality,
 });
 const ready = (score: number) => ({ state: 'ready' as const, score, belowCutoff: score < 40 });

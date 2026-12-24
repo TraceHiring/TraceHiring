@@ -16,3 +16,5 @@ docs/*
 # Spikes are code, so they are formatted like scripts/ (specs/m0b-tenancy.md §8).
 !docs/spikes/
 specs/
+# Recorded byte for byte (specs/m4-capture-integrity.md AT-M4-02): never written again.
+packages/band-engine/fixtures/

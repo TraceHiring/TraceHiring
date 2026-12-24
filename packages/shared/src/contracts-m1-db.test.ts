@@ -45,7 +45,9 @@ describe('M1-c/M1-d closed lists equal the contracts', () => {
   });
   it('import_row_errors.field and error_code', () => {
     const t = tableOf(m1c, 'import_row_errors');
-    expect(checkList(t, 'field')).toEqual(sorted(ImportField.options));
+    // M3b replaced this CHECK with a longer one: contracts-m1-voice.test.ts compares the contract with that.
+    const added = ['prep_seconds', 'max_answer_seconds', 'language'];
+    expect([...checkList(t, 'field'), ...added].sort()).toEqual(sorted(ImportField.options));
     expect(checkList(t, 'error_code')).toEqual(sorted(ImportErrorCode.options));
   });
   it('ai_draft_jobs.status and error_code', () => {

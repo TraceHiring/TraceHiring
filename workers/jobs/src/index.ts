@@ -9,30 +9,41 @@
 // Wave 2 merge, decision c).
 // The stages (stream R2) are built per invocation from its env (queue/wiring.ts): each runs in its own
 // transaction as its own worker role; a missing secret or binding fails closed, so the message is retried and
-// then dead-lettered, never acked without its results. The sweep runs private.sweep_pending as trace_worker; the same
+// then dead-lettered, never acked without its results. trace-scoring and trace-integrity (M4 bridge) go to the side that owns
+// them (queue/registry.ts). The sweep reads three lists, each on the login of its side; the same
 // cron fails stranded queued drafting jobs as the authoring worker (drafting/sweep.ts, R5-64 m).
 import { createApp } from './app.js';
 import { createDraftingConsumer } from './drafting/consumer.js';
 import { draftSweepFor } from './drafting/sweep.js';
 import { draftingDepsFor } from './drafting/wiring.js';
 import { sentryReporter, withErrorReporting } from './error-reporting.js';
+import { extraTimeSlaFor } from './extra-time-sla/stage.js';
 import { createMembersConsumer } from './members/consumer.js';
 import { membersDepsFor } from './members/wiring.js';
 import { createMessagesConsumer } from './messaging/consumer.js';
 import { messagingDepsFor } from './messaging/wiring.js';
 import { createQueueHandlers } from './queue/handlers.js';
-import { dispatchQueue, markSweptFor, pendingStagesFor, stagesFor } from './queue/wiring.js';
+import {
+  dispatchQueue,
+  markSweptFor,
+  ownSweepsFor,
+  pendingStagesFor,
+  sideConsumerFor,
+  stagesFor,
+} from './queue/wiring.js';
 import { messagesClaimFor } from './scheduler/claim-stage.js';
 
 const app = createApp({ reporter: sentryReporter });
 
 const { queue: mirrorQueue, scheduled } = createQueueHandlers({
   reporter: sentryReporter,
-  stages: (env) => stagesFor(env),
-  pendingStages: (limit, env) => pendingStagesFor(limit, env),
+  stages: (env) => stagesFor(env, undefined, sentryReporter),
+  pendingStages: (limit, env) => pendingStagesFor(limit, env, undefined, sentryReporter),
   markSwept: (rows, env) => markSweptFor(rows, env),
   draftSweep: (env) => draftSweepFor(env),
   messagesClaim: async (env) => messagesClaimFor(env),
+  extraTimeSla: (env) => extraTimeSlaFor(env),
+  ownSweeps: (env) => ownSweepsFor(env, undefined, sentryReporter),
 });
 
 const queue = dispatchQueue({
@@ -46,6 +57,8 @@ const queue = dispatchQueue({
   messages: createMessagesConsumer((env, ctx) =>
     messagingDepsFor(env, ctx, { reporter: sentryReporter }),
   ),
+  scoring: sideConsumerFor('quality', sentryReporter),
+  integrity: sideConsumerFor('integrity', sentryReporter),
 });
 
 export default withErrorReporting({

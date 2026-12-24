@@ -108,6 +108,9 @@ const EXPECTED = {
     producers: {
       MIRROR_QUEUE: 'trace-session-mirror-<env>',
       MESSAGES_QUEUE: 'trace-messages-<env>',
+      // M4 bridge: each result side sends to its own queue; the same Worker consumes both.
+      SCORING_QUEUE: 'trace-scoring-<env>',
+      INTEGRITY_QUEUE: 'trace-integrity-<env>',
     },
     consumers: [
       {
@@ -122,12 +125,14 @@ const EXPECTED = {
         queue: 'trace-authoring-<env>',
         max_batch_size: 1,
         max_retries: 5,
+        retry_delay: 60,
         dead_letter_queue: 'trace-authoring-dlq-<env>',
       },
       {
         queue: 'trace-admin-<env>',
         max_batch_size: 1,
         max_retries: 5,
+        retry_delay: 60,
         dead_letter_queue: 'trace-admin-dlq-<env>',
       },
       // M2 R5-9: max_retries 7 = 8 attempts (spec §6.3), then the DLQ. BUILD 4 lead decision L4: one consumer
@@ -140,6 +145,20 @@ const EXPECTED = {
         max_concurrency: 1,
         dead_letter_queue: 'trace-messages-dlq-<env>',
       },
+      // M4 bridge: 15 retries with the mirror's back-off (A-24). The grader's quota is divided by max_concurrency.
+      {
+        queue: 'trace-integrity-<env>',
+        max_batch_size: 10,
+        max_retries: 15,
+        dead_letter_queue: 'trace-integrity-dlq-<env>',
+      },
+      {
+        queue: 'trace-scoring-<env>',
+        max_batch_size: 10,
+        max_retries: 15,
+        max_concurrency: 40,
+        dead_letter_queue: 'trace-scoring-dlq-<env>',
+      },
     ],
     services: [],
     // M2 Wave 2 (lead decision d, 2026-11-28): CANDIDATE_APP_ORIGIN builds the invite link `${origin}/i#<token>`.
@@ -149,6 +168,14 @@ const EXPECTED = {
       'SENTRY_DSN_WORKERS',
       ...M2_MESSAGING_VARS,
       'CANDIDATE_APP_ORIGIN',
+      // M3b §3.5: the extra-time reminder links to the recruiter app's list of requests.
+      'RECRUITER_APP_ORIGIN',
+      // M4 bridge, read by M5 only (docs/progress/m4-prep/bridge.md §6).
+      'GRADER_KIND',
+      'GRADER_RPM',
+      'GRADER_TPM',
+      'DRAFTER_RPM',
+      'SCORING_ORG_DAILY_CALLS',
     ],
     crons: ['* * * * *'],
     ratelimits: [],
@@ -345,7 +372,14 @@ describe('cross-Worker wiring', () => {
     expect(block('jobs', env).queues.producers).toEqual([
       { binding: 'MIRROR_QUEUE', queue },
       { binding: 'MESSAGES_QUEUE', queue: `trace-messages-${env}` },
+      { binding: 'SCORING_QUEUE', queue: `trace-scoring-${env}` },
+      { binding: 'INTEGRITY_QUEUE', queue: `trace-integrity-${env}` },
     ]);
+    // The edge and the api send to neither side's queue (rule 1: only a stage starts a result).
+    for (const worker of ['edge', 'api']) {
+      const sends = names(block(worker, env).queues?.producers, 'queue');
+      expect(sends.filter((q) => /scoring|integrity/.test(q))).toEqual([]);
+    }
     expect(block('jobs', env).queues.consumers[0]).toEqual({
       queue,
       max_batch_size: 10,
@@ -354,15 +388,37 @@ describe('cross-Worker wiring', () => {
     });
   });
 
-  // M3a A-24: only the session mirror's retries rise; the drafting, member and messaging queues keep theirs.
-  it.each(ENVS)('env %s: 15 retries on the session mirror queue only (A-24)', (env) => {
-    expect(block('jobs', env).queues.consumers.map((c) => [c.queue, c.max_retries])).toEqual([
-      [`trace-session-mirror-${env}`, 15],
-      [`trace-authoring-${env}`, 5],
-      [`trace-admin-${env}`, 5],
-      [`trace-messages-${env}`, 7],
-    ]);
-  });
+  // M3a A-24: the session mirror and, since the M4 bridge, the two queues that share its back-off; the drafting, member and
+  // messaging queues keep theirs.
+  it.each(ENVS)(
+    'env %s: 15 retries on the session mirror and the two result queues only (A-24)',
+    (env) => {
+      expect(block('jobs', env).queues.consumers.map((c) => [c.queue, c.max_retries])).toEqual([
+        [`trace-session-mirror-${env}`, 15],
+        [`trace-authoring-${env}`, 5],
+        [`trace-admin-${env}`, 5],
+        [`trace-messages-${env}`, 7],
+        [`trace-integrity-${env}`, 15],
+        [`trace-scoring-${env}`, 15],
+      ]);
+    },
+  );
+
+  // M1-REV-5 (ruling B-14): six deliveries within seconds all fall into one short outage of the database. The other queues set the
+  // delay of each retry in code.
+  it.each(ENVS)(
+    'env %s: a minute between two deliveries of a drafting or member message',
+    (env) => {
+      expect(block('jobs', env).queues.consumers.map((c) => [c.queue, c.retry_delay])).toEqual([
+        [`trace-session-mirror-${env}`, undefined],
+        [`trace-authoring-${env}`, 60],
+        [`trace-admin-${env}`, 60],
+        [`trace-messages-${env}`, undefined],
+        [`trace-integrity-${env}`, undefined],
+        [`trace-scoring-${env}`, undefined],
+      ]);
+    },
+  );
 
   // M3a A-20: off in every committed config; only a deploy sets it (check-deploy-vars bounds the value).
   it('RELOGIN_AMNESTY_UNTIL is "0" on the edge in every env, and on no other Worker', () => {
@@ -396,7 +452,13 @@ describe('cross-Worker wiring', () => {
         expect(block('api', env).queues.producers).toContainEqual({ binding, queue });
         const consumers = block('jobs', env).queues.consumers.filter((c) => c.queue === queue);
         expect(consumers).toEqual([
-          { queue, max_batch_size: 1, max_retries: 5, dead_letter_queue: `${name}-dlq-${env}` },
+          {
+            queue,
+            max_batch_size: 1,
+            max_retries: 5,
+            retry_delay: 60,
+            dead_letter_queue: `${name}-dlq-${env}`,
+          },
         ]);
         for (const worker of ['edge', 'jobs']) {
           expect(names(block(worker, env).queues?.producers, 'queue')).not.toContain(queue);
@@ -448,12 +510,15 @@ describe('cross-Worker wiring', () => {
 
   // L4: the messages consumer is the only one pinned to one invocation at a time; L3: the load-sim profile is never
   // a repo var (only the local harness sets it, in the jobs .dev.vars).
-  it('pins max_concurrency 1 on the messages consumer only, and no MESSAGING_LOADSIM_PROFILE var (L3, L4)', () => {
+  it('pins max_concurrency on the messages (1) and scoring (40) consumers only, and no MESSAGING_LOADSIM_PROFILE var (L3, L4)', () => {
     for (const env of ENVS) {
       const pinned = block('jobs', env)
         .queues.consumers.filter((c) => c.max_concurrency !== undefined)
         .map((c) => [c.queue, c.max_concurrency]);
-      expect(pinned).toEqual([[`trace-messages-${env}`, 1]]);
+      expect(pinned).toEqual([
+        [`trace-messages-${env}`, 1],
+        [`trace-scoring-${env}`, 40],
+      ]);
       expect(block('jobs', env).vars).not.toHaveProperty('MESSAGING_LOADSIM_PROFILE');
     }
     expect(CONFIGS.jobs.vars ?? {}).not.toHaveProperty('MESSAGING_LOADSIM_PROFILE');
@@ -483,6 +548,16 @@ describe('cross-Worker wiring', () => {
       expect(origin, env).toMatch(JOBS_CANDIDATE_ORIGIN[env]);
     }
     expect(CONFIGS.jobs.vars?.CANDIDATE_APP_ORIGIN).toBeUndefined();
+  });
+
+  // M3b §3.5: the link in the staff reminder opens the recruiter app, whose origin is the one the api lets in.
+  it('jobs RECRUITER_APP_ORIGIN is the recruiter app the api allows, https in staging', () => {
+    for (const env of ENVS) {
+      const origin = block('jobs', env).vars.RECRUITER_APP_ORIGIN;
+      expect(origin, env).toBe(block('api', env).vars.ALLOWED_ORIGINS);
+      expect(origin, env).toMatch(JOBS_CANDIDATE_ORIGIN[env]);
+    }
+    expect(CONFIGS.jobs.vars?.RECRUITER_APP_ORIGIN).toBeUndefined();
   });
 
   // Amended decision (d) (build-notes 2026-11-28; SEC-W2L-1, W2L-1, DB-3): https everywhere; loopback http with a

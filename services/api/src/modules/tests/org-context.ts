@@ -33,6 +33,7 @@ export type OrgErrorCode =
   | 'setting_locked'
   | 'pool_too_small'
   | 'package_too_large'
+  | 'notice_contact_missing'
   | 'rate_limited'
   | 'library_cap'
   | 'internal'
@@ -61,6 +62,8 @@ export const ORG_ERROR_STATUS: Record<
   pool_too_small: 422,
   // M1 E22: the package is over 5 MB or 5,000 items.
   package_too_large: 422,
+  // M3b B-31: the candidate notice needs the employer's grievance contact; without it no candidate could consent.
+  notice_contact_missing: 422,
   rate_limited: 429,
   // M1 E8: the library daily copy cap (stream A2a).
   library_cap: 429,
@@ -356,6 +359,11 @@ const GUARD_TEXTS = {
   'slot full': 'slot_full',
   'slot not open': 'slot_state',
   'slot not in drive': 'slot_not_in_drive',
+  // M3b: a voice item's times (B-15), the spare question of a voice pool (B-17), an approval nobody could use any more
+  // (§3.5).
+  'a voice item needs its preparation and answer times': 'voice_times_missing',
+  'a voice section draws fewer items than its pool holds': 'pool_too_small',
+  'the test has already started': 'test_started',
 } as const;
 export type GuardKey = (typeof GUARD_TEXTS)[keyof typeof GUARD_TEXTS] | 'other';
 
@@ -508,6 +516,7 @@ export const restErrorCode = (err: unknown): OrgErrorCode => {
       // A2a fix round 1 (database D5, R5-64 b): a version that is not ready to leave draft or be approved.
       case 'mcq_key_missing':
       case 'rubric_missing':
+      case 'voice_times_missing':
       case 'variants_missing':
       case 'variant_key_missing':
       case 'variants_numbering':
@@ -539,6 +548,7 @@ export const restErrorCode = (err: unknown): OrgErrorCode => {
       case 'live_grant':
       case 'slot_full':
       case 'slot_state':
+      case 'test_started':
         return 'conflict';
       case 'drive_bad_state':
       case 'slot_outside_window':

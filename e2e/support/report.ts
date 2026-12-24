@@ -13,11 +13,17 @@ export interface OrgApi {
 }
 
 export type ResultQuality =
-  { state: 'pending' } | { state: 'ready'; score: number; belowCutoff: boolean };
+  | { state: 'pending' }
+  | { state: 'ready'; score: number; belowCutoff: boolean }
+  /** M3b W2-14: a test with spoken answers that no version can score. */
+  | { state: 'not_scored'; reason: 'voice_answers' }
+  /** M3b W2-10: the candidate withdrew. */
+  | { state: 'withheld'; reason: 'withdrawn' };
 export interface ResultRow {
   reportId: string;
   label: string;
   submittedAt: string;
+  withdrawnAt: string | null;
   quality: ResultQuality;
 }
 export interface ResultsList {
@@ -35,6 +41,7 @@ export interface ReportMeta {
     testName: string;
     testVersion: number;
     submittedAt: string;
+    withdrawnAt: string | null;
     receiptRefPrefix: string;
     noticeHashPrefix: string;
   };
@@ -45,6 +52,7 @@ export interface ReportMeta {
 }
 export type QualityCard =
   | { state: 'pending' }
+  | { state: 'not_scored'; reason: 'voice_answers' }
   | {
       state: 'ready';
       score: number;
@@ -65,6 +73,7 @@ export interface Flag {
 }
 export type Band = 'clear' | 'review' | 'strong_concern' | 'insufficient_evidence';
 export type IntegrityCard =
+  | { state: 'not_ready'; reason: 'voice_answers' }
   | { state: 'pending' }
   | { state: 'not_used_below_cutoff' }
   | {

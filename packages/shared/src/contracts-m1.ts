@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { canonicalJson } from './canonical-json.js';
 import { TestDetailResponse, UpdateTestDraftRequest } from './contracts-d1.js';
 import { pgTimeInRange } from './contracts-m2.js';
+import { Language } from './contracts-m3b.js';
 import { AiDraftErrorCode, ImportJobErrorCode, OrgRole } from './contracts-tenancy.js';
 
 export { AiDraftErrorCode, ImportJobErrorCode } from './contracts-tenancy.js';
@@ -111,9 +112,25 @@ export const ITEM_ORIGINS = ['human', 'import', 'ai_draft', 'library'] as const;
 export const ItemOrigin = z.enum(ITEM_ORIGINS);
 export type ItemOrigin = z.infer<typeof ItemOrigin>;
 
-/** public.section_format (D1 migration 1). */
-export const ItemFormat = z.enum(['mcq', 'written']);
+/** public.section_format (D1 migration 1; `voice` since M3b B-15). */
+export const ItemFormat = z.enum(['mcq', 'written', 'voice']);
 export type ItemFormat = z.infer<typeof ItemFormat>;
+/** What the AI may draft (ai_draft_jobs CHECK): spoken prompts are written by people (ABH-84). */
+export const AiDraftFormat = ItemFormat.exclude(['voice']);
+export type AiDraftFormat = z.infer<typeof AiDraftFormat>;
+
+/** B-15: a voice item's prompt length and times, as the item_versions CHECKs have them, and the defaults. */
+export const VOICE_ITEM_LIMITS = Object.freeze({
+  stemMax: 2000,
+  prepSeconds: Object.freeze({ min: 0, max: 120, default: 30 }),
+  maxAnswerSeconds: Object.freeze({ min: 15, max: 300, default: 90 }),
+} as const);
+const prepSeconds = () =>
+  z.int().min(VOICE_ITEM_LIMITS.prepSeconds.min).max(VOICE_ITEM_LIMITS.prepSeconds.max);
+const maxAnswerSeconds = () =>
+  z.int().min(VOICE_ITEM_LIMITS.maxAnswerSeconds.min).max(VOICE_ITEM_LIMITS.maxAnswerSeconds.max);
+/** item_versions.language (B-41). Absent means what it meant before M3b: English, or unchanged in an update. */
+const itemLanguage = () => Language.optional();
 
 /** skill_taxonomy.skill_key. */
 export const SkillKey = z.string().regex(/^[a-z][a-z0-9_]{1,40}$/);
@@ -302,6 +319,17 @@ const mcqKeyOk = (item: {
   uniqueBy(item.options, (o) => o.id) &&
   (item.key === undefined || item.options.some((o) => o.id === item.key?.optionId));
 const MCQ_KEY_MESSAGE = 'option ids must be unique and the key must be one of them';
+/** A voice item (B-15): a prompt and its two times. No options, key or rubric: M5 decides how speech is scored. */
+const voiceContent = () => ({
+  format: z.literal('voice'),
+  stem: text(1, VOICE_ITEM_LIMITS.stemMax),
+  prepSeconds: prepSeconds(),
+  maxAnswerSeconds: maxAnswerSeconds(),
+  skillKey: SkillKey,
+  difficulty: Difficulty,
+  media: mediaList().optional(),
+  language: itemLanguage(),
+});
 
 /**
  * Bank item content as the editor writes it. `workspaceId` (create only; absent = the org's default workspace,
@@ -318,6 +346,7 @@ export const BankItemDraft = z.discriminatedUnion('format', [
       difficulty: Difficulty,
       media: mediaList().optional(),
       paramSpec: ParamSpec.optional(),
+      language: itemLanguage(),
       workspaceId: uuid().optional(),
     })
     .refine(mcqKeyOk, { message: MCQ_KEY_MESSAGE }),
@@ -328,8 +357,10 @@ export const BankItemDraft = z.discriminatedUnion('format', [
     skillKey: SkillKey,
     difficulty: Difficulty,
     media: mediaList().optional(),
+    language: itemLanguage(),
     workspaceId: uuid().optional(),
   }),
+  z.strictObject({ ...voiceContent(), workspaceId: uuid().optional() }),
 ]);
 export type BankItemDraft = z.infer<typeof BankItemDraft>;
 
@@ -364,6 +395,7 @@ const DetailContent = z.discriminatedUnion('format', [
       difficulty: Difficulty,
       media: mediaList().optional(),
       paramSpec: ParamSpec.optional(),
+      language: itemLanguage(),
     })
     .refine(mcqKeyOk, { message: MCQ_KEY_MESSAGE }),
   z.strictObject({
@@ -373,7 +405,9 @@ const DetailContent = z.discriminatedUnion('format', [
     skillKey: SkillKey,
     difficulty: Difficulty,
     media: mediaList().optional(),
+    language: itemLanguage(),
   }),
+  z.strictObject(voiceContent()),
 ]);
 
 export const BankItemDetail = z
@@ -574,8 +608,8 @@ const D1DraftItem = UpdateTestDraftRequest.shape.sections.element.shape.items.el
 
 /**
  * D1's section (format, name, weight, inline items) plus the M1 fields. `inline` serves its own items; `pool` draws
- * `drawCount` from a pool and has no inline items. Written sections are forward-only and alone take a paste rule
- * (sections CHECKs, §3.3). A half-written section is valid; publish validates the content.
+ * `drawCount` from a pool and has no inline items. Written and voice sections are forward-only, voice sections are
+ * pool sections (M3b W0-13), and only written ones take a paste rule (sections CHECKs, §3.3). A half-written section is valid; publish validates the content.
  */
 export const SectionDraft = z
   .strictObject({
@@ -632,6 +666,10 @@ function sectionChecks(
     }
     if (section.items.length > 0) issue('items', 'a pool section has no inline items');
   }
+  // M3b B-15: the pool holds the spare question a retake needs.
+  if (section.format === 'voice' && section.mode !== 'pool') {
+    issue('mode', 'a voice section draws from a pool');
+  }
   // navigation null (the sections column allows it, R2-1) is a D1 section, package v1: it uses no M1 feature, so a D1
   // draft read and saved back keeps its D1 behaviour (publish guard v2 refuses null navigation in a version 2 test).
   if (
@@ -643,8 +681,8 @@ function sectionChecks(
   ) {
     issue('navigation', 'navigation null is a D1 section: inline, unshuffled, no paste rule');
   }
-  if (section.format === 'written' && section.navigation === 'free') {
-    issue('navigation', 'a written section is forward-only');
+  if (section.format !== 'mcq' && section.navigation === 'free') {
+    issue('navigation', 'a written or voice section is forward-only');
   }
   if (section.pasteRule !== undefined && section.format !== 'written') {
     issue('pasteRule', 'only a written section takes a paste rule');
@@ -843,7 +881,7 @@ export type IntegrityLockListResponse = z.infer<typeof IntegrityLockListResponse
 
 const TemplateKey = z.string().regex(/^[a-z][a-z0-9_]{1,40}$/);
 
-/** A blueprint section (private.blueprint_valid). Only formats servable in M1 may be available (M1-16). */
+/** A blueprint section (private.blueprint_valid). Only formats that can be served may be available (M1-16; voice since M3b). */
 const BlueprintSection = z
   .strictObject({
     title: z.string().min(1).max(120),
@@ -852,8 +890,8 @@ const BlueprintSection = z
     drawCount: z.int().min(1).max(100),
     available: z.boolean(),
   })
-  .refine((s) => !s.available || s.format === 'mcq' || s.format === 'written', {
-    message: 'only mcq and written sections are available in M1',
+  .refine((s) => !s.available || s.format !== 'typing', {
+    message: 'a typing section cannot be served yet',
   });
 
 export const RoleTemplateSummary = z.strictObject({
@@ -950,6 +988,7 @@ export const ImportRow = z.discriminatedUnion('format', [
       imageSha256: sha256().optional(),
       imageAlt: text(1, 300).optional(),
       paramSpec: ParamSpec.optional(),
+      language: itemLanguage(),
     })
     .refine((row) => OPTION_LETTERS.indexOf(row.correct) < row.options.length, {
       message: 'the correct letter names no option',
@@ -966,6 +1005,22 @@ export const ImportRow = z.discriminatedUnion('format', [
       rubricKey: RubricKey,
       imageSha256: sha256().optional(),
       imageAlt: text(1, 300).optional(),
+      language: itemLanguage(),
+    })
+    .refine(importImageOk, { message: IMAGE_MESSAGE }),
+  // An empty cell means the default time: the api fills it before it hashes the content.
+  z
+    .strictObject({
+      rowNo: rowNo(),
+      format: z.literal('voice'),
+      skillKey: SkillKey,
+      difficulty: Difficulty,
+      stem: text(1, VOICE_ITEM_LIMITS.stemMax),
+      prepSeconds: prepSeconds().optional(),
+      maxAnswerSeconds: maxAnswerSeconds().optional(),
+      imageSha256: sha256().optional(),
+      imageAlt: text(1, 300).optional(),
+      language: itemLanguage(),
     })
     .refine(importImageOk, { message: IMAGE_MESSAGE }),
 ]);
@@ -1053,6 +1108,10 @@ export const ImportField = z.enum([
   'image_file',
   'image_alt',
   'param_spec_json',
+  // M3b B-15, B-41
+  'prep_seconds',
+  'max_answer_seconds',
+  'language',
 ]);
 
 /** Errors name the row, the column and a §4.3 code; never a cell value (import_row_errors has no free text). */
@@ -1060,7 +1119,8 @@ export const ImportRowsResponse = z.strictObject({
   accepted: z.int().min(0).max(100),
   errors: z
     .array(z.strictObject({ rowNo: rowNo(), field: ImportField, code: ImportErrorCode }))
-    .max(1600),
+    // 100 rows, one error per column.
+    .max(100 * (ImportField.options.length - 1)),
 });
 export type ImportRowsResponse = z.infer<typeof ImportRowsResponse>;
 
@@ -1071,7 +1131,7 @@ export type ImportImagePutResponse = z.infer<typeof ImportImagePutResponse>;
 
 /** The topic is scrubbed and travels in the queue message only (never stored, §3.2). */
 export const AiDraftRequest = z.strictObject({
-  format: ItemFormat,
+  format: AiDraftFormat,
   skillKey: SkillKey,
   difficulty: Difficulty,
   count: z.int().min(1).max(10),
@@ -1084,7 +1144,7 @@ export const AiDraftJobView = z
   .strictObject({
     id: uuid(),
     status: AiDraftJobStatus,
-    format: ItemFormat,
+    format: AiDraftFormat,
     skillKey: SkillKey,
     difficulty: Difficulty,
     count: z.int().min(1).max(10),
@@ -1177,7 +1237,7 @@ export const AuthoringQueueMessage = z.strictObject({
   jobId: uuid(),
   orgId: uuid(),
   workspaceId: uuid(),
-  format: ItemFormat,
+  format: AiDraftFormat,
   skillKey: SkillKey,
   difficulty: Difficulty,
   count: z.int().min(1).max(10),

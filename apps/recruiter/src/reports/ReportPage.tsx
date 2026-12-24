@@ -1,5 +1,6 @@
 // The report page (specs/d1-demo-slice.md §6.1, design screen 01 minus everything M6 owns). Three calls, three
 // pollers; each panel subscribes only to its own poller. There is no button that changes a candidate's status.
+// M3b (W1-12, ruling W2-2): for a candidate who withdrew, the header says so and no result card is drawn.
 import type { IntegrityCard, ReportMetaResponse } from '@trace/shared/contracts/d1';
 import { useEffect, useMemo } from 'react';
 import { useParams } from 'react-router';
@@ -7,6 +8,7 @@ import { useApi } from '../api/runtime';
 import { formatTime } from '../common/format';
 import { errorText } from '../common/messages';
 import { usePoller, type CardPoller } from '../common/poller';
+import { withdrawnText } from '../common/result-states';
 import { IntegrityCardPanel, QualityCardPanel } from './Cards';
 import { EvidenceTimeline } from './EvidenceTimeline';
 import { FlagCard } from './FlagCard';
@@ -48,6 +50,7 @@ export function ReportHeaderView({
   return (
     <header className={styles.header}>
       <h2>{report.label}</h2>
+      {report.withdrawnAt !== null && <p role="status">{withdrawnText(report.withdrawnAt)}</p>}
       <ul className={styles.meta}>
         <li>{report.testName}</li>
         <li>Version {report.testVersion}</li>
@@ -160,13 +163,15 @@ export function ReportPage({ controller }: { controller: ReportController }) {
       controller.stop();
     };
   }, [controller]);
-  // A terminal header answer (not found, sign-in needed) ends the page: the cards have stopped and are not drawn.
-  const ended = usePoller(controller.meta).state.kind === 'terminal';
+  // Until the header has answered, and after a final failure of it, no card is asked for or drawn.
+  const { state } = usePoller(controller.meta);
+  const withdrawnAt = state.kind === 'value' ? state.value.report.withdrawnAt : undefined;
   return (
     <div className={styles.page}>
       <ReportHeader poller={controller.meta} />
-      <p className={styles.info}>{INFO_LINE}</p>
-      {!ended && (
+      {typeof withdrawnAt !== 'string' && <p className={styles.info}>{INFO_LINE}</p>}
+      {/* Only after the header has said that nobody withdrew: a withdrawn candidate's result never shows. */}
+      {withdrawnAt === null && (
         <>
           <div className={styles.cards}>
             <QualityCardPanel poller={controller.quality} />

@@ -1,5 +1,6 @@
 // Results of one test (specs/d1-demo-slice.md §6.1, §6.3): Answer Quality only. The cutoff is shown read-only;
 // "Below cutoff" is plain text, not a control. There is no band column, no row selection, no bulk bar, no export.
+// M3b (W1-1, W1-12): a withdrawal and a test that is not scored are neutral states of a row, in plain text.
 // The list is paged (R5-31, R5-44): the api returns score-first pages and this screen renders each page in the order
 // received; there is no client re-sort, so no page is reordered against another.
 import type { ResultsListResponse } from '@trace/shared/contracts/d1';
@@ -9,6 +10,7 @@ import { testResults } from '../api/endpoints';
 import { useApi } from '../api/runtime';
 import { errorText } from '../common/messages';
 import { formatTime } from '../common/format';
+import { NOT_SCORED_TEXT, withdrawnText } from '../common/result-states';
 import { PagerControls } from '../drives/PagerControls';
 import { usePager } from '../drives/use-pager';
 import { usePageFocus } from './page-focus';
@@ -21,14 +23,28 @@ export const EMPTY_LATER_PAGE = 'No more rows on this page.';
 
 export type Row = ResultsListResponse['rows'][number];
 
-export function QualityCell({ quality }: { quality: Row['quality'] }) {
-  if (quality.state === 'pending') return <span>Scoring...</span>;
-  return (
-    <span>
-      {quality.score}
-      {quality.belowCutoff ? ' · Below cutoff' : ''}
-    </span>
-  );
+/** The Answer Quality cell. A withdrawal is all the cell says: no score and no cutoff mark beside it. */
+export function QualityCell({
+  quality,
+  withdrawnAt,
+}: {
+  quality: Row['quality'];
+  withdrawnAt: string | null;
+}) {
+  if (withdrawnAt !== null || quality.state === 'withheld') {
+    return <span>{withdrawnText(withdrawnAt)}</span>;
+  }
+  if (quality.state === 'ready') {
+    return (
+      <span>
+        {quality.score}
+        {quality.belowCutoff ? ' · Below cutoff' : ''}
+      </span>
+    );
+  }
+  if (quality.state === 'not_scored') return <span>{NOT_SCORED_TEXT}</span>;
+  // Pending, and every state this build does not know yet: never shown as a number.
+  return <span>Scoring...</span>;
 }
 
 export interface ResultsViewProps {
@@ -70,7 +86,7 @@ export function ResultsView({
               <tr key={row.reportId}>
                 <th scope="row">{row.label}</th>
                 <td>
-                  <QualityCell quality={row.quality} />
+                  <QualityCell quality={row.quality} withdrawnAt={row.withdrawnAt} />
                 </td>
                 <td>{formatTime(row.submittedAt)}</td>
                 <td>

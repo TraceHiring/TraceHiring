@@ -2,7 +2,7 @@
 // browser, a random 96-bit IV per record, and the record's place as additional data (`sessionId|streamId|seq`), so a
 // record moved to another session, stream or number does not open. The key is imported non-extractable; its raw text
 // exists only while it is posted or imported and is never kept, logged or put in an error.
-import type { ClientEvent } from '@trace/shared/contracts/candidate';
+import type { ClientEventV3 } from '@trace/shared/contracts/candidate';
 import type { SealedRecord } from './store';
 
 const KEY_BYTES = 32;
@@ -44,13 +44,26 @@ export const importKey = async (raw: string): Promise<CryptoKey | null> => {
 const placeOf = (sessionId: string, streamId: string, seq: number) =>
   encoder.encode(`${sessionId}|${streamId}|${seq}`);
 
-/** An edit of an answer, as opposed to a signal, a heartbeat or a finished section. */
-export const isEdit = (
-  e: ClientEvent,
-): e is Extract<ClientEvent, { kind: 'answer.text' | 'answer.choice' }> =>
-  e.kind === 'answer.text' || e.kind === 'answer.choice';
+type Edit = Extract<
+  ClientEventV3,
+  { kind: 'answer.text' | 'answer.choice' | 'answer.voice' | 'scratch.text' }
+>;
+/**
+ * Something the candidate made and would miss: an edit of an answer, the end of a spoken one, a note (M3b). Not a signal, a
+ * heartbeat or a finished section.
+ */
+export const isEdit = (e: ClientEventV3): e is Edit =>
+  e.kind === 'answer.text' ||
+  e.kind === 'answer.choice' ||
+  e.kind === 'answer.voice' ||
+  e.kind === 'scratch.text';
+/** What an edit changes. A later one of the same place was made on it. */
+export const placeOfEdit = (e: Edit): string => {
+  if (e.kind === 'scratch.text') return 'notes';
+  return e.kind === 'answer.voice' ? `${e.item}/${e.attempt}` : `${e.item}`;
+};
 
-export const encodeEvent = (event: ClientEvent): Uint8Array<ArrayBuffer> =>
+export const encodeEvent = (event: ClientEventV3): Uint8Array<ArrayBuffer> =>
   encoder.encode(JSON.stringify(event));
 
 /** The stored size of an encoded event, before it is sealed. */
@@ -61,7 +74,7 @@ export const sealEvent = async (
   key: CryptoKey,
   sessionId: string,
   streamId: string,
-  event: ClientEvent,
+  event: ClientEventV3,
 ): Promise<SealedRecord> => {
   const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
   const data = await crypto.subtle.encrypt(
@@ -78,7 +91,7 @@ export const unsealEvent = async (
   sessionId: string,
   streamId: string,
   record: SealedRecord,
-): Promise<ClientEvent | null> => {
+): Promise<ClientEventV3 | null> => {
   try {
     const plain = await crypto.subtle.decrypt(
       {
@@ -89,7 +102,7 @@ export const unsealEvent = async (
       key,
       record.data,
     );
-    const event = JSON.parse(new TextDecoder().decode(plain)) as ClientEvent;
+    const event = JSON.parse(new TextDecoder().decode(plain)) as ClientEventV3;
     return event.seq === record.seq ? event : null;
   } catch {
     return null;

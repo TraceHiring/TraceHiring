@@ -19,6 +19,7 @@ const okStages: Stages = {
   quality: () => Promise.resolve(),
   integrity: () => Promise.resolve(),
   progress: () => Promise.resolve(),
+  withdrawn: () => Promise.resolve(),
 };
 
 const pendingRow: PendingStage = {
@@ -327,6 +328,42 @@ describe('scheduled(): the messaging claim (M2 R5-9)', () => {
     await expect(
       handlers.scheduled(controller, envWith({ MIRROR_QUEUE: b.queue, EVIDENCE: b.evidence }), ctx),
     ).resolves.toBeUndefined();
+  });
+});
+
+// M3b §3.5: extra-time decisions and reminders, on the same every-minute trigger.
+describe('scheduled(): the extra-time job (M3b §3.5)', () => {
+  it('runs on every tick with the env of the call; its failure rejects the tick after the others have run', async () => {
+    const b = bindings();
+    const seen: Env[] = [];
+    const deps = {
+      reporter: { capture() {} },
+      stages: okStages,
+      pendingStages: () => Promise.resolve([]),
+      markSwept: () => Promise.resolve(),
+    };
+    const env = envWith({ MIRROR_QUEUE: b.queue, EVIDENCE: b.evidence });
+    const ok = createQueueHandlers({
+      ...deps,
+      extraTimeSla: (e) => {
+        seen.push(e);
+        return Promise.resolve();
+      },
+    });
+    await ok.scheduled(controller, env, execution().ctx);
+    expect(seen).toEqual([env]);
+
+    let claimed = 0;
+    const failing = createQueueHandlers({
+      ...deps,
+      messagesClaim: () => {
+        claimed += 1;
+        return Promise.resolve(0);
+      },
+      extraTimeSla: () => Promise.reject(new Error('sla down')),
+    });
+    await expect(failing.scheduled(controller, env, execution().ctx)).rejects.toThrow('sla down');
+    expect(claimed).toBe(1);
   });
 });
 

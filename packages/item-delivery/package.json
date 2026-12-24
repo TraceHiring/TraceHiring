@@ -20,6 +20,7 @@
     "eslint": "catalog:",
     "fast-check": "catalog:",
     "typescript": "catalog:",
+    "@vitest/coverage-istanbul": "catalog:",
     "vitest": "catalog:"
   }
 }
