@@ -397,6 +397,11 @@ const withoutANetwork = async (context: BrowserContext): Promise<void> => {
   expect(consentState(invitation.invitationId)).toEqual(standing('otp_verified', null));
 
   await page.unroute(isOne);
+  // Proof only: the question arrives four seconds late.
+  await page.route('**/v1/session/items/**', async (route) => {
+    await new Promise((done) => setTimeout(done, 4_000));
+    await route.continue().catch(() => undefined);
+  });
   await ui.startTest(spoken.items);
   await setNetwork(page, false);
   const from = ui.net.seen.length;
