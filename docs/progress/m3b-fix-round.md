@@ -29,14 +29,14 @@ failed first, and each part of it was undone once to see a test fail.
 | M3B-REV-23 | Fixed, on the status page too | `ad7e78c2` |
 | LAST-3 | Fixed | `11aa04c4` |
 | CONF-1 | Fixed, not by api's word alone: on hold api can know of a withdrawal before the list has reached it. Spec FIX-6 | `66a78d96` |
-| M3B-REV-25 | Edge: the 6 hours from above, the key at the end of the window, a session stored by M3a's own code. **Open**: the allow-list test in the browser, after the reviewer's list | `fe3a47a1` |
-| M3B-REV-26 | Done; the run is replaced by the one of the final commit | this commit |
+| M3B-REV-25 | Edge: the 6 hours from above, the key at the end of the window, a session stored by M3a's own code. Browser: the allow-list names every read and what an address may say; pieces after a take-over are counted 7 s later | `fe3a47a1`, and the commit that adds this line |
+| M3B-REV-26 | Done; the run is replaced by the one of the final commit | `64c29ccc` |
 | LAST-1, LAST-4, W3-LOW-1 | Accepted by supervisor 2, summary section 5 | |
 | FIX-5 (Medium, new) | Found with the red run 51501996298: a photo that was not saved was said above the visible part of the page. Fixed on the photo, notice and rules steps, and every error comes into view; seen in units, in a browser (`candidate-ui.spec.ts`) with CI run 51507089319 | `517c6634` |
 | The red run itself | `wrangler dev`, the local stack only, lost the browser's preflight on an idle connection that was just closing (known: cloudflare/workers-sdk 14641) and does not send it again. Patched here (`patches/`, `scripts/test/wrangler-dev-proxy.test.mjs`); no test waits longer or tries again | `feb9092e` |
 | M3B-REV-27, the second unstable test, runs 51489893076 and 51505005136 | The withdrawal test cut the line after the number of the question and before the question (proved by the reviewer in both directions, 51509191444 and 51509195873); every start waits for the question now. The cause named in `9314cc5b` was wrong: its limit on closing does no harm | `86392ae0` |
-| M3B-REV-28 (Medium) | Fixed, for the pictures of a question too; spec FIX-7. **Other places that load once:** the start of a section asks again by itself until it has an answer; the parts of a test are loaded again by themselves, help and the withdrawal dialog by their button; the status page, the notice and the times to choose from have "Try again", and no clock runs there | this commit |
-| M3B-REV-29 | Accepted by supervisor 2 with conditions, all met: spec FIX-8, a case in `spoken.test.tsx`, summary section 5 | this commit |
+| M3B-REV-28 (Medium) | Fixed, for the pictures of a question too; spec FIX-7. **Other places that load once:** the start of a section asks again by itself until it has an answer; the parts of a test are loaded again by themselves, help and the withdrawal dialog by their button; the status page, the notice and the times to choose from have "Try again", and no clock runs there | `64c29ccc` |
+| M3B-REV-29 | Accepted by supervisor 2 with conditions, all met: spec FIX-8, a case in `spoken.test.tsx`, summary section 5 | `64c29ccc` |
 | M2-48 | Done: the backfill, a policy without a grant, an insert column nobody names. `private.mirror_session` stays: no role may execute it, but 57 places of the D1 tests make their rows with it; owner M7 | `d9d5c862` |
 | A-AUD-22, A-D1-14 with M1-38 | With the second writer, not there yet | |
 

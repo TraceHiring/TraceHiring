@@ -203,15 +203,16 @@ const whileAnAnswerIsStillSent = async (context: BrowserContext): Promise<void> 
   codeAt = Date.now();
   // It is that moment: the database still has the test as running.
   expect(sessionRow(sessionId)?.state).toBe('in_progress');
-  const facts: [string, string][] = [
+  /** That all answers were received is said only when nothing of them is on this device any more (M3B-REV-23). */
+  const facts = (stands: string): [string, string][] => [
     ['Test', spoken.test.name],
-    ['Where it stands', 'Your test is submitted. Your answers have been received.'],
+    ['Where it stands', stands],
     ['Submitted', `Saved at ${saved.clock} on ${saved.date}`],
     ['Reference', reference],
     ['Language of your consent', 'English'],
     ['What is stored', SCREEN_COPY.storedLater],
   ];
-  expect(await factsOn(page)).toEqual(facts);
+  expect(await factsOn(page)).toEqual(facts('Your test is submitted.'));
   expect(await visibleText(page)).not.toMatch(OUTCOME_WORDS);
 
   // The answer arrives while the candidate is on this page, and the next visit lists it.
@@ -221,7 +222,8 @@ const whileAnAnswerIsStillSent = async (context: BrowserContext): Promise<void> 
   await expect(page.getByTestId('receipt-ref')).toHaveText(reference);
   await expect(page.getByText(VOICE_COPY.uploadDone, { exact: true })).toBeVisible();
   await openStatus(spoken, ui, invitation, codeAt);
-  expect((await factsOn(page)).slice(0, -1)).toEqual(facts.slice(0, -1));
+  const all = facts('Your test is submitted. Your answers have been received.');
+  expect((await factsOn(page)).slice(0, -1)).toEqual(all.slice(0, -1));
   await expectInventory(page, { orgId: spoken.ctx.orgId, sessionId }, rows);
 };
 

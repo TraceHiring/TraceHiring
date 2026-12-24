@@ -170,7 +170,8 @@ test('a withdrawal and another device turn the microphone off in the middle of a
           timeout: 30_000,
         });
         await expectAllTracksOff(page);
-        // The edge takes nothing more from the first device.
+        // Longer than a piece takes to be made and sent: the edge takes nothing more from the first device (M3B-REV-25).
+        await sleep(7_000);
         const late = takenPieces(watch, 1).filter((p) => p.sentAt > takenAt);
         expect(late).toHaveLength(0);
         // The second one shows the question without a microphone.

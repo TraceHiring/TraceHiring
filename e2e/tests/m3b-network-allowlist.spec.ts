@@ -58,6 +58,15 @@ const JSON_PATHS = [
   '/v1/session/submit',
 ];
 
+/** Every read of the edge there is on this way, whole: an address can carry something out as well as a body (M3B-REV-25). */
+const READS = [/^\/v1\/lobby\/notice$/, /^\/v1\/session\/items\/\d{1,3}$/];
+/** What may stand behind the question mark, and what it may say. */
+const QUERY: Record<string, RegExp> = {
+  language: /^(en|hi)$/,
+  afterSeq: /^\d{1,15}$/,
+  retake: /^1$/,
+};
+
 /**
  * Whether a JSON value could hold a file at any depth: text longer than any id, hash, key or nonce without a space in it (base64, a
  * `data:` address), or more numbers side by side than any event has fields.
@@ -80,9 +89,10 @@ const kindOf = (r: Seen): string => {
       : `to the app: ${what}`;
   }
   if (r.origin !== edge) return `elsewhere: ${what}`;
-  const names = [...new URL(r.url).searchParams.keys()];
-  if (names.some((n) => !['language', 'afterSeq', 'retake'].includes(n))) return `query: ${what}`;
-  if (r.method === 'GET' || r.method === 'OPTIONS') return r.body === null ? 'a read' : what;
+  const query = [...new URL(r.url).searchParams];
+  if (query.some(([name, value]) => QUERY[name]?.test(value) !== true)) return `query: ${what}`;
+  if (r.method === 'GET')
+    return r.body === null && READS.some((read) => read.test(r.path)) ? 'a read' : what;
   if (r.body === null) return `a body nobody could look at: ${what}`;
   if (r.method === 'PUT' && r.path === '/v1/lobby/photo') return 'the photo';
   if (r.method === 'PUT' && PIECE.test(r.path)) return 'a piece';
