@@ -13,11 +13,16 @@ on:
       - 'milestone/**'
   workflow_dispatch:
     inputs:
-      # d1 §7.1: e2e-staging runs on a staging dispatch unless this is turned off (e2e-local always runs).
+      # d1 §7.1: turned off, e2e-staging never runs. e2e-local always runs (a skipped required check counts as passed).
       run_e2e:
-        description: Run the e2e jobs. Do not run on staging before the report check covers this job (M8 register R-41).
+        description: Allow the e2e jobs (e2e-local runs always, e2e-staging needs run_e2e_staging too)
         type: boolean
         default: true
+      # R-41: e2e-staging uploads its results without the report check, so it runs only when this is turned on as well.
+      run_e2e_staging:
+        description: Run e2e-staging. Do not run on staging before the report check covers this job (M8 register R-41).
+        type: boolean
+        default: false
       # M2 R5-28: the bulk-invite E2E job runs only when this is turned on.
       run_m2_bulk:
         description: Run the M2 bulk-invite E2E job (AT-M2-01)
@@ -135,7 +140,7 @@ jobs:
   # Required check. DC-D9 and the Linux half of DC-D6 (d1 §7.1, §8): the local stack (Supabase, the
   # three Workers under wrangler dev, both apps under vite preview) and Playwright Chromium, inside 25
   # minutes. GitHub counts a skipped required check as passed (M3A-REV-17), so it runs on every pull
-  # request, every push of a milestone branch and every dispatch (run_e2e steers e2e-staging only). No secret
+  # request, every push of a milestone branch and every dispatch (no input steers it). No secret
   # and no environment: every value is local and synthetic. The Chromium download is approved by
   # the founder (2026-10-16) and cached by the lockfile hash.
   e2e-local:
@@ -427,7 +432,7 @@ jobs:
 
   # Not a required check. d1 §7.1, AT-D1 (stream R5): the slice spec (e2e/tests/d1-slice.spec.ts,
   # project staging) against the staging stack deploy-staging has just deployed and smoked. Only on a
-  # manual dispatch from a d1/** or milestone/** branch of this repository with run_e2e (never a push
+  # manual dispatch from a d1/** or milestone/** branch of this repository with run_e2e and run_e2e_staging (never a push
   # or a pull request). The preflight gets the public contract only and checks that every Worker and
   # app serves this commit; the Playwright step is the only one holding the six E2E credentials (the
   # H9 recruiter and the D1 reviewer smoke users). The artifact is e2e/test-results (the manifest,
@@ -436,7 +441,7 @@ jobs:
   # scripts/check-workflows.mjs pins the whole job (E2E_STAGING_*).
   e2e-staging:
     needs: deploy-staging
-    if: github.event_name == 'workflow_dispatch' && inputs.run_e2e && (startsWith(github.ref, 'refs/heads/d1/') || startsWith(github.ref, 'refs/heads/milestone/')) && github.repository == 'TraceHiring/TraceHiring'
+    if: github.event_name == 'workflow_dispatch' && inputs.run_e2e && inputs.run_e2e_staging && (startsWith(github.ref, 'refs/heads/d1/') || startsWith(github.ref, 'refs/heads/milestone/')) && github.repository == 'TraceHiring/TraceHiring'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     environment: staging

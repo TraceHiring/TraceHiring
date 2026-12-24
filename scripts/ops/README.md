@@ -18,16 +18,16 @@ refusal (nothing was changed).
 
 Both Worker-secret steps below run **after** the first deploy, because `wrangler secret put` on a Worker that
 does not exist yet silently creates an empty draft Worker (see "Why after the first deploy" below). The CI
-dispatch input `run_e2e` (boolean, default `true`, `.github/workflows/ci.yml`) turns the e2e jobs on; the first
-dispatch runs without them, because nothing on staging is ready for them yet.
+dispatch input `run_e2e_staging` (boolean, default `false`, `.github/workflows/ci.yml`) turns `e2e-staging` on; the
+first dispatch runs without it, because nothing on staging is ready for it yet.
 
 1. Make the candidate-token key pair and set its two **variables** (`CANDIDATE_TOKEN_KID`,
    `CANDIDATE_TOKEN_PUBLIC_JWK`): see the key pair section below. The deploy checks these variables, so they come
    first. Keep the private file for step 3.
-2. First dispatch, without e2e (from the repository checkout, on the `d1/**` branch being deployed):
+2. First dispatch, without `e2e-staging` (from the repository checkout, on the `d1/**` branch being deployed):
 
    ```
-   gh workflow run ci.yml --ref <branch> -f run_e2e=false
+   gh workflow run ci.yml --ref <branch>
    ```
 
    Wait until `deploy-staging` is green through its "Smoke test" step. It applies the migrations and creates
@@ -41,13 +41,13 @@ dispatch runs without them, because nothing on staging is ready for them yet.
    lead does that before the next dispatch.
 5. The staging smoke users (recruiter and reviewer, `enrol-smoke-user.mjs`) and their GitHub secrets: see
    "Staging smoke users" below.
-6. Dispatch again with e2e (`run_e2e` defaults to `true`). Do not run on staging before the report check covers this
-   job (M8 register R-41); until then add `-f run_e2e=false`. This needs step 5 first: `e2e-staging` runs only
+6. Dispatch again with `e2e-staging`. Do not run on staging before the report check covers this job (M8 register
+   R-41). This needs step 5 first: `e2e-staging` runs only
    after `deploy-staging` is fully green (`needs: deploy-staging`), and its "org sign-in" smoke needs the H9
    smoke users:
 
    ```
-   gh workflow run ci.yml --ref <branch>
+   gh workflow run ci.yml --ref <branch> -f run_e2e_staging=true
    ```
 
    Its "Check Worker secrets" step confirms that both Workers hold only allowed secret names.

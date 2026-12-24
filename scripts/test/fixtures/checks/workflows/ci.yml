@@ -11,9 +11,13 @@ on:
   workflow_dispatch:
     inputs:
       run_e2e:
-        description: Run the e2e jobs. Do not run on staging before the report check covers this job (M8 register R-41).
+        description: Allow the e2e jobs
         type: boolean
         default: true
+      run_e2e_staging:
+        description: Run e2e-staging. Do not run on staging before the report check covers this job (M8 register R-41).
+        type: boolean
+        default: false
       run_m2_bulk:
         description: Run the M2 bulk-invite E2E job (AT-M2-01)
         type: boolean
@@ -268,7 +272,7 @@ jobs:
 
   e2e-staging:
     needs: deploy-staging
-    if: github.event_name == 'workflow_dispatch' && inputs.run_e2e && (startsWith(github.ref, 'refs/heads/d1/') || startsWith(github.ref, 'refs/heads/milestone/')) && github.repository == 'TraceHiring/TraceHiring'
+    if: github.event_name == 'workflow_dispatch' && inputs.run_e2e && inputs.run_e2e_staging && (startsWith(github.ref, 'refs/heads/d1/') || startsWith(github.ref, 'refs/heads/milestone/')) && github.repository == 'TraceHiring/TraceHiring'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     environment: staging
