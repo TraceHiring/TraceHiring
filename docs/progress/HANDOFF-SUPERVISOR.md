@@ -23,10 +23,11 @@ runs, merges into `main` only with the founder's yes in its own chat, and brings
   Outage run 51505005136 on `fba3f648`: both gates passed (20 and 30 minutes). The red `m3b-withdrawal` test in it was a race in the test, proved and fixed (`86392ae0`). New: REV-28 (Medium,
   a question lost in a short outage is not asked for again), with BUILD 6; REV-29 (Low) accepted with conditions, owner M8.
 - **M4 BUILD 1b** (`local_91b94795-45e4-4ffb-930a-61444c829764`) leads M4 since 24 December, about 11:45 IST; BUILD 1 is full and rests. The bridge is built, reviewed three times, fixed and
-  confirmed (PASS for spec, security, database) at `c735ab29`; Linux CI on it (51524197062) was still running. When that is green in all five jobs: "GO M5 BUILD 1". BUILD 1b works on Wave 0,
+  confirmed (PASS for spec, security, database) at `c735ab29`; Linux CI 51524197062 on it is green in all five jobs, read by me. BUILD 1b works on Wave 0,
   steps 1 and 2; its step 3 (M4-a to M4-c) and the full verify wait for the final M3b commit and for the slot. My answers to its questions: shared notes, `m4-bridge-review.md`.
   M3b's migrations: 20261224140000 to 195959. I name the commits that M4 merges forward.
-- **M5 BUILD 1** is open and waits for "GO M5 BUILD 1" (reviewed M3b commit and M4's bridge commit). PREP, M6 SPEC and M8 SPEC rest.
+- **M5 BUILD 1** (`local_a6f63dfd-2e81-4ea8-9fea-f7d320b0ad8e`) started from `c735ab29` on 24 December, 12:05 IST, with `m5-start-notes.md` of the shared notes and the scratch server
+  `m3b_jobs`. Light work only until M3b's full verify is through (1.1 GB of memory free at noon). It owes early: the AWS steps for the founder in plain words. PREP, M6 SPEC, M8 SPEC rest.
 - New chats can only be started right after a message of the founder. A command that opens a permission prompt stops a chat until somebody clicks: at night use none.
 
 ## Next steps, in order
@@ -36,7 +37,7 @@ runs, merges into `main` only with the founder's yes in its own chat, and brings
 4. Merge M3b into `main` by pull request with a merge commit: **the founder said yes for exactly this case.** Before it: `e2e-local` read on the exact commit, REV-17 done,
    a grievance contact for every org on staging. Then tag `m3b-reviewed`, watch the staging deploy, check it, switch on "Require branches to be up to date" (ruleset 25633431).
 5. Phone test with the founder: `docs/progress/m3b-phone-test.md`. Ask whether an iPhone can be borrowed.
-6. M4's bridge merged and green: "GO M5 BUILD 1" with the reviewed commit and the bridge commit.
+6. Done on 24 December: the bridge is reviewed and green (`c735ab29`), M5 started.
 7. After the FIX round two small hardening pieces: a limit on member invites (M2-45); no password for a privileged user before a second factor (A-M0b-11).
 
 ## Rulings of this chat that are easy to lose
