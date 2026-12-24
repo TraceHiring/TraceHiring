@@ -3,6 +3,14 @@
 **Why it stops:** context past 80 % (rule of the brief). The tree is clean, everything is pushed.
 **State:** the bridge is built, reviewed and green on Linux (`c735ab29`, run 51524197062, all five jobs). Wave 0, steps 1 and 2 are written, reviewed once and fixed; **their confirming look is open, and the notice text may not be hashed before it.** Nobody else writes on `m4/integration`.
 
+## State of BUILD 1c (2026-12-24, 13:05 IST; wins over the text below)
+- Lead: BUILD 1c. CI green on `41bd185f` (run 51532152137, five jobs). R1 to R4 and the noon answers on the notice are built: `0555253d`, `3009159d`, `e8e748b6`. Type checks and wide test runs were not run here (memory below 1.5 GB): read CI on the tip.
+- **Confirming look: SPEC says BLOCK, narrow. The notice may not be hashed.** Full findings with exact texts: `m4-wave0-confirming-spec.md` in the shared notes of supervisor 2 (`local_6dcf62fe-...`). None is fixed yet. The SECURITY word is still open.
+- To fix in the notice: W0C-SPEC-1 (what is kept longer), 2 (same report; **words need the supervisor**), 3 (Trace support reads a report), 5 (similar texts), 6 (camera in the warm-up), 7 (assistive tools), 8 (contact details; M7 confirms first).
+- To fix elsewhere: 4 (**supervisor and M5:** the percentile filter reads `accommodation_applied`, which M4-b takes from staff), 10 (S5's brief: app texts), 11 (card and row schemas for the kinds of `b2`), 12, 13, 14, and 9 (row for M7).
+- DC-M4-1, first half, is in `preflight.md` section 3. P10 waits for the supervisor's word on the model card.
+- Then: merge M5's `a0d57f68`; the final M3b commit, named by the supervisor; only after it the migrations.
+
 ## Where it stands
 - Branch `m4/integration`, cut from the reviewed M3b commit `fba3f648`, with `m4/prep` merged. Draft pull request 23 (never merged) runs Linux CI on every push.
 - Supervisor: "Trace supervisor 2: M3b to closed beta", `local_6dcf62fe-36fd-41e3-a528-74ecba47b571`. Report (a), the recheck, was sent. Report (c) Wave 0 is open.
