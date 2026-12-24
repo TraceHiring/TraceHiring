@@ -15,7 +15,7 @@ on:
     inputs:
       # d1 §7.1: e2e-staging runs on a staging dispatch unless this is turned off (e2e-local always runs).
       run_e2e:
-        description: Run the e2e jobs
+        description: Run the e2e jobs. Do not run on staging before the report check covers this job (M8 register R-41).
         type: boolean
         default: true
       # M2 R5-28: the bulk-invite E2E job runs only when this is turned on.
@@ -299,7 +299,9 @@ jobs:
           # M3a A-20: may be unset (no re-login amnesty).
           RELOGIN_AMNESTY_UNTIL: ${{ vars.RELOGIN_AMNESTY_UNTIL }}
         run: node scripts/check-deploy-vars.mjs --vars
-      # §7.2 step 3. --yes answers the CLI's "push these migrations?" prompt.
+      # §7.2 step 3. --yes answers the CLI's "push these migrations?" prompt. Each file sets its own lock_timeout
+      # (check-migrations; the session pooler drops one given here). After a lock timeout a re-run goes on with the
+      # file that failed (scripts/ops/README.md, REV-17).
       - name: Apply migrations to staging
         env:
           SUPABASE_STAGING_DB_URL: ${{ secrets.SUPABASE_STAGING_DB_URL }}

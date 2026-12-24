@@ -11,6 +11,7 @@
 // 5. frozen set: migrations at the base tip and at every m*-reviewed or staging-applied-* tag that is an
 //    ancestor of HEAD are byte-identical in the working tree (a staging-applied-<run id> tag marks a commit
 //    whose migrations a staging dispatch applied: spec d1 R-17, D1-DB-3)
+// 6. from LOCK_TIMEOUT_FROM on, the first statement of a migration is `set local lock_timeout = '5s';` (REV-17)
 // A base that does not resolve, or a missing merge-base, fails (exit 1); the script never passes vacuously.
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
@@ -22,6 +23,14 @@ export const NAME_RE = /^(\d{14})_(?:m\d{1,2}[ab]?|d1)_[a-z0-9_]+\.sql$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Tags whose migrations are frozen (check 5): reviewed milestones and commits a staging dispatch applied. */
 export const FROZEN_TAG_PATTERNS = Object.freeze(['m*-reviewed', 'staging-applied-*']);
+
+/** The version of the first M3b migration: check 6 holds for it and every later one. The older ones are frozen. */
+export const LOCK_TIMEOUT_FROM = '20261222100000';
+/** 5 s, below the 10 s of the Workers' logins (scripts/ops/staging-worker-secrets.mjs LOGIN_TIMEOUTS). */
+const LOCK_TIMEOUT_LINE = "set local lock_timeout = '5s';";
+/** What would end the setting before the file ends. */
+const LOCK_TIMEOUT_LOST =
+  /\block_timeout\b|\b(?:reset|discard)\s+all\b|\b(?:commit|rollback)\s*(?:;|and\b)/i;
 
 const violation = (p, message) => ({ path: p, message });
 const rel = (name) => `${MIGRATIONS_DIR}/${name}`;
@@ -41,6 +50,31 @@ export function parseVersion(v) {
     dt.getUTCMinutes() === mi &&
     dt.getUTCSeconds() === s;
   return same ? t : null;
+}
+
+/** SQL without its comments (block comments nest in Postgres). A comment sign inside a string counts as a comment too. */
+function withoutComments(sql) {
+  let out = sql;
+  for (let before = null; before !== out;) {
+    before = out;
+    out = out.replace(/\/\*(?:(?!\/\*|\*\/)[\s\S])*\*\//g, ' ');
+  }
+  return out.replace(/--.*$/gm, '');
+}
+
+/**
+ * Check 6 for the text of one migration: null, or what is wrong. The setting is `local`, so it ends with the transaction
+ * the Supabase CLI runs each file in, and stands in the file, because the session pooler drops it when it comes from
+ * outside (scripts/ops/README.md, "A migration that meets a lock").
+ */
+export function lockTimeoutProblem(sql) {
+  const text = withoutComments(sql).trim();
+  const want = `the first statement must be exactly \`${LOCK_TIMEOUT_LINE}\` (REV-17)`;
+  if (!text.startsWith(LOCK_TIMEOUT_LINE)) return want;
+  if (LOCK_TIMEOUT_LOST.test(text.slice(LOCK_TIMEOUT_LINE.length))) {
+    return `${want}, and nothing after it may change lock_timeout or end the transaction`;
+  }
+  return null;
 }
 
 /** Checks 1–3 over directory entries `{ name, isDirectory }`. */
@@ -170,6 +204,14 @@ export function checkMigrations({ root, base, now = new Date() }) {
 
   // Checks 1–3.
   violations.push(...validateEntries(entries, now));
+
+  // Check 6: a migration gives up on a lock.
+  for (const { name, isDirectory } of entries) {
+    const v = isDirectory ? null : versionOf(name);
+    if (v === null || v < LOCK_TIMEOUT_FROM) continue;
+    const problem = lockTimeoutProblem(readFileSync(path.join(dir, name), 'utf8'));
+    if (problem !== null) violations.push(violation(rel(name), problem));
+  }
 
   // Check 4: changes since the merge-base, in the working tree.
   const diff = mustGit(root, [

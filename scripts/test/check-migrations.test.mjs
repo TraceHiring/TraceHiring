@@ -3,7 +3,9 @@ import { rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  LOCK_TIMEOUT_FROM,
   checkMigrations,
+  lockTimeoutProblem,
   parseVersion,
   resolveBase,
   validateEntries,
@@ -260,5 +262,64 @@ describe('frozen set (check 5)', () => {
     rmSync(path.join(repo, 'supabase', 'migrations', M1));
     writeFiles(repo, { [mig(M2)]: sql(2) });
     expect(run(repo).ok).toBe(false);
+  });
+});
+
+// REV-17: a migration that waits for a lock holds up every request that comes after it. The session pooler drops the
+// setting when it is given from outside, so each file says it itself.
+describe('the lock timeout of a migration (check 6)', () => {
+  const LINE = "set local lock_timeout = '5s';";
+  const REST = '\nalter table public.t add column x int;\n';
+
+  it.each([
+    ['at the top', `${LINE}${REST}`],
+    ['after a header comment', `-- what it does\n-- and why\n\n${LINE}${REST}`],
+    ['after a block comment', `/* one /* nested */ two */\n${LINE}${REST}`],
+    ['with Windows line ends', `-- x\r\n${LINE}\r\nselect 1;\r\n`],
+    ['named again in a comment', `${LINE}\n-- the lock_timeout above\nselect 1;`],
+  ])('accepts it %s', (_label, text) => {
+    expect(lockTimeoutProblem(text)).toBeNull();
+  });
+
+  it.each([
+    ['no line', `-- x${REST}`],
+    ['an empty file', ''],
+    ['only in a comment', `-- ${LINE}${REST}`],
+    ['only in a block comment', `/* ${LINE} */${REST}`],
+    ['set without local: it would outlive the file', `set lock_timeout = '5s';${REST}`],
+    ['set session', `set session lock_timeout = '5s';${REST}`],
+    ['0, which means for ever', `set local lock_timeout = '0s';${REST}`],
+    ['0 without a unit', `set local lock_timeout = 0;${REST}`],
+    ['1 second', `set local lock_timeout = '1s';${REST}`],
+    ['10 seconds, as the Workers have', `set local lock_timeout = '10s';${REST}`],
+    ['50 seconds', `set local lock_timeout = '50s';${REST}`],
+    ['minutes', `set local lock_timeout = '5min';${REST}`],
+    ['no unit: milliseconds', `set local lock_timeout = '5000';${REST}`],
+    ['another setting', `set local statement_timeout = '5s';${REST}`],
+    ['not the first statement', `select 1;\n${LINE}${REST}`],
+    ['behind begin', `begin;\n${LINE}${REST}`],
+    ['taken back later', `${LINE}${REST}set local lock_timeout = 0;`],
+    ['taken back by reset all', `${LINE}\nreset all;${REST}`],
+    ['lost by a commit', `${LINE}\ncommit;${REST}`],
+  ])('refuses %s', (_label, text) => {
+    expect(lockTimeoutProblem(text)).toMatch(/set local lock_timeout = '5s';/);
+  });
+
+  it('asks it of the first M3b file and every later one, never of an earlier one', () => {
+    expect(LOCK_TIMEOUT_FROM).toBe('20261222100000');
+    const repo = repoWithBaseline();
+    writeFiles(repo, {
+      [mig('20261222090000_m3a_before.sql')]: sql(2),
+      [mig('20261222100000_m3b_first.sql')]: sql(3),
+      [mig('20261224150000_m4_later.sql')]: sql(4),
+      [mig('20261224160000_m4_good.sql')]: `-- x\n${LINE}\nselect 1;\n`,
+    });
+    const now = new Date(Date.UTC(2026, 11, 25));
+    const { ok, violations } = checkMigrations({ root: repo, base: 'main', now });
+    expect(ok).toBe(false);
+    expect(violations.map((v) => v.path)).toEqual([
+      mig('20261222100000_m3b_first.sql'),
+      mig('20261224150000_m4_later.sql'),
+    ]);
   });
 });

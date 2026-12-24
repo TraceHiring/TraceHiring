@@ -2,6 +2,7 @@
 -- cand_lobby: while an extra-time request exists, extra_time_auto_max_pct is the maximum fixed with that request. It is what the
 -- database grants when nobody answers and for "Start now"; the employer's policy may have changed since. Without a request
 -- it is the current policy, as before. From 20261222120000; one expression changed, the grants stay.
+set local lock_timeout = '5s';
 create or replace function private.cand_lobby()
 returns table (
   status public.invitation_status,

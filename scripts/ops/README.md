@@ -41,7 +41,8 @@ dispatch runs without them, because nothing on staging is ready for them yet.
    lead does that before the next dispatch.
 5. The staging smoke users (recruiter and reviewer, `enrol-smoke-user.mjs`) and their GitHub secrets: see
    "Staging smoke users" below.
-6. Dispatch again with e2e (`run_e2e` defaults to `true`). This needs step 5 first: `e2e-staging` runs only
+6. Dispatch again with e2e (`run_e2e` defaults to `true`). Do not run on staging before the report check covers this
+   job (M8 register R-41); until then add `-f run_e2e=false`. This needs step 5 first: `e2e-staging` runs only
    after `deploy-staging` is fully green (`needs: deploy-staging`), and its "org sign-in" smoke needs the H9
    smoke users:
 
@@ -59,6 +60,26 @@ forward only from then on):
 git tag staging-applied-<run id> <dispatched commit>
 git push trace staging-applied-<run id>
 ```
+
+### A migration that meets a lock (REV-17)
+
+From `20261222100000` (the first M3b file) on, the first statement of every migration is
+`set local lock_timeout = '5s';`; `check-migrations` refuses a file without it. A migration that waits for a table holds
+up every request that comes after it, so it gives up instead.
+
+When the migration step stops with a lock timeout (`55P03`), start the job again; nothing is half applied. The file that
+failed was rolled back as a whole, the files before it stay applied and recorded, no Worker was deployed, and the new run
+goes on with that file. If it stops again, look for a long transaction on staging.
+
+- **Why in the file:** the staging URL is the session pooler, and Supavisor drops every setting that a client gives when
+  it connects, except `search_path` ([supavisor#1272](https://github.com/supabase/supavisor/issues/1272)). `PGOPTIONS` or
+  `options=` in the URL would do nothing there. The CLI also resets the session after each file.
+- **Why 5 s:** the Workers' own `lock_timeout` is 10 s. A request that queues behind a waiting migration gets through
+  when that gives up after 5 s. The limit is for each lock: a file that locks several tables can hold the first one
+  while it waits for the next.
+- **Why the 14 M3b files could still get the line:** staging was last deployed from `main` at `b87dc941` (run
+  51260358317), where the newest migration is `20261222090000`. None of the 14 is on `main`, and no manual start deploys
+  from `m3b/**`. Older files are frozen and stay as they are.
 
 ## Staging smoke users (`enrol-smoke-user.mjs`)
 

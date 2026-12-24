@@ -1,6 +1,7 @@
 -- M3b, the fix round after its review. The rest of M3B-REV-15, found by the database review of the fixes: a drive is closed after its last
 -- start, and its links live on for a week. Whoever asked for extra time there can use no answer, so nobody is reminded of it either.
 -- From 20261224110000 but for the status of the drive.
+set local lock_timeout = '5s';
 create or replace function private.extra_time_reminders(p_limit int)
 returns table (request_id uuid, org_id uuid, user_id uuid, claim_id uuid, email text, org_name text, workspace_name text,
   decision_due_at timestamptz)

@@ -3,6 +3,7 @@
 -- then, and was finished all the same. Now every final state is refused, under the same lock as the other guards. The job's
 -- transaction goes back, its flags with it, and its next try sees the withdrawal and ends.
 -- From 20261014151833 but for that check.
+set local lock_timeout = '5s';
 create or replace function private.integrity_cards_guard()
 returns trigger
 language plpgsql

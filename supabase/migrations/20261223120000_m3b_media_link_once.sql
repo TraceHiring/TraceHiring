@@ -1,6 +1,7 @@
 -- M3b, D1-DB-2: the id of a media link is used once, for good. Until now the database looked back 330 seconds for an id that was
 -- issued or viewed before, so that rule rested on the edge alone after that time (rule 8). The two checks "never before" now ask
 -- the whole audit log, over an index of its media rows; "issued in the last 330 seconds" stays the life of a link.
+set local lock_timeout = '5s';
 create index audit_log_media_link_idx on public.audit_log ((details ->> 'link_id'))
   where action in ('media.link_issued', 'media.view');
 

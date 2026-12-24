@@ -27,6 +27,7 @@ import {
   E2E_STAGING_RUN_CMD,
   E2E_STAGING_RUN_MINUTES,
   E2E_STAGING_SECRET_USERS,
+  E2E_STAGING_WARNING,
   STAGING_SECRET_USERS,
   PAGES_STEP_LINES,
   BUILD_ONLY_ENV,
@@ -168,7 +169,7 @@ describe('parseYaml (the subset GitHub workflows use)', () => {
       'e2e/test-results\n!e2e/test-results/**/*.zip\n',
     );
     expect(d.on.workflow_dispatch.inputs.run_e2e).toEqual({
-      description: 'Run the e2e jobs',
+      description: `Run the e2e jobs. ${E2E_STAGING_WARNING}`,
       type: 'boolean',
       default: true,
     });
@@ -2475,6 +2476,11 @@ describe('e2e-local job (d1 §7.1, DC-D9)', () => {
       (d) => (d.on.workflow_dispatch.inputs.ref = { type: 'string', default: 'main' }),
     ],
     ['run_e2e as a string', (d) => (d.on.workflow_dispatch.inputs.run_e2e.type = 'string')],
+    ['no description of run_e2e', (d) => delete d.on.workflow_dispatch.inputs.run_e2e.description],
+    [
+      'run_e2e without its warning (R-41)',
+      (d) => (d.on.workflow_dispatch.inputs.run_e2e.description = 'Run the e2e jobs'),
+    ],
     ['run_e2e off by default', (d) => (d.on.workflow_dispatch.inputs.run_e2e.default = false)],
     [
       'run_m2_bulk on by default',
@@ -2491,6 +2497,9 @@ describe('e2e-local job (d1 §7.1, DC-D9)', () => {
     ],
     ['no run_m3a_chaos', (d) => delete d.on.workflow_dispatch.inputs.run_m3a_chaos],
   ])('requires the three dispatch inputs: rejects %s', (_label, edit) => {
+    expect(E2E_STAGING_WARNING).toBe(
+      'Do not run on staging before the report check covers this job (M8 register R-41).',
+    );
     expect(check(edit)).toMatch(
       /workflow_dispatch must declare exactly three inputs, run_e2e \(type: boolean, default: true\), run_m2_bulk \(type: boolean, default: false\) and run_m3a_chaos \(type: boolean, default: false\)/,
     );

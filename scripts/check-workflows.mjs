@@ -575,6 +575,12 @@ export const E2E_RUNNER = 'ubuntu-24.04';
  */
 export const E2E_ARTIFACT_PATHS = Object.freeze([CHECKED_DIR]);
 export const E2E_ARTIFACT_MAX_DAYS = 7;
+/**
+ * The end of run_e2e's description, which GitHub shows to whoever starts the workflow: e2e-staging uploads its results
+ * without the check that E2E_ARTIFACT_PATHS stands for.
+ */
+export const E2E_STAGING_WARNING =
+  'Do not run on staging before the report check covers this job (M8 register R-41).';
 const E2E_RUN = /^\s*node scripts\/e2e-local\.mjs --ci\s*$/;
 
 /**
@@ -1968,6 +1974,7 @@ function checkRunE2eInput(doc, file, out) {
     runE2e === undefined ||
     runE2e.type !== 'boolean' ||
     runE2e.default !== true ||
+    !String(runE2e.description).endsWith(E2E_STAGING_WARNING) ||
     runBulk === undefined ||
     runBulk.type !== 'boolean' ||
     runBulk.default !== false ||
@@ -1979,7 +1986,8 @@ function checkRunE2eInput(doc, file, out) {
       v(
         file,
         'on.workflow_dispatch',
-        'workflow_dispatch must declare exactly three inputs, run_e2e (type: boolean, default: true), run_m2_bulk (type: boolean, default: false) and run_m3a_chaos (type: boolean, default: false)',
+        'workflow_dispatch must declare exactly three inputs, run_e2e (type: boolean, default: true), run_m2_bulk (type: boolean, default: false) and run_m3a_chaos (type: boolean, default: false); the description of run_e2e must end with: ' +
+          E2E_STAGING_WARNING,
       ),
     );
   }

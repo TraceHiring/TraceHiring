@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       run_e2e:
-        description: Run the e2e jobs
+        description: Run the e2e jobs. Do not run on staging before the report check covers this job (M8 register R-41).
         type: boolean
         default: true
       run_m2_bulk:
