@@ -66,9 +66,9 @@ Stay on question 1. In each of these steps, look at one thing only: **does the t
 39. **?** Is there a red or green dot of the microphone or camera at the top of the phone's screen? (There should be none.)
 40. Send your notes in the chat. The terminal ends by itself about 10 minutes after the submit; what it measured is in `e2e/test-results/m3b-phone.json`.
 
-## The question you can answer after this test
+## A closed test page
 
-After how long does a closed test page ask for the link and a new code: **1 minute** (as now) or **2 minutes**? With 1 minute, somebody who loads the page again during a short network problem may lose one of three "comebacks". With 2 minutes, the next person on a shared phone has one minute more to open the test that was just closed. Recommendation: 2 minutes, if steps 22 to 28 went on without a code.
+You decided on 24 December 2026: it asks for the link and a new code after **2 minutes**. Nothing to answer here any more.
 
 ---
 

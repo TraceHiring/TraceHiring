@@ -2,7 +2,7 @@
 
 Kept current on `m3b/integration` by the M3b lead. The repo wins over this file. Everything named here is on the remote `trace`
 (github.com/TraceHiring/TraceHiring). Coordination: the chat "Trace M8 closed beta supervisor" (session `local_907943da-345d-4623-878b-bf6e5b6e23c5`):
-report there with commit, counts and CI run id; if it does not exist any more, the founder decides.
+it handed over to **"Trace supervisor 2: M3b to closed beta"** (session `local_6dcf62fe-36fd-41e3-a528-74ecba47b571`): report there with commit, counts and CI run id. A finding that stays open needs its word first.
 
 ## Where we are
 - Milestone **M3b: FIX round** since 2026-12-24. The review (`docs/reviews/M3b.md` on `m3b/review`) said **BLOCK**: 2 High, 9 Medium, 15 Low.
@@ -22,7 +22,8 @@ report there with commit, counts and CI run id; if it does not exist any more, t
 3. **The open Lows and REV-11, 19, 26** (`m3b-fix-round.md`). NVDA: "founder's word pending".
 4. **Merge `m3b/coverage`** (`de22dc34`, tests and note only; 20 new assertions still need a fresh reviewer and the full verify) and decide its three leftovers.
 5. **Fresh reviews** of everything after `d1c848e9` (spec, security, database), full serial `pnpm verify`, Linux CI on the exact tip, a chaos run on that commit (ask the
-   supervisor), and the REVIEW chat confirms. No merge into `main`.
+   supervisor), and the REVIEW chat (`local_4cf52eb3-1724-42fa-b66c-7c3d83e5230c`) confirms: send it the final commit with both runs. The founder allows the merge into `main` and
+   onto staging once all of that is green; **the supervisor merges**. Prepare for it: summary, close record, staging notes (a grievance contact for every org, REV-17, REV-19).
 6. **Phone test** by the founder: `docs/progress/m3b-phone-test.md`. Not tried with a phone yet.
 
 ## Which tests have been shown to fail when the rule is broken
@@ -34,7 +35,6 @@ report there with commit, counts and CI run id; if it does not exist any more, t
 ## Open, with an owner
 | What | Owner |
 | --- | --- |
-| The limit of a closed test page, 1 or 2 minutes (one constant, `SEEN_LIMIT_MS`; numbers in the Wave 3 pre-flight) | founder, after the phone test |
 | The mailbox `support@tracehiring.tech`; until it is confirmed `VITE_TRACE_SUPPORT_EMAIL` stays unset and the line hidden | founder |
 | Native review of all Hindi texts, counsel's of the notice | founder, before M8 |
 | **No real candidate on a test pinned to notice version 1** (published before M3b; synthetic text, and the rules point to the notice): publish such tests again | M8 condition |

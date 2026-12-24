@@ -13,8 +13,11 @@ import type { Language } from './i18n/define';
 export const SESSION_KEY = 'trace.candidate.session';
 /** When a page with this tab's session was last open: epoch ms. */
 export const SEEN_KEY = 'trace.candidate.seen';
-/** How long a page may have been closed. One minute until tests on real devices set the final value (DC-M3b-8). */
-export const SEEN_LIMIT_MS = 60_000;
+/**
+ * How long a page may have been closed: two minutes (founder, 2026-12-24), the time after which an outage pauses the test
+ * (`pauseAfterSeconds`). So a new code never costs a resume that the outage would not have cost.
+ */
+export const SEEN_LIMIT_MS = 2 * 60_000;
 const SEEN_EVERY_MS = 10_000;
 
 export interface StoredSession {

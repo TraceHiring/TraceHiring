@@ -29,7 +29,7 @@ Kept by the lead. From the reports of streams D1, D2 and D3 (2026-12-23). The sp
 | Ref | Ruling |
 | --- | --- |
 | W2-1 | While the lobby record holds a withdrawal that api's status answer does not show yet, the edge answers `progress: 'withdrawn'` and `withdrawal: { status: 'recorded', requestedAt }` |
-| W2-2 | "Withdrawn" and "not scored yet" are neutral states of a report row: no score, no integrity word, no reason or filter for a bulk action. A reviewer does not see the withdrawal (RLS gives it to staff); M6 decides what the review queue does with it |
+| W2-2 | "Withdrawn" and "not scored yet" are neutral states of a report row: no score, no integrity word, no reason or filter for a bulk action. A reviewer does not read the withdrawal in the requests nor, since M3B-REV-14, in the consents; the state of the session and of the invitation still tell an assigned one, until M6 closes both (M6-40); M6 decides what the review queue does with it |
 | W2-3 | `OtpVerifyRes.lobby` stays optional: api leaves it out when a started test is resumed without its second login |
 | W2-5 | (Spec re-review of the fix round) The invitation lists of the api carry `withdrawnAt` from `withdrawal_requests`, for staff only by RLS, whatever the invitation's status says. The status itself is not changed |
 | W2-4 | The report and the results show nothing about accommodations or extra time in M3b (W0-19) |

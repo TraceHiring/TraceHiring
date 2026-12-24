@@ -6,7 +6,7 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { act, StrictMode } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiResult } from './api';
 import { App } from './App';
 import { readBoot, type Boot } from './boot';
@@ -25,6 +25,8 @@ import {
   type Route,
 } from './dom.test-helpers';
 import { json, LINK_TOKEN, LOBBY_TOKEN, SESSION_ID, viewAt } from './fixtures.test-helpers';
+import { loadAll } from './parts';
+import { SESSION_DEPS } from './session-deps';
 import { saveSession, SESSION_KEY } from './session-store';
 import { statusCopy } from './status/copy';
 import { commonCopy } from './i18n/common';
@@ -237,6 +239,11 @@ const rows = async (sessionId = SESSION_ID): Promise<object[]> => {
 /** Its sealed events. */
 const records = async () => (await rows()).filter((r) => 'seq' in r);
 
+// "Start test" waits for the code of the parts, which loads in real time, and this file's clock is not real: it ran out first when the
+// load was slow. What a late part does has its own tests (parts-screens.test.tsx).
+beforeAll(async () => {
+  expect(await loadAll(Object.values(SESSION_DEPS.parts))).toBe(true);
+});
 beforeEach(() => {
   startsAt += 24 * 60 * MIN;
   vi.useFakeTimers({
@@ -377,14 +384,14 @@ describe('the app with its real buffer and recovery', { timeout: 60_000 }, () =>
     expect(calls.some((k) => k.path === '/v1/invite/resolve')).toBe(false);
   });
 
-  it('(c3) closed for longer than a minute: link and code again, and the unsent words are still on the device (M3b W1-8)', async () => {
+  it('(c3) closed for longer than two minutes: link and code again, and the unsent words are still on the device (M3b W1-8)', async () => {
     const { edge } = server;
     const c = await firstPage();
     edge.offline = true;
     await type(c, 'only on this device');
     await tick(5 * SEC);
     await die();
-    await tick(2 * MIN);
+    await tick(2 * MIN + 1 * SEC);
     edge.offline = false;
     const attaches = calls.filter((k) => k.path === '/v1/session/attach').length;
     const bare = await load();

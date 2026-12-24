@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 // The reload snapshot (specs/d1-demo-slice.md §4.7, SEC-2; M1 R5-9): v1 and v2 views are both kept, always without
 // their answers, and a stored value that fits neither is ignored.
+import { CONNECTIVITY_POLICY_V1 } from '@trace/shared/connectivity-policy';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BUFFER_KEY,
@@ -31,6 +32,12 @@ import {
 const NOW = Date.parse('2026-10-19T10:00:00.000Z');
 
 afterEach(() => clearSession());
+
+// Founder, 2026-12-24: a new code never costs a resume that the outage would not have cost.
+it('a page may be closed for as long as an outage costs no resume, and no longer (M3b W1-8)', () => {
+  expect(SEEN_LIMIT_MS).toBe(2 * 60_000);
+  expect(SEEN_LIMIT_MS).toBe(CONNECTIVITY_POLICY_V1.pauseAfterSeconds * 1_000);
+});
 
 describe('session-store', () => {
   it('keeps a v1 view without its answers (as D1)', () => {

@@ -29,7 +29,7 @@ Begun 2026-12-23 by the lead of BUILD 6 on `m3b/integration`. The REVIEW session
 | D5 recruiter | Extra-time requests, candidate information settings, voice questions in the bank, neutral "withdrawn" and "not scored" states | `8d97aeaa` |
 | D6 lobby, help, status | Age, notice in cards, rules and accommodations, help panel, status page, withdrawal dialog | `3380f09a` |
 | D7 voice, practice, device check | Recorder, sealed store, uploader, practice test, device check, test screen with scratchpad and diary | `aae516dd`, `8c572167` |
-| Closed test page (M3A-REV-21) | A page closed longer than one constant (`SEEN_LIMIT_MS`, 1 minute until the founder answers) asks for the link and a new code | W1-8, `apps/candidate/src/boot.ts` |
+| Closed test page (M3A-REV-21) | A page closed longer than one constant (`SEEN_LIMIT_MS`, 2 minutes, founder 2026-12-24) asks for the link and a new code | W1-8, `apps/candidate/src/boot.ts` |
 
 ## 3. Exit gate and "Done when" lines
 
@@ -78,7 +78,9 @@ A 90 second answer has 369 kB in 18 pieces; 5.8 s is the shortest time possible 
 | "A nudge the candidate corrects is never a flag" (ABH-23) | AT-M3b-18 | M4 |
 | "The candidate can see every stored image and clip" (ABH-24) | AT-M3b-20 | M6 |
 | External accessibility audit, TalkBack (ABH-25) | AT-M3b-06, 07 | Phase 2 |
-| NVDA (ABH-25) | AT-M3b-06, 07 | M8 at the latest |
+| NVDA (ABH-25) | AT-M3b-06, 07 | M8, before the first real candidate (founder's word, 2026-12-24) |
+| An assigned reviewer can still read that a candidate withdrew, by the policies `sessions_select_reviewer` (state, time) and `invitations_select_reviewer` (status); the consent is filtered since `20261224120000` (M3B-REV-14) | `rls_m3b_withdrawal`; asked of the database on 2026-12-24: 6 of 6 sessions, 12 of 12 invitations | M6 (M6-40, AT-M6-46), closed before M8 |
+| Whoever holds a candidate's link can learn a little about the state of that invitation (M3B-REV-18) | Accepted for the beta | M8, looked at again before it |
 | Voice upload on a low-end phone and on staging | AT-M3b-01 and DC-M3b-3 | M8 load test |
 | Nudges for signals other than a full-screen exit | AT-M3b-18 | M4 |
 | A rule about phones in the test (plan §3.2 names one, no source says which) | The rules say what holds today | Founder, with M4 or M6 |
@@ -143,7 +145,6 @@ Read from the code and from the times of earlier deploy jobs (runs 51260358317, 
 
 | Item | Owner and when |
 | --- | --- |
-| 1 or 2 minutes for a closed test page | Founder, after the phone test |
 | The mailbox `support@tracehiring.tech`; the line stays hidden until it is confirmed | Founder |
 | No real candidate on a test pinned to notice version 1: publish such tests again | M8 condition |
 | W3-LOW-1: the edge's list of recordings names a place, not whose recording it is | Lead, FIX round |
