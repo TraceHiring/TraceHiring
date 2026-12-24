@@ -84,3 +84,6 @@ link before a send, and a card below the cutoff, had no case (added); the row of
 | SEC-3, SEC-4 | Low. The start photo did not follow it either; a dead "Try again" at a refused microphone | Fixed |
 | SCR-1 | **Medium.** The staging browser job ran on every manual start from a milestone branch, although its reports are not checked yet (R-41) | An input of its own, off by default |
 | SCR-2 to SCR-6 | Low. Packings the report check did not know, a folder emptied once, shapes the scanner missed, ways around the lock rule, one more guard | With the writer, `m3b/fix-scripts` |
+
+**Confirming look** by the same reviewer at `6cedcb03`: SEC-1 to SEC-4 closed, nobody is locked out; three new Lows, all from "Withdraw" pressed while "Start test" is under way (CL-1 to CL-3): the answer
+"the test runs" lifted the rule, a start that still waited for its code was sent afterwards, and a reload right after the start lost the rule. Fixed in the commit that adds this line.

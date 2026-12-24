@@ -57,7 +57,7 @@ import { scheduleCopy } from './schedule/copy';
 import { driveResolve, scheduled } from './schedule/fixtures.test-helpers';
 import type { SessionDeps } from './session-deps';
 import { fakeDeps, fakeDevice, fakeRecover, type FakeDevice } from './session-fakes.test-helpers';
-import { lostOf, saveSession } from './session-store';
+import { loadSession, lostOf, saveSession } from './session-store';
 import { statusCopy } from './status/copy';
 import { testCopy } from './test/copy';
 import type { TestProps } from './test/Test';
@@ -1058,6 +1058,67 @@ describe('before the test, after a withdrawal that nobody confirmed', () => {
       await waitForButton(c, start);
     },
   );
+
+  /** "Start test" is under way, and "Withdraw" is pressed. */
+  const startsAndWithdraws = async (opened: Opened, status: number) => {
+    const c = await login({
+      ...opened,
+      over: {
+        ...opened.over,
+        'POST /v1/lobby/withdraw': () =>
+          json(status, { error: status === 409 ? 'conflict' : 'unavailable' }),
+      },
+    });
+    await waitFor(() => h1Text(c) === lobbyCopy['rules.title'].en, 'the rules');
+    await tick(c);
+    await click(await waitForButton(c, lobbyCopy['start.button'].en));
+    if (opened.over?.[START] !== undefined) await waitFor(() => starts().length === 1, 'the start');
+    await toDialog(c);
+    await click(await waitFor(() => c.querySelector<HTMLElement>('dialog input'), 'the box'));
+    await click(await waitForButton(c, helpCopy['withdraw.confirm'].en));
+    await waitFor(() => net.paths().includes('POST /v1/lobby/withdraw'), 'the request');
+    await settle(100);
+    return c;
+  };
+
+  it('a start that is answered after it: the session is stored with the rule, whatever comes next (CL-1, CL-3)', async () => {
+    const started = deferred<undefined>();
+    const answer = () =>
+      json(200, {
+        ...{ sessionToken: SESSION_TOKEN, view: viewV3At(Date.now()) },
+        expiresAt: new Date(Date.now() + 5_400_000).toISOString(),
+      });
+    await startsAndWithdraws(
+      {
+        over: { [START]: () => started.promise.then(answer) },
+        deps: { recover: () => new Promise(() => undefined) }, // a reload may come at this very moment
+      },
+      409,
+    );
+    await act(async () => started.resolve(undefined));
+    await waitFor(() => loadSession() !== null, 'the session');
+    await settle(50);
+    expect(loadSession()?.noRecording).toBe(true);
+  });
+
+  it('a start that still waits for its code is not sent any more (CL-2)', async () => {
+    const code = deferred<undefined>();
+    load.gates.Test = code.promise;
+    const c = await startsAndWithdraws({}, 503);
+    await act(async () => code.resolve(undefined));
+    await settle(200);
+    expect(starts()).toEqual([]);
+    // Taken back by "Cancel": the button works again, and nothing of the rule goes into the test.
+    await click(
+      await waitForButton(c.querySelector('dialog') as HTMLElement, common('common.close')),
+    );
+    await click(await waitForButton(c, common('common.unconfirmed.check')));
+    await click(await waitForButton(c, helpCopy['withdraw.cancel'].en));
+    await click(await waitForButton(c, lobbyCopy['start.button'].en));
+    await waitFor(() => c.querySelector('#question'), 'the test');
+    expect(starts()).toHaveLength(1);
+    expect(loadSession()?.noRecording).toBeUndefined();
+  });
 
   it('a camera prompt that is answered behind the dialog starts no sound check', async () => {
     const mic = fakeMicrophone();

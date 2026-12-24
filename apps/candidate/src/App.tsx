@@ -319,6 +319,8 @@ function Flow({
   const [consent, setConsent] = useState<ConsentProof | null>(null);
   const started = useRef(false);
   const alive = useRef(false);
+  /** After "Withdraw" nothing records (FIX-3): the same as `holds` below, for what is under way when the button is pressed. */
+  const holdsNow = useRef(false);
   /** A kickoff is under way: two at once would attach twice, and the streams would supersede each other. */
   const opening = useRef(false);
   /** The hash of this flow's link, computed once. */
@@ -634,6 +636,7 @@ function Flow({
       const { sessionToken, view, bufferKey } = answer;
       // Before anything is carried, so a reload from here on finds the session.
       saveSession({ sessionToken, streamId: view.streamId, view, linkHash: hash });
+      if (holdsNow.current) barRecording(sessionToken, true); // a reload may come before the test is on the screen
       const offsetMs = offsetOf(view.serverNow, sentAt, receivedAt);
       await enter(sessionToken, { answer: { view, bufferKey }, offsetMs, sentAtMono });
     },
@@ -668,9 +671,15 @@ function Flow({
       const from = stepNow.current;
       // No clock starts for a page that could not show the test or its help.
       setStartWaits(needed.some((part) => part.code() === null));
+      const heldBefore = holdsNow.current;
       const complete = await loadAll(needed);
       setStartWaits(false);
       if (leftFor(from)) return null;
+      // "Withdraw" was pressed meanwhile: no test starts by the press before it.
+      if (holdsNow.current && !heldBefore) {
+        leaveFullscreen();
+        return null;
+      }
       if (!complete) {
         leaveFullscreen(); // nothing has started
         return { why: 'parts' };
@@ -958,6 +967,7 @@ function Flow({
   const unclear = useRef<Set<object>>(new Set());
   const goOn = useCallback(() => {
     unclear.current = new Set();
+    holdsNow.current = false;
     setHolds(false);
   }, []);
   const [stepBefore, setStepBefore] = useState(step);
@@ -970,7 +980,9 @@ function Flow({
   }
   useEffect(() => {
     // From an earlier page: what became of its request is not known here.
-    if (step.name === 'test' && recordingIsBarred(step.sessionToken)) unclear.current.add(step);
+    if (step.name !== 'test' || !recordingIsBarred(step.sessionToken)) return;
+    unclear.current.add(step);
+    holdsNow.current = true;
   }, [step]);
   useEffect(() => {
     if (step.name === 'test') barRecording(step.sessionToken, holds);
@@ -984,6 +996,7 @@ function Flow({
   const withdraw = async (send: SendWithdrawal): Promise<WithdrawOutcome> => {
     setWithdrawing(step);
     setHolds(true);
+    holdsNow.current = true;
     const mine = {};
     const open = unclear.current;
     open.add(mine);
@@ -998,10 +1011,13 @@ function Flow({
     // Nobody hears any other answer when the dialog has gone meanwhile.
     else if (outcome.kind === 'unconfirmed' || !dialogNow.current)
       setUnsure((u) => ({ step, times: (u?.times ?? 0) + 1 }));
-    // By this one nothing was withdrawn, and the candidate reads it.
-    if ((outcome.kind === 'wait' || outcome.kind === 'running') && dialogNow.current) {
+    // By this one nothing was withdrawn, and the candidate reads it. That the test runs is no such answer: it is told to withdraw there.
+    if (outcome.kind === 'wait' && dialogNow.current) {
       open.delete(mine);
-      if (open === unclear.current && open.size === 0) setHolds(false);
+      if (open === unclear.current && open.size === 0) {
+        holdsNow.current = false;
+        setHolds(false);
+      }
     }
     setWithdrawing(null);
     return outcome;
