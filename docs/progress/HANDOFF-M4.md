@@ -1,6 +1,7 @@
-# HANDOFF M4, BUILD 1b (2026-12-24)
+# HANDOFF M4, BUILD 1b → BUILD 1c (2026-12-24)
 
-**State:** BUILD 1b leads and is the only writer. The bridge is **built and reviewed**: three first reviews, one fix round, a confirming look on `8ffb3f58..c735ab29` with SPEC, SECURITY and DATABASE PASS. Open for M5's merge: Linux CI on that commit, `rls` and `e2e-local` read. The supervisor gives M5 its GO.
+**Why it stops:** context past 80 % (rule of the brief). The tree is clean, everything is pushed.
+**State:** the bridge is built, reviewed and green on Linux (`c735ab29`, run 51524197062, all five jobs). Wave 0, steps 1 and 2 are written, reviewed once and fixed; **their confirming look is open, and the notice text may not be hashed before it.** Nobody else writes on `m4/integration`.
 
 ## Where it stands
 - Branch `m4/integration`, cut from the reviewed M3b commit `fba3f648`, with `m4/prep` merged. Draft pull request 23 (never merged) runs Linux CI on every push.
@@ -54,14 +55,28 @@ Three first reviews: PASS WITH FINDINGS, no Blocking or High. All of the list "F
 
 Confirming look by one fresh Opus reviewer on `4e72a8c3`: SPEC, SECURITY, DATABASE each PASS WITH FINDINGS, 0 Blocking, 0 High; one Medium and two Lows, all fixed in `c735ab29`. **Open when this was written:** the reviewer's word on that last commit, and Linux CI on it with `e2e-local`. BUILD 1 passes both on by message.
 
-## Next steps, in order (supervisor, 2026-12-24)
-1. Done: the last Low of the confirming look (`11ce1112`), B-14 (`bcb3de3d`), the answers of the supervisor in the spec (revision 5). What the reviews left for later stands with its owner in `bridge.md` 11a.
-2. Contracts and small modules (P1, P2 of `preflight.md`), then notice v3 (P3) with a review **before** anything hashes its text. Claude grades written answers, people listen to and grade spoken ones; `STORAGE_PLACE_LINE` is null until DC-M8-3 has measured the place.
-3. Engine 2 moved, outputs recorded before the move; `m4-v1` (P8).
-4. **Waits for the final M3b commit, which the supervisor names:** merge it (list at the end of `m4-bridge-review.md` in the shared notes; add the two `rls-min-count` up), do the last section of `rechecks.md` again, then pgTAP red and M4-a to M4-c, one after the other. `integrity_cards_guard` from `20261224100000`.
-5. Full serial `pnpm verify` when the supervisor gives the slot. The script test "stop and fail also end a client that stays half open" failed once under load: if it is red again, look for the cause; it is not a known failure.
-6. Day-one checks 1 to 3, ADR-036 and 037, P9 to P15; a second writer for P12 and P15 only after a word of the supervisor. Three reviews, fixes, CI.
-7. The page of DC-M4-2 also serves the founder's two checks (DC-M4-4 and 6; the steps for them are drafted in the shared notes, `m4-founder-checks-draft.md`): tell the supervisor when it is built.
+## Wave 0 so far
+| Commit | What |
+| --- | --- |
+| `11ce1112`, `bcb3de3d` | the last Low of the bridge; B-14 (a minute between deliveries of drafting and member messages) |
+| `070a58fb`, `b4f3cd89` | spec revision 5; rulings and briefs after the reviews (`spec-vs-code.md` section 5) |
+| `8a5ee468`, `d4220ca5` | P1, P2: `contracts-m4{,-media,-settings}.ts`, `contracts-d1-integrity.ts`, `signal-catalog.ts`, `session-chain.ts`, `evidence-check.ts`, `words`, `phrases-v1`, `photo-oval`, `ticket-limits` |
+| `0e7c0b41`, `ff8c8217` | P3: notice v3 (`m4-prep/wave0/notice/*.txt`, `notice-v3.ts`) |
+| `3ff0511d`, `56606847` | P8: 240 recorded answers of engine 2, its move to `engines/v2`, `rules/m4-v1.json` with its test against spec 5.4 |
+| `1fe3159f` | what a `b1` test is answered, byte for byte, at the edge and in the api. Never record it again |
+
+**First reviews** on `1dcd09c4..0e7c0b41`: SECURITY PASS WITH FINDINGS (3 High), SPEC BLOCK, narrow (6 High). All High, Medium and Low findings are fixed, but for these: W0-SEC-6 (R4 below, founder), W0-SPEC-21 (a sentence in S6's brief), the wording of the Hindi for a native reader.
+**Asked of the supervisor, no answer when this was written; the proposals are built:** R1 a family suppressed by `inputAssist` counts as usable (spec 4.6) · R2 the warm-up is `left_out` when writing and copying do not apply (A4-37) · R3 the notice line names looking at pictures too (A4-40) · R4, for the founder: staff see "an accommodation was applied" beside the result, although the notice promises "never which". If a ruling differs, the places are: spec 4.6 and 11, `WarmupBeginRes`, the notice texts and their two hashes in `notice-v3.test.ts`, `spec-vs-code.md` section 5, the briefs of S1, S2 and S5.
+
+**Tests on `d4220ca5` to `b4f3cd89`, 2026-12-24, on this machine:** shared 3,076 · config 898 · band-engine 183 · jobs 1,372 · api 1,361 · edge 1,353 · candidate 2,174 · recruiter 1,422 · scripts 3,353 (2 run on Linux only); types and lint clean. Linux CI green up to `56606847`; **on `b4f3cd89` it was running.** Not run: the serial `pnpm verify`, pgTAP and database tests (no SQL changed since the bridge).
+
+## Next steps, in order
+1. Read CI on the tip. Read the supervisor's answer to R1 to R4.
+2. **Confirming look** by one fresh Opus reviewer on `git diff 0e7c0b41..<tip>` (spec and security, a word for each; W0-SPEC-1 to 22, W0-SEC-1 to 14; the notice sentence by sentence once more). Fix, then report "notice v3 is reviewed" and "steps 1 and 2 are closed" to the supervisor: M5 gets that commit.
+3. **Waits for the final M3b commit, which the supervisor names:** merge it (list at the end of `m4-bridge-review.md` in the shared notes; add the two `rls-min-count` up), do the last section of `rechecks.md` again, then pgTAP red (P4) and M4-a to M4-c, one after the other. `integrity_cards_guard` from `20261224100000`. M4-a: `current_integrity_bundle()` answers `b1`; the seed gives `b1` to a draft without settings; `detector_params_valid` mirrors `DetectorParamsV1`; the seed of notice v3 is the two text files byte for byte, `{{storagePlace}}` included; `band-rules-sync.test.mjs` compares `m4-v1.json` with the seed. M4-b: the guard fills `lab_mode` from the drive.
+4. Full serial `pnpm verify` when the supervisor gives the slot. The script test "stop and fail also end a client that stays half open" failed once under load on 2026-12-24 and passed in every run since: if it is red again, look for the cause; it is not a known failure.
+5. Day-one checks 1 to 3, ADR-036 and 037, P9 to P15. `@mediapipe/tasks-vision` is Apache-2.0 by npm; the newest version older than two weeks on that day (1.3.0 on 2026-12-24); weights' licence, size and osv not checked. A second writer for P12 and P15 only after a word of the supervisor. Three reviews, fixes, CI.
+6. The page of DC-M4-2 also serves the founder's two checks (DC-M4-4 and 6): the steps are drafted in `m4-founder-checks-draft.md` in the shared notes (`local_6dcf62fe-…`). Tell the supervisor when the page is built.
 
 ## Practical
 - Scratch database: `node docs/progress/m3b-wave0-drafts/scratch.mjs reset api`, then `test api [files]`. The server has a local port now, 54471, database `work`; the jobs database tests run with `JOBS_TEST_DB_URL` on it (`npx vitest run -c vitest.db.config.ts` in `workers/jobs`).
@@ -79,4 +94,4 @@ On `737a6ed6`, 2026-12-24:
 **Asked by the supervisor after the bridge was built, done in the brief only:** S2 has a new condition about `nothingKept` (`briefs/s2-edge.md`); it comes with the final M3b commit.
 
 ## Prompt for the next chat
-Written when BUILD 1b hands over.
+> You are the M4 lead of the Trace autopilot, chat BUILD 1c: close steps 1 and 2 of Wave 0, then the migrations M4-a to M4-c, the rest of Wave 0 and the day-one checks. The branch `m4/integration` is checked out in the existing worktree `.claude/worktrees/distracted-haibt-b3af67`; enter it with EnterWorktree and its path. Read `CLAUDE.md`, `docs/progress/HANDOFF-M4.md` in full, `docs/AUTOPILOT.md` on `trace/main`, `specs/m4-capture-integrity.md` (revision 5), and under `docs/progress/m4-prep/`: `preflight.md`, `spec-vs-code.md` (section 5 is new), `ownership.md`, `rechecks.md`, `bridge.md` 11a. The rulings there win over the spec text they name. Verify the repo state (git log, CI of pull request 23), tell the supervisor in one line that you lead ("Trace supervisor 2: M3b to closed beta", `local_6dcf62fe-36fd-41e3-a528-74ecba47b571`), then do "Next steps" in order. The rules and resources of the section "Practical" hold: tests first, one code writer (you), up to three reviewers, scratch server `m3b_api`, the full-verify slot from the supervisor. Report when notice v3 is confirmed, when Wave 0 is closed, and at once when you are blocked.
