@@ -132,6 +132,12 @@ export class VoiceDesk {
     return this.book.all().some(unsettled);
   }
 
+  /** No recording is kept or still to be settled, and no object of one is still to be deleted. */
+  empty(): boolean {
+    const kept = this.book.all().some((a) => unsettled(a) || a.recording !== null);
+    return !kept && this.book.trash().length === 0;
+  }
+
   /** Wakes the alarm when there is something to put together or to delete, or a window that waits for nothing more. */
   due(meta: Meta, now: number): Meta {
     const attempts = this.book.all();

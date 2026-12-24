@@ -11,7 +11,7 @@ import {
   type CoreHarness,
 } from './session.test-helpers.js';
 import { seed } from './session-upgrade.test-helpers.js';
-import { alarms, Q1, stored, take, voicePage } from './session-voice.test-helpers.js';
+import { alarms, partsLeft, Q1, stored, take, voicePage } from './session-voice.test-helpers.js';
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const snapshot = (h: CoreHarness) => ({
@@ -45,7 +45,7 @@ describe('SessionDO.withdrawal (W2-6)', () => {
     await h.core.withdraw(AUTH);
     const at = iso(h.clock.ms);
     h.clock.ms += 60_000;
-    expect(await asked(h)).toEqual({ at, receipt: null, test: 'over' });
+    expect(await asked(h)).toEqual({ at, receipt: null, test: 'over', nothingKept: true });
   });
 
   it.each(['submitted', 'suspended'])('a %s test, and a withdrawal after its end', async (kind) => {
@@ -65,7 +65,7 @@ describe('SessionDO.withdrawal (W2-6)', () => {
     await h.core.withdrawAfterEnd();
     const at = iso(h.clock.ms);
     h.clock.ms += 60_000;
-    expect(await asked(h)).toEqual({ at, receipt, test });
+    expect(await asked(h)).toEqual({ at, receipt, test, nothingKept: true });
   });
 
   it('on hold: a recording that began and is not all here, until it is and the message about it has left (CONF-2)', async () => {
@@ -100,6 +100,46 @@ describe('SessionDO.withdrawal (W2-6)', () => {
     h.progressState.fail = 0;
     await alarms(h, 3);
     expect(await asked(h)).toEqual(onHold);
+  });
+
+  it('after a withdrawal: whether anything of the test is still stored (CONF-1)', async () => {
+    const kept = async (h: CoreHarness) => (await asked(h)).nothingKept;
+    // Its photo.
+    const photo = { key: 'media/o/s/start_photo.jpg', sha256: 'a'.repeat(64), bytes: 9 };
+    const pictured = await coreHarness();
+    await startCore(pictured, { photo, photoSkippedReason: null });
+    await pictured.core.withdraw(AUTH);
+    expect(await kept(pictured)).toBeUndefined();
+
+    // A recording that was put together before.
+    const whole = await voicePage();
+    const chunks = take();
+    await whole.start(Q1);
+    await whole.upload(Q1, chunks);
+    await whole.finish(Q1, chunks);
+    await alarms(whole.h);
+    expect(stored(whole.h, Q1).recording).not.toBeNull();
+    // Nobody withdrew: nothing is said.
+    expect(await kept(whole.h)).toBeUndefined();
+    await whole.h.core.withdraw(AUTH);
+    await alarms(whole.h);
+    expect(await kept(whole.h)).toBeUndefined();
+
+    // Pieces of one that is dropped, until storage has deleted them.
+    const cut = await voicePage();
+    await cut.start(Q1);
+    await cut.chunk(Q1, 0, chunks[0] ?? new Uint8Array());
+    const { bucket } = cut.h.evidence;
+    const remove = bucket.delete.bind(bucket);
+    bucket.delete = () => Promise.reject(new Error('down'));
+    await cut.h.core.withdraw(AUTH);
+    await alarms(cut.h);
+    expect(partsLeft(cut.h)).toHaveLength(1);
+    expect(await kept(cut.h)).toBeUndefined();
+    bucket.delete = remove;
+    await alarms(cut.h, 1);
+    expect(partsLeft(cut.h)).toEqual([]);
+    expect(await kept(cut.h)).toBe(true);
   });
 
   it('a test whose time is over and a session stored before M3a are left as they are', async () => {

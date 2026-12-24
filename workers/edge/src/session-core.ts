@@ -429,6 +429,11 @@ export interface SessionWithdrawal {
    * until then is too little. The queue and the job that writes the rows come after it: for those moments the list may still lack one.
    */
   mayGrow?: true;
+  /**
+   * After a withdrawal: this object knows of no start photo, no recording and no piece of one that is still to be deleted
+   * (CONF-1). An empty list of api's is then true; without this word it may only be early.
+   */
+  nothingKept?: true;
 }
 /**
  * `mirrorFollows`: the session's last message is still to be built and will carry the withdrawal (§3.6, L8). `duringTest`: the
@@ -2725,6 +2730,9 @@ export class SessionCore implements SessionApi {
       receipt: finished(meta) ? this.#receipt(meta) : null,
       test: meta.state === 'in_progress' ? 'running' : suspended(meta) ? 'on_hold' : 'over',
       ...(mayGrow ? { mayGrow } : {}),
+      ...(at !== undefined && meta.photo === null && this.#voice.empty()
+        ? { nothingKept: true as const }
+        : {}),
     });
   }
 
