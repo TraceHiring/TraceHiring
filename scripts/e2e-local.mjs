@@ -117,13 +117,14 @@ export const CHAOS_GATE_SPECS = Object.freeze({
 });
 /** The gate spec that cuts Postgres. */
 const CHAOS_PG_SPEC = 'm3a-chaos-postgres.spec.ts';
-/** Blanks the chaos and phone variables a developer's shell may hold: runInherit passes its own environment on. */
+/** Blanks the chaos, phone and measuring variables a developer's shell may hold: runInherit passes its own environment on. */
 export const CHAOS_ENV_OFF = Object.freeze({
   E2E_M3A_CHAOS: '',
   E2E_PG_FAULT_URL: '',
   E2E_M3A_OUTAGE_MINUTES: '',
   E2E_M3A_CHAOS_TRY: '',
   E2E_PHONE: '',
+  E2E_MEASURE: '',
 });
 /** `--spec=`: a bare file name of e2e/tests, never a path or an option. */
 const SPEC_FLAG = /^--spec=([a-z0-9][a-z0-9-]*\.spec\.ts)$/;

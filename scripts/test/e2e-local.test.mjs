@@ -905,6 +905,7 @@ describe('main', () => {
         'E2E_M3A_OUTAGE_MINUTES',
         'E2E_M3A_CHAOS_TRY',
         'E2E_PHONE',
+        'E2E_MEASURE',
       ].sort(),
     );
     // No login URL, private key or HMAC key reaches the browser-test process.
@@ -1653,6 +1654,7 @@ describe('main', () => {
         E2E_M3A_OUTAGE_MINUTES: '',
         E2E_M3A_CHAOS_TRY: '',
         E2E_PHONE: '',
+        E2E_MEASURE: '',
       });
       const names = Object.keys(CHAOS_ENV_OFF);
       const before = names.map((name) => process.env[name]);
