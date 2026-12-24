@@ -58,10 +58,27 @@ export const resultQuality = () =>
       ...marks(),
     }),
   ]);
+/**
+ * How far each section is, while there is no total (M5-2; public.quality_progress). Only a section without a machine-graded question
+ * shows its score early: a sum that could still change is never shown, because the cutoff starts the integrity review (rule 6).
+ */
+export const QualityProgress = z
+  .strictObject({
+    sectionId: z.uuid(),
+    name: z.string().min(1).max(120),
+    state: z.enum(['grading', 'ready', 'needs_attention', 'not_scorable']),
+    scoreHundredths: z.int().min(0).max(10000).nullable(),
+  })
+  .refine((s) => s.state === 'ready' || s.scoreHundredths === null, {
+    message: 'only a ready section has a score',
+  });
+export type QualityProgress = z.infer<typeof QualityProgress>;
+const progress = () => z.array(QualityProgress).max(10).optional();
+
 export const QualityCard = z.discriminatedUnion('state', [
-  z.strictObject({ state: z.literal('pending') }),
+  z.strictObject({ state: z.literal('pending'), progress: progress() }),
   z.strictObject({ state: z.literal('not_scored'), reason: z.literal('voice_answers') }),
-  needsAttention(),
+  needsAttention().extend({ progress: progress() }),
   notScorable(),
   z.strictObject({
     state: z.literal('ready'),
@@ -78,6 +95,9 @@ export const QualityCard = z.discriminatedUnion('state', [
     rubricVersion: z.string().min(1).max(64),
     scoringVersion: z.string().min(1).max(64),
     ...marks(),
+    /** From m5-scoring-v1 on: how many questions count, and how many the candidate was given. */
+    itemsAssessed: z.int().min(0).optional(),
+    itemsTotal: z.int().min(1).optional(),
   }),
 ]);
 export type QualityCard = z.infer<typeof QualityCard>;

@@ -2,7 +2,13 @@
 // results list and the review queue, and on the quality card.
 import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
-import { QualityCard, RESULT_TEXT, readyMarks, resultQuality } from './contracts-d1-quality.js';
+import {
+  QualityCard,
+  QualityProgress,
+  RESULT_TEXT,
+  readyMarks,
+  resultQuality,
+} from './contracts-d1-quality.js';
 
 const listed = resultQuality();
 const row = { state: 'ready', score: 72, belowCutoff: false };
@@ -70,6 +76,38 @@ describe.each(both)('the states of %s', (_name, schema, ready) => {
   it('ready with only one of the two parses: readyMarks refuses it', () => {
     expect(ok(schema, { ...ready, partial: true })).toBe(true);
     expect(ok(schema, { ...ready, calibrated: false })).toBe(true);
+  });
+});
+
+describe('the progress of the sections while there is no total (M5-2)', () => {
+  const section = {
+    sectionId: '00000000-0000-4000-8000-000000000004',
+    name: 'Part A',
+    state: 'ready',
+    scoreHundredths: 8000,
+  };
+  const grading = { ...section, state: 'grading', scoreHundredths: null };
+  it('pending and needs_attention may name each section, the other states and the lists never', () => {
+    for (const state of ['pending', 'needs_attention']) {
+      const value = { state, progress: [section, grading] };
+      expect(QualityCard.parse(value)).toEqual(value);
+      expect(ok(listed, value), state).toBe(false);
+    }
+    expect(ok(QualityCard, { state: 'not_scorable', progress: [section] })).toBe(false);
+    expect(ok(QualityCard, { ...card, progress: [section] })).toBe(false);
+  });
+  it('a section that is not ready has no score, and there is no total anywhere', () => {
+    for (const state of ['grading', 'needs_attention', 'not_scorable']) {
+      expect(ok(QualityProgress, { ...grading, state }), state).toBe(true);
+      expect(ok(QualityProgress, { ...section, state }), state).toBe(false);
+    }
+    // A machine-graded section is ready without showing its number before the total.
+    expect(ok(QualityProgress, { ...section, scoreHundredths: null })).toBe(true);
+    expect(ok(QualityCard, { state: 'pending', progress: [section], score: 70 })).toBe(false);
+  });
+  it('a ready card may count the questions', () => {
+    const value = { ...card, partial: true, calibrated: true, itemsAssessed: 5, itemsTotal: 6 };
+    expect(QualityCard.parse(value)).toEqual(value);
   });
 });
 
