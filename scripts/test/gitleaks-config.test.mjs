@@ -283,7 +283,44 @@ describe('real gitleaks with the repository config (run at the repository root)'
     expect(rules(line())).toContain('trace-named-secret');
   });
 
-  it('the three rules pass placeholders, the local default, public keys and code', () => {
+  // Where else a value stands beside such a name (security review of the M3b fix round).
+  it.each([
+    ['the argument of a function named so', (v) => `usePepper('${v}');`],
+    ['the argument, on a line of its own', (v) => `const key = importDevKek(\n  "${v}",\n);`],
+    ['the argument after the name', (v) => `vi.stubEnv('MEMBER_INVITE_PEPPER', '${v}');`],
+    ['a typed constant', (v) => `const MEMBER_INVITE_PEPPER: string = '${v}';`],
+    ['a typed constant with a longer type', (v) => `let devKek: Readonly<string> | null = "${v}";`],
+    ['a YAML name and value', (v) => `- name: MEMBER_INVITE_PEPPER\n  value: ${v}`],
+    ['the same in quotes', (v) => `- name: "MEMBER_INVITE_PEPPER"\n  value: "${v}"`],
+    ['the same as JSON', (v) => JSON.stringify([{ name: 'KEY_MANAGER_DEV_KEK', value: v }])],
+    [
+      'the same as JSON over lines',
+      (v) => JSON.stringify([{ name: 'DEV_KEK', value: v }], null, 2),
+    ],
+  ])('trace-named-secret: %s', (_name, line) => {
+    expect(rules(line(base64()))).toContain('trace-named-secret');
+    expect(rules(line(letters(LOWER, 20)))).toContain('trace-named-secret');
+  });
+
+  it.each([
+    ['alter role', (v) => `alter role api_login password '${v}';`],
+    ['create role', (v) => `CREATE ROLE api_login LOGIN NOINHERIT PASSWORD '${v}';`],
+    ['with encrypted', (v) => `alter user postgres with encrypted password '${v}'`],
+    ['in a string of code', (v) => `sql: "create user x login password '${v}'"`],
+  ])('sql-role-password: %s', (_name, line) => {
+    expect(rules(line(password()))).toContain('sql-role-password');
+    expect(rules(line(letters(LOWER, 12)))).toContain('sql-role-password');
+  });
+
+  it('a list of names is no excuse for a value: only a name in the list form passes', () => {
+    const words = `${letters(UPPER, 6)}_${letters(UPPER, 6)}_${letters(UPPER, 6)}`;
+    expect(rules(`MEMBER_INVITE_PEPPER=${words}`)).toContain('trace-named-secret');
+    expect(rules(`usePepper('${words}')`)).toContain('trace-named-secret');
+    expect(rules(`stub('DEV_KEK', '${words.toLowerCase()}')`)).toContain('trace-named-secret');
+    expect(rules(`stub('DEV_KEK', '${letters(UPPER, 20)}')`)).toContain('trace-named-secret');
+  });
+
+  it('the three rules and the one for roles pass placeholders, the local default, public keys and code', () => {
     const lines = [
       url('${DB_PASSWORD}'),
       url('<password>', { user: 'postgres.<ref>' }),
@@ -302,6 +339,14 @@ describe('real gitleaks with the repository config (run at the repository root)'
       'const names = { pepper: MEMBER_INVITE_PEPPER, kek: KEY_MANAGER_DEV_KEK };',
       'const values = { pepper: memberInvitePepper, kek: localDevKekValue };',
       `API_DB_URL=${url('password', { user: 'user' })}`,
+      'const pepper: SecretsStoreSecret = env.MEMBER_INVITE_PEPPER;',
+      "const MEMBER_INVITE_PEPPER: string = 'member_invite_pepper_empty';",
+      "stub('MEMBER_INVITE_PEPPER', 'member_invite_pepper_unavailable');",
+      "const NAMES = ['MEMBER_INVITE_PEPPER', 'SUPABASE_SECRET_KEY_JOBS', 'KEY_MANAGER_DEV_KEK'];",
+      '- name: MEMBER_INVITE_PEPPER\n  value: ${{ secrets.MEMBER_INVITE_PEPPER }}',
+      "`create role ${login} login noinherit password '${pw}';`",
+      "alter role api_login password '<password>';",
+      'alter role api_login password null;',
       "const kek = randomBytes(32).toString('base64');",
       'SUPABASE_STAGING_DB_URL: ${{ secrets.SUPABASE_STAGING_DB_URL }}',
     ];
