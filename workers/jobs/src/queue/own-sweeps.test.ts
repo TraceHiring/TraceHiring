@@ -6,6 +6,13 @@ import { BINDING_UNAVAILABLE, createQueueHandlers } from './handlers.js';
 import { notImplementedStages } from './consumer.js';
 import { DEFAULT_SWEEP_LIMIT } from './sweep.js';
 import type { SqlTx } from '@trace/shared/jobs';
+import { inTx, mirrorHandlers } from '../mirror/fake-db.test-helpers.js';
+import {
+  PHOTO_KEY_V3,
+  photoV3,
+  progressV3,
+  sessionWorldV3,
+} from '../mirror/world-v3.test-helpers.js';
 import type { OpenStage } from './stage-db.js';
 import {
   ORG_ID,
@@ -36,6 +43,9 @@ vi.mock('../integrity/register.js', async (original) => {
   return { ...real, registerIntegrity };
 });
 const more = vi.hoisted(() => ({ quality: [] as unknown[], integrity: [] as unknown[] }));
+// The progress hook of the integrity side for one test: 'real' leaves the registration as it is, null takes the hook away.
+type Hook = NonNullable<SideRegistration<unknown>['afterProgress']>;
+const progress = vi.hoisted(() => ({ hook: 'real' as 'real' | null | Hook }));
 vi.mock('./registry.js', async (original) => {
   const real = await original<typeof import('./registry.js')>();
   const withMore = <M>(side: { registration: SideRegistration<M> }, extra: unknown[]) => ({
@@ -49,10 +59,15 @@ vi.mock('./registry.js', async (original) => {
     ...real,
     registryFor: (...args: Parameters<typeof real.registryFor>) => {
       const { quality, integrity } = real.registryFor(...args);
-      return {
+      const sides = {
         quality: withMore(quality, more.quality),
         integrity: withMore(integrity, more.integrity),
       };
+      if (progress.hook !== 'real') {
+        delete sides.integrity.registration.afterProgress;
+        if (progress.hook !== null) sides.integrity.registration.afterProgress = progress.hook;
+      }
+      return sides;
     },
   };
 });
@@ -63,6 +78,7 @@ const ctx = { waitUntil() {}, passThroughOnException() {} } as unknown as Execut
 const own = (run: (limit: number) => Promise<void>) => ({ replay: 'own', run });
 beforeEach(() => {
   more.quality.length = more.integrity.length = 0;
+  progress.hook = 'real';
 });
 
 describe('ownSweepsFor', () => {
@@ -104,6 +120,36 @@ describe('ownSweepsFor', () => {
     const tick = { cron: '* * * * *', scheduledTime: 0, noRetry() {} } as ScheduledController;
     await expect(scheduled(tick, bound, ctx)).rejects.toThrow('own_sweep_down');
     expect(ran.sort()).toEqual(['drafts', 'own']);
+  });
+});
+
+describe('stagesFor, after a progress message', () => {
+  const looks = async (hook: null | Hook) => {
+    progress.hook = hook;
+    const world = await sessionWorldV3();
+    const message = progressV3(world, 'suspend', { mirrorSeq: 2, photo: photoV3() });
+    const asked: string[] = [];
+    const open: OpenStage = (_env, _stage, orgId, fn) =>
+      inTx(world.db, orgId, mirrorHandlers, (tx) => {
+        const query: SqlTx['query'] = (text, params) => {
+          asked.push(text);
+          return tx.query(text, params);
+        };
+        return fn({ query });
+      });
+    await stagesFor(env, open).progress(message);
+    return asked.filter((text) => text.startsWith('select r2_key from public.media_objects'));
+  };
+
+  it('nobody listens: the stage does not ask which pictures are stored', async () => {
+    expect(await looks(null)).toEqual([]);
+  });
+
+  it('a side listens: the stage asks once and the side hears it', async () => {
+    const heard: unknown[] = [];
+    const listen: Hook = (_ids, stored) => Promise.resolve(void heard.push(stored));
+    expect(await looks(listen)).toHaveLength(1);
+    expect(heard).toEqual([{ outcome: 'inserted', pictures: [PHOTO_KEY_V3] }]);
   });
 });
 
