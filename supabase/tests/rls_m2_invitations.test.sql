@@ -616,7 +616,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(100);
+select plan(96);
 -- Fixtures: ta = a 10x version (A1) and ta2 its newer version; drive ds (scheduled mode) with slots s1 (+48 h) and s2
 -- (+72 h), scheduled; drive dw (open window, scheduled); drive dd (draft). Candidates c1 and c2 share phone p1.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
@@ -790,19 +790,12 @@ select matches(pg_temp.try(format($$update public.invitations set status = 'expi
 select pg_temp.u('recruiter');
 select matches(pg_temp.try(format($$update public.invitations set status = 'revoked' where id = %L$$, pg_temp.id('d1b'))), '^(42501|OK 0)', 'R5-48: staff revoke a D1 row only from created or sent');
 
--- ===== The CHECK and the backfill (R5-5, R5-58 b, R5-64 c, R5-65 a) =====
+-- ===== The CHECK (R5-64 c); the one-time backfill is gone (M2-48) =====
 select pg_temp.op();
 alter table public.invitations disable trigger invitations_guard;
 select matches(pg_temp.try(format($$update public.invitations set session_grant_exp = null where id = %L$$, pg_temp.id('d1b'))), '^23514', 'R5-64 c: the CHECK refuses session_id without session_grant_exp (guard off)');
-alter table public.invitations drop constraint invitations_session_grant_exp_check;
-update public.invitations set session_grant_exp = null where id in (pg_temp.id('d1b'), (select id from public.invitations where session_id = pg_temp.id('d1s')));
 alter table public.invitations enable always trigger invitations_guard;
-select is((select private.backfill_session_grant_exp()), 2, 'R5-65 a: the backfill fills the two rows with the guard enabled (submitted and otp_verified)');
-select is((select session_grant_exp from public.invitations where session_id = pg_temp.id('d1s')), '2026-10-14 11:31:00+00'::timestamptz, 'R5-5: a row with a sessions row gets server deadline + 3,600 s');
-select is((select session_grant_exp = (select c.occurred_at + interval '10800 seconds' from public.consents as c where c.invitation_id = pg_temp.id('d1b')) from public.invitations where id = pg_temp.id('d1b')), true, 'R5-5: a row without one gets consent time + 10,800 s');
-select is((select tgenabled::text from pg_catalog.pg_trigger where tgrelid = 'public.invitations'::regclass and tgname = 'invitations_guard'), 'A', 'R5-65 a: the guard is ENABLE ALWAYS again');
-alter table public.invitations add constraint invitations_session_grant_exp_check check (session_id is null or session_grant_exp is not null);
-select is((select count(*)::int from unnest(array['authenticated', 'trace_api', 'trace_worker', 'trace_messaging_worker']) as r where has_function_privilege(r, 'private.backfill_session_grant_exp()', 'EXECUTE')), 0, 'R5-58 b: no app role may run the backfill');
+select is((select count(*)::int from pg_catalog.pg_proc where proname = 'backfill_session_grant_exp'), 0, 'M2-48: the backfill, which turned that guard off, ran once and is gone');
 select is(has_column_privilege('authenticated', 'public.invitations', 'invite_resend_no', 'SELECT'), true, 'NEW-B2-1: staff may read invite_resend_no (the resend compare-and-set reads and filters it; RLS still scopes rows)');
 select is(has_column_privilege('anon', 'public.invitations', 'invite_resend_no', 'SELECT'), false, 'NEW-B2-1: anon may not read invite_resend_no');
 -- W2M-1: the api's resend compare-and-set (services/api/src/modules/drives/invitations.ts) run as each persona.

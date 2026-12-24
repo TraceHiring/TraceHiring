@@ -604,7 +604,7 @@ create function pg_temp.m2_functions() returns text[] language sql as $f$
   select array['reminder_offsets_valid', 'm2_insert_once', 'drives_guard', 'drives_audit', 'drives_follow_end',
     'slots_guard', 'slots_follow_end', 'drive_end', 'invite_uploads_guard', 'invite_upload_errors_guard',
     'invite_uploads_count', 'invitations_book', 'invitations_reschedule_event', 'reschedule_events_append_only',
-    'backfill_session_grant_exp', 'ingest_invite_batch', 'reschedule_invitation', 'self_reschedule', 'invitation_window',
+    'ingest_invite_batch', 'reschedule_invitation', 'self_reschedule', 'invitation_window',
     'invitation_recipient_ct', 'portal_slots', 'message_template', 'message_status_rank', 'outbound_messages_guard',
     'outbound_messages_audit', 'message_events_label', 'message_events_append_only', 'plan_reminders', 'plan_one',
     'plan_messages', 'drives_cancel_messages', 'claim_due_messages', 'close_due_drives', 'purge_unmatched_events',
