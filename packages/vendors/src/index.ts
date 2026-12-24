@@ -4,12 +4,34 @@
 // specs/m2-scheduling-invites.md R5-22: its interface and mock arrive with stream B1, whose exports the lead adds
 // here at merge). No vendor SDK; this package imports only @trace/shared and, for SigV4 signing of the SES and KMS
 // HTTPS calls, aws4fetch (ADR-034).
+// M5 adds SttProvider and ConsistencyCheck (specs/m5-scoring.md §4.5, §7).
 export const VENDOR_INTERFACES: readonly string[] = [
+  'ConsistencyCheck',
   'KeyManager',
   'LlmDrafter',
   'LlmGrader',
   'Messaging',
+  'SttProvider',
 ];
+
+export type {
+  ConsistencyCheck,
+  ConsistencyRequest,
+  ConsistencyResult,
+} from './consistency-check.js';
+export { CONSISTENCY_VERDICTS } from './consistency-check.js';
+export type {
+  SttErrorCode,
+  SttFetchResult,
+  SttProvider,
+  SttRequest,
+  TimedWord,
+  Transcript,
+  TranscriptSegment,
+} from './stt-provider.js';
+export { STT_ERROR_CODES, STT_JOB_REF, TRANSCRIPT_LIMITS } from './stt-provider.js';
+export type { TokenUsage, VendorErrorKind } from './vendor-error.js';
+export { VENDOR_ERROR_KINDS, VendorError } from './vendor-error.js';
 
 export type {
   DraftFormat,
@@ -36,12 +58,17 @@ export {
 export type {
   GradeRequest,
   GradeRequestErrorCode,
+  GradeRequestV2,
   GradeResult,
+  GradeResultV2,
+  GraderLane,
   LlmGrader,
+  LlmGraderV2,
   RubricCriterion,
   RubricSnapshot,
 } from './llm-grader.js';
 export {
+  GRADE_V2_LIMITS,
   GradeRequestError,
   MOCK_GRADER_ADAPTER_VERSION,
   MOCK_GRADER_MODEL_ID,
