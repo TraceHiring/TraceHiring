@@ -11,7 +11,7 @@ read the code behind the others that are marked so. Range **`0c1c1572..765288dc`
 | --- | --- |
 | `765288dc`, the reviewed one | **BLOCK**, two High findings (below) |
 | **`f8064e12`** and **`fba3f648`**, in the FIX round | **PASS WITH CONDITIONS**, for the start of M4 and M5: both High findings are closed. See "Confirmation 1". M4 started from `fba3f648` |
-| The final commit | Not named yet. Confirmation 2 follows and gives the milestone's verdict |
+| `e77d8b6d`, the final candidate | **No verdict yet.** See "Confirmation 2, interrupted" |
 
 ## Verdict on `765288dc`: BLOCK (two High findings, both small to fix)
 - **M3B-REV-1:** a spoken answer that was finished in time is cut when a short outage covers its start and the test or
@@ -243,6 +243,31 @@ for spoken answers as for typed ones (the rule of M3a).
 **The conditions, all owned by the M3b FIX round and due before M3b closes:** REV-3 to REV-8, REV-10 (a green chaos run on the final
 commit), REV-27 to REV-29, REV-11, REV-17 before the first staging deploy, and the open Lows, each fixed or with an owner. They were **not**
 judged here, nor was what the FIX round added besides. M4 and M5 build on a branch that still moves until then.
+
+## Confirmation 2, interrupted (`e77d8b6d`, 24 December, 12:46 to 12:50)
+Paused by the founder's wish to save the usage limit. **There is no verdict on `e77d8b6d` yet**; the last word is still the one on
+`fba3f648`. Range: `fba3f648..e77d8b6d`, and what was not judged before.
+
+**Judged so far, by single test files run here on `e77d8b6d`:**
+| Finding | State |
+| --- | --- |
+| REV-1 | Still closed: 12 of 12 cases keep all 90 seconds |
+| REV-2 | Still closed on the hold screen, the receipt and the status page |
+| REV-3 | The probe is silent: 0 microphone calls before and after "Withdraw" with no answer. The larger rule after "Withdraw" (FIX-3) is **not judged** |
+| REV-4, REV-6 | The probes that failed on `765288dc` pass |
+| REV-20 | With a full store the page says "keep this page open so your answers can be sent" and no longer that they are kept |
+| REV-21 | By reading: the session of this tab is left out when the clock was set right, for words and recordings |
+| REV-28 | Closed: outages of 1, 5, 10, 14, 30, 60, 90, 115, 130 and 600 seconds, the question is there 2 to 9 seconds after the return, asked for once. On a line that never lets it through: at most 9 requests a minute, the limit is 60 |
+| Tests weakened? | Every removed line in the tests since `fba3f648` was read. Candidate app, edge, browser tests: none weaker, several stricter. The tests of the CI scripts: not judged |
+
+**Still open for the verdict:**
+1. The rule after "Withdraw" (SR-M-1, SEC-1 to SEC-4, CL-1 to CL-5), in both directions: nothing records, and nobody honest is locked out.
+2. REV-5, 7, 8, 12 to 17, 22 to 26, 29, LAST-2, LAST-3, CONF-1, FIX-5, the 2-minute limit of a closed page.
+3. The migrations `20261224100000` to `20261224130000` were read once and gave no finding; `20261224140000`, `lock_timeout` in 14 files and its rule were not.
+4. The report check for CI artifacts, the scanner rules, the wrangler patch, `run_e2e_staging`; section 5 of the summary against the exit gate.
+5. CI run 51533488094 and outage run 51534189933 on `e77d8b6d`: started, **not read**. REV-10 closes with them.
+
+Three fresh reviewers (app; database, edge and recruiter; scanner, CI and records) had just begun and were asked to stop.
 
 ## Not verified, and why
 - Phone, Safari, a device that really sleeps, a real screen reader: the founder and M8.
