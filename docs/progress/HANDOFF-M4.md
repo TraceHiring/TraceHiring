@@ -41,6 +41,19 @@
 ## The fix round (2026-12-24, by BUILD 1 itself)
 Three first reviews: PASS WITH FINDINGS, no Blocking or High. All of the list "Fix before M5 merges" is fixed, one commit each, tests first; what is left and who owns it: `bridge.md` section 11a. Steps 1 to 4 below are done or in the supervisor's hands but for the full serial verify; BUILD 1b begins with that, then B-14 and Wave 0.
 
+**Results of the fix round** (code: `c735ab29`; database runs on a newly reset `m3b_api`)
+| Run | Result | On |
+| --- | --- | --- |
+| pgTAP, whole set | 93 files, 6,891 assertions (6,711 rls, 180 catalog), 0 failed | `4e72a8c3`; no SQL changed since |
+| Database races | 27 OK, 0 failed | `4e72a8c3`; no SQL changed since |
+| Jobs database tests | 144 passed | `c735ab29` |
+| Jobs unit tests | 1,370 passed | `c735ab29` |
+| Generated db types | byte for byte the committed file | `4e72a8c3` |
+| shared, api | 2,925 and 1,358 passed, package bytes among them | `4e72a8c3` |
+| scripts | 3,350 passed, **1 failed under load** ("stop and fail also end a client that stays half open"); three times green alone, its code is not touched by the bridge | `4e72a8c3` |
+
+Confirming look by one fresh Opus reviewer on `4e72a8c3`: SPEC, SECURITY, DATABASE each PASS WITH FINDINGS, 0 Blocking, 0 High; one Medium and two Lows, all fixed in `c735ab29`. **Open when this was written:** the reviewer's word on that last commit, and Linux CI on it with `e2e-local`. BUILD 1 passes both on by message.
+
 ## Next steps, in order
 1. Read the CI of pull request 23 on the tip. `e2e-local` must be green; if `m3b-withdrawal.spec.ts:440` runs into its limit, tell the supervisor the run and do not touch that file.
 2. **Reviews of the bridge** by three fresh Opus reviewers: spec-reviewer, security-reviewer, database-reviewer, on `git diff f736c52b..HEAD`. Give them the list above. One fix round, tests first, then a confirming re-review.
