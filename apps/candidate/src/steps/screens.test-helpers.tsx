@@ -78,3 +78,11 @@ export const describedBy = (root: Element, field: Element | null | undefined): s
     .map((id) => (id === '' ? '' : (root.querySelector(`#${CSS.escape(id)}`)?.textContent ?? '')))
     .join(' ')
     .trim();
+
+/** The error a person sees where they pressed: it stands right above the buttons of the step. */
+export const errorAtButtons = (root: Element, button: Element | null | undefined): string => {
+  const above = button?.parentElement?.previousElementSibling;
+  if (above === null || above === undefined || !root.contains(above)) return '';
+  const error = above.matches('[role="alert"]') ? above : above.querySelector('[role="alert"]');
+  return error?.textContent ?? '';
+};

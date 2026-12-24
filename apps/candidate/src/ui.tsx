@@ -18,12 +18,19 @@ export function StepHeading({ children }: { children: ReactNode }) {
   );
 }
 
-/** An error summary, announced at once. Renders nothing without a message. */
+/**
+ * An error summary, announced at once, and brought into view: what was pressed may be a screen away from it. The focus stays where
+ * it is. Renders nothing without a message.
+ */
 export function ErrorSummary({ message }: { message: string | null }) {
   const t = useCopy(commonCopy);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    ref.current?.scrollIntoView({ block: 'nearest' });
+  }, [message]);
   if (message === null) return null;
   return (
-    <div role="alert" className={styles.error}>
+    <div ref={ref} role="alert" className={styles.error}>
       <p className={styles.errorTitle}>{t('common.error.title')}</p>
       <p className={styles.errorBody}>{message}</p>
     </div>

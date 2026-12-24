@@ -24,6 +24,8 @@ failed first, and each part of it was undone once to see a test fail.
 | M3B-REV-18 | Accepted by supervisor 2, summary section 5; owner M8 | |
 | M3B-REV-19 | **Open**: summary section 8 | |
 | M3B-REV-20 to 23, 25, 26, LAST-1 to 4, CONF-1, W3-LOW-1 | **Open**, see below | |
+| FIX-5 (Medium, new) | Found with the red run 51501996298: a photo that was not saved was said above the visible part of the page. Fixed on the photo, notice and rules steps, and every error comes into view; seen in units, in a browser with the next CI run | this commit |
+| The red run itself | `wrangler dev`, the local stack only, lost the browser's preflight on an idle connection that was just closing (known: cloudflare/workers-sdk 14641, 16741) and does not send it again. Patched here (`patches/`, `scripts/test/wrangler-dev-proxy.test.mjs`); no test waits longer or tries again | this commit |
 | M2-48 | Done: the backfill, a policy without a grant, an insert column nobody names. `private.mirror_session` stays: no role may execute it, but 57 places of the D1 tests make their rows with it; owner M7 | `d9d5c862` |
 | A-AUD-22, A-D1-14 with M1-38 | With the second writer, not there yet | |
 

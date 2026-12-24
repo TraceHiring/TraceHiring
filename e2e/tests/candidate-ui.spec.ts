@@ -201,6 +201,11 @@ test.describe('the candidate UI against the local stack (spec §4.1, §4.5, §4.
         const consentRequest = page.waitForRequest(
           (r) => new URL(r.url()).pathname === '/v1/lobby/consent' && r.method() === 'POST',
         );
+        // Without the tick nothing is sent, and the page says so where the candidate looks: the top of the notice is out of sight.
+        await button('Agree and continue').click();
+        const untold = page.getByRole('alert');
+        await expect(untold).toContainText('Tick the box to agree');
+        await expect(untold).toBeInViewport({ ratio: 1 });
         await page.getByLabel('I have read this notice and agree').check();
         await button('Agree and continue').click();
         const sent = (await consentRequest).postDataJSON() as Record<string, unknown>;
@@ -248,6 +253,19 @@ test.describe('the candidate UI against the local stack (spec §4.1, §4.5, §4.
         await expect(page.getByText('Photo taken. The camera is off.')).toBeVisible({
           timeout: 30_000,
         });
+
+        // A photo that is lost on its way is said beside the buttons, in sight, and can be sent again (CI run 51501996298: the
+        // message stood above the visible part of the page).
+        await page.route(
+          (url) => url.pathname === '/v1/lobby/photo',
+          (route) => route.abort('connectionreset'),
+          { times: 1 },
+        );
+        await expect(button('Use this photo')).toBeEnabled({ timeout: 20_000 });
+        await button('Use this photo').click();
+        const lost = page.getByRole('alert');
+        await expect(lost).toContainText('We could not save the photo');
+        await expect(lost).toBeInViewport({ ratio: 1 });
 
         // The photo is encoded asynchronously after the shot; "Use this photo" is disabled until the JPEG is ready.
         const put = page.waitForRequest(isPhotoPut, { timeout: 20_000 });
@@ -434,10 +452,11 @@ test.describe('the candidate UI against the local stack (spec §4.1, §4.5, §4.
             .filter((s) => s.origin === CANDIDATE_ORIGIN && s.method !== 'GET')
             .map((s) => s.method),
         ).toEqual([]);
-        // Everything the page sends with a body is JSON, except the one start photo.
+        // Everything the page sends with a body is JSON, except the one start photo: lost once on its way, then saved.
         const withBody = net.seen.filter((s) => s.body !== null && s.body.length > 0);
         const notJson = withBody.filter((s) => !s.contentType.startsWith('application/json'));
         expect(notJson.map((s) => `${s.method} ${s.origin} ${s.path} ${s.contentType}`)).toEqual([
+          `PUT ${EDGE_ORIGIN} /v1/lobby/photo image/jpeg`,
           `PUT ${EDGE_ORIGIN} /v1/lobby/photo image/jpeg`,
         ]);
         // The link token never travels in a URL.

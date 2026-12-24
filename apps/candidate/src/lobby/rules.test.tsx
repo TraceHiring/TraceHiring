@@ -36,6 +36,7 @@ import { RulesStep } from '../steps/RulesStep';
 import {
   describedBy,
   englishIn,
+  errorAtButtons,
   OUTCOME,
   show,
   unnamed,
@@ -212,6 +213,8 @@ describe('the declaration', () => {
     const box = field(c, said('rules.ackLabel'));
     expect(box.getAttribute('aria-invalid')).toBe('true');
     expect(describedBy(c, box)).toContain(said('rules.mustAck'));
+    // At the button: the rules and the choices are longer than a screen.
+    expect(errorAtButtons(c, buttonByText(c, CONTINUE))).toContain(said('rules.mustAck'));
     await read(c);
     expect(c.querySelector('[role="alert"]')).toBeNull();
     await press(c, CONTINUE);

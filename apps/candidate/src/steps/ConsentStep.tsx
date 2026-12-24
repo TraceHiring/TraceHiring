@@ -78,27 +78,34 @@ export function ConsentStep({ api, lobbyToken, onConsented, refuse }: Props) {
 
   const error = (() => {
     if (notTicked) return t('consent.mustAgree');
-    if (problem !== null) return problemText(problem);
-    return changed ? t('consent.changed') : null;
+    return problem === null ? null : problemText(problem);
   })();
+  // Beside the button that was pressed: the notice above it is long.
+  const errorHere = (
+    <div id={errorId}>
+      <ErrorSummary message={error} />
+    </div>
+  );
   const parts = notice === null ? null : partsOf(notice.bodyText);
   return (
     <section>
       {/* Read again, the text and its buttons go for a moment: the focus starts again at the top. */}
       <StepHeading key={attempt}>{t('consent.title')}</StepHeading>
       <p className={ui.text}>{t('consent.intro')}</p>
-      <div id={errorId}>
-        <ErrorSummary message={error} />
-      </div>
+      {/* This one is above the notice, which is to be read again. */}
+      <ErrorSummary message={changed && error === null ? t('consent.changed') : null} />
       {notice === null ? (
         problem === null ? (
           <p className={ui.text}>{common('common.loading')}</p>
         ) : (
-          <div className={ui.actions}>
-            <button type="button" className={ui.button} onClick={() => setAttempt((n) => n + 1)}>
-              {common('common.retry')}
-            </button>
-          </div>
+          <>
+            {errorHere}
+            <div className={ui.actions}>
+              <button type="button" className={ui.button} onClick={() => setAttempt((n) => n + 1)}>
+                {common('common.retry')}
+              </button>
+            </div>
+          </>
         )
       ) : (
         <>
@@ -127,6 +134,7 @@ export function ConsentStep({ api, lobbyToken, onConsented, refuse }: Props) {
             />
             <label htmlFor={checkId}>{t('consent.agreeLabel')}</label>
           </div>
+          {errorHere}
           <div className={ui.actions}>
             <button
               type="button"

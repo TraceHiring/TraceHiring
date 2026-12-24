@@ -15,6 +15,7 @@ import { ConsentStep } from '../steps/ConsentStep';
 import {
   describedBy,
   englishIn,
+  errorAtButtons,
   pressFocused as click,
   show,
   unnamed,
@@ -226,6 +227,9 @@ describe('the consent', () => {
     expect(consent).not.toHaveBeenCalled();
     expect(box(c).getAttribute('aria-invalid')).toBe('true');
     expect(describedBy(c, box(c))).toContain(said('consent.mustAgree'));
+    // At the button: the notice is long, and its top is out of sight.
+    const button = buttonByText(c, said('consent.agree'));
+    expect(errorAtButtons(c, button)).toContain(said('consent.mustAgree'));
     await click(box(c));
     expect(box(c).getAttribute('aria-invalid')).toBe('false');
     expect(alert(c)).toBe('');
@@ -268,6 +272,8 @@ describe('the consent', () => {
     await agree(c);
     await settle();
     expect(alert(c)).toContain(said('consent.changed'));
+    // This one stands above the notice, which is to be read again.
+    expect(errorAtButtons(c, buttonByText(c, said('consent.agree')))).toBe('');
     // The button went with the text: whoever cannot see the page starts again at its top (D6-SPEC-6).
     expect(document.activeElement).toBe(c.querySelector('h1'));
     expect(read).toHaveBeenCalledTimes(2);
@@ -278,6 +284,17 @@ describe('the consent', () => {
     await click(box(c));
     await agree(c, 'hi');
     expect(onConsented).toHaveBeenCalledTimes(1);
+  });
+
+  it('an agreement that did not arrive is said at the button, not above the notice', async () => {
+    consent.mockResolvedValueOnce(no('network', 0));
+    const c = await open();
+    await click(box(c));
+    await agree(c);
+    expect(errorAtButtons(c, buttonByText(c, said('consent.agree')))).toContain(
+      'We could not reach',
+    );
+    expect(c.querySelectorAll('[role="alert"]')).toHaveLength(1);
   });
 
   it('blank lines anywhere, the end included, and a line that comes twice are kept', async () => {

@@ -108,17 +108,6 @@ export function RulesStep({ declare, lobby, schedule, onDeclare, onStart, waits 
       <p className={ui.text}>{t('rules.intro')}</p>
       {startWindow === null ? null : <p className={ui.text}>{startWindow}</p>}
       {declare ? null : <ExtraTimeNote lobby={lobby} />}
-      <div id={`${id}-error`}>
-        <ErrorSummary
-          message={
-            problem === null
-              ? null
-              : problem === 'mustAck'
-                ? t('rules.mustAck')
-                : problemText(problem)
-          }
-        />
-      </div>
       <ul className={ui.list}>
         {RULES.map((rule) => (
           <li key={rule}>{t(`rules.item.${rule}`)}</li>
@@ -200,6 +189,18 @@ export function RulesStep({ declare, lobby, schedule, onDeclare, onStart, waits 
         </>
       ) : null}
       <Status message={waits === true ? common('common.startWaits') : ''} />
+      {/* Beside the button that was pressed: the rules above it are long. */}
+      <div id={`${id}-error`}>
+        <ErrorSummary
+          message={
+            problem === null
+              ? null
+              : problem === 'mustAck'
+                ? t('rules.mustAck')
+                : problemText(problem)
+          }
+        />
+      </div>
       <div className={ui.actions}>
         {declare ? (
           ways.map((body, k) => (

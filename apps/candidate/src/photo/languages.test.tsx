@@ -21,6 +21,7 @@ import { scheduled } from '../schedule/fixtures.test-helpers';
 import { startWindowText } from '../schedule/time';
 import {
   englishIn,
+  errorAtButtons,
   focusFixup,
   OUTCOME,
   pressFocused as click,
@@ -142,6 +143,8 @@ describe('the start photo on a Hindi page', () => {
     await press(c, 'photo.take');
     await press(c, 'photo.use');
     await waitFor(() => alert(c).includes(hi(key)), key);
+    // Beside the picture and its buttons: on a small screen the top of the step is out of sight.
+    expect(errorAtButtons(c, await button(c, hi('photo.retake')))).toContain(hi(key));
     checked(c);
     await screen?.speak('en');
     expect(alert(c)).toContain(lobbyCopy[key].en);

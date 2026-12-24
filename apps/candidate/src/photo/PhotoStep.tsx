@@ -302,7 +302,6 @@ export function PhotoStep(props: Props) {
   return (
     <section>
       <StepHeading key={title}>{t(title)}</StepHeading>
-      <ErrorSummary message={problem === null ? null : t(`photo.problem.${problem}`)} />
       {phase === 'denied' || phase === 'none' ? (
         <p className={ui.text}>{phase === 'denied' ? t('photo.denied') : t('photo.none')}</p>
       ) : (
@@ -331,6 +330,8 @@ export function PhotoStep(props: Props) {
           </svg>
         </div>
       ) : null}
+      {/* Under the picture: on a small screen the top of the step is out of sight. */}
+      <ErrorSummary message={problem === null ? null : t(`photo.problem.${problem}`)} />
       <div ref={buttons} className={ui.actions}>
         {phase === 'intro' || phase === 'starting' ? (
           <button
