@@ -186,8 +186,8 @@ export const fakeRecover: Recover = async (deps) => {
 export const fakeDeps = (device: FakeDevice = fakeDevice()): SessionDeps => ({
   parts: createParts(),
   openBuffer: device.openBuffer,
-  deleteStaleStores: async () => {
-    device.log.push('stale');
+  deleteStaleStores: async (own) => {
+    device.log.push(own === null ? 'stale' : `stale:not:${own}`);
   },
   recover: fakeRecover,
   deleteVoice: async (sessionId) => {

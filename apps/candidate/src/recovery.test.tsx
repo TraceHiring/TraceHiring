@@ -158,7 +158,7 @@ describe('into the test', { timeout: 20_000 }, () => {
     await settle(50);
     expect(edge.routes().filter((r) => r === 'attach')).toHaveLength(1);
     expect(edge.routes()).not.toContain('carry');
-    expect(device.log.filter((l) => l === 'stale')).toHaveLength(1);
+    expect(device.log.filter((l) => l.startsWith('stale'))).toEqual([`stale:not:${SESSION_ID}`]); // M3B-REV-21
     // The one buffer of the session: opened once, given the edge's key, never closed or wiped.
     expect(device.log.filter((l) => l === 'open')).toHaveLength(1);
     expect(device.log).toContain('key:given');

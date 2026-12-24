@@ -476,10 +476,10 @@ describe('the end of a session', () => {
     await kept.sync({ streamId: S2, events: run(1, 1) });
 
     vi.setSystemTime(Date.parse('2026-12-22T11:59:00.000Z'));
-    await deleteStaleStores();
+    await deleteStaleStores(null);
     expect((await raw()).records).toHaveLength(2);
     vi.setSystemTime(Date.parse('2026-12-22T12:01:00.000Z')); // 6 h 01 and 5 h 59
-    await deleteStaleStores();
+    await deleteStaleStores(null);
     const left = await raw();
     expect(left.records.map((r) => r.sessionId)).toEqual([SESSION_2]);
     expect(left.streams.map((r) => r.sessionId)).toEqual([SESSION_2]);
@@ -497,10 +497,24 @@ describe('the end of a session', () => {
     await near.stored();
     await near.sync({ streamId: S2, events: run(1, 1) });
     vi.setSystemTime(Date.parse('2026-12-22T06:00:00.000Z')); // set back by 5 minutes, not more
-    await deleteStaleStores();
+    await deleteStaleStores(null);
     expect((await raw()).records.map((r) => r.sessionId)).toEqual([SESSION_2]);
     vi.setSystemTime(Date.parse('2026-12-22T05:59:59.000Z'));
-    await deleteStaleStores();
+    await deleteStaleStores(null);
+    expect(await raw()).toEqual({ streams: [], records: [] });
+  });
+
+  it('but not the session of this tab: its clock was set right during the test (M3B-REV-21)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-12-23T06:00:00.000Z') });
+    const mine = open();
+    mine.useKey(newRawKey());
+    await mine.stored();
+    await mine.sync({ streamId: S1, events: run(1, 1) });
+    vi.setSystemTime(Date.parse('2026-12-22T06:00:00.000Z'));
+    await deleteStaleStores(SESSION);
+    expect((await raw()).records).toHaveLength(1);
+    vi.setSystemTime(Date.parse('2026-12-23T12:00:01.000Z')); // over 6 h it goes, whosever it is
+    await deleteStaleStores(SESSION);
     expect(await raw()).toEqual({ streams: [], records: [] });
   });
 
@@ -513,7 +527,7 @@ describe('the end of a session', () => {
     vi.setSystemTime(Date.parse('2026-12-22T09:00:00.000Z'));
     await buffer.sync({ streamId: S2, events: run(1, 1) });
     vi.setSystemTime(Date.parse('2026-12-22T11:00:00.000Z'));
-    await deleteStaleStores();
+    await deleteStaleStores(null);
     expect((await raw()).records).toHaveLength(2);
   });
 });
@@ -702,7 +716,7 @@ describe('a browser that refuses storage', () => {
 
   const deleteStaleStoresWithClock = async (): Promise<void> => {
     let done = false;
-    void deleteStaleStores().then(() => (done = true));
+    void deleteStaleStores(null).then(() => (done = true));
     const waiting = within();
     while (!done && waiting()) {
       await vi.advanceTimersByTimeAsync(250);
@@ -1040,7 +1054,7 @@ describe('two tabs on one session', () => {
     await one.wipe();
     expect((await raw()).streams.map((row) => row.sessionId)).toEqual([SESSION_2, SESSION_2]);
     vi.setSystemTime(Date.parse('2026-12-22T12:01:00.000Z'));
-    await deleteStaleStores();
+    await deleteStaleStores(null);
     expect((await raw()).streams).toEqual([]);
   });
 

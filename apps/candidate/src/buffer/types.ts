@@ -73,8 +73,8 @@ export interface OpenBufferDeps {
 }
 /** `openBuffer` in `buffer/session-buffer.ts`. */
 export type OpenBuffer = (deps: OpenBufferDeps) => SessionBuffer;
-/** `deleteStaleStores` in `buffer/session-buffer.ts`: on app load, stores with no record from the last 6 h (stale.ts). */
-export type DeleteStaleStores = () => Promise<void>;
+/** `deleteStaleStores` in `buffer/session-buffer.ts`: on app load, stores with no record from the last 6 h (stale.ts). `own`: the session of this tab. */
+export type DeleteStaleStores = (own: string | null) => Promise<void>;
 
 /** An attach answer with the times the caller needs: the server clock offset and when the request was sent. */
 export interface Attached {

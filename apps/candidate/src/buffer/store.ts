@@ -12,6 +12,8 @@
 // resolves with null instead of throwing or waiting for ever. A browser that refuses storage holds nothing; one that is
 // slow or fails may hold something, so its null is not an empty list (W2-16.1).
 
+import { isStale } from './stale';
+
 export const STORE_NAME = 'trace-candidate-buffer';
 const STREAMS = 'streams';
 const RECORDS = 'records';
@@ -89,8 +91,8 @@ export interface SealedStore {
   /** Deletes a stream's records and marks it as dropped. */
   drop(sessionId: string, streamId: string): Promise<true | null>;
   wipe(sessionId: string): Promise<true | null>;
-  /** Deletes every session whose newest record is older than `maxAgeMs`, or stamped more than `maxAheadMs` ahead. */
-  sweep(maxAgeMs: number, maxAheadMs: number): Promise<true | null>;
+  /** Deletes every session whose newest record says that it is stale (stale.ts). `own`: the session of this tab. */
+  sweep(own: string | null): Promise<true | null>;
   /** Closes the connection; a later call opens it again. */
   close(): void;
 }
@@ -368,7 +370,7 @@ export const createSealedStore = (): SealedStore => {
         return Promise.resolve(true);
       }),
 
-    sweep: (maxAgeMs, maxAheadMs) =>
+    sweep: (own) =>
       run<true>('readwrite', async (streams, records) => {
         const newest = new Map<string, number>();
         for (const row of await result(streams.getAll() as IDBRequest<StreamRow[]>)) {
@@ -376,8 +378,7 @@ export const createSealedStore = (): SealedStore => {
         }
         const now = Date.now();
         for (const [sessionId, touched] of newest) {
-          const age = now - touched;
-          if (age <= maxAgeMs && age >= -maxAheadMs) continue;
+          if (!isStale(touched, now, sessionId === own)) continue;
           streams.delete(ofSession(sessionId));
           records.delete(ofSession(sessionId));
         }

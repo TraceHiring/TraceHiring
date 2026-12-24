@@ -9,7 +9,6 @@ import type { ClientEventV3 } from '@trace/shared/contracts/candidate';
 import { isOffline } from '../api';
 import { retryAfterMs } from './retry-after';
 import { encodeEvent, importKey, newRawKey, sealedSize, sealEvent, unsealEvent } from './seal';
-import { AHEAD_MS, STALE_AFTER_MS } from './stale';
 import { createSealedStore, recordSize, type SealedRecord, type Usage } from './store';
 import type { BufferStatus, DeleteStaleStores, OpenBuffer, StreamTail } from './types';
 
@@ -370,8 +369,8 @@ export const openBuffer: OpenBuffer = ({ api, sessionToken, sessionId }) => {
   };
 };
 
-export const deleteStaleStores: DeleteStaleStores = async () => {
+export const deleteStaleStores: DeleteStaleStores = async (own) => {
   const store = createSealedStore();
-  await store.sweep(STALE_AFTER_MS, AHEAD_MS);
+  await store.sweep(own);
   store.close();
 };

@@ -266,7 +266,8 @@ export function App({ boot = EMPTY_BOOT, deps = SESSION_DEPS }: AppProps) {
   useEffect(() => {
     if (stale.current) return;
     stale.current = true;
-    void deps.deleteStaleStores(); // W2-12, M3b B-14: only stores with nothing from the last 6 h
+    // W2-12, M3b B-14: only stores with nothing from the last 6 h
+    void deps.deleteStaleStores(loadSession()?.view.sessionId ?? null);
   }, [deps]);
 
   const onTest = useCallback((test: RunningTest | null) => {

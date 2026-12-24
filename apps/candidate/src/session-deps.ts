@@ -22,10 +22,10 @@ const depsWith = (parts: Parts): SessionDeps => ({
   parts,
   openBuffer,
   /** What was never delivered goes after 6 h (buffer/stale.ts): the events, and the recordings (B-14). */
-  async deleteStaleStores() {
-    await deleteStaleStores();
+  async deleteStaleStores(own) {
+    await deleteStaleStores(own);
     try {
-      await (await parts.purge.load()).deleteStaleVoice();
+      await (await parts.purge.load()).deleteStaleVoice(own);
     } catch {
       // The code could not be loaded: the next visit does it.
     }

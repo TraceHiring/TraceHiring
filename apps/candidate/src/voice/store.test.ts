@@ -206,7 +206,7 @@ describe('the limits', () => {
     vi.spyOn(Date, 'now').mockReturnValue(now);
     await keep(key, 0, place(), OTHER);
     expect(await raw()).toHaveLength(5);
-    await store().sweep(6 * 3_600_000, 60_000);
+    await store().sweep(null);
     expect((await raw()).map((row) => row['sessionId'])).toEqual([OTHER, OTHER]);
   });
 

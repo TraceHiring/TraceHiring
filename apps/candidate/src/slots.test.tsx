@@ -62,7 +62,7 @@ vi.mock('./test/Test', () => ({
   },
 }));
 vi.mock('./voice/purge', () => ({
-  deleteStaleVoice: async () => void purged.push('stale'),
+  deleteStaleVoice: async (own: string | null) => void purged.push(`stale but ${own}`),
   deleteVoiceOf: async (id: string) => void purged.push(id),
 }));
 
@@ -216,7 +216,7 @@ describe('the recordings at the receipt (B-20, B-21, D7-SEC-2)', () => {
 });
 
 it('the purge on load covers the recordings, and a withdrawal deletes one session’s (B-14, §3.6)', async () => {
-  await SESSION_DEPS.deleteStaleStores();
+  await SESSION_DEPS.deleteStaleStores('mine');
   await SESSION_DEPS.deleteVoice('one');
-  expect(purged).toEqual(['stale', 'one']);
+  expect(purged).toEqual(['stale but mine', 'one']);
 });

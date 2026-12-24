@@ -5,6 +5,7 @@
 //
 // `takes` has one row per recording, `pieces` one per piece, both under [session, position, attempt]. Every write is one
 // transaction over both, so two tabs take turns. No call throws or waits for ever: null means "not now".
+import { isStale } from '../buffer/stale';
 import { createConnection, result } from '../buffer/store';
 
 export const VOICE_STORE_NAME = 'trace-candidate-voice';
@@ -67,8 +68,8 @@ export interface VoiceStore {
   /** One piece, or the whole recording. */
   drop(sessionId: string, place: VoicePlace, chunk?: number): Promise<true | null>;
   wipe(sessionId: string): Promise<true | null>;
-  /** Deletes every session whose newest piece is older than `maxAgeMs`, or stamped more than `maxAheadMs` ahead. */
-  sweep(maxAgeMs: number, maxAheadMs: number): Promise<true | null>;
+  /** Deletes every session whose newest piece says that it is stale (stale.ts). `own`: the session of this tab. */
+  sweep(own: string | null): Promise<true | null>;
   /** A later call opens it again. */
   close(): void;
 }
@@ -164,7 +165,7 @@ export const createVoiceStore = (): VoiceStore => {
         return true;
       }),
 
-    sweep: (maxAgeMs, maxAheadMs) =>
+    sweep: (own) =>
       run<true>('readwrite', async (takes, pieces) => {
         const newest = new Map<string, number>();
         for (const row of await result(takes.getAll() as IDBRequest<TakeRow[]>)) {
@@ -172,8 +173,7 @@ export const createVoiceStore = (): VoiceStore => {
         }
         const now = Date.now();
         for (const [sessionId, touched] of newest) {
-          const age = now - touched;
-          if (age <= maxAgeMs && age >= -maxAheadMs) continue;
+          if (!isStale(touched, now, sessionId === own)) continue;
           takes.delete(under(sessionId));
           pieces.delete(under(sessionId));
         }

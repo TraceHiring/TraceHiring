@@ -53,9 +53,20 @@ describe('the recordings', () => {
     await keepAt(NOW - 60_000, 'grown', 1);
     await keepAt(NOW + AHEAD_MS + 1, 'ahead');
     await keepAt(NOW + AHEAD_MS, 'nearly');
-    await deleteStaleVoice();
+    await deleteStaleVoice(null);
     const all = ['old', 'just', 'grown', 'ahead', 'nearly'];
     expect(await left(...all)).toEqual(['just', 'grown', 'nearly']);
+  });
+
+  // M3B-REV-21: a clock that was fast and is set right during a test.
+  it('of the session of this tab stay whatever their stamp is ahead, and go after 6 h like any other', async () => {
+    await keepAt(NOW + 60 * 60_000, 'mine');
+    await keepAt(NOW + 60 * 60_000, 'theirs');
+    await deleteStaleVoice('mine');
+    expect(await left('mine', 'theirs')).toEqual(['mine']);
+    await keepAt(NOW - STALE_AFTER_MS - 1, 'old');
+    await deleteStaleVoice('old');
+    expect(await left('old')).toEqual([]);
   });
 
   it('of one session go when its candidate withdrew, also when nothing is open', async () => {
@@ -67,7 +78,7 @@ describe('the recordings', () => {
 
   it('a browser without storage: nothing to do, and nothing thrown', async () => {
     globalThis.indexedDB = undefined as unknown as IDBFactory;
-    await expect(deleteStaleVoice()).resolves.toBeUndefined();
+    await expect(deleteStaleVoice(null)).resolves.toBeUndefined();
     await expect(deleteVoiceOf('mine')).resolves.toBeUndefined();
   });
 });
