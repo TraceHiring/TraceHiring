@@ -56,6 +56,7 @@ import { Nudge } from './Nudge';
 import { createOutbox, type AckInfo, type EndReason, type MomentBody, type Outbox } from './outbox';
 import { NOTES_MAX_CHARS, Scratchpad } from './Scratchpad';
 import { SectionBar } from './SectionBar';
+import { SectionTimer } from './SectionTimer';
 import {
   canOpen,
   highestServed,
@@ -68,7 +69,7 @@ import {
 } from './sections';
 import { installSignals, type Signals } from './signals';
 import styles from './Test.module.css';
-import { Timer } from './Timer';
+import { ExtraTime, Timer } from './Timer';
 import { useNudge } from './useNudge';
 import { TRANSITION, useSectionTransition } from './useSectionTransition';
 import { isSpoken, useSpoken, type SpokenItem } from './useSpoken';
@@ -1200,18 +1201,27 @@ export function Test({
 
   return (
     <section className={styles.test}>
-      <div className={styles.bar}>
-        <StepHeading>{view.title}</StepHeading>
+      <StepHeading>{view.title}</StepHeading>
+      <div className={styles.times}>
         <Timer
           deadlineAtMs={clock.deadlineAtMs}
           offsetMs={clock.offsetMs}
           standsAtMs={halt === null || halt.runs === true ? null : halt.standsAtMs}
-          extraSeconds={view.extraTimeSeconds}
           onExpire={() => {
             if (!halted()) setTimeUp(true);
           }}
         />
+        {v2 && section?.state === 'open' && section.deadlineAtMs !== undefined ? (
+          <SectionTimer
+            key={section.id}
+            deadlineAtMs={section.deadlineAtMs}
+            testDeadlineAtMs={clock.deadlineAtMs}
+            offsetMs={clock.offsetMs}
+            standsAtMs={halt?.standsAtMs ?? null}
+          />
+        ) : null}
       </div>
+      <ExtraTime extraSeconds={view.extraTimeSeconds} />
       <Status message={statusLine} />
       <Status message={notSaving ? t('test.keepOpen') : ''} />
       <Status message={notRestored ? t('test.notRestored') : ''} />
@@ -1238,9 +1248,6 @@ export function Test({
           ref={barRef}
           section={section}
           of={layout.sections.length}
-          testDeadlineAtMs={clock.deadlineAtMs}
-          offsetMs={clock.offsetMs}
-          standsAtMs={halt?.standsAtMs ?? null}
           canFinish={layout.sections.length > 1 && !locked}
           confirming={confirmFinish}
           onAsk={() => setConfirmFinish(true)}

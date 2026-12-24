@@ -14,14 +14,11 @@ interface Props {
   offsetMs: number;
   /** M3a (W2-11): the server time the clock stands at while the test is paused; it neither ends nor speaks then. */
   standsAtMs: number | null;
-  /** M3b B-12: how much of the time is the candidate's extra time; it is in the deadline already. */
-  extraSeconds?: number | undefined;
   onExpire(): void;
 }
 
-export function Timer({ deadlineAtMs, offsetMs, standsAtMs, extraSeconds = 0, onExpire }: Props) {
+export function Timer({ deadlineAtMs, offsetMs, standsAtMs, onExpire }: Props) {
   const t = useCopy(testCopy);
-  const { minutes, seconds } = useDurations();
   const now = useNow();
   const stands = standsAtMs !== null;
   const left = stands
@@ -43,14 +40,15 @@ export function Timer({ deadlineAtMs, offsetMs, standsAtMs, extraSeconds = 0, on
       <span className={ui.srOnly} aria-live="polite">
         {said === null ? '' : t(`test.announce.${said}`)}
       </span>
-      {extraSeconds > 0 ? (
-        <span className={styles.timerLabel}>
-          {t('test.extraTime', {
-            time:
-              extraSeconds < 60 ? seconds(extraSeconds) : minutes(Math.round(extraSeconds / 60)),
-          })}
-        </span>
-      ) : null}
     </div>
   );
+}
+
+/** M3b B-12: how much of the time is the candidate's extra time; it is in the deadline already. */
+export function ExtraTime({ extraSeconds = 0 }: { extraSeconds?: number | undefined }) {
+  const t = useCopy(testCopy);
+  const { minutes, seconds } = useDurations();
+  if (extraSeconds <= 0) return null;
+  const time = extraSeconds < 60 ? seconds(extraSeconds) : minutes(Math.round(extraSeconds / 60));
+  return <p className={ui.muted}>{t('test.extraTime', { time })}</p>;
 }

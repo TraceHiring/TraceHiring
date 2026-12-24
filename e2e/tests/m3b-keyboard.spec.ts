@@ -233,6 +233,21 @@ test('the whole way needs only a keyboard, and the focus is never lost, hidden o
     await keys.to(en.field('answer'));
     await page.keyboard.type('A queue with a retry.');
     await expect(en.field('answer')).toHaveValue('A queue with a retry.');
+    // M3B-REV-5: in a small window the time stays in view while the answer is written, and what has the focus is not behind it,
+    // on the way down and back up again.
+    keys.at('written question, small window');
+    const size = page.viewportSize() ?? { width: 1280, height: 720 };
+    await page.setViewportSize({ width: 320, height: 320 });
+    const timer = page.getByTestId('timer');
+    await expect(timer).toBeInViewport({ ratio: 1 });
+    await keys.to(en.button('submit'));
+    await expect(timer).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole('heading', { level: 1 })).not.toBeInViewport();
+    await keys.backTo(en.button('finish'));
+    await expect(timer).toBeInViewport({ ratio: 1 });
+    await keys.to(en.field('answer'));
+    await page.setViewportSize(size);
+    keys.at('written question');
     // Tab leaves the text and writes nothing into it.
     await keys.toAndPress(en.button('next'));
     await expect(ui.question(3, run.items)).toBeVisible();
