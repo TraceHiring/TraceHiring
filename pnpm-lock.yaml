@@ -290,6 +290,9 @@ overrides:
   ws: 8.23.0
   es-toolkit: 1.53.2
 
+patchedDependencies:
+  wrangler@4.149.0: 50ef9eb628b6f1765154fed3b7c12a626a9c0785f7209c55285d2cde4cb094fd
+
 importers:
 
   .:
@@ -326,7 +329,7 @@ importers:
         version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-istanbul@4.1.12)(happy-dom@21.0.4)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(jiti@2.6.1))
       wrangler:
         specifier: 'catalog:'
-        version: 4.149.0(@types/node@22.20.5)
+        version: 4.149.0(patch_hash=50ef9eb628b6f1765154fed3b7c12a626a9c0785f7209c55285d2cde4cb094fd)(@types/node@22.20.5)
 
   apps/candidate:
     dependencies:
@@ -720,7 +723,7 @@ importers:
     dependencies:
       '@sentry/cloudflare':
         specifier: 'catalog:'
-        version: 11.1.0(wrangler@4.149.0(@types/node@22.20.5))
+        version: 11.1.0(wrangler@4.149.0(patch_hash=50ef9eb628b6f1765154fed3b7c12a626a9c0785f7209c55285d2cde4cb094fd)(@types/node@22.20.5))
       '@trace/item-delivery':
         specifier: workspace:*
         version: link:../../packages/item-delivery
@@ -772,7 +775,7 @@ importers:
         version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-istanbul@4.1.12)(happy-dom@21.0.4)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(jiti@2.6.1))
       wrangler:
         specifier: 'catalog:'
-        version: 4.149.0(@types/node@22.20.5)
+        version: 4.149.0(patch_hash=50ef9eb628b6f1765154fed3b7c12a626a9c0785f7209c55285d2cde4cb094fd)(@types/node@22.20.5)
 
   workers/edge:
     dependencies:
@@ -821,13 +824,13 @@ importers:
         version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-istanbul@4.1.12)(happy-dom@21.0.4)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(jiti@2.6.1))
       wrangler:
         specifier: 'catalog:'
-        version: 4.149.0(@types/node@22.20.5)
+        version: 4.149.0(patch_hash=50ef9eb628b6f1765154fed3b7c12a626a9c0785f7209c55285d2cde4cb094fd)(@types/node@22.20.5)
 
   workers/jobs:
     dependencies:
       '@sentry/cloudflare':
         specifier: 'catalog:'
-        version: 11.1.0(wrangler@4.149.0(@types/node@22.20.5))
+        version: 11.1.0(wrangler@4.149.0(patch_hash=50ef9eb628b6f1765154fed3b7c12a626a9c0785f7209c55285d2cde4cb094fd)(@types/node@22.20.5))
       '@trace/band-engine':
         specifier: workspace:*
         version: link:../../packages/band-engine
@@ -876,7 +879,7 @@ importers:
         version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.20.5)(@vitest/coverage-istanbul@4.1.12)(happy-dom@21.0.4)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(jiti@2.6.1))
       wrangler:
         specifier: 'catalog:'
-        version: 4.149.0(@types/node@22.20.5)
+        version: 4.149.0(patch_hash=50ef9eb628b6f1765154fed3b7c12a626a9c0785f7209c55285d2cde4cb094fd)(@types/node@22.20.5)
 
 packages:
 
@@ -4581,7 +4584,7 @@ snapshots:
       '@sentry/replay': 11.1.0
       '@sentry/replay-canvas': 11.1.0
 
-  '@sentry/cloudflare@11.1.0(wrangler@4.149.0(@types/node@22.20.5))':
+  '@sentry/cloudflare@11.1.0(wrangler@4.149.0(patch_hash=50ef9eb628b6f1765154fed3b7c12a626a9c0785f7209c55285d2cde4cb094fd)(@types/node@22.20.5))':
     dependencies:
       '@opentelemetry/api': 1.9.1
       '@sentry/conventions': 0.24.0
@@ -4590,7 +4593,7 @@ snapshots:
       '@sentry/server-utils': 11.1.0
       magic-string: 0.30.21
     optionalDependencies:
-      wrangler: 4.149.0(@types/node@22.20.5)
+      wrangler: 4.149.0(patch_hash=50ef9eb628b6f1765154fed3b7c12a626a9c0785f7209c55285d2cde4cb094fd)(@types/node@22.20.5)
 
   '@sentry/conventions@0.24.0': {}
 
@@ -6635,7 +6638,7 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  wrangler@4.149.0(@types/node@22.20.5):
+  wrangler@4.149.0(patch_hash=50ef9eb628b6f1765154fed3b7c12a626a9c0785f7209c55285d2cde4cb094fd)(@types/node@22.20.5):
     dependencies:
       '@cloudflare/kv-asset-handler': 0.5.0
       '@cloudflare/unenv-preset': 2.16.2(unenv@2.0.0-rc.24)(workerd@1.20261006.1)

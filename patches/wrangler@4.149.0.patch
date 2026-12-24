@@ -1,0 +1,13 @@
+diff --git a/wrangler-dist/ProxyWorker.js b/wrangler-dist/ProxyWorker.js
+index 31c2e840239d5389e5828764c3be2732228fc94d..4dccaec4e813daff5da73316dff7caa3bf51984a 100644
+--- a/wrangler-dist/ProxyWorker.js
++++ b/wrangler-dist/ProxyWorker.js
+@@ -163,7 +163,7 @@ var ProxyWorker = class {
+           if (isSameUserWorkerOrigin(
+             userWorkerUrl,
+             this.proxyData?.userWorkerUrl
+-          ) && (request.method === "GET" || request.method === "HEAD") && attempt < 2) {
++          ) && (request.method === "GET" || request.method === "HEAD" || request.method === "OPTIONS") && attempt < 2) {
+             setTimeout(
+               () => {
+                 if (this.proxyData !== proxyData) {

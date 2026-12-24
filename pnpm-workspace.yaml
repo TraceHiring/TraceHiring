@@ -142,3 +142,11 @@ overrides:
 auditConfig:
   ignoreGhsas:
     - GHSA-vfj7-8cjw-p6xm
+
+# wrangler, only its proxy for `wrangler dev` (the local browser tests; nothing of a deploy): it sends a request again when it met an
+# idle connection that was just closing, but only GET and HEAD, so a browser's preflight was lost and with it the request behind it
+# (CI run 51501996298; cloudflare/workers-sdk 14641, 16741). A preflight has no body and changes nothing: OPTIONS is sent again too.
+# Remove once a release does so itself; with an upgrade of wrangler this entry is renewed or removed
+# (scripts/test/wrangler-dev-proxy.test.mjs).
+patchedDependencies:
+  wrangler@4.149.0: patches/wrangler@4.149.0.patch
