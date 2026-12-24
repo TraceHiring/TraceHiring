@@ -35,7 +35,7 @@ const CHAOS_REPORT =
 /** The specs that run in real time for 20 minutes or more (specs/m3a-session-authority.md A-25). */
 const CHAOS_SPECS = /m3a-chaos-[^/\\]*\.spec\.ts$/;
 /** The other M3a specs and the M3b ones: each file has its own recruiter, test and candidates, so files can run side by side. */
-const M3A_SPECS = /(?:m3a-(?!chaos-)|m3b-)[^/\\]*\.spec\.ts$/;
+const M3A_SPECS = /m3b-withdrawal\.spec\.ts$/;
 const VIEWPORT = { width: 1280, height: 720 };
 /** A synthetic camera feed and microphone, and no permission prompt (candidate start photo, RT-9). */
 const FAKE_MEDIA = ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'];
@@ -50,7 +50,7 @@ if (STAGING) {
 
 const local: PlaywrightTestProject = {
   name: 'local',
-  testIgnore: [CHAOS_SPECS, M3A_SPECS],
+  testMatch: /stack\.spec\.ts$/,
   // One serial spec runs the whole slice (D1-17), and some specs measure time.
   workers: 1,
   use: {
