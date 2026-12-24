@@ -34,9 +34,7 @@ interface Props {
 export function Question({ item, lang, images = null, editable, voice, ...answer }: Props) {
   return (
     <>
-      <p className={styles.prompt} lang={lang}>
-        {item.prompt}
-      </p>
+      <p className={styles.prompt}>{item.prompt}</p>
       {images}
       {item.kind === 'mcq' ? (
         <McqItem
