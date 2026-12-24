@@ -383,6 +383,7 @@ describe('exactly-once against the real schema (AT-D16)', () => {
         evidence: s.evidence,
         log: createLogger({ service: 'jobs', version: 'dev', sink: () => undefined }),
         now: () => Date.now(),
+        report: () => undefined,
         send: () => Promise.reject(new Error('nothing is sent')),
         pictures: { delete: () => Promise.reject(new Error('nothing is deleted')) },
         fingerprintKey: null,

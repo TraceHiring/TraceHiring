@@ -27,6 +27,7 @@ const side = (w: IntegrityWorld, patch: Partial<IntegrityContext<IntegrityQueueM
     evidence: w.evidence,
     log: createLogger({ service: 'jobs', version: 'dev', sink: () => undefined }),
     now: () => 0,
+    report: () => undefined,
     send: () => Promise.reject(new Error('nothing is sent before M4')),
     pictures: { delete: () => Promise.reject(new Error('nothing is deleted before M4')) },
     fingerprintKey: null,

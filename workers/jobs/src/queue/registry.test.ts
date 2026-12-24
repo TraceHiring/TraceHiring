@@ -2,6 +2,7 @@
 // its own, and nothing of the other's. Synthetic data only.
 import { IntegrityQueueMessage } from '@trace/shared/contracts/m4';
 import { ScoringQueueMessage } from '@trace/shared/contracts/m5';
+import type { ErrorReporter, SerializedError } from '@trace/shared/log';
 import type {
   IntegrityContext,
   QualityContext,
@@ -57,8 +58,12 @@ const bucket = (objects: Record<string, string> = {}) => {
   };
 };
 /** The registry over these bindings, with both contexts. */
-const build = (bindings: Record<string, unknown> = {}, open?: OpenStage) => {
-  const registry = registryFor(env(bindings), open);
+const build = (
+  bindings: Record<string, unknown> = {},
+  open?: OpenStage,
+  reporter?: ErrorReporter,
+) => {
+  const registry = registryFor(env(bindings), open, reporter);
   return {
     registry,
     quality: given.quality.at(-1) as QualityContext<ScoringQueueMessage>,
@@ -264,6 +269,31 @@ describe('the bucket', () => {
     expect(await read(JSON.stringify(foreign))).toBeNull();
     const ruleset = '3f2b8c1e-9a47-4d6b-8e15-7c0a2d94b998';
     expect(await read(JSON.stringify(message), { ...ids, rulesetVersionId: ruleset })).toBeNull();
+  });
+});
+
+describe('the reporter (BR-SPEC-1)', () => {
+  it('each side can report an error without throwing it, redacted and with the release', () => {
+    const seen: [SerializedError, { release: string } | undefined][] = [];
+    const { quality, integrity } = build({}, undefined, {
+      capture: (error, ctx) => seen.push([error, ctx]),
+    });
+    class DailyLimitError extends Error {
+      override readonly name = 'DailyLimitError';
+    }
+    quality.report(new DailyLimitError('quality_daily_limit'));
+    integrity.report(new Error('integrity_note'));
+    expect(seen.map(([e, ctx]) => [e.name, ctx])).toEqual([
+      ['DailyLimitError', { release: 'dev' }],
+      ['Error', { release: 'dev' }],
+    ]);
+    // A reporter that fails never stops the job.
+    const broken = build({}, undefined, {
+      capture: () => {
+        throw new Error('reporter down');
+      },
+    });
+    expect(() => broken.quality.report(new Error('quality_note'))).not.toThrow();
   });
 });
 

@@ -59,6 +59,11 @@ export interface AnswerFiles {
 interface SideContext<M, S extends string> {
   readonly db: SideDb<S>;
   readonly log: Logger;
+  /**
+   * Tells the operator of an error that ends nothing: a limit reached, a message left alone. The error's name and a constant code,
+   * never an answer, a transcript or a person, as in the log. A throw is reported by the consumer already.
+   */
+  report(error: Error): void;
   /** Sends to the side's own queue. Never inside an open transaction. */
   send(message: M, options?: SendOptions): Promise<void>;
   /** Epoch ms. Tests inject their own. */

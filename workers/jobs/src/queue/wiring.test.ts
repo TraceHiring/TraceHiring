@@ -2,6 +2,7 @@
 // Each stage opens its own connection as its own worker role with the message's org as the job org; the sweep runs
 // with no org, each list on the login of its side; a missing evidence binding fails closed. The grader: quality/register.test.ts.
 import type { SqlTx } from '@trace/shared/jobs';
+import type { SerializedError } from '@trace/shared/log';
 import { describe, expect, it, vi } from 'vitest';
 import { DRAFTING_NOT_IMPLEMENTED, draftingConsumer } from '../drafting/stub.js';
 import { MEMBERS_NOT_IMPLEMENTED, membersConsumer } from '../members/stub.js';
@@ -120,9 +121,9 @@ describe('pendingStagesFor', () => {
 
   it('one failed list does not hold back the others, and is reported', async () => {
     const line = vi.spyOn(console, 'log').mockImplementation(() => undefined);
-    const reported: Error[] = [];
-    const rows = await pendingStagesFor(9, env(), lists(['scoring_sweep']), (e) => {
-      reported.push(e);
+    const reported: SerializedError[] = [];
+    const rows = await pendingStagesFor(9, env(), lists(['scoring_sweep']), {
+      capture: (e) => void reported.push(e),
     });
     expect(named(rows)).toEqual(['integrity_sweep-1', 'sweep-1', 'integrity_sweep-2', 'sweep-2']);
     expect(reported.map((e) => e.name)).toEqual(['SweepListError']);
@@ -132,8 +133,8 @@ describe('pendingStagesFor', () => {
 
   it('two failed lists are two reports; only when none can be read does it reject', async () => {
     const line = vi.spyOn(console, 'log').mockImplementation(() => undefined);
-    const reported: Error[] = [];
-    const tell = (e: Error) => void reported.push(e);
+    const reported: SerializedError[] = [];
+    const tell = { capture: (e: SerializedError) => void reported.push(e) };
     const two = lists(['scoring_sweep', 'integrity_sweep']);
     expect(named(await pendingStagesFor(9, env(), two, tell))).toEqual(['sweep-1', 'sweep-2']);
     expect(reported).toHaveLength(2);

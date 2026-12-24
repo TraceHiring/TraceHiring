@@ -6,7 +6,12 @@
 // M1 R5-13: dispatchQueue routes each batch to the consumer of its queue (mirror, AI drafting, member provisioning);
 // M2 R5-9 adds the messaging queue.
 import { resolveVersion } from '@trace/shared';
-import { createLogger, type ErrorReporter } from '@trace/shared/log';
+import {
+  createLogger,
+  noopErrorReporter,
+  reportError,
+  type ErrorReporter,
+} from '@trace/shared/log';
 import type { Side, SweepRow } from '@trace/shared/stage-registry';
 import { stagesOf } from '../mirror/pipeline.js';
 import { markSwept, sweepPending, takeInTurn } from '../sweep/pending.js';
@@ -20,8 +25,12 @@ import { DEFAULT_SWEEP_LIMIT, type PendingStage } from './sweep.js';
 export { unavailableEvidence } from './evidence.js';
 export type { OpenStage } from './stage-db.js';
 
-export const stagesFor = (env: Env, open: OpenStage = withStageConnection): Stages => {
-  const { quality, integrity } = registryFor(env, open);
+export const stagesFor = (
+  env: Env,
+  open: OpenStage = withStageConnection,
+  reporter: ErrorReporter = noopErrorReporter,
+): Stages => {
+  const { quality, integrity } = registryFor(env, open, reporter);
   const sides = [quality.registration, integrity.registration];
   return stagesOf({
     db: { run: (stage, orgId, fn) => open(env, stage, orgId, fn) },
@@ -49,9 +58,9 @@ export const pendingStagesFor = async (
   limit: number,
   env: Env,
   open: OpenStage = withStageConnection,
-  onListFailed: (error: Error) => void = () => undefined,
+  reporter: ErrorReporter = noopErrorReporter,
 ): Promise<PendingStage[]> => {
-  const { quality, integrity } = registryFor(env, open);
+  const { quality, integrity } = registryFor(env, open, reporter);
   const replayed = [quality.registration, integrity.registration].flatMap(({ side, sweep }) =>
     sweep.flatMap((s) => (s.replay === 'mirror' ? [{ list: side as string, read: s.list }] : [])),
   );
@@ -70,10 +79,11 @@ export const pendingStagesFor = async (
   }
   if (lists.length === 0) throw failed[0]?.err;
   if (failed.length > 0) {
-    const log = createLogger({ service: 'jobs', version: resolveVersion(env.VERSION) });
+    const release = resolveVersion(env.VERSION);
+    const log = createLogger({ service: 'jobs', version: release });
     for (const { list, err } of failed) {
       log.error('sweep.list_failed', { list, failure: failureOf(err) }, { err });
-      onListFailed(new SweepListError('sweep_list_failed'));
+      reportError(reporter, new SweepListError('sweep_list_failed'), { release });
     }
   }
   // runSweep parses every row again: one with another stage is skipped there and logged.
@@ -84,8 +94,9 @@ export const pendingStagesFor = async (
 export const ownSweepsFor = async (
   env: Env,
   open: OpenStage = withStageConnection,
+  reporter: ErrorReporter = noopErrorReporter,
 ): Promise<void> => {
-  const { quality, integrity } = registryFor(env, open);
+  const { quality, integrity } = registryFor(env, open, reporter);
   const failed: unknown[] = [];
   for (const source of [...quality.registration.sweep, ...integrity.registration.sweep]) {
     if (source.replay !== 'own') continue;
@@ -163,7 +174,7 @@ export const sideConsumerFor =
   async (batch, env) => {
     const release = resolveVersion(env.VERSION);
     const log = createLogger({ service: 'jobs', version: release });
-    const registry = registryFor(env, open);
+    const registry = registryFor(env, open, reporter);
     const consume = <M extends SideMessage>({ registration, send }: RegisteredSide<M>) =>
       processSideBatch(batch, { registration, resend: send, log, reporter, release });
     await (side === 'quality' ? consume(registry.quality) : consume(registry.integrity));

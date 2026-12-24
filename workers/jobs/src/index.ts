@@ -12,8 +12,6 @@
 // then dead-lettered, never acked without its results. trace-scoring and trace-integrity (M4 bridge) go to the side that owns
 // them (queue/registry.ts). The sweep reads three lists, each on the login of its side; the same
 // cron fails stranded queued drafting jobs as the authoring worker (drafting/sweep.ts, R5-64 m).
-import { resolveVersion } from '@trace/shared';
-import { reportError } from '@trace/shared/log';
 import { createApp } from './app.js';
 import { createDraftingConsumer } from './drafting/consumer.js';
 import { draftSweepFor } from './drafting/sweep.js';
@@ -39,16 +37,13 @@ const app = createApp({ reporter: sentryReporter });
 
 const { queue: mirrorQueue, scheduled } = createQueueHandlers({
   reporter: sentryReporter,
-  stages: (env) => stagesFor(env),
-  pendingStages: (limit, env) =>
-    pendingStagesFor(limit, env, undefined, (error) =>
-      reportError(sentryReporter, error, { release: resolveVersion(env.VERSION) }),
-    ),
+  stages: (env) => stagesFor(env, undefined, sentryReporter),
+  pendingStages: (limit, env) => pendingStagesFor(limit, env, undefined, sentryReporter),
   markSwept: (rows, env) => markSweptFor(rows, env),
   draftSweep: (env) => draftSweepFor(env),
   messagesClaim: async (env) => messagesClaimFor(env),
   extraTimeSla: (env) => extraTimeSlaFor(env),
-  ownSweeps: (env) => ownSweepsFor(env),
+  ownSweeps: (env) => ownSweepsFor(env, undefined, sentryReporter),
 });
 
 const queue = dispatchQueue({

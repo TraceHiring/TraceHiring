@@ -7,7 +7,12 @@ import { SessionMirrorMessage, checkMirrorV2 } from '@trace/shared/contracts/can
 import type { IntegrityQueueMessage } from '@trace/shared/contracts/m4';
 import type { ScoringQueueMessage } from '@trace/shared/contracts/m5';
 import type { EvidenceReader } from '@trace/shared/jobs';
-import { createLogger } from '@trace/shared/log';
+import {
+  createLogger,
+  noopErrorReporter,
+  reportError,
+  type ErrorReporter,
+} from '@trace/shared/log';
 import type {
   SendOptions,
   SessionIds,
@@ -80,10 +85,16 @@ const storedMirror =
     }
   };
 
-export const registryFor = (env: Env, open: OpenStage = withStageConnection): Registry => {
+export const registryFor = (
+  env: Env,
+  open: OpenStage = withStageConnection,
+  reporter: ErrorReporter = noopErrorReporter,
+): Registry => {
   const evidence =
     env.EVIDENCE === undefined ? unavailableEvidence : r2EvidenceReader(env.EVIDENCE);
-  const log = createLogger({ service: 'jobs', version: resolveVersion(env.VERSION) });
+  const release = resolveVersion(env.VERSION);
+  const log = createLogger({ service: 'jobs', version: release });
+  const report = (error: Error): void => reportError(reporter, error, { release });
   const now = () => Date.now();
   const toQuality = sender<ScoringQueueMessage>('quality', env.SCORING_QUEUE);
   const toIntegrity = sender<IntegrityQueueMessage>('integrity', env.INTEGRITY_QUEUE);
@@ -91,7 +102,7 @@ export const registryFor = (env: Env, open: OpenStage = withStageConnection): Re
     quality: {
       send: toQuality,
       registration: registerQuality(env, {
-        ...{ log, now, send: toQuality },
+        ...{ log, report, now, send: toQuality },
         evidence: answerFiles(evidence),
         db: sideDb(env, open),
         transcripts: r2TranscriptStore(env.EVIDENCE),
@@ -105,7 +116,7 @@ export const registryFor = (env: Env, open: OpenStage = withStageConnection): Re
     integrity: {
       send: toIntegrity,
       registration: registerIntegrity({
-        ...{ evidence, log, now, send: toIntegrity },
+        ...{ evidence, log, report, now, send: toIntegrity },
         db: sideDb(env, open),
         pictures: r2PictureEraser(env.EVIDENCE),
         fingerprintKey: env.FINGERPRINT_KEY || null,

@@ -67,6 +67,7 @@ const context = (
       transcripts: { put: never, get: never },
       log: createLogger({ service: 'jobs', version: 'dev', sink: () => undefined }),
       now: () => 0,
+      report: () => undefined,
       send: (message) => Promise.resolve(void sent.push(message)),
       notifyIntegrity: (ids, cause) => Promise.resolve(void sent.push({ ids, cause })),
     },
