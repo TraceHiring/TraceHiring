@@ -2,7 +2,7 @@
 // the granted extra time, the three accommodation flags, the device summary and the employer's support contact. A later login
 // never changes them. Pure.
 import type { TestPackage } from '@trace/shared/contracts/candidate';
-import type { SessionStartExtras } from '@trace/shared/contracts/m3b';
+import { pageFlags, type SessionStartExtras } from '@trace/shared/contracts/m3b';
 import type { PackageV2, V2Header } from './session-core-v2.js';
 
 export type Extras = SessionStartExtras;
@@ -42,7 +42,8 @@ export const scaledHeader = (header: V2Header, pct: number): V2Header => ({
 export const extrasView = (extras: Extras | undefined, finished: boolean) => ({
   extraTimeSeconds: extras?.extraTimeSeconds ?? 0,
   ...(extras === undefined ? {} : { support: extras.support }),
-  ...(extras === undefined || finished ? {} : { accommodationFlags: extras.flags }),
+  // M4 A4-13: the page's own three; that the candidate types with a help never leaves the edge.
+  ...(extras === undefined || finished ? {} : { accommodationFlags: pageFlags(extras.flags) }),
 });
 
 /**

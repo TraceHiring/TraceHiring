@@ -3,7 +3,13 @@ import { describe, expect, it } from 'vitest';
 import { canonicalJson } from './canonical-json.js';
 import { checkEditLines, type EvidenceCheck } from './evidence-check.js';
 import { InputClass } from './contracts-m4.js';
-import { eventLeaf, evidenceLineOf, leafSalt, type StoredSessionEvent } from './session-chain.js';
+import {
+  eventLeaf,
+  evidenceLineOf,
+  leafSalt,
+  type ChainLeaves,
+  type StoredSessionEvent,
+} from './session-chain.js';
 import { sha256HexSync } from './sha256-sync.js';
 
 const KEY = 'ab'.repeat(32);
@@ -109,7 +115,7 @@ const session = (seed: number, size = 60): Files => {
   return { leaves, events, lines };
 };
 const check = (f: Files, last = 60): EvidenceCheck =>
-  checkEditLines(f.leaves, last, f.events, f.lines);
+  checkEditLines(f.leaves as unknown as ChainLeaves, last, f.events, f.lines);
 const reasonOf = (c: EvidenceCheck): string => (c.ok ? 'ok' : c.reason);
 
 describe('checkEditLines: honest sessions', () => {

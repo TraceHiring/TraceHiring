@@ -238,8 +238,10 @@ const leafFields = (stored: StoredSessionEvent) => {
   if (!answer) {
     // M3b's other kinds have a line; the serve nonce of a voice start or skip stands there as its hash.
     // A skip's reason has no place there (W0-19).
-    const { n, ...rest } = body as { n?: string; reason?: string };
+    // Nor has the page's own name for a recording (W3-LOW-1).
+    const { n, ...rest } = body as { n?: string; reason?: string; recording?: string };
     if (event.kind === 'voice.skip') delete rest.reason;
+    delete rest.recording;
     const serve = n === undefined ? {} : { nSha256: sha256HexSync(n) };
     return { line: EvidenceEventLineV4.parse({ ...rest, ...serve, ...at, t }) };
   }
@@ -350,6 +352,30 @@ export const verifyChain = (
   return { ok: true, head, length };
 };
 
+declare const FROM_CHAIN: unique symbol;
+/** Which leaf the chain holds for each event number. Only `chainLeaves` makes one. */
+export type ChainLeaves = ReadonlyMap<number, string> & { readonly [FROM_CHAIN]: true };
+/**
+ * The leaves of a (verified) chain by event number, or null when a line is no chain line or a number stands twice. A map would hide
+ * the second one, and the links of the chain hold all the same, so this is the only way to get it (W0-SEC-8). A number that is
+ * missing is for the caller: the events of a session from before M3a stand before its chain.
+ */
+export const chainLeaves = (chainLines: readonly string[]): ChainLeaves | null => {
+  const leaves = new Map<number, string>();
+  let last = 0;
+  for (const text of chainLines) {
+    const line = readChainLine(text);
+    if (line === null) return null;
+    if (line.kind !== 'batch') continue;
+    const { fromGseq, toGseq } = line;
+    // The object numbers events upwards, so a batch that does not go on above the last one repeats a number.
+    if (fromGseq <= last) return null;
+    last = toGseq;
+    line.leaves.forEach((leaf, i) => leaves.set(fromGseq + i, leaf));
+  }
+  return leaves as unknown as ChainLeaves;
+};
+
 /**
  * Whether every line of `events.ndjson` is the event whose leaf a batch of this (verified) chain holds at its gseq,
  * in gseq order. The file skips answer events (L-21), so a dropped line is not visible here: the mirror's
@@ -359,14 +385,8 @@ export const verifyEventLines = (
   chainLines: readonly string[],
   eventLines: readonly string[],
 ): boolean => {
-  const leaves = new Map<number, string>();
-  for (const text of chainLines) {
-    const line = readChainLine(text);
-    if (line === null) return false;
-    if (line.kind !== 'batch') continue;
-    const { fromGseq } = line;
-    line.leaves.forEach((leaf, i) => leaves.set(fromGseq + i, leaf));
-  }
+  const leaves = chainLeaves(chainLines);
+  if (leaves === null) return false;
   let last = 0;
   for (const text of eventLines) {
     const event = readEventLine(text);

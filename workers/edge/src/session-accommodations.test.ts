@@ -3,7 +3,7 @@
 // reads the messages, the evidence files or the logs can tell which one: a session with `no_camera` and `no_voice` leaves
 // byte for byte what one with another accommodation leaves. Through the real routes and objects. Synthetic data only.
 import type { ClientEventV3 } from '@trace/shared/contracts/candidate';
-import type { AccommodationKind } from '@trace/shared/contracts/m3b';
+import { edgeAccommodationFlags, type AccommodationKind } from '@trace/shared/contracts/m3b';
 import { describe, expect, it } from 'vitest';
 import { objectText, serveNonce } from './edge.test-helpers.js';
 import { Q1, vStart } from './session-voice.test-helpers.js';
@@ -141,4 +141,20 @@ describe('the pinned flags (B-10)', () => {
     expect(await h.core.start(startInput(h.sha256, input))).toMatchObject({ photoSha256: null });
     expect(h.kv.get('meta')).toMatchObject({ photo: null, photoSkippedReason: 'declined' });
   });
+});
+
+// M4 A4-13: the edge keeps one flag more than a page may know. The view's schema is strict, so a fourth key would not be a leak only:
+// the page of exactly these candidates could not load the test (W0-SEC-12).
+it('that a candidate types with a help is in no view, after the start and after a reload', async () => {
+  const h = await coreHarness(makePackageV3());
+  const flags = edgeAccommodationFlags(['screen_reader']);
+  expect(flags.inputAssist).toBe(true);
+  const { view } = await startCoreV3(h, { extras: extras({ flags }) });
+  const again = liveView(await h.core.attach(AUTH));
+  for (const seen of [view, again]) {
+    expect(seen.accommodationFlags).toEqual({
+      ...{ applied: true, cameraOff: false, micMonitoringOff: false },
+    });
+    expect(JSON.stringify(seen)).not.toContain('inputAssist');
+  }
 });

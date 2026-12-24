@@ -10,6 +10,7 @@
 import { z } from 'zod';
 import { canonicalJson } from './canonical-json.js';
 import { InputClass } from './contracts-m4.js';
+import type { ChainLeaves } from './session-chain.js';
 import { sha256HexSync } from './sha256-sync.js';
 
 const Sha256Hex = z.string().regex(/^[0-9a-f]{64}$/);
@@ -87,13 +88,13 @@ export type EvidenceCheck =
 
 /**
  * Whether every event number from 1 to `lastEventSeq` (sessions.last_event_seq) has a leaf in the (verified) chain and is accounted for
- * exactly once. `leaves`: gseq to leaf from the chain's batches; `eventNumbers`: the gseq of the `events.ndjson` lines, already
+ * exactly once. `leaves`: `chainLeaves` of the verified chain, null there is damage too; `eventNumbers`: the gseq of the `events.ndjson` lines, already
  * checked by verifyEventLines. For sessions of bundle `b2` only: they start after M3a, so no event of theirs stands before the
  * chain, and a line or number outside it is damage like any other. A failure means that Trace's evidence is damaged: alert, no
  * band, never a flag on the candidate.
  */
 export const checkEditLines = (
-  leaves: ReadonlyMap<number, string>,
+  leaves: ChainLeaves,
   lastEventSeq: number,
   eventNumbers: ReadonlySet<number>,
   lines: readonly string[],

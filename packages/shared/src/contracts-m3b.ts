@@ -242,6 +242,8 @@ export const VoiceMirror = z
     attempt: Attempt,
     /** M4 (A4-7): the recording answers the follow-up question of this attempt. Absent: the answer itself. */
     part: z.literal('follow_up').optional(),
+    /** Which of the item's follow-up questions was asked (`follow_ups[].no`), so that a listener knows the question. */
+    followUpNo: z.int().min(1).max(10).optional(),
     itemVersionId: Uuid,
     /** Null when nothing was stored: no first chunk ever came. */
     r2Key: z.string().max(400).nullable(),
@@ -294,16 +296,23 @@ export const m3bLineVariants = <
   S extends z.ZodRawShape,
   W extends z.ZodRawShape,
   N extends z.ZodType,
+  P extends z.ZodRawShape = Record<never, never>,
+  R extends z.ZodRawShape = Record<never, never>,
 >(
   envelope: E,
   serve: S,
   why: W,
   nudgeKey: N,
+  /** M4: what names the recording of a follow-up question, and (on the wire only) which recording of the page it is. */
+  part: P = {} as P,
+  recording: R = {} as R,
 ) =>
   [
     z.strictObject({
       ...envelope,
       ...serve,
+      ...part,
+      ...recording,
       kind: z.literal('voice.start'),
       item: Position,
       attempt: Attempt,
@@ -311,6 +320,7 @@ export const m3bLineVariants = <
     }),
     z.strictObject({
       ...envelope,
+      ...part,
       kind: z.literal('voice.fail'),
       item: Position,
       attempt: Attempt,
@@ -343,9 +353,16 @@ const Envelope = { seq: Position, t: z.int().min(0) };
  * Every M3b event a client sends, for the nudges and the ways to find the first word that a session knows. The scratchpad and
  * the recording's manifest have no evidence line, like answers.
  */
-export const m3bEventsWith = <N extends z.ZodType, O extends z.ZodType>(
+export const m3bEventsWith = <
+  N extends z.ZodType,
+  O extends z.ZodType,
+  P extends z.ZodRawShape = Record<never, never>,
+  R extends z.ZodRawShape = Record<never, never>,
+>(
   nudgeKey: N,
   onsetMethod: O,
+  part: P = {} as P,
+  recording: R = {} as R,
 ) =>
   [
     ...m3bLineVariants(
@@ -353,9 +370,12 @@ export const m3bEventsWith = <N extends z.ZodType, O extends z.ZodType>(
       { n: ServeNonce },
       { reason: z.enum(['accommodation', 'mic_unavailable']) },
       nudgeKey,
+      part,
+      recording,
     ),
     z.strictObject({
       ...Envelope,
+      ...part,
       kind: z.literal('answer.voice'),
       item: Position,
       n: ServeNonce,

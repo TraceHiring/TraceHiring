@@ -8,6 +8,7 @@ import {
   ChainEntry,
   ChainTransitionData,
   chainGenesis,
+  chainLeaves,
   chainLine,
   chainLink,
   evidenceLineOf,
@@ -148,11 +149,13 @@ describe('ChainTransitionData: ids, counts, positions and DO times only (SEC-11)
       'draws',
       'extraTimeSeconds',
       'jobKind',
+      'labMode', // M4
       'media', // M4: the stored pictures
       'outages',
       'photo',
       'poolSectionIds',
       'served',
+      'strictPauseSeconds', // M4
       'tails',
       'v',
       'voice',
@@ -630,6 +633,54 @@ describe('verifyChain hashes exactly what it read', () => {
   });
   it('the unedited chain verifies', () => {
     expect(verifyChain(SESSION, chain.lines, expected)).toEqual({ ok: true, ...expected });
+  });
+});
+
+describe('chainLeaves (W0-SEC-8)', () => {
+  const batches = (ranges: readonly (readonly [number, number])[]): string[] => {
+    let prev = chainGenesis(id(1));
+    return ranges.map(([fromGseq, toGseq], i) => {
+      const leaves = Array.from({ length: toGseq - fromGseq + 1 }, (_, k) =>
+        createHash('sha256').update(`${i} ${k}`).digest('hex'),
+      );
+      const entry = ChainEntry.parse({
+        ...{ n: i + 1, kind: 'batch', at: T0, origin: false, fromGseq, toGseq, leaves },
+        streamId: '10000000-0000-4000-8000-000000000001',
+      });
+      const line = chainLine(prev, entry);
+      prev = chainLink(prev, entry);
+      return line;
+    });
+  };
+  it('a number that stands twice is damage, although every link of the chain holds', () => {
+    const good = batches([
+      [1, 2],
+      [3, 5],
+    ]);
+    expect([...(chainLeaves(good) ?? new Map<number, string>()).keys()]).toEqual([1, 2, 3, 4, 5]);
+    for (const ranges of [
+      [
+        [1, 2],
+        [2, 3],
+      ] as const,
+      [
+        [1, 3],
+        [1, 3],
+      ] as const,
+      [
+        [4, 5],
+        [1, 2],
+      ] as const,
+    ]) {
+      const twice = batches(ranges);
+      expect(verifyChain(id(1), twice).ok).toBe(true);
+      expect(chainLeaves(twice)).toBeNull();
+      expect(verifyEventLines(twice, [])).toBe(false);
+    }
+  });
+  it('a chain that begins later is read: a session from before M3a', () => {
+    expect(chainLeaves(batches([[7, 8]]))?.size).toBe(2);
+    expect(chainLeaves(['{}'])).toBeNull();
   });
 });
 

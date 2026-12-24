@@ -15,13 +15,21 @@ import {
   plainEventVariants,
   Receipt,
   ServedItemV3,
+  SessionAttachResV3,
   SessionStartReq,
+  SessionStartResM3b,
   SessionViewV3Fields,
   signalVariants,
   SubmitReq,
 } from './contracts-candidate.js';
 import { MediaMissedReason, MediaTicket, TicketKind, TicketNo } from './contracts-m4-media.js';
-import { Language, m3bEventsWith, m3bLineVariants, NudgeKeyV4 } from './contracts-m3b.js';
+import {
+  Language,
+  m3bEventsWith,
+  m3bLineVariants,
+  NudgeKeyV4,
+  VoiceView,
+} from './contracts-m3b.js';
 import {
   FAMILIES_V2,
   SIGNAL_KIND_NAMES_V2,
@@ -174,6 +182,8 @@ export const DetectorParamsV1 = z.strictObject({
     minAbsenceMs: Ms,
   }),
   retyping: z.strictObject({
+    /** A break between two edits of at least so long is a pause; a burst is what lies between two. */
+    pauseMs: Ms,
     minKeystrokes: Tally,
     minWords: Tally,
     /** How many of the five features must lie beyond the candidate's own baseline. */
@@ -235,7 +245,7 @@ export const DETECTOR_PARAMS_M4_V1: DetectorParamsV1 = Object.freeze({
   },
   burst: { minChars: 40, windowMs: 20_000, speedPermille: 1500, minAbsenceMs: 3000 },
   retyping: {
-    ...{ minKeystrokes: 300, minWords: 60, minFeatures: 2, marginPermille: 500 },
+    ...{ pauseMs: 2000, minKeystrokes: 300, minWords: 60, minFeatures: 2, marginPermille: 500 },
     ...{ baselineDriftPermille: 1000, maxLatencyP95Ms: 100 },
   },
   speaker: { minMs: 10_000 },
@@ -271,6 +281,8 @@ export type InputClass = z.infer<typeof InputClass>;
 
 const Item = Position.nullable();
 const Count = z.int().min(0).max(10_000_000);
+/** A duration inside a test: 120 minutes with double the time are four hours (W0-SEC-13). */
+const Duration = z.int().min(0).max(86_400_000);
 const Frames = z.int().min(0).max(100_000);
 /** Whether the detector can tell one face from none, over so many frames. Never sent from the dark (§3.2). */
 export const CameraCalibration = z.strictObject({
@@ -292,15 +304,15 @@ const signalVariantsV4 = <E extends z.ZodRawShape>(envelope: E) => {
       ...untrusted.shape,
       /** How much was inserted, and how long after the last real key: tells a transliteration from a program (M4-11). */
       len: Count.optional(),
-      afterKeyMs: Count.nullable().optional(),
+      afterKeyMs: Duration.nullable().optional(),
     }),
-    hidden,
+    z.strictObject({ ...hidden.shape, ms: Duration }),
     fullscreen,
     z.strictObject({ ...head, sig: z.literal('question_copy'), item: Item, len: Count }),
-    z.strictObject({ ...head, sig: z.literal('input_nokey'), item: Item, count: Position }),
-    z.strictObject({ ...head, sig: z.literal('face.absent'), item: Item, ms: Count }),
+    z.strictObject({ ...head, sig: z.literal('input_nokey'), item: Item, count: Count.min(1) }),
+    z.strictObject({ ...head, sig: z.literal('face.absent'), item: Item, ms: Duration }),
     z.strictObject({
-      ...{ ...head, sig: z.literal('face.second'), item: Item, ms: Count },
+      ...{ ...head, sig: z.literal('face.second'), item: Item, ms: Duration },
       relPermille: z.int().min(0).max(10_000),
     }),
     z.strictObject({
@@ -344,6 +356,13 @@ const pauseVariants = <E extends z.ZodRawShape>(envelope: E) =>
 
 const WireEnvelope = { seq: Position, t: Tally };
 export const PROBE_MAX_CHARS = 4000;
+/** M4-28, A4-7: the events and the recording belong to the follow-up question; they carry the question's own `n`. */
+const VoicePart = { part: z.literal('follow_up').optional() };
+/**
+ * W3-LOW-1: a random name that the page gives each recording, repeated in the list of recordings, so that with two devices each is
+ * offered its own pieces only. No meaning, in no evidence line, leaf or mirror. Absent from an older page: today's rule.
+ */
+const Recording = { recording: Uuid.optional() };
 /** The signal of a b2 page: `sig` is the name that `captureSignals` lists. */
 export const ClientSignalV4 = z.discriminatedUnion('sig', signalVariantsV4(WireEnvelope));
 export type ClientSignalV4 = z.infer<typeof ClientSignalV4>;
@@ -352,7 +371,7 @@ export const ClientEventV4 = z.discriminatedUnion('kind', [
   AnswerTextEvent.extend({ c: InputClass.optional() }),
   ClientSignalV4,
   ...plainEventVariants,
-  ...m3bEventsWith(NudgeKeyV4, z.enum(['energy-v1', 'vad-v1'])),
+  ...m3bEventsWith(NudgeKeyV4, z.enum(['energy-v1', 'vad-v1']), VoicePart, Recording),
   ...pauseVariants(WireEnvelope),
   // The last question (M4-27): an edit of its text, or leaving it. After the end; no line of their own, like answers.
   z.strictObject({
@@ -381,7 +400,7 @@ const LineEnvelope = { gseq: Position, streamId: Uuid, t: Tally, tServer: Time }
 export const EvidenceEventLineV4 = z.discriminatedUnion('kind', [
   z.discriminatedUnion('sig', signalVariantsV4(LineEnvelope)),
   z.strictObject({ ...LineEnvelope, kind: z.literal('heartbeat') }),
-  ...m3bLineVariants(LineEnvelope, { nSha256: Sha256Hex }, {}, NudgeKeyV4),
+  ...m3bLineVariants(LineEnvelope, { nSha256: Sha256Hex }, {}, NudgeKeyV4, VoicePart),
   ...pauseVariants(LineEnvelope),
 ]);
 export type EvidenceEventLineV4 = z.infer<typeof EvidenceEventLineV4>;
@@ -430,7 +449,13 @@ export const ProbeView = z.strictObject({
 });
 export type ProbeView = z.infer<typeof ProbeView>;
 
+/** A `recording` is answered only to a page that sent one, so an app of before never meets the key. */
+export const VoiceViewV4 = VoiceView.extend({ ...VoicePart, ...Recording });
+export type VoiceViewV4 = z.infer<typeof VoiceViewV4>;
+const VoiceList = z.array(VoiceViewV4).max(200);
+
 export const EventBatchAckV4 = EventBatchAck.safeExtend({
+  voice: VoiceList.optional(),
   mediaRequests: z.array(MediaTicket).min(1).max(5).optional(),
   strictPause: StrictPauseView.optional(),
   followUp: FollowUpView.optional(),
@@ -446,6 +471,8 @@ export const SubmitReqV4 = SubmitReq.extend({
       message: 'each item once',
     })
     .optional(),
+  /** The page's own measure: 95 of 100 input handlers were done within so many ms (E8). Too slow: typing is not judged. */
+  latencyP95Ms: z.int().min(0).max(60_000).optional(),
   /** The app's version, for support only (E27). */
   build: z
     .string()
@@ -455,8 +482,9 @@ export const SubmitReqV4 = SubmitReq.extend({
 export type SubmitReqV4 = z.infer<typeof SubmitReqV4>;
 export const SubmitResV4 = Receipt.extend({ probe: ProbeView.optional() });
 export type SubmitResV4 = z.infer<typeof SubmitResV4>;
-/** What the start answers for a submitted session, next to `settle`, while the last question is open (RC-14). */
-export const OpenProbe = z.strictObject({ probe: ProbeView.optional() });
+/** POST /v1/session/probe/finish, after the last `probe.text` or `probe.skip` was acknowledged. Answers OkRes, as `PUT /v1/lobby/warmup`. */
+export const ProbeFinishReq = z.strictObject({ streamId: Uuid, finalSeq: Tally });
+export type ProbeFinishReq = z.infer<typeof ProbeFinishReq>;
 
 export const SessionStartReqV4 = SessionStartReq.extend({
   /** M4-26: made in the press that starts the test; dropped without a word in lab mode. The one value about a browser. */
@@ -511,6 +539,7 @@ export const SessionViewV4 = SessionViewV3Fields.extend({
     .min(1)
     .max(100)
     .optional(),
+  voice: VoiceList.optional(),
   monitoring: MonitoringView,
   strictPause: StrictPauseView.optional(),
   probe: ProbeView.optional(),
@@ -530,6 +559,28 @@ export const SessionViewV4 = SessionViewV3Fields.extend({
   }
 });
 export type SessionViewV4 = z.infer<typeof SessionViewV4>;
+
+/** Every answer of POST /v1/session/start from M4 on, for a test of any bundle: M3b's, the view of b2, and an open last question. */
+const [startLive, startSubmitted, startWithdrawn, startSuspended] = SessionStartResM3b.options;
+export const SessionStartResV4 = z.union([
+  startLive,
+  startLive.extend({
+    view: SessionViewV4.refine((view) => view.state !== 'suspended_awaiting_reschedule', {
+      message: 'the start of a suspended session has no view',
+    }),
+  }),
+  startSubmitted.extend({
+    settle: startSubmitted.shape.settle.unwrap().extend({ voice: VoiceList.optional() }).optional(),
+    /** Beside `settle`, whose token also works for `probe.text`, `probe.skip` and `probe/finish` (RC-14). */
+    probe: ProbeView.optional(),
+  }),
+  startWithdrawn,
+  startSuspended,
+]);
+export type SessionStartResV4 = z.infer<typeof SessionStartResV4>;
+/** POST /v1/session/attach of a b2 session, a suspended one and one with an open last question included (`view.probe`). */
+export const SessionAttachResV4 = SessionAttachResV3.extend({ view: SessionViewV4 });
+export type SessionAttachResV4 = z.infer<typeof SessionAttachResV4>;
 
 /** The codes a b2 session can answer beyond M3b's (§6.3). `paused`: nothing is taken while the test is paused. */
 export const CANDIDATE_ERROR_STATUS_V4 = Object.freeze({
@@ -551,19 +602,29 @@ export const WarmupEdit = z.strictObject({
   c: InputClass,
 });
 export type WarmupEdit = z.infer<typeof WarmupEdit>;
+/** Two tasks full of the longest edits still fit the 128 KiB of the route; the page keeps the first ones. */
+export const WARMUP_EDITS_MAX = 1100;
 export const WarmupReq = z.strictObject({
   v: z.literal(1),
-  free: z.array(WarmupEdit).max(1500),
-  copy: z.array(WarmupEdit).max(1500),
+  free: z.array(WarmupEdit).max(WARMUP_EDITS_MAX),
+  copy: z.array(WarmupEdit).max(WARMUP_EDITS_MAX),
   camera: CameraCalibration.nullable(),
 });
 export type WarmupReq = z.infer<typeof WarmupReq>;
 export const WarmupPart = z.enum(['write', 'copy', 'camera']);
-/** `left_out`: go straight to the last screen. Nothing says why, and nothing says why a part is missing (A4-37). */
+/**
+ * `left_out`: go straight to the last screen. Nothing says why (A4-37). It is also the answer when writing and copying do not apply
+ * to this candidate, because an answer without them would have that one reason; the camera is then tried in the test's first minute.
+ */
 export const WarmupBeginRes = z.discriminatedUnion('state', [
   z.strictObject({
     state: z.literal('open'),
-    parts: z.array(WarmupPart).max(3),
+    parts: z
+      .array(WarmupPart)
+      .max(3)
+      .refine((parts) => parts.includes('write') && parts.includes('copy'), {
+        message: 'without its two tasks the warm-up is left out',
+      }),
     /** For each of the two tasks: 60, longer by the granted extra time. */
     seconds: z.int().min(60).max(120),
   }),
@@ -587,7 +648,13 @@ export const SignalKindV4 = z.enum(SIGNAL_KIND_NAMES_V2 as [SignalKindV2, ...Sig
 const At = z.int().min(0).max(86_400_000);
 const StoredFile = z.strictObject({ key: z.string().min(1).max(400), sha256: Sha256Hex });
 
-/** Facts the object saw itself. Numbered 900,000 + n in this order by the jobs. */
+/** The object stores the first so many facts of a kind; the page can cause any number of them (W0-SEC-7). */
+export const DO_FACTS_PER_KIND = 100;
+/**
+ * Facts the object saw itself. Numbered 900,000 + n in this order by the jobs. Some rest on numbers that the page chose, so the
+ * object cuts every `at` and `ms` to the bounds here before it writes the file: no input that was accepted may ever make this file
+ * unreadable, because that would read as damaged evidence and leave the session without a result.
+ */
 export const DoFact = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('connectivity_gap'), at: At, ms: At }),
   z.strictObject({ kind: z.literal('nonce_unknown'), at: At, item: Position.nullable() }),
@@ -621,9 +688,10 @@ export const CameraScore = z.enum(['scored', 'not_delivered', 'not_scored']);
 export type CameraScore = z.infer<typeof CameraScore>;
 
 /**
- * It names every family for every session, and never why one is not usable: several causes look the same on purpose, so that
- * nobody who reads the file learns what a candidate asked for (M4-35, spec 4.6 has what follows from `usable: false`). It holds
- * none of M3a's counters.
+ * It names every family for every session, and says of a family that a candidate had switched off what it says of a working one
+ * (`usable: true`, spec 4.6): so neither this file nor the number made from it tells an accommodation from a session without one.
+ * What still differs is what every session shows: no signal of a kind that was not stored. The file is evidence: nobody but the
+ * integrity jobs reads it (spec section 11). It holds none of M3a's counters.
  */
 export const IntegrityInputV1 = z.strictObject({
   v: z.literal(1),
@@ -640,6 +708,20 @@ export const IntegrityInputV1 = z.strictObject({
       message: 'every family once, in the order of the table',
     }),
   camera: CameraScore,
+  /** Every served question once, a retake with the number of its first attempt. */
+  items: z
+    .array(
+      z.strictObject({
+        ...{ item: Position, kind: KindV4, servedAt: At },
+        /** From the start of a recording to the first word, as the page measured it (§4.4 `first_speech`). */
+        ttfsMs: At.nullable(),
+      }),
+    )
+    .max(100),
+  /** The written answer whose typing is the second baseline, by the draw seed; null: the test has none (§4.4). */
+  baselineItem: Position.nullable(),
+  /** From the submit; null when the page sent none. */
+  captureLatencyP95Ms: z.int().min(0).max(60_000).nullable(),
   replayCheck: z.array(z.strictObject({ item: Position, label: ReplayLabel })).max(100),
   doFacts: z.array(DoFact).max(500),
   tickets: z.array(TicketRecord).max(20),

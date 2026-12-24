@@ -90,6 +90,33 @@ export const IntegritySettingsViewV4 = z
   );
 export type IntegritySettingsViewV4 = z.infer<typeof IntegritySettingsViewV4>;
 
+/** A lock on a setting of this catalog, by an admin: M1's rules, one setting more (AT-M4-34). */
+const lockFits = (lock: { settingKey: SettingKeyV4; lockedValue: string }): boolean =>
+  !(ALWAYS_LOCKED_SETTINGS as readonly string[]).includes(lock.settingKey) &&
+  (SETTING_VALUES_V4[lock.settingKey] as readonly string[]).includes(lock.lockedValue);
+const LOCK_MESSAGE = { message: 'a lockable setting and one of its own values' };
+const LockFields = z.strictObject({
+  settingKey: SettingKeyV4,
+  lockedValue: z.string().min(1).max(40),
+});
+export const IntegrityLockCreateRequestV4 = LockFields.refine(lockFits, LOCK_MESSAGE);
+export type IntegrityLockCreateRequestV4 = z.infer<typeof IntegrityLockCreateRequestV4>;
+export const IntegrityLockViewV4 = LockFields.extend({
+  id: z.uuid(),
+  lockedBy: z.uuid().nullable(),
+  lockedAt: z.iso.datetime({ offset: true }),
+}).refine(lockFits, LOCK_MESSAGE);
+export type IntegrityLockViewV4 = z.infer<typeof IntegrityLockViewV4>;
+export const IntegrityLockListResponseV4 = z.strictObject({
+  locks: z
+    .array(IntegrityLockViewV4)
+    .max(SETTING_NAMES.length - ALWAYS_LOCKED_SETTINGS.length)
+    .refine((locks) => new Set(locks.map((l) => l.settingKey)).size === locks.length, {
+      message: 'one lock per setting',
+    }),
+});
+export type IntegrityLockListResponseV4 = z.infer<typeof IntegrityLockListResponseV4>;
+
 /** What a page of a test with these settings may send, in catalog order (`captureSignals`). */
 export const captureSignalsV4 = (settings: SettingValuesV4): SignalV2[] =>
   SIGNAL_NAMES_V2.filter((sig) => {

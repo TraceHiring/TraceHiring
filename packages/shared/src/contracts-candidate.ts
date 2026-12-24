@@ -49,16 +49,21 @@ export type {
   ClientSignalV4,
   EventBatchAckV4,
   EventBatchReqV4,
+  EvidencePutRes,
   FollowUpView,
   InputClass,
   MediaTicket,
   MonitoringView,
   PauseEnd,
   PauseReason,
+  ProbeFinishReq,
   ProbeView,
   ServedItemV4,
+  SessionAttachResV4,
   SessionStartReqV4,
+  SessionStartResV4,
   SessionViewV4,
+  VoiceViewV4,
   StrictPauseView,
   SubmitReqV4,
   SubmitResV4,
@@ -1504,7 +1509,7 @@ export const SessionMirrorMessageV2 = SessionMirrorMessageV1.extend({
   }),
   media: z.array(MediaMirror).max(20).optional(),
   /** What the pauses of a Strict test added to the deadline (M4-21). */
-  coveragePauseSeconds: z.int().min(0).max(300).optional(),
+  strictPauseSeconds: z.int().min(0).max(300).optional(),
   labMode: z.boolean().optional(),
   warmupState: WarmupState.optional(),
 });
@@ -1624,7 +1629,11 @@ export const SessionProgressMessage = z.strictObject({
   voice: M3bMirrorFinal.voice,
   // Also on `suspend` and `tail` only: the status page lists every stored picture (AT-M3b-20).
   photo: SessionMirrorMessageV1.shape.photo.optional(),
-  media: SessionMirrorMessageV2.shape.media, // M4: as the photo, so that a suspended session's pictures are checked (A4-29)
+  // M4: the pictures as the photo, so that a suspended session's are checked too (A4-29); the other two because this message makes
+  // the row of the session and moves its deadline. Only for bundle b2.
+  media: SessionMirrorMessageV2.shape.media,
+  labMode: SessionMirrorMessageV2.shape.labMode,
+  strictPauseSeconds: SessionMirrorMessageV2.shape.strictPauseSeconds,
 });
 export type SessionProgressMessage = z.infer<typeof SessionProgressMessage>;
 

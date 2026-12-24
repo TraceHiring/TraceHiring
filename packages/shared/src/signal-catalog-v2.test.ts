@@ -63,6 +63,34 @@ describe('the signals of bundle b2', () => {
     expect(SIGNAL_KINDS_V2.tab_hidden.family).toBeNull();
   });
 
+  // Written out, so that a changed setting is a decision here and not a slip there (W0-SPEC-16). null: no setting switches it.
+  it('knows which setting switches which kind', () => {
+    const by: Record<string, string[]> = {};
+    for (const k of SIGNAL_KIND_NAMES_V2) {
+      (by[SIGNAL_KINDS_V2[k].setting ?? 'none'] ??= []).push(k);
+    }
+    expect(by).toEqual({
+      paste_written: ['paste', 'drop'],
+      typing_provenance: [
+        ...['untrusted_input', 'input_nokey', 'assisted_input', 'retyping', 'provenance_unusable'],
+      ],
+      burst_after_tab: ['burst_after_return'],
+      fullscreen_tab_focus: ['tab_hidden', 'fullscreen_exit', 'focus_exits'],
+      question_copy: ['question_copy'],
+      single_screen: ['screen_extended'],
+      camera_face_presence: [
+        ...['face_absent_raw', 'second_face_raw', 'media_missed', 'face_absent', 'second_face'],
+      ],
+      mic_speech_presence: ['speech'],
+      none: [
+        ...['marker', 'connectivity_gap', 'nonce_unknown', 'clock_inconsistent', 'strict_pause'],
+        ...['probe_not_possible', 'replay_mismatch', 'second_speaker', 'help_windows'],
+        ...['first_input', 'first_speech', 'similarity', 'copied_stream', 'stream_was_copied'],
+        ...['duplicate_material', 'grader_instruction', 'probe_result'],
+      ],
+    });
+  });
+
   it('gives the four kinds of a match one public name', () => {
     expect(MATCH_KINDS.every((k) => SIGNAL_KIND_NAMES_V2.includes(k))).toBe(true);
     expect(SIGNAL_KIND_NAMES_V2).not.toContain(MATCHED_SUBMISSION.kind);
