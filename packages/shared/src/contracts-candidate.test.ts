@@ -1943,10 +1943,11 @@ describe('SessionMirrorMessage v1 | v2 (R5-8, R5-19, R5-42; AT-M1-21)', () => {
         /signals|text|answer|score|band|name|email|ip$|correct|rubric/i,
       ),
     ).toEqual(['probeAnswered']); // M4: a boolean, as in v1
-    // The only "key" names are v1's storage keys (jobKey, evidence keys, photo key); v2 adds none.
-    expect(keysMatching(SessionMirrorMessageV2, /key/i)).toEqual(
-      keysMatching(SessionMirrorMessageV1, /key/i),
-    );
+    // The only "key" names are v1's storage keys (jobKey, evidence keys, photo key) and those of M4's four files of evidence.
+    const v1 = keysMatching(SessionMirrorMessageV1, /key/i);
+    expect(keysMatching(SessionMirrorMessageV2, /key/i).filter((k) => !v1.includes(k))).toEqual([
+      ...['editsKey', 'integrityInputKey', 'probeKey', 'warmupKey'],
+    ]);
     expect(allObjectsStrict(SessionMirrorMessageV2)).toBe(true);
   });
 });
@@ -2714,5 +2715,25 @@ describe('M3a: the final mirror and the mirror queue (§3.7, §5)', () => {
   it('a progress message is never a final one (the D1 consumer), nor a final one progress', () => {
     expect(ok(SessionMirrorMessage, progress)).toBe(false);
     expect(ok(Candidate.SessionProgressMessage, mirrorV1)).toBe(false);
+  });
+});
+
+describe('what M4 adds to answers of before (specs/m4-capture-integrity.md §6.3; A4-14, A4-37, A4-38)', () => {
+  it('each is optional, so an answer of a test of bundle b1 is what it was', () => {
+    const resolve = { state: 'sent', title: 'Synthetic test', durationMinutes: 30 };
+    expect(Candidate.InviteResolveRes.parse(resolve)).toEqual(resolve);
+    expect(Candidate.InviteResolveRes.parse({ ...resolve, usesCamera: true }).usesCamera).toBe(
+      true,
+    );
+    const shape = Candidate.SessionGrantRpcOut.shape.labMode;
+    // Left out for a drive that is not in lab mode, never false: an edge of before M4 refuses a key it does not know.
+    expect(shape.safeParse(undefined).success).toBe(true);
+    expect(shape.safeParse(false).success).toBe(false);
+  });
+  it('the name for a browser tag is a hash or nothing, and names no drive', () => {
+    const { tagScope, warmup } = Candidate.LobbyMintRpcOut.shape.lobby.unwrap().shape;
+    for (const v of [HEX, null, undefined]) expect(tagScope.safeParse(v).success).toBe(true);
+    expect(tagScope.safeParse(id(7)).success).toBe(false);
+    expect(warmup.safeParse(undefined).success).toBe(true);
   });
 });

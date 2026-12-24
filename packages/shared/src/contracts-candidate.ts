@@ -10,6 +10,7 @@ import {
   m3bEventVariants,
   m3bLineVariants,
   M3bRpcSchemas,
+  NudgeKey,
   NudgeMirror,
   RetakeReason,
   SCRATCH_MAX_CHARS,
@@ -39,6 +40,33 @@ export type {
   WithdrawReq,
   WithdrawRes,
 } from './contracts-m3b.js';
+import { MediaMirror, WarmupState } from './contracts-m4-media.js';
+/** The M4 types the candidate app reads (RC-26): types only, so nothing of contracts-m4.ts reaches its bundle or this file. */
+export type {
+  CameraCalibration,
+  CandidateErrorCodeV4,
+  ClientEventV4,
+  ClientSignalV4,
+  EventBatchAckV4,
+  EventBatchReqV4,
+  FollowUpView,
+  InputClass,
+  MediaTicket,
+  MonitoringView,
+  PauseEnd,
+  PauseReason,
+  ProbeView,
+  ServedItemV4,
+  SessionStartReqV4,
+  SessionViewV4,
+  StrictPauseView,
+  SubmitReqV4,
+  SubmitResV4,
+  TicketKind,
+  WarmupBeginRes,
+  WarmupEdit,
+  WarmupReq,
+} from './contracts-m4.js';
 import { SIGNAL_CATALOG } from './signal-catalog.js';
 
 const Uuid = z.uuid();
@@ -159,6 +187,8 @@ export const InviteResolveRes = z
     durationMinutes: z.int().min(1).max(120).optional(),
     // M2: null for D1 rows (no drive); optional so a D1 api answer still parses.
     schedule: CandidateSchedule.nullable().optional(),
+    // M4 (K-11): the test uses the camera, so its model files can be fetched early. Left out for a test of bundle b1.
+    usesCamera: z.boolean().optional(),
   })
   .refine(scheduleFitsState, { message: 'schedule_after_start' });
 export type InviteResolveRes = z.infer<typeof InviteResolveRes>;
@@ -293,7 +323,7 @@ const VIEW_STATE_MESSAGE =
   'a suspended view has no stream, items, answers or receipt; every other view has the first three';
 
 /** M3b (§6), on every view. Optional until stream D1 sends them. */
-const M3bView = {
+export const M3bView = {
   extraTimeSeconds: Tally.optional(),
   /** M3b W0-25: absent when this test does not store full-screen exits; then the page shows no reminder about them. */
   nudgesShown: z.int().min(0).max(3).optional(),
@@ -414,7 +444,7 @@ const SignalItem = Position.nullable();
 const Count = z.int().min(0).max(10_000_000);
 
 /** The five §4.6 signal shapes around an envelope. One definition feeds both the wire event and the R2 file line. */
-const signalVariants = <Envelope extends z.ZodRawShape>(envelope: Envelope) =>
+export const signalVariants = <Envelope extends z.ZodRawShape>(envelope: Envelope) =>
   [
     z.strictObject({
       ...envelope,
@@ -461,18 +491,19 @@ export const ClientSignal = z.discriminatedUnion(
 export type ClientSignal = z.infer<typeof ClientSignal>;
 
 /** Envelope: `seq` is the stream's own counter (from 1), `t` the client's monotonic offset in ms (T3 context). */
-export const ClientEvent = z.discriminatedUnion('kind', [
-  z.strictObject({
-    seq: Position,
-    t: z.int().min(0),
-    kind: z.literal('answer.text'),
-    item: Position,
-    p: z.int().min(0),
-    d: z.int().min(0),
-    i: StorableText(10000),
-    len: z.int().min(0).optional(),
-    n: ServeNonce, // M3a A-11: the item's serve nonce
-  }),
+export const AnswerTextEvent = z.strictObject({
+  seq: Position,
+  t: z.int().min(0),
+  kind: z.literal('answer.text'),
+  item: Position,
+  p: z.int().min(0),
+  d: z.int().min(0),
+  i: StorableText(10000),
+  len: z.int().min(0).optional(),
+  n: ServeNonce, // M3a A-11: the item's serve nonce
+});
+/** The events of an answer or a heartbeat that no bundle changes. */
+export const plainEventVariants = [
   z.strictObject({
     seq: Position,
     t: z.int().min(0),
@@ -481,7 +512,6 @@ export const ClientEvent = z.discriminatedUnion('kind', [
     option: OptionId.nullable(),
     n: ServeNonce, // M3a A-11: the item's serve nonce
   }),
-  ClientSignal,
   z.strictObject({ seq: Position, t: z.int().min(0), kind: z.literal('heartbeat') }),
   // M1 (R5-9, R5-20): the candidate leaves a section for good. v2 sessions only; there is no `item.view` event.
   z.strictObject({
@@ -490,6 +520,11 @@ export const ClientEvent = z.discriminatedUnion('kind', [
     kind: z.literal('section.finish'),
     sectionId: Uuid,
   }),
+] as const;
+export const ClientEvent = z.discriminatedUnion('kind', [
+  AnswerTextEvent,
+  ClientSignal,
+  ...plainEventVariants,
 ]);
 export type ClientEvent = z.infer<typeof ClientEvent>;
 
@@ -529,6 +564,7 @@ export const EvidenceEventLineV3 = z.discriminatedUnion('kind', [
     { gseq: Position, streamId: Uuid, t: z.int().min(0), tServer: Time },
     { nSha256: Sha256Hex },
     {},
+    NudgeKey,
   ),
 ]);
 export type EvidenceEventLineV3 = z.infer<typeof EvidenceEventLineV3>;
@@ -1130,7 +1166,8 @@ const ViewV2Fields = z.strictObject({
   ),
   receipt: Receipt.optional(),
 });
-const ViewV3Fields = ViewV2Fields.extend({
+/** Exported for the view of a package v4 (contracts-m4.ts). */
+export const SessionViewV3Fields = ViewV2Fields.extend({
   v: z.literal(3),
   sections: z
     .array(ViewSectionV2.extend({ format: ItemKindV3 }))
@@ -1145,8 +1182,16 @@ const ViewV3Fields = ViewV2Fields.extend({
   /** Every attempt at a voice question so far (B-17). A suspended view has none, like items. */
   voice: unlessSuspended(z.array(VoiceView).max(200)),
 });
-const checkViewV2 = (
-  view: Omit<z.infer<typeof ViewV3Fields>, 'v' | 'voice'>,
+/** The rules of every view from v2 on, v4's (contracts-m4.ts) included. */
+export const checkSessionView = (
+  view: {
+    state: SessionState;
+    streamId?: unknown;
+    answers?: unknown;
+    receipt?: unknown;
+    sections: readonly (Parameters<typeof sectionRulesOk>[0] & { id: string })[];
+    items?: readonly { sectionId: string }[] | undefined;
+  },
   ctx: z.RefinementCtx,
 ): void => {
   if (!viewFitsState(view)) {
@@ -1157,8 +1202,8 @@ const checkViewV2 = (
       ctx.addIssue({ code: 'custom', path: ['sections', s], message: SECTION_RULES_MESSAGE });
     }
   });
-  // Absent on a suspended view, whatever the (transitional) type says.
-  ((view.items as typeof view.items | undefined) ?? []).forEach((item, i) => {
+  // Absent on a suspended view.
+  (view.items ?? []).forEach((item, i) => {
     if (!view.sections.some((s) => s.id === item.sectionId)) {
       ctx.addIssue({
         code: 'custom',
@@ -1168,14 +1213,14 @@ const checkViewV2 = (
     }
   });
 };
-export const SessionViewV2 = ViewV2Fields.superRefine(checkViewV2);
+export const SessionViewV2 = ViewV2Fields.superRefine(checkSessionView);
 export type SessionViewV2 = z.infer<typeof SessionViewV2>;
 
 export type SuspendedSessionViewV2 = Suspended<SessionViewV2>;
 
 /** The view of a session on a package v3 (M3b B-15). */
-export const SessionViewV3 = ViewV3Fields.superRefine((view, ctx) => {
-  checkViewV2(view, ctx);
+export const SessionViewV3 = SessionViewV3Fields.superRefine((view, ctx) => {
+  checkSessionView(view, ctx);
   const voice = view.voice as typeof view.voice | undefined;
   if ((voice === undefined) !== (view.state === 'suspended_awaiting_reschedule')) {
     ctx.addIssue({ code: 'custom', path: ['voice'], message: VIEW_STATE_MESSAGE });
@@ -1446,6 +1491,22 @@ export const SessionMirrorMessageV2 = SessionMirrorMessageV1.extend({
       }),
     )
     .max(10),
+  // M4 (§6.4): a session of bundle b2 only; an edge of before M4 sends none of them.
+  evidence: SessionMirrorMessageV1.shape.evidence.extend({
+    editsKey: z.string().optional(),
+    editsSha256: Sha256Hex.optional(),
+    warmupKey: z.string().optional(),
+    warmupSha256: Sha256Hex.optional(),
+    probeKey: z.string().optional(),
+    probeSha256: Sha256Hex.optional(),
+    integrityInputKey: z.string().optional(),
+    integrityInputSha256: Sha256Hex.optional(),
+  }),
+  media: z.array(MediaMirror).max(20).optional(),
+  /** What the pauses of a Strict test added to the deadline (M4-21). */
+  coveragePauseSeconds: z.int().min(0).max(300).optional(),
+  labMode: z.boolean().optional(),
+  warmupState: WarmupState.optional(),
 });
 export type SessionMirrorMessageV2 = z.infer<typeof SessionMirrorMessageV2>;
 
@@ -1563,6 +1624,7 @@ export const SessionProgressMessage = z.strictObject({
   voice: M3bMirrorFinal.voice,
   // Also on `suspend` and `tail` only: the status page lists every stored picture (AT-M3b-20).
   photo: SessionMirrorMessageV1.shape.photo.optional(),
+  media: SessionMirrorMessageV2.shape.media, // M4: as the photo, so that a suspended session's pictures are checked (A4-29)
 });
 export type SessionProgressMessage = z.infer<typeof SessionProgressMessage>;
 
@@ -1636,6 +1698,7 @@ export const InviteResolveRpcOut = z
     title: z.string().min(1).max(200).optional(),
     durationMinutes: z.int().min(1).max(120).optional(),
     schedule: CandidateSchedule.nullable().optional(),
+    usesCamera: z.boolean().optional(), // M4: as InviteResolveRes
   })
   .refine(scheduleFitsState, { message: 'schedule_after_start' });
 
@@ -1724,6 +1787,8 @@ export const SessionGrantRpcOut = z
     grantedPct: z.int().min(0).max(100),
     extraTimeSeconds: z.int().min(0).max(7200),
     support: SupportContact, // W0-21: the session pins it for the help panel
+    // M4 (A4-14): only for a drive in lab mode, else left out, never false: an edge of before M4 refuses a key it does not know.
+    labMode: z.literal(true).optional(),
   })
   // `startedAt` is the stored, set-once start of a session that already began: only a resume has one.
   .refine((out) => out.startedAt === null || out.resume, {

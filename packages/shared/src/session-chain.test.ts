@@ -148,6 +148,7 @@ describe('ChainTransitionData: ids, counts, positions and DO times only (SEC-11)
       'draws',
       'extraTimeSeconds',
       'jobKind',
+      'media', // M4: the stored pictures
       'outages',
       'photo',
       'poolSectionIds',
@@ -171,6 +172,30 @@ describe('ChainTransitionData: ids, counts, positions and DO times only (SEC-11)
     expect(okData(keys(21))).toBe(false);
     expect(okData([])).toBe(false);
     expect(okData('x')).toBe(false);
+  });
+});
+
+describe('M4 in the chain (specs/m4-capture-integrity.md §4.2, A4-9)', () => {
+  const entry = (kind: string, data: object) => ({ n: 2, kind, at: T0, data });
+  it('a ticket, a pause and the last question have entries of their own', () => {
+    expect(okEntry(entry('ticket', { ticketNo: 3, kind: 'snapshot_still' }))).toBe(true);
+    const pause = { pausedSeconds: 40, kind: 'camera', state: 'continued' };
+    expect(okEntry(entry('strict_pause', pause))).toBe(true);
+    expect(okEntry(entry('probe', {}))).toBe(true);
+  });
+  it('an accommodation says that it was, and nothing else', () => {
+    expect(okEntry(entry('accommodation', {}))).toBe(true);
+    for (const data of [{ kind: 'camera' }, { position: 3 }, { state: 'resolved' }]) {
+      expect(okEntry(entry('accommodation', data))).toBe(false);
+    }
+  });
+  it('the declaration itself has no leaf: the object never numbers it', () => {
+    const stored = {
+      ...{ gseq: 1, streamId: '10000000-0000-4000-8000-000000000001', seq: 1, t: 1 },
+      ...{ tServer: Date.parse(T0), body: { kind: 'accommodation.declare', cameraOff: true } },
+    } as StoredSessionEvent;
+    expect(() => eventLeaf(stored, 'ab'.repeat(32))).toThrow('never stored');
+    expect(() => evidenceLineOf(stored)).toThrow('never stored');
   });
 });
 

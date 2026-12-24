@@ -30,7 +30,7 @@ const schemas = ([...Object.entries(M3b), ...RPC] as [string, unknown][]).filter
 );
 const SCALARS = [
   ...['Language', 'AccommodationKind', 'ExtraTimePct', 'ExtraTimeStatus', 'InputMethod'],
-  ...['VoiceMimeType', 'VoiceFailure', 'RetakeReason', 'DiaryKind', 'NudgeKey'],
+  ...['VoiceMimeType', 'VoiceFailure', 'RetakeReason', 'DiaryKind', 'NudgeKey', 'NudgeKeyV4'],
 ];
 
 describe('every M3b schema', () => {
@@ -62,6 +62,19 @@ describe('every M3b schema', () => {
 });
 
 describe('accommodations and extra time', () => {
+  it('that the candidate types with a help stays inside the edge (A4-13)', () => {
+    const kinds = ['assistive_input', 'screen_reader'] as const;
+    for (const kind of kinds) {
+      const flags = M3b.edgeAccommodationFlags([kind]);
+      expect(flags).toEqual({ ...M3b.accommodationFlags([kind]), inputAssist: true });
+      expect(ok(M3b.EdgeAccommodationFlags, flags)).toBe(true);
+      // Every answer to a page and every answer of the api has three keys: a fourth is refused, not passed on.
+      expect(ok(M3b.AccommodationFlags, flags)).toBe(false);
+      expect(M3b.pageFlags(flags)).toEqual(M3b.accommodationFlags([kind]));
+    }
+    expect(M3b.edgeAccommodationFlags(['no_camera', 'no_voice']).inputAssist).toBe(false);
+    expect(ok(M3b.EdgeAccommodationFlags, M3b.NO_ACCOMMODATION)).toBe(true);
+  });
   it('kinds become three flags', () => {
     expect(M3b.accommodationFlags([])).toEqual(M3b.NO_ACCOMMODATION);
     const off = { applied: true, cameraOff: false, micMonitoringOff: false };

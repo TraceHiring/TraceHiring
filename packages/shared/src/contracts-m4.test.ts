@@ -1,7 +1,23 @@
 // The contracts of the M4 bridge (specs/m4-capture-integrity.md §6.4, §12.2; bridge.md §9). Synthetic data only.
 import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
-import { SessionMirrorMessageV2, TestPackageV2, TestPackageV3 } from './contracts-candidate.js';
+import {
+  CANDIDATE_ERROR_STATUS,
+  ClientEventV3,
+  EvidenceEventLineV3,
+  SessionMirrorMessageV2,
+  SessionProgressMessage,
+  TestPackageV2,
+  TestPackageV3,
+} from './contracts-candidate.js';
+import * as M4 from './contracts-m4.js';
+import {
+  captureSignalsV4,
+  IntegritySettingsRequestV4,
+  IntegritySettingsViewV4,
+  PRESETS_V2,
+  SETTING_VALUES_V4,
+} from './contracts-m4-settings.js';
 import {
   IntegrityQueueMessage,
   PROBE_KEY,
@@ -10,7 +26,8 @@ import {
   ProbeFileV1,
   TestPackageV4,
 } from './contracts-m4.js';
-import { signalCatalog } from './signal-catalog.js';
+import { keysMatching, schemaKeys } from './contracts-schema-walk.js';
+import { FAMILIES_V2, SIGNAL_NAMES_V2, SIGNALS_V2 } from './signal-catalog.js';
 
 const id = (n: number): string => `40000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const ok = (schema: z.ZodType, value: unknown): boolean => schema.safeParse(value).success;
@@ -144,9 +161,9 @@ describe('TestPackageV4 (B-7): the package of bundle b2, whatever its sections a
     );
   });
 
-  it('may record exactly the signals of today until M4 widens the list', () => {
-    const today = Object.keys(signalCatalog('d1-signals-v1').signals).sort();
-    expect([...PackageSignalV4.options].sort()).toEqual(today);
+  it('may record exactly the signals that a b2 page can send', () => {
+    expect([...PackageSignalV4.options].sort()).toEqual([...SIGNAL_NAMES_V2].sort());
+    expect(ok(TestPackageV3, pkg(3, { captureSignals: ['question_copy'] }))).toBe(false);
   });
 });
 
@@ -190,5 +207,332 @@ describe('the mirror message: what M5 needs of a served item (§12.2)', () => {
     expect(ok(served, { ...row, activeMs: -1 })).toBe(false);
     expect(ok(served, { ...row, notAssessableReason: 'no_voice' })).toBe(false);
     expect(SessionMirrorMessageV2.shape.probeAnswered.parse(undefined)).toBeUndefined();
+  });
+});
+
+// ---- Wave 0 (specs/m4-capture-integrity.md §4.2, §4.4, §6) -------------------------------------------------------------------
+
+const T0 = '2026-12-24T10:00:00.000Z';
+const T1 = '2026-12-24T10:30:00.000Z';
+const HEX = 'a'.repeat(64);
+const NONCE = 'n'.repeat(22);
+const file = (name: string) => ({ key: `sessions/${id(1)}/${id(2)}/${name}`, sha256: HEX });
+const input = {
+  ...{ v: 1, sessionId: id(2), startedAt: T0, endedAt: T1 },
+  pauses: [{ from: 1000, to: 2000 }],
+  contacts: [
+    [0, 900_000],
+    [980_000, 1_800_000],
+  ],
+  families: FAMILIES_V2.map((name) => ({ name, usable: name !== 'camera' })),
+  camera: 'not_scored',
+  replayCheck: [{ item: 1, label: 'undeclared' }],
+  doFacts: [
+    { kind: 'strict_pause', at: 1000, ms: 1000, reason: 'camera', how: 'continued' },
+    { kind: 'media_missed', at: 5000, ticketNo: 3, reason: null },
+    { kind: 'probe_not_possible', at: 1_800_000 },
+  ],
+  tickets: [{ ticketNo: 1, kind: 'snapshot_still', issuedAt: 9, connected: true, picture: null }],
+  files: {
+    ...{ events: file('events.ndjson'), edits: file('edits.ndjson') },
+    ...{ final: file('final.json'), chain: file('chain.ndjson') },
+  },
+};
+
+describe('integrity-input.json (M4-35)', () => {
+  it('names every family for every session, in one order', () => {
+    expect(M4.IntegrityInputV1.parse(input)).toEqual(input);
+    const without = { ...input, families: input.families.slice(1) };
+    const twice = { ...input, families: [...input.families, input.families[0]] };
+    const moved = { ...input, families: [...input.families].reverse() };
+    for (const bad of [without, twice, moved]) expect(ok(M4.IntegrityInputV1, bad)).toBe(false);
+  });
+
+  // §6.4: neither this file, nor the mirror, nor any evidence line says what help was asked for, and none has a counter of M3a.
+  const SAYS_WHICH = /^(?:accommodation|kinds|suppressed|cameraOff|micMonitoringOff|inputAssist)$/;
+  const M3A = /nonceMismatches|clockRegressions|pausedEditRefusals|reloginCount|outageCount/;
+  it.each([
+    ['integrity-input.json', M4.IntegrityInputV1],
+    ['an evidence line', M4.EvidenceEventLineV4],
+    ['warmup.json', M4.WarmupFileV1],
+    ['probe.json', ProbeFileV1],
+    ['a stored picture', M4.MediaMirror],
+  ] as const)('%s: no word for an accommodation, and no counter of M3a', (_name, schema) => {
+    expect(keysMatching(schema, SAYS_WHICH)).toEqual([]);
+    expect(keysMatching(schema, M3A)).toEqual([]);
+  });
+  it('the mirror says that an accommodation was applied, and never which', () => {
+    for (const schema of [SessionMirrorMessageV2, SessionProgressMessage]) {
+      expect(keysMatching(schema, SAYS_WHICH)).toEqual([]);
+      expect(schemaKeys(schema)).toContain('accommodationApplied');
+    }
+  });
+  it('a reason for a missing picture or an unusable family is no cause of the candidate', () => {
+    const why = { ...input, families: input.families.map((f) => ({ ...f, reason: 'declined' })) };
+    expect(ok(M4.IntegrityInputV1, why)).toBe(false);
+    expect(M4.CameraScore.options).toEqual(['scored', 'not_delivered', 'not_scored']);
+    expect(M4.MediaMissedReason.options.join()).not.toMatch(/accommodation|declin|assist/);
+  });
+});
+
+const wire = (body: object) => ({ seq: 1, t: 5, ...body });
+const line = (body: object) => ({ gseq: 1, streamId: id(9), t: 5, tServer: T0, ...body });
+const SIGNAL_BODIES: Record<string, object> = {
+  ...{ paste: { len: 4 }, drop: { len: 4, dt: 'text' }, tab_hidden: { ms: 3000 } },
+  untrusted_input: { via: 'input', count: 1, len: 3, afterKeyMs: 40 },
+  ...{ fullscreen_exit: {}, question_copy: { len: 30 }, input_nokey: { count: 2 } },
+  ...{ 'face.absent': { ms: 3000 }, 'face.second': { ms: 3000, relPermille: 700 } },
+  'face.stat': { frames: 60, one: 50, none: 5, many: 0, dark: 5, confPermille: 900 },
+  ...{ 'camera.state': { state: 'dark' }, 'screen.extended': { on: true } },
+  'camera.calibrated': { usable: true, one: 90, none: 2, many: 0 },
+  'media.missed': { ticketNo: 2, reason: 'dark' },
+  ...{ 'speech.stat': { ms: 900 }, marker: { mark: 'webdriver' } },
+};
+
+describe('events of bundle b2 (§6.2)', () => {
+  it('has a shape for every signal of the catalog and for no other', () => {
+    expect(Object.keys(SIGNAL_BODIES).sort()).toEqual([...SIGNAL_NAMES_V2].sort());
+    const sigs = M4.ClientSignalV4.options.map((o) => o.shape.sig.value);
+    expect([...sigs].sort()).toEqual([...SIGNAL_NAMES_V2].sort());
+  });
+
+  it.each(Object.entries(SIGNAL_BODIES))('%s: on the wire and as a line', (sig, body) => {
+    const event = { kind: 'signal', sig, item: 2, ...body };
+    expect(M4.ClientEventV4.parse(wire(event))).toEqual(wire(event));
+    expect(M4.EvidenceEventLineV4.parse(line(event))).toEqual(line(event));
+    for (const extra of [{ key: 'a' }, { label: 'x' }, { text: 'x' }, { box: [1, 2, 3, 4] }]) {
+      expect(ok(M4.ClientEventV4, wire({ ...event, ...extra }))).toBe(false);
+      expect(ok(M4.EvidenceEventLineV4, line({ ...event, ...extra }))).toBe(false);
+    }
+  });
+
+  it('no event carries a key, label, coordinate, address or user agent', () => {
+    // `x` and `y` of a face, a code or name of a key, a device's label. `p` and `d` are places in the candidate's own text.
+    const never = /^(?:key|code|keyCode|x|y|w|h|box|landmarks?)$|label|device|address|agent|^ip/i;
+    const named = keysMatching(M4.ClientEventV4, never);
+    expect(named).toEqual(['key']); // the name of a nudge, from a fixed list
+    expect(M4.InputClass.options).toHaveLength(8);
+    expect(ok(M4.ClientEventV4, wire({ kind: 'nudge.shown', nudgeNo: 1, key: 'KeyA' }))).toBe(
+      false,
+    );
+  });
+
+  const text = { kind: 'answer.text', item: 1, p: 0, d: 0, i: 'a', n: NONCE };
+  const nudge = { kind: 'nudge.shown', nudgeNo: 1, key: 'tab_hidden' };
+  const NEW = [
+    { ...text, c: 'compose' },
+    nudge,
+    { kind: 'pause.request', reason: 'camera' },
+    { kind: 'pause.end', how: 'continued' },
+    { kind: 'probe.text', p: 0, d: 0, i: 'More.' },
+    { kind: 'probe.skip' },
+    { kind: 'accommodation.declare', cameraOff: true },
+  ];
+  it('every new event is refused by the parts that run today', () => {
+    for (const event of NEW) {
+      expect(ok(M4.ClientEventV4, wire(event)), event.kind).toBe(true);
+      expect(ok(ClientEventV3, wire(event)), event.kind).toBe(false);
+    }
+    for (const sig of SIGNAL_NAMES_V2.slice(5)) {
+      const event = { kind: 'signal', sig, item: null, ...SIGNAL_BODIES[sig] };
+      expect(ok(ClientEventV3, wire(event)), sig).toBe(false);
+      expect(ok(EvidenceEventLineV3, line(event)), sig).toBe(false);
+    }
+  });
+  it('an event of before parses to the same event', () => {
+    const old = [
+      text,
+      ...[{ kind: 'heartbeat' }, { kind: 'help.open' }, { kind: 'diary.entry', entry: 'x' }],
+      { kind: 'signal', sig: 'untrusted_input', item: 1, via: 'keydown', count: 1 },
+      { kind: 'nudge.shown', nudgeNo: 1, key: 'fullscreen_exit' },
+    ];
+    for (const event of old) {
+      const was = ClientEventV3.safeParse(wire(event));
+      const now = M4.ClientEventV4.safeParse(wire(event));
+      expect(now.success).toBe(was.success);
+      expect(now.data).toEqual(was.data);
+    }
+  });
+  it('a declaration names what is switched off, never why', () => {
+    const declare = (patch: object) =>
+      ok(M4.ClientEventV4, wire({ kind: 'accommodation.declare', ...patch }));
+    expect([declare({ inputAssist: true }), declare({}), declare({ cameraOff: false })]).toEqual([
+      ...[true, false, false],
+    ]);
+    expect(declare({ inputAssist: true, kinds: ['screen_reader'] })).toBe(false);
+  });
+});
+
+describe('the session api of b2 (§6.3)', () => {
+  it('a retake or going on, never both, and only the one value', () => {
+    const q = (query: object) => ok(M4.ItemGetQueryV4, query);
+    expect([q({}), q({ retake: '1' }), q({ followup: '1' })]).toEqual([true, true, true]);
+    expect([q({ retake: '1', followup: '1' }), q({ followup: '0' })]).toEqual([false, false]);
+  });
+
+  it('the texts shown at the end: each item once; an empty list is not the same as none', () => {
+    const submit = (finals: unknown) => ({ streamId: id(9), finalSeq: 4, finals });
+    const one = { item: 1, sha256: HEX, len: 3 };
+    expect(M4.SubmitReqV4.parse(submit([]))).toEqual(submit([]));
+    expect(M4.SubmitReqV4.parse({ streamId: id(9), finalSeq: 4 }).finals).toBeUndefined();
+    expect(ok(M4.SubmitReqV4, submit([one, one]))).toBe(false);
+    expect(ok(M4.SubmitReqV4, { ...submit([one]), build: 'Mozilla/5.0 (X11)' })).toBe(false);
+  });
+
+  it('a typing item has its passage and time, and never its benchmark', () => {
+    const item = {
+      ...{ position: 1, kind: 'typing', sectionId: id(71), prompt: 'Type this' },
+      ...{ servedAt: T0, nonce: NONCE, typing: { passage: 'word '.repeat(50), seconds: 60 } },
+    };
+    expect(M4.ServedItemV4.parse(item)).toEqual(item);
+    expect(ok(M4.ServedItemV4, { ...item, typing: { ...item.typing, benchmark: {} } })).toBe(false);
+    expect(ok(M4.ServedItemV4, { ...item, options: mcq(1, 1).options })).toBe(false);
+  });
+
+  const view = {
+    ...{ v: 4, sessionId: id(2), state: 'in_progress', serverNow: T0, startedAt: T0 },
+    ...{ deadlineAt: T1, streamId: id(9), heartbeatSeconds: 10, title: 'Synthetic test' },
+    connectivity: {
+      ...{ policyId: 'conn-v1', creditedSeconds: 0, creditedResumes: 0 },
+      ...{ creditMaxSeconds: 900, resumesMax: 3 },
+    },
+    sections: [
+      {
+        ...{ id: id(71), title: 'Typing', position: 1, format: 'typing' },
+        ...{ navigation: 'forward_only', state: 'open' },
+      },
+    ],
+    items: [{ position: 1, sectionId: id(71), kind: 'typing', servedAt: null }],
+    ...{ answers: [], voice: [] },
+    monitoring: { level: 'low', signals: ['paste'], camera: false, coverageMinimum: false },
+  };
+  it('keeps the rules of the view of before, and adds what the page watches', () => {
+    expect(M4.SessionViewV4.parse(view)).toEqual(view);
+    const bad = [
+      { ...view, monitoring: undefined },
+      { ...view, monitoring: { ...view.monitoring, inputAssist: true } },
+      { ...view, sections: [{ ...view.sections[0], navigation: 'free' }] },
+      { ...view, items: [{ ...view.items[0], sectionId: id(72) }] },
+      { ...view, voice: undefined },
+      { ...view, probe: { quote: 'A sentence.', seconds: 90, endsAt: T1 } },
+    ];
+    for (const b of bad) expect(ok(M4.SessionViewV4, b)).toBe(false);
+    const { streamId, items, answers, voice, ...rest } = view;
+    void [streamId, items, answers, voice];
+    const suspended = { ...rest, state: 'suspended_awaiting_reschedule' };
+    expect(ok(M4.SessionViewV4, suspended)).toBe(true);
+    const paused = { reason: 'camera', since: T0, creditLeftSeconds: 300 };
+    expect(ok(M4.SessionViewV4, { ...view, strictPause: paused })).toBe(true);
+    expect(ok(M4.SessionViewV4, { ...suspended, strictPause: paused })).toBe(false);
+  });
+
+  it('has three codes of its own, and changes none', () => {
+    expect(M4.CANDIDATE_ERROR_STATUS_V4).toEqual({
+      ...CANDIDATE_ERROR_STATUS,
+      ...{ ticket_invalid: 409, ticket_expired: 410, paused: 409 },
+    });
+  });
+
+  it('nothing it answers holds a result, a band or a flag (rules 1, 2, 5)', () => {
+    const bad = /score|band|integrity|quality|review|flag|outcome|reject|assess|suspic|cheat/i;
+    const answers = [
+      ...[M4.EventBatchAckV4, M4.SessionViewV4, M4.ServedItemV4, M4.SubmitResV4, M4.MediaTicket],
+      ...[M4.WarmupBeginRes, M4.FollowUpView, M4.ProbeView, M4.StrictPauseView],
+    ];
+    // The candidate's own flags of what they asked for (M3b B-10) is the one name with that word.
+    const named = answers.flatMap((schema) => keysMatching(schema, bad));
+    expect([...new Set(named)]).toEqual(['accommodationFlags']);
+  });
+});
+
+describe('pictures and the warm-up', () => {
+  it('a ticket names its picture, and the key names org, session, kind and number', () => {
+    const key = (kind: M4.TicketKind) => M4.ticketObjectKey(id(1), id(2), kind, 7);
+    expect(key('snapshot_still')).toBe(`media/${id(1)}/${id(2)}/snapshot_still/7.jpg`);
+    expect(key('flag_clip')).toBe(`media/${id(1)}/${id(2)}/flag_clip/7.frames`);
+    for (const { perSession, maxBytes } of Object.values(M4.TICKET_LIMITS)) {
+      expect([perSession <= 6, maxBytes <= 500_000]).toEqual([true, true]);
+    }
+  });
+
+  it('the warm-up has lengths and classes, and no character of what was typed', () => {
+    const edit = { t: 10, p: 0, d: 0, n: 1, c: 'type' };
+    const req = { v: 1, free: [edit], copy: [], camera: null };
+    expect(M4.WarmupReq.parse(req)).toEqual(req);
+    for (const extra of [{ i: 'a' }, { text: 'a' }, { key: 'a' }]) {
+      expect(ok(M4.WarmupReq, { ...req, free: [{ ...edit, ...extra }] })).toBe(false);
+    }
+    expect(ok(M4.WarmupReq, { ...req, free: Array(1501).fill(edit) })).toBe(false);
+  });
+
+  it('what is left out of the warm-up has no reason (A4-37)', () => {
+    expect(ok(M4.WarmupBeginRes, { state: 'open', parts: ['write'], seconds: 60 })).toBe(true);
+    const why = { state: 'open', parts: ['write'], seconds: 60, reason: 'assistive_input' };
+    expect(ok(M4.WarmupBeginRes, why)).toBe(false);
+    expect(ok(M4.WarmupBeginRes, { state: 'left_out', reason: 'late' })).toBe(false);
+  });
+});
+
+describe('settings of catalog m4-settings-v1', () => {
+  it("has M1's thirteen settings and one more, off by default and on in Strict", () => {
+    expect(Object.keys(SETTING_VALUES_V4)).toHaveLength(14);
+    for (const [presetKey, values] of Object.entries(PRESETS_V2)) {
+      expect(ok(IntegritySettingsRequestV4, { presetKey, values }), presetKey).toBe(true);
+      expect(values.coverage_minimum).toBe(presetKey === 'strict' ? 'on' : 'off');
+    }
+    const { coverage_minimum, ...thirteen } = PRESETS_V2.strict;
+    void coverage_minimum;
+    expect(ok(IntegritySettingsRequestV4, { presetKey: 'strict', values: thirteen })).toBe(false);
+  });
+
+  it('the view marks as always locked exactly what is', () => {
+    const always = {
+      ...{ integrity_review_scope: 'always', accommodations: 'always', id_verification: 'always' },
+    };
+    const view = (locked: object) => ({
+      ...{ catalogVersion: 'm4-settings-v1', presetKey: 'strict', values: PRESETS_V2.strict },
+      ...{ locked, candidateSummary: ['A line.'], stored: true },
+    });
+    expect(ok(IntegritySettingsViewV4, view(always))).toBe(true);
+    expect(ok(IntegritySettingsViewV4, view({ ...always, coverage_minimum: 'admin' }))).toBe(true);
+    expect(ok(IntegritySettingsViewV4, view({}))).toBe(false);
+    expect(ok(IntegritySettingsViewV4, view({ ...always, paste_written: 'always' }))).toBe(false);
+  });
+
+  it('a page may send what the settings leave on', () => {
+    expect(captureSignalsV4(PRESETS_V2.strict)).toEqual([...SIGNAL_NAMES_V2]);
+    // An allowed paste is still recorded; nothing of the camera, the microphone, the screen or a copied question.
+    expect(captureSignalsV4(PRESETS_V2.open_book)).toEqual([
+      ...['paste', 'drop', 'untrusted_input', 'input_nokey', 'marker'],
+    ]);
+    for (const [sig, setting] of Object.entries(SIGNALS_V2)) {
+      if (setting === null || setting === 'paste_written') continue;
+      const off = { ...PRESETS_V2.strict, [setting]: 'off' as const };
+      expect(captureSignalsV4(off), sig).not.toContain(sig);
+    }
+  });
+});
+
+describe('DetectorParamsV1 (M4-1: every number is in the pinned ruleset)', () => {
+  it('takes the parameters of m4-v1, and no other name', () => {
+    const params = M4.DETECTOR_PARAMS_M4_V1;
+    expect(M4.DetectorParamsV1.parse(params)).toEqual(params);
+    expect(ok(M4.DetectorParamsV1, { ...params, gaze: {} })).toBe(false);
+    const half = { ...params, coverage: { ...params.coverage, corePermille: 500 } };
+    expect(ok(M4.DetectorParamsV1, half)).toBe(false);
+  });
+
+  it('has the defaults of spec 4.4 to 4.7', () => {
+    const p = M4.DETECTOR_PARAMS_M4_V1;
+    expect([p.camera.absentRawMs, p.camera.absentMs, p.camera.absentBeforeBurstMs]).toEqual([
+      ...[3000, 20_000, 10_000],
+    ]);
+    expect([p.camera.absentPerItemMs, p.camera.secondMs]).toEqual([60_000, 10_000]);
+    expect([p.burst.minChars, p.burst.windowMs, p.burst.speedPermille]).toEqual([40, 20_000, 1500]);
+    expect([p.similarity.shingleWords, p.similarity.minWords]).toEqual([5, 60]);
+    expect([p.similarity.containmentPermille, p.similarity.bandKeys]).toEqual([600, 16]);
+    expect([p.coverage.contactGapMs, p.coverage.hiddenContactGapMs]).toEqual([25_000, 75_000]);
+    expect([p.pictures.badBlocksPermille, p.pictures.maskAreaPermille]).toEqual([5, 450]);
+    expect([p.assistedInput.maxChars, p.assistedInput.afterKeyMs]).toEqual([24, 1500]);
   });
 });

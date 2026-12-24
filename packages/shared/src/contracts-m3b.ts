@@ -42,7 +42,28 @@ export const NO_ACCOMMODATION: AccommodationFlags = Object.freeze({
   cameraOff: false,
   micMonitoringOff: false,
 });
-/** The only place kinds become flags. */
+/**
+ * What the edge alone keeps (M4-30, A4-13): also whether the candidate types with a help. It goes to no page and into no answer of
+ * the api, whose schemas are strict and have three keys. Absent reads as false: a declaration of before M4.
+ */
+export const EdgeAccommodationFlags = AccommodationFlags.extend({
+  inputAssist: z.boolean().optional(),
+});
+export type EdgeAccommodationFlags = z.infer<typeof EdgeAccommodationFlags>;
+export const edgeAccommodationFlags = (
+  kinds: readonly AccommodationKind[],
+): EdgeAccommodationFlags => ({
+  ...accommodationFlags(kinds),
+  inputAssist: kinds.includes('assistive_input') || kinds.includes('screen_reader'),
+});
+/** What a page may be told of them: its own three. */
+export const pageFlags = ({
+  applied,
+  cameraOff,
+  micMonitoringOff,
+}: EdgeAccommodationFlags): AccommodationFlags => ({ applied, cameraOff, micMonitoringOff });
+
+/** Here, and one step further in `edgeAccommodationFlags`, kinds become flags; nowhere else. */
 export const accommodationFlags = (kinds: readonly AccommodationKind[]): AccommodationFlags => ({
   applied: kinds.length > 0,
   cameraOff: kinds.includes('no_camera'),
@@ -141,6 +162,13 @@ export const LobbyContext = z.strictObject({
   /** Null once a first start pinned them and the lobby record let them go: the session's view has them then. */
   flags: AccommodationFlags.nullable(),
   support: SupportContact,
+  /**
+   * M4 (A4-37): the test has a warm-up and it can still be done. Left out for a test of bundle b1. The app's own step, not a
+   * `LobbyNext`; `warmup/begin` has the last word.
+   */
+  warmup: z.boolean().optional(),
+  /** M4 (A4-38): under which name the browser tag of this drive is kept; null or absent: make no tag. Names no drive. */
+  tagScope: Sha256Hex.nullable().optional(),
 });
 export type LobbyContext = z.infer<typeof LobbyContext>;
 
@@ -212,6 +240,8 @@ export const VoiceMirror = z
     sectionId: Uuid,
     position: Position,
     attempt: Attempt,
+    /** M4 (A4-7): the recording answers the follow-up question of this attempt. Absent: the answer itself. */
+    part: z.literal('follow_up').optional(),
     itemVersionId: Uuid,
     /** Null when nothing was stored: no first chunk ever came. */
     r2Key: z.string().max(400).nullable(),
@@ -242,6 +272,15 @@ const ServeNonce = z.string().regex(/^[A-Za-z0-9_-]{22}$/);
 export const DiaryKind = z.enum(['someone_entered', 'power_or_network', 'stepped_away']);
 export type DiaryKind = z.infer<typeof DiaryKind>;
 export const NudgeKey = z.enum(['fullscreen_exit']);
+/** Bundle b2 (M4 §6.2). A nudge still needs its signal in the package (W0-25, A4-3). */
+export const NudgeKeyV4 = z.enum([
+  ...NudgeKey.options,
+  'tab_hidden',
+  'camera_blocked',
+  'second_screen',
+  'paste_blocked',
+]);
+export type NudgeKeyV4 = z.infer<typeof NudgeKeyV4>;
 const NudgeNo = z.int().min(1).max(3);
 export const SCRATCH_MAX_CHARS = 10_000;
 
@@ -254,10 +293,12 @@ export const m3bLineVariants = <
   E extends z.ZodRawShape,
   S extends z.ZodRawShape,
   W extends z.ZodRawShape,
+  N extends z.ZodType,
 >(
   envelope: E,
   serve: S,
   why: W,
+  nudgeKey: N,
 ) =>
   [
     z.strictObject({
@@ -289,7 +330,7 @@ export const m3bLineVariants = <
       ...envelope,
       kind: z.literal('nudge.shown'),
       nudgeNo: NudgeNo,
-      key: NudgeKey,
+      key: nudgeKey,
     }),
     z.strictObject({ ...envelope, kind: z.literal('nudge.corrected'), nudgeNo: NudgeNo }),
   ] as const;
@@ -298,37 +339,46 @@ const storable = (s: string): boolean =>
   !s.includes('\u0000') &&
   !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);
 const Envelope = { seq: Position, t: z.int().min(0) };
-/** Every M3b event a client sends. The scratchpad and the recording's manifest have no evidence line, like answers. */
-export const m3bEventVariants = [
-  ...m3bLineVariants(
-    Envelope,
-    { n: ServeNonce },
-    { reason: z.enum(['accommodation', 'mic_unavailable']) },
-  ),
-  z.strictObject({
-    ...Envelope,
-    kind: z.literal('answer.voice'),
-    item: Position,
-    n: ServeNonce,
-    attempt: Attempt,
-    bytes: Tally.max(VOICE_POLICY_V1.assembledMaxBytes),
-    durationMs: AnswerMs,
-    mime: VoiceMimeType,
-    /** One hash per chunk, in order: the manifest binds the audio (SEC2-1). */
-    chunkSha256: z.array(Sha256Hex).min(1).max(CHUNKS_MAX),
-    endedBy: z.enum(['stop', 'max', 'pause', 'failure', 'deadline']),
-    prepUsedMs: z.int().min(0).max(7_200_000),
-    ttfsMs: AnswerMs.nullable(),
-    onsetMethod: z.literal('energy-v1'),
-  }),
-  z.strictObject({
-    ...Envelope,
-    kind: z.literal('scratch.text'),
-    p: Tally.max(SCRATCH_MAX_CHARS),
-    d: Tally.max(SCRATCH_MAX_CHARS),
-    i: z.string().max(SCRATCH_MAX_CHARS).refine(storable, { message: 'unstorable_text' }),
-  }),
-] as const;
+/**
+ * Every M3b event a client sends, for the nudges and the ways to find the first word that a session knows. The scratchpad and
+ * the recording's manifest have no evidence line, like answers.
+ */
+export const m3bEventsWith = <N extends z.ZodType, O extends z.ZodType>(
+  nudgeKey: N,
+  onsetMethod: O,
+) =>
+  [
+    ...m3bLineVariants(
+      Envelope,
+      { n: ServeNonce },
+      { reason: z.enum(['accommodation', 'mic_unavailable']) },
+      nudgeKey,
+    ),
+    z.strictObject({
+      ...Envelope,
+      kind: z.literal('answer.voice'),
+      item: Position,
+      n: ServeNonce,
+      attempt: Attempt,
+      bytes: Tally.max(VOICE_POLICY_V1.assembledMaxBytes),
+      durationMs: AnswerMs,
+      mime: VoiceMimeType,
+      /** One hash per chunk, in order: the manifest binds the audio (SEC2-1). */
+      chunkSha256: z.array(Sha256Hex).min(1).max(CHUNKS_MAX),
+      endedBy: z.enum(['stop', 'max', 'pause', 'failure', 'deadline']),
+      prepUsedMs: z.int().min(0).max(7_200_000),
+      ttfsMs: AnswerMs.nullable(),
+      onsetMethod,
+    }),
+    z.strictObject({
+      ...Envelope,
+      kind: z.literal('scratch.text'),
+      p: Tally.max(SCRATCH_MAX_CHARS),
+      d: Tally.max(SCRATCH_MAX_CHARS),
+      i: z.string().max(SCRATCH_MAX_CHARS).refine(storable, { message: 'unstorable_text' }),
+    }),
+  ] as const;
+export const m3bEventVariants = m3bEventsWith(NudgeKey, z.literal('energy-v1'));
 
 export const DiaryMirror = z.strictObject({
   seq: Position,
@@ -337,7 +387,7 @@ export const DiaryMirror = z.strictObject({
 });
 export const NudgeMirror = z.strictObject({
   nudgeNo: NudgeNo,
-  key: NudgeKey,
+  key: NudgeKeyV4, // the jobs read all five before an edge sends them
   shownAt: Time,
   /** When full screen came back (`nudge.corrected`). */
   endedAt: Time.nullable(),
@@ -424,7 +474,7 @@ export type AccommodationDeclareGatewayIn = z.infer<typeof AccommodationDeclareG
 export const SessionStartExtras = z.strictObject({
   grantedPct: GrantedPct,
   extraTimeSeconds: Seconds,
-  flags: AccommodationFlags,
+  flags: EdgeAccommodationFlags,
   device: DeviceCheckSummary,
   support: SupportContact,
 });
