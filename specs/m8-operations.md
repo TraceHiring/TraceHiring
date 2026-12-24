@@ -26,7 +26,7 @@ confirms every duty by law (ABH-89).
 So the present plan can prove nothing of O-T1. The drill needs F-M8-1.
 
 **What recovery at Supabase does not cover:** when the project or the account itself is gone, its backups are gone too. Then only our daily copy is left (reports
-and decisions, up to 24 hours old) and the files in R2. The 2 minutes hold for a damaged database, not for a lost account. Said openly in `restore.md`; F-M8-9 offers more.
+and decisions, up to 24 hours old) and the files in R2. The 2 minutes hold for a damaged database, not for a lost account. Said openly in `restore.md` (F-M8-9).
 
 ### 2.2 Two ways, both timed
 | Way | When | Good | Bad |
@@ -87,12 +87,12 @@ runs in place, and all persons of the gap in the right state.** A miss of the 2 
 ### 2.5 Other losses
 | Loss | Proof |
 | --- | --- |
-| Evidence files (O-T4) | R2 has no versions and no second place. Test: overwrite and delete attempts with every credential a Worker holds; the locked parts refuse. A second copy is F-M8-9 |
+| Evidence files (O-T4) | R2 has no versions and no second place. Test: overwrite and delete attempts with every credential a Worker holds; the locked parts refuse. **No second copy for the beta** (founder, 2026-12-24, F-M8-9): the one place is protected against deletion, and `restore.md`, the contract and G-13 say that there is only one. Decided again before paid pilots |
 | One session object | Cloudflare can take one object back to any moment of 30 days, only from inside its own code. **Not built:** the results are in R2 and the redelivery tool (§5) covers the rest; written down as a known limit |
-| The Cloudflare account | code and settings from git in a second account, rehearsed by the production set-up itself (`m8-production.md` §2); files and objects would be lost, F-M8-9 |
+| The Cloudflare account | code and settings from git in a second account, rehearsed by the production set-up itself (`m8-production.md` §2); files and objects would be lost: accepted for the beta (F-M8-9) |
 | The founder's PC | `docs/progress/RESTORE.md`; try it once on another computer |
 
-## 3. Alerts
+## 3. Alerts and logs
 **Path.** Better Stack on a paid licence checks every 30 seconds and can phone numbers in India: about 45 seconds and the ringing. Its free plan checks every 3 minutes and does
 not phone, so it **cannot** meet the 2 minutes. Sentry stays for errors, by mail. Price about 34 USD a month (F-M8-1). It must not be the only path that a part of ours is
 able to report: the check from outside also works when everything of ours is down.
@@ -114,6 +114,8 @@ jobs Worker turns the message into an alert. The codes are a fixed list and the 
 | Deletion failed or overdue; payment without credit | | ✓ | M7 runbook |
 | Spending at Cloudflare, Supabase or AWS at 50 and 80 % | | ✓ | the Cloudflare stop halts every Worker of the account, so it is set far above need |
 | Audit months under 6; certificate or domain under 30 days; dated exceptions | | ✓ | |
+| Security logs: no heartbeat for 3 hours, a failed or dropped line, a file older than its period plus 10 days | | ✓ | §3.1 |
+| Availability of a month or of a booked drive falls under the promise; a case waits longer than 4 working days (F-M8-18) | | ✓ | |
 | `contract.unknown_field` (`m8-release.md`) | | ✓ | |
 Each alert is fired once on purpose, and the time is written into `docs/infra/environments.md`. **Two minutes are measured three times**, once at night, with the phone on silent and the
 caller allowed through. "Drive hours" are a list kept in `drive-day.md`.
@@ -123,10 +125,48 @@ caller allowed through. "Drive hours" are a list kept in `drive-day.md`.
 **Private things stay private.** The repository is public. Times of drives, names and numbers of people on call, the production log and raw evidence (drill, load, tabletop, security) live in a private place that the founder chooses (F-M8-1). The
 repository holds templates, pass or fail, and dates.
 
-**Logs.** Workers Logs last 7 days, database logs 1 day on Free and 7 on Pro. The directions of CERT-In of 28 April 2022 ask for logs of the last **180 days**, in India or abroad if they can be produced in reasonable time; DPDP Rule 6 asks for
-**one year** from May 2027. No document of ours names this. Against it stand the default of the M7 spec (F-M7-1, still open: "no one-year store is built") and our own promise that a deletion also reaches the logs. **So nothing is built before the founder
-answers F-M8-17, with counsel's word.** If the answer is yes, M8 builds a daily copy of the redacted Worker logs and the sign-in logs: e-mail and network addresses of staff replaced by a keyed hash, own private prefix, own class `logs` in
-M7's inventory and scan, named on the deletion receipt. An id is still personal data while it can be linked, and the text says so.
+### 3.1 Security logs: 180 days, locked, in India (**new**, stream O, ADR-047)
+**Decided 2026-12-24** (F-M8-17, `m8-beta-gate.md` §8.1). Before the first real candidate, security-relevant logs go to a separate locked store in India, stay there 180 days and are then deleted by themselves. Source: CERT-In directions of 28 April 2022, para (iv), read by supervisor 2; the FAQ of May 2022 (not binding) also accepts
+logs abroad that can be produced in reasonable time. Today Workers Logs last 7 days and database logs 1 day on Free, 7 on Pro. The DPDP Rules ask for **one year** from about 13 May 2027 (rule 6(1)(e)), so the period is a setting, `SECURITY_LOG_DAYS`.
+
+**Which store.** The amount is small: 20,000 people a month × 50 lines × 300 bytes, for 180 days, is about 2 GB [est]. So the price decides nothing.
+| | R2 at Cloudflare | **S3 in Mumbai at AWS** | Postgres in Mumbai at Supabase |
+| --- | --- | --- | --- |
+| Lies in India | **not guaranteed.** The hint "Asia-Pacific" is best effort; places are guaranteed only for the EU, the USA and FedRAMP | yes, region `ap-south-1` | yes |
+| Price for 1 GB a month | 0.015 USD, 0.0185 from 2027 on; 10 GB free | 0.025 USD, and 0.005 for 1,000 writes | 0.125 USD above the 8 GB of the plan |
+| Lock | by prefix and time. Whoever may change settings of the bucket can remove the rule | Object Lock. "Governance": only a login with one special right can delete early. "Compliance": nobody can, not even the owner of the account | only triggers of our own; the owner of the database can switch them off |
+| The database is lost or set back | logs stay | **logs stay** | **logs are gone, or set back to before the damage:** just when they are needed. An intruder in the database can reach them too |
+| The Cloudflare account is lost | gone with everything else | logs stay | logs stay |
+| The AWS account is closed | logs stay | gone, so R-92 comes first | logs stay |
+| Decision needed | none, but it misses "in India" | ADR-047: AWS for a fourth purpose (ADR-027 allows Bedrock, SES, KMS and secrets) | none |
+
+**Recommendation: S3 in Mumbai.** It is the only one of the three that lies in India for certain, has a real lock and outlives the loss of the database and of the Cloudflare account. We already have AWS and sign calls to it (ADR-034). **Governance mode, not Compliance, for the beta:** if a name slips into a file by mistake, Compliance would
+make us keep it for 180 days. The special right belongs to the founder's own login alone, never to a Worker, script or chat, and each use is a dated line in the private log. ADR-047 is written and reviewed in BUILD 2, before anything is created; a new bucket is asked as a purchase (F-M8-1).
+
+**What goes in.** One line = time, code from a fixed list, Worker, version, status, and where they exist request id, org, member, invitation or session id.
+| Source | Lines | Way |
+| --- | --- | --- |
+| Our Workers | refused: sign-in, second factor, link, code, token, key, webhook signature, foreign org, limits (at most a fixed number for each code and minute, the rest as a count, so that nobody can flood a store that cannot be emptied) · another device takes over a session · session started, ended, withdrawn · evidence, picture or export opened · members, roles, keys and packs changed · mail refused by the provider · dead letters, alerts, errors as codes | log keeper |
+| Operator and releases | scripts, break-glass, switch "real candidates", closed mode, restore, release and rollback, change of keys | log keeper |
+| Staff sign-in at Supabase | sign-in, sign-out, reset, second factor: user id, kind, time; address from the session while it lives, because the sign-in log leaves it empty for most lines | daily job from the sign-in log inside the database (a switch turns it on); a log drain would cost 60 USD a month. A refused sign-in may have no address: **a gap we name** to counsel |
+| AWS | who changed what in the account; the console itself keeps only 90 days | one trail, first copy free, with its own prefix. **The one exception to the strict lines:** AWS's own format, with logins and addresses of our own accounts and no candidate data. Logins there carry no person's name; the daily use of the key (KMS) is left out |
+| Cloudflare | keeps its own account log for 18 months, abroad | nothing to build; named to counsel |
+| GitHub, Supabase console | 90 days; none on our plan | **a gap we name:** a monthly export by the founder for GitHub; for Supabase the private production log. Counsel says whether that is enough (question 6) |
+
+**What never goes in:** name, e-mail, phone, date of birth, an "under 18" answer · answer, picture, sound, transcript · score, band, flag, reason, accommodation · token, code, cookie, key · full address of a page, query, body of a request or mail · free text of an error.
+**Network addresses** stand only in lines of staff sign-in and of **refused** calls, because a report to CERT-In is useless without them. **Such a line carries no request, invitation or session id**, only time, code, Worker, org and, for staff, the member; so nothing joins the address of a candidate to a test. The integrity side never reads one (rule 7 of
+`CLAUDE.md`: no flag from an address). Our own Workers write no address today. ADR-047 records this as the one exception to "no PII in logs".
+
+**How.** A security line **never goes through the ordinary log** (`console.log`): that one is kept 7 days outside India and is read by chats. A shared function puts the line on a queue of its own, after the answer to the caller, and the ordinary log gets at most the code. A small Worker `log-keeper` empties the queue. It parses strictly: an unknown code or
+field is dropped and counted, never stored, **because what is locked cannot be corrected**. It writes one compressed file for each batch, with a name made from the batch, so that a repeat writes the same file. Its AWS login has one right only: put a file into this bucket. It cannot read, list, delete, or set or change a lock; the lock comes from the bucket's own
+default, which only the founder changes. The edge stays without any secret: it holds the queue, as for the alerts (M8-O1). A failed write is retried, then lies in the dead letters and alerts; it stops no test. If the queue refuses a line, the line is lost and a counter says so; the audit log in the database stays the record of who did what, and a heartbeat every
+hour shows a gap. **The founder reads the store, nobody else;** a chat gets an extract without addresses. The lock is switched on after the wipe of the rehearsal (`m8-production.md` §2, step 13).
+
+**The end.** The period stands in the path of each file (`d180/…`), and each path has its own rule of removal. After 180 days the lock ends, and the rule removes the file and its old version; the provider does that with some delay. A daily check alerts when a file is older than its period plus 10 days. A new `SECURITY_LOG_DAYS` opens a new path and holds **only for
+files written from then on**. Extending older files is possible, but it would break dates we have promised, so it is a founder row.
+**What we promise.** No text says any more that a deletion reaches the logs. The receipt and the notice say: "We have erased the link between you and the random ids. Security logs without your name, e-mail or answers end by <date>. Refused calls and staff sign-ins are kept there with their network address." On the receipt the date is the day the deletion was
+finished plus the period plus 10 days (today 190), the same rule for everybody. An id is still personal data while it can be linked; after the deletion and the end of the backups (30 days) only the locked lines and the audit log still hold it, and no table or file of ours leads from it to the person. M7's scan therefore does not search this store; it proves that
+the link is gone, and it goes on searching the ordinary logs.
 
 ## 4. Incidents
 ### 4.1 Runbook
@@ -186,7 +226,7 @@ No tool adds a public route. A script writes an audited job row; the jobs Worker
 | 1 | **Areas nobody has read** (R-32): spec against code for M0a, M0b, D1, M1, M2; shared packages; process papers. One fresh Opus reviewer for each area, at most 3 at a time | S |
 | 2 | **Lines through the whole product:** candidate against candidate · customer against customer · staff without assignment · keys and webhooks of customers · **incoming** webhooks (payment, mail events) · public links of client packs · file readers (Word, Excel, CSV), the PDF maker, formulas in exports · text aimed at the grader · erase functions and entrypoints without a route · operator and staff of Trace · what leaves the device · **M8's own additions**: journal, closed mode, alert queue, redelivery, release switch, scripts, workflows, copies made for a restore | S, security-reviewer |
 | 3 | **Every table × every role**, allowed and denied, generated from the live catalog; a table without tests is red (R-38) | D, database-reviewer |
-| 4 | **The nine rules**, each with an attack that tries to break it: a blend in an export, a rejection through a webhook, a band raised by an unproven rule, a decision before 72 hours, a second account of the same person, a flag of somebody below the cutoff, a picture without an audit row, under 18 through every entry | S, spec-reviewer |
+| 4 | **The nine rules**, each with an attack that tries to break it: a blend in an export, a rejection through a webhook, a band raised by an unproven rule, a decision before 72 hours, a second account of the same person, a flag of somebody below the cutoff, a picture without an audit row, under 18 through every entry, also after "adult" and before the start (A-D1-37, C-36) | S, spec-reviewer |
 | 5 | Scan with the `claude-security` plugin over the whole repository; every hit is read by a person or a fresh reviewer. If the plugin cannot run, the step is NOT RUN and M8 cannot pass | S |
 | 6 | Dependencies, licences, actions against their published checksums, build output read by hand | S |
 | 7 | **On staging, from outside:** headers, limits, old links, foreign tokens, large and broken uploads, a full log scan for planted names (O-T3) | S. Synthetic orgs only; allowed on our own zones |
@@ -207,7 +247,7 @@ Goal: WCAG 2.2 AA on every screen a candidate can see, and a keyboard-only way t
 | New in 2.2 | focus not covered 2.4.11, dragging 2.5.7, target size 2.5.8, help in the same place 3.2.6, nothing asked twice 3.3.7, sign-in without a memory test 3.3.8 (the mailed code can be pasted) | U |
 | Fairness | assistive tools declared: no signal, no lower band, no sentence that lets staff guess why | U with S |
 | Fixes | test first, then the part again | U |
-**Later by the plan:** the external audit and TalkBack, Phase 2 (F-M8-11). **Pass:** every AA line met or fixed; a rest is a founder row with a way round for the person concerned.
+**Later:** the external audit and TalkBack, Phase 2 (confirmed by the founder, F-M8-11). **Pass:** every AA line met or fixed; a rest is a founder row with a way round for the person concerned.
 
 ## 8. Acceptance tests and sources
 | AT | Proves | Kind |
@@ -219,10 +259,11 @@ Goal: WCAG 2.2 AA on every screen a candidate can see, and a keyboard-only way t
 | AT-M8-O05 | A refused withdrawal is finished by the runbook at each stage (lobby, test, after the end); a consent given again is not overwritten | database test, STAGING |
 | AT-M8-O06 | Closed mode: candidate calls get `unavailable` and a withdrawal that was waiting arrives after the opening; no read or write of staff, candidate calls, public API, packs; **a direct read through the Data API with a login that is still valid is refused**; no claim; running tests go on; health says "closed" | E2E, STAGING |
 | AT-M8-O07 | Tabletop passed, runbooks changed | record |
-| AT-M8-O08 | Log scan after L2, which runs with full logs: 0 planted values in Workers Logs, Sentry, CI and, if built, the log store | STAGING |
+| AT-M8-O08 | Log scan after L2, which runs with full logs: 0 planted values in Workers Logs, Sentry, CI and the log store of §3.1 | STAGING |
 | AT-M8-O09 | On a database set back by hand: no **automatic** second mail for a row that exists after the restore, also for one claimed before and sent after the moment; withdrawals, under-18 marks and revoked rights of the gap are in force before opening; a person who consented in the gap keeps consent, session and result, also with extra time; **who consented and withdrew in the gap is withdrawn**; a request to delete of the gap is carried out; the opening is refused while the recovery is on | database test, drill |
 | AT-M8-O10 | Journal: every field and every kind of line, ids only; Worker killed between yes and write, and between "asked" and yes: the state arrives by itself; a repeat writes the same; **a withdrawal that comes while the object waits for an older answer stays in the state**; a waiting write and a waiting withdrawal share the alarm and both arrive; a late write raises an alert and stops nobody; gone after 14 days; guard arms refused outside a recovery and for every other role; the lobby object refuses "adult" after "under 18" without the database | edge and api tests |
 | AT-M8-O11 | Backups end in time: real recovery window at most 14 days, oldest daily copy at most 14, journal 14; sum with the 16 days of M7 at most 30 | read back, script |
+| AT-M8-O12 | Log store: each kind of line of §3.1 arrives; a line with an unknown code or field, a planted name, mail or token is dropped and counted; an address never stands beside a request, invitation or session id, **and a refused call leaves no address in Workers Logs or Sentry**; more refused calls than the cap give one count; the same batch twice leaves one readable file; the Worker's login can neither read, list, delete nor touch a lock, and what it writes twice leaves the first version in place; a file with a lock of one day goes by itself; a longer period needs no release and leaves the end of older files as it was; the store is still complete after a database restore | unit, STAGING with a short lock |
 | AT-M8-S01 | ASVS list complete; no open Critical, High or Medium | record |
 | AT-M8-S02 | Roles × tables from the catalog, with a failing example | CI |
 | AT-M8-S03 | One attack test for each of the nine rules | CI |
@@ -235,3 +276,8 @@ https://betterstack.com/docs/uptime/check-frequency/ (no date) · https://www.ce
 https://dpdpa.com/DPDP_Rules_2025_English_only.pdf) · https://csrc.nist.gov/pubs/sp/800/84/final · https://csrc.nist.gov/pubs/sp/800/61/r3/final ·
 https://sre.google/sre-book/accelerating-sre-on-call/ · https://asvs.owasp.org/ · https://owasp.org/www-project-web-security-testing-guide/ · https://www.w3.org/WAI/test-evaluate/conformance/wcag-em/ ·
 https://www.w3.org/WAI/standards-guidelines/wcag/new-in-22/
+**Logs, read 2026-12-24:** https://developers.cloudflare.com/r2/reference/data-location/ · https://developers.cloudflare.com/r2/pricing/ · https://developers.cloudflare.com/r2/buckets/bucket-locks/ ·
+https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html · https://docs.aws.amazon.com/AmazonS3/latest/userguide/lifecycle-expire-general-considerations.html · price list of S3 in Mumbai of 2026-12-14: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonS3/current/ap-south-1/index.csv ·
+https://docs.aws.amazon.com/awscloudtrail/latest/userguide/view-cloudtrail-events.html · https://aws.amazon.com/cloudtrail/pricing/ · https://supabase.com/docs/guides/platform/manage-your-usage/disk-size · https://supabase.com/docs/guides/platform/manage-your-usage/log-drains ·
+https://supabase.com/docs/guides/auth/audit-logs · https://supabase.com/docs/guides/security/platform-audit-logs · https://developers.cloudflare.com/fundamentals/account/account-security/review-audit-logs/ ·
+https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/reviewing-your-security-log. The CERT-In pages did not open for this chat on that day; supervisor 2 read them.
