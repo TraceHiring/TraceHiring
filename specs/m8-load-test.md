@@ -8,7 +8,7 @@ and must be replaced by a measurement. M4 to M7 are not built: BUILD 1 of M8 re-
 | # | Target | Source | Run |
 | --- | --- | --- | --- |
 | L-T1 | 20,000 concurrent sessions in one drive | plan §12, build-order M8 | L4 |
-| L-T2 | 50,000 concurrent sessions across the platform | plan §12 | L8, unless F-M8-2 is a dated yes |
+| L-T2 | 50,000 concurrent sessions across the platform | plan §12 | **moved to M13** (founder, 2026-12-24, F-M8-2); not a target of M8 |
 | L-T3 | 20,000 starts within 60 s, and no login code in the start minute | plan §5 B, §12; deferred from M2 and M3a | L4 |
 | L-T4 | 5,000 event batches a second sustained, 15,000 in a burst | plan §12 | L4, L5 |
 | L-T5 | Acknowledgement p95 under 300 ms within India | plan §12 | L2, L4, L5 |
@@ -70,8 +70,8 @@ Each run starts only when the one before is green and its data are saved.
 | **L5** burst | in L4: for 60 s all 20,000 sessions send one batch every 1.33 s. The app itself sends at most every 2 s, so this is faster than real life and still under the object's limit of 5 a second | 15,000 batches a second for 60 s. Beside it one case where all come back at once: 20 s of silence, then everybody |
 | **L6** common deadline | 20,000 deadlines in one minute | L-T7, L-T8 |
 | **L7** trouble under load | at 2,000 sessions: a release of every part and a rollback; database logins refused for 5 min; delivery of the queue paused for 10 min; 500 sessions from one IP address with every limit on | L-T12, plan §11 #10, #38, #39 |
-| **L8** platform | 50,000 sessions in 5 orgs, steady state 15 min | L-T2. It runs **unless** the founder moved it with F-M8-2 |
-Repeat L4 with L5 and L6 on another day. A gate needs **two green runs in a row on the same commit and settings**; one lucky run is no proof. L0 to L3 come before the freeze (`m8-beta-gate.md` §2, M8-7); after it L1, L2 and L4 to L8 run on the release candidate.
+| **L8** platform | 50,000 sessions in 5 orgs, steady state 15 min | L-T2. **Not in M8: moved to M13** (founder, 2026-12-24). The numbers below stay for that day |
+Repeat L4 with L5 and L6 on another day. A gate needs **two green runs in a row on the same commit and settings**; one lucky run is no proof. L0 to L3 come before the freeze (`m8-beta-gate.md` §2, M8-7); after it L1, L2 and L4 to L7 run on the release candidate.
 
 ## 5. What the load test cannot prove, and what proves it instead
 - **Real grading and speech vendors at drive size.** Load runs use the simulated vendor with real delays and refusals (AT-M5-02, 03).
@@ -138,7 +138,7 @@ Codes are read through a staff route, so a rented machine needs a staff login. *
 | Database size | Free project | the size that carries the sum of all connections at 70 % CPU, found in L3; §8 | founder |
 | Address | `*.workers.dev`, which Cloudflare treats as a free website and does not advise for production | a host under our own domain for staging | founder: DNS |
 | Protection against floods | on | the one allowed override for the staging zone, bot fight mode off there only, both back after the run | founder, 2 clicks with a list |
-| Spending stop | none | Cloudflare 400 USD, alarm at 250, set from the upper estimate of two days; **raised to 750 before L8**, with the founder's yes; a budget alarm in AWS. **The Cloudflare stop halts every Worker of the account**, so staging and production never share an account | founder |
+| Spending stop | none | Cloudflare 400 USD, alarm at 250, set from the upper estimate of two days (L8 would need 750, in M13); a budget alarm in AWS. **The Cloudflare stop halts every Worker of the account**, so staging and production never share an account | founder |
 
 ## 8. Cost and plan limits
 Prices read on 2026-12-23 (§9). USD before tax. Rows are the driver: 1 USD for each million above 50 million a month.
@@ -150,7 +150,7 @@ Prices read on 2026-12-23 (§9). USD before tax. Rows are the driver: 1 USD for 
 | Rented computers and traffic | under 2 | about 12 | about 20 |
 | Database | see the table below | the larger size for the days of the test | the same |
 A second full day costs more than the first, because the included amounts are used up: about 115 to 200 USD. Plan **300 to 500 USD for
-the whole load work without L8**, and stop at that sum. Logs and tax are not in it.
+the whole load work without L8**, and stop at that sum. **The founder said yes in principle on 2026-12-24 and is asked before each purchase** (F-M8-1). Logs and tax are not in it.
 
 **Database (Supabase, prices for a month, billed by the hour, so a large size for three days costs a tenth)** [S1, S2]
 | Size | USD a month | Memory | Direct connections | Pooler clients | Good for |
@@ -177,7 +177,7 @@ errors above 2 % for 60 s · acknowledgement p95 above 2 s for 60 s · any lost 
 database CPU above 90 % for 3 min, or free disk under 20 % · a dead letter that is not one of the planned faults · spending above 250 USD in
 one day · anything unexpected on another project of the account. A stopped run is written down with its reason; it is a result, not a failure to hide.
 
-**Clean-up, in this order: L4 to L8 → the measurements of R-07 and L-T16 on the filled database → the drill, if it uses these data → clean-up: rows, files and objects at most 48 hours later; the part about logs ends by itself after 8 days, as M7 says.** M7 closes an org only after 30 days of grace, so it needs a second,
+**Clean-up, in this order: L4 to L7 → the measurements of R-07 and L-T16 on the filled database → the drill, if it uses these data → clean-up: rows, files and objects at most 48 hours later; the part about logs ends by itself after 8 days, as M7 says.** M7 closes an org only after 30 days of grace, so it needs a second,
 narrow way (sentence for M7 in the register): an operator closes without grace, only an org that was marked as a load org **when it was made**, and never in a database where `real_candidates` was ever on. 20,000 people are 20,000 deletion jobs: at least 60 a minute, so under 6 hours; the search in the logs is done
 once for a batch, not once for each person. Then M7's scan proves that rows, files and objects are gone; the lines of the audit log stay, as M7 says. This also closes the postponed check "deletion on staging with real R2, objects and
 logs" at a size no other test reaches. Until it has run, 20,000 sessions hold about 20 GB in the objects, which costs money every month. Machines and staff logins go **the same day**; limits, flood rules and database size go back; the spending is written down.
@@ -212,5 +212,5 @@ threshold of its flood rules, and whether many requests from few addresses are s
 | AT-M8-L13 | L7: no acknowledged edit lost, no wrong clock, no false integrity signal, no flag in the lab drive, alerts fire; L-T16 | STAGING, measured |
 | AT-M8-L14 | Clean-up within 48 h: the scan finds nothing in rows, files and objects but audit lines, and after 8 days nothing in the logs; machines, logins and settings are back | STAGING |
 | AT-M8-L15 | 2,000 invitations under 10 min on staging with the granted rate, against the simulator; one consumer stays one | STAGING, measured |
-| AT-M8-L16 | L8: 50,000 sessions, L-T5 and L-T6 hold (or the founder's dated answer to F-M8-2) | STAGING, measured |
+| AT-M8-L16 | L8: 50,000 sessions, L-T5 and L-T6 hold | STAGING, measured, **in M13** (F-M8-2) |
 | AT-M8-L17 | L-T14 and L-T15 in L4; cost table of L-T17 | STAGING, measured |

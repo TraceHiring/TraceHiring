@@ -1,6 +1,6 @@
 # Spec — M8 part 5 · Production set-up (a plan only)
 
-Part of `specs/m8-beta-gate.md`, stream **R**. **Nothing here is created before the founder says yes to F-M8-1 and F-M8-15.** Names only, never values. Settled before: production has its own
+Part of `specs/m8-beta-gate.md`, stream **R**. **Nothing here is created before the founder says yes to F-M8-1 and F-M8-15.** (F-M8-1: yes in principle on 2026-12-24, asked again before each purchase; F-M8-15 was not asked yet.) Names only, never values. Settled before: production has its own
 Cloudflare account and its own Supabase organisation (Q55); deploys only from CI (Q56); AWS is one account (Q4).
 
 ## 1. What there will be
@@ -13,8 +13,8 @@ Cloudflare account and its own Supabase organisation (Q55); deploys only from CI
 | Sentry | two projects, EU | two more projects, same rules: no addresses, no bodies |
 | Better Stack | – | one account: checks for both, the page shows production only |
 | GitHub | environment `staging` | environment `production`: only `main`, own secrets, approval by the founder. **The founder's own account, which owns the repository, is signed in on the phone only. For a change of settings the founder signs in for that step, in a browser profile that no tool can use, and signs out. The chats use one machine account with the right to write and nothing more**: no settings, no environments, no approvals. Administrators may not skip the approval; who starts a run cannot approve it. GitHub allows one free account for a person and one for a machine; read the terms again before the step. Checked by an attempt that is refused |
-| Razorpay | test mode | F-M8-10 |
-| Speech, model | stand-ins | what F-M8-5 and F-M8-7 decide |
+| Razorpay | test mode | none: the beta is free (founder, 2026-12-24) |
+| Speech, model | stand-ins; the real model only for the runs of R-13 and R-75 | Claude for written answers from day one, only with a passed calibration; **no speech vendor**, people listen (founder, 2026-12-24) |
 
 **Names:** `app.` recruiter · `test.` candidate · `edge.` and `api.` Workers · `status.` status page · `mail.` return address (exists). Candidate and recruiter apps stay on separate origins.
 
@@ -76,7 +76,7 @@ Release, rollback and their limits: `m8-release.md` §5, §6. For the very first
 | Supabase production: plan, Small, recovery 7 days | about 130 |
 | Supabase staging, Pro only in the months of M8 (with recovery for the drills) | 0 to 125 |
 | Better Stack | 34 (29 paid yearly) |
-| Mail, model, speech | with use: mail 0.16 for 1,000; written test at most 3.2 rupees; speech about 35 rupees an hour (F-M8-7) |
+| Mail, model, speech | with use: mail 0.16 for 1,000; written test at most 3.2 rupees; speech: nothing in the beta |
 | **Fixed** | **about 175 to 300**, 15,000 to 26,000 rupees at 88 rupees; the plan expects about 55,000 rupees (§13) |
 Prices read on 2026-12-23: https://supabase.com/pricing.md · https://developers.cloudflare.com/workers/platform/pricing/ · https://betterstack.com/pricing · https://aws.amazon.com/ses/pricing/ ·
 moving a domain: https://developers.cloudflare.com/fundamentals/manage-domains/move-domain/ (2026-11-10) · rights: https://developers.cloudflare.com/fundamentals/reference/best-practices/ (2026-10-28).

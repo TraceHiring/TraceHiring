@@ -3,9 +3,9 @@
 Branch `m8/spec` from `trace/main` = `b87dc941`. Documents only. The repo wins over this file. Coordination: the chat "Trace M8 closed beta supervisor".
 
 ## Where we are
-- Phase **SPEC**, revision 3. Main file `specs/m8-beta-gate.md`; parts `m8-register`, `m8-load-test`, `m8-operations`, `m8-release`, `m8-production`, `m8-people`. Working papers `rows-a.md` to `rows-d.md` (408 collected checks).
-- Reviews: done. Last verdict **PASS** on `ff860ae6`; the record stands at the end of the main file. **The founder has not approved the spec.**
-- No founder row F-M8-1 to F-M8-18 is answered. Nothing was run, bought or created.
+- Phase **SPEC done**, revision 4. Main file `specs/m8-beta-gate.md`; parts `m8-register`, `m8-load-test`, `m8-operations`, `m8-release`, `m8-production`, `m8-people`. Working papers `rows-a.md` to `rows-d.md` (408 collected checks).
+- Reviews: done. Last verdict **PASS** on `ff860ae6`; the record stands at the end of the main file. **The founder approved the plan on 2026-12-24**, on a summary in plain words, not on the text.
+- Answers: main file §8.1. Revision 4 records them and was not reviewed again. Seven rows are "default, not asked" (F-M8-9, 11, 13, 15 to 18); 11 and 18 hold the gate closed as they stand. Also unasked: the private place, the daily limit for grading, the first job. Nothing was run, bought or created.
 
 ## Rules of this branch
 - Rows about an **open weakness** name only id, area and owner; the detail goes to the supervisor by message. Commits `e751ab45` to `41fa2dc7` were too precise; their history stays (supervisor, 2026-12-24).
@@ -14,7 +14,7 @@ Branch `m8/spec` from `trace/main` = `b87dc941`. Documents only. The repo wins o
 
 ## Next steps
 1. When M3b, M4, M5, M6 or M7 change: read the register, section 7, and the parts that name them.
-2. After the founder's answers: write the date beside each row in section 8 of the main file and change what the row says.
+2. When a row of "default, not asked" is answered: move it into the table of §8.1 and change what it touches. Two new hand-over sentences wait for M4 and M5 (register, section 7).
 3. Before M8 BUILD 1: AT-M8-R1 (search again), then the day-one checks.
 
 ## Good to know

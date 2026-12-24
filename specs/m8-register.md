@@ -11,7 +11,7 @@ M3b, all ADRs, `scripts/ops/README.md`, LOG, FOUNDER-QUEUE, build-notes, the aud
 nobody named holds one more. M8 BUILD 1 repeats the search on the merged documents (AT-M8-R1), because M3b to M7 will add rows.
 
 **Words.** *Gate* = M8 cannot pass while it is open. *Choice* = the plan asks for it, but it needs people or time that may not be there: the founder decides
-(row in `m8-beta-gate.md` §8). *Record* = must be written down or answered; it does not hold the gate. Owners: **L** load, **O** operations, **S** security
+(row in `m8-beta-gate.md` §8). *Record* = must be written down or answered; it does not hold the gate. *Later* = the founder moved it on 2026-12-24 (§8.1 there); the row names until when. Owners: **L** load, **O** operations, **S** security
 and fixes, **D** database, **R** release and production, **U** devices and accessibility (streams of `m8-beta-gate.md` §6), **F** founder, **P** outside people.
 
 ## 1. Load and speed
@@ -19,7 +19,7 @@ and fixes, **D** database, **R** release and production, **U** devices and acces
 | --- | --- | --- | --- | --- | --- | --- |
 | R-01 | 20,000 at once, 20,000 starts in 60 s, 5,000 and 15,000 batches a second, a full lobby without a refusal for honest people | AT-M8-L11, two green runs | paid plans, all of M4 to M7 merged | L | Gate | C-01 C-08 M2-01 M2-40 A-D1-29 DG-X-14 |
 | R-02 | The postponed run AT-M3a-27 with 2,000 sessions, and its script | AT-M8-L10 | Workers Paid | L | Gate | C-02 C-03 |
-| R-03 | 50,000 over the platform | AT-M8-L16, run L8 | budget | L, F | Choice F-M8-2 | DG-X-02 |
+| R-03 | 50,000 over the platform | AT-M8-L16, run L8 | budget | L, F | Later: M13 (F-M8-2) | DG-X-02 |
 | R-04 | Band, MCQ and typing results in under 30 s p95 on staging; the slow result of D1 (72.1 s) is gone | runs L2, L4, L6 with time per stage | R-06 | L | Gate | A-D1-03 DG-M4-16 DG-M4-17 DG-M5-06 |
 | R-05 | Every database login works through Hyperdrive on staging, no stage asks for more connections than it has, the pooler carries the sum | one candidate flow and one job per login; connections per login in L2 to L6 | staging run | L, D | Gate | A-D1-10 A-D1-11 A-D1-32 A-M0b-22 C-05 C-07 M1-12 M2-07 |
 | R-06 | The Cloudflare plan carries the real processor time of every Worker | CPU per job kind in the report, at most half of the limit | Workers Paid | F, L | Gate | A-D1-04 C-04 M1-10 M2-03 DG-M4-15 DG-M6-06 |
@@ -29,7 +29,7 @@ and fixes, **D** database, **R** release and production, **U** devices and acces
 | R-10 | Similar answers for a whole drive in time; 60 real sessions from one address in lab mode give no address or device flag | L-T15: AT-M8-L13, L17 | M4 | L | Gate | DG-M4-18 DG-M4-19 |
 | R-11 | The live monitor shows a stuck person within 60 s in a drive of 20,000 | L-T14: 200 people stuck on purpose, AT-M8-L17 | M6 | L | Gate | DG-M6-10 |
 | R-12 | 50 PDFs with Hindi in 5 min on staging | AT-M7-11 on staging | Workers Paid | L | Gate | DG-M6-05 |
-| R-13 | Machine grades and speech to text in time with the real services; drives above 5,000 in 2 h | 200 real sessions; for more, the granted quota on paper. The requested quota needs about 140 min for 20,000 people | ABH-86, ABH-87 | L, F | Choice F-M8-5, F-M8-7 | DG-M5-07 DG-M5-08 DG-M5-09 |
+| R-13 | Claude's grades in time with the real service (speech to text: later, with the vendor); drives above 5,000 in 2 h | 200 sessions on staging with the real model, invented answers; for more, the granted quota on paper. The requested quota needs about 140 min for 20,000 people | ABH-86, ABH-87 | L, F | Gate for grades (F-M8-5); speech Later: before paid pilots (F-M8-7) | DG-M5-07 DG-M5-08 DG-M5-09 |
 | R-14 | The test page opens in under 3 s p95 on 4G | L1 in a throttled browser and once on a phone | M4 | U | Gate | DG-X-03 |
 | R-15 | A test costs what the plan assumes | L-T17: cost table per format, AT-M8-L17 | L4 | L | Gate | DG-X-07 DG-M5-16 |
 | R-16 | A short database fault at the start costs no test time; after an outage the sweep brings back what the queue lost; a broken connection leaves nothing half written | L7 with faults; the sweep handles 50 rows a minute today, so 20,000 lost results would take 6.7 hours. Target 30 min (L-T16), with parallel reads and its query under the 15 s limit | M8 fix | S, D | Gate | C-39 A-AUD-17 C-33 A-D1-34 |
@@ -89,10 +89,10 @@ and fixes, **D** database, **R** release and production, **U** devices and acces
 | R-54 | Deleting an attempt on staging leaves nothing in database, files, objects and logs | AT-M7-01 on staging; again with 20,000 (AT-M8-L14) | M7 | O | Gate | DG-M7-04 C-17 C-89 |
 | R-55 | Real mail: sending, delivery and bounce events, the smoke test that was never written, sign-in codes for recruiters, the notice clock of rule 4 | AT-M2-12; simulator round trip; one real invitation to the founder | SES approval, founder steps F-2 to F-5 | S, F | Gate | M2-04 M2-05 M2-06 DG-M6-07 C-70 A-M0b-19 |
 | R-56 | A payment in test mode gives credits once and an invoice | end to end | Razorpay test keys | S, F | Gate | DG-M7-05 |
-| R-57 | Real money, real invoices, the stop when credits run out | first live order, checked by the accountant | F-M8-10 | F | Choice F-M8-10 | DG-M7-06 DG-M7-13 DG-M7-21 |
+| R-57 | Real money, real invoices, the stop when credits run out | first live order, checked by the accountant | F-M8-10 | F | Later: before the first paying customer (F-M8-10) | DG-M7-06 DG-M7-13 DG-M7-21 |
 | R-58 | Recordings are deleted at the real speech and message vendors | reference on the receipt | ABH-86 | S | Gate, once a vendor is used | DG-M7-08 |
 | R-59 | Old audit months can be dropped | one run on staging | M7 | O | Gate | DG-M7-23 |
-| R-60 | A blind person can take the test, read the report and answer, with NVDA, in English and Hindi | recorded checklist | NVDA, a tester | U, P | Gate; F-M8-11 | C-46 DG-X-05 |
+| R-60 | A blind person can take the test, read the report and answer, with NVDA, in English and Hindi | recorded checklist | NVDA, a tester | U, P | Gate, before the first real candidate (founder, 2026-12-24) | C-46 DG-X-05 |
 | R-61 | Capture p99 under 50 ms and one look a second on a real 4 GB laptop, never blocking | 10 min on the device | the laptop | U, F | Gate | DG-M4-04 DG-M4-05 |
 | R-62 | Firefox, Edge and Safari do what we promise, face detection and recordings included | table per browser | an Apple device | U, F | Gate | C-68 C-69 DG-M4-13 |
 | R-63 | A real phone and laptop: closed page, killed browser, hidden page against the 2-minute limit, Indian keyboards | table with times | the founder's phone | U, F | Gate | C-25 C-31 C-34 C-54 C-55 DG-M4-14 |
@@ -108,23 +108,23 @@ and fixes, **D** database, **R** release and production, **U** devices and acces
 | R-69 | A running test survives a release, and a rollback works after a migration | `m8-release.md` | none | R | Gate | supervisor, 2026-12-23; `rows-c.md` C-52 |
 | R-70 | Counsel has read notice, reasons, one-year rule, legal hold, sentence on places, contract with customers, line about client packs | written answers | counsel | P, F | Gate | A-M0a-23 C-49 C-102 DG-M6-08 DG-M7-11 DG-M7-12 DG-M7-14 DG-M7-19 DG-X-10 |
 | R-71 | Every Hindi sentence is right | no text left `pending` | native reader | P | Gate | C-48 DG-X-09 M2-41 |
-| R-72 | The bank holds reviewed questions for both roles, 40 % of the number questions vary, voice questions exist | counts from the bank | writers, reviewers | P | Choice F-M8-8 (the number) | M1-02 M1-05 C-71 |
+| R-72 | The bank holds 250 reviewed questions for the first job, 40 % of the number questions vary, voice questions exist | counts from the bank | writers, reviewers | P | Gate for 250 (F-M8-8); the other 350 Later: during the beta | M1-02 M1-05 C-71 |
 | R-73 | 5 recruiters publish from a template in a median of 5 min; the product has typing norms that fit | timed session | 5 outsiders | P, U | Gate | M1-01 DG-M5-19 |
 | R-74 | 100 shortlisted people in 15 active minutes; 2,000 in a day | trial with real reviewers | design partner | P, U | Gate | DG-M6-01 DG-M6-02 |
-| R-75 | Machine grades are within 10 points of people on 85 % of 300 answers; attacks on the real model fail; access, places and retention are right | calibration run | 300 answers, AWS steps | P, F, S | Choice F-M8-5 | DG-M5-01 DG-M5-10 DG-M5-13 DG-M5-17 |
+| R-75 | Claude's grades of written answers are within 10 points of people on 85 % of 300 answers; attacks on the real model fail; access, places and retention are right | calibration run of the configuration on the release commit (G-14) | 300 answers, AWS steps | P, F, S | Gate (F-M8-5) | DG-M5-01 DG-M5-10 DG-M5-13 DG-M5-17 |
 | R-76 | Rubrics are approved by an expert | `approved_by` on each | expert | P | Gate for Trace's templates | DG-M5-11 |
-| R-77 | Speech: a vendor, its adapter (**no milestone builds it**), error by accent, speaking level, speaker count, spoken attacks | trial, ADR, measurements | vendor, raters | F, P, S | Choice F-M8-7 | DG-M5-02 DG-M5-03 DG-M5-04 DG-M5-05 DG-M5-12 DG-M4-09 |
-| R-78 | The study of 500 sessions: precision 90 %, false alarms under 5 %, no group gap above 1.25, and everything that waits for it: clips, the rules on typing and similarity, and the side-by-side view of similar answers, which M6 does not build (owner M11, with the rule) | study report | 500 consenting adults | P, F | Choice F-M8-6 | A-D1-36 DG-M4-01 DG-M4-02 DG-M4-03 DG-M4-06 DG-M4-07 DG-M4-08 DG-M4-10 DG-M4-11 DG-M6-03 DG-M6-04 DG-X-06 |
-| R-79 | SMS, WhatsApp, Excel invitations | adapters after registration | DLT, WhatsApp, ADR | F | Choice F-M8-4 | M2-08 M2-09 DG-M6-13 |
+| R-77 | **At the gate:** a spoken answer without a vendor goes to a person, who listens and grades, and the score is finished (AT-M6-28, 29 on staging). **Later:** a vendor, its adapter (**no milestone builds it**), error by accent, speaking level, speaker count, spoken attacks | run on staging; later trial, ADR, measurements | vendor, raters | F, P, S | Gate for the way by a person; the vendor Later: before paid pilots (F-M8-7) | DG-M5-02 DG-M5-03 DG-M5-04 DG-M5-05 DG-M5-12 DG-M4-09 |
+| R-78 | The study of 500 sessions: precision 90 %, false alarms under 5 %, no group gap above 1.25, and everything that waits for it: clips, the rules on typing and similarity, and the side-by-side view of similar answers, which M6 does not build (owner M11, with the rule) | study report | 500 consenting adults | P, F | Later: before paid customers (F-M8-6) | A-D1-36 DG-M4-01 DG-M4-02 DG-M4-03 DG-M4-06 DG-M4-07 DG-M4-08 DG-M4-10 DG-M4-11 DG-M6-03 DG-M6-04 DG-X-06 |
+| R-79 | SMS, WhatsApp, Excel invitations | adapters after registration | DLT, WhatsApp, ADR | F | Later: when a partner needs it (F-M8-4) | M2-08 M2-09 DG-M6-13 |
 | R-80 | Each task of a person has an owner and a date; one partner has signed | `m8-people.md` | founder | F | Gate | A-D1-38 |
-| R-81 | Things to watch in the first drives: replies within 5 working days (measured, F-M8-18), answers with a wide spread of grades, how often accommodations are declared, retuning every two weeks, a human check for people without a camera | one page "first drives" in `drive-day.md` with a name for each | partner | O, F | Gate (page) | DG-M4-20 DG-M4-21 DG-M4-22 DG-M5-20 DG-M6-12 |
+| R-81 | Things to watch in the first drives: replies within 5 working days (measured, F-M8-18), answers with a wide spread of grades, how often accommodations are declared, retuning every two weeks, a human check for people without a camera, every flag looked at by a person (F-M8-6), minutes of listening for each person | one page "first drives" in `drive-day.md` with a name for each | partner | O, F | Gate (page) | DG-M4-20 DG-M4-21 DG-M4-22 DG-M5-20 DG-M6-12 |
 | R-82 | The EU AI Act file is started | skeleton in `docs/legal/` | none | O | Record | DG-X-11 |
 
 **Found while this spec was written; no earlier document names them:**
 | Id | What must be proved | How, and the evidence | Owner | Class |
 | --- | --- | --- | --- | --- |
 | R-83 | Logs are kept as long as the law asks (CERT-In: 180 days, in force now; DPDP: one year from May 2027), and the 6-hour report is in the runbook | `m8-operations.md` §3 and §4; counsel, `m8-people.md` §2 | O, P | Gate |
-| R-84 | The sentence on where data are is true: answers of a running test lie mostly in Singapore | DC-M8-3; notice and contract | P, F | Choice F-M8-3 |
+| R-84 | The sentence on where data are is true: answers of a running test lie mostly in Singapore | DC-M8-3; notice and contract say it, counsel has read it | P, F | Gate (F-M8-3: accepted on these two conditions) |
 | R-85 | An open page survives a release although its later files are gone | `m8-release.md` V-9 | R | Gate |
 | R-86 | After a restore, withdrawals of the lost minutes are in force before staff can sign in, and no mail goes out twice | `m8-operations.md` §2.4 steps 7 and 8 | O, D | Gate |
 | R-87 | Backups end within the promised 30 days: recovery window and daily copy at most 14 days each | AT-M8-O11 | O | Gate |
@@ -155,8 +155,8 @@ Others (Record; a default is built): A-AUD-04 A-AUD-25 C-26 C-27 C-28 C-29 C-88 
 **Hand-overs the receiver does not mention.** The exact sentence for each spec; the supervisor passed them on; revision 4 of the M7 spec (`dde97b19`) has taken in most of its row:
 | To | Sentence (four more on releases: `m8-release.md` §7) |
 | --- | --- |
-| M4 | "Count and length of help windows are context for a reviewer (C-79)." · "Notice v3 names the storage region of answers in a test (F-M8-3)." |
-| M5 | "The consistency check of the last question has its own deferred row, validated with the study (DG-M4-08)." · "Answers with a spread above 20 points are listed by an operator command (DG-M5-20)." · "Drives above 5,000: quota and daily budget are raised by `drive-day.md` (DG-M5-09)." |
+| M4 | "Count and length of help windows are context for a reviewer (C-79)." · "Notice v3 names the storage region of answers in a test (F-M8-3)." · **New, 2026-12-24:** "The notice of the beta says that Claude grades written answers and that people listen to and grade spoken ones (F-M8-5, F-M8-7)." |
+| M5 | "The consistency check of the last question has its own deferred row, validated with the study (DG-M4-08)." · "Answers with a spread above 20 points are listed by an operator command (DG-M5-20)." · "Drives above 5,000: quota and daily budget are raised by `drive-day.md` (DG-M5-09)." · **New, 2026-12-24:** "With real candidates and no speech vendor, a voice item is held for a person at once (reason `vendor`): it calls no stand-in and waits for no age limit; written items of the same test are graded by the model meanwhile (F-M8-5, F-M8-7)." |
 | M6 | "The console shows prep time used, bytes received and contact beside the reason of a retake (C-82), and marks late, over-long and unverified recordings (C-83)." · "After a 503 the invitation list reloads before a resend is offered (C-87)." · "The results list shows the cutoff each person was measured against (A-AUD-08)." |
 | M7 | "`cand_viewers()` leaves out console, integrity, cut, panel and picture views until the notice is sent, and includes `voice.play` afterwards." · "The data download lists everything that was recorded, unused flags included." · "`private.reply_window` and `release_due_reports` read the org's settings." · "A deletion covers every attempt of the group." · "The calibration set is in the inventory, 12 months after its last run." · "Notice version 4 names client packs." · "M0B-DB-1 is fixed as its review asked, not only named in the runbook (A-M0b-07)." · "A withdrawal reads the session's own state (C-92)." · "`org_close` has an operator-only way without the 30 days of grace: only for an org that was marked as a load org when it was made, and never in a database where `real_candidates` was ever on." · "The inventory and the scan know the prefix `journal/` (14 days) and, if it is built, the class `logs`." · "The recovery window is at most 14 days." · "The last fixes of this spec are reviewed on day one (DG-M7-20)." · "`erase-invitation.mjs` records the withdrawal before it deletes." |
 

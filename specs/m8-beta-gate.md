@@ -2,7 +2,8 @@
 
 - **Revision 1 (2026-12-24, docs-only M8 SPEC chat, branch `m8/spec`, base `trace/main` = `b87dc941`).** Status: superseded by revision 2.
 - **Revision 2 (2026-12-24, same chat).** Applies the three first reviews of `41fa2dc7` (spec-reviewer **SR-n**, security-reviewer **SEC-n**, database-reviewer **DB-n**; all BLOCK); §11 maps findings to places. Status: superseded by revision 3.
-- **Revision 3 (2026-12-24, same chat).** Applies the confirming re-review of `335b8658` (one fresh reviewer for all three sides, BLOCK: 1 Blocking, 4 High; **RR-n**).
+- **Revision 3 (2026-12-24, same chat).** Applies the confirming re-review of `335b8658` (one fresh reviewer for all three sides, BLOCK: 1 Blocking, 4 High; **RR-n**). Status: superseded by revision 4.
+- **Revision 4 (2026-12-24, same chat).** Records the founder's answers of 2026-12-24 (§8.1) and what they change. **Not reviewed again.**
 - M4 to M7 are specs, M3b is in its test phase. Everything about them comes from their documents on 2026-12-23 and is **re-derived from the merged code in M8 BUILD 1**.
 - **New** marks what does not exist yet. **[est]** marks our own arithmetic or experience, not a measurement.
 
@@ -25,8 +26,8 @@ CLAUDE.md rules 1–9 > founder answers (`docs/build-notes.md` §0 and `docs/pro
 **Build order:** "ABH-81 20k-concurrent load test · DR restore drill · full security pass (`claude-security` plugin scan + `trace-milestone-review` at max depth) · accessibility pass · incident runbook tabletop." Hardening, **no new features**.
 **Exit gate:** "plan §12 targets met for capacity, ingest, autosave, timer and reports on the load test; RPO/RTO proven in a drill; every deferred gate from M0a–M7 passes, except those rule 6 assigns to a
 later phase; zero open Critical/High findings; review PASS → closed beta can start with real candidates."
-**What M8 may build:** fixes of rows in the register, tools for operators and tests, the release and production path, alerts. **Not in M8:** SMS and WhatsApp adapters, Excel invitations (F-M8-4) · a speech adapter, unless F-M8-7 says
-so · anything of M9 to M13 · the external penetration test (M13) and accessibility audit (Phase 2).
+**What M8 may build:** fixes of rows in the register, tools for operators and tests, the release and production path, alerts. **Not in M8:** SMS and WhatsApp adapters, Excel invitations (F-M8-4) · a speech adapter (F-M8-7: a small package of its own before paid pilots)
+· anything of M9 to M13 · the external penetration test (M13) and accessibility audit (Phase 2).
 
 ## 2. Lead decisions
 | # | Decision | Why |
@@ -37,7 +38,7 @@ so · anything of M9 to M13 · the external penetration test (M13) and accessibi
 | M8-4 | The first load work is **L2 and L3 with the settings**, not the big run: by arithmetic today's database settings cannot start 20,000 people in 60 s | `m8-load-test.md` §2 |
 | M8-5 | Releases: readers first, a switch for versions, tolerant reading only of answers, ADR-046 | `m8-release.md` §2 |
 | M8-6 | Edge alerts over a queue; a **safety journal** outside the database for consents, withdrawals, under-18 answers and revoked rights, ADR-045. A longer log store only after F-M8-17 | `m8-operations.md` §2.3, §3 |
-| M8-7 | **A freeze before L4.** The commit of L4 is the release candidate. A later change of the test path, a stage of the jobs, a migration or a limit repeats L4 and L6; any other change of product code repeats L2. Documents, runbooks and settings of production alone repeat nothing | a proof belongs to one version |
+| M8-7 | **A freeze before L4.** The commit of L4 is the release candidate. A later change of the test path, a stage of the jobs, a migration or a limit repeats L4 and L6; any other change of product code repeats L2. **A change of model, prompt, grader adapter or a rubric of Trace repeats the calibration (R-75), as plan §7.1 says.** Documents, runbooks and settings of production alone repeat nothing | a proof belongs to one version |
 | M8-8 | The order is fixes → staging whole → settings → **security reviews, plugin scan, accessibility and their fixes** → freeze → load, drills, tabletop → production → short security pass on the final commit → review → founder's yes | a late fix would repeat the load test |
 | M8-9 | Every founder choice of §8 has a dated answer **before** the review. An unanswered row counts with the strict reading of the plan, so it blocks | rules and targets are not lowered by silence |
 | M8-10 | A finding is written neutrally in this public repository, its detail goes to the supervisor until the fix is live | repo rule |
@@ -46,10 +47,10 @@ so · anything of M9 to M13 · the external penetration test (M13) and accessibi
 | # | Conflict | Resolution |
 | --- | --- | --- |
 | K-1 | "No new features" against adapters, Excel files and tools handed to M8 | tools and fixes yes, features no: F-M8-4, F-M8-7 |
-| K-2 | Load test: M3a "at the least 2,000", M8 20,000, plan §12 also 50,000 over the platform | all three are runs; 50,000 is F-M8-2 |
+| K-2 | Load test: M3a "at the least 2,000", M8 20,000, plan §12 also 50,000 over the platform | 2,000 and 20,000 are runs of M8; 50,000 moved to M13 (founder, 2026-12-24, F-M8-2) |
 | K-3 | AT-M3a-27 sends every 10 s, the app every 2 s while typing | L2 runs both |
-| K-4 | Study of 500 sessions: plan §6 "before pilots end", specs M4 and M5 "M8", rule 6 does not name it | F-M8-6 |
-| K-5 | NVDA: M3b spec "Phase 2"; rule 6 excepts only the external audit and TalkBack | due at M8 (R-60) |
+| K-4 | Study of 500 sessions: plan §6 "before pilots end", specs M4 and M5 "M8", rule 6 does not name it | before paid customers (founder, 2026-12-24, F-M8-6) |
+| K-5 | NVDA: M3b spec "Phase 2"; rule 6 excepts only the external audit and TalkBack | M8, before the first real candidate (founder, 2026-12-24; R-60) |
 | K-6 | External accessibility audit: plan §5 "Phase 2", §12 a launch criterion | rule 6; its confirmation by the founder is still missing: F-M8-11 |
 | K-7 | M1-REV-3 (Medium) was put at M10, rule 6 does not name it | fixed in M8 (R-44) |
 | K-8 | Recovery time: plan 4 h, ABH-80 and plan-conflicts #16 2 h | 2 h |
@@ -61,7 +62,7 @@ so · anything of M9 to M13 · the external penetration test (M13) and accessibi
 
 ## 4. Entry conditions
 M8 BUILD 1 starts when: M3b to M7 are on `main` with `m<N>-reviewed` tags, no open Medium without an M8 owner · one design partner has signed (plan-conflicts #14) ·
-F-M8-1 is answered. BUILD 1 begins by repeating the register on the merged documents (AT-M8-R1). **Everything in `m8-people.md` §4 "Now" should have begun long before.** Work that needs none of this may begin earlier if a lead is free: the load generator (stream L), `check-register`, the texts of the runbooks.
+F-M8-1 is answered in full (the budget is, §8.1; the private place and the daily limit are not). BUILD 1 begins by repeating the register on the merged documents (AT-M8-R1). **Everything in `m8-people.md` §4 "Now" should have begun long before.** Work that needs none of this may begin earlier if a lead is free: the load generator (stream L), `check-register`, the texts of the runbooks.
 
 **Day-one checks (BUILD 1, results recorded here)**
 | # | Check | Otherwise |
@@ -79,8 +80,9 @@ F-M8-1 is answered. BUILD 1 begins by repeating the register on the merged docum
 
 ## 5. Order of work
 ```
+ people, from now on: expert → questions and rubrics → 300 written answers → two graders each; AWS steps for Claude
  fixes (S, D), generator (L) → release path (R), journal, alerts, tools (O) → staging whole, mail, L1–L3, settings, drill 1
-   → security reviews, scan, accessibility (S, U) and their fixes → FREEZE → L1, L2, L4–L8 twice, drills 2 and 3, tabletop, clean-up
+   → security reviews, scan, accessibility (S, U) and their fixes; CALIBRATION of Claude passed → FREEZE → L1, L2, L4–L7 twice, drills 2 and 3, tabletop, clean-up
    → production, rehearsal, wipe → short security pass on the final commit → REVIEW → FIX → REVIEW → founder's yes
 ```
 
@@ -100,9 +102,9 @@ F-M8-1 is answered. BUILD 1 begins by repeating the register on the merged docum
 | --- | --- | --- |
 | **BUILD 1** | entry check; AT-M8-R1; day-one checks; lead: migrations of D, small edge commits; writers S and L | register §3 (database, api) and §4 closed or in review; AT-M8-L01 to L05; L0 |
 | **BUILD 2** | writers R and O | release path, compat run, journal, closed mode, alerts, redelivery, restore tool merged; production files ready, nothing created |
-| **BUILD 3** | staging whole (R-53), mail (R-55, L15), L1, L2, L3, settings; drill 1. Beside it: writer U | L2 green, settings fixed, first drill page |
-| **BUILD 4** | security steps 1 to 6, 8 and 9; accessibility; all fixes | no open Medium or higher |
-| **BUILD 5** | freeze; L1, L2, L4 to L8, the gate runs twice; drills 2 and 3; alerts; tabletop; clean-up | evidence complete |
+| **BUILD 3** | staging whole (R-53), mail (R-55, L15), L1, L2, L3, settings; drill 1. First trial of Claude on staging with answers that are not part of the 300. Beside it: writer U | L2 green, settings fixed, first drill page |
+| **BUILD 4** | security steps 1 to 6, 8 and 9; accessibility; all fixes; the calibration run and the attacks on the real model (R-75), the speed of real grades (R-13) | no open Medium or higher; calibration passed |
+| **BUILD 5** | freeze; L1, L2, L4 to L7, the gate runs twice; drills 2 and 3; alerts; tabletop; clean-up | evidence complete |
 | **BUILD 6** | production with the founder, rehearsal, wipe; security steps 2, 4, 5 and 7 on the final commit; summary | AT-M8-V09, R10 to R15 |
 | **REVIEW** | fresh chat, `trace-milestone-review` at full depth, every Gate row opened | `docs/reviews/M8.md` |
 | **FIX**, second **REVIEW** | each finding with a test; repeats by M8-7 | clean PASS |
@@ -114,7 +116,7 @@ BUILD 3 to 6 need the founder on some evenings: steps ✋ of `m8-production.md`,
 Raw evidence lies in the private place of F-M8-1. `docs/milestones/M8-summary.md` holds pass or fail, date, commit and run id for each line, and no times of drives, names or open weaknesses.
 | # | Condition | Evidence |
 | --- | --- | --- |
-| G-1 | Load targets L-T1 to L-T17, two green runs on the release candidate. L-T2 only then not, when F-M8-2 has a dated yes | `load/*.json`, report |
+| G-1 | Load targets L-T1 to L-T17, two green runs on the release candidate. Without L-T2: moved to M13 by the founder on 2026-12-24 (F-M8-2) | `load/*.json`, report |
 | G-2 | Recovery ≤ 2 min lost, ≤ 2 h, twice; everybody of the gap in the right state; daily copy opened; backups end in time | drill pages |
 | G-3 | Alert under 2 min, three times; every alert fired once | table of times |
 | G-4 | No personal data in logs | scan output |
@@ -124,12 +126,13 @@ Raw evidence lies in the private place of F-M8-1. `docs/milestones/M8-summary.md
 | G-8 | Tabletop passed, runbooks corrected | `tabletop.md` |
 | G-9 | A release and a rollback with running tests; rehearsal on production | AT-M8-V08, V09 |
 | G-10 | Production set up, separate, checked; empty of test data | R-65 to R-68 |
-| G-11 | People: counsel's written answers and the DPDP check repeated in the last week (ABH-82), Hindi approved, partner signed, bank filled to the agreed size, mailbox, officer, second person as F-M8-12 says | dated list |
+| G-11 | People: counsel's written answers and the DPDP check repeated in the last week (ABH-82), Hindi approved, partner signed, bank with 250 checked questions for one job (F-M8-8), rubrics approved by the expert, mailbox, officer, second person as F-M8-12 says | dated list |
 | G-12 | `pnpm verify` green in CI, full browser run green on staging, on the release commit | run ids |
 | G-13 | `docs/milestones/M8-summary.md`: what the product does **not** prove yet, in plain words | file |
+| G-14 | **Grading (F-M8-5, F-M8-7).** Written: Claude's configuration of the release commit passed its calibration on at least 300 written answers graded by people, for the rubrics of the job, with no share under 85 % within 10 points (R-75); AWS steps done, attacks on the real model fail. Spoken: a person listens and grades, from the held item to the finished score, on staging (R-77). The notice says both | calibration run id, record of the attacks, run id |
 
 ### 7.2 What PASS means
-**PASS** = G-1 to G-13 with evidence, nothing NOT RUN, no open finding of Medium or higher, and a review by a chat that built nothing. "Pass with conditions" does not exist here (build-order rule 3). A choice of the founder changes what a row
+**PASS** = G-1 to G-14 with evidence, nothing NOT RUN, no open finding of Medium or higher, and a review by a chat that built nothing. "Pass with conditions" does not exist here (build-order rule 3). A choice of the founder changes what a row
 asks for; it is written beside the row, and the review checks that nothing else was softened. **PASS does not start the beta: the founder's explicit yes does**, given after reading G-13. The report also says: this
 is no penetration test; that comes before paid pilots.
 
@@ -138,11 +141,44 @@ A person sees data of another · a rejection on integrity without the way of rul
 finish, incident runbook. New real drives only after a fix, a review of it and the founder's yes.
 
 ### 7.4 The first drives
-Proposal, F-M8-14: Trace's own people first, then at most 50, 200, 500 and 2,000 for each drive. Each step needs a look at the drive before: lost answers, false alarms, support questions, hours of grading and review, replies within 5
-working days, cost, open dead letters. One page for each drive, without names.
+Founder, 2026-12-24 (F-M8-14): Trace's own people first, then at most 50, 200, 500 and 2,000 for each drive, with the founder's yes for each step. Each step needs a look at the drive before: lost answers, false alarms, support questions, hours of grading and review, replies within 5
+working days, cost, open dead letters. One page for each drive, without names. Every flag of these drives is looked at by a person, because the study comes later (F-M8-6).
+
+**Listening sets the pace.** No score is complete before a person has graded the spoken answers of **everybody**, not only of the shortlisted. At about 5 minutes for a person's two answers [est]: 50 people 4 hours, 200 people
+17, 500 people 42, 2,000 people **about 170 hours**. The partner names the graders before a drive is booked, and the real minutes of the first drive replace this estimate. From 500 people on this is the first thing to ask before the yes; a connected speech vendor (F-M8-7) removes it.
 
 ## 8. Questions for the founder
-Plain words. "If you say nothing" is what counts until you answer; where the plan sets a target, silence never lowers it. Costs before tax.
+Plain words. "If you say nothing" is what counts until you answer; where the plan sets a target, silence never lowers it. Costs before tax. The table of §8.2 is the text as it was before the answers; **§8.1 is what counts.**
+
+### 8.1 Answers of the founder, 2026-12-24
+Given by multiple choice in the supervisor's chat, on a summary in plain words, not on this text; passed on to this chat by the supervisor.
+| Row | Answer | What it changes |
+| --- | --- | --- |
+| F-M8-1 | **Budget: yes in principle; ask before each purchase** | Each purchase gets its own question with the sum. With F-M8-2 the tests cost up to 500 USD. **Not asked:** the private place for evidence, and the daily limit for machine grading, which Claude now needs from the first drive on. Both before BUILD 1 |
+| F-M8-2 | The 50,000 test comes later, in M13 | L8, L-T2 and AT-M8-L16 leave M8 (R-03). 20,000 stays |
+| F-M8-3 | Storage outside India during a test is acceptable **if the notice says so and counsel has read it** | Two conditions of the gate (R-84). The place is still to be measured (DC-M8-3); if it is another one, the sentence changes and counsel reads it again |
+| F-M8-4 | E-mail only | R-79 waits for the first partner who needs more |
+| **F-M8-5** | **Claude grades the written answers from day one; people grade the spoken ones.** Not what was recommended; confirmed by a second question | 300 written answers graded by people and a passed calibration become conditions of the gate (G-14, R-13, R-75). They cannot come from the study or the first drives any more, so they are written for this purpose (`m8-people.md` P-7). The expert, hired by the founder, and the AWS steps go to the top of the waiting list |
+| F-M8-6 | The study of 500 sessions before paid customers | R-78 leaves the gate, with everything the row names |
+| F-M8-7 | Spoken answers in the beta, people listen and grade; choose a vendor meanwhile | R-77; hours of listening in §7.4; the adapter is a package of its own before pilots |
+| F-M8-8 | 250 checked questions for one job first | R-72, `m8-people.md` §3. **Which job is not said yet**: the first partner decides it, and the expert needs it first |
+| F-M8-10 | The beta is free of charge | R-57 waits for the first paying customer |
+| F-M8-12 | One trusted person on the phone, in the hours of booked drives | the person must be named before the gate (P-13) |
+| F-M8-14 | Drives in steps: own people, 50, 200, 500, 2,000 | §7.4 |
+| NVDA (K-5) | In M8, before the first real candidate | R-60 |
+
+**Default, not asked.** These rows were not named to the founder. The column "If you say nothing" counts, and each must still be asked, because M8-9 wants a dated answer before the review:
+| Row | What the default means until then |
+| --- | --- |
+| F-M8-9 | a second copy of recordings, pictures and files **is built**, about one work package. Ask before BUILD 2, so that it is not built for nothing |
+| F-M8-11 | the outside accessibility audit and the difficulty check **block the beta**. The difficulty check needs thousands of answers, so with this default the gate cannot pass |
+| F-M8-13 | 30 seconds stay; asked only if L6 misses |
+| F-M8-15 | no production account and no move of the name; BUILD 6 cannot start |
+| F-M8-16 | Trace must find and train somebody for people without a camera |
+| F-M8-17 | nothing is built; the gate needs counsel's written word |
+| F-M8-18 | the two promises count as not met; **the gate stays closed** |
+
+### 8.2 The questions as they were asked
 | Row | Question | Why it matters | Recommendation | If you say nothing | Cost, waiting time |
 | --- | --- | --- | --- | --- | --- |
 | **F-M8-1** | May we spend money for M8 and the beta: paid plans at Cloudflare and Supabase, the alert service that phones you, the load test? And which private place holds our evidence and drive times (for example a private repository)? | The free plans stop after about 70 tests a day, keep no usable backup and cannot phone you. Our main repository is public | Yes: for the tests up to **500 USD once if F-M8-2 is a yes, else up to 850 USD**; about **175 to 300 USD a month**; a limit of your choice for machine grading (for example 2,000 rupees a day); a second, private repository | Nothing is bought, M8 does not start | as stated; minutes to switch on |
@@ -169,6 +205,7 @@ a mistaken "under 18" (rule 9) · may an invitation file hold a date of birth (Q
 ## 9. Risks
 | Risk | Sign | Answer |
 | --- | --- | --- |
+| **Claude misses the 85 %** in the calibration, or AWS refuses the access or the quota | first trial in BUILD 3; quota answer | The gate stays closed. Better rubrics or prompts are tuned on other answers than the 300, then a full new run. If it still misses: back to the founder with F-M8-5, people grade written answers too. The target is not lowered |
 | People's work is later than the code | no partner, writer or counsel by the end of M5 | `m8-people.md` §4 now; report in every handoff |
 | M8 grows into a second build phase | more than the 90 rows, features among them | only rows of the register; everything else to the founder |
 | 30 s for results after a common deadline are out of reach | L6 with 60 connections and R2 read outside the transaction still above | F-M8-13 with two numbers |
@@ -234,4 +271,7 @@ Confirming re-review of `335b8658`, 2026-12-24.
 
 **Spec approved by autopilot reviewers** (2026-12-24, revision 3, `m8/spec`). First reviews of `41fa2dc7`: spec-reviewer **BLOCK** (1 Blocking, 8 High), security-reviewer **BLOCK** (2 Blocking, 5 High), database-reviewer **BLOCK** (3 Blocking, 7 High) → revision 2 `335b8658`.
 Confirming re-review by one fresh reviewer for all three sides: **BLOCK** (1 Blocking, 4 High) → revision 3 `280a1b95`: **PASS WITH FINDINGS** (3 High, 3 Medium, 1 Low) → `ff860ae6`: **PASS**, with one Low note that is written in by the commit that records this line. The reviews read text and code; nothing
-was run, measured or tried on a server. Open: all founder rows F-M8-1 to F-M8-18, the older questions of §8, DC-M8-1 to DC-M8-10, everything marked [est], and the legal points, which need counsel. **Not yet approved by the founder.**
+was run, measured or tried on a server. Open at that time: all founder rows F-M8-1 to F-M8-18, the older questions of §8, DC-M8-1 to DC-M8-10, everything marked [est], and the legal points, which need counsel.
+
+**Plan approved by the founder** on 2026-12-24, by multiple choice on a summary in plain words, not on the text (passed on by the supervisor). Revision 4 records the answers (§8.1) and was **not reviewed again**. Still open: the seven rows "default, not asked", the two unasked parts of F-M8-1, the job of F-M8-8, the older questions of §8.2,
+DC-M8-1 to DC-M8-10, everything marked [est], and counsel.
