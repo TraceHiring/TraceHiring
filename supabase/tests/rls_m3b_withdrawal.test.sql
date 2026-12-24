@@ -992,7 +992,7 @@ create function pg_temp.wd(p_key text) returns text language sql as $f$
   select pg_temp.supd(p_key, jsonb_build_object('state', 'withdrawn', 'withdrawn_at', '2026-10-14 10:05:00+00', 'mirror_seq', 9))
 $f$;
 grant execute on function pg_temp.rid(text) to public;
-select plan(110);
+select plan(120);
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
 select pg_temp.pooltv('tb', pg_temp.id('B'), pg_temp.id('BW'));
 select pg_temp.pin2(true);
@@ -1311,5 +1311,34 @@ select pg_temp.op();
 select is((select string_agg(stage, ' ' order by stage) from swept where sid = pg_temp.id('z1')) || '|' || (select count(*) from swept where stage <> 'session_mirror' and sid in (select session_id from public.withdrawal_requests)), 'integrity_band quality_score|0', 'I-M3b-1, DB-6: the sweep starts scoring and the band for a submitted session, and neither after a withdrawal');
 select is((select count(*)::int from swept as w join public.invitations as i on i.session_id = w.sid where i.status = 'withdrawn'), 0, 'DB-6: and replays no withdrawn invitation');
 select is((select string_agg((i.id = pg_temp.id('l6'))::text, ' ') from swept as w join public.invitations as i on i.session_id = w.sid where i.id in (pg_temp.id('l5'), pg_temp.id('l6'))), 'true', 'L5: a started invitation without a row is replayed one second past its granted extra time and the settle window, not before');
+
+-- ===== An assigned reviewer does not learn that a candidate withdrew (M3B-REV-14, W2-2) =====
+-- Each role counts the consents of the test: how many were granted, how many withdrawn.
+insert into public.assignments (org_id, workspace_id, membership_id, test_id, as_role)
+  select m.org_id, i.workspace_id, m.id, i.test_id, 'reviewer' from public.memberships as m
+  join public.invitations as i on i.id = pg_temp.id('l1') where m.org_id = pg_temp.id('A') and m.user_id = pg_temp.id('reviewer')
+  on conflict do nothing;
+create temp table evq as select format('select 1 from public.consents where test_id = %L and event = %%L', i.test_id) as q,
+  (select count(*) from public.consents as c where c.test_id = i.test_id and c.event = 'granted') as granted,
+  (select count(*) from public.consents as c where c.test_id = i.test_id and c.event = 'withdrawn') as withdrawn
+  from public.invitations as i where i.id = pg_temp.id('l1');
+select ok((select granted > 0 and withdrawn > 0 from evq), 'fixture: the test has consents of both kinds');
+select is((select pg_temp.a('recruiter', format(q, 'granted')) || ' ' || pg_temp.a('recruiter', format(q, 'withdrawn')) from evq), (select 'OK ' || granted || ' OK ' || withdrawn from evq), 'S: a recruiter reads both');
+select is((select pg_temp.a('reviewer', format(q, 'granted')) || ' ' || pg_temp.a('reviewer', format(q, 'withdrawn')) from evq), (select 'OK ' || granted || ' OK 0' from evq), 'M3B-REV-14: an assigned reviewer reads the consent that was given, and no withdrawal');
+
+-- ===== The constraints of withdrawal_requests alone (M3B-REV-16) =====
+-- The guard checks first in every case above. Here it is off, as a DEFINER function with a mistake could leave it.
+alter table public.withdrawal_requests disable trigger user;
+create function pg_temp.bare(p_over jsonb) returns text language sql as $f$
+  select pg_temp.a('op', pg_temp.ins('public.withdrawal_requests', jsonb_build_object('org_id', i.org_id, 'workspace_id', i.workspace_id, 'invitation_id', i.id,
+    'candidate_id', i.candidate_id, 'stage', 'lobby', 'requested_at', now()) || p_over)) from public.invitations as i where i.id = pg_temp.id('l5')
+$f$;
+select matches(pg_temp.bare('{"stage": "later"}'), '^23514.*withdrawal_requests_stage_check', 'CHECK: three stages');
+select matches(pg_temp.bare('{"status": "lost"}'), '^23514.*withdrawal_requests_status_check', 'CHECK: three states');
+select matches(pg_temp.bare(jsonb_build_object('workspace_id', pg_temp.id('A2'))), '^23503.*withdrawal_requests_org_id_invitation_id_workspace_id_fkey', 'FK: the workspace of the invitation');
+select matches(pg_temp.bare(jsonb_build_object('session_id', gen_random_uuid())), '^23503.*withdrawal_requests_org_id_invitation_id_session_id_fkey', 'FK: the session of the invitation');
+select matches(pg_temp.bare(jsonb_build_object('org_id', pg_temp.id('B'))), '^23503', 'FK: an invitation of the same org');
+select is(pg_temp.bare('{}'), 'OK 1', 'control: as it should be it is taken');
+select matches(pg_temp.bare('{}'), '^23505.*withdrawal_requests_org_id_invitation_id_key', 'UNIQUE: one request for an invitation');
 select * from finish();
 rollback;
