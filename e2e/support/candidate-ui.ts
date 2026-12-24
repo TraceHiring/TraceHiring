@@ -477,7 +477,10 @@ export class CandidateUi {
     };
   }
 
-  /** "Start test" after the photo; the timer runs and question 1 is shown. Waits for the start answer. */
+  /**
+   * "Start test" after the photo; the timer runs and question 1 is shown. Waits for the start answer and for the question itself: its
+   * number is on the page before it, and a test that cuts the line in between would wait for it for ever (CI run 51505005136).
+   */
   async startTest(items: number): Promise<StartAnswer> {
     this.net.state.start = null;
     await this.button('Start test').click();
@@ -486,6 +489,7 @@ export class CandidateUi {
     await waitUntil('the session start answer', 10_000, () => this.net.state.start !== null);
     const start = this.net.state.start;
     if (start === null) throw new Error('no session start answer');
+    await expect(this.page.getByText('Loading the question…', { exact: true })).toHaveCount(0);
     return start;
   }
 
