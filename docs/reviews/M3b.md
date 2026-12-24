@@ -267,7 +267,19 @@ Paused by the founder's wish to save the usage limit. **There is no verdict on `
 4. The report check for CI artifacts, the scanner rules, the wrangler patch, `run_e2e_staging`; section 5 of the summary against the exit gate.
 5. CI run 51533488094 and outage run 51534189933 on `e77d8b6d`: started, **not read**. REV-10 closes with them.
 
-Three fresh reviewers (app; database, edge and recruiter; scanner, CI and records) had just begun and were asked to stop.
+**Three fresh reviewers** (app; database, edge and recruiter; scanner, CI and records) read for about three minutes each and stopped
+at the pause. Nothing Blocking or High. **The lead has confirmed none of this yet**, so it carries no reference number:
+- Medium: a "Start test" pressed before "Withdraw", whose code is still loading, is sent after "Go on with the test" (`App.tsx:683`):
+  the clock would start without a new press. Perhaps also two starts at once.
+- Medium: the staging browser job (R-41) is not closed off everywhere. Where and how is in the shared notes, not here.
+- Medium: summary section 5 gives R-41 to M8, the register of M8 gives it back to M3b. Nobody would do it.
+- Low: a lost retake question waits for the button; the text while held does not say that the time goes on; a duplicated tab is not
+  held; the job log is not checked as the reports are; three lines of the summary are out of date (REV-26); the lock rule does not
+  look into `do` bodies; the card of a withdrawn candidate that waited stays "pending".
+- Confirmed by their reading: REV-7, 12 to 17, 19, CONF-1, M2-48, LAST-2, LAST-3, the 2-minute limit, and that the report check
+  refuses when in doubt. The rule after "Withdraw" held in every other order they tried, and nobody was locked out.
+
+Their reports, with what each did not reach, are in the shared notes (`confirmation-2-partial-*.md`).
 
 ## Not verified, and why
 - Phone, Safari, a device that really sleeps, a real screen reader: the founder and M8.
