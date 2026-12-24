@@ -108,5 +108,5 @@ change('rls_m3a_sessions', [
 change('rls_m3b_items_voice', [("'authenticated:0 trace_quality_worker:0', 'S: every earlier column stays readable for staff and the quality worker'", "'authenticated:1 trace_quality_worker:0', 'S: every earlier column stays readable for staff and the quality worker; assessable (M4) is not for staff'", 1)])
 change('rls_m3b_sessions', [
     ("'trace_integrity_worker:job_org_id,session_withdrawn:0:false trace_quality_worker:job_org_id,session_withdrawn:0:false', 'USAGE on private opens two functions", "'trace_integrity_worker:job_org_id,session_withdrawn,sweep_mark,sweep_pending_integrity:0:false trace_quality_worker:job_org_id,session_withdrawn,sweep_mark,sweep_pending_scoring:0:false', 'USAGE on private opens four functions", 1),
-    ("'grader_runs_guard integrity_results_guard quality_scores_pin_cutoff', 'the three guards ask", "'grader_runs_guard integrity_results_guard quality_scores_pin_cutoff session_facts_guard', 'the four guards ask", 1),
+    ("'grader_runs_guard integrity_cards_guard integrity_results_guard quality_scores_pin_cutoff', 'the four guards ask", "'grader_runs_guard integrity_cards_guard integrity_results_guard quality_scores_pin_cutoff session_facts_guard', 'the five guards ask", 1),
 ])
