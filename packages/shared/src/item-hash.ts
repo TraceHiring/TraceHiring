@@ -1,10 +1,11 @@
 // The canonical content hash of an item version and of a variant (spec m1 R5-49 a), shared so that services/api and
 // workers/jobs write the same item_versions.content_sha256 / item_variants content hash: SHA-256 of the canonical JSON
 // of the served content only (format, stem, options as {id, text}, images as {hash, ext, alt}, the param spec without
-// correctOptionId, and a voice item's two times). Every answer key is excluded, and an image is named by its content hash, not its org
+// correctOptionId, a voice item's two times and follow-ups, a typing item's passage, time and benchmark). Every answer key is excluded, and an image is named by its content hash, not its org
 // prefix, so a library copy (which keeps the library org's prefix and strips correctOptionId, SEC-M1-1) keeps its
 // source's hash. Also the AI draft topic scrubber of §6.4 (the api scrubs before enqueue).
 import { canonicalJson } from './canonical-json.js';
+import type { TypingBenchmark } from './contracts-m5.js';
 
 export interface HashOption {
   id: string;
@@ -21,10 +22,22 @@ interface ItemHashContent {
   paramSpec: Readonly<Record<string, unknown>> | null;
 }
 
-/** A voice item (M3b B-15) names its two times: they are served, so another time is other content. */
+/**
+ * A voice item (M3b B-15) names its two times and its follow-up questions, a typing item its passage, time and benchmark: another
+ * one is other content. The benchmark is not served, but it decides the score, so it is approved and frozen with the rest (M5).
+ */
 export type ItemHashInput =
   | (ItemHashContent & { format: 'mcq' | 'written' })
-  | (ItemHashContent & { format: 'voice'; prepSeconds: number; maxAnswerSeconds: number });
+  | (ItemHashContent & {
+      format: 'voice';
+      prepSeconds: number;
+      maxAnswerSeconds: number;
+      followUps?: readonly string[] | null | undefined;
+    })
+  | (ItemHashContent & {
+      format: 'typing';
+      typing: { passage: string; seconds: number; benchmark: TypingBenchmark };
+    });
 
 export interface VariantHashInput {
   stem: string;
@@ -70,9 +83,19 @@ export async function itemContentSha256(item: ItemHashInput): Promise<string> {
       options: item.options === null ? null : optionsOf(item.options),
       media,
       paramSpec,
-      // Only here, so every hash stored before M3b stays what it was.
+      // Only where they are set, so every hash stored before M3b and M5 stays what it was.
       ...(item.format === 'voice'
         ? { prepSeconds: item.prepSeconds, maxAnswerSeconds: item.maxAnswerSeconds }
+        : {}),
+      ...(item.format === 'voice' && item.followUps ? { followUps: [...item.followUps] } : {}),
+      ...(item.format === 'typing'
+        ? {
+            typing: {
+              passage: item.typing.passage,
+              seconds: item.typing.seconds,
+              benchmark: { ...item.typing.benchmark },
+            },
+          }
         : {}),
     }),
   );

@@ -110,6 +110,52 @@ describe('itemContentSha256 (R5-49 a)', () => {
     );
   });
 
+  it('a typing item hashes its passage, time and benchmark, a voice item its follow-ups (M5); no stored hash changed', async () => {
+    const typing = {
+      format: 'typing' as const,
+      stem: '[synthetic] Type the text.',
+      options: null,
+      media: null,
+      paramSpec: null,
+      typing: {
+        passage: '[synthetic] '.repeat(20),
+        seconds: 120,
+        benchmark: { floorWpm: 15, targetWpm: 35, minAccuracyPermille: 900 },
+      },
+    };
+    const base = await itemContentSha256(typing);
+    expect(base).toMatch(HEX);
+    for (const patch of [
+      { passage: 'x'.repeat(200) },
+      { seconds: 121 },
+      { benchmark: { ...typing.typing.benchmark, floorWpm: 16 } },
+      { benchmark: { ...typing.typing.benchmark, targetWpm: 36 } },
+      { benchmark: { ...typing.typing.benchmark, minAccuracyPermille: 901 } },
+    ]) {
+      const other = { ...typing, typing: { ...typing.typing, ...patch } };
+      expect(await itemContentSha256(other), JSON.stringify(patch)).not.toBe(base);
+    }
+
+    const voice = {
+      format: 'voice' as const,
+      stem: '[synthetic] Greet the caller.',
+      options: null,
+      media: null,
+      paramSpec: null,
+      prepSeconds: 30,
+      maxAnswerSeconds: 90,
+    };
+    // Stored hash, of the code before M5: a voice item without follow-ups keeps it.
+    const stored = 'b653a0fdc03fced7f59fbde411eee93c1c8af08a41e6a2438eb2ae5d3d06692a';
+    expect(await itemContentSha256(voice)).toBe(stored);
+    expect(await itemContentSha256({ ...voice, followUps: null })).toBe(stored);
+    const asked = await itemContentSha256({ ...voice, followUps: ['Why?', 'How?', 'When?'] });
+    expect(asked).not.toBe(stored);
+    expect(await itemContentSha256({ ...voice, followUps: ['How?', 'Why?', 'When?'] })).not.toBe(
+      asked,
+    );
+  });
+
   it('refuses an image key that is not item-media/<uuid>/<sha256>.<ext>', async () => {
     await expect(
       itemContentSha256({ ...mcq, media: [{ key: 'item-media/x.png', alt: 'x' }] }),
