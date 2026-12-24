@@ -98,6 +98,11 @@ export function ItemContentView({ detail }: { detail: BankItemDetail }) {
         <p className={ui.note}>
           {`Preparation time: ${String(content.prepSeconds)} seconds. Answer time: ${String(content.maxAnswerSeconds)} seconds.`}
         </p>
+      ) : content.format === 'typing' ? (
+        <>
+          <p className={ui.note}>{`Typing time: ${String(content.seconds)} seconds.`}</p>
+          <p lang={lang}>{content.passage}</p>
+        </>
       ) : (
         <p className={ui.note}>
           {'Rubric version '}

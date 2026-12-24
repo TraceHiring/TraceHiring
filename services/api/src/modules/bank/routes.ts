@@ -101,6 +101,15 @@ const contentOf = async (
   draft: BankItemDraft,
   engine: VariantEngine | null,
 ): Promise<DbContent> => {
+  // The contract knows typing items, voice rubrics and follow-ups; the bank cannot store them before M5-b and T4, so they are
+  // refused as before and never dropped in silence (specs/m5-scoring.md §11.3).
+  if (draft.format === 'typing') return orgFail('bad_request');
+  if (
+    draft.format === 'voice' &&
+    (draft.rubricVersionId !== undefined || draft.followUps !== undefined)
+  ) {
+    return orgFail('bad_request');
+  }
   if (!mediaInOrg(draft.media, orgId)) return orgFail('bad_request');
   const media = draft.media ?? null;
   const language = draft.language === undefined ? {} : { language: draft.language };

@@ -342,6 +342,7 @@ const DEFAULT_NAME: Readonly<Record<SectionFormat, string>> = {
   mcq: 'Multiple choice',
   written: 'Written answers',
   voice: 'Voice answers',
+  typing: 'Typing',
 };
 
 export function newSection(mode: SectionMode, format: SectionFormat): SectionForm {

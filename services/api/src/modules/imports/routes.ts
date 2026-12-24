@@ -267,6 +267,10 @@ const batchRowOf = async (
       }),
     };
   }
+  // checkRow refuses the kind before this line until T4 builds its columns (specs/m5-scoring.md §11.3).
+  if (row.format === 'typing') {
+    return { rowNo: row.rowNo, errors: [{ field: 'format', code: 'bad_format' }] };
+  }
   // import_item_batch stores the options with the ids a..f in sheet order.
   const options = row.options.map((text, i) => ({ id: String.fromCharCode(97 + i), text }));
   let variants: VariantRow[] | null = null;

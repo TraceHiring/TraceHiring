@@ -37,11 +37,15 @@ describe('a voice bank item (B-15)', () => {
     for (const patch of [
       { options: [{ id: 'a', text: 'x' }] },
       { key: { optionId: 'a' } },
-      { rubricVersionId: id(1) },
       { paramSpec: {} },
+      { passage: 'x'.repeat(200) },
+      { followUps: ['Why?', 'How?'] },
     ]) {
       expect(ok(BankItemDraft, { ...voice, ...patch }), Object.keys(patch)[0]).toBe(false);
     }
+    // M5: a rubric for what was said (A5-1), and follow-up questions for people.
+    const scored = { ...voice, rubricVersionId: id(1), followUps: ['Why?', 'How?', 'When?'] };
+    expect(BankItemDraft.parse(scored)).toEqual(scored);
     const written = { ...voice, format: 'written', rubricVersionId: id(1) };
     expect(ok(BankItemDraft, written)).toBe(false); // the times belong to voice items only
   });
@@ -134,7 +138,8 @@ describe('voice pools and sections (B-15, W0-13)', () => {
       ],
     });
     expect(ok(BlueprintProposal, proposal('voice', true))).toBe(true);
-    expect(ok(BlueprintProposal, proposal('typing', true))).toBe(false);
+    expect(ok(BlueprintProposal, proposal('typing', true))).toBe(true); // since M5
+    expect(ok(BlueprintProposal, proposal('video', true))).toBe(false);
   });
 });
 
@@ -152,7 +157,8 @@ describe('importing voice items', () => {
       true,
     );
     expect(ok(ImportRow, { ...row, prepSeconds: 121 })).toBe(false);
-    expect(ok(ImportRow, { ...row, rubricKey: 'r1' })).toBe(false);
+    expect(ok(ImportRow, { ...row, rubricKey: 'r1' })).toBe(true); // since M5 (A5-1)
+    expect(ok(ImportRow, { ...row, rubricKey: 'R 1' })).toBe(false);
     expect(ok(ImportRow, { ...row, stem: 'x'.repeat(2001) })).toBe(false);
     expect(VOICE_ITEM_LIMITS.prepSeconds.default).toBe(30);
     expect(VOICE_ITEM_LIMITS.maxAnswerSeconds.default).toBe(90);

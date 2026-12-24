@@ -41,6 +41,31 @@ const setup = () => {
   return { db, call, last, create };
 };
 
+// M5 Wave 0: the contract knows more than the bank can store. T4 replaces these two tests with the ones that store it.
+describe('what the bank cannot store yet is refused, never dropped (specs/m5-scoring.md §11.3)', () => {
+  it.each([
+    ['a voice rubric', { ...VOICE, rubricVersionId: '00000000-0000-4000-8000-0000000000f1' }],
+    ['follow-up questions', { ...VOICE, followUps: ['Why?', 'How?', 'When?'] }],
+    [
+      'a typing item',
+      {
+        format: 'typing',
+        stem: '[synthetic] Type the text below.',
+        passage: 'The parcel leaves our store tonight. '.repeat(6),
+        seconds: 120,
+        benchmark: { floorWpm: 15, targetWpm: 35, minAccuracyPermille: 900 },
+        skillKey: 'typing',
+        difficulty: 0.4,
+      },
+    ],
+  ])('%s is 400 and nothing is written', async (_name, body) => {
+    const s = setup();
+    const res = await s.call('POST', '/bank/items', body);
+    expect(res.status).toBe(400);
+    expect(s.db.sentRpcs).toEqual([]);
+  });
+});
+
 describe('a voice item', () => {
   it('is stored with its two times, no key, no rubric and no options, and shown the same way', async () => {
     const s = setup();

@@ -434,7 +434,7 @@ describe('PoolRequest and PoolDetail', () => {
   it.each([
     ['an empty name', { name: '', format: 'mcq' }],
     ['a name over 120', { name: 'n'.repeat(121), format: 'mcq' }],
-    ['an unknown format', { name: 'P', format: 'typing' }],
+    ['an unknown format', { name: 'P', format: 'video' }],
     ['a status', { name: 'P', format: 'mcq', status: 'archived' }],
   ])('PoolRequest rejects %s', (_label, value) => {
     expect(ok(PoolRequest, value)).toBe(false);
@@ -709,7 +709,7 @@ describe('role templates and blueprints', () => {
     expect(keysMatching(BlueprintProposal, /score|band|grade|outcome/i)).toEqual([]);
     expect(keysMatching(BlueprintProposeResponse, /score|band|grade|outcome|jd/i)).toEqual([]);
   });
-  it('a typing section cannot be available yet (M1-16; voice can since M3b)', () => {
+  it('a typing section may be available, or not (M1-16; voice since M3b, typing since M5)', () => {
     const typing = {
       title: 'Typing',
       format: 'typing',
@@ -717,7 +717,7 @@ describe('role templates and blueprints', () => {
       drawCount: 1,
       available: true,
     };
-    expect(ok(BlueprintProposal, { ...proposal, sections: [typing] })).toBe(false);
+    expect(ok(BlueprintProposal, { ...proposal, sections: [typing] })).toBe(true);
     expect(
       ok(BlueprintProposal, { ...proposal, sections: [{ ...typing, available: false }] }),
     ).toBe(true);

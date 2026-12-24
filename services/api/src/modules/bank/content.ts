@@ -89,6 +89,8 @@ export const contentHashOf = (content: ItemHashInput): Promise<string> =>
 /** The same hash of a stored version, for its next version; a voice row without its times is not one of ours. */
 export const storedHashOf = (v: VersionRow): Promise<string> => {
   const content = { stem: v.stem, options: v.options, media: v.media, paramSpec: v.param_spec };
+  // Nobody can store a typing item before M5-b grants its columns; T4 reads them here (specs/m5-scoring.md §11.3).
+  if (v.format === 'typing') return orgFail('unavailable');
   if (v.format !== 'voice') return contentHashOf({ ...content, format: v.format });
   return contentHashOf({
     ...content,

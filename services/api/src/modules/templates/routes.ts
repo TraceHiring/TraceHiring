@@ -256,8 +256,9 @@ const libraryItems = async (
 const weightsOf = (n: number): number[] =>
   Array.from({ length: n }, (_, i) => Math.floor(100 / n) + (i < 100 % n ? 1 : 0));
 
-/** The formats a test can serve; a blueprint may also name `typing` (M5). */
-const servable = (format: string): format is ItemFormat => ItemFormat.safeParse(format).success;
+/** The formats a template fills; a blueprint may also name `typing`, which T4 opens together with migration M5-b. */
+const servable = (format: string): format is Exclude<ItemFormat, 'typing'> =>
+  format !== 'typing' && ItemFormat.safeParse(format).success;
 
 /** One available blueprint section with its weight and the library item versions found for its pool. */
 export interface TemplateDraftSection {

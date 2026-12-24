@@ -21,6 +21,26 @@ const send = async (rows: object[]) => {
   return { out: ImportRowsResponse.parse(await res.json()), sent };
 };
 
+// M5 Wave 0, as in bank/voice.test.ts: T4 replaces it.
+it('a typing row, a voice rubric and follow-ups are row errors, never stored without them', async () => {
+  const passage = 'The parcel leaves our store tonight. '.repeat(6);
+  const { out, sent } = await send([
+    voice(2),
+    voice(3, { rubricKey: 'r1' }),
+    voice(4, { followUps: ['Why?', 'How?', 'When?'] }),
+    { ...voice(5), format: 'typing', passage },
+  ]);
+  expect(out.accepted).toBe(1);
+  expect([...new Set(out.errors.map((e) => e.rowNo))]).toEqual([3, 4, 5]);
+  // The batch carries a refused row by its errors alone.
+  expect(sent.map((r) => [r.rowNo, 'errors' in r, 'stem' in r])).toEqual([
+    [2, false, true],
+    [3, true, false],
+    [4, true, false],
+    [5, true, false],
+  ]);
+});
+
 describe('voice rows', () => {
   it('fills 30 and 90 seconds for empty cells before the hash, and keeps the times a row names', async () => {
     const { out, sent } = await send([

@@ -123,6 +123,8 @@ export function formFromDetail(detail: BankItemDetail): ItemForm {
       maxAnswerSeconds: String(content.maxAnswerSeconds),
     };
   }
+  // T4 gives the form its typing fields; until then no typing item can be stored (specs/m5-scoring.md §11.3).
+  if (content.format === 'typing') return base;
   const spec = content.paramSpec;
   return {
     ...base,

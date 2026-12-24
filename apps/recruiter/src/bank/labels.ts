@@ -28,6 +28,7 @@ export const FORMAT_LABEL: Readonly<Record<ItemFormat, string>> = {
   mcq: 'Multiple choice',
   written: 'Written',
   voice: 'Voice',
+  typing: 'Typing',
 };
 
 /** The badge an approver sees on an AI-drafted item (§6.4). Nothing about the model is ever shown. */
