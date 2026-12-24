@@ -10,7 +10,7 @@ read the code behind the others that are marked so. Range **`0c1c1572..765288dc`
 | Commit | Word |
 | --- | --- |
 | `765288dc`, the reviewed one | **BLOCK**, two High findings (below) |
-| **`fba3f648`**, in the FIX round | **PASS WITH CONDITIONS**, for the start of M4 and M5: both High findings are closed. See "Confirmation 1" |
+| **`f8064e12`** and **`fba3f648`**, in the FIX round | **PASS WITH CONDITIONS**, for the start of M4 and M5: both High findings are closed. See "Confirmation 1". M4 started from `fba3f648` |
 | The final commit | Not named yet. Confirmation 2 follows and gives the milestone's verdict |
 
 ## Verdict on `765288dc`: BLOCK (two High findings, both small to fix)
@@ -204,12 +204,24 @@ jobs green, log read, 60 browser tests passed, 2 skipped by design.
 - On hold the page no longer says "No spoken answer" about one that is still arriving.
 - 9 parts in the app and 4 in the edge undone in turn: a test failed every time.
 
+**Silent on purpose (run on `f8064e12`, the same edge code):** 500 pairs, one page silent for one to five silences that then claims an
+early start, one that only sends its start early. The silent one never got more, never over 90 seconds, never an end later than the
+deadline and the 60 seconds that everybody has.
+
+**M3B-REV-27, Medium, OPEN, owner M3b FIX round: the withdrawal test hangs now and then.** `e2e/tests/m3b-withdrawal.spec.ts:440`,
+"without a network", ran into its 8 minutes in 51489893076 (reviewed code) and in 51505005136 (`fba3f648`, where 51502728115 had been
+green). `9314cc5b` calls it a crashed tab that does not close, and this reviewer first said the same: **that is wrong**, and the commit
+does not cure it. In both runs the saved page shows the candidate offline before the recording, waiting for "I'm ready"; the
+recording, the reload and the withdrawal that follow were not checked. Likely cause, by reading: the test cuts the network as soon as
+the question's heading is there, and the question itself, loaded after it, never comes. Two runs prove or refute it:
+51509191444 and 51509195873. If it is not the test, it is a finding about the app.
+
 **Two limits stay, both Low, written into spec FIX-1, owner M8 (the test on real phones):** several silences that together last over
 120 seconds give back only the time of the last one; and what reaches the edge more than 60 seconds after the deadline is too late,
 for spoken answers as for typed ones (the rule of M3a).
 
 **The conditions, all owned by the M3b FIX round and due before M3b closes:** REV-3 to REV-8, REV-10 (a green chaos run on the final
-commit), REV-11, REV-17 before the first staging deploy, and the open Lows, each fixed or with an owner. They were **not**
+commit), REV-27, REV-11, REV-17 before the first staging deploy, and the open Lows, each fixed or with an owner. They were **not**
 judged here, nor was what the FIX round added besides. M4 and M5 build on a branch that still moves until then.
 
 ## Not verified, and why
