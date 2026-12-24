@@ -2,15 +2,17 @@
 // DB review m2 n-7). Each stage runs as the consumer will run it: its own transaction on a login role that holds
 // exactly one worker role, SET LOCAL ROLE and trace.job_org_id. Fixtures: one fresh random org for this file,
 // removed again in afterAll.
+import { createLogger } from '@trace/shared/log';
 import { MockLlmGrader } from '@trace/vendors';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runIntegrity } from '../src/integrity/handler.js';
 import { SQL as INTEGRITY_SQL } from '../src/integrity/store.js';
 import { heartbeat, paste, tabHidden, untrusted } from '../src/integrity/world.test-helpers.js';
+import { registerIntegrity } from '../src/integrity/register.js';
 import { runMirror } from '../src/mirror/handler.js';
 import { runQuality } from '../src/quality/handler.js';
 import { SQL as QUALITY_SQL } from '../src/quality/store.js';
-import { markSwept, sweepPending } from '../src/sweep/pending.js';
+import { markSwept } from '../src/sweep/pending.js';
 import { seedOrg, seedSession, type OrgFixture, type SessionFixture } from './fixtures.js';
 import {
   SCHEMA_STATE_SQL,
@@ -21,6 +23,7 @@ import {
   type Harness,
   type Isolation,
 } from './harness.js';
+import { pendingOf } from './sweep.js';
 
 let h: Harness;
 let f: OrgFixture;
@@ -256,10 +259,7 @@ describe('full chain against the real schema', () => {
     expect(snap.keys.map((k) => k['scope'])).toEqual(['session_mirror']);
     const cardId = snap.icards[0]?.['id'];
 
-    const pending = async () =>
-      (await h.stage('trace_worker', null, (tx) => sweepPending(tx, 500))).filter(
-        (r) => r.sessionId === s.session,
-      );
+    const pending = async () => (await pendingOf(h, 500)).filter((r) => r.sessionId === s.session);
     expect((await pending()).map((r) => r.stage)).toEqual(['quality_score']);
     // M3a W1-14: a marked row is left out; the other stage, listed later, has its own mark.
     const listed = await pending();
@@ -374,6 +374,41 @@ describe('exactly-once against the real schema (AT-D16)', () => {
     expect(await snapshot(s.session)).toEqual(snap);
     return snap;
   };
+
+  // The M4 bridge, B-2: from it on the integrity queue can finish a card while the mirror consumer works on the same session.
+  it('the mirror consumer and the queue handler run one session at the same time: one card, one result', async () => {
+    const side = (s: SessionFixture, conn: 'a' | 'b') =>
+      registerIntegrity({
+        db: { run: (_stage, orgId, fn) => h.stageOn(conn, 'trace_integrity_worker', orgId, fn) },
+        evidence: s.evidence,
+        log: createLogger({ service: 'jobs', version: 'dev', sink: () => undefined }),
+        now: () => Date.now(),
+        send: () => Promise.reject(new Error('nothing is sent')),
+        pictures: { delete: () => Promise.reject(new Error('nothing is deleted')) },
+        fingerprintKey: null,
+        storedMirror: () => Promise.resolve(s.message),
+      });
+    // First with no card yet, then with one that waits for the quality card.
+    for (const waits of [false, true]) {
+      const s = await seedSession(h, f, { cutoff: 40, lines: [paste(1, 1_000)] });
+      await mirror(s);
+      if (waits) await integrity(s);
+      await quality(s);
+      const { orgId, sessionId, rulesetVersionId } = s.message;
+      const results = await Promise.allSettled([
+        side(s, 'a').afterMirror(s.message),
+        side(s, 'b').handle({
+          ...{ v: 1, jobKind: 'integrity_band', cause: 'quality' },
+          ...{ orgId, sessionId, rulesetVersionId },
+        }),
+      ]);
+      expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled']);
+      const snap = await snapshot(s.session);
+      expect([snap.icards.length, snap.results.length, snap.flags.length]).toEqual([1, 1, 1]);
+      expect(snap.icards[0]).toMatchObject({ review_state: 'reviewed', band: 'review' });
+      expect(snap.keys.filter((k) => k['scope'] === 'integrity_band')).toHaveLength(1);
+    }
+  });
 
   it('DB #1: two concurrent integrity runs on the direct-final path both fulfil with the same ids', async () => {
     const s = await seedSession(h, f, { cutoff: 40, lines: [paste(1, 1_000)] });

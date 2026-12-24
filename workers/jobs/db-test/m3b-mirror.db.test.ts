@@ -21,7 +21,6 @@ import {
   voiceOf,
 } from '../src/mirror/world-v3.test-helpers.js';
 import { runQuality } from '../src/quality/handler.js';
-import { sweepPending } from '../src/sweep/pending.js';
 import { closeInvitation, withdrawAsCandidate } from './candidate.js';
 import { seedOrg, seedSession, type OrgFixture, type SessionFixture } from './fixtures.js';
 import {
@@ -32,6 +31,7 @@ import {
   openHarness,
   type Harness,
 } from './harness.js';
+import { pendingOf } from './sweep.js';
 import {
   seedVoiceTest,
   startVoiceSession,
@@ -117,9 +117,7 @@ const results = async (s: Pick<VoiceSession, 'session'>): Promise<number> => {
 };
 /** Whether the sweep would ask for any stage of this session, however long ago it ended. */
 const swept = async (s: Pick<VoiceSession, 'session'>) =>
-  (await h.stage('trace_worker', null, (tx) => sweepPending(tx, 500)))
-    .filter((r) => r.sessionId === s.session)
-    .map((r) => r.stage);
+  (await pendingOf(h, 500)).filter((r) => r.sessionId === s.session).map((r) => r.stage);
 
 beforeAll(async () => {
   h = await openHarness();

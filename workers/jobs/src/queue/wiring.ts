@@ -1,63 +1,102 @@
 // The real stages and the sweep's database part, built from the invocation env (spec d1 §5.1, §11). Neutral,
 // lead-wired code: index.ts hands these to createQueueHandlers. Each stage opens its own connection as its own
-// worker role (withStageConnection) with the message's org as the job org; the sweep runs as trace_worker with no
-// org (private.sweep_pending reads every org and returns ids only). Every missing binding or secret fails closed with
+// worker role (withStageConnection) with the message's org as the job org; the sweeps run with no org, each on the login of
+// its side (they read every org and return ids only). What the two result sides do comes from queue/registry.ts. Every missing binding or secret fails closed with
 // a constant error, so the message is retried and then dead-lettered, never acked without its results.
 // M1 R5-13: dispatchQueue routes each batch to the consumer of its queue (mirror, AI drafting, member provisioning);
 // M2 R5-9 adds the messaging queue.
 import { resolveVersion } from '@trace/shared';
-import type { EvidenceReader, SqlTx } from '@trace/shared/jobs';
-import { createLogger } from '@trace/shared/log';
-import { MockLlmGrader, type LlmGrader } from '@trace/vendors';
-import { createStages } from '../mirror/pipeline.js';
-import { markSwept, sweepPending } from '../sweep/pending.js';
-import type { Stages } from './consumer.js';
-import { r2EvidenceReader } from './evidence.js';
-import { BINDING_UNAVAILABLE } from './handlers.js';
-import { withStageConnection, type StageDbName } from './stage-db.js';
-import type { PendingStage } from './sweep.js';
+import { createLogger, type ErrorReporter } from '@trace/shared/log';
+import type { Side, SweepRow } from '@trace/shared/stage-registry';
+import { stagesOf } from '../mirror/pipeline.js';
+import { markSwept, sweepPending, takeInTurn } from '../sweep/pending.js';
+import { failureOf, type Stages } from './consumer.js';
+import { r2EvidenceReader, unavailableEvidence } from './evidence.js';
+import { registryFor, type RegisteredSide } from './registry.js';
+import { processSideBatch, type SideMessage } from './side-consumer.js';
+import { withStageConnection, type OpenStage } from './stage-db.js';
+import { DEFAULT_SWEEP_LIMIT, type PendingStage } from './sweep.js';
 
-/** The constant error of the grader in production: the mock never grades there; real adapters are M5. */
-export const GRADER_UNAVAILABLE = 'grader_unavailable';
+export { unavailableEvidence } from './evidence.js';
+export type { OpenStage } from './stage-db.js';
 
-/** How a stage gets its transaction; withStageConnection in production, a fake in tests. */
-export type OpenStage = <T>(
-  env: Env,
-  stage: StageDbName,
-  orgId: string | null,
-  fn: (tx: SqlTx) => Promise<T>,
-) => Promise<T>;
-
-const unavailable = (): Promise<never> => Promise.reject(new Error(BINDING_UNAVAILABLE));
-
-/** The evidence reader when the EVIDENCE binding is not configured: every read fails closed. */
-export const unavailableEvidence: EvidenceReader = { get: unavailable, head: unavailable };
-
-/** The environments where the mock grader may run (security review INF-2: an allow-list, as the mock Messaging). */
-const MOCK_GRADER_ENVS: readonly string[] = ['dev', 'staging'];
-
-/**
- * The mock grader in dev and staging only (L-11). Any other TRACE_ENV, unset, empty or 'production' included, gets
- * a grader that always fails closed; real adapters are M5.
- */
-export const graderFor = (env: Env): LlmGrader =>
-  typeof env.TRACE_ENV === 'string' && MOCK_GRADER_ENVS.includes(env.TRACE_ENV)
-    ? new MockLlmGrader()
-    : { grade: () => Promise.reject(new Error(GRADER_UNAVAILABLE)) };
-
-export const stagesFor = (env: Env, open: OpenStage = withStageConnection): Stages =>
-  createStages({
+export const stagesFor = (env: Env, open: OpenStage = withStageConnection): Stages => {
+  const { quality, integrity } = registryFor(env, open);
+  const sides = [quality.registration, integrity.registration];
+  return stagesOf({
     db: { run: (stage, orgId, fn) => open(env, stage, orgId, fn) },
     evidence: env.EVIDENCE === undefined ? unavailableEvidence : r2EvidenceReader(env.EVIDENCE),
-    grader: graderFor(env),
     log: createLogger({ service: 'jobs', version: resolveVersion(env.VERSION) }),
+    quality: quality.registration.afterMirror,
+    integrity: integrity.registration.afterMirror,
+    afterProgress: async (ids, stored) => {
+      for (const side of sides) await side.afterProgress?.(ids, stored);
+    },
   });
+};
 
-export const pendingStagesFor = (
+/** Reported when one of the three lists could not be read; the class name is all that reaches Sentry. */
+export class SweepListError extends Error {
+  override readonly name = 'SweepListError';
+}
+
+/**
+ * The sessions that miss a stage: the mirror's list and those of the two result sides, each read on its own login, one after the
+ * other (the other cron tasks hold connections beside this one), and taken in turn. A list that cannot be read does not hold back
+ * the others: it is logged and reported, and the next minute's sweep tries again. Only when none can be read does this reject.
+ */
+export const pendingStagesFor = async (
   limit: number,
   env: Env,
   open: OpenStage = withStageConnection,
-): Promise<PendingStage[]> => open(env, 'sweep', null, (tx) => sweepPending(tx, limit));
+  onListFailed: (error: Error) => void = () => undefined,
+): Promise<PendingStage[]> => {
+  const { quality, integrity } = registryFor(env, open);
+  const replayed = [quality.registration, integrity.registration].flatMap(({ side, sweep }) =>
+    sweep.flatMap((s) => (s.replay === 'mirror' ? [{ list: side as string, read: s.list }] : [])),
+  );
+  const sources = [
+    { list: 'mirror', read: (n: number) => open(env, 'sweep', null, (tx) => sweepPending(tx, n)) },
+    ...replayed,
+  ];
+  const lists: (readonly SweepRow[])[] = [];
+  const failed: { list: string; err: unknown }[] = [];
+  for (const { list, read } of sources) {
+    try {
+      lists.push(await read(limit));
+    } catch (err) {
+      failed.push({ list, err });
+    }
+  }
+  if (lists.length === 0) throw failed[0]?.err;
+  if (failed.length > 0) {
+    const log = createLogger({ service: 'jobs', version: resolveVersion(env.VERSION) });
+    for (const { list, err } of failed) {
+      log.error('sweep.list_failed', { list, failure: failureOf(err) }, { err });
+      onListFailed(new SweepListError('sweep_list_failed'));
+    }
+  }
+  // runSweep parses every row again: one with another stage is skipped there and logged.
+  return takeInTurn(lists, limit) as PendingStage[];
+};
+
+/** What the sides sweep by themselves, into their own queues: every one runs, then the first failure is thrown. */
+export const ownSweepsFor = async (
+  env: Env,
+  open: OpenStage = withStageConnection,
+): Promise<void> => {
+  const { quality, integrity } = registryFor(env, open);
+  const failed: unknown[] = [];
+  for (const source of [...quality.registration.sweep, ...integrity.registration.sweep]) {
+    if (source.replay !== 'own') continue;
+    try {
+      await source.run(DEFAULT_SWEEP_LIMIT);
+    } catch (err) {
+      failed.push(err);
+    }
+  }
+  if (failed.length > 0) throw failed[0];
+};
 
 /** The sweep's marks (M3a W1-14), in a transaction of their own after the messages are sent. */
 export const markSweptFor = (
@@ -70,9 +109,9 @@ export const markSweptFor = (
 
 /**
  * The consumers of the jobs Worker: the D1 session mirror, the M1 AI drafting job and member provisioning, and the
- * M2 messaging consumer (R5-9).
+ * M2 messaging consumer (R5-9); since the M4 bridge the queues of the two result sides.
  */
-export type QueueKind = 'mirror' | 'drafting' | 'members' | 'messages';
+export type QueueKind = 'mirror' | 'drafting' | 'members' | 'messages' | 'scoring' | 'integrity';
 
 /** One queue's consumer: the same signature as the Worker's queue() handler. */
 export type QueueConsumer = (
@@ -90,6 +129,8 @@ export const QUEUE_KINDS: Readonly<Record<string, QueueKind>> = Object.freeze({
   'trace-authoring': 'drafting',
   'trace-admin': 'members',
   'trace-messages': 'messages',
+  'trace-scoring': 'scoring',
+  'trace-integrity': 'integrity',
 });
 
 /** The constant error for a batch from a queue this Worker does not consume. */
@@ -114,4 +155,16 @@ export const dispatchQueue =
     const kind = queueKindOf(batch.queue);
     if (kind === null) throw new Error(UNKNOWN_QUEUE);
     await consumers[kind](batch, env, ctx);
+  };
+
+/** The consumer of one result side's queue: its registration, built from the env of each batch. */
+export const sideConsumerFor =
+  (side: Side, reporter: ErrorReporter, open: OpenStage = withStageConnection): QueueConsumer =>
+  async (batch, env) => {
+    const release = resolveVersion(env.VERSION);
+    const log = createLogger({ service: 'jobs', version: release });
+    const registry = registryFor(env, open);
+    const consume = <M extends SideMessage>({ registration, send }: RegisteredSide<M>) =>
+      processSideBatch(batch, { registration, resend: send, log, reporter, release });
+    await (side === 'quality' ? consume(registry.quality) : consume(registry.integrity));
   };

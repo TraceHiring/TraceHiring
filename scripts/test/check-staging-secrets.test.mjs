@@ -27,7 +27,7 @@ const listed = (...names) =>
 const ok = (stdout) => ({ status: 0, stdout, stderr: '' });
 
 describe('ALLOW_LIST', () => {
-  it('is exactly the D1 list widened by M1 R5-12 (revision 4q) and M2 R5-27 (revision 4r): edge none, api 6, jobs 6', () => {
+  it('is exactly the D1 list widened by M1 R5-12 (revision 4q), M2 R5-27 (revision 4r) and the M4 bridge: edge none, api 6, jobs 9', () => {
     expect(ALLOW_LIST).toEqual({
       edge: [],
       api: [
@@ -41,6 +41,9 @@ describe('ALLOW_LIST', () => {
       jobs: [
         'AWS_WORKERS_ACCESS_KEY_ID',
         'AWS_WORKERS_SECRET_ACCESS_KEY',
+        'BEDROCK_AWS_ACCESS_KEY_ID',
+        'BEDROCK_AWS_SECRET_ACCESS_KEY',
+        'FINGERPRINT_KEY',
         'JOBS_SMOKE_TOKEN',
         'MEMBER_INVITE_PEPPER',
         'SES_TEST_RECIPIENT_HMAC_KEY',

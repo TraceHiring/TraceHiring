@@ -885,15 +885,15 @@ describe('rule 13: every vendors Mock* refuses production (m1 R5-10, §11.2; as 
   });
 });
 
-// Security review INF-2: the exempt MockLlmGrader has no guard of its own, so only the jobs wiring (whose graderFor
-// allow-lists dev and staging) may name it outside tests and the vendors package.
-describe('rule 14: MockLlmGrader only in workers/jobs/src/queue/wiring.ts (INF-2)', () => {
+// Security review INF-2: the exempt MockLlmGrader has no guard of its own, so only the jobs' quality register (whose
+// graderFor allow-lists dev and staging; the wiring until the M4 bridge) may name it outside tests and the vendors package.
+describe('rule 14: MockLlmGrader only in workers/jobs/src/quality/register.ts (INF-2)', () => {
   const at = (p, content = "import { MockLlmGrader } from '@trace/vendors';\n") =>
     checkMockGraderScope([f(p, content)]);
-  it('allows the jobs wiring, tests and the vendors package itself', () => {
-    expect(MOCK_GRADER_ALLOWED_FILE).toBe('workers/jobs/src/queue/wiring.ts');
+  it('allows the quality register, tests and the vendors package itself', () => {
+    expect(MOCK_GRADER_ALLOWED_FILE).toBe('workers/jobs/src/quality/register.ts');
     for (const p of [
-      'workers/jobs/src/queue/wiring.ts',
+      'workers/jobs/src/quality/register.ts',
       'workers/jobs/src/quality/handler.test.ts',
       'workers/jobs/db-test/stages.db.test.ts',
       'packages/vendors/src/llm-grader.ts',
@@ -905,6 +905,8 @@ describe('rule 14: MockLlmGrader only in workers/jobs/src/queue/wiring.ts (INF-2
   });
   it.each([
     'workers/jobs/src/quality/handler.ts',
+    'workers/jobs/src/queue/wiring.ts',
+    'workers/jobs/src/queue/registry.ts',
     'workers/jobs/src/index.ts',
     'workers/jobs/src/drafting/job.ts',
     'services/api/src/modules/ai-drafts/routes.ts',

@@ -58,6 +58,17 @@ describe('STAGE_DB: one login secret and one worker role per stage (MT-14, L-29)
         secret: 'JOBS_INTEGRITY_DB_URL',
         role: 'trace_integrity_worker',
       },
+      // M4 bridge B-5: each result side lists its own sessions, on its own login.
+      scoring_sweep: {
+        binding: 'JOBS_QUALITY_DB',
+        secret: 'JOBS_QUALITY_DB_URL',
+        role: 'trace_quality_worker',
+      },
+      integrity_sweep: {
+        binding: 'JOBS_INTEGRITY_DB',
+        secret: 'JOBS_INTEGRITY_DB_URL',
+        role: 'trace_integrity_worker',
+      },
       sweep: { binding: 'JOBS_MIRROR_DB', secret: 'JOBS_MIRROR_DB_URL', role: 'trace_worker' },
       // M1 R5-11, R5-13: the AI drafting and member provisioning jobs, each with its own login and role.
       authoring: {
@@ -246,6 +257,8 @@ describe('withStageConnection: where each stage connects', () => {
     expect(STAGE_DB.quality.binding).toBe('JOBS_QUALITY_DB');
     expect(STAGE_DB.integrity.binding).toBe('JOBS_INTEGRITY_DB');
     expect(STAGE_DB.sweep.binding).toBe('JOBS_MIRROR_DB');
+    expect(STAGE_DB.scoring_sweep.binding).toBe('JOBS_QUALITY_DB');
+    expect(STAGE_DB.integrity_sweep.binding).toBe('JOBS_INTEGRITY_DB');
   });
 
   it.each(['', '?sslmode=require', '?sslmode=verify-full'])(

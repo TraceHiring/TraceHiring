@@ -53,7 +53,7 @@ export const DB_UNAVAILABLE = 'db_unavailable';
 /** What `attempt` learned of a failed stage: an outage of the database, or any other failure. */
 export type StageErrorClass = 'db_unavailable' | 'stage_failed';
 
-const errorClassOf = (err: unknown): StageErrorClass =>
+export const errorClassOf = (err: unknown): StageErrorClass =>
   err instanceof Error && err.message === DB_UNAVAILABLE ? 'db_unavailable' : 'stage_failed';
 
 /** The shape of a constant code a stage throws: its name, then lower-case words. No other text has it. */
@@ -67,7 +67,7 @@ const DB_CODES: ReadonlySet<string> = new Set([
 ]);
 
 /** What the log may say of a stage error: its constant code, or `unknown`, never any other text (M3a W1-14). */
-const failureOf = (err: unknown): string =>
+export const failureOf = (err: unknown): string =>
   err instanceof Error && (DB_CODES.has(err.message) || STAGE_CODE.test(err.message))
     ? err.message
     : 'unknown';

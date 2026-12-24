@@ -25,10 +25,11 @@ export const BUCKETS = Object.freeze([
   'trace-item-media-staging',
 ]);
 /**
- * Each DLQ before its queue: the queue's consumer config names it. There is no quality or integrity queue. M1 R5-13
+ * Each DLQ before its queue: the queue's consumer config names it. M1 R5-13
  * adds the AI drafting and member provisioning queues, named as the mirror queue (`<name>-<env>`, DLQ
  * `<name>-dlq-<env>`); the api produces to them and workers/jobs consumes them. M2 R5-9 adds the messaging queue,
- * which workers/jobs both produces to (the cron claim stage) and consumes.
+ * which workers/jobs both produces to (the cron claim stage) and consumes. The M4 bridge adds the queues of the two result
+ * sides, integrity (M4) and scoring (M5), which only workers/jobs reads and writes.
  */
 export const QUEUES = Object.freeze([
   'trace-session-mirror-dlq-staging',
@@ -39,6 +40,10 @@ export const QUEUES = Object.freeze([
   'trace-admin-staging',
   'trace-messages-dlq-staging',
   'trace-messages-staging',
+  'trace-integrity-dlq-staging',
+  'trace-integrity-staging',
+  'trace-scoring-dlq-staging',
+  'trace-scoring-staging',
 ]);
 
 /**

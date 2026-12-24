@@ -25,13 +25,18 @@ import { isEntryPoint } from './lib/cli.mjs';
  * KMS from the Workers: the AWS key pair of the IAM user (F-2, set by the founder with `wrangler secret put`, so CI
  * holds no AWS key) and the HMAC key of the SES test-recipient allow-list (the allow-list itself is the public var
  * SES_ALLOWED_TEST_RECIPIENT_HMAC, never a bare hash) on api and jobs, and the SES smoke-route token on jobs only
- * (AT-M2-12, R2-9). Edge stays empty.
+ * (AT-M2-12, R2-9). The M4 bridge (specs/m4-capture-integrity.md §12.2) widens it for jobs alone: the key of the similarity
+ * fingerprints (M4) and the AWS key pair that may call Bedrock and nothing else (M5, F-M5-7), all set by the founder. Edge
+ * stays empty.
  */
 export const ALLOW_LIST = Object.freeze({
   edge: Object.freeze([]),
   jobs: Object.freeze([
     'AWS_WORKERS_ACCESS_KEY_ID',
     'AWS_WORKERS_SECRET_ACCESS_KEY',
+    'BEDROCK_AWS_ACCESS_KEY_ID',
+    'BEDROCK_AWS_SECRET_ACCESS_KEY',
+    'FINGERPRINT_KEY',
     'JOBS_SMOKE_TOKEN',
     'MEMBER_INVITE_PEPPER',
     'SES_TEST_RECIPIENT_HMAC_KEY',

@@ -16,7 +16,6 @@ import { heartbeat } from '../src/integrity/world.test-helpers.js';
 import { runMirror } from '../src/mirror/handler.js';
 import { runProgress } from '../src/mirror/progress.js';
 import { runQuality } from '../src/quality/handler.js';
-import { sweepPending } from '../src/sweep/pending.js';
 import { seedOrg, seedSession, type OrgFixture, type SessionFixture } from './fixtures.js';
 import {
   SCHEMA_STATE_SQL,
@@ -26,6 +25,7 @@ import {
   openHarness,
   type Harness,
 } from './harness.js';
+import { pendingOf } from './sweep.js';
 import { authority } from '../src/mirror/authority.test-helpers.js';
 
 let h: Harness;
@@ -497,7 +497,7 @@ describe('a suspended session is never scored or banded (DB-1, I-M3a-4; rules 1,
     // Positive control: a submitted session of this org is listed for scoring by the same call.
     const submitted = await seed();
     await mirror(submitted);
-    const pending = await h.stage('trace_worker', null, (tx) => sweepPending(tx, 500));
+    const pending = await pendingOf(h, 500);
     expect(pending.filter((r) => r.sessionId === s.session)).toEqual([]);
     expect(pending.filter((r) => r.sessionId === submitted.session).map((r) => r.stage)).toContain(
       'quality_score',

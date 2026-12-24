@@ -21,6 +21,8 @@ export type StageDbName =
   | 'quality'
   | 'integrity'
   | 'sweep'
+  | 'scoring_sweep'
+  | 'integrity_sweep'
   | 'authoring'
   | 'admin'
   | 'authoring_sweep'
@@ -71,8 +73,19 @@ export const STAGE_DB: Readonly<
     secret: 'JOBS_INTEGRITY_DB_URL',
     role: 'trace_integrity_worker',
   },
-  // The sweep is neutral and runs as trace_worker (private.sweep_pending is EXECUTE to it only).
+  // The sweep is neutral and runs as trace_worker (private.sweep_pending_mirror is EXECUTE to it only).
   sweep: { binding: 'JOBS_MIRROR_DB', secret: 'JOBS_MIRROR_DB_URL', role: 'trace_worker' },
+  // M4 bridge B-5: each result side lists its own sessions, on its own login (private.sweep_pending_scoring, _integrity).
+  scoring_sweep: {
+    binding: 'JOBS_QUALITY_DB',
+    secret: 'JOBS_QUALITY_DB_URL',
+    role: 'trace_quality_worker',
+  },
+  integrity_sweep: {
+    binding: 'JOBS_INTEGRITY_DB',
+    secret: 'JOBS_INTEGRITY_DB_URL',
+    role: 'trace_integrity_worker',
+  },
   // M1 R5-11, R5-13: the AI drafting job (trace-authoring queue) and member provisioning (trace-admin queue).
   authoring: {
     binding: 'JOBS_AUTHORING_DB',
@@ -123,6 +136,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
  */
 const CROSS_ORG_STAGES: readonly StageDbName[] = [
   'sweep',
+  'scoring_sweep',
+  'integrity_sweep',
   'authoring_sweep',
   'messaging_claim',
   'extra_time',
@@ -146,7 +161,7 @@ export const createStageDb = (
   newRequestId: () => string = () => crypto.randomUUID(),
 ): StageDb => ({
   withOrg: (orgId, fn) => {
-    // Only the two sweeps, the messaging claim and the extra-time job read across orgs (sweep_pending,
+    // Only the sweeps, the messaging claim and the extra-time job read across orgs (sweep_pending_*,
     // fail_stranded_ai_draft_jobs, claim_due_messages and close_due_drives; M2 R5-9, M3b §3.5); every other stage is
     // bound to one org.
     if (orgId === null ? !CROSS_ORG_STAGES.includes(stage) : !UUID.test(orgId)) {
@@ -162,6 +177,14 @@ export const createStageDb = (
     });
   },
 });
+
+/** How a stage gets its transaction; withStageConnection in production, a fake in tests. */
+export type OpenStage = <T>(
+  env: Env,
+  stage: StageDbName,
+  orgId: string | null,
+  fn: (tx: SqlTx) => Promise<T>,
+) => Promise<T>;
 
 /** The constant error when a stage has neither its Hyperdrive binding nor an allowed local URL. */
 export const STAGE_DB_UNAVAILABLE = 'stage_db_unavailable';

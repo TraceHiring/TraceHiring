@@ -126,6 +126,11 @@ describe('the resource names', () => {
       // M2 R5-9: the messaging queue (max_retries 7 = 8 attempts, then its DLQ).
       'trace-messages-dlq-staging',
       'trace-messages-staging',
+      // M4 bridge: the two result sides, integrity (M4) and scoring (M5).
+      'trace-integrity-dlq-staging',
+      'trace-integrity-staging',
+      'trace-scoring-dlq-staging',
+      'trace-scoring-staging',
     ]);
   });
 
@@ -190,6 +195,10 @@ describe('ensureResources', () => {
       ['exec', 'wrangler', 'queues', 'create', 'trace-admin-staging'],
       ['exec', 'wrangler', 'queues', 'create', 'trace-messages-dlq-staging'],
       ['exec', 'wrangler', 'queues', 'create', 'trace-messages-staging'],
+      ['exec', 'wrangler', 'queues', 'create', 'trace-integrity-dlq-staging'],
+      ['exec', 'wrangler', 'queues', 'create', 'trace-integrity-staging'],
+      ['exec', 'wrangler', 'queues', 'create', 'trace-scoring-dlq-staging'],
+      ['exec', 'wrangler', 'queues', 'create', 'trace-scoring-staging'],
     ]);
     expect(report).toHaveLength(N_ALL + EXPIRY_RULES.length);
     expect(report.join('\n')).toMatch(/created/);
@@ -222,6 +231,10 @@ describe('ensureResources', () => {
       ['exec', 'wrangler', 'queues', 'info', 'trace-admin-staging'],
       ['exec', 'wrangler', 'queues', 'info', 'trace-messages-dlq-staging'],
       ['exec', 'wrangler', 'queues', 'info', 'trace-messages-staging'],
+      ['exec', 'wrangler', 'queues', 'info', 'trace-integrity-dlq-staging'],
+      ['exec', 'wrangler', 'queues', 'info', 'trace-integrity-staging'],
+      ['exec', 'wrangler', 'queues', 'info', 'trace-scoring-dlq-staging'],
+      ['exec', 'wrangler', 'queues', 'info', 'trace-scoring-staging'],
     ]);
   });
 

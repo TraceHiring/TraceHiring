@@ -219,7 +219,7 @@ The four pgTAP files `rls_m4_{facts,bridge,bridge_sweep,bodies_live}` are **writ
 | `packages/shared/src/contracts-candidate.test.ts` (two "carries no … answer" tests; found while building, 2026-12-24) | `[]` becomes `['probeAnswered']`, and the field is checked to be a boolean | B-9 |
 | `quality/voice-pending.test.ts:9` | the import path of the moved layout check | B-11 |
 | `db-test/{stages.db.test.ts:260, m3b-mirror.db.test.ts:120, progress.db.test.ts:500}` | read the three lists, each as its own role, through one helper in `db-test/` | B-5 |
-| `scripts/test/{ensure-staging-resources,wrangler-bindings,check-boundaries,check-staging-secrets}.test.mjs` | the new names | §3.5 |
+| `scripts/test/{ensure-staging-resources,wrangler-bindings,check-boundaries,check-staging-secrets}.test.mjs` | the new names; in `wrangler-bindings` also: 15 retries on three queues instead of one, `max_concurrency` on two instead of one | §3.5, §6 |
 | `services/api/src/route-inventory.test.ts` | reads the lists | §8 |
 
 ## 11. Commits, in this order (each green on its own, but for 5, red on purpose, and 6 without 7)

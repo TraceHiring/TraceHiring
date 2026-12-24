@@ -23,6 +23,7 @@
 import type { EvidenceReader, SqlParam, SqlTx } from '@trace/shared/jobs';
 import { resolveVersion } from '@trace/shared';
 import { createLogger, type Logger } from '@trace/shared/log';
+import type { SideRegistration } from '@trace/shared/stage-registry';
 import type { LlmGrader } from '@trace/vendors';
 import { DB_CONNECT_REFUSED } from '@trace/workers-http/pg-socket';
 import { runIntegrity } from '../integrity/handler.js';
@@ -100,10 +101,10 @@ const classifiedTx = (tx: SqlTx): SqlTx => ({
  * Runs one stage on its own transaction. An error the stage's function threw leaves as it is; any other (opening,
  * BEGIN, SET LOCAL ROLE, COMMIT, a failed rollback) is classified.
  */
-export const runStage = async <T>(
-  db: StageDb,
-  stage: StageName,
-  orgId: string,
+export const runStage = async <S extends string, O extends string | null, T>(
+  db: { run<R>(stage: S, orgId: O, fn: (tx: SqlTx) => Promise<R>): Promise<R> },
+  stage: S,
+  orgId: O,
   fn: (tx: SqlTx) => Promise<T>,
 ): Promise<T> => {
   const own: { err?: unknown } = {};
@@ -133,27 +134,44 @@ export interface StageDeps {
 const consoleLog = (): Logger =>
   createLogger({ service: 'jobs', version: resolveVersion(undefined) });
 
-/** The real stages for queue/consumer.ts. Quality never receives the evidence bucket; integrity never the grader. */
-export const createStages = ({ log = consoleLog(), ...deps }: StageDeps): Stages => ({
-  mirror: (m) =>
-    runStage(deps.db, 'mirror', m.orgId, (tx) =>
-      runMirror(m, { tx, evidence: deps.evidence, log }),
-    ),
-  quality: (m) =>
-    runStage(deps.db, 'quality', m.orgId, (tx) => runQuality(m, { tx, grader: deps.grader })),
-  integrity: (m) =>
-    runStage(deps.db, 'integrity', m.orgId, (tx) =>
-      runIntegrity(m, { tx, evidence: deps.evidence }),
-    ),
-  // M3a §3.7: the progress mirror on the mirror's login as trace_worker; it never reads R2 or grades.
+/** What the mirror's own stages need, and what each result side does after them (queue/registry.ts hands in the hooks). */
+export interface MirrorStagesDeps {
+  db: StageDb;
+  evidence: EvidenceReader;
+  log: Logger;
+  quality: SideRegistration<unknown>['afterMirror'];
+  integrity: SideRegistration<unknown>['afterMirror'];
+  afterProgress?: SideRegistration<unknown>['afterProgress'];
+}
+
+/** The stages for queue/consumer.ts: the mirror's own, with the two sides plugged in. */
+export const stagesOf = ({ db, evidence, log, ...sides }: MirrorStagesDeps): Stages => ({
+  mirror: (m) => runStage(db, 'mirror', m.orgId, (tx) => runMirror(m, { tx, evidence, log })),
+  quality: (m) => sides.quality(m),
+  integrity: async (m) => {
+    await sides.integrity(m);
+  },
+  // M3a §3.7: the progress mirror on the mirror's login as trace_worker; it never reads R2 or grades. What follows it runs once
+  // the row is committed, also after a no-op: a message that is retried because the hook failed is one.
   progress: async (m) => {
-    await runStage(deps.db, 'progress', m.orgId, (tx) => runProgress(m, { tx, log }));
+    await runStage(db, 'progress', m.orgId, (tx) => runProgress(m, { tx, log }));
+    const { orgId, sessionId, rulesetVersionId } = m;
+    const pictures = m.photo == null ? [] : [m.photo.key];
+    await sides.afterProgress?.({ orgId, sessionId, rulesetVersionId }, { pictures });
   },
   // M3b W0-10: on the mirror's login as trace_worker; no result can start from it.
   withdrawn: async (m) => {
-    await runStage(deps.db, 'withdrawn', m.orgId, (tx) => runWithdrawn(m, { tx, log }));
+    await runStage(db, 'withdrawn', m.orgId, (tx) => runWithdrawn(m, { tx, log }));
   },
 });
+
+/** The real stages with today's two results. Quality never receives the evidence bucket; integrity never the grader. */
+export const createStages = ({ log = consoleLog(), db, evidence, grader }: StageDeps): Stages =>
+  stagesOf({
+    ...{ db, evidence, log },
+    quality: (m) => runStage(db, 'quality', m.orgId, (tx) => runQuality(m, { tx, grader })),
+    integrity: (m) => runStage(db, 'integrity', m.orgId, (tx) => runIntegrity(m, { tx, evidence })),
+  });
 
 export type Delivery = 'ack' | 'retry';
 
