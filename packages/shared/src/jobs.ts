@@ -37,6 +37,20 @@ export interface EvidenceReader {
 export const JOB_NAMES = ['session_mirror', 'quality_score', 'integrity_band'] as const;
 export type JobName = (typeof JOB_NAMES)[number];
 
+/** The jobs of the two side queues (M4 spec §6.4, M5 spec §4.1). JOB_NAMES stays: stored keys are built from it. */
+export const SIDE_JOB_NAMES = [
+  'media_check',
+  'match_keys',
+  'match_compare',
+  'scoring_fast',
+  'transcribe',
+  'grade',
+  'probe_check',
+  'speaking',
+  'scoring_final',
+] as const;
+export type SideJobName = (typeof SIDE_JOB_NAMES)[number];
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** The idempotency key `${sessionId}:${job}:${rulesetVersionId}` (session + job + ruleset, L-6). */
@@ -45,4 +59,25 @@ export const jobKey = (sessionId: string, job: JobName, rulesetVersionId: string
     throw new Error('bad_job_key');
   }
   return `${sessionId}:${job}:${rulesetVersionId}`;
+};
+
+/** A version name (`m5-scoring-v1`), a revision (`r2`) or a whole number; with a uuid all that a key may be made of. */
+const KEY_PART =
+  /^(?:[a-z][a-z0-9]*(?:-[a-z0-9]+)*-v[0-9]{1,3}|r[1-9][0-9]{0,4}|0|[1-9][0-9]{0,8})$/;
+
+/**
+ * The idempotency key of a side's job: `${sessionId}:${job}:${version}`, then what tells two runs of the job apart (an item, a
+ * pass). `integrity_band` is here too, for a session of bundle b2: its key ends with the revision (A4-28).
+ */
+export const sideJobKey = (
+  sessionId: string,
+  job: SideJobName | 'integrity_band',
+  version: string,
+  ...parts: readonly (string | number)[]
+): string => {
+  const all = [version, ...parts.map(String)];
+  const known: readonly string[] = [...SIDE_JOB_NAMES, 'integrity_band'];
+  if (!UUID.test(sessionId) || !known.includes(job)) throw new Error('bad_job_key');
+  if (!all.every((p) => UUID.test(p) || KEY_PART.test(p))) throw new Error('bad_job_key');
+  return [sessionId, job, ...all].join(':');
 };

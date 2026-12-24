@@ -780,7 +780,12 @@ describe('SessionMirrorMessage (§4.4 code block)', () => {
   it('carries no signal list, answer text or identity beyond ids', () => {
     expect(
       keysMatching(SessionMirrorMessage, /signals|text|answer|score|band|name|email|ip$/i),
-    ).toEqual([]);
+    ).toEqual(['probeAnswered']);
+    // M4: whether the last question got an answer, yes or no and never what it was.
+    expect(SessionMirrorMessageV1.shape.probeAnswered.unwrap().safeParse('text').success).toBe(
+      false,
+    );
+    expect(SessionMirrorMessageV1.shape.probeAnswered.unwrap().safeParse(true).success).toBe(true);
   });
 });
 
@@ -1937,7 +1942,7 @@ describe('SessionMirrorMessage v1 | v2 (R5-8, R5-19, R5-42; AT-M1-21)', () => {
         SessionMirrorMessageV2,
         /signals|text|answer|score|band|name|email|ip$|correct|rubric/i,
       ),
-    ).toEqual([]);
+    ).toEqual(['probeAnswered']); // M4: a boolean, as in v1
     // The only "key" names are v1's storage keys (jobKey, evidence keys, photo key); v2 adds none.
     expect(keysMatching(SessionMirrorMessageV2, /key/i)).toEqual(
       keysMatching(SessionMirrorMessageV1, /key/i),

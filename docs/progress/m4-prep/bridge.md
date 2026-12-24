@@ -43,7 +43,7 @@ It makes, once, every place where M4 and M5 meet, and then nobody edits it from 
 | `src/contracts-d1.ts` | everything of D1 | authoring, invitations, results, report meta, media, outbox; re-exports the two files below | bridge |
 | `src/contracts-d1-quality.ts` | – | `QualityCard`, `QualityCardRow` **and `resultQuality`** (the quality of a row in the results list and the review queue; `contracts-d1.ts` imports it for `ResultRow` and `ReviewQueueResponse`). The two cards move unchanged; `resultQuality` is exported and gets its own `percent()`, so the file imports nothing from `contracts-d1.ts` and no circle appears | **M5** |
 | `src/contracts-d1-integrity.ts` | – | `IntegrityCard`, `IntegrityCardRow`, `IntegrityTimelineEntryRow`, `entryShapeOk`, moved unchanged | **M4** |
-| `src/jobs.ts` | `JOB_NAMES` = 3 names; `jobKey` | `JOB_NAMES` unchanged; `SIDE_JOB_NAMES` = `media_check, match_keys, match_compare, scoring_fast, transcribe, grade, probe_check, speaking, scoring_final`; `sideJobKey(sessionId, job, version, ...parts)` = the parts joined by `:`; every part a uuid, a version name or a whole number, else `bad_job_key` | bridge |
+| `src/jobs.ts` | `JOB_NAMES` = 3 names; `jobKey` | `JOB_NAMES` unchanged; `SIDE_JOB_NAMES` = `media_check, match_keys, match_compare, scoring_fast, transcribe, grade, probe_check, speaking, scoring_final`; `sideJobKey(sessionId, job, version, ...parts)` = the parts joined by `:`; every part a uuid, a version name or a whole number, else `bad_job_key`. Built with two things more, for A4-28: the job may also be `integrity_band`, and a part may be a revision `r<n>` | bridge |
 
 `JOB_NAMES` stays as it is because `idempotency_keys` holds keys built from it, and `PendingStage` (`queue/sweep.ts:28`) names the same three.
 
@@ -216,6 +216,7 @@ The four pgTAP files `rls_m4_{facts,bridge,bridge_sweep,bodies_live}` are **writ
 | `queue/wiring.test.ts:88-92` ("runs the sweep as the sweep stage") | three stages are opened, with no org | B-5 |
 | `queue/wiring.test.ts:95-107` ("passes the limit … as a bound parameter") | `[[7]]` becomes `[[7], [7], [7]]` | B-5 |
 | `queue/wiring.test.ts` "names exactly the three queues …", `stage-db.test.ts:44, 244`, `index.test.ts` | the two new kinds and stages | §6 |
+| `packages/shared/src/contracts-candidate.test.ts` (two "carries no … answer" tests; found while building, 2026-12-24) | `[]` becomes `['probeAnswered']`, and the field is checked to be a boolean | B-9 |
 | `quality/voice-pending.test.ts:9` | the import path of the moved layout check | B-11 |
 | `db-test/{stages.db.test.ts:260, m3b-mirror.db.test.ts:120, progress.db.test.ts:500}` | read the three lists, each as its own role, through one helper in `db-test/` | B-5 |
 | `scripts/test/{ensure-staging-resources,wrangler-bindings,check-boundaries,check-staging-secrets}.test.mjs` | the new names | §3.5 |

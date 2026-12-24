@@ -779,17 +779,18 @@ const CatalogSignalName = z.enum(
 );
 /** R5-24 (sections CHECKs, §3.3): a written section is forward-only and has a paste rule; no other section has one. */
 const sectionRulesOk = (section: {
-  format: 'mcq' | 'written' | 'voice';
+  format: 'mcq' | 'written' | 'voice' | 'typing';
   navigation: 'free' | 'forward_only';
   pasteRule?: 'blocked' | 'allowed_logged' | undefined;
 }) =>
   section.format === 'written'
     ? section.navigation === 'forward_only' && section.pasteRule !== undefined
     : section.pasteRule === undefined &&
-      // M3b B-17: a retake is offered in place, before the candidate moves on.
-      (section.format !== 'voice' || section.navigation === 'forward_only');
+      // M3b B-17: a retake is offered in place, before the candidate moves on. A typing item (M4) is served once, too.
+      ((section.format !== 'voice' && section.format !== 'typing') ||
+        section.navigation === 'forward_only');
 const SECTION_RULES_MESSAGE =
-  'a written or voice section is forward-only; only a written one has a paste rule';
+  'a written, voice or typing section is forward-only; only a written one has a paste rule';
 const STRATIFIED_ITEM_MESSAGE = 'an item of a stratified draw names its skill and difficulty band';
 const uniqueStrata = (strata: readonly { skillKey: string; difficultyBand: number }[]) =>
   new Set(strata.map((st) => `${st.skillKey}:${st.difficultyBand}`)).size === strata.length;
@@ -891,7 +892,8 @@ const PackageV2Fields = z.strictObject({
     .max(5000),
 });
 
-const PackageV3Fields = PackageV2Fields.extend({
+/** Exported for package v4 (contracts-m4.ts). */
+export const PackageV3Fields = PackageV2Fields.extend({
   v: z.literal(3),
   sections: z
     .array(PackageV2Fields.shape.sections.element.extend({ format: ItemKindV3 }))
@@ -909,11 +911,22 @@ const PackageV3Fields = PackageV2Fields.extend({
     .max(5000),
 });
 
-/** The cross-field rules of a package v2 or v3. */
-const checkPackage = (
-  pkg: Omit<z.infer<typeof PackageV3Fields>, 'v'>,
-  ctx: z.RefinementCtx,
-): void => {
+type PackageFieldsV3 = z.infer<typeof PackageV3Fields>;
+/** What the rules of every package from v2 on read: v3's fields, and the kind that v4 adds. */
+export interface PackageFields {
+  captureSignals: readonly string[];
+  sections: readonly (Omit<PackageFieldsV3['sections'][number], 'format'> & {
+    format: PackageFieldsV3['sections'][number]['format'] | 'typing';
+  })[];
+  items: readonly (Omit<PackageFieldsV3['items'][number], 'kind'> & {
+    kind: PackageFieldsV3['items'][number]['kind'] | 'typing';
+    typing?: object | undefined;
+    followUps?: readonly { no: number }[] | undefined;
+  })[];
+}
+
+/** The cross-field rules of a package v2 or v3, which v4 keeps. */
+export const checkPackage = (pkg: PackageFields, ctx: z.RefinementCtx): void => {
   const issue = (path: (string | number)[], message: string) =>
     ctx.addIssue({ code: 'custom', path, message });
   if (new Set(pkg.captureSignals).size !== pkg.captureSignals.length) {
@@ -932,7 +945,9 @@ const checkPackage = (
   if (new Set(pkg.items.map((i) => i.itemVersionId)).size !== pkg.items.length) {
     issue(['items'], 'an item version appears once');
   }
-  const bySection = new Map(pkg.sections.map((s) => [s.id, [] as typeof pkg.items]));
+  const bySection = new Map(
+    pkg.sections.map((s) => [s.id, [] as PackageFields['items'][number][]]),
+  );
   const formatOf = new Map(pkg.sections.map((s) => [s.id, s.format]));
   pkg.items.forEach((item, index) => {
     const list = bySection.get(item.sectionId);
@@ -995,6 +1010,31 @@ const checkPackage = (
     });
   });
   if (served > 100) issue(['sections'], 'a candidate is served at most 100 items');
+};
+
+/**
+ * The rules of a package v4 (contracts-m4.ts): v3's, and that a typing item, and no other, has its passage; that only a voice
+ * item has follow-up questions, each with a number of its own.
+ */
+export const checkPackageV4 = (pkg: PackageFields, ctx: z.RefinementCtx): void => {
+  checkPackage(pkg, ctx);
+  pkg.items.forEach((item, index) => {
+    const issue = (message: string) =>
+      ctx.addIssue({ code: 'custom', path: ['items', index], message });
+    if ((item.kind === 'typing') !== (item.typing !== undefined)) {
+      issue('a typing item, and no other, has its passage and time');
+    }
+    if (item.kind === 'typing' && item.maxChars !== undefined) {
+      issue('a typing item has no length limit of its own');
+    }
+    const followUps = item.followUps ?? [];
+    if (item.kind !== 'voice' && item.followUps !== undefined) {
+      issue('only a voice item has follow-up questions');
+    }
+    if (new Set(followUps.map((f) => f.no)).size !== followUps.length) {
+      issue('each follow-up question has a number of its own');
+    }
+  });
 };
 
 export const TestPackageV2 = PackageV2Fields.superRefine(checkPackage);
@@ -1293,6 +1333,13 @@ const M3bServed = {
   attempt: z.union([z.literal(1), z.literal(2)]).optional(),
   retakeOf: Uuid.optional(),
   retakeReason: RetakeReason.optional(),
+  /**
+   * M4 (specs/m4-capture-integrity.md §12.2): inputs of M5's scoring. `assessable` false: the item could not be answered for a
+   * reason that is not the candidate's choice; never which. `activeMs`: from the first edit to the end of the item, without
+   * pauses and credited outages. Both absent from an edge of before M4.
+   */
+  assessable: z.boolean().optional(),
+  activeMs: z.int().min(0).optional(),
 };
 
 /** The D1 mirror message (v1 sessions and the sweep's re-enqueued v1 mirror.json files). */
@@ -1333,6 +1380,7 @@ export const SessionMirrorMessageV1 = z.strictObject({
   }),
   authority: SessionAuthorityMirror, // M3a §3.7
   replay: z.enum(['ok', 'mismatch']),
+  probeAnswered: z.boolean().optional(), // M4: whether probe.json holds an answer; absent: no last question was asked
   signalCatalogVersion: z.string(),
   coverage: z.strictObject({
     activeMs: z.number().int().min(0),
