@@ -28,9 +28,11 @@ export const FROZEN_TAG_PATTERNS = Object.freeze(['m*-reviewed', 'staging-applie
 export const LOCK_TIMEOUT_FROM = '20261222100000';
 /** 5 s, below the 10 s of the Workers' logins (scripts/ops/staging-worker-secrets.mjs LOGIN_TIMEOUTS). */
 const LOCK_TIMEOUT_LINE = "set local lock_timeout = '5s';";
-/** What would end the setting before the file ends. */
-const LOCK_TIMEOUT_LOST =
-  /\block_timeout\b|\b(?:reset|discard)\s+all\b|\b(?:commit|rollback)\s*(?:;|and\b)/i;
+/** What would change the setting, wherever it stands: a function body or an `execute` runs in the same transaction. */
+const LOCK_TIMEOUT_CHANGED = /\block_timeout\b|\b(?:reset|discard)\s+all\b/i;
+/** A statement that ends the transaction, and the setting with it. */
+const ENDS_TRANSACTION =
+  /^(?:commit|abort|end|prepare\s+transaction|rollback(?!(?:\s+(?:work|transaction))?\s+to\b))\b/i;
 
 const violation = (p, message) => ({ path: p, message });
 const rel = (name) => `${MIGRATIONS_DIR}/${name}`;
@@ -52,14 +54,61 @@ export function parseVersion(v) {
   return same ? t : null;
 }
 
-/** SQL without its comments (block comments nest in Postgres). A comment sign inside a string counts as a comment too. */
-function withoutComments(sql) {
-  let out = sql;
-  for (let before = null; before !== out;) {
-    before = out;
-    out = out.replace(/\/\*(?:(?!\/\*|\*\/)[\s\S])*\*\//g, ' ');
+/** Where the piece of SQL that begins at `at` ends (a comment, string, quoted name or $body$); -1 when it never does. */
+function pieceEnd(sql, at) {
+  const past = (needle, from) => {
+    const found = sql.indexOf(needle, from);
+    return found < 0 ? -1 : found + needle.length;
+  };
+  const two = sql.slice(at, at + 2);
+  if (two === '--') return sql.indexOf('\n', at) < 0 ? sql.length : sql.indexOf('\n', at);
+  if (two === '/*') {
+    // Block comments nest in Postgres.
+    const mark = /\/\*|\*\//g;
+    mark.lastIndex = at;
+    for (let depth = 0, m = mark.exec(sql); m !== null; m = mark.exec(sql)) {
+      depth += m[0] === '/*' ? 1 : -1;
+      if (depth === 0) return mark.lastIndex;
+    }
+    return -1;
   }
-  return out.replace(/--.*$/gm, '');
+  const quote = sql[at];
+  if (quote === '$') {
+    const tag = /\$(?:[a-z_][a-z0-9_]*)?\$/iy;
+    tag.lastIndex = at;
+    const m = /[a-z0-9_$]/i.test(sql[at - 1] ?? ' ') ? null : tag.exec(sql);
+    return m === null ? at + 1 : past(m[0], tag.lastIndex);
+  }
+  // A doubled quote reads as the end of one string and the start of the next, which comes to the same.
+  const escapes = quote === "'" && /(?:^|[^a-z0-9_$])e$/i.test(sql.slice(Math.max(0, at - 2), at));
+  if (!escapes) return past(quote, at + 1);
+  const m = /(?:[^'\\]|\\[\s\S]|'')*'/y;
+  m.lastIndex = at + 1;
+  return m.exec(sql) === null ? -1 : m.lastIndex;
+}
+
+/**
+ * The SQL without its comments (`code`), and also without what stands in strings, quoted names and function bodies (`top`);
+ * null when one of them has no end.
+ */
+function readSql(sql) {
+  let code = '';
+  let top = '';
+  for (let at = 0; at < sql.length;) {
+    if (!/['"$]/.test(sql[at]) && !['--', '/*'].includes(sql.slice(at, at + 2))) {
+      code += sql[at];
+      top += sql[at];
+      at += 1;
+      continue;
+    }
+    const end = pieceEnd(sql, at);
+    if (end < 0) return null;
+    const comment = sql[at] === '-' || sql[at] === '/';
+    code += comment ? ' ' : sql.slice(at, end);
+    top += comment ? ' ' : "''";
+    at = end;
+  }
+  return { code: code.trim(), top };
 }
 
 /**
@@ -68,10 +117,14 @@ function withoutComments(sql) {
  * outside (scripts/ops/README.md, "A migration that meets a lock").
  */
 export function lockTimeoutProblem(sql) {
-  const text = withoutComments(sql).trim();
   const want = `the first statement must be exactly \`${LOCK_TIMEOUT_LINE}\` (REV-17)`;
-  if (!text.startsWith(LOCK_TIMEOUT_LINE)) return want;
-  if (LOCK_TIMEOUT_LOST.test(text.slice(LOCK_TIMEOUT_LINE.length))) {
+  const text = readSql(sql);
+  if (text === null) return `${want}; a string, body or comment of this file has no end`;
+  if (!text.code.startsWith(LOCK_TIMEOUT_LINE)) return want;
+  if (
+    LOCK_TIMEOUT_CHANGED.test(text.code.slice(LOCK_TIMEOUT_LINE.length)) ||
+    text.top.split(';').some((statement) => ENDS_TRANSACTION.test(statement.trim()))
+  ) {
     return `${want}, and nothing after it may change lock_timeout or end the transaction`;
   }
   return null;

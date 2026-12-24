@@ -277,6 +277,14 @@ describe('the lock timeout of a migration (check 6)', () => {
     ['after a block comment', `/* one /* nested */ two */\n${LINE}${REST}`],
     ['with Windows line ends', `-- x\r\n${LINE}\r\nselect 1;\r\n`],
     ['named again in a comment', `${LINE}\n-- the lock_timeout above\nselect 1;`],
+    [
+      'with end, commit and -- inside a function body',
+      `${LINE}\ncreate function f() returns int language plpgsql as $$\n-- it's\nbegin\n  if true then return 1; end if;\n  commit;\nend;\n$$;\n`,
+    ],
+    ['with a body inside a body', `${LINE}\ndo $a$ begin execute $b$ commit; $b$; end $a$;`],
+    ['with those words in strings', `${LINE}\nselect 'x; commit; end;', "end" from t;`],
+    ['with a savepoint', `${LINE}\nsavepoint a; rollback to a; rollback work to savepoint a;`],
+    ['with case … end', `${LINE}\nselect case when true then 1\nend;`],
   ])('accepts it %s', (_label, text) => {
     expect(lockTimeoutProblem(text)).toBeNull();
   });
@@ -300,7 +308,29 @@ describe('the lock timeout of a migration (check 6)', () => {
     ['behind begin', `begin;\n${LINE}${REST}`],
     ['taken back later', `${LINE}${REST}set local lock_timeout = 0;`],
     ['taken back by reset all', `${LINE}\nreset all;${REST}`],
+    [
+      'taken back by a function body or a string',
+      `${LINE}\ndo $$ begin set lock_timeout = 0; end $$;`,
+    ],
     ['lost by a commit', `${LINE}\ncommit;${REST}`],
+    ['commit work', `${LINE}\ncommit work;${REST}`],
+    ['commit transaction', `${LINE}\nCOMMIT  TRANSACTION;${REST}`],
+    ['commit and chain', `${LINE}\ncommit and chain;${REST}`],
+    ['rollback', `${LINE}\nrollback;${REST}`],
+    ['abort', `${LINE}\nabort;${REST}`],
+    ['end', `${LINE}\nselect 1; end;${REST}`],
+    ['end transaction, without a last semicolon', `${LINE}\nend transaction`],
+    ['prepare transaction', `${LINE}\nprepare transaction 'x';`],
+    ['a commit behind a string with --', `${LINE}\nselect '--'; commit;${REST}`],
+    ['a commit behind a string with /*', `${LINE}\nselect '/*'; commit; select '*/';`],
+    ['a commit behind a quoted name with --', `${LINE}\nselect 1 as "--"; commit;`],
+    ["a commit behind '' in a string", `${LINE}\nselect 'it''s --'; commit;`],
+    ["a commit behind \\' in an E string", `${LINE}\nselect E'\\'--'; commit;`],
+    ['a commit after a body', `${LINE}\ndo $a$ begin null; end $a$; commit;`],
+    ['a commit after a comment', `${LINE}\n-- it's\ncommit;`],
+    ['a string without an end', `${LINE}\nselect 'x;`],
+    ['a body without an end', `${LINE}\ndo $$ begin`],
+    ['a comment without an end', `${LINE}\n/* x`],
   ])('refuses %s', (_label, text) => {
     expect(lockTimeoutProblem(text)).toMatch(/set local lock_timeout = '5s';/);
   });
