@@ -309,6 +309,82 @@ describe('a start photo of somebody who never started (B-29, rule 8)', () => {
   });
 });
 
+describe('a withdrawal from a test of which nothing is stored (CONF-1, B-29)', () => {
+  const EMPTY = { startPhoto: false, voiceAnswers: [] };
+  /** A test that its candidate withdrew from, during it or on hold; api lists the withdrawal and, by itself, nothing stored. */
+  const withdrawnFrom = async (where: 'running' | 'on hold') => {
+    const answer: { now: PortalStatusRes } = { now: RUNNING };
+    const h = await sessionHarness({ overrides: { statusGet: async () => answer.now } });
+    const { token: session } = await h.startSession();
+    const core = h.session.sessions.get(INVITATION)?.core;
+    if (core === undefined) throw new Error('no session');
+    if (where === 'running') {
+      const json = { confirm: 'withdraw' };
+      const res = await h.request('POST', '/v1/session/withdraw', { token: session, json });
+      expect(res.status).toBe(200);
+    } else {
+      h.clock.ms = suspendAlarm(h.clock.ms) + 1;
+      await core.alarm();
+      expect(await core.withdrawAfterEnd()).toMatchObject({ ok: true });
+    }
+    const requestedAt = iso(h.clock.ms);
+    const listed = (state: 'recorded' | 'processing' | 'done'): PortalStatusRes => ({
+      ...{ ...RUNNING, progress: 'withdrawn', reportDueAt: null },
+      ...{ withdrawal: { status: state, requestedAt }, media: EMPTY },
+    });
+    answer.now = listed('recorded');
+    h.clock.ms += RESEND_AFTER_MS;
+    const token = await h.loginPortal();
+    const media = async () => PortalStatusRes.parse(await (await status(h, token)).json()).media;
+    return { h, core, answer, listed, media };
+  };
+
+  it.each(['running', 'on hold'] as const)(
+    '%s: the page says so as soon as api lists the withdrawal, and promises no list',
+    async (where) => {
+      const { media } = await withdrawnFrom(where);
+      expect(await media()).toEqual(EMPTY);
+    },
+  );
+
+  it('not before api lists it', async () => {
+    const { answer, media } = await withdrawnFrom('running');
+    answer.now = { ...RUNNING, progress: 'not_started', media: EMPTY };
+    expect(await media()).toBeNull();
+  });
+
+  it('something is stored that api does not list yet: never called empty', async () => {
+    const { core, media } = await withdrawnFrom('running');
+    const { nothingKept, ...says } = await core.withdrawal();
+    expect(nothingKept).toBe(true);
+    core.withdrawal = async () => says;
+    expect(await media()).toBeNull();
+  });
+
+  it('nor while a message about a recording has not left', async () => {
+    const { core, media } = await withdrawnFrom('on hold');
+    const says = await core.withdrawal();
+    core.withdrawal = async () => ({ ...says, mayGrow: true });
+    expect(await media()).toBeNull();
+  });
+
+  it('nor when a photo was uploaded in the lobby: whether its copy is gone nobody can say', async () => {
+    const { h, media } = await withdrawnFrom('running');
+    const core = h.otp.cores.get(INVITATION);
+    if (core === undefined) throw new Error('no object');
+    core.photoKept = () => true;
+    expect(await media()).toBeNull();
+  });
+
+  it('while the deletion runs nobody can say; once that is done, api can', async () => {
+    const { answer, listed, media } = await withdrawnFrom('running');
+    answer.now = listed('processing');
+    expect(await media()).toBeNull();
+    answer.now = listed('done');
+    expect(await media()).toEqual(EMPTY);
+  });
+});
+
 describe('the withdrawal a session object holds (W2-6)', () => {
   /** A started test whose candidate is on the status page; api shows no withdrawal. */
   const started = async (answer: PortalStatusRes = RUNNING) => {

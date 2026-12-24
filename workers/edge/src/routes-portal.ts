@@ -82,6 +82,8 @@ const apiKnowsAll = (out: PortalStatusRes): boolean =>
 /**
  * What is stored, or null while nobody can say it (`copyStatus`). Of a test that never began it is the photo that waits in the
  * lobby, if there is one (`photoKept`). Once the deletion runs that is no longer known, and when it is done api's word stands.
+ * After a withdrawal from a test api's empty list may only be early (the request can reach it before the session does): it
+ * stands when the session object has nothing either, and no photo ever reached the lobby (CONF-1).
  */
 const storedNow = (
   out: PortalStatusRes,
@@ -93,7 +95,10 @@ const storedNow = (
   if (listsSome(out) && !maybeBehind(out)) return out.media;
   if (session === null) return out.withdrawal?.status === 'processing' ? null : out.media;
   if (!maybeBehind(out) && out.progress !== 'withdrawn') return out.media;
-  if (session.test !== 'none') return null;
+  if (session.test !== 'none') {
+    const nothing = out.withdrawal !== null && session.nothingKept === true && !photoKept;
+    return nothing ? out.media : null;
+  }
   return listsSome(out) ? out.media : { startPhoto: photoKept, voiceAnswers: [] };
 };
 
@@ -179,8 +184,9 @@ export const mountPortalRoutes: (app: Hono<EdgeEnv>, deps: RouteDeps) => void = 
       const session = await otpCall(() => sessionFor(c, id).withdrawal());
       // api's answer about a withdrawal is final.
       const held = out.withdrawal === null ? await heldWithdrawal(c, id, session) : null;
-      const photoKept =
-        session.test === 'none' && (await otpCall(async () => otpFor(c, id).photoKept()));
+      const nothing = out.withdrawal !== null && session.nothingKept === true;
+      const asksLobby = session.test === 'none' || nothing;
+      const photoKept = asksLobby && (await otpCall(async () => otpFor(c, id).photoKept()));
       const stored = storedNow(out, session, photoKept);
       return sendJson(c, PortalStatusRes, copyStatus(out, held, session, stored));
     }),
