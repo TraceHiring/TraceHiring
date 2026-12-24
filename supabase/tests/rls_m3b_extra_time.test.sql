@@ -992,7 +992,7 @@ create function pg_temp.wd(p_key text) returns text language sql as $f$
   select pg_temp.supd(p_key, jsonb_build_object('state', 'withdrawn', 'withdrawn_at', '2026-10-14 10:05:00+00', 'mirror_seq', 9))
 $f$;
 grant execute on function pg_temp.rid(text) to public;
-select plan(110);
+select plan(123);
 -- Org A's policy: 10 percent is automatic. ds: a scheduled-mode drive in workspace A1; w2: the workspace A2 version.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
 select pg_temp.pooltv('t2', pg_temp.id('A'), pg_temp.id('A2'));
@@ -1268,5 +1268,50 @@ select pg_temp.a('owner', format('update public.extra_time_requests set status =
 update public.drives set status = 'cancelled' where id = pg_temp.id('dr');
 select is(pg_temp.mv('r5', 'far'), '42501 TRACE_GUARD: the drive is not scheduled', 'reschedule: nor on a cancelled drive');
 select is(pg_temp.a('trace_api', format('update public.invitations set session_grant_exp = now() + interval ''18301 seconds'' where id = %L', pg_temp.id('r3'))) || ' ; ' || pg_temp.a('trace_api', format('update public.invitations set session_grant_exp = now() + interval ''18300 seconds'' where id = %L', pg_temp.id('r3'))), '42501 TRACE_GUARD: session_grant_exp is past the cap ; OK 1', 'B-14: a token for 120 minutes with 100 percent extra time fits under the cap of 18,300 s, and no longer one');
+
+-- ===== Nobody is asked to decide what no longer matters (M3B-REV-15) =====
+-- k1: its link is over; k2: its drive was cancelled; k3: reminded, and its drive is cancelled before the mails left; k4: as it should be.
+select pg_temp.cand('qk' || n, pg_temp.id('A'), pg_temp.id('A1')) from generate_series(1, 4) as n;
+select pg_temp.drive('dk2', 'ta', 'scheduled'), pg_temp.drive('dk3', 'ta', 'scheduled');
+select pg_temp.slot('sk2', 'dk2', 72, 5), pg_temp.slot('sk3', 'dk3', 72, 5);
+update public.drives set status = 'scheduled' where id in (pg_temp.id('dk2'), pg_temp.id('dk3'));
+select pg_temp.cready('k1', 'ta'), pg_temp.cready('k4', 'ta');
+select pg_temp.dinv('k2', 'dk2', 'sk2', 'qk2'), pg_temp.dinv('k3', 'dk3', 'sk3', 'qk3');
+select pg_temp.agree('k2'), pg_temp.agree('k3');
+select pg_temp.ask('k' || n, 50) from generate_series(1, 4) as n;
+select pg_temp.older('k' || n, interval '25 hours') from generate_series(1, 4) as n;
+alter table public.invitations disable trigger invitations_guard;
+update public.invitations set created_at = now() - interval '2 days', expires_at = now() where id = pg_temp.id('k1');
+alter table public.invitations enable always trigger invitations_guard;
+update public.drives set status = 'cancelled' where id = pg_temp.id('dk2');
+create function pg_temp.asked(p_key text) returns text language sql volatile as $f$
+  select pg_temp.opv(format('select concat_ws(''|'', (r.reminded_at is not null), (select count(*) from private.extra_time_reminder_sends as s where s.request_id = r.id and s.closed_at is null), (select count(*) from private.extra_time_reminder_sends as s where s.request_id = r.id and s.closed_at is not null)) from public.extra_time_requests as r where r.id = %L', pg_temp.rid(p_key)))
+$f$;
+select isnt(pg_temp.rem(), 'none', 'fixture: a run of the reminders');
+select is(pg_temp.asked('k1') || ' ' || pg_temp.asked('k2'), 'f|0|0 f|0|0', 'M3B-REV-15: no reminder for a link that is over, nor on a cancelled drive');
+select is(pg_temp.asked('k3') || ' ' || pg_temp.asked('k4'), pg_temp.asked('k4') || ' ' || pg_temp.asked('k3'), 'fixture: the two others were asked for alike');
+select matches(pg_temp.asked('k4'), '^t[|][1-9][0-9]*[|]0$', 'control: a request that still matters is');
+update public.drives set status = 'cancelled' where id = pg_temp.id('dk3');
+update private.extra_time_reminder_sends set available_at = now() where sent_at is null and closed_at is null;
+select isnt(pg_temp.rem(), 'none', 'fixture: the next run, with every lease over');
+select matches(pg_temp.asked('k3'), '^t[|]0[|][1-9][0-9]*$', 'M3B-REV-15: what had not left when the drive was cancelled is closed unsent');
+select matches(pg_temp.asked('k4'), '^t[|][1-9][0-9]*[|]0$', 'control: the other one goes on');
+
+-- ===== The constraints of extra_time_requests alone (M3B-REV-16) =====
+-- The guard checks first in every case above. Here it is off. x: a row for k1's org that names no invitation of its own, so that a row
+-- which passes every CHECK stops at the foreign key.
+alter table public.extra_time_requests disable trigger user;
+create function pg_temp.x(p_over jsonb) returns text language sql as $f$
+  select pg_temp.a('op', (select format('insert into public.extra_time_requests (%s) values (%s)', string_agg(quote_ident(e.key), ', ' order by e.key), string_agg(quote_nullable(e.value), ', ' order by e.key))
+    from jsonb_each_text(jsonb_build_object('org_id', i.org_id, 'workspace_id', i.workspace_id, 'invitation_id', gen_random_uuid(), 'candidate_id', i.candidate_id,
+      'requested_at', now(), 'requested_pct', 25, 'choice', 'auto', 'policy_max_pct', 25, 'status', 'auto_approved', 'granted_pct', 25, 'decided_by_kind', 'policy', 'decided_at', now()) || p_over) as e))
+  from public.invitations as i where i.id = pg_temp.id('k1')
+$f$;
+select matches(pg_temp.x('{}'), '^23503.*extra_time_requests_org_id_invitation_id_workspace_id_fkey', 'control: 25 of 25 percent, automatic, passes every CHECK');
+select matches(pg_temp.x('{"requested_pct": 50, "choice": "start_now"}'), '^23503', 'control: so does "start now" with the automatic part');
+select matches(pg_temp.x('{"requested_pct": 50, "choice": "start_now", "granted_pct": 50}'), '^23514.*extra_time_auto"', 'CHECK extra_time_auto: "start now" never grants what was asked for');
+select matches(pg_temp.x('{"granted_pct": 0}'), '^23514.*extra_time_auto"', 'CHECK extra_time_auto: nor does the automatic answer grant another number');
+select matches(pg_temp.x('{"requested_pct": 50, "choice": "start_now", "policy_max_pct": 26, "granted_pct": 26}'), '^23514.*extra_time_requests_policy_max_pct_check', 'CHECK: the automatic part is 25 percent at most');
+select matches(pg_temp.x('{"choice": "start_now", "policy_max_pct": -1, "granted_pct": -1}'), '^23514.*extra_time_requests_policy_max_pct_check', 'CHECK: and 0 at least');
 select * from finish();
 rollback;
