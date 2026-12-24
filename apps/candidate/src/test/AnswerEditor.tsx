@@ -3,8 +3,9 @@
 // the limit) is not applied, so the textarea keeps the last good text. Spell check is off (SEC-7): answer text is
 // never offered to a browser vendor's server-side spelling service.
 import { useId } from 'react';
-import { COPY } from '../copy';
+import { useCopy } from '../i18n/language';
 import { ui } from '../ui';
+import { testCopy } from './copy';
 import styles from './Test.module.css';
 
 interface Props {
@@ -15,12 +16,13 @@ interface Props {
 }
 
 export function AnswerEditor({ value, maxChars, disabled, onChange }: Props) {
+  const t = useCopy(testCopy);
   const id = useId();
   const countId = useId();
   return (
     <div className={ui.field}>
       <label htmlFor={id} className={ui.label}>
-        {COPY.test.answerLabel}
+        {t('test.answerLabel')}
       </label>
       <textarea
         id={id}
@@ -35,7 +37,7 @@ export function AnswerEditor({ value, maxChars, disabled, onChange }: Props) {
         onChange={(e) => onChange(e.target.value)}
       />
       <span id={countId} className={ui.muted}>
-        {COPY.test.chars(value.length, maxChars)}
+        {t('test.chars', { n: value.length, max: maxChars })}
       </span>
     </div>
   );

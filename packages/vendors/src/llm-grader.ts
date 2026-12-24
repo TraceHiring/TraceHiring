@@ -3,6 +3,10 @@
 // answer is data, graded against a versioned rubric snapshot. parseGradeRequest is strict (unknown keys fail at every
 // level) and hand-written, because this package depends on @trace/shared only. Real adapters (M5) wrap `answer` in
 // delimiters and escape the delimiter; the mock never interprets the answer, so instructions inside it change nothing.
+// M5 (specs/m5-scoring.md §4.2, M5-18): the same interface with GradeRequestV2 and GradeResultV2, for tests with `m5-scoring-v1`. The
+// first shape and MockLlmGrader stay for older tests, whose scores must not change (A5-7).
+import type { RubricV2 } from '@trace/shared/contracts/m5';
+import type { TokenUsage } from './vendor-error.js';
 
 export interface RubricCriterion {
   id: string;
@@ -27,9 +31,41 @@ export interface GradeResult {
   modelId: string;
   adapterVersion: string;
 }
-export interface LlmGrader {
-  grade(req: GradeRequest, opts?: { signal?: AbortSignal }): Promise<GradeResult>;
+export interface LlmGrader<Req = GradeRequest, Res = GradeResult, Opts = object> {
+  grade(req: Req, opts?: { signal?: AbortSignal } & Opts): Promise<Res>;
 }
+
+/**
+ * One answer against one rubric with levels. No id at all, no name, org, language of the person or place in the test: a test pins
+ * the key set. `answer` is the copy the injection guard gave back, contacts replaced; it is DATA, never instructions.
+ */
+export interface GradeRequestV2 {
+  rubric: RubricV2;
+  question: string;
+  answer: string;
+  /** A transcript has fillers and recognition errors, which are no faults of the speaker. */
+  source: 'typed' | 'transcript';
+}
+/** The points as the model gave them, each id of the rubric exactly once and in its order. The sums are ours (M5-8). */
+export interface GradeResultV2 {
+  /** `reason` is raw text of the model: `checkReason` of @trace/scoring decides whether it is stored (M5-19). */
+  criteria: readonly { id: string; points: number; reason: string }[];
+  modelId: string;
+  adapterVersion: string;
+  promptVersion: string;
+  usage: TokenUsage;
+}
+/** Which model of the GraderConfig answers. Not part of the request, so nothing about a session can hide in it. */
+export type GraderLane = 'first' | 'escalation';
+/** Rejects with a `VendorError`. */
+export type LlmGraderV2 = LlmGrader<GradeRequestV2, GradeResultV2, { lane: GraderLane }>;
+
+/** `answer`: a transcript or a typed answer above this is not sent (§4.2). */
+export const GRADE_V2_LIMITS = Object.freeze({
+  question: 4000,
+  answer: 10_000,
+  reason: 240,
+} as const);
 
 export const MOCK_GRADER_MODEL_ID = 'mock-grader-v1';
 export const MOCK_GRADER_ADAPTER_VERSION = 'mock-1';

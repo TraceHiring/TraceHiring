@@ -2,8 +2,18 @@
 // stored version shape and its views, the R5-49 a content hash, the image-prefix check, the default workspace, and the
 // variant rows a parameterised version stores through `public.save_item_variants` (also used by imports). Every read
 // goes through the caller's PostgREST client (RLS decides); a row that does not fit is 503 `unavailable`.
-import type { BankItemDetail, BankItemSummary, ParamSpec } from '@trace/shared/contracts/m1';
-import { itemContentSha256, variantContentSha256 } from '@trace/shared/item-hash';
+import {
+  ItemFormat,
+  type BankItemDetail,
+  type BankItemSummary,
+  type ParamSpec,
+} from '@trace/shared/contracts/m1';
+import { Language } from '@trace/shared/contracts/m3b';
+import {
+  itemContentSha256,
+  variantContentSha256,
+  type ItemHashInput,
+} from '@trace/shared/item-hash';
 import { z } from 'zod';
 import { inList, parseRows } from '../tests/authoring.js';
 import type { Role } from '../tests/membership.js';
@@ -16,7 +26,8 @@ export const APPROVERS: readonly Role[] = ['org_owner', 'admin', 'recruiter', 'r
 
 export const VERSION_COLS =
   'id,item_id,version_no,workspace_id,format,stem,options,rubric_version_id,skill_key,difficulty,status,' +
-  'origin,is_parameterised,param_spec,media,created_by,approved_by,approved_at,created_at';
+  'origin,is_parameterised,param_spec,media,created_by,approved_by,approved_at,created_at,language,prep_seconds,' +
+  'max_answer_seconds';
 
 const Num = z
   .union([z.number(), z.string()])
@@ -28,7 +39,7 @@ export const VersionRow = z.object({
   item_id: z.uuid(),
   version_no: z.coerce.number().int(),
   workspace_id: z.uuid(),
-  format: z.enum(['mcq', 'written']),
+  format: ItemFormat,
   stem: z.string(),
   options: z.array(z.object({ id: z.string(), text: z.string() })).nullable(),
   rubric_version_id: z.uuid().nullable(),
@@ -43,6 +54,10 @@ export const VersionRow = z.object({
   approved_by: z.uuid().nullable(),
   approved_at: z.string().nullable(),
   created_at: z.string(),
+  language: Language,
+  /** M3b B-15: both on a voice item, null on every other. */
+  prep_seconds: z.int().nullable(),
+  max_answer_seconds: z.int().nullable(),
 });
 export type VersionRow = z.infer<typeof VersionRow>;
 
@@ -68,20 +83,22 @@ export const mediaInOrg = (media: readonly { key: string }[] | undefined, orgId:
   (media ?? []).every((m) => m.key.startsWith(`item-media/${orgId}/`));
 
 /** The R5-49 a content hash of a version's served content (never a key; the spec without correctOptionId). */
-export const contentHashOf = (content: {
-  format: 'mcq' | 'written';
-  stem: string;
-  options: readonly { id: string; text: string }[] | null;
-  media: readonly { key: string; alt: string }[] | null;
-  paramSpec: Readonly<Record<string, unknown>> | null;
-}): Promise<string> =>
-  itemContentSha256({
-    format: content.format,
-    stem: content.stem,
-    options: content.options,
-    media: content.media === null || content.media.length === 0 ? null : content.media,
-    paramSpec: content.paramSpec,
+export const contentHashOf = (content: ItemHashInput): Promise<string> =>
+  itemContentSha256({ ...content, media: content.media?.length === 0 ? null : content.media });
+
+/** The same hash of a stored version, for its next version; a voice row without its times is not one of ours. */
+export const storedHashOf = (v: VersionRow): Promise<string> => {
+  const content = { stem: v.stem, options: v.options, media: v.media, paramSpec: v.param_spec };
+  // Nobody can store a typing item before M5-b grants its columns; T4 reads them here (specs/m5-scoring.md §11.3).
+  if (v.format === 'typing') return orgFail('unavailable');
+  if (v.format !== 'voice') return contentHashOf({ ...content, format: v.format });
+  return contentHashOf({
+    ...content,
+    format: 'voice',
+    prepSeconds: v.prep_seconds ?? orgFail('unavailable'),
+    maxAnswerSeconds: v.max_answer_seconds ?? orgFail('unavailable'),
   });
+};
 
 /**
  * The variant engine (`@trace/item-variants`, §6.3): `check` is `validateParamSpec(spec).ok` (it refuses reserved names
@@ -267,6 +284,8 @@ export const detailOf = (
 ): BankItemDetail => {
   const librarySourced = v.origin === 'library';
   const media = v.media === null || v.media.length === 0 ? undefined : v.media;
+  // B-41: named only when it is not English, which is what an absent one means.
+  const language = v.language === 'en' ? {} : { language: v.language };
   const content =
     v.format === 'mcq'
       ? {
@@ -296,15 +315,28 @@ export const detailOf = (
           skillKey: v.skill_key ?? '',
           difficulty: v.difficulty ?? -1,
           ...(media === undefined ? {} : { media }),
+          ...language,
         }
-      : {
-          format: 'written' as const,
-          stem: v.stem,
-          rubricVersionId: v.rubric_version_id ?? '',
-          skillKey: v.skill_key ?? '',
-          difficulty: v.difficulty ?? -1,
-          ...(media === undefined ? {} : { media }),
-        };
+      : v.format === 'written'
+        ? {
+            format: 'written' as const,
+            stem: v.stem,
+            rubricVersionId: v.rubric_version_id ?? '',
+            skillKey: v.skill_key ?? '',
+            difficulty: v.difficulty ?? -1,
+            ...(media === undefined ? {} : { media }),
+            ...language,
+          }
+        : {
+            format: 'voice' as const,
+            stem: v.stem,
+            prepSeconds: v.prep_seconds ?? -1,
+            maxAnswerSeconds: v.max_answer_seconds ?? -1,
+            skillKey: v.skill_key ?? '',
+            difficulty: v.difficulty ?? -1,
+            ...(media === undefined ? {} : { media }),
+            ...language,
+          };
   return {
     itemId: v.item_id,
     itemVersionId: v.id,

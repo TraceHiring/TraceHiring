@@ -5,8 +5,8 @@
 // stays for the guards that render it (m1-guards: its heading). It lists templates in cursor pages,
 // proposes one from a pasted job description (`POST …/blueprints/propose`: the api's deterministic keyword match; a
 // match of at least 0.15 is preselected, else "Pick a template"), creates the draft with `POST …/tests/from-template`,
-// and shows the blueprint sections the draft left out because their format (typing, voice) cannot be served yet (the
-// M1-16 note). The job description text is never stored (M1-17); D1's own load and save paths are not touched (R5-53 b).
+// and shows the blueprint sections the draft left out because their format cannot be served yet (the M1-16 note;
+// since M3b B-15 that is typing only, and the BPO Voice template keeps its voice section). The job description text is never stored (M1-17); D1's own load and save paths are not touched (R5-53 b).
 import type {
   BlueprintProposal,
   CreateTestFromTemplateRequest,

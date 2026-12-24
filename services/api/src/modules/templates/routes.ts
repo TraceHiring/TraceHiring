@@ -8,13 +8,13 @@
 //   stored, logged or returned: a job keeps only its SHA-256 and the permille (R5-29: no score column).
 // - A template creates the job, the test and its draft: each available blueprint section becomes a pool section (a pool
 //   named after it, filled through `library_copy_requests` with up to 10x the section's draw of approved library items
-//   of its skill and format, R2-8); voice and typing sections, and any section marked `available: false`, are skipped
-//   and returned as a note (M1-16, E18, R5-71 i); the
-//   template's preset with the org's admin locks applied is stored as the draft's settings (R5-34) with the preset's
-//   catalog version; weights sum to 100. It spends the caller's library budget first (the injected LibraryLimiter,
-//   R5-56 g). Every read and check comes first; then one call of `public.create_test_from_template` (M1-q, R5-71 d,
-//   R5-63 f) writes the job, test, draft, pools, copies, sections and settings in one transaction as the caller, so a
-//   failure leaves nothing behind.
+//   of its skill and format, R2-8); multiple-choice, written and voice (M3b B-15) alike; typing sections (M5), and any
+//   section marked `available: false`, are skipped and returned as a note (M1-16, E18, R5-71 i); the template's preset
+//   with the org's admin locks applied is stored as the draft's settings (R5-34) with the preset's catalog version;
+//   weights sum to 100. It spends the caller's library budget first (the injected LibraryLimiter, R5-56 g). Every read
+//   and check comes first; then one call of `public.create_test_from_template` (M1-q, R5-71 d, R5-63 f) writes the job,
+//   test, draft, pools, copies, sections and settings in one transaction as the caller, so a failure leaves nothing
+//   behind.
 // - The template list (R5-63 f) is the org's own published templates (read in keyset pages of PGRST_MAX_ROWS) merged
 //   with the library's, sorted by (templateKey, version), capped at TEMPLATE_LIST_CAP (503 past it, never a cut list)
 //   and served in pages of 50; propose and from-template scan the whole list.
@@ -23,6 +23,7 @@ import {
   BlueprintProposeResponse,
   CreateTestFromTemplateRequest,
   CreateTestFromTemplateResponse,
+  ItemFormat,
   RoleTemplateListQuery,
   RoleTemplateListResponse,
   encodePageCursor,
@@ -235,7 +236,7 @@ const libraryItems = async (
   ctx: OrgContext,
   orgId: string,
   skillKey: string,
-  format: 'mcq' | 'written',
+  format: ItemFormat,
   want: number,
 ): Promise<LibraryItemRef[]> => {
   const out: LibraryItemRef[] = [];
@@ -255,10 +256,14 @@ const libraryItems = async (
 const weightsOf = (n: number): number[] =>
   Array.from({ length: n }, (_, i) => Math.floor(100 / n) + (i < 100 % n ? 1 : 0));
 
+/** The formats a template fills; a blueprint may also name `typing`, which T4 opens together with migration M5-b. */
+const servable = (format: string): format is Exclude<ItemFormat, 'typing'> =>
+  format !== 'typing' && ItemFormat.safeParse(format).success;
+
 /** One available blueprint section with its weight and the library item versions found for its pool. */
 export interface TemplateDraftSection {
   title: string;
-  format: 'mcq' | 'written';
+  format: ItemFormat;
   skillKey: string;
   drawCount: number;
   weight: number;
@@ -403,11 +408,10 @@ export const createTemplatesRoutes = (deps: TemplatesDeps): Hono<{ Bindings: Env
       );
 
       const available = template.blueprint.sections.filter(
-        (x): x is typeof x & { format: 'mcq' | 'written' } =>
-          x.available && (x.format === 'mcq' || x.format === 'written'),
+        (x): x is typeof x & { format: ItemFormat } => x.available && servable(x.format),
       );
       const skippedSections = template.blueprint.sections
-        .filter((x) => !x.available || (x.format !== 'mcq' && x.format !== 'written'))
+        .filter((x) => !x.available || !servable(x.format))
         .map((x) => ({ title: x.title, format: x.format }));
       const weights = weightsOf(available.length);
       const sections: TemplateDraftSection[] = [];

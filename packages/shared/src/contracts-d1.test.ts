@@ -380,10 +380,26 @@ describe('publish, assignments, invitations', () => {
   it('InvitationListResponse carries no contact field', () => {
     const list = {
       invitations: [
-        { id: id(10), label: 'Candidate 1', status: 'sent', createdAt: T0, expiresAt: T1 },
+        {
+          id: id(10),
+          label: 'Candidate 1',
+          status: 'sent',
+          createdAt: T0,
+          expiresAt: T1,
+          withdrawnAt: null,
+        },
       ],
     };
     expect(InvitationListResponse.parse(list)).toEqual(list);
+    // M3b W2-5: a withdrawal shows whatever the status says, and is never left out.
+    const row = list.invitations[0];
+    expect(ok(InvitationListResponse, { invitations: [{ ...row, withdrawnAt: T0 }] })).toBe(true);
+    expect(ok(InvitationListResponse, { invitations: [{ ...row, withdrawnAt: undefined }] })).toBe(
+      false,
+    );
+    // M3b (B-27): one withdrawn candidate must not stop the whole list from parsing.
+    const withdrawn = { invitations: [{ ...list.invitations[0], status: 'withdrawn' }] };
+    expect(InvitationListResponse.parse(withdrawn)).toEqual(withdrawn);
     expect(
       ok(InvitationListResponse, {
         invitations: [{ ...list.invitations[0], contactEmail: 'a@example.test' }],
@@ -398,7 +414,14 @@ describe('publish, assignments, invitations', () => {
 // ---- Results, report, cards ---------------------------------------------------------------------------------------
 
 const qualityReady = { state: 'ready', score: 72, belowCutoff: false };
-const row = { reportId: id(20), label: 'Candidate 1', submittedAt: T0, quality: qualityReady };
+const row = {
+  reportId: id(20),
+  label: 'Candidate 1',
+  submittedAt: T0,
+  withdrawnAt: null,
+  quality: qualityReady,
+};
+const notScored = { state: 'not_scored', reason: 'voice_answers' };
 
 describe('results list and review queue: Answer Quality only', () => {
   it('ResultRow: pending or ready; belowCutoff is a boolean, never null', () => {
@@ -425,13 +448,58 @@ describe('results list and review queue: Answer Quality only', () => {
     }
     expect(schemaKeys(ResultRow)).toEqual([
       'belowCutoff',
+      'calibrated',
       'label',
+      'partial',
       'quality',
+      'reason',
       'reportId',
       'score',
       'state',
       'submittedAt',
+      'withdrawnAt',
     ]);
+  });
+  // M3b W1-1, W1-12: two neutral states of a row. Neither carries a score, a cutoff mark or an integrity value.
+  it('ResultRow: withdrawnAt is a time or null and always present', () => {
+    expect(ok(ResultRow, { ...row, withdrawnAt: T0 })).toBe(true);
+    expect(ok(ResultRow, { ...row, withdrawnAt: 'yesterday' })).toBe(false);
+    expect(ok(ResultRow, { ...row, withdrawnAt: undefined })).toBe(false);
+  });
+  it('ResultRow: not_scored names its one reason and nothing else', () => {
+    expect(ok(ResultRow, { ...row, quality: notScored })).toBe(true);
+    for (const quality of [
+      { state: 'not_scored' },
+      { ...notScored, reason: 'withdrawn' },
+      { ...notScored, score: 0 },
+      { ...notScored, belowCutoff: true },
+    ]) {
+      expect(ok(ResultRow, { ...row, quality }), JSON.stringify(quality)).toBe(false);
+    }
+  });
+  // M3b W2-10: no score and no cutoff mark of a candidate who withdrew, on either list.
+  it('ResultRow and the queue row: withheld names its one reason and nothing else', () => {
+    const withheld = { state: 'withheld', reason: 'withdrawn' };
+    const queued = { ...row, testId: id(1), testName: 'Sample test' };
+    const both = (quality: object) => [
+      ok(ResultRow, { ...row, withdrawnAt: T0, quality }),
+      ok(ReviewQueueResponse, {
+        reports: [{ ...queued, withdrawnAt: T0, quality }],
+        nextCursor: null,
+      }),
+    ];
+    expect(both(withheld)).toEqual([true, true]);
+    for (const quality of [
+      { state: 'withheld' },
+      { ...withheld, reason: 'voice_answers' },
+      { ...withheld, score: 72 },
+      { ...withheld, belowCutoff: false },
+    ]) {
+      expect(both(quality), JSON.stringify(quality)).toEqual([false, false]);
+    }
+    // A state of a list row only: neither card has it.
+    expect(ok(QualityCard, withheld)).toBe(false);
+    expect(ok(IntegrityCard, withheld)).toBe(false);
   });
   it('ResultsListResponse: the pinned cutoff plus rows', () => {
     const list = { cutoff: 40, rows: [row], nextCursor: null };
@@ -520,6 +588,7 @@ describe('ReportMetaResponse (§6.2): metadata and versions only', () => {
       testName: 'Sample test',
       testVersion: 1,
       submittedAt: T0,
+      withdrawnAt: null,
       receiptRefPrefix: 'ABCD',
       noticeHashPrefix: 'bbbbbbbb',
     },
@@ -539,6 +608,11 @@ describe('ReportMetaResponse (§6.2): metadata and versions only', () => {
     expect(ok(ReportMetaResponse, { ...meta, extra: 1 })).toBe(false);
     expect(ok(ReportMetaResponse, { ...meta, report: { ...meta.report, extra: 1 } })).toBe(false);
   });
+  it('names the time of a withdrawal, or null, and always says which (M3b W1-12)', () => {
+    const at = (withdrawnAt: unknown) => ({ ...meta, report: { ...meta.report, withdrawnAt } });
+    expect(ok(ReportMetaResponse, at(T0))).toBe(true);
+    expect(ok(ReportMetaResponse, at(undefined))).toBe(false);
+  });
   it('has exactly the §6.2 keys and no card field', () => {
     expect(schemaKeys(ReportMetaResponse)).toEqual([
       'id',
@@ -555,6 +629,7 @@ describe('ReportMetaResponse (§6.2): metadata and versions only', () => {
       'testName',
       'testVersion',
       'versions',
+      'withdrawnAt',
     ]);
     expect(
       keysMatching(
@@ -634,7 +709,26 @@ describe('QualityCard and IntegrityCard (rule 1, rule 6)', () => {
     ).toBe(false);
     expect(ok(QualityCard, { state: 'not_used_below_cutoff' })).toBe(false);
   });
-  it('IntegrityCard: pending | ready | not_used_below_cutoff, and nothing else', () => {
+  it('QualityCard: not_scored names its one reason and carries no number (M3b W1-1)', () => {
+    const notScored = { state: 'not_scored', reason: 'voice_answers' };
+    expect(QualityCard.parse(notScored)).toEqual(notScored);
+    expect(ok(QualityCard, { state: 'not_scored' })).toBe(false);
+    expect(ok(QualityCard, { ...notScored, reason: 'other' })).toBe(false);
+    expect(ok(QualityCard, { ...notScored, score: 0 })).toBe(false);
+    expect(ok(IntegrityCard, notScored)).toBe(false);
+  });
+  // M3b W2-11: a test with spoken answers has no Answer Quality result, and rule 6 shows integrity only after one.
+  it('IntegrityCard: not_ready names its one reason and carries no value', () => {
+    const notReady = { state: 'not_ready', reason: 'voice_answers' };
+    expect(IntegrityCard.parse(notReady)).toEqual(notReady);
+    expect(ok(IntegrityCard, { state: 'not_ready' })).toBe(false);
+    expect(ok(IntegrityCard, { ...notReady, reason: 'other' })).toBe(false);
+    for (const extra of [{ band: 'clear' }, { flags: [] }, { score: 0 }, { photoMissing: true }]) {
+      expect(ok(IntegrityCard, { ...notReady, ...extra }), JSON.stringify(extra)).toBe(false);
+    }
+    expect(ok(QualityCard, notReady)).toBe(false);
+  });
+  it('IntegrityCard: pending | not_ready | ready | not_used_below_cutoff, and nothing else', () => {
     expect(IntegrityCard.parse({ state: 'pending' })).toEqual({ state: 'pending' });
     expect(IntegrityCard.parse({ state: 'not_used_below_cutoff' })).toEqual({
       state: 'not_used_below_cutoff',
@@ -806,8 +900,16 @@ describe('MediaLinkResponse and OutboxListResponse and ApiError', () => {
     };
     expect(OutboxListResponse.parse(list)).toEqual(list);
     expect(ok(OutboxListResponse, { entries: [{ ...list.entries[0], kind: 'sms' }] })).toBe(false);
-    // Messaging v2 purposes (M2 R5-22; build-notes 2026-10-31 B1 row a): the demo outbox holds all four.
-    for (const kind of ['invite', 'otp', 'reminder', 'reschedule']) {
+    // Messaging v2 purposes (M2 R5-22; build-notes 2026-10-31 B1 row a): the demo outbox holds every one.
+    // M3b: extra_time (the candidate's news) and extra_time_reminder (the staff's).
+    for (const kind of [
+      'invite',
+      'otp',
+      'reminder',
+      'reschedule',
+      'extra_time',
+      'extra_time_reminder',
+    ]) {
       expect(ok(OutboxListResponse, { entries: [{ ...list.entries[0], kind }] }), kind).toBe(true);
     }
     for (const kind of ['whatsapp', 'email', 'Invite', '']) {
@@ -822,9 +924,9 @@ describe('MediaLinkResponse and OutboxListResponse and ApiError', () => {
       resolve(import.meta.dirname, '../../..', 'e2e/support/outbox.ts'),
       'utf8',
     );
-    const union = /\bkind: ((?:'[a-z]+'(?: \| )?)+);/.exec(src)?.[1];
+    const union = /\bkind:\s*((?:\|?\s*'[a-z_]+'\s*)+);/.exec(src)?.[1];
     expect(union, 'OutboxEntry.kind in e2e/support/outbox.ts').toBeDefined();
-    const kinds = [...(union ?? '').matchAll(/'([a-z]+)'/g)].map((m) => m[1]);
+    const kinds = [...(union ?? '').matchAll(/'([a-z_]+)'/g)].map((m) => m[1]);
     const entry = OutboxListResponse.shape.entries.element;
     expect(kinds).toEqual(entry.shape.kind.options);
   });

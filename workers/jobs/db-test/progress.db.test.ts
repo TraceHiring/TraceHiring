@@ -16,7 +16,6 @@ import { heartbeat } from '../src/integrity/world.test-helpers.js';
 import { runMirror } from '../src/mirror/handler.js';
 import { runProgress } from '../src/mirror/progress.js';
 import { runQuality } from '../src/quality/handler.js';
-import { sweepPending } from '../src/sweep/pending.js';
 import { seedOrg, seedSession, type OrgFixture, type SessionFixture } from './fixtures.js';
 import {
   SCHEMA_STATE_SQL,
@@ -26,6 +25,8 @@ import {
   openHarness,
   type Harness,
 } from './harness.js';
+import { pendingOf } from './sweep.js';
+import { authority } from '../src/mirror/authority.test-helpers.js';
 
 let h: Harness;
 let f: OrgFixture;
@@ -38,28 +39,6 @@ const q = async (text: string, params: readonly (string | number)[]): Promise<Ro
 
 const STARTED = '2026-10-15T09:00:00.000Z';
 const at = (ms: number) => new Date(Date.parse(STARTED) + ms).toISOString();
-
-const authority = (patch: Partial<SessionAuthorityMirror> = {}): SessionAuthorityMirror => ({
-  policyId: 'conn-v1',
-  creditedSeconds: 0,
-  creditedResumes: 0,
-  reloginCount: 0,
-  amnestyRelogins: 0,
-  streamCount: 1,
-  outageCount: 0,
-  outageSecondsSum: 0,
-  outagesNearThreshold: 0,
-  pausedEditRefusals: 0,
-  nonceMismatches: 0,
-  clockRegressions: 0,
-  chainHead: 'e'.repeat(64),
-  chainLength: 1,
-  lastEventSeq: 0,
-  suspendedAt: null,
-  outages: [],
-  tails: [],
-  ...patch,
-});
 
 const outage = (
   fromMs: number,
@@ -480,17 +459,6 @@ describe('final mirror over a progress row (AT-M3a-11)', () => {
     expect(await sessionRow(s.session)).toMatchObject({ state: 'submitted', mirror_seq: 2 });
   });
 
-  it('a pre-M3a final (no authority block) over an in_progress row is refused, nothing written', async () => {
-    const s = await seed();
-    await progress(progressOf(s));
-    const row = await sessionRow(s.session);
-    await expect(mirror(s, { ...s.message, mirrorSeq: 2 })).rejects.toThrow(
-      /^mirror_authority_missing$/,
-    );
-    expect(await sessionRow(s.session)).toEqual(row);
-    expect(await invitationStatus(s)).toBe('started');
-  });
-
   it('a final over a suspended row is refused, nothing written (suspended is terminal in M3a)', async () => {
     const s = await seed();
     await progress(
@@ -529,7 +497,7 @@ describe('a suspended session is never scored or banded (DB-1, I-M3a-4; rules 1,
     // Positive control: a submitted session of this org is listed for scoring by the same call.
     const submitted = await seed();
     await mirror(submitted);
-    const pending = await h.stage('trace_worker', null, (tx) => sweepPending(tx, 500));
+    const pending = await pendingOf(h, 500);
     expect(pending.filter((r) => r.sessionId === s.session)).toEqual([]);
     expect(pending.filter((r) => r.sessionId === submitted.session).map((r) => r.stage)).toContain(
       'quality_score',

@@ -2,11 +2,20 @@
 // `events.ndjson` from R2 (hash-checked against the message), turns its signal lines into band-engine events keyed by
 // the session-global gseq, derives `connectivity_gap` events from the message's gaps (seq continuing after
 // lastEventSeq), and decides `photoMissing`. Heartbeat lines only prove coverage, which the DO already computed, so
-// they are dropped here. Nothing here reads quality data (rule 1); the only quality fact the stage ever sees is
+// they are dropped here. M3b (B-39): a line may also be of M3b's kinds (EvidenceEventLineV3). None of them is a signal; the
+// help and nudge ones decide which signals count, under the builder's version (./input-version.ts). A signal that does not
+// count is left out here, so it has no row, no timeline entry and no part in the band; it stays in the evidence file.
+// Nothing here reads quality data (rule 1); the only quality fact the stage ever sees is
 // public.quality_cards.meets_cutoff, read in ./store.ts.
 import type { SignalEvent } from '@trace/band-engine';
-import { EvidenceEventLine, type SessionMirrorMessage } from '@trace/shared/contracts/candidate';
+import { EvidenceEventLineV3, type SessionMirrorMessage } from '@trace/shared/contracts/candidate';
 import type { EvidenceReader } from '@trace/shared/jobs';
+import {
+  INPUT_VERSION,
+  notCounted,
+  type ContextEvent,
+  type InputVersion,
+} from './input-version.js';
 
 /** The per-session cap of stored event payload (SEC-C1b-2); a larger file is refused unread. */
 export const MAX_EVENTS_BYTES = 20 * 1024 * 1024;
@@ -55,9 +64,13 @@ const offsetFrom = (startedAtMs: number, iso: string): number => {
 export const parseEventLines = (
   input: Uint8Array | string,
   message: Pick<SessionMirrorMessage, 'startedAt' | 'lastEventSeq'>,
+  version: InputVersion = INPUT_VERSION,
 ): LoadedSignal[] => {
   const startedAtMs = Date.parse(message.startedAt);
   const out: LoadedSignal[] = [];
+  const context: ContextEvent[] = [];
+  /** Each stream's first event, whatever the file order. */
+  const streams = new Map<string, { seq: number; streamId: string; t: number }>();
   const seen = new Set<number>();
   const bytes = typeof input === 'string' ? new TextEncoder().encode(input) : input;
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false });
@@ -78,13 +91,20 @@ export const parseEventLines = (
     } catch {
       return fail('integrity_bad_events');
     }
-    const parsed = EvidenceEventLine.safeParse(json);
+    const parsed = EvidenceEventLineV3.safeParse(json);
     if (!parsed.success) return fail('integrity_bad_events');
     const line = parsed.data;
     if (line.gseq > message.lastEventSeq || seen.has(line.gseq))
       return fail('integrity_bad_events');
     seen.add(line.gseq);
-    if (line.kind === 'heartbeat') continue;
+    const mark = { seq: line.gseq, streamId: line.streamId, t: line.t };
+    if (line.gseq < (streams.get(line.streamId)?.seq ?? Infinity)) streams.set(line.streamId, mark);
+    if (line.kind === 'help.open' || line.kind === 'help.close') {
+      context.push({ ...mark, kind: line.kind });
+    } else if (line.kind === 'nudge.shown' || line.kind === 'nudge.corrected') {
+      context.push({ ...mark, kind: line.kind, nudgeNo: line.nudgeNo });
+    }
+    if (line.kind !== 'signal') continue;
     const offsetMs = offsetFrom(startedAtMs, line.tServer);
     const base = { seq: line.gseq, offsetMs, itemPosition: line.item };
     switch (line.sig) {
@@ -111,6 +131,7 @@ export const parseEventLines = (
         });
         break;
       case 'tab_hidden':
+        context.push({ ...mark, kind: line.sig, ms: line.ms });
         out.push({
           ...base,
           kind: line.sig,
@@ -119,6 +140,7 @@ export const parseEventLines = (
         });
         break;
       case 'fullscreen_exit':
+        context.push({ ...mark, kind: line.sig });
         out.push({
           ...base,
           kind: line.sig,
@@ -128,8 +150,10 @@ export const parseEventLines = (
         break;
     }
   }
+  for (const first of streams.values()) context.push({ ...first, kind: 'stream' });
+  const left = version === 'd1-input-v1' ? null : notCounted(context);
   // gseq order, whatever the file order: the stored rows and the input hash then never depend on it.
-  return out.sort((a, b) => a.seq - b.seq);
+  return out.filter((s) => left?.has(s.seq) !== true).sort((a, b) => a.seq - b.seq);
 };
 
 /** The message's connectivity gaps as context events, numbered lastEventSeq + 1 + index (continuing gseq). */
@@ -161,6 +185,7 @@ export const gapSignals = (
 export const loadSignals = async (
   evidence: EvidenceReader,
   message: SessionMirrorMessage,
+  version: InputVersion = INPUT_VERSION,
 ): Promise<LoadedSignal[]> => {
   const key = eventsKeyOf(message.orgId, message.sessionId);
   if (message.evidence.eventsKey !== key) return fail('integrity_bad_message');
@@ -172,7 +197,7 @@ export const loadSignals = async (
   if ((await sha256HexBytes(bytes)) !== message.evidence.eventsSha256) {
     return fail('integrity_events_hash_mismatch');
   }
-  return [...parseEventLines(new Uint8Array(bytes), message), ...gapSignals(message)];
+  return [...parseEventLines(new Uint8Array(bytes), message, version), ...gapSignals(message)];
 };
 
 /**

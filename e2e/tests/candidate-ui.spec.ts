@@ -174,13 +174,13 @@ test.describe('the candidate UI against the local stack (spec §4.1, §4.5, §4.
 
     let notice: { noticeVersionId: string; bodyText: string; renderedSha256: string } | undefined;
     await test.step(
-      'age: "I am 18 or older"; the notice on screen is the one the edge sent',
+      'age: "Yes"; the notice on screen is the one the edge sent',
       async () => {
         const noticeResponse = page.waitForResponse(
           (r) => new URL(r.url()).pathname === '/v1/lobby/notice' && r.request().method() === 'GET',
         );
-        await button('I am 18 or older').click();
-        await expect(heading('What we record and why')).toBeVisible();
+        await button('Yes').click();
+        await expect(heading('Before you start: exactly what is recorded')).toBeVisible();
         const res = await noticeResponse;
         expect(res.status()).toBe(200);
         notice = (await res.json()) as typeof notice;
@@ -201,20 +201,33 @@ test.describe('the candidate UI against the local stack (spec §4.1, §4.5, §4.
         const consentRequest = page.waitForRequest(
           (r) => new URL(r.url()).pathname === '/v1/lobby/consent' && r.method() === 'POST',
         );
-        await page.getByLabel('I have read this notice and I agree').check();
+        await page.getByLabel('I have read this notice and agree').check();
         await button('Agree and continue').click();
         const sent = (await consentRequest).postDataJSON() as Record<string, unknown>;
         expect(sent).toEqual({
+          language: 'en',
           noticeVersionId: notice.noticeVersionId,
           renderedSha256: notice.renderedSha256,
           accepted: true,
         });
-        await expect(heading('Start photo')).toBeVisible();
+        await expect(heading('Check your device')).toBeVisible();
         await waitUntil('the consent response', 5_000, () => net.state.consentStatus !== null);
         expect(net.state.consentStatus).toBe(200);
         expect(net.state.consentResponseAt).not.toBeNull();
-        // The photo step is on screen and the camera has still not been asked for.
+        // The step after the consent is on screen and the camera has still not been asked for.
         expect((await cameraRecord(page)).calls).toHaveLength(0);
+      },
+      { timeout: STEP_MS },
+    );
+
+    await test.step(
+      'the device check and the rules, then the photo step',
+      async () => {
+        await button('Continue').click();
+        await expect(heading('Test rules')).toBeVisible();
+        await page.getByLabel('I have read the rules').check();
+        await button('Continue').click();
+        await expect(heading('Start photo')).toBeVisible();
       },
       { timeout: STEP_MS },
     );
@@ -254,7 +267,7 @@ test.describe('the candidate UI against the local stack (spec §4.1, §4.5, §4.
           status: res.status(),
           answer: await res.json(),
         };
-        await expect(heading('Test rules')).toBeVisible();
+        await expect(heading('Ready to start')).toBeVisible();
 
         media = await cameraRecord(page);
       },
@@ -300,9 +313,8 @@ test.describe('the candidate UI against the local stack (spec §4.1, §4.5, §4.
     );
 
     await test.step(
-      'rules: read, then Start test (a fullscreen refusal is tolerated); the timer runs',
+      'Start test (a fullscreen refusal is tolerated); the timer runs',
       async () => {
-        await page.getByLabel('I have read the rules').check();
         await button('Start test').click();
         await expect(page.getByTestId('timer')).toBeVisible();
         await expect(
@@ -390,7 +402,7 @@ test.describe('the candidate UI against the local stack (spec §4.1, §4.5, §4.
           page.getByRole('heading', { level: 2, name: 'Submit your test?' }),
         ).toBeVisible();
         await button('Yes, submit now').click();
-        await expect(heading('Test submitted')).toBeVisible();
+        await expect(heading('Your test is submitted')).toBeVisible();
         const receipt = page.getByTestId('receipt-ref');
         await expect(receipt).toBeVisible();
         expect(await receipt.textContent()).toMatch(/^TR-[0-9A-Z]{8}$/);

@@ -48,6 +48,17 @@ export const CreateOrgArgs = z
     ownerUserId: z.uuid(),
     displayName: DisplayName,
     requestId: z.uuid(),
+    /**
+     * Who a candidate writes to about their data (M3b B-31). Without it no candidate of the org can consent, until an admin
+     * sets it in the notice settings. The pattern is ORG_EMAIL of contracts-m3b.ts (contracts-tenancy.test.ts).
+     */
+    grievanceContact: z
+      .string()
+      .max(254)
+      .regex(
+        /^[A-Za-z0-9._+-]{1,64}@[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$/,
+      )
+      .optional(),
   })
   .strict();
 export type CreateOrgArgs = z.infer<typeof CreateOrgArgs>;
@@ -125,10 +136,11 @@ const InvitationStatus = z.enum([
   'expired',
   'revoked',
   'blocked_age',
+  'withdrawn',
 ]);
 // M1 value lists, repeated here so this file imports no other contract (contracts-m1 imports this one).
 // contracts-tenancy.test.ts proves each equals its contracts-m1 list.
-const ItemFormat = z.enum(['mcq', 'written']); // public.section_format
+const ItemFormat = z.enum(['mcq', 'written', 'voice', 'typing']); // public.section_format
 const ItemStatus = z.enum(['draft', 'in_review', 'approved', 'not_approved', 'retired']); // public.item_status
 const itemTransition = z
   .object({
@@ -222,6 +234,15 @@ export const AUDIT_ACTIONS = [
   'member_invite.cancel',
   'member_invite.provisioned',
   'member_invite.failed',
+  // M5 (specs/m5-scoring.md §5.2): the operator functions private.ops_*.
+  'grading.config_add',
+  'grading.config_activate',
+  'grading.calibration_add',
+  'grading.speaking_set',
+  'grading.version_bind',
+  'grading.real_candidates',
+  'grading.requeue',
+  'grading.spread_read',
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
@@ -294,6 +315,15 @@ export const AuditDetails = {
   'item.retire': itemTransition,
   'item.ai_drafted': z.object({ item_version_id: z.uuid(), ai_draft_job_id: z.uuid() }).strict(),
   'item.key_review': z.object({ item_version_id: z.uuid() }).strict(),
+  // M5: ids, counts, booleans and one enum; never a score, a reason or a text.
+  'grading.config_add': z.object({ kind: z.enum(['mock', 'bedrock']) }).strict(),
+  'grading.config_activate': z.object({ previous_config_id: z.uuid().nullable() }).strict(),
+  'grading.calibration_add': z.object({ grader_config_id: z.uuid(), passed: z.boolean() }).strict(),
+  'grading.speaking_set': z.object({ enabled: z.boolean(), validated: z.boolean() }).strict(),
+  'grading.version_bind': z.object({ grader_config_id: z.uuid() }).strict(),
+  'grading.real_candidates': z.object({ enabled: z.boolean() }).strict(),
+  'grading.requeue': z.object({ items: z.int().min(0) }).strict(),
+  'grading.spread_read': z.object({}).strict(),
   'library.copy': z.object({ count: z.int().min(0), reused: z.int().min(0) }).strict(),
   'pool.archive': z.object({ pool_id: z.uuid() }).strict(),
   'role_template.publish': z.object({ version: z.int().min(1) }).strict(),

@@ -1,21 +1,43 @@
 /* The test screen: works at 320 px, targets of at least 24 px. */
 .test {
+  /* The room that the times take at most: two lines on the narrowest screen, and some air. */
+  --times-height: 6rem;
   display: flex;
   flex-direction: column;
 }
 
-.bar {
+/*
+ * The times stay in view however long the question is (spec §4.6, M3B-REV-5). What gets the focus, or is being typed, never ends
+ * up behind them (WCAG 2.4.11).
+ */
+.times {
+  position: sticky;
+  z-index: 1;
+  top: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: var(--space-12);
+  gap: 0 var(--space-12);
+  margin: 0 calc(-1 * var(--space-16));
+  padding: var(--space-8) var(--space-16);
+  border-bottom: 1px solid var(--color-border-default);
+  background: var(--color-bg-canvas);
+}
+
+:global(html):has(.test) {
+  scroll-padding-top: 6rem;
+}
+
+.test :is(button, input, textarea, [tabindex]) {
+  scroll-margin-top: var(--times-height);
 }
 
 .timer {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--space-8);
+  gap: 0 var(--space-8);
 }
 
 .timerLabel {
@@ -149,4 +171,19 @@
   padding: var(--space-16);
   border: 2px solid var(--color-border-strong);
   border-radius: var(--radius-md);
+}
+
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-12);
+  margin: var(--space-16) 0 0;
+}
+
+.panel {
+  margin: var(--space-8) 0 0;
+  padding: var(--space-12) var(--space-16);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-surface);
 }

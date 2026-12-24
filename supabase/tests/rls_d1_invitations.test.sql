@@ -2,6 +2,123 @@
 -- migration 1 (authoring) and, where NOTES.md says so, migration 3 (L-8 trigger and org seed). Personas are synthetic (p-<persona>@example.test); no PII.
 -- try() returns 'OK <rows>' or '<sqlstate> <message>'.
 begin;
+-- M3b: notice version 2 needs the employer's grievance contact (B-31). Every org of this file has one; rolled back with the rest.
+alter table public.org_policies alter column grievance_contact set default 'grievance@example.test';
+-- ===== The candidate's own writes (B-30, DB-12): the age answer and the consent, as trace_candidate under the claims of
+-- that invitation, as the candidate gateway writes them. Every helper puts the caller's role and settings back. =====
+grant trace_candidate to postgres with inherit false, set true;
+create function pg_temp.cand_write(p_inv uuid, p_sql text) returns void language plpgsql as $f$
+declare
+  v_role text := current_setting('role');
+  v_claims text := coalesce(current_setting('request.jwt.claims', true), '');
+  v_mine text;
+begin
+  perform set_config('role', 'none', true);
+  select jsonb_build_object('sub', i.candidate_id, 'org_id', i.org_id, 'invitation_id', i.id, 'candidate_id', i.candidate_id,
+    'typ', 'lobby')::text into v_mine from public.invitations as i where i.id = p_inv;
+  if v_mine is null then
+    raise exception 'unknown invitation %', p_inv;
+  end if;
+  perform set_config('request.jwt.claims', v_mine, true);
+  perform set_config('role', 'trace_candidate', true);
+  execute p_sql;
+  perform set_config('role', 'none', true);
+  perform set_config('request.jwt.claims', v_claims, true);
+  perform set_config('role', v_role, true);
+end
+$f$;
+-- link_over(invitation): its link or its slot has ended, so the candidate's path refuses it (DB-S-4). fixture_adult = the 18+
+-- answer of such an invitation, a test-only fallback like the two below.
+create function pg_temp.link_over(p_inv uuid) returns boolean language plpgsql as $f$
+declare v_role text := current_setting('role'); v boolean;
+begin
+  perform set_config('role', 'none', true);
+  select now() >= i.expires_at or coalesce(private.consent_grant_exp(i.org_id, i.id) <= now(), false) into v
+  from public.invitations as i where i.id = p_inv;
+  perform set_config('role', v_role, true);
+  return v;
+end
+$f$;
+create function pg_temp.fixture_adult(p_inv uuid) returns void language plpgsql as $f$
+declare v_role text := current_setting('role');
+begin
+  perform set_config('role', 'none', true);
+  alter table public.invitations disable trigger invitations_guard;
+  update public.invitations set adult_self_declared = true where id = p_inv;
+  alter table public.invitations enable always trigger invitations_guard;
+  perform set_config('role', v_role, true);
+end
+$f$;
+create function pg_temp.cand_adult(p_answer boolean, variadic p_inv uuid[]) returns void language plpgsql as $f$
+declare v_inv uuid;
+begin
+  foreach v_inv in array p_inv loop
+    if pg_temp.link_over(v_inv) then
+      if p_answer is not true then
+        raise exception 'cand_adult: the link of % is over, and the fallback only writes yes (rule 9)', v_inv;
+      end if;
+      perform pg_temp.fixture_adult(v_inv);
+    else
+      perform pg_temp.cand_write(v_inv, format('update public.invitations set adult_self_declared = %L where id = %L', p_answer, v_inv));
+    end if;
+  end loop;
+end
+$f$;
+-- Test-only fallbacks, for a state the candidate's path cannot make: fixture_session = a session id the test chose, one
+-- with an expiry it chose, or none (a consent from before M3a); fixture_consent = a consent whose link or slot is over.
+-- Each turns off the one guard for its one statement.
+create function pg_temp.fixture_session(p_inv uuid, p_sid uuid, p_exp timestamptz default now() + interval '16200 seconds')
+returns void language plpgsql as $f$
+declare v_role text := current_setting('role');
+begin
+  perform set_config('role', 'none', true);
+  alter table public.invitations disable trigger invitations_guard;
+  update public.invitations set session_id = p_sid, session_grant_exp = case when p_sid is not null then p_exp end where id = p_inv;
+  alter table public.invitations enable always trigger invitations_guard;
+  perform set_config('role', v_role, true);
+end
+$f$;
+create function pg_temp.fixture_consent(p_id uuid, p_inv uuid, p_sha text) returns void language plpgsql as $f$
+declare v_role text := current_setting('role');
+begin
+  perform set_config('role', 'none', true);
+  alter table public.consents disable trigger consents_guard;
+  insert into public.consents (id, org_id, workspace_id, test_id, invitation_id, test_version_id, ruleset_version_id,
+      notice_version_id, rendered_sha256, language, event, org_policies_version, renderer, occurred_at)
+    select p_id, i.org_id, i.workspace_id, i.test_id, i.id, i.test_version_id, v.ruleset_version_id, v.notice_version_id, p_sha,
+      'en', 'granted', p.version, 'notice-v1', now()
+    from public.invitations as i
+    join public.test_versions as v on v.org_id = i.org_id and v.id = i.test_version_id
+    join public.org_policies as p on p.org_id = i.org_id
+    where i.id = p_inv;
+  alter table public.consents enable always trigger consents_guard;
+  perform set_config('role', v_role, true);
+end
+$f$;
+-- cand_consent(consent id, invitation, hash): the consent with the pinned English notice; it mints the session id.
+create function pg_temp.cand_consent(p_id uuid, p_inv uuid, p_sha text default repeat('d', 64)) returns void
+language plpgsql as $f$
+declare v_role text := current_setting('role'); v_sql text;
+begin
+  perform set_config('role', 'none', true);
+  select format('insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id,
+      rendered_sha256, language, event) values (%L, %L, %L, %L, %L, %L, %L, ''en'', ''granted'')', p_id, i.org_id, i.id,
+      i.test_version_id, v.ruleset_version_id, v.notice_version_id, p_sha)
+    into v_sql
+  from public.invitations as i join public.test_versions as v on v.org_id = i.org_id and v.id = i.test_version_id
+  where i.id = p_inv;
+  perform set_config('role', v_role, true);
+  if pg_temp.link_over(p_inv) then
+    perform pg_temp.fixture_consent(p_id, p_inv, p_sha);
+    perform pg_temp.fixture_session(p_inv, gen_random_uuid());
+  else
+    perform pg_temp.cand_write(p_inv, v_sql);
+  end if;
+end
+$f$;
+grant execute on function pg_temp.link_over(uuid), pg_temp.fixture_adult(uuid), pg_temp.cand_write(uuid, text), pg_temp.cand_adult(boolean, uuid[]),
+  pg_temp.fixture_session(uuid, uuid, timestamptz), pg_temp.fixture_consent(uuid, uuid, text),
+  pg_temp.cand_consent(uuid, uuid, text) to public;
 -- Helpers live in pg_temp (rolled back with the transaction). try() runs one statement as the current
 -- role and returns 'OK <rows>' or '<sqlstate> <message>', so a denial is an assertion, not an abort.
 create function pg_temp.try(p_sql text) returns text language plpgsql as $f$
@@ -15,6 +132,28 @@ exception when others then
 end
 $f$;
 grant execute on function pg_temp.try(text) to public;
+-- For the rules behind the grants B-30 took away. cand_try(invitation, sql) = try() on the candidate's own path.
+-- past_grants(sql) = try() with the caller's role setting but without grants and RLS, as a SECURITY DEFINER function with a
+-- bug would write: only the guards and the CHECKs answer.
+create function pg_temp.cand_try(p_inv uuid, p_sql text) returns text language plpgsql as $f$
+declare v_r text;
+begin
+  perform pg_temp.cand_write(p_inv, format('select set_config(''pgtap.r'', pg_temp.try(%L), true)', p_sql));
+  v_r := current_setting('pgtap.r');
+  return v_r;
+end
+$f$;
+create function pg_temp.past_grants(p_sql text) returns text language plpgsql security definer as $f$
+declare n bigint;
+begin
+  execute p_sql;
+  get diagnostics n = row_count;
+  return 'OK ' || n;
+exception when others then
+  return sqlstate || ' ' || sqlerrm;
+end
+$f$;
+grant execute on function pg_temp.cand_try(uuid, text), pg_temp.past_grants(text) to public;
 -- keys() lists the top-level keys of an audit details object, sorted and comma-joined.
 create function pg_temp.keys(p_details jsonb) returns text language sql as $f$
   select coalesce(string_agg(k, ',' order by k), '') from jsonb_object_keys(p_details) as k
@@ -131,8 +270,8 @@ reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
-insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-000000000001', 'a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'cand01@example.test', '0101010101010101010101010101010101010101010101010101010101010101', true, '2026-12-31 00:00:00+00');
-insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-000000000002', 'a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'cand02@example.test', '0202020202020202020202020202020202020202020202020202020202020202', true, '2026-12-31 00:00:00+00');
+insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-000000000001', 'a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'cand01@example.test', '0101010101010101010101010101010101010101010101010101010101010101', true, '2030-01-01 00:00:00+00');
+insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-000000000002', 'a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'cand02@example.test', '0202020202020202020202020202020202020202020202020202020202020202', true, '2030-01-01 00:00:00+00');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
@@ -144,7 +283,7 @@ reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
-insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-000000000003', 'a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'cand03@example.test', '0303030303030303030303030303030303030303030303030303030303030303', true, '2026-12-31 00:00:00+00');
+insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-000000000003', 'a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'cand03@example.test', '0303030303030303030303030303030303030303030303030303030303030303', true, '2030-01-01 00:00:00+00');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
@@ -157,7 +296,7 @@ reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
-insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-000000000004', 'a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'cand04@example.test', '0404040404040404040404040404040404040404040404040404040404040404', true, '2026-12-31 00:00:00+00');
+insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-000000000004', 'a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'cand04@example.test', '0404040404040404040404040404040404040404040404040404040404040404', true, '2030-01-01 00:00:00+00');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
@@ -166,12 +305,12 @@ set local role trace_api;
 set local trace.api_org_id = 'a1000000-0000-4000-8000-000000000001';
 update public.invitations set status = 'sent' where id = '41000000-0000-4000-8000-000000000004';
 update public.invitations set status = 'otp_verified' where id = '41000000-0000-4000-8000-000000000004';
-update public.invitations set adult_self_declared = true where id = '41000000-0000-4000-8000-000000000004';
+select pg_temp.cand_adult(true, '41000000-0000-4000-8000-000000000004');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
-insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-000000000005', 'a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'cand05@example.test', '0505050505050505050505050505050505050505050505050505050505050505', true, '2026-12-31 00:00:00+00');
+insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-000000000005', 'a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'cand05@example.test', '0505050505050505050505050505050505050505050505050505050505050505', true, '2030-01-01 00:00:00+00');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
@@ -180,14 +319,14 @@ set local role trace_api;
 set local trace.api_org_id = 'a1000000-0000-4000-8000-000000000001';
 update public.invitations set status = 'sent' where id = '41000000-0000-4000-8000-000000000005';
 update public.invitations set status = 'otp_verified' where id = '41000000-0000-4000-8000-000000000005';
-update public.invitations set adult_self_declared = true where id = '41000000-0000-4000-8000-000000000005';
-insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id, rendered_sha256, language, event) values ('42000000-0000-4000-8000-000000000005', 'a1000000-0000-4000-8000-000000000001', '41000000-0000-4000-8000-000000000005', 'f1000000-0000-4000-8000-000000000001', pg_temp.rs('f1000000-0000-4000-8000-000000000001'), pg_temp.nt('f1000000-0000-4000-8000-000000000001'), repeat('a', 64), 'en', 'granted');
-update public.invitations set session_id = '43000000-0000-4000-8000-000000000005' where id = '41000000-0000-4000-8000-000000000005';
+select pg_temp.cand_adult(true, '41000000-0000-4000-8000-000000000005');
+select pg_temp.cand_consent('42000000-0000-4000-8000-000000000005', '41000000-0000-4000-8000-000000000005', repeat('a', 64));
+select pg_temp.fixture_session('41000000-0000-4000-8000-000000000005', '43000000-0000-4000-8000-000000000005');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
-insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-000000000006', 'a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'cand06@example.test', '0606060606060606060606060606060606060606060606060606060606060606', true, '2026-12-31 00:00:00+00');
+insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-000000000006', 'a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'cand06@example.test', '0606060606060606060606060606060606060606060606060606060606060606', true, '2030-01-01 00:00:00+00');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
@@ -196,15 +335,15 @@ set local role trace_api;
 set local trace.api_org_id = 'a1000000-0000-4000-8000-000000000001';
 update public.invitations set status = 'sent' where id = '41000000-0000-4000-8000-000000000006';
 update public.invitations set status = 'otp_verified' where id = '41000000-0000-4000-8000-000000000006';
-update public.invitations set adult_self_declared = true where id = '41000000-0000-4000-8000-000000000006';
-insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id, rendered_sha256, language, event) values ('42000000-0000-4000-8000-000000000006', 'a1000000-0000-4000-8000-000000000001', '41000000-0000-4000-8000-000000000006', 'f1000000-0000-4000-8000-000000000001', pg_temp.rs('f1000000-0000-4000-8000-000000000001'), pg_temp.nt('f1000000-0000-4000-8000-000000000001'), repeat('a', 64), 'en', 'granted');
-update public.invitations set session_id = '43000000-0000-4000-8000-000000000006' where id = '41000000-0000-4000-8000-000000000006';
+select pg_temp.cand_adult(true, '41000000-0000-4000-8000-000000000006');
+select pg_temp.cand_consent('42000000-0000-4000-8000-000000000006', '41000000-0000-4000-8000-000000000006', repeat('a', 64));
+select pg_temp.fixture_session('41000000-0000-4000-8000-000000000006', '43000000-0000-4000-8000-000000000006');
 update public.invitations set status = 'started', started_at = '2026-10-14 10:00:00+00' where id = '41000000-0000-4000-8000-000000000006';
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
-insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-000000000007', 'a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'cand07@example.test', '0707070707070707070707070707070707070707070707070707070707070707', true, '2026-12-31 00:00:00+00');
+insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-000000000007', 'a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'cand07@example.test', '0707070707070707070707070707070707070707070707070707070707070707', true, '2030-01-01 00:00:00+00');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
@@ -213,9 +352,9 @@ set local role trace_api;
 set local trace.api_org_id = 'a1000000-0000-4000-8000-000000000001';
 update public.invitations set status = 'sent' where id = '41000000-0000-4000-8000-000000000007';
 update public.invitations set status = 'otp_verified' where id = '41000000-0000-4000-8000-000000000007';
-update public.invitations set adult_self_declared = true where id = '41000000-0000-4000-8000-000000000007';
-insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id, rendered_sha256, language, event) values ('42000000-0000-4000-8000-000000000007', 'a1000000-0000-4000-8000-000000000001', '41000000-0000-4000-8000-000000000007', 'f1000000-0000-4000-8000-000000000001', pg_temp.rs('f1000000-0000-4000-8000-000000000001'), pg_temp.nt('f1000000-0000-4000-8000-000000000001'), repeat('a', 64), 'en', 'granted');
-update public.invitations set session_id = '43000000-0000-4000-8000-000000000007' where id = '41000000-0000-4000-8000-000000000007';
+select pg_temp.cand_adult(true, '41000000-0000-4000-8000-000000000007');
+select pg_temp.cand_consent('42000000-0000-4000-8000-000000000007', '41000000-0000-4000-8000-000000000007', repeat('a', 64));
+select pg_temp.fixture_session('41000000-0000-4000-8000-000000000007', '43000000-0000-4000-8000-000000000007');
 update public.invitations set status = 'started', started_at = '2026-10-14 10:00:00+00' where id = '41000000-0000-4000-8000-000000000007';
 reset role;
 reset request.jwt.claims;
@@ -228,8 +367,8 @@ reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
-insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-000000000008', 'a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'cand08@example.test', '0808080808080808080808080808080808080808080808080808080808080808', true, '2026-12-31 00:00:00+00');
-insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-000000000009', 'a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'cand09@example.test', '0909090909090909090909090909090909090909090909090909090909090909', true, '2026-12-31 00:00:00+00');
+insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-000000000008', 'a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'cand08@example.test', '0808080808080808080808080808080808080808080808080808080808080808', true, '2030-01-01 00:00:00+00');
+insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-000000000009', 'a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'cand09@example.test', '0909090909090909090909090909090909090909090909090909090909090909', true, '2030-01-01 00:00:00+00');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
@@ -241,7 +380,7 @@ reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
-insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-00000000000a', 'a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'cand10@example.test', '0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a', true, '2026-12-31 00:00:00+00');
+insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-00000000000a', 'a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'cand10@example.test', '0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a', true, '2030-01-01 00:00:00+00');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
@@ -253,8 +392,8 @@ reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
-insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-00000000000b', 'a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000002', 'f1000000-0000-4000-8000-000000000002', 'cand11@example.test', '0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b', true, '2026-12-31 00:00:00+00');
-insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-00000000000c', 'a1000000-0000-4000-8000-000000000003', 'e1000000-0000-4000-8000-00000000000b', 'f1000000-0000-4000-8000-00000000000b', 'cand12@example.test', '0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c', true, '2026-12-31 00:00:00+00');
+insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-00000000000b', 'a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000002', 'f1000000-0000-4000-8000-000000000002', 'cand11@example.test', '0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b', true, '2030-01-01 00:00:00+00');
+insert into public.invitations (id, org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('41000000-0000-4000-8000-00000000000c', 'a1000000-0000-4000-8000-000000000003', 'e1000000-0000-4000-8000-00000000000b', 'f1000000-0000-4000-8000-00000000000b', 'cand12@example.test', '0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c', true, '2030-01-01 00:00:00+00');
 
 -- ===== label sequence (D1-1) =====
 select is((select candidate_label from public.invitations where id = '41000000-0000-4000-8000-000000000001'), 'Candidate 1', 'label: the first invitation of a test is Candidate 1');
@@ -262,7 +401,7 @@ select is((select candidate_label from public.invitations where id = '41000000-0
 select is((select candidate_label from public.invitations where id = '41000000-0000-4000-8000-00000000000b'), 'Candidate 1', 'label: T2 has its own sequence');
 select is((select invitation_seq from public.tests where id = 'e1000000-0000-4000-8000-000000000001'), 10, 'label: tests.invitation_seq counts the invitations created on T1');
 select is((select count(distinct candidate_label)::int from public.invitations where test_id = 'e1000000-0000-4000-8000-000000000001'), 10, 'label: ten invitations on T1 carry ten distinct labels');
-select is((select enum_range(null::public.invitation_status)::text), '{created,sent,otp_verified,started,submitted,expired,revoked,blocked_age}', 'enum: invitation_status has exactly the eight spec labels (no rejected value, rule 2)');
+select is((select enum_range(null::public.invitation_status)::text), '{created,sent,otp_verified,started,submitted,expired,revoked,blocked_age,withdrawn}', 'enum: invitation_status has exactly the eight D1 labels and M3b''s withdrawn (no rejected value, rule 2)');
 -- ===== S: who reads which invitations (A: k1..k10 on T1, k11 on T2; B: k12) =====
 reset role;
 reset request.jwt.claims;
@@ -443,84 +582,84 @@ reset trace.job_org_id;
 reset trace.api_org_id;
 set local role authenticated;
 set local request.jwt.claims = '{"sub": "00000000-0000-4000-8000-000000000005", "aal": "aal1", "amr": [{"method": "otp", "timestamp": 1760000000}], "role": "authenticated"}';
-select is(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'rec01@example.test', '1515151515151515151515151515151515151515151515151515151515151515', true, '2026-12-31 00:00:00+00')$$), 'OK 1', 'I: recruiter (aal1, email OTP) invites on T1');
+select is(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'rec01@example.test', '1515151515151515151515151515151515151515151515151515151515151515', true, '2030-01-01 00:00:00+00')$$), 'OK 1', 'I: recruiter (aal1, email OTP) invites on T1');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
 set local role authenticated;
 set local request.jwt.claims = '{"sub": "00000000-0000-4000-8000-000000000001", "aal": "aal2", "amr": [{"method": "password", "timestamp": 1760000000}, {"method": "totp", "timestamp": 1760000100}], "role": "authenticated"}';
-select is(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'own01@example.test', '1616161616161616161616161616161616161616161616161616161616161616', true, '2026-12-31 00:00:00+00')$$), 'OK 1', 'I: org_owner invites on T1');
+select is(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'own01@example.test', '1616161616161616161616161616161616161616161616161616161616161616', true, '2030-01-01 00:00:00+00')$$), 'OK 1', 'I: org_owner invites on T1');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
 set local role authenticated;
 set local request.jwt.claims = '{"sub": "00000000-0000-4000-8000-000000000003", "aal": "aal2", "amr": [{"method": "password", "timestamp": 1760000000}, {"method": "totp", "timestamp": 1760000100}], "role": "authenticated"}';
-select is(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'adm01@example.test', '1717171717171717171717171717171717171717171717171717171717171717', true, '2026-12-31 00:00:00+00')$$), 'OK 1', 'I: admin invites on T1');
+select is(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'adm01@example.test', '1717171717171717171717171717171717171717171717171717171717171717', true, '2030-01-01 00:00:00+00')$$), 'OK 1', 'I: admin invites on T1');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
 set local role authenticated;
 set local request.jwt.claims = '{"sub": "00000000-0000-4000-8000-000000000009", "aal": "aal1", "amr": [{"method": "otp", "timestamp": 1760000000}], "role": "authenticated"}';
-select is(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000002', 'f1000000-0000-4000-8000-000000000002', 'wsr01@example.test', '1818181818181818181818181818181818181818181818181818181818181818', true, '2026-12-31 00:00:00+00')$$), 'OK 1', 'I: workspace-A2 recruiter invites on T2');
-select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'wsr02@example.test', '1919191919191919191919191919191919191919191919191919191919191919', true, '2026-12-31 00:00:00+00')$$), '^42501 TRACE_GUARD: not allowed to invite to this test', 'I: workspace-A2 recruiter cannot invite on a workspace A1 test');
+select is(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000002', 'f1000000-0000-4000-8000-000000000002', 'wsr01@example.test', '1818181818181818181818181818181818181818181818181818181818181818', true, '2030-01-01 00:00:00+00')$$), 'OK 1', 'I: workspace-A2 recruiter invites on T2');
+select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'wsr02@example.test', '1919191919191919191919191919191919191919191919191919191919191919', true, '2030-01-01 00:00:00+00')$$), '^42501 TRACE_GUARD: not allowed to invite to this test', 'I: workspace-A2 recruiter cannot invite on a workspace A1 test');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
 set local role authenticated;
 set local request.jwt.claims = '{"sub": "00000000-0000-4000-8000-000000000007", "aal": "aal2", "amr": [{"method": "otp", "timestamp": 1760000000}, {"method": "totp", "timestamp": 1760000100}], "role": "authenticated"}';
-select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'rev01@example.test', '1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a', true, '2026-12-31 00:00:00+00')$$), '^42501 TRACE_GUARD: not allowed to invite to this test', 'I: reviewer cannot invite');
+select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'rev01@example.test', '1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a', true, '2030-01-01 00:00:00+00')$$), '^42501 TRACE_GUARD: not allowed to invite to this test', 'I: reviewer cannot invite');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
 set local role authenticated;
 set local request.jwt.claims = '{"sub": "00000000-0000-4000-8000-000000000008", "aal": "aal1", "amr": [{"method": "otp", "timestamp": 1760000000}], "role": "authenticated"}';
-select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'hm01@example.test', '1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b', true, '2026-12-31 00:00:00+00')$$), '^42501 TRACE_GUARD: not allowed to invite to this test', 'I: hiring_manager cannot invite');
+select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'hm01@example.test', '1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b', true, '2030-01-01 00:00:00+00')$$), '^42501 TRACE_GUARD: not allowed to invite to this test', 'I: hiring_manager cannot invite');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
 set local role authenticated;
 set local request.jwt.claims = '{"sub": "00000000-0000-4000-8000-000000000006", "aal": "aal1", "amr": [{"method": "password", "timestamp": 1760000000}], "role": "authenticated"}';
-select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'pw01@example.test', '1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c', true, '2026-12-31 00:00:00+00')$$), '^42501 TRACE_GUARD: not allowed to invite to this test', 'I: password-only recruiter at aal1 cannot invite');
+select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'pw01@example.test', '1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c', true, '2030-01-01 00:00:00+00')$$), '^42501 TRACE_GUARD: not allowed to invite to this test', 'I: password-only recruiter at aal1 cannot invite');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
 set local role authenticated;
 set local request.jwt.claims = '{"sub": "00000000-0000-4000-8000-00000000000e", "aal": "aal2", "amr": [{"method": "password", "timestamp": 1760000000}, {"method": "totp", "timestamp": 1760000100}], "role": "authenticated"}';
-select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'bad01@example.test', '1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d', true, '2026-12-31 00:00:00+00')$$), '^42501 TRACE_GUARD: not allowed to invite to this test', 'I: org B admin cannot invite into org A (cross-org)');
+select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'bad01@example.test', '1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d', true, '2030-01-01 00:00:00+00')$$), '^42501 TRACE_GUARD: not allowed to invite to this test', 'I: org B admin cannot invite into org A (cross-org)');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
 set local role authenticated;
 set local request.jwt.claims = '{"sub": "00000000-0000-4000-8000-000000000001", "aal": "aal2", "amr": [{"method": "password", "timestamp": 1760000000}, {"method": "totp", "timestamp": 1760000100}], "role": "authenticated"}';
-select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000003', 'e1000000-0000-4000-8000-00000000000b', 'f1000000-0000-4000-8000-00000000000b', 'own02@example.test', '1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e', true, '2026-12-31 00:00:00+00')$$), '^42501 TRACE_GUARD: not allowed to invite to this test', 'I: org A owner cannot invite into org B (cross-org)');
+select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000003', 'e1000000-0000-4000-8000-00000000000b', 'f1000000-0000-4000-8000-00000000000b', 'own02@example.test', '1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e', true, '2030-01-01 00:00:00+00')$$), '^42501 TRACE_GUARD: not allowed to invite to this test', 'I: org A owner cannot invite into org B (cross-org)');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
 set local role anon;
-select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'anon01@example.test', '1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f', true, '2026-12-31 00:00:00+00')$$), '^42501 permission denied', 'I: anon cannot insert');
+select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'anon01@example.test', '1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f', true, '2030-01-01 00:00:00+00')$$), '^42501 permission denied', 'I: anon cannot insert');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
 set local role trace_api;
 set local trace.api_org_id = 'a1000000-0000-4000-8000-000000000001';
-select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'api01@example.test', '2020202020202020202020202020202020202020202020202020202020202020', true, '2026-12-31 00:00:00+00')$$), '^42501 permission denied', 'I: trace_api cannot insert (the recruiter creates, the api only advances)');
+select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'api01@example.test', '2020202020202020202020202020202020202020202020202020202020202020', true, '2030-01-01 00:00:00+00')$$), '^42501 permission denied', 'I: trace_api cannot insert (the recruiter creates, the api only advances)');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
 set local role trace_worker;
 set local trace.job_org_id = 'a1000000-0000-4000-8000-000000000001';
-select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'wrk01@example.test', '2121212121212121212121212121212121212121212121212121212121212121', true, '2026-12-31 00:00:00+00')$$), '^42501 permission denied', 'I: trace_worker cannot insert');
+select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'wrk01@example.test', '2121212121212121212121212121212121212121212121212121212121212121', true, '2030-01-01 00:00:00+00')$$), '^42501 permission denied', 'I: trace_worker cannot insert');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
@@ -535,30 +674,30 @@ reset trace.job_org_id;
 reset trace.api_org_id;
 set local role authenticated;
 set local request.jwt.claims = '{"sub": "00000000-0000-4000-8000-000000000005", "aal": "aal1", "amr": [{"method": "otp", "timestamp": 1760000000}], "role": "authenticated"}';
-select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at, candidate_label) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'lbl01@example.test', '2222222222222222222222222222222222222222222222222222222222222222', true, '2026-12-31 00:00:00+00', 'Candidate 777')$$), '^(OK 1|42501)', 'label: a client-supplied candidate_label is refused or overwritten');
+select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at, candidate_label) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'lbl01@example.test', '2222222222222222222222222222222222222222222222222222222222222222', true, '2030-01-01 00:00:00+00', 'Candidate 777')$$), '^(OK 1|42501)', 'label: a client-supplied candidate_label is refused or overwritten');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
 select is((select count(*)::int from public.invitations where candidate_label = 'Candidate 777'), 0, 'label: the client-chosen label never lands');
 -- ===== pinned published version (Q20) =====
-select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000004', 'pin01@example.test', '2828282828282828282828282828282828282828282828282828282828282828', true, '2026-12-31 00:00:00+00')$$), '^(42501 TRACE_GUARD|P0001 TRACE_FROZEN|23503)', 'pin: a draft test version cannot be pinned');
-select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000003', 'f1000000-0000-4000-8000-000000000003', 'pin02@example.test', '2929292929292929292929292929292929292929292929292929292929292929', true, '2026-12-31 00:00:00+00')$$), '^(42501 TRACE_GUARD|P0001 TRACE_FROZEN|23503)', 'pin: a retired test version cannot be pinned');
-select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000002', 'pin03@example.test', '2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a', true, '2026-12-31 00:00:00+00')$$), '^(42501 TRACE_GUARD|P0001 TRACE_FROZEN|23503)', 'pin: a published version of another test cannot be pinned');
-select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000002', 'f1000000-0000-4000-8000-000000000001', 'pin04@example.test', '2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b', true, '2026-12-31 00:00:00+00')$$), '^(42501 TRACE_GUARD|P0001 TRACE_FROZEN|23503)', 'pin: T1 version on a T2 invitation refused');
-select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-00000000000b', 'pin05@example.test', '2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c', true, '2026-12-31 00:00:00+00')$$), '^(42501 TRACE_GUARD|P0001 TRACE_FROZEN|23503)', 'pin: another org version refused (composite FK)');
+select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000004', 'pin01@example.test', '2828282828282828282828282828282828282828282828282828282828282828', true, '2030-01-01 00:00:00+00')$$), '^(42501 TRACE_GUARD|P0001 TRACE_FROZEN|23503)', 'pin: a draft test version cannot be pinned');
+select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000003', 'f1000000-0000-4000-8000-000000000003', 'pin02@example.test', '2929292929292929292929292929292929292929292929292929292929292929', true, '2030-01-01 00:00:00+00')$$), '^(42501 TRACE_GUARD|P0001 TRACE_FROZEN|23503)', 'pin: a retired test version cannot be pinned');
+select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000002', 'pin03@example.test', '2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a', true, '2030-01-01 00:00:00+00')$$), '^(42501 TRACE_GUARD|P0001 TRACE_FROZEN|23503)', 'pin: a published version of another test cannot be pinned');
+select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000002', 'f1000000-0000-4000-8000-000000000001', 'pin04@example.test', '2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b', true, '2030-01-01 00:00:00+00')$$), '^(42501 TRACE_GUARD|P0001 TRACE_FROZEN|23503)', 'pin: T1 version on a T2 invitation refused');
+select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-00000000000b', 'pin05@example.test', '2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c', true, '2030-01-01 00:00:00+00')$$), '^(42501 TRACE_GUARD|P0001 TRACE_FROZEN|23503)', 'pin: another org version refused (composite FK)');
 -- ===== CHECKs (D1-1): synthetic-only contacts, SHA-256 hash =====
-select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'real.person@acme-corp.com', '2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d', true, '2026-12-31 00:00:00+00')$$), '^23514', 'CHECK: a real-looking mail domain is refused');
-select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'a@example.com', '2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e', true, '2026-12-31 00:00:00+00')$$), '^23514', 'CHECK: example.com is not the reserved example.test');
-select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'UPPER@example.test', '2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f', true, '2026-12-31 00:00:00+00')$$), '^23514', 'CHECK: upper-case local part refused');
-select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'a@sub.example.test', '3030303030303030303030303030303030303030303030303030303030303030', true, '2026-12-31 00:00:00+00')$$), '^23514', 'CHECK: a subdomain of example.test refused');
-select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx@example.test', '3131313131313131313131313131313131313131313131313131313131313131', true, '2026-12-31 00:00:00+00')$$), '^23514', 'CHECK: local part longer than 64 characters refused');
-select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', '@example.test', '3232323232323232323232323232323232323232323232323232323232323232', true, '2026-12-31 00:00:00+00')$$), '^23514', 'CHECK: empty local part refused');
-select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'h01@example.test', 'not-a-hash', true, '2026-12-31 00:00:00+00')$$), '^23514', 'CHECK: link_token_hash must be 64 hex characters');
-select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'h02@example.test', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', true, '2026-12-31 00:00:00+00')$$), '^23514', 'CHECK: upper-case hex refused');
-select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'h03@example.test', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', true, '2026-12-31 00:00:00+00')$$), '^23514', 'CHECK: 63 hex characters refused');
-select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'h04@example.test', '0101010101010101010101010101010101010101010101010101010101010101', true, '2026-12-31 00:00:00+00')$$), '^23505', 'unique: link_token_hash is globally unique');
-select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'cand01@example.test', '3333333333333333333333333333333333333333333333333333333333333333', true, '2026-12-31 00:00:00+00')$$), '^23505', 'unique: one open invitation per (test, contact email)');
+select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'real.person@acme-corp.com', '2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d', true, '2030-01-01 00:00:00+00')$$), '^23514', 'CHECK: a real-looking mail domain is refused');
+select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'a@example.com', '2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e', true, '2030-01-01 00:00:00+00')$$), '^23514', 'CHECK: example.com is not the reserved example.test');
+select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'UPPER@example.test', '2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f', true, '2030-01-01 00:00:00+00')$$), '^23514', 'CHECK: upper-case local part refused');
+select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'a@sub.example.test', '3030303030303030303030303030303030303030303030303030303030303030', true, '2030-01-01 00:00:00+00')$$), '^23514', 'CHECK: a subdomain of example.test refused');
+select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx@example.test', '3131313131313131313131313131313131313131313131313131313131313131', true, '2030-01-01 00:00:00+00')$$), '^23514', 'CHECK: local part longer than 64 characters refused');
+select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', '@example.test', '3232323232323232323232323232323232323232323232323232323232323232', true, '2030-01-01 00:00:00+00')$$), '^23514', 'CHECK: empty local part refused');
+select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'h01@example.test', 'not-a-hash', true, '2030-01-01 00:00:00+00')$$), '^23514', 'CHECK: link_token_hash must be 64 hex characters');
+select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'h02@example.test', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', true, '2030-01-01 00:00:00+00')$$), '^23514', 'CHECK: upper-case hex refused');
+select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'h03@example.test', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', true, '2030-01-01 00:00:00+00')$$), '^23514', 'CHECK: 63 hex characters refused');
+select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'h04@example.test', '0101010101010101010101010101010101010101010101010101010101010101', true, '2030-01-01 00:00:00+00')$$), '^23505', 'unique: link_token_hash is globally unique');
+select matches(pg_temp.try($$insert into public.invitations (org_id, test_id, test_version_id, contact_email, link_token_hash, adult_confirmed_by_inviter, expires_at) values ('a1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'cand01@example.test', '3333333333333333333333333333333333333333333333333333333333333333', true, '2030-01-01 00:00:00+00')$$), '^23505', 'unique: one open invitation per (test, contact email)');
 -- ===== immutable columns (every caller, operator included) =====
 select matches(pg_temp.try($$update public.invitations set link_token_hash = '6363636363636363636363636363636363636363636363636363636363636363' where id = '41000000-0000-4000-8000-000000000001'$$), '^(42501 TRACE_GUARD|P0001 TRACE_FROZEN)', 'immutable: link_token_hash cannot change (operator)');
 select matches(pg_temp.try($$update public.invitations set contact_email = 'other@example.test' where id = '41000000-0000-4000-8000-000000000001'$$), '^(42501 TRACE_GUARD|P0001 TRACE_FROZEN)', 'immutable: contact_email cannot change (operator)');
@@ -678,8 +817,8 @@ select matches(pg_temp.try($$update public.invitations set status = 'sent' where
 select matches(pg_temp.try($$update public.invitations set status = 'revoked' where id = '41000000-0000-4000-8000-000000000003'$$), '^(42501 TRACE_GUARD|P0001 TRACE_FROZEN)', 'U: trace_api cannot revoke');
 select matches(pg_temp.try($$update public.invitations set status = 'submitted' where id = '41000000-0000-4000-8000-000000000003'$$), '^(42501 TRACE_GUARD|P0001 TRACE_FROZEN)', 'U: trace_api cannot set submitted (trace_worker only)');
 select matches(pg_temp.try($$update public.invitations set status = 'started', started_at = '2026-10-14 10:00:00+00' where id = '41000000-0000-4000-8000-000000000003'$$), '^(42501 TRACE_GUARD|P0001 TRACE_FROZEN)', 'L-17: started needs a session_id and a consent (k3 has neither)');
-select matches(pg_temp.try($$update public.invitations set session_id = '43000000-0000-4000-8000-000000000003' where id = '41000000-0000-4000-8000-000000000003'$$), '^(42501 TRACE_GUARD|P0001 TRACE_FROZEN)', 'session_id needs an existing consent (k3 has none)');
-select matches(pg_temp.try($$update public.invitations set session_id = '43000000-0000-4000-8000-000000000004' where id = '41000000-0000-4000-8000-000000000004'$$), '^(42501 TRACE_GUARD|P0001 TRACE_FROZEN)', 'session_id needs an existing consent (k4 declared adult but has none)');
+select matches(pg_temp.past_grants($$update public.invitations set session_id = '43000000-0000-4000-8000-000000000003' where id = '41000000-0000-4000-8000-000000000003'$$), '^(42501 TRACE_GUARD|P0001 TRACE_FROZEN)', 'session_id needs an existing consent (k3 has none)');
+select matches(pg_temp.past_grants($$update public.invitations set session_id = '43000000-0000-4000-8000-000000000004' where id = '41000000-0000-4000-8000-000000000004'$$), '^(42501 TRACE_GUARD|P0001 TRACE_FROZEN)', 'session_id needs an existing consent (k4 declared adult but has none)');
 select is(pg_temp.try($$update public.invitations set status = 'expired' where id = '41000000-0000-4000-8000-00000000000a'$$), 'OK 1', 'L-32: trace_api expires a sent invitation that has no session');
 select matches(pg_temp.try($$update public.invitations set status = 'expired' where id = '41000000-0000-4000-8000-000000000005'$$), '^(42501 TRACE_GUARD|P0001 TRACE_FROZEN)', 'L-32: expired is refused once session_id is set');
 select matches(pg_temp.try($$update public.invitations set status = 'sent' where id = '41000000-0000-4000-8000-00000000000a'$$), '^(42501 TRACE_GUARD|P0001 TRACE_FROZEN)', 'U: expired is terminal');
@@ -699,7 +838,7 @@ reset trace.job_org_id;
 reset trace.api_org_id;
 set local role trace_api;
 set local trace.api_org_id = 'a1000000-0000-4000-8000-000000000001';
-select matches(pg_temp.try($$update public.invitations set session_id = '43000000-0000-4000-8000-00000000005b' where id = '41000000-0000-4000-8000-000000000005'$$), '^(42501 TRACE_GUARD|P0001 TRACE_FROZEN)', 'session_id is set-once');
+select matches(pg_temp.past_grants($$update public.invitations set session_id = '43000000-0000-4000-8000-00000000005b' where id = '41000000-0000-4000-8000-000000000005'$$), '^(42501 TRACE_GUARD|P0001 TRACE_FROZEN)', 'session_id is set-once');
 select matches(pg_temp.try($$update public.invitations set contact_email = 'x@example.test' where id = '41000000-0000-4000-8000-000000000005'$$), '^42501 permission denied', 'U(c): trace_api cannot update contact_email');
 select matches(pg_temp.try($$update public.invitations set link_token_hash = '6262626262626262626262626262626262626262626262626262626262626262' where id = '41000000-0000-4000-8000-000000000005'$$), '^42501 permission denied', 'U(c): trace_api cannot update link_token_hash');
 select matches(pg_temp.try($$update public.invitations set candidate_id = gen_random_uuid() where id = '41000000-0000-4000-8000-000000000005'$$), '^42501 permission denied', 'U(c): trace_api cannot update candidate_id');

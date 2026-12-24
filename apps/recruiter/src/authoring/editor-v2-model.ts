@@ -14,6 +14,7 @@
 import {
   SaveTestDraftRequest,
   type IntegritySettingsView,
+  type ItemFormat,
   type TestDraftView,
 } from '@trace/shared/contracts/m1';
 
@@ -24,7 +25,7 @@ type SectionRequest = SaveTestDraftRequest['sections'][number];
 /** One inline item as the save request carries it (D1's shape: no id, no position). */
 export type DraftItem = SectionRequest['items'][number];
 export type SectionMode = 'inline' | 'pool';
-export type SectionFormat = 'mcq' | 'written';
+export type SectionFormat = ItemFormat;
 export type Navigation = 'free' | 'forward_only';
 export type PasteRule = 'blocked' | 'allowed_logged';
 
@@ -74,9 +75,9 @@ export interface EditorV2Form {
 /** The stored integrity values the editor needs (from `GET …/tests/:testId/integrity` or a saved `PUT`). */
 export type StoredIntegrity = Pick<IntegritySettingsView['values'], 'paste_written'>;
 
-/** A section's navigation when it has none of its own (M1-11): written is one-way, multiple choice allows going back. */
+/** A section's navigation when it has none of its own (M1-11): written and voice are one-way, multiple choice allows going back. */
 const defaultNavigation = (format: SectionFormat): Navigation =>
-  format === 'written' ? 'forward_only' : 'free';
+  format === 'mcq' ? 'free' : 'forward_only';
 
 // ---- reading a stored draft -------------------------------------------------------------------------------------
 
@@ -237,7 +238,9 @@ export type SectionIssueCode =
   | 'time_limit'
   // Test-wide publish rules of a v2 draft (section null): R2-13 and M1-11.
   | 'weights_sum'
-  | 'timers_mixed';
+  | 'timers_mixed'
+  // M3b W0-13: more questions than a candidate can be served, in a test with voice questions.
+  | 'served_total';
 
 const SKILL = /^[a-z][a-z0-9_]{1,40}$/;
 const inRange = (n: number, min: number, max: number): boolean =>
@@ -256,6 +259,24 @@ export const weightSum = (form: EditorV2Form): number =>
     return sum + (Number.isNaN(n) ? 0 : n);
   }, 0);
 
+/** Questions a candidate can be served in all (R5-9; the publish guard's number). */
+export const MAX_SERVED = 100;
+
+/**
+ * The questions the test counts towards MAX_SERVED, as the publish guard counts them: a voice question counts twice,
+ * since each may be answered once more (M3b W0-13).
+ */
+export const servedCount = (form: EditorV2Form): number =>
+  form.sections.reduce((sum, s) => {
+    if (s.mode === 'inline') return sum + s.items.length;
+    const n = toInt(s.drawCount);
+    return sum + (Number.isNaN(n) ? 0 : n) * (s.format === 'voice' ? 2 : 1);
+  }, 0);
+
+/** True when a test with voice questions counts more than a candidate can be served: it cannot be published. */
+export const tooManyServed = (form: EditorV2Form): boolean =>
+  form.sections.some((s) => s.format === 'voice') && servedCount(form) > MAX_SERVED;
+
 /** An issue of one section (its index), or of the whole test (`section` null). */
 export interface SectionIssue {
   section: number | null;
@@ -265,7 +286,7 @@ export interface SectionIssue {
 /**
  * Why the draft cannot be saved or published yet, in screen order: each section's own issues, then the publish rules
  * of a v2 draft that the guard enforces (section weights add up to 100, R2-13; a time limit on every section or on
- * none, M1-11). A D1 (package v1) draft keeps D1's rules. A half-written section (no items yet) is not an issue.
+ * none, M1-11; at most 50 voice questions, W0-13). A D1 (package v1) draft keeps D1's rules. A half-written section (no items yet) is not an issue.
  */
 export function sectionIssues(form: EditorV2Form): SectionIssue[] {
   const out: SectionIssue[] = [];
@@ -292,17 +313,23 @@ export function sectionIssues(form: EditorV2Form): SectionIssue[] {
     if (timed !== 0 && timed !== form.sections.length) {
       out.push({ section: null, code: 'timers_mixed' });
     }
+    if (tooManyServed(form)) out.push({ section: null, code: 'served_total' });
   }
   return out;
 }
 
-/** How many more approved items a pool needs: to publish (the draw count) and for drives (ten times it, §6.5). */
+/**
+ * How many more approved items a pool needs: to publish (the draw count, and one more for a voice section, so that a
+ * retake has another question, M3b B-15) and for drives (ten times the draw, §6.5).
+ */
 export function poolGap(
   approvedCount: number,
   drawCount: number,
+  format: SectionFormat = 'mcq',
 ): { forPublish: number; forDrives: number } {
+  const toPublish = drawCount + (format === 'voice' ? 1 : 0);
   return {
-    forPublish: Math.max(0, drawCount - approvedCount),
+    forPublish: Math.max(0, toPublish - approvedCount),
     forDrives: Math.max(0, 10 * drawCount - approvedCount),
   };
 }
@@ -311,13 +338,20 @@ export function poolGap(
 
 let made = 0;
 
+const DEFAULT_NAME: Readonly<Record<SectionFormat, string>> = {
+  mcq: 'Multiple choice',
+  written: 'Written answers',
+  voice: 'Voice answers',
+  typing: 'Typing',
+};
+
 export function newSection(mode: SectionMode, format: SectionFormat): SectionForm {
   made += 1;
   return {
     key: `new-${made}`,
     mode,
     format,
-    name: format === 'mcq' ? 'Multiple choice' : 'Written answers',
+    name: DEFAULT_NAME[format],
     weight: '10',
     items: [],
     poolId: '',
@@ -359,7 +393,8 @@ const upgraded = (s: SectionForm): SectionForm =>
   s.navigation === null ? { ...s, navigation: defaultNavigation(s.format) } : s;
 
 export function setMode(section: SectionForm, mode: SectionMode): SectionForm {
-  if (section.mode === mode) return section;
+  // A voice section always draws from a pool (M3b B-15).
+  if (section.mode === mode || (section.format === 'voice' && mode === 'inline')) return section;
   if (mode === 'pool') {
     // The items would be lost: the section has to be emptied first.
     if (section.items.length > 0) return section;
@@ -373,21 +408,20 @@ export function setFormat(section: SectionForm, format: SectionFormat): SectionF
   return {
     ...section,
     format,
+    ...(format === 'voice' && section.mode !== 'pool'
+      ? { mode: 'pool' as const, drawCount: '' }
+      : {}),
     poolId: '',
     strata: [],
     navigation:
-      section.navigation === null
-        ? null
-        : format === 'written'
-          ? 'forward_only'
-          : section.navigation,
-    shuffleOptions: format === 'written' ? false : section.shuffleOptions,
+      section.navigation === null ? null : format !== 'mcq' ? 'forward_only' : section.navigation,
+    shuffleOptions: format !== 'mcq' ? false : section.shuffleOptions,
   };
 }
 
-/** A written section is forward-only: it never takes free navigation. */
+/** A written or voice section is forward-only: it never takes free navigation. */
 export function setNavigation(section: SectionForm, navigation: Navigation): SectionForm {
-  const target = section.format === 'written' ? 'forward_only' : navigation;
+  const target = section.format !== 'mcq' ? 'forward_only' : navigation;
   return target === section.navigation ? section : { ...section, navigation: target };
 }
 
@@ -396,7 +430,7 @@ export function setShuffle(
   which: 'items' | 'options',
   on: boolean,
 ): SectionForm {
-  if (which === 'options' && section.format === 'written') return section;
+  if (which === 'options' && section.format !== 'mcq') return section;
   const current = which === 'items' ? section.shuffleItems : section.shuffleOptions;
   if (current === on) return section;
   const next =

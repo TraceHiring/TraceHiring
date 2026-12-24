@@ -14,7 +14,7 @@
 // (its deadline, all the time it could be given back, the grace and 15 minutes), so its object never got through. Only
 // that object still holds it and a person has to act: the sweep reports one constant error (docs/infra/session-recovery.md).
 // Logs carry constant event names and ids only: never the file content.
-import { MirrorQueueMessage, SessionMirrorMessage } from '@trace/shared/contracts/candidate';
+import { MirrorQueueMessage } from '@trace/shared/contracts/candidate';
 import type { Logger } from '@trace/shared/log';
 import { z } from 'zod';
 
@@ -103,8 +103,11 @@ const readStored = async (
 ): Promise<{ ok: true; message: MirrorQueueMessage } | { ok: false } | null> => {
   const final = await deps.readMirror(mirrorKey(row));
   if (final !== null) {
-    const parsed = SessionMirrorMessage.safeParse(parseJson(final));
-    return parsed.success ? { ok: true, message: parsed.data } : { ok: false };
+    // A final message, or the last one of a withdrawn session (M3b W0-10); a progress message never belongs here.
+    const parsed = MirrorQueueMessage.safeParse(parseJson(final));
+    return parsed.success && parsed.data.jobKind !== 'session_progress'
+      ? { ok: true, message: parsed.data }
+      : { ok: false };
   }
   const suspended = await deps.readMirror(suspendKey(row));
   if (suspended === null) return null;

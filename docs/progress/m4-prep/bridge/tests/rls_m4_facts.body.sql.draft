@@ -1,0 +1,65 @@
+-- fixture: rls_m3b_items_voice 1-935
+-- Fixtures: s1 submitted, s2 submitted, r1 running, u1 suspended, w1 submitted and withdrawn (org A); b1 submitted (org B).
+select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
+select pg_temp.pooltv('tb', pg_temp.id('B'), pg_temp.id('BW'));
+select pg_temp.started(k, tv) from (values ('s1', 'ta'), ('s2', 'ta'), ('r1', 'ta'), ('u1', 'ta'), ('w1', 'ta'), ('b1', 'tb')) as x(k, tv);
+select is(string_agg(pg_temp.sins(k, jsonb_build_object('state', 'submitted', 'submit_kind', 'candidate', 'submitted_at', '2026-10-14 10:20:00+00')), ' '), 'OK 1 OK 1 OK 1 OK 1', 'fixture: four submitted sessions') from unnest(array['s1', 's2', 'w1', 'b1']) as k;
+select is(pg_temp.sins('r1') || ' ' || pg_temp.sins('u1', '{"state": "suspended_awaiting_reschedule", "suspended_at": "2026-10-14 10:10:00+00"}'), 'OK 1 OK 1', 'fixture: a running and a suspended one');
+select is(pg_temp.wreq('w1', 'after_end'), 'OK 1', 'fixture: w1 withdraws');
+-- fact(role, org key, session key, kind, value, source, position, more columns): one insert as that role, ending as the operator.
+create function pg_temp.fact(p_role text, p_org text, p_key text, p_kind text, p_value int, p_source text, p_pos int default 1,
+  p_tail text default '') returns text language plpgsql as $f$
+declare v text;
+begin
+  perform pg_temp.w(p_role, pg_temp.id(p_org));
+  v := pg_temp.try(format('insert into public.session_facts (org_id, session_id, session_position, kind, value, source_version) values (%L, %L, %L, %L, %L, %L) %s',
+    case p_key when 'b1' then pg_temp.id('B') else pg_temp.id('A') end, pg_temp.id(p_key || '_sid'), p_pos, p_kind, p_value, p_source, p_tail));
+  perform pg_temp.op();
+  return v;
+end
+$f$;
+select is(pg_temp.fact('trace_quality_worker', 'A', 's1', 'grader_instruction', 1, 'injection-v1', 3), 'OK 1', 'the scoring worker inserts a fact for a submitted session of its job org');
+select is((select workspace_id from public.session_facts where session_id = pg_temp.id('s1_sid')), pg_temp.id('A1'), 'and the workspace is the session''s');
+select matches(pg_temp.fact('trace_quality_worker', 'A', 'b1', 'second_speaker', 0, 'stt-v1'), '^42501', 'not for a session of another org');
+select matches(pg_temp.fact('trace_quality_worker', 'A', k, 'second_speaker', 0, 'stt-v1'), '^42501 TRACE_GUARD: only a submitted session has facts', 'not for a session that is ' || s) from (values ('r1', 'running'), ('u1', 'suspended')) as x(k, s);
+select matches(pg_temp.fact('trace_quality_worker', 'A', 'w1', 'second_speaker', 0, 'stt-v1'), '^42501 TRACE_GUARD: a withdrawn candidate has no new facts', 'nor after a withdrawal');
+select matches(pg_temp.fact('trace_quality_worker', 'A', 's2', k, v, s), '^23514.*session_facts_value', format('%s: %s is outside its range', k, v)) from (values ('grader_instruction', 0, 'injection-v1'), ('grader_instruction', 51, 'injection-v1'), ('second_speaker', -1, 'stt-v1'), ('second_speaker', 3600001, 'stt-v1'), ('probe_consistency', -1, 'consistency-v1'), ('probe_consistency', 3, 'consistency-v1')) as x(k, v, s);
+select matches(pg_temp.fact('trace_quality_worker', 'A', 's2', 'second_speaker', 1, 'injection-v1'), '^23514.*session_facts_source', 'a source of another kind is refused');
+select matches(pg_temp.fact('trace_quality_worker', 'A', 's2', 'second_speaker', 1, 'stt-v9'), '^23514.*session_facts_source', 'an unknown source is refused');
+select matches(pg_temp.fact('trace_quality_worker', 'A', 's2', k, 1, s, null), '^23514.*session_facts_per_item', k || ' names its item') from (values ('grader_instruction', 'injection-v1'), ('second_speaker', 'stt-v1'), ('probe_consistency', 'consistency-v1')) as x(k, s);
+select matches(pg_temp.fact('trace_quality_worker', 'A', 's2', 'quality', 1, 'stt-v1'), '^23514', 'an unknown kind is refused');
+-- The writer has no right to read. What `on conflict do nothing` needs is measured here, with and without a target.
+select is(pg_temp.fact('trace_quality_worker', 'A', 's1', 'grader_instruction', 1, 'injection-v1', 3, 'on conflict do nothing'), 'OK 0', 'the same fact twice is one row, with no right to read');
+select is(pg_temp.fact('trace_quality_worker', 'A', 's1', 'second_speaker', 5, 'stt-v1', 2, 'on conflict do nothing'), 'OK 1', 'and a new one is written by the same statement');
+select is(pg_temp.fact('trace_quality_worker', 'A', 's1', 'second_speaker', 9, 'stt-v1', 2, 'on conflict do nothing'), 'OK 0', 'another value for the same item, kind and source is not taken');
+select matches(pg_temp.fact('trace_quality_worker', 'A', 's2', 'second_speaker', 5, 'stt-v1', 2, 'on conflict (org_id, session_id, kind, session_position, source_version) do nothing'), '^42501 permission denied', 'a named target would need the right to read');
+select matches(pg_temp.fact('trace_quality_worker', 'A', 's2', 'second_speaker', 5, 'stt-v1', 2, 'returning id'), '^42501 permission denied', 'so would returning');
+select is((select string_agg(value || ':' || source_version, ' ') from public.session_facts where session_id = pg_temp.id('s1_sid') and kind = 'second_speaker'), '5:stt-v1', 'the first value stays');
+select pg_temp.w('trace_quality_worker', pg_temp.id('A'));
+select matches(pg_temp.try(format('insert into public.session_facts (org_id, session_id, workspace_id, kind, value, source_version) values (%L, %L, %L, %L, 1, %L)', pg_temp.id('A'), pg_temp.id('s2_sid'), pg_temp.id('A2'), 'second_speaker', 'stt-v1')), '^42501 permission denied', 'the writer cannot name a workspace');
+select pg_temp.op();
+-- A corrected fact is a new source: the list of sources is a CHECK, so a later migration widens it. Here the operator does.
+alter table public.session_facts drop constraint session_facts_source;
+select is(pg_temp.fact('trace_quality_worker', 'A', 's1', 'second_speaker', 7, 'stt-v2'), 'OK 1', 'a corrected fact is a new source');
+select is((select value from public.session_facts where session_id = pg_temp.id('s1_sid') and kind = 'second_speaker' order by ordinal desc limit 1), 7, 'with a higher ordinal');
+-- seen(role, org key): how many facts that role reads.
+create function pg_temp.seen(p_role text, p_org text) returns text language plpgsql as $f$
+declare v text;
+begin
+  perform pg_temp.w(p_role, pg_temp.id(p_org));
+  v := pg_temp.try('select 1 from public.session_facts');
+  perform pg_temp.op();
+  return v;
+end
+$f$;
+select is(pg_temp.seen('trace_integrity_worker', 'A') || ' ' || pg_temp.seen('trace_integrity_worker', 'B'), 'OK 3 OK 0', 'the integrity worker reads the facts of its job org only');
+select matches(pg_temp.fact('trace_integrity_worker', 'A', 's2', 'second_speaker', 1, 'stt-v1'), '^42501', 'and cannot write');
+select matches(pg_temp.seen(r, 'A'), '^42501 permission denied', r || ' does not read') from unnest(array['trace_quality_worker', 'trace_worker', 'trace_api', 'trace_candidate', 'trace_authoring_worker', 'trace_admin_worker', 'trace_messaging_worker', 'authenticated', 'anon', 'service_role']) as r;
+select matches(pg_temp.fact(r, 'A', 's2', 'second_speaker', 1, 'stt-v1'), '^42501', r || ' does not write') from unnest(array['trace_worker', 'trace_api', 'trace_candidate', 'trace_authoring_worker', 'trace_admin_worker', 'trace_messaging_worker', 'authenticated', 'anon', 'service_role']) as r;
+select is((select string_agg(r || ':' || p, ' ') from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_candidate', 'trace_candidate_gateway', 'trace_worker', 'trace_authoring_worker', 'trace_admin_worker', 'trace_messaging_worker']) as r, unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) as p where has_table_privilege(r, 'public.session_facts', p) or (p in ('SELECT', 'INSERT', 'UPDATE') and has_any_column_privilege(r, 'public.session_facts', p))), null, 'no other role holds a right on the table');
+select matches(pg_temp.try(s), '^42501', 'the owner included: ' || split_part(s, ' ', 1)) from unnest(array['update public.session_facts set value = 1', 'delete from public.session_facts']) as s;
+grant update, delete on public.session_facts to postgres;
+select matches(pg_temp.try(s), '^P0001 TRACE_APPEND_ONLY', 'and with the right given back, the trigger: ' || split_part(s, ' ', 1)) from unnest(array['update public.session_facts set value = 1', 'delete from public.session_facts', 'truncate public.session_facts']) as s;
+select is((select string_agg(attname, ' ') from pg_catalog.pg_attribute where attrelid = 'public.session_facts'::regclass and attnum > 0 and attname ~ '(score|point|percent|grade|quality)'), null, 'no column name holds score, points, percent or grade');
+select * from finish();
+rollback;

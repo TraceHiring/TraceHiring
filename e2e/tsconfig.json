@@ -5,5 +5,5 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["node"]
   },
-  "include": ["tests", "support", "*.ts"]
+  "include": ["tests", "phone", "support", "*.ts"]
 }

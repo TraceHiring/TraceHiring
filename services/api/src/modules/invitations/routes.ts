@@ -7,7 +7,8 @@
 // invitation only: the mock Messaging writes the invite (with the link) to the demo outbox, and only after that write
 // does the api set `sent` as trace_api (L-1). `inviteUrl` = `${CANDIDATE_APP_ORIGIN}/i#<token>` is returned in this
 // response only and is never stored or logged. A `blocked_age` invitation gets no URL and no message (rule 9).
-// The list carries no contact field. Revoke is a caller write from `created` or `sent` only (R-14).
+// The list carries no contact field; since M3b (W2-5) it also carries `withdrawnAt`, the time of a candidate's
+// withdrawal as RLS shows it to staff, whatever the status says. Revoke is a caller write from `created` or `sent` only (R-14).
 // M2 (R5-56, R5-64 d): the per-test list and its revoke cover D1 rows only (`drive_id is null`); drive invitations are
 // listed, moved and revoked on the drive page (modules/drives), so a 2,000-invite drive never pushes this list past
 // MAX_LIST_ROWS.
@@ -22,6 +23,7 @@ import { openApiDb } from '../candidate/api-db.js';
 import { randomBase64Url, sha256Hex } from '../candidate/encoding.js';
 import { createSqlCandidateStore } from '../candidate/store.js';
 import { createDemoOutbox, outboxNamespace, type OutboxWriter } from '../outbox/outbox-writer.js';
+import { orgReader, withdrawalTimes } from '../reports/read.js';
 import { findTest, parseRows } from '../tests/authoring.js';
 import { parseBody, readJson } from '../tests/http.js';
 import { requireRole } from '../tests/membership.js';
@@ -103,9 +105,9 @@ const LIST_COLS = 'id,candidate_label,status,created_at,expires_at';
 export const inviteBody = (inviteUrl: string): string =>
   `You are invited to take an online assessment on Trace. Open this personal link to begin: ${inviteUrl} . Do not share it.`;
 
-const listOf = async (ctx: OrgContext, orgId: string, testId: string) => ({
+const rowsOf = async (ctx: OrgContext, orgId: string, testId: string) =>
   // One past the cap, failing closed instead of a list PostgREST's max_rows cut silently (DB review r3 m-3).
-  invitations: capped(
+  capped(
     parseRows(
       ListRow,
       await ctx.rest.select('invitations', {
@@ -117,12 +119,25 @@ const listOf = async (ctx: OrgContext, orgId: string, testId: string) => ({
         limit: LIST_LIMIT,
       }),
     ),
-  ).map((r) => ({
+  );
+
+const withdrawalsOf = (ctx: OrgContext, orgId: string, rows: readonly { id: string }[]) =>
+  withdrawalTimes(
+    orgReader(ctx.rest, orgId),
+    rows.map((r) => r.id),
+  );
+
+const listOf = (
+  rows: readonly z.infer<typeof ListRow>[],
+  withdrawn: ReadonlyMap<string, string>,
+) => ({
+  invitations: rows.map((r) => ({
     id: r.id,
     label: r.candidate_label,
     status: r.status,
     createdAt: r.created_at,
     expiresAt: r.expires_at,
+    withdrawnAt: withdrawn.get(r.id) ?? null,
   })),
 });
 
@@ -251,7 +266,8 @@ export const createInvitationsRoutes = (deps: InvitationRouteDeps): Hono<{ Bindi
       const ctx = await deps.org.context(c.req.raw, c.env);
       await requireRole(ctx.rest, ctx.caller, orgId, STAFF);
       if ((await findTest(ctx.rest, orgId, testId)) === null) return orgFail('not_found');
-      return answer(InvitationListResponse, await listOf(ctx, orgId, testId));
+      const rows = await rowsOf(ctx, orgId, testId);
+      return answer(InvitationListResponse, listOf(rows, await withdrawalsOf(ctx, orgId, rows)));
     }),
   );
 
@@ -275,6 +291,8 @@ export const createInvitationsRoutes = (deps: InvitationRouteDeps): Hono<{ Bindi
       if (current === undefined) return orgFail('not_found');
       // R-14: from created or sent only; a started session finishes (a live revoke is M3a).
       if (current.status !== 'created' && current.status !== 'sent') return orgFail('conflict');
+      // Read before the write, so a failed read answers 503 with nothing revoked (D5-SEC-4).
+      const withdrawn = await withdrawalsOf(ctx, orgId, await rowsOf(ctx, orgId, testId));
       const moved = await ctx.rest.update(
         'invitations',
         {
@@ -288,7 +306,7 @@ export const createInvitationsRoutes = (deps: InvitationRouteDeps): Hono<{ Bindi
         { status: 'revoked' },
       );
       if (moved.length !== 1) return orgFail('conflict');
-      return answer(InvitationListResponse, await listOf(ctx, orgId, testId));
+      return answer(InvitationListResponse, listOf(await rowsOf(ctx, orgId, testId), withdrawn));
     }),
   );
 

@@ -1,0 +1,13 @@
+diff --git a/apps/candidate/src/test/Test.module.css b/apps/candidate/src/test/Test.module.css
+index c6015cdd..75a71a7a 100644
+--- a/apps/candidate/src/test/Test.module.css
++++ b/apps/candidate/src/test/Test.module.css
+@@ -11,7 +11,7 @@
+  * up behind them (WCAG 2.4.11).
+  */
+ .times {
+-  position: sticky;
++  position: static;
+   z-index: 1;
+   top: 0;
+   display: flex;

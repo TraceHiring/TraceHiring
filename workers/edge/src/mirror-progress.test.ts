@@ -4,6 +4,7 @@
 // unsent progress mirrors are dropped; a failed send backs off as the final does and gives up after 24 h. That no route
 // waits for one is proved in session-do.no-wait.test.ts (W1-10). Ids, times and counts only: no answer, event, nonce or
 // key. The consumer half is in workers/jobs.
+import { DEVICE_CHECK_UNKNOWN } from '@trace/shared/contracts/m3b';
 import { SessionMirrorMessage, SessionProgressMessage } from '@trace/shared/contracts/candidate';
 import { describe, expect, it } from 'vitest';
 import { progressMessage, type MirrorSource } from './mirror-progress.js';
@@ -68,6 +69,10 @@ describe('progress mirrors (A-14)', () => {
         outages: [],
         tails: [],
       },
+      // M3b §3.4: on every message.
+      extraTimeSeconds: 0,
+      accommodationApplied: false,
+      device: DEVICE_CHECK_UNKNOWN,
     });
     expect(h.kv.get('pmirror:1')).toEqual(message);
     // The alarm delivered it: the outbox is empty. No final mirror exists before the session is finished.

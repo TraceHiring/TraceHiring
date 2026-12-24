@@ -10,6 +10,7 @@
 // trace-messages-<env> (max_retries 7 = 8 attempts, then trace-messages-dlq-<env>; max_concurrency 1, BUILD 4 L4;
 // max_batch_size 50, BUILD 4 L11: the claim stage's ENQUEUE_BATCH, so each invocation's fixed cost is spread over 50
 // messages; the consumer still handles BATCH_CONCURRENCY 4 at a time, so its open connections do not grow).
+// M4 bridge: producer and consumer of trace-scoring-<env> (M5) and trace-integrity-<env> (M4), each with its DLQ.
 // Review N-1: batch 50 assumes Workers Paid for real sends (Free plan: 50 subrequests and 10 ms CPU per invocation;
 // OPEN-8a "not yet"); local miniflare does not enforce it.
 {
@@ -64,6 +65,15 @@
         "KMS_KEY_ARN": "",
         // M2 Wave 2 (lead decision d, 2026-11-28): the invite link `${origin}/i#<token>`, as services/api.
         "CANDIDATE_APP_ORIGIN": "http://localhost:5173",
+        // M3b §3.5: the extra-time reminder links to the recruiter app (the api's ALLOWED_ORIGINS).
+        "RECRUITER_APP_ORIGIN": "http://localhost:5174",
+        // M4 bridge (docs/progress/m4-prep/bridge.md §6), read by M5 only. mock, or bedrock with both of its secrets.
+        "GRADER_KIND": "mock",
+        // Requests and quota tokens a minute, as "<pass 1 model>,<passes 2 and 3 model>"; 0,0 with the mock.
+        "GRADER_RPM": "0,0",
+        "GRADER_TPM": "0,0",
+        "DRAFTER_RPM": "10",
+        "SCORING_ORG_DAILY_CALLS": "20000",
       },
       "r2_buckets": [{ "binding": "EVIDENCE", "bucket_name": "trace-evidence-dev" }],
       "queues": {
@@ -71,6 +81,8 @@
         "producers": [
           { "binding": "MIRROR_QUEUE", "queue": "trace-session-mirror-dev" },
           { "binding": "MESSAGES_QUEUE", "queue": "trace-messages-dev" },
+          { "binding": "SCORING_QUEUE", "queue": "trace-scoring-dev" },
+          { "binding": "INTEGRITY_QUEUE", "queue": "trace-integrity-dev" },
         ],
         "consumers": [
           {
@@ -105,6 +117,21 @@
             "max_concurrency": 1,
             "dead_letter_queue": "trace-messages-dlq-dev",
           },
+          // M4 bridge: the queues of the two result sides. The back-off of a retry (A-24) comes from the consumer.
+          {
+            "queue": "trace-integrity-dev",
+            "max_batch_size": 10,
+            "max_retries": 15,
+            "dead_letter_queue": "trace-integrity-dlq-dev",
+          },
+          {
+            "queue": "trace-scoring-dev",
+            "max_batch_size": 10,
+            "max_retries": 15,
+            // The grader's quota is divided by this number: each invocation keeps to its share (bridge.md §6). M5 measures it.
+            "max_concurrency": 40,
+            "dead_letter_queue": "trace-scoring-dlq-dev",
+          },
         ],
       },
       "triggers": { "crons": ["* * * * *"] },
@@ -127,12 +154,20 @@
         "KMS_KEY_ARN": "",
         // M2 Wave 2 (lead decision d, 2026-11-28): the invite link `${origin}/i#<token>`, as services/api.
         "CANDIDATE_APP_ORIGIN": "https://trace-candidate-staging.pages.dev",
+        "RECRUITER_APP_ORIGIN": "https://trace-recruiter-staging.pages.dev",
+        "GRADER_KIND": "mock",
+        "GRADER_RPM": "0,0",
+        "GRADER_TPM": "0,0",
+        "DRAFTER_RPM": "10",
+        "SCORING_ORG_DAILY_CALLS": "20000",
       },
       "r2_buckets": [{ "binding": "EVIDENCE", "bucket_name": "trace-evidence-staging" }],
       "queues": {
         "producers": [
           { "binding": "MIRROR_QUEUE", "queue": "trace-session-mirror-staging" },
           { "binding": "MESSAGES_QUEUE", "queue": "trace-messages-staging" },
+          { "binding": "SCORING_QUEUE", "queue": "trace-scoring-staging" },
+          { "binding": "INTEGRITY_QUEUE", "queue": "trace-integrity-staging" },
         ],
         "consumers": [
           {
@@ -162,6 +197,19 @@
             // BUILD 4 lead decision L4: one invocation at a time, so the per-isolate send limiter is the global one.
             "max_concurrency": 1,
             "dead_letter_queue": "trace-messages-dlq-staging",
+          },
+          {
+            "queue": "trace-integrity-staging",
+            "max_batch_size": 10,
+            "max_retries": 15,
+            "dead_letter_queue": "trace-integrity-dlq-staging",
+          },
+          {
+            "queue": "trace-scoring-staging",
+            "max_batch_size": 10,
+            "max_retries": 15,
+            "max_concurrency": 40,
+            "dead_letter_queue": "trace-scoring-dlq-staging",
           },
         ],
       },

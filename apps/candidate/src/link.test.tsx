@@ -7,10 +7,11 @@ import { act, StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { linkHashOf, readBoot, type Boot } from './boot';
-import { COPY } from './copy';
 import {
   click,
   deferred,
+  fakeCamera,
+  fakeCanvasAndVideo,
   h1Text,
   loadedBy,
   mockFetch,
@@ -29,12 +30,35 @@ import {
   LOBBY_TOKEN,
   NOTICE,
   SESSION_ID,
+  lobbyContext,
   SESSION_TOKEN,
 } from './fixtures.test-helpers';
+import { deviceCheckCopy } from './device-check/copy';
+import { dropConsent, isProof, type ConsentProof } from './media/consent';
 import { driveResolve, scheduled } from './schedule/fixtures.test-helpers';
 import { fakeDeps, fakeDevice, type FakeDevice } from './session-fakes.test-helpers';
 import type { SessionDeps } from './session-deps';
-import { saveSession, SESSION_KEY } from './session-store';
+import { saveSession, seenLately, SESSION_KEY } from './session-store';
+import { lobbyCopy } from './lobby/copy';
+import { statusCopy } from './status/copy';
+import { commonCopy } from './i18n/common';
+import { scheduleCopy } from './schedule/copy';
+import { testCopy } from './test/copy';
+import { say } from './i18n/define';
+
+/** Every consent proof the page makes, in order. */
+const made = vi.hoisted(() => [] as (object | null)[]);
+vi.mock('./media/consent', async (original) => {
+  const real = await original<typeof import('./media/consent')>();
+  return {
+    ...real,
+    proofFromLobby: (next: Parameters<typeof real.proofFromLobby>[0]) => {
+      const proof = real.proofFromLobby(next);
+      made.push(proof);
+      return proof;
+    },
+  };
+});
 
 const ORIGIN = 'https://trace-edge-staging.example-sub.workers.dev';
 const OTHER_LINK = 'C'.repeat(43);
@@ -81,6 +105,7 @@ const openAt = async (
         lobbyToken: LOBBY_TOKEN,
         expiresAt: new Date(Date.now() + 1_800_000).toISOString(),
         next,
+        lobby: lobbyContext({ accommodationsDeclared: next === 'photo' }),
       }),
     'GET /v1/lobby/notice': () => json(200, NOTICE),
     'POST /v1/lobby/age': () => json(403, { error: 'not_eligible' }),
@@ -108,24 +133,26 @@ const inTest = (c: HTMLElement) => waitFor(() => h1Text(c) === TITLE, 'the test'
 /** The start screen of a link's own flow. */
 const startsWith = (c: HTMLElement, title: string) =>
   waitFor(
-    () => h1Text(c) === COPY.otp.title && c.textContent?.includes(COPY.otp.intro(title, undefined)),
+    () =>
+      h1Text(c) === lobbyCopy['otp.title'].en &&
+      c.textContent?.includes(say(lobbyCopy['otp.invitedTo'], 'en', { title })),
     `the flow of "${title}"`,
   );
 const toRules = async (c: HTMLElement) => {
-  await click(await waitForButton(c, COPY.otp.send));
+  await click(await waitForButton(c, lobbyCopy['otp.send'].en));
   const code = await waitFor(
     () => c.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]'),
     'code',
   );
   await typeInto(code, '123456');
-  await click(await waitForButton(c, COPY.otp.verify));
+  await click(await waitForButton(c, commonCopy['common.continue'].en));
 };
 const pressStart = async (c: HTMLElement) => {
-  await waitFor(() => h1Text(c) === COPY.rules.title, 'rules');
+  await waitFor(() => h1Text(c) === lobbyCopy['rules.title'].en, 'rules');
   await click(
     await waitFor(() => c.querySelector<HTMLInputElement>('input[type="checkbox"]'), 'box'),
   );
-  await click(await waitForButton(c, COPY.rules.start));
+  await click(await waitForButton(c, lobbyCopy['start.button'].en));
 };
 const attaches = () => net.paths().filter((p) => p === 'POST /v1/session/attach').length;
 const resolved = () =>
@@ -165,8 +192,10 @@ describe('W2-17: a page opened with a link', { timeout: 20_000 }, () => {
   it.each<State>(['live', 'submitted', 'on hold'])(
     'another link in a tab with a %s session: the session is forgotten, the link decides',
     async (state) => {
-      await store(LINK_TOKEN);
+      // Stored after the clock was moved, so it is a page of a moment ago and the comparison of the links decides (W2L-1).
       await make(state);
+      await store(LINK_TOKEN);
+      expect(seenLately()).toBe(true);
       const c = await open(OTHER_LINK);
       await startsWith(c, OTHER_TITLE);
       expect(raw()).toBeNull();
@@ -210,13 +239,19 @@ describe('W2-17: a page opened with a link', { timeout: 20_000 }, () => {
   it('a damaged link opens no session either and says so; nor does the reload after it', async () => {
     await store(LINK_TOKEN);
     const c = await open(OTHER_LINK.slice(1));
-    await waitFor(() => c.textContent?.includes(COPY.unavailable.invalid), 'the invalid screen');
+    await waitFor(
+      () => c.textContent?.includes(lobbyCopy['unavailable.invalid'].en),
+      'the invalid screen',
+    );
     await settle(50);
     expect(net.calls).toEqual([]);
     expect(raw()).toBeNull();
     await app?.unmount();
     const again = await open(null);
-    await waitFor(() => again.textContent?.includes(COPY.unavailable.noLink), 'the no-link screen');
+    await waitFor(
+      () => again.textContent?.includes(lobbyCopy['unavailable.no_link'].en),
+      'the no-link screen',
+    );
     expect(net.calls).toEqual([]);
   });
 
@@ -234,13 +269,19 @@ describe('W2-17: a page opened with a link', { timeout: 20_000 }, () => {
   ])('FX-1: an address with %s opens no session, nor does the reload', async (_what, address) => {
     await store(LINK_TOKEN);
     const c = await openAt(address); // and leaves the address bar
-    await waitFor(() => c.textContent?.includes(COPY.unavailable.invalid), 'the invalid screen');
+    await waitFor(
+      () => c.textContent?.includes(lobbyCopy['unavailable.invalid'].en),
+      'the invalid screen',
+    );
     await settle(50);
     expect(net.calls).toEqual([]);
     expect(raw()).toBeNull();
     await app?.unmount();
     const again = await open(null);
-    await waitFor(() => again.textContent?.includes(COPY.unavailable.noLink), 'the no-link screen');
+    await waitFor(
+      () => again.textContent?.includes(lobbyCopy['unavailable.no_link'].en),
+      'the no-link screen',
+    );
     expect(net.calls).toEqual([]);
     expect(device.log).not.toContain('wipe');
   });
@@ -311,7 +352,10 @@ describe('W2-17: a page opened with a link', { timeout: 20_000 }, () => {
 
 describe('FX-1, F-M3a-8: a page opened with nothing in its address', { timeout: 20_000 }, () => {
   const asksForLink = (c: HTMLElement) =>
-    waitFor(() => c.textContent?.includes(COPY.unavailable.noLink), 'the no-link screen');
+    waitFor(
+      () => c.textContent?.includes(lobbyCopy['unavailable.no_link'].en),
+      'the no-link screen',
+    );
 
   it.each(['reload', 'back_forward'] as const)(
     'goes on with the session of its tab when the browser says "%s"',
@@ -359,7 +403,7 @@ describe('FX-1, F-M3a-8: a page opened with nothing in its address', { timeout: 
     await store(LINK_TOKEN);
     edge.net.up = false;
     const c = await open(null);
-    const again = await waitForButton(c, COPY.error.retry);
+    const again = await waitForButton(c, commonCopy['common.retry'].en);
     loadedBy('navigate');
     edge.net.up = true;
     await click(again);
@@ -397,28 +441,28 @@ describe('W2-17: a link that arrives in an open page', { timeout: 20_000 }, () =
       stored: false,
       until: async (c) => {
         await toRules(c);
-        await waitFor(() => h1Text(c) === COPY.age.title, 'age');
+        await waitFor(() => h1Text(c) === lobbyCopy['age.title'].en, 'age');
       },
     },
     consent: {
       stored: false,
       until: async (c) => {
         await toRules(c);
-        await waitFor(() => h1Text(c) === COPY.consent.title, 'consent');
+        await waitFor(() => h1Text(c) === lobbyCopy['consent.title'].en, 'consent');
       },
     },
     photo: {
       stored: false,
       until: async (c) => {
         await toRules(c);
-        await waitFor(() => h1Text(c) === COPY.photo.title, 'photo');
+        await waitFor(() => h1Text(c) === lobbyCopy['photo.title'].en, 'photo');
       },
     },
     rules: {
       stored: false,
       until: async (c) => {
         await toRules(c);
-        await waitFor(() => h1Text(c) === COPY.rules.title, 'rules');
+        await waitFor(() => h1Text(c) === lobbyCopy['rules.title'].en, 'rules');
       },
     },
     test: { stored: true, until: inTest },
@@ -426,9 +470,9 @@ describe('W2-17: a link that arrives in an open page', { timeout: 20_000 }, () =
       stored: true,
       until: async (c) => {
         await inTest(c);
-        await click(await waitForButton(c, COPY.test.submit));
-        await click(await waitForButton(c, COPY.test.confirm));
-        await waitFor(() => h1Text(c) === COPY.submitted.title, 'receipt', 6_000);
+        await click(await waitForButton(c, testCopy['test.submit'].en));
+        await click(await waitForButton(c, testCopy['test.confirm'].en));
+        await waitFor(() => h1Text(c) === statusCopy['receipt.title'].en, 'receipt', 6_000);
       },
     },
     superseded: {
@@ -436,7 +480,11 @@ describe('W2-17: a link that arrives in an open page', { timeout: 20_000 }, () =
       until: async (c) => {
         await inTest(c);
         edge.supersede();
-        await waitFor(() => c.textContent?.includes(COPY.error.superseded), 'the error', 6_000);
+        await waitFor(
+          () => c.textContent?.includes(lobbyCopy['error.superseded'].en),
+          'the error',
+          6_000,
+        );
       },
     },
   };
@@ -476,10 +524,10 @@ describe('W2-17: a link that arrives in an open page', { timeout: 20_000 }, () =
   );
 
   it('on the "on hold" screen another link starts its own flow', async () => {
-    await store(LINK_TOKEN);
     await make('on hold');
+    await store(LINK_TOKEN); // M3b W1-8: the page itself was open until a moment ago
     const c = await open(LINK_TOKEN);
-    await waitFor(() => h1Text(c) === COPY.suspended.title, 'on hold');
+    await waitFor(() => h1Text(c) === statusCopy['hold.title'].en, 'on hold');
     await arrive(OTHER_LINK);
     await startsWith(c, OTHER_TITLE);
     expect(raw()).toBeNull();
@@ -489,7 +537,7 @@ describe('W2-17: a link that arrives in an open page', { timeout: 20_000 }, () =
     await store(LINK_TOKEN);
     const c = await open(LINK_TOKEN);
     await inTest(c);
-    await click(await waitForButton(c, COPY.test.next));
+    await click(await waitForButton(c, testCopy['test.next'].en));
     const box = await waitFor(() => c.querySelector('textarea'), 'textarea');
     edge.net.up = false;
     await typeInto(box, 'typed before the other link');
@@ -533,12 +581,15 @@ describe('W2-17: a link that arrives in an open page', { timeout: 20_000 }, () =
     held.resolve();
     await settle(50);
     expect(raw()).toBeNull();
-    expect(h1Text(c)).toBe(COPY.otp.title);
+    expect(h1Text(c)).toBe(lobbyCopy['otp.title'].en);
   });
 
   it('the same link opened again starts over on a screen that says to open it, also after a damaged one', async () => {
     const c = await open(LINK_TOKEN.slice(1));
-    await waitFor(() => c.textContent?.includes(COPY.unavailable.invalid), 'the invalid screen');
+    await waitFor(
+      () => c.textContent?.includes(lobbyCopy['unavailable.invalid'].en),
+      'the invalid screen',
+    );
     await arrive(LINK_TOKEN);
     await startsWith(c, TITLE);
     await app?.unmount();
@@ -547,8 +598,8 @@ describe('W2-17: a link that arrives in an open page', { timeout: 20_000 }, () =
     const refused = { 'POST /v1/lobby/age': () => json(403, { error: 'step_required' }) };
     const dead = await open(LINK_TOKEN, 'age', refused);
     await toRules(dead);
-    await click(await waitForButton(dead, COPY.age.adult));
-    await waitFor(() => dead.textContent?.includes(COPY.error.step), 'the step error');
+    await click(await waitForButton(dead, lobbyCopy['age.yes'].en));
+    await waitFor(() => dead.textContent?.includes(lobbyCopy['error.step'].en), 'the step error');
     await arrive(LINK_TOKEN);
     await startsWith(dead, TITLE);
   });
@@ -556,11 +607,85 @@ describe('W2-17: a link that arrives in an open page', { timeout: 20_000 }, () =
   it('a blocked candidate stays blocked with the same link (rule 9)', async () => {
     const c = await open(LINK_TOKEN, 'age');
     await toRules(c);
-    await click(await waitForButton(c, COPY.age.minor));
-    await waitFor(() => h1Text(c) === COPY.blocked.title, 'blocked');
+    await click(await waitForButton(c, lobbyCopy['age.no'].en));
+    await click(await waitForButton(c, lobbyCopy['age.yes'].en));
+    await waitFor(() => h1Text(c) === lobbyCopy['age.blocked.title'].en, 'blocked');
     await arrive(LINK_TOKEN);
     await settle(50);
-    expect(h1Text(c)).toBe(COPY.blocked.title);
+    expect(h1Text(c)).toBe(lobbyCopy['age.blocked.title'].en);
+  });
+});
+
+// M3b B-22 with W2-17: the consent of the candidate before says nothing about the next one (rules 5 and 8, Q36).
+describe('a second candidate in the same open page: the camera', { timeout: 20_000 }, () => {
+  /** Link, code, then the step the server names. */
+  const login = async (c: HTMLElement) => {
+    await click(await waitForButton(c, lobbyCopy['otp.send'].en));
+    const code = await waitFor(
+      () => c.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]'),
+      'code',
+    );
+    await typeInto(code, '123456');
+    await click(await waitForButton(c, commonCopy['common.continue'].en));
+  };
+  beforeEach(() => {
+    made.length = 0;
+    fakeCanvasAndVideo();
+  });
+  afterEach(() => dropConsent());
+
+  it.each([
+    ['open', false],
+    ['still being asked for', true],
+  ])(
+    'the first one’s camera, %s, goes off with their proof, and the next one starts without',
+    async (_n, hold) => {
+      const camera = fakeCamera(undefined, { hold });
+      let next = 'photo';
+      const c = await open(LINK_TOKEN, 'photo', {
+        'POST /v1/otp/verify': () =>
+          json(200, {
+            lobbyToken: LOBBY_TOKEN,
+            expiresAt: new Date(Date.now() + 1_800_000).toISOString(),
+            next,
+            lobby: lobbyContext({ accommodationsDeclared: next === 'photo' }),
+          }),
+      });
+      await login(c);
+      await click(await waitForButton(c, lobbyCopy['photo.start'].en));
+      await waitFor(() => camera.getUserMedia.mock.calls.length === 1, 'the camera prompt');
+      const [first] = made as [ConsentProof];
+      expect(isProof(first)).toBe(true);
+
+      next = 'consent';
+      await arrive(OTHER_LINK);
+      camera.release(0);
+      await startsWith(c, OTHER_TITLE);
+      await waitFor(() => camera.tracks[0]?.stop.mock.calls.length, 'the camera is off');
+      expect(isProof(first)).toBe(false);
+
+      await login(c);
+      await waitFor(() => h1Text(c) === lobbyCopy['consent.title'].en, 'the notice');
+      await settle(50);
+      expect(made).toEqual([first, null]);
+      expect(camera.getUserMedia).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('a damaged link ends the flow, and the camera and the proof with it', async () => {
+    const camera = fakeCamera();
+    const c = await open(LINK_TOKEN, 'photo');
+    await login(c);
+    await click(await waitForButton(c, lobbyCopy['photo.start'].en));
+    await waitFor(() => camera.getUserMedia.mock.calls.length === 1, 'the camera');
+    const [first] = made as [ConsentProof];
+    await arrive(OTHER_LINK.slice(1));
+    await waitFor(
+      () => c.textContent?.includes(lobbyCopy['unavailable.invalid'].en),
+      'the invalid screen',
+    );
+    await waitFor(() => camera.tracks[0]?.stop.mock.calls.length, 'the camera is off');
+    expect(isProof(first)).toBe(false);
   });
 });
 
@@ -583,28 +708,38 @@ describe('FX-4: a damaged link that arrives in an open page', { timeout: 20_000 
     { next?: string; extra?: Parameters<typeof mockFetch>[0]; to(c: HTMLElement): Promise<unknown> }
   > = {
     code: { to: (c) => startsWith(c, TITLE) },
-    age: { next: 'age', to: (c) => lobby(c, COPY.age.title) },
-    consent: { next: 'consent', to: (c) => lobby(c, COPY.consent.title) },
-    photo: { next: 'photo', to: (c) => lobby(c, COPY.photo.title) },
-    rules: { to: (c) => lobby(c, COPY.rules.title) },
+    age: { next: 'age', to: (c) => lobby(c, lobbyCopy['age.title'].en) },
+    consent: { next: 'consent', to: (c) => lobby(c, lobbyCopy['consent.title'].en) },
+    'device check': {
+      next: 'deviceCheck',
+      to: (c) => lobby(c, deviceCheckCopy['device.title'].en),
+    },
+    photo: { next: 'photo', to: (c) => lobby(c, lobbyCopy['photo.title'].en) },
+    rules: { to: (c) => lobby(c, lobbyCopy['rules.title'].en) },
     schedule: {
       extra: drive,
-      to: (c) => waitForButton(c, COPY.manage.entry),
+      to: (c) => waitForButton(c, scheduleCopy['manage.entry'].en),
     },
     'change of the time': {
       extra: drive,
       to: async (c) => {
-        await click(await waitForButton(c, COPY.manage.entry));
-        await waitFor(() => h1Text(c) === COPY.manage.title, 'the change of the time');
+        await click(await waitForButton(c, scheduleCopy['manage.entry'].en));
+        await waitFor(
+          () => h1Text(c) === scheduleCopy['manage.title'].en,
+          'the change of the time',
+        );
       },
     },
     'error with "Try again"': {
       extra: { 'POST /v1/invite/resolve': () => json(503, { error: 'unavailable' }) },
-      to: (c) => waitForButton(c, COPY.error.retry),
+      to: (c) => waitForButton(c, commonCopy['common.retry'].en),
     },
   };
   const refused = (c: HTMLElement) =>
-    waitFor(() => c.textContent?.includes(COPY.unavailable.invalid), 'the invalid screen');
+    waitFor(
+      () => c.textContent?.includes(lobbyCopy['unavailable.invalid'].en),
+      'the invalid screen',
+    );
 
   it.each(Object.keys(before))(
     'in the step "%s": it says so, and nothing of the open flow goes on',
@@ -617,7 +752,7 @@ describe('FX-4: a damaged link that arrives in an open page', { timeout: 20_000 
       await arrive(OTHER_LINK.slice(1));
       await refused(c);
       await settle(50);
-      expect(h1Text(c)).toBe(COPY.unavailable.title);
+      expect(h1Text(c)).toBe(lobbyCopy['unavailable.title'].en);
       expect(c.querySelectorAll('main button, main input')).toHaveLength(0);
       expect(net.calls).toHaveLength(sent);
       expect(raw()).toBeNull();
@@ -626,7 +761,7 @@ describe('FX-4: a damaged link that arrives in an open page', { timeout: 20_000 
 
   it('an empty fragment is one too; after it any whole link starts its own flow', async () => {
     const c = await open(LINK_TOKEN);
-    await lobby(c, COPY.rules.title);
+    await lobby(c, lobbyCopy['rules.title'].en);
     await act(async () => {
       history.replaceState(null, '', '/i#');
       window.dispatchEvent(new Event('hashchange'));
@@ -656,7 +791,7 @@ describe('FX-4: a damaged link that arrives in an open page', { timeout: 20_000 
     await refused(c);
     held.resolve();
     await settle(50);
-    expect(h1Text(c)).toBe(COPY.unavailable.title);
+    expect(h1Text(c)).toBe(lobbyCopy['unavailable.title'].en);
     expect(raw()).toBeNull();
     expect(attaches()).toBe(0);
   });
@@ -678,7 +813,7 @@ describe('FX-4: a damaged link that arrives in an open page', { timeout: 20_000 
     await refused(c);
     held.resolve();
     await settle(50);
-    expect(h1Text(c)).toBe(COPY.unavailable.title);
+    expect(h1Text(c)).toBe(lobbyCopy['unavailable.title'].en);
   });
 
   /** Holds the attach of a stored session until released. */
@@ -699,7 +834,7 @@ describe('FX-4: a damaged link that arrives in an open page', { timeout: 20_000 
     await waitFor(attaches, 'the attach');
     await arrive('not-a-link');
     await settle(50);
-    expect(h1Text(c)).toBe(COPY.resolving.title);
+    expect(h1Text(c)).toBe(lobbyCopy['resolving.title'].en);
     release();
     await inTest(c);
     expect(attaches()).toBe(1);
@@ -721,7 +856,7 @@ describe('FX-4: a damaged link that arrives in an open page', { timeout: 20_000 
     held.resolve();
     await refused(c);
     await settle(50);
-    expect(h1Text(c)).toBe(COPY.unavailable.title);
+    expect(h1Text(c)).toBe(lobbyCopy['unavailable.title'].en);
     expect(raw()).toBeNull();
   });
 
@@ -741,7 +876,7 @@ describe('FX-4: a damaged link that arrives in an open page', { timeout: 20_000 
       await store(LINK_TOKEN);
       edge.net.up = false;
       const c = await open(null);
-      await waitForButton(c, COPY.error.retry);
+      await waitForButton(c, commonCopy['common.retry'].en);
       return c;
     };
     const over = async (c: HTMLElement) => {
@@ -750,7 +885,7 @@ describe('FX-4: a damaged link that arrives in an open page', { timeout: 20_000 
       const sent = attaches();
       await act(() => vi.advanceTimersByTimeAsync(25_000)); // two of the page's own retries
       expect(attaches()).toBe(sent);
-      expect(h1Text(c)).toBe(COPY.unavailable.title);
+      expect(h1Text(c)).toBe(lobbyCopy['unavailable.title'].en);
       expect(device.log.filter((l) => /^(?:wipe|drop)/.test(l))).toEqual([]);
     };
 
@@ -767,7 +902,7 @@ describe('FX-4: a damaged link that arrives in an open page', { timeout: 20_000 
       edge.net.up = true;
       await act(() => vi.advanceTimersByTimeAsync(10_000));
       expect(attaches()).toBe(2);
-      expect(c.textContent).toContain(COPY.error.network);
+      expect(c.textContent).toContain(commonCopy['common.problem.network'].en);
       await arrive('not-a-link');
       release();
       await over(c);
@@ -781,7 +916,7 @@ describe('FX-4: a damaged link that arrives in an open page', { timeout: 20_000 
       const c = await open(null);
       await waitFor(attaches, 'the attach');
       await arrive('not-a-link');
-      expect(h1Text(c)).toBe(COPY.resolving.title);
+      expect(h1Text(c)).toBe(lobbyCopy['resolving.title'].en);
       release();
       await over(c);
     });
@@ -790,9 +925,9 @@ describe('FX-4: a damaged link that arrives in an open page', { timeout: 20_000 
       const c = await onError();
       const release = slowAttach();
       edge.net.up = true;
-      await click(await waitForButton(c, COPY.error.retry));
+      await click(await waitForButton(c, commonCopy['common.retry'].en));
       await arrive('not-a-link');
-      expect(h1Text(c)).toBe(COPY.resolving.title);
+      expect(h1Text(c)).toBe(lobbyCopy['resolving.title'].en);
       release();
       await inTest(c);
       expect(raw()).not.toBeNull();
@@ -811,10 +946,10 @@ describe('FX-4: a damaged link that arrives in an open page', { timeout: 20_000 
     };
     edge.net.up = false;
     const c = await open(null);
-    await waitForButton(c, COPY.error.retry);
+    await waitForButton(c, commonCopy['common.retry'].en);
     edge.net.up = true;
     await act(() => vi.advanceTimersByTimeAsync(10_000));
-    await waitFor(() => c.textContent?.includes(COPY.resolving.restoring), 'the carry');
+    await waitFor(() => c.textContent?.includes(lobbyCopy['resolving.restoring'].en), 'the carry');
     await arrive('not-a-link');
     held.resolve();
     await inTest(c);
@@ -833,7 +968,7 @@ describe('FX-4: a damaged link that arrives in an open page', { timeout: 20_000 
     await toRules(c);
     await pressStart(c);
     await waitFor(() => opening, 'the start to be answered');
-    expect(h1Text(c)).toBe(COPY.rules.title); // the screen before the test is still up, but its session runs
+    expect(h1Text(c)).toBe(lobbyCopy['rules.title'].en); // the screen before the test is still up, but its session runs
     await arrive('not-a-link');
     await settle(50);
     held.resolve();
@@ -852,15 +987,15 @@ describe('FX-4: a damaged link that arrives in an open page', { timeout: 20_000 
     await arrive('not-a-link');
     await settle(50);
     expect(h1Text(c)).toBe(TITLE);
-    await click(await waitForButton(c, COPY.test.next));
+    await click(await waitForButton(c, testCopy['test.next'].en));
     await waitFor(() => c.querySelector('textarea'), 'the test goes on');
   });
 
   it('on the "on hold" screen it changes nothing', async () => {
-    await store(LINK_TOKEN);
     await make('on hold');
+    await store(LINK_TOKEN); // M3b W1-8: the page itself was open until a moment ago
     const c = await open(LINK_TOKEN);
-    await waitFor(() => h1Text(c) === COPY.suspended.title, 'on hold');
+    await waitFor(() => h1Text(c) === statusCopy['hold.title'].en, 'on hold');
     const heading = c.querySelector('h1');
     await arrive('not-a-link');
     await settle(50);
@@ -870,10 +1005,11 @@ describe('FX-4: a damaged link that arrives in an open page', { timeout: 20_000 
   it('a blocked candidate stays blocked (rule 9)', async () => {
     const c = await open(LINK_TOKEN, 'age');
     await toRules(c);
-    await click(await waitForButton(c, COPY.age.minor));
-    await waitFor(() => h1Text(c) === COPY.blocked.title, 'blocked');
+    await click(await waitForButton(c, lobbyCopy['age.no'].en));
+    await click(await waitForButton(c, lobbyCopy['age.yes'].en));
+    await waitFor(() => h1Text(c) === lobbyCopy['age.blocked.title'].en, 'blocked');
     await arrive('not-a-link');
     await settle(50);
-    expect(h1Text(c)).toBe(COPY.blocked.title);
+    expect(h1Text(c)).toBe(lobbyCopy['age.blocked.title'].en);
   });
 });

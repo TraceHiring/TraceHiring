@@ -9,7 +9,7 @@ import type { MessagingFor } from '../messages/messaging-env.js';
 import { fail } from './errors.js';
 import type { RecipientCiphertext, StoredOrgKey } from './store.js';
 
-export type OtpMailPurpose = 'lobby' | 'manage';
+export type OtpMailPurpose = 'lobby' | 'manage' | 'status';
 
 export interface OtpMail {
   orgId: string;
@@ -40,6 +40,12 @@ export const OTP_COPY: Readonly<
     subject: 'Your Trace code to change your test time',
     body: (code) =>
       `Your Trace code to change your test time is ${code}. It expires in 10 minutes. If you did not ask for it, ignore this message.`,
+  },
+  // M3b B-29.
+  status: {
+    subject: 'Your Trace code to see the status of your test',
+    body: (code) =>
+      `Your Trace code to see the status of your test is ${code}. It expires in 10 minutes. If you did not ask for it, ignore this message.`,
   },
 };
 

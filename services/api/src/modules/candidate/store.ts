@@ -13,6 +13,8 @@
 //
 // M3a (A-17, AT-M3a-20): the age answer, the consent and the session id are written by the candidate gateway as
 // trace_candidate (modules/candidate-gateway); this store has no statement for them (store.test.ts).
+import type { ExtraTimePct, ExtraTimeStatus, SupportContact } from '@trace/shared/contracts/m3b';
+import { sqlOrgKeys } from '../candidates/org-keys.js';
 import type { ApiDb, SqlTx } from './api-db.js';
 
 export type InvitationStatus =
@@ -23,7 +25,8 @@ export type InvitationStatus =
   | 'submitted'
   | 'expired'
   | 'revoked'
-  | 'blocked_age';
+  | 'blocked_age'
+  | 'withdrawn';
 
 export interface ResolvedInvitation {
   orgId: string;
@@ -121,14 +124,32 @@ export interface ConsentRow {
   id: string;
 }
 
+/** M3b (B-11): the invitation's extra-time request; `grantedPct` is null while it is pending. */
+export interface ExtraTimeRow {
+  choice: 'auto' | 'ask' | 'start_now';
+  status: ExtraTimeStatus;
+  requestedPct: ExtraTimePct;
+  grantedPct: number | null;
+  /** The one move the decision gives (E14) was made. */
+  moved: boolean;
+}
+
 /** The statements available inside one trace_api transaction for one org. */
 export interface OrgStore {
   invitation(id: string): Promise<InvitationRow | null>;
+  /**
+   * M3b (D2-DB-1): the same read under the row's lock until COMMIT, so a withdrawal, a revoke or an extra-time request is
+   * either seen by what follows or waits. `no key update`, as the candidate's writes take it, never `share`: two grants at
+   * once would deadlock on the upgrade.
+   */
+  lockedInvitation(id: string): Promise<InvitationRow | null>;
   testVersion(id: string): Promise<TestVersionRow | null>;
   /** The name of the version's test (the invite page title), or null when the org has no such version. */
   testTitle(testVersionId: string): Promise<string | null>;
   notice(id: string): Promise<NoticeRow | null>;
   consent(invitationId: string): Promise<ConsentRow | null>;
+  /** M3b (D2-SEC-1): whether the candidate withdrew, at any stage; the consent follows its request in one transaction. */
+  withdrawn(invitationId: string): Promise<boolean>;
   /** Moves the status to `to` if it is currently one of `from`; returns whether a row changed. */
   moveStatus(
     id: string,
@@ -153,6 +174,16 @@ export interface OrgStore {
   recipient(id: string): Promise<RecipientCiphertext | null>;
   /** M2: one org key by purpose and version (null when absent). */
   orgKey(purpose: 'contacts' | 'bidx', keyVersion: number): Promise<StoredOrgKey | null>;
+  /** M3b B-10: the org's newest key of the purpose that is not retired (null when absent). */
+  latestOrgKey(purpose: 'contacts' | 'bidx'): Promise<StoredOrgKey | null>;
+  /** M3b B-10: a first key of the org, `on conflict do nothing` (M2 R2-15). */
+  insertOrgKey(key: StoredOrgKey): Promise<void>;
+  /** M3b B-11: the one extra-time request of the invitation, or null. */
+  extraTime(invitationId: string): Promise<ExtraTimeRow | null>;
+  /** M3b W0-21: the employer's help contact (null when the org has no policy row; private.seed_org makes one). */
+  support(): Promise<SupportContact | null>;
+  /** M3b B-11: private.reschedule_for_extra_time; throws as selfReschedule does. */
+  extraTimeReschedule(id: string, toSlotId: string): Promise<void>;
   /** M2: private.portal_slots (future open slots of the drive, other than the current one), at most 500. */
   portalSlots(id: string): Promise<PortalSlotRow[]>;
   /** M2: private.self_reschedule; throws GuardRefusal for a guard text, rethrows anything else (40P01 included). */
@@ -171,9 +202,12 @@ export const PORTAL_SLOT_LIMIT = 500;
 // Timestamps leave Postgres as UTC ISO strings with milliseconds and `Z` (the candidate contracts' z.iso.datetime()).
 const iso = (col: string) => `to_char(${col} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
 
+const INVITATION = `select id, org_id, status::text as status, candidate_id, session_id, ${iso('started_at')} as started_at, test_version_id, candidate_label, contact_email, adult_confirmed_by_inviter, adult_self_declared, ${iso('expires_at')} as expires_at, drive_id, ${iso('session_grant_exp')} as session_grant_exp from public.invitations where org_id = $1 and id = $2`;
+
 export const SQL = {
   resolve: `select org_id, id, status::text as status, candidate_id, session_id, test_version_id, ${iso('expires_at')} as expires_at, drive_id from private.resolve_invitation_by_hash($1)`,
-  invitation: `select id, org_id, status::text as status, candidate_id, session_id, ${iso('started_at')} as started_at, test_version_id, candidate_label, contact_email, adult_confirmed_by_inviter, adult_self_declared, ${iso('expires_at')} as expires_at, drive_id, ${iso('session_grant_exp')} as session_grant_exp from public.invitations where org_id = $1 and id = $2`,
+  invitation: INVITATION,
+  lockedInvitation: `${INVITATION} for no key update`,
   testVersion:
     'select id, status::text as status, total_time_seconds, ruleset_version_id, notice_version_id, content_sha256 from public.test_versions where org_id = $1 and id = $2',
   // Fix round 1 #8: the invite page title is the test's name, never read from the package. trace_api holds no SELECT
@@ -182,6 +216,8 @@ export const SQL = {
   notice: 'select id, body_template from public.notice_versions where org_id = $1 and id = $2',
   consent:
     "select id from public.consents where org_id = $1 and invitation_id = $2 and event = 'granted'",
+  withdrawn:
+    "select id from public.consents where org_id = $1 and invitation_id = $2 and event = 'withdrawn'",
   moveStatus:
     'update public.invitations set status = $3::public.invitation_status where org_id = $1 and id = $2 and status::text = any ($4::text[]) returning id',
   markStarted: `update public.invitations set status = 'started', started_at = $4::text::timestamptz where org_id = $1 and id = $2 and session_id = $3::uuid and status = 'otp_verified' returning ${iso('started_at')} as started_at`,
@@ -199,6 +235,12 @@ export const SQL = {
   // slots is never read whole.
   portalSlots: `select slot_id, ${iso('starts_at')} as starts_at, available from private.portal_slots($1::uuid, $2::uuid) limit ${String(PORTAL_SLOT_LIMIT)}`,
   selfReschedule: 'select private.self_reschedule($1::uuid, $2::uuid, $3::uuid) as slot_id',
+  extraTime:
+    'select choice, status, requested_pct, granted_pct, reschedule_used_at is not null as moved from public.extra_time_requests where org_id = $1 and invitation_id = $2',
+  support:
+    'select support_email as email, support_whatsapp as whatsapp from public.org_policies where org_id = $1',
+  extraTimeReschedule:
+    'select private.reschedule_for_extra_time($1::uuid, $2::uuid, $3::uuid) as slot_id',
 } as const;
 
 interface RawInvitation {
@@ -217,6 +259,23 @@ interface RawInvitation {
   drive_id: string | null;
   session_grant_exp: string | null;
 }
+
+const invitationOf = (r: RawInvitation): InvitationRow => ({
+  id: r.id,
+  orgId: r.org_id,
+  status: r.status,
+  candidateId: r.candidate_id,
+  sessionId: r.session_id,
+  startedAt: r.started_at,
+  testVersionId: r.test_version_id,
+  candidateLabel: r.candidate_label,
+  contactEmail: r.contact_email,
+  adultConfirmedByInviter: r.adult_confirmed_by_inviter,
+  adultSelfDeclared: r.adult_self_declared,
+  expiresAt: r.expires_at,
+  driveId: r.drive_id,
+  sessionGrantExp: r.session_grant_exp,
+});
 
 interface RawWindow {
   mode: InvitationWindow['mode'];
@@ -249,26 +308,27 @@ const textArray = (values: readonly string[]): string => {
   return `{${values.join(',')}}`;
 };
 
+/** Runs a move whose refusals are guard texts: each becomes a GuardRefusal, anything else is rethrown. */
+const guardedMove = async (move: () => Promise<unknown>): Promise<void> => {
+  try {
+    await move();
+  } catch (err) {
+    const { code, message } = pgError(err);
+    if (code === '42501' && message.startsWith(GUARD_PREFIX)) {
+      throw new GuardRefusal(message.slice(GUARD_PREFIX.length));
+    }
+    throw err;
+  }
+};
+
 const orgStore = (tx: SqlTx, orgId: string): OrgStore => ({
   async invitation(id) {
     const [r] = await tx.query<RawInvitation>(SQL.invitation, [orgId, id]);
-    if (r === undefined) return null;
-    return {
-      id: r.id,
-      orgId: r.org_id,
-      status: r.status,
-      candidateId: r.candidate_id,
-      sessionId: r.session_id,
-      startedAt: r.started_at,
-      testVersionId: r.test_version_id,
-      candidateLabel: r.candidate_label,
-      contactEmail: r.contact_email,
-      adultConfirmedByInviter: r.adult_confirmed_by_inviter,
-      adultSelfDeclared: r.adult_self_declared,
-      expiresAt: r.expires_at,
-      driveId: r.drive_id,
-      sessionGrantExp: r.session_grant_exp,
-    };
+    return r === undefined ? null : invitationOf(r);
+  },
+  async lockedInvitation(id) {
+    const [r] = await tx.query<RawInvitation>(SQL.lockedInvitation, [orgId, id]);
+    return r === undefined ? null : invitationOf(r);
   },
   async testVersion(id) {
     const [r] = await tx.query<{
@@ -300,6 +360,9 @@ const orgStore = (tx: SqlTx, orgId: string): OrgStore => ({
   async consent(invitationId) {
     const [r] = await tx.query<{ id: string }>(SQL.consent, [orgId, invitationId]);
     return r === undefined ? null : { id: r.id };
+  },
+  async withdrawn(invitationId) {
+    return (await tx.query(SQL.withdrawn, [orgId, invitationId])).length > 0;
   },
   async moveStatus(id, from, to) {
     const rows = await tx.query(SQL.moveStatus, [orgId, id, to, textArray(from)]);
@@ -375,17 +438,33 @@ const orgStore = (tx: SqlTx, orgId: string): OrgStore => ({
     );
     return rows.map((r) => ({ slotId: r.slot_id, startsAt: r.starts_at, available: r.available }));
   },
-  async selfReschedule(id, toSlotId) {
-    try {
-      await tx.query(SQL.selfReschedule, [orgId, id, toSlotId]);
-    } catch (err) {
-      const { code, message } = pgError(err);
-      if (code === '42501' && message.startsWith(GUARD_PREFIX)) {
-        throw new GuardRefusal(message.slice(GUARD_PREFIX.length));
-      }
-      throw err;
-    }
+  selfReschedule: (id, toSlotId) =>
+    guardedMove(() => tx.query(SQL.selfReschedule, [orgId, id, toSlotId])),
+  latestOrgKey: (purpose) => sqlOrgKeys(tx, orgId).latestOrgKey(purpose),
+  insertOrgKey: (key) => sqlOrgKeys(tx, orgId).insertOrgKey(key),
+  async extraTime(invitationId) {
+    const [r] = await tx.query<{
+      choice: ExtraTimeRow['choice'];
+      status: ExtraTimeStatus;
+      requested_pct: ExtraTimePct;
+      granted_pct: number | null;
+      moved: boolean;
+    }>(SQL.extraTime, [orgId, invitationId]);
+    return r === undefined
+      ? null
+      : {
+          choice: r.choice,
+          status: r.status,
+          requestedPct: r.requested_pct,
+          grantedPct: r.granted_pct,
+          moved: r.moved,
+        };
   },
+  async support() {
+    return (await tx.query<SupportContact>(SQL.support, [orgId]))[0] ?? null;
+  },
+  extraTimeReschedule: (id, toSlotId) =>
+    guardedMove(() => tx.query(SQL.extraTimeReschedule, [orgId, id, toSlotId])),
 });
 
 export const createSqlCandidateStore = (db: ApiDb): CandidateStore => ({

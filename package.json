@@ -15,6 +15,7 @@
     "verify": "pnpm typecheck && pnpm lint && pnpm test && pnpm test:rls && pnpm build",
     "verify:fast": "node scripts/verify-fast.mjs",
     "db:types": "node scripts/db-types.mjs",
+    "coverage": "node scripts/coverage.mjs",
     "e2e:staging:preflight": "node scripts/e2e-staging-preflight.mjs",
     "e2e:record": "node scripts/e2e-staging-preflight.mjs --record"
   },

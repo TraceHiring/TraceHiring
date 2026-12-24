@@ -29,14 +29,23 @@
 // An answer that counts another stream, or more events than were sent, acknowledges nothing: it is no answer.
 // FX-8 (W2-16): an answer edit that leaves the queue without being kept, refused or built on a refused one, is counted
 // once, as it leaves; a batch sent again holds only what is still in the queue.
+// M3b (specs/m3b-candidate-experience.md §6): notes are splices of one text, like an answer, and their undo is the same. Every
+// other new event (the diary, help, a reminder, a recording's start and end) is kept like a signal: a refused batch sends it
+// once more, and what a stopped stream did not deliver goes to the next one. The end of a recording counts as an edit.
 // Events carry metadata only; nothing here logs.
-import type { ClientEvent, ClientSignal, SessionState } from '@trace/shared/contracts/candidate';
+import type {
+  ClientEventV3,
+  ClientSignal,
+  SessionState,
+  VoiceView,
+} from '@trace/shared/contracts/candidate';
 import { isEdit } from '../buffer/seal';
 import type { SessionBuffer, StreamTail } from '../buffer/types';
-import { isOffline, type ApiFailure, type CandidateApi } from '../api';
+import { isOffline, type ApiFailure, type CandidateApi, type SessionOver } from '../api';
 import { retryAfterMs } from '../buffer/retry-after';
-import { OFFLINE_MESSAGE } from '../copy';
+import { clockGap, pageNow } from '../page-clock';
 import { isStorableText } from '../text';
+import { testCopy } from './copy';
 import { applySplice, spliceOf } from './splice';
 
 export const OUTBOX = {
@@ -52,19 +61,47 @@ export const OUTBOX = {
   /** At a hand-over, resends of a batch whose answer never came, on the old stream (1, 2, 4 s apart). */
   handOverTries: 3,
   lenEvery: 25,
-  offlineMessage: OFFLINE_MESSAGE,
+  offlineMessage: testCopy['test.offline'].en,
 } as const;
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
-type Body = DistributiveOmit<ClientEvent, 'seq' | 't'>;
+type Body = DistributiveOmit<ClientEventV3, 'seq' | 't'>;
 /** A signal as the signals module reports it: the §4.6 payload without the envelope. */
 export type SignalBody = DistributiveOmit<ClientSignal, 'seq' | 't' | 'kind'>;
+/** An M3b event that nobody edits: raised once, and kept until the edge has it. */
+export type MomentBody = Extract<
+  Body,
+  {
+    kind:
+      | 'voice.start'
+      | 'answer.voice'
+      | 'voice.fail'
+      | 'voice.skip'
+      | 'diary.entry'
+      | 'help.open'
+      | 'help.close'
+      | 'nudge.shown'
+      | 'nudge.corrected';
+  }
+>;
+const MOMENTS: ReadonlySet<Body['kind']> = new Set<MomentBody['kind']>([
+  ...(['voice.start', 'answer.voice', 'voice.fail', 'voice.skip', 'diary.entry'] as const),
+  ...(['help.open', 'help.close', 'nudge.shown', 'nudge.corrected'] as const),
+]);
+/** What no question waits for (`enqueuedSeq`). */
+const BESIDE: ReadonlySet<Body['kind']> = new Set<Body['kind']>([
+  ...(['heartbeat', 'scratch.text', 'diary.entry', 'help.open', 'help.close'] as const),
+  ...(['nudge.shown', 'nudge.corrected'] as const),
+]);
+const isMoment = (body: Body): body is MomentBody => MOMENTS.has(body.kind);
 
 interface Entry {
   /** What is sent and stored. Never changed: a renumbered event is a new object. */
-  event: ClientEvent;
+  event: ClientEventV3;
   /** The signal as the signals module reported it (signal entries only), for a hand-over. */
   signal?: SignalBody;
+  /** An M3b moment without its number, for the same. */
+  moment?: MomentBody;
   /** Monotonic time the event was raised (for a held event, earlier than the time it was queued). */
   raised: number;
   /** Monotonic time it was queued. */
@@ -77,30 +114,39 @@ export interface AckInfo {
   ackSeq: number;
   serverNowMs: number;
   deadlineAtMs: number;
-  /** `serverNow − midpoint(send, receive)`: add to Date.now() to read the server clock. */
+  /** `serverNow − midpoint(send, receive)`: add to `pageNow()` to read the server clock. */
   offsetMs: number;
+  /** `clockGap()` when this batch was sent. */
+  gapMs: number;
   state: SessionState;
   /** M3a §5: what the edge gave back so far. */
   connectivity: { creditedSeconds: number; creditedResumes: number };
   /** Monotonic time the newest event acknowledged on this stream was raised (A-6 `tMaxAcked`); null before one. */
   ackedMono: number | null;
+  /** M3b B-17: every attempt at a voice question so far. */
+  voice?: VoiceView[];
 }
 
 /**
  * `stream_closed`: an outage retired this stream (attach, then carry its tail). `suspended`: the session waits for the
  * recruiter; its tail may still be carried.
  */
-export type EndReason = 'closed' | 'superseded' | 'invalid' | 'stream_closed' | 'suspended';
+export type EndReason = SessionOver | 'closed' | 'stream_closed' | 'suspended';
 
 /** An event a stopped stream hands to the next one (R5-68 b), with the monotonic time it was raised. */
 export type Held =
   | { kind: 'signal'; signal: SignalBody; raisedAt: number }
+  | { kind: 'moment'; moment: MomentBody; raisedAt: number }
   | { kind: 'section.finish'; sectionId: string; raisedAt: number };
 
 export interface OutboxEvents {
   status(status: 'online' | 'offline'): void;
   /** The edge refused an edit: show this last acknowledged value again. */
   revert(item: number, value: { text: string } | { choice: string | null }): void;
+  /** The edge refused an edit of the notes: they are this text again. */
+  revertNotes?(text: string): void;
+  /** The edge did not take the end of this recording. */
+  manifestRefused?(item: number, attempt: number): void;
   /** So many answer edits were not kept, just now (FX-8). Comes before whoever waits for a flush goes on. */
   lost(count: number): void;
   ack(info: AckInfo): void;
@@ -116,6 +162,8 @@ export interface OutboxDeps {
   /** The answers the edge holds at the stream's start (the view). */
   texts: ReadonlyMap<number, string>;
   choices: ReadonlyMap<number, string | null>;
+  /** The notes the edge holds at the stream's start (M3b B-23). */
+  notes?: string;
   /**
    * Monotonic ms every `t` counts from (default: when this outbox is created). The test screen passes one origin for
    * all its streams, so an event held across a transition keeps its `t` (R5-68 b).
@@ -127,7 +175,7 @@ export interface OutboxDeps {
   buffer: Pick<SessionBuffer, 'sync'>;
   /** Monotonic ms (performance.now): event `t` values and the outbox's own timing. */
   monoNow?: () => number;
-  /** Wall-clock ms (Date.now): only for the server-clock midpoint. */
+  /** The page's clock (`pageNow`): only for the server-clock midpoint. */
   wallNow?: () => number;
   on: OutboxEvents;
 }
@@ -140,7 +188,11 @@ export interface Outbox {
    */
   text(item: number, next: string, maxChars: number, nonce: string): boolean;
   choice(item: number, option: string | null, nonce: string): void;
+  /** As `text`, for the notes. */
+  notes(next: string, maxChars: number): boolean;
   signal(signal: SignalBody): void;
+  /** Queues an M3b event; like a signal, also once the stream stopped sending. */
+  moment(body: MomentBody): void;
   /** Queues `section.finish` (v2 sessions): the candidate leaves the section for good (R5-59 e). */
   finish(sectionId: string): void;
   /**
@@ -151,10 +203,12 @@ export interface Outbox {
   handOver(): Promise<Held[]>;
   /** Sends now; true once everything queued before the call is acknowledged, false if offline or ended. */
   flush(): Promise<boolean>;
+  /** `flush` with something to send in every case: true only when the edge has just answered, and told its time (`ack`). */
+  askTime(): Promise<boolean>;
   ackedSeq(): number;
   /**
    * The highest seq an item GET has to wait for (R5-45, R5-66 f): that of the newest queued event, else the acknowledged
-   * one. Heartbeats behind it do not count: they change nothing an item depends on.
+   * one. Heartbeats and M3b's notes, diary, help and reminders do not count: they change nothing an item depends on.
    */
   enqueuedSeq(): number;
   pending(): number;
@@ -172,8 +226,9 @@ export interface Outbox {
   stop(): void;
 }
 
-/** Events never dropped with a refused batch's edits: signals (SR-4) and `section.finish`. */
-const keptAlways = (b: ClientEvent): boolean => b.kind === 'signal' || b.kind === 'section.finish';
+/** Events never dropped with a refused batch's edits: signals (SR-4), `section.finish` and M3b's moments. */
+const keptAlways = (b: ClientEventV3): boolean =>
+  b.kind === 'signal' || b.kind === 'section.finish' || isMoment(b);
 
 const encoder = new TextEncoder();
 const bytesOf = (value: unknown): number => encoder.encode(JSON.stringify(value)).length;
@@ -183,6 +238,7 @@ const ENDS: Partial<Record<ApiFailure['code'], EndReason>> = {
   link_expired: 'closed',
   link_revoked: 'closed',
   superseded: 'superseded',
+  withdrawn: 'withdrawn',
   stream_closed: 'stream_closed',
   suspended: 'suspended',
   token_invalid: 'invalid',
@@ -195,7 +251,7 @@ const ENDS: Partial<Record<ApiFailure['code'], EndReason>> = {
 
 export const createOutbox = (deps: OutboxDeps): Outbox => {
   const mono = deps.monoNow ?? (() => performance.now());
-  const wall = deps.wallNow ?? (() => Date.now());
+  const wall = deps.wallNow ?? pageNow;
   const { on } = deps;
   const opened = deps.originMono ?? mono();
   const envelope = bytesOf({ streamId: deps.streamId, events: [] });
@@ -204,6 +260,8 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
   const current = new Map(deps.texts);
   const confirmedChoice = new Map(deps.choices);
   const currentChoice = new Map(deps.choices);
+  let confirmedNotes = deps.notes ?? '';
+  let currentNotes = confirmedNotes;
 
   /** Unacknowledged events, numbered acked + 1, acked + 2, … without a gap; the sent ones come first. */
   let queue: Entry[] = [];
@@ -228,6 +286,8 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
   let offline = false;
   let failures = 0;
   let notBefore = -Infinity;
+  /** That wait was asked for by the edge (429), not chosen here after a failure. */
+  let limited = false;
   let lastSentAt = -Infinity;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let waiters: { until: number; resolve: (ok: boolean) => void }[] = [];
@@ -235,13 +295,14 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
   const tAt = (raised: number) => Math.max(0, Math.round(raised - opened));
   /** Every caller calls `changed` once it is done with the queue. */
   const enqueue = (body: Body, raised = mono(), signal?: SignalBody) => {
-    if (sealed || (stopped && body.kind !== 'signal')) return;
+    if (sealed || (stopped && body.kind !== 'signal' && !isMoment(body))) return;
     queue.push({
-      event: { seq: acked + queue.length + 1, t: tAt(raised), ...body } as ClientEvent,
+      event: { seq: acked + queue.length + 1, t: tAt(raised), ...body } as ClientEventV3,
       raised,
       at: mono(),
       sent: false,
       ...(signal === undefined ? {} : { signal }),
+      ...(isMoment(body) ? { moment: body } : {}),
     });
   };
 
@@ -281,7 +342,7 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
   const applyTo = (
     texts: Map<number, string>,
     choices: Map<number, string | null>,
-    b: ClientEvent,
+    b: ClientEventV3,
   ) => {
     if (b.kind === 'answer.text') {
       const before = texts.get(b.item) ?? '';
@@ -318,7 +379,7 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
   };
 
   const end = (reason: EndReason) => {
-    if (reason === 'superseded' || reason === 'invalid') stop();
+    if (reason === 'superseded' || reason === 'withdrawn' || reason === 'invalid') stop();
     else halt();
     on.end(reason);
   };
@@ -345,10 +406,16 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
       queue.shift();
       ackedMono = Math.max(ackedMono ?? head.raised, head.raised);
       const { event } = head;
-      if (!refused.has(event.seq)) applyTo(confirmed, confirmedChoice, event);
-      else if (isEdit(event)) {
+      if (!refused.has(event.seq)) {
+        applyTo(confirmed, confirmedChoice, event);
+        if (event.kind === 'scratch.text')
+          confirmedNotes = applySplice(confirmedNotes, event) ?? confirmedNotes;
+      } else if (isEdit(event)) {
+        // Notes are never listed: the edge tells of answers only.
         lost += 1;
-        (event.kind === 'answer.text' ? refusedTexts : refusedChoices).add(event.item);
+        if (event.kind === 'answer.text') refusedTexts.add(event.item);
+        else if (event.kind === 'answer.choice') refusedChoices.add(event.item);
+        else if (event.kind === 'answer.voice') on.manifestRefused?.(event.item, event.attempt);
       }
     }
     if (seq > acked) acked = seq;
@@ -414,7 +481,8 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
       if (event.kind === 'answer.text') texts.add(event.item);
       if (event.kind === 'answer.choice') choices.add(event.item);
     }
-    const hadAnswer = texts.size + choices.size > 0;
+    const notes = batch.some((e) => e.event.kind === 'scratch.text');
+    const hadAnswer = texts.size + choices.size > 0 || notes;
     const again = hadAnswer ? batch.filter((e) => keptAlways(e.event)) : [];
     const edits = () => queue.filter((e) => isEdit(e.event)).length;
     const before = edits();
@@ -424,11 +492,15 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
         (e) =>
           !sent.has(e) &&
           !(e.event.kind === 'answer.text' && texts.has(e.event.item)) &&
-          !(e.event.kind === 'answer.choice' && choices.has(e.event.item)),
+          !(e.event.kind === 'answer.choice' && choices.has(e.event.item)) &&
+          !(e.event.kind === 'scratch.text' && notes),
       ),
     ];
     for (const e of again) e.sent = false;
     const lost = before - edits();
+    if (!hadAnswer)
+      for (const { event } of batch)
+        if (event.kind === 'answer.voice') on.manifestRefused?.(event.item, event.attempt);
     renumber();
     changed();
     for (const item of texts) {
@@ -441,6 +513,10 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
       currentChoice.set(item, choice);
       on.revert(item, { choice });
     }
+    if (notes) {
+      currentNotes = confirmedNotes;
+      on.revertNotes?.(currentNotes);
+    }
     if (lost > 0) on.lost(lost);
   };
 
@@ -449,6 +525,7 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
     failures += 1;
     const wait = OUTBOX.backoffMs[Math.min(failures, OUTBOX.backoffMs.length) - 1] ?? 10_000;
     notBefore = mono() + wait;
+    limited = false;
     if (!offline) {
       offline = true;
       on.status('offline');
@@ -482,13 +559,14 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
     }
     lastSentAt = mono();
     const sentAt = wall();
+    const gapMs = clockGap();
     const res = await deps.api.events(deps.sessionToken, {
       streamId: deps.streamId,
       events: batch.map((e) => e.event),
     });
     inFlight = false;
     try {
-      if (!stopped) settle(res, batch, sentAt);
+      if (!stopped) settle(res, batch, sentAt, gapMs);
     } finally {
       wakeIdle();
     }
@@ -519,6 +597,7 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
     res: Awaited<ReturnType<OutboxDeps['api']['events']>>,
     batch: Entry[],
     sentAt: number,
+    gapMs: number,
   ): void => {
     if (!fits(res)) return goOffline();
     unclear = false;
@@ -537,9 +616,11 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
         serverNowMs,
         deadlineAtMs: Date.parse(res.value.deadlineAt),
         offsetMs: Math.round(serverNowMs - (sentAt + receivedAt) / 2),
+        gapMs,
         state: res.value.state,
         connectivity: res.value.connectivity,
         ackedMono,
+        ...(res.value.voice === undefined ? {} : { voice: res.value.voice }),
       });
       settleWaiters(null);
       // A backlog (a split batch, or events waiting longer than one interval) goes out without waiting for the tick.
@@ -573,6 +654,7 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
     }
     if (failure.status === 429) {
       notBefore = mono() + retryAfterMs(failure.retryAfterSeconds ?? 1);
+      limited = true;
       return later(notBefore - mono());
     }
     if (isOffline(failure)) return goOffline();
@@ -588,7 +670,8 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
   for (const e of deps.held ?? []) {
     if (e.kind === 'signal') {
       enqueue({ kind: 'signal', ...e.signal } as Body, e.raisedAt, e.signal);
-    } else enqueue({ kind: 'section.finish', sectionId: e.sectionId }, e.raisedAt);
+    } else if (e.kind === 'moment') enqueue(e.moment, e.raisedAt);
+    else enqueue({ kind: 'section.finish', sectionId: e.sectionId }, e.raisedAt);
   }
   heartbeat();
   const tick = setInterval(() => void pump(), OUTBOX.batchEveryMs);
@@ -599,6 +682,8 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
     for (const e of queue) {
       if (e.signal !== undefined)
         out.push({ kind: 'signal', signal: e.signal, raisedAt: e.raised });
+      else if (e.moment !== undefined)
+        out.push({ kind: 'moment', moment: e.moment, raisedAt: e.raised });
       else if (e.event.kind === 'section.finish')
         out.push({ kind: 'section.finish', sectionId: e.event.sectionId, raisedAt: e.raised });
     }
@@ -621,6 +706,19 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
       if (stopped || (currentChoice.get(item) ?? null) === option) return;
       enqueue({ kind: 'answer.choice', item, option, n: nonce });
       currentChoice.set(item, option);
+      changed();
+    },
+    notes(next, maxChars) {
+      if (stopped) return false;
+      if (next === currentNotes) return true;
+      if (next.length > maxChars || !isStorableText(next)) return false;
+      enqueue({ kind: 'scratch.text', ...spliceOf(currentNotes, next) });
+      currentNotes = next;
+      changed();
+      return true;
+    },
+    moment(body) {
+      enqueue(body);
       changed();
     },
     signal(signal) {
@@ -655,6 +753,10 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
       queue = queue.filter((e) => e.event.seq > seq);
       acked = seq;
     },
+    askTime() {
+      if (!stopped && !closing) heartbeat();
+      return this.flush();
+    },
     flush() {
       if (stopped || closing) return Promise.resolve(false);
       if (queue.length === 0) return Promise.resolve(true);
@@ -662,15 +764,18 @@ export const createOutbox = (deps: OutboxDeps): Outbox => {
         waiters.push({ until: mono(), resolve });
       });
       if (!inFlight) {
-        if (mono() < notBefore) {
-          // Offline: say so now; the retry timer keeps trying.
-          settleWaiters(false);
-        } else void pump();
+        // Somebody waits for this one, perhaps after pressing "Submit" when the line had just come back: a wait that was chosen
+        // here ends, and the answer says how the line is. A wait that the edge asked for is kept: say so now.
+        if (limited && mono() < notBefore) settleWaiters(false);
+        else {
+          notBefore = -Infinity;
+          void pump();
+        }
       }
       return promise;
     },
     ackedSeq: () => acked,
-    enqueuedSeq: () => queue.filter((e) => e.event.kind !== 'heartbeat').at(-1)?.event.seq ?? acked,
+    enqueuedSeq: () => queue.filter((e) => !BESIDE.has(e.event.kind)).at(-1)?.event.seq ?? acked,
     pending: () => queue.length,
     tail,
     stored: () => stored,

@@ -31,6 +31,7 @@ export function SpecEditor({
   onChange(next: ItemForm): void;
 }) {
   const spec = form.spec;
+  const lang = form.language === 'hi' ? 'hi' : undefined;
   const setSpec = (patch: Partial<SpecForm>) => {
     onChange({ ...form, spec: { ...spec, ...patch } });
   };
@@ -264,6 +265,7 @@ export function SpecEditor({
           <span className={ui.label}>Question template</span>
           <textarea
             className={ui.textarea}
+            lang={lang}
             value={spec.stem}
             onChange={(e) => {
               setSpec({ stem: e.target.value });
@@ -291,6 +293,7 @@ export function SpecEditor({
                 <input
                   className={ui.input}
                   type="text"
+                  lang={lang}
                   value={o.text}
                   onChange={(e) => {
                     setSpec({
@@ -342,7 +345,13 @@ export function SpecEditor({
       </fieldset>
 
       {problems.length > 0 && (
-        <ul role="alert" className={`${ui.items} ${ui.alert}`} aria-label="Parameter spec problems">
+        <ul
+          role="alert"
+          className={`${ui.items} ${ui.alert}`}
+          aria-label="Parameter spec problems"
+          tabIndex={-1}
+          data-problem
+        >
           {problems.map((p) => (
             <li key={`${p.path}:${p.message}`}>
               <code>{p.path}</code>

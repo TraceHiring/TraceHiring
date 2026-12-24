@@ -19,15 +19,28 @@ import {
   SessionAttachRes,
   SessionStartRes,
   ServedItemV2,
+  ServedItemV3,
   SessionAttachResV2,
+  SessionAttachResV3,
+  SessionStartResM3b,
   SessionStartResV2,
 } from '@trace/shared/contracts/candidate';
+import {
+  AccommodationsRes,
+  ExtraTimeStartNowRes,
+  PortalStatusRes,
+  VoiceChunkRes,
+  WithdrawRes,
+} from '@trace/shared/contracts/m3b';
+import { VOICE_POLICY_V1 } from '@trace/shared/voice-policy';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createApi,
   ERROR_STATUS,
+  isAccommodationsRes,
   isAnyView,
   isEventBatchAck,
+  isExtraTimeStartNowRes,
   isInviteResolveRes,
   isNoticeRes,
   isOtpRequestRes,
@@ -35,13 +48,19 @@ import {
   isPhotoRes,
   isPortalRescheduleRes,
   isPortalSlotsRes,
+  isPortalStatusRes,
   isReceipt,
   isServedItem,
   isSessionAttachRes,
   isSessionStartRes,
   isServedItemV2,
+  isServedItemV3,
   isSessionViewV2,
+  isSessionViewV3,
   isSuspendedView,
+  isV2,
+  isVoiceChunkRes,
+  isWithdrawRes,
   ITEM_IMAGE_MAX_BYTES,
   resolveEdgeOrigin,
 } from './api';
@@ -64,6 +83,12 @@ import {
   mcqSection,
   PNG_BYTES,
   BUFFER_KEY,
+  lobbyContext,
+  NO_FLAGS,
+  statusRes,
+  viewV3At,
+  voiceItem,
+  voiceSection,
   connectivityOf,
   suspendedViewAt,
   suspendedViewV2At,
@@ -807,6 +832,157 @@ describe('M3a: suspended answers, the buffer key and the fields the app now need
   });
 });
 
+describe('M3b: the lobby, withdrawal, status and voice routes (§7.1)', () => {
+  const api = createApi(ORIGIN);
+  const always = (res: Response) => () => res;
+  const sent = () => {
+    const call = calls.at(-1);
+    const { method, body } = call?.init ?? {};
+    return { url: call?.url.slice(ORIGIN.length), method, body, headers: headersOf(call) };
+  };
+
+  it('the consent names the language shown, and the notice is asked for in one (B-3)', async () => {
+    answer = () => json(200, NOTICE);
+    await api.notice(LOBBY_TOKEN, 'hi');
+    expect(sent()).toMatchObject({ method: 'GET', url: '/v1/lobby/notice?language=hi' });
+    await api.notice(LOBBY_TOKEN);
+    expect(sent().url).toBe('/v1/lobby/notice');
+  });
+
+  it('a status code is asked for with its purpose; a lobby code keeps the first body', async () => {
+    answer = () => json(200, { resendAfterSeconds: 30, expiresInSeconds: 600, channel: 'email' });
+    for (const [purpose, body] of [
+      ['status', { token: LINK_TOKEN, purpose: 'status' }],
+      ['lobby', { token: LINK_TOKEN }],
+      [undefined, { token: LINK_TOKEN }],
+    ] as const) {
+      await api.otpRequest(LINK_TOKEN, purpose);
+      expect(JSON.parse(String(sent().body))).toEqual(body);
+    }
+  });
+
+  it('declares, and takes the automatic extra time, with the lobby token', async () => {
+    const declared = { extraTime: null, flags: NO_FLAGS };
+    answer = always(json(200, declared));
+    const body = { declarationId: SESSION_ID, kinds: ['no_camera' as const], extraTime: null };
+    expect(await api.accommodations(LOBBY_TOKEN, body)).toEqual({ ok: true, value: declared });
+    expect(sent()).toMatchObject({ method: 'POST', url: '/v1/lobby/accommodations' });
+    expect(sent().headers['authorization']).toBe(`Bearer ${LOBBY_TOKEN}`);
+    expect(JSON.parse(String(sent().body))).toEqual(body);
+    answer = always(json(409, { error: 'conflict' }));
+    expect(await api.extraTimeStartNow(LOBBY_TOKEN)).toMatchObject({ code: 'conflict' });
+    expect(sent()).toMatchObject({ method: 'POST', url: '/v1/lobby/extra-time/start-now' });
+  });
+
+  it('every withdrawal sends the literal word, with its own token, to its own route (AT-M3b-05)', async () => {
+    answer = () => json(200, { state: 'withdrawn', pending: true });
+    const calls = [
+      ['/v1/lobby/withdraw', LOBBY_TOKEN, api.lobbyWithdraw],
+      ['/v1/session/withdraw', SESSION_TOKEN, api.sessionWithdraw],
+      ['/v1/portal/withdraw', PORTAL_TOKEN, api.portalWithdraw],
+    ] as const;
+    for (const [url, token, call] of calls) {
+      expect(await call(token)).toEqual({ ok: true, value: { state: 'withdrawn', pending: true } });
+      expect(sent()).toMatchObject({ method: 'POST', url, body: '{"confirm":"withdraw"}' });
+      expect(sent().headers['authorization']).toBe(`Bearer ${token}`);
+    }
+  });
+
+  it('the status page is read with the portal token; an answer with a score fits nothing (rule 5)', async () => {
+    answer = always(json(200, statusRes()));
+    expect(await api.portalStatus(PORTAL_TOKEN)).toEqual({ ok: true, value: statusRes() });
+    expect(sent()).toMatchObject({ method: 'GET', url: '/v1/portal/status' });
+    answer = always(json(200, { ...statusRes(), score: 71 }));
+    expect(await api.portalStatus(PORTAL_TOKEN)).toMatchObject({ ok: false, code: 'unexpected' });
+  });
+
+  it('a retake is asked for only when the caller says so (W1-19)', async () => {
+    answer = () => json(200, voiceItem(3));
+    expect(await api.item(SESSION_TOKEN, 3, 7)).toEqual({ ok: true, value: voiceItem(3) });
+    expect(sent().url).toBe('/v1/session/items/3?afterSeq=7');
+    await api.item(SESSION_TOKEN, 3, 7, true);
+    expect(sent().url).toBe('/v1/session/items/3?afterSeq=7&retake=1');
+  });
+
+  it('a piece of a recording is a raw PUT with its type and hash; a bad one sends nothing', async () => {
+    const piece = {
+      position: 3,
+      attempt: 1 as const,
+      chunk: 0,
+      mime: 'audio/webm;codecs=opus' as const,
+      sha256: SHA,
+      body: new Uint8Array([1, 2, 3]),
+    };
+    answer = () => json(200, { chunk: 0, received: true });
+    expect(await api.voiceChunk(SESSION_TOKEN, piece)).toMatchObject({ ok: true });
+    expect(sent()).toMatchObject({
+      method: 'PUT',
+      url: '/v1/session/voice/3/1/0',
+      body: piece.body,
+    });
+    expect(sent().headers).toMatchObject({
+      authorization: `Bearer ${SESSION_TOKEN}`,
+      'content-type': 'audio/webm;codecs=opus',
+      'x-chunk-sha256': SHA,
+    });
+    calls = [];
+    for (const bad of [
+      { position: 0 },
+      { chunk: -1 },
+      { sha256: 'x' },
+      { body: new Uint8Array(0) },
+      { body: new Uint8Array(VOICE_POLICY_V1.chunkMaxBytes + 1) },
+    ])
+      expect(await api.voiceChunk(SESSION_TOKEN, { ...piece, ...bad })).toMatchObject({
+        code: 'bad_request',
+      });
+    expect(calls).toEqual([]);
+  });
+
+  it('the network check times one round trip of 64 KiB of zeros, and says when it was not one', async () => {
+    const zeros = (n: number) => new Response(new Uint8Array(n), { status: 200 });
+    answer = always(zeros(65_536));
+    const res = await api.netcheck(LOBBY_TOKEN);
+    expect(res.ok && res.value.ms >= 0).toBe(true);
+    const body = sent().body as unknown as Uint8Array;
+    expect([sent().url, body.length, body.some((b) => b !== 0)]).toEqual([
+      '/v1/lobby/netcheck',
+      65_536,
+      false,
+    ]);
+    answer = always(zeros(10));
+    expect(await api.netcheck(LOBBY_TOKEN)).toMatchObject({ ok: false, code: 'unexpected' });
+    answer = always(zeros(65_537));
+    expect(await api.netcheck(LOBBY_TOKEN)).toMatchObject({ ok: false, code: 'unexpected' });
+    answer = always(json(429, { error: 'rate_limited' }));
+    expect(await api.netcheck(LOBBY_TOKEN)).toMatchObject({ ok: false, code: 'rate_limited' });
+    answer = () => Promise.reject(new TypeError('offline'));
+    expect(await api.netcheck(LOBBY_TOKEN)).toMatchObject({ ok: false, code: 'network' });
+  });
+
+  it('the practice questions come from the app’s own origin, without a token; nothing else is asked for', async () => {
+    answer = always(json(200, { v: 1 }));
+    expect(await api.practiceTest()).toEqual({ v: 1 });
+    expect(calls.map((c) => c.url)).toEqual(['/practice/practice-v1.json']);
+    expect(calls[0]?.init).toMatchObject({ credentials: 'omit' });
+    expect(headersOf(calls[0])).toEqual({});
+    answer = always(new Response('<html>', { status: 200 }));
+    expect(await api.practiceTest()).toBeNull();
+    answer = always(json(404, {}));
+    expect(await api.practiceTest()).toBeNull();
+    answer = () => Promise.reject(new TypeError('offline'));
+    expect(await api.practiceTest()).toBeNull();
+  });
+
+  it('a v3 view has the rules of a v2 one', () => {
+    expect([isV2(viewAt(NOW)), isV2(viewV2At(NOW)), isV2(viewV3At(NOW))]).toEqual([
+      false,
+      true,
+      true,
+    ]);
+  });
+});
+
 describe('hand checks agree with the zod contracts', () => {
   const view = viewAt(NOW, {
     answers: [
@@ -815,6 +991,15 @@ describe('hand checks agree with the zod contracts', () => {
     ],
   });
   const viewV2 = viewV2At(NOW);
+  const login = { lobbyToken: LOBBY_TOKEN, expiresAt: '2026-10-19T10:30:00.000Z', next: 'photo' };
+  const grant = { sessionToken: SESSION_TOKEN, expiresAt: '2026-10-19T12:00:00.000Z' };
+  const over = { state: 'submitted', sessionId: SESSION_ID, receipt: RECEIPT };
+  const PENDING = {
+    status: 'pending' as const,
+    requestedPct: 50 as const,
+    grantedPct: null,
+    decisionDueAt: '2026-10-21T10:00:00.000Z',
+  };
   const cases: [
     string,
     (v: unknown) => boolean,
@@ -831,6 +1016,7 @@ describe('hand checks agree with the zod contracts', () => {
         { state: 'started', title: 'T', durationMinutes: 30 },
         { state: 'started', schedule: null },
         { state: 'expired', schedule: null },
+        { state: 'withdrawn' },
         driveResolve(scheduled('wait_lobby'), 'created'),
         driveResolve(scheduled('reschedule_offer'), 'otp_verified'),
         driveResolve(openWindow('lobby_open')),
@@ -929,7 +1115,7 @@ describe('hand checks agree with the zod contracts', () => {
       NoticeRes,
       [NOTICE],
       [
-        { ...NOTICE, language: 'hi' },
+        { ...NOTICE, language: 'ta' },
         { ...NOTICE, bodyText: '' },
         { ...NOTICE, renderedSha256: 'A'.repeat(64) },
       ],
@@ -1095,6 +1281,219 @@ describe('hand checks agree with the zod contracts', () => {
         { ...writtenItemV2(3), media: [{ hash: SHA, alt: 'a'.repeat(301) }] },
         { ...mcqItemV2(1), media: Array.from({ length: 5 }, () => ({ hash: SHA, alt: 'x' })) },
         { ...mcqItemV2(1), variantId: 'nope' },
+      ],
+    ],
+    [
+      'OtpVerifyRes with the lobby context (B-43)',
+      isOtpVerifyRes,
+      OtpVerifyRes,
+      [
+        { ...login, next: 'deviceCheck', lobby: lobbyContext() },
+        {
+          ...login,
+          lobby: lobbyContext({ accommodationsDeclared: true, flags: null, extraTime: PENDING }),
+        },
+        { ...login, lobby: lobbyContext({ support: { email: null, whatsapp: null } }) },
+      ],
+      [
+        { ...login, next: 'rules' },
+        { ...login, lobby: null },
+        { ...login, lobby: { ...lobbyContext(), kinds: ['no_camera'] } },
+        { ...login, lobby: { ...lobbyContext(), flags: undefined } },
+        { ...login, lobby: { ...lobbyContext(), extraTimeAutoMaxPct: 26 } },
+        { ...login, lobby: { ...lobbyContext(), invitationEndsAt: 'soon' } },
+        { ...login, lobby: lobbyContext({ extraTime: { ...PENDING, grantedPct: 25 } }) },
+        { ...login, lobby: { ...lobbyContext(), support: { email: null, whatsapp: '0980' } } },
+        { ...login, lobby: { ...lobbyContext(), uses: { voice: true } } },
+      ],
+    ],
+    [
+      'AccommodationsRes',
+      isAccommodationsRes,
+      AccommodationsRes,
+      [
+        { extraTime: null, flags: NO_FLAGS },
+        { extraTime: PENDING, flags: NO_FLAGS },
+        { extraTime: PENDING, flags: NO_FLAGS, extraTimeAutoMaxPct: 0 },
+        { extraTime: PENDING, flags: NO_FLAGS, extraTimeAutoMaxPct: 25 },
+      ],
+      [
+        { extraTime: PENDING, flags: NO_FLAGS, extraTimeAutoMaxPct: 26 },
+        { extraTime: PENDING, flags: NO_FLAGS, extraTimeAutoMaxPct: null },
+        { extraTime: PENDING, flags: NO_FLAGS, extraTimeAutoMaxPct: '10' },
+        { extraTime: null },
+        { extraTime: null, flags: null },
+        { extraTime: null, flags: { ...NO_FLAGS, kinds: [] } },
+        { extraTime: { ...PENDING, status: 'approved' }, flags: NO_FLAGS },
+        { extraTime: { ...PENDING, requestedPct: 30 }, flags: NO_FLAGS },
+      ],
+    ],
+    [
+      'ExtraTimeStartNowRes',
+      isExtraTimeStartNowRes,
+      ExtraTimeStartNowRes,
+      [{ extraTime: { ...PENDING, status: 'auto_approved', grantedPct: 0 } }],
+      [{ extraTime: null }, { extraTime: { ...PENDING, grantedPct: 101 } }],
+    ],
+    [
+      'WithdrawRes',
+      isWithdrawRes,
+      WithdrawRes,
+      [
+        { state: 'withdrawn', pending: true },
+        { state: 'withdrawn', pending: false },
+      ],
+      [
+        { state: 'withdrawn' },
+        { state: 'submitted', pending: true },
+        {},
+        { state: 'withdrawn', pending: true, valueOf: 72 }, // a name every object has
+      ],
+    ],
+    [
+      'PortalStatusRes',
+      isPortalStatusRes,
+      PortalStatusRes,
+      [
+        statusRes(),
+        statusRes({
+          progress: 'withdrawn',
+          reportDueAt: null,
+          withdrawal: { status: 'recorded', requestedAt: RECEIPT.submittedAt },
+        }),
+        statusRes({
+          progress: 'not_started',
+          submittedAt: null,
+          receiptRef: null,
+          extraTime: PENDING,
+        }),
+      ],
+      [
+        { ...statusRes(), band: 'clear' },
+        { ...statusRes(), title: '' },
+        { ...statusRes(), progress: 'rejected' },
+        { ...statusRes(), submittedAt: undefined },
+        { ...statusRes(), receiptRef: 'ABCDEFGI' },
+        { ...statusRes(), withdrawal: { status: 'recorded' } },
+        { ...statusRes(), media: { startPhoto: true } },
+        { ...statusRes(), media: { startPhoto: true, voiceAnswers: [{ number: 0 }] } },
+      ],
+    ],
+    [
+      'VoiceChunkRes',
+      isVoiceChunkRes,
+      VoiceChunkRes,
+      [{ chunk: 0, received: true }],
+      [{ chunk: 0, received: false }, { chunk: -1, received: true }, { received: true }],
+    ],
+    [
+      'SessionStartResM3b',
+      isSessionStartRes,
+      SessionStartResM3b,
+      [
+        { ...grant, view: viewV3At(NOW) },
+        { ...grant, view: viewV2, bufferKey: BUFFER_KEY },
+        { state: 'withdrawn' },
+        { ...over, settle: grant },
+        { ...over, settle: { ...grant, bufferKey: BUFFER_KEY } },
+        { ...over, settle: { ...grant, voice: [] } },
+        {
+          ...over,
+          settle: {
+            ...grant,
+            voice: [{ position: 3, attempt: 1, state: 'open', retakeOffered: false }],
+          },
+        },
+        { state: 'suspended_awaiting_reschedule', sessionId: SESSION_ID, tail: null },
+      ],
+      [
+        { state: 'withdrawn', receipt: RECEIPT },
+        { state: 'withdrawn', sessionId: SESSION_ID },
+        { ...over, settle: null },
+        { ...over, settle: { sessionToken: SESSION_TOKEN } },
+        { ...over, settle: { ...grant, voice: null } },
+        { ...over, settle: { ...grant, voice: [{ position: 3, attempt: 1, state: 'open' }] } },
+        { ...grant, view: viewV3At(NOW), settle: grant },
+        {
+          state: 'suspended_awaiting_reschedule',
+          sessionId: SESSION_ID,
+          tail: null,
+          settle: grant,
+        },
+      ],
+    ],
+    [
+      'SessionAttachResV3',
+      (v: unknown) =>
+        typeof v === 'object' && v !== null && isSessionViewV3((v as { view?: unknown }).view),
+      SessionAttachResV3,
+      [
+        { view: viewV3At(NOW) },
+        {
+          view: {
+            ...viewV3At(NOW, {
+              voice: [{ position: 3, attempt: 2, state: 'open', retakeOffered: false }],
+            }),
+            extraTimeSeconds: 450,
+            nudgesShown: 3,
+            accommodationFlags: NO_FLAGS,
+            support: { email: null, whatsapp: null },
+            scratch: '',
+            language: 'hi',
+          },
+        },
+      ],
+      [
+        { view: viewV2 },
+        { view: { ...viewV3At(NOW), voice: undefined } },
+        { view: { ...viewV3At(NOW), v: 2 } },
+        { view: viewV3At(NOW, { sections: [voiceSection({ navigation: 'free' })] }) },
+        { view: viewV3At(NOW, { sections: [voiceSection({ pasteRule: 'blocked' })] }) },
+        {
+          view: viewV3At(NOW, {
+            voice: [{ position: 3, attempt: 3, state: 'open', retakeOffered: false }],
+          }),
+        },
+        { view: { ...viewV3At(NOW), nudgesShown: 4 } },
+        { view: { ...viewV3At(NOW), language: 'ta' } },
+        { view: { ...viewV3At(NOW), extraTimeSeconds: -1 } },
+        { view: { ...viewV3At(NOW), scratch: 'x'.repeat(10_001) } },
+        { view: { ...viewV3At(NOW), accommodationFlags: { applied: true } } },
+      ],
+    ],
+    [
+      'ServedItemV3',
+      isServedItemV3,
+      ServedItemV3,
+      [
+        mcqItemV2(1),
+        writtenItemV2(3),
+        voiceItem(3),
+        voiceItem(3, { attempt: 2, prepSeconds: 0, media: [{ hash: SHA, alt: 'A chart' }] }),
+      ],
+      [
+        { ...voiceItem(3), attempt: 3 },
+        { ...voiceItem(3), prepSeconds: 121 },
+        { ...voiceItem(3), maxAnswerSeconds: 14 },
+        { ...voiceItem(3), options: MCQ_ITEM.options },
+        { ...voiceItem(3), maxChars: 10 },
+        { ...writtenItemV2(3), kind: 'voice' },
+      ],
+    ],
+    [
+      'EventBatchAck with voice attempts (B-17)',
+      isEventBatchAck,
+      EventBatchAck,
+      [
+        {
+          ...ackOf(3, NOW, NOW),
+          voice: [{ position: 3, attempt: 1, state: 'incomplete', retakeOffered: true }],
+        },
+      ],
+      [
+        { ...ackOf(3, NOW, NOW), voice: [{ position: 3, attempt: 1, state: 'gone' }] },
+        { ...ackOf(3, NOW, NOW), voice: null },
+        { ...ackOf(3, NOW, NOW), state: 'withdrawn' },
       ],
     ],
     [

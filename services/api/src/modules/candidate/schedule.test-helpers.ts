@@ -5,7 +5,7 @@ import { createLogger } from '@trace/shared/log';
 import { createDemoOutbox } from '../outbox/outbox-writer.js';
 import { fakeOutboxNamespace } from '../outbox/outbox.test-helpers.js';
 import { runCandidateMethod, type ServiceMethod } from './candidate-rpc.js';
-import { ORG, fakeStore, makeTestKeys } from './candidate.test-helpers.js';
+import { ORG, fakeStore, gatewayDeps, makeTestKeys } from './candidate.test-helpers.js';
 import { sha256Hex } from './encoding.js';
 import type { OtpMail } from './otp-mail.js';
 import { createCandidateService, type CandidateDeps } from './service.js';
@@ -23,6 +23,7 @@ export const m2Setup = async (opts: { mailer?: boolean } = {}) => {
   if (outbox === null) throw new Error('outbox');
   const mails: OtpMail[] = [];
   let id = 0;
+  const gateway = gatewayDeps();
   const deps: CandidateDeps = {
     store: fake.store,
     signer: async () => keys.signer,
@@ -36,6 +37,7 @@ export const m2Setup = async (opts: { mailer?: boolean } = {}) => {
               mails.push(m);
             },
           },
+    ...gateway.deps,
     now: () => fake.clock.now,
     newId: () => {
       id += 1;
@@ -52,7 +54,7 @@ export const m2Setup = async (opts: { mailer?: boolean } = {}) => {
   const setNow = (ms: number) => {
     fake.clock.now = ms;
   };
-  return { fake, keys, svc, deps, run, mails, lines, setNow };
+  return { fake, keys, gateway, outbox, svc, deps, run, mails, lines, setNow };
 };
 
 export type M2Ctx = Awaited<ReturnType<typeof m2Setup>>;

@@ -82,13 +82,15 @@ const FREEZE_COPY =
 
 /**
  * Approved synthetic items for both templates' pools (§6.1 blueprints): a pool needs its section's draw count
- * (verbal 10, customer service 10, reading 8, written 1), and two more are added.
+ * (verbal 10, customer service 10, reading 8, written 1, spoken English 1), and two more are added: a voice section
+ * needs a spare question for a second try (M3b B-17).
  */
 const BANK_NEEDS = [
   { skill: 'verbal', format: 'mcq', count: 12 },
   { skill: 'customer_service_sjt', format: 'mcq', count: 12 },
   { skill: 'reading', format: 'mcq', count: 10 },
   { skill: 'written_communication', format: 'written', count: 3 },
+  { skill: 'spoken_english', format: 'voice', count: 3 },
 ] as const;
 
 /** What the two serial tests hand each other. */
@@ -120,12 +122,13 @@ const CUSTOMER_SUPPORT: Scenario = {
 const BPO_VOICE: Scenario = {
   file: 'm1-at30',
   jobTitle: `BPO Voice Associate ${RUN}`,
-  radio: 'BPO Voice (version 1, Standard)',
+  // Version 2: M3b made its voice section available (B-15).
+  radio: 'BPO Voice (version 2, Standard)',
   // 9 of the template's 12 keywords (bpo, voice, calls, inbound, telecaller, process, english, communication, accent):
   // 750 permille, far above the 150 the api proposes at (services/api/src/modules/templates/routes.ts).
   jd: '[synthetic] Inbound BPO voice process. Handle calls in English with a clear accent and strong communication. Telecaller role.',
-  sections: ['Verbal ability', 'Reading comprehension', 'Written communication'],
-  skipped: ['Spoken English (voice section)', 'Typing (typing section)'],
+  sections: ['Verbal ability', 'Reading comprehension', 'Written communication', 'Spoken English'],
+  skipped: ['Typing (typing section)'],
 };
 
 /** Signs in once per run (modelled and measured), or reuses the session of the first test. */
@@ -321,7 +324,7 @@ test.describe('a recruiter publishes from a role template (AT-M1-01, AT-M1-30)',
     await publishFromTemplate(CUSTOMER_SUPPORT, { browser, context, page, request }, testInfo);
   });
 
-  test('AT-M1-30: the BPO Voice template, found from a job description; its voice section is skipped with a note', async ({
+  test('AT-M1-30: the BPO Voice template, found from a job description, with its voice section; typing is skipped with a note', async ({
     browser,
     context,
     page,

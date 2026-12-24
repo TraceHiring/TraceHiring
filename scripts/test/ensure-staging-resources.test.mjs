@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   BUCKETS,
+  EXPIRY_RULES,
   QUEUES,
   ensureResources,
   main,
@@ -55,12 +56,50 @@ const existing =
     return queueInfo(queueAs ?? args[4]);
   };
 
-/** A fake wrangler that records each call and answers with `answer(args)`. */
-const recorder = (answer = () => ok) => {
+const isRuleCall = (args) => args[2] === 'r2' && args[4] === 'lifecycle';
+const NO_RULES = {
+  status: 0,
+  stdout:
+    "Listing lifecycle rules for bucket 'b'...\nThere are no lifecycle rules for bucket 'b'.\n",
+  stderr: '',
+};
+/** What `wrangler r2 bucket lifecycle list` prints (wrangler 4.149 tableFromLifecycleRulesResponse), one block a rule. */
+const ruleList = (...rules) => ({
+  status: 0,
+  stdout: `Listing lifecycle rules for bucket 'b'...\n${rules
+    .map(
+      ({ name, enabled = 'Yes', prefix, action }) =>
+        `name:     ${name}\nenabled:  ${enabled}\nprefix:   ${prefix}\naction:   ${action}`,
+    )
+    .join('\n\n')}\n`,
+  stderr: '',
+});
+const VOICE_RULE = {
+  name: 'voice-parts-3-days',
+  prefix: 'voice-parts/',
+  action: 'Expire objects after 3 days',
+};
+const DEFAULT_RULE = {
+  name: 'Default Multipart Abort Rule',
+  prefix: '(all prefixes)',
+  action: 'Abort incomplete multipart uploads after 7 days',
+};
+
+/**
+ * A fake wrangler that records each call and answers with `answer(args)`. The lifecycle calls are kept apart
+ * (`ruleCalls`) and answered by `rules(args)`: by default no rule exists and adding one works.
+ */
+const recorder = (answer = () => ok, rules = (args) => (args[5] === 'list' ? NO_RULES : ok)) => {
   const calls = [];
+  const ruleCalls = [];
   return {
     calls,
+    ruleCalls,
     run: (args) => {
+      if (isRuleCall(args)) {
+        ruleCalls.push(args);
+        return rules(args);
+      }
       calls.push(args);
       return answer(args);
     },
@@ -87,6 +126,11 @@ describe('the resource names', () => {
       // M2 R5-9: the messaging queue (max_retries 7 = 8 attempts, then its DLQ).
       'trace-messages-dlq-staging',
       'trace-messages-staging',
+      // M4 bridge: the two result sides, integrity (M4) and scoring (M5).
+      'trace-integrity-dlq-staging',
+      'trace-integrity-staging',
+      'trace-scoring-dlq-staging',
+      'trace-scoring-staging',
     ]);
   });
 
@@ -151,8 +195,12 @@ describe('ensureResources', () => {
       ['exec', 'wrangler', 'queues', 'create', 'trace-admin-staging'],
       ['exec', 'wrangler', 'queues', 'create', 'trace-messages-dlq-staging'],
       ['exec', 'wrangler', 'queues', 'create', 'trace-messages-staging'],
+      ['exec', 'wrangler', 'queues', 'create', 'trace-integrity-dlq-staging'],
+      ['exec', 'wrangler', 'queues', 'create', 'trace-integrity-staging'],
+      ['exec', 'wrangler', 'queues', 'create', 'trace-scoring-dlq-staging'],
+      ['exec', 'wrangler', 'queues', 'create', 'trace-scoring-staging'],
     ]);
-    expect(report).toHaveLength(N_ALL);
+    expect(report).toHaveLength(N_ALL + EXPIRY_RULES.length);
     expect(report.join('\n')).toMatch(/created/);
   });
 
@@ -160,9 +208,9 @@ describe('ensureResources', () => {
     const w = recorder(existing());
     const { violations, report } = ensureResources({ run: w.run });
     expect(violations).toEqual([]);
-    expect(report).toHaveLength(N_ALL);
+    expect(report).toHaveLength(N_ALL + EXPIRY_RULES.length);
     expect(report.join('\n')).toMatch(/already exists \(confirmed\)/);
-    expect(report.join('\n')).not.toMatch(/created/);
+    expect(report.join('\n')).not.toMatch(/: created/);
   });
 
   // Security review S6 (docs/reviews/D1-security-review-wave0-rest.md): an "exists" answer is
@@ -183,6 +231,10 @@ describe('ensureResources', () => {
       ['exec', 'wrangler', 'queues', 'info', 'trace-admin-staging'],
       ['exec', 'wrangler', 'queues', 'info', 'trace-messages-dlq-staging'],
       ['exec', 'wrangler', 'queues', 'info', 'trace-messages-staging'],
+      ['exec', 'wrangler', 'queues', 'info', 'trace-integrity-dlq-staging'],
+      ['exec', 'wrangler', 'queues', 'info', 'trace-integrity-staging'],
+      ['exec', 'wrangler', 'queues', 'info', 'trace-scoring-dlq-staging'],
+      ['exec', 'wrangler', 'queues', 'info', 'trace-scoring-staging'],
     ]);
   });
 
@@ -413,11 +465,107 @@ describe('ensureResources', () => {
     for (const answer of [() => ok, () => exists('x'), () => fail, existing()]) {
       const w = recorder(answer);
       ensureResources({ run: w.run });
-      for (const args of w.calls) {
-        expect(args.join(' ')).not.toMatch(/delete|remove|purge|--force/i);
+      for (const args of [...w.calls, ...w.ruleCalls]) {
+        expect(args.join(' ')).not.toMatch(/delete|remove|purge|--force| set /i);
+        if (isRuleCall(args)) {
+          expect(['list', 'add']).toContain(args[5]);
+          continue;
+        }
         expect(['create', 'info']).toContain(verbOf(args));
       }
     }
+  });
+});
+
+// M3b B-19, B-20: a voice chunk is deleted at assembly or at the end of the settle window. R2 itself deletes what a crash
+// left behind, three days later. The rule names one prefix, so nothing else in the evidence bucket can expire.
+describe('the expiry rule on voice-parts/', () => {
+  const list = ['exec', 'wrangler', 'r2', 'bucket', 'lifecycle', 'list', 'trace-evidence-staging'];
+  const add = [
+    'exec',
+    'wrangler',
+    'r2',
+    'bucket',
+    'lifecycle',
+    'add',
+    'trace-evidence-staging',
+    'voice-parts-3-days',
+    'voice-parts/',
+    '--expire-days',
+    '3',
+  ];
+
+  it('is the only one, on the prefix that voicePartKey writes', () => {
+    expect(EXPIRY_RULES).toEqual([
+      {
+        bucket: 'trace-evidence-staging',
+        name: 'voice-parts-3-days',
+        prefix: 'voice-parts/',
+        days: 3,
+      },
+    ]);
+    const policy = readFileSync(path.join(REPO, 'packages/shared/src/voice-policy.ts'), 'utf8');
+    expect(policy).toContain('`voice-parts/$' + '{place.orgId}/');
+  });
+
+  it('is added when it is missing, beside whatever rules exist', () => {
+    for (const existingRules of [NO_RULES, ruleList(DEFAULT_RULE)]) {
+      const w = recorder(undefined, (args) => (args[5] === 'list' ? existingRules : ok));
+      const { violations, report } = ensureResources({ run: w.run });
+      expect(violations).toEqual([]);
+      expect(w.ruleCalls).toEqual([list, add]);
+      expect(report.at(-1)).toMatch(/voice-parts-3-days: added/);
+    }
+  });
+
+  it('is left alone when it is there as it should be, also in colour', () => {
+    const plainList = ruleList(DEFAULT_RULE, VOICE_RULE);
+    const coloured = {
+      ...plainList,
+      stdout: plainList.stdout.replace(
+        /^(\w+:)(\s+)(.*)$/gm,
+        '\x1b[37m$1\x1b[39m$2\x1b[90m$3\x1b[39m',
+      ),
+    };
+    for (const answer of [plainList, coloured]) {
+      const w = recorder(undefined, () => answer);
+      const { violations, report } = ensureResources({ run: w.run });
+      expect(violations).toEqual([]);
+      expect(w.ruleCalls).toEqual([list]);
+      expect(report.at(-1)).toMatch(/voice-parts-3-days: already set \(confirmed\)/);
+    }
+  });
+
+  it.each([
+    ['another age', { action: 'Expire objects after 30 days' }],
+    ['another prefix', { prefix: 'media/' }],
+    ['every prefix', { prefix: '(all prefixes)' }],
+    ['switched off', { enabled: 'No' }],
+    ['a second action', { action: 'Expire objects after 3 days, Transition to Infrequent Access' }],
+  ])('a rule of that name with %s fails the deploy and is not replaced', (_label, patch) => {
+    const w = recorder(undefined, () => ruleList({ ...VOICE_RULE, ...patch }));
+    const { violations } = ensureResources({ run: w.run });
+    expect(violations).toHaveLength(1);
+    expect(violations[0]).toMatch(/voice-parts-3-days: exists but differs/);
+    expect(w.ruleCalls).toEqual([list]);
+  });
+
+  it('fails when the list fails or is not understood, and when the rule cannot be added', () => {
+    for (const answer of [fail, { status: 0, stdout: '', stderr: '' }]) {
+      const w = recorder(undefined, () => answer);
+      expect(ensureResources({ run: w.run }).violations).toHaveLength(1);
+      expect(w.ruleCalls).toEqual([list]);
+    }
+    const w = recorder(undefined, (args) => (args[5] === 'list' ? NO_RULES : fail));
+    const { violations } = ensureResources({ run: w.run });
+    expect(violations).toHaveLength(1);
+    expect(violations[0]).toMatch(/voice-parts-3-days: add failed.*Cloudflare codes 10000/);
+  });
+
+  it('is not tried on a bucket that could not be confirmed', () => {
+    const w = recorder((args) => (args.includes('trace-evidence-staging') ? fail : ok));
+    expect(ensureResources({ run: w.run }).violations).toHaveLength(1);
+    expect(w.ruleCalls).toEqual([]);
   });
 });
 

@@ -186,6 +186,79 @@ describe('renderMessage', () => {
   });
 });
 
+// M3b B-42 (specs/m3b-candidate-experience.md; pre-flight §4). The Hindi lines are the seed's of
+// supabase/migrations/20261222120000_m3b_candidate.sql, a draft until a native reviewer approves them (F-M3b-6).
+describe('times in the language of the template', () => {
+  const HINDI_REMINDER: RenderTemplate = {
+    language: 'hi',
+    subjectTemplate: 'याद दिलाना: {{org_name}} की ओर से आपका {{test_name}} टेस्ट',
+    bodyTemplate:
+      'नमस्ते {{candidate_first_name}},\n\nकब: {{starts_at_ist}}\nपूरा करने का अंतिम समय: {{deadline_ist}}',
+  };
+  const reminder = (patch: Partial<RenderFacts> = {}) =>
+    renderMessage(HINDI_REMINDER, facts({ purpose: 'reminder', inviteUrl: null, ...patch }));
+
+  it('a Hindi email names the day and the month in Hindi, in both parts', () => {
+    const { bodyText, bodyHtml } = reminder();
+    for (const part of [bodyText, bodyHtml]) {
+      expect(part).toContain('कब: मंगल, 3 नवंबर 2026, 1:30 am IST');
+      expect(part).toContain('पूरा करने का अंतिम समय: मंगल, 1 दिसंबर 2026, 12:00 am IST');
+      expect(part).not.toMatch(/Tue|Nov|Dec|Any time/);
+    }
+    expect(bodyHtml).toContain('<html lang="hi">');
+  });
+
+  it('an open-window drive too', () => {
+    expect(reminder({ driveMode: 'open_window', startsAt: null }).bodyText).toContain(
+      'कब: मंगल, 1 दिसंबर 2026, 12:00 am IST से पहले कभी भी',
+    );
+  });
+
+  it('every month and weekday has a Hindi name', () => {
+    const seen = new Set<string>();
+    for (let m = 0; m < 12; m += 1) {
+      const text = formatIst(Date.UTC(2026, m, 1 + m, 6), 'hi');
+      expect(text).toMatch(
+        /^[\p{Script=Devanagari}]+, \d{1,2} [\p{Script=Devanagari}]+ 2026, 11:30 am IST$/u,
+      );
+      seen.add(text.split(' ')[2] ?? '');
+    }
+    expect(seen.size).toBe(12);
+  });
+
+  it('English and any language without its own names stay as they were', () => {
+    const at = Date.parse('2026-11-02T20:00:00Z');
+    expect(formatIst(at, 'en')).toBe('Tue 3 Nov 2026, 1:30 am IST');
+    expect(formatIst(at, 'ta')).toBe('Tue 3 Nov 2026, 1:30 am IST');
+  });
+});
+
+describe('the extra_time message (M3b §3.5, B-11)', () => {
+  const EXTRA_TIME: RenderTemplate = {
+    language: 'en',
+    subjectTemplate: 'News about your {{test_name}} test from {{org_name}}',
+    bodyTemplate:
+      'Hello {{candidate_first_name}},\n\nThere is news about the request you made for your {{test_name}} test ' +
+      'from {{org_name}}.',
+  };
+
+  it('renders like a reminder: no link', () => {
+    const r = renderMessage(EXTRA_TIME, facts({ purpose: 'extra_time', inviteUrl: null }));
+    expect(r.subject).toBe('News about your Aptitude test from Synthetic Org');
+    expect(r.bodyHtml).not.toContain('<a ');
+  });
+
+  it('refuses a link, in the facts or in the template', () => {
+    failed(() => renderMessage(EXTRA_TIME, facts({ purpose: 'extra_time' })));
+    failed(() =>
+      renderMessage(
+        { ...EXTRA_TIME, bodyTemplate: `${EXTRA_TIME.bodyTemplate} {{invite_url}}` },
+        facts({ purpose: 'extra_time', inviteUrl: null }),
+      ),
+    );
+  });
+});
+
 describe('firstNameOf', () => {
   it('takes the first word after trimming', () => {
     expect(firstNameOf('  Meera   Synthetic ')).toBe('Meera');

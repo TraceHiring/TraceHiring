@@ -12,6 +12,9 @@ export const isStaff = (roles: readonly string[]): boolean => roles.some((r) => 
 export const isReviewer = (roles: readonly string[]): boolean => roles.includes('reviewer');
 /** Admin only (M1 §2): integrity locks and member invitations. An owner is not an admin here. */
 export const isAdmin = (roles: readonly string[]): boolean => roles.includes('admin');
+/** The candidate information and support settings (M3b B-31): owners and admins change them, the rest of the staff read. */
+export const canEditOrgPolicies = (roles: readonly string[]): boolean =>
+  roles.includes('org_owner') || roles.includes('admin');
 /** The bank and an item's detail are read by staff and, to approve items, by reviewers (M1 §2, §6.11). */
 export const canReadBank = (roles: readonly string[]): boolean =>
   isStaff(roles) || isReviewer(roles);
@@ -29,9 +32,13 @@ export function navFor(roles: readonly string[], extra: NavItem | null): NavItem
   const items: NavItem[] = [{ to: '/tests', label: 'Tests' }];
   // M2 (specs/m2-scheduling-invites.md §2, R5-59): drives for staff, right after Tests.
   if (isStaff(roles)) items.push({ to: '/drives', label: 'Drives' });
+  // M3b (W1-6): the reminder email links here.
+  if (isStaff(roles)) items.push({ to: '/accommodations', label: 'Extra time requests' });
   if (isStaff(roles)) items.push({ to: '/bank', label: 'Item bank' });
   if (canReadBank(roles)) items.push({ to: '/bank/approvals', label: 'Item approvals' });
   if (isStaff(roles)) items.push({ to: '/library', label: 'Library' });
+  if (isStaff(roles))
+    items.push({ to: '/settings/candidate-info', label: 'Candidate information and support' });
   if (isAdmin(roles)) {
     items.push({ to: '/settings/integrity', label: 'Integrity settings' });
     items.push({ to: '/settings/members', label: 'Members' });

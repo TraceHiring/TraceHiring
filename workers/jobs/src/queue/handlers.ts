@@ -24,7 +24,7 @@ export interface QueueHandlerDeps {
    * evidence bucket are bindings). Placeholder: notImplementedStages.
    */
   stages: Stages | ((env: Env) => Stages);
-  /** The database part of the sweep: private.sweep_pending(limit), with the invocation's env. */
+  /** The database part of the sweep: the three lists taken in turn, with the invocation's env. */
   pendingStages(limit: number, env: Env): Promise<readonly PendingStage[]>;
   /** The sweep's marks: private.sweep_mark for the rows it settled (M3a W1-14), with the invocation's env. */
   markSwept(rows: readonly PendingStage[], env: Env): Promise<void>;
@@ -38,6 +38,10 @@ export interface QueueHandlerDeps {
    * run on every tick beside the sweeps. Absent: not run (stream B3 wires it).
    */
   messagesClaim?: ((env: Env) => Promise<unknown>) | undefined;
+  /** The extra-time decisions and reminders (M3b §3.5), run on every tick beside the sweeps. Absent: not run. */
+  extraTimeSla?: ((env: Env) => Promise<unknown>) | undefined;
+  /** What each result side sweeps by itself, without the mirror queue (M4 bridge). Absent: not run. */
+  ownSweeps?: ((env: Env) => Promise<unknown>) | undefined;
   /** Where log lines go. Defaults to the logger's own sink (console). Tests inject their own. */
   sink?: ((line: string) => void) | undefined;
 }
@@ -88,11 +92,13 @@ export const createQueueHandlers = (deps: QueueHandlerDeps): QueueHandlers => ({
         log,
       });
     };
-    const { draftSweep, messagesClaim } = deps;
+    const { draftSweep, messagesClaim, extraTimeSla, ownSweeps } = deps;
     const run = allOrFirstError([
       mirrorSweep(),
       ...(draftSweep === undefined ? [] : [draftSweep(env)]),
       ...(messagesClaim === undefined ? [] : [messagesClaim(env)]),
+      ...(extraTimeSla === undefined ? [] : [extraTimeSla(env)]),
+      ...(ownSweeps === undefined ? [] : [ownSweeps(env)]),
     ]);
     // The invocation stays alive until every task ends. The rejection is not swallowed: awaiting
     // `run` hands it to the error-reporting wrapper, so a failed sweep is reported once.

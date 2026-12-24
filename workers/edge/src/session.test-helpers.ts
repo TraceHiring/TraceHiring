@@ -4,13 +4,17 @@
 // only; tokens and keys are made at run time.
 import {
   SessionViewV2,
+  SessionViewV3,
   type ClientEvent,
+  type ClientEventV3,
   type SessionProgressMessage,
   type SessionView,
   type TestPackage,
   type TestPackageV2,
+  type TestPackageV3,
 } from '@trace/shared/contracts/candidate';
 import { CONNECTIVITY_POLICY_V1 } from '@trace/shared/connectivity-policy';
+import { DEVICE_CHECK_UNKNOWN, NO_ACCOMMODATION } from '@trace/shared/contracts/m3b';
 import { createLogger } from '@trace/shared/log';
 import { sha256HexBytes } from './encoding.js';
 import {
@@ -23,17 +27,13 @@ import {
   mapTransaction,
   NOW_MS,
   serveNonce,
+  voiceBucket,
   type ApiImpl,
   type Clock,
   type Harness,
 } from './edge.test-helpers.js';
-import {
-  SessionCore,
-  type AttachResult,
-  type StartInput,
-  type View,
-  type ViewV2,
-} from './session-core.js';
+import { SessionCore, type AttachResult, type StartInput, type AnyView } from './session-core.js';
+import type { Extras } from './session-extras.js';
 import { CANDIDATE, INVITATION, ORG, SESSION, signToken } from './token.test-helpers.js';
 
 export const TEST_VERSION = '77777777-7777-4777-8777-777777777777';
@@ -311,6 +311,94 @@ export const makeLargePackageV2 = (): TestPackageV2 => {
   );
 };
 
+// ---- package v3 (M3b B-15) -----------------------------------------------------------------------------------------
+//
+// makePackageV2 with its written section replaced by a voice one:
+//   S2 `VOICE`   voice, pool: draws 2 of 5, forward-only; 30 s to prepare, 90 s to answer; items 1 to 3 share a skill and
+//                difficulty, 4 and 5 another.
+// Candidate positions: S1 1-3, S2 4-5 (draw places 1-2), S3 6-7.
+
+export const VOICE = 'cccccccc-cccc-4ccc-8ccc-000000000004';
+export const VOICE_POSITIONS = [4, 5] as const;
+export const VOICE_SECONDS = 90;
+
+export const makePackageV3 = (
+  options: { timed?: boolean; voiceItems?: number } = {},
+  overrides: Partial<TestPackageV3> = {},
+): TestPackageV3 => {
+  const v2 = makePackageV2(options);
+  const voice: TestPackageV3['items'] = Array.from({ length: options.voiceItems ?? 5 }, (_, k) => ({
+    sectionId: VOICE,
+    itemVersionId: v2ItemVersion(4, k + 1),
+    itemId: v2ItemId(4, k + 1),
+    kind: 'voice',
+    prompt: `[synthetic] spoken question ${k + 1}.`,
+    prepSeconds: 30,
+    maxAnswerSeconds: VOICE_SECONDS,
+    skillKey: k < 3 ? 'spoken_english' : 'customer_handling',
+    difficultyBand: 1,
+    exposureAtPublish: 0,
+  }));
+  return {
+    ...v2,
+    v: 3,
+    title: '[synthetic] Assessment v3',
+    sections: v2.sections.map((section) =>
+      section.id === FORWARD
+        ? {
+            id: VOICE,
+            title: '[synthetic] Speaking',
+            position: section.position,
+            format: 'voice',
+            ...(section.timeLimitSeconds === undefined
+              ? {}
+              : { timeLimitSeconds: section.timeLimitSeconds }),
+            navigation: 'forward_only',
+            shuffleItems: false,
+            shuffleOptions: false,
+            draw: { count: 2, strata: [] },
+          }
+        : section,
+    ),
+    items: [...v2.items.filter((i) => i.sectionId !== FORWARD), ...voice],
+    ...overrides,
+  };
+};
+
+/** The first question of the second voice section of `twoVoiceSections`. */
+export const OTHER_VOICE = 8;
+/** makePackageV3 with a second voice section like the first, last in the test: positions 8 and 9. */
+export const twoVoiceSections = (): TestPackageV3 => {
+  const pkg = makePackageV3();
+  const id = 'cccccccc-cccc-4ccc-8ccc-000000000005';
+  const voice = pkg.sections.find((s) => s.id === VOICE);
+  if (voice === undefined) throw new Error('no voice section');
+  const items = pkg.items
+    .filter((i) => i.sectionId === VOICE)
+    .map((i, k) => ({
+      ...i,
+      sectionId: id,
+      itemVersionId: v2ItemVersion(5, k + 1),
+      itemId: v2ItemId(5, k + 1),
+    }));
+  return {
+    ...pkg,
+    sections: [...pkg.sections, { ...voice, id, position: 4 }],
+    items: [...pkg.items, ...items],
+  };
+};
+
+/** startCoreV2 on a package v3. */
+export const startCoreV3 = async (
+  h: CoreHarness,
+  overrides: Partial<StartInput> = {},
+): Promise<{ view: SessionViewV3; startedAt: string }> => {
+  const out = await h.core.start(startInput(h.sha256, overrides));
+  if (!out.ok || out.kind !== 'live') throw new Error(`start refused: ${JSON.stringify(out)}`);
+  await fireDue(h);
+  return { view: SessionViewV3.parse(out.view), startedAt: out.startedAt };
+};
+
 /** Starts the bare core on a v2 package, fires the alarm it armed, and returns the v2 view (throws on a refusal). */
 export const startCoreV2 = async (
   h: CoreHarness,
@@ -328,6 +416,16 @@ export const finish = (seq: number, sectionId: string, t = seq * 100) =>
 
 /** The clock of the test's latest coreHarness; none in the real-object tests, which run on the real clock. */
 let harnessClock: Clock | undefined;
+
+/** What a first start pins (M3b §3.4): nothing granted, nothing declared, no device check. */
+export const extras = (overrides: Partial<Extras> = {}): Extras => ({
+  grantedPct: 0,
+  extraTimeSeconds: 0,
+  flags: NO_ACCOMMODATION,
+  device: DEVICE_CHECK_UNKNOWN,
+  support: { email: null, whatsapp: null },
+  ...overrides,
+});
 
 /** A grant input as the route builds it, for the bare-core tests: granted just now (the route asks api for it first). */
 export const startInput = (sha256: string, overrides: Partial<StartInput> = {}): StartInput => ({
@@ -347,6 +445,7 @@ export const startInput = (sha256: string, overrides: Partial<StartInput> = {}):
   photoSkippedReason: 'declined',
   amnesty: false,
   grantIat: Math.floor((harnessClock?.ms ?? Date.now()) / 1000),
+  extras: extras(),
   ...overrides,
 });
 
@@ -368,6 +467,9 @@ export const counterNonces = () => {
   };
 };
 
+/** A short limit on calls that leave the object, for the tests that stall one. */
+export const LIMIT_MS = 15;
+
 /**
  * A bare SessionCore on fakes, on its own clock. Final mirrors go to `queue` (as the D1 tests read them); progress
  * mirrors (M3a A-14) to `progress`, so a test sees each kind on its own. Production sends both to the one queue.
@@ -376,6 +478,7 @@ export const coreHarness = async (
   pkg: unknown = makePackage(),
   newNonce: (position: number) => string = serveNonce,
   newLeafKey: () => string = () => LEAF_KEY,
+  callLimitMs?: number,
 ) => {
   const clock: Clock = { ms: NOW_MS };
   harnessClock = clock;
@@ -412,6 +515,7 @@ export const coreHarness = async (
         await evidence.bucket.put(key, body, { httpMetadata: { contentType } });
       },
     },
+    voice: voiceBucket(evidence),
     mirror: { send: (message) => queue.queue.send(message) },
     progress: {
       send: (message) => {
@@ -435,6 +539,7 @@ export const coreHarness = async (
     newId: counterIds(),
     newNonce,
     newLeafKey,
+    ...(callLimitMs === undefined ? {} : { callLimitMs }),
   });
   const sha256 = await installPackage(packages, pkg);
   return {
@@ -491,7 +596,7 @@ export const progressOf = (sent: readonly unknown[]): SessionProgressMessage[] =
   );
 
 /** The live view of an attach (throws on a refusal or a suspended session). */
-export const liveView = (out: AttachResult): View | ViewV2 => {
+export const liveView = (out: AttachResult): AnyView => {
   if (!out.ok || out.kind !== 'live') throw new Error(`attach: ${JSON.stringify(out)}`);
   return out.view;
 };
@@ -628,7 +733,13 @@ export interface SessionRouteHarness extends Harness {
 }
 
 export const sessionHarness = async (
-  options: { pkg?: unknown; sessionStarted?: () => Promise<unknown>; overrides?: ApiImpl } = {},
+  options: {
+    pkg?: unknown;
+    /** Fields api adds to its grant (M3b B-12). */
+    grant?: object;
+    sessionStarted?: () => Promise<unknown>;
+    overrides?: ApiImpl;
+  } = {},
 ): Promise<SessionRouteHarness> => {
   const api: FakeApiState = { startedAt: null, grants: 0, window: null, checkWindow: true };
   const ref: { h?: Harness } = {};
@@ -673,7 +784,11 @@ export const sessionHarness = async (
         consentId: CONSENT,
         adultConfirmed: true,
         sessionId: SESSION,
+        grantedPct: 0,
+        extraTimeSeconds: 0,
+        support: { email: null, whatsapp: null },
         ...(window === null ? {} : { sw: { nb: window.nb, na: window.na } }),
+        ...options.grant,
       };
     },
     sessionStarted:
@@ -866,6 +981,6 @@ export const postEvents = (
   h: Harness,
   token: string,
   streamId: string,
-  events: ClientEvent[],
+  events: ClientEventV3[],
 ): Promise<Response> =>
   h.request('POST', '/v1/session/events', { token, json: { streamId, events } });

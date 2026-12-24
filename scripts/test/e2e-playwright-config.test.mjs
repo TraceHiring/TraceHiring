@@ -3,6 +3,7 @@
 // the slice spec only. Fakes only: the config is re-evaluated under an in-memory environment; no browser starts.
 // M3a A-25: the long m3a-chaos-*.spec.ts files run only in their own project (E2E_M3A_CHAOS=1, which
 // scripts/e2e-local.mjs --pg-fault-proxy sets), so they never enter the 25-minute e2e-local run.
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,6 +17,8 @@ const KEYS = [
   'E2E_TRACE',
   'E2E_M3A_CHAOS',
   'E2E_M3A_CHAOS_TRY',
+  'E2E_PHONE',
+  'E2E_MEASURE',
   'PLAYWRIGHT_NO_COPY_PROMPT',
 ];
 const CHAOS_SPECS = ['m3a-chaos-network.spec.ts', 'm3a-chaos-postgres.spec.ts'];
@@ -25,8 +28,16 @@ const OTHER_SPECS = [
   'm2-bulk-2000.spec.ts',
   'not-m3a-chaos-like.ts',
 ];
-/** The M3a specs that are not chaos: the local-m3a project. */
-const M3A_SPECS = ['m3a-second-device.spec.ts', 'm3a-power-cut.spec.ts'];
+/** The specs of M3a to M5 that are neither chaos nor a measurement: the local-m3a project. */
+const M3A_SPECS = [
+  ...['m3a-second-device.spec.ts', 'm3a-power-cut.spec.ts', 'm3b-axe.spec.ts'],
+  ...['m4-axe.spec.ts', 'm4-network-allowlist.spec.ts', 'm4-preload.spec.ts'],
+  ...['m5-voice-review.spec.ts', 'm4-capture-latency-notes.spec.ts'],
+];
+/** The three that measure a time (M4 bridge): a project of their own, in no other run. */
+const MEASURE_SPECS = [
+  ...['m4-capture-latency.spec.ts', 'm4-band-latency.spec.ts', 'm5-fast-score.spec.ts'],
+];
 
 describe('e2e/playwright.config.ts', () => {
   let saved;
@@ -72,16 +83,35 @@ describe('e2e/playwright.config.ts', () => {
     process.env['E2E_LOCAL'] = '1';
     const config = await load();
     expect(config.projects.map((p) => p.name)).toEqual(['local', 'local-m3a']);
-    // The older specs run one at a time and alone; then the M3a files, up to three at once (M3a BUILD 4).
+    // The older specs run one at a time and alone; then the M3a and M3b files, up to five at once.
     expect(config.fullyParallel).toBe(false);
     expect(config.projects.map((p) => [p.workers, p.dependencies])).toEqual([
       [1, undefined],
-      [3, ['local']],
+      [5, ['local']],
     ]);
-    expect(config.workers).toBe(3);
+    expect(config.workers).toBe(5);
     expect(config.projects[1].use.trace).toBe('off');
     expect(config.projects[0].use.trace).toBe('off');
     expect(process.env['PLAYWRIGHT_NO_COPY_PROMPT']).toBeUndefined();
+  });
+
+  // M3b DC-M3b-2: the fake microphone plays a file with loud and quiet parts, so a recording has the size of speech.
+  it('local-m3a: a fake camera, and a fake microphone that plays a real WAV file', async () => {
+    process.env['E2E_LOCAL'] = '1';
+    const { args } = (await load()).projects[1].use.launchOptions;
+    expect(args).toEqual([
+      '--use-fake-ui-for-media-stream',
+      '--use-fake-device-for-media-stream',
+      expect.stringMatching(/^--use-file-for-fake-audio-capture=.+\.wav$/),
+    ]);
+    const wav = readFileSync(args[2].slice(args[2].indexOf('=') + 1));
+    expect(wav.toString('latin1', 0, 4) + wav.toString('latin1', 8, 12)).toBe('RIFFWAVE');
+    // 16-bit mono at 48 kHz, at least 20 s before it repeats.
+    expect([wav.readUInt16LE(22), wav.readUInt32LE(24), wav.readUInt16LE(34)]).toEqual([
+      1, 48_000, 16,
+    ]);
+    expect(wav.readUInt32LE(40)).toBe(wav.length - 44);
+    expect(wav.length).toBeGreaterThan(20 * 96_000);
   });
 
   // e2e-staging run 39762460219: a candidate request from the US runner to the Mumbai database takes 5-9 s, so the
@@ -111,11 +141,12 @@ describe('e2e/playwright.config.ts', () => {
     expect(project.testMatch).toBeUndefined();
     const ignored = (file) => project.testIgnore.some((re) => re.test(file));
     expect(m3a.testIgnore).toBeUndefined();
-    // Every spec is in exactly one of the two projects, and a chaos spec in neither.
+    // Every spec is in exactly one of the two projects, and a chaos spec or a measurement in neither.
     for (const dir of ['/repo/e2e/tests', 'C:\\repo\\e2e\\tests']) {
       const at = (spec) => `${dir}${dir.startsWith('/') ? '/' : '\\'}${spec}`;
       const where = (spec) => [!ignored(at(spec)), m3a.testMatch.test(at(spec))];
-      for (const spec of CHAOS_SPECS) expect(where(spec), spec).toEqual([false, false]);
+      for (const spec of [...CHAOS_SPECS, ...MEASURE_SPECS])
+        expect(where(spec), spec).toEqual([false, false]);
       for (const spec of OTHER_SPECS) expect(where(spec), spec).toEqual([true, false]);
       for (const spec of M3A_SPECS) expect(where(spec), spec).toEqual([false, true]);
     }
@@ -134,7 +165,7 @@ describe('e2e/playwright.config.ts', () => {
     expect(project.use.trace).toBe('off');
     for (const spec of CHAOS_SPECS)
       expect(project.testMatch.test(`/repo/e2e/tests/${spec}`), spec).toBe(true);
-    for (const spec of [...OTHER_SPECS, ...M3A_SPECS])
+    for (const spec of [...OTHER_SPECS, ...M3A_SPECS, ...MEASURE_SPECS])
       expect(project.testMatch.test(`/repo/e2e/tests/${spec}`), spec).toBe(false);
     expect(config.workers).toBe(1);
     const json = config.reporter.find(([name]) => name === 'json');
@@ -146,6 +177,40 @@ describe('e2e/playwright.config.ts', () => {
     expect(path.resolve(REPO, 'e2e', tried[1].outputFile)).toBe(
       path.resolve(REPO, CHAOS_TRY_REPORT),
     );
+  });
+
+  // M3b DC-M3b-3: the run a person follows on a phone lies outside `tests`, so no other run ever picks it up.
+  it('phone: one project with a folder of its own, no browser video and no trace', async () => {
+    process.env['E2E_LOCAL'] = '1';
+    process.env['E2E_PHONE'] = '1';
+    const config = await load();
+    expect(config.testDir).toBe('./tests');
+    expect(config.projects.map((p) => [p.name, p.testDir])).toEqual([['phone', './phone']]);
+    expect(config.projects[0].use).toMatchObject({ trace: 'off', video: 'off' });
+    expect(config.workers).toBe(1);
+    delete process.env['E2E_LOCAL'];
+    vi.resetModules();
+    await expect(load()).rejects.toThrow('E2E_PHONE=1 needs E2E_LOCAL=1');
+  });
+
+  it('measure: one project with the three specs that measure a time, one at a time', async () => {
+    process.env['E2E_LOCAL'] = '1';
+    process.env['E2E_MEASURE'] = '1';
+    const config = await load();
+    expect(config.projects.map((p) => [p.name, p.workers])).toEqual([['measure', 1]]);
+    expect(config.workers).toBe(1);
+    const [project] = config.projects;
+    for (const spec of MEASURE_SPECS)
+      expect(project.testMatch.test(`/repo/e2e/tests/${spec}`), spec).toBe(true);
+    for (const spec of [...OTHER_SPECS, ...M3A_SPECS, ...CHAOS_SPECS])
+      expect(project.testMatch.test(`/repo/e2e/tests/${spec}`), spec).toBe(false);
+    process.env['E2E_PHONE'] = '1';
+    vi.resetModules();
+    await expect(load()).rejects.toThrow('set one of');
+    delete process.env['E2E_PHONE'];
+    delete process.env['E2E_LOCAL'];
+    vi.resetModules();
+    await expect(load()).rejects.toThrow('E2E_MEASURE=1 needs E2E_LOCAL=1');
   });
 
   it('every other run writes no JSON report', async () => {

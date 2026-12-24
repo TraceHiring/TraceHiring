@@ -1,0 +1,16 @@
+Must fail: m3b-keyboard.spec.ts, the last list: 'the focus cannot be seen'
+
+diff --git a/apps/candidate/src/index.css b/apps/candidate/src/index.css
+index 7f13efd3..8e107187 100644
+--- a/apps/candidate/src/index.css
++++ b/apps/candidate/src/index.css
+@@ -30,8 +30,7 @@ html[lang='hi'] body {
+ }
+ 
+ :focus-visible {
+-  outline: 2px solid var(--color-focus-ring);
+-  outline-offset: 2px;
++  outline: none;
+ }
+ 
+ /* No motion for people who ask for less (spec d1 §4.7); the app has no animation of its own. */

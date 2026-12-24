@@ -247,6 +247,8 @@ export const authoringDb = (): AuthoringDb => {
       ],
       org_integrity_locks: [],
       v_item_exposure: [],
+      // Publishing needs the notice's grievance contact (M3b B-31).
+      org_policies: [{ org_id: ORG, grievance_contact: 'grievance@example.test' }],
     },
     {
       tests: {
@@ -271,6 +273,7 @@ export const authoringDb = (): AuthoringDb => {
             preset_key: null,
             preset_version: null,
             catalog_version: null,
+            integrity_bundle: null,
             published_at: null,
           });
           return {
@@ -321,6 +324,7 @@ export const authoringDb = (): AuthoringDb => {
           return {
             ...next,
             catalog_version: settings === null ? null : 'm1-settings-v1',
+            integrity_bundle: null,
           };
         },
       },
@@ -542,13 +546,16 @@ export const publishSourceFake = (args: Readonly<Record<string, unknown>>, d: Fa
   const memberIds = new Set(members.map((m) => m.item_version_id));
   const items = versions
     .filter((i) => memberIds.has(i.id))
-    .map((i) =>
-      pick(
+    .map((i): Row => ({
+      ...pick(
         i,
         'id,item_id,test_version_id,section_id,format,position,stem,options,rubric_version_id,media,skill_key,' +
           'difficulty,is_parameterised',
       ),
-    );
+      // M3b B-15, B-41: only a voice item has its times, only an item that is not English its language.
+      ...((i.language ?? 'en') === 'en' ? {} : { language: i.language }),
+      ...(i.format === 'voice' ? pick(i, 'prep_seconds,max_answer_seconds') : {}),
+    }));
   const parameterised = new Set(items.filter((i) => i.is_parameterised === true).map((i) => i.id));
   const variants = rows('item_variants')
     .filter((v) => v.org_id === orgId && parameterised.has(v.item_version_id))
@@ -753,6 +760,7 @@ export const setSettings = (
     settings,
     preset_key: presetKey,
     catalog_version: settings === null ? null : 'm1-settings-v1',
+    integrity_bundle: null,
   });
 };
 
@@ -761,7 +769,7 @@ export const seedPool = (
   db: FakeDb,
   opts: {
     poolId: string;
-    format: 'mcq' | 'written';
+    format: 'mcq' | 'written' | 'voice';
     count: number;
     prefix: string;
     status?: string;
@@ -816,6 +824,7 @@ export const seedPool = (
               },
             ],
       content_sha256: 'cd'.repeat(32),
+      ...(opts.format === 'voice' ? { prep_seconds: 30, max_answer_seconds: 90 } : {}),
     };
     rows.push(row);
     (db.tables.item_versions ??= []).push(row);

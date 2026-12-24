@@ -36,8 +36,12 @@ describe('the public gateway entry', () => {
     };
     vi.mocked(steps.noticeGet).mockResolvedValue(out);
     expect(await noticeGet(ENV, TOKEN)).toBe(out);
-    expect(vi.mocked(steps.noticeGet).mock.calls).toEqual([[ENV, TOKEN, DEFAULT_RUNTIME]]);
+    expect(vi.mocked(steps.noticeGet).mock.calls).toEqual([
+      [ENV, TOKEN, DEFAULT_RUNTIME, undefined],
+    ]);
     expect(vi.mocked(steps.noticeGet).mock.calls[0]?.[2]).toBe(DEFAULT_RUNTIME);
+    await noticeGet(ENV, TOKEN, 'hi');
+    expect(vi.mocked(steps.noticeGet).mock.calls[1]).toEqual([ENV, TOKEN, DEFAULT_RUNTIME, 'hi']);
   });
 
   it('consentRecord passes on the notice id and hash the candidate was shown', async () => {

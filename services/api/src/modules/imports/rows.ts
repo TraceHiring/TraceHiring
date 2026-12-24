@@ -5,9 +5,11 @@
 import {
   ImportRow,
   ParamSpec,
+  VOICE_ITEM_LIMITS,
   type ImportErrorCode,
   ImportField,
 } from '@trace/shared/contracts/m1';
+import { Language } from '@trace/shared/contracts/m3b';
 import type { z } from 'zod';
 
 export interface RowIssue {
@@ -34,7 +36,15 @@ const KNOWN = new Set([
   'imageSha256',
   'imageAlt',
   'paramSpec',
+  'prepSeconds',
+  'maxAnswerSeconds',
+  'language',
 ]);
+/** A voice item's two times (M3b B-15): the row's key, its template column and the bounds of the database's CHECKs. */
+const TIMES = [
+  ['prepSeconds', 'prep_seconds'],
+  ['maxAnswerSeconds', 'max_answer_seconds'],
+] as const;
 const LETTERS = ['a', 'b', 'c', 'd', 'e', 'f'] as const;
 const OPTION_FIELDS = [
   'option_a',
@@ -79,7 +89,9 @@ export const checkRow = (
 
   const format = raw.format;
   if (absent(format)) add('format', 'missing_field');
-  else if (format !== 'mcq' && format !== 'written') add('format', 'bad_format');
+  else if (format !== 'mcq' && format !== 'written' && format !== 'voice') {
+    add('format', 'bad_format');
+  }
 
   if (absent(raw.skillKey)) add('skill', 'missing_field');
   else if (typeof raw.skillKey !== 'string' || !SKILL.test(raw.skillKey)) add('skill', 'bad_skill');
@@ -96,8 +108,19 @@ export const checkRow = (
     add('difficulty', 'bad_difficulty');
   }
 
-  const stem = textIssue(raw.stem, 4000);
+  const stem = textIssue(raw.stem, format === 'voice' ? VOICE_ITEM_LIMITS.stemMax : 4000);
   if (stem !== null) add('stem', stem);
+
+  // An empty cell is absent: the default time and English. Another format has no time at all.
+  for (const [key, field] of TIMES) {
+    const v = raw[key];
+    const { min, max } = VOICE_ITEM_LIMITS[key];
+    const whole = typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
+    if (v !== undefined && (format !== 'voice' || !whole)) add(field, 'bad_format');
+  }
+  if (raw.language !== undefined && !Language.safeParse(raw.language).success) {
+    add('language', 'bad_format');
+  }
 
   if (format === 'mcq') {
     const options = raw.options;
@@ -134,6 +157,11 @@ export const checkRow = (
     }
     if (raw.paramSpec !== undefined) add('param_spec_json', 'bad_param_spec');
     if (raw.options !== undefined || raw.correct !== undefined) add('row', 'bad_format');
+  } else if (format === 'voice') {
+    if (raw.paramSpec !== undefined) add('param_spec_json', 'bad_param_spec');
+    if (['options', 'correct', 'rubricKey'].some((k) => raw[k] !== undefined)) {
+      add('row', 'bad_format');
+    }
   }
 
   const sha = raw.imageSha256;

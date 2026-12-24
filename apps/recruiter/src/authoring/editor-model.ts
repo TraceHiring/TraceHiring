@@ -247,6 +247,8 @@ export function d1Editable(detail: TestDraftView): boolean {
         !s.shuffleOptions &&
         s.timeLimitSeconds === undefined &&
         s.blueprint === undefined &&
+        s.format !== 'voice' &&
+        s.format !== 'typing' &&
         (s.navigation === null || s.navigation === D1_NAVIGATION[s.format]),
     )
   );
@@ -265,6 +267,7 @@ export function fromDetail(detail: TestDraftView): DraftForm {
     .filter((s) => s.mode === 'inline')
     .sort((a, b) => a.position - b.position);
   for (const section of inline) {
+    if (section.format === 'voice' || section.format === 'typing') continue;
     if (seen.has(section.format)) continue;
     seen.add(section.format);
     form[section.format] = {

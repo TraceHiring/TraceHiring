@@ -108,6 +108,8 @@ export const JOBS_DB_TEST_ARGS = Object.freeze([
   '-c',
   'vitest.db.config.ts',
 ]);
+/** Only this script, which holds the shared stack, names it: the db-tests have no default address (M3b Wave 1). */
+export const JOBS_DB_TEST_ENV = Object.freeze({ JOBS_TEST_DB_SHARED: '1' });
 
 export const START_ARGS = Object.freeze([
   'exec',
@@ -798,7 +800,10 @@ export async function main(options) {
     }
     // d1 AT-D16: only vitest's summary lines are printed (redacted); a stack could name a connection URL.
     log('test-rls: running the jobs real-database tests (d1 AT-D16)');
-    const jobs = await run('pnpm', JOBS_DB_TEST_ARGS, { cwd: root });
+    const jobs = await run('pnpm', JOBS_DB_TEST_ARGS, {
+      cwd: root,
+      env: { ...JOBS_DB_TEST_ENV },
+    });
     if (jobs.status !== 0) {
       const lines = toText(jobs.stdout)
         .split(/\r?\n/)

@@ -61,7 +61,7 @@ describe('verifyCandidateToken (AT-D23)', () => {
   });
 
   it('accepts a session token up to the 10 800 s cap', async () => {
-    const token = await signToken(key, lobbyClaims(NOW, { typ: 'session', exp: NOW + 10_800 }));
+    const token = await signToken(key, lobbyClaims(NOW, { typ: 'session', exp: NOW + 18_000 }));
     expect(await verify(token, 'session')).toBe('passed');
   });
 
@@ -138,8 +138,8 @@ describe('verifyCandidateToken (AT-D23)', () => {
     expect(await verify(token, 'portal', NOW - 1)).toBe('passed');
   });
 
-  it('the session cap is unchanged at 10,800 s and the kid pattern still refuses another shape', async () => {
-    const atCap = await signToken(key, lobbyClaims(NOW, { typ: 'session', exp: NOW + 10_800 }));
+  it('the session cap is 18,000 s (M3b B-14) and the kid pattern still refuses another shape', async () => {
+    const atCap = await signToken(key, lobbyClaims(NOW, { typ: 'session', exp: NOW + 18_000 }));
     expect(await verify(atCap, 'session')).toBe('passed');
     const m2Kid = await makeKey('m2-2026-10');
     const other = { ...env, CANDIDATE_TOKEN_PUBLIC_JWK: publicVar(m2Kid) } as Env;
@@ -165,8 +165,8 @@ describe('verifyCandidateToken (AT-D23)', () => {
     }
   });
 
-  it('rejects a session lifetime over 10 800 s', async () => {
-    const token = await signToken(key, lobbyClaims(NOW, { typ: 'session', exp: NOW + 10_801 }));
+  it('rejects a session lifetime over 18 000 s', async () => {
+    const token = await signToken(key, lobbyClaims(NOW, { typ: 'session', exp: NOW + 18_001 }));
     expect(await verify(token, 'session')).toBe('token_invalid');
   });
 

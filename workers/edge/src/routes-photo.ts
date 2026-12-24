@@ -7,6 +7,9 @@
 // session start verifies the working copy and pins it to the canonical key itself (SEC-1), so an upload that is still
 // inside its R2 put at start can never change the session's photo. R2 write only, no Postgres write. The bytes are
 // never logged.
+//
+// M3b B-9: under a "no camera" declaration, answered or not, the upload is 409 `conflict` right after authentication;
+// the slot (`takePhotoSlot`) stays the final gate for a declaration that comes while the upload is on its way.
 import { PhotoRes } from '@trace/shared/contracts/candidate';
 import type { Hono } from 'hono';
 import { sha256HexBytes } from './encoding.js';
@@ -20,6 +23,7 @@ import {
   type EdgeEnv,
 } from './http.js';
 import { hasJpegMagic, jpegDimensions } from './jpeg.js';
+import { flagsInForce } from './lobby-core.js';
 import { lobbyAuth, otpCall, otpFor, rpc, type RouteDeps } from './route-support.js';
 import { startPhotoUploadKey } from './routes-session.js';
 
@@ -35,6 +39,9 @@ export const mountPhotoRoute = (app: Hono<EdgeEnv>, deps: RouteDeps): void => {
     capBody(PHOTO_BODY_LIMIT),
     handle(async (c) => {
       const { lobbyToken, claims } = await lobbyAuth(c, deps, 'photo');
+      const otp = otpFor(c, claims.invitation_id);
+      const record = await otpCall(() => otp.lobbyRecord());
+      if (flagsInForce(record)?.cameraOff === true) return fail('conflict');
       if (!isJpegType(c)) return fail('bad_media');
       const declared = c.req.header('x-photo-sha256') ?? '';
       if (!/^[0-9a-f]{64}$/.test(declared)) return fail('bad_request');
@@ -64,7 +71,6 @@ export const mountPhotoRoute = (app: Hono<EdgeEnv>, deps: RouteDeps): void => {
       if (permit.orgId !== claims.org_id) return fail('unavailable');
       const evidence = c.env.EVIDENCE;
       if (evidence === undefined) return fail('unavailable');
-      const otp = otpFor(c, claims.invitation_id);
       const slot = await otpCall(() => otp.takePhotoSlot());
       // A used-up cap is permanent for the session, so the 429 carries no Retry-After (SR-4).
       if (!slot.ok) return fail(slot.error);

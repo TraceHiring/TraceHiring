@@ -463,7 +463,7 @@ describe('BankItemListQuery (§6.2 filters: format, skill, difficulty range, sta
     ['a hand-made cursor', { cursor: 'abc_DEF-1' }],
     ['the old rejected status (R5-22)', { status: 'rejected' }],
     ['an unknown origin', { origin: 'ai' }],
-    ['an unknown format', { format: 'voice' }],
+    ['an unknown format', { format: 'video' }],
     ['a pool id that is not a uuid', { poolId: 'pool-1' }],
     ['a cursor with a space', { cursor: 'a b' }],
     ['a cursor over 200 characters', { cursor: 'a'.repeat(201) }],

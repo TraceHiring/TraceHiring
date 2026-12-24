@@ -7,7 +7,7 @@
 // (session-core.ts), never credit or suspend. Every counter here is context only (rule 3): no state is an outcome and
 // suspension waits for a human (rule 2).
 import { CONNECTIVITY_POLICY_V1, type ConnectivityPolicy } from '@trace/shared/connectivity-policy';
-import type { SessionState } from '@trace/shared/contracts/candidate';
+import type { SessionStateV3 } from '@trace/shared/contracts/candidate';
 
 /** At most this many outages and tails are recorded; the counters go on (§3.8). */
 export const MAX_RECORDED = 50;
@@ -58,7 +58,7 @@ export interface Conn {
 
 /** The minimal clock state these functions read and change. */
 export interface ClockState {
-  state: SessionState;
+  state: SessionStateV3;
   /** `started_at + (duration + credited_seconds) * 1000` (§1.8). */
   deadlineAt: number;
   conn: Conn;

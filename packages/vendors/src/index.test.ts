@@ -64,8 +64,15 @@ describe('@trace/vendors M2 exports (Messaging v2 and KeyManager)', () => {
 });
 
 describe('@trace/vendors interface list', () => {
-  it('lists the M1 interfaces (LlmDrafter next to D1 LlmGrader and Messaging, M1 spec R5-3) and M2 KeyManager (R5-22)', () => {
-    expect(VENDOR_INTERFACES).toEqual(['KeyManager', 'LlmDrafter', 'LlmGrader', 'Messaging']);
+  it('lists the M1 interfaces (LlmDrafter next to D1 LlmGrader and Messaging, M1 spec R5-3), M2 KeyManager (R5-22) and the two of M5', () => {
+    expect(VENDOR_INTERFACES).toEqual([
+      'ConsistencyCheck',
+      'KeyManager',
+      'LlmDrafter',
+      'LlmGrader',
+      'Messaging',
+      'SttProvider',
+    ]);
   });
 
   it('exports the LlmDrafter interface and its request and result types (M1 spec §6.4)', () => {

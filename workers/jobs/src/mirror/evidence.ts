@@ -54,6 +54,21 @@ export const readFinalAnswers = async (
   return parsed.data;
 };
 
+/**
+ * Whether a photo the edge reports can have a row without R2 being asked: its session's own key, a SHA-256 and a size that
+ * the media_objects CHECKs accept. One that cannot must never cost the message it came with (D3-DB-2).
+ */
+export const photoStorable = (
+  orgId: string,
+  sessionId: string,
+  photo: { key: string; sha256: string; bytes: number },
+): boolean =>
+  photo.key === startPhotoKeyOf(orgId, sessionId) &&
+  /^[0-9a-f]{64}$/.test(photo.sha256) &&
+  Number.isInteger(photo.bytes) &&
+  photo.bytes >= 1 &&
+  photo.bytes <= 1_500_000;
+
 export interface VerifiedPhoto {
   key: string;
   sha256: string;

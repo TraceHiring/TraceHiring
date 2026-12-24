@@ -203,7 +203,7 @@ describe('SessionDO.start re-checks sw by its own clock when it creates the sess
     const sw = window(h);
     h.clock.ms = Date.parse(sw.nb) + MIN;
     const first = await h.core.start(startInput(h.sha256, { sw }));
-    if (!first.ok) throw new Error('first start refused');
+    if (!first.ok || first.kind !== 'live') throw new Error('first start refused');
     h.clock.ms = Date.parse(sw.na) + 5 * MIN;
     const again = await h.core.start(
       startInput(h.sha256, { sw, nonce: 'session-nonce-0002-abcdef' }),

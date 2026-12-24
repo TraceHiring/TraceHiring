@@ -32,6 +32,20 @@ export const SessionListRow = z.strictObject({
 });
 export const SESSION_LIST_COLUMNS = 'id,invitation_id,submitted_at';
 
+/** What the neutral states of a row are worked out from (M3b W1-1, W1-12): ids only. */
+export const SessionPlace = z.strictObject({
+  id: z.uuid(),
+  invitation_id: z.uuid(),
+  test_version_id: z.uuid(),
+});
+export const SESSION_PLACE_COLUMNS = 'id,invitation_id,test_version_id';
+
+/** RLS shows a request to the workspace's staff only; the column grant has no reason and no session. */
+export const Withdrawal = z.strictObject({ invitation_id: z.uuid(), requested_at: z.string() });
+export const WITHDRAWAL_COLUMNS = 'invitation_id,requested_at';
+
+export const VoiceSection = z.strictObject({ test_version_id: z.uuid() });
+
 export const InvitationLabel = z.strictObject({ id: z.uuid(), candidate_label: z.string() });
 export const INVITATION_LABEL_COLUMNS = 'id,candidate_label';
 

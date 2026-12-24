@@ -1,0 +1,132 @@
+-- fixture: rls_m3b_items_voice 1-935
+-- ===== seed_org =====
+insert into public.orgs (id, kind, name, slug) values ('a1000000-0000-4000-8000-0000000000aa', 'customer', 'Org Seed', 'org-seed-m4');
+create function pg_temp.seeded() returns text language sql as $f$
+  select encode(sha256(convert_to(concat_ws(E'\n',
+    (select string_agg((to_jsonb(n) - 'id' - 'published_at')::text, ',' order by n.version, n.language) from public.notice_versions as n where n.org_id = 'a1000000-0000-4000-8000-0000000000aa'),
+    (select string_agg((to_jsonb(b) - 'id' - 'created_at')::text, ',') from integrity.band_rule_versions as b where b.org_id = 'a1000000-0000-4000-8000-0000000000aa'),
+    (select string_agg((to_jsonb(r) - 'id' - 'created_at')::text, ',') from public.rubric_versions as r where r.org_id = 'a1000000-0000-4000-8000-0000000000aa'),
+    (select string_agg((to_jsonb(p) - 'updated_at' - 'grievance_contact')::text, ',') from public.org_policies as p where p.org_id = 'a1000000-0000-4000-8000-0000000000aa')), 'UTF8')), 'hex')
+$f$;
+create temp table seed1 as select pg_temp.seeded() as h;
+select is((select h from seed1), '@@SEED_HASH@@', 'seed_org gives a new org the rows it gave, value for value');
+select private.seed_org('a1000000-0000-4000-8000-0000000000aa');
+select is(pg_temp.seeded(), (select h from seed1), 'run again it changes nothing');
+select is((select string_agg(p.proname, ' ' order by p.proname) from pg_proc as p where p.proname like 'seed\_org%' and p.pronamespace = 'private'::regnamespace and p.prosrc ~ '(^|[^a-z_])quality[.]'), null, 'no part of it names schema quality');
+select is((select count(*)::int from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_worker', 'trace_quality_worker', 'trace_integrity_worker', 'trace_admin_worker']) as r, unnest(array['private.seed_org(uuid)', 'private.seed_org_integrity(uuid)', 'private.seed_org_quality(uuid)']) as f where has_function_privilege(r, f, 'EXECUTE')), 0, 'nobody but the owner runs any of the three');
+
+-- ===== Typing items =====
+insert into public.items (id, org_id, workspace_id, format, skill_key, created_by) values ('c1000000-0000-4000-8000-000000000001', pg_temp.id('A'), pg_temp.id('A1'), 'typing', 'typing', pg_temp.id('owner'));
+-- iv(changes): a typing bank item version on the operator path.
+create function pg_temp.iv(p_over jsonb default '{}') returns text language sql as $f$
+  select pg_temp.try(pg_temp.wsql('public.item_versions', jsonb_build_object('org_id', pg_temp.id('A'), 'item_id', 'c1000000-0000-4000-8000-000000000001', 'format', 'typing', 'stem', '[synthetic] Type this text', 'skill_key', 'typing', 'difficulty', 0.5, 'content_sha256', repeat('c', 64), 'created_by', pg_temp.id('owner'), 'typing_passage', repeat('abcde ', 50), 'typing_seconds', 60, 'typing_benchmark', '{"floorWpm": 15, "targetWpm": 35, "minAccuracyPermille": 900}'::jsonb), p_over))
+$f$;
+select is(pg_temp.iv(), 'OK 1', 'a typing item with passage, time and benchmark');
+select matches(pg_temp.iv(jsonb_build_object(k, null)), '^23514', 'a typing item needs ' || k) from unnest(array['typing_passage', 'typing_seconds', 'typing_benchmark']) as k;
+select matches(pg_temp.iv(o), '^23514', 'refused: ' || t) from (values ('a passage of 199 characters', jsonb_build_object('typing_passage', repeat('a', 199))), ('one of 1501', jsonb_build_object('typing_passage', repeat('a', 1501))), ('59 seconds', '{"typing_seconds": 59}'), ('301 seconds', '{"typing_seconds": 301}'), ('a benchmark without a floor', '{"typing_benchmark": {"targetWpm": 35, "minAccuracyPermille": 900}}'), ('a floor above the target', '{"typing_benchmark": {"floorWpm": 40, "targetWpm": 35, "minAccuracyPermille": 900}}'), ('half a word', '{"typing_benchmark": {"floorWpm": 1.5, "targetWpm": 35, "minAccuracyPermille": 900}}'), ('an extra key', '{"typing_benchmark": {"floorWpm": 15, "targetWpm": 35, "minAccuracyPermille": 900, "x": 1}}'), ('text for a number', '{"typing_benchmark": {"floorWpm": "15", "targetWpm": 35, "minAccuracyPermille": 900}}'), ('options', '{"options": [{"id": "o1", "text": "One"}, {"id": "o2", "text": "Two"}]}'), ('follow-ups', '{"follow_ups": ["a", "b", "c"]}')) as x(t, o);
+select pg_temp.vbank('vk', pg_temp.id('A'), pg_temp.id('A1'), 'draft');
+select matches(pg_temp.try(format('update public.item_versions set typing_seconds = 60 where id = %L', pg_temp.id('vk'))), '^23514', 'no other kind has them');
+select matches(pg_temp.try(format('update public.item_versions set follow_ups = %L where id = %L', v, pg_temp.id('vk'))), w, t) from (values ('["a", "b", "c"]', '^OK 1$', 'follow-ups: 3 texts on a voice item'), ('["a", "b"]', '^23514', 'not 2'), ('["1","2","3","4","5","6","7","8","9","10","11"]', '^23514', 'not 11'), ('["a", "b", " "]', '^23514', 'none empty'), ('["a", "b", 3]', '^23514', 'only texts'), ('{"a": 1}', '^23514', 'only a list')) as x(v, w, t);
+select pg_temp.tv('ti', pg_temp.id('A'), pg_temp.id('A1'));
+select matches(pg_temp.try(format('insert into public.sections (org_id, test_version_id, position, name, format, weight, navigation) values (%L, %L, 1, %L, %L, 100, %L)', pg_temp.id('A'), pg_temp.id('ti'), 'Typing', 'typing', 'free')), '^23514.*sections_typing_forward_only', 'a typing section is forward-only');
+-- A typing section without a pool, so that nothing but the rule on inline items can refuse the next insert.
+insert into public.sections (org_id, test_version_id, position, name, format, weight, navigation) values (pg_temp.id('A'), pg_temp.id('ti'), 1, 'Typing', 'typing', 100, 'forward_only');
+insert into pg_temp.ids select 'ti_w', id from public.sections where test_version_id = pg_temp.id('ti');
+select matches(pg_temp.raw('public.item_versions', format('insert into public.item_versions (org_id, workspace_id, test_id, test_version_id, section_id, format, position, stem, content_sha256, typing_passage, typing_seconds, typing_benchmark) values (%L, %L, %L, %L, %L, %L, 1, %L, %L, %L, 60, %L)', pg_temp.id('A'), pg_temp.id('A1'), pg_temp.id('ti_test'), pg_temp.id('ti'), pg_temp.id('ti_w'), 'typing', 'x', repeat('c', 64), repeat('a', 200), '{"floorWpm": 15, "targetWpm": 35, "minAccuracyPermille": 900}')), '^23514.*item_versions_typing_bank', 'a typing item is never inline');
+select pg_temp.u('recruiter');
+select matches(pg_temp.try(format('update public.item_versions set %I = null where id = %L', c, pg_temp.id('vk'))), '^42501 permission denied', 'authenticated does not write ' || c) from unnest(array['follow_ups', 'typing_passage', 'typing_seconds', 'typing_benchmark']) as c;
+select pg_temp.op();
+
+-- ===== The bundle, the notice of a draft, the package version =====
+select is((select string_agg(r, ' ') from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_worker', 'trace_quality_worker', 'trace_integrity_worker', 'trace_authoring_worker', 'trace_candidate']) as r where has_column_privilege(r, 'public.ruleset_versions', 'integrity_bundle', 'INSERT') or has_column_privilege(r, 'public.ruleset_versions', 'integrity_bundle', 'UPDATE')), null, 'nobody writes integrity_bundle');
+select is((select string_agg(r, ' ') from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_worker', 'trace_quality_worker', 'trace_integrity_worker', 'trace_authoring_worker', 'trace_candidate']) as r where has_column_privilege(r, 'public.test_versions', 'scoring_version', 'INSERT') or has_column_privilege(r, 'public.test_versions', 'scoring_version', 'UPDATE')), null, 'nobody writes scoring_version before M5-b (B-17)');
+select pg_temp.voicedraft('vb', pg_temp.id('A'), pg_temp.id('A1'), 3, 2);
+create temp table other_notice as select n.id from public.notice_versions as n join public.test_versions as v on v.org_id = n.org_id and v.id = pg_temp.id('vb') and v.notice_version_id <> n.id order by n.version, n.language limit 1;
+grant select on other_notice to public;
+create function pg_temp.move(p_tv text) returns text language sql as $f$
+  select pg_temp.try(format('update public.test_versions set notice_version_id = %L where id = %L', (select id from other_notice), pg_temp.id(p_tv)))
+$f$;
+grant execute on function pg_temp.move(text) to public;
+select matches(pg_temp.move('vb'), '^42501 TRACE_GUARD: test version id', 'a draft''s notice does not move by itself');
+select set_config('trace.bundle_move', pg_temp.id('ti')::text, true);
+select matches(pg_temp.move('vb'), '^42501 TRACE_GUARD: test version id', 'nor under another draft''s marker');
+select set_config('trace.bundle_move', pg_temp.id('vb')::text, true);
+select pg_temp.u('admin');
+select matches(pg_temp.move('vb'), '^42501 permission denied', 'setting the marker as authenticated moves nothing');
+select pg_temp.op();
+select set_config('trace.bundle_move', pg_temp.id('vb')::text, true);
+select is(pg_temp.move('vb'), 'OK 1', 'under its own marker it moves');
+select matches(pg_temp.try(format('update public.test_versions set test_id = gen_random_uuid() where id = %L', pg_temp.id('vb'))), '^42501 TRACE_GUARD: test version id', 'and nothing else of the identity does');
+select set_config('trace.bundle_move', '', true);
+create function pg_temp.bundle(p_tv text, p_b text) returns text language sql as $f$
+  select pg_temp.raw('public.ruleset_versions', format('update public.ruleset_versions set integrity_bundle = %L where id = (select ruleset_version_id from public.test_versions where id = %L)', p_b, pg_temp.id(p_tv)))
+$f$;
+create function pg_temp.pub(p_tv text) returns text language sql as $f$
+  select pg_temp.try(format('update public.test_versions set status = ''published'', content_sha256 = %L, snapshot_digest = %L where id = %L', repeat('b', 64), pg_temp.live_digest(p_tv), pg_temp.id(p_tv)))
+$f$;
+create function pg_temp.pkg(p_tv text) returns int language sql as $f$ select package_version from public.test_versions where id = pg_temp.id(p_tv) $f$;
+select is(pg_temp.pub('vb') || ' ' || pg_temp.pkg('vb'), 'OK 1 3', 'without a bundle a voice test publishes as 3, as before');
+select set_config('trace.bundle_move', pg_temp.id('vb')::text, true);
+select matches(pg_temp.move('vb'), '^42501', 'a published version''s notice never moves, marker or not');
+select set_config('trace.bundle_move', '', true);
+select pg_temp.voicedraft('v1', pg_temp.id('A'), pg_temp.id('A1'), 3, 2);
+select is(pg_temp.bundle('v1', 'b1') || ' ' || pg_temp.pub('v1') || ' ' || pg_temp.pkg('v1'), 'OK 1 OK 1 3', 'b1: as before');
+select pg_temp.voicedraft('v2', pg_temp.id('A'), pg_temp.id('A1'), 3, 2);
+select is(pg_temp.bundle('v2', 'b2') || ' ' || pg_temp.pub('v2') || ' ' || pg_temp.pkg('v2'), 'OK 1 OK 1 4', 'b2: package 4');
+select is((select snapshot_digest is not null from public.test_versions where id = pg_temp.id('v2')), true, 'with its digest');
+select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
+select is(pg_temp.pkg('ta'), 2, 'a test without a voice section is still 2');
+select matches(pg_temp.bundle('ta', 'b3'), '^23514', 'an unknown bundle is refused');
+
+-- ===== A typing test, end to end in the database: b1 refuses it, b2 publishes it, a text answers it =====
+-- item_version_ready knows no typing rule before M5-b, so the item is approved here on the operator path.
+insert into pg_temp.ids select 'ty_i1', id from public.item_versions where item_id = 'c1000000-0000-4000-8000-000000000001';
+update public.item_versions set status = 'in_review' where id = pg_temp.id('ty_i1');
+update public.item_versions set status = 'approved', approved_by = pg_temp.id('owner') where id = pg_temp.id('ty_i1');
+select is((select status::text from public.item_versions where id = pg_temp.id('ty_i1')), 'approved', 'fixture: an approved typing item');
+insert into public.pools (id, org_id, workspace_id, name, format) values ('c2000000-0000-4000-8000-000000000001', pg_temp.id('A'), pg_temp.id('A1'), 'Pool ty', 'typing');
+insert into public.pool_items (org_id, pool_id, item_version_id) values (pg_temp.id('A'), 'c2000000-0000-4000-8000-000000000001', pg_temp.id('ty_i1'));
+select pg_temp.tv('ty', pg_temp.id('A'), pg_temp.id('A1'));
+insert into public.sections (org_id, test_version_id, position, name, format, weight, pool_id, draw_count, navigation) values (pg_temp.id('A'), pg_temp.id('ty'), 1, 'Typing', 'typing', 100, 'c2000000-0000-4000-8000-000000000001', 1, 'forward_only');
+insert into pg_temp.ids select 'ty_s', id from public.sections where test_version_id = pg_temp.id('ty');
+select pg_temp.preset('ty', 'standard');
+select is(pg_temp.pub('ty'), '42501 TRACE_GUARD: a typing section needs the current integrity settings', 'a typing section without b2 is refused');
+select is(pg_temp.bundle('ty', 'b2') || ' ' || pg_temp.pub('ty') || ' ' || pg_temp.pkg('ty'), 'OK 1 OK 1 4', 'with b2 it is package 4');
+select pg_temp.started('y1', 'ty');
+select is(pg_temp.sins('y1'), 'OK 1', 'fixture: a session of it');
+insert into pg_temp.ids values ('y1_item', gen_random_uuid());
+select is(pg_temp.wins('y1', 'public.session_items', jsonb_build_object('id', pg_temp.id('y1_item'), 'org_id', pg_temp.id('A'), 'session_id', pg_temp.id('y1_sid'), 'section_id', pg_temp.id('ty_s'), 'item_version_id', pg_temp.id('ty_i1'), 'position', 1, 'served_at', '2026-10-14 10:01:00+00', 'assessable', false)), 'OK 1', 'assessable: written by the mirror');
+create function pg_temp.resp(p_over jsonb) returns text language sql as $f$
+  select pg_temp.wins('y1', 'public.responses', jsonb_build_object('org_id', pg_temp.id('A'), 'session_id', pg_temp.id('y1_sid'), 'session_item_id', pg_temp.id('y1_item'), 'answer_kind', 'text', 'final_text', 'typed', 'answer_sha256', repeat('9', 64), 'final_seq', 4, 'submitted_at', '2026-10-14 10:20:00+00', 'active_ms', 58000) || p_over)
+$f$;
+select matches(pg_temp.resp('{"answer_kind": "choice", "final_text": null, "final_choice": "o1"}'), '^42501 TRACE_GUARD: the answer kind', 'a typing answer is not a choice');
+select matches(pg_temp.resp('{"active_ms": -1}'), '^23514', 'active_ms is not negative');
+select is(pg_temp.resp('{}'), 'OK 1', 'a typing answer is text, with its active time');
+select is(pg_temp.supd('y1', '{"mirror_seq": 2, "probe_answered": true}'), 'OK 1', 'probe_answered: written by the mirror');
+-- reads(role, org, column, table)
+create function pg_temp.reads(p_role text, p_col text, p_tab text) returns text language plpgsql as $f$
+declare v text;
+begin
+  if p_role in ('recruiter', 'reviewer', 'owner') then perform pg_temp.u(p_role); else perform pg_temp.w(p_role, pg_temp.id('A')); end if;
+  v := pg_temp.try(format('select %I from public.%I', p_col, p_tab));
+  perform pg_temp.op();
+  return v;
+end
+$f$;
+select matches(pg_temp.reads('trace_quality_worker', c, t), '^OK [1-9]', 'the scoring worker reads ' || c) from (values ('assessable', 'session_items'), ('active_ms', 'responses'), ('probe_answered', 'sessions')) as x(c, t);
+select is((select string_agg(r || ':' || c, ' ' order by r, c) from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_candidate', 'trace_integrity_worker', 'trace_authoring_worker', 'trace_admin_worker', 'trace_messaging_worker']) as r, (values ('assessable', 'session_items'), ('active_ms', 'responses'), ('probe_answered', 'sessions')) as x(c, t) where has_column_privilege(r, ('public.' || t)::regclass, c, 'SELECT')), null, 'no app role, candidate or integrity worker reads them');
+
+-- ===== Job scopes =====
+create function pg_temp.scope(p_role text, p_scope text) returns text language plpgsql as $f$
+declare v text;
+begin
+  perform pg_temp.w(p_role, pg_temp.id('A'));
+  v := pg_temp.try(format('insert into public.idempotency_keys (org_id, scope, key, expires_at) values (%L, %L, %L, now() + interval ''1 day'')', pg_temp.id('A'), p_scope, repeat(md5(p_role || p_scope), 2)));
+  perform pg_temp.op();
+  return v;
+end
+$f$;
+select is((select string_agg(s, ' ' order by s) from unnest(array['session_mirror', 'quality_score', 'integrity_band', 'media_check', 'match_keys', 'match_compare', 'scoring_fast', 'transcribe', 'grade', 'probe_check', 'speaking', 'scoring_final']) as s where pg_temp.scope(r, s) = 'OK 1'), w, r || ' keeps its own scopes')
+from (values ('trace_quality_worker', 'grade probe_check quality_score scoring_fast scoring_final speaking transcribe'), ('trace_integrity_worker', 'integrity_band match_compare match_keys media_check')) as x(r, w);
+select * from finish();
+rollback;

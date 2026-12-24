@@ -2,7 +2,9 @@
 // R2 mirror.json once; a second sweep is a no-op. The fake below answers private.sweep_pending with the §3.4
 // conditions over the shared fake tables (the age threshold is left out; the real function is proven in db-test/ and
 // pgTAP rls_d1_sweep). M3a (§4.3, DB-1, DB-14): an in_progress row is listed for the mirror (replayed from
-// mirror.json or suspend.json), and only submitted sessions for scoring and banding, so a suspended one never is.
+// mirror.json or suspend.json), and only submitted sessions for scoring and banding, so a suspended one never is. M3b
+// (specs/m3b-candidate-experience.md §3.6, W1-1): nothing is listed for a candidate who withdrew, and no quality stage for a
+// test with a voice section.
 import type { MirrorQueueMessage } from '@trace/shared/contracts/candidate';
 import { createLogger } from '@trace/shared/log';
 import { MockLlmGrader, type LlmGrader } from '@trace/vendors';
@@ -16,6 +18,14 @@ import {
   sessionWorld,
   type SessionWorld,
 } from '../mirror/world.test-helpers.js';
+import { createStages } from '../mirror/pipeline.js';
+import {
+  atV3,
+  progressV3,
+  sessionWorldV3,
+  withdrawnV3,
+  type SessionWorldV3,
+} from '../mirror/world-v3.test-helpers.js';
 import { processBatch } from '../queue/consumer.js';
 import { runSweep } from '../queue/sweep.js';
 import { fakeBatch, fakeMessage } from '../queue/test-fixtures.js';
@@ -52,6 +62,13 @@ const sweepHandler: Handler = (db: FakeDb, [limit]) => {
     };
     if (s['state'] === 'in_progress') out.push({ ...row0, stage: 'session_mirror' });
     if (s['state'] !== 'submitted' && s['state'] !== 'auto_submitted') continue;
+    const withdrew = table(db, 'withdrawal_requests').some(
+      (r) => r['invitation_id'] === s['invitation_id'],
+    );
+    if (withdrew) continue;
+    const voice = table(db, 'sections').some(
+      (x) => x['test_version_id'] === s['test_version_id'] && x['format'] === 'voice',
+    );
     const q = table(db, 'quality_cards').some((c) => c['session_id'] === s['id']);
     const card = table(db, 'integrity_cards').find((c) => c['session_id'] === s['id']);
     const row = {
@@ -59,7 +76,7 @@ const sweepHandler: Handler = (db: FakeDb, [limit]) => {
       session_id: s['id'],
       ruleset_version_id: s['ruleset_version_id'],
     };
-    if (!q) out.push({ ...row, stage: 'quality_score' });
+    if (!q && !voice) out.push({ ...row, stage: 'quality_score' });
     if (card === undefined || (card['review_state'] === 'awaiting_quality' && q)) {
       out.push({ ...row, stage: 'integrity_band' });
     }
@@ -90,12 +107,12 @@ const HANDLERS: Record<string, Handler> = {
   [SWEEP_MARK_SQL]: markHandler,
 };
 /** Three hours later: every mark has expired. */
-const expireMarks = (w: SessionWorld): void => {
+const expireMarks = (w: Pick<SessionWorld, 'db'>): void => {
   table(w.db, 'sweep_marks').length = 0;
 };
 
 /** One cron tick: sweep_pending as trace_worker (no job org), mirror.json from R2, sends collected. */
-const tick = async (w: SessionWorld) => {
+const tick = async (w: Pick<SessionWorld, 'db' | 'evidence'>) => {
   const sent: MirrorQueueMessage[] = [];
   const result = await runSweep({
     pendingStages: (limit) => inTx(w.db, null, HANDLERS, (tx) => sweepPending(tx, limit)),
@@ -235,5 +252,64 @@ describe('sweep (AT-D16, L-18)', () => {
         /^sweep_bad_limit$/,
       );
     }
+  });
+});
+
+describe('sweep of M3b sessions: what needs no result never comes back (§3.6, W1-1)', () => {
+  const NOTHING = { result: { pending: 0, enqueued: 0, skipped: 0 }, sent: [] };
+  const put = (w: SessionWorldV3, message: MirrorQueueMessage) =>
+    w.evidence.put(
+      `sessions/${w.message.orgId}/${w.message.sessionId}/mirror.json`,
+      JSON.stringify(message),
+    );
+  /** Delivers what a sweep sent; the grader may never be asked. */
+  const run = async (w: SessionWorldV3, messages: readonly MirrorQueueMessage[]) => {
+    const raws = messages.map((m, i) => fakeMessage(m, `m${i}`));
+    const stages = createStages({
+      db: { run: (_stage, org, fn) => inTx(w.db, org, ALL_HANDLERS, fn) },
+      evidence: w.evidence,
+      grader: { grade: () => Promise.reject(new Error('never graded')) },
+    });
+    await processBatch(fakeBatch(raws), { stages, log });
+    return raws.map((r) => (r.acked() === 1 ? 'ack' : 'retry'));
+  };
+  const state = (w: SessionWorldV3) => table(w.db, 'sessions')[0]?.['state'];
+
+  it.each(['never mirrored', 'mirrored as running'])(
+    'a lost withdrawal of a session %s is replayed from mirror.json once, state and all',
+    async (label) => {
+      const w = await sessionWorldV3();
+      if (label === 'mirrored as running') await run(w, [progressV3(w, 'start')]);
+      const message = withdrawnV3(w);
+      put(w, message);
+      const first = await tick(w);
+      expect(first.sent).toEqual([message]);
+      expect(await run(w, first.sent)).toEqual(['ack']);
+      expect(state(w)).toBe('withdrawn');
+      expect(table(w.db, 'invitations')[0]?.['status']).toBe('withdrawn');
+      expireMarks(w);
+      expect(await tick(w)).toEqual(NOTHING);
+    },
+  );
+
+  it('a final that carries a withdrawal after the end is mirrored, and no stage is ever asked for', async () => {
+    const w = await sessionWorldV3({ patch: { withdrawnAfterEndAt: atV3(1_850_000) } });
+    put(w, w.message);
+    const first = await tick(w);
+    expect(await run(w, first.sent)).toEqual(['ack']);
+    expect(state(w)).toBe('submitted');
+    expireMarks(w);
+    expect(await tick(w)).toEqual(NOTHING);
+  });
+
+  it('a voice test ends with its band waiting: neither stage comes back before M5', async () => {
+    const w = await sessionWorldV3();
+    put(w, w.message);
+    const first = await tick(w);
+    expect(await run(w, first.sent)).toEqual(['ack']);
+    expect(table(w.db, 'quality_cards')).toHaveLength(0);
+    expect(table(w.db, 'integrity_cards')[0]?.['review_state']).toBe('awaiting_quality');
+    expireMarks(w);
+    expect(await tick(w)).toEqual(NOTHING);
   });
 });

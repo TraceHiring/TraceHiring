@@ -184,6 +184,42 @@ describe('the parameter spec editor (ABH-7)', () => {
     });
   });
 
+  // Fix round, point 6: the keyboard goes on from the first problem, not from the button below it.
+  it('an invalid save moves the focus to the first error, in the order of the form', async () => {
+    const { api, calls } = fakeApi(() => undefined);
+    mounted = await createRoutes(api);
+    const m = mounted;
+    const save = () => m.submit(pick(m.container, 'form'));
+    const focused = () => document.activeElement;
+    await save();
+    expect(focused()).toBe(m.field('Question'));
+    // Each error is linked to its field.
+    const described = focused()?.getAttribute('aria-describedby') ?? '';
+    expect(m.container.querySelector(`[id="${described}"][role="alert"]`)).not.toBeNull();
+    await m.type(m.field('Question'), '[synthetic] Which number is even?');
+    await m.type(m.field('Option 1'), '3');
+    await save();
+    expect(focused()).toBe(m.field('Option 2'));
+    await m.type(m.field('Option 2'), '4');
+    await save();
+    // No answer is chosen: the message of the group, as it belongs to no single field.
+    expect(focused()?.getAttribute('role')).toBe('alert');
+    expect(focused()?.textContent).toBe('Choose the correct answer.');
+    await m.choose(optionInputs(m)[1]!, '');
+    await save();
+    expect(focused()).toBe(m.field('Skill'));
+    await m.type(m.field('Skill'), 'quant');
+    await save();
+    expect(focused()).toBe(m.field('Difficulty'));
+    // The same error again takes the focus again; typing does not.
+    m.button('Create draft').focus();
+    await m.type(m.field('Difficulty'), '7');
+    expect(focused()).toBe(m.button('Create draft'));
+    await save();
+    expect(focused()).toBe(m.field('Difficulty'));
+    expect(calls).toHaveLength(0);
+  });
+
   it('shows validation errors by path and sends nothing until they are fixed', async () => {
     const { api, calls } = fakeApi(() => ({ status: 201, body: mcqDetail(9) }));
     mounted = await createRoutes(api);

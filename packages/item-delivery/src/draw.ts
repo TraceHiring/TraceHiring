@@ -14,14 +14,15 @@
 //      for an mcq item when `shuffleOptions`, a Fisher-Yates shuffle of its option ids (the variant's options).
 // A malformed section throws DrawError. The package refine (TestPackageV2) and the publish guard refuse those cases
 // upstream; in particular a stratum with fewer matching items than its quota is `stratum_too_small` here.
-import type { TestPackageV2 } from '@trace/shared/contracts/candidate';
+import type { TestPackageV3 } from '@trace/shared/contracts/candidate';
 import { DrawError } from './errors.js';
 import { sfc32, uniform01, uniformInt, type Prng } from './prng.js';
 
 export { DrawError, type DrawErrorCode } from './errors.js';
 
-export type PackageSection = TestPackageV2['sections'][number];
-export type PackageItem = TestPackageV2['items'][number];
+/** A section and an item of a package v3; those of a v2 package fit too. */
+export type PackageSection = TestPackageV3['sections'][number];
+export type PackageItem = TestPackageV3['items'][number];
 
 /** One served item, in served order. Plain data: the DO stores it as JSON. */
 export interface DrawnItem {
@@ -151,6 +152,52 @@ export function drawSection(
     return { itemVersionId: item.itemVersionId, variantIndex, variantId, optionOrder };
   });
   return { sectionId: section.id, items: drawn };
+}
+
+/** What a retake needs to know (specs/m3b-candidate-experience.md B-17, B-18). */
+export interface ReplacementInput {
+  section: PackageSection;
+  /** The package's items; only those of `section.id` are used. */
+  items: readonly PackageItem[];
+  /** Every item version of every stored draw and every served item of this session, the failed one included. */
+  used: ReadonlySet<string>;
+  /** The item version whose recording failed. */
+  failed: string;
+  /** The section's stored draw seed (drawSeed). */
+  seed: Uint8Array;
+  position: number;
+}
+
+/**
+ * The other question a voice retake is served with: one weighted pick from the section's pool among the items this session
+ * has not drawn or served, not another version of one of them either. Items of the failed one's skill and difficulty go
+ * first, so the retake is as hard as the question it replaces. Null when the pool has none left. Deterministic: a stream of
+ * its own (the seed with the position in its last word), so it never repeats or disturbs the section's draw.
+ */
+export function drawReplacement(input: ReplacementInput): DrawnItem | null {
+  const { section, items, used, failed, seed, position } = input;
+  if (!Number.isSafeInteger(position) || position < 1) throw new DrawError('bad_position');
+  const own = items.filter((i) => i.sectionId === section.id);
+  const original = own.find((i) => i.itemVersionId === failed);
+  if (original === undefined || !used.has(failed)) throw new DrawError('no_items');
+  const usedItems = new Set(items.filter((i) => used.has(i.itemVersionId)).map((i) => i.itemId));
+  const free = own.filter((i) => i.kind === 'voice' && !usedItems.has(i.itemId));
+  const alike = free.filter(
+    (i) => i.skillKey === original.skillKey && i.difficultyBand === original.difficultyBand,
+  );
+  const from = alike.length > 0 ? alike : free;
+  if (from.length === 0) return null;
+  const own16 = Uint8Array.from(seed.subarray(0, 16));
+  if (own16.length < 16) throw new DrawError('bad_seed');
+  const word = new DataView(own16.buffer);
+  word.setUint32(12, (word.getUint32(12) ^ Math.imul(position, 0x9e3779b1)) >>> 0);
+  const [pick] = weightedDraw(sfc32(own16), from, 1);
+  return {
+    itemVersionId: pick!.itemVersionId,
+    variantIndex: null,
+    variantId: null,
+    optionOrder: null,
+  };
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

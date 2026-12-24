@@ -2,10 +2,15 @@
 // table (d1-v1), an in-memory evidence bucket with events.ndjson and the start photo, and the matching mirror message.
 // Synthetic data only. Of quality data it can add one row with meets_cutoff (the only field the stage may read).
 import rules from '@trace/band-engine/rules/d1-v1.json';
-import type { EvidenceEventLine, SessionMirrorMessageV1 } from '@trace/shared/contracts/candidate';
+import type {
+  EvidenceEventLine,
+  EvidenceEventLineV3,
+  SessionMirrorMessageV1,
+} from '@trace/shared/contracts/candidate';
 import type { EvidenceHead, EvidenceObject, EvidenceReader } from '@trace/shared/jobs';
 import { newDb, table, type FakeDb } from './fake-db.test-helpers.js';
 import { sha256HexBytes } from './load.js';
+import { authority, chainOf } from './authority.test-helpers.js';
 
 /** The seeded rule table d1-v1 (the same JSON the migration seeds per org). */
 export const D1_RULES = rules;
@@ -110,7 +115,7 @@ export const fullscreenExit = (gseq: number, offsetMs: number): Line => ({
   item: null,
 });
 
-export const ndjson = (lines: readonly Line[]): string =>
+export const ndjson = (lines: readonly EvidenceEventLineV3[]): string =>
   lines.map((l) => `${JSON.stringify(l)}\n`).join('');
 
 /** ruleset_versions.signal_settings with every D1 kind enabled (the shape private.signal_settings_valid accepts). */
@@ -123,7 +128,7 @@ export const ALL_SIGNALS_ENABLED: Readonly<Record<string, { enabled: boolean }>>
 });
 
 export interface IntegrityWorldOptions {
-  lines?: readonly Line[];
+  lines?: readonly EvidenceEventLineV3[];
   /** null: no quality card yet; otherwise its meets_cutoff. */
   meetsCutoff?: boolean | null;
   coverage?: { activeMs: number; coveredMs: number };
@@ -212,7 +217,9 @@ export const integrityWorld = async (opts: IntegrityWorldOptions = {}): Promise<
       finalSha256: 'e'.repeat(64),
       eventsKey,
       eventsSha256: await sha256HexBytes(enc.encode(body).buffer as ArrayBuffer),
+      ...chainOf(org, IDS.session),
     },
+    authority: authority({ lastEventSeq: opts.lastEventSeq ?? maxSeq }),
     replay: 'ok',
     signalCatalogVersion: 'd1-signals-v1',
     coverage: opts.coverage ?? { activeMs: 1_800_000, coveredMs: 1_800_000 },

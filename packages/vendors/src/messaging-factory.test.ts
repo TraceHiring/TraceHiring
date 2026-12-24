@@ -331,7 +331,14 @@ describe('SMS and WhatsApp: mocks behind flags, off by default (M2-2)', () => {
 });
 
 describe('OutboxMessagingV2 (D1 outbox behind v2)', () => {
-  it.each(['invite', 'reminder', 'reschedule', 'otp'] as const)(
+  it.each([
+    'invite',
+    'reminder',
+    'reschedule',
+    'otp',
+    'extra_time',
+    'extra_time_reminder',
+  ] as const)(
     'accepts purpose %s and stores kind = purpose (lead decision, B1 fix 1)',
     async (purpose) => {
       const store = new InMemoryOutboxStore();

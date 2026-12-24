@@ -725,6 +725,7 @@ test.describe('the D1 slice (spec §7.2 steps 1-10)', () => {
         c.notice = await ui.declareAdult();
         await ui.consent(c.notice);
       });
+      await cstep(key, 'checks the device and accepts the rules', () => ui.toPhoto());
       await cstep(
         key,
         'takes the start photo; the camera goes off',
@@ -751,7 +752,12 @@ test.describe('the D1 slice (spec §7.2 steps 1-10)', () => {
           : 'reloads mid-test: same answers, timer not larger',
         async () => {
           const before = await ui.timerSeconds();
-          if (plan.shiftClock) await ui.page.addInitScript({ content: CLOCK_SHIFT_SCRIPT });
+          if (plan.shiftClock) {
+            // The device's clock is ahead, so the open page has it too: it notes when it was last open (M3b W1-8), and a page
+            // whose time does not fit asks for the code again.
+            await ui.page.evaluate(CLOCK_SHIFT_SCRIPT);
+            await ui.page.addInitScript({ content: CLOCK_SHIFT_SCRIPT });
+          }
           await ui.page.reload();
           await expect(ui.page.getByTestId('timer')).toBeVisible();
           if (plan.shiftClock) {
@@ -907,7 +913,9 @@ test.describe('the D1 slice (spec §7.2 steps 1-10)', () => {
               await ui.openLink(must(c.invitation.token, "E's link"), t.name);
               await ui.enterCode(outbox, c.invitation.label);
               await ui.declareMinor();
-              expect(await visibleText(ui.page)).not.toMatch(/What we record and why|Start photo/);
+              expect(await visibleText(ui.page)).not.toMatch(
+                /exactly what is recorded|Start photo/,
+              );
             },
             90_000,
           );
@@ -1014,7 +1022,7 @@ test.describe('the D1 slice (spec §7.2 steps 1-10)', () => {
       expect((list as unknown as Record<string, unknown>)['nextCursor']).toBeNull();
       expect(list.cutoff).toBe(DEFAULT_CUTOFF);
       for (const row of list.rows) {
-        expect(keysOf(row)).toEqual(['label', 'quality', 'reportId', 'submittedAt']);
+        expect(keysOf(row)).toEqual(['label', 'quality', 'reportId', 'submittedAt', 'withdrawnAt']);
       }
       const score = (key: Key) => {
         const row = list.rows.find((r) => r.label === cand(key).invitation.label);

@@ -42,10 +42,10 @@ export const MESSAGE_STATUSES = [
 ] as const;
 export const MessageStatus = z.enum(MESSAGE_STATUSES);
 export type MessageStatus = z.infer<typeof MessageStatus>;
-export const MessagePurpose = z.enum(['invite', 'reminder', 'reschedule']);
+export const MessagePurpose = z.enum(['invite', 'reminder', 'reschedule', 'extra_time']);
 export type MessagePurpose = z.infer<typeof MessagePurpose>;
 
-/** D1's invitation states, unchanged by M2 (no rejected state, rule 2). */
+/** D1's invitation states and M3b's `withdrawn`, the candidate's own act (no rejected state, rule 2). */
 export const InvitationStatus = z.enum([
   'created',
   'sent',
@@ -55,6 +55,7 @@ export const InvitationStatus = z.enum([
   'expired',
   'revoked',
   'blocked_age',
+  'withdrawn',
 ]);
 
 // ---- Drives and slots (§5, §6.1; M2-8, M2-13, M2-17, M2-21) ------------------------------------------------------
@@ -285,6 +286,8 @@ export const InvitationRow = z.strictObject({
    * may work, so a resend replaces that link (sec F2 of the M2 fix review). No other detail of the failure is exposed.
    */
   deliveryUncertain: z.boolean(),
+  // M3b W2-5: when the candidate withdrew, for staff; null otherwise. The status is not changed by it.
+  withdrawnAt: time().nullable(),
 });
 export type InvitationRow = z.infer<typeof InvitationRow>;
 

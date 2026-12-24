@@ -629,6 +629,8 @@ describe('d1 AT-D16: the jobs real-database tests run after the concurrency test
       'vitest.db.config.ts',
     ]);
     expect(jobs.opts.cwd).toBe(h.root);
+    // The db-tests have no default address: only this script lets them use the shared stack.
+    expect(jobs.opts.env).toEqual({ JOBS_TEST_DB_SHARED: '1' });
   });
 
   it('fails the run when they fail, printing only redacted summary lines', async () => {

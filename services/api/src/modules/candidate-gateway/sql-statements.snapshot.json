@@ -3,8 +3,15 @@
     "SQL.setRole": "set local role trace_candidate",
     "SQL.setClaims": "select set_config('request.jwt.claims', $1, true)",
     "SQL.invitation": "select id, org_id, candidate_id, status::text as status, adult_confirmed_by_inviter, adult_self_declared, session_id, test_version_id, to_char(expires_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') as expires_at, drive_id from public.invitations where org_id = $1 and id = $2",
-    "SQL.lobby": "select test_version_id, ruleset_version_id, notice_version_id, notice_body_template, consent_id from private.cand_lobby()",
+    "SQL.lobby": "select test_version_id, ruleset_version_id, notice_version_id, notice_body_template, consent_id, notice_version, notice_hi_id, notice_hi_body_template, org_policies_version, fiduciary_legal_name, grievance_contact, support_email, support_whatsapp, signal_settings, extra_time_auto_max_pct, accommodations_declared, extra_time_status, extra_time_requested_pct, extra_time_granted_pct, to_char(extra_time_decision_due_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') as extra_time_decision_due_at, settings, settings_catalog_version, has_voice_section from private.cand_lobby()",
     "SQL.declareAge": "update public.invitations set adult_self_declared = $3::boolean where org_id = $1 and id = $2 and adult_self_declared is null returning status::text as status",
-    "SQL.insertConsent": "insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id, rendered_sha256, language, event) values ($1, $2, $3, $4, $5, $6, $7, 'en', 'granted') on conflict (org_id, invitation_id, event) do nothing"
+    "SQL.insertConsent": "insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id, rendered_sha256, language, event) values ($1, $2, $3, $4, $5, $6, $7, $8, 'granted') on conflict (org_id, invitation_id, event) do nothing",
+    "SQL.consentGiven": "select notice_version_id, rendered_sha256 from public.consents where org_id = $1 and invitation_id = $2 and event = 'granted'",
+    "SQL.declareAccommodation": "insert into public.accommodations (id, org_id, invitation_id, payload_ct, key_version, declaration_id) values ($1, $2, $3, $4, $5, $6)",
+    "SQL.requestExtraTime": "insert into public.extra_time_requests (id, org_id, invitation_id, requested_pct, choice) values ($1, $2, $3, $4, $5)",
+    "SQL.startNow": "update public.extra_time_requests set choice = 'start_now' where org_id = $1 and invitation_id = $2 and status = 'pending'",
+    "SQL.requestWithdrawal": "insert into public.withdrawal_requests (id, org_id, invitation_id) values ($1, $2, $3)",
+    "SQL.withdrawConsent": "insert into public.consents (id, org_id, invitation_id, event) values ($1, $2, $3, 'withdrawn')",
+    "SQL.status": "select test_title, invitation_status::text as invitation_status, consent_language, session_state, to_char(submitted_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') as submitted_at, receipt_ref, to_char(report_release_due_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') as report_release_due_at, extra_time_status, extra_time_requested_pct, extra_time_granted_pct, to_char(extra_time_decision_due_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') as extra_time_decision_due_at, withdrawal_status, to_char(withdrawal_requested_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') as withdrawal_requested_at, start_photo_stored, voice_answers, support_email, support_whatsapp from private.cand_status()"
   }
 }

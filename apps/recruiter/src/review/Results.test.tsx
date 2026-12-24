@@ -12,7 +12,7 @@ const row = (
   n: number,
   quality: ResultsListResponse['rows'][number]['quality'],
   submittedAt = '2026-10-19T10:00:00.000Z',
-) => ({ reportId: ID(n), label: `Candidate ${n}`, submittedAt, quality });
+) => ({ reportId: ID(n), label: `Candidate ${n}`, submittedAt, withdrawnAt: null, quality });
 
 const RESULTS: ResultsListResponse = {
   cutoff: 40,

@@ -1,0 +1,60 @@
+-- fixture: rls_m3a_sweep 1-829
+-- old(n): the one function of before, word for word, on the same rows. new(n): the three lists taken in turn, as the cron does.
+create function pg_temp.old_sweep(p_limit int)
+returns table (org_id uuid, session_id uuid, ruleset_version_id uuid, stage text)
+language sql stable security definer set search_path = ''
+as $$
+@@OLD_BODY@@
+$$;
+@@HELPER@@
+-- x1: one more submitted session. A voice test, an awaiting card beside a quality card and a withdrawal are not here: the same
+-- lists are read for them in rls_m3b_status, rls_d1_sweep and rls_m3b_withdrawal, through pg_temp.sweep_pending.
+select pg_temp.started('x1', 'ta', now() - interval '3 days');
+select pg_temp.row_('x1', 1800, jsonb_build_object('state', 'submitted', 'submit_kind', 'candidate', 'submitted_at', pg_temp.at_('x1', 900)));
+create temp table seen_ (n int, old text, new text);
+insert into seen_ select n,
+  (select string_agg(o.stage || ':' || o.org_id || ':' || o.session_id || ':' || o.ruleset_version_id, ' ' order by o.ord) from (select f.*, row_number() over () as ord from pg_temp.old_sweep(n) as f) as o),
+  (select string_agg(o.stage || ':' || o.org_id || ':' || o.session_id || ':' || o.ruleset_version_id, ' ' order by o.ord) from (select f.*, row_number() over () as ord from pg_temp.sweep_pending(n) as f) as o)
+from unnest(array[0, 1, 2, 3, 5, 50, 1000]) as n;
+select cmp_ok((select count(*)::int from pg_temp.old_sweep(1000)), '>=', 10, 'subjects: the fixture has rows of every stage');
+select is((select count(distinct stage)::int from pg_temp.old_sweep(1000)), 3, 'of all three');
+select is((select new from seen_ where n = 1000), (select old from seen_ where n = 1000), 'the three lists together are the old list, in its order');
+select is((select string_agg(n::text, ' ' order by n) from seen_ where old is distinct from new), null, 'taken in turn they give its order at every limit');
+select private.sweep_mark(jsonb_build_array(jsonb_build_object('org_id', pg_temp.id('A'), 'session_id', pg_temp.id('q1_sid'), 'stage', 'quality_score'), jsonb_build_object('org_id', pg_temp.id('A'), 'session_id', pg_temp.id('p5_sid'), 'stage', 'session_mirror')));
+select is((select string_agg(stage || session_id, ' ' order by stage, session_id) from pg_temp.sweep_pending(1000)), (select string_agg(stage || session_id, ' ' order by stage, session_id) from pg_temp.old_sweep(1000)), 'with marks too');
+-- Rights, one by one: every role denied on the old function is denied on each of the three (the supervisor, 2026-12-23).
+create temp table fns (f text, owner_role text);
+insert into fns values ('sweep_pending_mirror', 'trace_worker'), ('sweep_pending_scoring', 'trace_quality_worker'), ('sweep_pending_integrity', 'trace_integrity_worker');
+select is(to_regprocedure('private.sweep_pending(integer)')::text, null, 'the old function is gone');
+select is((select string_agg(r, ',' order by r) from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_candidate', 'trace_candidate_gateway', 'trace_worker', 'trace_quality_worker', 'trace_integrity_worker', 'trace_authoring_worker', 'trace_admin_worker', 'trace_messaging_worker']) as r where has_function_privilege(r, format('private.%s(integer)', f), 'EXECUTE')), owner_role, f || ' is executable by its own role only') from fns order by f;
+select is((select string_agg(distinct coalesce(r.rolname, 'PUBLIC'), ',') from pg_proc as p cross join lateral aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) as a left join pg_roles as r on r.oid = a.grantee where p.oid = format('private.%s(integer)', f)::regprocedure and a.privilege_type = 'EXECUTE' and coalesce(r.rolname, 'PUBLIC') <> 'postgres'), owner_role, f || ': nor PUBLIC') from fns order by f;
+create function pg_temp.calls(p_role text, p_fn text) returns text language plpgsql as $f$
+declare v text;
+begin
+  perform pg_temp.w(p_role, null);
+  v := pg_temp.try(format('select * from private.%I(5)', p_fn));
+  perform pg_temp.op();
+  return v;
+end
+$f$;
+select matches(pg_temp.calls(r, f), case when r = owner_role then '^OK' else '^42501 permission denied' end, format('%s calls %s: %s', r, f, case when r = owner_role then 'yes' else 'no' end)) from fns, unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_candidate', 'trace_worker', 'trace_quality_worker', 'trace_integrity_worker', 'trace_authoring_worker', 'trace_admin_worker', 'trace_messaging_worker']) as r order by f, r;
+select is((select prosecdef::text || provolatile::text || array_to_string(proconfig, ',') || pg_get_function_result(oid) from pg_proc where oid = format('private.%s(integer)', f)::regprocedure), 'truessearch_path=""TABLE(org_id uuid, session_id uuid, ruleset_version_id uuid, stage text)', f || ': DEFINER, STABLE, pinned path, the result as before') from fns order by f;
+select is((select string_agg(p.proname, ' ') from pg_proc as p where p.proname ~ '^sweep_' and p.pronamespace = 'private'::regnamespace and p.prosrc ~ '(^|[^a-z_])(quality|integrity)[.][a-z_]'), null, 'no sweep function names either schema yet, so none reaches both');
+-- Marks: each side its own stages; trace_worker marks what it marked.
+create function pg_temp.marks_as(p_role text, p_stage text) returns text language plpgsql as $f$
+declare v text;
+begin
+  perform pg_temp.w(p_role, null);
+  v := pg_temp.try(format('do $d$ begin if private.sweep_mark(%L::jsonb) <> 1 then raise exception ''marked nothing''; end if; end $d$', jsonb_build_array(jsonb_build_object('org_id', pg_temp.id('A'), 'session_id', pg_temp.id('q2_sid'), 'stage', p_stage))));
+  perform pg_temp.op();
+  return v;
+end
+$f$;
+select is((select string_agg(s, ' ' order by s) from unnest(array['session_mirror', 'quality_score', 'integrity_band', 'media_check', 'match_keys', 'match_compare', 'scoring_fast', 'transcribe', 'grade', 'probe_check', 'speaking', 'scoring_final', 'reject']) as s where pg_temp.marks_as(r, s) = 'OK 0'), w, r || ' marks exactly: ' || w)
+from (values ('trace_quality_worker', 'grade probe_check quality_score scoring_fast scoring_final speaking transcribe'), ('trace_integrity_worker', 'integrity_band match_compare match_keys media_check')) as x(r, w);
+select is((select string_agg(s, ' ' order by s) from unnest(array['session_mirror', 'quality_score', 'integrity_band']) as s where pg_temp.marks_as('trace_worker', s) = 'OK 0'), 'integrity_band quality_score session_mirror', 'trace_worker marks what it marked');
+select matches(pg_temp.marks_as('trace_quality_worker', 'integrity_band'), '^42501 TRACE_GUARD: a worker marks the stages of its own side', 'the scoring role marks no integrity stage');
+select matches(pg_temp.marks_as('trace_integrity_worker', 'quality_score'), '^42501 TRACE_GUARD: a worker marks the stages of its own side', 'nor the other way round');
+select matches(pg_temp.marks_as(r, 'quality_score'), '^42501 permission denied', r || ' still marks nothing') from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_candidate', 'trace_authoring_worker', 'trace_admin_worker', 'trace_messaging_worker']) as r;
+select * from finish();
+rollback;

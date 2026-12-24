@@ -20,6 +20,7 @@ import {
   SESSION_ID,
   validMessage,
   validProgress,
+  validWithdrawn,
 } from './test-fixtures.js';
 
 const row = (patch: Partial<PendingStage> = {}): PendingStage => ({
@@ -379,6 +380,25 @@ describe('runSweep: suspend.json (M3a)', () => {
 
     expect(reads).toEqual([mirrorKey(ORG_ID, SESSION_ID)]);
     expect(sent).toEqual([validMessage()]);
+  });
+
+  // M3b W0-10: a withdrawn session writes its last message to mirror.json, like every final one.
+  it('replays the last message of a withdrawn session from mirror.json', async () => {
+    const { deps, sent } = setup([row()], {
+      [mirrorKey(ORG_ID, SESSION_ID)]: JSON.stringify(validWithdrawn()),
+      [suspendKey(ORG_ID, SESSION_ID)]: JSON.stringify(suspended),
+    });
+    expect(await runSweep(deps)).toEqual({ pending: 1, enqueued: 1, skipped: 0 });
+    expect(sent).toEqual([validWithdrawn()]);
+  });
+
+  it('a progress message in mirror.json is still invalid: only a final one belongs there', async () => {
+    const { deps, sent, lines } = setup([row()], {
+      [mirrorKey(ORG_ID, SESSION_ID)]: JSON.stringify(suspended),
+    });
+    expect((await runSweep(deps)).skipped).toBe(1);
+    expect(sent).toEqual([]);
+    expect(JSON.parse(lines[0] ?? '')).toMatchObject({ event: 'sweep.mirror_invalid' });
   });
 
   it('an invalid suspend.json is skipped without logging its content', async () => {

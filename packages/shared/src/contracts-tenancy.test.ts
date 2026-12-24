@@ -24,6 +24,8 @@ import {
   PresetKey,
   SettingKey,
 } from './contracts-m1.js';
+import { InvitationStatus } from './contracts-m2.js';
+import { ORG_EMAIL } from './contracts-m3b.js';
 import { keysMatching, schemaNodes } from './contracts-schema-walk.js';
 
 const ID = '00000000-0000-4000-8000-000000000001';
@@ -55,6 +57,17 @@ describe('CreateOrgArgs', () => {
     ['unknown key', { extra: 1 }],
   ])('rejects %s', (_label, patch) => {
     expect(CreateOrgArgs.safeParse({ ...ok, ...patch }).success).toBe(false);
+  });
+  it('takes a grievance contact exactly as the notice settings do (M3b B-31)', () => {
+    const { grievanceContact } = CreateOrgArgs.shape;
+    const checks = grievanceContact.unwrap().def.checks ?? [];
+    const patterns = checks.flatMap(({ _zod: { def } }) =>
+      'pattern' in def ? [(def.pattern as RegExp).source] : [],
+    );
+    expect(patterns).toEqual([ORG_EMAIL.source]);
+    const contact = 'grievance@example.test';
+    expect(CreateOrgArgs.safeParse({ ...ok, grievanceContact: contact }).success).toBe(true);
+    expect(CreateOrgArgs.safeParse({ ...ok, grievanceContact: 'a@b' }).success).toBe(false);
   });
   it('accepts a 63-character slug and the trace kinds', () => {
     expect(CreateOrgArgs.safeParse({ ...ok, slug: 'a'.repeat(63) }).success).toBe(true);
@@ -232,9 +245,18 @@ describe('AuditDetails', () => {
     'member_invite.cancel': { member_invite_id: ID },
     'member_invite.provisioned': { member_invite_id: ID },
     'member_invite.failed': { member_invite_id: ID },
+    // M5: the operator functions of scoring.
+    'grading.config_add': { kind: 'mock' },
+    'grading.config_activate': { previous_config_id: null },
+    'grading.calibration_add': { grader_config_id: ID, passed: false },
+    'grading.speaking_set': { enabled: true, validated: false },
+    'grading.version_bind': { grader_config_id: ID },
+    'grading.real_candidates': { enabled: true },
+    'grading.requeue': { items: 2 },
+    'grading.spread_read': {},
   };
-  it('covers exactly the 16 events of spec §2.4, the 9 of D1 (specs/d1-demo-slice.md §3.4; test.retire: DB review m1 m-5) and the 23 of M1 (R5-14, R5-26; item.key_review)', () => {
-    expect(AUDIT_ACTIONS).toHaveLength(48);
+  it('covers exactly the 16 events of spec §2.4, the 9 of D1 (specs/d1-demo-slice.md §3.4; test.retire: DB review m1 m-5) the 23 of M1 (R5-14, R5-26; item.key_review) and the 8 of M5', () => {
+    expect(AUDIT_ACTIONS).toHaveLength(56);
     expect(Object.keys(AuditDetails).sort()).toEqual([...AUDIT_ACTIONS].sort());
   });
   it('limits a media link to 5 minutes and media details to ids (rule 8)', () => {
@@ -347,7 +369,8 @@ describe('M1 audit details carry ids, enums, counts and booleans only (AT-M1-25,
     expect(approve.safeParse({ ...base, to: 'rejected' }).success).toBe(false);
     expect(approve.safeParse({ ...base, self_approved: 'yes' }).success).toBe(false);
     expect(approve.safeParse({ ...base, item_version_id: 'x' }).success).toBe(false);
-    expect(AuditDetails['item.create'].safeParse({ format: 'voice' }).success).toBe(false);
+    expect(AuditDetails['item.create'].safeParse({ format: 'typing' }).success).toBe(true); // M5
+    expect(AuditDetails['item.create'].safeParse({ format: 'video' }).success).toBe(false);
   });
   it('the M1 value lists match contracts-m1 (one source per list)', () => {
     const settingKey = AuditDetails['integrity_lock.create'].shape.setting_key;
@@ -366,6 +389,10 @@ describe('M1 audit details carry ids, enums, counts and booleans only (AT-M1-25,
     expect([...settings.catalog_version.options]).toEqual([INTEGRITY_CATALOG_VERSION]);
     expect([...AuditDetails['item.submit'].shape.from.options]).toEqual([...ItemStatus.options]);
     expect([...AuditDetails['item.create'].shape.format.options]).toEqual([...ItemFormat.options]);
+    expect([...AuditDetails['invitation.revoke'].shape.old_status.options]).toEqual([
+      ...InvitationStatus.options,
+    ]);
+    expect(InvitationStatus.options).toContain('withdrawn');
     // import.fail names a job failure code (import_jobs.error_code), never a per-row code.
     expect([...AuditDetails['import.fail'].shape.error_code.options]).toEqual([
       ...ImportJobErrorCode.options,

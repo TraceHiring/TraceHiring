@@ -333,3 +333,141 @@ describe('otp routes: the purpose decides the mint (R5-19, AT-M2-34)', () => {
     expect(await res.json()).toEqual({ error: 'unavailable' });
   });
 });
+
+// M3b B-43, W0-22: the lobby context of api, joined by the flags of this invitation's lobby record.
+describe('otp/verify answers the lobby context with the candidate’s own flags (B-43)', () => {
+  const context = (accommodationsDeclared: boolean) => ({
+    uses: { voice: true, microphone: true },
+    extraTimeAutoMaxPct: 25,
+    accommodationsDeclared,
+    extraTime: null,
+    support: { email: null, whatsapp: null },
+  });
+  const NO_CAMERA = { applied: true, cameraOff: true, micMonitoringOff: false };
+  const NO_VOICE = { applied: true, cameraOff: false, micMonitoringOff: true };
+
+  /** A lobby login whose api answer carries `lobby` (left out when undefined), after `before` ran on the object. */
+  const login = async (
+    lobby: object | undefined,
+    before: (core: OtpCore) => Promise<unknown>,
+    next = 'deviceCheck',
+  ) => {
+    const h = await createHarness({
+      lobbyMint: async () => ({
+        lobbyToken: 'aaa.bbb.ccc',
+        expiresAt: new Date(T0).toISOString(),
+        next,
+        ...(lobby === undefined ? {} : { lobby }),
+      }),
+    });
+    const code = await requestCode(h);
+    const core = h.otp.cores.get(INVITATION);
+    if (core === undefined) throw new Error('no object');
+    await before(core);
+    const res = await verifyCode(h, code);
+    return { h, core, res };
+  };
+  const flagsOf = async (res: Response) => {
+    expect(res.status).toBe(200);
+    return OtpVerifyRes.parse(await res.json()).lobby?.flags;
+  };
+
+  it('a declaration whose answer was lost: api says it stored it, so the flags are confirmed', async () => {
+    const { core, res } = await login(context(true), (c) =>
+      c.proposeDeclaration('declaration-1', NO_CAMERA),
+    );
+    expect(await flagsOf(res)).toEqual(NO_CAMERA);
+    expect(await core.lobbyRecord()).toMatchObject({
+      flags: NO_CAMERA,
+      declared: true,
+      proposed: null,
+    });
+  });
+
+  it('several unanswered declarations: each flag that any of them set holds', async () => {
+    const { res } = await login(context(true), async (c) => {
+      await c.proposeDeclaration('declaration-1', NO_CAMERA);
+      await c.proposeDeclaration('declaration-2', NO_VOICE);
+    });
+    expect(await flagsOf(res)).toEqual({
+      applied: true,
+      cameraOff: true,
+      micMonitoringOff: true,
+    });
+  });
+
+  it('api stored none: what is in force is answered, and an unanswered one stays unanswered', async () => {
+    const { core, res } = await login(context(false), (c) =>
+      c.proposeDeclaration('declaration-1', NO_CAMERA),
+    );
+    expect(await flagsOf(res)).toEqual(NO_CAMERA);
+    expect((await core.lobbyRecord()).declared).toBe(false);
+  });
+
+  it('nothing declared: null, and the other fields are api’s', async () => {
+    const { res } = await login(context(false), () => Promise.resolve());
+    expect(res.status).toBe(200);
+    expect(OtpVerifyRes.parse(await res.json()).lobby).toEqual({ ...context(false), flags: null });
+  });
+
+  describe('declared, and the flags are gone: a session has them (W2-8)', () => {
+    const nextOf = async (res: Response) => OtpVerifyRes.parse(await res.json()).next;
+    /** A first start pinned the flags and let them go; api never learned that the test started. */
+    const pinned = async (c: OtpCore) => {
+      await c.proposeDeclaration('declaration-1', NO_CAMERA);
+      await c.confirmDeclaration('declaration-1');
+      await c.clearFlags();
+    };
+
+    it('api’s `photo` is answered as `start`, so no camera is asked for', async () => {
+      const { res } = await login(context(true), pinned, 'photo');
+      const body = OtpVerifyRes.parse(await res.json());
+      expect(body.lobby).toMatchObject({ accommodationsDeclared: true, flags: null });
+      expect(body.next).toBe('start');
+    });
+
+    it.each(['age', 'consent', 'deviceCheck', 'start'])('`%s` stays', async (next) => {
+      expect(await nextOf((await login(context(true), pinned, next)).res)).toBe(next);
+    });
+
+    it('`photo` stays while flags are held, and without `lobby`', async () => {
+      const held = (c: OtpCore) => c.proposeDeclaration('declaration-1', NO_VOICE);
+      expect(await nextOf((await login(context(true), held, 'photo')).res)).toBe('photo');
+      expect(await nextOf((await login(undefined, pinned, 'photo')).res)).toBe('photo');
+    });
+
+    // B-43: the device check, the rules and the declaration come before the photo; api knows of none of them.
+    it('`photo` is answered as `deviceCheck` until the declaration was made', async () => {
+      const none = () => Promise.resolve();
+      expect(await nextOf((await login(context(false), none, 'photo')).res)).toBe('deviceCheck');
+      // One that api never answered counts as not made: it is made again, under a new id.
+      const unanswered = (c: OtpCore) => c.proposeDeclaration('declaration-1', NO_CAMERA);
+      const { res } = await login(context(false), unanswered, 'photo');
+      const body = OtpVerifyRes.parse(await res.json());
+      expect([body.next, body.lobby?.flags]).toEqual(['deviceCheck', NO_CAMERA]);
+      for (const next of ['age', 'consent', 'start'])
+        expect(await nextOf((await login(context(false), none, next)).res)).toBe(next);
+    });
+  });
+
+  it('a resume api answers without `lobby`: the field is left out', async () => {
+    const { res } = await login(undefined, (c) => c.proposeDeclaration('declaration-1', NO_CAMERA));
+    expect(res.status).toBe(200);
+    expect(await res.json()).not.toHaveProperty('lobby');
+  });
+
+  it.each([
+    [true, 'confirmDeclaration'],
+    [false, 'lobbyRecord'],
+  ] as const)(
+    'a failing object call (declared: %s) is 503, never an answer without the flags',
+    async (declared, method) => {
+      const { res } = await login(context(declared), (c) => {
+        Object.assign(c, { [method]: () => Promise.reject(new Error('object reset')) });
+        return Promise.resolve();
+      });
+      expect(res.status).toBe(503);
+      expect(await res.json()).toEqual({ error: 'unavailable' });
+    },
+  );
+});

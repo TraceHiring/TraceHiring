@@ -1,5 +1,122 @@
 -- rls_m3a_sweep (spec specs/m3a-session-authority.md revision 3: §12 row rls_m3a_sweep; §1.6 DB-1, DB-14; §4.3 private.sweep_pending; §4.6 I-M3a-4; rules 1, 2). RED first: written from the spec before migration M3a-a. Synthetic data.
 begin;
+-- M3b: notice version 2 needs the employer's grievance contact (B-31). Every org of this file has one; rolled back with the rest.
+alter table public.org_policies alter column grievance_contact set default 'grievance@example.test';
+-- ===== The candidate's own writes (B-30, DB-12): the age answer and the consent, as trace_candidate under the claims of
+-- that invitation, as the candidate gateway writes them. Every helper puts the caller's role and settings back. =====
+grant trace_candidate to postgres with inherit false, set true;
+create function pg_temp.cand_write(p_inv uuid, p_sql text) returns void language plpgsql as $f$
+declare
+  v_role text := current_setting('role');
+  v_claims text := coalesce(current_setting('request.jwt.claims', true), '');
+  v_mine text;
+begin
+  perform set_config('role', 'none', true);
+  select jsonb_build_object('sub', i.candidate_id, 'org_id', i.org_id, 'invitation_id', i.id, 'candidate_id', i.candidate_id,
+    'typ', 'lobby')::text into v_mine from public.invitations as i where i.id = p_inv;
+  if v_mine is null then
+    raise exception 'unknown invitation %', p_inv;
+  end if;
+  perform set_config('request.jwt.claims', v_mine, true);
+  perform set_config('role', 'trace_candidate', true);
+  execute p_sql;
+  perform set_config('role', 'none', true);
+  perform set_config('request.jwt.claims', v_claims, true);
+  perform set_config('role', v_role, true);
+end
+$f$;
+-- link_over(invitation): its link or its slot has ended, so the candidate's path refuses it (DB-S-4). fixture_adult = the 18+
+-- answer of such an invitation, a test-only fallback like the two below.
+create function pg_temp.link_over(p_inv uuid) returns boolean language plpgsql as $f$
+declare v_role text := current_setting('role'); v boolean;
+begin
+  perform set_config('role', 'none', true);
+  select now() >= i.expires_at or coalesce(private.consent_grant_exp(i.org_id, i.id) <= now(), false) into v
+  from public.invitations as i where i.id = p_inv;
+  perform set_config('role', v_role, true);
+  return v;
+end
+$f$;
+create function pg_temp.fixture_adult(p_inv uuid) returns void language plpgsql as $f$
+declare v_role text := current_setting('role');
+begin
+  perform set_config('role', 'none', true);
+  alter table public.invitations disable trigger invitations_guard;
+  update public.invitations set adult_self_declared = true where id = p_inv;
+  alter table public.invitations enable always trigger invitations_guard;
+  perform set_config('role', v_role, true);
+end
+$f$;
+create function pg_temp.cand_adult(p_answer boolean, variadic p_inv uuid[]) returns void language plpgsql as $f$
+declare v_inv uuid;
+begin
+  foreach v_inv in array p_inv loop
+    if pg_temp.link_over(v_inv) then
+      if p_answer is not true then
+        raise exception 'cand_adult: the link of % is over, and the fallback only writes yes (rule 9)', v_inv;
+      end if;
+      perform pg_temp.fixture_adult(v_inv);
+    else
+      perform pg_temp.cand_write(v_inv, format('update public.invitations set adult_self_declared = %L where id = %L', p_answer, v_inv));
+    end if;
+  end loop;
+end
+$f$;
+-- Test-only fallbacks, for a state the candidate's path cannot make: fixture_session = a session id the test chose, one
+-- with an expiry it chose, or none (a consent from before M3a); fixture_consent = a consent whose link or slot is over.
+-- Each turns off the one guard for its one statement.
+create function pg_temp.fixture_session(p_inv uuid, p_sid uuid, p_exp timestamptz default now() + interval '16200 seconds')
+returns void language plpgsql as $f$
+declare v_role text := current_setting('role');
+begin
+  perform set_config('role', 'none', true);
+  alter table public.invitations disable trigger invitations_guard;
+  update public.invitations set session_id = p_sid, session_grant_exp = case when p_sid is not null then p_exp end where id = p_inv;
+  alter table public.invitations enable always trigger invitations_guard;
+  perform set_config('role', v_role, true);
+end
+$f$;
+create function pg_temp.fixture_consent(p_id uuid, p_inv uuid, p_sha text) returns void language plpgsql as $f$
+declare v_role text := current_setting('role');
+begin
+  perform set_config('role', 'none', true);
+  alter table public.consents disable trigger consents_guard;
+  insert into public.consents (id, org_id, workspace_id, test_id, invitation_id, test_version_id, ruleset_version_id,
+      notice_version_id, rendered_sha256, language, event, org_policies_version, renderer, occurred_at)
+    select p_id, i.org_id, i.workspace_id, i.test_id, i.id, i.test_version_id, v.ruleset_version_id, v.notice_version_id, p_sha,
+      'en', 'granted', p.version, 'notice-v1', now()
+    from public.invitations as i
+    join public.test_versions as v on v.org_id = i.org_id and v.id = i.test_version_id
+    join public.org_policies as p on p.org_id = i.org_id
+    where i.id = p_inv;
+  alter table public.consents enable always trigger consents_guard;
+  perform set_config('role', v_role, true);
+end
+$f$;
+-- cand_consent(consent id, invitation, hash): the consent with the pinned English notice; it mints the session id.
+create function pg_temp.cand_consent(p_id uuid, p_inv uuid, p_sha text default repeat('d', 64)) returns void
+language plpgsql as $f$
+declare v_role text := current_setting('role'); v_sql text;
+begin
+  perform set_config('role', 'none', true);
+  select format('insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id,
+      rendered_sha256, language, event) values (%L, %L, %L, %L, %L, %L, %L, ''en'', ''granted'')', p_id, i.org_id, i.id,
+      i.test_version_id, v.ruleset_version_id, v.notice_version_id, p_sha)
+    into v_sql
+  from public.invitations as i join public.test_versions as v on v.org_id = i.org_id and v.id = i.test_version_id
+  where i.id = p_inv;
+  perform set_config('role', v_role, true);
+  if pg_temp.link_over(p_inv) then
+    perform pg_temp.fixture_consent(p_id, p_inv, p_sha);
+    perform pg_temp.fixture_session(p_inv, gen_random_uuid());
+  else
+    perform pg_temp.cand_write(p_inv, v_sql);
+  end if;
+end
+$f$;
+grant execute on function pg_temp.link_over(uuid), pg_temp.fixture_adult(uuid), pg_temp.cand_write(uuid, text), pg_temp.cand_adult(boolean, uuid[]),
+  pg_temp.fixture_session(uuid, uuid, timestamptz), pg_temp.fixture_consent(uuid, uuid, text),
+  pg_temp.cand_consent(uuid, uuid, text) to public;
 -- Helpers live in pg_temp (rolled back with the transaction). try() runs one statement as the current role and returns
 -- 'OK <rows>' or '<sqlstate> <message>', so a denial is an assertion, not an abort.
 create function pg_temp.try(p_sql text) returns text language plpgsql as $f$
@@ -286,11 +403,10 @@ begin
       encode(sha256(convert_to('m1-session-' || p_key, 'UTF8')), 'hex'), true, 'created', '2030-01-01 00:00:00+00');
   perform pg_temp.api(v_org);
   update public.invitations set status = 'sent' where id = v_inv;
-  update public.invitations set status = 'otp_verified', adult_self_declared = true where id = v_inv;
-  insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id,
-      rendered_sha256, language, event)
-    values (v_cons, v_org, v_inv, pg_temp.id(p_tv), v_rs, v_nv, repeat('d', 64), 'en', 'granted');
-  update public.invitations set session_id = v_sid where id = v_inv;
+  update public.invitations set status = 'otp_verified' where id = v_inv;
+  perform pg_temp.cand_adult(true, v_inv);
+  perform pg_temp.cand_consent(v_cons, v_inv);
+  select i.session_id into v_sid from public.invitations as i where i.id = v_inv;
   update public.invitations set status = 'started', started_at = '2026-10-14 10:00:00+00' where id = v_inv;
   perform pg_temp.w('trace_worker', v_org);
   insert into public.sessions (id, org_id, test_version_id, ruleset_version_id, invitation_id, consent_id, state,
@@ -451,23 +567,28 @@ begin
   return v_id;
 end
 $f$;
--- consent(invitation key): trace_api moves the invitation to otp_verified with an adult self-declaration and records the
--- consent (D1 order); the caller then sets session_id. Records <key>_consent.
-create function pg_temp.consent(p_inv text) returns void language plpgsql as $f$
-declare v_org uuid; v_tv uuid; v_rs uuid; v_nv uuid; v_c uuid := gen_random_uuid();
+-- consented(invitation key): trace_api sends and verifies the invitation, the candidate answers 18+ and consents, and the
+-- consent mints the session id. Records <key>_consent. consent(key): the same without a session id (the state before M3a,
+-- fixture_session); the caller sets its own.
+create function pg_temp.consented(p_inv text) returns void language plpgsql as $f$
+declare v_org uuid; v_c uuid := gen_random_uuid();
 begin
   perform pg_temp.op();
-  select i.org_id, i.test_version_id, v.ruleset_version_id, v.notice_version_id into v_org, v_tv, v_rs, v_nv
-  from public.invitations as i join public.test_versions as v on v.org_id = i.org_id and v.id = i.test_version_id
-  where i.id = pg_temp.id(p_inv);
+  select i.org_id into v_org from public.invitations as i where i.id = pg_temp.id(p_inv);
   perform pg_temp.api(v_org);
   update public.invitations set status = 'sent' where id = pg_temp.id(p_inv) and status = 'created';
-  update public.invitations set status = 'otp_verified', adult_self_declared = true where id = pg_temp.id(p_inv);
-  insert into public.consents (id, org_id, invitation_id, test_version_id, ruleset_version_id, notice_version_id,
-      rendered_sha256, language, event)
-    values (v_c, v_org, pg_temp.id(p_inv), v_tv, v_rs, v_nv, repeat('d', 64), 'en', 'granted');
+  update public.invitations set status = 'otp_verified' where id = pg_temp.id(p_inv);
   perform pg_temp.op();
+  perform pg_temp.cand_adult(true, pg_temp.id(p_inv));
+  perform pg_temp.cand_consent(v_c, pg_temp.id(p_inv));
   insert into pg_temp.ids values (p_inv || '_consent', v_c);
+end
+$f$;
+grant execute on function pg_temp.consented(text) to public;
+create function pg_temp.consent(p_inv text) returns void language plpgsql as $f$
+begin
+  perform pg_temp.consented(p_inv);
+  perform pg_temp.fixture_session(pg_temp.id(p_inv), null);
 end
 $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
@@ -600,11 +721,10 @@ language plpgsql as $f$
 declare v_org uuid;
 begin
   perform pg_temp.d1inv(p_key, p_tv);
-  perform pg_temp.consent(p_key);
-  insert into pg_temp.ids values (p_key || '_sid', gen_random_uuid());
+  perform pg_temp.consented(p_key);
+  insert into pg_temp.ids select p_key || '_sid', i.session_id from public.invitations as i where i.id = pg_temp.id(p_key);
   select i.org_id into v_org from public.invitations as i where i.id = pg_temp.id(p_key);
   perform pg_temp.api(v_org);
-  update public.invitations set session_id = pg_temp.id(p_key || '_sid') where id = pg_temp.id(p_key);
   update public.invitations set status = 'started', started_at = p_at where id = pg_temp.id(p_key);
   perform pg_temp.op();
 end
@@ -657,9 +777,9 @@ grant execute on function pg_temp.claims(text, text, jsonb), pg_temp.clraw(text)
   pg_temp.d1inv(text, text), pg_temp.otp(text), pg_temp.csql(text, jsonb), pg_temp.cconsent(text, text, jsonb),
   pg_temp.cage(text, boolean, text), pg_temp.started(text, text, timestamptz), pg_temp.ssql(text, jsonb),
   pg_temp.sorg(text), pg_temp.sins(text, jsonb), pg_temp.supd(text, jsonb) to public;
-select plan(80);
+select plan(84);
 -- Times are exact against now(), which is constant in this transaction. conn-v1 credits at most 1,800 s, so the slack of
--- a row past its deadline is 1,800 s + 60 s + 15 min = 2,760 s; a started invitation without a row adds the version's
+-- a row past its deadline is 1,800 s + 60 s + 900 s settle (M3b L5) + 15 min = 2,760 s; a started invitation without a row adds the version's
 -- total of 1,800 s = 4,560 s. Rows are read by their own ids with a large limit: other rows in the database do not count.
 -- Fixtures (org A, version ta, total_time_seconds 1800), each <key> an invitation with a session id:
 --   n1 no row, started 4,561 s ago; n2 no row, started exactly 4,560 s ago; n3 no row, started 1,900 s ago
@@ -669,16 +789,16 @@ select plan(80);
 --   q1 submitted long ago; q2 auto_submitted long ago; q3 submitted 10 min ago; b1 as p5 in org B
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
 select pg_temp.pooltv('tb', pg_temp.id('B'), pg_temp.id('BW'));
-select pg_temp.started('n1', 'ta', now() - interval '4561 seconds');
-select pg_temp.started('n2', 'ta', now() - interval '4560 seconds');
+select pg_temp.started('n1', 'ta', now() - interval '5461 seconds');
+select pg_temp.started('n2', 'ta', now() - interval '5460 seconds');
 select pg_temp.started('n3', 'ta', now() - interval '1900 seconds');
-select pg_temp.started('p1', 'ta', now() - interval '4561 seconds');
-select pg_temp.started('p2', 'ta', now() - interval '4560 seconds');
+select pg_temp.started('p1', 'ta', now() - interval '5461 seconds');
+select pg_temp.started('p2', 'ta', now() - interval '5460 seconds');
 select pg_temp.started('p3', 'ta', now() - interval '100 seconds');
-select pg_temp.started('p4', 'ta', now() - interval '6361 seconds');
+select pg_temp.started('p4', 'ta', now() - interval '7261 seconds');
 select pg_temp.started('p5', 'ta', now() - interval '2 days');
 select pg_temp.started('u1', 'ta', now() - interval '2 days');
-select pg_temp.started('u2', 'ta', now() - interval '4561 seconds');
+select pg_temp.started('u2', 'ta', now() - interval '5461 seconds');
 select pg_temp.started('q1', 'ta', now() - interval '2 days');
 select pg_temp.started('q2', 'ta', now() - interval '2 days');
 select pg_temp.started('q3', 'ta', now() - interval '20 minutes');
@@ -708,25 +828,40 @@ select is(pg_temp.row_('q1', 1800, jsonb_build_object('state', 'submitted', 'sub
 select is(pg_temp.row_('q2', 1800, jsonb_build_object('state', 'auto_submitted', 'submit_kind', 'deadline', 'submitted_at', pg_temp.at_('q2', 1801))), 'OK 1', 'fixture: q2 auto-submitted');
 select is(pg_temp.row_('q3', 1800, jsonb_build_object('state', 'submitted', 'submit_kind', 'candidate', 'submitted_at', pg_temp.at_('q3', 600))), 'OK 1', 'fixture: q3 submitted ten minutes ago');
 
+-- sweep_pending(n): the three lists taken in turn, as the jobs cron does since the bridge (workers/jobs/src/sweep/pending.ts).
+create function pg_temp.sweep_pending(p_limit int)
+returns table (org_id uuid, session_id uuid, ruleset_version_id uuid, stage text)
+language sql stable security definer set search_path = ''
+as $$
+  select q.org_id, q.session_id, q.ruleset_version_id, q.stage
+  from (
+    select * from private.sweep_pending_mirror(p_limit) with ordinality as a(org_id, session_id, ruleset_version_id, stage, rn)
+    union all select * from private.sweep_pending_scoring(p_limit) with ordinality as b(org_id, session_id, ruleset_version_id, stage, rn)
+    union all select * from private.sweep_pending_integrity(p_limit) with ordinality as c(org_id, session_id, ruleset_version_id, stage, rn)
+  ) as q
+  order by q.rn, q.stage
+  limit greatest(coalesce(p_limit, 0), 0)
+$$;
+grant execute on function pg_temp.sweep_pending(int) to public;
 -- stages(key): what the sweep lists for that session, as trace_worker calls it (the cron is bound to no org).
 create function pg_temp.stages(p_key text) returns text language plpgsql as $f$
 declare v text;
 begin
   perform pg_temp.w('trace_worker', null);
   select coalesce(string_agg(s.stage, ',' order by s.stage), 'none') into v
-  from private.sweep_pending(1000000) as s where s.session_id = pg_temp.id(p_key || '_sid');
+  from pg_temp.sweep_pending(1000000) as s where s.session_id = pg_temp.id(p_key || '_sid');
   perform pg_temp.op();
   return v;
 end
 $f$;
 
 -- ===== The mirror stage: a started invitation without a row (DB-14) =====
-select is(pg_temp.stages('n1'), 'session_mirror', 'DB-14: a started invitation without a row is replayed one second past start + total + creditMax + 60 s + 15 min');
+select is(pg_temp.stages('n1'), 'session_mirror', 'DB-14: a started invitation without a row is replayed one second past start + total + creditMax + 60 s + 900 s settle (M3b L5) + 15 min');
 select is(pg_temp.stages('n2'), 'none', 'DB-14: not at the exact boundary');
 select is(pg_temp.stages('n3'), 'none', 'DB-14: nor just after its uncredited deadline (the session may still be earning credit)');
 
 -- ===== The mirror stage: an in_progress row past its cap =====
-select is(pg_temp.stages('p1'), 'session_mirror', 'an in_progress row is replayed one second past its deadline + creditMax + 60 s + 15 min');
+select is(pg_temp.stages('p1'), 'session_mirror', 'an in_progress row is replayed one second past its deadline + creditMax + 60 s + 900 s settle (M3b L5) + 15 min');
 select is(pg_temp.stages('p2'), 'none', 'not at the exact boundary');
 select is(pg_temp.stages('p3'), 'none', 'a running session is never listed');
 select is(pg_temp.stages('p4'), 'session_mirror', 'a session at the credit cap keeps the same slack after its moved deadline');
@@ -749,12 +884,16 @@ select is(pg_temp.stages('p1'), 'session_mirror', 'a progress mirror that leaves
 
 -- ===== Shape kept from D1 (rls_d1_sweep pins the ACL, the pinned search_path and the round-robin) =====
 select pg_temp.op();
-select is((select pg_get_function_result(p.oid) from pg_catalog.pg_proc as p where p.oid = 'private.sweep_pending(integer)'::regprocedure), 'TABLE(org_id uuid, session_id uuid, ruleset_version_id uuid, stage text)', 'the result is unchanged (sweep.ts reads it)');
-select is((select count(*)::int from private.sweep_pending(1000000) as s join public.sessions as x on x.id = s.session_id where x.state = 'suspended_awaiting_reschedule'), 0, 'DB-1: no suspended session of any org is listed');
-select is((select count(*)::int from private.sweep_pending(1000000) as s join public.sessions as x on x.id = s.session_id where s.stage <> 'session_mirror' and x.state not in ('submitted', 'auto_submitted')), 0, 'DB-1: only submitted and auto_submitted sessions are listed for quality or integrity');
-select is((select count(*)::int from private.sweep_pending(1000000) as s where s.ruleset_version_id is distinct from (select v.ruleset_version_id from public.invitations as i join public.test_versions as v on v.org_id = i.org_id and v.id = i.test_version_id where i.session_id = s.session_id and i.org_id = s.org_id)), 0, 'every row carries its own version''s ruleset');
+select is((select pg_get_function_result(p.oid) from pg_catalog.pg_proc as p where p.oid = 'private.sweep_pending_mirror(integer)'::regprocedure), 'TABLE(org_id uuid, session_id uuid, ruleset_version_id uuid, stage text)', 'the result is unchanged (sweep.ts reads it)');
+select is((select pg_get_function_result(p.oid) from pg_catalog.pg_proc as p where p.oid = 'private.sweep_pending_scoring(integer)'::regprocedure), 'TABLE(org_id uuid, session_id uuid, ruleset_version_id uuid, stage text)', 'the result is unchanged (sweep.ts reads it)');
+select is((select pg_get_function_result(p.oid) from pg_catalog.pg_proc as p where p.oid = 'private.sweep_pending_integrity(integer)'::regprocedure), 'TABLE(org_id uuid, session_id uuid, ruleset_version_id uuid, stage text)', 'the result is unchanged (sweep.ts reads it)');
+select is((select count(*)::int from pg_temp.sweep_pending(1000000) as s join public.sessions as x on x.id = s.session_id where x.state = 'suspended_awaiting_reschedule'), 0, 'DB-1: no suspended session of any org is listed');
+select is((select count(*)::int from pg_temp.sweep_pending(1000000) as s join public.sessions as x on x.id = s.session_id where s.stage <> 'session_mirror' and x.state not in ('submitted', 'auto_submitted')), 0, 'DB-1: only submitted and auto_submitted sessions are listed for quality or integrity');
+select is((select count(*)::int from pg_temp.sweep_pending(1000000) as s where s.ruleset_version_id is distinct from (select v.ruleset_version_id from public.invitations as i join public.test_versions as v on v.org_id = i.org_id and v.id = i.test_version_id where i.session_id = s.session_id and i.org_id = s.org_id)), 0, 'every row carries its own version''s ruleset');
 select is((select count(*)::int from pg_catalog.pg_index as x where x.indrelid = 'public.sessions'::regclass and pg_get_indexdef(x.indexrelid) ~ '\(server_deadline_at\) WHERE \(state = ''in_progress''::text\)$'), 1, 'DB-14: the partial index on the deadline of in_progress rows');
-select is((select count(*)::int from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_candidate', 'trace_quality_worker', 'trace_integrity_worker', 'trace_messaging_worker']) as r where has_function_privilege(r, 'private.sweep_pending(integer)', 'EXECUTE')), 0, 'DB2-5: the recreated function is callable by trace_worker only');
+select is((select count(*)::int from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_candidate', 'trace_quality_worker', 'trace_integrity_worker', 'trace_messaging_worker']) as r where has_function_privilege(r, 'private.sweep_pending_mirror(integer)', 'EXECUTE')), 0, 'DB2-5: the recreated function is callable by trace_worker only: sweep_pending_mirror');
+select is((select count(*)::int from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_candidate', 'trace_worker', 'trace_integrity_worker', 'trace_messaging_worker']) as r where has_function_privilege(r, 'private.sweep_pending_scoring(integer)', 'EXECUTE')), 0, 'DB2-5: the recreated function is callable by trace_quality_worker only: sweep_pending_scoring');
+select is((select count(*)::int from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_candidate', 'trace_worker', 'trace_quality_worker', 'trace_messaging_worker']) as r where has_function_privilege(r, 'private.sweep_pending_integrity(integer)', 'EXECUTE')), 0, 'DB2-5: the recreated function is callable by trace_integrity_worker only: sweep_pending_integrity');
 
 -- ===== Sweep memory (W1-14): private.sweep_marks, written by private.sweep_mark only =====
 -- A listed row that was replayed, or that has nothing to replay, is left out for 3 hours, so a stuck row neither costs a
@@ -785,9 +924,9 @@ select is((select coalesce(string_agg(distinct coalesce(r.rolname, 'PUBLIC'), ',
 select is((select string_agg(a.attname, ',' order by x.ord) from pg_catalog.pg_index as i cross join lateral unnest(i.indkey::int2[]) with ordinality as x(attnum, ord) join pg_catalog.pg_attribute as a on a.attrelid = i.indrelid and a.attnum = x.attnum where i.indrelid = 'private.sweep_marks'::regclass and i.indisprimary), 'org_id,session_id,stage', 'W1-14: one mark per org, session and stage');
 select is((select c.confrelid::regclass::text || ':' || c.confdeltype::text from pg_catalog.pg_constraint as c where c.conrelid = 'private.sweep_marks'::regclass and c.contype = 'f'), 'invitations:c', 'W1-14: a mark belongs to an invitation and never blocks its deletion');
 select is((select p.prosecdef::text || '/' || p.provolatile::text || '/' || array_to_string(p.proconfig, ',') from pg_catalog.pg_proc as p where p.oid = 'private.sweep_mark(jsonb)'::regprocedure), 'true/v/search_path=""', 'W1-14: sweep_mark is a DEFINER with an empty search path');
-select is((select coalesce(string_agg(r, ',' order by r), 'none') from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_candidate', 'trace_candidate_gateway', 'trace_worker', 'trace_quality_worker', 'trace_integrity_worker', 'trace_authoring_worker', 'trace_admin_worker', 'trace_messaging_worker']) as r where has_function_privilege(r, 'private.sweep_mark(jsonb)', 'EXECUTE')), 'trace_worker', 'W1-14: only trace_worker may call sweep_mark');
+select is((select coalesce(string_agg(r, ',' order by r), 'none') from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_candidate', 'trace_candidate_gateway', 'trace_worker', 'trace_quality_worker', 'trace_integrity_worker', 'trace_authoring_worker', 'trace_admin_worker', 'trace_messaging_worker']) as r where has_function_privilege(r, 'private.sweep_mark(jsonb)', 'EXECUTE')), 'trace_integrity_worker,trace_quality_worker,trace_worker', 'W1-14, M4 B-6: trace_worker and the two scoring roles may call sweep_mark');
 select is((select p.prosrc ~ '(^|[^a-z_])(quality|integrity)[.][a-z_]' from pg_catalog.pg_proc as p where p.oid = 'private.sweep_mark(jsonb)'::regprocedure), false, 'W1-14, rule 1: its body names neither quality.* nor integrity.*');
-select is((select string_agg(r || ':' || left(pg_temp.mark(r, 'A', 'n1', 'session_mirror'), 23), ',') from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_candidate', 'trace_quality_worker', 'trace_integrity_worker', 'trace_authoring_worker', 'trace_admin_worker', 'trace_messaging_worker']) as r where pg_temp.mark(r, 'A', 'n1', 'session_mirror') !~ '^42501 permission denied'), null, 'W1-14: every other role is refused when it calls sweep_mark');
+select is((select string_agg(r || ':' || left(pg_temp.mark(r, 'A', 'n1', 'session_mirror'), 23), ',') from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_candidate', 'trace_authoring_worker', 'trace_admin_worker', 'trace_messaging_worker']) as r where pg_temp.mark(r, 'A', 'n1', 'session_mirror') !~ '^42501 permission denied'), null, 'W1-14: every other role is refused when it calls sweep_mark');
 select pg_temp.w('trace_worker', pg_temp.id('A'));
 select matches(pg_temp.try('select 1 from private.sweep_marks'), '^42501 permission denied', 'W1-14: trace_worker cannot read the table itself');
 select matches(pg_temp.try(format('insert into private.sweep_marks (org_id, session_id, stage) values (%L, %L, %L)', pg_temp.id('A'), pg_temp.id('n1_sid'), 'session_mirror')), '^42501 permission denied', 'W1-14: nor insert');
@@ -835,13 +974,13 @@ select matches(pg_temp.try($$select private.sweep_mark((select jsonb_agg('{}'::j
 select pg_temp.op();
 
 -- A stuck row frees its slot: the no-fresh-mark test sits inside each branch, before the round-robin and the limit.
-create table pg_temp.first_ as select * from private.sweep_pending(1);
+create table pg_temp.first_ as select * from pg_temp.sweep_pending(1);
 grant select on pg_temp.first_ to trace_worker;
 select is((select count(*)::int from pg_temp.first_), 1, 'setup: the sweep of one slot lists a row');
 select pg_temp.w('trace_worker', null);
 select is(private.sweep_mark((select jsonb_agg(jsonb_build_object('org_id', f.org_id, 'session_id', f.session_id, 'stage', f.stage)) from pg_temp.first_ as f)), 1, 'setup: which is marked');
 select pg_temp.op();
-select is((select count(*)::int || '/' || count(*) filter (where (s.session_id, s.stage) in (select f.session_id, f.stage from pg_temp.first_ as f)) from private.sweep_pending(1) as s), '1/0', 'W1-14: the one slot goes to the next row, not to the marked one');
+select is((select count(*)::int || '/' || count(*) filter (where (s.session_id, s.stage) in (select f.session_id, f.stage from pg_temp.first_ as f)) from pg_temp.sweep_pending(1) as s), '1/0', 'W1-14: the one slot goes to the next row, not to the marked one');
 
 -- Lock order (database review M-1): every new mark takes a KEY SHARE lock on its invitation (the foreign key), and the
 -- drive functions that lock many invitations do so in id order (invitations_follow_end, drives_cancel_messages). Marks are

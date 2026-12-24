@@ -44,11 +44,32 @@ const FORBIDDEN_WORDS: readonly (readonly string[])[] = [
   ['faceprints'],
   ['face', 'print'],
   ['ailikeness'],
+  // M4 (specs/m4-capture-integrity.md §11). A bare "template" is an ordinary word here (role_templates), so it is forbidden only
+  // beside what it would be a template of.
+  ['stress'],
+  ['sentiment'],
+  ['sentiments'],
+  ['mood'],
+  ['embedding'],
+  ['embeddings'],
+  ['landmark'],
+  ['landmarks'],
+  ['landmarker'],
+  ['face', 'template'],
+  ['face', 'templates'],
+  ['voice', 'template'],
+  ['voice', 'templates'],
+  ['biometric', 'template'],
+  ['biometric', 'templates'],
+  ['speaker', 'identity'],
+  ['speaker', 'name'],
+  ['speaker', 'embedding'],
+  ['accent', 'score'],
 ];
 
 /** Face matching / face recognition / emotion or affect inference packages (rule 7; the opt-in identity add-on is not built in D1). */
 const FORBIDDEN_PACKAGE =
-  /^(?:face-api\.js|@vladmandic\/(?:face-api|human)|face-recognition|node-face-recognition|facenet.*|deepface.*|@tensorflow-models\/face-.*|@mediapipe\/face_.*|face-?landmarks.*|.*face-?match.*|.*emotion-?(?:detect|recogn|infer|analy).*|affectiva.*|morphcast.*|.*voiceprint.*)$/i;
+  /^(?:face-api\.js|@vladmandic\/(?:face-api|human)|face-recognition|node-face-recognition|facenet.*|deepface.*|@tensorflow-models\/face-.*|@mediapipe\/(?:face_.*|holistic|pose|hands|selfie_segmentation)|face-?landmarks.*|.*face-?match.*|.*emotion-?(?:detect|recogn|infer|analy).*|affectiva.*|morphcast.*|.*voiceprint.*|.*speaker-?(?:id|recogn|verif).*)$/i;
 
 /** An identifier's words: camelCase, PascalCase and snake_case split, lower case. */
 const identifierWords = (name: string): string[] =>
@@ -141,6 +162,10 @@ describe('AT-D21: the never-build list (rule 7)', () => {
       'services/api/src',
       'packages/band-engine/src',
       'packages/shared/src',
+      'packages/capture/src',
+      'packages/integrity-derive/src',
+      'packages/jpeg-check/src',
+      'packages/scoring/src',
     ])
       expect(dirs).toContain(expected);
     expect(srcDirs().flatMap(sourceFiles).length).toBeGreaterThan(100);
@@ -209,6 +234,30 @@ describe('AT-D21: the never-build list (rule 7)', () => {
       ['faceprint', true],
       ['ailikeness', true],
       ['aiLikenessScore', true],
+      // M4
+      ['stressLevel', true],
+      ['sentiment', true],
+      ['answerSentiments', true],
+      ['moodOf', true],
+      ['faceEmbedding', true],
+      ['text_embeddings', true],
+      ['FaceLandmarker', true],
+      ['faceLandmarks', true],
+      ['landmark_count', true],
+      ['face_template', true],
+      ['voiceTemplate', true],
+      ['biometricTemplate', true],
+      ['biometricTemplates', true],
+      ['speakerIdentity', true],
+      ['speaker_name', true],
+      ['speakerEmbedding', true],
+      ['accentScore', true],
+      ['role_templates', false],
+      ['templateKey', false],
+      ['invoiceTemplate', false],
+      ['speakerCount', false],
+      ['moody', false],
+      ['distress', false],
       // ordinary words that contain the letters but not the word
       ['gazette', false],
       ['async', false],
@@ -249,6 +298,32 @@ describe('AT-D21: the never-build list (rule 7)', () => {
           optionalDependencies: { 'emotion-detector': '1.0.0' },
         }),
       ).toEqual(['face-api.js', '@vladmandic/human', 'emotion-detector']);
+      expect(
+        scanManifest({
+          dependencies: {
+            '@mediapipe/holistic': '1.0.0',
+            '@mediapipe/pose': '1.0.0',
+            '@mediapipe/hands': '1.0.0',
+            '@mediapipe/selfie_segmentation': '1.0.0',
+            '@mediapipe/face_detection': '1.0.0',
+            // Allowed (M4-13); a guard of M4 Wave 0 limits its imports to the face detector.
+            '@mediapipe/tasks-vision': '1.0.0',
+            'speaker-recognition': '1.0.0',
+            '@x/speaker-id-js': '1.0.0',
+            speakerverification: '1.0.0',
+            'loud-speaker': '1.0.0',
+          },
+        }),
+      ).toEqual([
+        '@mediapipe/holistic',
+        '@mediapipe/pose',
+        '@mediapipe/hands',
+        '@mediapipe/selfie_segmentation',
+        '@mediapipe/face_detection',
+        'speaker-recognition',
+        '@x/speaker-id-js',
+        'speakerverification',
+      ]);
       expect(
         scanLockfile(
           [

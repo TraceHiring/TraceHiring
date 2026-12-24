@@ -510,10 +510,10 @@ export function checkVendorMockGuards(files) {
 }
 
 // ---------- rule 14 ----------
-// MockLlmGrader carries no production guard of its own (the rule 13 exemption): its guard is graderFor in the jobs
-// wiring, which allow-lists dev and staging. So no other source file may name it (security review INF-2); tests and
+// MockLlmGrader carries no production guard of its own (the rule 13 exemption): its guard is graderFor in the
+// jobs' quality register, which allow-lists dev and staging. So no other source file may name it (security review INF-2); tests and
 // the vendors package itself (definition and re-export) are exempt.
-export const MOCK_GRADER_ALLOWED_FILE = 'workers/jobs/src/queue/wiring.ts';
+export const MOCK_GRADER_ALLOWED_FILE = 'workers/jobs/src/quality/register.ts';
 export function checkMockGraderScope(files) {
   const out = [];
   for (const { path: p, content } of files) {

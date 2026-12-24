@@ -36,6 +36,7 @@ import {
   configPaths,
   faultProxyProblem,
   main,
+  PHONE_LIMIT_MS,
   playwrightRun,
   readStack,
   runInherit,
@@ -759,6 +760,16 @@ describe('main', () => {
       'M3A_SECTION_END',
       'M3A_CHAOS_NETWORK',
       'M3A_CHAOS_POSTGRES',
+      'M3B_AXE',
+      'M3B_VOICE_UPLOAD',
+      'M3B_VOICE_HOLD',
+      'M3B_VOICE_GATE',
+      'M3B_CONSENT_GATE',
+      'M3B_WITHDRAWAL',
+      'M3B_KEYBOARD',
+      'M3B_PRACTICE',
+      'M3B_ALLOWLIST',
+      'M3B_STATUS',
     ]);
     const org = h.operators.find((o) => o.name === 'createOrg');
     expect(org.argv).toEqual(expect.arrayContaining(['--slug', 'e2e-local', '--kind', 'customer']));
@@ -893,6 +904,8 @@ describe('main', () => {
         'E2E_PG_FAULT_URL',
         'E2E_M3A_OUTAGE_MINUTES',
         'E2E_M3A_CHAOS_TRY',
+        'E2E_PHONE',
+        'E2E_MEASURE',
       ].sort(),
     );
     // No login URL, private key or HMAC key reaches the browser-test process.
@@ -1640,6 +1653,8 @@ describe('main', () => {
         E2E_PG_FAULT_URL: '',
         E2E_M3A_OUTAGE_MINUTES: '',
         E2E_M3A_CHAOS_TRY: '',
+        E2E_PHONE: '',
+        E2E_MEASURE: '',
       });
       const names = Object.keys(CHAOS_ENV_OFF);
       const before = names.map((name) => process.env[name]);
@@ -1660,6 +1675,37 @@ describe('main', () => {
 
   // M3a BUILD 4: a local try of single specs, or of a shortened outage. Never a gate: the manifest says so, and --ci
   // (the CI jobs) refuses both.
+  // M3b DC-M3b-3, DC-M3b-8: a person takes the test on a real phone against the local stack.
+  describe('--phone', () => {
+    it('runs only the phone project, for up to two hours, and proves no gate by itself', async () => {
+      expect(PHONE_LIMIT_MS).toBe(120 * 60 * 1000);
+      const h = harness({ argv: ['--phone'] });
+      expect(await main(h.deps)).toBe(0);
+      expect(h.pw.args.slice(1)).toEqual(['test', '--project', 'phone']);
+      expect(h.pw.opts.env).toMatchObject({ E2E_LOCAL: '1', E2E_PHONE: '1' });
+      expect(manifestOf(h)).toMatchObject({
+        phone: true,
+        result: 'partial-pass',
+        limit_ms: PHONE_LIMIT_MS,
+      });
+      const plain = harness();
+      await main(plain.deps);
+      expect(plain.pw.opts.env['E2E_PHONE']).toBe('');
+      expect(manifestOf(plain)).not.toHaveProperty('phone');
+    });
+
+    it.each([
+      [['--phone', '--ci']],
+      [['--phone', '--test-scheduled']],
+      [['--phone', '--pg-fault-proxy']],
+      [['--phone', '--spec=m3a-deadline.spec.ts']],
+    ])('is a run of its own: %j is refused and starts nothing', async (argv) => {
+      const h = harness({ argv });
+      expect(await main(h.deps)).toBe(2);
+      expect(h.started).toEqual([]);
+    });
+  });
+
   describe('--spec and --outage-minutes (local tries only)', () => {
     const NET = 'm3a-chaos-network.spec.ts';
     const PGS = 'm3a-chaos-postgres.spec.ts';

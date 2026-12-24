@@ -23,6 +23,7 @@ import {
   ImportImagePutResponse,
   ImportJobView,
   ImportRowsResponse,
+  VOICE_ITEM_LIMITS,
   type ImportRow,
 } from '@trace/shared/contracts/m1';
 import { Hono } from 'hono';
@@ -219,7 +220,10 @@ const batchRowOf = async (
     return { rowNo: row.rowNo, errors: [{ field: 'image_file', code: image.code }] };
   }
   const media = image === null ? null : [{ key: image.key, alt: row.imageAlt ?? '' }];
-  const imagePart = image === null ? {} : { imageKey: image.key, imageAlt: row.imageAlt ?? '' };
+  const rest = {
+    ...(image === null ? {} : { imageKey: image.key, imageAlt: row.imageAlt ?? '' }),
+    ...(row.language === undefined ? {} : { language: row.language }),
+  };
   if (row.format === 'written') {
     return {
       rowNo: row.rowNo,
@@ -228,7 +232,7 @@ const batchRowOf = async (
       difficulty: row.difficulty,
       stem: row.stem,
       rubricKey: row.rubricKey,
-      ...imagePart,
+      ...rest,
       contentSha256: await contentHashOf({
         format: 'written',
         stem: row.stem,
@@ -237,6 +241,35 @@ const batchRowOf = async (
         paramSpec: null,
       }),
     };
+  }
+  if (row.format === 'voice') {
+    // M3b B-15: an empty cell is the default time, filled in before the hash, so a row that names the default and one that
+    // leaves it out are the same content.
+    const prepSeconds = row.prepSeconds ?? VOICE_ITEM_LIMITS.prepSeconds.default;
+    const maxAnswerSeconds = row.maxAnswerSeconds ?? VOICE_ITEM_LIMITS.maxAnswerSeconds.default;
+    return {
+      rowNo: row.rowNo,
+      format: 'voice',
+      skillKey: row.skillKey,
+      difficulty: row.difficulty,
+      stem: row.stem,
+      prepSeconds,
+      maxAnswerSeconds,
+      ...rest,
+      contentSha256: await contentHashOf({
+        format: 'voice',
+        stem: row.stem,
+        options: null,
+        media,
+        paramSpec: null,
+        prepSeconds,
+        maxAnswerSeconds,
+      }),
+    };
+  }
+  // checkRow refuses the kind before this line until T4 builds its columns (specs/m5-scoring.md §11.3).
+  if (row.format === 'typing') {
+    return { rowNo: row.rowNo, errors: [{ field: 'format', code: 'bad_format' }] };
   }
   // import_item_batch stores the options with the ids a..f in sheet order.
   const options = row.options.map((text, i) => ({ id: String.fromCharCode(97 + i), text }));
@@ -259,7 +292,7 @@ const batchRowOf = async (
     stem: row.stem,
     options: row.options,
     correct: row.correct,
-    ...imagePart,
+    ...rest,
     ...(row.paramSpec === undefined ? {} : { paramSpec: row.paramSpec, variants }),
     contentSha256: await contentHashOf({
       format: 'mcq',

@@ -1,7 +1,8 @@
 // AT-D17 (ADR-021, L-19) and AT-D14 (rule 6), integrity card: the per-card state matrix over what the caller can see.
 // `awaiting_quality`, a card not yet attached, a missing card and a missing quality card are all `pending`; below the
 // cutoff is `not_used_below_cutoff` and no integrity row is even read; only a `reviewed` card attached to the report,
-// with `meets_cutoff = true`, is `ready`. A report the caller cannot see is 404.
+// with `meets_cutoff = true`, is `ready`. A report the caller cannot see is 404. A test with spoken answers and no quality
+// card is `not_ready` (M3b W2-11).
 import { describe, expect, it } from 'vitest';
 import {
   ENV,
@@ -9,9 +10,12 @@ import {
   fakeIntegritySource,
   integrityCardRow,
   ORG,
+  ORG_B,
   qualityRow,
   REPORT,
   reportRow,
+  sectionRow,
+  sessionRow,
   type Tables,
 } from './integrity.test-helpers.js';
 import { createReportIntegrityRoutes } from './routes.js';
@@ -109,6 +113,84 @@ describe('integrity card readiness (AT-D17)', () => {
     expect(status).toBe(200);
     expect(body).toStrictEqual({ state: 'not_used_below_cutoff' });
     expect(read.filter((t) => INTEGRITY_TABLES.includes(t))).toEqual([]);
+  });
+
+  // M3b W2-11 (rule 6): nothing scores speech before M5, so such a test has no quality card to wait for.
+  const noCard = [reportRow({ quality_card_id: null, integrity_card_id: null })];
+  const notReady = { state: 'not_ready', reason: 'voice_answers' };
+  const pending = { state: 'pending' };
+  const voice = sectionRow('voice');
+
+  it.each<[string, Tables, object]>([
+    [
+      'no quality card and a voice section',
+      {
+        reports: noCard,
+        sessions: [sessionRow()],
+        sections: [sectionRow('mcq'), voice],
+        integrity_cards: [integrityCardRow({ review_state: 'awaiting_quality' })],
+      },
+      notReady,
+    ],
+    [
+      'no quality card, a voice section and a reviewed card attached (impossible by the guard)',
+      {
+        reports: [reportRow()],
+        sessions: [sessionRow()],
+        sections: [voice],
+        integrity_cards: [integrityCardRow()],
+      },
+      notReady,
+    ],
+    [
+      'no quality card and no voice section',
+      { reports: noCard, sessions: [sessionRow()], sections: [sectionRow('written')] },
+      pending,
+    ],
+    [
+      'the voice section of another version',
+      {
+        reports: noCard,
+        sessions: [sessionRow()],
+        sections: [sectionRow('voice', { test_version_id: ORG })],
+      },
+      pending,
+    ],
+    [
+      'the voice section of another org',
+      {
+        reports: noCard,
+        sessions: [sessionRow()],
+        sections: [sectionRow('voice', { org_id: ORG_B })],
+      },
+      pending,
+    ],
+    ['a session the caller cannot see', { reports: noCard, sections: [voice] }, pending],
+    [
+      'a quality card at the cutoff, integrity not attached, and a voice section',
+      {
+        reports: [reportRow({ integrity_card_id: null })],
+        quality_cards: [qualityRow(true)],
+        sessions: [sessionRow()],
+        sections: [voice],
+      },
+      pending,
+    ],
+    [
+      'a quality card below the cutoff and a voice section',
+      {
+        reports: noCard,
+        quality_cards: [qualityRow(false)],
+        sessions: [sessionRow()],
+        sections: [voice],
+      },
+      { state: 'not_used_below_cutoff' },
+    ],
+  ])('spoken answers: %s', async (_name, tables, expected) => {
+    const { status, body, tables: read } = await stateOf(tables);
+    expect(status).toBe(200);
+    expect(body).toStrictEqual(expected);
+    if (expected !== pending) expect(read.filter((t) => INTEGRITY_TABLES.includes(t))).toEqual([]);
   });
 
   it('a pending card reads no timeline entry', async () => {

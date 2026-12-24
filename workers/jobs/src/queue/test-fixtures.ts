@@ -3,7 +3,9 @@
 import type {
   SessionMirrorMessageV1,
   SessionProgressMessage,
+  SessionWithdrawnMessage,
 } from '@trace/shared/contracts/candidate';
+import { authority, chainOf } from '../mirror/authority.test-helpers.js';
 
 // Realistic (random-looking) v4 ids: the redactor treats long digit runs, such as all zeros, as numbers.
 const uuid = (n: number): string =>
@@ -45,7 +47,9 @@ export const validMessage = (
     finalSha256: HEX,
     eventsKey: `sessions/${ORG_ID}/${SESSION_ID}/events.ndjson`,
     eventsSha256: HEX,
+    ...chainOf(ORG_ID, SESSION_ID),
   },
+  authority: authority({ streamCount: 2, lastEventSeq: 42 }),
   replay: 'ok',
   signalCatalogVersion: 'd1-signals-v1', // SIGNAL_CATALOG_VERSION (R2 lead request 4)
   coverage: { activeMs: 600000, coveredMs: 590000 },
@@ -55,26 +59,7 @@ export const validMessage = (
   ...patch,
 });
 
-const AUTHORITY: SessionProgressMessage['authority'] = {
-  policyId: 'conn-v1',
-  creditedSeconds: 0,
-  creditedResumes: 0,
-  reloginCount: 0,
-  amnestyRelogins: 0,
-  streamCount: 1,
-  outageCount: 0,
-  outageSecondsSum: 0,
-  outagesNearThreshold: 0,
-  pausedEditRefusals: 0,
-  nonceMismatches: 0,
-  clockRegressions: 0,
-  chainHead: HEX,
-  chainLength: 1,
-  lastEventSeq: 0,
-  suspendedAt: null,
-  outages: [],
-  tails: [],
-};
+const AUTHORITY = authority({ chainHead: HEX });
 
 /** A valid progress message (M3a §3.7) of the same session; `patch` overrides top-level fields. */
 export const validProgress = (
@@ -97,6 +82,35 @@ export const validProgress = (
   authority: AUTHORITY,
   ...patch,
 });
+
+/** A valid message of a withdrawn package v1 session (M3b W0-10); `patch` overrides top-level fields. */
+export const validWithdrawn = (
+  patch: Partial<SessionWithdrawnMessage> = {},
+): SessionWithdrawnMessage => {
+  const { kind, ...always } = validProgress({ mirrorSeq: 3 });
+  void kind;
+  const { served, evidence, lastEventSeq } = validMessage();
+  return {
+    ...always,
+    jobKind: 'session_withdrawn',
+    state: 'withdrawn',
+    withdrawnAt: '2026-10-15T09:20:00.000Z',
+    lastEventSeq,
+    served: served.map(({ position, itemVersionId, servedAt }) => ({
+      position,
+      itemVersionId,
+      servedAt,
+    })),
+    evidence: {
+      eventsKey: evidence.eventsKey,
+      eventsSha256: evidence.eventsSha256,
+      ...chainOf(ORG_ID, SESSION_ID),
+    },
+    photo: null,
+    photoSkippedReason: 'declined',
+    ...patch,
+  };
+};
 
 export interface FakeMessage extends Message<unknown> {
   readonly acked: () => number;
