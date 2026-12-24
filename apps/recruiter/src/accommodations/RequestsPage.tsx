@@ -4,7 +4,7 @@
 // neither touches a result or an invitation (rule 2). Silence never approves: an unanswered request ends with the
 // automatic amount.
 import type { ExtraTimeRequestRow } from '@trace/shared/contracts/m3b';
-import { useCallback, useContext, useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useContext, useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { grantExtraTime, listExtraTimeRequests } from '../api/endpoints';
 import { RuntimeContext, useApi, useOrgInfo } from '../api/runtime';
 import type { ApiClient } from '../api/client';
@@ -20,6 +20,9 @@ import { loadWorkspaces, type Workspace } from './workspaces';
 export const CONFLICT_TEXT = 'This request was already decided or has ended';
 /** Before the text of a failure that comes after the reader has gone to another page. */
 export const OTHER_PAGE_TEXT = 'About a request on another page: ';
+/** No answer came back, or none that can be read: the decision may have been taken. */
+export const UNKNOWN_TEXT =
+  'It is not known whether this decision was taken. You can choose again: a request is answered only once.';
 export const SILENCE_TEXT = 'With no decision only the automatic amount is given.';
 
 /** Which requests a list holds: the waiting ones first of all, or every one. */
@@ -42,6 +45,17 @@ export function answerText(r: ExtraTimeRequestRow): string {
       return `+${String(Math.min(r.requestedPct, r.automaticPct))} % given at once`;
   }
 }
+
+/** What a decision that did not count, or may not have, is told as. */
+function failureText(code: string): string {
+  if (code === 'conflict') return CONFLICT_TEXT;
+  if (code === 'network' || code === 'invalid_response') return UNKNOWN_TEXT;
+  return errorText(code);
+}
+
+/** A request in the words of its row: it has no other name (rule 5). */
+const nameOf = (r: ExtraTimeRequestRow): string =>
+  `+${String(r.requestedPct)} %, asked ${formatTime(r.requestedAt)}`;
 
 function RequestRow({
   request,
@@ -112,7 +126,7 @@ export function RequestsTable({
   /** The requests whose answer is on its way: each row waits for its own. */
   busyIds?: ReadonlySet<string>;
   answeredId?: string | null;
-  onDecide(id: string, approve: boolean): void;
+  onDecide(request: ExtraTimeRequestRow, approve: boolean): void;
 }) {
   return (
     <table className={ui.table}>
@@ -134,7 +148,7 @@ export function RequestsTable({
             busy={busyIds.has(request.id)}
             focus={answeredId === request.id}
             onDecide={(approve) => {
-              onDecide(request.id, approve);
+              onDecide(request, approve);
             }}
           />
         ))}
@@ -149,6 +163,8 @@ function WorkspaceRequests({
   named,
   shown,
   title,
+  onDecision,
+  onLateFailure,
 }: {
   api: ApiClient;
   workspace: Workspace;
@@ -157,6 +173,10 @@ function WorkspaceRequests({
   shown: Shown;
   /** The page's heading, which is also the heading of the only list. */
   title: RefObject<HTMLHeadingElement | null>;
+  /** A decision is being made. */
+  onDecision(): void;
+  /** A decision failed after this list was replaced by one under another filter: the text to say above that one. */
+  onLateFailure(text: string): void;
 }) {
   const load = useCallback(
     async (cursor: string | undefined) => {
@@ -179,9 +199,18 @@ function WorkspaceRequests({
   const [answeredId, setAnsweredId] = useState<string | null>(null);
   /** The row answered last: only its answer may take the focus. */
   const latest = useRef<string | null>(null);
-  /** How many pages the reader is past the first one: an answer may come after the reader has left its page. */
-  const position = useRef(0);
-  const [failure, setFailure] = useState<{ text: string; here: boolean } | null>(null);
+  /** The page the reader is on now, null once this list is gone: an answer may come after the reader has left. */
+  const page = useRef<number | null>(pager.page);
+  useEffect(() => {
+    page.current = pager.page;
+    return () => {
+      page.current = null;
+    };
+  }, [pager.page]);
+  const [failure, setFailure] = useState<{ about: string; text: string; here: boolean } | null>(
+    null,
+  );
+  const aboutId = useId();
   const message = useRef<HTMLParagraphElement>(null);
   // The pressed button was disabled, and after a 409 it is gone: the keyboard goes on from the message. On another
   // page there was no such button: the message is only announced.
@@ -196,10 +225,12 @@ function WorkspaceRequests({
     setFailure(null);
   };
 
-  const decide = async (id: string, approve: boolean) => {
+  const decide = async (request: ExtraTimeRequestRow, approve: boolean) => {
+    const { id } = request;
     forget();
+    onDecision();
     latest.current = id;
-    const asked = position.current;
+    const asked = page.current;
     setBusyIds((ids) => new Set([...ids, id]));
     const result = await grantExtraTime(api, id, { approve });
     setBusyIds((ids) => new Set([...ids].filter((other) => other !== id)));
@@ -208,17 +239,21 @@ function WorkspaceRequests({
       if (latest.current === id) setAnsweredId(id);
       return;
     }
-    const text = result.code === 'conflict' ? CONFLICT_TEXT : errorText(result.code);
-    if (position.current !== asked) {
-      // The reader is on another page: say it there, and leave the reader there. Going back reads that page again.
-      setFailure({ text: OTHER_PAGE_TEXT + text, here: false });
+    const about = nameOf(request);
+    const text = failureText(result.code);
+    if (page.current === null) {
+      const where = named ? `, in ${workspace.name}` : '';
+      onLateFailure(`About the request for ${about}${where}: ${text}`);
       return;
     }
-    setFailure({ text, here: true });
-    if (result.code === 'conflict') {
-      position.current = 0;
-      pager.reset();
+    if (page.current !== asked) {
+      // The reader is on another page: say it there, and leave the reader there. Going back reads that page again.
+      setFailure({ about, text: OTHER_PAGE_TEXT + text, here: false });
+      return;
     }
+    setFailure({ about, text, here: true });
+    // The list is out of date about this request.
+    if (result.code === 'conflict' || result.code === 'not_found') pager.reload();
   };
 
   const { state } = pager;
@@ -230,9 +265,18 @@ function WorkspaceRequests({
         </h3>
       )}
       {failure !== null && (
-        <p role="alert" className={ui.alert} ref={message} tabIndex={-1}>
-          {failure.text}
-        </p>
+        <>
+          <p
+            role="alert"
+            className={ui.alert}
+            ref={message}
+            tabIndex={-1}
+            aria-describedby={aboutId}
+          >
+            {failure.text}
+          </p>
+          <p id={aboutId} className={ui.note}>{`Request: ${failure.about}`}</p>
+        </>
       )}
       {state.kind === 'loading' && <p role="status">Loading...</p>}
       {state.kind === 'error' && (
@@ -248,7 +292,7 @@ function WorkspaceRequests({
             requests={state.rows}
             busyIds={busyIds}
             answeredId={answeredId}
-            onDecide={(id, approve) => void decide(id, approve)}
+            onDecide={(request, approve) => void decide(request, approve)}
           />
         ))}
       <PagerControls
@@ -257,15 +301,28 @@ function WorkspaceRequests({
         {...(named ? { of: workspace.name } : {})}
         onPrevious={() => {
           forget();
-          position.current -= 1;
           previous();
         }}
         onNext={() => {
           forget();
-          position.current += 1;
           next();
         }}
       />
+    </div>
+  );
+}
+
+/** A decision that failed after its list was gone. Only announced: the reader is busy with another list. */
+function LateFailure({ text, onDismiss }: { text: string; onDismiss(): void }) {
+  const id = useId();
+  return (
+    <div className={ui.row}>
+      <p id={id} role="alert" className={ui.alert}>
+        {text}
+      </p>
+      <button type="button" className={ui.button} aria-describedby={id} onClick={onDismiss}>
+        Dismiss
+      </button>
     </div>
   );
 }
@@ -275,6 +332,9 @@ export function AccommodationsRoute() {
   const runtime = useContext(RuntimeContext);
   const orgId = useOrgInfo()?.orgId ?? null;
   const [shown, setShown] = useState<Shown>('pending');
+  /** Kept here, because a list ends with its filter. */
+  const [late, setLate] = useState<readonly { key: number; text: string }[]>([]);
+  const lateKey = useRef(0);
   const title = useRef<HTMLHeadingElement | null>(null);
   const supabase = runtime?.supabase ?? null;
   const load = useCallback(
@@ -301,6 +361,17 @@ export function AccommodationsRoute() {
           <option value="all">All requests</option>
         </select>
       </label>
+      {late.map(({ key, text }) => (
+        <LateFailure
+          key={key}
+          text={text}
+          onDismiss={() => {
+            setLate((all) => all.filter((one) => one.key !== key));
+            // The pressed button is gone: the keyboard goes on from the heading.
+            title.current?.focus();
+          }}
+        />
+      ))}
       {workspaces.kind === 'loading' && <p role="status">Loading...</p>}
       {workspaces.kind === 'error' && (
         <p role="alert" className={ui.alert}>
@@ -317,6 +388,14 @@ export function AccommodationsRoute() {
             named={workspaces.data.length > 1}
             shown={shown}
             title={title}
+            onDecision={() => {
+              setLate([]);
+            }}
+            onLateFailure={(text) => {
+              lateKey.current += 1;
+              const key = lateKey.current;
+              setLate((all) => [...all, { key, text }]);
+            }}
           />
         ))}
     </section>

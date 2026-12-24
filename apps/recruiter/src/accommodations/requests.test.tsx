@@ -354,6 +354,282 @@ describe('the waiting requests', () => {
   });
 });
 
+/** What the page says of a decision when no answer, or no readable one, came back. */
+const UNKNOWN =
+  'It is not known whether this decision was taken. You can choose again: a request is answered only once.';
+
+/** An answer that waits until the test lets it come. `lost` breaks the connection instead. */
+function held() {
+  let come: () => void = () => undefined;
+  let lose: (reason: Error) => void = () => undefined;
+  const after = new Promise<void>((resolve, reject) => {
+    come = resolve;
+    lose = reject;
+  });
+  return {
+    after,
+    come: () => {
+      come();
+    },
+    lost: () => {
+      lose(new TypeError('synthetic: connection lost'));
+    },
+  };
+}
+
+/** The pages of one list, by the cursor that asks for them; the last page has no next cursor. */
+const paged =
+  (pages: () => ExtraTimeRequestRow[][]): Handler =>
+  (call) => {
+    if (call.path !== listPath(WS)) return undefined;
+    const at = Number((call.query['cursor'] ?? 'next-0').replace('next-', ''));
+    const all = pages();
+    return {
+      body: {
+        requests: all[at] ?? [],
+        nextCursor: at + 1 < all.length ? `next-${String(at + 1)}` : null,
+      },
+    };
+  };
+
+const alerts = (el: Mounted) =>
+  [...el.container.querySelectorAll('[role="alert"]')].map((a) => a.textContent);
+const reads = (calls: { method: string }[]) => calls.filter((c) => c.method === 'GET').length;
+
+describe('a decision that fails on a later page', () => {
+  it.each<[string, number, string, string]>([
+    ['was already decided', 409, 'conflict', CONFLICT_TEXT],
+    ['is out of reach', 404, 'not_found', errorText('not_found')],
+  ])(
+    'the refusal of a request that %s is said on that page, and that page is read again',
+    async (_name, status, code, text) => {
+      let decided = false;
+      const { el, calls } = await mount((call) => {
+        if (call.path === grantPath(3)) {
+          decided = true;
+          return failure(status, code);
+        }
+        return paged(() => [[request(1)], decided ? [request(4)] : [request(3), request(4)]])(call);
+      });
+      await el.click(el.button('Next page'));
+      await el.click(rows(el)[0]?.querySelector('button') as Element);
+      // Still page 2, as the server has it now.
+      expect(calls.at(-1)).toMatchObject({ method: 'GET', query: { cursor: 'next-1' } });
+      expect(rows(el)).toHaveLength(1);
+      expect(rows(el)[0]?.textContent).toContain('4 Dec 2026');
+      expect(el.maybeButton('Previous page')).not.toBeNull();
+      expect(alerts(el)).toEqual([text]);
+      expect(document.activeElement).toBe(el.container.querySelector('[role="alert"]'));
+      // The row is gone, so the message says which one it was, in the words of the row.
+      const about = el.container.querySelector('[role="alert"]')?.getAttribute('aria-describedby');
+      expect(el.container.querySelector(`[id="${about ?? ''}"]`)?.textContent).toBe(
+        'Request: +50 %, asked 3 Dec 2026, 10:00 IST',
+      );
+    },
+  );
+
+  it.each<[string, ExtraTimeRequestRow[][], string, boolean]>([
+    ['the page before it', [[request(1)], [request(2)], []], '2 Dec 2026', true],
+    ['the first page', [[request(1)], [], []], '1 Dec 2026', false],
+  ])(
+    'when the rows of that page are gone, the last page that exists is shown: %s',
+    async (_name, left, first, previous) => {
+      let decided = false;
+      const { el } = await mount((call) => {
+        if (call.method === 'PUT') {
+          decided = true;
+          return failure(409, 'conflict');
+        }
+        return paged(() => (decided ? left : [[request(1)], [request(2)], [request(3)]]))(call);
+      });
+      await el.click(el.button('Next page'));
+      await el.click(el.button('Next page'));
+      await el.click(el.button('Approve +50 %'));
+      expect(rows(el)).toHaveLength(1);
+      expect(rows(el)[0]?.textContent).toContain(first);
+      expect(el.maybeButton('Previous page') !== null).toBe(previous);
+      expect(alerts(el)).toEqual([CONFLICT_TEXT]);
+      expect(document.activeElement).toBe(el.container.querySelector('[role="alert"]'));
+      // The page knows where the reader is now: the next refusal is about this page, not another one.
+      await el.click(el.button('Approve +50 %'));
+      expect(alerts(el)).toEqual([CONFLICT_TEXT]);
+    },
+  );
+
+  it('with no request left at all, the first page says so', async () => {
+    let decided = false;
+    const { el } = await mount((call) => {
+      if (call.method === 'PUT') {
+        decided = true;
+        return failure(409, 'conflict');
+      }
+      return paged(() => (decided ? [[], []] : [[request(1)], [request(3)]]))(call);
+    });
+    await el.click(el.button('Next page'));
+    await el.click(el.button('Approve +50 %'));
+    expect(el.text()).toContain('No requests are waiting.');
+    expect(el.maybeButton('Previous page')).toBeNull();
+    expect(alerts(el)).toEqual([CONFLICT_TEXT]);
+  });
+
+  it.each<[string, () => { after: Promise<void>; body: unknown }]>([
+    ['no answer', () => ({ after: Promise.reject(new TypeError('synthetic')), body: null })],
+    ['an answer nobody can read', () => ({ after: Promise.resolve(), body: { odd: true } })],
+  ])('%s: the page says that the outcome is not known, and keeps the row', async (_name, reply) => {
+    const { el, calls } = await mount((call) =>
+      call.method === 'PUT' ? reply() : paged(() => [[request(1)], [request(3)]])(call),
+    );
+    await el.click(el.button('Next page'));
+    const before = reads(calls);
+    await el.click(el.button('Approve +50 %'));
+    expect(alerts(el)).toEqual([UNKNOWN]);
+    expect(document.activeElement).toBe(el.container.querySelector('[role="alert"]'));
+    expect(reads(calls)).toBe(before);
+    expect(rows(el)[0]?.textContent).toContain('3 Dec 2026');
+    expect(el.button('Approve +50 %').disabled).toBe(false);
+  });
+});
+
+describe('a decision that fails after the filter was changed', () => {
+  const about = 'About the request for +50 %, asked 1 Dec 2026, 10:00 IST';
+
+  /** Approves request 1 (its answer is held), then shows all requests: two pages. */
+  async function changed(answers: Record<number, ReturnType<typeof held>>, code = 'conflict') {
+    const made = await mount((call) => {
+      const n = [1, 2, 5].find((i) => call.path === grantPath(i));
+      if (n !== undefined) {
+        const after = answers[n]?.after;
+        return { ...failure(409, code), ...(after === undefined ? {} : { after }) };
+      }
+      return paged(() =>
+        call.query['status'] === 'pending'
+          ? [[request(1), request(2)]]
+          : [[request(4, { status: 'expired' })], [request(5)]],
+      )(call);
+    });
+    for (const n of Object.keys(answers)) {
+      await made.el.click(rows(made.el)[Number(n) - 1]?.querySelector('button') as Element);
+    }
+    const filter = made.el.field('Show');
+    filter.focus();
+    await made.el.choose(filter, 'all');
+    await made.el.settle();
+    return { ...made, filter };
+  }
+
+  it.each<[string, 'come' | 'lost', string]>([
+    ['a refusal', 'come', CONFLICT_TEXT],
+    ['a lost answer', 'lost', UNKNOWN],
+  ])('%s is said under the new filter, by the request’s own words', async (_name, how, text) => {
+    const answer = held();
+    const { el, calls, filter } = await changed({ 1: answer });
+    const before = reads(calls);
+    expect(alerts(el)).toEqual([]);
+    answer[how]();
+    await el.settle();
+    // role="alert": a screen reader hears it, wherever the focus is.
+    expect(alerts(el)).toEqual([`${about}: ${text}`]);
+    expect(el.text()).not.toContain(uid(101));
+    // The new list is as it was: not read again, on its page, and the focus where the reader left it.
+    expect(reads(calls)).toBe(before);
+    expect(rows(el)[0]?.textContent).toContain('4 Dec 2026');
+    expect(document.activeElement).toBe(filter);
+  });
+
+  it('it leaves the reader on the page of the new list, and stays while the reader pages', async () => {
+    const answer = held();
+    const { el, calls } = await changed({ 1: answer });
+    await el.click(el.button('Next page'));
+    const before = reads(calls);
+    answer.come();
+    await el.settle();
+    expect(alerts(el)).toEqual([`${about}: ${CONFLICT_TEXT}`]);
+    expect(rows(el)[0]?.textContent).toContain('5 Dec 2026');
+    expect(reads(calls)).toBe(before);
+    expect(document.activeElement).toBe(el.container.querySelector('h2'));
+    await el.click(el.button('Previous page'));
+    await el.choose(el.field('Show'), 'pending');
+    await el.settle();
+    expect(alerts(el)).toEqual([`${about}: ${CONFLICT_TEXT}`]);
+  });
+
+  it('it goes when it is dismissed, and the focus goes to the heading', async () => {
+    const answer = held();
+    const { el } = await changed({ 1: answer });
+    answer.come();
+    await el.settle();
+    const dismiss = el.button('Dismiss');
+    const described = dismiss.getAttribute('aria-describedby') ?? '';
+    expect(el.container.querySelector(`[id="${described}"]`)?.textContent).toContain(about);
+    await el.click(dismiss);
+    expect(alerts(el)).toEqual([]);
+    expect(el.maybeButton('Dismiss')).toBeNull();
+    expect(document.activeElement).toBe(el.container.querySelector('h2'));
+  });
+
+  it('it goes when the next decision is made', async () => {
+    const answer = held();
+    const { el } = await changed({ 1: answer });
+    answer.come();
+    await el.settle();
+    await el.click(el.button('Next page'));
+    expect(alerts(el)).toEqual([`${about}: ${CONFLICT_TEXT}`]);
+    await el.click(el.button('Approve +50 %'));
+    // Only the new decision is spoken of, at its own list.
+    expect(alerts(el)).toEqual([CONFLICT_TEXT]);
+    expect(el.maybeButton('Dismiss')).toBeNull();
+  });
+
+  it('two decisions that failed are both said, and each is dismissed by itself', async () => {
+    const first = held();
+    const second = held();
+    const { el } = await changed({ 1: first, 2: second });
+    first.come();
+    await el.settle();
+    second.lost();
+    await el.settle();
+    const other = `About the request for +50 %, asked 2 Dec 2026, 10:00 IST: ${UNKNOWN}`;
+    expect(alerts(el)).toEqual([`${about}: ${CONFLICT_TEXT}`, other]);
+    await el.click(el.button('Dismiss'));
+    expect(alerts(el)).toEqual([other]);
+  });
+
+  it('with several workspaces it names the one of the request', async () => {
+    const answer = held();
+    const { el } = await mount(
+      (call) => {
+        if (call.method === 'PUT') return { ...failure(409, 'conflict'), after: answer.after };
+        return {
+          body: { requests: call.path === listPath(WS_2) ? [request(1)] : [], nextCursor: null },
+        };
+      },
+      workspaces(WS, WS_2),
+    );
+    await el.click(el.button('Approve +50 %'));
+    await el.choose(el.field('Show'), 'all');
+    answer.come();
+    await el.settle();
+    expect(alerts(el)).toEqual([`${about}, in Synthetic workspace 2: ${CONFLICT_TEXT}`]);
+  });
+
+  it('a decision that was taken says nothing under the new filter', async () => {
+    const answer = held();
+    const { el } = await mount((call) =>
+      call.method === 'PUT'
+        ? {
+            body: request(1, { status: 'approved', decidedAt: '2026-12-02T04:30:00.000Z' }),
+            after: answer.after,
+          }
+        : list([request(1)])(call),
+    );
+    await el.click(el.button('Approve +50 %'));
+    await el.choose(el.field('Show'), 'all');
+    answer.come();
+    await el.settle();
+    expect(alerts(el)).toEqual([]);
+  });
+});
+
 describe('who sees it', () => {
   it('is a staff page in the route table and the nav, after Drives', () => {
     const gate = buildRoutes(null)[0]?.children?.find((c) => c.path === undefined && !c.index);
