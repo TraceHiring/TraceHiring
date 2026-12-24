@@ -180,16 +180,22 @@ describe('AT-D21: the never-build list (rule 7)', () => {
     expect(files.filter((f) => TEST_FILE.test(f))).toEqual([]);
   });
 
-  it('no source identifier names gaze, emotion, personality, a voiceprint, face matching, AI-likeness or an ASN', () => {
-    const hits = srcDirs()
-      .flatMap(sourceFiles)
-      .flatMap((file) =>
-        scanSource(file, readFileSync(file, 'utf8')).map(
-          (name) => `${path.relative(repoRoot, file).replaceAll('\\', '/')}: ${name}`,
-        ),
-      );
-    expect(hits).toEqual([]);
-  });
+  // It parses every source file of the repository: 1.2 s alone, 5.5 s seen on a busy machine (2026-12-24), so not the default 5 s.
+  const SCAN_MS = 30_000;
+  it(
+    'no source identifier names gaze, emotion, personality, a voiceprint, face matching, AI-likeness or an ASN',
+    () => {
+      const hits = srcDirs()
+        .flatMap(sourceFiles)
+        .flatMap((file) =>
+          scanSource(file, readFileSync(file, 'utf8')).map(
+            (name) => `${path.relative(repoRoot, file).replaceAll('\\', '/')}: ${name}`,
+          ),
+        );
+      expect(hits).toEqual([]);
+    },
+    SCAN_MS,
+  );
 
   it('no package.json depends on a face-matching, face-recognition or emotion-inference package', () => {
     const found = manifests();
