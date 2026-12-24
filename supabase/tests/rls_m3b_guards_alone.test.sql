@@ -7,7 +7,7 @@ begin;
 grant usage on schema extensions to authenticated;
 grant trace_candidate, trace_api, trace_worker, trace_quality_worker, trace_integrity_worker, trace_authoring_worker,
   trace_admin_worker, trace_messaging_worker to postgres with inherit false, set true;
-select plan(187);
+select plan(204);
 set local client_min_messages = warning;
 
 -- Org A with two workspaces, org B, and the library org of migration M1-a (@L). The recruiter is fenced to workspace A1.
@@ -190,12 +190,16 @@ select pg_temp.put('public.integrity_cards', '(id, org_id, session_id, band, rev
 select pg_temp.put('integrity.flags', '(id, org_id, session_id) values (#852, @A, #221)');
 select pg_temp.put('integrity.results', '(id, org_id, session_id, band_rule_version_id, band, coverage_permille, coverage_floor_permille)
   select #861, @A, #222, b.id, ''clear'', 100, 900 from integrity.band_rule_versions as b where b.org_id = @A limit 1');
+select pg_temp.put('quality.scores', '(id, org_id, session_id) values (#863, @A, #222)');
 select pg_temp.put('public.quality_cards', '(id, org_id, session_id, meets_cutoff) values (#862, @A, #222, true)');
 select pg_temp.put('public.invite_uploads', '(id, org_id, workspace_id, drive_id, status) values (#871, @A, @1, #302, ''completed''), (#872, @A, @1, #302, ''open''),
   (#873, @A, @1, #301, ''open''), (#874, @A, @1, #304, ''open''), (#875, @A, @1, #305, ''open'')');
 select pg_temp.put('public.integrity_presets', '(org_id, catalog_version, preset_key) values (@L, ''zz'', ''one'')');
 select pg_temp.put('public.invite_upload_errors', '(org_id, upload_id, row_no) values (@A, #871, 1)');
 select pg_temp.put('public.nudges', '(org_id, session_id) values (@A, #221)');
+select pg_temp.put('public.diary_entries', '(org_id, session_id) values (@A, #221)');
+select pg_temp.put('public.import_row_errors', '(org_id, import_job_id, row_no) values (@A, #841, 900)');
+select pg_temp.put('public.org_policies', '(org_id, version) values (#001, 1)');
 select pg_temp.put('public.member_invites', '(id, org_id, roles, status, invited_by) values (#881, @A, ''{recruiter}'', ''pending'', ''00000000-0000-4000-8000-000000000001''), (#882, @A, ''{recruiter}'', ''failed'', null)');
 select pg_temp.put('public.outbound_messages', '(id, org_id, workspace_id, provider_message_id, status, attempts) values (#891, @A, @1, ''m-1'', ''sent'', 3)');
 create unique index on public.outbound_messages (org_id, idempotency_key);
@@ -211,7 +215,7 @@ select pg_temp.put('public.org_policy_versions', '(org_id, version) values (@A, 
 -- ===== Kept as they were written =====
 -- The owner itself holds no right to change these; it gets them back here, for this transaction.
 grant update, delete, truncate on public.accommodations, public.org_policy_versions, public.item_exposure_events, public.reschedule_events,
-  public.message_events, public.integrity_presets, public.nudges to postgres;
+  public.message_events, public.integrity_presets, public.nudges, public.diary_entries to postgres;
 select is(pg_temp.g('op', format('update %s set org_id = org_id', t)) || ' ' || pg_temp.g('op', 'delete from ' || t) || ' ' || pg_temp.g('op', 'truncate ' || t),
   'P0001 TRACE_APPEND_ONLY P0001 TRACE_APPEND_ONLY P0001 TRACE_APPEND_ONLY', 'G: ' || t || ' is append-only, also for its owner')
 from unnest(array['public.accommodations', 'public.org_policy_versions', 'public.item_exposure_events', 'public.reschedule_events', 'public.message_events']) as t;
@@ -256,6 +260,7 @@ from (values
 ('session_items: version 1 draws nothing', 'trace_worker', 'insert into public.session_items (org_id, session_id, item_version_id, served_at, draw_seed_sha256) values (@A, #221, #701, now(), @H)', 'a version 1 item has no variant, option order or draw seed'),
 ('session_items: a retake of an item of this session', 'trace_worker', 'insert into public.session_items (org_id, session_id, item_version_id, section_id, position, attempt, retake_of, served_at) values (@A, #222, #701, #711, 1, 2, #999, now())', 'nf:the retaken item was not found in this session'),
 ('diary_entries: the workspace is the session''s', 'trace_worker', 'insert into public.diary_entries (org_id, session_id, workspace_id) values (@A, #221, @2)', 'the workspace is copied from the session'),
+('diary_entries: never deleted', 'op', 'delete from public.diary_entries where session_id = #221', 'P0001 TRACE_APPEND_ONLY'),
 ('nudges: never deleted', 'op', 'delete from public.nudges where session_id = #221', 'P0001 TRACE_APPEND_ONLY'),
 ('nudges: the same', 'trace_worker', 'insert into public.nudges (org_id, session_id, workspace_id) values (@A, #221, @2)', 'the workspace is copied from the session'),
 ('media_objects: insert-only', 'trace_worker', 'update public.media_objects set kind = kind where id = #801', 'media objects are insert-only'),
@@ -279,6 +284,10 @@ from (values
 ('integrity_cards: the band never changes (rule 3)', 'trace_integrity_worker', 'update public.integrity_cards set band = ''clear'' where id = #851', 'only review_state of an integrity card can change'),
 ('integrity_cards: clear needs coverage (rule 3)', 'trace_integrity_worker', 'insert into public.integrity_cards (org_id, session_id, integrity_result_id, review_state) values (@A, #222, #861, ''reviewed'')', 'clear needs coverage at or above the floor'),
 ('integrity.flags: never changed', 'trace_integrity_worker', 'update integrity.flags set state = ''not_used'' where id = #852', 'flags are immutable in D1'),
+('quality.scores: never deleted (rule 1)', 'op', 'delete from quality.scores where id = #863', 'a quality score is immutable'),
+('integrity.flags: never deleted', 'op', 'delete from integrity.flags where id = #852', 'flags are immutable in D1'),
+('integrity.results: never deleted (rule 3)', 'op', 'delete from integrity.results where id = #861', 'an integrity result is immutable'),
+('quality_cards: never deleted (rule 1)', 'op', 'delete from public.quality_cards where id = #862', 'a quality card is immutable'),
 ('integrity.results: of a session that is there', 'trace_integrity_worker', 'insert into integrity.results (org_id, session_id) values (@A, #999)', 'nf:session not found'),
 ('integrity.results: with the session''s ruleset (rule 3)', 'trace_integrity_worker', 'insert into integrity.results (org_id, session_id, ruleset_version_id) values (@A, #222, #912)', 'the result names another ruleset or rule table than the session'),
 ('integrity settings: a catalog that is there', 'op', 'select private.integrity_settings_check(@A, ''{}'', ''nope'')', 'unknown settings catalog'),
@@ -286,6 +295,7 @@ from (values
 ('memberships: the invite worker needs the invite', 'trace_admin_worker', 'insert into public.memberships (org_id, user_id, roles, status) values (@A, #001, ''{recruiter}'', ''invited'')', 'an invited membership needs its pending invite'),
 ('memberships: and makes nobody active', 'trace_admin_worker', 'set local trace.provision_invite = #881; insert into public.memberships (org_id, user_id, roles, status) values (@A, #001, ''{recruiter}'', ''active'')', 'the invite worker inserts an invited membership only'),
 ('memberships: of others, by owners and admins', 'recruiter', 'update public.memberships set display_name = ''x'' where roles @> ''{admin}'' and org_id = @A', 'owner or admin required'),
+('memberships: an org''s first member is an owner', 'op', 'insert into public.orgs (id, kind, name, slug) values (#010, ''customer'', ''Org C'', ''org-c-test''); insert into public.memberships (org_id, user_id, roles, display_name, status) values (#010, ''00000000-0000-4000-8000-000000000002'', ''{recruiter}'', ''Persona'', ''active''); set constraints all immediate', '23514 TRACE_LAST_OWNER'),
 ('member_invites: only the status changes', 'op', 'update public.member_invites set roles = ''{admin}'' where id = #881', 'an invite is immutable except its status'),
 ('member_invites: no membership before it is provisioned', 'op', 'update public.member_invites set membership_id = #001 where id = #881', 'the membership is set when the invite is provisioned'),
 ('member_invites: nor with a cancellation', 'op', 'update public.member_invites set status = ''cancelled'', membership_id = #001 where id = #881', 'the membership is set when the invite is provisioned'),
@@ -294,7 +304,11 @@ from (values
 ('auth_user_id_for_invite: one account per address', 'trace_admin_worker', 'select private.auth_user_id_for_invite(#881, ''p-twin@example.test'')', 'more than one account holds the invited address'),
 ('orgs: the status is the operator''s', 'admin', 'update public.orgs set status = ''suspended'' where id = @A', 'only the operator changes org status'),
 ('orgs: owners and admins', 'recruiter', 'update public.orgs set name = ''x'' where id = @A', 'owner or admin required'),
+('workspaces: only a client''s is added', 'admin', 'insert into public.workspaces (org_id, name, kind) values (@A, ''x'', ''default'')', 'only client workspaces can be added'),
+('workspaces: added by owners and admins', 'recruiter', 'insert into public.workspaces (org_id, name, kind) values (@A, ''x'', ''client'')', 'owner or admin required'),
 ('workspaces: owners and admins', 'recruiter', 'update public.workspaces set name = ''x'' where id = @2', 'owner or admin required'),
+('teams: added by an admin', 'recruiter', 'insert into public.teams (org_id, name) values (@A, ''Mine'')', 'admin required'),
+('teams: and removed by one', 'recruiter', 'delete from public.teams where id = #895', 'admin required'),
 ('teams: identity', 'op', 'update public.teams set created_at = now() - interval ''1 day'' where id = #895', 'team id, org and created_at are immutable'),
 ('staff_access_grants: an update revokes', 'admin', 'update public.staff_access_grants set revoked_at = null where id = #894', 'an update must revoke the grant'),
 ('staff_access_grants: owners and admins revoke', 'recruiter', 'update public.staff_access_grants set revoked_at = now() where id = #894', 'owner or admin required'),
@@ -371,9 +385,11 @@ from (values
 ('ai_draft_jobs: moved by its worker', 'recruiter', 'update public.ai_draft_jobs set status = ''running'' where id = #831', 'only the authoring worker moves a drafting job'),
 ('import_jobs: started by org users', 'trace_api', 'insert into public.import_jobs (org_id) values (@A)', 'an import job is started by an org user'),
 ('import_jobs: identity', 'op', 'update public.import_jobs set created_at = now() - interval ''1 day'' where id = #841', 'import job id, org, workspace, source and creator are immutable'),
+('import_row_errors: never deleted', 'op', 'delete from public.import_row_errors where row_no = 900', 'import row errors are never changed'),
 ('import_row_errors: of a job that is there', 'op', 'insert into public.import_row_errors (org_id, import_job_id) values (@A, #999)', 'nf:import job not found'),
 ('import_row_errors: of a job that runs', 'op', 'insert into public.import_row_errors (org_id, import_job_id) values (@A, #842)', 'the import job is not open'),
 ('library_copy_requests: never changed', 'op', 'update public.library_copy_requests set org_id = org_id', 'library copy requests are immutable'),
+('library_copy_requests: never deleted', 'op', 'delete from public.library_copy_requests', 'library copy requests are immutable'),
 ('library_copy_requests: each item once', 'recruiter', 'insert into public.library_copy_requests (org_id, workspace_id, library_item_version_ids) values (@A, @1, array[#708, #708]::uuid[])', 'a library item is named twice'),
 ('library_copy_requests: with the rubric of its source', 'recruiter', 'insert into public.library_copy_requests (org_id, workspace_id, library_item_version_ids) values (@A, @1, array[#720]::uuid[])', 'the library rubric copy differs from its source'),
 ('test_versions: a drawn item has its key', 'op', 'update public.test_versions set status = ''published'', content_sha256 = @H where id = #605', 'every multiple-choice item needs a valid answer key'),
@@ -461,6 +477,13 @@ alter table public.invitations enable trigger user;
 select is(pg_temp.g('op', 'update public.slots as s set starts_at = d.deadline_at, start_window_minutes = 60 from public.drives as d where d.id = s.drive_id and s.id = #402'), 'OK 1', 'slots: moved to the end of the drive');
 select is((select i.expires_at - d.deadline_at from public.invitations as i join public.drives as d on d.id = i.drive_id where i.id = 'f0000000-0000-4000-8000-000000000104'),
   interval '7 days 1 hour', 'slots: and the links of the drive live until seven days after its last start');
+select is(pg_temp.g('op', 'insert into public.test_versions (org_id, test_id, snapshot_digest) values (@A, #502, @H)') || ' ' || pg_temp.g('recruiter', 'insert into public.rubric_versions (org_id, rubric_key, version_no, created_by) values (@A, ''mine'', 1, #001)')
+  || ' ' || pg_temp.g('op', 'update public.ruleset_versions set settings = null where id = #911'), 'OK 1 OK 1 OK 1', 'three writes that a trigger completes, or leaves alone');
+select is((select count(*)::int || ' ' || count(v.snapshot_digest) from public.test_versions as v where v.test_id = 'f0000000-0000-4000-8000-000000000502'), '1 0', 'test_versions: a draft starts without a digest, whatever is sent');
+select is((select r.created_by from public.rubric_versions as r where r.rubric_key = 'mine'), '00000000-0000-4000-8000-000000000002', 'rubric_versions: made by who made it, whatever is sent');
+select is((select s.navigation from public.sections as s where s.id = 'f0000000-0000-4000-8000-000000000714'), null, 'sections: no settings, nothing derived from them');
+insert into public.org_policies (org_id, version) values ('f0000000-0000-4000-8000-000000000002', 7);
+select is((select p.version from public.org_policies as p where p.org_id = 'f0000000-0000-4000-8000-000000000002')::int, 1, 'org_policies: the first policy of an org is version 1, whatever is sent');
 insert into public.message_events (org_id, outbound_message_id) values ('a1000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-000000000891');
 select is((select e.workspace_id from public.message_events as e where e.outbound_message_id = 'f0000000-0000-4000-8000-000000000891'),
   'b1000000-0000-4000-8000-000000000001', 'message_events: an event takes the workspace of its message');

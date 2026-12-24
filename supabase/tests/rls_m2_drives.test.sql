@@ -592,7 +592,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(89);
+select plan(90);
 -- rb(sql): runs one statement in its own subtransaction, returns 'OK <rows>' (or '<sqlstate> <message>'), and rolls the
 -- statement back, so a WHERE-less UPDATE or DELETE can be counted without changing the fixture.
 create function pg_temp.rb(p_sql text) returns text language plpgsql as $f$
@@ -656,6 +656,7 @@ select matches(pg_temp.try(format($$insert into public.drives (org_id, test_id, 
 select matches(pg_temp.try(format($$insert into public.drives (org_id, test_id, default_test_version_id, name, mode, opens_at, deadline_at, reminder_offsets) values (%L, %L, %L, 'D', 'open_window', now(), now() + interval '1 day', '{1 day,24 hours}')$$, pg_temp.id('A'), pg_temp.id('ta_test'), pg_temp.id('ta'))), '^23514', 'AT-M2-06: offsets are distinct');
 select is(pg_temp.try(format($$insert into public.drives (org_id, test_id, default_test_version_id, name, mode, opens_at, deadline_at, reminder_offsets) values (%L, %L, %L, 'D0', 'open_window', now(), now() + interval '1 day', '{}')$$, pg_temp.id('A'), pg_temp.id('ta_test'), pg_temp.id('ta'))), 'OK 1', 'AT-M2-06: zero reminders is allowed');
 select matches(pg_temp.try(format($$insert into public.drives (org_id, test_id, default_test_version_id, name, mode, opens_at, deadline_at, expected_candidates) values (%L, %L, %L, 'D', 'open_window', now(), now() + interval '1 day', 100001)$$, pg_temp.id('A'), pg_temp.id('ta_test'), pg_temp.id('ta'))), '^23514', 'shape: expected candidates at most 100,000');
+select is(pg_temp.rb(format($$insert into public.drives (org_id, test_id, default_test_version_id, name, mode, opens_at, deadline_at, self_reschedule_allowed, lab_mode) values (%L, %L, %L, 'D', 'open_window', now(), now() + interval '1 day', false, true)$$, pg_temp.id('A'), pg_temp.id('ta_test'), pg_temp.id('ta'))), 'OK 1', 'I recruiter: self-reschedule and lab mode are the recruiter''s to set');
 
 -- ===== Version rules (M2-17, M2-18, R5-10, AT-M2-14, AT-M2-17) =====
 select matches(pg_temp.ins('t9', 'scheduled', 'draft'), '^42501 TRACE_GUARD: pool must be at least 10x the draw for drives', 'AT-M2-14: a scheduled-mode drive on a 9x version is refused');
