@@ -84,7 +84,7 @@ A 90 second answer has 369 kB in 18 pieces; 5.8 s is the shortest time possible 
 | Voice upload on a low-end phone and on staging | AT-M3b-01 and DC-M3b-3 | M8 load test |
 | Nudges for signals other than a full-screen exit | AT-M3b-18 | M4 |
 | A rule about phones in the test (plan §3.2 names one, no source says which) | The rules say what holds today | Founder, with M4 or M6 |
-| The reminder of an open extra-time request really arrives (M3B-REV-11) | AT-M3b-39: the row and the message are written, with a fake sender | M8, with the real mail sender |
+| The reminder of an open extra-time request really arrives (M3B-REV-11) | AT-M3b-08 and `workers/jobs/src/extra-time-sla/sla.test.ts`: the reminder is due, written and queued once; no real mail | M8, with the real mail sender |
 | Safari, on iPhone and Mac (M3B-REV-11) | Chromium on Linux; the recorder's choice of a format in units | M8, before the first real candidate |
 | Time in the help panel as context for a signal (M3B-REV-11) | The page sends when help opens and closes | M4 |
 | A spoken answer has no score yet, and a test with spoken questions no result for that part (M3B-REV-11) | Recordings are stored whole, with their hashes | M5 |
