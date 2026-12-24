@@ -66,7 +66,7 @@ describe('targets', () => {
       'workers/jobs/src/quality/score.ts',
       'workers/jobs/src/integrity/band-call.ts',
       'workers/jobs/src/mirror/withdrawn.ts',
-      'packages/band-engine/src/rules/parse.ts',
+      'packages/band-engine/src/engines/v2/rules/parse.ts',
       'packages/item-delivery/src/draw.ts',
     ]) {
       expect(all).toContain(file);

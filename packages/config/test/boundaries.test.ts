@@ -77,8 +77,8 @@ const allowed: Case[] = [
   ['apps/candidate/src/test/Test.tsx', '@trace/capture'],
   ['apps/candidate/src/practice/Practice.tsx', '@trace/capture/signals'],
   // band-engine and e2e files may import their own files
-  ['packages/band-engine/src/index.ts', './types'],
-  ['packages/band-engine/src/rules/parse.ts', '../types'],
+  ['packages/band-engine/src/index.ts', './engines/v2/types'],
+  ['packages/band-engine/src/engines/v2/rules/parse.ts', '../types'],
   ['packages/band-engine/vitest.config.ts', '@trace/config/vitest'],
   ['e2e/tests/d1-slice.spec.ts', '../support/auth'],
   ['e2e/tests/d1-slice.spec.ts', '@playwright/test'],

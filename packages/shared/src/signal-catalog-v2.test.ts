@@ -11,6 +11,7 @@ import {
   SIGNAL_KINDS_V2,
   SIGNAL_NAMES_V2,
   SIGNALS_V2,
+  type SignalKindV2,
 } from './signal-catalog.js';
 
 const spec = readFileSync(
@@ -65,6 +66,26 @@ describe('the signals of bundle b2', () => {
   it('gives the four kinds of a match one public name', () => {
     expect(MATCH_KINDS.every((k) => SIGNAL_KIND_NAMES_V2.includes(k))).toBe(true);
     expect(SIGNAL_KIND_NAMES_V2).not.toContain(MATCHED_SUBMISSION.kind);
+  });
+
+  // The shipped table lives in packages/band-engine, which may import nothing; so the two lists are compared here.
+  it('agrees with rule table m4-v1: families, and which kind counts in which', () => {
+    const file = resolve(import.meta.dirname, '../..', 'band-engine/src/rules/m4-v1.json');
+    const table = JSON.parse(readFileSync(file, 'utf8')) as {
+      families: string[];
+      rules: { kinds: SignalKindV2[]; family: string }[];
+    };
+    expect(table.families).toEqual([...FAMILIES_V2]);
+    const inRules = Object.fromEntries(
+      table.rules.flatMap((r) => r.kinds.map((k) => [k, r.family] as const)),
+    );
+    const inCatalog = Object.fromEntries(
+      SIGNAL_KIND_NAMES_V2.flatMap((k) => {
+        const { family } = SIGNAL_KINDS_V2[k];
+        return family === null ? [] : [[k, family] as const];
+      }),
+    );
+    expect(inRules).toEqual(inCatalog);
   });
 
   it('has no kind for what is never built (rule 7)', () => {

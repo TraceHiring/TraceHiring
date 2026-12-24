@@ -50,8 +50,9 @@ export const TARGETS = Object.freeze([
     name: 'band-engine',
     dir: 'packages/band-engine',
     // src/oracle is the older engine that the property tests compare with; no product code imports it.
-    files: [{ in: 'src' }, { in: 'src/rules' }],
-    noCode: ['src/index.ts', 'src/types.ts'],
+    // Each engine has a folder of its own; stream S1 of M4 adds engines/v3.
+    files: [{ in: 'src' }, { in: 'src/engines/v2' }, { in: 'src/engines/v2/rules' }],
+    noCode: ['src/index.ts', 'src/engines/v2/types.ts'],
     runs: [{ name: 'unit', config: null }],
   },
   {

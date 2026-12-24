@@ -2,6 +2,7 @@
 // of band-engine-2, recorded on 2026-12-24 before its files were moved: 180 random tables and 60 inputs for the shipped d1-v1. The
 // file is never written again to make this test pass; a changed answer is a changed engine, and that is another version.
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   canonicalJson,
@@ -17,7 +18,7 @@ interface Recorded {
   input: BandInput;
   output: BandOutput;
 }
-const text = readFileSync(new URL('../fixtures/engine-2.json', import.meta.url), 'utf8');
+const text = readFileSync(resolve(import.meta.dirname, '..', 'fixtures/engine-2.json'), 'utf8');
 const cases = JSON.parse(text) as Recorded[];
 const tableOf = (t: Recorded['table']) => (t === 'd1-v1' ? (d1v1 as RuleTable) : t);
 

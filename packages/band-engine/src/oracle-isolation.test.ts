@@ -16,7 +16,7 @@ const productionFiles = (): string[] =>
 describe('band-engine-1 oracle isolation', () => {
   it('no production file mentions the oracle directory', () => {
     const files = productionFiles();
-    expect(files).toContain('band.ts');
+    expect(files).toContain('engines/v2/band.ts');
     expect(files).toContain('index.ts');
     const offenders = files.filter((p) => /oracle/i.test(readFileSync(join(SRC, p), 'utf8')));
     expect(offenders).toEqual([]);
