@@ -6,6 +6,18 @@ Since 08:00 IST the second supervisor chat runs the autopilot: "Trace supervisor
 Goal: the closed beta (M8), quality before speed. The supervisor writes no product code: it starts chats, settles rulings, reads diffs and CI
 runs, merges into `main` only with the founder's yes in its own chat, and brings decisions in one message with a recommendation and a default.
 
+## PAUSED by the founder on 24 December, about 12:50 IST: how to start again
+The founder has other work and saves the limit. Every working chat was told to finish its step, push and rest until a message that starts with "RESUME". Nothing runs but two runs on GitHub.
+Only when the founder says "start", in this order:
+1. **M3b first.** Read on `e77d8b6d` (final candidate; full verify exit 0 on `9a3cd41c`, after it only documents): Linux CI 51533488094 with `e2e-local` and the first run of the report check, and
+   the outage run 51534189933. Both green: "RESUME" to M3b REVIEW (`local_4cf52eb3-1724-42fa-b66c-7c3d83e5230c`), which finishes confirmation 2. Red: read why; building goes to M3b BUILD 8.
+2. "RESUME" to **M4 BUILD 1c** (`local_d668c604-cee9-4b6c-af3a-f76056baf7f5`) and **M5 BUILD 1** (`local_a6f63dfd-2e81-4ea8-9fea-f7d320b0ad8e`): each goes on at "next" in its handoff. M5 has T1's
+   writer on a branch of its own. The full-verify slot is free; one database at a time while less than 3 GB of memory are free.
+3. "RESUME" to **M8 SPEC** (`local_5a5ed03a-9d4a-4723-8399-c5b40253532d`) when one of the three slots is free; then the noon answers to M6 SPEC (list under "Rulings").
+4. M3b confirmed and both runs green: tell the founder in plain words what the merge deploys to staging, get the short yes, then "Next steps" 4 and 5.
+Reserves, opened and waiting, no work without need: M5 BUILD 2 (`local_181a6dd1-2bee-4c3f-9749-b4a441124d45`), M4 BUILD 2 (`local_73b0eb5c-2f32-424f-ada9-f0245ccb0b09`), M3b BUILD 8
+(`local_96c3fc0e-5785-491b-be2f-6e025da1347b`). Open with the founder: the Amazon test call; a yes to archive the finished chats.
+
 ## Where everything is
 | Part | Branch | State on 24 December, about 08:00 IST |
 | --- | --- | --- |
