@@ -4,7 +4,9 @@
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import type { CandidateUi } from './candidate-ui.js';
 import { readDb } from './db.js';
-import { env, poll, sleep } from './http.js';
+import { env, jsonOf, poll, sleep } from './http.js';
+import type { M3aRun } from './m3a.js';
+import type { Invitation } from './recruiter.js';
 
 /** apps/candidate/src/{help,status,lobby,i18n}, typed by hand: a change to that copy is a change here. */
 export const SCREEN_COPY = {
@@ -94,6 +96,22 @@ export const openLinkTo = async (ui: CandidateUi, token: string, heading: string
     location.hash = value;
   }, token);
   await expect(ui.heading(heading)).toBeVisible();
+};
+
+/** The recruiter takes the link back. It works only before the first login. */
+export const takeBack = async (
+  { ctx, test: { testId } }: M3aRun,
+  request: BrowserContext['request'],
+  { invitationId }: Invitation,
+): Promise<void> => {
+  await jsonOf<unknown>(
+    await request.post(
+      `${ctx.api}/v1/orgs/${ctx.orgId}/tests/${testId}/invitations/${invitationId}/revoke`,
+      { headers: { Authorization: `Bearer ${ctx.jwt}` } },
+    ),
+    200,
+    'revoking the invitation',
+  );
 };
 
 /** The tab is closed the way a person does it: the page's own handlers for leaving run, and nobody stays because of them. */
@@ -215,6 +233,16 @@ export const confirmWithdrawal = async (ui: CandidateUi): Promise<void> => {
   await dialog.getByRole('button', { name: SCREEN_COPY.confirm, exact: true }).click();
 };
 
+/** What the edge would send, for an answer that is made in the page's own browser. */
+const fromEdge = (status: number, answer: unknown) => ({
+  status,
+  headers: {
+    'access-control-allow-origin': new URL(env('E2E_CANDIDATE_URL')).origin,
+    'content-type': 'application/json',
+  },
+  body: JSON.stringify(answer),
+});
+
 /**
  * The next withdrawal from this page is answered 503. `lost: 'request'`: the edge never hears of it; `lost: 'answer'`: the edge took it
  * and only its answer is replaced. Every later one goes through.
@@ -223,19 +251,60 @@ export const failNextWithdrawal = (page: Page, lost: 'request' | 'answer') =>
   page.route(
     /\/v1\/(lobby|session|portal)\/withdraw$/,
     async (route) => {
-      const body = JSON.stringify({ error: 'unavailable' });
-      const headers = {
-        'access-control-allow-origin': new URL(env('E2E_CANDIDATE_URL')).origin,
-        'content-type': 'application/json',
-      };
       if (lost === 'answer') {
         const taken = await route.fetch();
         if (taken.status() !== 200) throw new Error(`the withdrawal: HTTP ${taken.status()}`);
       }
-      await route.fulfill({ status: 503, headers, body });
+      await route.fulfill(fromEdge(503, { error: 'unavailable' }));
     },
     { times: 1 },
   );
+
+// ---- what does not arrive ----------------------------------------------------------------------------------------------
+
+/** The script of a part of the app that comes on its own, as the build names it (apps/candidate/src/parts.ts). */
+export const partFile = (name: 'HelpPanel' | 'Practice' | 'Test'): RegExp =>
+  new RegExp(`/assets/${name}-[\\w-]+\\.js$`);
+
+/** No request of this page to such an address arrives until the returned function is called. */
+export const stopRequests = async (page: Page, url: RegExp): Promise<() => Promise<void>> => {
+  await page.route(url, (route) => route.abort('connectionfailed'));
+  return () => page.unroute(url);
+};
+
+/** They wait, and go on once the returned function is called. */
+export const holdRequests = async (page: Page, url: RegExp): Promise<() => void> => {
+  let letGo = () => {};
+  const free = new Promise<void>((resolve) => {
+    letGo = resolve;
+  });
+  await page.route(url, async (route) => {
+    await free;
+    await route.continue();
+  });
+  return () => letGo();
+};
+
+/** The part arrives, and fails as soon as the page shows it. Until the returned function is called. */
+export const breakPart = async (page: Page, url: RegExp): Promise<() => Promise<void>> => {
+  await page.route(url, (route) =>
+    route.fulfill({
+      contentType: 'text/javascript',
+      body: "export default () => { throw new Error('broken on purpose by the E2E test'); };",
+    }),
+  );
+  return () => page.unroute(url);
+};
+
+/** The page gets these answers, by path, and the edge is not asked. The app checks their shape as it does any other's. */
+export const answerInstead = async (
+  page: Page,
+  answers: Readonly<Record<string, () => unknown>>,
+): Promise<void> => {
+  const edge = new URL(env('E2E_EDGE_URL')).origin;
+  for (const [path, answer] of Object.entries(answers))
+    await page.route(`${edge}${path}`, (route) => route.fulfill(fromEdge(200, answer())));
+};
 
 // ---- the status page (B-29) --------------------------------------------------------------------------------------------
 

@@ -25,6 +25,10 @@ export const SAY = {
   close: w('Close', 'बंद करें'),
   back: w('Back', 'वापस'),
   continue: w('Continue', 'आगे बढ़ें'),
+  again: w('Try again', 'फिर से कोशिश करें'),
+  checkAgain: w('Check again', 'फिर से देखें'),
+  moveTime: w('Can’t make this time?', 'इस समय टेस्ट नहीं दे सकते?'),
+  confirmTime: w('Confirm new time', 'नए समय की पुष्टि करें'),
   practice: w('Try a practice test', 'अभ्यास टेस्ट आज़माएँ'),
   next: w('Next question', 'अगला प्रश्न'),
   sendCode: w('Email me a code', 'मुझे कोड ईमेल करें'),
@@ -50,6 +54,9 @@ export const SAY = {
   answer: w('Your answer', 'आपका उत्तर'),
   ready: w('I’m ready', 'मैं तैयार हूँ'),
   stop: w('Stop and save', 'रोकें और सहेजें'),
+  keepRecording: w('Keep recording', 'रिकॉर्डिंग जारी रखें'),
+  cannotSpeak: w('I can’t answer by voice', 'मैं बोलकर उत्तर नहीं दे सकता/सकती'),
+  goBack: w('Go back', 'वापस जाएँ'),
   notes: w('Notes', 'नोट्स'),
   closeNotes: w('Close notes', 'नोट्स बंद करें'),
   diary: w('Something happened?', 'कुछ हुआ?'),
@@ -167,6 +174,9 @@ export const scannerOf = (
       const shown = page.getByText(words[language], { exact: true }).filter({ visible: true });
       await expect(shown.first(), `${screen}, ${language}`).toBeVisible();
       scanned.push(`${screen}, ${language}`);
+      // The bar with the times stays at the top of the test, over whatever is scrolled under it, and a contrast under a bar cannot be
+      // worked out. At the top of the page it covers nothing.
+      await page.evaluate(() => scrollTo(0, 0));
       found.push(...(await axeFindings(page, `${screen}, ${language}`)));
       found.push(...(await strayWords(page, names)).map((l) => `${screen}, ${language}: ${l}`));
       // Still the same screen after the scan.
