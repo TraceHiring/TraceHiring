@@ -12,14 +12,14 @@ failed first, and each part of it was undone once to see a test fail.
 | M3B-REV-5 | Fixed; measured in Chromium at five sizes; `m3b-keyboard.spec.ts`; `m3b-undo/time-scrolls-away.patch` | `c7e6b27d` |
 | M3B-REV-6 | Fixed | `4265d6a4` |
 | M3B-REV-7 | Fixed, with a race in `scripts/test-concurrency-local.mjs` that failed before | `a215a7a3` |
-| M3B-REV-8 | On the branch since the merge `8c3b981f`; **not run in a browser yet**; the lead has not read it, nor what the writer said of the three M2 screens | `4e5a68d1` |
-| M3B-REV-9 | The three runs with broken rules (51489897762, 51489902269, 51489907030) failed as they should; the REVIEW chat judges them | |
+| M3B-REV-8 | Merged and green in the browser since `f8064e12`. The three M2 screens (choose and move a time) are scanned **on answers made up in the browser**: that proves the screens, not the server; the real way is M8's, on staging (summary section 5) | `4e5a68d1` |
+| M3B-REV-9 | Closed by the REVIEW chat: 22 of 23 broken rules are caught by a browser test for the right reason; the last one is a second guard that unit tests notice. Runs 51489897762, 51489902269, 51505011224, 51505015056, 51505018921, 51505023018, 51506635771 (in 51489907030 no M3b test had started) | |
 | M3B-REV-10 | **Both gates passed on M3b code:** run 51505005136 on `fba3f648`, job `e2e-m3a-chaos`, 20 minutes without a network and 30 without Postgres (59 minutes). The run as a whole is red for the second unstable test below. Once more on the final commit | `fecf405e` |
 | M3B-REV-11 | Done: NVDA (M8, founder 2026-12-24) and the others of the review's row, summary section 5 | this commit |
 | M3B-REV-12, 13, 24 | Fixed by a writer, merged; not reviewed | `c47e9c3f`, `3893e165`, `b15c2b3c` |
 | M3B-REV-14 | Fixed as W2-2 says; ruled so by supervisor 2. The state of the session and of the invitation still tell an assigned reviewer (asked of the database: 6 of 6, 12 of 12): owner M6, summary section 5 | `53d3491b` |
 | M3B-REV-15 | Fixed | `3c31d425` |
-| M3B-REV-16 | The constraints of `extra_time_requests` and `withdrawal_requests` have cases. **Open**: `session_items_retake_of_fk`, the workspace keys, the reminder outbox, with the coverage list | `3c31d425`, `53d3491b` |
+| M3B-REV-16 | Done: 28 more cases, each named constraint was dropped once and its cases failed; the coverage list is merged with it | `3c31d425`, `53d3491b`, `720b435f` |
 | M3B-REV-17 | With the second writer (branch `m3b/fix-tests`), not there yet. **Before the first staging deploy** | |
 | M3B-REV-18 | Accepted by supervisor 2, summary section 5; owner M8 | |
 | M3B-REV-19 | Done: summary section 8 | this commit |
@@ -33,8 +33,10 @@ failed first, and each part of it was undone once to see a test fail.
 | M3B-REV-26 | Done; the run is replaced by the one of the final commit | this commit |
 | LAST-1, LAST-4, W3-LOW-1 | Accepted by supervisor 2, summary section 5 | |
 | FIX-5 (Medium, new) | Found with the red run 51501996298: a photo that was not saved was said above the visible part of the page. Fixed on the photo, notice and rules steps, and every error comes into view; seen in units, in a browser (`candidate-ui.spec.ts`) with CI run 51507089319 | `517c6634` |
-| The red run itself | `wrangler dev`, the local stack only, lost the browser's preflight on an idle connection that was just closing (known: cloudflare/workers-sdk 14641, 16741) and does not send it again. Patched here (`patches/`, `scripts/test/wrangler-dev-proxy.test.mjs`); no test waits longer or tries again | `feb9092e` |
-| A second unstable test, run 51505005136 | The withdrawal test cut the line 5 ms after the number of the question was there and before the question; every start waits for the question itself now | `86392ae0` |
+| The red run itself | `wrangler dev`, the local stack only, lost the browser's preflight on an idle connection that was just closing (known: cloudflare/workers-sdk 14641) and does not send it again. Patched here (`patches/`, `scripts/test/wrangler-dev-proxy.test.mjs`); no test waits longer or tries again | `feb9092e` |
+| M3B-REV-27, the second unstable test, runs 51489893076 and 51505005136 | The withdrawal test cut the line after the number of the question and before the question (proved by the reviewer in both directions, 51509191444 and 51509195873); every start waits for the question now. The cause named in `9314cc5b` was wrong: its limit on closing does no harm | `86392ae0` |
+| M3B-REV-28 (Medium) | Fixed, for the pictures of a question too; spec FIX-7. **Other places that load once:** the start of a section asks again by itself until it has an answer; the parts of a test are loaded again by themselves, help and the withdrawal dialog by their button; the status page, the notice and the times to choose from have "Try again", and no clock runs there | this commit |
+| M3B-REV-29 | Accepted by supervisor 2 with conditions, all met: spec FIX-8, a case in `spoken.test.tsx`, summary section 5 | this commit |
 | M2-48 | Done: the backfill, a policy without a grant, an insert column nobody names. `private.mirror_session` stays: no role may execute it, but 57 places of the D1 tests make their rows with it; owner M7 | `d9d5c862` |
 | A-AUD-22, A-D1-14 with M1-38 | With the second writer, not there yet | |
 
@@ -57,7 +59,7 @@ Two fresh Opus reviewers, spec and security: both **PASS WITH FINDINGS**, no Blo
 **Also:** the limit of a closed page is 2 minutes (founder, 2026-12-24). `integration.test.tsx` failed on this computer in one case, with and without that change:
 its fake clock ran out while the code of the parts loaded in real time. It loads them first now.
 
-**Still to come from the REVIEW chat:** which browser tests stay green although their rule is broken. Leave `m3b-*.spec.ts` alone until that message.
+**The REVIEW chat has confirmed** both High findings and CONF-2 on `f8064e12` ("Confirmation 1" in `docs/reviews/M3b.md`).
 
 ## What no second pair of eyes has seen yet
 Everything after `d1c848e9`: `d0846c6b`, REV-3 to REV-7, 12 to 16, 24, the leftovers and the browser-test changes. A fresh spec and security review, and a database

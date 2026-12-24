@@ -94,6 +94,8 @@ A 90 second answer has 369 kB in 18 pieces; 5.8 s is the shortest time possible 
 | LAST-4: with a full store, words that came back can still be counted as lost | Accepted (supervisor 2): it errs on the safe side | none |
 | 14 rights in the database that no code uses (`docs/progress/m3b-coverage.md`) | Kept (supervisor 2): none opens the rows of another workspace | M8, security stream |
 | `private.mirror_session`, which no role may run and many tests use | Kept | M7 |
+| M3B-REV-29: after an outage a spoken question can have less time to prepare than it says in the rules, because the edge counts from its first serve | Accepted for the beta (supervisor 2); spec FIX-8 | M8, looked at again on real phones |
+| The three M2 screens to choose and move a time, with axe against the real server (M3B-REV-8) | The screens themselves, on answers made up in the browser | M8, on staging, where the mail brings a real link, before the first real candidate |
 | Native review of every Hindi text, counsel's of the notice | AT-M3b-24, every text marked `pending` | Founder, before M8 |
 
 ## 6. Defects that the test phase found in the product

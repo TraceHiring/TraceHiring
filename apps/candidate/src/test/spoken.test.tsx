@@ -157,6 +157,17 @@ describe('the edge’s clock and the page’s', () => {
     expect(screen.events('answer.voice')).toMatchObject([{ prepUsedMs: 6_500 }]);
   });
 
+  // M3B-REV-29, accepted: the edge served it, the answer was lost, and the second one names the first serve.
+  it('a question that came 25 s late shows what is left to prepare from the start, and the answer has its whole time', async () => {
+    const servedAt = new Date(Date.now() - 25 * SEC).toISOString();
+    screen.items.set(1, voiceItem(1, { servedAt }));
+    await screen.open(only());
+    expect(clock()).toBe('Get ready: 0:05');
+    await screen.press(say('voice.prep.ready'));
+    await screen.tick(1 * SEC);
+    expect(clock()).toBe('Recording, 0:01 of 1:30');
+  });
+
   it('the question counts on the edge’s clock from the first moment', async () => {
     const servedAt = new Date(Date.now() + 40 * SEC).toISOString();
     screen.items.set(1, voiceItem(1, { servedAt }));

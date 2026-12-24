@@ -26,6 +26,7 @@ export function ErrorSummary({ message }: { message: string | null }) {
   const t = useCopy(commonCopy);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    if (document.activeElement?.matches('textarea') === true) return; // whoever is writing stays where they are
     ref.current?.scrollIntoView({ block: 'nearest' });
   }, [message]);
   if (message === null) return null;

@@ -18,6 +18,9 @@ interface Props {
   lang?: string | undefined;
 }
 
+/** A picture that did not come after all its tries is asked for again so much later, until it is there (M3B-REV-28). */
+export const IMAGE_AGAIN_MS = 10_000;
+
 /** `undefined` while loading. */
 type Loaded = Record<string, ImageLoad | undefined>;
 
@@ -25,12 +28,21 @@ export function ItemImages({ api, sessionToken, media, lang }: Props) {
   const t = useCopy(testCopy);
   const [loaded, setLoaded] = useState<Loaded>({});
   const alive = useRef(true);
+  /** The next try of a picture that did not come, by its hash. */
+  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const key = media.map((m) => m.hash).join(',');
 
   const load = useCallback(
-    (hash: string) => {
+    function run(hash: string): void {
       void loadItemImage(api, sessionToken, hash, { alive: () => alive.current }).then((res) => {
-        if (alive.current) setLoaded((l) => ({ ...l, [hash]: res }));
+        if (!alive.current) return;
+        setLoaded((l) => ({ ...l, [hash]: res }));
+        if (res.kind !== 'failed') return;
+        clearTimeout(timers.current.get(hash)); // one at a time
+        timers.current.set(
+          hash,
+          setTimeout(() => run(hash), IMAGE_AGAIN_MS),
+        );
       });
     },
     [api, sessionToken],
@@ -38,6 +50,7 @@ export function ItemImages({ api, sessionToken, media, lang }: Props) {
 
   /** "Try again": back to loading, then the same tries once more. */
   const again = (hash: string) => {
+    clearTimeout(timers.current.get(hash));
     setLoaded((l) => ({ ...l, [hash]: undefined }));
     load(hash);
   };
@@ -46,8 +59,11 @@ export function ItemImages({ api, sessionToken, media, lang }: Props) {
     alive.current = true;
     const hashes = key === '' ? [] : key.split(',');
     for (const hash of new Set(hashes)) load(hash);
+    const waiting = timers.current;
     return () => {
       alive.current = false;
+      for (const timer of waiting.values()) clearTimeout(timer);
+      waiting.clear();
     };
   }, [load, key]);
 

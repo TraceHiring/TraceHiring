@@ -18,7 +18,7 @@
 // Skipped unless E2E_LOCAL=1 (scripts/e2e-local.mjs sets the stack up and the environment). Synthetic data only.
 // Nothing is printed that could hold a link, token, code or body: assertions that touch those compare booleans.
 import { randomBytes } from 'node:crypto';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { amrOf, claimsOf, signInWithTotp } from '../support/auth.js';
 import { sha256Hex } from '../support/candidate.js';
 import {
@@ -67,6 +67,30 @@ const setup: {
   published?: PublishedTest;
   invitation?: Invitation;
 } = {};
+
+/** What a small phone shows of the page. Only the page gets smaller: a window in full screen cannot be resized. */
+const onASmallPhone = async (page: Page, use: () => Promise<void>): Promise<void> => {
+  const cdp = await page.context().newCDPSession(page);
+  const size = page.viewportSize() ?? { width: 1280, height: 720 };
+  const show = (of: { width: number; height: number }) =>
+    cdp.send('Emulation.setDeviceMetricsOverride', { ...of, deviceScaleFactor: 1, mobile: false });
+  await show({ width: 320, height: 480 });
+  await use();
+  await show(size);
+  await cdp.detach();
+};
+/** All of it is in the visible part of the page, and nothing lies over it (FIX-5; the bar with the times, M3B-REV-5). */
+const expectSeen = async (what: Locator): Promise<void> => {
+  await expect(what).toBeInViewport({ ratio: 1 });
+  const covered = await what.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const x = box.left + box.width / 2;
+    return [box.top + 2, box.top + box.height / 2, box.bottom - 2].filter(
+      (y) => !el.contains(document.elementFromPoint(x, y)),
+    ).length;
+  });
+  expect(covered).toBe(0);
+};
 
 // ---- The spec ---------------------------------------------------------------------------------------------------
 
@@ -266,6 +290,17 @@ test.describe('the candidate UI against the local stack (spec §4.1, §4.5, §4.
         const lost = page.getByRole('alert');
         await expect(lost).toContainText('We could not save the photo');
         await expect(lost).toBeInViewport({ ratio: 1 });
+        // On a small phone too.
+        await onASmallPhone(page, async () => {
+          await page.route(
+            (url) => url.pathname === '/v1/lobby/photo',
+            (route) => route.abort('connectionreset'),
+            { times: 1 },
+          );
+          await button('Use this photo').click();
+          await expect(lost).toContainText('We could not save the photo');
+          await expectSeen(lost);
+        });
 
         // The photo is encoded asynchronously after the shot; "Use this photo" is disabled until the JPEG is ready.
         const put = page.waitForRequest(isPhotoPut, { timeout: 20_000 });
@@ -415,6 +450,19 @@ test.describe('the candidate UI against the local stack (spec §4.1, §4.5, §4.
     await test.step(
       'submits: "Submit test", "Yes, submit now"; the page shows the receipt and nothing else',
       async () => {
+        // A submit that is lost on its way is said in sight of whoever pressed, at the other end of the page.
+        await page.route(
+          (url) => url.pathname === '/v1/session/submit',
+          (route) => route.abort('connectionreset'),
+          { times: 1 },
+        );
+        await onASmallPhone(page, async () => {
+          await button('Submit test').click();
+          await button('Yes, submit now').click();
+          const lost = page.getByRole('alert');
+          await expect(lost).toContainText('your test is not submitted yet');
+          await expectSeen(lost);
+        });
         await button('Submit test').click();
         await expect(
           page.getByRole('heading', { level: 2, name: 'Submit your test?' }),
@@ -452,10 +500,11 @@ test.describe('the candidate UI against the local stack (spec §4.1, §4.5, §4.
             .filter((s) => s.origin === CANDIDATE_ORIGIN && s.method !== 'GET')
             .map((s) => s.method),
         ).toEqual([]);
-        // Everything the page sends with a body is JSON, except the one start photo: lost once on its way, then saved.
+        // Everything the page sends with a body is JSON, except the one start photo: lost twice on its way, then saved.
         const withBody = net.seen.filter((s) => s.body !== null && s.body.length > 0);
         const notJson = withBody.filter((s) => !s.contentType.startsWith('application/json'));
         expect(notJson.map((s) => `${s.method} ${s.origin} ${s.path} ${s.contentType}`)).toEqual([
+          `PUT ${EDGE_ORIGIN} /v1/lobby/photo image/jpeg`,
           `PUT ${EDGE_ORIGIN} /v1/lobby/photo image/jpeg`,
           `PUT ${EDGE_ORIGIN} /v1/lobby/photo image/jpeg`,
         ]);

@@ -85,6 +85,8 @@ export const createScreen = () => {
     carried: [] as ClientEventV3[],
     /** How far the edge's clock is ahead of this page's, as every ack says. */
     aheadMs: 0,
+    /** Answers for the pictures of the questions; null: there are none. */
+    media: null as CandidateApi['media'] | null,
     /** What an attach answers. */
     next: undefined as AView | SuspendedSessionView | undefined,
     receipts: [] as Receipt[],
@@ -109,7 +111,8 @@ export const createScreen = () => {
   const unused = async () => refusal('unexpected', 0);
   const apiOf = (view: AView): CandidateApi => ({
     ...{ resolve: unused, otpRequest: unused, otpVerify: unused, age: unused, notice: unused },
-    ...{ consent: unused, photo: unused, start: unused, media: unused, bufferKey: unused },
+    ...{ consent: unused, photo: unused, start: unused, bufferKey: unused },
+    media: async (...of) => (screen.media === null ? unused() : screen.media(...of)),
     attach: async () =>
       line('attach', () =>
         screen.next === undefined

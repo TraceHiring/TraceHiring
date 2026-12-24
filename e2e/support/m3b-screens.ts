@@ -68,8 +68,8 @@ export const onOwnDevice = async <T>(
     }
     throw error;
   } finally {
-    // A page that was crashed on purpose can leave Chromium waiting here for ever (CI run 51489893076), and the candidates beside it
-    // would run into the time limit of the test. Everything is checked by now; the browser goes with its worker.
+    // A device that does not close must not hold the candidates beside it up. Everything is checked by now; the browser goes with
+    // its worker.
     await Promise.race([context.close(), sleep(CLOSES_WITHIN_MS)]);
   }
 };

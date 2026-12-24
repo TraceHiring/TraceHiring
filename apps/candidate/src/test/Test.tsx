@@ -22,6 +22,7 @@ import { CONNECTIVITY_POLICY_V1 as POLICY } from '@trace/shared/connectivity-pol
 import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   creditedSecondsOf,
+  isOffline,
   isSuspendedView,
   isV2,
   isV3,
@@ -53,7 +54,14 @@ import { Diary } from './Diary';
 import { InPlaceQuestion } from './InPlaceQuestion';
 import { DEFAULT_MAX_CHARS, ItemPane, type Missing } from './ItemPane';
 import { Nudge } from './Nudge';
-import { createOutbox, type AckInfo, type EndReason, type MomentBody, type Outbox } from './outbox';
+import {
+  createOutbox,
+  OUTBOX,
+  type AckInfo,
+  type EndReason,
+  type MomentBody,
+  type Outbox,
+} from './outbox';
 import { NOTES_MAX_CHARS, Scratchpad } from './Scratchpad';
 import { SectionBar } from './SectionBar';
 import { SectionTimer } from './SectionTimer';
@@ -231,6 +239,21 @@ export function Test({
   const [asked, setAsked] = useState<ReadonlySet<number>>(() => new Set());
   const [itemFailed, setItemFailed] = useState<number | null>(null);
   const [itemAttempt, setItemAttempt] = useState(0);
+  /** How often a question did not come, in a row. */
+  const itemTries = useRef(0);
+  const itemTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** One timer at a time, whoever asked for it. */
+  const askAgainIn = (ms: number) => {
+    clearTimeout(itemTimer.current);
+    itemTimer.current = setTimeout(() => setItemAttempt((n) => n + 1), ms);
+  };
+  /** The line is back, or the candidate pressed "Try again": the page no longer says that the question did not come. */
+  const askAgainNow = () => {
+    clearTimeout(itemTimer.current);
+    setItemFailed(null);
+    setItemAttempt((n) => n + 1);
+  };
+  useEffect(() => () => clearTimeout(itemTimer.current), []);
   const [clock, setClock] = useState({
     deadlineAtMs: Date.parse(initialView.deadlineAt),
     offsetMs,
@@ -706,7 +729,10 @@ export function Test({
       held: which === 'signals' ? held.filter((e) => e.kind !== 'section.finish') : held,
       buffer,
       on: {
-        status: (s) => setStatus({ kind: s }),
+        status(s) {
+          setStatus({ kind: s });
+          if (s === 'online') askAgainNow();
+        },
         revert: (item, value) => {
           if ('text' in value) setTexts((t) => ({ ...t, [item]: value.text }));
           else setChoices((c) => ({ ...c, [item]: value.choice }));
@@ -845,11 +871,13 @@ export function Test({
   const itemRefused = useEffectEvent((res: ApiFailure, position: number) => {
     // Halted: the view that ends it asks again.
     if (haltRef.current !== null || testMovedOn(res, position)) return;
-    if (res.status === 429) {
-      setTimeout(() => setItemAttempt((n) => n + 1), retryAfterMs(res.retryAfterSeconds ?? 2));
-      return;
-    }
+    if (res.status === 429) return askAgainIn(retryAfterMs(res.retryAfterSeconds ?? 2));
     setItemFailed(position);
+    if (!isOffline(res) && res.status < 500) return;
+    // M3B-REV-28: it comes by itself, like everything else that waits for the line.
+    const waits = OUTBOX.backoffMs;
+    askAgainIn(waits[Math.min(itemTries.current, waits.length - 1)] ?? 10_000);
+    itemTries.current += 1;
   });
 
   const readItem: CandidateApi['item'] = async (...request) => {
@@ -889,6 +917,7 @@ export function Test({
       // Asked on a stream that is over: a refusal says nothing about the one the screen is on now.
       if (!res.ok && streamRef.current !== stream) return setItemAttempt((n) => n + 1);
       if (res.ok) {
+        itemTries.current = 0;
         setItems((m) => ({ ...m, [position]: res.value }));
         setItemFailed((f) => (f === position ? null : f));
         return;
@@ -1310,10 +1339,7 @@ export function Test({
             choice={choices[current] ?? null}
             onText={onText}
             onChoose={onChoose}
-            onRetry={() => {
-              setItemFailed(null);
-              setItemAttempt((n) => n + 1);
-            }}
+            onRetry={askAgainNow}
           />
         ) : null}
         {leavingTo !== null && spoken.running ? (
