@@ -152,7 +152,7 @@ after M4's switch (sessions of bundle b2)
 | `DRAFTER_RPM` | var | `10` |
 | `SCORING_ORG_DAILY_CALLS` | var | `20000` |
 | `BEDROCK_AWS_ACCESS_KEY_ID`, `BEDROCK_AWS_SECRET_ACCESS_KEY` | jobs secrets | founder, F-M5-7; absent until then |
-| `FINGERPRINT_KEY` | jobs secret | 32 random bytes, base64; M4's similarity fails closed without it. Local value made per run by `scripts/lib/e2e-local-secrets.mjs` |
+| `FINGERPRINT_KEY` | jobs secret | 32 random bytes, base64; M4's similarity fails closed without it. The local value, made per run by `scripts/lib/e2e-local-secrets.mjs`, comes with Wave 0 (pre-flight P14); until then it is absent locally too |
 
 **The token bucket without a new binding.** One Worker invocation may hold six outgoing connections, and invocations share no memory. The M5 spec asks for a bucket per model but names no place for it. Proposal: the quota is divided by `max_concurrency`, and each invocation keeps to its share (the messaging worker does the same with a share of one). 1,330 calls a minute at about 4 s each are 90 at a time, which 40 invocations with 3 calls each can hold. AT-M5-03 measures it; the number is then changed in this one file.
 
@@ -237,6 +237,17 @@ The four pgTAP files `rls_m4_{facts,bridge,bridge_sweep,bodies_live}` are **writ
 12. Full `pnpm verify`, Linux CI, then tell M5. Then, on its own: `fix(jobs): a retry delay for drafting and members` (B-14).
 
 Between 6 and 7 the cron of the code calls a dropped function: commits 6 and 7 go to CI together. On staging the migration runs before the Workers are deployed, so for a few minutes the old Worker's sweep fails and reports it; the next minute after the deploy it runs. No session is lost by it: the sweep only repeats.
+
+## 11a. After the first reviews (2026-12-24, fix round; findings BR-n in the reviews' list)
+**The code wins over sections 3, 4, 6 and 9 and over the drafts here.** What a stream has to know:
+- `QualityContext.evidence` is `AnswerFiles`: recordings and `probe.json` of the session it names, nothing else (rule 1). `transcripts.{put,get}` and `pictures.delete` take the ids first; the eraser knows the kinds of picture by name. **A new kind of file is one line in `queue/evidence.ts`, asked from the M4 lead.**
+- Both contexts have `report(error)`: an error that ends nothing.
+- `afterProgress(ids, { outcome, pictures })`: only pictures with a row, none of a candidate who withdrew; it can be called twice.
+- A register that throws fails its own side alone (`SideRegisterError`).
+- `sweep_mark`: `trace_worker` marks its three stages, a new stage only its own side. `scoring_version` freezes with its version.
+- Both migrations set a lock timeout of 5 s and check that they run as one transaction.
+
+**Left, with an owner:** an index for the two sweeps over submitted sessions (BR-DB-4: M4-c and M5-a measure with EXPLAIN on a filled scratch database) · `private.library_copy` copies a list of columns, so a library voice item loses `follow_ups` and a typing item fails its CHECK (M5, before the library can hold either; one test each) · a new refusal of `sectionProblem` needs `PackageV2Problem` in `core.ts` (M5 asks the M4 lead) · the split of `contracts-d1` is held by a comment, not by a guard (M4 lead, guards of Wave 0) · the four new columns of `item_versions` are not frozen in `item_versions_guard` yet; nobody may write them (M5-b, before the grant: A5-33).
 
 ## 12. Checked from both sides
 | M4 needs | Where | M5 needs | Where |

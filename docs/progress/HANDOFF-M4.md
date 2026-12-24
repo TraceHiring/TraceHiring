@@ -38,6 +38,9 @@
 7. never-build also refuses `landmarker` and the plurals of the three template pairs.
 8. `packages/db-types` was generated from the scratch server with `--db-url … ?sslmode=disable`, not from the shared stack. Linux CI (`rls`) compares it byte for byte.
 
+## The fix round (2026-12-24, by BUILD 1 itself)
+Three first reviews: PASS WITH FINDINGS, no Blocking or High. All of the list "Fix before M5 merges" is fixed, one commit each, tests first; what is left and who owns it: `bridge.md` section 11a. Steps 1 to 4 below are done or in the supervisor's hands but for the full serial verify; BUILD 1b begins with that, then B-14 and Wave 0.
+
 ## Next steps, in order
 1. Read the CI of pull request 23 on the tip. `e2e-local` must be green; if `m3b-withdrawal.spec.ts:440` runs into its limit, tell the supervisor the run and do not touch that file.
 2. **Reviews of the bridge** by three fresh Opus reviewers: spec-reviewer, security-reviewer, database-reviewer, on `git diff f736c52b..HEAD`. Give them the list above. One fix round, tests first, then a confirming re-review.
