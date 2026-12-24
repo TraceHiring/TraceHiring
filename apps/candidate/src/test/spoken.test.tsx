@@ -16,11 +16,13 @@ import {
   viewV3At,
   voiceItem,
   voiceSection,
+  writtenSection,
 } from '../fixtures.test-helpers';
 import { dropConsent } from '../media/consent';
 import { createSessionBuffers } from '../session-buffers';
 import { fakeDevice, fakeRecover } from '../session-fakes.test-helpers';
 import { fakeMicrophone, type FakeMicrophone } from '../voice/fake-recorder.test-helpers';
+import { focusFixup } from '../steps/screens.test-helpers';
 import { voiceCopy } from '../voice/copy';
 import { HANDS_OVER_MS } from '../voice/fake-voice.test-helpers';
 import { testCopy } from './copy';
@@ -310,8 +312,73 @@ describe('the time is over on this page while an answer is recorded', () => {
       await screen.tick(10 * SEC);
       screen.slowMs = 4 * SEC;
       await screen.tick(5_100);
-      expect(says(test('test.sectionClosed'))).toBe(true);
       expect(micIsOff()).toBe(false);
+      // Nothing says that the section is closed while the microphone still records in it (LAST-3).
+      expect(says(test('test.sectionClosed'))).toBe(false);
+      expect(says(test('test.sectionEnding'))).toBe(true);
+      screen.next = viewV3At(Date.now(), {
+        streamId: STREAM_ID_2,
+        sections: [voiceSection({ position: 1, state: 'closed' }), { ...later, state: 'open' }],
+        voice: [attempt('recorded')],
+      });
+      await screen.tick(12 * SEC);
+      expect(micIsOff()).toBe(true);
+      expect(says(test('test.sectionEnding'))).toBe(false);
+    });
+
+    // LAST-3: a field that is switched off loses the focus, and a browser gives it to nobody.
+    describe('whoever types there', () => {
+      const typing = async () => {
+        const sections = [writtenSection({ position: 1, deadlineAt: inSeconds(20) }), later];
+        await screen.open(viewV3At(Date.now(), { sections }));
+        const field = screen.c.querySelector('textarea') as HTMLTextAreaElement;
+        await screen.type('textarea', 'half a word');
+        field.focus();
+        field.setSelectionRange(4, 4);
+        await screen.tick(15 * SEC);
+        screen.slowMs = 4 * SEC;
+        await screen.tick(5_100);
+        expect(field.disabled).toBe(true);
+        focusFixup();
+        return field;
+      };
+
+      it('is at the question meanwhile, and goes on at the same letter if time is left', async () => {
+        const field = await typing();
+        expect(document.activeElement?.id).toBe('question');
+        screen.aheadMs = -30 * SEC;
+        await screen.tick(12 * SEC);
+        expect(field.isConnected && !field.disabled).toBe(true);
+        expect(document.activeElement).toBe(field);
+        expect([field.selectionStart, field.selectionEnd]).toEqual([4, 4]);
+      });
+
+      it('is at the next question when the section is over', async () => {
+        await typing();
+        screen.next = viewV3At(Date.now(), {
+          streamId: STREAM_ID_2,
+          sections: [writtenSection({ position: 1, state: 'closed' }), { ...later, state: 'open' }],
+        });
+        await screen.tick(15 * SEC);
+        expect(heading()).toBe('Question 3 of 4');
+        expect(document.activeElement?.id).toBe('question');
+      });
+
+      it('a pause that begins meanwhile brings nobody to another place', async () => {
+        const field = await typing();
+        screen.up = false;
+        await screen.tick(130 * SEC);
+        expect(field.isConnected).toBe(false);
+        screen.next = viewV3At(Date.now(), {
+          streamId: STREAM_ID_2,
+          creditedSeconds: 130,
+          sections: [writtenSection({ position: 1, deadlineAt: inSeconds(300) }), later],
+        });
+        screen.up = true;
+        screen.slowMs = 0;
+        await screen.tick(15 * SEC);
+        expect(document.activeElement).toBe(screen.c.querySelector('textarea'));
+      });
     });
   });
 

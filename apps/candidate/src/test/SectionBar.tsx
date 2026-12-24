@@ -12,6 +12,8 @@ import styles from './Test.module.css';
 interface Props {
   ref: Ref<HTMLDivElement>;
   section: SectionInfo;
+  /** Its time is over here, and the edge has not said yet whether it is. */
+  isAsked: boolean;
   of: number;
   /** Whether "Finish this section" is offered (an open section of a test with more than one). */
   canFinish: boolean;
@@ -22,7 +24,7 @@ interface Props {
 }
 
 export function SectionBar(props: Props) {
-  const { ref, section, of, canFinish, confirming } = props;
+  const { ref, section, isAsked, of, canFinish, confirming } = props;
   const t = useCopy(testCopy);
   const open = section.state === 'open';
   return (
@@ -40,7 +42,9 @@ export function SectionBar(props: Props) {
         </ul>
       ) : (
         <p className={ui.text}>
-          {section.state === 'closed' ? t('test.sectionClosed') : t('test.sectionNotOpen')}
+          {section.state !== 'closed'
+            ? t('test.sectionNotOpen')
+            : t(isAsked ? 'test.sectionEnding' : 'test.sectionClosed')}
         </p>
       )}
       {open && canFinish ? (

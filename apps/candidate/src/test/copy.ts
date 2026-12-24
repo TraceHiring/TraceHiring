@@ -153,6 +153,12 @@ export const testCopy = defineCopy({
     hi: 'इस भाग में बचा हुआ समय',
     review: 'pending',
   },
+  /** Its time is over on this page, and the edge is asked whether it is: a recording may still run (LAST-3). */
+  'test.sectionEnding': {
+    en: 'Checking whether the time for this section is over…',
+    hi: 'देखा जा रहा है कि इस भाग का समय पूरा हुआ है या नहीं…',
+    review: 'pending',
+  },
   'test.sectionClosed': {
     en: 'This section is closed. Its answers are saved and can no longer be changed.',
     hi: 'यह भाग बंद हो गया है। इसके उत्तर सहेजे गए हैं और अब बदले नहीं जा सकते।',

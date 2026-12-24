@@ -248,6 +248,8 @@ export function Test({
   const [timeUp, setTimeUp] = useState(false);
   /** Sections this screen treats as closed until the next view arrives (deadline passed, finished, 410). */
   const [closedHere, setClosedHere] = useState<ReadonlySet<string>>(() => new Set());
+  /** The section whose time is over here, while the edge is asked whether it is. */
+  const [askedAbout, setAskedAbout] = useState<string | null>(null);
   const [confirmFinish, setConfirmFinish] = useState(false);
   const clockRef = useRef(clock);
   const saving = useSyncExternalStore(buffers.subscribe, buffers.status, () => null);
@@ -344,10 +346,14 @@ export function Test({
     onReceipt(receipt, unsaved.current);
   };
 
+  /** Before the question goes or is locked. What was kept a moment ago counts when a pause follows a lock. */
+  const keepFocusPlace = () => {
+    focusBack.current = focusPlaceIn(itemRef.current, currentRef.current) ?? focusBack.current;
+  };
   const haltNow = (next: Halt | null) => {
     if (haltRef.current === null && next !== null) {
       void spoken.end('pause'); // M3a A-6: the question goes, and its recording ends with it
-      focusBack.current = focusPlaceIn(itemRef.current, currentRef.current);
+      keepFocusPlace();
     }
     haltRef.current = next;
     setHalt(next);
@@ -741,14 +747,14 @@ export function Test({
       v2 && section?.state === 'open' && section.pasteRule === 'allowed_logged';
   }, [current, v2, section]);
 
-  // The pause takes the question out of the page. Keyboard focus that was in it waits on the question's heading, and goes
-  // back to the same field afterwards, unless the candidate moved it meanwhile.
-  const isHalted = halt !== null;
+  // The pause takes the question out of the page, and the end of a section locks it (LAST-3). Keyboard focus that was in it waits on
+  // the question's heading, and goes back to the same field afterwards, unless the candidate moved it meanwhile.
+  const isAway = halt !== null || askedAbout !== null;
   useEffect(() => {
     const place = focusBack.current;
     if (place === null) return;
     const heading = questionRef.current;
-    if (isHalted) return heading?.focus();
+    if (isAway) return heading?.focus();
     focusBack.current = null;
     const active = document.activeElement;
     if (active !== null && active !== heading && active !== document.body) return;
@@ -758,7 +764,7 @@ export function Test({
     if (field instanceof HTMLTextAreaElement && place.selection !== null) {
       field.setSelectionRange(...place.selection);
     }
-  }, [isHalted]);
+  }, [isAway]);
 
   // SPEC-B-4: "Yes" is gone with the finished section. The focus goes to the question that comes, unless the candidate moved it.
   useEffect(() => {
@@ -787,6 +793,8 @@ export function Test({
       streamRef.current !== stream ||
       outboxRef.current === null ||
       halted();
+    keepFocusPlace();
+    setAskedAbout(sectionId);
     setClosedHere((s) => new Set(s).add(sectionId));
     try {
       await sleep(SECTION_DEADLINE_SLACK_MS);
@@ -802,6 +810,7 @@ export function Test({
       }
     } finally {
       if (endingSection.current === sectionId) endingSection.current = null;
+      setAskedAbout((id) => (id === sectionId ? null : id));
     }
   });
 
@@ -1246,6 +1255,7 @@ export function Test({
         <SectionBar
           ref={barRef}
           section={section}
+          isAsked={section.id === askedAbout}
           of={layout.sections.length}
           canFinish={layout.sections.length > 1 && !locked}
           confirming={confirmFinish}
