@@ -41,6 +41,7 @@ import { STAGE_DB_UNAVAILABLE } from '../queue/stage-db.js';
 import { runMirror } from './handler.js';
 import { runProgress } from './progress.js';
 import { runWithdrawn } from './withdrawn.js';
+import { storedPictures } from './writes.js';
 
 /** Opens one transaction for `stage` as its worker role with trace.job_org_id = orgId, commits if fn resolves. */
 export interface StageDb {
@@ -154,10 +155,14 @@ export const stagesOf = ({ db, evidence, log, ...sides }: MirrorStagesDeps): Sta
   // M3a §3.7: the progress mirror on the mirror's login as trace_worker; it never reads R2 or grades. What follows it runs once
   // the row is committed, also after a no-op: a message that is retried because the hook failed is one.
   progress: async (m) => {
-    await runStage(db, 'progress', m.orgId, (tx) => runProgress(m, { tx, log }));
+    const { afterProgress } = sides;
+    const named = m.photo == null || afterProgress === undefined ? [] : [m.photo.key];
+    const stored = await runStage(db, 'progress', m.orgId, async (tx) => ({
+      outcome: await runProgress(m, { tx, log }),
+      pictures: await storedPictures(tx, m, named),
+    }));
     const { orgId, sessionId, rulesetVersionId } = m;
-    const pictures = m.photo == null ? [] : [m.photo.key];
-    await sides.afterProgress?.({ orgId, sessionId, rulesetVersionId }, { pictures });
+    await afterProgress?.({ orgId, sessionId, rulesetVersionId }, stored);
   },
   // M3b W0-10: on the mirror's login as trace_worker; no result can start from it.
   withdrawn: async (m) => {

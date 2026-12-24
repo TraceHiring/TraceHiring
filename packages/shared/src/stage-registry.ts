@@ -105,6 +105,14 @@ export type SweepSource =
   | { readonly replay: 'mirror'; list(limit: number): Promise<SweepRow[]> }
   | { readonly replay: 'own'; run(limit: number): Promise<void> };
 
+/** What a progress message left behind. */
+export interface StoredProgress {
+  /** `noop`: nothing new. It is also what a message is that comes again because a hook failed, so a hook bears being called twice. */
+  readonly outcome: 'inserted' | 'updated' | 'noop';
+  /** Keys of the pictures the message names and that have a row, from now or before; none for a candidate who withdrew. */
+  readonly pictures: readonly string[];
+}
+
 export interface SideRegistration<M> {
   readonly side: Side;
   /** The strict schema of the side's queue messages. One that does not parse is retried, never acknowledged. */
@@ -119,7 +127,7 @@ export interface SideRegistration<M> {
    * Runs after a progress or suspension message has been stored, which starts no result (I-M3a-4). Only for work on files that are
    * already there: M4 checks the pictures of a suspended session with it (A4-29). Absent: nothing runs, as today.
    */
-  afterProgress?(ids: SessionIds, stored: { readonly pictures: readonly string[] }): Promise<void>;
+  afterProgress?(ids: SessionIds, stored: StoredProgress): Promise<void>;
   handle(message: M): Promise<Handled>;
   /** Joined by the cron: all rows of `mirror` sources in turn, then each `own` source. A side may need both (old and new tests). */
   readonly sweep: readonly SweepSource[];

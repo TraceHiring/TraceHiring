@@ -162,6 +162,10 @@ export const SQL = {
     'select count(*)::int as n from jsonb_to_recordset($3::text::jsonb) as x(session_item_id uuid, sha256 text, ' +
     'bytes int) join public.media_objects as m on m.org_id = $1::uuid and m.session_id = $2::uuid ' +
     'and m.session_item_id = x.session_item_id where m.sha256 <> x.sha256 or m.bytes <> x.bytes',
+  // M4: what a progress message names and is stored, for the check of the pictures (stage-registry.ts StoredProgress).
+  storedPictures:
+    'select r2_key from public.media_objects where org_id = $1::uuid and session_id = $2::uuid ' +
+    'and r2_key in (select jsonb_array_elements_text($3::text::jsonb)) order by r2_key',
   insertDiary:
     'insert into public.diary_entries (org_id, session_id, seq, kind, occurred_at) ' +
     'select $1::uuid, $2::uuid, x.seq, x.kind, x.occurred_at from jsonb_to_recordset($3::text::jsonb) ' +
@@ -655,6 +659,19 @@ export const insertMedia = async (
   photo: { key: string; sha256: string; bytes: number },
 ): Promise<void> => {
   await tx.query(SQL.insertMedia, [orgId, sessionId, photo.key, photo.sha256, photo.bytes]);
+};
+
+/** Those of these keys that have a row; none for a candidate who withdrew: their pictures wait for the deletion only. */
+export const storedPictures = async (
+  tx: SqlTx,
+  { orgId, sessionId, invitationId }: { orgId: string; sessionId: string; invitationId: string },
+  keys: readonly string[],
+): Promise<string[]> => {
+  if (keys.length === 0 || (await withdrawalRequested(tx, orgId, invitationId))) return [];
+  const rows = await tx.query<{ r2_key: string }>(SQL.storedPictures, [
+    ...[orgId, sessionId, JSON.stringify(keys)],
+  ]);
+  return rows.map((r) => r.r2_key);
 };
 
 /**

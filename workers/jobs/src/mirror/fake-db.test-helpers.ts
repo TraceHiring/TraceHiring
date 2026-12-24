@@ -524,6 +524,11 @@ export const mirrorHandlers: Record<string, Handler> = {
     }
     return [];
   },
+  [SQL.storedPictures]: (db, [org, s, keys]) =>
+    visible(db, 'media_objects', org)
+      .filter((r) => r['session_id'] === s)
+      .filter((r) => (JSON.parse(String(keys)) as string[]).includes(String(r['r2_key'])))
+      .map((r) => ({ r2_key: r['r2_key'] })),
   [SQL.insertMedia]: (db, [org, s, key, sha, bytes]) => {
     if (key !== `media/${String(org)}/${String(s)}/start_photo.jpg`) guard('media key');
     if (!/^[0-9a-f]{64}$/.test(String(sha)) || !(Number(bytes) >= 1 && Number(bytes) <= 1_500_000))
