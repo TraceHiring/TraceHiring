@@ -94,6 +94,7 @@ import { ConsentStep } from './steps/ConsentStep';
 import { BlockedStep, ErrorStep, ResolvingStep, UnavailableStep } from './steps/Message';
 import { OtpStep } from './steps/OtpStep';
 import { ExtraTimeStep } from './steps/ExtraTimeStep';
+import { HeldStep } from './steps/HeldStep';
 import { RulesStep } from './steps/RulesStep';
 import { SubmittedStep } from './steps/SubmittedStep';
 import { SuspendedStep } from './steps/SuspendedStep';
@@ -953,7 +954,12 @@ function Flow({
    * candidate takes it back (SR-M-1). The line about it stays: the request may stand at the edge.
    */
   const [holds, setHolds] = useState(false);
-  const goOn = useCallback(() => setHolds(false), []);
+  /** Requests since the last "go on" that nobody has answered, or not clearly: a refusal of another one lifts nothing (SEC-1). */
+  const unclear = useRef<Set<object>>(new Set());
+  const goOn = useCallback(() => {
+    unclear.current = new Set();
+    setHolds(false);
+  }, []);
   const [stepBefore, setStepBefore] = useState(step);
   if (stepBefore !== step) {
     setStepBefore(step);
@@ -962,6 +968,10 @@ function Flow({
       setUnsure({ step, times: 1 });
     }
   }
+  useEffect(() => {
+    // From an earlier page: what became of its request is not known here.
+    if (step.name === 'test' && recordingIsBarred(step.sessionToken)) unclear.current.add(step);
+  }, [step]);
   useEffect(() => {
     if (step.name === 'test') barRecording(step.sessionToken, holds);
   }, [step, holds]);
@@ -974,6 +984,9 @@ function Flow({
   const withdraw = async (send: SendWithdrawal): Promise<WithdrawOutcome> => {
     setWithdrawing(step);
     setHolds(true);
+    const mine = {};
+    const open = unclear.current;
+    open.add(mine);
     const res = await send();
     const outcome: WithdrawOutcome = res.ok ? { kind: 'done' } : withdrawOutcome(res);
     if (!alive.current) {
@@ -985,9 +998,11 @@ function Flow({
     // Nobody hears any other answer when the dialog has gone meanwhile.
     else if (outcome.kind === 'unconfirmed' || !dialogNow.current)
       setUnsure((u) => ({ step, times: (u?.times ?? 0) + 1 }));
-    // Nothing was withdrawn, and the candidate reads it. After an earlier press that nobody confirmed this says nothing about that one.
-    const isRefused = outcome.kind === 'wait' || outcome.kind === 'running';
-    if (isRefused && !holds && dialogNow.current) setHolds(false);
+    // By this one nothing was withdrawn, and the candidate reads it.
+    if ((outcome.kind === 'wait' || outcome.kind === 'running') && dialogNow.current) {
+      open.delete(mine);
+      if (open === unclear.current && open.size === 0) setHolds(false);
+    }
     setWithdrawing(null);
     return outcome;
   };
@@ -1006,9 +1021,14 @@ function Flow({
   };
 
   const saysClosed = step.name === 'test' ? 'inTest' : 'closed';
+  /** Before the test nothing of a step with a camera or a microphone stays while a withdrawal is open (FIX-3, SEC-2, SEC-3). */
+  const isHeld =
+    (withdrawal === 'sending' || withdrawal === 'sent') &&
+    (step.name === 'deviceCheck' || step.name === 'photo');
   const body = (() => {
     if (api === null || buffers === null || voices === null)
       return <UnavailableStep why="config" onStatus={null} />;
+    if (isHeld) return <HeldStep onGoOn={withdrawal === 'sent' ? goOn : null} />;
     switch (step.name) {
       case 'resolving':
         return <ResolvingStep restoring={step.restoring === true} />;

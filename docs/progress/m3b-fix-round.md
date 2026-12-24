@@ -74,3 +74,13 @@ link before a send, and a card below the cutoff, had no case (added); the row of
 | SR-L-2 | The pictures of a question that is no longer on the page were asked for without end, and so were refused ones | Fixed |
 | SR-L-3 to L-5 | Sentences in these notes, the summary and the handoff that said more, or less, than holds | Corrected |
 | SR-L-6 | No browser had run the last commits yet | See the runs of the final commit |
+
+**Security** (fresh Opus reviewer): the app, the edge and the recruiter part on `8ccd2dab`, then the scripts on `9c46d894`: both PASS WITH FINDINGS, no Blocking or High.
+
+| Ref | Finding | Outcome |
+| --- | --- | --- |
+| SEC-1 | **Medium.** A refused second try of the dialog lifted the rule of FIX-3 although the first request was open | Fixed: only when no request is open |
+| SEC-2 | **Medium.** The sound check of the device check did not follow FIX-3, and a camera prompt answered late started it | Fixed: the step goes as a whole; nothing starts behind the dialog |
+| SEC-3, SEC-4 | Low. The start photo did not follow it either; a dead "Try again" at a refused microphone | Fixed |
+| SCR-1 | **Medium.** The staging browser job ran on every manual start from a milestone branch, although its reports are not checked yet (R-41) | An input of its own, off by default |
+| SCR-2 to SCR-6 | Low. Packings the report check did not know, a folder emptied once, shapes the scanner missed, ways around the lock rule, one more guard | With the writer, `m3b/fix-scripts` |

@@ -311,7 +311,7 @@ describe('on the status page itself (RE6-4)', () => {
 
 describe('the focus (RE6-5)', () => {
   it.each(['the button', 'Escape'])(
-    'is on the line’s button again when the dialog it opened is closed (%s)',
+    'is not lost when the dialog that the line’s button opened is closed (%s)',
     async (how) => {
       withdrawals = [away];
       const c = await open('deviceCheck');
@@ -334,7 +334,12 @@ describe('the focus (RE6-5)', () => {
         });
       else await press(dialog(c) as HTMLElement, helpCopy['withdraw.cancel'].en);
       expect(dialog(c)).toBeNull();
-      expect(document.activeElement).toBe(buttonByText(c, CHECK));
+      // "Cancel" takes the withdrawal back (FIX-3): the step itself is there again, and as every new one it begins at its heading.
+      if (how === 'Escape') expect(document.activeElement).toBe(buttonByText(c, CHECK));
+      else {
+        expect(document.activeElement).toBe(c.querySelector('h1'));
+        expect(h1Text(c)).toBe(deviceCheckCopy['device.title'].en);
+      }
     },
   );
 

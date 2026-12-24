@@ -74,7 +74,7 @@ const reopened = async () => {
 
 /** The app at a spoken question whose time to prepare is over; no withdrawal is ever confirmed. */
 const atTheQuestion = async (
-  withdraws: () => Response = () => json(503, { error: 'unavailable' }),
+  withdraws: () => Response | Promise<Response> = () => json(503, { error: 'unavailable' }),
 ) => {
   saveSession({
     ...{ sessionToken: SESSION_TOKEN, streamId: STREAM_ID, view: view() },
@@ -137,6 +137,10 @@ const askAgain = async (c: HTMLElement) => {
   await click(await waitForButton(c, commonCopy['common.unconfirmed.check'].en));
   return waitFor(() => c.querySelector('dialog'), 'the dialog');
 };
+/** Closes the dialog without a word about the withdrawal: only "Cancel" takes one back. */
+const escape = () =>
+  act(async () => void document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+
 const nothingRecords = async (c: HTMLElement) => {
   await waitFor(() => live() === 0, 'the microphone off');
   const calls = mic.getUserMedia.mock.calls.length;
@@ -175,12 +179,20 @@ it('in the test: "Cancel" in the dialog takes an unconfirmed withdrawal back', a
 }, 90_000);
 
 it('in the test: "Close" takes nothing back, nor does a reload', async () => {
-  const { c, dialog } = await atTheQuestion();
+  let answer = 503;
+  const { c, dialog } = await atTheQuestion(() => json(answer, { error: 'unavailable' }));
   await unconfirmed(dialog);
   await nothingRecords(c);
   await app?.unmount();
   const next = await reopened();
   await waitFor(() => next.textContent?.includes(commonCopy['common.unconfirmed'].en), 'the line');
+  await nothingRecords(next);
+  // Nor does a refusal: the request of the page before is still open.
+  answer = 429;
+  const again = await askAgain(next);
+  await pressWithdraw(again);
+  await waitFor(() => again.querySelector('[role="alert"]'), 'the refusal');
+  await escape();
   await nothingRecords(next);
   await click(await waitForButton(next, voiceCopy['voice.prep.goOn'].en));
   await waitForButton(next, voiceCopy['voice.prep.ready'].en);
@@ -188,10 +200,6 @@ it('in the test: "Close" takes nothing back, nor does a reload', async () => {
   const last = await reopened(); // and that is kept too
   await waitForButton(last, voiceCopy['voice.prep.ready'].en);
 }, 90_000);
-
-/** Closes the dialog without a word about the withdrawal: only "Cancel" takes one back. */
-const escape = () =>
-  act(async () => void document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
 
 it('in the test: a withdrawal that was refused holds nothing back, but for one that nobody confirmed before it', async () => {
   let answer = 429;
@@ -208,6 +216,58 @@ it('in the test: a withdrawal that was refused holds nothing back, but for one t
   await pressWithdraw(again);
   await waitFor(() => again.querySelector('[role="alert"]'), 'the second refusal');
   await escape();
+  await nothingRecords(c);
+}, 60_000);
+
+// SEC-1: the refusal of one request says nothing about another one that nobody has answered.
+it('in the test: a refusal of the dialog’s own second try lifts nothing', async () => {
+  let tries = 0;
+  const { c, dialog } = await atTheQuestion(() => {
+    tries += 1;
+    return json(tries === 1 ? 503 : 429, { error: 'unavailable' });
+  });
+  await pressWithdraw(dialog);
+  await waitFor(() => tries === 2, 'the second try', 6_000);
+  await settle(100);
+  await click(await waitForButton(dialog, commonCopy['common.close'].en));
+  await nothingRecords(c);
+}, 60_000);
+
+it('in the test: nor does a late refusal while another press is under way', async () => {
+  const answers: ((res: Response) => void)[] = [];
+  const { c, dialog } = await atTheQuestion(
+    () => new Promise<Response>((resolve) => void answers.push(resolve)),
+  );
+  await pressWithdraw(dialog);
+  await waitFor(() => answers.length === 1, 'the first request');
+  await click(await waitForButton(dialog, commonCopy['common.close'].en));
+  await click(await waitForButton(c, helpCopy['withdraw.open'].en));
+  const again = await waitFor(() => c.querySelector('dialog'), 'the dialog');
+  await pressWithdraw(again);
+  await waitFor(() => answers.length === 2, 'the second request');
+  await act(async () => answers[0]?.(json(429, { error: 'rate_limited' })));
+  await click(await waitForButton(again, commonCopy['common.close'].en));
+  await nothingRecords(c);
+}, 60_000);
+
+it('in the test: nor does the answer to a request that was taken back, while a later one is open', async () => {
+  const answers: ((res: Response) => void)[] = [];
+  const { c, dialog } = await atTheQuestion(
+    () => new Promise<Response>((resolve) => void answers.push(resolve)),
+  );
+  await pressWithdraw(dialog);
+  await waitFor(() => answers.length === 1, 'the first request');
+  await click(await waitForButton(dialog, commonCopy['common.close'].en));
+  const reopen = async () => {
+    await click(await waitForButton(c, helpCopy['withdraw.open'].en));
+    return waitFor(() => c.querySelector('dialog'), 'the dialog');
+  };
+  await click(await waitForButton(await reopen(), helpCopy['withdraw.cancel'].en));
+  const again = await reopen();
+  await pressWithdraw(again);
+  await waitFor(() => answers.length === 2, 'the second request');
+  await act(async () => answers[0]?.(json(429, { error: 'rate_limited' })));
+  await click(await waitForButton(again, commonCopy['common.close'].en));
   await nothingRecords(c);
 }, 60_000);
 

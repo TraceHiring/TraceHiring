@@ -17,6 +17,12 @@ export const voiceCopy = defineCopy({
     hi: 'आपने सहमति वापस लेने का अनुरोध भेजा है, और उसकी पुष्टि अभी नहीं हुई है। अभी कुछ भी रिकॉर्ड नहीं हो रहा है। अगर आप इसके बजाय टेस्ट जारी रखना चाहते हैं, तो “टेस्ट जारी रखें” दबाएँ।',
     review: 'pending',
   },
+  /** The heading of the same words where they stand in place of a step. */
+  'voice.held.title': {
+    en: 'Camera and microphone are off',
+    hi: 'कैमरा और माइक्रोफ़ोन बंद हैं',
+    review: 'pending',
+  },
   'voice.prep.goOn': { en: 'Go on with the test', hi: 'टेस्ट जारी रखें', review: 'pending' },
   'voice.prep.ready': { en: 'I’m ready', hi: 'मैं तैयार हूँ', review: 'pending' },
   'voice.opening': {

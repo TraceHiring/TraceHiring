@@ -241,7 +241,7 @@ export function VoiceItem(props: VoiceItemProps) {
         break;
     }
     if (!fresh) return <Outcome status={status} retake={props.retake ?? null} />;
-    if (phase.kind === 'refused')
+    if (phase.kind === 'refused' && !isWithdrawing)
       return (
         <>
           <Refused why={phase.why} />
@@ -254,7 +254,8 @@ export function VoiceItem(props: VoiceItemProps) {
         </>
       );
     // `ended` with nothing told of it yet: the parent's word follows at once.
-    if (phase.kind !== 'prep') return <p className={ui.text}>{t('voice.saving')}</p>;
+    if (phase.kind !== 'prep' && phase.kind !== 'refused')
+      return <p className={ui.text}>{t('voice.saving')}</p>;
     return (
       <>
         <p className={ui.text} data-testid="voice-clock">
