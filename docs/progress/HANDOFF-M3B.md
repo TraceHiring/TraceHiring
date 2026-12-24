@@ -8,19 +8,22 @@ it handed over to **"Trace supervisor 2: M3b to closed beta"** (session `local_6
 - Milestone **M3b: FIX round**, its last part. **`docs/progress/m3b-fix-round.md` is the main document:** every finding with its state and commit.
 - **The REVIEW chat** (`local_4cf52eb3-1724-42fa-b66c-7c3d83e5230c`) confirmed both High findings and CONF-2 on `f8064e12`; REV-9 is closed. **M4 has started** from `fba3f648` on its own branch.
 - **Both outage gates passed on M3b code** (REV-10): run 51505005136 on `fba3f648`, 20 minutes without a network and 30 without Postgres. Once more on the final commit.
-- Every finding of the review has a fix or a ruling. What the fresh reviews of everything after `d1c848e9` found is in the same document: database and spec PASS WITH FINDINGS.
-- Last database gate on a fresh database: 6,521 rls and 180 catalog assertions; 6,527 expected since `356ddaaa`.
-- Staging runs M3a. Draft pull request TraceHiring/TraceHiring#21 makes CI run on every push of this branch and is never merged. Nobody dispatches a workflow by hand:
-  the supervisor starts the outage run on request.
+- Every finding of the review has a fix or a ruling, and so have those of the three fresh reviews of everything after `d1c848e9` (database, spec, security: each PASS WITH
+  FINDINGS); all of it is in the same document.
+- Linux CI green in all five jobs: `f374852d` (51517915599), `356ddaaa`, `8ccd2dab` (51524317311, with the browser case that reads the tracks after "Withdraw"). `6cedcb03` was
+  running when this was written.
+- Suites on `6cedcb03` here: candidate 2,231; recruiter 1,454 on `8ccd2dab`. Last database gate on a fresh database: 6,521 rls and 180 catalog assertions; **6,527 expected** since `356ddaaa`.
+- Staging runs M3a: last deployed from `main` at `b87dc941`. Draft pull request TraceHiring/TraceHiring#21 makes CI run on every push of this branch and is never merged. Nobody dispatches a
+  workflow by hand: the supervisor starts the outage run on request.
 
 ## Next steps, in this order
-1. **The two writers' branches**, if they are not merged yet: `m3b/fix-scripts` (A-AUD-22 with a tighter allowlist, the check of the browser reports, `lock_timeout`) and
-   `m3b/fix-recruiter` (what REV-24 left).
-2. **A fresh security review** of everything after `d1c848e9`: REV-28 with many candidates who come back together, the check of the reports, the scanner rules, `lock_timeout`, the wrangler patch.
-   Fix what it finds, then a confirming look.
-3. **Full serial `pnpm verify`**, push, and read the Linux CI on exactly that commit, `e2e-local` too.
-4. **Name the commit to the supervisor**, who starts the outage run on it, and then to the REVIEW chat with both runs. The founder allows the merge into `main` and onto staging once all of that is
-   green; **the supervisor merges**. Bring the run numbers in summary sections 3, 4 and 8 up to the final commit.
+1. **`m3b/fix-scripts`**, if it is not merged yet: the scanner's rules, the check of the browser reports, `lock_timeout` in the 14 M3b migrations (approved by the supervisor), an input of its own
+   for the staging browser job. Its security review was PASS WITH FINDINGS on `9c46d894`; the six fixes (SCR-1 to SCR-6) need a short confirming look before the merge.
+2. The confirming look at SEC-1 to SEC-4 (`6cedcb03`), if its result is not in `m3b-fix-round.md` yet.
+3. **`pnpm test:rls` on a fresh database with the races** (five seconds of `lock_timeout` must not break a race that waits on purpose), then the **full serial `pnpm verify`**, push, and read the Linux
+   CI on exactly that commit. The first `e2e-local` run after the merge uploads its reports by the new check: look at its log.
+4. **Name the commit to the supervisor**, who starts the outage run on it (its `e2e-local` has to be green too), and then to the REVIEW chat with both runs. The founder allows the merge into `main`
+   and onto staging once all of that is green; **the supervisor merges**. Bring the run numbers in summary sections 3, 4 and 8 up to the final commit.
 5. **Phone test** by the founder: `docs/progress/m3b-phone-test.md`. Not tried with a phone yet.
 
 **For M4:** say it to the supervisor before a push that changes a migration, `packages/shared`, `session-core.ts` or `session-voice.ts`. M3b's migrations stay within `20261224140000` to `20261224195959`.
