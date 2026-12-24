@@ -127,6 +127,27 @@ export const testCopy = defineCopy({
     hi: 'भाग {n}, कुल {of}: {title}',
     review: 'pending',
   },
+  /** Said aloud only: the time of the whole test has words of its own (M3B-REV-6). */
+  'test.announce.section.tenMinutes': {
+    en: '10 minutes left in this section',
+    hi: 'इस भाग में 10 मिनट बचे हैं',
+    review: 'pending',
+  },
+  'test.announce.section.fiveMinutes': {
+    en: '5 minutes left in this section',
+    hi: 'इस भाग में 5 मिनट बचे हैं',
+    review: 'pending',
+  },
+  'test.announce.section.oneMinute': {
+    en: '1 minute left in this section',
+    hi: 'इस भाग में 1 मिनट बचा है',
+    review: 'pending',
+  },
+  'test.announce.section.thirtySeconds': {
+    en: '30 seconds left in this section',
+    hi: 'इस भाग में 30 सेकंड बचे हैं',
+    review: 'pending',
+  },
   'test.sectionTimeLeft': {
     en: 'Time left in this section',
     hi: 'इस भाग में बचा हुआ समय',

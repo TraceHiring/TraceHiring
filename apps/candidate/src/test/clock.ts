@@ -46,15 +46,18 @@ export const formatRemaining = (ms: number): string => {
 };
 
 export type Announcement = 'tenMinutes' | 'fiveMinutes' | 'oneMinute' | 'thirtySeconds';
+export const ANNOUNCED_AT_MS: Record<Announcement, number> = {
+  tenMinutes: 10 * 60_000,
+  fiveMinutes: 5 * 60_000,
+  oneMinute: 60_000,
+  thirtySeconds: 30_000,
+};
 /**
  * What the polite live region says: it changes only when 10, 5 and 1 minutes and 30 seconds are left, so a screen
  * reader announces exactly those four moments (§4.7). The words are the component's (M3b B-5).
  */
 export const announcementFor = (ms: number): Announcement | null => {
   if (ms <= 0) return null;
-  if (ms <= 30_000) return 'thirtySeconds';
-  if (ms <= 60_000) return 'oneMinute';
-  if (ms <= 5 * 60_000) return 'fiveMinutes';
-  if (ms <= 10 * 60_000) return 'tenMinutes';
-  return null;
+  const due = (at: Announcement) => ms <= ANNOUNCED_AT_MS[at];
+  return (['thirtySeconds', 'oneMinute', 'fiveMinutes', 'tenMinutes'] as const).find(due) ?? null;
 };

@@ -5,39 +5,18 @@
 import type { Ref } from 'react';
 import { useCopy } from '../i18n/language';
 import { ui } from '../ui';
-import { formatRemaining, remainingMs, useNow } from './clock';
 import { testCopy } from './copy';
 import { InPlaceQuestion } from './InPlaceQuestion';
 import type { SectionInfo } from './sections';
+import { SectionTimer } from './SectionTimer';
 import styles from './Test.module.css';
-
-interface SectionTimerProps {
-  deadlineAtMs: number;
-  offsetMs: number;
-  standsAtMs: number | null;
-}
-
-function SectionTimer({ deadlineAtMs, offsetMs, standsAtMs }: SectionTimerProps) {
-  const t = useCopy(testCopy);
-  const now = useNow();
-  const left =
-    standsAtMs === null
-      ? remainingMs(deadlineAtMs, offsetMs, now)
-      : Math.max(0, deadlineAtMs - standsAtMs);
-  return (
-    <div className={styles.timer}>
-      <span className={styles.timerLabel}>{t('test.sectionTimeLeft')}</span>
-      <span role="timer" className={styles.sectionTimerValue} data-testid="section-timer">
-        {formatRemaining(left)}
-      </span>
-    </div>
-  );
-}
 
 interface Props {
   ref: Ref<HTMLDivElement>;
   section: SectionInfo;
   of: number;
+  /** When the whole test ends. */
+  testDeadlineAtMs: number;
   offsetMs: number;
   /** M3a (W2-11): the server time the section's clock stands at while the test is paused. */
   standsAtMs: number | null;
@@ -50,7 +29,7 @@ interface Props {
 }
 
 export function SectionBar(props: Props) {
-  const { ref, section, of, offsetMs, standsAtMs, canFinish, confirming } = props;
+  const { ref, section, of, testDeadlineAtMs, offsetMs, standsAtMs, canFinish, confirming } = props;
   const t = useCopy(testCopy);
   const open = section.state === 'open';
   return (
@@ -61,7 +40,9 @@ export function SectionBar(props: Props) {
         </p>
         {open && section.deadlineAtMs !== undefined ? (
           <SectionTimer
+            key={section.id}
             deadlineAtMs={section.deadlineAtMs}
+            testDeadlineAtMs={testDeadlineAtMs}
             offsetMs={offsetMs}
             standsAtMs={standsAtMs}
           />

@@ -1238,6 +1238,7 @@ export function Test({
           ref={barRef}
           section={section}
           of={layout.sections.length}
+          testDeadlineAtMs={clock.deadlineAtMs}
           offsetMs={clock.offsetMs}
           standsAtMs={halt?.standsAtMs ?? null}
           canFinish={layout.sections.length > 1 && !locked}
