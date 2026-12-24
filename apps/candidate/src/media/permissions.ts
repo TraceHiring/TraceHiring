@@ -23,9 +23,7 @@ export const stopStream = (stream: MediaStream | null): void => {
   for (const track of stream.getTracks()) track.stop();
 };
 
-onConsentDropped(() => {
-  for (const stream of open) stopStream(stream);
-});
+onConsentDropped(() => undefined);
 onCameraSwitchedOff(() => {
   for (const stream of open) if (stream.getVideoTracks().length > 0) stopStream(stream);
 });
