@@ -108,6 +108,29 @@ describe('renderNoticeV2 (B-3, W0-8, AT-M3b-12)', () => {
     }
   });
 
+  // Each signal alone: in a pair (paste and drop share a line) one readable "on" would hide what the other one does.
+  it.each(CAPTURED_SIGNALS_V1)('%s alone: only "enabled: false" says that it is not used', (s) => {
+    const lineOf = (signalSettings: Record<string, unknown>, l: NoticeLanguage) =>
+      renderNoticeV2(input(l, { captured: [s], signalSettings }))
+        .split('\n')
+        .find((x) => x.includes(LINE[s][l]));
+    const enabled = [true, undefined, null, 0, 1, '', 'false', 'off', Number.NaN, [], {}];
+    const unreadable = [
+      ...[undefined, null, false, true, 0, 1, '', 'false', 'off', [], [false], {}],
+      ...[{ Enabled: false }, { enabled_: false }, { value: false }],
+      ...enabled.map((value) => ({ enabled: value })),
+    ];
+    for (const l of LANGUAGES) {
+      expect(lineOf({ [s]: { enabled: false } }, l)).toContain(NOTED[l]);
+      expect(lineOf({}, l)).not.toContain(NOTED[l]);
+      for (const entry of unreadable) {
+        const line = lineOf({ [s]: entry }, l);
+        expect(line, JSON.stringify(entry)).toBeDefined();
+        expect(line, JSON.stringify(entry)).not.toContain(NOTED[l]);
+      }
+    }
+  });
+
   it.each(LANGUAGES)(
     '%s: shows the responsible employer, the contact and Trace as processor',
     (l) => {
