@@ -777,7 +777,7 @@ grant execute on function pg_temp.claims(text, text, jsonb), pg_temp.clraw(text)
   pg_temp.d1inv(text, text), pg_temp.otp(text), pg_temp.csql(text, jsonb), pg_temp.cconsent(text, text, jsonb),
   pg_temp.cage(text, boolean, text), pg_temp.started(text, text, timestamptz), pg_temp.ssql(text, jsonb),
   pg_temp.sorg(text), pg_temp.sins(text, jsonb), pg_temp.supd(text, jsonb) to public;
-select plan(80);
+select plan(84);
 -- Times are exact against now(), which is constant in this transaction. conn-v1 credits at most 1,800 s, so the slack of
 -- a row past its deadline is 1,800 s + 60 s + 900 s settle (M3b L5) + 15 min = 2,760 s; a started invitation without a row adds the version's
 -- total of 1,800 s = 4,560 s. Rows are read by their own ids with a large limit: other rows in the database do not count.
@@ -828,13 +828,28 @@ select is(pg_temp.row_('q1', 1800, jsonb_build_object('state', 'submitted', 'sub
 select is(pg_temp.row_('q2', 1800, jsonb_build_object('state', 'auto_submitted', 'submit_kind', 'deadline', 'submitted_at', pg_temp.at_('q2', 1801))), 'OK 1', 'fixture: q2 auto-submitted');
 select is(pg_temp.row_('q3', 1800, jsonb_build_object('state', 'submitted', 'submit_kind', 'candidate', 'submitted_at', pg_temp.at_('q3', 600))), 'OK 1', 'fixture: q3 submitted ten minutes ago');
 
+-- sweep_pending(n): the three lists taken in turn, as the jobs cron does since the bridge (workers/jobs/src/sweep/pending.ts).
+create function pg_temp.sweep_pending(p_limit int)
+returns table (org_id uuid, session_id uuid, ruleset_version_id uuid, stage text)
+language sql stable security definer set search_path = ''
+as $$
+  select q.org_id, q.session_id, q.ruleset_version_id, q.stage
+  from (
+    select * from private.sweep_pending_mirror(p_limit) with ordinality as a(org_id, session_id, ruleset_version_id, stage, rn)
+    union all select * from private.sweep_pending_scoring(p_limit) with ordinality as b(org_id, session_id, ruleset_version_id, stage, rn)
+    union all select * from private.sweep_pending_integrity(p_limit) with ordinality as c(org_id, session_id, ruleset_version_id, stage, rn)
+  ) as q
+  order by q.rn, q.stage
+  limit greatest(coalesce(p_limit, 0), 0)
+$$;
+grant execute on function pg_temp.sweep_pending(int) to public;
 -- stages(key): what the sweep lists for that session, as trace_worker calls it (the cron is bound to no org).
 create function pg_temp.stages(p_key text) returns text language plpgsql as $f$
 declare v text;
 begin
   perform pg_temp.w('trace_worker', null);
   select coalesce(string_agg(s.stage, ',' order by s.stage), 'none') into v
-  from private.sweep_pending(1000000) as s where s.session_id = pg_temp.id(p_key || '_sid');
+  from pg_temp.sweep_pending(1000000) as s where s.session_id = pg_temp.id(p_key || '_sid');
   perform pg_temp.op();
   return v;
 end
@@ -869,12 +884,16 @@ select is(pg_temp.stages('p1'), 'session_mirror', 'a progress mirror that leaves
 
 -- ===== Shape kept from D1 (rls_d1_sweep pins the ACL, the pinned search_path and the round-robin) =====
 select pg_temp.op();
-select is((select pg_get_function_result(p.oid) from pg_catalog.pg_proc as p where p.oid = 'private.sweep_pending(integer)'::regprocedure), 'TABLE(org_id uuid, session_id uuid, ruleset_version_id uuid, stage text)', 'the result is unchanged (sweep.ts reads it)');
-select is((select count(*)::int from private.sweep_pending(1000000) as s join public.sessions as x on x.id = s.session_id where x.state = 'suspended_awaiting_reschedule'), 0, 'DB-1: no suspended session of any org is listed');
-select is((select count(*)::int from private.sweep_pending(1000000) as s join public.sessions as x on x.id = s.session_id where s.stage <> 'session_mirror' and x.state not in ('submitted', 'auto_submitted')), 0, 'DB-1: only submitted and auto_submitted sessions are listed for quality or integrity');
-select is((select count(*)::int from private.sweep_pending(1000000) as s where s.ruleset_version_id is distinct from (select v.ruleset_version_id from public.invitations as i join public.test_versions as v on v.org_id = i.org_id and v.id = i.test_version_id where i.session_id = s.session_id and i.org_id = s.org_id)), 0, 'every row carries its own version''s ruleset');
+select is((select pg_get_function_result(p.oid) from pg_catalog.pg_proc as p where p.oid = 'private.sweep_pending_mirror(integer)'::regprocedure), 'TABLE(org_id uuid, session_id uuid, ruleset_version_id uuid, stage text)', 'the result is unchanged (sweep.ts reads it)');
+select is((select pg_get_function_result(p.oid) from pg_catalog.pg_proc as p where p.oid = 'private.sweep_pending_scoring(integer)'::regprocedure), 'TABLE(org_id uuid, session_id uuid, ruleset_version_id uuid, stage text)', 'the result is unchanged (sweep.ts reads it)');
+select is((select pg_get_function_result(p.oid) from pg_catalog.pg_proc as p where p.oid = 'private.sweep_pending_integrity(integer)'::regprocedure), 'TABLE(org_id uuid, session_id uuid, ruleset_version_id uuid, stage text)', 'the result is unchanged (sweep.ts reads it)');
+select is((select count(*)::int from pg_temp.sweep_pending(1000000) as s join public.sessions as x on x.id = s.session_id where x.state = 'suspended_awaiting_reschedule'), 0, 'DB-1: no suspended session of any org is listed');
+select is((select count(*)::int from pg_temp.sweep_pending(1000000) as s join public.sessions as x on x.id = s.session_id where s.stage <> 'session_mirror' and x.state not in ('submitted', 'auto_submitted')), 0, 'DB-1: only submitted and auto_submitted sessions are listed for quality or integrity');
+select is((select count(*)::int from pg_temp.sweep_pending(1000000) as s where s.ruleset_version_id is distinct from (select v.ruleset_version_id from public.invitations as i join public.test_versions as v on v.org_id = i.org_id and v.id = i.test_version_id where i.session_id = s.session_id and i.org_id = s.org_id)), 0, 'every row carries its own version''s ruleset');
 select is((select count(*)::int from pg_catalog.pg_index as x where x.indrelid = 'public.sessions'::regclass and pg_get_indexdef(x.indexrelid) ~ '\(server_deadline_at\) WHERE \(state = ''in_progress''::text\)$'), 1, 'DB-14: the partial index on the deadline of in_progress rows');
-select is((select count(*)::int from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_candidate', 'trace_quality_worker', 'trace_integrity_worker', 'trace_messaging_worker']) as r where has_function_privilege(r, 'private.sweep_pending(integer)', 'EXECUTE')), 0, 'DB2-5: the recreated function is callable by trace_worker only');
+select is((select count(*)::int from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_candidate', 'trace_quality_worker', 'trace_integrity_worker', 'trace_messaging_worker']) as r where has_function_privilege(r, 'private.sweep_pending_mirror(integer)', 'EXECUTE')), 0, 'DB2-5: the recreated function is callable by trace_worker only: sweep_pending_mirror');
+select is((select count(*)::int from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_candidate', 'trace_worker', 'trace_integrity_worker', 'trace_messaging_worker']) as r where has_function_privilege(r, 'private.sweep_pending_scoring(integer)', 'EXECUTE')), 0, 'DB2-5: the recreated function is callable by trace_quality_worker only: sweep_pending_scoring');
+select is((select count(*)::int from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_candidate', 'trace_worker', 'trace_quality_worker', 'trace_messaging_worker']) as r where has_function_privilege(r, 'private.sweep_pending_integrity(integer)', 'EXECUTE')), 0, 'DB2-5: the recreated function is callable by trace_integrity_worker only: sweep_pending_integrity');
 
 -- ===== Sweep memory (W1-14): private.sweep_marks, written by private.sweep_mark only =====
 -- A listed row that was replayed, or that has nothing to replay, is left out for 3 hours, so a stuck row neither costs a
@@ -905,9 +924,9 @@ select is((select coalesce(string_agg(distinct coalesce(r.rolname, 'PUBLIC'), ',
 select is((select string_agg(a.attname, ',' order by x.ord) from pg_catalog.pg_index as i cross join lateral unnest(i.indkey::int2[]) with ordinality as x(attnum, ord) join pg_catalog.pg_attribute as a on a.attrelid = i.indrelid and a.attnum = x.attnum where i.indrelid = 'private.sweep_marks'::regclass and i.indisprimary), 'org_id,session_id,stage', 'W1-14: one mark per org, session and stage');
 select is((select c.confrelid::regclass::text || ':' || c.confdeltype::text from pg_catalog.pg_constraint as c where c.conrelid = 'private.sweep_marks'::regclass and c.contype = 'f'), 'invitations:c', 'W1-14: a mark belongs to an invitation and never blocks its deletion');
 select is((select p.prosecdef::text || '/' || p.provolatile::text || '/' || array_to_string(p.proconfig, ',') from pg_catalog.pg_proc as p where p.oid = 'private.sweep_mark(jsonb)'::regprocedure), 'true/v/search_path=""', 'W1-14: sweep_mark is a DEFINER with an empty search path');
-select is((select coalesce(string_agg(r, ',' order by r), 'none') from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_candidate', 'trace_candidate_gateway', 'trace_worker', 'trace_quality_worker', 'trace_integrity_worker', 'trace_authoring_worker', 'trace_admin_worker', 'trace_messaging_worker']) as r where has_function_privilege(r, 'private.sweep_mark(jsonb)', 'EXECUTE')), 'trace_worker', 'W1-14: only trace_worker may call sweep_mark');
+select is((select coalesce(string_agg(r, ',' order by r), 'none') from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_candidate', 'trace_candidate_gateway', 'trace_worker', 'trace_quality_worker', 'trace_integrity_worker', 'trace_authoring_worker', 'trace_admin_worker', 'trace_messaging_worker']) as r where has_function_privilege(r, 'private.sweep_mark(jsonb)', 'EXECUTE')), 'trace_integrity_worker,trace_quality_worker,trace_worker', 'W1-14, M4 B-6: trace_worker and the two scoring roles may call sweep_mark');
 select is((select p.prosrc ~ '(^|[^a-z_])(quality|integrity)[.][a-z_]' from pg_catalog.pg_proc as p where p.oid = 'private.sweep_mark(jsonb)'::regprocedure), false, 'W1-14, rule 1: its body names neither quality.* nor integrity.*');
-select is((select string_agg(r || ':' || left(pg_temp.mark(r, 'A', 'n1', 'session_mirror'), 23), ',') from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_candidate', 'trace_quality_worker', 'trace_integrity_worker', 'trace_authoring_worker', 'trace_admin_worker', 'trace_messaging_worker']) as r where pg_temp.mark(r, 'A', 'n1', 'session_mirror') !~ '^42501 permission denied'), null, 'W1-14: every other role is refused when it calls sweep_mark');
+select is((select string_agg(r || ':' || left(pg_temp.mark(r, 'A', 'n1', 'session_mirror'), 23), ',') from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_candidate', 'trace_authoring_worker', 'trace_admin_worker', 'trace_messaging_worker']) as r where pg_temp.mark(r, 'A', 'n1', 'session_mirror') !~ '^42501 permission denied'), null, 'W1-14: every other role is refused when it calls sweep_mark');
 select pg_temp.w('trace_worker', pg_temp.id('A'));
 select matches(pg_temp.try('select 1 from private.sweep_marks'), '^42501 permission denied', 'W1-14: trace_worker cannot read the table itself');
 select matches(pg_temp.try(format('insert into private.sweep_marks (org_id, session_id, stage) values (%L, %L, %L)', pg_temp.id('A'), pg_temp.id('n1_sid'), 'session_mirror')), '^42501 permission denied', 'W1-14: nor insert');
@@ -955,13 +974,13 @@ select matches(pg_temp.try($$select private.sweep_mark((select jsonb_agg('{}'::j
 select pg_temp.op();
 
 -- A stuck row frees its slot: the no-fresh-mark test sits inside each branch, before the round-robin and the limit.
-create table pg_temp.first_ as select * from private.sweep_pending(1);
+create table pg_temp.first_ as select * from pg_temp.sweep_pending(1);
 grant select on pg_temp.first_ to trace_worker;
 select is((select count(*)::int from pg_temp.first_), 1, 'setup: the sweep of one slot lists a row');
 select pg_temp.w('trace_worker', null);
 select is(private.sweep_mark((select jsonb_agg(jsonb_build_object('org_id', f.org_id, 'session_id', f.session_id, 'stage', f.stage)) from pg_temp.first_ as f)), 1, 'setup: which is marked');
 select pg_temp.op();
-select is((select count(*)::int || '/' || count(*) filter (where (s.session_id, s.stage) in (select f.session_id, f.stage from pg_temp.first_ as f)) from private.sweep_pending(1) as s), '1/0', 'W1-14: the one slot goes to the next row, not to the marked one');
+select is((select count(*)::int || '/' || count(*) filter (where (s.session_id, s.stage) in (select f.session_id, f.stage from pg_temp.first_ as f)) from pg_temp.sweep_pending(1) as s), '1/0', 'W1-14: the one slot goes to the next row, not to the marked one');
 
 -- Lock order (database review M-1): every new mark takes a KEY SHARE lock on its invitation (the foreign key), and the
 -- drive functions that lock many invitations do so in id order (invitations_follow_end, drives_cancel_messages). Marks are

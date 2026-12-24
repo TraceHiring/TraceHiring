@@ -1282,10 +1282,25 @@ begin
 end
 $f$;
 select is((select string_agg(distinct pg_temp.wup(w, s, k), ' ; ') from (values ('trace_worker', 'stage = ''lobby''', 'o1'), ('trace_worker', 'stage = ''in_test''', 'o1'), ('trace_worker', 'status = ''done''', 'o1'), ('trace_worker', 'requested_at = now()', 'o1'), ('trace_worker', 'stage = ''after_end''', 'o4'), ('trace_worker', 'stage = ''after_end''', 'o3'), ('trace_worker', 'stage = ''lobby''', 'o3'), ('trace_worker', 'stage = ''in_test''', 'o4'), ('trace_worker', 'session_id = null', 'o1'), ('op', 'stage = ''after_end''', 'o4'), ('trace_api', 'stage = ''after_end''', 'o4'), ('trace_candidate', 'stage = ''after_end''', 'o4')) as x(w, s, k)), '42501 TRACE_GUARD: a withdrawal is recorded once and kept', 'DB-2: no other change of a request, for any role, with grants and policies out of the way');
+-- sweep_pending(n): the three lists taken in turn, as the jobs cron does since the bridge (workers/jobs/src/sweep/pending.ts).
+create function pg_temp.sweep_pending(p_limit int)
+returns table (org_id uuid, session_id uuid, ruleset_version_id uuid, stage text)
+language sql stable security definer set search_path = ''
+as $$
+  select q.org_id, q.session_id, q.ruleset_version_id, q.stage
+  from (
+    select * from private.sweep_pending_mirror(p_limit) with ordinality as a(org_id, session_id, ruleset_version_id, stage, rn)
+    union all select * from private.sweep_pending_scoring(p_limit) with ordinality as b(org_id, session_id, ruleset_version_id, stage, rn)
+    union all select * from private.sweep_pending_integrity(p_limit) with ordinality as c(org_id, session_id, ruleset_version_id, stage, rn)
+  ) as q
+  order by q.rn, q.stage
+  limit greatest(coalesce(p_limit, 0), 0)
+$$;
+grant execute on function pg_temp.sweep_pending(int) to public;
 create temp table oswept (sid uuid, stage text);
 grant insert on oswept to public;
 select pg_temp.w('trace_worker', pg_temp.id('A'));
-insert into oswept select session_id, stage from private.sweep_pending(500);
+insert into oswept select session_id, stage from pg_temp.sweep_pending(500);
 select pg_temp.op();
 select is((select count(*)::int from oswept where sid in (pg_temp.id('o1_sid'), pg_temp.id('o2_sid'), pg_temp.id('o3_sid'), pg_temp.id('l3_sid'), pg_temp.id('x2_sid'), pg_temp.id('y1_sid'), pg_temp.id('y2_sid'))), 0, 'I-M3b-1: and such a session is not scored, banded or replayed');
 
@@ -1306,7 +1321,7 @@ select pg_temp.op();
 create temp table swept (sid uuid, stage text);
 grant insert on swept to public;
 select pg_temp.w('trace_worker', pg_temp.id('A'));
-insert into swept select session_id, stage from private.sweep_pending(500);
+insert into swept select session_id, stage from pg_temp.sweep_pending(500);
 select pg_temp.op();
 select is((select string_agg(stage, ' ' order by stage) from swept where sid = pg_temp.id('z1')) || '|' || (select count(*) from swept where stage <> 'session_mirror' and sid in (select session_id from public.withdrawal_requests)), 'integrity_band quality_score|0', 'I-M3b-1, DB-6: the sweep starts scoring and the band for a submitted session, and neither after a withdrawal');
 select is((select count(*)::int from swept as w join public.invitations as i on i.session_id = w.sid where i.status = 'withdrawn'), 0, 'DB-6: and replays no withdrawn invitation');

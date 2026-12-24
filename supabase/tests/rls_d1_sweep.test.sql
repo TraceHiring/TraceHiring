@@ -133,7 +133,7 @@ end
 $f$;
 grant execute on function pg_temp.try(text) to public;
 grant usage on schema extensions to authenticated, anon, service_role;
-select plan(37);
+select plan(63);
 grant trace_worker to postgres with inherit false, set true;
 grant usage on schema extensions to trace_worker;
 grant trace_quality_worker to postgres with inherit false, set true;
@@ -344,13 +344,42 @@ reset trace.job_org_id;
 reset trace.api_org_id;
 create temp table sweep_snap as select (select count(*) from public.idempotency_keys)::text || '/' || (select count(*) from public.sessions) || '/' || (select count(*) from public.quality_cards) || '/' || (select count(*) from public.integrity_cards) || '/' || (select count(*) from public.invitations) as v;
 -- ===== private.sweep_pending: STABLE DEFINER, search_path = '', EXECUTE to trace_worker only (L-18, MT-7) =====
-select ok((select to_regprocedure('private.sweep_pending(integer)') is not null), 'sweep_pending: private.sweep_pending(integer) exists');
-select is((select prosecdef from pg_proc where oid = 'private.sweep_pending(integer)'::regprocedure), true, 'sweep_pending: SECURITY DEFINER');
-select is((select provolatile::text from pg_proc where oid = 'private.sweep_pending(integer)'::regprocedure), 's', 'sweep_pending: STABLE');
-select is((select proconfig @> array['search_path=""'] from pg_proc where oid = 'private.sweep_pending(integer)'::regprocedure), true, 'sweep_pending: search_path is pinned to the empty path (MT-7)');
-select is((select string_agg(g, ',' order by g) from (select distinct coalesce(r.rolname, 'PUBLIC') as g from pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a left join pg_roles r on r.oid = a.grantee where p.oid = 'private.sweep_pending(integer)'::regprocedure and a.privilege_type = 'EXECUTE') s), 'postgres,trace_worker', 'sweep_pending: EXECUTE is held by the owner and trace_worker only (not PUBLIC)');
-select is((select coalesce(string_agg(r, ',' order by r), '') from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_quality_worker', 'trace_integrity_worker', 'trace_candidate', 'trace_candidate_gateway']) r where has_function_privilege(r, 'private.sweep_pending(integer)', 'execute')), '', 'sweep_pending: no other role may execute it');
-select is((select prosrc ~ '(^|[^a-z_])(quality|integrity)[.][a-z_]' from pg_proc where oid = 'private.sweep_pending(integer)'::regprocedure), false, 'sweep_pending: the body names neither quality.* nor integrity.* (reads public tables only, MT-5)');
+-- sweep_pending(n): the three lists taken in turn, as the jobs cron does since the bridge (workers/jobs/src/sweep/pending.ts).
+create function pg_temp.sweep_pending(p_limit int)
+returns table (org_id uuid, session_id uuid, ruleset_version_id uuid, stage text)
+language sql stable security definer set search_path = ''
+as $$
+  select q.org_id, q.session_id, q.ruleset_version_id, q.stage
+  from (
+    select * from private.sweep_pending_mirror(p_limit) with ordinality as a(org_id, session_id, ruleset_version_id, stage, rn)
+    union all select * from private.sweep_pending_scoring(p_limit) with ordinality as b(org_id, session_id, ruleset_version_id, stage, rn)
+    union all select * from private.sweep_pending_integrity(p_limit) with ordinality as c(org_id, session_id, ruleset_version_id, stage, rn)
+  ) as q
+  order by q.rn, q.stage
+  limit greatest(coalesce(p_limit, 0), 0)
+$$;
+grant execute on function pg_temp.sweep_pending(int) to public;
+select ok((select to_regprocedure('private.sweep_pending_mirror(integer)') is not null), 'sweep_pending_mirror: private.sweep_pending_mirror(integer) exists');
+select ok((select to_regprocedure('private.sweep_pending_scoring(integer)') is not null), 'sweep_pending_scoring: private.sweep_pending_scoring(integer) exists');
+select ok((select to_regprocedure('private.sweep_pending_integrity(integer)') is not null), 'sweep_pending_integrity: private.sweep_pending_integrity(integer) exists');
+select is((select prosecdef from pg_proc where oid = 'private.sweep_pending_mirror(integer)'::regprocedure), true, 'sweep_pending_mirror: SECURITY DEFINER');
+select is((select prosecdef from pg_proc where oid = 'private.sweep_pending_scoring(integer)'::regprocedure), true, 'sweep_pending_scoring: SECURITY DEFINER');
+select is((select prosecdef from pg_proc where oid = 'private.sweep_pending_integrity(integer)'::regprocedure), true, 'sweep_pending_integrity: SECURITY DEFINER');
+select is((select provolatile::text from pg_proc where oid = 'private.sweep_pending_mirror(integer)'::regprocedure), 's', 'sweep_pending_mirror: STABLE');
+select is((select provolatile::text from pg_proc where oid = 'private.sweep_pending_scoring(integer)'::regprocedure), 's', 'sweep_pending_scoring: STABLE');
+select is((select provolatile::text from pg_proc where oid = 'private.sweep_pending_integrity(integer)'::regprocedure), 's', 'sweep_pending_integrity: STABLE');
+select is((select proconfig @> array['search_path=""'] from pg_proc where oid = 'private.sweep_pending_mirror(integer)'::regprocedure), true, 'sweep_pending_mirror: search_path is pinned to the empty path (MT-7)');
+select is((select proconfig @> array['search_path=""'] from pg_proc where oid = 'private.sweep_pending_scoring(integer)'::regprocedure), true, 'sweep_pending_scoring: search_path is pinned to the empty path (MT-7)');
+select is((select proconfig @> array['search_path=""'] from pg_proc where oid = 'private.sweep_pending_integrity(integer)'::regprocedure), true, 'sweep_pending_integrity: search_path is pinned to the empty path (MT-7)');
+select is((select string_agg(g, ',' order by g) from (select distinct coalesce(r.rolname, 'PUBLIC') as g from pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a left join pg_roles r on r.oid = a.grantee where p.oid = 'private.sweep_pending_mirror(integer)'::regprocedure and a.privilege_type = 'EXECUTE') s), 'postgres,trace_worker', 'sweep_pending_mirror: EXECUTE is held by the owner and trace_worker only (not PUBLIC)');
+select is((select string_agg(g, ',' order by g) from (select distinct coalesce(r.rolname, 'PUBLIC') as g from pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a left join pg_roles r on r.oid = a.grantee where p.oid = 'private.sweep_pending_scoring(integer)'::regprocedure and a.privilege_type = 'EXECUTE') s), 'postgres,trace_quality_worker', 'sweep_pending_scoring: EXECUTE is held by the owner and trace_quality_worker only (not PUBLIC)');
+select is((select string_agg(g, ',' order by g) from (select distinct coalesce(r.rolname, 'PUBLIC') as g from pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a left join pg_roles r on r.oid = a.grantee where p.oid = 'private.sweep_pending_integrity(integer)'::regprocedure and a.privilege_type = 'EXECUTE') s), 'postgres,trace_integrity_worker', 'sweep_pending_integrity: EXECUTE is held by the owner and trace_integrity_worker only (not PUBLIC)');
+select is((select coalesce(string_agg(r, ',' order by r), '') from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_quality_worker', 'trace_integrity_worker', 'trace_candidate', 'trace_candidate_gateway']) r where has_function_privilege(r, 'private.sweep_pending_mirror(integer)', 'execute')), '', 'sweep_pending_mirror: no other role may execute it');
+select is((select coalesce(string_agg(r, ',' order by r), '') from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_worker', 'trace_integrity_worker', 'trace_candidate', 'trace_candidate_gateway']) r where has_function_privilege(r, 'private.sweep_pending_scoring(integer)', 'execute')), '', 'sweep_pending_scoring: no other role may execute it');
+select is((select coalesce(string_agg(r, ',' order by r), '') from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_worker', 'trace_quality_worker', 'trace_candidate', 'trace_candidate_gateway']) r where has_function_privilege(r, 'private.sweep_pending_integrity(integer)', 'execute')), '', 'sweep_pending_integrity: no other role may execute it');
+select is((select prosrc ~ '(^|[^a-z_])(quality|integrity)[.][a-z_]' from pg_proc where oid = 'private.sweep_pending_mirror(integer)'::regprocedure), false, 'sweep_pending_mirror: the body names neither quality.* nor integrity.* (reads public tables only, MT-5)');
+select is((select prosrc ~ '(^|[^a-z_])(quality|integrity)[.][a-z_]' from pg_proc where oid = 'private.sweep_pending_scoring(integer)'::regprocedure), false, 'sweep_pending_scoring: the body names neither quality.* nor integrity.* (reads public tables only, MT-5)');
+select is((select prosrc ~ '(^|[^a-z_])(quality|integrity)[.][a-z_]' from pg_proc where oid = 'private.sweep_pending_integrity(integer)'::regprocedure), false, 'sweep_pending_integrity: the body names neither quality.* nor integrity.* (reads public tables only, MT-5)');
 select is((select has_schema_privilege('trace_worker', 'private', 'USAGE')), true, 'sweep_pending: trace_worker can reach the private schema');
 -- ===== EXECUTE denied to every other role =====
 reset role;
@@ -358,64 +387,76 @@ reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
 set local role authenticated;
-select matches(pg_temp.try($$select * from private.sweep_pending(5)$$), '^42501 permission denied', 'sweep_pending: authenticated cannot call it');
+select matches(pg_temp.try($$select * from private.sweep_pending_mirror(5)$$), '^42501 permission denied', 'sweep_pending_mirror: authenticated cannot call it');
+select matches(pg_temp.try($$select * from private.sweep_pending_scoring(5)$$), '^42501 permission denied', 'sweep_pending_scoring: authenticated cannot call it');
+select matches(pg_temp.try($$select * from private.sweep_pending_integrity(5)$$), '^42501 permission denied', 'sweep_pending_integrity: authenticated cannot call it');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
 set local role anon;
-select matches(pg_temp.try($$select * from private.sweep_pending(5)$$), '^42501 permission denied', 'sweep_pending: anon cannot call it');
+select matches(pg_temp.try($$select * from private.sweep_pending_mirror(5)$$), '^42501 permission denied', 'sweep_pending_mirror: anon cannot call it');
+select matches(pg_temp.try($$select * from private.sweep_pending_scoring(5)$$), '^42501 permission denied', 'sweep_pending_scoring: anon cannot call it');
+select matches(pg_temp.try($$select * from private.sweep_pending_integrity(5)$$), '^42501 permission denied', 'sweep_pending_integrity: anon cannot call it');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
 set local role service_role;
-select matches(pg_temp.try($$select * from private.sweep_pending(5)$$), '^42501 permission denied', 'sweep_pending: service_role cannot call it');
+select matches(pg_temp.try($$select * from private.sweep_pending_mirror(5)$$), '^42501 permission denied', 'sweep_pending_mirror: service_role cannot call it');
+select matches(pg_temp.try($$select * from private.sweep_pending_scoring(5)$$), '^42501 permission denied', 'sweep_pending_scoring: service_role cannot call it');
+select matches(pg_temp.try($$select * from private.sweep_pending_integrity(5)$$), '^42501 permission denied', 'sweep_pending_integrity: service_role cannot call it');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
 set local role trace_api;
-select matches(pg_temp.try($$select * from private.sweep_pending(5)$$), '^42501 permission denied', 'sweep_pending: trace_api cannot call it');
+select matches(pg_temp.try($$select * from private.sweep_pending_mirror(5)$$), '^42501 permission denied', 'sweep_pending_mirror: trace_api cannot call it');
+select matches(pg_temp.try($$select * from private.sweep_pending_scoring(5)$$), '^42501 permission denied', 'sweep_pending_scoring: trace_api cannot call it');
+select matches(pg_temp.try($$select * from private.sweep_pending_integrity(5)$$), '^42501 permission denied', 'sweep_pending_integrity: trace_api cannot call it');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
 set local role trace_quality_worker;
-select matches(pg_temp.try($$select * from private.sweep_pending(5)$$), '^42501 permission denied', 'sweep_pending: trace_quality_worker cannot call it');
+select matches(pg_temp.try($$select * from private.sweep_pending_mirror(5)$$), '^42501 permission denied', 'sweep_pending_mirror: trace_quality_worker cannot call it');
+select matches(pg_temp.try($$select * from private.sweep_pending_integrity(5)$$), '^42501 permission denied', 'sweep_pending_integrity: trace_quality_worker cannot call it');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
 set local role trace_integrity_worker;
-select matches(pg_temp.try($$select * from private.sweep_pending(5)$$), '^42501 permission denied', 'sweep_pending: trace_integrity_worker cannot call it');
+select matches(pg_temp.try($$select * from private.sweep_pending_mirror(5)$$), '^42501 permission denied', 'sweep_pending_mirror: trace_integrity_worker cannot call it');
+select matches(pg_temp.try($$select * from private.sweep_pending_scoring(5)$$), '^42501 permission denied', 'sweep_pending_scoring: trace_integrity_worker cannot call it');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
 set local role trace_candidate;
-select matches(pg_temp.try($$select * from private.sweep_pending(5)$$), '^42501 permission denied', 'sweep_pending: trace_candidate cannot call it');
+select matches(pg_temp.try($$select * from private.sweep_pending_mirror(5)$$), '^42501 permission denied', 'sweep_pending_mirror: trace_candidate cannot call it');
+select matches(pg_temp.try($$select * from private.sweep_pending_scoring(5)$$), '^42501 permission denied', 'sweep_pending_scoring: trace_candidate cannot call it');
+select matches(pg_temp.try($$select * from private.sweep_pending_integrity(5)$$), '^42501 permission denied', 'sweep_pending_integrity: trace_candidate cannot call it');
 -- ===== behaviour: three stages for crafted states, nothing for complete sessions =====
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
 set local role trace_worker;
-select matches(pg_temp.try($$select org_id, session_id, ruleset_version_id, stage from private.sweep_pending(1) limit 0$$), '^OK 0$', 'sweep_pending: returns (org_id, session_id, ruleset_version_id, stage)');
-select is((select string_agg(stage || ':' || org_id || ':' || session_id, ',' order by (stage || ':' || org_id || ':' || session_id) collate "C") from private.sweep_pending(1000) where session_id not in ('a4000000-0000-4000-8000-000000000001', 'a4000000-0000-4000-8000-000000000040')), 'integrity_band:a1000000-0000-4000-8000-000000000001:a4000000-0000-4000-8000-000000000002,integrity_band:a1000000-0000-4000-8000-000000000001:a4000000-0000-4000-8000-000000000005,quality_score:a1000000-0000-4000-8000-000000000001:a4000000-0000-4000-8000-000000000004,session_mirror:a1000000-0000-4000-8000-000000000001:a4000000-0000-4000-8000-000000000011,session_mirror:a1000000-0000-4000-8000-000000000003:a4000000-0000-4000-8000-000000000013', 'sweep_pending: exactly the crafted stalled stages (Sb and SE integrity_band, SD quality_score, X1 and X3 session_mirror), cross-org rows carry their own org_id');
-select is((select count(*)::int from private.sweep_pending(1000) where stage = 'session_mirror'), 2, 'sweep_pending: session_mirror lists only the started invitations without a sessions row whose deadline is long past (X1, X3)');
-select is((select count(*)::int from private.sweep_pending(1000) where session_id = 'a4000000-0000-4000-8000-000000000012'), 0, 'sweep_pending: a freshly started invitation (deadline not yet past) is not listed');
-select is((select count(*)::int from private.sweep_pending(1000) where stage = 'quality_score' and session_id = 'a4000000-0000-4000-8000-000000000001' and org_id = 'a1000000-0000-4000-8000-000000000001'), 1, 'sweep_pending: a session with no cards at all is listed for quality_score');
-select is((select count(*)::int from private.sweep_pending(1000) where stage = 'quality_score' and session_id = 'a4000000-0000-4000-8000-000000000040' and org_id = 'a1000000-0000-4000-8000-000000000003'), 1, 'sweep_pending: an org B session with no cards is listed for quality_score under org B');
-select is((select count(*)::int from private.sweep_pending(1000) where session_id in ('a4000000-0000-4000-8000-000000000003', 'a4000000-0000-4000-8000-000000000006')), 0, 'sweep_pending: complete sessions (reviewed card, and below-cutoff card) produce no row');
-select is((select count(*)::int from private.sweep_pending(1000) where session_id = 'a4000000-0000-4000-8000-000000000005' and stage <> 'integrity_band'), 0, 'sweep_pending: an awaiting_quality card whose quality card now exists is an integrity_band row only');
-select is((select count(*)::int from private.sweep_pending(1000) where session_id = 'a4000000-0000-4000-8000-000000000004' and stage <> 'quality_score'), 0, 'sweep_pending: an awaiting_quality card with no quality card yet waits for quality_score only');
-select is((select count(*)::int from private.sweep_pending(1000) where ruleset_version_id is distinct from (case org_id when 'a1000000-0000-4000-8000-000000000001' then pg_temp.rs('f1000000-0000-4000-8000-000000000001') else pg_temp.rs('f1000000-0000-4000-8000-00000000000b') end)), 0, 'sweep_pending: every row carries the ruleset version pinned by its test version');
+select matches(pg_temp.try($$select org_id, session_id, ruleset_version_id, stage from pg_temp.sweep_pending(1) limit 0$$), '^OK 0$', 'sweep_pending: returns (org_id, session_id, ruleset_version_id, stage)');
+select is((select string_agg(stage || ':' || org_id || ':' || session_id, ',' order by (stage || ':' || org_id || ':' || session_id) collate "C") from pg_temp.sweep_pending(1000) where session_id not in ('a4000000-0000-4000-8000-000000000001', 'a4000000-0000-4000-8000-000000000040')), 'integrity_band:a1000000-0000-4000-8000-000000000001:a4000000-0000-4000-8000-000000000002,integrity_band:a1000000-0000-4000-8000-000000000001:a4000000-0000-4000-8000-000000000005,quality_score:a1000000-0000-4000-8000-000000000001:a4000000-0000-4000-8000-000000000004,session_mirror:a1000000-0000-4000-8000-000000000001:a4000000-0000-4000-8000-000000000011,session_mirror:a1000000-0000-4000-8000-000000000003:a4000000-0000-4000-8000-000000000013', 'sweep_pending: exactly the crafted stalled stages (Sb and SE integrity_band, SD quality_score, X1 and X3 session_mirror), cross-org rows carry their own org_id');
+select is((select count(*)::int from pg_temp.sweep_pending(1000) where stage = 'session_mirror'), 2, 'sweep_pending: session_mirror lists only the started invitations without a sessions row whose deadline is long past (X1, X3)');
+select is((select count(*)::int from pg_temp.sweep_pending(1000) where session_id = 'a4000000-0000-4000-8000-000000000012'), 0, 'sweep_pending: a freshly started invitation (deadline not yet past) is not listed');
+select is((select count(*)::int from pg_temp.sweep_pending(1000) where stage = 'quality_score' and session_id = 'a4000000-0000-4000-8000-000000000001' and org_id = 'a1000000-0000-4000-8000-000000000001'), 1, 'sweep_pending: a session with no cards at all is listed for quality_score');
+select is((select count(*)::int from pg_temp.sweep_pending(1000) where stage = 'quality_score' and session_id = 'a4000000-0000-4000-8000-000000000040' and org_id = 'a1000000-0000-4000-8000-000000000003'), 1, 'sweep_pending: an org B session with no cards is listed for quality_score under org B');
+select is((select count(*)::int from pg_temp.sweep_pending(1000) where session_id in ('a4000000-0000-4000-8000-000000000003', 'a4000000-0000-4000-8000-000000000006')), 0, 'sweep_pending: complete sessions (reviewed card, and below-cutoff card) produce no row');
+select is((select count(*)::int from pg_temp.sweep_pending(1000) where session_id = 'a4000000-0000-4000-8000-000000000005' and stage <> 'integrity_band'), 0, 'sweep_pending: an awaiting_quality card whose quality card now exists is an integrity_band row only');
+select is((select count(*)::int from pg_temp.sweep_pending(1000) where session_id = 'a4000000-0000-4000-8000-000000000004' and stage <> 'quality_score'), 0, 'sweep_pending: an awaiting_quality card with no quality card yet waits for quality_score only');
+select is((select count(*)::int from pg_temp.sweep_pending(1000) where ruleset_version_id is distinct from (case org_id when 'a1000000-0000-4000-8000-000000000001' then pg_temp.rs('f1000000-0000-4000-8000-000000000001') else pg_temp.rs('f1000000-0000-4000-8000-00000000000b') end)), 0, 'sweep_pending: every row carries the ruleset version pinned by its test version');
 -- p_limit
-select is((select count(*)::int from private.sweep_pending(2)), 2, 'sweep_pending: p_limit 2 returns two rows');
-select is((select count(*)::int from private.sweep_pending(1)), 1, 'sweep_pending: p_limit 1 returns one row');
-select is((select count(*)::int from private.sweep_pending(0)), 0, 'sweep_pending: p_limit 0 returns no row');
-select ok((select count(*) >= 7 from private.sweep_pending(1000)), 'sweep_pending: a large p_limit returns every stalled stage');
+select is((select count(*)::int from pg_temp.sweep_pending(2)), 2, 'sweep_pending: p_limit 2 returns two rows');
+select is((select count(*)::int from pg_temp.sweep_pending(1)), 1, 'sweep_pending: p_limit 1 returns one row');
+select is((select count(*)::int from pg_temp.sweep_pending(0)), 0, 'sweep_pending: p_limit 0 returns no row');
+select ok((select count(*) >= 7 from pg_temp.sweep_pending(1000)), 'sweep_pending: a large p_limit returns every stalled stage');
 -- the sweep is called by the jobs cron; whether a set job org filters it is an open question (NOTES), so only that the call works is asserted
 reset role;
 reset request.jwt.claims;
@@ -423,7 +464,7 @@ reset trace.job_org_id;
 reset trace.api_org_id;
 set local role trace_worker;
 set local trace.job_org_id = 'a1000000-0000-4000-8000-000000000001';
-select matches(pg_temp.try($$select * from private.sweep_pending(5)$$), '^OK 5$', 'sweep_pending: callable with a job org set (it is a cron sweep across orgs, see NOTES)');
+select matches(pg_temp.try($$select * from pg_temp.sweep_pending(5)$$), '^OK 5$', 'sweep_pending: callable with a job org set (it is a cron sweep across orgs, see NOTES)');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
@@ -451,9 +492,9 @@ reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
 set local role trace_worker;
-select is((select count(*)::int from private.sweep_pending(1000) where session_id = 'a4000000-0000-4000-8000-000000000002'), 0, 'sweep_pending: once Sb has its integrity card the session is complete and drops out');
-select is((select count(*)::int from private.sweep_pending(1000) where stage = 'session_mirror' and session_id = 'a4000000-0000-4000-8000-000000000011'), 0, 'sweep_pending: once X1 has a sessions row it is no longer a session_mirror row');
-select is((select count(*)::int from private.sweep_pending(1000) where stage = 'quality_score' and session_id = 'a4000000-0000-4000-8000-000000000011'), 1, 'sweep_pending: X1 moves on to quality_score (no quality card yet)');
+select is((select count(*)::int from pg_temp.sweep_pending(1000) where session_id = 'a4000000-0000-4000-8000-000000000002'), 0, 'sweep_pending: once Sb has its integrity card the session is complete and drops out');
+select is((select count(*)::int from pg_temp.sweep_pending(1000) where stage = 'session_mirror' and session_id = 'a4000000-0000-4000-8000-000000000011'), 0, 'sweep_pending: once X1 has a sessions row it is no longer a session_mirror row');
+select is((select count(*)::int from pg_temp.sweep_pending(1000) where stage = 'quality_score' and session_id = 'a4000000-0000-4000-8000-000000000011'), 1, 'sweep_pending: X1 moves on to quality_score (no quality card yet)');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
@@ -469,14 +510,14 @@ reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
 set local role trace_worker;
-select is((select count(*)::int from private.sweep_pending(1000) where session_id = 'a4000000-0000-4000-8000-000000000012' and stage = 'quality_score'), 0, 'sweep_pending: a freshly submitted session with no quality card is not a quality_score row yet (age guard, DB review m3 m-7a)');
-select is((select count(*)::int from private.sweep_pending(1000) where session_id = 'a4000000-0000-4000-8000-000000000012' and stage = 'integrity_band'), 0, 'sweep_pending: a freshly submitted session with no integrity card is not an integrity_band row yet (age guard, DB review m3 m-7a)');
+select is((select count(*)::int from pg_temp.sweep_pending(1000) where session_id = 'a4000000-0000-4000-8000-000000000012' and stage = 'quality_score'), 0, 'sweep_pending: a freshly submitted session with no quality card is not a quality_score row yet (age guard, DB review m3 m-7a)');
+select is((select count(*)::int from pg_temp.sweep_pending(1000) where session_id = 'a4000000-0000-4000-8000-000000000012' and stage = 'integrity_band'), 0, 'sweep_pending: a freshly submitted session with no integrity card is not an integrity_band row yet (age guard, DB review m3 m-7a)');
 reset role;
 reset request.jwt.claims;
 reset trace.job_org_id;
 reset trace.api_org_id;
 
-select is((select count(distinct stage)::int from private.sweep_pending(3)), 3, 'sweep_pending: a small p_limit still returns every stalled stage (round-robin by age, so one stage''s poison rows cannot starve the others; DB review m3 m-5)');
+select is((select count(distinct stage)::int from pg_temp.sweep_pending(3)), 3, 'sweep_pending: a small p_limit still returns every stalled stage (round-robin by age, so one stage''s poison rows cannot starve the others; DB review m3 m-5)');
 
 select * from finish();
 rollback;

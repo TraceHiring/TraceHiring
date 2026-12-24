@@ -777,7 +777,7 @@ grant execute on function pg_temp.claims(text, text, jsonb), pg_temp.clraw(text)
   pg_temp.d1inv(text, text), pg_temp.otp(text), pg_temp.csql(text, jsonb), pg_temp.cconsent(text, text, jsonb),
   pg_temp.cage(text, boolean, text), pg_temp.started(text, text, timestamptz), pg_temp.ssql(text, jsonb),
   pg_temp.sorg(text), pg_temp.sins(text, jsonb), pg_temp.supd(text, jsonb) to public;
-select plan(30);
+select plan(32);
 -- rls_d1_candidate_denied scans the catalogue for what trace_candidate holds. This file calls: under real claims of each
 -- typ, every other table, view and function of the four schemas is refused, the new M3a tables and functions included.
 -- Fixtures: k1 = a running session of org A with a consent; tb an org B version.
@@ -838,7 +838,9 @@ select is((select string_agg(p.oid::regprocedure::text, ' ' order by p.oid::regp
 select matches(pg_temp.try($$select private.resolve_invitation_by_hash(repeat('a', 64))$$), '^42501 permission denied for function', 'functions: not the token-hash lookup');
 select matches(pg_temp.try($$select private.audit(gen_random_uuid(), 'probe.candidate', 'invitations', null, '{}')$$), '^42501 permission denied for function', 'functions: not the audit writer');
 select matches(pg_temp.try($$select private.mirror_session(gen_random_uuid(), '{}'::jsonb)$$), '^42501 permission denied for function', 'functions: not the mirror');
-select matches(pg_temp.try($$select * from private.sweep_pending(1)$$), '^42501 permission denied for function', 'functions: not the sweep');
+select matches(pg_temp.try($$select * from private.sweep_pending_mirror(1)$$), '^42501 permission denied for function', 'functions: not sweep_pending_mirror');
+select matches(pg_temp.try($$select * from private.sweep_pending_scoring(1)$$), '^42501 permission denied for function', 'functions: not sweep_pending_scoring');
+select matches(pg_temp.try($$select * from private.sweep_pending_integrity(1)$$), '^42501 permission denied for function', 'functions: not sweep_pending_integrity');
 select matches(pg_temp.try($$select private.consent_grant_exp(gen_random_uuid(), gen_random_uuid())$$), '^42501 permission denied for function', 'functions: not the grant formula');
 select matches(pg_temp.try($$select * from private.conn_policy('conn-v1')$$), '^42501 permission denied for function', 'functions: not the connectivity policy');
 select matches(pg_temp.try($$select private.is_operator()$$), '^42501 permission denied for function', 'functions: not the operator test');

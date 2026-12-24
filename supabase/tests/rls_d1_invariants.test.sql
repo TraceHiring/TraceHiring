@@ -178,7 +178,7 @@ select is_empty($q$
   select n.nspname || '.' || p.proname
     from pg_catalog.pg_proc as p join pg_catalog.pg_namespace as n on n.oid = p.pronamespace
    where n.nspname = 'private'
-     and p.proname in ('mirror_session', 'sweep_pending', 'resolve_invitation_by_hash', 'media_viewer_check', 'media_link_grant', 'media_view_grant', 'membership_counts_for')
+     and p.proname in ('mirror_session', 'sweep_pending_mirror', 'sweep_pending_scoring', 'sweep_pending_integrity', 'resolve_invitation_by_hash', 'media_viewer_check', 'media_link_grant', 'media_view_grant', 'membership_counts_for')
      and (p.prosrc ~* $re$\mquality\.$re$ or p.prosrc ~* $re$\mintegrity\.$re$)
 $q$, 'I-1: the mirror, sweep, token-hash lookup and media functions reach public only (no body names quality.* or integrity.*)');
 select is_empty($q$

@@ -1178,10 +1178,25 @@ select is(pg_temp.st('v1', 's.session_state, s.start_photo_stored') || ' ' || pg
 -- W1-1: a submitted test with a voice section has no report date and is not scored before M5.
 select is(pg_temp.supd('v1', '{"state": "submitted", "submit_kind": "candidate", "submitted_at": "2026-10-14 10:20:00+00", "mirror_seq": 9}'), 'OK 1', 'fixture: v1 submits');
 select is(pg_temp.st('v1', 's.session_state, s.submitted_at is not null, s.receipt_ref is not null, s.report_release_due_at is null') || ' ' || pg_temp.st('s1', 's.report_release_due_at is null'), 'submitted|t|t|t f', 'W1-1: the status page promises no report date for a test with a voice section; any other test keeps its date');
+-- sweep_pending(n): the three lists taken in turn, as the jobs cron does since the bridge (workers/jobs/src/sweep/pending.ts).
+create function pg_temp.sweep_pending(p_limit int)
+returns table (org_id uuid, session_id uuid, ruleset_version_id uuid, stage text)
+language sql stable security definer set search_path = ''
+as $$
+  select q.org_id, q.session_id, q.ruleset_version_id, q.stage
+  from (
+    select * from private.sweep_pending_mirror(p_limit) with ordinality as a(org_id, session_id, ruleset_version_id, stage, rn)
+    union all select * from private.sweep_pending_scoring(p_limit) with ordinality as b(org_id, session_id, ruleset_version_id, stage, rn)
+    union all select * from private.sweep_pending_integrity(p_limit) with ordinality as c(org_id, session_id, ruleset_version_id, stage, rn)
+  ) as q
+  order by q.rn, q.stage
+  limit greatest(coalesce(p_limit, 0), 0)
+$$;
+grant execute on function pg_temp.sweep_pending(int) to public;
 create temp table swept (sid uuid, stage text);
 grant insert on swept to public;
 select pg_temp.w('trace_worker', pg_temp.id('A'));
-insert into swept select session_id, stage from private.sweep_pending(500);
+insert into swept select session_id, stage from pg_temp.sweep_pending(500);
 select pg_temp.op();
 select is((select string_agg(stage, ' ' order by stage) from swept where sid = pg_temp.id('v1_sid')) || '|' || (select string_agg(stage, ' ' order by stage) from swept where sid = pg_temp.id('s1_sid')), 'integrity_band|integrity_band quality_score', 'W1-1: the sweep asks for no quality score of a test with a voice section; the band, a separate result, still runs (rule 1)');
 select * from finish();

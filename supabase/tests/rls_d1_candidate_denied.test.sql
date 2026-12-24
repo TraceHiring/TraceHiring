@@ -164,9 +164,9 @@ reset role;
 
 -- 7. Controls: the scans catch a leak, and the gateway does not inherit it (grants are rolled back with the transaction).
 grant select on public.sessions to trace_candidate;
-grant execute on function private.sweep_pending(integer) to trace_candidate;
+grant execute on function private.sweep_pending_mirror(integer) to trace_candidate;
 select is(pg_temp.leaks('trace_candidate', 'table'), array['public.sessions:SELECT'], 'control: a SELECT granted to trace_candidate shows up in the table scan');
-select is(pg_temp.leaks('trace_candidate', 'function'), array['private.cand_candidate_id()', 'private.cand_invitation_id()', 'private.cand_lobby()', 'private.cand_org_id()', 'private.cand_status()', 'private.cand_typ()', 'private.sweep_pending(p_limit integer)'], 'control: an EXECUTE granted to trace_candidate shows up in the function scan');
+select is(pg_temp.leaks('trace_candidate', 'function'), array['private.cand_candidate_id()', 'private.cand_invitation_id()', 'private.cand_lobby()', 'private.cand_org_id()', 'private.cand_status()', 'private.cand_typ()', 'private.sweep_pending_mirror(p_limit integer)'], 'control: an EXECUTE granted to trace_candidate shows up in the function scan');
 select is(pg_temp.leaks('trace_candidate_gateway', 'table') || pg_temp.leaks('trace_candidate_gateway', 'function'), '{}'::text[], 'control: the gateway still holds nothing (its edge to trace_candidate is SET only, no inherit)');
 
 select * from finish();
