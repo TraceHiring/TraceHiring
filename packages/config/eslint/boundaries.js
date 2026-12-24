@@ -20,6 +20,10 @@ export const workspacePackages = {
   '@trace/band-engine': 'packages/band-engine',
   '@trace/item-variants': 'packages/item-variants',
   '@trace/item-delivery': 'packages/item-delivery',
+  '@trace/scoring': 'packages/scoring',
+  '@trace/integrity-derive': 'packages/integrity-derive',
+  '@trace/capture': 'packages/capture',
+  '@trace/jpeg-check': 'packages/jpeg-check',
   '@trace/pii-crypto': 'packages/pii-crypto',
   '@trace/db-types': 'packages/db-types',
   '@trace/workers-http': 'packages/workers-http',
@@ -48,6 +52,13 @@ const elements = [
   // candidate app never draws (the server holds the truth).
   { type: 'item-variants', pattern: 'packages/item-variants' },
   { type: 'item-delivery', pattern: 'packages/item-delivery' },
+  // M4 and M5 pure packages (specs/m4-capture-integrity.md §12.2). scoring: the arithmetic of Answer Quality, for quality files
+  // and services/api. integrity-derive: evidence to signals, and jpeg-check: is a picture blurred; both for integrity files alone.
+  // capture: the browser code of the test, for the candidate app alone; it gets its streams handed in.
+  { type: 'scoring', pattern: 'packages/scoring' },
+  { type: 'integrity-derive', pattern: 'packages/integrity-derive' },
+  { type: 'jpeg-check', pattern: 'packages/jpeg-check' },
+  { type: 'capture', pattern: 'packages/capture' },
   // M2 contact-data crypto (specs/m2-scheduling-invites.md R5-36, stream B1): normalise, encrypt/decrypt, blind
   // index, hints. Imports only @trace/shared; only services/api and workers/jobs import it, so plaintext contact data
   // exists only in their memory (never the edge, an app or another package).
@@ -85,11 +96,19 @@ const files = [
   // report-integrity import neither each other nor any neutral module.
   {
     category: 'quality',
-    pattern: [`${RULE1_ROOTS}/**/quality/**`, 'services/api/src/modules/report-quality/**'],
+    pattern: [
+      `${RULE1_ROOTS}/**/quality/**`,
+      'services/api/src/modules/report-quality/**',
+      'workers/jobs/src/{grading,transcribe}/**',
+    ],
   },
   {
     category: 'integrity',
-    pattern: [`${RULE1_ROOTS}/**/integrity/**`, 'services/api/src/modules/report-integrity/**'],
+    pattern: [
+      `${RULE1_ROOTS}/**/integrity/**`,
+      'services/api/src/modules/report-integrity/**',
+      'workers/jobs/src/{similarity,media-check}/**',
+    ],
   },
   // M3a §4.4 (d) (specs/m3a-session-authority.md): the candidate gateway of services/api, its one public file, and the
   // three files of modules/candidate it may import (the token verifier; ./gateway.js keeps the signer out by name).
@@ -102,6 +121,8 @@ const files = [
   },
   // The recruiter app reads the rule table labels, so it may import @trace/band-engine (d1 §7.4, R-19).
   { category: 'recruiter-app', pattern: 'apps/recruiter/**' },
+  // Only the candidate app records a test (@trace/capture).
+  { category: 'candidate-app', pattern: 'apps/candidate/**' },
   // Build tooling: root config files (classified only by this category; elements match folders)
   // and each workspace's vite/vitest/eslint config.
   {
@@ -116,6 +137,12 @@ const element = (type) => ({ element: { type } });
 const fileIn = (category) => ({ file: { categories: category } });
 const internal = { relationship: { to: 'internal' } };
 
+/** The packages that work out one side's result. */
+const RESULT_PACKAGES = {
+  quality: ['scoring'],
+  integrity: ['band-engine', 'integrity-derive', 'jpeg-check'],
+};
+
 /**
  * Rule 1 for one side: files in `side` may import only files of the same side in the same host,
  * plus shared/vendors/db-types and npm/Node packages (externals are never checked). Any other local
@@ -123,17 +150,14 @@ const internal = { relationship: { to: 'internal' } };
  * @param {'quality' | 'integrity'} side
  */
 const rule1 = (side) => [
-  // Integrity code may use the band engine; quality code never may, even inside services/api where the
-  // element-level allow above would otherwise let it through (d1 §5.1: the quality/** wall).
-  ...(side === 'quality'
-    ? [
-        {
-          from: fileIn('quality'),
-          disallow: { to: element('band-engine') },
-          message: 'Rule 1: quality code may not import @trace/band-engine.',
-        },
-      ]
-    : [{ from: fileIn('integrity'), allow: { to: element('band-engine') } }]),
+  // Each side has result packages of its own and never the other's, even inside services/api where an element-level allow above
+  // would otherwise let it through (d1 §5.1: the quality/** wall).
+  {
+    from: fileIn(side),
+    disallow: { to: element(RESULT_PACKAGES[side === 'quality' ? 'integrity' : 'quality']) },
+    message: `Rule 1: ${side} code may not import a result package of the other side.`,
+  },
+  { from: fileIn(side), allow: { to: element(RESULT_PACKAGES[side]) } },
   {
     from: fileIn(side),
     disallow: { to: element(['api', 'jobs']) },
@@ -200,9 +224,13 @@ const policies = [
   { from: element(['item-variants', 'item-delivery']), allow: { to: element('shared') } },
   { from: element('api'), allow: { to: element(['item-variants', 'item-delivery']) } },
   { from: element('edge'), allow: { to: element('item-delivery') } },
+  { from: element(['scoring', 'integrity-derive', 'capture']), allow: { to: element('shared') } },
+  { from: element('integrity-derive'), allow: { to: element('band-engine') } },
+  { from: element('api'), allow: { to: element('scoring') } },
+  { from: fileIn('candidate-app'), allow: { to: element('capture') } },
   { from: element('pii-crypto'), allow: { to: element('shared') } },
   { from: element(['api', 'jobs']), allow: { to: element('pii-crypto') } },
-  // shared, db-types, band-engine, e2e, config, scripts and supabase import no other element.
+  // shared, db-types, band-engine, jpeg-check, e2e, config, scripts and supabase import no other element.
   // Nothing allows importing an app, a Worker or a service.
   // Before rule 1, so that rule 1 wins inside services/api.
   ...candidateGateway,

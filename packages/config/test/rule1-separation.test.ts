@@ -46,6 +46,23 @@ describe('rule 1: quality and integrity stay apart', () => {
     ['services/api/src/modules/report-integrity/projection.ts', '../report-quality/dto'],
     ['services/api/src/modules/report-integrity/projection.ts', '../reports/meta'],
     ['services/api/src/modules/report-quality/dto.ts', '@trace/band-engine'],
+    // the folders of M4 and M5 are the two sides as well (specs/m4-capture-integrity.md §12.2)
+    ['workers/jobs/src/grading/pass.ts', '../integrity/handler'],
+    ['workers/jobs/src/transcribe/job.ts', '../similarity/keys'],
+    ['workers/jobs/src/similarity/keys.ts', '../grading/pass'],
+    ['workers/jobs/src/media-check/job.ts', '../quality/handler'],
+    ['workers/jobs/src/grading/pass.ts', '@trace/band-engine'],
+    ['workers/jobs/src/grading/pass.ts', '@trace/integrity-derive'],
+    ['workers/jobs/src/grading/pass.ts', '@trace/jpeg-check'],
+    ['workers/jobs/src/similarity/keys.ts', '@trace/scoring'],
+    ['workers/jobs/src/integrity/handler.ts', '@trace/scoring'],
+    ['services/api/src/modules/report-integrity/routes.ts', '@trace/scoring'],
+    // a register names its own side and shared packages only; the registry names both sides and no result package
+    ['workers/jobs/src/quality/register.ts', '../queue/registry'],
+    ['workers/jobs/src/integrity/register.ts', '../queue/wiring'],
+    ['workers/jobs/src/queue/registry.ts', '@trace/scoring'],
+    ['workers/jobs/src/queue/registry.ts', '@trace/integrity-derive'],
+    ['workers/jobs/src/queue/registry.ts', '@trace/jpeg-check'],
   ])('%s may not import %s', (from, source) => {
     expect(violations(from, source)).toBeGreaterThan(0);
   });
@@ -84,6 +101,18 @@ describe('rule 1: quality and integrity stay apart', () => {
     ['workers/jobs/src/integrity/band.ts', '@trace/band-engine'],
     ['workers/jobs/src/integrity/band.ts', '@trace/band-engine/rules/d1-v1.json'],
     ['services/api/src/modules/report-integrity/integrity/dto.ts', '@trace/band-engine'],
+    // the folders of M4 and M5, each with its own side and its own packages
+    ['workers/jobs/src/grading/pass.ts', '../quality/store'],
+    ['workers/jobs/src/transcribe/job.ts', '../grading/pass'],
+    ['workers/jobs/src/similarity/keys.ts', '../integrity/store'],
+    ['workers/jobs/src/media-check/job.ts', '@trace/jpeg-check'],
+    ['workers/jobs/src/integrity/derive.ts', '@trace/integrity-derive'],
+    ['workers/jobs/src/grading/pass.ts', '@trace/scoring'],
+    ['services/api/src/modules/report-quality/routes.ts', '@trace/scoring'],
+    ['workers/jobs/src/quality/register.ts', '@trace/shared/stage-registry'],
+    ['workers/jobs/src/integrity/register.ts', '@trace/shared/stage-registry'],
+    ['workers/jobs/src/queue/registry.ts', '../quality/register'],
+    ['workers/jobs/src/queue/registry.ts', '../integrity/register'],
     // neutral code may import either side (a router wires both)
     ['services/api/src/modules/router.ts', './quality/score'],
     ['services/api/src/modules/router.ts', './integrity/band'],

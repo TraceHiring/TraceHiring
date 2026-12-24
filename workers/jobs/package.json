@@ -14,7 +14,10 @@
   "dependencies": {
     "@sentry/cloudflare": "catalog:",
     "@trace/band-engine": "workspace:*",
+    "@trace/integrity-derive": "workspace:*",
+    "@trace/jpeg-check": "workspace:*",
     "@trace/pii-crypto": "workspace:*",
+    "@trace/scoring": "workspace:*",
     "@trace/shared": "workspace:*",
     "@trace/vendors": "workspace:*",
     "@trace/workers-http": "workspace:*",
