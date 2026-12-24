@@ -592,7 +592,7 @@ $f$;
 grant execute on function pg_temp.pooltv(text, uuid, uuid, int), pg_temp.drive(text, text, text, text),
   pg_temp.slot(text, text, numeric, int), pg_temp.cand(text, uuid, uuid, text), pg_temp.dinv(text, text, text, text),
   pg_temp.consent(text), pg_temp.session(text, text, int) to public;
-select plan(131);
+select plan(132);
 -- Fixtures: ta = a 10x version (A1); drive ds (scheduled mode, slots s1 at +48 h, s2 at +72 h, s3 at +2 h; reminders
 -- 24 h and 1 h); drive dw (open window, deadline +30 days); drive dx (scheduled mode, slot x1s at +48 h) for the cancel
 -- case. Candidates c1 to c12 in A1. The reviewer persona is assigned to ta's test.
@@ -704,6 +704,9 @@ select matches(pg_temp.try($$delete from public.message_templates where purpose 
 select pg_temp.api(pg_temp.id('A'));
 select is((select language || ':' || (subject_template is not null)::text from private.message_template('otp', 'email', 'hi')), 'en:true', 'R2-14: a language without a template yet falls back to English');
 select is((select string_agg((select language || ':' || version from private.message_template(p, 'email', l)), ' ' order by p, l) from unnest(array['invite', 'reminder', 'reschedule', 'extra_time']) as p cross join unnest(array['en', 'hi']) as l), 'en:1 hi:1 en:3 hi:3 en:1 hi:1 en:1 hi:1', 'M3b B-42: each candidate message has its Hindi text, and the newest invite is the live one');
+select pg_temp.w('trace_messaging_worker', pg_temp.id('A'));
+select is(pg_temp.try('select * from private.message_template(''invite'', ''email'', ''en'')'), 'OK 1', 'the messaging worker reads the template it sends');
+select pg_temp.api(pg_temp.id('A'));
 select is((select string_agg(language || ':' || (body_template ~ 'still pictures')::text, ' ' order by language) from (select (private.message_template('invite', 'email', l)).* from unnest(array['en', 'hi']) as l) as t), 'en:false hi:false', 'M3b, notice v2: the invite names no still pictures during the test');
 select matches(pg_temp.try('select * from public.message_templates'), '^42501 permission denied', 'R2-14: trace_api reads templates only through message_template');
 select pg_temp.u('owner');
