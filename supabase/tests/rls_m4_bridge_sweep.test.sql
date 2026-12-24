@@ -1,6 +1,6 @@
 -- rls_m3a_sweep (spec specs/m3a-session-authority.md revision 3: §12 row rls_m3a_sweep; §1.6 DB-1, DB-14; §4.3 private.sweep_pending; §4.6 I-M3a-4; rules 1, 2). RED first: written from the spec before migration M3a-a. Synthetic data.
 begin;
-select plan(73);
+select plan(74);
 -- M3b: notice version 2 needs the employer's grievance contact (B-31). Every org of this file has one; rolled back with the rest.
 alter table public.org_policies alter column grievance_contact set default 'grievance@example.test';
 -- ===== The candidate's own writes (B-30, DB-12): the age answer and the consent, as trace_candidate under the claims of
@@ -975,7 +975,8 @@ end
 $f$;
 select is((select string_agg(s, ' ' order by s) from unnest(array['session_mirror', 'quality_score', 'integrity_band', 'media_check', 'match_keys', 'match_compare', 'scoring_fast', 'transcribe', 'grade', 'probe_check', 'speaking', 'scoring_final', 'reject']) as s where pg_temp.marks_as(r, s) = 'OK 0'), w, r || ' marks exactly: ' || w)
 from (values ('trace_quality_worker', 'grade probe_check quality_score scoring_fast scoring_final speaking transcribe'), ('trace_integrity_worker', 'integrity_band match_compare match_keys media_check')) as x(r, w);
-select is((select string_agg(s, ' ' order by s) from unnest(array['session_mirror', 'quality_score', 'integrity_band']) as s where pg_temp.marks_as('trace_worker', s) = 'OK 0'), 'integrity_band quality_score session_mirror', 'trace_worker marks what it marked');
+select is((select string_agg(s, ' ' order by s) from unnest(array['session_mirror', 'quality_score', 'integrity_band', 'media_check', 'match_keys', 'match_compare', 'scoring_fast', 'transcribe', 'grade', 'probe_check', 'speaking', 'scoring_final', 'reject']) as s where pg_temp.marks_as('trace_worker', s) = 'OK 0'), 'integrity_band quality_score session_mirror', 'trace_worker marks what it marked, of all twelve');
+select matches(pg_temp.marks_as('trace_worker', 'grade'), '^42501 TRACE_GUARD: a worker marks the stages of its own side', 'and no new stage of either side (B-6)');
 select matches(pg_temp.marks_as('trace_quality_worker', 'integrity_band'), '^42501 TRACE_GUARD: a worker marks the stages of its own side', 'the scoring role marks no integrity stage');
 select matches(pg_temp.marks_as('trace_integrity_worker', 'quality_score'), '^42501 TRACE_GUARD: a worker marks the stages of its own side', 'nor the other way round');
 select matches(pg_temp.marks_as(r, 'quality_score'), '^42501 permission denied', r || ' still marks nothing') from unnest(array['anon', 'authenticated', 'service_role', 'trace_api', 'trace_candidate', 'trace_authoring_worker', 'trace_admin_worker', 'trace_messaging_worker']) as r;

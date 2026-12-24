@@ -417,6 +417,12 @@ begin
   )) or (current_setting('role') = 'trace_integrity_worker' and exists (
     select 1 from jsonb_to_recordset(p_marks) as x(stage text)
     where x.stage is null or x.stage not in ('integrity_band', 'media_check', 'match_keys', 'match_compare')
+  )) or (current_setting('role') = 'trace_worker' and exists (
+    -- The cron marks the three it replays through the mirror queue, as before; the new ones are marked by their side alone. A
+    -- stage nobody knows is the table's to refuse, as before.
+    select 1 from jsonb_to_recordset(p_marks) as x(stage text)
+    where x.stage in ('media_check', 'match_keys', 'match_compare', 'scoring_fast', 'transcribe', 'grade', 'probe_check',
+      'speaking', 'scoring_final')
   )) then
     raise exception 'TRACE_GUARD: a worker marks the stages of its own side' using errcode = '42501';
   end if;
@@ -689,7 +695,9 @@ begin
         -- R5-33: the M1 columns freeze with the version.
         or new.min_pool_ratio is distinct from old.min_pool_ratio
         or new.package_version is distinct from old.package_version
-        or new.role_template_version_id is distinct from old.role_template_version_id then
+        or new.role_template_version_id is distinct from old.role_template_version_id
+        -- M4 bridge: what the version is scored by freezes too, and M5-b pins it at publish.
+        or new.scoring_version is distinct from old.scoring_version then
         raise exception 'TRACE_GUARD: a published test version is frozen' using errcode = '42501';
       end if;
       return new;

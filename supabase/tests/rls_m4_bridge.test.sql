@@ -1,6 +1,6 @@
 -- rls_m3b_items_voice (spec specs/m3b-candidate-experience.md §12; §5.2 session_items, item_versions, section_format; B-15, B-17, B-18, B-41, I-M3b-6, DB-2, DB-16): voice items in the bank, their import, copy and publish as package 3, and the one retake per voice position.
 begin;
-select plan(61);
+select plan(67);
 -- Notice version 2 needs the employer's grievance contact (B-31). Every org of this file has one; rolled back with the rest.
 alter table public.org_policies alter column grievance_contact set default 'grievance@example.test';
 -- ===== The candidate's own writes (B-30, DB-12): the age answer and the consent, as trace_candidate under the claims of
@@ -1063,5 +1063,14 @@ end
 $f$;
 select is((select string_agg(s, ' ' order by s) from unnest(array['session_mirror', 'quality_score', 'integrity_band', 'media_check', 'match_keys', 'match_compare', 'scoring_fast', 'transcribe', 'grade', 'probe_check', 'speaking', 'scoring_final']) as s where pg_temp.scope(r, s) = 'OK 1'), w, r || ' keeps its own scopes')
 from (values ('trace_quality_worker', 'grade probe_check quality_score scoring_fast scoring_final speaking transcribe'), ('trace_integrity_worker', 'integrity_band match_compare match_keys media_check')) as x(r, w);
+-- BR-DB-2: M3b W1-1 for typing: until M5 scores it, such a test gets no quality score, and its band is worked out all the same.
+select is(pg_temp.supd('y1', '{"mirror_seq": 3, "state": "submitted", "submit_kind": "candidate", "submitted_at": "2026-10-14 10:20:00+00"}'), 'OK 1', 'fixture: the typing test is handed in');
+select is((select count(*)::int from private.sweep_pending_scoring(1000) where session_id = pg_temp.id('y1_sid')), 0, 'a typing test is not on the scoring list');
+select is((select string_agg(stage, ' ') from private.sweep_pending_integrity(1000) where session_id = pg_temp.id('y1_sid')), 'integrity_band', 'and is on the integrity list');
+-- BR-DB-3: what a version was scored by does not change when it is retired, nor the bundle of its ruleset.
+select pg_temp.op();
+select is(pg_temp.try(format('update public.test_versions set status = %L, scoring_version = %L where id = %L', 'retired', 'm1-scoring-v1', pg_temp.id('vb'))), '42501 TRACE_GUARD: a published test version is frozen', 'scoring_version is frozen with the version');
+select is(pg_temp.try(format('update public.ruleset_versions set integrity_bundle = %L where id = (select ruleset_version_id from public.test_versions where id = %L)', 'b2', pg_temp.id('vb'))), '42501 TRACE_GUARD: a published ruleset version is frozen', 'integrity_bundle is frozen with the ruleset');
+select is(pg_temp.try(format('update public.test_versions set status = %L where id = %L', 'retired', pg_temp.id('vb'))), 'OK 1', 'control: it can be retired unchanged');
 select * from finish();
 rollback;
