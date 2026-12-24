@@ -19,6 +19,7 @@ import { describe, expect, it } from 'vitest';
 import {
   BUILD_ONLY_ENV,
   DEPLOY_IF,
+  E2E_STAGING_WARNING,
   PUBLIC_DEPLOY_ENV,
   REQUIRED_JOBS,
   WORKER_BUILD_CMD,
@@ -195,9 +196,11 @@ describe('deploy-staging: the whole workflow', () => {
       .filter(([, j]) => j.environment !== undefined)
       .map(([id]) => id);
     expect(withEnv).toEqual(['deploy-staging', 'e2e-staging']);
-    // The dispatch half of the deploy condition, plus run_e2e: a push to main deploys but runs no E2E.
+    // The dispatch half of the deploy condition, plus run_e2e and run_e2e_staging: a push to main deploys but runs no E2E.
     const e2eIf = norm(CI.jobs['e2e-staging'].if);
-    expect(e2eIf).toContain("github.event_name == 'workflow_dispatch' && inputs.run_e2e");
+    expect(e2eIf).toContain(
+      "github.event_name == 'workflow_dispatch' && inputs.run_e2e && inputs.run_e2e_staging",
+    );
     expect(e2eIf).toContain(
       "(startsWith(github.ref, 'refs/heads/d1/') || startsWith(github.ref, 'refs/heads/milestone/'))",
     );
@@ -222,11 +225,21 @@ describe('deploy-staging: gate (§7.2; d1 §7.1, D1-16)', () => {
 
   it('can be dispatched by hand, with no input a run could read as text', () => {
     expect(Object.hasOwn(CI.on, 'workflow_dispatch')).toBe(true);
-    // Three boolean inputs: the d1 §7.1 run_e2e (DC-D9), the M2 R5-28 run_m2_bulk and the M3a A-25 run_m3a_chaos: no
+    // Four boolean inputs: the d1 §7.1 run_e2e (DC-D9), run_e2e_staging (R-41), the M2 R5-28 run_m2_bulk and the M3a A-25 run_m3a_chaos: no
     // string a dispatcher could inject.
     expect(CI.on.workflow_dispatch).toEqual({
       inputs: {
-        run_e2e: { description: 'Run the e2e jobs', type: 'boolean', default: true },
+        run_e2e: {
+          description:
+            'Allow the e2e jobs (e2e-local runs always, e2e-staging needs run_e2e_staging too)',
+          type: 'boolean',
+          default: true,
+        },
+        run_e2e_staging: {
+          description: `Run e2e-staging. ${E2E_STAGING_WARNING}`,
+          type: 'boolean',
+          default: false,
+        },
         run_m2_bulk: {
           description: 'Run the M2 bulk-invite E2E job (AT-M2-01)',
           type: 'boolean',
@@ -437,9 +450,12 @@ describe('deploy-staging: commands', () => {
   });
 
   it('applies migrations with the §7.2 command, non-interactively', () => {
-    expect(run(stepIn('migrated'))).toMatch(
-      /pnpm exec supabase db push --db-url "\$SUPABASE_STAGING_DB_URL" --yes/,
+    // REV-17: exactly this. A lock timeout given here (PGOPTIONS, options= in the URL) is dropped by the session pooler
+    // without an error, so each migration sets its own (check-migrations, check 6).
+    expect(run(stepIn('migrated')).trim()).toBe(
+      'pnpm exec supabase db push --db-url "$SUPABASE_STAGING_DB_URL" --yes',
     );
+    expect(Object.keys(stepIn('migrated').env)).toEqual(['SUPABASE_STAGING_DB_URL']);
   });
 
   it('runs the catalog checks with psql present (the script runs psql per check)', () => {

@@ -15,6 +15,7 @@
 -- extra_time_requests and withdrawal_requests are created by the next file. Only plpgsql bodies name them (resolved when
 -- the statement runs).
 -- A body re-derived from an earlier migration starts with the line "-- m3b:<function name>" (rls_m3b_bodies_live).
+set local lock_timeout = '5s';
 
 -- ===== 1. Columns =====
 -- The constraints M3b replaces, dropped only if each has exactly the definition this migration was written against.

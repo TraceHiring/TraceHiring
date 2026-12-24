@@ -3,6 +3,7 @@
 --    before a candidate of a new test can consent (B-31); versions that exist keep the notice they were made with.
 -- 2. The BPO Voice template gets its voice section.
 -- 3. The api may read when a candidate used the one extra move of their own request, so that it stops offering it.
+set local lock_timeout = '5s';
 
 -- test_versions_ruleset_seed (from 20261222120000; one number changed).
 create or replace function private.test_versions_ruleset_seed()

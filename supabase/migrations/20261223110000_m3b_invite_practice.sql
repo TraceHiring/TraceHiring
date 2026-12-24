@@ -1,6 +1,7 @@
 -- M3b B-42, plan §3.2 step 1: the invitation tells the candidate about the practice test. It has no address of its own: the page
 -- that the invitation link opens offers it before any code is asked for, also while the test is not open yet. So one more
 -- link, which could be mistaken for the test's, is not needed. The Hindi text is a draft like every other (F-M3b-6).
+set local lock_timeout = '5s';
 insert into public.message_templates (org_id, purpose, channel, language, version, subject_template, body_template,
     body_sha256)
 select o.id, 'invite', 'email', t.language, 3, t.subject, t.body, encode(sha256(convert_to(t.body, 'UTF8')), 'hex')

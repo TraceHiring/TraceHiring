@@ -37,7 +37,9 @@
 //    step fails or the whole run takes longer than the 25-minute CI job limit.
 // Every value is local and synthetic; nothing reads a repository secret. Child output is redacted
 // before it is printed or written (it can hold the local stack's keys or a connection URL).
-// --ci marks the run as the CI job's in the manifest; --stop runs `supabase stop` at the end.
+// --ci marks the run as the CI job's in the manifest; --stop runs `supabase stop` at the end. With --ci the last step
+// copies every report that holds no secret value of the run to e2e/checked-reports, the only folder the job uploads
+// (scripts/lib/report-secrets.mjs, D1-SEC-3); a report that holds one stays out and fails the run.
 // --test-scheduled (M2 R5-28, the e2e-m2-bulk CI job) starts the edge+jobs session with wrangler's
 // --test-scheduled and allows that job's 40-minute limit. DC-M2-6 (2026-10-31, wrangler 4.149.0): in the
 // multi-config session the plain /__scheduled route reaches only edge, the session's first Worker; the jobs
@@ -93,6 +95,7 @@ import {
   runSql,
 } from './ops/lib.mjs';
 import { proxiedDbUrl, startPgFaultProxy } from './lib/pg-fault-proxy.mjs';
+import { CHECKED_DIR, REPORT_DIRS, publishReports } from './lib/report-secrets.mjs';
 import { defaultDeps as stackDefaults, redact, withLocalStack } from './test-rls.mjs';
 
 export const LIMIT_MS = 25 * 60 * 1000;
@@ -354,7 +357,17 @@ export function stackProcesses(persistDir, config, { testScheduled = false } = {
 }
 
 /** Pattern redaction (test-rls.mjs) and then, L1, every generated value of the run by value (the KEK is base64). */
-const scrub = (text, values = []) => redactValues(redact(String(text)), values);
+const scrub = (text, secrets = []) =>
+  redactValues(
+    redact(String(text)),
+    secrets.map(({ value }) => value),
+  );
+
+/** The secrets of the local stack itself, by the name `supabase status` gives them. */
+const stackSecrets = (raw) =>
+  Object.entries(raw ?? {})
+    .filter(([name, value]) => /SECRET|SERVICE_ROLE|DB_URL/.test(name) && value !== '')
+    .map(([name, value]) => ({ name, value }));
 
 const tail = (text, values = []) =>
   String(text)
@@ -713,7 +726,8 @@ async function operator(deps, step, run, argv, extraEnv = {}) {
 /**
  * Step 2b: the login-role passwords, the keys, the Worker files and the synthetic users and org.
  * Writes only into the state folder (`config`, configPaths()). Returns the extra Playwright env. Every generated
- * value goes into `generated` (when given) as soon as it exists, so the caller can redact it from logs (L1).
+ * value goes into `generated` (when given; `{ name, value }`) as soon as it exists, so the caller can redact it from
+ * logs (L1) and look for it in the reports (D1-SEC-3).
  * `workerDbUrl` is the database URL the api and jobs Workers get their logins on (the fault proxy's with
  * --pg-fault-proxy); everything else here uses the stack's own.
  * @returns {Promise<{ ok: true, playwrightEnv: Record<string, string> } | { ok: false, problems: string[] }>}
@@ -726,7 +740,9 @@ export async function prepareLocal(
     const passwords = Object.fromEntries(
       LOGIN_ROLES.map(({ login }) => [login, deps.randomHex(24)]),
     );
-    generated.push(...Object.values(passwords));
+    for (const [login, value] of Object.entries(passwords)) {
+      generated.push({ name: `the password of ${login}`, value });
+    }
     const roles = deps.runSql({ url: stack.dbUrl, sql: loginRolesSql(passwords), vars: {} });
     if (!roles.ok) {
       throw new StepFailure(
@@ -737,7 +753,12 @@ export async function prepareLocal(
     const hmacKey = deps.randomHex(32);
     // L1: one KEK per run for both the api and jobs; it lives only in the two files of the state folder.
     const devKek = deps.randomBase64(DEV_KEK_BYTES);
-    generated.push(hmacKey, devKek, keys.privateJwk, JSON.parse(keys.privateJwk).d);
+    generated.push(
+      { name: 'MEDIA_LINK_HMAC_KEY', value: hmacKey },
+      { name: 'KEY_MANAGER_DEV_KEK', value: devKek },
+      { name: 'CANDIDATE_TOKEN_PRIVATE_JWK', value: keys.privateJwk },
+      { name: 'CANDIDATE_TOKEN_PRIVATE_JWK', value: JSON.parse(keys.privateJwk).d },
+    );
     const secrets = workerSecrets({
       stack: { ...stack, dbUrl: workerDbUrl },
       passwords,
@@ -759,7 +780,7 @@ export async function prepareLocal(
 
     // The synthetic users, the org and its members (prior art: scripts/test-auth-local.mjs).
     const password = `E2e${deps.randomHex(12)}9`;
-    generated.push(password);
+    generated.push({ name: 'E2E_USER_PASSWORD', value: password });
     const { enrolSmokeUser: enrol, createOrg: create, addMember: add } = deps.operators;
     const ids = {};
     for (const u of USERS) {
@@ -845,6 +866,7 @@ export function defaultDeps(overrides) {
     readText: (file) => readFileSync(file, 'utf8'),
     readMeasurement,
     startPgFaultProxy,
+    publishReports,
     // Owner-only on POSIX; never overwrites (the state folder is new for every run).
     writeSecret: (file, text) => {
       mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -892,8 +914,14 @@ export async function main(options) {
   // registered first, so it runs first: it kills every process tree, removes the state folder and
   // (security review SEC-E2) drops the login roles once they were set, best effort and synchronous.
   const live = { handles: [], proxy: null, stateDir: null, rolesDbUrl: null };
-  /** L1: every value generated in this run, redacted by value from each printed tail and process log. */
+  /**
+   * L1: every secret value of this run (`{ name, value }`), redacted by value from each printed tail and process log, and
+   * looked for in the reports that leave CI.
+   */
   const generated = [];
+  // D1-SEC-3 (d): the job uploads CHECKED_DIR only, so nothing of an earlier run may lie there.
+  const checkedDir = path.join(root, ...CHECKED_DIR.split('/'));
+  if (ci) rmSync(checkedDir, { recursive: true, force: true });
   const onSignal = () => {
     for (const h of live.handles) h.killNow();
     live.proxy?.killNow();
@@ -911,8 +939,10 @@ export async function main(options) {
 
   const result = await withLocalStack(deps, { stop: argv.includes('--stop') }, async () => {
     phases.supabase_ms = now() - t0;
-    const read = readStack(deps.stackEnv());
+    const stackEnv = deps.stackEnv();
+    const read = readStack(stackEnv);
     if (!read.ok) return [read.problem];
+    generated.push(...stackSecrets(stackEnv));
     const { stack } = read;
     log(`${TOOL}: building the candidate and recruiter apps (demo outbox on, local edge origin)`);
     const tb = now();
@@ -1113,6 +1143,26 @@ export async function main(options) {
       `the run took ${Math.round(totalMs / 1000)} s, over the ${limitMs / 60000}-minute CI job limit (${job})`,
     );
   }
+  /** Copies what is clean to the folder the job uploads (with --ci); the rest is a problem of the run. */
+  const publish = (from) => {
+    if (!ci) return;
+    try {
+      const { problems: kept, unseen } = deps.publishReports({ root, from, secrets: generated });
+      problems.push(...kept);
+      if (unseen > 0) {
+        const what = unseen === 1 ? 'video or picture is' : 'videos and pictures are';
+        const show = unseen === 1 ? 'it shows' : 'they show';
+        log(`${TOOL}: ${unseen} ${what} in the upload; what ${show} was not checked`);
+      }
+    } catch (e) {
+      problems.push(`could not check the reports (${codeOf(e)}): nothing is uploaded`);
+      rmSync(checkedDir, { recursive: true, force: true });
+    }
+  };
+  // Also after a failed Playwright, and after the Workers stopped: their logs are part of the reports. Only what the check
+  // itself puts there may lie in the folder.
+  if (ci) rmSync(checkedDir, { recursive: true, force: true });
+  publish(REPORT_DIRS);
   const manifest = {
     check: 'DC-D9',
     ci,
@@ -1133,6 +1183,7 @@ export async function main(options) {
     result: problems.length > 0 ? 'fail' : attempt.partial || phone ? 'partial-pass' : 'pass',
   };
   deps.writeFile(path.join(root, ...MANIFEST.split('/')), `${JSON.stringify(manifest, null, 2)}\n`);
+  publish([MANIFEST]);
   log(`${TOOL}: ${JSON.stringify(manifest)}`);
   if (problems.length > 0) {
     for (const p of problems) error(p.startsWith('  | ') ? p : `${TOOL}: ${p}`);

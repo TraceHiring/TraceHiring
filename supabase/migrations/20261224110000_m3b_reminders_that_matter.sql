@@ -1,5 +1,6 @@
 -- M3b, the fix round after its review (docs/reviews/M3b.md). M3B-REV-15: nobody is reminded of a request that no longer matters
 -- From 20261222120000 but for the end of the link and a cancelled drive, asked when a request is taken up and before each send.
+set local lock_timeout = '5s';
 create or replace function private.extra_time_reminders(p_limit int)
 returns table (request_id uuid, org_id uuid, user_id uuid, claim_id uuid, email text, org_name text, workspace_name text,
   decision_due_at timestamptz)

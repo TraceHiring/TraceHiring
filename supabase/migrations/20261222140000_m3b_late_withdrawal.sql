@@ -2,6 +2,7 @@
 -- 1. sessions_guard and sessions_closed_need_request: a session that ended, whose candidate withdrew afterwards and whose
 --    invitation expired or was revoked before the withdrawal was recorded, can be stored together with that withdrawal.
 -- 2. message_send_context: a message that was already queued when the candidate withdrew is not sent.
+set local lock_timeout = '5s';
 
 -- sessions_guard (from 20261222110000; one condition changed, its locks are unchanged).
 create or replace function private.sessions_guard()

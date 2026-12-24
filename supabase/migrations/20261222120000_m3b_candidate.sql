@@ -6,6 +6,7 @@
 --  reschedule for extra time (DB-8). 10. The two claims readers (W0-5, W0-8). 11. The sweep (DB-6).
 -- Error contract as M3a: a guard refuses with 42501 'TRACE_GUARD: <reason>', an append-only table with P0001.
 -- A function re-derived from an earlier migration starts with the line "-- m3b:<name>" (12, rls_m3b_bodies_live).
+set local lock_timeout = '5s';
 
 -- m3b_drop_constraint(table, definition): drops the one constraint of a table that has exactly this definition, or stops (the M3a
 -- pattern: a constraint is replaced by what it says, never by a guessed name). Dropped at the end of this file.
