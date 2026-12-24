@@ -22,9 +22,9 @@ runs, merges into `main` only with the founder's yes in its own chat, and brings
 - **M3b REVIEW**: PASS WITH CONDITIONS on `fba3f648` for the start of M4 and M5; both High findings and REV-9 closed. It rests until the final commit is named, then writes confirmation 2.
   Outage run 51505005136 on `fba3f648`: both gates passed (20 and 30 minutes). The red `m3b-withdrawal` test in it was a race in the test, proved and fixed (`86392ae0`). New: REV-28 (Medium,
   a question lost in a short outage is not asked for again), with BUILD 6; REV-29 (Low) accepted with conditions, owner M8.
-- **M4 BUILD 1** built the bridge (`m4/integration` `8ffb3f58`, pull request 23). Three fresh reviews: PASS WITH FINDINGS, no Blocking or High; findings and rulings in the shared notes,
-  `m4-bridge-review.md`. BUILD 1 does this fix round itself, up to 92 % of its context. **M4 BUILD 1b** then takes over (full verify, B-14, Wave 0): its card waits for the founder's click
-  since 11:05 IST; it reports to me first and waits. M5 merges only the reviewed bridge. The scratch server `m3b_api` is M4's, the local stack and the verify slot are M3b's.
+- **M4 BUILD 1b** (`local_91b94795-45e4-4ffb-930a-61444c829764`) leads M4 since 24 December, about 11:45 IST; BUILD 1 is full and rests. The bridge is built, reviewed three times, fixed and
+  confirmed (PASS for spec, security, database) at `c735ab29`; Linux CI on it (51524197062) was still running. When that is green in all five jobs: "GO M5 BUILD 1". BUILD 1b works on Wave 0,
+  steps 1 and 2; its step 3 (M4-a to M4-c) and the full verify wait for the final M3b commit and for the slot. My answers to its questions: shared notes, `m4-bridge-review.md`.
   M3b's migrations: 20261224140000 to 195959. I name the commits that M4 merges forward.
 - **M5 BUILD 1** is open and waits for "GO M5 BUILD 1" (reviewed M3b commit and M4's bridge commit). PREP, M6 SPEC and M8 SPEC rest.
 - New chats can only be started right after a message of the founder. A command that opens a permission prompt stops a chat until somebody clicks: at night use none.
@@ -50,6 +50,11 @@ runs, merges into `main` only with the founder's yes in its own chat, and brings
 - To send with "GO M4 BUILD 1" and "GO M5 BUILD 1": the new sentences of 24 December in `specs/m8-register.md` section 7 on `m8/spec` (M4: the notice says who grades what;
   M5: without a speech vendor a spoken answer is held for a person at once). Also: reports go to the second supervisor chat, not to the first.
 - Accepted for the beta, with a row in M3b's summary: W3-LOW-1 (owner M4), LAST-1, LAST-4, the unused rights of the coverage note (owner M8, no revoke now).
+- M3B-REV-17 (24 December): `set local lock_timeout = '5s'` is the first statement of every M3b migration and of all later ones; a rule in `check-migrations.mjs` demands it. No M3b file
+  was on staging or `main` when they were changed.
+- No manual start of the workflow with the e2e jobs on staging before its report check exists (M8 register R-41); the local browser job gets the check in the M3b fix round.
+- `private.current_integrity_bundle()` answers 'b1' until M4's streams S1 to S6 are merged; the switch to 'b2' is part of M4's exit gate.
+- Founder checks of M4 (typing on the phone, page in the background): drafted in the shared notes, wait for M4's test page; not before.
 - Order of a staging deploy: as CI does it. Set a grievance contact for every org there before the first M3b deploy. Synthetic data only.
 
 ## Founder: open
