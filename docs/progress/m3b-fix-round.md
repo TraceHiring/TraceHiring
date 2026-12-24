@@ -14,7 +14,7 @@ failed first, and each part of it was undone once to see a test fail.
 | M3B-REV-7 | Fixed, with a race in `scripts/test-concurrency-local.mjs` that failed before | `a215a7a3` |
 | M3B-REV-8 | On the branch since the merge `8c3b981f`; **not run in a browser yet**; the lead has not read it, nor what the writer said of the three M2 screens | `4e5a68d1` |
 | M3B-REV-9 | The three runs with broken rules (51489897762, 51489902269, 51489907030) failed as they should; the REVIEW chat judges them | |
-| M3B-REV-10 | First run 51489893076 on the reviewed code: 30 minutes without Postgres passed; 20 minutes without a network stopped at its first check, because the test knew nothing of the buttons that M3b put beside the question. Corrected by exact names. **What comes after that check is not proved on M3b code** | `fecf405e` |
+| M3B-REV-10 | **Both gates passed on M3b code:** run 51505005136 on `fba3f648`, job `e2e-m3a-chaos`, 20 minutes without a network and 30 without Postgres (59 minutes). The run as a whole is red for the second unstable test below. Once more on the final commit | `fecf405e` |
 | M3B-REV-11 | Done: NVDA (M8, founder 2026-12-24) and the others of the review's row, summary section 5 | this commit |
 | M3B-REV-12, 13, 24 | Fixed by a writer, merged; not reviewed | `c47e9c3f`, `3893e165`, `b15c2b3c` |
 | M3B-REV-14 | Fixed as W2-2 says; ruled so by supervisor 2. The state of the session and of the invitation still tell an assigned reviewer (asked of the database: 6 of 6, 12 of 12): owner M6, summary section 5 | `53d3491b` |
@@ -28,7 +28,8 @@ failed first, and each part of it was undone once to see a test fail.
 | M3B-REV-22, LAST-2 | Fixed | `911fbbd3` |
 | M3B-REV-23 | Fixed, on the status page too | `ad7e78c2` |
 | LAST-3 | Fixed | `11aa04c4` |
-| M3B-REV-25, CONF-1 | Edge: a writer, branch `m3b/fix-edge`. **Open**: the allow-list test in the browser, after the reviewer's list | |
+| CONF-1 | Fixed, not by api's word alone: on hold api can know of a withdrawal before the list has reached it. Spec FIX-6 | `66a78d96` |
+| M3B-REV-25 | Edge: the 6 hours from above, the key at the end of the window, a session stored by M3a's own code. **Open**: the allow-list test in the browser, after the reviewer's list | `fe3a47a1` |
 | M3B-REV-26 | Done; the run is replaced by the one of the final commit | this commit |
 | LAST-1, LAST-4, W3-LOW-1 | Accepted by supervisor 2, summary section 5 | |
 | FIX-5 (Medium, new) | Found with the red run 51501996298: a photo that was not saved was said above the visible part of the page. Fixed on the photo, notice and rules steps, and every error comes into view; seen in units, in a browser (`candidate-ui.spec.ts`) with CI run 51507089319 | `517c6634` |
