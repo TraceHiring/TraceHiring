@@ -95,9 +95,9 @@ export const QualityCard = z.discriminatedUnion('state', [
     rubricVersion: z.string().min(1).max(64),
     scoringVersion: z.string().min(1).max(64),
     ...marks(),
-    /** From m5-scoring-v1 on: how many questions count, and how many the candidate was given. */
+    /** From m5-scoring-v1 on: how many questions count, and how many the plan of the test holds (§4.1). */
     itemsAssessed: z.int().min(0).optional(),
-    itemsTotal: z.int().min(1).optional(),
+    itemsPlanned: z.int().min(1).optional(),
   }),
 ]);
 export type QualityCard = z.infer<typeof QualityCard>;

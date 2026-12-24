@@ -106,7 +106,7 @@ describe('the progress of the sections while there is no total (M5-2)', () => {
     expect(ok(QualityCard, { state: 'pending', progress: [section], score: 70 })).toBe(false);
   });
   it('a ready card may count the questions', () => {
-    const value = { ...card, partial: true, calibrated: true, itemsAssessed: 5, itemsTotal: 6 };
+    const value = { ...card, partial: true, calibrated: true, itemsAssessed: 5, itemsPlanned: 6 };
     expect(QualityCard.parse(value)).toEqual(value);
   });
 });
