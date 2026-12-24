@@ -992,7 +992,7 @@ create function pg_temp.wd(p_key text) returns text language sql as $f$
   select pg_temp.supd(p_key, jsonb_build_object('state', 'withdrawn', 'withdrawn_at', '2026-10-14 10:05:00+00', 'mirror_seq', 9))
 $f$;
 grant execute on function pg_temp.rid(text) to public;
-select plan(123);
+select plan(137);
 -- Org A's policy: 10 percent is automatic. ds: a scheduled-mode drive in workspace A1; w2: the workspace A2 version.
 select pg_temp.pooltv('ta', pg_temp.id('A'), pg_temp.id('A1'));
 select pg_temp.pooltv('t2', pg_temp.id('A'), pg_temp.id('A2'));
@@ -1300,6 +1300,9 @@ select matches(pg_temp.asked('k4'), '^t[|][1-9][0-9]*[|]0$', 'control: the other
 -- ===== The constraints of extra_time_requests alone (M3B-REV-16) =====
 -- The guard checks first in every case above. Here it is off. x: a row for k1's org that names no invitation of its own, so that a row
 -- which passes every CHECK stops at the foreign key.
+-- k5 to k9: invitations without a request, for the keys below; dw2 and db1: a drive of workspace A2 and one of org B.
+select pg_temp.cready('k' || n, 'ta') from generate_series(5, 9) as n;
+select pg_temp.drive('dw2', 't2', 'scheduled'), pg_temp.drive('db1', 'tb', 'scheduled');
 alter table public.extra_time_requests disable trigger user;
 create function pg_temp.x(p_over jsonb) returns text language sql as $f$
   select pg_temp.a('op', (select format('insert into public.extra_time_requests (%s) values (%s)', string_agg(quote_ident(e.key), ', ' order by e.key), string_agg(quote_nullable(e.value), ', ' order by e.key))
@@ -1313,5 +1316,34 @@ select matches(pg_temp.x('{"requested_pct": 50, "choice": "start_now", "granted_
 select matches(pg_temp.x('{"granted_pct": 0}'), '^23514.*extra_time_auto"', 'CHECK extra_time_auto: nor does the automatic answer grant another number');
 select matches(pg_temp.x('{"requested_pct": 50, "choice": "start_now", "policy_max_pct": 26, "granted_pct": 26}'), '^23514.*extra_time_requests_policy_max_pct_check', 'CHECK: the automatic part is 25 percent at most');
 select matches(pg_temp.x('{"choice": "start_now", "policy_max_pct": -1, "granted_pct": -1}'), '^23514.*extra_time_requests_policy_max_pct_check', 'CHECK: and 0 at least');
+-- xk(key, changes): that row for an invitation of its own, in the drive ds of workspace A1.
+create function pg_temp.xk(p_key text, p_over jsonb default '{}') returns text language sql as $f$
+  select pg_temp.x(jsonb_build_object('invitation_id', pg_temp.id(p_key), 'drive_id', pg_temp.id('ds')) || p_over)
+$f$;
+select is(pg_temp.xk('k5'), 'OK 1', 'control: an invitation and a drive of that workspace are taken');
+select matches(pg_temp.xk('k6', jsonb_build_object('workspace_id', pg_temp.id('A2'), 'drive_id', null)), '^23503.*extra_time_requests_org_id_invitation_id_workspace_id_fkey', 'FK: the workspace of the invitation, no other');
+select matches(pg_temp.xk('k7', jsonb_build_object('org_id', pg_temp.id('B'), 'drive_id', null)), '^23503.*extra_time_requests_org_id_invitation_id_workspace_id_fkey', 'FK: and its org');
+select matches(pg_temp.xk('k8', jsonb_build_object('drive_id', pg_temp.id('dw2'))), '^23503.*extra_time_requests_org_id_drive_id_workspace_id_fkey', 'FK: no drive of another workspace');
+select matches(pg_temp.xk('k9', jsonb_build_object('drive_id', pg_temp.id('db1'))), '^23503.*extra_time_requests_org_id_drive_id_workspace_id_fkey', 'FK: nor one of another org');
+
+-- ===== The constraints of the reminder outbox (M3B-REV-16) =====
+-- rs(user, changes): a reminder of the request of k1, which has none. left_(column, id): how many rows are left for it.
+create function pg_temp.rs(p_user uuid, p_over jsonb default '{}') returns text language sql as $f$
+  select pg_temp.a('op', pg_temp.ins('private.extra_time_reminder_sends', jsonb_build_object('org_id', pg_temp.id('A'), 'request_id', pg_temp.rid('k1'), 'user_id', p_user) || p_over))
+$f$;
+create function pg_temp.left_(p_col text, p_id uuid) returns text language sql volatile as $f$
+  select pg_temp.opv(format('select count(*)::text from private.extra_time_reminder_sends where %I = %L', p_col, p_id))
+$f$;
+insert into auth.users (id, aud, role, email) values ('00000000-0000-4000-8000-0000000000f1', 'authenticated', 'authenticated', 'p-leaves@example.test');
+select is(pg_temp.rs(pg_temp.id('owner')) || ' ' || pg_temp.rs('00000000-0000-4000-8000-0000000000f1'), 'OK 1 OK 1', 'control: one reminder for each of two users');
+select matches(pg_temp.rs(pg_temp.id('owner')), '^23505.*extra_time_reminder_sends_pkey', 'PK: one reminder of a request for a user');
+select matches(pg_temp.rs(pg_temp.id('admin'), '{"attempts": -1}'), '^23514.*extra_time_reminder_sends_attempts_check', 'CHECK: no attempts below 0');
+select matches(pg_temp.rs(pg_temp.id('recruiter'), '{"sent_at": "2026-10-14 10:00:00+00", "closed_at": "2026-10-14 10:00:00+00"}'), '^23514.*extra_time_reminder_sends_check"', 'CHECK: never both sent and closed unsent');
+select matches(pg_temp.rs(pg_temp.id('owner'), jsonb_build_object('request_id', gen_random_uuid())), '^23503.*extra_time_reminder_sends_org_id_request_id_fkey', 'FK: a request that exists');
+select matches(pg_temp.rs(pg_temp.id('reviewer'), jsonb_build_object('org_id', pg_temp.id('B'))), '^23503.*extra_time_reminder_sends_org_id_request_id_fkey', 'FK: of the same org');
+select matches(pg_temp.rs(gen_random_uuid()), '^23503.*extra_time_reminder_sends_user_id_fkey', 'FK: a user who exists');
+select is(pg_temp.a('op', 'delete from auth.users where id = ''00000000-0000-4000-8000-0000000000f1''') || '|' || pg_temp.left_('user_id', '00000000-0000-4000-8000-0000000000f1'), 'OK 1|0', 'FK: the reminders of a user go with the user');
+create temp table gone as select pg_temp.rid('k1') as id;
+select matches(pg_temp.left_('request_id', (select id from gone)) || '|' || pg_temp.a('op', format('delete from public.extra_time_requests where id = %L', (select id from gone))) || '|' || pg_temp.left_('request_id', (select id from gone)), '^[1-9][0-9]*[|]OK 1[|]0$', 'FK: and the reminders of a request with the request');
 select * from finish();
 rollback;
