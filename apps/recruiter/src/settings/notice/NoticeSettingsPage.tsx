@@ -17,6 +17,9 @@ export const MISSING_CONTACT_TEXT =
 const CHANGED_TEXT =
   'Somebody else changed these settings since you opened them. What you typed is still here.';
 
+const SAVED_TEXT = 'Saved.';
+const SAVED_BEFORE_TEXT = 'Saved. What you typed after that is not saved yet.';
+
 type Key = Exclude<keyof OrgPoliciesRes, 'version'>;
 type Fields = Record<Key, string>;
 export type PolicyErrors = Partial<Record<Key, string>>;
@@ -187,18 +190,26 @@ function PoliciesEditor({ api, initial }: { api: ApiClient; initial: OrgPolicies
   const [fields, setFields] = useState(() => fieldsOf(initial));
   const [errors, setErrors] = useState<PolicyErrors>({});
   const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
+  const [savedNote, setSavedNote] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const inputs = useRef(new Map<Key, HTMLInputElement>());
 
-  const adopt = (next: OrgPoliciesRes) => {
+  /** Takes the server's values, but for a field that was typed in since the request left with `sent`. */
+  const adopt = (next: OrgPoliciesRes, sent: Fields) => {
+    const stored = fieldsOf(next);
     setSaved(next);
-    setFields(fieldsOf(next));
+    setFields((current) => {
+      const merged = { ...stored };
+      for (const { key } of FIELDS) {
+        if (current[key] !== sent[key]) merged[key] = current[key];
+      }
+      return merged;
+    });
     setErrors({});
   };
 
   const save = async () => {
-    setNote(null);
+    setSavedNote(false);
     setFailure(null);
     const built = toPolicyRequest(fields, saved.version);
     if (!built.ok) {
@@ -212,8 +223,8 @@ function PoliciesEditor({ api, initial }: { api: ApiClient; initial: OrgPolicies
     const result = await putOrgPolicies(api, built.request);
     setBusy(false);
     if (result.ok) {
-      adopt(result.data);
-      setNote('Saved.');
+      adopt(result.data, fields);
+      setSavedNote(true);
     } else {
       setFailure(result.code);
     }
@@ -224,12 +235,16 @@ function PoliciesEditor({ api, initial }: { api: ApiClient; initial: OrgPolicies
     const result = await getOrgPolicies(api);
     setBusy(false);
     if (result.ok) {
-      adopt(result.data);
+      adopt(result.data, fields);
       setFailure(null);
     } else {
       setFailure(result.code);
     }
   };
+
+  // The note goes at the next key press, so words that differ from the saved ones were typed while the save ran.
+  const stored = fieldsOf(saved);
+  const unsaved = FIELDS.some(({ key }) => fields[key] !== stored[key]);
 
   return (
     <div className={ui.stack}>
@@ -240,7 +255,7 @@ function PoliciesEditor({ api, initial }: { api: ApiClient; initial: OrgPolicies
         busy={busy}
         onField={(key, value) => {
           setFields((current) => ({ ...current, [key]: value }));
-          setNote(null);
+          setSavedNote(false);
         }}
         onSave={() => void save()}
         inputRef={(key, element) => {
@@ -248,7 +263,7 @@ function PoliciesEditor({ api, initial }: { api: ApiClient; initial: OrgPolicies
           else inputs.current.set(key, element);
         }}
       />
-      {note !== null && <p role="status">{note}</p>}
+      {savedNote && <p role="status">{unsaved ? SAVED_BEFORE_TEXT : SAVED_TEXT}</p>}
       {failure !== null && (
         <p role="alert" className={ui.alert}>
           {failure === 'conflict' ? CHANGED_TEXT : errorText(failure)}

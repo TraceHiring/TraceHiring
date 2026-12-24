@@ -12,6 +12,7 @@ import { failure, fakeApi, info, ORG_ID, type Handler } from '../bank/testing/ap
 import { mountScreen, type Mounted } from '../bank/testing/dom.test-helpers';
 import { MemoryRouter } from 'react-router';
 import { OrgInfoContext, ApiContext } from '../api/runtime';
+import { errorText } from '../common/messages';
 import { buildRoutes } from '../routes';
 import { NO_ACCESS_TEXT, navFor } from '../shell/nav';
 import { AccommodationsRoute, CONFLICT_TEXT } from './RequestsPage';
@@ -231,6 +232,72 @@ describe('the waiting requests', () => {
     expect(el.container.querySelector('[role="alert"]')).not.toBeNull();
     await el.click(el.button(/^Next page/));
     expect(el.container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it.each<[string, number, string, string]>([
+    ['a refusal', 409, 'conflict', CONFLICT_TEXT],
+    ['another failure', 503, 'unavailable', errorText('unavailable')],
+  ])(
+    '%s that comes after paging is said on the page the reader is on now, and leaves the reader there',
+    async (_name, status, code, text) => {
+      let answer: () => void = () => undefined;
+      const { el, calls } = await mount((call) => {
+        if (call.path === grantPath(1)) {
+          return {
+            ...failure(status, code),
+            after: new Promise<void>((resolve) => {
+              answer = resolve;
+            }),
+          };
+        }
+        if (call.path !== listPath(WS)) return undefined;
+        return call.query['cursor'] === undefined
+          ? { body: { requests: [request(1)], nextCursor: 'next-1' } }
+          : { body: { requests: [request(3)], nextCursor: null } };
+      });
+      await el.click(el.button('Approve +50 %'));
+      await el.click(el.button(/^Next page/));
+      const reads = calls.filter((c) => c.method === 'GET').length;
+      answer();
+      await el.settle();
+      expect(rows(el)[0]?.textContent).toContain('5 Dec 2026');
+      expect(calls.filter((c) => c.method === 'GET')).toHaveLength(reads);
+      // Never silent: the answer that was given did not count.
+      expect(el.container.querySelector('[role="alert"]')?.textContent).toBe(
+        `About a request on another page: ${text}`,
+      );
+      // The focus stays where the paging put it.
+      expect(document.activeElement).toBe(el.container.querySelector('h2'));
+    },
+  );
+
+  it('a refusal that finds the reader back on its page reads that page again', async () => {
+    let answer: () => void = () => undefined;
+    let decided = false;
+    const { el } = await mount((call) => {
+      if (call.path === grantPath(1)) {
+        return {
+          ...failure(409, 'conflict'),
+          after: new Promise<void>((resolve) => {
+            answer = resolve;
+          }),
+        };
+      }
+      if (call.path !== listPath(WS)) return undefined;
+      return call.query['cursor'] === undefined
+        ? { body: { requests: [request(decided ? 2 : 1)], nextCursor: 'next-1' } }
+        : { body: { requests: [request(3)], nextCursor: null } };
+    });
+    await el.click(el.button('Approve +50 %'));
+    await el.click(el.button(/^Next page/));
+    await el.click(el.button(/^Previous page/));
+    decided = true;
+    answer();
+    await el.settle();
+    const alert = el.container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toBe(CONFLICT_TEXT);
+    expect(document.activeElement).toBe(alert);
+    expect(rows(el)[0]?.textContent).toContain('2 Dec 2026');
   });
 
   it('pages by the cursor and keeps each workspace to itself', async () => {

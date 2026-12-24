@@ -18,6 +18,8 @@ import { usePageFocus } from '../review/page-focus';
 import { loadWorkspaces, type Workspace } from './workspaces';
 
 export const CONFLICT_TEXT = 'This request was already decided or has ended';
+/** Before the text of a failure that comes after the reader has gone to another page. */
+export const OTHER_PAGE_TEXT = 'About a request on another page: ';
 export const SILENCE_TEXT = 'With no decision only the automatic amount is given.';
 
 /** Which requests a list holds: the waiting ones first of all, or every one. */
@@ -177,11 +179,14 @@ function WorkspaceRequests({
   const [answeredId, setAnsweredId] = useState<string | null>(null);
   /** The row answered last: only its answer may take the focus. */
   const latest = useRef<string | null>(null);
-  const [failure, setFailure] = useState<{ text: string } | null>(null);
+  /** How many pages the reader is past the first one: an answer may come after the reader has left its page. */
+  const position = useRef(0);
+  const [failure, setFailure] = useState<{ text: string; here: boolean } | null>(null);
   const message = useRef<HTMLParagraphElement>(null);
-  // The pressed button was disabled, and after a 409 it is gone: the keyboard goes on from the message.
+  // The pressed button was disabled, and after a 409 it is gone: the keyboard goes on from the message. On another
+  // page there was no such button: the message is only announced.
   useEffect(() => {
-    if (failure !== null) message.current?.focus();
+    if (failure?.here === true) message.current?.focus();
   }, [failure]);
 
   /** What was said about one row or one answer ends with the page it was on. */
@@ -194,17 +199,25 @@ function WorkspaceRequests({
   const decide = async (id: string, approve: boolean) => {
     forget();
     latest.current = id;
+    const asked = position.current;
     setBusyIds((ids) => new Set([...ids, id]));
     const result = await grantExtraTime(api, id, { approve });
     setBusyIds((ids) => new Set([...ids].filter((other) => other !== id)));
     if (result.ok) {
       pager.patch((rows) => rows.map((r) => (r.id === id ? result.data : r)));
       if (latest.current === id) setAnsweredId(id);
-    } else if (result.code === 'conflict') {
-      setFailure({ text: CONFLICT_TEXT });
+      return;
+    }
+    const text = result.code === 'conflict' ? CONFLICT_TEXT : errorText(result.code);
+    if (position.current !== asked) {
+      // The reader is on another page: say it there, and leave the reader there. Going back reads that page again.
+      setFailure({ text: OTHER_PAGE_TEXT + text, here: false });
+      return;
+    }
+    setFailure({ text, here: true });
+    if (result.code === 'conflict') {
+      position.current = 0;
       pager.reset();
-    } else {
-      setFailure({ text: errorText(result.code) });
     }
   };
 
@@ -244,10 +257,12 @@ function WorkspaceRequests({
         {...(named ? { of: workspace.name } : {})}
         onPrevious={() => {
           forget();
+          position.current -= 1;
           previous();
         }}
         onNext={() => {
           forget();
+          position.current += 1;
           next();
         }}
       />
