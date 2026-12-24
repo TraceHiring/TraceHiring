@@ -1,7 +1,8 @@
 // The served layout check of a package v2 message (spec m1 R5-59 a, R5-61 f, R5-62 b). Pure: no I/O. One
 // implementation for both stages: the mirror runs it before anything is written (M1-i layout reads), the quality
-// stage again before anything is scored (defence in depth); each stage throws its own constant codes. It lives under
-// quality/ because quality files may import only quality files (rule 1 boundary); the neutral mirror imports it.
+// stage again before anything is scored (defence in depth); each stage throws its own constant codes. It lives in
+// @trace/shared because the mirror belongs to M4 and quality/ to M5, and quality files may import only their own side and shared
+// packages (rule 1 boundary; the M4 bridge, B-11).
 // Rule 1: nothing here knows of integrity data, scores or keys.
 
 /** A section of the pinned version, in `position` order; drawCount is sections.draw_count (null: inline). */

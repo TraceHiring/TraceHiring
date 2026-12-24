@@ -6,7 +6,7 @@ import { MockLlmGrader, type LlmGrader } from '@trace/vendors';
 import { describe, expect, it } from 'vitest';
 import { inTx, qualityHandlers, shared, table, type FakeDb } from './fake-db.test-helpers.js';
 import { runQuality } from './handler.js';
-import { QUALITY_LAYOUT_CODES, checkServedLayout } from './layout.js';
+import { QUALITY_LAYOUT_CODES, checkServedLayout } from '@trace/shared/session-layout';
 import { SQL } from './store.js';
 import { Q2, qualityWorldV2 } from './world-v2.test-helpers.js';
 import { IDS, qualityWorld } from './world.test-helpers.js';

@@ -16,7 +16,7 @@
 // statement; answers still map to items only through served[] (position -> item), so an answer at a position with
 // no served row is `mirror_final_invalid` (retry, then the DLQ). Before anything is written (and after the key, so a
 // re-delivery of a mirrored session still returns there), the served slots and the pool section list are checked
-// against the pinned version's layout, read with the M1-i column grants (../quality/layout.ts: a pure check with no
+// against the pinned version's layout, read with the M1-i column grants (@trace/shared/session-layout: a pure check with no
 // score or key, the one implementation the quality stage repeats): a served row at another item's slot, or a pool
 // section missing from poolSectionIds, is `mirror_bad_served_position` / `mirror_bad_draws` (retry, then the DLQ),
 // and nothing is stored. Two different bodies for one session can therefore never be scored from the first body's
@@ -47,7 +47,7 @@ import type { Logger } from '@trace/shared/log';
 import { sessionItemsV2 } from './draws.js';
 import { voiceMedia } from './voice.js';
 import { readFinalAnswers, sha256Hex, verifiedPhoto } from './evidence.js';
-import { MIRROR_LAYOUT_CODES, checkServedLayout } from '../quality/layout.js';
+import { MIRROR_LAYOUT_CODES, checkServedLayout } from '@trace/shared/session-layout';
 import {
   authorityColumns,
   consentExists,

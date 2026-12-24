@@ -6,7 +6,11 @@ import { MockLlmGrader, type LlmGrader } from '@trace/vendors';
 import { describe, expect, it } from 'vitest';
 import { inTx, qualityHandlers, table, type FakeDb, type Handler } from './fake-db.test-helpers.js';
 import { runQuality } from './handler.js';
-import { checkServedLayout, QUALITY_LAYOUT_CODES, type LayoutMessage } from './layout.js';
+import {
+  checkServedLayout,
+  QUALITY_LAYOUT_CODES,
+  type LayoutMessage,
+} from '@trace/shared/session-layout';
 import { computeAnswerQuality, meetsCutoff, type ScoreInput } from './score.js';
 import { SQL } from './store.js';
 import { planScoredItems } from './v2.js';

@@ -12,6 +12,8 @@
     "./contracts/tenancy": "./src/contracts-tenancy.ts",
     "./contracts/candidate": "./src/contracts-candidate.ts",
     "./contracts/d1": "./src/contracts-d1.ts",
+    "./contracts/d1-integrity": "./src/contracts-d1-integrity.ts",
+    "./contracts/d1-quality": "./src/contracts-d1-quality.ts",
     "./contracts/m1": "./src/contracts-m1.ts",
     "./contracts/m2": "./src/contracts-m2.ts",
     "./canonical-json": "./src/canonical-json.ts",
@@ -25,6 +27,7 @@
     "./device-policy": "./src/device-policy.ts",
     "./voice-policy": "./src/voice-policy.ts",
     "./session-chain": "./src/session-chain.ts",
+    "./session-layout": "./src/session-layout.ts",
     "./sha256-sync": "./src/sha256-sync.ts",
     "./jobs": "./src/jobs.ts"
   },

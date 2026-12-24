@@ -12,7 +12,7 @@
 import type { SessionWithdrawnMessage } from '@trace/shared/contracts/candidate';
 import type { SqlTx } from '@trace/shared/jobs';
 import type { Logger } from '@trace/shared/log';
-import { MIRROR_LAYOUT_CODES, checkServedLayout } from '../quality/layout.js';
+import { MIRROR_LAYOUT_CODES, checkServedLayout } from '@trace/shared/session-layout';
 import { servedOf, sessionItemsV2 } from './draws.js';
 import { WITHDRAWN_FALLBACK, constantError, isClosed } from './handler.js';
 import { voiceMedia } from './voice.js';

@@ -35,7 +35,7 @@ import type { z } from 'zod';
 import type { SessionItemInsert } from './draws.js';
 import { photoStorable } from './evidence.js';
 import type { VoiceMedia } from './voice.js';
-import type { LayoutItem, LayoutSection } from '../quality/layout.js';
+import type { LayoutItem, LayoutSection } from '@trace/shared/session-layout';
 
 type Diary = z.infer<typeof DiaryMirror>;
 type Nudge = z.infer<typeof NudgeMirror>;
