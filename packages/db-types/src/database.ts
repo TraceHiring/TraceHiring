@@ -1005,14 +1005,14 @@ isOneToOne: false
                   ]
                 },"item_versions": {
                   Row: {
-                    "ai_draft_job_id": string | null,"approved_at": string | null,"approved_by": string | null,"content_sha256": string,"created_at": string,"created_by": string | null,"difficulty": number | null,"format": Database["public"]['Enums']["section_format"],"id": string,"import_job_id": string | null,"import_row_no": number | null,"is_parameterised": boolean,"item_id": string,"key_reviewed_by": string | null,"language": string,"max_answer_seconds": number | null,"media": Json | null,"options": Json | null,"org_id": string,"origin": string,"param_spec": Json | null,"position": number | null,"prep_seconds": number | null,"reviewed_by": string | null,"rubric_version_id": string | null,"section_id": string | null,"skill_key": string | null,"source_item_version_id": string | null,"status": Database["public"]['Enums']["item_status"],"stem": string,"test_id": string | null,"test_version_id": string | null,"version_no": number,"workspace_id": string
+                    "ai_draft_job_id": string | null,"approved_at": string | null,"approved_by": string | null,"content_sha256": string,"created_at": string,"created_by": string | null,"difficulty": number | null,"follow_ups": Json | null,"format": Database["public"]['Enums']["section_format"],"id": string,"import_job_id": string | null,"import_row_no": number | null,"is_parameterised": boolean,"item_id": string,"key_reviewed_by": string | null,"language": string,"max_answer_seconds": number | null,"media": Json | null,"options": Json | null,"org_id": string,"origin": string,"param_spec": Json | null,"position": number | null,"prep_seconds": number | null,"reviewed_by": string | null,"rubric_version_id": string | null,"section_id": string | null,"skill_key": string | null,"source_item_version_id": string | null,"status": Database["public"]['Enums']["item_status"],"stem": string,"test_id": string | null,"test_version_id": string | null,"typing_benchmark": Json | null,"typing_passage": string | null,"typing_seconds": number | null,"version_no": number,"workspace_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "ai_draft_job_id"?: string | null,"approved_at"?: string | null,"approved_by"?: string | null,"content_sha256": string,"created_at"?: string,"created_by"?: string | null,"difficulty"?: number | null,"format": Database["public"]['Enums']["section_format"],"id"?: string,"import_job_id"?: string | null,"import_row_no"?: number | null,"is_parameterised"?: boolean,"item_id"?: string,"key_reviewed_by"?: string | null,"language"?: string,"max_answer_seconds"?: number | null,"media"?: Json | null,"options"?: Json | null,"org_id": string,"origin"?: string,"param_spec"?: Json | null,"position"?: number | null,"prep_seconds"?: number | null,"reviewed_by"?: string | null,"rubric_version_id"?: string | null,"section_id"?: string | null,"skill_key"?: string | null,"source_item_version_id"?: string | null,"status"?: Database["public"]['Enums']["item_status"],"stem": string,"test_id"?: string | null,"test_version_id"?: string | null,"version_no"?: number,"workspace_id": string
+                    "ai_draft_job_id"?: string | null,"approved_at"?: string | null,"approved_by"?: string | null,"content_sha256": string,"created_at"?: string,"created_by"?: string | null,"difficulty"?: number | null,"follow_ups"?: Json | null,"format": Database["public"]['Enums']["section_format"],"id"?: string,"import_job_id"?: string | null,"import_row_no"?: number | null,"is_parameterised"?: boolean,"item_id"?: string,"key_reviewed_by"?: string | null,"language"?: string,"max_answer_seconds"?: number | null,"media"?: Json | null,"options"?: Json | null,"org_id": string,"origin"?: string,"param_spec"?: Json | null,"position"?: number | null,"prep_seconds"?: number | null,"reviewed_by"?: string | null,"rubric_version_id"?: string | null,"section_id"?: string | null,"skill_key"?: string | null,"source_item_version_id"?: string | null,"status"?: Database["public"]['Enums']["item_status"],"stem": string,"test_id"?: string | null,"test_version_id"?: string | null,"typing_benchmark"?: Json | null,"typing_passage"?: string | null,"typing_seconds"?: number | null,"version_no"?: number,"workspace_id": string
                   }
                   Update: {
-                    "ai_draft_job_id"?: string | null,"approved_at"?: string | null,"approved_by"?: string | null,"content_sha256"?: string,"created_at"?: string,"created_by"?: string | null,"difficulty"?: number | null,"format"?: Database["public"]['Enums']["section_format"],"id"?: string,"import_job_id"?: string | null,"import_row_no"?: number | null,"is_parameterised"?: boolean,"item_id"?: string,"key_reviewed_by"?: string | null,"language"?: string,"max_answer_seconds"?: number | null,"media"?: Json | null,"options"?: Json | null,"org_id"?: string,"origin"?: string,"param_spec"?: Json | null,"position"?: number | null,"prep_seconds"?: number | null,"reviewed_by"?: string | null,"rubric_version_id"?: string | null,"section_id"?: string | null,"skill_key"?: string | null,"source_item_version_id"?: string | null,"status"?: Database["public"]['Enums']["item_status"],"stem"?: string,"test_id"?: string | null,"test_version_id"?: string | null,"version_no"?: number,"workspace_id"?: string
+                    "ai_draft_job_id"?: string | null,"approved_at"?: string | null,"approved_by"?: string | null,"content_sha256"?: string,"created_at"?: string,"created_by"?: string | null,"difficulty"?: number | null,"follow_ups"?: Json | null,"format"?: Database["public"]['Enums']["section_format"],"id"?: string,"import_job_id"?: string | null,"import_row_no"?: number | null,"is_parameterised"?: boolean,"item_id"?: string,"key_reviewed_by"?: string | null,"language"?: string,"max_answer_seconds"?: number | null,"media"?: Json | null,"options"?: Json | null,"org_id"?: string,"origin"?: string,"param_spec"?: Json | null,"position"?: number | null,"prep_seconds"?: number | null,"reviewed_by"?: string | null,"rubric_version_id"?: string | null,"section_id"?: string | null,"skill_key"?: string | null,"source_item_version_id"?: string | null,"status"?: Database["public"]['Enums']["item_status"],"stem"?: string,"test_id"?: string | null,"test_version_id"?: string | null,"typing_benchmark"?: Json | null,"typing_passage"?: string | null,"typing_seconds"?: number | null,"version_no"?: number,"workspace_id"?: string
                   }
                   Relationships: [
                     {
@@ -1707,14 +1707,14 @@ isOneToOne: false
                   ]
                 },"responses": {
                   Row: {
-                    "answer_kind": string,"answer_sha256": string,"final_choice": string | null,"final_seq": number,"final_text": string | null,"id": string,"org_id": string,"session_id": string,"session_item_id": string,"submitted_at": string
+                    "active_ms": number | null,"answer_kind": string,"answer_sha256": string,"final_choice": string | null,"final_seq": number,"final_text": string | null,"id": string,"org_id": string,"session_id": string,"session_item_id": string,"submitted_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "answer_kind": string,"answer_sha256": string,"final_choice"?: string | null,"final_seq": number,"final_text"?: string | null,"id"?: string,"org_id": string,"session_id": string,"session_item_id": string,"submitted_at": string
+                    "active_ms"?: number | null,"answer_kind": string,"answer_sha256": string,"final_choice"?: string | null,"final_seq": number,"final_text"?: string | null,"id"?: string,"org_id": string,"session_id": string,"session_item_id": string,"submitted_at": string
                   }
                   Update: {
-                    "answer_kind"?: string,"answer_sha256"?: string,"final_choice"?: string | null,"final_seq"?: number,"final_text"?: string | null,"id"?: string,"org_id"?: string,"session_id"?: string,"session_item_id"?: string,"submitted_at"?: string
+                    "active_ms"?: number | null,"answer_kind"?: string,"answer_sha256"?: string,"final_choice"?: string | null,"final_seq"?: number,"final_text"?: string | null,"id"?: string,"org_id"?: string,"session_id"?: string,"session_item_id"?: string,"submitted_at"?: string
                   }
                   Relationships: [
                     {
@@ -1779,14 +1779,14 @@ isOneToOne: false
                   ]
                 },"ruleset_versions": {
                   Row: {
-                    "band_rule_version_id": string | null,"catalog_version": string | null,"content_sha256": string | null,"id": string,"org_id": string,"preset_key": string | null,"preset_version": number | null,"published_at": string | null,"settings": Json | null,"signal_settings": NonNullable<Json>,"test_id": string,"version_no": number,"workspace_id": string
+                    "band_rule_version_id": string | null,"catalog_version": string | null,"content_sha256": string | null,"id": string,"integrity_bundle": string | null,"org_id": string,"preset_key": string | null,"preset_version": number | null,"published_at": string | null,"settings": Json | null,"signal_settings": NonNullable<Json>,"test_id": string,"version_no": number,"workspace_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "band_rule_version_id"?: string | null,"catalog_version"?: string | null,"content_sha256"?: string | null,"id"?: string,"org_id": string,"preset_key"?: string | null,"preset_version"?: number | null,"published_at"?: string | null,"settings"?: Json | null,"signal_settings": NonNullable<Json>,"test_id": string,"version_no": number,"workspace_id": string
+                    "band_rule_version_id"?: string | null,"catalog_version"?: string | null,"content_sha256"?: string | null,"id"?: string,"integrity_bundle"?: string | null,"org_id": string,"preset_key"?: string | null,"preset_version"?: number | null,"published_at"?: string | null,"settings"?: Json | null,"signal_settings": NonNullable<Json>,"test_id": string,"version_no": number,"workspace_id": string
                   }
                   Update: {
-                    "band_rule_version_id"?: string | null,"catalog_version"?: string | null,"content_sha256"?: string | null,"id"?: string,"org_id"?: string,"preset_key"?: string | null,"preset_version"?: number | null,"published_at"?: string | null,"settings"?: Json | null,"signal_settings"?: NonNullable<Json>,"test_id"?: string,"version_no"?: number,"workspace_id"?: string
+                    "band_rule_version_id"?: string | null,"catalog_version"?: string | null,"content_sha256"?: string | null,"id"?: string,"integrity_bundle"?: string | null,"org_id"?: string,"preset_key"?: string | null,"preset_version"?: number | null,"published_at"?: string | null,"settings"?: Json | null,"signal_settings"?: NonNullable<Json>,"test_id"?: string,"version_no"?: number,"workspace_id"?: string
                   }
                   Relationships: [
                     {
@@ -1935,16 +1935,42 @@ isOneToOne: false
       referencedColumns: ["org_id","id"]
     }
                   ]
-                },"session_items": {
+                },"session_facts": {
                   Row: {
-                    "attempt": number,"draw_seed_sha256": string | null,"id": string,"item_variant_id": string | null,"item_version_id": string,"nonce_sha256": string | null,"option_order": Json | null,"org_id": string,"position": number,"retake_of": string | null,"retake_reason": string | null,"section_id": string,"served_at": string | null,"session_id": string,"test_id": string,"workspace_id": string
+                    "created_at": string,"id": string,"kind": string,"ordinal": number,"org_id": string,"session_id": string,"session_position": number | null,"source_version": string,"value": number,"workspace_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "attempt"?: number,"draw_seed_sha256"?: string | null,"id"?: string,"item_variant_id"?: string | null,"item_version_id": string,"nonce_sha256"?: string | null,"option_order"?: Json | null,"org_id": string,"position": number,"retake_of"?: string | null,"retake_reason"?: string | null,"section_id": string,"served_at"?: string | null,"session_id": string,"test_id": string,"workspace_id": string
+                    "created_at"?: string,"id"?: string,"kind": string,"ordinal"?: never,"org_id": string,"session_id": string,"session_position"?: number | null,"source_version": string,"value": number,"workspace_id": string
                   }
                   Update: {
-                    "attempt"?: number,"draw_seed_sha256"?: string | null,"id"?: string,"item_variant_id"?: string | null,"item_version_id"?: string,"nonce_sha256"?: string | null,"option_order"?: Json | null,"org_id"?: string,"position"?: number,"retake_of"?: string | null,"retake_reason"?: string | null,"section_id"?: string,"served_at"?: string | null,"session_id"?: string,"test_id"?: string,"workspace_id"?: string
+                    "created_at"?: string,"id"?: string,"kind"?: string,"ordinal"?: never,"org_id"?: string,"session_id"?: string,"session_position"?: number | null,"source_version"?: string,"value"?: number,"workspace_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "session_facts_org_id_fkey"
+      columns: ["org_id"]
+isOneToOne: false
+      referencedRelation: "orgs"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "session_facts_org_id_session_id_workspace_id_fkey"
+      columns: ["org_id","session_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "sessions"
+      referencedColumns: ["org_id","id","workspace_id"]
+    }
+                  ]
+                },"session_items": {
+                  Row: {
+                    "assessable": boolean | null,"attempt": number,"draw_seed_sha256": string | null,"id": string,"item_variant_id": string | null,"item_version_id": string,"nonce_sha256": string | null,"option_order": Json | null,"org_id": string,"position": number,"retake_of": string | null,"retake_reason": string | null,"section_id": string,"served_at": string | null,"session_id": string,"test_id": string,"workspace_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "assessable"?: boolean | null,"attempt"?: number,"draw_seed_sha256"?: string | null,"id"?: string,"item_variant_id"?: string | null,"item_version_id": string,"nonce_sha256"?: string | null,"option_order"?: Json | null,"org_id": string,"position": number,"retake_of"?: string | null,"retake_reason"?: string | null,"section_id": string,"served_at"?: string | null,"session_id": string,"test_id": string,"workspace_id": string
+                  }
+                  Update: {
+                    "assessable"?: boolean | null,"attempt"?: number,"draw_seed_sha256"?: string | null,"id"?: string,"item_variant_id"?: string | null,"item_version_id"?: string,"nonce_sha256"?: string | null,"option_order"?: Json | null,"org_id"?: string,"position"?: number,"retake_of"?: string | null,"retake_reason"?: string | null,"section_id"?: string,"served_at"?: string | null,"session_id"?: string,"test_id"?: string,"workspace_id"?: string
                   }
                   Relationships: [
                     {
@@ -1999,14 +2025,14 @@ isOneToOne: false
                   ]
                 },"sessions": {
                   Row: {
-                    "accommodation_applied": boolean,"adult_confirmed_at_start": boolean,"chain_head": string | null,"chain_length": number,"clock_regressions": number,"connectivity_policy": string,"consent_id": string,"created_at": string,"credited_resumes": number,"credited_seconds": number,"device_policy": string | null,"device_tier": number | null,"extra_time_seconds": number,"id": string,"input_method": string | null,"invitation_id": string,"last_event_seq": number,"mirror_seq": number,"monitoring_level": string | null,"nonce_mismatches": number,"org_id": string,"outage_count": number,"outage_seconds_total": number,"outages_near_threshold": number,"paused_edit_refusals": number,"receipt_ref": string,"relogin_count": number,"report_release_due_at": string | null,"ruleset_version_id": string,"server_deadline_at": string,"started_at": string,"state": string,"stream_count": number,"submit_kind": string | null,"submitted_at": string | null,"suspended_at": string | null,"test_id": string,"test_version_id": string,"withdrawn_at": string | null,"workspace_id": string
+                    "accommodation_applied": boolean,"adult_confirmed_at_start": boolean,"chain_head": string | null,"chain_length": number,"clock_regressions": number,"connectivity_policy": string,"consent_id": string,"created_at": string,"credited_resumes": number,"credited_seconds": number,"device_policy": string | null,"device_tier": number | null,"extra_time_seconds": number,"id": string,"input_method": string | null,"invitation_id": string,"last_event_seq": number,"mirror_seq": number,"monitoring_level": string | null,"nonce_mismatches": number,"org_id": string,"outage_count": number,"outage_seconds_total": number,"outages_near_threshold": number,"paused_edit_refusals": number,"probe_answered": boolean | null,"receipt_ref": string,"relogin_count": number,"report_release_due_at": string | null,"ruleset_version_id": string,"server_deadline_at": string,"started_at": string,"state": string,"stream_count": number,"submit_kind": string | null,"submitted_at": string | null,"suspended_at": string | null,"test_id": string,"test_version_id": string,"withdrawn_at": string | null,"workspace_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "accommodation_applied"?: boolean,"adult_confirmed_at_start": boolean,"chain_head"?: string | null,"chain_length"?: number,"clock_regressions"?: number,"connectivity_policy"?: string,"consent_id": string,"created_at"?: string,"credited_resumes"?: number,"credited_seconds"?: number,"device_policy"?: string | null,"device_tier"?: number | null,"extra_time_seconds"?: number,"id": string,"input_method"?: string | null,"invitation_id": string,"last_event_seq"?: number,"mirror_seq": number,"monitoring_level"?: string | null,"nonce_mismatches"?: number,"org_id": string,"outage_count"?: number,"outage_seconds_total"?: number,"outages_near_threshold"?: number,"paused_edit_refusals"?: number,"receipt_ref": string,"relogin_count"?: number,"report_release_due_at"?: string | null,"ruleset_version_id": string,"server_deadline_at": string,"started_at": string,"state": string,"stream_count"?: number,"submit_kind"?: string | null,"submitted_at"?: string | null,"suspended_at"?: string | null,"test_id": string,"test_version_id": string,"withdrawn_at"?: string | null,"workspace_id": string
+                    "accommodation_applied"?: boolean,"adult_confirmed_at_start": boolean,"chain_head"?: string | null,"chain_length"?: number,"clock_regressions"?: number,"connectivity_policy"?: string,"consent_id": string,"created_at"?: string,"credited_resumes"?: number,"credited_seconds"?: number,"device_policy"?: string | null,"device_tier"?: number | null,"extra_time_seconds"?: number,"id": string,"input_method"?: string | null,"invitation_id": string,"last_event_seq"?: number,"mirror_seq": number,"monitoring_level"?: string | null,"nonce_mismatches"?: number,"org_id": string,"outage_count"?: number,"outage_seconds_total"?: number,"outages_near_threshold"?: number,"paused_edit_refusals"?: number,"probe_answered"?: boolean | null,"receipt_ref": string,"relogin_count"?: number,"report_release_due_at"?: string | null,"ruleset_version_id": string,"server_deadline_at": string,"started_at": string,"state": string,"stream_count"?: number,"submit_kind"?: string | null,"submitted_at"?: string | null,"suspended_at"?: string | null,"test_id": string,"test_version_id": string,"withdrawn_at"?: string | null,"workspace_id": string
                   }
                   Update: {
-                    "accommodation_applied"?: boolean,"adult_confirmed_at_start"?: boolean,"chain_head"?: string | null,"chain_length"?: number,"clock_regressions"?: number,"connectivity_policy"?: string,"consent_id"?: string,"created_at"?: string,"credited_resumes"?: number,"credited_seconds"?: number,"device_policy"?: string | null,"device_tier"?: number | null,"extra_time_seconds"?: number,"id"?: string,"input_method"?: string | null,"invitation_id"?: string,"last_event_seq"?: number,"mirror_seq"?: number,"monitoring_level"?: string | null,"nonce_mismatches"?: number,"org_id"?: string,"outage_count"?: number,"outage_seconds_total"?: number,"outages_near_threshold"?: number,"paused_edit_refusals"?: number,"receipt_ref"?: string,"relogin_count"?: number,"report_release_due_at"?: string | null,"ruleset_version_id"?: string,"server_deadline_at"?: string,"started_at"?: string,"state"?: string,"stream_count"?: number,"submit_kind"?: string | null,"submitted_at"?: string | null,"suspended_at"?: string | null,"test_id"?: string,"test_version_id"?: string,"withdrawn_at"?: string | null,"workspace_id"?: string
+                    "accommodation_applied"?: boolean,"adult_confirmed_at_start"?: boolean,"chain_head"?: string | null,"chain_length"?: number,"clock_regressions"?: number,"connectivity_policy"?: string,"consent_id"?: string,"created_at"?: string,"credited_resumes"?: number,"credited_seconds"?: number,"device_policy"?: string | null,"device_tier"?: number | null,"extra_time_seconds"?: number,"id"?: string,"input_method"?: string | null,"invitation_id"?: string,"last_event_seq"?: number,"mirror_seq"?: number,"monitoring_level"?: string | null,"nonce_mismatches"?: number,"org_id"?: string,"outage_count"?: number,"outage_seconds_total"?: number,"outages_near_threshold"?: number,"paused_edit_refusals"?: number,"probe_answered"?: boolean | null,"receipt_ref"?: string,"relogin_count"?: number,"report_release_due_at"?: string | null,"ruleset_version_id"?: string,"server_deadline_at"?: string,"started_at"?: string,"state"?: string,"stream_count"?: number,"submit_kind"?: string | null,"submitted_at"?: string | null,"suspended_at"?: string | null,"test_id"?: string,"test_version_id"?: string,"withdrawn_at"?: string | null,"workspace_id"?: string
                   }
                   Relationships: [
                     {
@@ -2159,14 +2185,14 @@ isOneToOne: false
                   ]
                 },"test_versions": {
                   Row: {
-                    "content_sha256": string | null,"created_at": string,"created_by": string | null,"id": string,"min_pool_ratio": number | null,"notice_version_id": string | null,"org_id": string,"package_version": number,"published_at": string | null,"published_by": string | null,"quality_cutoff": number,"role_template_version_id": string | null,"ruleset_version_id": string | null,"snapshot_digest": string | null,"status": Database["public"]['Enums']["test_version_status"],"test_id": string,"total_time_seconds": number,"version_no": number,"workspace_id": string
+                    "content_sha256": string | null,"created_at": string,"created_by": string | null,"id": string,"min_pool_ratio": number | null,"notice_version_id": string | null,"org_id": string,"package_version": number,"published_at": string | null,"published_by": string | null,"quality_cutoff": number,"role_template_version_id": string | null,"ruleset_version_id": string | null,"scoring_version": string | null,"snapshot_digest": string | null,"status": Database["public"]['Enums']["test_version_status"],"test_id": string,"total_time_seconds": number,"version_no": number,"workspace_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "content_sha256"?: string | null,"created_at"?: string,"created_by"?: string | null,"id"?: string,"min_pool_ratio"?: number | null,"notice_version_id"?: string | null,"org_id": string,"package_version"?: number,"published_at"?: string | null,"published_by"?: string | null,"quality_cutoff": number,"role_template_version_id"?: string | null,"ruleset_version_id"?: string | null,"snapshot_digest"?: string | null,"status"?: Database["public"]['Enums']["test_version_status"],"test_id": string,"total_time_seconds": number,"version_no": number,"workspace_id": string
+                    "content_sha256"?: string | null,"created_at"?: string,"created_by"?: string | null,"id"?: string,"min_pool_ratio"?: number | null,"notice_version_id"?: string | null,"org_id": string,"package_version"?: number,"published_at"?: string | null,"published_by"?: string | null,"quality_cutoff": number,"role_template_version_id"?: string | null,"ruleset_version_id"?: string | null,"scoring_version"?: string | null,"snapshot_digest"?: string | null,"status"?: Database["public"]['Enums']["test_version_status"],"test_id": string,"total_time_seconds": number,"version_no": number,"workspace_id": string
                   }
                   Update: {
-                    "content_sha256"?: string | null,"created_at"?: string,"created_by"?: string | null,"id"?: string,"min_pool_ratio"?: number | null,"notice_version_id"?: string | null,"org_id"?: string,"package_version"?: number,"published_at"?: string | null,"published_by"?: string | null,"quality_cutoff"?: number,"role_template_version_id"?: string | null,"ruleset_version_id"?: string | null,"snapshot_digest"?: string | null,"status"?: Database["public"]['Enums']["test_version_status"],"test_id"?: string,"total_time_seconds"?: number,"version_no"?: number,"workspace_id"?: string
+                    "content_sha256"?: string | null,"created_at"?: string,"created_by"?: string | null,"id"?: string,"min_pool_ratio"?: number | null,"notice_version_id"?: string | null,"org_id"?: string,"package_version"?: number,"published_at"?: string | null,"published_by"?: string | null,"quality_cutoff"?: number,"role_template_version_id"?: string | null,"ruleset_version_id"?: string | null,"scoring_version"?: string | null,"snapshot_digest"?: string | null,"status"?: Database["public"]['Enums']["test_version_status"],"test_id"?: string,"total_time_seconds"?: number,"version_no"?: number,"workspace_id"?: string
                   }
                   Relationships: [
                     {
@@ -2382,7 +2408,7 @@ isOneToOne: false
                            }
           }
           Enums: {
-            "actor_kind": "org_user"|"candidate"|"staff"|"system","data_residency": "r2_apac"|"s3_mumbai","drive_mode": "open_window"|"scheduled","drive_status": "draft"|"scheduled"|"closed"|"cancelled","invitation_status": "created"|"sent"|"otp_verified"|"started"|"submitted"|"expired"|"revoked"|"blocked_age"|"withdrawn","item_status": "draft"|"in_review"|"approved"|"not_approved"|"retired","membership_status": "invited"|"active"|"suspended"|"removed","org_kind": "customer"|"trace_library"|"trace_internal","org_role": "org_owner"|"admin"|"recruiter"|"reviewer"|"hiring_manager","org_status": "active"|"suspended","section_format": "written"|"mcq"|"voice","staff_grant_scope": "support_read","test_version_status": "draft"|"published"|"retired","workspace_kind": "default"|"client"
+            "actor_kind": "org_user"|"candidate"|"staff"|"system","data_residency": "r2_apac"|"s3_mumbai","drive_mode": "open_window"|"scheduled","drive_status": "draft"|"scheduled"|"closed"|"cancelled","invitation_status": "created"|"sent"|"otp_verified"|"started"|"submitted"|"expired"|"revoked"|"blocked_age"|"withdrawn","item_status": "draft"|"in_review"|"approved"|"not_approved"|"retired","membership_status": "invited"|"active"|"suspended"|"removed","org_kind": "customer"|"trace_library"|"trace_internal","org_role": "org_owner"|"admin"|"recruiter"|"reviewer"|"hiring_manager","org_status": "active"|"suspended","section_format": "written"|"mcq"|"voice"|"typing","staff_grant_scope": "support_read","test_version_status": "draft"|"published"|"retired","workspace_kind": "default"|"client"
           }
           CompositeTypes: {
             [_ in never]: never
@@ -2498,7 +2524,7 @@ export type CompositeTypes<
 export const Constants = {
   "public": {
           Enums: {
-            "actor_kind": ["org_user", "candidate", "staff", "system"],"data_residency": ["r2_apac", "s3_mumbai"],"drive_mode": ["open_window", "scheduled"],"drive_status": ["draft", "scheduled", "closed", "cancelled"],"invitation_status": ["created", "sent", "otp_verified", "started", "submitted", "expired", "revoked", "blocked_age", "withdrawn"],"item_status": ["draft", "in_review", "approved", "not_approved", "retired"],"membership_status": ["invited", "active", "suspended", "removed"],"org_kind": ["customer", "trace_library", "trace_internal"],"org_role": ["org_owner", "admin", "recruiter", "reviewer", "hiring_manager"],"org_status": ["active", "suspended"],"section_format": ["written", "mcq", "voice"],"staff_grant_scope": ["support_read"],"test_version_status": ["draft", "published", "retired"],"workspace_kind": ["default", "client"]
+            "actor_kind": ["org_user", "candidate", "staff", "system"],"data_residency": ["r2_apac", "s3_mumbai"],"drive_mode": ["open_window", "scheduled"],"drive_status": ["draft", "scheduled", "closed", "cancelled"],"invitation_status": ["created", "sent", "otp_verified", "started", "submitted", "expired", "revoked", "blocked_age", "withdrawn"],"item_status": ["draft", "in_review", "approved", "not_approved", "retired"],"membership_status": ["invited", "active", "suspended", "removed"],"org_kind": ["customer", "trace_library", "trace_internal"],"org_role": ["org_owner", "admin", "recruiter", "reviewer", "hiring_manager"],"org_status": ["active", "suspended"],"section_format": ["written", "mcq", "voice", "typing"],"staff_grant_scope": ["support_read"],"test_version_status": ["draft", "published", "retired"],"workspace_kind": ["default", "client"]
           }
         }
 } as const

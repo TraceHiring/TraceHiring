@@ -113,6 +113,8 @@ describe('@trace/db-types', () => {
       | 'withdrawal_requests'
       | 'diary_entries'
       | 'nudges'
+      // M4 bridge (specs/m4-capture-integrity.md §5.2)
+      | 'session_facts'
     >();
     expectTypeOf<keyof Database['public']['Views']>().toEqualTypeOf<
       // M1-m (R5-64 d): per-pool counts.
