@@ -88,6 +88,10 @@ export default function DeviceCheck({
   /** From "Start" until the sound check begins: the camera's prompt may be open meanwhile. */
   const [soundCheckDue, setSoundCheckDue] = useState(false);
 
+  const withdrawalNow = useRef(withdrawal);
+  useEffect(() => {
+    withdrawalNow.current = withdrawal;
+  }, [withdrawal]);
   const alive = useRef(true);
   const results = useRef<HTMLDivElement>(null);
   // The pressed button leaves with the start: whoever used a key goes on from the results.
@@ -190,7 +194,8 @@ export default function DeviceCheck({
     await checkCamera();
     if (!alive.current || !checksSound) return;
     setSoundCheckDue(false);
-    checkMicrophone();
+    // The dialog opened while the camera's prompt was there: no microphone by itself behind it. "Check again" is there afterwards.
+    if (withdrawalNow.current === 'none') checkMicrophone();
   };
 
   const done = () => {

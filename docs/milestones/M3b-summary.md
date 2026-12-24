@@ -96,6 +96,8 @@ A 90 second answer has 369 kB in 18 pieces; 5.8 s is the shortest time possible 
 | `private.mirror_session`, which no role may run and many tests use | Kept | M7 |
 | M3B-REV-29: after an outage a spoken question can have less time to prepare than it says in the rules, because the edge counts from its first serve | Accepted for the beta (supervisor 2); spec FIX-8 | M8, looked at again on real phones |
 | The three M2 screens to choose and move a time, with axe against the real server (M3B-REV-8) | The screens themselves, on answers made up in the browser | M8, on staging, where the mail brings a real link, before the first real candidate |
+| The check of the browser reports for secrets covers the local job only, not `e2e-staging` (M8 register R-41) | Local job covered in M3b | M8: its own small change with a security review, **before the next run of that job** |
+| Recruiter, requests page: after a change of the filter, a request whose decision is still awaited has buttons in the new list (found with REV-24) | Accepted (supervisor 2). The server takes one decision only, so nothing wrong is stored; whoever presses again reads "This request was already decided or has ended", also about their own decision | M6, which builds this page anew |
 | Native review of every Hindi text, counsel's of the notice | AT-M3b-24, every text marked `pending` | Founder, before M8 |
 
 ## 6. Defects that the test phase found in the product
@@ -146,6 +148,7 @@ Read from the code and from the times of earlier deploy jobs (runs 51260358317, 
 - **It costs a candidate more than those seconds (M3B-REV-19).** Whoever used a code in the window can wait up to 10 minutes for the next one that works. A start whose answer was lost has given its grant: until that has run out, the length of the test, the time can be neither moved nor the invitation revoked. Nobody can log in again to a test that runs, so a page that is closed in the window stays out until the edge is new.
 - No case was found in which an answer is lost.
 - **Before it:** a grievance contact for every org (without it nobody can consent to a new test), no open lobby or test. If the job stops between api and edge, run it again at once.
+- **No manual start with the browser jobs on staging** (`run_e2e`) before the check of the reports covers that job (section 5, R-41). The deploy itself does not need it.
 - **A small tolerant change** (drop unknown fields of an answer instead of refusing it, in that file and in `apps/recruiter/src/api/client.ts`) does not help this deploy, because the strict reader is the one that runs already. It would make later deploys harmless and matters from production's second one on. It loosens a check that a security review asked for, so it needs one: proposed for M8, not built.
 
 ## 9. How to demo

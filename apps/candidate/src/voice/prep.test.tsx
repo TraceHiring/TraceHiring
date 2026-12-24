@@ -264,6 +264,20 @@ describe('the time to prepare', () => {
     },
   );
 
+  it('a refused microphone too: no "Try again", but the way back (SEC-4)', async () => {
+    await show();
+    mic.getUserMedia.mockRejectedValueOnce(new DOMException('', 'NotAllowedError'));
+    await press('voice.prep.ready');
+    await tick();
+    expect(buttonByText(c(), en('voice.retry'))).toBeDefined();
+    const goesOn = vi.fn();
+    await change({ withdrawal: 'sent', onGoOn: goesOn });
+    expect(buttonByText(c(), en('voice.retry'))).toBeUndefined();
+    expect(c().textContent).toContain(en('voice.prep.held'));
+    await click(buttonByText(c(), en('voice.prep.goOn')) as HTMLElement);
+    expect(goesOn).toHaveBeenCalledTimes(1);
+  });
+
   it('nothing starts once the test is being submitted', async () => {
     await show({ disabled: true });
     expect(buttonByText(c(), en('voice.prep.ready'))?.disabled).toBe(true);

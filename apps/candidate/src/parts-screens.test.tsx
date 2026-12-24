@@ -11,6 +11,7 @@ import {
   buttonByText,
   click,
   deferred,
+  fakeCamera,
   fakeCanvasAndVideo,
   h1Text,
   mockFetch,
@@ -1016,6 +1017,62 @@ describe('the kept words of a test that broke', () => {
     expect(logins).toBe(2);
     expect(memories.at(-1)).toEqual([]);
     expect(words()).not.toContain('the last words');
+  });
+});
+
+// SEC-2, SEC-3: the rule holds on every step (FIX-3). Neither the sound check nor the start photo goes on after "Withdraw".
+describe('before the test, after a withdrawal that nobody confirmed', () => {
+  it.each(['deviceCheck', 'photo'] as const)(
+    '%s: every device goes off, and none opens',
+    async (next) => {
+      const camera = next === 'photo' ? fakeCamera() : null;
+      const mic = camera === null ? fakeMicrophone() : null;
+      /** For each device that was opened, whether it is still on. */
+      const devices = (): boolean[] => [
+        ...(mic?.tracks ?? []).map((track) => track.readyState === 'live'),
+        ...(camera?.tracks ?? []).map((track) => vi.mocked(track.stop).mock.calls.length === 0),
+      ];
+      const c = await login({
+        next,
+        over: { 'POST /v1/lobby/withdraw': () => json(503, { error: 'unavailable' }) },
+      });
+      const start =
+        next === 'photo' ? lobbyCopy['photo.start'].en : deviceCheckCopy['device.start'].en;
+      await click(await waitForButton(c, start));
+      await waitFor(() => devices().includes(true), 'a device on');
+      await toDialog(c);
+      const asked = devices().length;
+      await click(await waitFor(() => c.querySelector<HTMLElement>('dialog input'), 'the box'));
+      await click(await waitForButton(c, helpCopy['withdraw.confirm'].en));
+      await waitFor(() => !devices().includes(true), 'every device off');
+      await waitFor(
+        () => c.textContent?.includes(helpCopy['withdraw.unconfirmed'].en),
+        'the words',
+      );
+      await click(await waitForButton(c, common('common.close')));
+      await settle(300);
+      expect(devices()).toHaveLength(asked);
+      expect(c.textContent).toContain(voiceCopy['voice.prep.held'].en);
+      expect(buttonByText(c, start)).toBeUndefined();
+      await click(await waitForButton(c, voiceCopy['voice.prep.goOn'].en));
+      await waitForButton(c, start);
+    },
+  );
+
+  it('a camera prompt that is answered behind the dialog starts no sound check', async () => {
+    const mic = fakeMicrophone();
+    const answered = deferred<undefined>();
+    const real = mic.getUserMedia.getMockImplementation() as (of: unknown) => Promise<MediaStream>;
+    mic.getUserMedia.mockImplementationOnce(async (of: unknown) => {
+      await answered.promise;
+      return real(of);
+    });
+    const c = await login({ next: 'deviceCheck' });
+    await click(await waitForButton(c, deviceCheckCopy['device.start'].en));
+    await toDialog(c);
+    await act(async () => answered.resolve(undefined));
+    await settle(200);
+    expect(mic.getUserMedia).toHaveBeenCalledTimes(1);
   });
 });
 
