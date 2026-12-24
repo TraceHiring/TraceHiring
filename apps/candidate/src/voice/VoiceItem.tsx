@@ -64,7 +64,15 @@ export interface VoiceItemProps {
   onSkip: (() => void) | null;
   /** The test is being submitted or its section is over: nothing starts any more. */
   disabled: boolean;
+  /** Absent: nobody is asking to withdraw. */
+  withdrawal?: Withdrawal;
 }
+
+/**
+ * Whether the candidate is about to withdraw (M3B-REV-3). `open`: the dialog is in front of the question. `sent`: "Withdraw" was
+ * pressed, and nobody has confirmed it or said no. In both no microphone opens by itself.
+ */
+export type Withdrawal = 'none' | 'open' | 'sent';
 
 type Phase = { kind: 'prep' } | { kind: 'practised' } | RecordingPhase;
 
@@ -74,7 +82,7 @@ const SPEAKS_OF_THE_END_FROM_MS = 30_000;
 const REGION_IS_KNOWN_AFTER_MS = 200;
 
 export function VoiceItem(props: VoiceItemProps) {
-  const { maxAnswerSeconds, offsetMs, record, status, disabled } = props;
+  const { maxAnswerSeconds, offsetMs, record, status, disabled, withdrawal = 'none' } = props;
   const t = useCopy(voiceCopy);
   const now = useNow();
   /** On the edge's clock: when the preparation began, and when this page first showed it. */
@@ -88,6 +96,12 @@ export function VoiceItem(props: VoiceItemProps) {
   if (Math.abs(offsetMs - shownBy) > GAP_MS) {
     setShownBy(offsetMs);
     setPrep({ ...prep, shownAtMs: now + offsetMs });
+  }
+  // The dialog is closed and nothing was sent: the same for whoever comes back from it.
+  const [wasHeld, setWasHeld] = useState(withdrawal !== 'none');
+  if ((withdrawal !== 'none') !== wasHeld) {
+    setWasHeld(!wasHeld);
+    if (wasHeld) setPrep({ ...prep, shownAtMs: now + offsetMs });
   }
   const endsAtMs = prepEndsAt({
     ...prep,
@@ -107,6 +121,10 @@ export function VoiceItem(props: VoiceItemProps) {
 
   // The screen goes away: the microphone goes off. A recording that is ending already hands over its end.
   useEffect(() => () => recording.current?.drop(), []);
+  // Whoever withdraws is not recorded any longer. What was said until then stays, should the withdrawal not come about.
+  useEffect(() => {
+    if (withdrawal === 'sent') void recording.current?.end('stop');
+  }, [withdrawal]);
 
   const start = () => {
     if (disabled) return;
@@ -122,7 +140,8 @@ export function VoiceItem(props: VoiceItemProps) {
   const fresh = status.kind === 'fresh';
   const left = endsAtMs - (now + offsetMs);
   // Nobody is recorded while deciding whether to answer at all: the time goes on, and the start waits for the "no".
-  const preparing = phase.kind === 'prep' && fresh && !disabled && !asksToSkip;
+  const preparing =
+    phase.kind === 'prep' && fresh && !disabled && !asksToSkip && withdrawal === 'none';
   const startNow = useEffectEvent(start);
   useEffect(() => {
     if (!preparing) return;
@@ -230,7 +249,9 @@ export function VoiceItem(props: VoiceItemProps) {
         <p className={ui.text} data-testid="voice-clock">
           {t('voice.prep.left', { left: countdown(left) })}
         </p>
-        <p className={ui.muted}>{t('voice.prep.about', { max })}</p>
+        <p className={ui.muted}>
+          {t(withdrawal === 'sent' ? 'voice.prep.held' : 'voice.prep.about', { max })}
+        </p>
         {record === null ? <p className={ui.muted}>{t('voice.practice.note')}</p> : null}
         <div className={ui.actions}>
           <button type="button" className={ui.button} disabled={disabled} onClick={start}>

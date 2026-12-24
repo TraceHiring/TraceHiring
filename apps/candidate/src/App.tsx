@@ -97,6 +97,7 @@ import { WithdrawnStep } from './steps/WithdrawnStep';
 import type { WithdrawEntry } from './help/HelpPanel';
 import type { KeptStream, TestEnd } from './test/Test';
 import type { VoiceUpload } from './voice/types';
+import type { Withdrawal } from './voice/VoiceItem';
 import { withdrawOutcome, type WithdrawOutcome } from './withdraw';
 import { ui } from './ui';
 
@@ -874,6 +875,8 @@ function Flow({
    * whether one is recorded, also when the dialog is gone.
    */
   const [unsure, setUnsure] = useState<{ step: Step; times: number } | null>(null);
+  /** The step on which "Withdraw" was pressed, while its answer is awaited. */
+  const [withdrawing, setWithdrawing] = useState<Step | null>(null);
   const onWithdrawal = useCallback(
     (send: SendWithdrawal | null) => setViaStatus(send === null ? null : { step, send }),
     [step],
@@ -899,8 +902,12 @@ function Flow({
   useEffect(() => {
     dialogNow.current = dialogOpen;
   }, [dialogOpen]);
+  /** What the voice questions have to know of it: a request that nobody confirmed counts like one that is under way (M3B-REV-3). */
+  const withdrawal: Withdrawal =
+    withdrawing === step || unsure?.step === step ? 'sent' : dialogOpen ? 'open' : 'none';
   /** One request, from the dialog only (B-27). */
   const withdraw = async (send: SendWithdrawal): Promise<WithdrawOutcome> => {
+    setWithdrawing(step);
     const res = await send();
     const outcome: WithdrawOutcome = res.ok ? { kind: 'done' } : withdrawOutcome(res);
     if (!alive.current) {
@@ -912,6 +919,7 @@ function Flow({
     // Nobody hears any other answer when the dialog has gone meanwhile.
     else if (outcome.kind === 'unconfirmed' || !dialogNow.current)
       setUnsure((u) => ({ step, times: (u?.times ?? 0) + 1 }));
+    setWithdrawing(null);
     return outcome;
   };
 
@@ -1056,6 +1064,7 @@ function Flow({
                 consent={consent}
                 voices={voices}
                 helpOpen={helpOpen}
+                withdrawal={withdrawal}
                 onStream={(stream) => {
                   lastStream.current = { sessionToken: step.sessionToken, stream, onDevice: false };
                 }}
@@ -1104,6 +1113,7 @@ function Flow({
                 consent={consent}
                 netcheck={netcheck}
                 onDone={deviceChecked}
+                withdrawal={withdrawal}
               />
             )}
           </PartOf>

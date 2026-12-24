@@ -219,6 +219,39 @@ describe('the time to prepare', () => {
     expect(mic.getUserMedia).not.toHaveBeenCalled();
   });
 
+  it('not behind the withdrawal dialog; after "Cancel" it says first that it is about to start (M3B-REV-3)', async () => {
+    await show();
+    await tick(20_000);
+    await change({ withdrawal: 'open' });
+    await tick(60_000);
+    expect(mic.getUserMedia).not.toHaveBeenCalled();
+    await change({ withdrawal: 'none' });
+    expect(clock()).toBe('Get ready: 0:05');
+    await tick(4_999);
+    expect(mic.getUserMedia).not.toHaveBeenCalled();
+    await tick(1);
+    expect(mic.getUserMedia).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['en', 'hi'] as const)(
+    'nor once a withdrawal was sent that nobody has confirmed: only by the button, and it says so in %s (M3B-REV-3)',
+    async (language) => {
+      await show({}, language);
+      await tick(20_000);
+      expect(c().textContent).not.toContain(voiceCopy['voice.prep.held'][language].slice(0, 20));
+      await change({ withdrawal: 'open' });
+      await change({ withdrawal: 'sent' });
+      await tick(60_000);
+      expect(mic.getUserMedia).not.toHaveBeenCalled();
+      expect(c().textContent).toContain(
+        voiceCopy['voice.prep.held'][language].replace('{max}', '1:30'),
+      );
+      await click(buttonByText(c(), voiceCopy['voice.prep.ready'][language]) as HTMLElement);
+      await tick();
+      expect(mic.getUserMedia).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it('nothing starts once the test is being submitted', async () => {
     await show({ disabled: true });
     expect(buttonByText(c(), en('voice.prep.ready'))?.disabled).toBe(true);
@@ -258,6 +291,18 @@ describe('the recording', () => {
       await tick(1_000);
     }
     expect([...heard]).toEqual([en('voice.announce.started')]);
+  });
+
+  it('ends when "Withdraw" is pressed, not when the dialog opens (M3B-REV-3)', async () => {
+    await show();
+    await press('voice.prep.ready');
+    await tick(10_000);
+    await change({ withdrawal: 'open' });
+    await tick(5_000);
+    expect(clock()).toBe('Recording, 0:15 of 1:30');
+    await change({ withdrawal: 'sent' });
+    expect(mic.tracks.every((t) => t.readyState === 'ended')).toBe(true);
+    expect(results).toMatchObject([{ endedBy: 'stop', durationMs: 15_000 }]);
   });
 
   it('goes off with the screen, and hands over nothing', async () => {

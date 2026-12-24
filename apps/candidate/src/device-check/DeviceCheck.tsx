@@ -20,7 +20,7 @@ import {
   type RecordingOptions,
   type RefusedWhy,
 } from '../voice/recorder';
-import { VoiceItem } from '../voice/VoiceItem';
+import { VoiceItem, type Withdrawal } from '../voice/VoiceItem';
 import { deviceCheckCopy } from './copy';
 import styles from './DeviceCheck.module.css';
 import {
@@ -42,6 +42,8 @@ export interface DeviceCheckProps {
   /** One round trip of 64 KiB each way, in ms; null when there was no result. It can take 30 s: the probe has its own limit. */
   netcheck(): Promise<number | null>;
   onDone(summary: DeviceCheckSummary): void;
+  /** No practice answer is recorded behind the withdrawal dialog (M3B-REV-3). */
+  withdrawal?: Withdrawal;
 }
 
 type Camera = 'waiting' | 'checking' | 'on' | 'off' | 'denied' | 'missing';
@@ -62,7 +64,13 @@ const available = (state: Camera | Microphone): boolean | null => {
   return state === 'waiting' || state === 'checking' || state === 'opening' ? null : false;
 };
 
-export default function DeviceCheck({ uses, consent, netcheck, onDone }: DeviceCheckProps) {
+export default function DeviceCheck({
+  uses,
+  consent,
+  netcheck,
+  onDone,
+  withdrawal = 'none',
+}: DeviceCheckProps) {
   const t = useCopy(deviceCheckCopy);
   const common = useCopy(commonCopy);
   const [browser] = useState(() => browserOf(navigator.userAgent));
@@ -260,6 +268,7 @@ export default function DeviceCheck({ uses, consent, netcheck, onDone }: DeviceC
                 record={record}
                 open={practising}
                 disabled={soundCheckRuns}
+                withdrawal={withdrawal}
                 onOpen={setPractising}
               />
             ) : null}
@@ -406,11 +415,13 @@ function PracticeAnswer({
   record,
   open,
   disabled,
+  withdrawal,
   onOpen,
 }: {
   record: StartRecording;
   open: boolean;
   disabled: boolean;
+  withdrawal: Withdrawal;
   onOpen(open: boolean): void;
 }) {
   const t = useCopy(deviceCheckCopy);
@@ -451,6 +462,7 @@ function PracticeAnswer({
             status={{ kind: 'fresh' }}
             onSkip={null}
             disabled={false}
+            withdrawal={withdrawal}
           />
         </div>
       ) : (

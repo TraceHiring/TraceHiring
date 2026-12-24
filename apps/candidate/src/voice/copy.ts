@@ -11,6 +11,12 @@ export const voiceCopy = defineCopy({
     hi: 'प्रश्न पढ़ें और अपने उत्तर के बारे में सोचें। समय पूरा होते ही रिकॉर्डिंग अपने आप शुरू हो जाएगी। आप {max} तक बोल सकते हैं।',
     review: 'pending',
   },
+  /** Instead of `about` once the candidate asked to withdraw and nobody has confirmed it (M3B-REV-3). */
+  'voice.prep.held': {
+    en: 'The recording does not start by itself now, because you asked to withdraw. If you still want to answer, press “I’m ready”. You can speak for up to {max}.',
+    hi: 'रिकॉर्डिंग अब अपने आप शुरू नहीं होगी, क्योंकि आपने सहमति वापस लेने का अनुरोध भेजा है। अगर आप फिर भी उत्तर देना चाहते हैं, तो “मैं तैयार हूँ” दबाएँ। आप {max} तक बोल सकते हैं।',
+    review: 'pending',
+  },
   'voice.prep.ready': { en: 'I’m ready', hi: 'मैं तैयार हूँ', review: 'pending' },
   'voice.opening': {
     en: 'Waiting for the microphone. If your browser asks, allow it.',

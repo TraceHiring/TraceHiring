@@ -398,6 +398,19 @@ describe('only what the test uses is asked for (B-6, E12)', () => {
     expect(done[0]?.micAvailable).toBe(uses.microphone ? true : null);
   });
 
+  it('the practice answer does not start by itself behind the withdrawal dialog (M3B-REV-3)', async () => {
+    const uses = { camera: false, microphone: true, voice: true };
+    await show({ uses, withdrawal: 'open' });
+    await press(en('device.voice.try'));
+    await tick(120_000);
+    expect(media.asked).toEqual([]);
+    await app?.unmount();
+    await show({ uses });
+    await press(en('device.voice.try'));
+    await tick(120_000);
+    expect(media.asked).toEqual(['microphone']);
+  });
+
   it('a test that listens but has no spoken answers offers no practice answer', async () => {
     await show({ uses: { camera: false, microphone: true, voice: false } });
     expect(buttonByText(c(), en('device.voice.try'))).toBeUndefined();

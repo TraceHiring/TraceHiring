@@ -45,7 +45,7 @@ import { addLost, clearLost, updateSession } from '../session-store';
 import type { SessionVoices } from '../session-voices';
 import { QUESTION_ID } from '../Shell';
 import { ErrorSummary, Status, StepHeading, ui } from '../ui';
-import { VoiceItem } from '../voice/VoiceItem';
+import { VoiceItem, type Withdrawal } from '../voice/VoiceItem';
 import { voiceCopy } from '../voice/copy';
 import { remainingMs } from './clock';
 import { testCopy } from './copy';
@@ -116,6 +116,8 @@ export interface TestProps {
   onStream?(stream: KeptStream): void;
   /** The help panel is open (M3b B-25): the test tells the edge when it opens and closes, and closes it when it attaches. */
   helpOpen: boolean;
+  /** Whether the candidate is about to withdraw: nothing is recorded by itself then (M3B-REV-3). */
+  withdrawal?: Withdrawal;
   /** Answer edits this device held on the way in that are not in `view` (W2-15). */
   refused?: number;
   /** `refused`, at both ends: answer edits of this device the edge did not take, as far as not told before (W2-16). */
@@ -207,6 +209,7 @@ export function Test({
   consent,
   voices,
   helpOpen,
+  withdrawal = 'none',
   refused = 0,
   onStream,
   onReceipt,
@@ -1190,6 +1193,7 @@ export function Test({
           spoken.skip(position, attempt);
         }}
         disabled={!editable}
+        withdrawal={withdrawal}
       />
     );
   };
