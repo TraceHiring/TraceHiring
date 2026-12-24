@@ -4,7 +4,7 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { deflateRawSync } from 'node:zlib';
+import { deflateRawSync, deflateSync, gzipSync } from 'node:zlib';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
   CHECKED_DIR,
@@ -68,6 +68,8 @@ const html = (data) =>
 
 describe('secretsIn: where a value is found', () => {
   const inJson = (v) => JSON.stringify(v).slice(1, -1);
+  const b64 = (v) => Buffer.from(v).toString('base64');
+  const wrap = (text, end = '\n') => text.replace(/.{76}/g, `$&${end}`);
   it.each([
     ['plain', (v) => v],
     ['in a JSON string', inJson],
@@ -93,10 +95,33 @@ describe('secretsIn: where a value is found', () => {
     ['in base64, one byte later', (v) => Buffer.from(`:${v}:`).toString('base64')],
     ['in base64, two bytes later', (v) => Buffer.from(`a:${v}!`).toString('base64')],
     ['in base64url', (v) => Buffer.from(`login:${v}`).toString('base64url')],
+    [
+      'in base64 cut into lines',
+      (v) => wrap(Buffer.from(`${'x'.repeat(50)}${v}`).toString('base64')),
+    ],
+    [
+      'in base64 cut into lines, in a JSON string',
+      (v) => inJson(wrap(Buffer.from(`${'x'.repeat(50)}${v}`).toString('base64'), '\r\n')),
+    ],
+    ['in base64 of base64', (v) => b64(b64(v))],
+    ['in base64 of base64 with text around it', (v) => b64(`a: ${b64(`login:${v}@host`)}!`)],
+    ['in base64 of base64url', (v) => b64(`ab${Buffer.from(`x${v}`).toString('base64url')}`)],
+    ['in hex', (v) => Buffer.from(v).toString('hex')],
+    ['in hex, upper case', (v) => Buffer.from(v).toString('hex').toUpperCase()],
+    ['in UTF-16', (v) => Buffer.from(v, 'utf16le').toString('latin1')],
+    [
+      'in UTF-16, the other byte first',
+      (v) => Buffer.from(v, 'utf16le').swap16().toString('latin1'),
+    ],
   ])('%s', (_label, escaped) => {
     for (const { name, value } of SECRETS) {
-      expect(names(`before ${escaped(value)} after`), name).toEqual([name]);
+      expect(names(Buffer.from(`before ${escaped(value)} after`, 'latin1')), name).toEqual([name]);
     }
+  });
+
+  it('a hex value in upper case, a base64 value in the alphabet of URLs', () => {
+    expect(names(HEX.toUpperCase())).toEqual(['LOGIN']);
+    expect(names(KEK.replaceAll('+', '-').replaceAll('/', '_'))).toEqual(['KEK']);
   });
 
   it('in a file of another type, between bytes that are no text', () => {
@@ -136,6 +161,26 @@ describe('secretsIn: where a value is found', () => {
     ['a damaged zip', () => zip({ 'a.txt': 'x' }).subarray(0, 40)],
     ['an encrypted entry', () => zip({ 'a.txt': 'x' }, { flags: 1 })],
     ['a packing it does not know', () => zip({ 'a.txt': 'x' }, { method: 12 })],
+    [
+      'a zip with something in front of it',
+      () => Buffer.concat([Buffer.from('x'), zip({ a: 'x' })]),
+    ],
+    ['a gzip file', () => gzipSync('x')],
+    ['a gzip file in a zip', () => zip({ 'a.gz': gzipSync('x') })],
+    ['a zlib stream', () => deflateSync('x')],
+    ...Object.entries({
+      zstd: '28b52ffd',
+      xz: 'fd377a585a00',
+      bzip2: '425a6839',
+      '7z': '377abcaf271c',
+      rar: '526172211a07',
+      lz4: '04224d18',
+      compress: '1f9d90',
+    }).map(([kind, start]) => [`a ${kind} file`, () => Buffer.from(`${start}00000000`, 'hex')]),
+    [
+      'a tar file',
+      () => Buffer.concat([Buffer.alloc(257), Buffer.from('ustar'), Buffer.alloc(250)]),
+    ],
     ['a damaged zip in a page', () => html(zip({ 'a.txt': 'x' }).subarray(0, 40))],
     [
       'zips in zips in zips without end',

@@ -1950,6 +1950,16 @@ describe('the reports that leave CI', () => {
     expect(seen[0]).toEqual([]);
   });
 
+  it('what something else laid there during the run is gone when the check fills the folder', async () => {
+    const h = harness({
+      realFiles: true,
+      onPlaywright: ({ root }) =>
+        writeFiles(root, { [`${CHECKED_DIR}/test-results/unchecked.txt`]: 'x', [NOTE]: 'clean' }),
+    });
+    expect(await main(h.deps)).toBe(0);
+    expect(checked(h)).toEqual(['test-results/a test/error-context.md', ...OWN].sort());
+  });
+
   it('a run on a computer of ours copies nothing: nothing leaves it', async () => {
     const h = harness({
       argv: [],

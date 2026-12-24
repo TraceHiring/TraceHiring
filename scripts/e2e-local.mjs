@@ -1159,7 +1159,9 @@ export async function main(options) {
       rmSync(checkedDir, { recursive: true, force: true });
     }
   };
-  // Also after a failed Playwright, and after the Workers stopped: their logs are part of the reports.
+  // Also after a failed Playwright, and after the Workers stopped: their logs are part of the reports. Only what the check
+  // itself puts there may lie in the folder.
+  if (ci) rmSync(checkedDir, { recursive: true, force: true });
   publish(REPORT_DIRS);
   const manifest = {
     check: 'DC-D9',
