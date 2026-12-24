@@ -1,6 +1,8 @@
 # HANDOFF: supervisor of the Trace autopilot (night of 23 to 24 December 2026)
 
 Written by the chat "Trace M8 closed beta supervisor". The repo wins over this file. State at 08:00 IST on 24 December.
+Since 08:00 IST the second supervisor chat runs the autopilot: "Trace supervisor 2: M3b to closed beta" (session
+`local_6dcf62fe-36fd-41e3-a528-74ecba47b571`). Reports and questions go there.
 Goal: the closed beta (M8), quality before speed. The supervisor writes no product code: it starts chats, settles rulings, reads diffs and CI
 runs, merges into `main` only with the founder's yes in its own chat, and brings decisions in one message with a recommendation and a default.
 
@@ -35,6 +37,9 @@ runs, merges into `main` only with the founder's yes in its own chat, and brings
 - Which voice attempt counts: M5-12. The offer of a retake after `interrupted` stays, also when every piece arrived.
 - Guards and tests are never exempted or loosened: change the text or the route.
 - ADR numbers: 036, 037 M4; 038 M5; 039, 042 M6; 040, 041 M7; 043 coverage tool; next free 044.
+- M3B-REV-14 (24 December): W2-2 stands, a reviewer does not read the consent row of a withdrawal (M3b FIX round). They can still read `state` and `withdrawn_at` of the
+  session (read in the SQL, not run); M6-40 decides that, owner M6.
+- M3B-REV-18 (24 December): accepted as Low for the beta, looked at again before M8. No details in the repo.
 - Order of a staging deploy: as CI does it. Set a grievance contact for every org there before the first M3b deploy. Synthetic data only.
 
 ## Founder: open
