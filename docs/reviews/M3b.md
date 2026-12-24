@@ -196,13 +196,13 @@ jobs green, log read, 60 browser tests passed, 2 skipped by design.
 - 1,500 random honest cases (length, outage up to 119 s, end of test or section, one or two batches): **0 lose anything; the old code
   loses something in 24 of the same cases**.
 - A page that lies about its start: 792 cases. In contact it gets the arrival, as before; after a silence never a start before it.
-- Each of 13 parts of the change was undone once in turn: an edge test failed every time.
+- Each of 12 parts of the change was undone once in turn: an edge test failed every time.
 
 **M3B-REV-2 and CONF-2: closed.**
 - The on-hold screen, the receipt and the status page say "Keep this page open" and warn before the page goes, also while the code of
   the status page loads or does not come. The probe of the finding shows it on both ways to the status page.
 - On hold the page no longer says "No spoken answer" about one that is still arriving.
-- 9 parts in the app and 3 in the edge undone in turn: a test failed every time.
+- 9 parts in the app and 4 in the edge undone in turn: a test failed every time.
 
 **Two limits stay, both Low, written into spec FIX-1, owner M8 (the test on real phones):** several silences that together last over
 120 seconds give back only the time of the last one; and what reaches the edge more than 60 seconds after the deadline is too late,
