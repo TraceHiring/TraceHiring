@@ -5,6 +5,9 @@
 // are never read here. The package is parsed with its contract before it is encoded, so a shape the edge would refuse
 // is never written to R2.
 //
+// What a milestone adds comes from a part of its own (M4 bridge): integrity-part.ts (M4) and items-part.ts (M5). This file picks the
+// version: 4 when there is an `integrity` block (bundle b2), else 3 with a voice section, else 2, and parses with the schema of it.
+//
 // - Media keep `objectPath` exactly as stored in item_versions.media (a library copy keeps the library org's prefix,
 //   SEC-M1-5); never rebuilt.
 // - Option `text` becomes the package `label` (McqOptions).
@@ -12,15 +15,16 @@
 // - `exposureAtPublish` is the served count read at build (v_item_exposure); a frozen rebuild takes the built value
 //   for each item (the snapshot keeps the count of the publish statement, never below it; R5-60 a).
 // - A written section's paste rule is the settings' paste_written (DB-M1-1); the stored column must equal it.
-import { captureSignalsFor, type IntegritySettingValues } from '@trace/shared';
+import type { IntegritySettingValues } from '@trace/shared';
 import { canonicalJson } from '@trace/shared/canonical-json';
 import { TestPackageV2, TestPackageV3 } from '@trace/shared/contracts/candidate';
 import { IntegritySettingsRequest } from '@trace/shared/contracts/m1';
+import { TestPackageV4 } from '@trace/shared/contracts/m4';
 import { SIGNAL_CATALOG_VERSION } from '@trace/shared/signal-catalog';
 import { snapshotDigest, type SnapshotRow } from '@trace/shared/item-hash';
 import { difficultyBand } from '@trace/item-delivery';
 import { z } from 'zod';
-import { sha256Hex } from '../candidate/encoding.js';
+import { sha256Hex } from '../../candidate/encoding.js';
 import {
   ItemRowSchema,
   itemsOf,
@@ -31,8 +35,10 @@ import {
   type SectionRow,
   type TestRow,
   type VersionRow,
-} from './authoring.js';
-import { orgFail, rpcOf, type Rest } from './org-context.js';
+} from '../authoring.js';
+import { orgFail, rpcOf, type Rest } from '../org-context.js';
+import { integrityPart } from './integrity-part.js';
+import { itemFields, sectionProblem, type PackageVersion } from './items-part.js';
 
 /** The R2 object is at most 5 MB (§5, E22). */
 export const PACKAGE_MAX_BYTES = 5 * 1024 * 1024;
@@ -55,7 +61,7 @@ export type PackageV2Problem =
 export type BuiltPackageV2 =
   | {
       ok: true;
-      pkg: TestPackageV2 | TestPackageV3;
+      pkg: TestPackageV2 | TestPackageV3 | TestPackageV4;
       rows: SnapshotRow[];
       text: string;
       sha256: string;
@@ -255,12 +261,13 @@ export const buildPackageV2 = async (
   }
   const sections = [...src.sections].sort((a, b) => a.position - b.position);
   if (sections.length === 0) return fail('no_sections');
-  let captureSignals: ReturnType<typeof captureSignalsFor>;
-  try {
-    captureSignals = captureSignalsFor(settings, ruleset.catalog_version);
-  } catch {
-    return fail('no_settings');
-  }
+  const integrity = integrityPart({
+    ...{ settings, catalogVersion: ruleset.catalog_version },
+    bundle: ruleset.integrity_bundle,
+  });
+  if (!integrity.ok) return fail(integrity.problem);
+  const v: PackageVersion =
+    integrity.integrity !== undefined ? 4 : sections.some((s) => s.format === 'voice') ? 3 : 2;
   const rows: SnapshotRow[] = [];
   const pkgSections: unknown[] = [];
   const pkgItems: unknown[] = [];
@@ -271,11 +278,8 @@ export const buildPackageV2 = async (
     if (s.pool_id !== null && items.length < (s.draw_count ?? Number.POSITIVE_INFINITY)) {
       return fail('pool_too_small');
     }
-    // B-17, B-18: a retake asks another question of the pool; versions of one item are one question.
-    const spoken = s.format === 'voice';
-    if (spoken && new Set(items.map((i) => i.item_id)).size <= (s.draw_count ?? 0)) {
-      return fail('pool_too_small');
-    }
+    const problem = sectionProblem(s, items);
+    if (problem !== null) return fail(problem);
     let pasteRule: 'blocked' | 'allowed_logged' | undefined;
     if (s.format === 'written') {
       pasteRule = settings.paste_written;
@@ -301,7 +305,7 @@ export const buildPackageV2 = async (
     });
     for (const item of items) {
       rows.push({ sectionId: s.id, itemVersionId: item.id });
-      const built = packageItem(s.id, item, src);
+      const built = packageItem(s.id, item, src, v);
       if (built === null) return fail('invalid');
       pkgItems.push(built);
     }
@@ -309,6 +313,7 @@ export const buildPackageV2 = async (
   if (pkgItems.length > PACKAGE_MAX_ITEMS) return fail('too_large');
   const all = sections.flatMap((s) => src.items.get(s.id) ?? []);
   const fields = {
+    v,
     testVersionId: version.id,
     rulesetVersionId: version.ruleset_version_id,
     title: test.name,
@@ -317,20 +322,26 @@ export const buildPackageV2 = async (
     durationSeconds: version.total_time_seconds,
     heartbeatSeconds: 10,
     signalCatalogVersion: SIGNAL_CATALOG_VERSION,
-    captureSignals,
+    captureSignals: integrity.captureSignals,
+    ...(integrity.integrity === undefined ? {} : { integrity: integrity.integrity }),
     sections: pkgSections,
     items: pkgItems,
   };
-  const parsed = sections.some((s) => s.format === 'voice')
-    ? TestPackageV3.safeParse({ v: 3, ...fields })
-    : TestPackageV2.safeParse({ v: 2, ...fields });
+  const parsed = { 2: TestPackageV2, 3: TestPackageV3, 4: TestPackageV4 }[v].safeParse(fields);
   if (!parsed.success) return fail('invalid');
   const text = canonicalJson(parsed.data);
   if (new TextEncoder().encode(text).byteLength > PACKAGE_MAX_BYTES) return fail('too_large');
   return { ok: true, pkg: parsed.data, rows, text, sha256: await sha256Hex(text) };
 };
 
-const packageItem = (sectionId: string, item: ItemRow, src: PackageV2Source): unknown => {
+const packageItem = (
+  sectionId: string,
+  item: ItemRow,
+  src: PackageV2Source,
+  v: PackageVersion,
+): unknown => {
+  const ofItsKind = itemFields(item, v);
+  if (ofItsKind === null) return null;
   const exposure = src.exposure.get(item.id) ?? 0;
   if (exposure < 0) return null;
   let media: unknown[] | undefined;
@@ -369,9 +380,7 @@ const packageItem = (sectionId: string, item: ItemRow, src: PackageV2Source): un
     ...(item.format === 'mcq'
       ? { options: (item.options ?? []).map((o) => ({ id: o.id, label: o.text })) }
       : {}),
-    ...(item.format === 'voice'
-      ? { prepSeconds: item.prep_seconds, maxAnswerSeconds: item.max_answer_seconds }
-      : {}),
+    ...ofItsKind,
     ...(media === undefined ? {} : { media }),
     ...(tags === undefined ? {} : tags),
     exposureAtPublish: exposure,

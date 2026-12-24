@@ -273,6 +273,7 @@ export const authoringDb = (): AuthoringDb => {
             preset_key: null,
             preset_version: null,
             catalog_version: null,
+            integrity_bundle: null,
             published_at: null,
           });
           return {
@@ -323,6 +324,7 @@ export const authoringDb = (): AuthoringDb => {
           return {
             ...next,
             catalog_version: settings === null ? null : 'm1-settings-v1',
+            integrity_bundle: null,
           };
         },
       },
@@ -758,6 +760,7 @@ export const setSettings = (
     settings,
     preset_key: presetKey,
     catalog_version: settings === null ? null : 'm1-settings-v1',
+    integrity_bundle: null,
   });
 };
 

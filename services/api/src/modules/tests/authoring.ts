@@ -295,6 +295,11 @@ const RulesetRowSchema = z.object({
     .nullish()
     .transform((v) => v ?? null),
   catalog_version: z.string().nullable(),
+  // M4: which set of rules the ruleset is made of; null is today's (b1).
+  integrity_bundle: z
+    .enum(['b1', 'b2'])
+    .nullish()
+    .transform((v) => v ?? null),
   published_at: time.nullable(),
 });
 export type RulesetRow = z.infer<typeof RulesetRowSchema>;
@@ -307,7 +312,7 @@ export const findRuleset = async (
 ): Promise<RulesetRow | null> => {
   if (rulesetId === null) return null;
   const rows = await rest.select('ruleset_versions', {
-    select: 'id,settings,preset_key,preset_version,catalog_version,published_at',
+    select: 'id,settings,preset_key,preset_version,catalog_version,integrity_bundle,published_at',
     org_id: `eq.${orgId}`,
     id: `eq.${rulesetId}`,
   });

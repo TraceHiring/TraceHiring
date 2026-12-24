@@ -28,6 +28,7 @@ describe('rule 1: report-integrity stays on its side (static, real files)', () =
       './errors.ts',
       './projection.ts',
       './reasons.ts',
+      './routes.inventory.ts',
       './routes.ts',
     ]);
   });

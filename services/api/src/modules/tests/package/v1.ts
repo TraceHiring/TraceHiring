@@ -6,8 +6,8 @@
 import { canonicalJson } from '@trace/shared/canonical-json';
 import { TestPackage } from '@trace/shared/contracts/candidate';
 import { SIGNAL_CATALOG_VERSION } from '@trace/shared/signal-catalog';
-import { sha256Hex } from '../candidate/encoding.js';
-import { itemsOf, type Content, type TestRow, type VersionRow } from './authoring.js';
+import { sha256Hex } from '../../candidate/encoding.js';
+import { itemsOf, type Content, type TestRow, type VersionRow } from '../authoring.js';
 
 export const packageKey = (testVersionId: string): string => `packages/${testVersionId}.json`;
 

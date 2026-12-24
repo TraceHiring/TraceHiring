@@ -25,6 +25,7 @@ describe('rule 1: report-quality stays on its side (static, real files)', () => 
     expect(Object.keys(production).sort()).toEqual([
       './errors.ts',
       './quality-dto.ts',
+      './routes.inventory.ts',
       './routes.ts',
     ]);
   });

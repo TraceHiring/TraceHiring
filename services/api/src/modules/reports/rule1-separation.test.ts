@@ -52,6 +52,7 @@ describe('rule 1: modules/reports stays neutral (static, real files)', () => {
       './read.ts',
       './report-meta.ts',
       './results.ts',
+      './routes.inventory.ts',
       './routes.ts',
       './rows.ts',
     ]);

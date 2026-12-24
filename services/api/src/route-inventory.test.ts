@@ -1,5 +1,5 @@
-// AT-D13 (specs/d1-demo-slice.md §9, rules 2, 4, 6): the api serves exactly the D1 allow-list of
-// method and path (§6.2: the three reports/:id GETs, /media/:jti, the org endpoints and /health)
+// AT-D13 (specs/d1-demo-slice.md §9, rules 2, 4, 6): the api serves exactly the allow-list of
+// method and path (each module's routes.inventory.ts, and /health)
 // and no path or verb that could reject, decide, confirm, overturn, appeal, notify or shortlist.
 // Parameter names are normalised to `:p`, so a renamed parameter is not a new route. Only the
 // shared `*` middleware and the org CORS middleware (that one handler, by identity; security
@@ -10,93 +10,46 @@ import { describe, expect, it } from 'vitest';
 import { createApp } from './app.js';
 import { orgCors } from './org-cors.js';
 
-const ALLOWED = [
-  'GET /health',
-  'GET /v1/orgs/:p/tests',
-  'POST /v1/orgs/:p/tests',
-  'GET /v1/orgs/:p/tests/:p',
-  'PUT /v1/orgs/:p/tests/:p',
-  'POST /v1/orgs/:p/tests/:p/publish',
-  'GET /v1/orgs/:p/tests/:p/assignments',
-  'POST /v1/orgs/:p/tests/:p/assignments',
-  'DELETE /v1/orgs/:p/tests/:p/assignments/:p',
-  'GET /v1/orgs/:p/tests/:p/invitations',
-  'POST /v1/orgs/:p/tests/:p/invitations',
-  'POST /v1/orgs/:p/tests/:p/invitations/:p/revoke',
-  'GET /v1/orgs/:p/tests/:p/results',
-  'GET /v1/orgs/:p/reports/:p',
-  'GET /v1/orgs/:p/reports/:p/quality',
-  'GET /v1/orgs/:p/reports/:p/integrity',
-  'GET /v1/orgs/:p/review/reports',
-  'POST /v1/orgs/:p/reports/:p/start-photo-link',
-  'GET /v1/orgs/:p/demo-outbox',
-  'ALL /media/:p',
-  // M1 A2b (spec m1 R2-18; the list in modules/tests/m1-routes-mount.test.ts A2B_NEW_ROUTES).
-  'PUT /v1/orgs/:p/tests/:p/draft',
-  'POST /v1/orgs/:p/tests/:p/versions',
-  'GET /v1/orgs/:p/tests/:p/integrity',
-  'PUT /v1/orgs/:p/tests/:p/integrity',
-  'GET /v1/orgs/:p/settings/integrity-locks',
-  'POST /v1/orgs/:p/settings/integrity-locks',
-  'DELETE /v1/orgs/:p/settings/integrity-locks/:p',
-  'GET /v1/orgs/:p/templates',
-  'POST /v1/orgs/:p/blueprints/propose',
-  'POST /v1/orgs/:p/tests/from-template',
-  'POST /v1/orgs/:p/members/invites',
-  'GET /v1/orgs/:p/members/invites',
-  'DELETE /v1/orgs/:p/members/invites/:p',
-  // M1 A2a (spec m1 R2-18, R5-64 h; the list in modules/bank/m1-a2a-routes-mount.test.ts A2A_NEW_ROUTES).
-  'GET /v1/orgs/:p/bank/items',
-  'POST /v1/orgs/:p/bank/items',
-  'GET /v1/orgs/:p/bank/items/:p',
-  'PUT /v1/orgs/:p/bank/items/:p',
-  'POST /v1/orgs/:p/bank/items/:p/versions',
-  'POST /v1/orgs/:p/bank/item-versions/:p/submit',
-  'POST /v1/orgs/:p/bank/item-versions/:p/review',
-  'POST /v1/orgs/:p/bank/item-versions/:p/retire',
-  'POST /v1/orgs/:p/bank/item-versions/:p/key-review',
-  'GET /v1/orgs/:p/bank/stats',
-  'GET /v1/orgs/:p/pools',
-  'POST /v1/orgs/:p/pools',
-  'GET /v1/orgs/:p/pools/:p',
-  'PUT /v1/orgs/:p/pools/:p',
-  'POST /v1/orgs/:p/pools/:p/items',
-  'DELETE /v1/orgs/:p/pools/:p/items',
-  'GET /v1/orgs/:p/library/items',
-  'POST /v1/orgs/:p/library/copy',
-  'POST /v1/orgs/:p/imports',
-  'GET /v1/orgs/:p/imports/:p',
-  'PUT /v1/orgs/:p/imports/:p/images/:p',
-  'POST /v1/orgs/:p/imports/:p/rows',
-  'POST /v1/orgs/:p/imports/:p/complete',
-  'POST /v1/orgs/:p/imports/:p/cancel',
-  'POST /v1/orgs/:p/bank/ai-drafts',
-  'GET /v1/orgs/:p/bank/ai-drafts/:p',
-  // M2 B2 (spec m2 §6.1-§6.2, R5-37; route table in packages/shared/src/contracts-m2.ts), mounted at the Wave 2 merge.
-  'GET /v1/orgs/:p/drives',
-  'POST /v1/orgs/:p/drives',
-  'GET /v1/orgs/:p/drives/:p',
-  'POST /v1/orgs/:p/drives/:p/publish',
-  'POST /v1/orgs/:p/drives/:p/close',
-  'POST /v1/orgs/:p/drives/:p/cancel',
-  'GET /v1/orgs/:p/drives/:p/slots',
-  'POST /v1/orgs/:p/drives/:p/slots',
-  'POST /v1/orgs/:p/drives/:p/uploads',
-  'POST /v1/orgs/:p/drives/:p/uploads/:p/rows',
-  'POST /v1/orgs/:p/drives/:p/uploads/:p/complete',
-  'POST /v1/orgs/:p/drives/:p/uploads/:p/cancel',
-  'GET /v1/orgs/:p/drives/:p/invitations',
-  'POST /v1/orgs/:p/drives/:p/invitations/:p/move',
-  'POST /v1/orgs/:p/drives/:p/invitations/:p/resend',
-  'POST /v1/orgs/:p/drives/:p/invitations/:p/revoke',
-  'POST /v1/orgs/:p/drives/:p/revoke-not-started',
-  'POST /webhooks/ses',
-  // M3b D2 (spec m3b §7.1).
-  'GET /v1/orgs/:p/workspaces/:p/extra-time-requests',
-  'PUT /v1/orgs/:p/extra-time-requests/:p/grant',
-  'GET /v1/orgs/:p/policies',
-  'PUT /v1/orgs/:p/policies',
-].sort();
+declare global {
+  interface ImportMeta {
+    glob(
+      pattern: string,
+      options: { import: 'ROUTES'; eager: true },
+    ): Record<string, readonly string[]>;
+  }
+}
+
+/** The list of each module, in a file of its own since the M4 bridge, so that two milestones do not edit one literal. */
+const LISTS = import.meta.glob('./modules/*/routes.inventory.ts', {
+  eager: true,
+  import: 'ROUTES',
+});
+/** The modules that have one: a new one is a change of this file. */
+const MODULES = [
+  'accommodations',
+  'ai-drafts',
+  'assignments',
+  'bank',
+  'drives',
+  'imports',
+  'integrity-settings',
+  'invitations',
+  'library',
+  'media',
+  'members',
+  'org-policies',
+  'outbox',
+  'pools',
+  'report-integrity',
+  'report-quality',
+  'reports',
+  'slots',
+  'templates',
+  'tests',
+  'uploads',
+  'webhooks',
+];
+const ALLOWED = ['GET /health', ...Object.values(LISTS).flat()].sort();
 
 const FORBIDDEN = /reject|decision|decide|confirm|overturn|appeal|notice|shortlist/i;
 
@@ -116,8 +69,16 @@ const routes = () =>
 const ENV = { VERSION: 'dev', TRACE_ENV: 'dev' } as unknown as Env;
 
 describe('api route inventory (AT-D13)', () => {
-  it('serves exactly the D1 allow-list', () => {
+  it('serves exactly the lists of the modules, each route in one of them', () => {
+    expect(ALLOWED).toHaveLength(81);
+    expect(new Set(ALLOWED).size).toBe(ALLOWED.length);
     expect(routes()).toEqual(ALLOWED);
+  });
+
+  it('has a list for exactly these modules, and none is empty', () => {
+    const found = Object.keys(LISTS).map((file) => file.split('/')[2]);
+    expect(found.sort()).toEqual(MODULES);
+    for (const [file, list] of Object.entries(LISTS)) expect(list.length, file).toBeGreaterThan(0);
   });
 
   it('has no path or verb matching the forbidden words', () => {

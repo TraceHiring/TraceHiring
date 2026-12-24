@@ -34,7 +34,7 @@ import {
   restErrorCode,
   type OrgContext,
 } from './org-context.js';
-import { buildPackage, encodePackage, packageKey } from './package.js';
+import { buildPackage, encodePackage, packageKey } from './package/v1.js';
 import {
   buildPackageV2,
   digestOf,
@@ -42,7 +42,7 @@ import {
   loadLiveSource,
   usesM1,
   type PackageV2Problem,
-} from './package-v2.js';
+} from './package/core.js';
 
 /** What one read of the package object saw: its etag and upload time (null when absent), and when it was read. */
 export interface PackageState {
