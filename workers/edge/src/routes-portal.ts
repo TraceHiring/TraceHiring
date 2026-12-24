@@ -88,7 +88,8 @@ const storedNow = (
   session: SessionWithdrawal | null,
   photoKept: boolean,
 ): PortalStatusRes['media'] => {
-  if (out.media === null || out.progress === 'in_progress') return null;
+  if (out.media === null || out.progress === 'in_progress' || session?.mayGrow === true)
+    return null;
   if (listsSome(out) && !maybeBehind(out)) return out.media;
   if (session === null) return out.withdrawal?.status === 'processing' ? null : out.media;
   if (!maybeBehind(out) && out.progress !== 'withdrawn') return out.media;

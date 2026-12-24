@@ -213,6 +213,32 @@ describe('a test that ended before api heard of it (B-20, B-29)', () => {
   );
 });
 
+describe('a test on hold that api knows of (CONF-2)', () => {
+  const ON_HOLD: PortalStatusRes = {
+    ...{ ...RUNNING, progress: 'on_hold', reportDueAt: null },
+    media: { startPhoto: true, voiceAnswers: [] },
+  };
+  /** `mayGrow` is the session object's word (session-withdrawal.test.ts). */
+  const shown = async (mayGrow: boolean) => {
+    const h = await sessionHarness({ overrides: { statusGet: async () => ON_HOLD } });
+    await h.startSession();
+    const core = h.session.sessions.get(INVITATION)?.core;
+    if (core === undefined) throw new Error('no session');
+    h.clock.ms = suspendAlarm(h.clock.ms) + 1;
+    await core.alarm();
+    const says = await core.withdrawal();
+    core.withdrawal = async () => ({ ...says, ...(mayGrow ? { mayGrow } : {}) });
+    h.clock.ms += RESEND_AFTER_MS;
+    const token = await h.loginPortal();
+    return PortalStatusRes.parse(await (await status(h, token)).json());
+  };
+
+  it('no list, and never "no spoken answer", while a recording is on its way; else api’s list', async () => {
+    expect(await shown(true)).toEqual({ ...ON_HOLD, media: null });
+    expect(await shown(false)).toEqual(ON_HOLD);
+  });
+});
+
 describe('a start photo of somebody who never started (B-29, rule 8)', () => {
   /** api finds a photo by its session only, so it says that there is none. */
   const NONE = { startPhoto: false, voiceAnswers: [] };

@@ -424,6 +424,11 @@ export interface SessionWithdrawal {
   receipt: Receipt | null;
   /** Whether a test began, and where it stands: api may not have heard of it. `over`: handed in, or withdrawn from. */
   test: 'none' | 'running' | 'on_hold' | 'over';
+  /**
+   * On hold: a recording that began is not all here, or the message that tells of it has not left (CONF-2). What api lists as stored
+   * until then is too little.
+   */
+  mayGrow?: true;
 }
 /**
  * `mirrorFollows`: the session's last message is still to be built and will carry the withdrawal (§3.6, L8). `duringTest`: the
@@ -2708,15 +2713,18 @@ export class SessionCore implements SessionApi {
     return result;
   }
 
-  /** W2-6: reads one key and changes nothing, like `peek`. */
+  /** W2-6: only reads, like `peek`. */
   withdrawal(): Promise<SessionWithdrawal> {
     const meta = this.#meta();
     if (meta === undefined) return Promise.resolve({ at: null, receipt: null, test: 'none' });
     const at = meta.withdrawnAt ?? meta.withdrawnAfterEndAt;
+    const told = meta.tailDue === null && meta.progress.pending.length === 0;
+    const mayGrow = suspended(meta) && meta.pkgV === 3 && (this.#voice.outstanding() || !told);
     return Promise.resolve({
       at: at === undefined ? null : iso(at),
       receipt: finished(meta) ? this.#receipt(meta) : null,
       test: meta.state === 'in_progress' ? 'running' : suspended(meta) ? 'on_hold' : 'over',
+      ...(mayGrow ? { mayGrow } : {}),
     });
   }
 

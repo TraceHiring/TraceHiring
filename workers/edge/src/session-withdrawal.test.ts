@@ -11,19 +11,20 @@ import {
   type CoreHarness,
 } from './session.test-helpers.js';
 import { seed } from './session-upgrade.test-helpers.js';
+import { alarms, Q1, stored, take, voicePage } from './session-voice.test-helpers.js';
 
 const iso = (ms: number) => new Date(ms).toISOString();
-const stored = (h: CoreHarness) => ({
+const snapshot = (h: CoreHarness) => ({
   kv: structuredClone([...h.kv.map]),
   alarm: h.alarm.at,
   sent: h.queue.sent.length,
 });
 /** The answer, asked twice; the object is after it what it was before. */
 const asked = async (h: CoreHarness) => {
-  const before = stored(h);
+  const before = snapshot(h);
   const answer = await h.core.withdrawal();
   expect(await h.core.withdrawal()).toEqual(answer);
-  expect(stored(h)).toEqual(before);
+  expect(snapshot(h)).toEqual(before);
   return answer;
 };
 
@@ -65,6 +66,36 @@ describe('SessionDO.withdrawal (W2-6)', () => {
     const at = iso(h.clock.ms);
     h.clock.ms += 60_000;
     expect(await asked(h)).toEqual({ at, receipt, test });
+  });
+
+  it('on hold: a recording that began and is not all here, until it is and the message about it has left (CONF-2)', async () => {
+    const onHold = { at: null, receipt: null, test: 'on_hold' };
+    const held = async (began: boolean) => {
+      const page = await voicePage();
+      const { h } = page;
+      const chunks = take();
+      if (began) {
+        await page.start(Q1);
+        await page.finish(Q1, chunks);
+      }
+      h.clock.ms = suspendAlarm(h.clock.ms) + 1;
+      await h.core.alarm();
+      return { page, h, chunks };
+    };
+    // Nothing was recorded: there is nothing to wait for.
+    const none = await held(false);
+    expect(await asked(none.h)).toEqual(onHold);
+
+    const { page, h, chunks } = await held(true);
+    expect(await asked(h)).toEqual({ ...onHold, mayGrow: true });
+    h.progressState.fail = 1_000;
+    await page.upload(Q1, chunks);
+    await h.core.alarm();
+    expect(stored(h, Q1).state).toBe('complete');
+    expect(await asked(h)).toEqual({ ...onHold, mayGrow: true });
+    h.progressState.fail = 0;
+    await alarms(h, 3);
+    expect(await asked(h)).toEqual(onHold);
   });
 
   it('a test whose time is over and a session stored before M3a are left as they are', async () => {
